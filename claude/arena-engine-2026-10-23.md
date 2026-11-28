@@ -53528,3 +53528,42 @@ takes its place beside Map.
 The scripts, compile, pin, automation, playout and mana tests: 7154 of 7154 pass. Test typecheck clean.
 
 Coverage: 18,102 of 31,900 cards (+28 over D1435's 18,074), 41,480 of 59,888 lines (+40).
+
+## D1437 — a targeted explore, and the Map token
+
+"Target creature you control explores" and "Up to one target creature you control explores".
+D590's explore reader took "~ explores" and "it explores" only. This is also the Map token's
+ability, so D1436 had to leave Map out.
+
+**The explorer is the target.** The counter goes on the targeted creature, and the library
+revealed is its controller's, which "you control" makes the explore's controller (CR 701.44a).
+With the target gone, the explore still happens and the counter has nowhere to go (CR 701.44c).
+The target spec is the friendly "target creature you control", optional for "up to one". The
+rest is D590's: the counter before the question, surveil 1 only over a nonland card, and a land
+to hand.
+
+**Map** joins the named tokens, from the reminder its makers print: "{1}, {T}, Sacrifice this
+token: Target creature you control explores. Activate only as a sorcery."
+
+8 of the 16 legal cards that make a Map or explore a target now read whole.
+
+**A pin moved.** compile.test.ts's "predefined token the engine has no definition for" now holds
+Incubator alone.
+
+**Tests.** 4 engine tests, beside D590's:
+- The fixtures read whole, Map's text reads whole, and the spec is "target creature you control".
+- A nonland card on top: the counter goes on the target, and the card may be put into the graveyard.
+- A land on top: it goes to hand, and there is no counter.
+- A Map, sacrificed, makes the creature explore.
+
+Faults injected by hand: 4, all caught, each restored from a snapshot.
+- The counter put on the source instead of the target: caught (2 tests).
+- The target spec dropped: caught (4 tests).
+- Map taken out of the table: caught (2 tests).
+- Map taken out of `TOKEN_DEFS`: caught.
+
+**A second pin moved.** The D516 Act of Treason table used "Create a Map token" as an undefined token. That row is now Incubator.
+
+The scripts, compile, pin, automation, playout and mana tests: 7158 of 7158 pass. Test typecheck clean.
+
+Coverage: 18,110 of 31,900 cards (+8 over D1436's 18,102), 41,491 of 59,888 lines (+11).
