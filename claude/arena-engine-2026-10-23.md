@@ -53772,3 +53772,44 @@ refuses the line.
 The scripts, compile, pin, automation, playout and mana tests: 7173 of 7173 pass. Test typecheck clean.
 
 Coverage: 18,125 of 31,900 cards (+11 over D1440's 18,114), 41,508 of 59,888 lines (+12).
+
+## D1442 — damage to each opponent and each of a scope, and to more than one scope
+
+"~ deals 2 damage to each opponent and each creature they control", "… to each creature and each
+planeswalker", "… to each opponent and each planeswalker you don't control" (the third rung of
+Omnath, Locus of Creation's ladder), "… to each creature with flying your opponents control".
+`sweepDestination` read a scope with the players after it ("each creature and each player"). It
+couldn't read the players first, more than one scope, or a keyword printed before the controller.
+
+**Three widenings of the one destination reader:**
+- **The players first.** "Each opponent and each …" deals to each opponent. After it, "they
+  control" is your opponents'. After "each player", it is everyone's.
+- **Several scopes**, joined by "and each", each read by `massScope`. The permanents are the union,
+  and each is dealt damage once.
+- **A keyword before the controller.** "Each creature with flying your opponents control" is put in
+  `massScope`'s order: "creature your opponents control with flying".
+
+Each scope must still name something damage can be dealt to (CR 120.3). "Each creature defending
+player controls" stays unread, because it needs the combat's defending player.
+
+Read whole now (16): Cavalier of Flame, Dragonback Assault, End the Festivities, Goblin
+Chainwhirler, Goblin Swine-Rider, Hour of Devastation, Khan, Despot by Design, Magmaquake, Omnath,
+Locus of Creation, Sagittars' Volley, Sarkhan, Dragonsoul, Star of Extinction, Storm's Wrath,
+Tectonic Hazard, Underworld Fires, Wildfire Cerberus.
+
+**Tests.** 4 engine tests:
+- The fixtures read whole, Omnath's rung reads, and the defending-player scope stays unread.
+- Each opponent and each creature they control: their creature and them, not mine and not me.
+- Each creature and each planeswalker: every creature on both sides, the planeswalker down 2
+  loyalty, and no player.
+- Each creature with flying your opponents control: their flier only.
+
+Faults injected by hand: 4, all caught, each restored from a snapshot.
+- "They control" read as everyone's: caught.
+- "Each opponent" read as each player: caught.
+- The keyword reorder dropped: caught (2 tests).
+- Only the first scope dealt to: caught, once a planeswalker was on the board.
+
+The scripts, compile, pin, automation, playout and mana tests: 7177 of 7177 pass. Test typecheck clean.
+
+Coverage: 18,143 of 31,900 cards (+18 over D1441's 18,125), 41,531 of 59,888 lines (+23).
