@@ -71123,4 +71123,4 @@ Faults injected by hand: 3, all caught, each restored from a snapshot.
 
 The scripts, compile, pin, automation, playout and mana tests: 7165 of 7165 pass. Test typecheck clean.
 
-Coverage: 18,111 of 31,900 cards (+-1 over D1438's 18,112), 41,492 of 59,888 lines (+-1).
+Coverage: 18,111 of 31,900 cards (1 fewer than D1438's 18,112: Expedition Diviner, refused on purpose), 41,492 of 59,888 lines (1 fewer).
