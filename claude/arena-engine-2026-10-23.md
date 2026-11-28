@@ -53658,3 +53658,61 @@ Faults injected by hand: 3, all caught, each restored from a snapshot.
 The scripts, compile, pin, automation, playout and mana tests: 7165 of 7165 pass. Test typecheck clean.
 
 Coverage: 18,111 of 31,900 cards (1 fewer than D1438's 18,112: Expedition Diviner, refused on purpose), 41,492 of 59,888 lines (1 fewer).
+
+## D1440 — last known information for a permanent that leaves
+
+D1439 found a permanent whose own static granted it a death trigger, and the trigger never fired.
+One example is Expedition Diviner: "As long as you control another Wizard, Expedition Diviner has
+"When this creature dies, draw a card."". The cause was wider than that card.
+- A nontoken card that leaves the battlefield is still in `instances` afterwards, but in its new
+  zone.
+- When its death is announced, its characteristics and the triggers granted to it were read off
+  that card, where no static reaches it.
+- A token was already read from its `vanished` snapshot.
+
+**The snapshot, for every permanent that leaves** (CR 603.10a). `relocate` is the one place a card
+changes zone. It now records in `GameState.lastKnown` what the permanent was as it left, from the
+board before the move: its keywords, power and toughness, card types, subtypes, supertypes,
+colours, whether it was a creature, and the triggers continuous effects were granting it
+(`grantedTriggersOn`). `raise` reads that snapshot for the permanent's own dies or leaves event,
+and for a creature that died alongside it:
+- its **granted triggers**, instead of what reaches it in the graveyard;
+- on a death, its **types, size, keywords and subtypes** for the board-watchers' filters. "Whenever
+  a creature with flying dies" now sees the flying a creature gave itself under a condition.
+
+The snapshot is cleared with `vanished`, once the events have been raised.
+
+**D1439's refusal is lifted.** A static granting its own permanent a death trigger is read again,
+because it fires now. The self-conditional predicate goes through `wardAsQuoted` like the team
+statics, so "has persist as long as you control a black creature" is read.
+
+Read whole now: Rattleblaze Scarecrow, Wingrattle Scarecrow, Expedition Diviner.
+
+**A pin moved.** D1439's test that held the self grants unread is gone. Its cards are tested here,
+in play.
+
+**Still approximate: permanents that leave at the same moment.** A sweeper moves its permanents
+one at a time. A creature's snapshot is taken after an earlier one in the same sweep has already
+gone, so a grant from a permanent destroyed just before it is missed. Doing that exactly needs a
+snapshot of the board as the event begins.
+
+**Tests.** 5 engine tests:
+- A self death-trigger grant and a self persist grant, each under a condition, read whole.
+- The Diviner draws with the other Wizard beside it, and doesn't without one.
+- The persist creature comes back with a black creature beside it, and doesn't without one.
+- A keyword counts for a death trigger's filter: flying from an enchantment, and flying the
+  creature gave itself.
+- The snapshot is gone once the death has been raised.
+
+Faults injected by hand: 5, all caught, each restored from a snapshot.
+- The granted triggers read off the graveyard card instead: caught (2 tests).
+- The snapshot's grants left empty: caught (2 tests).
+- The snapshot never cleared: caught.
+- The keywords not taken from the snapshot: caught, once the test had a flier that gave itself
+  flying. A team static still reaches a card in a graveyard, so that case alone didn't need the
+  snapshot.
+- The self predicate not quoted: caught (2 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 7169 of 7169 pass. Test typecheck clean.
+
+Coverage: 18,114 of 31,900 cards (+3 over D1439's 18,111), 41,496 of 59,888 lines (+4).
