@@ -18494,6 +18494,19 @@ function wardAsQuoted(predicate: string): string {
     (_m, verb: string, list: string | undefined, cost: string) => (list === undefined
       ? `${verb} "Ward ${cost}"`
       : `${verb} ${list} and ${verb} "Ward ${cost}"`),
+  ).replace(
+    /*
+      Undying and persist handed out by a static (D1439): "Other non-Human creatures you control get
+      +1/+1 and have undying" (Mikaeus, the Unhallowed), "Creatures you control have persist". Each
+      is a dies trigger (CR 702.92a, 702.79a), granted the way a quoted trigger is — the keyword line
+      in quotes is read by the keyword reader as the printed keyword's own trigger, which is D1360's
+      "gains undying" on a target, here on a scope.
+    */
+    /\b(has|have) (?:([a-z][a-z ,]*?),? and )?(undying|persist)$/i,
+    (_m, verb: string, list: string | undefined, word: string) => {
+      const quoted = `"${word.charAt(0).toUpperCase()}${word.slice(1).toLowerCase()}"`;
+      return list === undefined ? `${verb} ${quoted}` : `${verb} ${list} and ${verb} ${quoted}`;
+    },
   );
 }
 
@@ -39931,6 +39944,17 @@ function conditionalStaticFromLine(line: string, name: string): Partial<CardScri
     const condition = staticCondition(lead !== null ? lead[1]! : trail![2]!, name);
     const read = condition === null ? null : thresholdEffect(lead !== null ? lead[2]! : trail![1]!, name);
     if (condition === null || read === null) return null;
+    /*
+      Not a trigger that fires as the permanent leaves (D1439): "~ has "Persist" as long as you
+      control a black creature" compiled, and could never fire. A self static stops applying the
+      moment its permanent leaves the battlefield, and a granted trigger is looked up on the
+      continuous effects that apply as the event is announced, so nothing grants the dying card its
+      own persist any more. Only a trigger about the permanent's own leaving: Relic Vial's granted
+      "Whenever a creature you control dies" is about other creatures, and fires. Refused until the grant is read from last known information (CR 603.10a):
+      Rattleblaze and Wingrattle Scarecrow stay unread rather than playing as cards that never persist.
+    */
+    if ((read.grantedTriggers ?? []).some((t) => (t.on.kind === 'dies' || t.on.kind === 'leaves')
+      && ((t.on as { readonly who?: string }).who ?? 'self') === 'self')) return null;
     return {
       statics: [{
         scope: 'self',

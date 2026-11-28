@@ -54537,6 +54537,55 @@ describe('a full stop in a card’s name (D1438)', () => {
   });
 });
 
+describe('undying and persist handed out by a static (D1439)', () => {
+  const card = (name: string, type: string, text: string) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: text });
+  const HAZE = card('Test Haze', 'Enchantment', 'Creatures you control have persist.');
+  const LORD = { ...card('Test Lord', 'Creature — Zombie', 'Other creatures you control get +1/+1 and have undying.'), power: '2', toughness: '2' };
+  const KILL = card('Test Kill', 'Instant', 'Destroy target creature.');
+  const CROW = { ...card('Test Crow', 'Artifact Creature — Scarecrow', 'Test Crow has persist as long as you control a black creature.'), colors: [], power: '2', toughness: '2' };
+  const ROWS = [HAZE, LORD, KILL];
+  const deck = customDeck({ id: 'd1439', name: 'Granted undying', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Grizzly Bears', count: 8 }, { name: 'Swamp', count: 46 }], data: ROWS as never[] });
+  const board = (mine: readonly string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1439', 1: 'd1439' }, deckSpecs: { d1439: deck.deck }, hands: { 0: ['Test Kill'] },
+    battlefield: { 0: [...mine], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const kill = (s: GameState, id: string): GameState => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Kill'), targets: [{ kind: 'card', id }] } as Action)), 30);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('persist: the Bears come back once with a -1/-1 counter, and not a second time', () => {
+    let s = board(['Test Haze', 'Grizzly Bears']);
+    s = kill(s, find(s, 0, 'battlefield', 'Grizzly Bears'));
+    const back = find(s, 0, 'battlefield', 'Grizzly Bears');
+    expect(s.instances[back]!.counters['-1/-1']).toBe(1);
+    s = apply(s, { type: 'card:move', by: 0, card: find(s, 0, 'library', 'Test Kill'), toZone: 'hand' } as Action);
+    s = kill(s, back);
+    expect(namesIn(s, 0, 'battlefield')).not.toContain('Grizzly Bears');
+    expect(namesIn(s, 0, 'graveyard')).toContain('Grizzly Bears');
+  });
+
+  it('a persist the card gives itself under a condition stays unread: it could never fire', () => {
+    for (const text of ['Test Crow has persist as long as you control a black creature.',
+      'Test Crow has "When this creature dies, draw a card." as long as you control a black creature.']) {
+      const read = compileCard({ ...CROW, oracle_text: text } as never);
+      expect(read.ok && read.unread.length === 0, text).toBe(false);
+    }
+  });
+
+  it('undying from the lord, on the others only: the Bears come back with a +1/+1 counter', () => {
+    let s = board(['Test Lord', 'Grizzly Bears']);
+    s = kill(s, find(s, 0, 'battlefield', 'Grizzly Bears'));
+    const back = find(s, 0, 'battlefield', 'Grizzly Bears');
+    expect(s.instances[back]!.counters['+1/+1']).toBe(1);
+    s = apply(s, { type: 'card:move', by: 0, card: find(s, 0, 'library', 'Test Kill'), toZone: 'hand' } as Action);
+    s = kill(s, find(s, 0, 'battlefield', 'Test Lord'));
+    expect(namesIn(s, 0, 'battlefield')).not.toContain('Test Lord');
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

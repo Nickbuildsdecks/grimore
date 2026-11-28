@@ -354,3 +354,4 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1435 pushed in 5dd9aa7. D1436 Lander, Mutagen, Junk and Shard tokens (NAMED_TOKENS, TOKEN_DEFS; compile.test pin moved Junk to Incubator).
 - D1436 pushed in febbd02. D1437 targeted explore and the Map token (explore reader target spec; two compile.test pins moved Map to Incubator).
 - D1437 pushed in dab63e2. D1438 full stops in card names (compileCard alias U+2024, restored on the result).
+- D1438 pushed in 45578a1. D1439 statics granting undying/persist (wardAsQuoted), self dies-grants refused (Expedition Diviner never fired). Sweep 116001 (D1438) running.
