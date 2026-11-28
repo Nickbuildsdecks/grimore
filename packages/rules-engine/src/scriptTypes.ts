@@ -4293,6 +4293,13 @@ export interface CardScript {
     readonly discard?: true;
     /** Jump-start's cost is the card's own mana cost (D908), read by `flashbackCostOf`. */
     readonly ownManaCost?: true;
+    /**
+     * A flashback paid partly in something besides mana (D1434): "Flashback—{1}{B}, Pay 3 life.",
+     * "Flashback—Sacrifice a creature.", "Flashback—{R}{R}, Sacrifice a Mountain." The mana part is
+     * `cost` (`{0}` when there is none); this is the rest, paid on the graveyard casting only, in
+     * the vocabulary of `kicker.additional`.
+     */
+    readonly additional?: NonNullable<NonNullable<CardScript['kicker']>['additional']>;
   };
   /**
    * Escape: cast this from your graveyard for a cost that is partly mana and partly cards

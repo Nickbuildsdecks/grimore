@@ -2652,9 +2652,11 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
       victims travel on the play, the way they already do for an activated ability's cost — the
       choice is part of casting it, not a question asked afterwards.
     */
+    // A flashback paid partly in a sacrifice or in life (D1434): only on the graveyard casting.
+    const flashbackExtra = flashback === true ? script?.flashback?.additional : undefined;
     const sacrificeAsked = script?.additionalCost !== undefined && 'sacrifice' in script.additionalCost
       ? script.additionalCost
-      : undefined;
+      : flashbackExtra !== undefined && 'sacrifice' in flashbackExtra ? flashbackExtra : undefined;
     let victims = sacrificeAsked === undefined
       ? []
       : sacrificeOptions(state, seat, id, sacrificeAsked);
@@ -2699,9 +2701,9 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
       ...(retrace && yardBy === undefined ? { retrace: true as const } : {}),
       ...(yardBy === undefined ? {} : { yardBy }),
     };
-    const lifeAsked = script?.additionalCost !== undefined && 'life' in script.additionalCost
+    const lifeAsked = (script?.additionalCost !== undefined && 'life' in script.additionalCost
       ? script.additionalCost.life
-      : 0;
+      : 0) + (flashbackExtra !== undefined && 'life' in flashbackExtra ? flashbackExtra.life : 0);
     if (!canPayLife(state, seat, lifeAsked)) {
       why(id, `it costs ${lifeAsked} life, and you do not have that to pay`);
       continue;

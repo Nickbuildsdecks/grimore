@@ -764,9 +764,12 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
   let sacrificedStats: SacrificedStats | null = null;
   // A kicker paid in a sacrifice or in life (D1103): an additional cost of the kicked cast only.
   const kickerExtra = action.kicked === true ? script?.kicker?.additional : undefined;
+  // And a flashback paid the same way (D1434): an additional cost of the graveyard casting only.
+  const flashbackExtra = flashback ? script?.flashback?.additional : undefined;
   const sacrificeAsked = script?.additionalCost !== undefined && 'sacrifice' in script.additionalCost
     ? script.additionalCost
-    : kickerExtra !== undefined && 'sacrifice' in kickerExtra ? kickerExtra : undefined;
+    : kickerExtra !== undefined && 'sacrifice' in kickerExtra ? kickerExtra
+      : flashbackExtra !== undefined && 'sacrifice' in flashbackExtra ? flashbackExtra : undefined;
   // "Pay X life" as an additional cost (D579): see `CardScript.additionalCost`.
   const lifeX = script?.additionalCost !== undefined && 'lifeX' in script.additionalCost;
   if (sacrificeAsked !== undefined) {
@@ -870,7 +873,8 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
   */
   const lifeForCost = (script?.additionalCost !== undefined && 'life' in script.additionalCost
     ? script.additionalCost.life
-    : 0) + (kickerExtra !== undefined && 'life' in kickerExtra ? kickerExtra.life : 0);
+    : 0) + (kickerExtra !== undefined && 'life' in kickerExtra ? kickerExtra.life : 0)
+    + (flashbackExtra !== undefined && 'life' in flashbackExtra ? flashbackExtra.life : 0);
   if (!canPayLife(state, action.by, lifeForCost)) {
     throw new EngineError('RULE_NOT_APPLICABLE', `you do not have ${lifeForCost} life to pay for ${characteristics.name}`);
   }

@@ -54249,6 +54249,92 @@ describe('Settle the Wreckage: the search counts what the exile took (D1433)', (
   });
 });
 
+describe('a flashback paid partly in life or a sacrifice (D1434)', () => {
+  const card = (name: string, text: string) => ({ name, type_line: 'Sorcery', mana_cost: '{1}', cmc: 1, colors: ['B'], layout: 'normal', oracle_text: text });
+  const RITE = card('Test Rite', 'Draw two cards.\nFlashback—{1}, Pay 3 life.');
+  const OFFER = card('Test Offer', 'Draw a card.\nFlashback—Sacrifice a creature.');
+  const PURGE = card('Test Purge', 'Draw a card.\nFlashback—{1}, Discard a card.');
+  const DART = card('Test Dart', 'Draw a card.\nFlashback\u2014Sacrifice a Swamp.');
+  const ROWS = [RITE, OFFER, PURGE, DART];
+  const deck = customDeck({ id: 'd1434', name: 'Costed flashback', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Grizzly Bears', count: 8 }, { name: 'Swamp', count: 42 }, { name: 'Island', count: 4 }], data: ROWS as never[] });
+  const board = (spell: string, mine: readonly string[], hand: readonly string[] = []): GameState => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1434', 1: 'd1434' }, deckSpecs: { d1434: deck.deck }, hands: { 0: [spell, ...hand] },
+      battlefield: { 0: ['Swamp', 'Swamp', ...mine], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = apply(s, { type: 'card:move', by: 0, card: find(s, 0, 'hand', spell), toZone: 'graveyard' } as Action);
+    return s;
+  };
+  const row = (s: GameState, spell: string) => legalActions(s, 0).plays.find((p) => p.card === find(s, 0, 'graveyard', spell) && p.flashback === true);
+
+  it('reads whole, and the costs it cannot pay stay unread', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    for (const t of ['Draw a card.\nFlashback—Sacrifice three creatures.', 'Draw a card.\nFlashback—Tap three untapped white creatures you control.']) {
+      const read = compileCard(card('Test Odd', t) as never);
+      expect(read.ok && read.unread.length === 0, t).toBe(false);
+    }
+  });
+
+  it('the life is paid on the graveyard casting, and the card is exiled', () => {
+    let s = board('Test Rite', []);
+    const id = find(s, 0, 'graveyard', 'Test Rite');
+    expect(row(s, 'Test Rite')?.manaCost).toBe('{1}');
+    const hand = ids(s, 0, 'hand').length;
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: id, flashback: true } as Action)), 20);
+    expect(life(s, 0)).toBe(17);
+    expect(ids(s, 0, 'hand').length).toBe(hand + 2);
+    expect(s.instances[id]!.zone).toBe('exile');
+  });
+
+  it('cast from the hand, it costs its printed cost and no life', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1434', 1: 'd1434' }, deckSpecs: { d1434: deck.deck }, hands: { 0: ['Test Rite'] },
+      battlefield: { 0: ['Swamp', 'Swamp'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Rite') } as Action)), 20);
+    expect(life(s, 0)).toBe(20);
+    expect(namesIn(s, 0, 'graveyard')).toContain('Test Rite');
+  });
+
+  it('not offered to a player who cannot pay the life', () => {
+    let s = board('Test Rite', []);
+    s = { ...s, seats: s.seats.map((seat) => (seat.index === 0 ? { ...seat, life: 3 } : seat)) };
+    expect(row(s, 'Test Rite')).toBeUndefined();
+  });
+
+  it('the sacrifice: not offered with no creature, and paid with one', () => {
+    expect(row(board('Test Offer', []), 'Test Offer')).toBeUndefined();
+    let s = board('Test Offer', ['Grizzly Bears']);
+    const id = find(s, 0, 'graveyard', 'Test Offer');
+    expect(row(s, 'Test Offer')).toBeDefined();
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: id, flashback: true, sacrifice: find(s, 0, 'battlefield', 'Grizzly Bears') } as Action)), 20);
+    expect(namesIn(s, 0, 'battlefield')).not.toContain('Grizzly Bears');
+    expect(namesIn(s, 0, 'graveyard')).toContain('Grizzly Bears');
+    expect(s.instances[id]!.zone).toBe('exile');
+  });
+
+  it('a basic land type: a Swamp is sacrificed, and nothing else may be', () => {
+    let s = board('Test Dart', ['Grizzly Bears', 'Island']);
+    const id = find(s, 0, 'graveyard', 'Test Dart');
+    for (const other of ['Grizzly Bears', 'Island']) {
+      expect(refusal(s, { type: 'auto:cast', by: 0, card: id, flashback: true, sacrifice: find(s, 0, 'battlefield', other) } as Action), other).toContain('cannot be sacrificed');
+    }
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: id, flashback: true, sacrifice: find(s, 0, 'battlefield', 'Swamp') } as Action)), 20);
+    expect(namesIn(s, 0, 'battlefield').filter((n) => n === 'Swamp')).toHaveLength(1);
+    expect(s.instances[id]!.zone).toBe('exile');
+  });
+
+  it('the discard rides jump-start’s: offered only with another card in hand', () => {
+    let s = board('Test Purge', []);
+    for (const id of ids(s, 0, 'hand')) s = apply(s, { type: 'card:move', by: 0, card: id, toZone: 'graveyard' } as Action);
+    expect(row(s, 'Test Purge')).toBeUndefined();
+    s = board('Test Purge', [], ['Swamp']);
+    expect(row(s, 'Test Purge')?.discardOptions).toHaveLength(ids(s, 0, 'hand').length);
+    expect(ids(s, 0, 'hand').length).toBeGreaterThan(0);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

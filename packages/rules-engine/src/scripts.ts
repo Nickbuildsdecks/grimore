@@ -12382,6 +12382,22 @@ export function keywordScriptFor(line: string, name: string): Partial<CardScript
     So each reads as the declaration *and* what it declares, the way `echo` does below. The pair is
     what the card is; either half alone is a card that does less than it reads.
   */
+  /*
+    A flashback paid partly in something besides mana (D1434): "Flashback—{1}{B}, Pay 3 life.",
+    "Flashback—Sacrifice a creature.", "Flashback—{3}{R}, Discard a card." D1103's costed kicker,
+    for the graveyard casting: the mana part is the flashback cost (`{0}` with none) and the rest is
+    read by `additionalCostFromLine`, so it eats what an additional cost can — a sacrifice or a
+    life payment rides as `additional`, a discard as jump-start's `discard`, and anything else
+    ("Sacrifice three creatures", "Tap three untapped white creatures you control") stays unread.
+  */
+  const costedFlashback = /^flashback\s*[—–-]\s*(?:((?:\{[^}]+\})+),\s*)?([^{].*?)\.?$/i.exec(text);
+  if (costedFlashback !== null) {
+    const words = costedFlashback[2]!;
+    const mana = costedFlashback[1] ?? '{0}';
+    const extra = additionalCostFromLine(`As an additional cost to cast this spell, ${words[0]!.toLowerCase()}${words.slice(1)}.`)?.additionalCost;
+    if (extra !== undefined && 'discard' in extra) return { flashback: { cost: mana, discard: true } };
+    if (extra !== undefined && ('sacrifice' in extra || 'life' in extra)) return { flashback: { cost: mana, additional: extra } };
+  }
   const alternative =
     /^(flashback|madness|miracle|foretell|spectacle|surge|prowl|freerunning|buyback|dash|ninjutsu|commander ninjutsu)\s+((?:\{[^}]*\})+)$/i
       .exec(text);
@@ -41377,6 +41393,9 @@ function additionalCostFromLine(line: string): Partial<CardScript> | null {
   if (typed !== null && isCreatureType(typed[1]!)) {
     return { additionalCost: { sacrifice: 'creature', sacrificeSubtypes: [typed[1]!] } };
   }
+  // A basic land type (D1434): Lava Dart's "Flashback—Sacrifice a Mountain".
+  const basic = /^sacrifice an? (Plains|Island|Swamp|Mountain|Forest)$/.exec(cost);
+  if (basic !== null) return { additionalCost: { sacrifice: 'land', sacrificeSubtypes: [basic[1]!] } };
   if (/^discard a card$/i.test(cost)) return { additionalCost: { discard: true } };
   // "Exile a creature card from your graveyard" (D967): D613's ability cost, on a spell.
   const exiles = /^exile (an?|one|two|three|four|five) (?:(.+?) )?cards? from your graveyard$/i.exec(cost);
