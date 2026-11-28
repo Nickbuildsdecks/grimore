@@ -53716,3 +53716,59 @@ Faults injected by hand: 5, all caught, each restored from a snapshot.
 The scripts, compile, pin, automation, playout and mana tests: 7169 of 7169 pass. Test typecheck clean.
 
 Coverage: 18,114 of 31,900 cards (+3 over D1439's 18,111), 41,496 of 59,888 lines (+4).
+
+## D1441 — how many times this ability has resolved this turn
+
+"Landfall — Whenever a land you control enters, Tannuk deals 1 damage to each opponent. If this is
+the second time this ability has resolved this turn, draw a card." This is 24 legal lines, one line
+short each, in three shapes:
+- the second-time bonus (Tannuk, Captain Burnham, Jake Sisko, South Pole Voyager);
+- the third-time bonus on an activated ability (Inner-Flame Igniter, Soulbright Seeker);
+- the ladder "you gain 4 life if this is the first time … If it's the second time, … If it's the
+  third time, …" (Omnath, Locus of Creation; Vito, Fanatic of Aclazotz; Belladonna Took).
+
+**One clause, cut at ";".** The normaliser holds each "If this is the Nth time …" / "If it's the
+Nth time, …" / "Then … if this is the Nth time …" sentence to the one before it.
+- The parts before the first condition are the ability's unconditional effect, composed as
+  printed.
+- Each conditional part is read on its own, and done only on the resolution its ordinal names.
+
+**The count** is kept on the source as a once-each-turn record is: `abilityUsedTurn` and
+`abilityUseCount`, under a key made of the clause.
+- It is bumped as the ability resolves, before anything else the ability does.
+- It starts again in a new turn.
+- It starts again on a new object, since a blink is a new id (CR 400.7).
+
+**Refused:**
+- A conditional part that targets or asks, because its question would be asked on every
+  resolution.
+- A condition the ladder can't place: "the first or second time … Otherwise" (Rose Room
+  Treasurer).
+- Anything printed after a conditional part.
+
+Read whole now: Belladonna Took, Harvestrite Host, Inner-Flame Igniter, Jake Sisko, Ms.
+Bumbleflower, Soulbright Seeker, South Pole Voyager, Tannuk, Teething Wurmlet, Venom Connoisseur,
+Vito. Omnath's ladder reads; its third rung ("each opponent and each planeswalker you don't
+control") is a damage destination that has no reader yet.
+
+**Tests.** 4 engine tests:
+- The fixtures read whole.
+- An activated ability with a bonus on the second resolution (a draw) and the third (5 life),
+  used four times. The fourth resolution is unconditional again.
+- A ladder with nothing unconditional, and the count starting again next turn.
+- Landfall: the second land in a turn draws, and each land deals its damage.
+
+Faults injected by hand: 5, all caught, each restored from a snapshot.
+- The count never reset by turn: caught.
+- The count not bumped: caught (3 tests).
+- An off-by-one ordinal: caught (2 tests).
+- The normaliser glue removed: caught (3 tests).
+- The unconditional effect skipped: caught (2 tests).
+
+**A bug found on the way.** The first draft recursed without end on "the first or second time":
+the piece fell into the unconditional part, which was read by this reader again. Such a piece now
+refuses the line.
+
+The scripts, compile, pin, automation, playout and mana tests: 7173 of 7173 pass. Test typecheck clean.
+
+Coverage: 18,125 of 31,900 cards (+11 over D1440's 18,114), 41,508 of 59,888 lines (+12).
