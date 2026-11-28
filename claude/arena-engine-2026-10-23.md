@@ -53197,3 +53197,49 @@ Faults injected by hand: 3, all caught, each restored from a snapshot.
 The scripts, compile, pin, automation, playout and mana tests: 7123 of 7123 pass. Test typecheck clean.
 
 Coverage: 18,045 of 31,900 cards (+3 over D1428's 18,042), 41,397 of 59,888 lines (+3).
+
+## D1430 — Replenish: enchantment cards back, the Auras attached as they arrive
+
+"Return all enchantment cards from your graveyard to the battlefield." Replenish is on the third
+staples list. D804's mass return left enchantment and permanent cards unread, because an Aura must
+be attached to something as it enters.
+
+**An Aura put onto the battlefield without being cast** (`putAuraOntoBattlefield`, CR 303.4f-g):
+its controller chooses what it enchants as it arrives, from what it may legally enchant
+(`isLegalAttachment`). With nothing legal it stays in the graveyard. What it grants is installed
+as an Aura spell's is, through the install step `createAttachedToken` now shares
+(`installAuraEffect`).
+
+**The choice is the engine's, a stated deviation**, as the legend rule's is. A mass return can't
+ask one question per Aura, because how many there are isn't known until it resolves. The rule:
+- A helpful Aura (its enchant target is `friendly`) goes on its controller's own strongest legal
+  creature.
+- A harmful one goes on an opponent's.
+- Failing either, it goes on any legal permanent.
+
+**The Auras arrive first**, attached to what is already there. An Aura entering beside other
+permanents can't be attached to one of them, since they all arrive at the same time. The other
+cards follow.
+
+Read whole now: Replenish. Brilliant Restoration and Open the Vaults ("artifact and enchantment
+cards") and Second Sunrise read further wording.
+
+**A pin moved.** D804's test held the enchantment return unread because an Aura would need a host.
+It reads now, deliberately, and the test says so.
+
+**Tests.** 3 engine tests:
+- The fixtures read whole.
+- A +2/+2 Aura lands on my Bears (5/5 with the returned anthem), a "can't attack or block" Aura on
+  the opponent's, and a plain enchantment comes back.
+- With no creature anywhere, the Aura stays in the graveyard and the plain enchantment returns.
+
+Faults injected by hand: 3, of which 2 caught, each restored from a backup.
+- The side preference ignored: caught.
+- The grant never installed: caught.
+- An Aura with no host put onto the battlefield anyway: **not caught**. The state-based check for
+  an Aura attached to nothing (CR 704.5m) puts it straight back in the graveyard, so the end state
+  is the same.
+
+The scripts, compile, pin, automation, playout and mana tests: 7126 of 7126 pass. Test typecheck clean.
+
+Coverage: 18,047 of 31,900 cards (+2 over D1429's 18,045), 41,400 of 59,888 lines (+3).
