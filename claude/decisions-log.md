@@ -70953,3 +70953,44 @@ Faults injected by hand: 6, all caught, each restored from a snapshot.
 The scripts, compile, pin, automation, playout and mana tests: 7151 of 7151 pass. Test typecheck clean.
 
 Coverage: 18,074 of 31,900 cards (+4 over D1434's 18,070), 41,440 of 59,888 lines (+8).
+
+## D1436 — Lander, Mutagen, Junk and Shard tokens
+
+"Create a Lander token" (21 legal cards), "a Mutagen token" (19), "a Junk token" (15), "a Shard
+token" (2). The named-token table held Treasure, Clue, Food, Blood, Powerstone and Gold, so each
+of these lines was unread.
+
+**On D582's terms.** Each definition's text is the reminder its makers print, character for
+character, and each reads whole through the compiler, so the printed text is the whole token:
+- Lander: "{2}, {T}, Sacrifice this token: Search your library for a basic land card, put it onto
+  the battlefield tapped, then shuffle."
+- Mutagen: "{1}, {T}, Sacrifice this token: Put a +1/+1 counter on target creature. Activate only
+  as a sorcery."
+- Junk: "{T}, Sacrifice this token: Exile the top card of your library. You may play that card
+  this turn. Activate only as a sorcery."
+- Shard (an enchantment): "{2}, Sacrifice this token: Scry 1, then draw a card."
+
+All four are in `NAMED_TOKENS` and `TOKEN_DEFS`. **Map is not here**: its "Target creature you
+control explores" has no reader yet.
+
+28 of the 57 legal cards that make one of these now read whole.
+
+**Tests.** 3 engine tests:
+- The makers read whole, and each token's own text reads whole.
+- Two Landers are made, and one cracked fetches a basic land tapped.
+- A Mutagen puts its counter on a creature.
+
+Faults injected by hand: 4, all caught, each restored from a snapshot.
+- Lander taken out of the table: caught (2 tests).
+- Mutagen's text changed to a draw: caught.
+- Lander's land arriving untapped: caught, once the test looked at the fetched land and not the
+  lands tapped to pay for it.
+- Lander taken out of `TOKEN_DEFS`: caught.
+
+**A pin moved.** compile.test.ts held a Junk token unread, as a predefined token with no
+definition. Junk has one now, so Incubator (a transforming artifact the engine has not written)
+takes its place beside Map.
+
+The scripts, compile, pin, automation, playout and mana tests: 7154 of 7154 pass. Test typecheck clean.
+
+Coverage: 18,102 of 31,900 cards (+28 over D1435's 18,074), 41,480 of 59,888 lines (+40).
