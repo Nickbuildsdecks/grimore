@@ -1547,6 +1547,38 @@ export const GOLD_TOKEN: CardDef = {
   oracleText: 'Sacrifice this token: Add one mana of any color.', colors: [],
 };
 
+/*
+  Lander, Mutagen, Junk and Shard (D1436), on D582's terms: each text is the reminder its makers
+  print, character for character, and each reads whole through the compiler, so the printed text is
+  the whole of the token. 21 legal cards make a Lander, 19 a Mutagen, 15 a Junk, 2 a Shard.
+
+      Lander   (It's an artifact with "{2}, {T}, Sacrifice this token: Search your library for a
+               basic land card, put it onto the battlefield tapped, then shuffle.")
+      Mutagen  (It's an artifact with "{1}, {T}, Sacrifice this token: Put a +1/+1 counter on
+               target creature. Activate only as a sorcery.")
+      Junk     (It's an artifact with "{T}, Sacrifice this token: Exile the top card of your
+               library. You may play that card this turn. Activate only as a sorcery.")
+      Shard    (They're enchantments with "{2}, Sacrifice this token: Scry 1, then draw a card.")
+
+  Map is not here: its "Target creature you control explores" has no reader yet.
+*/
+export const LANDER_TOKEN: CardDef = {
+  name: 'Lander', typeLine: 'Token Artifact — Lander', manaCost: '', cmc: 0,
+  oracleText: '{2}, {T}, Sacrifice this token: Search your library for a basic land card, put it onto the battlefield tapped, then shuffle.', colors: [],
+};
+export const MUTAGEN_TOKEN: CardDef = {
+  name: 'Mutagen', typeLine: 'Token Artifact — Mutagen', manaCost: '', cmc: 0,
+  oracleText: '{1}, {T}, Sacrifice this token: Put a +1/+1 counter on target creature. Activate only as a sorcery.', colors: [],
+};
+export const JUNK_TOKEN: CardDef = {
+  name: 'Junk', typeLine: 'Token Artifact — Junk', manaCost: '', cmc: 0,
+  oracleText: '{T}, Sacrifice this token: Exile the top card of your library. You may play that card this turn. Activate only as a sorcery.', colors: [],
+};
+export const SHARD_TOKEN: CardDef = {
+  name: 'Shard', typeLine: 'Token Enchantment — Shard', manaCost: '', cmc: 0,
+  oracleText: '{2}, Sacrifice this token: Scry 1, then draw a card.', colors: [],
+};
+
 export const BLOOD_TOKEN: CardDef = {
   name: 'Blood', typeLine: 'Token Artifact — Blood', manaCost: '', cmc: 0,
   oracleText: '{1}, {T}, Discard a card, Sacrifice this token: Draw a card.', colors: [],
@@ -8921,6 +8953,8 @@ export const TOKEN_DEFS: readonly CardDef[] = [
   FOOD_TOKEN, BLOOD_TOKEN,
   // And Powerstone (D740), and Gold (D765).
   POWERSTONE_TOKEN, GOLD_TOKEN,
+  // And the four D1436 added.
+  LANDER_TOKEN, MUTAGEN_TOKEN, JUNK_TOKEN, SHARD_TOKEN,
 ];
 
 /*
@@ -24040,6 +24074,11 @@ const NAMED_TOKENS: Readonly<Record<string, CardDef>> = {
   Blood: BLOOD_TOKEN,
   Powerstone: POWERSTONE_TOKEN,
   Gold: GOLD_TOKEN,
+  // D1436.
+  Lander: LANDER_TOKEN,
+  Mutagen: MUTAGEN_TOKEN,
+  Junk: JUNK_TOKEN,
+  Shard: SHARD_TOKEN,
 };
 
 function namedTokenFrom(body: string): { token: CardDef; printed: string } | null {

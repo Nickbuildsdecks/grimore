@@ -351,3 +351,4 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1432 pushed in 7e75f7f. D1433 Settle the Wreckage (beforeDecisions exile, GameState.countedThisWay, DecisionSpecOf search sized by it; shuffle absorbed in the glue).
 - D1433 pushed in b67e391. D1434 costed flashback (flashback.additional sacrifice/life, discard via jump-start's flag; basic land type sacrifice in additionalCostFromLine).
 - D1434 pushed in fd3033b. D1435 costed buyback (buyback.additional sacrifice/life; row and cast as kicker's). Sweep 115001 (D1434) running.
+- D1435 pushed in 5dd9aa7. D1436 Lander, Mutagen, Junk and Shard tokens (NAMED_TOKENS, TOKEN_DEFS; compile.test pin moved Junk to Incubator).

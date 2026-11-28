@@ -54383,6 +54383,63 @@ describe('a buyback paid in a sacrifice or in life (D1435)', () => {
   });
 });
 
+describe('Lander, Mutagen, Junk and Shard tokens (D1436)', () => {
+  const card = (name: string, text: string) => ({ name, type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: text });
+  const MAKER = card('Test Maker', 'Create a Lander token, a Mutagen token, a Junk token, and a Shard token.');
+  const LANDERS = card('Test Landers', 'Create two Lander tokens.');
+  const MUTA = card('Test Muta', 'Create a Mutagen token.');
+  const ROWS = [LANDERS, MUTA];
+  const deck = customDeck({ id: 'd1436', name: 'Named tokens', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Grizzly Bears', count: 8 }, { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  const board = (spell: string, mine: readonly string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1436', 1: 'd1436' }, deckSpecs: { d1436: deck.deck }, hands: { 0: [spell] },
+    battlefield: { 0: [...mine], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+
+  it('reads whole, and each token’s own text reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    for (const name of ['Lander', 'Mutagen', 'Junk', 'Shard']) {
+      const def = TOKEN_DEFS.find((d) => d.name === name)!;
+      expect(compileCard({ name: def.name, type_line: def.typeLine, mana_cost: '', cmc: 0, colors: [], layout: 'normal', oracle_text: def.oracleText } as never), name)
+        .toMatchObject({ ok: true, unread: [] });
+    }
+    expect(compileCard(MAKER as never).ok).toBe(true);
+  });
+
+  it('two Landers; one cracked fetches a basic land tapped', () => {
+    let s = board('Test Landers', ['Forest', 'Forest']);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Landers') } as Action)), 20);
+    const landers = Object.values(s.instances).filter((i) => i.zone === 'battlefield' && s.cardDefs[i.defKey]?.name === 'Lander');
+    expect(landers).toHaveLength(2);
+    expect(s.cardDefs[landers[0]!.defKey]?.typeLine).toBe('Token Artifact — Lander');
+    const forests = namesIn(s, 0, 'battlefield').filter((n) => n === 'Forest').length;
+    const before = new Set(Object.values(s.instances).filter((i) => i.zone === 'battlefield').map((i) => i.id));
+    const play = legalActions(s, 0).plays.find((p) => p.card === landers[0]!.id && p.kind === 'activate');
+    expect(play).toBeDefined();
+    s = apply(s, { type: 'auto:activate', by: 0, card: landers[0]!.id, abilityIndex: play!.abilityIndex } as Action);
+    s = passBoth(s);
+    if (s.pendingDecision !== null) {
+      const land = s.pendingDecision.candidates.find((id) => s.cardDefs[s.instances[id]!.defKey]?.name === 'Forest')!;
+      s = apply(s, { type: 'auto:decide', by: 0, cards: [land] } as Action);
+    }
+    s = drain(s, 20);
+    expect(namesIn(s, 0, 'battlefield').filter((n) => n === 'Forest').length).toBe(forests + 1);
+    const fetched = Object.values(s.instances).filter((i) => i.zone === 'battlefield' && !before.has(i.id) && s.cardDefs[i.defKey]?.name === 'Forest');
+    expect(fetched.map((i) => i.tapped)).toEqual([true]);
+    expect(Object.values(s.instances).filter((i) => i.zone === 'battlefield' && s.cardDefs[i.defKey]?.name === 'Lander')).toHaveLength(1);
+  });
+
+  it('a Mutagen puts its counter on a creature, as a sorcery', () => {
+    let s = board('Test Muta', ['Forest', 'Grizzly Bears']);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Muta') } as Action)), 20);
+    const muta = Object.values(s.instances).find((i) => i.zone === 'battlefield' && s.cardDefs[i.defKey]?.name === 'Mutagen')!;
+    const bears = find(s, 0, 'battlefield', 'Grizzly Bears');
+    const play = legalActions(s, 0).plays.find((p) => p.card === muta.id && p.kind === 'activate');
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: muta.id, abilityIndex: play!.abilityIndex, targets: [{ kind: 'card', id: bears }] } as Action)), 20);
+    expect(s.instances[bears]!.counters['+1/+1']).toBe(1);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
