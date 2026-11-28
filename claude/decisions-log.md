@@ -70862,3 +70862,54 @@ Faults injected by hand: 6, of which 5 caught, each restored from a snapshot.
 The scripts, compile, pin, automation, playout and mana tests: 7140 of 7140 pass. Test typecheck clean.
 
 Coverage: 18,065 of 31,900 cards (+1 over D1432's 18,064), 41,419 of 59,888 lines (+1).
+
+## D1434 — a flashback paid partly in life, a sacrifice or a discard
+
+"Flashback—{1}{U}, Pay 3 life." (Deep Analysis), "Flashback—Sacrifice a Mountain." (Lava Dart),
+"Flashback—{R}{R}, Discard a card." Flashback read only a mana cost. A costed flashback line was
+unread, so the card could be cast from the hand but not from the graveyard.
+
+**D1103's costed kicker, for the graveyard casting.** The mana part is the flashback cost (`{0}`
+when there is none). The rest is read by `additionalCostFromLine`, so a flashback can take exactly
+what an additional cost can:
+- A sacrifice or a life payment rides as the new `flashback.additional`, in `kicker.additional`'s
+  vocabulary.
+- A discard rides as jump-start's `flashback.discard` (D908).
+- Anything else stays unread: "Sacrifice three creatures" (Dread Return), "Tap three untapped
+  white creatures you control", "Discard X cards", "Sacrifice X Mountains".
+
+**Paid only on the graveyard casting**, at the two places that pay the spell's additional cost and
+the kicker's:
+- `legalActions` doesn't offer the flashback row when the extra cost can't be paid (no creature
+  to sacrifice, or not enough life), by CR 601.2h.
+- `auto:cast` checks the sacrifice and pays the life.
+- The hand casting pays its printed cost and nothing more.
+
+**A basic land type as a sacrifice.** `additionalCostFromLine` now reads "sacrifice a Plains /
+Island / Swamp / Mountain / Forest" as a land narrowed by subtype, the way "sacrifice a Goblin"
+narrows a creature.
+
+Read whole now: Deep Analysis, Lava Dart, Acorn Harvest, Crippling Fatigue and Flash of Defiance.
+
+**Tests.** 7 engine tests:
+- The fixtures read whole, and two costs it can't pay stay unread.
+- The life is paid on the graveyard casting, and the card is exiled.
+- Cast from the hand, it costs no life.
+- It isn't offered at 3 life.
+- The sacrifice: not offered with no creature, and paid with one.
+- A Swamp may be sacrificed, but a creature or an Island may not.
+- The discard is offered only with another card in hand.
+
+Faults injected by hand: 7, all caught, each restored from a snapshot.
+- The offer ignoring the flashback's life: caught.
+- The cast not paying it: caught.
+- The offer ignoring the flashback's sacrifice: caught.
+- The cast not asking for it: caught (2 tests).
+- The extra cost charged on the hand casting too: caught (2 tests), once the hand-cast test was
+  added.
+- The basic-land subtype dropped: caught, once an Island was on the board.
+- The discard dropped: caught.
+
+The scripts, compile, pin, automation, playout and mana tests: 7147 of 7147 pass. Test typecheck clean.
+
+Coverage: 18,070 of 31,900 cards (+5 over D1433's 18,065), 41,432 of 59,888 lines (+13).
