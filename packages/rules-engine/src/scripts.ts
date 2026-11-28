@@ -33261,6 +33261,72 @@ function readEffectCore(
     any of its own.
   */
   /*
+    **How many times this ability has resolved this turn** (D1441): "Landfall — Whenever a land you
+    control enters, Tannuk deals 1 damage to each opponent. If this is the second time this ability
+    has resolved this turn, draw a card." (Tannuk, Captain Burnham, Jake Sisko), "{2}{R}: Creatures
+    you control get +1/+0 until end of turn. If this is the third time this ability has resolved
+    this turn, creatures you control gain first strike until end of turn." (Inner-Flame Igniter),
+    and the ladder "you gain 4 life if this is the first time this ability has resolved this turn.
+    If it's the second time, add {R}{G}{W}{U}. If it's the third time, …" (Omnath, Vito).
+
+    The normaliser holds the sentences together as one clause, cut at ";". The parts before the
+    first condition are the ability's unconditional effect, composed as printed; each conditional
+    part is read on its own and done only on the resolution its ordinal names. The count is kept on
+    the source as a once-each-turn record is (`abilityUsedTurn` and `abilityUseCount`, under a key
+    made of the clause), bumped as the ability resolves, before anything else it does. A new object
+    after a blink is a new id, so its count starts again (CR 400.7). A conditional part may not
+    target or ask, because its question would be asked on every resolution.
+  */
+  if (/time this ability has resolved this turn/i.test(clause)) {
+    const ORD: Readonly<Record<string, number>> = { first: 1, second: 2, third: 3 };
+    const pieces = clause.trim().replace(/\.$/, '').split(/;\s*/);
+    const plainParts: string[] = [];
+    const ladder: { readonly at: number; readonly text: string }[] = [];
+    let ok = true;
+    for (const piece of pieces) {
+      const lead = /^(?:then )?if (?:this is|it's) the (first|second|third) time(?: this ability has resolved this turn)?, (.+)$/i.exec(piece);
+      const tail = lead !== null ? null : /^(?:then )?(.+?) if this is the (first|second|third) time this ability has resolved this turn$/i.exec(piece);
+      if (lead !== null) ladder.push({ at: ORD[lead[1]!.toLowerCase()]!, text: lead[2]! });
+      else if (tail !== null) ladder.push({ at: ORD[tail[2]!.toLowerCase()]!, text: tail[1]! });
+      // A condition this ladder can't place ("the first or second time"), or a part after one, refuses.
+      else if (ladder.length === 0 && !/time this ability has resolved this turn/i.test(piece)) plainParts.push(piece);
+      else ok = false;
+    }
+    const base = !ok || plainParts.length === 0 ? null : composeEffects(plainParts, name, where);
+    const steps = ladder.map((step) => ({ at: step.at, read: readEffect(step.text, name, where) }));
+    const plainStep = (r: ReadEffect | null): r is ReadEffect => r !== null && (r.targets ?? []).length === 0
+      && (r.decisions ?? []).length === 0 && r.beforeDecisions === undefined && r.reflexive === undefined;
+    if (ok && ladder.length > 0 && (plainParts.length === 0 || (base !== null && base.beforeDecisions === undefined && base.reflexive === undefined))
+      && steps.every((step) => plainStep(step.read))) {
+      const key = `resolved:${clause.trim()}`;
+      const bump = (c: EffectContext): { readonly state: GameState; readonly n: number } => {
+        const inst = c.state.instances[c.source];
+        if (inst === undefined) return { state: c.state, n: 1 };
+        const n = (inst.abilityUsedTurn?.[key] === c.state.turn ? inst.abilityUseCount?.[key] ?? 1 : 0) + 1;
+        return {
+          n,
+          state: withInstance(c.state, c.source, {
+            abilityUsedTurn: { ...inst.abilityUsedTurn, [key]: c.state.turn },
+            abilityUseCount: { ...inst.abilityUseCount, [key]: n },
+          }),
+        };
+      };
+      return {
+        ...(base?.targets === undefined ? {} : { targets: base.targets }),
+        ...(base?.decisions === undefined ? {} : { decisions: base.decisions }),
+        ...(base?.spellFlags === undefined ? {} : { spellFlags: base.spellFlags }),
+        effect: (c) => {
+          const counted = bump(c);
+          let state = base === null ? counted.state : (base.immediate ?? base.effect)({ ...c, state: counted.state });
+          for (const step of steps) {
+            if (step.at === counted.n) state = step.read!.effect({ ...c, state });
+          }
+          return state;
+        },
+      };
+    }
+  }
+  /*
     Settle the Wreckage (D1433): "Exile all attacking creatures target player controls. That player
     may search their library for that many basic land cards, put those cards onto the battlefield
     tapped, then shuffle." The search is D647's "target player may search …" with its size taken
@@ -33770,6 +33836,10 @@ function clausesOf(line: string): readonly string[] {
     .replace(/(pay (?:\{[^}]+\})+)\.\s+If you don't, you lose the game/gi, '$1 or lose the game')
     // Chaos Warp (D684): the reveal is the owner's, of the library just shuffled.
     .replace(/(shuffles it into their library),\s+then reveals the top card of their library\.\s+If it's a permanent card, they put it onto the battlefield/gi, '$1\u0008')
+    // D1441: "If this is the second time this ability has resolved this turn, …", and the ladder's
+    // "If it's the third time, …", held to the sentence before them as one clause.
+    .replace(/\.\s+((?:Then )?[Ii]f (?:this is|it's) the (?:first|second|third) time(?: this ability has resolved this turn)?,[^.;]*)/g, '\u0007$1')
+    .replace(/\.\s+(Then [^.;]*? if this is the (?:first|second|third) time this ability has resolved this turn)/g, '\u0007$1')
     // Settle the Wreckage (D1433): the search counts what the exile took. Its ", then shuffle" is
     // absorbed here, because the search shuffles as it ends (see the bare `shuffle` clause).
     .replace(/(exile all [^.;]+ target (?:player|opponent) controls)\.\s+(That player may search their library for that many basic land cards, put those cards onto the battlefield tapped), then shuffle/gi, '$1\u0007$2')

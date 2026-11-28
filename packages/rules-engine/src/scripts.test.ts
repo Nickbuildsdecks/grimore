@@ -54639,6 +54639,60 @@ describe('last known information for a permanent that leaves (D1440)', () => {
   });
 });
 
+describe('how many times this ability has resolved this turn (D1441)', () => {
+  const card = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: text, ...extra });
+  const ENGINE = card('Test Engine', 'Artifact', '{0}: You gain 1 life. If this is the second time this ability has resolved this turn, draw a card. If it’s the third time, you gain 5 life.');
+  const LADDER = card('Test Ladder', 'Artifact', '{0}: You gain 4 life if this is the first time this ability has resolved this turn. If it’s the second time, draw a card.');
+  const LANDER = card('Test Tannuk', 'Creature — Kobold', 'Landfall — Whenever a land you control enters, Test Tannuk deals 1 damage to each opponent. If this is the second time this ability has resolved this turn, draw a card.', { power: '2', toughness: '2' });
+  const ROWS = [ENGINE, LADDER, LANDER];
+  const deck = customDeck({ id: 'd1441', name: 'Resolved', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 54 }], data: ROWS as never[] });
+  const board = (mine: readonly string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1441', 1: 'd1441' }, deckSpecs: { d1441: deck.deck }, hands: { 0: [] },
+    battlefield: { 0: [...mine], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const use = (s: GameState, name: string): GameState => drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', name), abilityIndex: 0 } as Action)), 20);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the first resolution gains 1, the second gains 1 and draws, the third gains 1 and 5, the fourth gains 1', () => {
+    let s = board(['Test Engine']);
+    const hand = ids(s, 0, 'hand').length;
+    s = use(s, 'Test Engine');
+    expect([life(s, 0), ids(s, 0, 'hand').length]).toEqual([21, hand]);
+    s = use(s, 'Test Engine');
+    expect([life(s, 0), ids(s, 0, 'hand').length]).toEqual([22, hand + 1]);
+    s = use(s, 'Test Engine');
+    expect([life(s, 0), ids(s, 0, 'hand').length]).toEqual([28, hand + 1]);
+    s = use(s, 'Test Engine');
+    expect([life(s, 0), ids(s, 0, 'hand').length]).toEqual([29, hand + 1]);
+  });
+
+  it('the ladder with nothing unconditional, and the count starts again next turn', () => {
+    let s = board(['Test Ladder']);
+    const hand = ids(s, 0, 'hand').length;
+    s = use(s, 'Test Ladder');
+    s = use(s, 'Test Ladder');
+    expect([life(s, 0), ids(s, 0, 'hand').length]).toEqual([24, hand + 1]);
+    s = advanceTo(nextTurn(nextTurn(s)), 'precombat-main');
+    s = use(s, 'Test Ladder');
+    expect(life(s, 0)).toBe(28);
+  });
+
+  it('landfall: the second land in a turn draws', () => {
+    let s = board(['Test Tannuk']);
+    const hand = ids(s, 0, 'hand').length;
+    // Two lands at once, so both triggers resolve in the main phase, one after the other.
+    for (const _ of [1, 2]) s = apply(s, { type: 'card:move', by: 0, card: find(s, 0, 'library', 'Forest'), toZone: 'battlefield' } as Action);
+    s = drain(passBoth(s), 20);
+    while (s.stackOrder.length > 0) s = drain(passBoth(s), 20);
+    expect(life(s, 1)).toBe(18);
+    expect(ids(s, 0, 'hand').length).toBe(hand + 1);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
