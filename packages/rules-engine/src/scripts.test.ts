@@ -54693,6 +54693,54 @@ describe('how many times this ability has resolved this turn (D1441)', () => {
   });
 });
 
+describe('damage to each opponent and each of a scope, and to more than one scope (D1442)', () => {
+  const card = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: text, ...extra });
+  const BLAST = card('Test Blast', 'Sorcery', 'Test Blast deals 2 damage to each opponent and each creature they control.');
+  const ARC = card('Test Arc', 'Sorcery', 'Test Arc deals 2 damage to each creature and each planeswalker.');
+  const GALE = card('Test Gale', 'Sorcery', 'Test Gale deals 2 damage to each creature with flying your opponents control.');
+  const BIRD = card('Test Bird', 'Creature — Bird', 'Flying', { power: '1', toughness: '1', colors: ['W'] });
+  const WALKER = card('Test Walker', 'Legendary Planeswalker — Testa', '+1: You gain 1 life.', { loyalty: '5', colors: ['W'] });
+  const ROWS = [BLAST, ARC, GALE, BIRD, WALKER];
+  const deck = customDeck({ id: 'd1442', name: 'Sweeps', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Grizzly Bears', count: 8 }, { name: 'Mountain', count: 44 }], data: ROWS as never[] });
+  const cast = (spell: string, mine: readonly string[], theirs: readonly string[]): GameState => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd1442', 1: 'd1442' }, deckSpecs: { d1442: deck.deck }, hands: { 0: [spell] },
+      battlefield: { 0: [...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    return drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell) } as Action)), 20);
+  };
+
+  it('reads whole, and Omnath’s third rung reads', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const rung = compileCard(card('Test Rung', 'Sorcery', "Test Rung deals 4 damage to each opponent and each planeswalker you don't control.") as never);
+    expect(rung).toMatchObject({ ok: true, unread: [] });
+    const defending = compileCard(card('Test Odd', 'Sorcery', 'Test Odd deals 2 damage to each creature defending player controls.') as never);
+    expect(defending.ok && defending.unread.length === 0).toBe(false);
+  });
+
+  it('each opponent and each creature they control: theirs and them, not mine and not me', () => {
+    const s = cast('Test Blast', ['Grizzly Bears'], ['Grizzly Bears']);
+    expect([life(s, 0), life(s, 1)]).toEqual([20, 18]);
+    expect(namesIn(s, 1, 'battlefield')).not.toContain('Grizzly Bears');
+    expect(namesIn(s, 0, 'battlefield')).toContain('Grizzly Bears');
+  });
+
+  it('each creature and each planeswalker: every creature on both sides, and no player', () => {
+    const s = cast('Test Arc', ['Grizzly Bears'], ['Grizzly Bears', 'Test Walker']);
+    expect([life(s, 0), life(s, 1)]).toEqual([20, 20]);
+    expect(s.instances[find(s, 1, 'battlefield', 'Test Walker')]!.counters.loyalty).toBe(3);
+    expect([...namesIn(s, 0, 'battlefield'), ...namesIn(s, 1, 'battlefield')]).not.toContain('Grizzly Bears');
+  });
+
+  it('each creature with flying your opponents control: their flier only', () => {
+    const s = cast('Test Gale', ['Test Bird'], ['Test Bird', 'Grizzly Bears']);
+    expect(namesIn(s, 1, 'battlefield')).not.toContain('Test Bird');
+    expect(namesIn(s, 1, 'battlefield')).toContain('Grizzly Bears');
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test Bird');
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

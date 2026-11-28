@@ -27919,11 +27919,34 @@ function sweepDestination(
       and so does one that names nothing damage can be dealt to (CR 120.3): "each artifact" would
       read as a scope and deal nothing.
     */
-    const wider = /^each (.+?)( and each (?:player|opponent))?$/i.exec(where.trim());
-    const scope = wider === null || !/\b(?:creatures?|planeswalkers?)\b/i.test(wider[1]!)
-      ? null : massScope(wider[1]!);
-    if (wider === null || scope === null) return null;
-    const players = wider[2] === undefined ? null : /opponent/i.test(wider[2]) ? 'opponents' : 'all';
+    /*
+      D1442: the players first, and more than one scope. "each opponent and each planeswalker you
+      don't control" (Omnath, Locus of Creation), "each opponent and each creature they control",
+      "each opponent and each creature and planeswalker they control", "each creature and each
+      planeswalker". After "each opponent", "they control" is your opponents'; after "each player",
+      it is everyone's. A keyword printed before the controller ("each creature with flying your
+      opponents control") is put where `massScope` reads it.
+    */
+    let rest = where.trim();
+    let players: 'opponents' | 'all' | null = null;
+    const first = /^each (opponent|player) and (each .+)$/i.exec(rest);
+    if (first !== null) {
+      players = first[1]!.toLowerCase() === 'opponent' ? 'opponents' : 'all';
+      rest = first[2]!.replace(/ they control$/i, players === 'opponents' ? ' your opponents control' : '');
+    }
+    const last = first !== null ? null : /^(each .+?) and each (player|opponent)$/i.exec(rest);
+    if (last !== null) {
+      players = last[2]!.toLowerCase() === 'opponent' ? 'opponents' : 'all';
+      rest = last[1]!;
+    }
+    if (!/^each /i.test(rest)) return null;
+    const scopes = rest.split(/ and each /i).map((part) => {
+      const phrase = part.replace(/^each /i, '')
+        .replace(/^(.*?) ((?:with|without) [a-z]+) (you control|your opponents control|you don't control|each opponent controls)$/i, '$1 $3 $2');
+      return /\b(?:creatures?|planeswalkers?)\b/i.test(phrase) ? massScope(phrase) : null;
+    });
+    if (scopes.length === 0 || scopes.some((scope) => scope === null)) return null;
+    const scope = (c: EffectContext): readonly string[] => [...new Set(scopes.flatMap((one) => one!(c)))];
     return (c, amount) => {
       let state = c.state;
       for (const id of scope(c)) {
