@@ -70772,3 +70772,47 @@ Faults injected by hand: 7, of which 6 caught, each restored from a snapshot.
 The scripts, compile, pin, automation, playout and mana tests: 7132 of 7132 pass. Test typecheck clean.
 
 Coverage: 18,061 of 31,900 cards (+14 over D1430's 18,047), 41,415 of 59,888 lines (+15).
+
+## D1432 — a mass exile whose cards come back at the next end step
+
+These three lines were unread:
+- "Exile each creature you control. Return those cards to the battlefield under their owner's
+  control at the beginning of the next end step." (Ghostway)
+- "Exile all creatures. At the beginning of the next end step, return those cards to the
+  battlefield under their owners' control." (Planar Guide)
+- D1431's "Exile all nonland permanents target player controls" with the same return (Sudden
+  Disappearance).
+
+The exile read on its own, but the second sentence had nothing to name.
+
+**A third tail on the mass reader.** The normaliser holds the return to the exile, in either
+printed order. Each card the clause exiled gets the engine's own `return-to-owner` delayed
+ability for the next end step, whoever's turn it is.
+- It is scheduled after the move, so it is pinned to the card in exile (CR 400.7), the way
+  Flickerwisp's is (D1060). A card that leaves exile in between is not brought back.
+- A token has ceased to exist, so it has nothing to return.
+- Only the exile verb takes this tail. "Tap all creatures. Return them …" stays unread.
+
+The verbs' bodies are now one function (`act`), shared by the scoped branch and the targeted one.
+
+Read whole now: Ghostway, Planar Guide, Sudden Disappearance. Golden Argosy is still unread: its
+"each creature that crewed it this turn" is a scope nothing reads.
+
+**Tests.** 4 engine tests:
+- The fixtures read whole, and the tap with a return stays unread.
+- Ghostway exiles my two Bears and not theirs, and both come back at the end step.
+- Planar Guide exiles every creature, and each comes back under its owner's control.
+- Sudden Disappearance takes only the target player's nonland permanents, leaving the land, and
+  they come back.
+
+Faults injected by hand: 4, all caught, each restored from a snapshot.
+- The return never scheduled: caught (3 tests).
+- The return under the caster's control instead of the owner's: caught (2 tests).
+- The normaliser glue removed: caught (4 tests).
+- The exile-only guard on the tail dropped: caught, once the fixture used the single-clause
+  wording the guard sees. The two-sentence wording never reaches it, because the glue joins only
+  an exile.
+
+The scripts, compile, pin, automation, playout and mana tests: 7136 of 7136 pass. Test typecheck clean.
+
+Coverage: 18,064 of 31,900 cards (+3 over D1431's 18,061), 41,418 of 59,888 lines (+3).
