@@ -53152,3 +53152,48 @@ Faults injected by hand: 4, all caught, each restored from a backup.
 The scripts, compile, pin, automation, playout and mana tests: 7119 of 7119 pass. Test typecheck clean.
 
 Coverage: 18,042 of 31,900 cards (+7 over D1427's 18,035), 41,394 of 59,888 lines (+7).
+
+## D1429 — Clones that enter with counters: Spark Double, Altered Ego
+
+"You may have Spark Double enter as a copy of a creature or planeswalker you control, except it
+enters with an additional +1/+1 counter on it if it's a creature, it enters with an additional
+loyalty counter on it if it's a planeswalker, and it isn't legendary if that permanent is
+legendary." Spark Double is a Commander staple. Four legal cards print a clone's counters.
+
+**The reading.** The counter clauses are taken out of the exception first, since "if it's a
+creature" would otherwise split as an exception of its own. The rest is read as before (D594,
+D1428). Each clause records:
+- its counter (+1/+1, loyalty or shield);
+- its number: a word, "a"/"an", or X;
+- its kind, if any ("if it's a creature" or "a planeswalker").
+
+"It isn't legendary if that permanent is legendary" reads as "it isn't legendary": a card that
+isn't has nothing to lose.
+
+**Put on as it arrives.** The clone resolves on the stack, and a +1/+1 counter is refused there
+(D566). Counter doublers such as Hardened Scales apply only to a permanent. So the clone records
+`CardInstance.pendingCounters` as it resolves, by what the copy is, and the resolution path adds
+them through `addCounters` once the permanent is on the battlefield, beside the X `entersWith`.
+X is the spell's.
+
+Read whole now: Spark Double and Altered Ego. Moritte of the Frost and Undercover Operative have
+further wording.
+
+**Tests.** 4 engine tests:
+- The fixtures read whole.
+- Copying the legendary Krenko gives a +1/+1 counter and no loyalty, and both Krenkos stay, since
+  the copy isn't legendary.
+- Copying a planeswalker gives loyalty 4 from 3 and no +1/+1 counter.
+- Altered Ego for X = 2 enters with two counters. It copies a Bears: on Krenko the legend rule
+  correctly puts it in the graveyard.
+
+The D594 and D1428 clone tests pass unchanged.
+
+Faults injected by hand: 3, all caught, each restored from a snapshot.
+- The pending counters never applied.
+- The "if it's a creature" check ignored.
+- The conditional "isn't legendary" refused.
+
+The scripts, compile, pin, automation, playout and mana tests: 7123 of 7123 pass. Test typecheck clean.
+
+Coverage: 18,045 of 31,900 cards (+3 over D1428's 18,042), 41,397 of 59,888 lines (+3).
