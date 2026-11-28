@@ -71033,3 +71033,42 @@ Faults injected by hand: 4, all caught, each restored from a snapshot.
 The scripts, compile, pin, automation, playout and mana tests: 7158 of 7158 pass. Test typecheck clean.
 
 Coverage: 18,110 of 31,900 cards (+8 over D1436's 18,102), 41,491 of 59,888 lines (+11).
+
+## D1438 — a full stop in a card's name
+
+"Whenever you cast a noncreature spell, Black Waltz No. 3 deals 2 damage to each opponent." This
+line was unread, while the same line on any other card read. 67 legal cards print a full stop in
+their name: Black Waltz No. 3, Dr. Eggman, Mr. House, A.I.M. Scientists, M.O.D.O.K., Lt. Cmdr.
+Geordi La Forge and others. Every sentence reader cuts a line at ". ", so a line naming the card
+was read as two sentences, the first ending in "No".
+
+**The name is read under an alias.** `compileCard` replaces each full stop in the name with U+2024
+(ONE DOT LEADER), both in the name and wherever the text prints it. That covers the full name and
+the short name before an epithet's comma ("Mr. House"). The card is compiled under that alias, and
+the printed name and text are then put back on everything returned:
+- the definition's name and text;
+- the script's name;
+- the compiled and unread lines.
+
+Unread lines are reported as printed. A multi-face card keeps its faces' own names and isn't
+aliased.
+
+Read whole now: Black Waltz No. 3, M.O.D.O.K. Most of the 67 fall short on other lines, and those
+lines are now reported for what they are.
+
+**Tests.** 3 engine tests:
+- A dotted name, and a dotted short name, read whole. Name, text and script name come back as
+  printed.
+- An unread line is reported with its full stops.
+- The trigger fires in play: a noncreature spell, and the opponent goes to 18.
+
+Faults injected by hand: 5, all caught, each restored from a snapshot.
+- The alias turned off: caught (2 tests).
+- The definition's name and text not put back: caught (2 tests).
+- The unread lines not put back: caught.
+- The short name not aliased: caught.
+- The script's name not put back: caught.
+
+The scripts, compile, pin, automation, playout and mana tests: 7161 of 7161 pass. Test typecheck clean.
+
+Coverage: 18,112 of 31,900 cards (+2 over D1437's 18,110), 41,493 of 59,888 lines (+2).
