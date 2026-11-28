@@ -71072,3 +71072,55 @@ Faults injected by hand: 5, all caught, each restored from a snapshot.
 The scripts, compile, pin, automation, playout and mana tests: 7161 of 7161 pass. Test typecheck clean.
 
 Coverage: 18,112 of 31,900 cards (+2 over D1437's 18,110), 41,493 of 59,888 lines (+2).
+
+## D1439 — undying and persist handed out by a static, and a self grant that could never fire
+
+"Creatures you control have persist", "Other creatures you control get +1/+1 and have undying",
+"Other Zombies you control have undying". D1360 read "target creature gains undying until end of
+turn". A static handing either keyword to a scope was unread.
+
+**The keyword as the quoted trigger it is.** `wardAsQuoted` already turned "has ward {2}" into
+`has "Ward {2}"` for the grant readers. It now does the same for undying and persist: `have
+"Undying"`. The keyword line in quotes is read by the keyword reader as the printed keyword's own
+dies trigger, which is D1360's grant on a scope. A permanent the static covers comes back once with
+its counter. It doesn't come back a second time, because it already has the counter.
+
+**A bug found on the way, and refused.** A permanent's static that grants the permanent itself a
+trigger about its own death never fired. One example is Expedition Diviner: "As long as you
+control another Wizard, Expedition Diviner has "When this creature dies, draw a card."".
+- Why: a granted trigger is looked up on the continuous effects that apply as the event is
+  announced. A self static stops applying the moment its permanent leaves the battlefield.
+- The card read whole and did nothing when it died. A test confirmed this before the fix: the
+  hand count stayed at 1.
+- Such a grant is now refused until it can be read from last known information (CR 603.10a). The
+  shape is a dies or leaves trigger whose subject is the holder.
+- So Expedition Diviner is unread now, as are Rattleblaze Scarecrow and Wingrattle Scarecrow ("has
+  persist as long as you control a black creature"), which this change would otherwise have read.
+- Relic Vial's granted "Whenever a creature you control dies" is about other creatures, fires, and
+  still reads.
+
+**What is still open.** Simultaneous death has the same limitation for team grants. A wrath that
+kills the Haze and the creature together leaves nothing granting persist as the death is
+announced. That is already true of every quoted granted dies trigger in the engine. Doing it
+properly means making undying and persist keywords the engine acts on from last known keywords
+(the death event already carries `subjectKeywords`). It is recorded here as the next step for
+this family, not done now, because every printed undying script would then fire twice.
+
+**Tests.** 4 engine tests:
+- The fixtures read whole.
+- Persist from an enchantment: the Bears come back once with a -1/-1 counter, and not a second
+  time.
+- A self persist under a condition, and a self "When this creature dies" under a condition, stay
+  unread.
+- Undying from the lord, on the others only: the Bears come back with a +1/+1 counter, and the
+  lord itself doesn't.
+
+Faults injected by hand: 3, all caught, each restored from a snapshot.
+- The undying/persist rewrite removed: caught (3 tests).
+- The self-grant refusal removed: caught.
+- The refusal narrowed to an explicit `who: 'self'`, which misses the holder default: caught.
+  This was this increment's own first draft.
+
+The scripts, compile, pin, automation, playout and mana tests: 7165 of 7165 pass. Test typecheck clean.
+
+Coverage: 18,111 of 31,900 cards (+-1 over D1438's 18,112), 41,492 of 59,888 lines (+-1).
