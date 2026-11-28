@@ -54496,6 +54496,47 @@ describe('a targeted explore, and the Map token (D1437)', () => {
   });
 });
 
+describe('a full stop in a card’s name (D1438)', () => {
+  const WALTZ = { name: 'Test Waltz No. 3', type_line: 'Creature — Wizard', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', power: '1', toughness: '1',
+    oracle_text: 'Whenever you cast a noncreature spell, Test Waltz No. 3 deals 2 damage to each opponent.' };
+  const MAYOR = { name: 'Mr. Test, the Mayor', type_line: 'Legendary Creature — Human', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: '2', toughness: '2',
+    oracle_text: 'Whenever Mr. Test attacks, you gain 1 life.' };
+  const ODD = { name: 'Dr. Odd', type_line: 'Creature — Human', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '1', toughness: '1',
+    oracle_text: 'Flying\nWhenever Dr. Odd becomes the most peculiar creature, it wins.' };
+  const SPARK = { name: 'Test Spark', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: 'Draw a card.' };
+  const ROWS = [WALTZ, MAYOR, SPARK];
+  const deck = customDeck({ id: 'd1438', name: 'Dotted', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Mountain', count: 54 }], data: ROWS as never[] });
+
+  it('reads whole under its own name, which is put back on everything it returns', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [WALTZ, MAYOR]) {
+      const read = compileCard(r as never);
+      expect(read, r.name).toMatchObject({ ok: true, unread: [] });
+      if (!read.ok) continue;
+      expect(read.def.name).toBe(r.name);
+      expect(read.def.oracleText).toBe(r.oracle_text);
+      expect(read.script?.name).toBe(r.name);
+      expect(read.compiled.join('\n')).toContain(r.name.split(', ')[0]!);
+    }
+  });
+
+  it('an unread line is reported as printed, full stops and all', () => {
+    const read = compileCard(ODD as never);
+    expect(read.ok).toBe(true);
+    if (!read.ok) return;
+    expect(read.unread.map((u) => u.line)).toEqual(['Whenever Dr. Odd becomes the most peculiar creature, it wins.']);
+  });
+
+  it('the trigger fires in play', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1438', 1: 'd1438' }, deckSpecs: { d1438: deck.deck }, hands: { 0: ['Test Spark'] },
+      battlefield: { 0: ['Test Waltz No. 3'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Spark') } as Action)), 20);
+    expect(life(s, 1)).toBe(18);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

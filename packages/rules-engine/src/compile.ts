@@ -587,13 +587,57 @@ export function compileCard(row: CardDataRow): Compilation {
   }
   // A bare X is the one the mana cost pays, for a spell and for a permanent's triggers (D1055).
   // And the short name of a legendary card with an epithet (D1381): "Smaug", "Dáin".
-  const built = withXPayable(/\{X\}/i.test(row.mana_cost ?? ''), () => withEpithetAlias(
-    row.name ?? '', epithetAliasOf(row.name ?? '', row.type_line ?? ''), () => compileUncached(row)));
+  // A name with a full stop in it is read under an alias without one (D1438): see `undottedRow`.
+  const undotted = undottedRow(row);
+  const read = undotted ?? row;
+  const raw = withXPayable(/\{X\}/i.test(read.mana_cost ?? ''), () => withEpithetAlias(
+    read.name ?? '', epithetAliasOf(read.name ?? '', read.type_line ?? ''), () => compileUncached(read)));
+  const built = undotted === null ? raw : redotted(raw, row);
   if (key !== null) {
     if (COMPILED.size >= COMPILED_CAP) COMPILED.clear();
     COMPILED.set(key, built);
   }
   return built;
+}
+
+/**
+ * The stand-in for a full stop inside a card's name (D1438): U+2024, ONE DOT LEADER.
+ *
+ * "Black Waltz No. 3", "Dr. Eggman", "Mr. House, President and CEO", "A.I.M. Scientists" — 67 legal
+ * cards print a full stop in their name, and every sentence reader here cuts a line at ". ", so
+ * "Whenever you cast a noncreature spell, Black Waltz No. 3 deals 2 damage to each opponent" was
+ * read as two sentences, the first ending in "No". The same line on any other card read.
+ */
+const NAME_DOT = '\u2024';
+
+/**
+ * The row with every full stop in its name — and in its name as the text prints it, in full and as
+ * the short name before the epithet's comma — replaced by `NAME_DOT`, or `null` when the name has
+ * none. One face only: a multi-face card's faces carry their own names and are left as printed.
+ */
+function undottedRow(row: CardDataRow): CardDataRow | null {
+  const name = row.name ?? '';
+  if (!name.includes('.') || faceRowsOf(row).length > 0) return null;
+  const short = name.split(', ')[0]!;
+  const alias = (text: string): string => text.split('.').join(NAME_DOT);
+  let text = row.oracle_text ?? '';
+  for (const printed of short !== name && short.includes('.') ? [name, short] : [name]) {
+    text = text.split(printed).join(alias(printed));
+  }
+  return { ...row, name: alias(name), oracle_text: text };
+}
+
+/** A compilation read under `undottedRow`'s alias, with the printed name and text put back. */
+function redotted(read: Compilation, row: CardDataRow): Compilation {
+  if (!read.ok) return { ok: false, why: read.why.split(NAME_DOT).join('.') };
+  const back = (text: string): string => text.split(NAME_DOT).join('.');
+  return {
+    ...read,
+    def: { ...read.def, name: row.name ?? read.def.name, oracleText: row.oracle_text ?? read.def.oracleText },
+    ...(read.script === undefined ? {} : { script: { ...read.script, name: row.name ?? read.script.name } }),
+    compiled: read.compiled.map(back),
+    unread: read.unread.map((u) => ({ ...u, line: back(u.line) })),
+  };
 }
 
 /**
