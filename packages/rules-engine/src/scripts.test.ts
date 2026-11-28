@@ -54440,6 +54440,62 @@ describe('Lander, Mutagen, Junk and Shard tokens (D1436)', () => {
   });
 });
 
+describe('a targeted explore, and the Map token (D1437)', () => {
+  const card = (name: string, type: string, text: string) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: text });
+  const CHART = card('Test Chart', 'Sorcery', 'Target creature you control explores.');
+  const MAPS = card('Test Maps', 'Sorcery', 'Create a Map token.');
+  const ROWS = [CHART, MAPS];
+  const deck = customDeck({ id: 'd1437', name: 'Explore', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Grizzly Bears', count: 28 }, { name: 'Forest', count: 28 }], data: ROWS as never[] });
+  const board = (spell: string, mine: readonly string[], top: string): GameState => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1437', 1: 'd1437' }, deckSpecs: { d1437: deck.deck }, hands: { 0: [spell] },
+      battlefield: { 0: [...mine], 1: ['Grizzly Bears'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const want = ids(s, 0, 'library').find((id) => nameOf(s, id) === top)!;
+    return apply(s, { type: 'card:move', by: 0, card: want, toZone: 'library', position: 'top' } as Action);
+  };
+
+  it('reads whole, and the Map token’s text reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const map = TOKEN_DEFS.find((d) => d.name === 'Map')!;
+    expect(compileCard({ name: 'Map', type_line: map.typeLine, mana_cost: '', cmc: 0, colors: [], layout: 'normal', oracle_text: map.oracleText } as never)).toMatchObject({ ok: true, unread: [] });
+    const target = (compileCard(CHART as never) as { script?: { targets?: readonly { description: string }[] } }).script?.targets?.[0];
+    expect(target?.description).toBe('target creature you control');
+  });
+
+  it('a nonland on top: the counter on the target, and the card may go to the graveyard', () => {
+    let s = board('Test Chart', ['Grizzly Bears'], 'Grizzly Bears');
+    const bears = find(s, 0, 'battlefield', 'Grizzly Bears');
+    s = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Chart'), targets: [{ kind: 'card', id: bears }] } as Action));
+    expect(s.instances[bears]!.counters['+1/+1']).toBe(1);
+    expect(s.pendingDecision?.seat).toBe(0);
+    const top = s.pendingDecision!.candidates[0]!;
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [top] } as Action), 20);
+    expect(s.instances[top]!.zone).toBe('graveyard');
+  });
+
+  it('a land on top: it goes to hand, and no counter', () => {
+    let s = board('Test Chart', ['Grizzly Bears'], 'Forest');
+    const bears = find(s, 0, 'battlefield', 'Grizzly Bears');
+    const top = ids(s, 0, 'library')[0]!;
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Chart'), targets: [{ kind: 'card', id: bears }] } as Action)), 20);
+    expect(s.instances[bears]!.counters['+1/+1'] ?? 0).toBe(0);
+    expect(s.instances[top]!.zone).toBe('hand');
+  });
+
+  it('a Map: sacrificed as a sorcery, and the creature explores', () => {
+    let s = board('Test Maps', ['Forest', 'Grizzly Bears'], 'Grizzly Bears');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Maps') } as Action)), 20);
+    const map = Object.values(s.instances).find((i) => i.zone === 'battlefield' && s.cardDefs[i.defKey]?.name === 'Map')!;
+    const bears = find(s, 0, 'battlefield', 'Grizzly Bears');
+    const play = legalActions(s, 0).plays.find((p) => p.card === map.id && p.kind === 'activate')!;
+    s = passBoth(apply(s, { type: 'auto:activate', by: 0, card: map.id, abilityIndex: play.abilityIndex, targets: [{ kind: 'card', id: bears }] } as Action));
+    expect(s.instances[bears]!.counters['+1/+1']).toBe(1);
+    expect(s.instances[map.id]?.zone ?? 'gone').not.toBe('battlefield');
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

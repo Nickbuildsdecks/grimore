@@ -1560,7 +1560,7 @@ export const GOLD_TOKEN: CardDef = {
                library. You may play that card this turn. Activate only as a sorcery.")
       Shard    (They're enchantments with "{2}, Sacrifice this token: Scry 1, then draw a card.")
 
-  Map is not here: its "Target creature you control explores" has no reader yet.
+  Map followed in D1437, once "Target creature you control explores" had a reader.
 */
 export const LANDER_TOKEN: CardDef = {
   name: 'Lander', typeLine: 'Token Artifact — Lander', manaCost: '', cmc: 0,
@@ -1577,6 +1577,15 @@ export const JUNK_TOKEN: CardDef = {
 export const SHARD_TOKEN: CardDef = {
   name: 'Shard', typeLine: 'Token Enchantment — Shard', manaCost: '', cmc: 0,
   oracleText: '{2}, Sacrifice this token: Scry 1, then draw a card.', colors: [],
+};
+
+/**
+ * Map (D1437), from the reminder its makers print: (It's an artifact with "{1}, {T}, Sacrifice
+ * this token: Target creature you control explores. Activate only as a sorcery.") — 12 legal cards.
+ */
+export const MAP_TOKEN: CardDef = {
+  name: 'Map', typeLine: 'Token Artifact — Map', manaCost: '', cmc: 0,
+  oracleText: '{1}, {T}, Sacrifice this token: Target creature you control explores. Activate only as a sorcery.', colors: [],
 };
 
 export const BLOOD_TOKEN: CardDef = {
@@ -8955,6 +8964,8 @@ export const TOKEN_DEFS: readonly CardDef[] = [
   POWERSTONE_TOKEN, GOLD_TOKEN,
   // And the four D1436 added.
   LANDER_TOKEN, MUTAGEN_TOKEN, JUNK_TOKEN, SHARD_TOKEN,
+  // And Map (D1437).
+  MAP_TOKEN,
 ];
 
 /*
@@ -13996,10 +14007,19 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
     creature that entered, and the first draft of this reader put it on the enchantment. On "When
     ~ enters, it explores" the subject is the card, so both readings agree there.
   */
-  const exploring = new RegExp(`^(${selfRef(name)}|it) explores$`, 'i').exec(clause.trim());
-  if (exploring !== null) {
+  /*
+    And a targeted explorer (D1437): "Target creature you control explores" (the Map token's
+    ability, Spyglass Siren's cousins). The counter goes on the creature targeted; the library is its
+    controller's, which "you control" makes the explore's controller (CR 701.44a). With the target
+    gone, the explore still happens and the counter has nowhere to go (CR 701.44c).
+  */
+  const exploring = new RegExp(`^(${selfRef(name)}|it|(?:up to one )?target creature you control) explores$`, 'i').exec(clause.trim());
+  const aimedExplorer = exploring !== null && /target creature you control$/i.test(exploring[1]!)
+    ? targetSpecFrom(exploring[1]!.replace(/^up to one /i, ''), true) : null;
+  if (exploring !== null && (aimedExplorer !== null || !/target/i.test(exploring[1]!))) {
     const byPronoun = /^it$/i.test(exploring[1]!);
-    const explorer = (c: EffectContext): string => (byPronoun ? c.subject ?? c.source : c.source);
+    const optional = /^up to one /i.test(exploring[1]!);
+    const explorer = (c: EffectContext): string => (aimedExplorer !== null ? firstCardTarget(c) ?? '' : byPronoun ? c.subject ?? c.source : c.source);
     const topOf = (state: GameState, seat: SeatIndex): string | undefined => listAt(state, zoneKey(seat, 'library'))[0];
     const landOnTop = (state: GameState, seat: SeatIndex): boolean => {
       const top = topOf(state, seat);
@@ -14010,7 +14030,8 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
     const record = (state: GameState, who: string): GameState => (state.automated
       ? { ...state, explored: [...(state.explored ?? []), who] } : state);
     return {
-      beforeDecisions: (c) => record(topOf(c.state, c.controller) === undefined || landOnTop(c.state, c.controller)
+      ...(aimedExplorer === null ? {} : { targets: [{ ...aimedExplorer, ...(optional ? { optional: true as const } : {}) }] }),
+      beforeDecisions: (c) => record(topOf(c.state, c.controller) === undefined || landOnTop(c.state, c.controller) || explorer(c) === ''
         ? c.state
         : addCounters(c.state, explorer(c), '+1/+1', 1), explorer(c)),
       decisions: [{
@@ -24079,6 +24100,7 @@ const NAMED_TOKENS: Readonly<Record<string, CardDef>> = {
   Mutagen: MUTAGEN_TOKEN,
   Junk: JUNK_TOKEN,
   Shard: SHARD_TOKEN,
+  Map: MAP_TOKEN,
 };
 
 function namedTokenFrom(body: string): { token: CardDef; printed: string } | null {

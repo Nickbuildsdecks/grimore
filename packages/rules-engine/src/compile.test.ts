@@ -5980,8 +5980,9 @@ describe('compileCard, against the cards a person wrote by hand', () => {
         the cards print "Sacrifice this token". Powerstone left the list at D740, written the same
         way from the reminder text its makers print, and Gold at D765, the same way. Junk left at
         D1436 with Lander, Mutagen and Shard; Incubator (a transforming artifact) takes its place.
+        Map left at D1437, once a targeted explore had a reader.
       */
-      for (const named of ['Map', 'Incubator']) {
+      for (const named of ['Incubator']) {
         const card = compileCard({
           name: `Larder ${named}`, type_line: 'Sorcery', mana_cost: '{1}', cmc: 1, colors: [],
           oracle_text: `Create a ${named} token.`,
@@ -13665,9 +13666,10 @@ describe('the Act of Treason sentence, read as one group (D516)', () => {
       + 'create a Treasure token."'],
     // The row that stood here was Bloody Betrayal's, refused for its Blood token. Blood has a
     // definition since D582, so the card reads whole now and is tested as such below.
-    ['a Map token this compiler has no definition for',
+    // Map has a definition since D1437; Incubator, which transforms, has none.
+    ['an Incubator token this compiler has no definition for',
       'Gain control of target creature until end of turn. Untap that creature. It gains haste '
-      + 'until end of turn. Create a Map token.'],
+      + 'until end of turn. Create an Incubator token.'],
     ['a counter put on before the untap (Mark of Mutiny)',
       'Gain control of target creature until end of turn. Put a +1/+1 counter on it and untap it. '
       + 'That creature gains haste until end of turn.'],

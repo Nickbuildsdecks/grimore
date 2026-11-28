@@ -352,3 +352,4 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1433 pushed in b67e391. D1434 costed flashback (flashback.additional sacrifice/life, discard via jump-start's flag; basic land type sacrifice in additionalCostFromLine).
 - D1434 pushed in fd3033b. D1435 costed buyback (buyback.additional sacrifice/life; row and cast as kicker's). Sweep 115001 (D1434) running.
 - D1435 pushed in 5dd9aa7. D1436 Lander, Mutagen, Junk and Shard tokens (NAMED_TOKENS, TOKEN_DEFS; compile.test pin moved Junk to Incubator).
+- D1436 pushed in febbd02. D1437 targeted explore and the Map token (explore reader target spec; two compile.test pins moved Map to Incubator).
