@@ -54335,6 +54335,54 @@ describe('a flashback paid partly in life or a sacrifice (D1434)', () => {
   });
 });
 
+describe('a buyback paid in a sacrifice or in life (D1435)', () => {
+  const card = (name: string, text: string) => ({ name, type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: text });
+  const MISTS = card('Test Mists', 'Prevent all combat damage that would be dealt this turn.\nBuyback—Sacrifice a land.');
+  const TITHE = card('Test Tithe', 'Draw a card.\nBuyback—Pay 4 life.');
+  const ROWS = [MISTS, TITHE];
+  const deck = customDeck({ id: 'd1435', name: 'Costed buyback', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Grizzly Bears', count: 8 }, { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  const board = (spell: string, mine: readonly string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1435', 1: 'd1435' }, deckSpecs: { d1435: deck.deck }, hands: { 0: [spell] },
+    battlefield: { 0: [...mine], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const bought = (s: GameState, spell: string) => legalActions(s, 0).plays.find((p) => p.card === find(s, 0, 'hand', spell) && p.buyback === true);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the land is sacrificed and the card comes back to hand; without the buyback it is not', () => {
+    let s = board('Test Mists', ['Forest', 'Grizzly Bears']);
+    const id = find(s, 0, 'hand', 'Test Mists');
+    expect(bought(s, 'Test Mists')?.sacrificeOptions).toEqual([find(s, 0, 'battlefield', 'Forest')]);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: id, buyback: true, sacrifice: find(s, 0, 'battlefield', 'Forest') } as Action)), 20);
+    expect(namesIn(s, 0, 'battlefield')).not.toContain('Forest');
+    expect(s.instances[id]!.zone).toBe('hand');
+    let t = board('Test Mists', ['Forest']);
+    t = drain(passBoth(apply(t, { type: 'auto:cast', by: 0, card: find(t, 0, 'hand', 'Test Mists') } as Action)), 20);
+    expect(namesIn(t, 0, 'battlefield')).toContain('Forest');
+    expect(namesIn(t, 0, 'graveyard')).toContain('Test Mists');
+  });
+
+  it('no land, no buyback row; a creature will not do', () => {
+    const s = board('Test Mists', ['Grizzly Bears']);
+    expect(bought(s, 'Test Mists')).toBeUndefined();
+    expect(refusal(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Mists'), buyback: true, sacrifice: find(s, 0, 'battlefield', 'Grizzly Bears') } as Action)).toMatch(/land/);
+  });
+
+  it('the life buyback: paid, and not offered at 4 life', () => {
+    let s = board('Test Tithe', []);
+    const id = find(s, 0, 'hand', 'Test Tithe');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: id, buyback: true } as Action)), 20);
+    expect(life(s, 0)).toBe(16);
+    expect(s.instances[id]!.zone).toBe('hand');
+    let low = board('Test Tithe', []);
+    low = { ...low, seats: low.seats.map((seat) => (seat.index === 0 ? { ...seat, life: 4 } : seat)) };
+    expect(bought(low, 'Test Tithe')).toBeUndefined();
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

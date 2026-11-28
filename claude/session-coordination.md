@@ -350,3 +350,4 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1431 pushed in b49058b. D1432 mass exile with end-step return (mass reader tail, return-to-owner per exiled card; verbs shared as act). Sweep 114001 (D1431) running.
 - D1432 pushed in 7e75f7f. D1433 Settle the Wreckage (beforeDecisions exile, GameState.countedThisWay, DecisionSpecOf search sized by it; shuffle absorbed in the glue).
 - D1433 pushed in b67e391. D1434 costed flashback (flashback.additional sacrifice/life, discard via jump-start's flag; basic land type sacrifice in additionalCostFromLine).
+- D1434 pushed in fd3033b. D1435 costed buyback (buyback.additional sacrifice/life; row and cast as kicker's). Sweep 115001 (D1434) running.

@@ -4104,6 +4104,12 @@ export interface CardScript {
     readonly cost: string;
     /** As printed: "Buyback {3}". */
     readonly description: string;
+    /**
+     * A buyback paid in something besides mana (D1435): "Buyback—Sacrifice a land." (Constant
+     * Mists), "Buyback—Pay 4 life." The mana part, if any, is `cost` (empty when there is none);
+     * this is the rest, paid on the bought-back cast only, in the vocabulary of `kicker.additional`.
+     */
+    readonly additional?: NonNullable<NonNullable<CardScript['kicker']>['additional']>;
   };
   /**
    * Echo: in the first upkeep after it came under your control, pay again or sacrifice it

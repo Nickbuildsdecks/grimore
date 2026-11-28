@@ -3124,14 +3124,35 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
           : withBuyback,
         change,
       );
-      if (withBuyback.unsupported === undefined
+      /*
+        A buyback paid in a sacrifice or in life (D1435): offered only when that can be paid too, by
+        the kicker's rule (D1103), with the permanents it may eat on the play.
+      */
+      const buyExtra = buyback.additional;
+      let buyVictims = victims;
+      let buyEats = {};
+      let payable = true;
+      if (buyExtra !== undefined) {
+        if (script?.additionalCost !== undefined) payable = false;
+        else if ('life' in buyExtra) payable = canPayLife(state, seat, buyExtra.life);
+        else if ('exileFromGraveyard' in buyExtra) payable = graveyardCostPlan(state, seat, buyExtra.exileFromGraveyard, id) !== null;
+        else {
+          buyVictims = sacrificeOptions(state, seat, id, buyExtra);
+          payable = buyVictims.length > 0;
+          buyEats = {
+            ...(buyExtra.sacrifice === 'artifact' || buyExtra.sacrifice === 'artifact-or-creature' ? { sacrificeKind: buyExtra.sacrifice } : {}),
+            sacrificeWords: sacrificeWords(buyExtra),
+          };
+        }
+      }
+      if (payable && withBuyback.unsupported === undefined
         && canAfford(poolOf(state, seat), boughtCost, sources)) {
         out.push({
           kind: 'cast', card: id, name: ch.name, buyback: true,
           description: `Cast ${ch.name} with ${buyback.description.toLowerCase()}`,
           manaCost: `${def?.manaCost ?? ''}${buyback.cost}`, ...taxOn,
           ...(boughtCost.x ? { xMax: maxAffordableX(poolOf(state, seat), boughtCost, sources) } : {}),
-          targetSpecs: specs, candidates, isManaAbility: false, sacrificeOptions: victims, ...pitchOn,
+          targetSpecs: specs, candidates, isManaAbility: false, sacrificeOptions: buyVictims, ...pitchOn, ...buyEats,
         });
       }
     }

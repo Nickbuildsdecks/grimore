@@ -12398,6 +12398,15 @@ export function keywordScriptFor(line: string, name: string): Partial<CardScript
     if (extra !== undefined && 'discard' in extra) return { flashback: { cost: mana, discard: true } };
     if (extra !== undefined && ('sacrifice' in extra || 'life' in extra)) return { flashback: { cost: mana, additional: extra } };
   }
+  // And buyback, the same way (D1435): "Buyback—Sacrifice a land." (Constant Mists), "Buyback—Pay 4 life."
+  const costedBuyback = /^buyback\s*[\u2014\u2013-]\s*(?:((?:\{[^}]+\})+),\s*)?([^{].*?)\.?$/i.exec(text);
+  if (costedBuyback !== null) {
+    const words = costedBuyback[2]!;
+    const extra = additionalCostFromLine(`As an additional cost to cast this spell, ${words[0]!.toLowerCase()}${words.slice(1)}.`)?.additionalCost;
+    if (extra !== undefined && ('sacrifice' in extra || 'life' in extra)) {
+      return { buyback: { cost: costedBuyback[1] ?? '', description: text.replace(/\.$/, ''), additional: extra } };
+    }
+  }
   const alternative =
     /^(flashback|madness|miracle|foretell|spectacle|surge|prowl|freerunning|buyback|dash|ninjutsu|commander ninjutsu)\s+((?:\{[^}]*\})+)$/i
       .exec(text);
