@@ -53350,3 +53350,49 @@ Faults injected by hand: 4, all caught, each restored from a snapshot.
 The scripts, compile, pin, automation, playout and mana tests: 7136 of 7136 pass. Test typecheck clean.
 
 Coverage: 18,064 of 31,900 cards (+3 over D1431's 18,061), 41,418 of 59,888 lines (+3).
+
+## D1433 — Settle the Wreckage: the search counts what the exile took
+
+"Exile all attacking creatures target player controls. That player may search their library for
+that many basic land cards, put those cards onto the battlefield tapped, then shuffle." Settle is
+on the third staples list. D1431 read the exile. The search is D647's "target player may search …",
+but it is sized by the exile, and no reader had a size that comes from earlier in the same
+resolution.
+
+**The exile runs before the question.** The normaliser holds the search to the exile as one
+clause. It also absorbs ", then shuffle", because the search shuffles as it ends (the bare
+`shuffle` clause's rule).
+- The exile is the clause's `beforeDecisions`. It leaves its count on the board under the
+  resolving source, in a new field, `GameState.countedThisWay`.
+- The question is a `DecisionSpecOf` function, so it reads that count as it is asked: up to that
+  many basic land cards, for the targeted player.
+- The count is cleared once the search is done.
+- Every permanent that left the battlefield into exile counts, a token included: it was exiled,
+  then ceased to exist (CR 111.7).
+
+**The shuffle had to go into the glue.** Left alone, ", then shuffle" becomes a clause of its
+own. The line then composes as two parts, and composition refuses a part that carries
+`beforeDecisions`. With the shuffle absorbed, the line is one clause and needs no composition. An
+exception for a lone part was tried and taken out: it caught nothing.
+
+Read whole now: Settle the Wreckage.
+
+**Tests.** 4 engine tests:
+- The fixtures read whole: the printed attacking version and an all-creatures version.
+- Two creatures are exiled. That player is asked for 0 to 2 cards, two Plains arrive tapped, and
+  the count is cleared.
+- An exiled token counts: the question allows 1.
+- With nothing exiled, nothing is found.
+
+Faults injected by hand: 6, of which 5 caught, each restored from a snapshot.
+- The count recorded as 0: caught.
+- The exile skipped before the question: caught.
+- The count never cleared: caught.
+- The normaliser glue removed: caught (3 tests).
+- A token not counted: caught, by the token test added for it.
+- The lone-part exception in the composition: **not caught**, because nothing reaches it. The
+  exception was removed.
+
+The scripts, compile, pin, automation, playout and mana tests: 7140 of 7140 pass. Test typecheck clean.
+
+Coverage: 18,065 of 31,900 cards (+1 over D1432's 18,064), 41,419 of 59,888 lines (+1).
