@@ -54146,6 +54146,55 @@ describe('mass effects over one target player\'s permanents (D1431)', () => {
   });
 });
 
+describe('a mass exile whose cards come back at the next end step (D1432)', () => {
+  const card = (name: string, type: string, text: string) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: text });
+  const GHOSTWAY = card('Test Ghostway', 'Instant', "Exile each creature you control. Return those cards to the battlefield under their owner's control at the beginning of the next end step.");
+  const GUIDE = card('Test Guide', 'Instant', "Exile all creatures. At the beginning of the next end step, return those cards to the battlefield under their owners' control.");
+  const VANISH = card('Test Vanish', 'Instant', "Exile all nonland permanents target player controls. Return the exiled cards to the battlefield under their owner's control at the beginning of the next end step.");
+  const ROWS = [GHOSTWAY, GUIDE, VANISH];
+  const deck = customDeck({ id: 'd1432', name: 'Mass blink', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Grizzly Bears', count: 8 }, { name: 'Plains', count: 42 }], data: ROWS as never[] });
+  const board = (spell: string, mine: readonly string[], theirs: readonly string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1432', 1: 'd1432' }, deckSpecs: { d1432: deck.deck }, hands: { 0: [spell] },
+    battlefield: { 0: [...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const cast = (s: GameState, spell: string, targets?: readonly unknown[]): GameState => drain(passBoth(apply(s, {
+    type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), ...(targets === undefined ? {} : { targets }),
+  } as Action)), 20);
+  const count = (s: GameState, seat: number, zone: string, name: string): number => Object.values(s.instances)
+    .filter((i) => i.zone === zone && i.zoneSeat === seat && s.cardDefs[i.defKey]?.name === name).length;
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const tapped = compileCard(card('Test Odd', 'Sorcery', "Tap all creatures. Return them to the battlefield under their owner's control at the beginning of the next end step.") as never);
+    expect(tapped.ok && tapped.unread.length === 0).toBe(false);
+    // The tail itself, on a verb that moves nothing to exile: refused, not read as a plain tap.
+    const joined = compileCard(card('Test Odd', 'Sorcery', "Tap all creatures and return them to the battlefield under their owner's control at the beginning of the next end step.") as never);
+    expect(joined.ok && joined.unread.length === 0).toBe(false);
+  });
+
+  it('Ghostway: my creatures leave now and come back at the end step; theirs stay', () => {
+    let s = cast(board('Test Ghostway', ['Grizzly Bears', 'Grizzly Bears'], ['Grizzly Bears']), 'Test Ghostway');
+    expect([count(s, 0, 'exile', 'Grizzly Bears'), count(s, 0, 'battlefield', 'Grizzly Bears'), count(s, 1, 'battlefield', 'Grizzly Bears')]).toEqual([2, 0, 1]);
+    s = drain(advanceTo(s, 'end'), 20);
+    expect([count(s, 0, 'exile', 'Grizzly Bears'), count(s, 0, 'battlefield', 'Grizzly Bears')]).toEqual([0, 2]);
+  });
+
+  it('Planar Guide: every creature, each back under its owner', () => {
+    let s = cast(board('Test Guide', ['Grizzly Bears'], ['Grizzly Bears']), 'Test Guide');
+    expect(count(s, 0, 'battlefield', 'Grizzly Bears') + count(s, 1, 'battlefield', 'Grizzly Bears')).toBe(0);
+    s = drain(advanceTo(s, 'end'), 20);
+    expect([count(s, 0, 'battlefield', 'Grizzly Bears'), count(s, 1, 'battlefield', 'Grizzly Bears')]).toEqual([1, 1]);
+  });
+
+  it('Sudden Disappearance: only the target player\'s nonland permanents, lands left', () => {
+    let s = cast(board('Test Vanish', ['Grizzly Bears'], ['Grizzly Bears', 'Plains']), 'Test Vanish', [{ kind: 'player', seat: 1 }]);
+    expect([count(s, 1, 'exile', 'Grizzly Bears'), count(s, 1, 'battlefield', 'Plains'), count(s, 0, 'battlefield', 'Grizzly Bears')]).toEqual([1, 1, 1]);
+    s = drain(advanceTo(apply(advanceTo(s, 'declare-attackers'), { type: 'auto:attack', by: 0, attackers: [] } as Action), 'end'), 20);
+    expect(count(s, 1, 'battlefield', 'Grizzly Bears')).toBe(1);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

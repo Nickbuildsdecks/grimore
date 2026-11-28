@@ -14777,14 +14777,38 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
       Mana Short's "and that player loses all unspent mana". The freeze is each permanent the clause
       tapped; the pool is the target's, restricted and kept mana with it.
     */
-    const tail = /\s+and (?:(they don't untap during their controller's next untap step)|(that player loses all unspent mana))$/i.exec(mass[2]!);
+    /*
+      A third tail (D1432): the exiled cards back at the next end step — "Exile each creature you
+      control. Return those cards to the battlefield under their owner's control at the beginning of
+      the next end step" (Ghostway), "Exile all creatures. At the beginning of the next end step,
+      return those cards …" (Planar Guide), Sudden Disappearance over one player's permanents. The
+      normaliser holds the sentence to the exile. Each card the clause exiled gets the engine's own
+      delayed return, scheduled after the move so it is pinned to the card in exile (CR 400.7, as
+      Flickerwisp's is, D1060); a token has ceased to exist and has nothing to return.
+    */
+    const tail = /\s+and (?:(they don't untap during their controller's next untap step)|(that player loses all unspent mana)|(return them to the battlefield under their owner's control at the beginning of the next end step))$/i.exec(mass[2]!);
     const scoped = tail === null ? mass[2]! : mass[2]!.slice(0, tail.index);
     const freezes = tail?.[1] !== undefined;
     const drains = tail?.[2] !== undefined;
+    const returns = tail?.[3] !== undefined;
+    const act = (c: EffectContext, state: GameState, id: string): GameState => {
+      if (verb === 'destroy') return destroy(state, id, { regenerates: c.noRegeneration !== true });
+      if (verb === 'exile') {
+        const after = exileCard(state, id);
+        const gone = after.instances[id];
+        return !returns || gone === undefined || gone.zone !== 'exile' ? after : scheduleDelayed(after, {
+          source: c.source, controller: c.controller, abilityIndex: -1, step: 'end', of: 'any', subject: id,
+          builtin: 'return-to-owner', description: `return ${nameOfCard(after, id)} to the battlefield`,
+        });
+      }
+      if (verb === 'tap') return freezes ? freezeNextUntap(tap(state, id, true), id) : tap(state, id, true);
+      if (verb === 'untap') return tap(state, id, false);
+      return bounceToHand(state, id);
+    };
     const aimed = /\s+target (player|opponent) controls$/i.exec(scoped);
     const phrase = aimed === null ? scoped : scoped.slice(0, aimed.index);
     const scope = /\s+(?:you|your opponents|each opponent|you don't) control$/i.test(phrase) && aimed !== null ? null : massScope(phrase);
-    if (scope !== null && aimed !== null && (verb === 'return') === toHand && (!freezes || verb === 'tap')) {
+    if (scope !== null && aimed !== null && (verb === 'return') === toHand && (!freezes || verb === 'tap') && (!returns || verb === 'exile')) {
       const spec = aimed[1]!.toLowerCase() === 'opponent' ? TARGET_OPPONENT : verb === 'untap' ? TARGET_PLAYER_HELPED : TARGET_PLAYER;
       return {
         targets: [spec],
@@ -14792,31 +14816,13 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
           const seat = firstPlayerTarget(c);
           if (seat === null) return c.state;
           let state = c.state;
-          for (const id of scope(c).filter((each) => c.state.instances[each]?.zoneSeat === seat)) {
-            if (verb === 'destroy') state = destroy(state, id, { regenerates: c.noRegeneration !== true });
-            else if (verb === 'exile') state = exileCard(state, id);
-            else if (verb === 'tap') state = freezes ? freezeNextUntap(tap(state, id, true), id) : tap(state, id, true);
-            else if (verb === 'untap') state = tap(state, id, false);
-            else state = bounceToHand(state, id);
-          }
+          for (const id of scope(c).filter((each) => c.state.instances[each]?.zoneSeat === seat)) state = act(c, state, id);
           return drains ? loseUnspentMana(state, seat) : state;
         },
       };
     }
-    if (scope !== null && aimed === null && tail === null && (verb === 'return') === toHand) {
-      return {
-        effect: (c) => {
-          let state = c.state;
-          for (const id of scope(c)) {
-            if (verb === 'destroy') state = destroy(state, id, { regenerates: c.noRegeneration !== true });
-            else if (verb === 'exile') state = exileCard(state, id);
-            else if (verb === 'tap') state = tap(state, id, true);
-            else if (verb === 'untap') state = tap(state, id, false);
-            else state = bounceToHand(state, id);
-          }
-          return state;
-        },
-      };
+    if (scope !== null && aimed === null && (tail === null || (returns && verb === 'exile')) && (verb === 'return') === toHand) {
+      return { effect: (c) => scope(c).reduce((state, id) => act(c, state, id), c.state) };
     }
   }
 
@@ -33625,6 +33631,8 @@ function clausesOf(line: string): readonly string[] {
     // Chaos Warp (D684): the reveal is the owner's, of the library just shuffled.
     .replace(/(shuffles it into their library),\s+then reveals the top card of their library\.\s+If it's a permanent card, they put it onto the battlefield/gi, '$1\u0008')
     // Sleep and Kiora Bests the Sea God (D1431): the freeze is about what the tap just tapped.
+    // Ghostway, Planar Guide, Sudden Disappearance (D1432): the return is of what the exile exiled.
+    .replace(/(exile (?:all|each) [^.;]+)\.\s+(?:Return (?:the exiled cards|those cards|them) to the battlefield under their (?:owner's|owners') control at the beginning of the next end step|At the beginning of the next end step, return (?:the exiled cards|those cards|them) to the battlefield under their (?:owner's|owners') control)(?=\.|$)/gi, '$1 and return them to the battlefield under their owner\'s control at the beginning of the next end step')
     .replace(/(tap all [^.;]+ target (?:player|opponent) controls)\.\s+(?:Those (?:creatures|permanents)|They) don't untap during (?:that player's|their controller's) next untap step/gi, '$1 and they don\'t untap during their controller\'s next untap step')
     // Bane of Progress (D682): the second sentence counts what the first destroyed.
     .replace(/((?:you may )?destroy (?:all|each|any number of target|up to \w+ target|target|\w+ target) [^.;]+)\.\s+((?![^.;]*can't be regenerated)(?:(?!can't be regenerated)[^.;])*(?:destroyed|put into a graveyard|that died) this way[^.;]*)/gi, '$1\u0007$2')
