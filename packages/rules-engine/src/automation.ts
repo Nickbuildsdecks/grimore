@@ -3062,6 +3062,17 @@ function raise(
             // And its tribes, for the subtype filter (D479) — as printed, since the question
             // lowercases both sides when it compares.
             subjectSubtypes: live.typeLine.subtypes,
+            /*
+              On a death, as it was on the battlefield (D1440, CR 603.10a), where `relocate` kept
+              it: what a static had made it, which the card in its graveyard no longer is.
+            */
+            ...(event.kind === 'dies' && next.lastKnown?.[subject] !== undefined ? (() => {
+              const was = next.lastKnown![subject]!;
+              return {
+                subjectTypes: was.types, subjectPower: was.power, subjectToughness: was.toughness,
+                subjectKeywords: was.keywords, subjectSubtypes: was.subtypes,
+              };
+            })() : {}),
           }
           : {}),
         // On the entry as well as the death (D484): 101 legal lines print "nontoken" across these
@@ -3349,7 +3360,13 @@ function raise(
       carrying this serialisable. A reference to a card this build does not script is skipped
       rather than thrown on, because a decklist can name a card the engine only half knows.
     */
-    for (const ref of grantedTriggersOn(next, inst)) {
+    /*
+      For the permanent that just left, the grants it had **as it left** (D1440, CR 603.10a): a
+      static on itself, or on a grantor that left with it, no longer reaches it where it went.
+    */
+    const known = (event.kind === 'dies' || event.kind === 'leaves') && (id === subject || diedAlongside.includes(id))
+      ? next.lastKnown?.[id] : undefined;
+    for (const ref of known?.grants ?? grantedTriggersOn(next, inst)) {
       /*
         **The grantor's card key first, its name as the fallback** — and the comment that used to
         sit here said the opposite, for a reason that stopped being true. It read: "`scriptFor` by
@@ -5503,6 +5520,11 @@ function settle(state: GameState, before: GameState): GameState {
     }
   }
   if (Object.keys(next.vanished).length > 0) next = { ...next, vanished: {} };
+  // And the last known information with it (D1440): its events have all been raised.
+  if (next.lastKnown !== undefined) {
+    const { lastKnown: _raised, ...rest } = next;
+    next = rest;
+  }
   next = stateBasedActions(settleOffer(settlePayment(next)));
   /*
     And a dredge raised in this pass takes priority away, which `resetPriority` cannot do for it.

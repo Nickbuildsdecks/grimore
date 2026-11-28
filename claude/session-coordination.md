@@ -355,3 +355,4 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1436 pushed in febbd02. D1437 targeted explore and the Map token (explore reader target spec; two compile.test pins moved Map to Incubator).
 - D1437 pushed in dab63e2. D1438 full stops in card names (compileCard alias U+2024, restored on the result).
 - D1438 pushed in 45578a1. D1439 statics granting undying/persist (wardAsQuoted), self dies-grants refused (Expedition Diviner never fired). Sweep 116001 (D1438) running.
+- D1439 pushed in d5a150f; checkpoint 4f8e255. D1440 last known information (GameState.lastKnown in relocate; raise reads grants and characteristics from it; D1439 refusal lifted). Sweep 117001 (D1439) running.

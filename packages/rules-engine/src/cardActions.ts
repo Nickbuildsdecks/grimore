@@ -18,7 +18,7 @@ import {
   type DeckSpec,
   type ZoneId,
 } from './cards.js';
-import { characteristicsOf, isPermanentCard } from './characteristics.js';
+import { characteristicsOf, grantedTriggersOn, isPermanentCard } from './characteristics.js';
 import { FORMATS } from './formats.js';
 import {
   MAX_BAND_SIZE,
@@ -253,6 +253,23 @@ export function relocate(
   */
   if (state.automated && inst.zone === 'battlefield' && toZone !== 'battlefield') {
     next = { ...next, left: [...next.left, inst.id] };
+    /*
+      And what it was as it left (D1440, CR 603.10a), from `state` — the board before the move —
+      because this is the last moment it is true. See `GameState.lastKnown`.
+    */
+    const was = characteristicsOf(state, inst);
+    next = {
+      ...next,
+      lastKnown: {
+        ...(next.lastKnown ?? {}),
+        [inst.id]: {
+          keywords: [...was.keywords], power: was.power, toughness: was.toughness,
+          types: was.typeLine.types.map((t) => t.toLowerCase()), subtypes: was.typeLine.subtypes,
+          supertypes: was.typeLine.supertypes, colors: [...was.colors], isCreature: was.isCreature,
+          grants: grantedTriggersOn(state, inst),
+        },
+      },
+    };
     // And for whom, which is revolt's fact (D564): the seat that controlled it as it left.
     const key = String(inst.zoneSeat);
     const before = next.leftBattlefieldThisTurn ?? {};

@@ -752,6 +752,20 @@ export const EMPTY_COMBAT: CombatState = Object.freeze({
 });
 
 /** The automation half of the game state. Absent values mean a table in manual mode. */
+/** A permanent as it was the moment it left the battlefield (D1440). See `GameState.lastKnown`. */
+export interface LastKnown {
+  readonly keywords: readonly string[];
+  readonly power: number;
+  readonly toughness: number;
+  readonly types: readonly string[];
+  readonly subtypes: readonly string[];
+  readonly supertypes: readonly string[];
+  readonly colors: readonly Color[];
+  readonly isCreature: boolean;
+  /** The triggered abilities continuous effects were granting it, in `grantedTriggersOn`'s order. */
+  readonly grants: readonly GrantedTriggerRef[];
+}
+
 export interface AutomationState {
   /** True when the engine runs the rules. False is the manual tabletop. */
   readonly automated: boolean;
@@ -989,6 +1003,15 @@ export interface AutomationState {
    * token has no further business in the game.
    */
   readonly vanished: Readonly<Record<string, CardInstance>>;
+  /**
+   * **Last known information** for each permanent that left the battlefield since the last
+   * `settle` (D1440, CR 603.10a): what it was as it left, taken in `relocate` from the board before
+   * the move. A nontoken card is still in `instances` afterwards, but in its new zone, where no
+   * static reaches it — so a keyword or a trigger something was granting it is gone by the time its
+   * own leave-the-battlefield event is raised. "As long as you control another Wizard, Expedition
+   * Diviner has "When this creature dies, draw a card."" never drew. Cleared with `vanished`.
+   */
+  readonly lastKnown?: Readonly<Record<string, LastKnown>>;
   /**
    * What replacement effects did since the last action was announced, in words.
    *

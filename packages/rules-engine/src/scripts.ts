@@ -39942,19 +39942,17 @@ function conditionalStaticFromLine(line: string, name: string): Partial<CardScri
   const trail = lead !== null ? null : new RegExp(`^(?:${self}|it) (.+?) as long as (.+)$`, 'i').exec(text);
   if (lead !== null || trail !== null) {
     const condition = staticCondition(lead !== null ? lead[1]! : trail![2]!, name);
-    const read = condition === null ? null : thresholdEffect(lead !== null ? lead[2]! : trail![1]!, name);
+    // Ward, undying and persist in the predicate as the quoted triggers they are (D1440):
+    // "Rattleblaze Scarecrow has persist as long as you control a black creature".
+    const read = condition === null ? null : thresholdEffect(wardAsQuoted(lead !== null ? lead[2]! : trail![1]!), name);
     if (condition === null || read === null) return null;
     /*
-      Not a trigger that fires as the permanent leaves (D1439): "~ has "Persist" as long as you
-      control a black creature" compiled, and could never fire. A self static stops applying the
-      moment its permanent leaves the battlefield, and a granted trigger is looked up on the
-      continuous effects that apply as the event is announced, so nothing grants the dying card its
-      own persist any more. Only a trigger about the permanent's own leaving: Relic Vial's granted
-      "Whenever a creature you control dies" is about other creatures, and fires. Refused until the grant is read from last known information (CR 603.10a):
-      Rattleblaze and Wingrattle Scarecrow stay unread rather than playing as cards that never persist.
+      A trigger about the permanent's own leaving, granted by its own static (D1439, D1440): "As
+      long as you control another Wizard, Expedition Diviner has "When this creature dies, draw a
+      card."". D1439 refused these, because the grant had stopped applying by the time the death
+      was announced. D1440 reads the grants from the permanent as it left (`GameState.lastKnown`),
+      so they fire, and the refusal is gone.
     */
-    if ((read.grantedTriggers ?? []).some((t) => (t.on.kind === 'dies' || t.on.kind === 'leaves')
-      && ((t.on as { readonly who?: string }).who ?? 'self') === 'self')) return null;
     return {
       statics: [{
         scope: 'self',

@@ -54567,14 +54567,6 @@ describe('undying and persist handed out by a static (D1439)', () => {
     expect(namesIn(s, 0, 'graveyard')).toContain('Grizzly Bears');
   });
 
-  it('a persist the card gives itself under a condition stays unread: it could never fire', () => {
-    for (const text of ['Test Crow has persist as long as you control a black creature.',
-      'Test Crow has "When this creature dies, draw a card." as long as you control a black creature.']) {
-      const read = compileCard({ ...CROW, oracle_text: text } as never);
-      expect(read.ok && read.unread.length === 0, text).toBe(false);
-    }
-  });
-
   it('undying from the lord, on the others only: the Bears come back with a +1/+1 counter', () => {
     let s = board(['Test Lord', 'Grizzly Bears']);
     s = kill(s, find(s, 0, 'battlefield', 'Grizzly Bears'));
@@ -54583,6 +54575,67 @@ describe('undying and persist handed out by a static (D1439)', () => {
     s = apply(s, { type: 'card:move', by: 0, card: find(s, 0, 'library', 'Test Kill'), toZone: 'hand' } as Action);
     s = kill(s, find(s, 0, 'battlefield', 'Test Lord'));
     expect(namesIn(s, 0, 'battlefield')).not.toContain('Test Lord');
+  });
+});
+
+describe('last known information for a permanent that leaves (D1440)', () => {
+  const card = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: text, ...extra });
+  const CROW = card('Test Crow', 'Artifact Creature — Scarecrow', 'Test Crow has persist as long as you control a black creature.', { colors: [], power: '2', toughness: '2' });
+  const SHADE = card('Test Shade', 'Creature — Shade', '', { power: '1', toughness: '1' });
+  const DIVINER = card('Test Diviner', 'Creature — Human Wizard', 'As long as you control another Wizard, Test Diviner has "When this creature dies, draw a card."', { colors: ['U'], power: '2', toughness: '1' });
+  const WIZ = card('Test Wiz', 'Creature — Human Wizard', '', { colors: ['U'], power: '1', toughness: '1' });
+  const KILL = card('Test Kill', 'Instant', 'Destroy target creature.');
+  const WINGS = card('Test Wings', 'Enchantment', 'Creatures you control have flying.');
+  const WATCH = card('Test Watch', 'Enchantment', 'Whenever a creature with flying dies, you gain 2 life.');
+  const FLIER = card('Test Flier', 'Creature — Bat', 'Test Flier has flying as long as you control a black creature.', { colors: [], power: '1', toughness: '1' });
+  const ROWS = [CROW, SHADE, DIVINER, WIZ, KILL, WINGS, WATCH, FLIER];
+  const deck = customDeck({ id: 'd1440', name: 'Last known', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Swamp', count: 50 }], data: ROWS as never[] });
+  const board = (mine: readonly string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1440', 1: 'd1440' }, deckSpecs: { d1440: deck.deck }, hands: { 0: ['Test Kill'] },
+    battlefield: { 0: [...mine], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const kill = (s: GameState, name: string): GameState => drain(passBoth(apply(s, {
+    type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Kill'), targets: [{ kind: 'card', id: find(s, 0, 'battlefield', name) }],
+  } as Action)), 30);
+
+  it('reads whole: a self grant of a death trigger, and of persist, under a condition', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a self-granted "when this creature dies, draw a card" draws, with the other Wizard; not without it', () => {
+    let s = board(['Test Diviner', 'Test Wiz']);
+    const hand = ids(s, 0, 'hand').length;
+    s = kill(s, 'Test Diviner');
+    expect(ids(s, 0, 'hand').length).toBe(hand);
+    let t = board(['Test Diviner']);
+    const alone = ids(t, 0, 'hand').length;
+    t = kill(t, 'Test Diviner');
+    expect(ids(t, 0, 'hand').length).toBe(alone - 1);
+  });
+
+  it('a self persist under a condition: back with a black creature beside it, gone without one', () => {
+    let s = board(['Test Crow', 'Test Shade']);
+    s = kill(s, 'Test Crow');
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Crow')]!.counters['-1/-1']).toBe(1);
+    let t = board(['Test Crow']);
+    t = kill(t, 'Test Crow');
+    expect(namesIn(t, 0, 'battlefield')).not.toContain('Test Crow');
+  });
+
+  it('a keyword a static gave it counts for the death: flying from an enchantment', () => {
+    let s = board(['Test Wings', 'Test Watch', 'Test Shade']);
+    s = kill(s, 'Test Shade');
+    expect(life(s, 0)).toBe(22);
+    // And one it gave itself, which stops applying the moment it leaves.
+    let t = board(['Test Watch', 'Test Flier', 'Test Shade']);
+    t = kill(t, 'Test Flier');
+    expect(life(t, 0)).toBe(22);
+  });
+
+  it('the snapshot is gone once the death has been raised', () => {
+    const s = kill(board(['Test Diviner', 'Test Wiz']), 'Test Diviner');
+    expect(s.lastKnown).toBeUndefined();
   });
 });
 
