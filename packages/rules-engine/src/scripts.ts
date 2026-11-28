@@ -34,7 +34,7 @@ import {
   addCounters, addToPool, addTokens, grantExtraTurns, battlefield, copyCardInExile, bounceToHand, cardTargets, chosenCard, MARKERS,
   chosenCards,
   counterSpell, returnSpellToHand, putOnTopOfLibrary,
-  counterUnlessPaid, createToken, createAttachedToken, earthbend,
+  counterUnlessPaid, createToken, createAttachedToken, earthbend, putAuraOntoBattlefield,
   IMPENDED, REGENERATION, dealDamage, destroy, discardAtRandom, draw, sacrifice, drawLater, exileCard, exileTopToPlay, firstCardTarget, stealWhile,
   firstPlayerTarget,
   chosenOption, CHOSEN_COLOR, CHOSEN_NAME, CHOSEN_TYPE, shuffleLibrary, ENTERS_COUNTER_OPTION, turnFacts, firstAbilityTarget, dividedAmong, copyAbilityOnStack, copySpellOnStack,
@@ -32596,7 +32596,8 @@ function readEffectCore(
   if (massReturn !== null) {
     const kind = massReturn[1]?.trim().toLowerCase();
     const toHand = /hand/i.test(massReturn[2]!);
-    if (toHand || kind === 'land' || kind === 'artifact' || kind === 'creature') {
+    // And enchantment and permanent cards (D1430, Replenish): an Aura is attached as it arrives.
+    if (toHand || kind === 'land' || kind === 'artifact' || kind === 'creature' || kind === 'enchantment' || kind === 'permanent') {
       const fits = (state: GameState, id: string): boolean => {
         if (kind === undefined) return true;
         const line = parseTypeLine(state.cardDefs[state.instances[id]?.defKey ?? '']?.typeLine);
@@ -32608,7 +32609,14 @@ function readEffectCore(
         effect: (c) => {
           const ids = listAt(c.state, zoneKey(c.controller, 'graveyard')).filter((id) => fits(c.state, id));
           if (toHand) return moveToHand(c.state, ids);
-          return ids.reduce((state, id) => putOntoBattlefield(state, id, c.controller, { tapped }), c.state);
+          /*
+            The Auras first (D1430), on what is already there: an Aura entering beside other
+            permanents cannot be attached to one of them, since they arrive at the same time.
+          */
+          const isAura = (state: GameState, id: string): boolean => hasSubtype(parseTypeLine(state.cardDefs[state.instances[id]?.defKey ?? '']?.typeLine), 'aura');
+          const auras = ids.filter((id) => isAura(c.state, id));
+          const placed = auras.reduce((state, id) => putAuraOntoBattlefield(state, id, c.controller), c.state);
+          return ids.filter((id) => !auras.includes(id)).reduce((state, id) => putOntoBattlefield(state, id, c.controller, { tapped }), placed);
         },
       };
     }

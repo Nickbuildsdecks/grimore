@@ -345,3 +345,4 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1426 pushed in 29be891. D1427 two-kind library search (Krosan Verge), beside Myriad Landscape's reader.
 - D1427 pushed in 2413426. D1428 clone exceptions (size, quoted ability, triggered keyword) in copyExceptions.
 - D1428 pushed in 0c83f6a. D1429 clone counters (copyExceptions enterCounters, CardInstance.pendingCounters applied on arrival). Sweep 112001 (D1424): 100/100, 54.9 turns.
+- D1429 pushed in c1c69c9; checkpoint 00993a9, 77ec8f7. D1430 Replenish (putAuraOntoBattlefield, installAuraEffect shared with createAttachedToken; D804 pin moved).

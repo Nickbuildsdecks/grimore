@@ -35621,9 +35621,10 @@ describe('"Return all <kind> cards from your graveyard to …" (D804)', () => {
     expect(names(s, 0, 'graveyard').sort()).toEqual(['Forest', 'Forest', 'Test Chimes', 'Test Growth']);
   });
 
-  it('an enchantment return to the battlefield stays unread (an Aura would need a host)', () => {
+  // Unread until D1430 gave an Aura put onto the battlefield a host as it arrives (`putAuraOntoBattlefield`).
+  it('an enchantment return to the battlefield reads, its Auras attached as they arrive (D1430)', () => {
     const replenish = compileCard({ ...RECLAIM, name: 'Test Replenish', oracle_text: 'Return all enchantment cards from your graveyard to the battlefield.' } as never);
-    expect(replenish.ok && replenish.unread.length).toBe(1);
+    expect(replenish.ok && replenish.unread.length).toBe(0);
   });
 });
 
@@ -54021,6 +54022,50 @@ describe('clones that enter with counters: Spark Double, Altered Ego (D1429)', (
   it('Altered Ego cast for X = 2 enters with two counters (copying a non-legendary Bears)', () => {
     const { s, id } = copy(table(['Test Ego'], ['Grizzly Bears']), 'Test Ego', 'Grizzly Bears', 2);
     expect(s.instances[id]!.counters['+1/+1']).toBe(2);
+  });
+});
+
+describe('Replenish: enchantment cards back, the Auras attached as they arrive (D1430)', () => {
+  const REPLENISH = { name: 'Test Replenish', type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal',
+    oracle_text: 'Return all enchantment cards from your graveyard to the battlefield. (Auras with nothing to enchant remain in your graveyard.)' };
+  const GLORY = { name: 'Test Glory', type_line: 'Enchantment', mana_cost: '{3}', cmc: 3, colors: ['W'], layout: 'normal', oracle_text: 'Creatures you control get +1/+1.' };
+  const BOON = { name: 'Test Boon', type_line: 'Enchantment — Aura', mana_cost: '{1}', cmc: 1, colors: ['G'], layout: 'normal', oracle_text: 'Enchant creature\nEnchanted creature gets +2/+2.' };
+  const CHAINS = { name: 'Test Chains', type_line: 'Enchantment — Aura', mana_cost: '{1}', cmc: 1, colors: ['W'], layout: 'normal', oracle_text: "Enchant creature\nEnchanted creature can't attack or block." };
+  const ROWS = [REPLENISH, GLORY, BOON, CHAINS];
+  const deck = customDeck({ id: 'd1430', name: 'Replenish', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Grizzly Bears', count: 8 }, { name: 'Plains', count: 44 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], theirs: readonly string[], yard: readonly string[]): GameState => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1430', 1: 'd1430' }, deckSpecs: { d1430: deck.deck }, hands: { 0: ['Test Replenish', ...yard] },
+      battlefield: { 0: [...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    for (const name of yard) s = apply(s, { type: 'card:move', by: 0, card: find(s, 0, 'hand', name), toZone: 'graveyard' } as Action);
+    return s;
+  };
+  const replenish = (s: GameState): GameState => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Replenish') } as Action)), 20);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Boon on my Bears, the Chains on theirs, the Glory back as it is', () => {
+    let s = board(['Grizzly Bears'], ['Grizzly Bears'], ['Test Glory', 'Test Boon', 'Test Chains']);
+    const mine = find(s, 0, 'battlefield', 'Grizzly Bears');
+    const theirs = find(s, 1, 'battlefield', 'Grizzly Bears');
+    s = replenish(s);
+    const on = (host: string): string[] => Object.values(s.instances).filter((i) => i.zone === 'battlefield' && i.attachedTo === host).map((i) => s.cardDefs[i.defKey]!.name);
+    expect(on(mine)).toEqual(['Test Boon']);
+    expect(on(theirs)).toEqual(['Test Chains']);
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test Glory');
+    const ch = characteristicsOf(s, s.instances[mine]!);
+    expect([ch.power, ch.toughness]).toEqual([5, 5]);
+  });
+
+  it('with no creature anywhere the Auras stay in the graveyard', () => {
+    let s = board([], [], ['Test Glory', 'Test Boon']);
+    s = replenish(s);
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test Glory');
+    expect(namesIn(s, 0, 'graveyard')).toContain('Test Boon');
   });
 });
 

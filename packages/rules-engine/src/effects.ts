@@ -23,7 +23,7 @@ import {
   drawFromLibrary, listAt, normaliseDef, relocate, requireInstance, withInstance, withZones,
 } from './cardActions.js';
 import { actionSeed, clampValue, mulberry32, replaceSeat, shuffled } from './internal.js';
-import { targetSeqsFor, usePlayerShield } from './targeting.js';
+import { isLegalAttachment, targetSeqsFor, usePlayerShield } from './targeting.js';
 import type { Color, ManaType } from './mana.js';
 import { addMana, costValue, EMPTY_POOL, parseManaCost, xMultiplier } from './mana.js';
 import type { AttackedTarget, DecisionAnswer, SacrificedStats, StackObject, Step, Target } from './turnTypes.js';
@@ -3141,16 +3141,58 @@ export function createAttachedToken(state: GameState, seat: SeatIndex, card: Car
     const aura = scriptOfCard(next.cardDefs[next.instances[id]?.defKey ?? ''])?.aura;
     next = withInstance(next, id, { attachedTo: hostId });
     if (aura === undefined) continue;
-    const seq = next.autoSeq + 1;
-    const effect: ContinuousEffect = {
-      id: `fx${seq}`, source: id, controller: seat,
-      scope: { kind: 'cards', ids: [hostId] },
-      duration: 'permanent', createdTurn: next.turn,
-      ...modsFrom(aura.effect),
-    };
-    next = { ...next, autoSeq: seq, effects: [...next.effects, effect] };
-    for (const part of aura.effect.alsoParts ?? []) next = staticEffect(next, id, seat, effect.scope, part);
+    next = installAuraEffect(next, id, seat, hostId, aura);
   }
+  return next;
+}
+
+/**
+ * An Aura card put onto the battlefield without being cast (D1430, Replenish): its controller
+ * chooses what it enchants as it arrives, and with nothing it may legally enchant it stays where
+ * it is (CR 303.4f-g).
+ *
+ * **The choice is the engine's, a stated deviation**, as the legend rule's is: a helpful Aura (its
+ * enchant target is `friendly`) goes on its controller's own strongest legal creature, a harmful one
+ * on an opponent's, and otherwise on any legal permanent. A mass return asks no question per Aura,
+ * since how many there are is not known until it resolves. What it grants is installed as an Aura
+ * spell's is (`createAttachedToken`'s reason).
+ */
+export function putAuraOntoBattlefield(state: GameState, auraId: string, controller: SeatIndex): GameState {
+  const card = state.instances[auraId];
+  if (card === undefined) return state;
+  const aura = scriptOfCard(state.cardDefs[card.defKey])?.aura;
+  if (aura === undefined || aura.reanimates === true) return state;
+  const legal: string[] = [];
+  for (const seat of state.seats) {
+    for (const id of listAt(state, zoneKey(seat.index, 'battlefield'))) {
+      if (isLegalAttachment(state, aura.target, id, controller, auraId)) legal.push(id);
+    }
+  }
+  if (legal.length === 0) return state;
+  const friendly = aura.target.friendly === true;
+  const side = legal.filter((id) => (state.instances[id]!.zoneSeat === controller) === friendly);
+  const pool = side.length > 0 ? side : legal;
+  const power = (id: string): number => {
+    const ch = characteristicsOf(state, state.instances[id]!);
+    return ch.isCreature ? ch.power : -1;
+  };
+  const host = [...pool].sort((a, b) => power(b) - power(a))[0]!;
+  let next = relocate(state, card, 'battlefield', controller, 'bottom');
+  next = withInstance(next, auraId, { attachedTo: host });
+  return installAuraEffect(next, auraId, controller, host, aura);
+}
+
+/** What an Aura grants, installed on its host (D1418, D1430): `addAuraEffect`'s twin for an Aura that was never cast. */
+function installAuraEffect(state: GameState, auraId: string, controller: SeatIndex, hostId: string, aura: NonNullable<CardScript['aura']>): GameState {
+  const seq = state.autoSeq + 1;
+  const effect: ContinuousEffect = {
+    id: `fx${seq}`, source: auraId, controller,
+    scope: { kind: 'cards', ids: [hostId] },
+    duration: 'permanent', createdTurn: state.turn,
+    ...modsFrom(aura.effect),
+  };
+  let next: GameState = { ...state, autoSeq: seq, effects: [...state.effects, effect] };
+  for (const part of aura.effect.alsoParts ?? []) next = staticEffect(next, auraId, controller, effect.scope, part);
   return next;
 }
 
