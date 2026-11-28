@@ -53447,3 +53447,43 @@ Faults injected by hand: 7, all caught, each restored from a snapshot.
 The scripts, compile, pin, automation, playout and mana tests: 7147 of 7147 pass. Test typecheck clean.
 
 Coverage: 18,070 of 31,900 cards (+5 over D1433's 18,065), 41,432 of 59,888 lines (+13).
+
+## D1435 — a buyback paid in a sacrifice or in life
+
+"Buyback—Sacrifice a land." (Constant Mists, on the third staples list) and "Buyback—Pay 4 life."
+Buyback read only a mana cost.
+
+**D1103's costed kicker again, for the buyback**, the same way D1434 did it for flashback:
+- The mana part is the buyback cost, empty when there is none.
+- A sacrifice or a life payment rides as the new `buyback.additional`, read by
+  `additionalCostFromLine`.
+- The buyback row is offered only when that can be paid, and carries the permanents it may eat.
+- `auto:cast` asks for the sacrifice and pays the life on the bought-back cast only.
+- A plain cast pays nothing extra.
+
+Still unread:
+- "Buyback—Discard two cards" (Forbid, Demonic Collusion).
+- "Pay 3 life, Discard a card at random" (Flowstone Flood).
+- "Sacrifice three Islands" (Walk the Aeons).
+
+Read whole now: Constant Mists, Pegasus Stampede, Reaping the Rewards, Slaughter.
+
+**Tests.** 4 engine tests:
+- The fixtures read whole.
+- The land is sacrificed and the card comes back to hand. Without the buyback the land stays and
+  the card goes to the graveyard.
+- With no land there is no buyback row, and a creature is refused as the sacrifice.
+- The life buyback is paid (20 to 16, and the card is back in hand), and it isn't offered at 4
+  life.
+
+Faults injected by hand: 6, all caught, each restored from a snapshot.
+- The row offered whatever the life: caught.
+- The row offered with nothing to sacrifice: caught.
+- The row's sacrifice options not narrowed to lands: caught.
+- The cast not asking for the sacrifice: caught (2 tests).
+- The cast not paying the life: caught.
+- The extra cost charged on a plain cast: caught.
+
+The scripts, compile, pin, automation, playout and mana tests: 7151 of 7151 pass. Test typecheck clean.
+
+Coverage: 18,074 of 31,900 cards (+4 over D1434's 18,070), 41,440 of 59,888 lines (+8).
