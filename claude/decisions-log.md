@@ -70709,3 +70709,66 @@ Faults injected by hand: 3, of which 2 caught, each restored from a backup.
 The scripts, compile, pin, automation, playout and mana tests: 7126 of 7126 pass. Test typecheck clean.
 
 Coverage: 18,047 of 31,900 cards (+2 over D1429's 18,045), 41,400 of 59,888 lines (+3).
+
+## D1431 — mass effects over one target player's permanents
+
+"Tap all creatures target player controls" (Sleep), "Destroy all creatures target opponent
+controls" (Overwhelming Forces, Rain of Daggers), "Return all nonland permanents target player
+controls to their owner's hand" (River's Rebuke), "Untap all creatures target player controls"
+(Rustler Rampage). D600's mass reader handled "you control", "your opponents control" and "each
+opponent controls". With a targeted player it had nothing, and 21 legal lines used that shape.
+
+**The player is the spell's one target.** The scope is read as printed without the controller
+clause, then narrowed to the permanents that player controls as the spell resolves.
+- "Target opponent" uses the opponent spec, so the caster can't be chosen.
+- Untapping helps the player it names, so that spec is marked friendly for the bot.
+- Every other verb is aimed across the table.
+- A scope that already names a controller ("all creatures you control target player controls")
+  is refused.
+
+**Three follow-up sentences about the same player:**
+- **Sleep's freeze.** "Those creatures don't untap during that player's next untap step", and
+  Kiora Bests the Sea God's "They don't untap during their controller's next untap step". The
+  normaliser holds the sentence to the tap. Each permanent the clause tapped is frozen
+  (`freezeNextUntap`). Only the tap verb takes the freeze.
+- **Mana Short's pool.** "And that player loses all unspent mana" calls the new
+  `loseUnspentMana`, which empties the target's pool. Restricted mana (D1397) and mana kept
+  through steps (D1034, D1138) go with it.
+- **Mogg Infestation's tokens.** "For each creature that died this way, that player creates two
+  1/1 red Goblin creature tokens". D682's "destroyed this way" glue now also reads "that died
+  this way", counted only for cards that reached a graveyard. "That player" means each one's
+  controller as it left, which is the player the first sentence aimed at.
+
+Read whole now: Sleep, Mana Short, Kiora Bests the Sea God, Mogg Infestation, Rain of Daggers,
+Overwhelming Forces, River's Rebuke, Ajani Vengeant, Dawnglare Invoker, Gulf Squid and Tempest
+Caller.
+
+Still unread:
+- Settle the Wreckage: the land search for "that many".
+- Sudden Disappearance: the end-step return of the exiled cards.
+- Dovin, Architect of Law: "skips their next untap step".
+- Angrath, Minotaur Pirate: damage equal to their total power.
+- Mistbind Clique: the champion trigger.
+
+**Tests.** 6 engine tests:
+- The fixtures read whole, and two refusals stay unread.
+- Sleep taps and freezes only the target's creatures.
+- Mana Short taps the lands and empties a pool of three.
+- The opponent spec refuses its caster: the opponent's creatures die and mine stay.
+- Mogg Infestation makes four Goblins for two Bears, under that player's control.
+- The return bounces only that player's nonland permanents, and the untap untaps only theirs.
+
+Faults injected by hand: 7, of which 6 caught, each restored from a snapshot.
+- The seat filter removed: caught (3 tests).
+- The freeze dropped: caught.
+- The drain dropped: caught.
+- The opponent spec widened to any player: caught.
+- The "that died" glue removed: caught (2 tests).
+- `loseUnspentMana` not emptying the pool: caught.
+- The untargeted branch's tail guard removed: **not caught**. The fault is equivalent: `massScope`
+  can't classify the tail words, so that branch refuses the line anyway. The guard is kept as a
+  statement of intent.
+
+The scripts, compile, pin, automation, playout and mana tests: 7132 of 7132 pass. Test typecheck clean.
+
+Coverage: 18,061 of 31,900 cards (+14 over D1430's 18,047), 41,415 of 59,888 lines (+15).
