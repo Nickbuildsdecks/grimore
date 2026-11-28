@@ -411,6 +411,12 @@ export interface CardInstance {
    * Cleared by `endTurnCleanup` (or on entering the end step) at the deadline and by `relocate` when the card leaves exile, so a
    * card that was played, or taken somewhere else by another effect, does not carry it along.
    */
+  /**
+   * Counters this spell will enter with (D1429): a clone's "except it enters with an additional
+   * +1/+1 counter on it", decided as it resolves on the stack and put on as it arrives, through
+   * `addCounters` so a Hardened Scales sees them. Set and consumed within the one resolution.
+   */
+  readonly pendingCounters?: Readonly<Record<string, number>>;
   readonly playFromExile?: {
     readonly by: SeatIndex;
     readonly grantedTurn: number;

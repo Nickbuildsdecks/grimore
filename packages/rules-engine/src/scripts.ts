@@ -41318,7 +41318,29 @@ function copyExceptions(
 ): {
   readonly profile: ((copied: CardDef) => TokenCopyProfile) | undefined;
   readonly endStep?: 'sacrifice' | 'exile';
+  /** Counters the copy enters with (D1429), each only while the copy is of the kind named. */
+  readonly enterCounters?: readonly { readonly counter: string; readonly n: number | 'X'; readonly ifKind?: 'creature' | 'planeswalker' }[];
 } | null {
+  /*
+    "Except it enters with an additional +1/+1 counter on it if it's a creature, it enters with an
+    additional loyalty counter on it if it's a planeswalker" (D1429, Spark Double; Altered Ego's "X
+    additional +1/+1 counters"). Taken out first, since "if it's a creature" would split like an
+    exception of its own, and put on after the copy is made, each only if the copy is that kind.
+  */
+  const counterClause = /,?\s*(?:and\s+)?it enters with (an additional|a|x additional|\w+ additional) (\+1\/\+1|loyalty|shield) counters? on it(?: if it's an? (creature|planeswalker))?/gi;
+  if (printed !== undefined && counterClause.test(printed)) {
+    counterClause.lastIndex = 0;
+    const counters: { counter: string; n: number | 'X'; ifKind?: 'creature' | 'planeswalker' }[] = [];
+    for (const m of printed.matchAll(counterClause)) {
+      const word = m[1]!.toLowerCase().replace(/ additional$/, '');
+      const n = word === 'x' ? 'X' as const : word === 'an' || word === 'a' ? 1 : countFrom(word);
+      if (n === null) return null;
+      counters.push({ counter: m[2]!.toLowerCase(), n, ...(m[3] === undefined ? {} : { ifKind: m[3]!.toLowerCase() as 'creature' | 'planeswalker' }) });
+    }
+    const rest = printed.replace(counterClause, '').replace(/^\s*,?\s*(?:and\s+)?/, '').trim();
+    const others = copyExceptions(rest === '' ? undefined : rest);
+    return others === null || others.enterCounters !== undefined ? null : { ...others, enterCounters: counters };
+  }
   /*
     Electroduplicate's "and "At the beginning of the end step, sacrifice this token."" (D698): the
     token goes at the first end step, which is read as D696's engine-known delayed ability rather
@@ -41349,7 +41371,8 @@ function copyExceptions(
       }
       continue;
     }
-    if (/^it isn't legendary$/i.test(exception)) { notLegendary = true; continue; }
+    // "… if that permanent is legendary" (D1429, Spark Double) changes nothing: a card that isn't has nothing to lose.
+    if (/^it isn't legendary(?: if that (?:permanent|creature) is legendary)?$/i.test(exception)) { notLegendary = true; continue; }
     // "Except it's 7/7" (D1428, Quicksilver Gargantuan): a printed size, as eternalize's is.
     const sized = /^it's (\d+)\/(\d+)$/i.exec(exception);
     if (sized !== null) { size = { power: sized[1]!, toughness: sized[2]! }; continue; }
@@ -41487,7 +41510,25 @@ function entersAsCopyFromLine(line: string, name: string): Partial<CardScript> |
     }],
     onResolve: (c) => {
       const chosen = c.decisions[0]?.ids[0];
-      return chosen === undefined ? c.state : becomeCopyOf(c.state, c.source, chosen, except);
+      if (chosen === undefined) return c.state;
+      let state = becomeCopyOf(c.state, c.source, chosen, except);
+      /*
+        Counters it enters with (D1429), by what the copy is. Decided as the spell resolves, still on
+        the stack, and put on as it arrives (`CardInstance.pendingCounters`).
+      */
+      for (const extra of exceptions.enterCounters ?? []) {
+        const inst = state.instances[c.source];
+        if (inst === undefined || (inst.zone !== 'stack' && inst.zone !== 'battlefield')) break;
+        const line = characteristicsOf(state, inst).typeLine;
+        if (extra.ifKind !== undefined && !hasType(line, extra.ifKind)) continue;
+        const n = extra.n === 'X' ? c.x : extra.n;
+        if (n > 0) {
+          const pending = { ...(inst.pendingCounters ?? {}) };
+          pending[extra.counter] = (pending[extra.counter] ?? 0) + n;
+          state = withInstance(state, c.source, { pendingCounters: pending });
+        }
+      }
+      return state;
     },
   };
 }

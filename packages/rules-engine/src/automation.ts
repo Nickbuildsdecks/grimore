@@ -7304,6 +7304,14 @@ function resolveObject(
         const amount = object.x ?? 0;
         if (amount > 0) next = addCounters(next, inst.id, arrives.counter, amount);
       }
+      // A clone's "enters with an additional +1/+1 counter" (D1429), decided as it resolved.
+      const pendingCounters = next.instances[inst.id]?.pendingCounters;
+      if (pendingCounters !== undefined) {
+        next = withInstance(next, inst.id, { pendingCounters: undefined });
+        if (next.instances[inst.id]?.zone === 'battlefield') {
+          for (const [counter, amount] of Object.entries(pendingCounters)) next = addCounters(next, inst.id, counter, amount);
+        }
+      }
       // And the X itself, for its enters abilities that say "X" (D985, CR 107.3m).
       if ((object.x ?? 0) > 0 && next.instances[inst.id]?.zone === 'battlefield') {
         next = withInstance(next, inst.id, { castX: object.x! });

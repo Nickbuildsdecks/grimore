@@ -53978,6 +53978,52 @@ describe('clone exceptions: a printed size, a quoted ability, a triggered keywor
   });
 });
 
+describe('clones that enter with counters: Spark Double, Altered Ego (D1429)', () => {
+  const SPARK = { name: 'Test Spark', type_line: 'Creature — Illusion', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '0', toughness: '0',
+    oracle_text: "You may have Test Spark enter as a copy of a creature or planeswalker you control, except it enters with an additional +1/+1 counter on it if it's a creature, it enters with an additional loyalty counter on it if it's a planeswalker, and it isn't legendary if that permanent is legendary." };
+  const EGO = { name: 'Test Ego', type_line: 'Creature — Shapeshifter', mana_cost: '{X}', cmc: 0, colors: ['G', 'U'], layout: 'normal', power: '0', toughness: '0',
+    oracle_text: 'You may have Test Ego enter as a copy of any creature on the battlefield, except it enters with X additional +1/+1 counters on it.' };
+  const WALKER = { name: 'Test Walker', type_line: 'Legendary Planeswalker — Testa', mana_cost: '{3}', cmc: 3, colors: [], layout: 'normal', loyalty: '3',
+    oracle_text: '+1: You gain 1 life.' };
+  const ROWS = [SPARK, EGO, WALKER];
+  const deck = customDeck({ id: 'd1429', name: 'Sparks', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Krenko, Mob Boss', count: 1 }, { name: 'Grizzly Bears', count: 2 }, { name: 'Island', count: 51 }], data: ROWS as never[] });
+  const table = (hand: readonly string[], mine: readonly string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1429', 1: 'd1429' }, deckSpecs: { d1429: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: ['Island', 'Island', ...mine], 1: [] }, turn: 5, firstSeat: 0,
+  }), 'precombat-main');
+  const copy = (s0: GameState, card: string, of: string, x?: number): { s: GameState; id: string } => {
+    let s = passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', card), ...(x === undefined ? {} : { x }) } as Action));
+    const id = s.stackObjects[s.stackOrder[0]!]!.source;
+    s = drain(decide(s, [of]), 20);
+    return { s, id };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [SPARK, EGO]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('copying Krenko: a +1/+1 counter, and not legendary, so both stay', () => {
+    const { s, id } = copy(table(['Test Spark'], ['Krenko, Mob Boss']), 'Test Spark', 'Krenko, Mob Boss');
+    expect(nameOf(s, id)).toBe('Krenko, Mob Boss');
+    expect(s.instances[id]!.counters['+1/+1']).toBe(1);
+    expect(s.instances[id]!.counters['loyalty'] ?? 0).toBe(0);
+    expect(namesIn(s, 0, 'battlefield').filter((n) => n === 'Krenko, Mob Boss')).toHaveLength(2);
+  });
+
+  it('copying a planeswalker: an extra loyalty counter and no +1/+1', () => {
+    const { s, id } = copy(table(['Test Spark'], ['Test Walker']), 'Test Spark', 'Test Walker');
+    expect(s.instances[id]!.counters['loyalty']).toBe(4);
+    expect(s.instances[id]!.counters['+1/+1'] ?? 0).toBe(0);
+    expect(namesIn(s, 0, 'battlefield').filter((n) => n === 'Test Walker')).toHaveLength(2);
+  });
+
+  it('Altered Ego cast for X = 2 enters with two counters (copying a non-legendary Bears)', () => {
+    const { s, id } = copy(table(['Test Ego'], ['Grizzly Bears']), 'Test Ego', 'Grizzly Bears', 2);
+    expect(s.instances[id]!.counters['+1/+1']).toBe(2);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
