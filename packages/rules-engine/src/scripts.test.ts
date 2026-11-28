@@ -54195,6 +54195,60 @@ describe('a mass exile whose cards come back at the next end step (D1432)', () =
   });
 });
 
+describe('Settle the Wreckage: the search counts what the exile took (D1433)', () => {
+  const card = (name: string, type: string, text: string) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: text });
+  const SETTLE = card('Test Settle', 'Instant', 'Exile all attacking creatures target player controls. That player may search their library for that many basic land cards, put those cards onto the battlefield tapped, then shuffle.');
+  const WIDE = card('Test Wide Settle', 'Instant', 'Exile all creatures target player controls. That player may search their library for that many basic land cards, put those cards onto the battlefield tapped, then shuffle.');
+  const ROWS = [SETTLE, WIDE];
+  const deck = customDeck({ id: 'd1433', name: 'Settle', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Grizzly Bears', count: 8 }, { name: 'Plains', count: 46 }], data: ROWS as never[] });
+  const board = (theirs: readonly string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1433', 1: 'd1433' }, deckSpecs: { d1433: deck.deck }, hands: { 0: ['Test Wide Settle'] },
+    battlefield: { 0: [], 1: [...theirs] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const count = (s: GameState, seat: number, zone: string, name: string): number => Object.values(s.instances)
+    .filter((i) => i.zone === zone && i.zoneSeat === seat && s.cardDefs[i.defKey]?.name === name).length;
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('two creatures exiled, so that player is asked for up to two basic lands, which arrive tapped', () => {
+    let s = board(['Grizzly Bears', 'Grizzly Bears', 'Plains']);
+    s = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Wide Settle'), targets: [{ kind: 'player', seat: 1 }] } as Action));
+    expect(count(s, 1, 'exile', 'Grizzly Bears')).toBe(2);
+    expect(s.pendingDecision?.seat).toBe(1);
+    expect([s.pendingDecision?.min, s.pendingDecision?.max]).toEqual([0, 2]);
+    const two = s.pendingDecision!.candidates.filter((id) => s.cardDefs[s.instances[id]!.defKey]?.name === 'Plains').slice(0, 2);
+    s = drain(apply(s, { type: 'auto:decide', by: 1, cards: two } as Action), 20);
+    const plains = Object.values(s.instances).filter((i) => i.zone === 'battlefield' && i.zoneSeat === 1 && s.cardDefs[i.defKey]?.name === 'Plains');
+    expect(plains).toHaveLength(3);
+    expect(plains.filter((i) => i.tapped === true)).toHaveLength(2);
+    expect(Object.keys(s.countedThisWay ?? {})).toEqual([]);
+  });
+
+  it('a token counts: it was exiled, then ceased to exist', () => {
+    let s = board(['Plains']);
+    s = apply(s, { type: 'token:create', by: 1, seat: 1, count: 1, card: {
+      name: 'Beast', typeLine: 'Token Creature — Beast', manaCost: '', cmc: 0,
+      power: '3', toughness: '3', oracleText: '', colors: ['G'],
+    } } as Action);
+    s = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Wide Settle'), targets: [{ kind: 'player', seat: 1 }] } as Action));
+    expect(s.pendingDecision?.max).toBe(1);
+  });
+
+  it('nothing exiled, nothing to find', () => {
+    let s = board(['Plains']);
+    s = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Wide Settle'), targets: [{ kind: 'player', seat: 1 }] } as Action));
+    if (s.pendingDecision !== null) {
+      expect(s.pendingDecision.max).toBe(0);
+      s = apply(s, { type: 'auto:decide', by: s.pendingDecision.seat, cards: [] } as Action);
+    }
+    s = drain(s, 20);
+    expect(count(s, 1, 'battlefield', 'Plains')).toBe(1);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

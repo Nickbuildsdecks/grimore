@@ -348,3 +348,4 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1429 pushed in c1c69c9; checkpoint 00993a9, 77ec8f7. D1430 Replenish (putAuraOntoBattlefield, installAuraEffect shared with createAttachedToken; D804 pin moved).
 - D1430 pushed in 8830450. D1431 mass effects over a target player's permanents (mass reader target-player scope; Sleep freeze, Mana Short loseUnspentMana, 'that died this way' glue). Sweep 113001 (D1429): 100/100, 56.4 turns.
 - D1431 pushed in b49058b. D1432 mass exile with end-step return (mass reader tail, return-to-owner per exiled card; verbs shared as act). Sweep 114001 (D1431) running.
+- D1432 pushed in 7e75f7f. D1433 Settle the Wreckage (beforeDecisions exile, GameState.countedThisWay, DecisionSpecOf search sized by it; shuffle absorbed in the glue).

@@ -828,6 +828,12 @@ export interface AutomationState {
    * question that follows, and cleared when the effect finishes.
    */
   readonly milledThisWay?: Readonly<Record<string, readonly string[]>>;
+  /**
+   * How many permanents a resolving ability's first part just moved, by the source resolving it
+   * (D1433): Settle the Wreckage's "search their library for that many basic land cards". Written
+   * by `beforeDecisions`, read by the question as it is put, and cleared when the effect finishes.
+   */
+  readonly countedThisWay?: Readonly<Record<string, number>>;
   readonly combat: CombatState;
   readonly effects: readonly ContinuousEffect[];
   /** Lands played this turn per seat, for the one-per-turn rule. */

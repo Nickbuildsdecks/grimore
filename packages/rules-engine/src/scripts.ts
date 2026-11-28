@@ -33161,6 +33161,47 @@ function readEffectCore(
     Elephant creature token." The targets are the first sentence's alone; the second may not have
     any of its own.
   */
+  /*
+    Settle the Wreckage (D1433): "Exile all attacking creatures target player controls. That player
+    may search their library for that many basic land cards, put those cards onto the battlefield
+    tapped, then shuffle." The search is D647's "target player may search …" with its size taken
+    from the exile, so the exile is done **before the question** (`beforeDecisions`) and leaves its
+    count on the board under the resolving source (`GameState.countedThisWay`), where the question
+    reads it as it is put (`DecisionSpecOf`). Every permanent that left the battlefield into exile
+    counts, a token included: it was exiled, then ceased to exist (CR 111.7). The count is cleared
+    when the search is done.
+  */
+  const settled = /^(exile all .+? target (?:player|opponent) controls); that player may search their library for that many basic land cards, put (?:those cards|them) onto the battlefield tapped(?:, then shuffle)?$/i
+    .exec(clause.trim().replace(/\.$/, ''));
+  if (settled !== null) {
+    const first = readEffect(settled[1]!, name, where);
+    // In the words the normaliser hands this reader, with the shuffle already folded into the search.
+    const search = readEffect('target player may search their library for up to two basic land cards, put them onto the battlefield tapped', name, where);
+    const asked = search?.decisions?.[0];
+    if (first !== null && search !== null && asked !== undefined && typeof asked !== 'function'
+      && (search.decisions ?? []).length === 1 && search.beforeDecisions === undefined && search.immediate === undefined
+      && (first.targets ?? []).length === 1 && (first.decisions ?? []).length === 0
+      && first.beforeDecisions === undefined && first.immediate === undefined) {
+      return {
+        targets: first.targets!,
+        beforeDecisions: (c) => {
+          const there = Object.values(c.state.instances).filter((i) => i.zone === 'battlefield').map((i) => i.id);
+          const after = first.effect(c);
+          const n = there.filter((id) => after.instances[id] === undefined || after.instances[id]!.zone === 'exile').length;
+          return { ...after, countedThisWay: { ...(after.countedThisWay ?? {}), [c.source]: n } };
+        },
+        decisions: [(state: GameState, source: string) => {
+          const n = state.countedThisWay?.[source] ?? 0;
+          return { ...asked, max: n, prompt: `Search your library for up to ${n} basic land card${n === 1 ? '' : 's'}` };
+        }],
+        effect: (c) => {
+          const after = search.effect(c);
+          const { [c.source]: _done, ...rest } = after.countedThisWay ?? {};
+          return { ...after, countedThisWay: rest };
+        },
+      };
+    }
+  }
   const thisWay = /^((?:you may )?destroy (?:all|each|any number of target|up to \w+ target|target|\w+ target) [^;]+); (.+)$/i.exec(clause.trim())
     // The exile (D1359) only before the token sentence its glue joins it to.
     ?? /^(exile (?:any number of target|up to \w+ target|target|\w+ target) [^;]+); (for each (?:creature|permanent) exiled this way, its controller creates [^;]+)$/i.exec(clause.trim());
@@ -33630,6 +33671,9 @@ function clausesOf(line: string): readonly string[] {
     .replace(/(pay (?:\{[^}]+\})+)\.\s+If you don't, you lose the game/gi, '$1 or lose the game')
     // Chaos Warp (D684): the reveal is the owner's, of the library just shuffled.
     .replace(/(shuffles it into their library),\s+then reveals the top card of their library\.\s+If it's a permanent card, they put it onto the battlefield/gi, '$1\u0008')
+    // Settle the Wreckage (D1433): the search counts what the exile took. Its ", then shuffle" is
+    // absorbed here, because the search shuffles as it ends (see the bare `shuffle` clause).
+    .replace(/(exile all [^.;]+ target (?:player|opponent) controls)\.\s+(That player may search their library for that many basic land cards, put those cards onto the battlefield tapped), then shuffle/gi, '$1\u0007$2')
     // Sleep and Kiora Bests the Sea God (D1431): the freeze is about what the tap just tapped.
     // Ghostway, Planar Guide, Sudden Disappearance (D1432): the return is of what the exile exiled.
     .replace(/(exile (?:all|each) [^.;]+)\.\s+(?:Return (?:the exiled cards|those cards|them) to the battlefield under their (?:owner's|owners') control at the beginning of the next end step|At the beginning of the next end step, return (?:the exiled cards|those cards|them) to the battlefield under their (?:owner's|owners') control)(?=\.|$)/gi, '$1 and return them to the battlefield under their owner\'s control at the beginning of the next end step')
