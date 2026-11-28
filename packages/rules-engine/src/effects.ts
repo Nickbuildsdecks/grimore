@@ -237,6 +237,20 @@ export function addToPool(state: GameState, seat: SeatIndex, type: ManaType, amo
   return setPool(state, seat, addMana(poolOf(state, seat), type, amount));
 }
 
+/**
+ * "That player loses all unspent mana" (D1431, Mana Short): the seat's pool emptied now, its
+ * restricted mana (D1397) and the mana it was keeping through steps (D1034, D1138) with it.
+ */
+export function loseUnspentMana(state: GameState, seat: SeatIndex): GameState {
+  const key = String(seat);
+  const drop = <T>(record: Readonly<Record<string, T>> | undefined): Readonly<Record<string, T>> | undefined => {
+    if (record === undefined || !(key in record)) return record;
+    const { [key]: _gone, ...rest } = record;
+    return rest;
+  };
+  return { ...setPool(state, seat, EMPTY_POOL), boundMana: drop(state.boundMana), keptMana: drop(state.keptMana), keptManaCombat: drop(state.keptManaCombat) };
+}
+
 /** The key a restricted mana in a pool is offered under as a source (D1397): `bound:<index>`. */
 export const BOUND_MANA_KEY = 'bound:';
 

@@ -346,3 +346,4 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1427 pushed in 2413426. D1428 clone exceptions (size, quoted ability, triggered keyword) in copyExceptions.
 - D1428 pushed in 0c83f6a. D1429 clone counters (copyExceptions enterCounters, CardInstance.pendingCounters applied on arrival). Sweep 112001 (D1424): 100/100, 54.9 turns.
 - D1429 pushed in c1c69c9; checkpoint 00993a9, 77ec8f7. D1430 Replenish (putAuraOntoBattlefield, installAuraEffect shared with createAttachedToken; D804 pin moved).
+- D1430 pushed in 8830450. D1431 mass effects over a target player's permanents (mass reader target-player scope; Sleep freeze, Mana Short loseUnspentMana, 'that died this way' glue). Sweep 113001 (D1429): 100/100, 56.4 turns.

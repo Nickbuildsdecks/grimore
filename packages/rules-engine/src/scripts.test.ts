@@ -54069,6 +54069,83 @@ describe('Replenish: enchantment cards back, the Auras attached as they arrive (
   });
 });
 
+describe('mass effects over one target player\'s permanents (D1431)', () => {
+  const card = (name: string, type: string, text: string) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: text });
+  const SLEEP = card('Test Sleep', 'Sorcery', "Tap all creatures target player controls. Those creatures don't untap during that player's next untap step.");
+  const SHORT = card('Test Short', 'Instant', 'Tap all lands target player controls and that player loses all unspent mana.');
+  const ROUT = card('Test Rout', 'Sorcery', 'Destroy all creatures target opponent controls.');
+  const INFEST = card('Test Infest', 'Sorcery', 'Destroy all creatures target player controls. For each creature that died this way, that player creates two 1/1 red Goblin creature tokens.');
+  const REBUKE = card('Test Rebuke', 'Sorcery', "Return all nonland permanents target player controls to their owner's hand.");
+  const RAMPAGE = card('Test Rampage', 'Instant', 'Untap all creatures target player controls.');
+  const ROWS = [SLEEP, SHORT, ROUT, INFEST, REBUKE, RAMPAGE];
+  const deck = customDeck({ id: 'd1431', name: 'Aimed sweeps', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Grizzly Bears', count: 8 }, { name: 'Island', count: 40 }], data: ROWS as never[] });
+  const board = (spell: string, mine: readonly string[], theirs: readonly string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1431', 1: 'd1431' }, deckSpecs: { d1431: deck.deck }, hands: { 0: [spell] },
+    battlefield: { 0: [...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const cast = (s: GameState, spell: string, seat: 0 | 1): GameState => drain(passBoth(apply(s, {
+    type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'player', seat }],
+  } as Action)), 20);
+  const ids = (s: GameState, seat: number, name: string): string[] => Object.values(s.instances)
+    .filter((i) => i.zone === 'battlefield' && i.zoneSeat === seat && s.cardDefs[i.defKey]?.name === name).map((i) => i.id);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    for (const t of ["Destroy all creatures you control target player controls.", "Tap all creatures target player controls and they don't untap during their controller's next untap step and draw a card."]) {
+      const read = compileCard(card('Test Odd', 'Sorcery', t) as never);
+      expect(read.ok && read.unread.length === 0, t).toBe(false);
+    }
+  });
+
+  it('Sleep taps and freezes only the target player\'s creatures', () => {
+    let s = board('Test Sleep', ['Grizzly Bears'], ['Grizzly Bears', 'Grizzly Bears']);
+    s = cast(s, 'Test Sleep', 1);
+    for (const id of ids(s, 1, 'Grizzly Bears')) expect([s.instances[id]!.tapped, s.instances[id]!.frozen], id).toEqual([true, true]);
+    for (const id of ids(s, 0, 'Grizzly Bears')) expect(s.instances[id]!.tapped).not.toBe(true);
+  });
+
+  it('Mana Short taps the lands and empties the pool', () => {
+    let s = board('Test Short', [], ['Island', 'Island']);
+    s = { ...s, pools: { ...s.pools, '1': { ...s.pools['1']!, U: 3 } } };
+    s = cast(s, 'Test Short', 1);
+    for (const id of ids(s, 1, 'Island')) expect(s.instances[id]!.tapped).toBe(true);
+    expect(s.pools['1']!.U).toBe(0);
+  });
+
+  it('a target opponent spec refuses yourself; the opponent\'s creatures die, mine stay', () => {
+    let s = board('Test Rout', ['Grizzly Bears'], ['Grizzly Bears']);
+    s = cast(s, 'Test Rout', 1);
+    expect(ids(s, 1, 'Grizzly Bears')).toEqual([]);
+    expect(ids(s, 0, 'Grizzly Bears')).toHaveLength(1);
+    const rout = compileCard(ROUT as never);
+    const spec = (rout as { script?: { targets?: readonly { description: string; filter?: (...a: never[]) => boolean }[] } }).script?.targets?.[0];
+    expect(spec?.description).toBe('target opponent');
+    expect(spec?.filter?.(s as never, { kind: 'player', seat: 0 } as never, 0 as never, 'x' as never)).toBe(false);
+  });
+
+  it('Mogg Infestation: two Goblins for each, to that player', () => {
+    let s = board('Test Infest', [], ['Grizzly Bears', 'Grizzly Bears']);
+    s = cast(s, 'Test Infest', 1);
+    expect(ids(s, 1, 'Grizzly Bears')).toEqual([]);
+    const goblins = Object.values(s.instances).filter((i) => i.zone === 'battlefield' && i.zoneSeat === 1 && /Goblin/.test(s.cardDefs[i.defKey]?.name ?? ''));
+    expect(goblins).toHaveLength(4);
+  });
+
+  it('the return bounces only nonland permanents of that player; the untap untaps theirs', () => {
+    let s = board('Test Rebuke', ['Grizzly Bears'], ['Grizzly Bears', 'Island']);
+    s = cast(s, 'Test Rebuke', 1);
+    expect(ids(s, 1, 'Grizzly Bears')).toEqual([]);
+    expect(ids(s, 1, 'Island')).toHaveLength(1);
+    expect(ids(s, 0, 'Grizzly Bears')).toHaveLength(1);
+    let t = board('Test Rampage', ['Grizzly Bears'], ['Grizzly Bears']);
+    for (const id of [...ids(t, 0, 'Grizzly Bears'), ...ids(t, 1, 'Grizzly Bears')]) t = { ...t, instances: { ...t.instances, [id]: { ...t.instances[id]!, tapped: true } } };
+    t = cast(t, 'Test Rampage', 0);
+    for (const id of ids(t, 0, 'Grizzly Bears')) expect(t.instances[id]!.tapped).toBe(false);
+    for (const id of ids(t, 1, 'Grizzly Bears')) expect(t.instances[id]!.tapped).toBe(true);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
