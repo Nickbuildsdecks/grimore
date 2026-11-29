@@ -55071,3 +55071,33 @@ none lost.
 The scripts, compile, pin, automation, playout and mana tests: 7356 of 7356 pass. Test typecheck clean.
 
 Coverage: 18,308 of 31,901 cards (+9 over D1467's 18,299), 41,782 of 59,871 lines (+12).
+
+## D1469 — the new cards against each other: three rulings and a combo; checkpoint
+
+D1461 to D1468 read cards that people play together, so this batch plays them against each other,
+from their exact Oracle text. All held, and one of them is the Deadeye Navigator combo CLAUDE.md
+names. No bug this time.
+
+**Held:**
+- **Deadeye Navigator and Peregrine Drake.** The Navigator paired with the Drake gives it "{1}{U}:
+  Exile this creature, then return it to the battlefield under your control".
+  - Two Islands pay for the blink. The Drake returns as a new object and its entry trigger untaps
+    five lands, so all five Islands are ready again. Two rounds were played.
+  - The returned Drake is unpaired (CR 702.95e). The Navigator's own soulbond trigger, "whenever
+    another creature enters", pairs them again, so the loop goes on for as long as its controller
+    wants: unbounded mana.
+- **Toxrill and a 1/1.** At the first end step the opponent's Elf gets a slime counter, becomes 0/0
+  and dies as a state-based action. Toxrill's trigger sees a creature it doesn't control die with a
+  slime counter on it, so the Slug is mine.
+- **Chalice of the Void on two and Manamorphose.** Manamorphose's mana value is two, so it is
+  countered as it is cast. No mana is made and no card is drawn.
+
+**Tests.** 4 engine tests: the reads-whole pin and one for each ruling. No engine change, so no
+faults were injected. Each ruling is the interaction of pieces whose own faults are caught by their
+own increment's tests.
+
+Checkpoint `claude/checkpoint-2026-11-29-d1469.md` written with this increment.
+
+The scripts, compile, pin, automation, playout and mana tests: 7360 of 7360 pass. Test typecheck clean.
+
+Coverage: 18,308 of 31,901 cards (+0 over D1468's 18,308), 41,782 of 59,871 lines (+0).
