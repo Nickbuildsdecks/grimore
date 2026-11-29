@@ -40,7 +40,7 @@ async function downloadAndUnzipMTGJSON() {
   return new Promise((resolve, reject) => {
     https.get('https://mtgjson.com/api/v5/AllPrintings.sqlite.zip', {
       headers: {
-        'User-Agent': 'Grimore/1.0 (grimore@lgs.com)'
+        'User-Agent': 'Grimore/1.0'
       }
     }, (res) => {
       if (res.statusCode !== 200) {

@@ -9515,16 +9515,24 @@ function initGoogleSignInButtons() {
       let pageHtml = `
         <div class="proxy-page" style="width: 680px; background: #ffffff; padding: 20px; border-radius: 6px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); display: flex; flex-direction: column; gap: 10px; align-items: center;">
           <div style="width: 100%; display: flex; justify-content: space-between; font-size: 0.75rem; color: #475569; font-weight: 700; border-bottom: 1px solid #cbd5e1; padding-bottom: 6px;">
-            <span>Grimore Proxy Sheet — Page ${pageNum} of ${totalPages}</span>
+            <span>Grimore Playtest Proxy Sheet (not for sale) — Page ${pageNum} of ${totalPages}</span>
             <span>Standard Poker 63mm × 88mm Cut Lines</span>
           </div>
           <div style="display: grid; grid-template-columns: repeat(3, 196px); gap: 4px; border: 1px dashed #94a3b8; padding: 4px; background: #f8fafc;">`;
 
+      /*
+        Every printed card is visibly a proxy: a "PROXY" band across the art and "Playtest proxy - not
+        for sale" along the bottom, both part of the printed card rather than the page, so they survive
+        the cut. The image is shown whole (`contain`, never `cover`), so the frame, the artist credit
+        and the copyright line are never cropped off.
+      */
       pageCards.forEach(c => {
         const imgUrl = c.scryfallId ? `https://api.scryfall.com/cards/${c.scryfallId}?format=image&version=normal` : '';
         pageHtml += `
-          <div style="width: 196px; height: 274px; border: 1px solid #cbd5e1; overflow: hidden; position: relative; background: #000000;">
-            ${imgUrl ? `<img src="${imgUrl}" style="width: 100%; height: 100%; object-fit: cover; display: block;">` : `<div style="color: white; padding: 10px; font-size: 0.8rem; font-weight: 700;">${escapeHtml(c.name)}</div>`}
+          <div class="proxy-card" data-proxy-mark="1" style="width: 196px; height: 274px; border: 1px solid #cbd5e1; overflow: hidden; position: relative; background: #000000;">
+            ${imgUrl ? `<img src="${imgUrl}" alt="${escapeHtml(c.name)}" style="width: 100%; height: 100%; object-fit: contain; display: block;">` : `<div style="color: white; padding: 10px; font-size: 0.8rem; font-weight: 700;">${escapeHtml(c.name)}</div>`}
+            <div aria-hidden="true" style="position: absolute; left: -20%; right: -20%; top: 38%; transform: rotate(-28deg); text-align: center; font: 900 30px/1.1 Arial, sans-serif; letter-spacing: 6px; color: rgba(220, 38, 38, 0.78); background: rgba(255, 255, 255, 0.55); padding: 2px 0; pointer-events: none;">PROXY</div>
+            <div style="position: absolute; left: 0; right: 0; bottom: 0; text-align: center; font: 700 9px/1.3 Arial, sans-serif; color: #ffffff; background: rgba(220, 38, 38, 0.85); padding: 1px 0; pointer-events: none;">PLAYTEST PROXY - NOT FOR SALE</div>
           </div>`;
       });
 

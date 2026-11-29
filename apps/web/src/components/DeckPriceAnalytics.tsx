@@ -106,6 +106,10 @@ export function DeckPriceAnalytics({ cards, onOptimizePrices }: DeckPriceAnalyti
           </Button>
         </div>
       </div>
+      {/* The affiliate disclosure, next to the buy buttons it is about. */}
+      <p data-testid="affiliate-disclosure" className="-mt-2 text-[0.7rem] text-zinc-500">
+        TCGplayer Checkout is an affiliate link: Grimore may earn a commission, at no extra cost to you.
+      </p>
 
       {/* Top 5 Most Expensive Cards List */}
       <div>

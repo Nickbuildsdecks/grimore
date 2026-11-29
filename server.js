@@ -26,8 +26,6 @@ const bcrypt = require('bcryptjs');
 const path = require('path');
 const fs = require('fs');
 const https = require('https');
-const net = require('net');
-const tls = require('tls');
 const db = require('./db');
 
 // SQLite's `INSERT OR IGNORE` is not valid Postgres -- it is a syntax error at "OR". The portable
@@ -658,7 +656,7 @@ function fetchJson(url) {
         return new Promise((resolveFetch, rejectFetch) => {
           https.get(url, {
             headers: {
-              'User-Agent': 'Grimore/1.0 (grimore@lgs.com)',
+              'User-Agent': 'Grimore/1.0',
               'Accept': 'application/json'
             }
           }, (res) => {
@@ -1281,7 +1279,7 @@ function fetchHtml(url) {
         return new Promise((resolveFetch, rejectFetch) => {
           const req = https.get(url, {
             headers: {
-              'User-Agent': 'Grimore/1.0 (grimore@lgs.com)',
+              'User-Agent': 'Grimore/1.0',
               'Accept': 'text/html'
             },
             timeout: 2500
@@ -1325,76 +1323,6 @@ function isRealCard(p) {
   if (p.border_color === 'gold' || p.border_color === 'silver') return false;
   
   return true;
-}
-
-function decodeChunked(body) {
-  let decoded = '';
-  let index = 0;
-  try {
-    while (index < body.length) {
-      const nextCrlf = body.indexOf('\r\n', index);
-      if (nextCrlf === -1) break;
-      const hexLength = body.substring(index, nextCrlf).trim();
-      const length = parseInt(hexLength, 16);
-      if (isNaN(length)) return body;
-      if (length === 0) break;
-      decoded += body.substring(nextCrlf + 2, nextCrlf + 2 + length);
-      index = nextCrlf + 2 + length + 2;
-    }
-    return decoded || body;
-  } catch (e) {
-    return body;
-  }
-}
-
-function fetchWithProxyHttps(host, path, proxy) {
-  return new Promise((resolve, reject) => {
-    const [proxyHost, proxyPort] = proxy.split(':');
-    if (!proxyPort) return reject(new Error('Invalid proxy port'));
-    
-    const socket = net.connect({
-      host: proxyHost,
-      port: parseInt(proxyPort, 10)
-    });
-    
-    socket.setTimeout(2500);
-    
-    socket.on('connect', () => {
-      socket.write(`CONNECT ${host}:443 HTTP/1.1\r\nHost: ${host}:443\r\n\r\n`);
-    });
-    
-    let buffer = '';
-    socket.on('data', (chunk) => {
-      buffer += chunk.toString('binary');
-      if (buffer.includes('\r\n\r\n')) {
-        const headers = buffer.split('\r\n\r\n')[0];
-        if (headers.includes('200')) {
-          const tlsSocket = tls.connect({
-            socket: socket,
-            servername: host
-          }, () => {
-            tlsSocket.write(`GET ${path} HTTP/1.1\r\nHost: ${host}\r\nUser-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36\r\nAccept: application/json\r\nConnection: close\r\n\r\n`);
-          });
-          
-          let responseData = '';
-          tlsSocket.on('data', (d) => responseData += d.toString('utf8'));
-          tlsSocket.on('end', () => {
-            resolve(responseData);
-          });
-          tlsSocket.on('error', reject);
-        } else {
-          socket.destroy();
-          reject(new Error('Proxy rejected: ' + headers.split('\r\n')[0]));
-        }
-      }
-    });
-    
-    socket.on('error', reject);
-    socket.on('timeout', () => {
-      socket.destroy();
-      reject(new Error('Timeout'));
-    });
-  });
 }
 
 function computeFeaturedCard(commandersObj, cardList) {
@@ -1443,7 +1371,7 @@ function computeFeaturedCard(commandersObj, cardList) {
 let lastMoxfieldFetchTime = 0;
 
 function getMoxfieldHeaders() {
-  const agent = process.env.MOXFIELD_USER_AGENT || 'Grimore/1.0 (grimore@lgs.com)';
+  const agent = process.env.MOXFIELD_USER_AGENT || 'Grimore/1.0';
   return {
     'User-Agent': agent.trim(),
     'Accept': 'application/json'
@@ -1456,43 +1384,6 @@ function sanitizeMoxfieldError(err) {
   const newErr = new Error(msg);
   newErr.stack = err.stack ? err.stack.replace(/MoxKey; [^\s]+/g, '[REDACTED_MOXKEY]') : undefined;
   return newErr;
-}
-
-const { execFile } = require('child_process');
-
-function fetchMoxfieldViaCurl(moxUrl) {
-  return new Promise((resolve, reject) => {
-    const userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
-    const args = [
-      '-s',
-      '-L',
-      '--compressed',
-      '-A', userAgent,
-      '-H', 'Accept: application/json, text/plain, */*',
-      '-H', 'Accept-Language: en-US,en;q=0.9',
-      '-H', 'Referer: https://www.moxfield.com/',
-      '-H', 'Origin: https://www.moxfield.com',
-      '-H', 'Sec-Fetch-Dest: empty',
-      '-H', 'Sec-Fetch-Mode: cors',
-      '-H', 'Sec-Fetch-Site: same-site',
-      moxUrl
-    ];
-    execFile('curl', args, { maxBuffer: 25 * 1024 * 1024 }, (err, stdout) => {
-      if (err) {
-        return reject(new Error(`curl error: ${err.message}`));
-      }
-      const trimmed = (stdout || '').trim();
-      if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) {
-        return reject(new Error(`Non-JSON response from Moxfield curl: ${trimmed.slice(0, 150)}`));
-      }
-      try {
-        const data = JSON.parse(trimmed);
-        resolve(data);
-      } catch (e) {
-        reject(e);
-      }
-    });
-  });
 }
 
 async function fetchMoxfieldJson(moxUrl) {
@@ -1526,82 +1417,16 @@ async function fetchMoxfieldJson(moxUrl) {
       }).on('error', reject);
     });
   } catch (directErr) {
-    if (directErr.message && directErr.message.includes('HTTP Error 404')) {
-      throw sanitizeMoxfieldError(directErr);
-    }
-
-    // 2. High-Reliability Curl Fallback (bypasses Cloudflare TLS fingerprinting)
-    try {
-      console.log(`Direct Moxfield fetch returned HTTP block/error (${directErr.message}). Using curl fallback for ${moxUrl}...`);
-      return await fetchMoxfieldViaCurl(moxUrl);
-    } catch (curlErr) {
-      console.warn("Curl fallback failed:", curlErr.message);
-    }
-
+    /*
+      One request, made openly as Grimore, and nothing after it. The browser-impersonating curl
+      retry, the ScraperAPI relay and the rotating public-proxy fallback that used to follow were
+      all ways around Moxfield refusing the request, which is Moxfield's call to make. A refused or
+      failed fetch now tells the player so and points them at the paste-a-list import instead.
+    */
     const cleanErr = sanitizeMoxfieldError(directErr);
-    console.log(`Direct Moxfield fetch failed (${cleanErr.message}). Swapping to automated fallbacks...`);
-
-    if (process.env.SCRAPERAPI_KEY) {
-      console.log("Using ScraperAPI to fetch Moxfield deck...");
-      const scraperUrl = `https://api.scraperapi.com/?api_key=${process.env.SCRAPERAPI_KEY}&url=${encodeURIComponent(moxUrl)}`;
-      try {
-        return await fetchJson(scraperUrl);
-      } catch (err) {
-        throw sanitizeMoxfieldError(err);
-      }
-    }
-
-    console.log("Swapping to proxy rotation network fallback...");
-    
-    let proxies = [];
-    try {
-      proxies = await new Promise((resolve, reject) => {
-        https.get('https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=3000&country=all&ssl=yes&anonymity=all', (res) => {
-          let data = '';
-          res.on('data', chunk => data += chunk);
-          res.on('end', () => {
-            resolve(data.split('\r\n').filter(p => p.trim() !== ''));
-          });
-        }).on('error', reject);
-      });
-    } catch (proxyListErr) {
-      console.error("Failed to fetch proxy list:", proxyListErr);
-      throw directErr;
-    }
-    
-    if (proxies.length === 0) {
-      throw directErr;
-    }
-    
-    const match = moxUrl.match(/https:\/\/([^/]+)(\/.+)$/);
-    if (!match) throw directErr;
-    
-    const host = match[1];
-    const path = match[2];
-    
-    const maxAttempts = Math.min(proxies.length, 12);
-    for (let i = 0; i < maxAttempts; i++) {
-      const proxy = proxies[i];
-      try {
-        const rawRes = await fetchWithProxyHttps(host, path, proxy);
-        const headerEnd = rawRes.indexOf('\r\n\r\n');
-        if (headerEnd === -1) continue;
-        
-        const headers = rawRes.substring(0, headerEnd);
-        const body = rawRes.substring(headerEnd + 4);
-        
-        if (headers.includes('200 OK')) {
-          const cleanBody = decodeChunked(body);
-          const parsed = JSON.parse(cleanBody);
-          console.log(`Successfully fetched Moxfield deck via proxy ${proxy}`);
-          return parsed;
-        }
-      } catch (proxyErr) {
-        // try next
-      }
-    }
-    
-    throw new Error("Moxfield is currently unreachable via proxy network. Please try again or use the Copy/Paste text list option.");
+    if (cleanErr && cleanErr.message && cleanErr.message.includes('HTTP Error 404')) throw cleanErr;
+    console.warn(`Moxfield fetch failed for ${moxUrl}: ${cleanErr && cleanErr.message}`);
+    throw new Error("Moxfield didn't return this deck right now. Try again later, or paste the deck list as text instead.");
   }
 }
 
@@ -2136,7 +1961,7 @@ async function resolveCardDetailsBatch(cardNames) {
           method: "POST",
           headers: { 
             "Content-Type": "application/json",
-            "User-Agent": "Grimore/1.0 (grimore@lgs.com)",
+            "User-Agent": "Grimore/1.0",
             "Accept": "application/json"
           },
           body: JSON.stringify({ identifiers })
@@ -2233,7 +2058,7 @@ async function resolveCardDetailsBatch(cardNames) {
         let searchUrl = `https://api.scryfall.com/cards/search?q=!%22${encodeURIComponent(reqName)}%22+not:funny+not:token+not:art+is:paper`;
         let response = await fetch(searchUrl, {
           headers: {
-            "User-Agent": "Grimore/1.0 (grimore@lgs.com)",
+            "User-Agent": "Grimore/1.0",
             "Accept": "application/json"
           }
         });
@@ -2247,7 +2072,7 @@ async function resolveCardDetailsBatch(cardNames) {
           await delay(100);
           const autoRes = await fetch(`https://api.scryfall.com/cards/autocomplete?q=${encodeURIComponent(reqName)}`, {
             headers: {
-              "User-Agent": "Grimore/1.0 (grimore@lgs.com)",
+              "User-Agent": "Grimore/1.0",
               "Accept": "application/json"
             }
           });
@@ -2260,7 +2085,7 @@ async function resolveCardDetailsBatch(cardNames) {
               let suggestSearchUrl = `https://api.scryfall.com/cards/search?q=!%22${encodeURIComponent(bestName)}%22+not:funny+not:token+not:art+is:paper`;
               const exactRes = await fetch(suggestSearchUrl, {
                 headers: {
-                  "User-Agent": "Grimore/1.0 (grimore@lgs.com)",
+                  "User-Agent": "Grimore/1.0",
                   "Accept": "application/json"
                 }
               });
@@ -2738,19 +2563,18 @@ app.post('/api/moxfield/import-account', async (req, res) => {
         const deckIdMox = moxDeck.publicId;
         const moxfieldUrl = `https://www.moxfield.com/decks/${deckIdMox}`;
         
-        // Check for existing deck by URL, Moxfield ID, or deck name for this player
+        // Check for an existing deck by URL, Moxfield ID, or deck name — this player's own only. A deck
+        // another player imported from the same Moxfield list stays theirs: the import used to look
+        // across every player and then reassign the match to whoever ran it.
         let existingDeck = await db.get(
-          "SELECT id, player_id FROM decks WHERE moxfield_url = ? OR moxfield_url LIKE ?",
-          [moxfieldUrl, `%${deckIdMox}%`]
+          "SELECT id, player_id FROM decks WHERE (moxfield_url = ? OR moxfield_url LIKE ?) AND player_id = ?",
+          [moxfieldUrl, `%${deckIdMox}%`, req.session.player.id]
         );
         if (!existingDeck && moxDeck.name) {
           existingDeck = await db.get(
             "SELECT id, player_id FROM decks WHERE player_id = ? AND LOWER(deck_name) = LOWER(?)",
             [req.session.player.id, moxDeck.name.trim()]
           );
-        }
-        if (existingDeck && existingDeck.player_id !== req.session.player.id) {
-          console.log(`Re-assigning existing deck ${moxDeck.name} (${moxfieldUrl}) to active importing player ${req.session.player.id}...`);
         }
 
         try {
@@ -2862,8 +2686,8 @@ app.post('/api/moxfield/import-account', async (req, res) => {
         if (d.existingId) {
           await db.run(
             `UPDATE decks SET player_id = ?, moxfield_url = COALESCE(moxfield_url, ?), deck_name = ?, cheapest_total_price = ?, last_checked = CURRENT_TIMESTAMP, featured_card_name = ?, include_basic_lands_in_price = ?, format = ?
-             WHERE id = ?`,
-            [req.session.player.id, d.moxfieldUrl, d.name, totalPrice, featuredCardName, d.includeBasicLands ? 1 : 0, d.format, deckId]
+             WHERE id = ? AND player_id = ?`,
+            [req.session.player.id, d.moxfieldUrl, d.name, totalPrice, featuredCardName, d.includeBasicLands ? 1 : 0, d.format, deckId, req.session.player.id]
           );
         } else {
           await db.run(
@@ -4427,7 +4251,8 @@ app.get('/api/decks/:deckId/suggestions', async (req, res) => {
       return new Promise((resolve, reject) => {
         const req = https.get(url, {
           headers: {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
+            // Identified as Grimore rather than as a browser.
+            'User-Agent': process.env.GRIMORE_USER_AGENT || 'Grimore/1.0'
           },
           timeout: 6000
         }, (res) => {

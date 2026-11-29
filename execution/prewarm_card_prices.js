@@ -10,7 +10,7 @@ function fetchJsonPost(url, body) {
       path: u.pathname,
       method: 'POST',
       headers: {
-        'User-Agent': 'Grimore/1.0 (grimore@lgs.com)',
+        'User-Agent': 'Grimore/1.0',
         'Content-Type': 'application/json',
         'Content-Length': Buffer.byteLength(dataString)
       }
