@@ -56018,6 +56018,151 @@ describe('Mikaeus, the Unhallowed: a non-Human static, the Human that hurts you,
   });
 });
 
+describe('a token copy of "it" on a board trigger, and "except the token isn’t legendary" (D1457)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: text, ...extra });
+  const ONDU = row('Test Ondu', 'Creature — Spirit', 'Whenever an enchantment you control enters, you may create a token that’s a copy of it. Do this only once each turn.', { power: '2', toughness: '3' });
+  const GLOW = row('Test Glow', 'Enchantment', 'Creatures you control get +1/+0.');
+  const MIIRYM = row('Test Miirym', 'Legendary Creature — Spirit Dragon', 'Flying, ward {2}\nWhenever another nontoken Dragon you control enters, create a token that’s a copy of it, except the token isn’t legendary if that Dragon is legendary.', { power: '6', toughness: '6' });
+  const WYRM = row('Test Wyrm', 'Legendary Creature — Dragon', 'Flying', { power: '4', toughness: '4' });
+  const DRAKE = row('Test Drake', 'Creature — Drake', 'Flying', { power: '2', toughness: '2' });
+  const DUPLICATE = row('Test Duplicate', 'Sorcery', 'Create a token that’s a copy of target creature you control, except the token has flying and isn’t legendary.', { colors: ['U'] });
+  const HERO = row('Test Hero', 'Legendary Creature — Human', '', { power: '3', toughness: '3' });
+  const OSGOOD = row('Test Osgood', 'Legendary Creature — Human Scientist', 'When you cast this spell, create a token that’s a copy of it, except it isn’t legendary.', { power: '1', toughness: '3' });
+  const ECHO = row('Test Echo', 'Creature — Spirit', 'Whenever Test Echo attacks, create a token that’s a copy of it.', { power: '1', toughness: '1' });
+  const ROWS = [ONDU, GLOW, MIIRYM, WYRM, DRAKE, DUPLICATE, HERO, OSGOOD, ECHO];
+  const deck = customDeck({ id: 'd1457', name: 'Copies', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 42 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], hand: readonly string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1457', 1: 'd1457' }, deckSpecs: { d1457: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: [...mine], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const yes = (s: GameState): GameState => {
+    let next = s;
+    for (let i = 0; i < 30 && (next.stackOrder.length > 0 || next.pendingDecision !== null); i++) {
+      next = next.pendingDecision !== null
+        ? apply(next, { type: 'auto:decide', by: next.pendingDecision.seat, cards: [], ...((next.pendingDecision.options ?? []).includes('Yes') ? { option: 'Yes' } : {}) } as Action)
+        : passBoth(next);
+    }
+    return next;
+  };
+  const cast = (s: GameState, card: string, targets?: readonly Target[]): GameState =>
+    yes(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', card), ...(targets === undefined ? {} : { targets }) } as Action));
+  const tokens = (s: GameState, name: string): string[] => ids(s, 0, 'battlefield').filter((id) => s.instances[id]!.isToken && nameOf(s, id) === name);
+  const legendary = (s: GameState, id: string): boolean => characteristicsOf(s, s.instances[id]!).typeLine.supertypes.includes('Legendary');
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Ondu Spiritdancer copies the enchantment that entered, not itself, and only once a turn', () => {
+    let s = cast(board(['Test Ondu'], ['Test Glow', 'Test Glow']), 'Test Glow');
+    expect(tokens(s, 'Test Glow')).toHaveLength(1);
+    expect(tokens(s, 'Test Ondu')).toHaveLength(0);
+    s = cast(s, 'Test Glow');
+    expect(tokens(s, 'Test Glow')).toHaveLength(1);
+  });
+
+  it('Miirym: a legendary Dragon is copied as a nonlegendary token, and both stay; a Drake is not copied', () => {
+    let s = cast(board(['Test Miirym'], ['Test Wyrm', 'Test Drake']), 'Test Wyrm');
+    const copies = tokens(s, 'Test Wyrm');
+    expect(copies).toHaveLength(1);
+    expect(legendary(s, copies[0]!)).toBe(false);
+    expect(namesIn(s, 0, 'battlefield').filter((n) => n === 'Test Wyrm')).toHaveLength(2);
+    s = cast(s, 'Test Drake');
+    expect(tokens(s, 'Test Drake')).toHaveLength(0);
+  });
+
+  it('"except the token has flying and isn’t legendary": a copy of a legend that keeps both', () => {
+    let s = board(['Test Hero'], ['Test Duplicate']);
+    s = cast(s, 'Test Duplicate', [{ kind: 'card', id: find(s, 0, 'battlefield', 'Test Hero') }]);
+    const [copy] = tokens(s, 'Test Hero');
+    expect(copy).toBeDefined();
+    expect(legendary(s, copy!)).toBe(false);
+    expect(characteristicsOf(s, s.instances[copy!]!).keywords.has('flying')).toBe(true);
+    expect(namesIn(s, 0, 'battlefield').filter((n) => n === 'Test Hero')).toHaveLength(2);
+  });
+
+  it('Osgood: cast, it makes a nonlegendary token copy of itself, and both are on the battlefield', () => {
+    const s = cast(board([], ['Test Osgood']), 'Test Osgood');
+    expect(tokens(s, 'Test Osgood')).toHaveLength(1);
+    expect(namesIn(s, 0, 'battlefield').filter((n) => n === 'Test Osgood')).toHaveLength(2);
+  });
+
+  it('"it" on the card’s own trigger is still the card', () => {
+    let s = board(['Test Echo'], []);
+    const echo = find(s, 0, 'battlefield', 'Test Echo');
+    s = apply(advanceTo(s, 'declare-attackers'), { type: 'auto:attack', by: 0, attackers: [{ attacker: echo, defender: 1 }] } as Action);
+    s = yes(s);
+    expect(tokens(s, 'Test Echo')).toHaveLength(1);
+  });
+
+  it('Nightmare Shepherd: the creature that died is exiled, and a 1/1 Nightmare copy of it arrives', () => {
+    const SHEPHERD = row('Test Shepherd', 'Enchantment Creature — Demon', "Flying\nWhenever another nontoken creature you control dies, you may exile it. If you do, create a token that's a copy of that creature, except it's 1/1 and it's a Nightmare in addition to its other types.", { colors: ['B'], power: '4', toughness: '4' });
+    const KILL = row('Test Kill', 'Instant', 'Destroy target creature.', { colors: ['B'] });
+    const d = customDeck({ id: 'd1457b', name: 'Shepherd', entries: [{ name: 'Test Shepherd', count: 1 }, { name: 'Test Kill', count: 1 }, { name: 'Grizzly Bears', count: 4 }, { name: 'Swamp', count: 54 }], data: [SHEPHERD, KILL] as never[] });
+    expect(compileCard(SHEPHERD as never)).toMatchObject({ ok: true, unread: [] });
+    let s = advanceTo(arena({ decks: { 0: 'd1457b', 1: 'd1457b' }, deckSpecs: { d1457b: d.deck }, hands: { 0: ['Test Kill'] },
+      battlefield: { 0: ['Test Shepherd', 'Grizzly Bears'], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const bear = find(s, 0, 'battlefield', 'Grizzly Bears');
+    s = cast(s, 'Test Kill', [{ kind: 'card', id: bear }]);
+    expect(s.instances[bear]!.zone).toBe('exile');
+    const [copy] = tokens(s, 'Grizzly Bears');
+    expect(copy).toBeDefined();
+    const ch = characteristicsOf(s, s.instances[copy!]!);
+    expect([ch.power, ch.toughness]).toEqual([1, 1]);
+    expect(ch.typeLine.subtypes).toContain('Nightmare');
+  });
+
+  it('Splinter Twin on Deceiver Exarch: each hasty copy untaps the original, so it goes again', () => {
+    const TWIN = row('Test Twin', 'Enchantment — Aura', 'Enchant creature\nEnchanted creature has "{T}: Create a token that’s a copy of this creature, except it has haste. Exile that token at the beginning of the next end step."', { colors: ['R'] });
+    const EXARCH = row('Test Exarch', 'Creature — Phyrexian Cleric', 'Flash\nWhen Test Exarch enters, choose one —\n• Untap target permanent you control.\n• Tap target permanent an opponent controls.', { colors: ['U'], power: '1', toughness: '4' });
+    const d = customDeck({ id: 'd1457c', name: 'Twin', entries: [{ name: 'Test Twin', count: 1 }, { name: 'Test Exarch', count: 1 }, { name: 'Mountain', count: 58 }], data: [TWIN, EXARCH] as never[] });
+    for (const r of [TWIN, EXARCH]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    let s = advanceTo(arena({ decks: { 0: 'd1457c', 1: 'd1457c' }, deckSpecs: { d1457c: d.deck }, hands: { 0: ['Test Twin'] },
+      battlefield: { 0: ['Test Exarch', 'Mountain', 'Mountain'], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const exarch = find(s, 0, 'battlefield', 'Test Exarch');
+    s = cast(s, 'Test Twin', [{ kind: 'card', id: exarch }]);
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Twin')]!.attachedTo).toBe(exarch);
+    const answer = (state: GameState): GameState => {
+      let next = state;
+      for (let i = 0; i < 30 && (next.stackOrder.length > 0 || next.pendingDecision !== null || next.pendingChoice !== null); i++) {
+        if (next.pendingChoice !== null) next = apply(next, { type: 'auto:choose', by: 0, targets: [{ kind: 'card', id: exarch }] } as Action);
+        else if (next.pendingDecision !== null) {
+          const options = next.pendingDecision.options ?? [];
+          const option = options.find((o) => /untap/i.test(o)) ?? options[0];
+          next = apply(next, { type: 'auto:decide', by: 0, cards: [], ...(option === undefined ? {} : { option }) } as Action);
+        } else next = passBoth(next);
+      }
+      return next;
+    };
+    for (let round = 1; round <= 3; round++) {
+      const ability = legalActions(s, 0).plays.find((p) => p.card === exarch && p.kind === 'activate');
+      expect(ability, `round ${round}`).toBeDefined();
+      s = apply(s, { type: 'auto:activate', by: 0, card: exarch, abilityIndex: ability!.abilityIndex ?? 0, ...(ability!.grantedBy === undefined ? {} : { grantedBy: ability!.grantedBy }) } as Action);
+      expect(s.instances[exarch]!.tapped).toBe(true);
+      s = answer(s);
+      expect(s.instances[exarch]!.tapped, `round ${round}`).toBe(false);
+      expect(tokens(s, 'Test Exarch'), `round ${round}`).toHaveLength(round);
+      expect(characteristicsOf(s, s.instances[tokens(s, 'Test Exarch')[0]!]!).keywords.has('haste')).toBe(true);
+    }
+  });
+
+  it("Welcome to Mini-apolis: an opponent's creature spell gives me a 1/1 copy of it", () => {
+    const MINI = row('Test Mini', 'Enchantment', "Whenever an opponent casts a creature spell, create a token that's a copy of it, except it's 1/1.", { colors: ['G'] });
+    const d = customDeck({ id: 'd1457d', name: 'Mini', entries: [{ name: 'Test Mini', count: 1 }, { name: 'Test Drake', count: 4 }, { name: 'Forest', count: 55 }], data: [MINI, DRAKE] as never[] });
+    expect(compileCard(MINI as never)).toMatchObject({ ok: true, unread: [] });
+    let s = advanceTo(arena({ decks: { 0: 'd1457d', 1: 'd1457d' }, deckSpecs: { d1457d: d.deck }, hands: { 1: ['Test Drake'] },
+      battlefield: { 0: ['Test Mini'], 1: [] }, turn: 4, firstSeat: 1 }), 'precombat-main');
+    s = yes(apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Drake') } as Action));
+    const [copy] = tokens(s, 'Test Drake');
+    expect(copy).toBeDefined();
+    const ch = characteristicsOf(s, s.instances[copy!]!);
+    expect([ch.power, ch.toughness]).toEqual([1, 1]);
+    expect(tokens(s, 'Test Mini')).toHaveLength(0);
+    expect(namesIn(s, 1, 'battlefield')).toContain('Test Drake');
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

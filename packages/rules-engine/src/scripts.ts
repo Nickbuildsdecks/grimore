@@ -28815,12 +28815,40 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     "Create a token that's a copy of ~" (D744): the permanent copying itself (Mirrorweave's
     attackers, the Spawning Bed kin), as it is now on the battlefield. Gone, it copies nothing.
   */
-  const selfCopy = new RegExp(`^create (a|an|one|two|three) tokens? (?:that's a copy|that are copies) of (?:${selfRef(name)}|it)$`, 'i').exec(text);
+  /*
+    **"It" on a board trigger is the permanent the event is about** (D1457), not this card: Ondu
+    Spiritdancer's "Whenever an enchantment you control enters, you may create a token that's a copy
+    of it" copies the enchantment that entered, and Miirym's copies the Dragon. Until D1457 "it"
+    always copied the source, so Ondu copied itself. The event's subject is used when the trigger
+    has one other than its own source; the card's name, and an "it" on its own trigger ("Whenever ~
+    attacks"), still copy the card. And the printed exceptions, as the targeted copy reads them.
+  */
+  const selfCopy = new RegExp(`^create (a|an|one|two|three) tokens? (?:that's a copy|that are copies) of (${selfRef(name)}|it)(?:, except (.+))?$`, 'i').exec(text);
   if (selfCopy !== null) {
     const count = WORD_NUMBERS[selfCopy[1]!.toLowerCase()];
-    if (count !== undefined) {
+    const pronoun = /^it$/i.test(selfCopy[2]!);
+    const exceptions = copyExceptions(selfCopy[3]);
+    if (count !== undefined && exceptions !== null && exceptions.endStep === undefined && exceptions.enterCounters === undefined) {
       return {
-        effect: (c) => (c.state.instances[c.source]?.zone !== 'battlefield' ? c.state : copyAsToken(c.state, c.controller, c.source, count)),
+        effect: (c) => {
+          /*
+            Whose "it": the event's subject; else, on a cast trigger, the spell it answers (Welcome
+            to Mini-apolis's "Whenever an opponent casts a creature spell, create a token that's a
+            copy of it"); else the card.
+          */
+          const answered = c.answering === undefined ? undefined : c.state.stackObjects[c.answering]?.source;
+          const id = pronoun ? c.subject ?? answered ?? c.source : c.source;
+          const inst = c.state.instances[id];
+          const def = inst === undefined ? undefined : c.state.cardDefs[inst.defKey];
+          /*
+            A permanent, a spell on the stack (Osgood's "When you cast this spell …"), or a card that
+            has just gone to a graveyard or to exile (Nightmare Shepherd's "you may exile it. If you
+            do, create a token that's a copy of that creature"): a token copy of a card is a copy of
+            the printed card (CR 707.2). A token that left has ceased to exist, and copies nothing.
+          */
+          if (inst === undefined || !['battlefield', 'stack', 'graveyard', 'exile'].includes(inst.zone) || def === undefined) return c.state;
+          return copyAsToken(c.state, c.controller, id, count, exceptions.profile?.(def));
+        },
       };
     }
   }
@@ -41941,6 +41969,18 @@ function copyExceptions(
   /** Counters the copy enters with (D1429), each only while the copy is of the kind named. */
   readonly enterCounters?: readonly { readonly counter: string; readonly n: number | 'X'; readonly ifKind?: 'creature' | 'planeswalker' }[];
 } | null {
+  /*
+    "Except the token isn't legendary" (D1457, Impostor Syndrome's cousins) is "it isn't legendary"
+    with the noun spelt out; "… isn't legendary if that Dragon is legendary" (Miirym, Helm of the
+    Host) says the same thing, since a copy of a nonlegendary card is not legendary either.
+  */
+  if (printed !== undefined) {
+    printed = printed
+      .replace(/\bthe token (isn't|is|has)\b/gi, 'it $1')
+      // "… has flying and isn't legendary" (Irenicus's Vile Duplication): the second needs its "it".
+      .replace(/\band isn't legendary\b/gi, "and it isn't legendary")
+      .replace(/\bit isn't legendary if (?:that \w+|equipped creature|enchanted creature|it) is legendary\b/gi, "it isn't legendary");
+  }
   /*
     "Except it enters with an additional +1/+1 counter on it if it's a creature, it enters with an
     additional loyalty counter on it if it's a planeswalker" (D1429, Spark Double; Altered Ego's "X
