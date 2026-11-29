@@ -54005,3 +54005,26 @@ knows the replacements, and nothing else touched it.
 The scripts, compile, pin, automation, playout and mana tests: 7206 of 7206 pass. Test typecheck clean.
 
 Coverage: 18,176 of 31,900 cards (+0 over D1446's 18,176), 41,571 of 59,888 lines (+0).
+
+## D1448 — the common wins, played out
+
+The second interaction increment. These are tests only: every one held, so no engine code
+changed. The cards are written from their exact Oracle text.
+
+- **Thassa's Oracle** with an empty library wins, and the opponent is eliminated. With a full
+  library it doesn't.
+- **Laboratory Maniac:** drawing from an empty library wins instead of losing. Without the Maniac
+  the same draw loses (CR 704.5b), as the control case.
+- **Exquisite Blood and Sanguine Bond:** one point of drain loops, each trigger feeding the other,
+  until the opponent is gone, and then it stops. The engine doesn't hang on the loop, and I end
+  above 20 life.
+
+Not yet testable as written: the full Demonic Consultation line, because naming a card is a
+question whose card-name answer this test has no fixture for. The Oracle half of that combo is
+the part above.
+
+**Tests.** 6 engine tests. No engine code changed, so there were no faults to inject.
+
+The scripts, compile, pin, automation, playout and mana tests: 7212 of 7212 pass. Test typecheck clean.
+
+Coverage: 18,176 of 31,900 cards (+0 over D1447's 18,176), 41,571 of 59,888 lines (+0).
