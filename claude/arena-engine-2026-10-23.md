@@ -55557,3 +55557,131 @@ Checkpoint `claude/checkpoint-2026-11-29-d1479.md` written with this increment.
 The scripts, compile, pin, automation, playout and mana tests: 7423 of 7423 pass. Test typecheck clean.
 
 Coverage: 18,390 of 31,901 cards (+16 over D1476's 18,374), 41,984 of 59,871 lines (+28).
+
+## D1480 — mayhem
+
+"Mayhem {1}{R} (You may cast this card from your graveyard for {1}{R} if you discarded it this turn.
+Timing rules still apply.)" On 16 legal cards from the Spider-Man set, a Standard set, and none read.
+
+**The reading** (CR 702.187). Mayhem is escape's shape: cast from the graveyard for another cost,
+and the card is not exiled afterwards (an instant goes back to the graveyard, a permanent stays on
+the battlefield). So it is read as `escape {cost, exile: 0, mayhem: true}`, and the cast is named
+"(mayhem)" on the stack rather than "(escaped, 0 cards)".
+
+**"If you discarded it this turn."** A card now records the turn it was discarded
+(`CardInstance.discardedTurn`), set as it goes from a hand to a graveyard, the same move the madness
+list watches, and cleared on any other move (CR 400.7). The mayhem cast is offered only while that
+turn is this one. A card milled, or put into the graveyard as a spell resolves, never has it.
+
+**Left unread:** mayhem on a land with no cost (Oscorp Industries: "You may play this card from your
+graveyard if you discarded it this turn"). Playing a land from a graveyard is another path.
+
+Read whole now (9): Abomination, World Ravager; Electro's Bolt; Raging Goblinoids; Sadistic Slash;
+Scarlet Spider, Kaine; Spider-Islanders; Swarm, Being of Bees; The Squadron Sinister; Ultimate Green
+Goblin. Compared before and after on the 2,442 legal cards that print mayhem, escape or a discard:
+9 gained, none lost.
+
+**Tests.** 5 engine tests:
+- The fixtures read whole, as an escape that exiles nothing and asks for a discard.
+- Discarded this turn: cast for {1}{R} off two of three lands, the Bear dies, and the card goes back
+  to the graveyard and not to exile.
+- Put into the graveyard from the library: not offered.
+- Discarded on an earlier turn: not offered.
+- A creature with mayhem cast from the graveyard enters the battlefield.
+
+**Faults injected by hand:** 4, all caught, each restored from a snapshot.
+- Mayhem not read (3 tests).
+- The discard turn never recorded (2 tests).
+- The discard not asked at all (2 tests).
+- The turn not compared.
+
+The scripts, compile, pin, automation, playout and mana tests: 7431 of 7431 pass. Test typecheck clean.
+
+Coverage: measured once for D1480 to D1482, one commit, under the D1482 entry.
+
+## D1481 — web-slinging
+
+"Web-slinging {2}{W} (You may cast this spell for {2}{W} if you also return a tapped creature you
+control to its owner's hand.)" On 10 legal cards from the Spider-Man set, a Standard set, and none read.
+
+**The reading** (CR 702.188). An alternative cost (`altCost`, D1251) of mana and a tapped creature
+returned to its owner's hand, both paid as the spell is cast.
+- **The creature** (`altCost.returns`): the return cost D615 reads for abilities, `bouncePlan`'s
+  answer, now with a "tapped" filter. Offered only while a tapped creature is there; the engine
+  picks the lowest mana value among them, as it picks Daze's Island.
+- **The offer** names it: "alternative cost ({2}{W} and return a tapped creature you control)".
+
+**Left unread:** "If ~ was cast using web-slinging" (Scarlet Spider, Ben Reilly). The cast's method
+is not yet a fact a trigger can ask.
+
+Read whole now (6): Amazing Spider-Girl; Silk, Web Weaver; Spider-Man, Brooklyn Visionary;
+Spider-Man, Web-Slinger; Spider-Sense; Spider-UK. Compared before and after on the 177 legal cards
+that print web-slinging, another alternative cost, or "return a tapped": 6 gained, none lost.
+
+**Tests.** 3 engine tests:
+- The fixture reads whole, as an alternative cost that returns a tapped creature.
+- With a tapped Bear: cast for {U}, the Bear back in hand, two cards drawn.
+- With the Bear untapped: not offered, and refused if asked for.
+
+**Faults injected by hand:** 4, all caught, each restored from a snapshot.
+- Web-slinging not read (2 tests).
+- An untapped creature accepted.
+- The creature not returned.
+- The offer not asking for a tapped creature.
+
+The scripts, compile, pin, automation, playout and mana tests: 7431 of 7431 pass. Test typecheck clean.
+
+Coverage: measured once for D1480 to D1482, one commit, under the D1482 entry.
+
+## D1482 — sneak
+
+"Sneak {1}{U} (You may cast this spell for {1}{U} if you also return an unblocked attacker you
+control to hand during the declare blockers step. He enters tapped and attacking.)" On 29 legal lines
+from the Teenage Mutant Ninja Turtles set, a Standard set, on creatures, instants and sorceries, and
+none read.
+
+**The rules** (CR 702.190, from Wizards' update bulletin for the set): at any time you could cast an
+instant during your own declare blockers step, you may pay the sneak cost and return an unblocked
+attacker you control to its owner's hand rather than pay the mana cost. A permanent spell cast this
+way enters tapped and attacking the player or planeswalker the returned creature was attacking.
+
+**The reading.** An alternative cost (`altCost`, D1251) with `sneak` and a returned creature
+(`returns`, D1481's field), filtered to an unblocked attacker (`unblockedAttackersOf`).
+- **The window:** the caster's own declare blockers step, once blocks are declared. Not after it,
+  though the attacker is still unblocked in the damage step: that is ninjutsu's difference. A card
+  that could not otherwise be cast now (a creature, a sorcery) is offered only its sneak cast.
+- **The attack:** the returned creature's attack is kept on the spell (`StackObject.enteringAttack`,
+  ninjutsu's field), and the permanent arrives tapped and joins it. A creature that enters attacking
+  was never declared as an attacker, so "whenever ~ attacks" does not trigger (CR 506.3a).
+- **The creature returned** is the engine's choice among the unblocked attackers, the lowest mana
+  value, as Daze's Island is: a stated limit.
+
+Read whole now (14): Donatello's Technique; Donatello, Gadget Master; Elektra, Daughter of the Hand;
+Foot Ninjas; Jennika's Technique; Karai's Technique; Leonardo, Cutting Edge; New Generation's
+Technique; Oroku Saki, Shredder Rising; Raphael's Technique; Raphael, the Nightwatcher; Shredder,
+Unrelenting; Splinter's Technique; Splinter, Hamato Yoshi. Compared before and after on the 95 legal
+cards that print sneak, ninjutsu or "unblocked": 14 gained, none lost.
+
+**Tests.** 6 engine tests:
+- The fixture reads whole, as an alternative cost in the declare blockers step.
+- Not offered in the main phase.
+- With the Bear unblocked: the creature is offered its sneak cast only (with the mana for its
+  printed cost there too); the Bear goes back to hand, the creature enters tapped and attacking
+  the same player, and deals its 3.
+- After the declare blockers step, with the Bear still unblocked: not offered.
+- With the Bear blocked: not offered.
+- An instant: offered both ways; the sneak cast returns the Bear and draws two.
+
+**Faults injected by hand:** 6, all caught, each restored from a snapshot.
+- Sneak not read (3 tests).
+- The step not asked. Not caught at first: the main-phase test has no attacker either way, so the
+  damage-step test was added, which catches it.
+- A blocked attacker accepted.
+- The printed cast offered in the window too. Not caught at first: the board could not afford the
+  printed cost, so lands were added and it is caught.
+- The attack not kept.
+- The cast refused outside sorcery timing.
+
+The scripts, compile, pin, automation, playout and mana tests: 7437 of 7437 pass (the finisher's gate, with D1482 in). Test typecheck clean.
+
+Coverage: 18,419 of 31,901 cards (+29 over D1479's 18,390), 42,047 of 59,871 lines (+63).
