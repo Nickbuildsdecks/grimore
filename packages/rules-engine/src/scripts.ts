@@ -15854,7 +15854,17 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
     trigger's attack was aimed at (CR 508.4, it was never declared). Anywhere else there is no attack
     to join, so it only enters tapped.
   */
-  const fromHand = /^(you may )?put (a|an|up to one|up to two|any number of) (.+?) cards? from your hand onto the battlefield( tapped)?( and attacking(?: that (?:player|opponent))?)?$/i.exec(text);
+  /*
+    And a mana value on the card (D1453): "a creature card with mana value 3 or less" (Candela, Curzon
+    Dax), "a permanent card with mana value 4 or less" (Feroz), "with mana value X or less" with the
+    spell's or the ability's X (Mind into Matter, Evershrike), and Aether Vial's "with mana value
+    equal to the number of charge counters on Aether Vial", counted on the source as it asks.
+  */
+  const fromHandMatch = /^(you may )?put (a|an|up to one|up to two|any number of) (.+?) cards?( with mana value (?:\d+(?: or (?:less|greater))?|X or less|equal to the number of \w+ counters on [^,]+?))? from your hand onto the battlefield( tapped)?( and attacking(?: that (?:player|opponent))?)?$/i.exec(text);
+  const handBound = fromHandMatch?.[4]?.trim();
+  const fromHand = fromHandMatch === null ? null
+    : [fromHandMatch[0], fromHandMatch[1], fromHandMatch[2], fromHandMatch[3], fromHandMatch[5], fromHandMatch[6]] as const;
+  const countedBound = handBound === undefined ? null : /^with mana value equal to the number of (\w+) counters on (?!target\b|each\b|another\b)/i.exec(handBound);
   if (fromHand !== null) {
     const quantity = fromHand[2]!.toLowerCase();
     // "An Angel, Demon, or Dragon creature card": the creature types as a list (D1255).
@@ -15868,17 +15878,29 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
         }) as CardsDecisionSpec['filter'],
         xBound: undefined,
       }
-      : libraryFilter(`a ${fromHand[3]!} card`, name);
-    if (filter !== null && filter.xBound !== true) {
+      : libraryFilter(`a ${fromHand[3]!} card${handBound === undefined || countedBound !== null ? '' : ` ${handBound}`}`, name);
+    if (filter !== null && (tribeList === null || handBound === undefined)) {
       const max = quantity === 'up to two' ? 2 : quantity === 'any number of' ? ANY_NUMBER : 1;
       const optional = fromHand[1] !== undefined || quantity.startsWith('up to') || quantity === 'any number of';
       const attacking = fromHand[5] !== undefined;
       const tapped = fromHand[4] !== undefined || attacking;
+      const prompt = `Put ${fromHand[2]!} ${fromHand[3]!} card${handBound === undefined ? '' : ` ${handBound}`} from your hand onto the battlefield${tapped ? ' tapped' : ''}`;
+      const base: CardsDecisionSpec = {
+        who: 'controller', from: 'hand', prompt,
+        min: optional ? 0 : 1, max,
+        ...(filter.filter === null || filter.filter === undefined ? {} : { filter: filter.filter }),
+        ...(filter.xBound === true ? { manaValueAtMostX: true as const } : {}),
+      };
+      const counter = countedBound?.[1]?.toLowerCase();
       return {
-        decisions: [{
-          who: 'controller', from: 'hand', prompt: `Put ${fromHand[2]!} ${fromHand[3]!} card from your hand onto the battlefield${tapped ? ' tapped' : ''}`,
-          min: optional ? 0 : 1, max,
-          ...(filter.filter === null ? {} : { filter: filter.filter }),
+        decisions: [counter === undefined ? base : (state: GameState, source: string) => {
+          const n = state.instances[source]?.zone === 'battlefield' ? state.instances[source]!.counters[counter] ?? 0 : 0;
+          const inner = base.filter;
+          return {
+            ...base,
+            filter: (s: GameState, id: string, chooser: SeatIndex) => (inner === undefined || inner(s, id, chooser))
+              && (s.cardDefs[s.instances[id]?.defKey ?? '']?.cmc ?? -1) === n,
+          };
         }],
         effect: (c) => chosenCards(c).reduce(
           (state, id) => {

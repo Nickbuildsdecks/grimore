@@ -55702,6 +55702,61 @@ describe('mana value equal to the number of counters on it: Chalice of the Void,
   });
 });
 
+describe('a card from your hand with a mana value bound: Aether Vial and its cousins (D1453)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  // The upkeep line ("you may put a charge counter on ~") is left off: it reads, and would stop the walk to the main phase.
+  const VIAL = row('Test Vial', 'Artifact', '{T}: You may put a creature card with mana value equal to the number of charge counters on Test Vial from your hand onto the battlefield.', { mana_cost: '{1}', cmc: 1 });
+  const PORTAL = row('Test Portal', 'Artifact', '{T}: You may put a creature card with mana value 2 or less from your hand onto the battlefield.');
+  const AEROSTAT = row('Test Aerostat', 'Artifact', '{X}: You may put a creature card with mana value X or less from your hand onto the battlefield.');
+  const ONE = row('Test One', 'Creature — Elf', '', { mana_cost: '{G}', cmc: 1, colors: ['G'], power: '1', toughness: '1' });
+  const TWO = row('Test Two', 'Creature — Bear', '', { mana_cost: '{1}{G}', cmc: 2, colors: ['G'], power: '2', toughness: '2' });
+  const THREE = row('Test Three', 'Creature — Ape', '', { mana_cost: '{2}{G}', cmc: 3, colors: ['G'], power: '3', toughness: '3' });
+  const RELIC = row('Test Relic', 'Artifact', '', { mana_cost: '{2}', cmc: 2 });
+  const ROWS = [VIAL, PORTAL, AEROSTAT, ONE, TWO, THREE, RELIC];
+  const deck = customDeck({ id: 'd1453', name: 'Vial', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 46 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], hand: readonly string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1453', 1: 'd1453' }, deckSpecs: { d1453: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: ['Forest', 'Forest', 'Forest', ...mine], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const HAND = ['Test One', 'Test Two', 'Test Three', 'Test Relic'];
+  /** Activate and resolve, stopping at the question; the names it offers. */
+  const offeredBy = (s: GameState, card: string, extra: Record<string, unknown> = {}): { s: GameState; names: string[] } => {
+    const next = passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', card), abilityIndex: 0, ...extra } as Action));
+    const names = (next.pendingDecision?.candidates ?? []).map((id) => nameOf(next, id)).sort();
+    return { s: next, names };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Aether Vial at two: only a two-mana creature is offered, and it enters', () => {
+    let s = board(['Test Vial'], HAND);
+    const vial = find(s, 0, 'battlefield', 'Test Vial');
+    s = { ...s, instances: { ...s.instances, [vial]: { ...s.instances[vial]!, counters: { charge: 2 } } } };
+    const asked = offeredBy(s, 'Test Vial');
+    expect(asked.names).toEqual(['Test Two']);
+    const two = asked.s.pendingDecision!.candidates[0]!;
+    const done = drain(apply(asked.s, { type: 'auto:decide', by: 0, cards: [two] } as Action), 20);
+    expect(done.instances[two]!.zone).toBe('battlefield');
+  });
+
+  it('Aether Vial at zero: nothing in this hand is offered', () => {
+    const asked = offeredBy(board(['Test Vial'], HAND), 'Test Vial');
+    expect(asked.names).toEqual([]);
+  });
+
+  it('"mana value 2 or less": the one- and two-mana creatures, and not the artifact', () => {
+    expect(offeredBy(board(['Test Portal'], HAND), 'Test Portal').names).toEqual(['Test One', 'Test Two']);
+  });
+
+  it('"mana value X or less": bounded by the X paid', () => {
+    expect(offeredBy(board(['Test Aerostat'], HAND), 'Test Aerostat', { x: 1 }).names).toEqual(['Test One']);
+    expect(offeredBy(board(['Test Aerostat'], HAND), 'Test Aerostat', { x: 3 }).names).toEqual(['Test One', 'Test Three', 'Test Two']);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

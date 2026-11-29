@@ -368,3 +368,4 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1449 pushed in 7a3dcbc; sweep 119001 (D1447): 100/100, 56.9 turns. Checkpoint claude/checkpoint-2026-11-29-d1449.md. D1450 counter target activated or triggered ability (stackListSpec; Stifle, Tale's End, Consign to Memory).
 - D1450 pushed in 6ab599a. D1451 counter prevention (Solemnity, Melira, Tatterkite): countersPrevented in addCounters, wither/infect, poison, energy, lore.
 - D1451 pushed in 8b1bdb4. D1452 mana value equal to the number of counters on ~ (Chalice, Engineered Explosives, Ratchet Bomb): StackObject.sourceCounters.
+- D1452 pushed in 3067acc. D1453 a card from hand with a mana value bound (Aether Vial, Mind into Matter).
