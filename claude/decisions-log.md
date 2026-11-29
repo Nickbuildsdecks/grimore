@@ -71777,3 +71777,58 @@ line short elsewhere: a combat trigger, an "if you do", a second clause.
 The scripts, compile, pin, automation, playout and mana tests: 7257 of 7257 pass. Test typecheck clean.
 
 Coverage: 18,204 of 31,901 cards (+2 over D1452's 18,202), 41,620 of 59,891 lines (+6).
+
+## D1454 — a counted sacrifice as a spell cost: Dread Return
+
+"Flashback—Sacrifice three creatures." Dread Return is on the third staples list, and its flashback
+is the reason it is played. D1434 read a flashback paid in one sacrifice. Three is a counted
+sacrifice, which activated abilities have had since D732 and spells did not have at all. The same
+gap left "As an additional cost to cast this spell, sacrifice two creatures" unread (Bankrupt in
+Blood, Phyrexian Tribute).
+
+**The cost.** A spell's sacrifice cost takes `sacrificeCount`. It is read from "sacrifice two",
+"three", "four" or "five creatures", as an additional cost and, through D1434, as a flashback cost.
+
+**Casting it.** The same rules as an ability's counted sacrifice.
+- The cast names its victims in `AutoCastAction.sacrifices`.
+- They must be exactly as many as the cost asks, all different, and each one the cost may take.
+- They are sacrificed together, so a death trigger on each sees the others gone too.
+- `sacrifices` on a spell that sacrifices one, or none, is refused.
+
+**Offering it.** A spell with too few creatures to give up is not offered, and the refusal says
+how many it needs. The play carries `sacrificeCount`, which the table's existing counted-sacrifice
+picker (D732) already reads for abilities. The web app sends any play with sacrifice options to
+that picker and sends a list as `sacrifices`, so a person should pick three on the table as they
+would for an ability. That is from reading `apps/web/src/lib/arena.ts`; no web test was added.
+
+**The bot** leaves a counted sacrifice to a person, as it already does for an ability's. Its
+candidates are simulated, and a refused one is dropped anyway, so the skip saves the simulation
+rather than changing a choice.
+
+Read whole now: Dread Return, Bankrupt in Blood, Phyrexian Tribute.
+
+**Two refusal pins retired.** The compile test listed "sacrifice two creatures" among the
+additional costs the engine could not express, and D1434's test kept "Flashback—Sacrifice three
+creatures" unread. Both read now; each row is replaced by a note pointing here.
+
+**Tests.** 6 engine tests:
+- The fixtures read whole.
+- Dread Return from the graveyard: offered with a count of three. Three creatures are sacrificed
+  together, the target returns, and the spell is exiled.
+- With two creatures it is not offered, and naming two is refused.
+- Three named with one repeated are refused.
+- The bot does not try to cast a counted-sacrifice spell.
+- Bankrupt in Blood from the hand: two creatures given up, three cards drawn.
+
+**Faults injected by hand:** 6, of which 5 caught, each restored from a snapshot.
+- The cost reading removed (6 tests).
+- The not-offered check removed.
+- The all-different check removed.
+- The sacrifice itself skipped (2 tests).
+- The count not carried on the play.
+- The bot's skip removed: **not caught**, because a refused candidate is dropped by the bot's
+  simulation anyway. It is kept, and says why.
+
+The scripts, compile, pin, automation, playout and mana tests: 7263 of 7263 pass (the last two after the pins were retired). Test typecheck clean.
+
+Coverage: 18,207 of 31,901 cards (+3 over D1453's 18,204), 41,626 of 59,891 lines (+6).
