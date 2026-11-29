@@ -365,3 +365,4 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1446 pushed in a7e920f. D1447 interaction tests (14 rulings; Doubling Season doubles starting loyalty, fixed in arrivalReplacements). Sweep 118001 (D1442): 100/100, 57.0 turns.
 - D1447 pushed in 9c9b6a7. D1448 combo wins played out (tests only).
 - D1448 pushed in 3cde7da. D1449 combo pieces together (10 rulings); Blood Moon no longer sacrifices Urza's Saga (CR 714.4, 2025). Sweep 119001 (D1447) running.
+- D1449 pushed in 7a3dcbc; sweep 119001 (D1447): 100/100, 56.9 turns. Checkpoint claude/checkpoint-2026-11-29-d1449.md. D1450 counter target activated or triggered ability (stackListSpec; Stifle, Tale's End, Consign to Memory).

@@ -24461,7 +24461,8 @@ readonly (readonly [ReferentPronoun, ReferentKind, ReferentSupply])[] = [
   target is its card's id on the stack, and `withReferent` reads the controller off it before the
   counter moves it — the stack's controller, which is what "its controller" means for a spell.
 */
-const CONTROLLABLE_KINDS: ReadonlySet<string> = new Set(['creature', 'permanent', 'spell']);
+// And an ability, or either (D1450): the stack object's controller, read the same way.
+const CONTROLLABLE_KINDS: ReadonlySet<string> = new Set(['creature', 'permanent', 'spell', 'ability', 'spell-or-ability']);
 
 /**
  * A clause whose **subject is a referent** — "that player", "that creature", "it" — read by
@@ -27870,6 +27871,86 @@ const pointsAtTheStack = (spec: TargetSpec): boolean =>
   spec.kind === 'spell' || spec.kind === 'ability' || spec.kind === 'spell-or-ability';
 
 /**
+ * A list of the objects on the stack a counter may point at (D1450): Stifle's "target activated
+ * or triggered ability", Tale's End's "target activated ability, triggered ability, or legendary
+ * spell", Spider-Sense's "target instant spell, sorcery spell, or triggered ability", Rust's
+ * "target activated ability from an artifact source", Nimble Obstructionist's "… you don't
+ * control".
+ *
+ * Each item is one kind of object: an activated ability, a triggered ability, or a spell with at
+ * most one word before it. The spec's kind follows the items, so a list of abilities alone is an
+ * `ability` spec and a Squelch-style filter keeps it to the kinds printed. The source words and
+ * the controller words apply to every item, as the printed sentence does. Anything else in the
+ * list, and the phrase is not this reader's: it returns null and the line stays unread.
+ */
+const SPELL_WORDS: Readonly<Record<string, (state: GameState, inst: CardInstance) => boolean>> = {
+  '': () => true,
+  instant: (state, inst) => hasType(characteristicsOf(state, inst).typeLine, 'instant'),
+  sorcery: (state, inst) => hasType(characteristicsOf(state, inst).typeLine, 'sorcery'),
+  creature: (state, inst) => characteristicsOf(state, inst).isCreature,
+  noncreature: (state, inst) => !characteristicsOf(state, inst).isCreature,
+  artifact: (state, inst) => hasType(characteristicsOf(state, inst).typeLine, 'artifact'),
+  legendary: (state, inst) => characteristicsOf(state, inst).typeLine.supertypes.includes('Legendary'),
+  colorless: (state, inst) => characteristicsOf(state, inst).colors.length === 0,
+};
+const SOURCE_TYPES: Readonly<Record<string, (state: GameState, inst: CardInstance) => boolean>> = {
+  artifact: (state, inst) => hasType(characteristicsOf(state, inst).typeLine, 'artifact'),
+  noncreature: (state, inst) => !characteristicsOf(state, inst).isCreature,
+  'artifact or enchantment': (state, inst) => {
+    const line = characteristicsOf(state, inst).typeLine;
+    return hasType(line, 'artifact') || hasType(line, 'enchantment');
+  },
+};
+const stackListSpec = (phrase: string): TargetSpec | null => {
+  const m = /^target (.+?)(?: from (?:an? )?(artifact or enchantment|artifact|noncreature) source)?( you don['’]t control| an opponent controls)?$/i
+    .exec(phrase.trim());
+  if (m === null) return null;
+  // "activated or triggered ability" is two items sharing one noun.
+  const items = m[1]!.toLowerCase().replace(/\bactivated or triggered ability\b/, 'activated ability, triggered ability').split(/,\s*(?:or\s+)?|\s+or\s+/).map((item) => item.trim()).filter((item) => item !== '');
+  if (items.length === 0) return null;
+  let activated = false;
+  let triggered = false;
+  const spells: ((state: GameState, inst: CardInstance) => boolean)[] = [];
+  for (const item of items) {
+    if (item === 'activated ability') activated = true;
+    else if (item === 'triggered ability') triggered = true;
+    else {
+      const spell = /^(?:(\w+) )?spell$/.exec(item);
+      const test = spell === null ? undefined : SPELL_WORDS[spell[1] ?? ''];
+      if (test === undefined) return null;
+      spells.push(test);
+    }
+  }
+  if (!activated && !triggered) return null;
+  const sourceTest = m[2] === undefined ? undefined : SOURCE_TYPES[m[2].toLowerCase()];
+  if (m[2] !== undefined && (sourceTest === undefined || spells.length > 0)) return null;
+  const theirs = m[3] !== undefined;
+  const filter = (state: GameState, candidate: Target, controller: SeatIndex): boolean => {
+    if (candidate.kind === 'ability') {
+      const object = state.stackObjects[candidate.id];
+      if (object === undefined) return false;
+      if (object.kind === 'activated' ? !activated : object.kind === 'triggered' ? !triggered : true) return false;
+      if (theirs && object.controller === controller) return false;
+      if (sourceTest !== undefined) {
+        const source = state.instances[object.source];
+        if (source === undefined || !sourceTest(state, source)) return false;
+      }
+      return true;
+    }
+    if (candidate.kind !== 'card') return false;
+    const inst = state.instances[candidate.id];
+    if (inst === undefined || inst.zone !== 'stack') return false;
+    if (theirs && inst.zoneSeat === controller) return false;
+    return spells.some((test) => test(state, inst));
+  };
+  return {
+    kind: spells.length === 0 ? 'ability' : 'spell-or-ability',
+    description: phrase.trim(),
+    filter,
+  };
+};
+
+/**
  * The damage family, which is one family because its readings differ only in **where the damage
  * goes**.
  *
@@ -28960,7 +29041,7 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
         ? 'target spell or ability'
         : phrase,
       false,
-    );
+    ) ?? stackListSpec(phrase);
     if (spec !== null && pointsAtTheStack(spec)) {
       return {
         targets: [spec],
@@ -37598,6 +37679,12 @@ function composeEffectsAsPrinted(
     const object = c.targets[0];
     // A player aimed at is its own referent (D1058: "that player or that planeswalker's controller").
     if (object !== undefined && object.kind === 'player') return { ...c, referentSeat: object.seat };
+    // An ability on the stack (D1450): its controller is the stack object's. Ertai Resurrected's
+    // "Counter target spell, activated ability, or triggered ability. Its controller draws a card."
+    if (object !== undefined && object.kind === 'ability') {
+      const onStack = c.state.stackObjects[object.id];
+      return onStack === undefined ? c : { ...c, referentSeat: onStack.controller };
+    }
     if (object === undefined || object.kind !== 'card') return c;
     const inst = c.state.instances[object.id];
     return inst === undefined ? c : { ...c, referentSeat: inst.zoneSeat };

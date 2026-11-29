@@ -55327,6 +55327,123 @@ describe('combo pieces together, against their rulings (D1449)', () => {
 
 });
 
+describe('countering an activated or triggered ability: Stifle and its cousins (D1450)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: text, ...extra });
+  const STIFLE = row('Test Stifle', 'Instant', "Counter target activated or triggered ability. (Mana abilities can't be targeted.)");
+  const SNUFF = row('Test Snuff', 'Instant', 'Counter target triggered ability.');
+  const RUST = row('Test Rust', 'Instant', "Counter target activated ability from an artifact source. (Mana abilities can't be targeted.)", { colors: ['G'] });
+  const OBSTRUCT = row('Test Obstruct', 'Instant', "Counter target activated or triggered ability you don't control.");
+  const TALE = row("Test Tale", 'Instant', 'Counter target activated ability, triggered ability, or legendary spell.');
+  const CONSIGN = row('Test Consign', 'Instant', 'Counter target triggered ability or colorless spell.');
+  const ERTAI = row('Test Ertai', 'Instant', 'Counter target spell, activated ability, or triggered ability. Its controller draws a card.');
+  const DRIFTER = row('Test Drifter', 'Creature — Elemental', 'When Test Drifter enters, draw two cards.', { power: '2', toughness: '2' });
+  const ROD = row('Test Rod', 'Artifact', '{T}: You gain 2 life.', { colors: [] });
+  const SHRINE = row('Test Shrine', 'Enchantment', '{0}: You gain 1 life. Activate only once each turn.', { colors: ['W'] });
+  const HERO = row('Test Hero', 'Legendary Creature — Human', '', { power: '2', toughness: '2' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [STIFLE, SNUFF, RUST, OBSTRUCT, TALE, CONSIGN, ERTAI, DRIFTER, ROD, SHRINE, HERO, BEAR];
+  const deck = customDeck({ id: 'd1450', name: 'Stifle', entries: [...ROWS.map((r) => ({ name: r.name, count: 1 })), { name: 'Island', count: 48 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], hand: readonly string[], theirs: readonly string[] = [], theirHand: readonly string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd1450', 1: 'd1450' }, deckSpecs: { d1450: deck.deck }, hands: { 0: [...hand], 1: [...theirHand] },
+    battlefield: { 0: [...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const top = (s: GameState): string => s.stackOrder[s.stackOrder.length - 1]!;
+  const offered = (s: GameState, seat: number, card: string, target: Target): boolean => refusal(s, {
+    type: 'auto:cast', by: seat, card: find(s, seat as SeatIndex, 'hand', card), targets: [target],
+  } as Action) === null;
+  /** Cast Test Drifter and resolve the creature, leaving its entry trigger on top of the stack. */
+  const drifterTrigger = (s: GameState): GameState => {
+    let next = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Drifter') } as Action);
+    next = passBoth(next);
+    expect(s.stackObjects[top(next)] === undefined && next.stackObjects[top(next)]!.kind).toBe('triggered');
+    return next;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Stifle counters an entry trigger: the creature stays, the cards are never drawn', () => {
+    let s = drifterTrigger(board([], ['Test Drifter', 'Test Stifle']));
+    const hand = ids(s, 0, 'hand').length;
+    const trigger = top(s);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Stifle'), targets: [{ kind: 'ability', id: trigger }] } as Action)), 20);
+    expect(s.stackObjects[trigger]).toBeUndefined();
+    expect(s.stackOrder).toHaveLength(0);
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test Drifter');
+    // The Stifle left the hand, and nothing was drawn.
+    expect(ids(s, 0, 'hand').length).toBe(hand - 1);
+    expect(namesIn(s, 0, 'graveyard')).toContain('Test Stifle');
+  });
+
+  it('Stifle counters an activated ability: the cost stays paid, the effect never happens', () => {
+    let s = board(['Test Rod'], ['Test Stifle']);
+    const rod = find(s, 0, 'battlefield', 'Test Rod');
+    s = apply(s, { type: 'auto:activate', by: 0, card: rod, abilityIndex: 0 } as Action);
+    const ability = top(s);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Stifle'), targets: [{ kind: 'ability', id: ability }] } as Action)), 20);
+    expect(life(s, 0)).toBe(20);
+    expect(s.instances[rod]!.tapped).toBe(true);
+  });
+
+  it('"Counter target triggered ability" may not be pointed at an activated one', () => {
+    let s = board(['Test Rod'], ['Test Snuff']);
+    s = apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Rod'), abilityIndex: 0 } as Action);
+    expect(offered(s, 0, 'Test Snuff', { kind: 'ability', id: top(s) })).toBe(false);
+    const t = drifterTrigger(board([], ['Test Drifter', 'Test Snuff']));
+    expect(offered(t, 0, 'Test Snuff', { kind: 'ability', id: top(t) })).toBe(true);
+  });
+
+  it('Rust: an artifact’s ability, and not an enchantment’s', () => {
+    let s = board(['Test Rod'], ['Test Rust']);
+    s = apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Rod'), abilityIndex: 0 } as Action);
+    expect(offered(s, 0, 'Test Rust', { kind: 'ability', id: top(s) })).toBe(true);
+    let e = board(['Test Shrine'], ['Test Rust']);
+    e = apply(e, { type: 'auto:activate', by: 0, card: find(e, 0, 'battlefield', 'Test Shrine'), abilityIndex: 0 } as Action);
+    expect(offered(e, 0, 'Test Rust', { kind: 'ability', id: top(e) })).toBe(false);
+  });
+
+  it('"… you don’t control": my own trigger is not a target', () => {
+    const s = drifterTrigger(board([], ['Test Drifter', 'Test Obstruct', 'Test Stifle']));
+    expect(offered(s, 0, 'Test Obstruct', { kind: 'ability', id: top(s) })).toBe(false);
+    // The control: an unrestricted Stifle may point at the same trigger.
+    expect(offered(s, 0, 'Test Stifle', { kind: 'ability', id: top(s) })).toBe(true);
+  });
+
+  it("Tale's End: a legendary spell, and not a nonlegendary one", () => {
+    const cast = (creature: string): GameState => {
+      const s = board([], [creature, "Test Tale"]);
+      return apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', creature) } as Action);
+    };
+    const hero = cast('Test Hero');
+    expect(offered(hero, 0, 'Test Tale', { kind: 'card', id: find(hero, 0, 'stack', 'Test Hero') })).toBe(true);
+    const bear = cast('Test Bear');
+    expect(offered(bear, 0, 'Test Tale', { kind: 'card', id: find(bear, 0, 'stack', 'Test Bear') })).toBe(false);
+  });
+
+  it('Consign to Memory: a triggered ability or a colorless spell, and not a coloured spell', () => {
+    const t = drifterTrigger(board([], ['Test Drifter', 'Test Consign']));
+    expect(offered(t, 0, 'Test Consign', { kind: 'ability', id: top(t) })).toBe(true);
+    const cast = (card: string): GameState => {
+      const s = board([], [card, 'Test Consign']);
+      return apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', card) } as Action);
+    };
+    const rod = cast('Test Rod');
+    expect(offered(rod, 0, 'Test Consign', { kind: 'card', id: find(rod, 0, 'stack', 'Test Rod') })).toBe(true);
+    const bear = cast('Test Bear');
+    expect(offered(bear, 0, 'Test Consign', { kind: 'card', id: find(bear, 0, 'stack', 'Test Bear') })).toBe(false);
+  });
+
+  it("Ertai's counter: the ability's controller draws the card", () => {
+    let s = drifterTrigger(board([], ['Test Drifter', 'Test Ertai']));
+    const hand = ids(s, 0, 'hand').length;
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Ertai'), targets: [{ kind: 'ability', id: top(s) }] } as Action)), 20);
+    // The Ertai left the hand, the two cards were not drawn, and its controller (me) drew one.
+    expect(ids(s, 0, 'hand').length).toBe(hand - 1 + 1);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

@@ -10705,12 +10705,15 @@ describe('a kind of spell in the target noun position (D490)', () => {
   it.each([
     /*
       One unknown word refuses the whole phrase (D362: a wrong reading is worse than an unread
-      line). Consign to Memory is the real card behind the first row — its phrase reaches across
-      two kinds of stack object, and reading it as "target colorless spell" would print a card
-      that cannot answer the triggered ability it was printed to answer.
+      line).
+
+      **A row retired by D1450.** Consign to Memory's "Counter target triggered ability or
+      colorless spell" was the first row here: its phrase reaches across two kinds of stack object,
+      and reading it as "target colorless spell" would have printed a card that cannot answer the
+      triggered ability it was printed to answer. D1450's `stackListSpec` reads both kinds as one
+      spell-or-ability spec, so it reads whole now, and the D1450 tests in scripts.test.ts check
+      which objects that spec allows.
     */
-    ['Counter target triggered ability or colorless spell.',
-      'Consign to Memory: "triggered ability" is not a spell kind, and the phrase spans two kinds'],
     ['Counter target cheap spell.', 'a word the engine cannot test'],
     ['Counter target historic spell.', 'a real Magic word, and not one of these'],
     /*
