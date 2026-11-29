@@ -3405,6 +3405,11 @@ export interface ModalDef {
    * repetition.
    */
   readonly repeats?: true;
+  /**
+   * Spree (D1472, CR 702.172): the additional cost of each mode, by index ("+ {1} — …"). The modes
+   * chosen add theirs to whatever the spell's cost is, an alternative cost included.
+   */
+  readonly modeCosts?: readonly string[];
 }
 
 /** One of `CardScript.castLimits` (D788). */

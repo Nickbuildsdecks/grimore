@@ -1039,6 +1039,43 @@ function withBargainAsKicker(lines: readonly string[], name: string): { readonly
   };
 }
 
+/**
+ * **Spree** (D1472, CR 702.172): "Spree (Choose one or more additional costs.)" and "+ {1} — <mode>"
+ * lines. A modal spell that chooses one or more, where each mode chosen adds its cost. Read as
+ * "Choose one or more —" with each mode a bullet, and the costs kept by index for `modeCosts`. A
+ * cost that is not a run of mana symbols refuses the reading.
+ */
+function withSpreeAsModes(lines: readonly string[]): {
+  readonly lines: readonly string[]; readonly costs: readonly string[]; readonly printed: ReadonlyMap<string, string>;
+} | null {
+  const at = lines.findIndex((line) => /^Spree$/i.test(line.trim()));
+  if (at < 0) return null;
+  const costs: string[] = [];
+  const out: string[] = [];
+  // Each line read back to the one printed, so an unread line is reported as the card says it.
+  const printed = new Map<string, string>();
+  for (const [index, line] of lines.entries()) {
+    if (index === at) { out.push('Choose one or more —'); printed.set('Choose one or more —', line); continue; }
+    const mode = /^\+\s*((?:\{[^}]+\})+)\s*[—-]\s*(.+)$/.exec(line.trim());
+    if (mode === null) { out.push(line); continue; }
+    costs.push(mode[1]!);
+    out.push(`• ${mode[2]!}`);
+    printed.set(`• ${mode[2]!}`, line);
+  }
+  return costs.length < 2 ? null : { lines: out, costs, printed };
+}
+
+/** The spree costs put on the modal the spell reader read, only if its modes are the printed ones. */
+function spreeCostsOn(read: ReturnType<typeof spellScriptFor>, spree: ReturnType<typeof withSpreeAsModes>): ReturnType<typeof spellScriptFor> {
+  if (spree === null) return read;
+  const back = (list: readonly string[]): string[] => list.map((line) => spree.printed.get(line) ?? line);
+  const modal = read.script?.modal;
+  if (read.script === null || modal === undefined || modal.modes.length !== spree.costs.length || read.unread.length > 0) {
+    return { ...read, script: null, unread: back([...read.compiled, ...read.unread]), compiled: [] };
+  }
+  return { ...read, compiled: back(read.compiled), script: { ...read.script, modal: { ...modal, modeCosts: spree.costs } } };
+}
+
 /** A kicker read from "Bargain" (D1471), marked and named as the card prints it. */
 function bargainMarked(script: CardScript, bargain: boolean): CardScript {
   if (!bargain || script.kicker === undefined) return script;
@@ -1128,7 +1165,9 @@ function compileSingle(row: CardDataRow): Compilation {
     const table = dieTableFor(lines);
     const spellLines = table === null ? lines
       : lines.filter((line) => !table.claimed.includes(line) || line === table.roll).map((line) => (line === table.roll ? table.synthetic : line));
-    const read = spellScriptFor(spellLines, def.name);
+    // Spree (D1472): see `withSpreeAsModes`.
+    const spree = withSpreeAsModes(spellLines);
+    const read = spreeCostsOn(spellScriptFor(spree?.lines ?? spellLines, def.name), spree);
     const back = (list: readonly string[]): string[] => list.flatMap((line) => (table !== null && line === table.synthetic ? [...table.claimed] : [line]));
     const spell = table === null ? read : { ...read, compiled: back(read.compiled), unread: back(read.unread) };
     return {

@@ -57361,6 +57361,66 @@ describe('bargain: a kicker paid with an artifact, enchantment or token (D1471)'
   });
 });
 
+describe('spree: each mode chosen adds its cost (D1472)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const DERAIL = row('Test Derailment', 'Instant', 'Spree (Choose one or more additional costs.)\n+ {2} — Test Derailment deals 4 damage to target creature.\n+ {2} — Destroy target artifact.', { mana_cost: '{R}', cmc: 1, colors: ['R'] });
+  const GIANT = row('Test Giant', 'Creature — Giant', '', { colors: ['R'], power: '4', toughness: '4' });
+  const BAUBLE = row('Test Bauble', 'Artifact', '');
+  const ROWS = [DERAIL, GIANT, BAUBLE];
+  const deck = customDeck({ id: 'd1472', name: 'Spree', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 51 }], data: ROWS as never[] });
+  const board = (lands: number): GameState => advanceTo(arena({
+    decks: { 0: 'd1472', 1: 'd1472' }, deckSpecs: { d1472: deck.deck }, hands: { 0: ['Test Derailment'] },
+    battlefield: { 0: Array.from({ length: lands }, () => 'Mountain'), 1: ['Test Giant', 'Test Bauble'] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const offers = (s: GameState) => legalActions(s, 0 as SeatIndex).plays
+    .filter((p) => p.kind === 'cast' && p.name === 'Test Derailment').map((p) => (p.modes ?? []).join('+'));
+  const both = (s: GameState): Action => ({
+    type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Derailment'), modes: [0, 1],
+    targets: [{ kind: 'card', id: find(s, 1, 'battlefield', 'Test Giant') }, { kind: 'card', id: find(s, 1, 'battlefield', 'Test Bauble') }],
+  } as Action);
+  const tapped = (s: GameState) => ids(s, 0, 'battlefield').filter((id) => s.instances[id]!.tapped).length;
+
+  it('reads whole, with a cost on each mode', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const read = compileCard(DERAIL as never) as unknown as { script: { modal: { modeCosts: string[]; min?: number } } };
+    expect(read.script.modal.modeCosts).toEqual(['{2}', '{2}']);
+  });
+
+  it('three lands: each mode alone is offered, both together are not', () => {
+    expect(offers(board(3)).sort()).toEqual(['0', '1']);
+  });
+
+  it('five lands: both together are offered, and cost all five', () => {
+    const s0 = board(5);
+    expect(offers(s0)).toContain('0+1');
+    const s = drain(passBoth(apply(s0, both(s0))), 20);
+    expect(tapped(s)).toBe(5);
+    expect(namesIn(s, 1, 'graveyard')).toEqual(expect.arrayContaining(['Test Giant', 'Test Bauble']));
+  });
+
+  it('one mode costs the spell and that mode: three of five lands', () => {
+    const s0 = board(5);
+    const s = drain(passBoth(apply(s0, {
+      type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Derailment'), modes: [1],
+      targets: [{ kind: 'card', id: find(s0, 1, 'battlefield', 'Test Bauble') }],
+    } as Action)), 20);
+    expect(tapped(s)).toBe(3);
+    expect(namesIn(s, 1, 'battlefield')).toContain('Test Giant');
+  });
+
+  it('a spree card that does not read is reported in its printed words', () => {
+    const read = compileCard(row('Test Showdown', 'Instant', 'Spree\n+ {1} — All creatures lose all abilities until end of turn.\n+ {1} — Nothing this engine reads, printed as a mode.', { mana_cost: '{W}', cmc: 1 }) as never);
+    expect(read.ok && read.unread.map((u) => u.line)).toContain('Spree');
+    expect(read.ok && read.unread.map((u) => u.line)).toContain('+ {1} — All creatures lose all abilities until end of turn.');
+  });
+
+  it('both modes off three lands are refused when cast', () => {
+    const s0 = board(3);
+    expect(refusal(s0, both(s0))).not.toBeNull();
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

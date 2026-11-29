@@ -924,7 +924,7 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
   // half of it.
   // Flashback *replaces* the cost rather than adding to it, which is the difference between it
   // and the kicker and the reason the two cannot both be paid on one casting.
-  const costText = flashback
+  const chainCost = flashback
     ? flashbackCostOf(state, inst.id)
     // Escape replaces it too, and the cards it also costs are paid below rather than here: this
     // chain is about mana, and the mana half of an escape cost is all of what `payFrom` sees.
@@ -976,6 +976,9 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
                     : replicated > 0
                       ? `${def?.manaCost ?? ''}${(script?.replicate?.cost ?? '').repeat(replicated)}`
                       : def?.manaCost;
+  // Spree (D1472): the chosen modes' additional costs, on top of whichever cost this is.
+  const spreeExtra = (modes ?? []).map((i) => script?.modal?.modeCosts?.[i] ?? '').join('');
+  const costText = spreeExtra === '' ? chainCost : `${chainCost ?? ''}${spreeExtra}`;
   /*
     **X, checked against the cost being paid** (CR 601.2b, CR 107.3b, D481).
 

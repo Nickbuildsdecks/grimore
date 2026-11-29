@@ -2896,11 +2896,24 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
           why(id, 'no legal target for any of its modes');
           continue;
         }
+        /*
+          Spree (D1472): each mode chosen adds its cost, so a combination is offered only when the
+          whole of it can be paid, as entwine's row is below.
+        */
+        const spree = modes.map((i) => script?.modal?.modeCosts?.[i] ?? '').join('');
+        if (spree !== '') {
+          const withSpree = parseManaCost(`${costShown}${spree}`);
+          const spreeCost = withCostChange(fromCommand && tax > 0 ? { ...withSpree, generic: withSpree.generic + tax } : withSpree, change);
+          if (withSpree.unsupported !== undefined || !canAfford(poolOf(state, seat), spreeCost, sources)) {
+            why(id, `cannot pay for ${chosen.map((m) => m.description).join(' and ')}`);
+            continue;
+          }
+        }
         out.push({
           kind: 'cast', card: id, name: ch.name,
           description: `${offered ? (costShown === '' ? 'Cast for free' : `Cast for ${costShown}`) : 'Cast'} ${ch.name}`
             + ` — ${chosen.map((m) => m.description).join('; and ')}`,
-          manaCost: costShown, ...taxOn, ...changeOn, ...xOn, ...exilesOn,
+          manaCost: `${costShown}${spree}`, ...taxOn, ...changeOn, ...xOn, ...exilesOn,
           modes, targetSpecs: specs, candidates,
           ...(half === undefined ? {} : { half }),
           ...(offered ? { offered: true } : {}),
