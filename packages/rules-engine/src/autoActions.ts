@@ -51,7 +51,7 @@ import { aloneIssue, attackLimitIssue, blockLimitIssue, blockRequirementIssue } 
   with a hand-written script this is exactly `scriptFor(def.name)`, so nothing in the pool changes.
 */
 import { scriptForCard } from './derive.js';
-import { AWAKEN_LAND, FORETELL_COST, MORPH_COST, isChoiceDecision, modeExtraCost, producedBy, type CardScript, type TargetSpec } from './scriptTypes.js';
+import { AWAKEN_LAND, FORETELL_COST, MORPH_COST, isChoiceDecision, modeExtraCost, producedBy, spliceFits, type CardScript, type TargetSpec } from './scriptTypes.js';
 import { BESTOW_TARGET, checkDivision, hasAnyLegalTargets, legalTargets, targetSeqsFor } from './targeting.js';
 import { markPactsBroken, pactLine, pactsBrokenBy } from './pacts.js';
 import {
@@ -717,13 +717,38 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     disagree about what is being asked for: the rule convoke established and every cost since has
     kept.
   */
-  const specs = bestowed
+  /*
+    Splice (D1483, CR 702.47a): cards revealed from the caster's hand as an Arcane spell is cast,
+    each with splice onto Arcane, none of them the spell itself, each once. Their costs are added
+    to the spell's and their targets follow its own; the cards stay in hand.
+  */
+  const splicing = [...(action.spliced ?? [])];
+  if (splicing.length > 0) {
+    const wrong = splicing.find((id) => {
+      const onto = scriptForCard(state.cardDefs[state.instances[id]?.defKey ?? ''])?.splice?.onto;
+      return onto !== undefined && !spliceFits(onto, characteristics.typeLine);
+    });
+    if (wrong !== undefined) {
+      const onto = scriptForCard(state.cardDefs[state.instances[wrong]!.defKey])!.splice!.onto;
+      throw new EngineError('RULE_NOT_APPLICABLE', `${characteristics.name} is not ${onto === 'Arcane' ? 'an Arcane spell' : 'an instant or sorcery spell'}`);
+    }
+    if (offered || action.flashback === true || action.escape === true) throw new EngineError('RULE_NOT_APPLICABLE', 'splice only onto a spell cast from your hand');
+    const hand = listAt(state, zoneKey(action.by, 'hand'));
+    if (new Set(splicing).size !== splicing.length || splicing.some((id) => id === inst.id || !hand.includes(id)
+      || scriptForCard(state.cardDefs[state.instances[id]?.defKey ?? ''])?.splice === undefined)) {
+      throw new EngineError('RULE_NOT_APPLICABLE', 'splice only different cards in your hand with splice onto Arcane');
+    }
+  }
+  const splicedScriptsNow = splicing.map((id) => scriptForCard(state.cardDefs[state.instances[id]!.defKey])!);
+  const specs = [...(bestowed
     ? [BESTOW_TARGET]
     // And an overloaded one points at nothing at all: "change each instance of 'target' to 'each'"
     // (CR 702.96a). An empty spec list is also what refuses targets sent with it, through the same
     // `checkTargets` every other cast goes through.
     : overloaded ? []
-      : modes === undefined ? spellTargets(script) : modeTargetSpecs(modesOf(script, modes));
+      : modes === undefined ? spellTargets(script) : modeTargetSpecs(modesOf(script, modes))),
+    // Each spliced card's "target" is its own instance of the word (CR 601.2c), as a mode's is.
+    ...splicedScriptsNow.flatMap((s, n) => (s.targets ?? []).map((spec) => ({ ...spec, modeInstance: 100 + n })))];
   /*
     Awaken's land (D932) is the last target sent, checked against its own spec and held apart from
     the spell's targets on `StackObject.awakenOn`.
@@ -981,7 +1006,9 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
   // Spree (D1472): the chosen modes' additional costs, on top of whichever cost this is.
   // And escalate's for each mode beyond the first (D1473): see `modeExtraCost`.
   const spreeExtra = modeExtraCost(script?.modal, modes ?? []);
-  const costText = spreeExtra === '' ? chainCost : `${chainCost ?? ''}${spreeExtra}`;
+  // And splice's costs (D1483), each added to whatever this casting pays.
+  const spliceExtra = splicedScriptsNow.map((s) => s.splice!.cost).join('');
+  const costText = spreeExtra === '' && spliceExtra === '' ? chainCost : `${chainCost ?? ''}${spreeExtra}${spliceExtra}`;
   /*
     **X, checked against the cost being paid** (CR 601.2b, CR 107.3b, D481).
 
@@ -1432,6 +1459,8 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     ...(atSorcerySpeed(state, action.by) ? {} : { castOutsideSorceryTiming: true as const }),
     // A sneak cast's attack to join (D1482), when it resolves into a permanent.
     ...(sneakAttack === undefined ? {} : { enteringAttack: sneakAttack }),
+    // The cards spliced onto it (D1483), by definition key.
+    ...(splicing.length === 0 ? {} : { spliced: splicing.map((id) => state.instances[id]!.defKey) }),
     ...(action.x === undefined ? {} : { x: action.x }),
     /*
       "This spell can't be countered", settled now rather than when something tries to counter it.

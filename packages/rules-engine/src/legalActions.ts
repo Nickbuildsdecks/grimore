@@ -30,7 +30,7 @@ import {
 } from './mana.js';
 import { abilityTargetSpecs } from './scripts.js';
 import { scriptForCard } from './derive.js';
-import { modeExtraCost, AWAKEN_LAND,
+import { modeExtraCost, spliceFits, AWAKEN_LAND,
   FORETELL_COST, MORPH_COST, isChoiceDecision, morphCostText, producedBy,
   type AbilityCost, type AbilityDef, type CardScript, type CastLimit, type PaymentFor, type TargetSpec,
 } from './scriptTypes.js';
@@ -149,6 +149,8 @@ export interface LegalPlay {
   readonly casualty?: boolean;
   /** Set on the play that pays conspire (D926). */
   readonly conspire?: boolean;
+  /** Set on a play that splices these cards from hand onto it (D1483). */
+  readonly spliced?: readonly string[];
   /** Set on the play that casts for the emerge cost (D929): `sacrificeOptions` are its creatures. */
   readonly emerged?: boolean;
   /** Set on the play that casts for the awaken cost (D932): its last target spec is the land. */
@@ -3120,6 +3122,40 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
         ...(half === undefined ? {} : { half }),
         isManaAbility: false, sacrificeOptions: victims, ...pitchOn,
       });
+    }
+    /*
+      Splice onto Arcane (D1483): the same cast again for each set of splice cards in hand, up to
+      three, each adding its cost and its targets. Only an Arcane spell cast from hand for its own
+      cost. A card whose effect has a first half before its questions is not offered as a splice:
+      the spell's questions are all asked before any effect runs.
+    */
+    if (inst.zone === 'hand' && !offered && !flashback && !escape && !foretold && !fuse && !aftermath) {
+      const splicers = listAt(state, zoneKey(seat, 'hand')).filter((other) => {
+        if (other === id) return false;
+        const s = scriptForCard(state.cardDefs[state.instances[other]?.defKey ?? '']);
+        return s?.splice !== undefined && spliceFits(s.splice.onto, ch.typeLine) && s.beforeDecisions === undefined;
+      }).slice(0, 3);
+      const subsets: string[][] = [];
+      for (let mask = 1; mask < (1 << splicers.length); mask++) subsets.push(splicers.filter((_s, i) => (mask & (1 << i)) !== 0));
+      for (const subset of subsets) {
+        const scripts = subset.map((other) => scriptForCard(state.cardDefs[state.instances[other]!.defKey])!);
+        const extra = scripts.map((s) => s.splice!.cost).join('');
+        const whole = parseManaCost(`${costShown}${extra}`);
+        const wholeCost = withCostChange(fromCommand && tax > 0 ? { ...whole, generic: whole.generic + tax } : whole, change);
+        if (whole.unsupported !== undefined || !canAfford(poolOf(state, seat), wholeCost, sources)) continue;
+        // Each spliced card's "target" is its own instance of the word (CR 601.2c), as a mode's is.
+        const spliceSpecs = [...specs, ...scripts.flatMap((s, n) => (s.targets ?? []).map((spec) => ({ ...spec, modeInstance: 100 + n })))];
+        const aimed = playableTargets(state, spliceSpecs, seat, id);
+        if (!aimed.ok) continue;
+        out.push({
+          kind: 'cast', card: id, name: ch.name, spliced: subset,
+          description: `${castLabel}, splicing ${subset.map((other) => state.cardDefs[state.instances[other]!.defKey]?.name ?? 'a card').join(' and ')} onto it`,
+          manaCost: `${costShown}${extra}`, ...taxOn, ...changeOn, ...xOn, ...exilesOn,
+          targetSpecs: spliceSpecs, candidates: aimed.candidates,
+          ...(half === undefined ? {} : { half }),
+          isManaAbility: false, sacrificeOptions: victims, ...pitchOn,
+        });
+      }
     }
     /*
       Casualty (D923): the same cast again, with a creature of power N or greater to sacrifice as it

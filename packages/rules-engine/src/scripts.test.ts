@@ -8180,6 +8180,10 @@ describe('deck coverage', () => {
       // D1470: Start your engines! (Aether Syphon, Burnout Bashtronaut and twenty-one more read whole);
       // driven by "speed 1 with the card out, none without it". No pool deck plays one.
       'script startYourEngines',
+      // D1483: splice onto Arcane (Through the Breach, Desperate Ritual, Glacial Ray and sixteen more
+      // read whole); driven by "cast spliced: one damage to the opponent, two to the Bear". No pool
+      // deck plays one.
+      'script splice',
     ]);
 
     const declared = [
@@ -58049,6 +58053,160 @@ describe('sneak: an unblocked attacker traded for a spell in the declare blocker
     s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Technique'), altCast: true, targets: [] } as Action)), 4);
     expect(namesIn(s, 0, 'hand')).toContain('Test Bear');
     expect(ids(s, 0, 'hand').length).toBe(hand - 1 + 1 + 2);
+  });
+});
+
+describe('splice onto Arcane (D1483)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const SPARK = row('Test Spark', 'Instant — Arcane', 'Test Spark deals 1 damage to any target.', { mana_cost: '{R}', cmc: 1, colors: ['R'] });
+  const RAY = row('Test Ray', 'Instant — Arcane', 'Test Ray deals 2 damage to any target.\nSplice onto Arcane {1}{R} (As you cast an Arcane spell, you may reveal this card from your hand and pay its splice cost. If you do, add this card\'s effects to that spell.)', { mana_cost: '{1}{R}', cmc: 2, colors: ['R'] });
+  const RITUAL = row('Test Ritual', 'Instant — Arcane', 'Add {R}{R}{R}.\nSplice onto Arcane {1}{R} (As you cast an Arcane spell, you may reveal this card from your hand and pay its splice cost. If you do, add this card\'s effects to that spell.)', { mana_cost: '{1}{R}', cmc: 2, colors: ['R'] });
+  const SHOCK = row('Test Shock', 'Instant', 'Test Shock deals 2 damage to any target.', { mana_cost: '{R}', cmc: 1, colors: ['R'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [SPARK, RAY, RITUAL, SHOCK, BEAR];
+  const deck = customDeck({ id: 'd1483', name: 'Splice', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 45 }], data: ROWS as never[] });
+  const board = (hand: string[], lands: number): GameState => advanceTo(arena({
+    decks: { 0: 'd1483', 1: 'd1483' }, deckSpecs: { d1483: deck.deck }, hands: { 0: hand },
+    battlefield: { 0: Array.from({ length: lands }, () => 'Mountain'), 1: ['Test Bear'] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const spliceRows = (s: GameState, name: string) => legalActions(s, 0 as SeatIndex).plays
+    .filter((p) => p.kind === 'cast' && p.name === name && (p as { spliced?: readonly string[] }).spliced !== undefined);
+
+  it('reads whole, with the splice cost on the card', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    expect((compileCard(RAY as never) as unknown as { script: { splice: unknown } }).script.splice).toEqual({ onto: 'Arcane', cost: '{1}{R}' });
+  });
+
+  it('offered onto an Arcane spell when the whole is payable, with both cards\' targets', () => {
+    const s = board(['Test Spark', 'Test Ray'], 3);
+    const rows = spliceRows(s, 'Test Spark');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.manaCost).toBe('{R}{1}{R}');
+    expect(rows[0]!.targetSpecs).toHaveLength(2);
+    expect(spliceRows(board(['Test Spark', 'Test Ray'], 2), 'Test Spark')).toHaveLength(0);
+  });
+
+  it('cast spliced: one damage to the opponent, two to the Bear, and the spliced card stays in hand', () => {
+    const s0 = board(['Test Spark', 'Test Ray'], 3);
+    const ray = find(s0, 0, 'hand', 'Test Ray');
+    const bear = find(s0, 1, 'battlefield', 'Test Bear');
+    const s = drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Spark'), spliced: [ray],
+      targets: [{ kind: 'player', seat: 1 }, { kind: 'card', id: bear }] } as Action)), 20);
+    expect(life(s, 1)).toBe(19);
+    expect(s.instances[bear]!.zone).toBe('graveyard');
+    expect(s.instances[ray]!.zone).toBe('hand');
+    expect(ids(s, 0, 'battlefield').filter((id) => s.instances[id]!.tapped)).toHaveLength(3);
+  });
+
+  it('a mana spell spliced onto another: both effects add their mana', () => {
+    const s0 = board(['Test Ritual', 'Test Ritual'], 4);
+    const [first, second] = ids(s0, 0, 'hand').filter((id) => nameOf(s0, id) === 'Test Ritual');
+    const s = drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: first!, spliced: [second!], targets: [] } as Action)), 20);
+    expect(poolOf(s, 0 as SeatIndex).R).toBe(6);
+    expect(s.instances[second!]!.zone).toBe('hand');
+  });
+
+  it('not onto a spell that is not Arcane, and the spell itself cannot be spliced onto itself', () => {
+    const s = board(['Test Shock', 'Test Ray'], 3);
+    expect(spliceRows(s, 'Test Shock')).toHaveLength(0);
+    const bear = { kind: 'card' as const, id: find(s, 1, 'battlefield', 'Test Bear') };
+    expect(refusal(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Shock'), spliced: [find(s, 0, 'hand', 'Test Ray')], targets: [{ kind: 'player', seat: 1 }, bear] } as Action)).toMatch(/not an Arcane spell/);
+    const own = board(['Test Ray'], 4);
+    const ray = find(own, 0, 'hand', 'Test Ray');
+    const ownBear = { kind: 'card' as const, id: find(own, 1, 'battlefield', 'Test Bear') };
+    expect(refusal(own, { type: 'auto:cast', by: 0, card: ray, spliced: [ray], targets: [{ kind: 'player', seat: 1 }, ownBear] } as Action)).toMatch(/splice only different cards/);
+  });
+
+  it('the spell and the spliced card may both target the same player (CR 601.2c)', () => {
+    const s0 = board(['Test Spark', 'Test Ray'], 3);
+    const s = drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Spark'), spliced: [find(s0, 0, 'hand', 'Test Ray')],
+      targets: [{ kind: 'player', seat: 1 }, { kind: 'player', seat: 1 }] } as Action)), 20);
+    expect(life(s, 1)).toBe(17);
+  });
+});
+
+describe('splice onto instant or sorcery (D1484)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const DREAM = row('Test Dream', 'Sorcery', 'Draw a card.\nSplice onto instant or sorcery {1}{U} (As you cast an instant or sorcery spell, you may reveal this card from your hand and pay its splice cost. If you do, add this card\'s effects to that spell.)', { mana_cost: '{U}', cmc: 1, colors: ['U'] });
+  const SHOCK = row('Test Shock', 'Instant', 'Test Shock deals 2 damage to any target.', { mana_cost: '{R}', cmc: 1, colors: ['R'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { mana_cost: '{G}', cmc: 1, colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [DREAM, SHOCK, BEAR];
+  const deck = customDeck({ id: 'd1484', name: 'Splice onto instant', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 30 }, { name: 'Mountain', count: 21 }], data: ROWS as never[] });
+  const board = (hand: string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1484', 1: 'd1484' }, deckSpecs: { d1484: deck.deck }, hands: { 0: hand },
+    battlefield: { 0: ['Mountain', 'Island', 'Island', 'Island'], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const spliceRows = (s: GameState, name: string) => legalActions(s, 0 as SeatIndex).plays
+    .filter((p) => p.kind === 'cast' && p.name === name && (p as { spliced?: readonly string[] }).spliced !== undefined);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    expect((compileCard(DREAM as never) as unknown as { script: { splice: unknown } }).script.splice).toEqual({ onto: 'instant-or-sorcery', cost: '{1}{U}' });
+  });
+
+  it('onto an instant that is not Arcane: two damage and a card drawn, and the spliced card stays in hand', () => {
+    const s0 = board(['Test Shock', 'Test Dream']);
+    expect(spliceRows(s0, 'Test Shock')).toHaveLength(1);
+    const dream = find(s0, 0, 'hand', 'Test Dream');
+    const hand = ids(s0, 0, 'hand').length;
+    const s = drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Shock'), spliced: [dream], targets: [{ kind: 'player', seat: 1 }] } as Action)), 20);
+    expect(life(s, 1)).toBe(18);
+    expect(s.instances[dream]!.zone).toBe('hand');
+    expect(ids(s, 0, 'hand').length).toBe(hand - 1 + 1);
+  });
+
+  it('not onto a creature spell, and refused if asked', () => {
+    const s = board(['Test Bear', 'Test Dream']);
+    expect(spliceRows(s, 'Test Bear')).toHaveLength(0);
+    expect(refusal(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bear'), spliced: [find(s, 0, 'hand', 'Test Dream')], targets: [] } as Action)).toMatch(/not an instant or sorcery spell/);
+  });
+});
+
+describe('"draws an additional card" (D1485)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const MINE = row('Test Mine', 'Artifact', 'At the beginning of each player\'s draw step, if Test Mine is untapped, that player draws an additional card.');
+  const WELL = row('Test Well', 'Enchantment', 'At the beginning of your draw step, draw two additional cards.');
+  const ROWS = [MINE, WELL];
+  const deck = customDeck({ id: 'd1485', name: 'Additional cards', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 54 }], data: ROWS as never[] });
+  const board = (mine: string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1485', 1: 'd1485' }, deckSpecs: { d1485: deck.deck },
+    battlefield: { 0: mine, 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  /** Hand sizes after the next turn's draw step, for the seat whose turn it is. */
+  const afterDraw = (s0: GameState): { seat: number; before: number; after: number } => {
+    let s = nextTurn(s0);
+    const seat = s.activeSeat;
+    const before = ids(s0, seat, 'hand').length;
+    s = drain(advanceTo(s, 'precombat-main'), 20);
+    return { seat, before, after: ids(s, seat, 'hand').length };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the opponent draws two in their draw step while the Mine is untapped', () => {
+    const r = afterDraw(board(['Test Mine']));
+    expect(r.seat).toBe(1);
+    expect(r.after - r.before).toBe(2);
+  });
+
+  it('a tapped Mine gives nobody a card', () => {
+    let s = board(['Test Mine']);
+    const mine = find(s, 0, 'battlefield', 'Test Mine');
+    s = { ...s, instances: { ...s.instances, [mine]: { ...s.instances[mine]!, tapped: true } } };
+    const r = afterDraw(s);
+    expect(r.after - r.before).toBe(1);
+  });
+
+  it('"draw two additional cards" in my own draw step: three in all', () => {
+    const s = nextTurn(board(['Test Well']));
+    const r = afterDraw(s);
+    expect(r.seat).toBe(0);
+    expect(r.after - r.before).toBe(3);
   });
 });
 

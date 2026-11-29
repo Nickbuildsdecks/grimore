@@ -3448,6 +3448,12 @@ export interface ModalDef {
  * What a combination of modes adds to a spell's cost (D1472, D1473): spree's cost for each mode
  * chosen, and escalate's for each beyond the first. Empty when it adds nothing.
  */
+/** Whether a spell with these characteristics is one a splice card may be spliced onto (D1483, D1484). */
+export function spliceFits(onto: NonNullable<CardScript['splice']>['onto'], typeLine: TypeLine): boolean {
+  if (onto === 'Arcane') return typeLine.subtypes.some((sub) => sub.toLowerCase() === 'arcane');
+  return typeLine.types.some((t) => t.toLowerCase() === 'instant' || t.toLowerCase() === 'sorcery');
+}
+
 export function modeExtraCost(modal: ModalDef | undefined, modes: readonly number[]): string {
   if (modal === undefined) return '';
   const spree = modes.map((i) => modal.modeCosts?.[i] ?? '').join('');
@@ -5442,6 +5448,13 @@ export interface CardScript {
    * are then not mana sources for it), and the card's cast trigger copies it, as casualty's does.
    */
   readonly conspire?: true;
+  /**
+   * Splice onto Arcane (D1483, CR 702.47): "As you cast an Arcane spell, you may reveal this card
+   * from your hand and pay its splice cost. If you do, add this card's effects to that spell." The
+   * cost in mana; the card's own effect, targets and questions are what is added. And "Splice onto
+   * instant or sorcery" (D1484): Everdream, Splicer's Skill, onto any instant or sorcery spell.
+   */
+  readonly splice?: { readonly onto: 'Arcane' | 'instant-or-sorcery'; readonly cost: string };
   /**
    * Emerge (D929, CR 702.119a): "You may cast this spell by sacrificing a creature and paying the
    * emerge cost reduced by that creature's mana value." A cast play (`emerged: true`) whose

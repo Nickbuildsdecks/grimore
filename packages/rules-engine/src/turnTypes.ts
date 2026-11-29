@@ -373,6 +373,13 @@ export interface StackObject {
     readonly planeswalker?: string;
   };
   /**
+   * The cards spliced onto this spell as it was cast (D1483, CR 702.47b), by definition key: their
+   * effects are this spell's too, after its own, with their targets after its own. The cards stay
+   * in their owner's hand, so their text is kept here rather than looked up on a card that may
+   * have moved.
+   */
+  readonly spliced?: readonly string[];
+  /**
    * Which **object** each card target was when it was chosen, by instance id (CR 400.7).
    *
    * A separate map rather than a field on `Target` so that nothing downstream — the wire, the
@@ -2040,6 +2047,8 @@ export interface AutoCastAction {
   readonly casualty?: boolean;
   /** Pay conspire (D926): the engine taps the two creatures. */
   readonly conspire?: boolean;
+  /** Cards in hand spliced onto this Arcane spell (D1483), each paying its splice cost. */
+  readonly spliced?: readonly string[];
   /** Cast for the emerge cost (D929): `sacrifice` names the creature, whose mana value it saves. */
   readonly emerged?: boolean;
   /** Cast for the awaken cost (D932): the last of `targets` is the land you control to awaken. */

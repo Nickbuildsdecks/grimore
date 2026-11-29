@@ -2651,6 +2651,8 @@ function candidateActions(
             // additional cost, which the engine refuses.
             ...(play.casualty === true ? { casualty: true } : {}),
             ...(play.conspire === true ? { conspire: true } : {}),
+            // And splice (D1483): sent without it, the spell is cast alone at a cost the bot did not price.
+            ...(play.spliced === undefined ? {} : { spliced: [...play.spliced] }),
             ...(play.emerged === true ? { emerged: true } : {}),
             ...(play.awakened === true ? { awakened: true } : {}),
             ...(play.prototyped === true ? { prototyped: true } : {}),

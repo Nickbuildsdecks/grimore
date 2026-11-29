@@ -394,3 +394,4 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1475 pushed in ec0ccd5. D1476 ward paid by sacrifice (pendingPayment.sacrifice, auto:pay sacrificed, mustPay.sacrifice; ArenaBar picker).
 - D1476 pushed in be7fa5e. D1477 enters tapped with counters; D1478 harmonize (flashback.harmonize, harmonizePlan); D1479 rulings and checkpoint. One gate and one commit for the three.
 - D1479 pushed in dfb5768. D1480 mayhem (escape.mayhem, CardInstance.discardedTurn); D1481 web-slinging (altCost.returns); D1482 sneak (altCost.sneak, enteringAttack on spells). One gate and one commit for the three.
+- D1480-D1482 pushed in b5fb990. D1483-D1485 splice onto Arcane (CardScript.splice, StackObject.spliced, auto:cast spliced; client and bot carry it); spliced targets are their own instance (CR 601.2c). D1484 splice onto instant or sorcery; D1485 "draw an additional card". One gate and one commit for the three.

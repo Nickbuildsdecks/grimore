@@ -12489,7 +12489,7 @@ export function keywordScriptFor(line: string, name: string): Partial<CardScript
     }
   }
   const alternative =
-    /^(flashback|harmonize|mayhem|web-slinging|sneak|madness|miracle|foretell|spectacle|surge|prowl|freerunning|buyback|dash|ninjutsu|commander ninjutsu)\s+((?:\{[^}]*\})+)$/i
+    /^(flashback|harmonize|mayhem|web-slinging|sneak|splice onto arcane|splice onto instant or sorcery|madness|miracle|foretell|spectacle|surge|prowl|freerunning|buyback|dash|ninjutsu|commander ninjutsu)\s+((?:\{[^}]*\})+)$/i
       .exec(text);
   if (alternative !== null) {
     const mana = alternative[2]!;
@@ -12503,6 +12503,10 @@ export function keywordScriptFor(line: string, name: string): Partial<CardScript
       case 'web-slinging': return { altCost: { mana, returns: { count: 1, kind: 'creature', tapped: true } } };
       // And sneak (D1482): an unblocked attacker returned, in the declare blockers step. See `altCost.sneak`.
       case 'sneak': return { altCost: { mana, returns: { count: 1, kind: 'creature', unblockedAttacker: true }, sneak: true } };
+      // Splice onto Arcane (D1483): the card's own effect, added to an Arcane spell. See `CardScript.splice`.
+      case 'splice onto arcane': return { splice: { onto: 'Arcane', cost: mana } };
+      // And onto any instant or sorcery (D1484): the same splice with a wider spell to go onto.
+      case 'splice onto instant or sorcery': return { splice: { onto: 'instant-or-sorcery', cost: mana } };
       case 'madness': return { madness: { cost: mana } };
       case 'miracle': return { miracle: { cost: mana } };
       case 'foretell': return { foretell: { cost: mana } };
@@ -31820,6 +31824,16 @@ function readEffect(
 ): ReadEffect | null {
   const read = readEffectCore(clause, name, where);
   if (read !== null) return read;
+  /*
+    "Draw an additional card", "that player draws two additional cards" (D1485): Howling Mine, Rites
+    of Flourishing, Dictate of Kruphix, Font of Mythos. "Additional" says the draw is on top of the
+    draw step's own, which it is by being a separate draw; the effect is the same draw, so the
+    clause is read again without the word.
+  */
+  if (/\b(?:an|one|two|three|four) additional cards?\b/i.test(clause)) {
+    const plainDraw = readEffect(clause.replace(/\ban additional card\b/gi, 'a card').replace(/\b(one|two|three|four) additional cards\b/gi, '$1 cards'), name, where);
+    if (plainDraw !== null) return plainDraw;
+  }
   const upTo = clause.match(/\bup to one target\b/gi) ?? [];
   if (upTo.length !== 1) return null;
   const inner = readEffectCore(clause.replace(/\bup to one target\b/i, 'target'), name, where);

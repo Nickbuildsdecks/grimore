@@ -549,6 +549,8 @@ function playAction(
   for (const flag of COST_FLAGS) if (play[flag] === true) withCostFlags[flag] = true
   // And a graveyard permission (D1287): the permanent that grants it, a string rather than a flag (D1297).
   const withYardBy = play.yardBy === undefined ? {} : { yardBy: play.yardBy }
+  // And the cards spliced onto an Arcane spell (D1483): a list, so not a flag either.
+  const withSpliced = play.spliced === undefined ? {} : { spliced: [...play.spliced] }
   /*
     Turning a morph face up is a special action, not a cast and not an ability (CR 702.37b), so it
     is its own action with nothing to choose: no targets, no cost to pick, no window for anybody to
@@ -588,7 +590,7 @@ function playAction(
     // cost, so the table would have asked which card and then cast the spell without it.
     return {
       type: "auto:cast", card: play.card,
-      ...withModes, ...withX, ...withReplicate, ...withCostFlags, ...withYardBy,
+      ...withModes, ...withX, ...withReplicate, ...withCostFlags, ...withYardBy, ...withSpliced,
       ...withHalf, ...withDivision,
       ...withSacrifice, ...withDiscarded, ...withTargets,
     }

@@ -6070,8 +6070,10 @@ function decisionSpecsFor(
   const script = scriptOnStack(state, object);
   if (object.kind !== 'spell') return asked(abilityOrTrigger(script, object, state.cardDefs)?.decisions ?? []);
   const modes = modesOf(script, object.modes);
-  if (modes.length > 0) return asked(modes.flatMap((mode) => [...(mode.decisions ?? [])]));
-  return asked(script?.decisions ?? []);
+  // And the questions of what was spliced onto it (D1483), after its own.
+  const spliced = splicedScripts(state, object).flatMap((s) => [...(s.decisions ?? [])]);
+  if (modes.length > 0) return asked([...modes.flatMap((mode) => [...(mode.decisions ?? [])]), ...spliced]);
+  return asked([...(script?.decisions ?? []), ...spliced]);
 }
 
 /**
@@ -6914,10 +6916,25 @@ function popStack(state: GameState, id: string): GameState {
 export function targetSpecsFor(
   state: GameState, script: CardScript | undefined, object: StackObject,
 ): readonly TargetSpec[] {
+  const own = ownTargetSpecs(state, script, object);
+  // And what was spliced onto it (D1483), after its own.
+  return object.spliced === undefined ? own
+    : [...own, ...splicedScripts(state, object).flatMap((s, n) => (s.targets ?? []).map((spec) => ({ ...spec, modeInstance: 100 + n })))];
+}
+
+/** A stack object's own target specs, without anything spliced onto it. */
+function ownTargetSpecs(
+  state: GameState, script: CardScript | undefined, object: StackObject,
+): readonly TargetSpec[] {
   if (object.kind !== 'spell') return abilityOrTrigger(script, object, state.cardDefs)?.targets ?? [];
   const modes = modesOf(script, object.modes);
   if (modes.length > 0) return modeTargetSpecs(modes);
   return script?.targets ?? (script?.aura ? [script.aura.target] : []);
+}
+
+/** The scripts of the cards spliced onto a spell (D1483), in the order they were spliced. */
+export function splicedScripts(state: GameState, object: StackObject): readonly CardScript[] {
+  return (object.spliced ?? []).map((key) => scriptForCard(state.cardDefs[key])).filter((s): s is CardScript => s !== undefined);
 }
 
 /**
@@ -7193,9 +7210,23 @@ function resolveObject(
     if (object.overloaded === true && script?.overload !== undefined) {
       next = script.overload.onResolve({ ...ctx, state: next });
     }
-    // A modal spell's effect is its chosen modes, in printed order; everything else has one.
-    else if (modes.length > 0) next = runModes(next, modes, { ...ctx, state: next });
-    else if (script?.onResolve) next = script.onResolve({ ...ctx, state: next });
+    /*
+      Splice (D1483, CR 702.47b): the spell's own effect sees its own targets and questions only,
+      and each spliced card's effect then runs in turn with the ones after, as a mode's do.
+    */
+    else {
+      const spliced = splicedScripts(next, object);
+      const ownTargets = ownTargetSpecs(next, script, object).reduce((n, spec) => n + targetCount(spec), 0);
+      const ownAsks = (modes.length > 0 ? modes.flatMap((mode) => [...(mode.decisions ?? [])]) : script?.decisions ?? []).length;
+      const own = spliced.length === 0 ? ctx : { ...ctx, targets: ctx.targets.slice(0, ownTargets), decisions: ctx.decisions.slice(0, ownAsks) };
+      // A modal spell's effect is its chosen modes, in printed order; everything else has one.
+      if (modes.length > 0) next = runModes(next, modes, { ...own, state: next });
+      else if (script?.onResolve) next = script.onResolve({ ...own, state: next });
+      if (spliced.length > 0) {
+        next = runModes(next, spliced.map((s) => ({ description: '', targets: s.targets, decisions: s.decisions, effect: s.onResolve ?? ((c) => c.state) })) as readonly ModeDef[],
+          { ...ctx, state: next, targets: ctx.targets.slice(ownTargets), decisions: ctx.decisions.slice(ownAsks) });
+      }
+    }
     /*
       Awaken (D932): the land chosen as the spell was cast, if it is still a land its caster controls,
       gets N +1/+1 counters and becomes a 0/0 Elemental creature with haste for good. After the
