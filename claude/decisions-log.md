@@ -73369,3 +73369,200 @@ that print a discard or a draw of "that many": 7 gained, none lost.
 The scripts, compile, pin, automation, playout and mana tests: 7461 of 7461 pass. Test typecheck clean.
 
 Coverage: 18,459 of 31,901 cards (+16 over D1485's 18,443), 42,106 of 59,871 lines (+25).
+
+## D1489 — static sizes that count creatures
+
+"Shanna gets +1/+1 for each creature you control", "Enchanted creature gets +1/+1 for each other
+creature you control" (Vampirism, Bravado), "Equipped creature gets +1/+1 for each creature you
+control" (Pennon Blade, Horn of Valhalla, Kemba's Banner). The same shape already read with
+"artifact you control" or "Forest you control". With "creature" it was refused on purpose (D523).
+
+**Why D523 refused it, and what changed.** A static size is computed inside `characteristicsOf`.
+Asking whether a permanent is a creature *now* means asking its characteristics, and that would
+re-enter the computation. So every static count reads printed type lines, which cannot see an
+animated land or a crewed Vehicle. For creatures that would be wrong too often. D902's
+characteristic-defining sizes ("power equal to the number of creatures you control") accepted it,
+with the limitation stated.
+
+This count does better, and stays safe:
+- **Types after layer 4.** Each permanent's printed line goes through the type-changing effects
+  (`withAddedTypes`), and layer 4 never asks a size. So an animated land is counted while it is a
+  creature, and a land that stopped being one is not.
+- **One deep.** Layer 4 can ask a creature's keywords, for a keyword-filtered type change, and
+  that can reach another creature count. A count taken inside another (`creatureCountDepth`)
+  reads printed lines, so the chain always ends. The existing keyword-filter guard (D1126) bounds
+  it as well, so a fault that removes this guard is not caught by a test. The guard keeps the cost
+  down; neither guard is needed for the result.
+- `baseTypeLine` is the printed line with the card's own face-down, bestow, reconfigure and
+  Spacecraft rules applied. It is taken out of `characteristicsOf`, which now calls it, so the two
+  cannot drift apart.
+
+**The count** (`StaticCountable` kind `creatures`):
+- `whose`: you control, your opponents control, or on the battlefield.
+- `other`: not the creature the size is on. That is the source, or, on an Aura or Equipment, the
+  creature it is attached to.
+- `orTypes`: "creature and/or enchantment you control" (Strength of the Harvest).
+
+**Refused:** an anthem that counts "other" ("Creatures you control get +1/+1 for each other
+creature you control"). There, "other" is other than *each* creature the anthem reaches, so each
+creature has its own count, not one count for all.
+
+Read whole now: Bravado, Conclave's Blessing, Hope Against Hope, Horn of Valhalla, Kemba's Banner,
+Leonardo, Big Brother, Mogg Squad, Pennon Blade, Scourge of Geier Reach, Sigil of the Nayan Gods,
+Strength of the Harvest, Vampirism. Still unread: Crown of Gondor (its equip cost reduction) and
+Shanna, Sisay's Legacy ("can't be the target of abilities your opponents control").
+Compared before and after on the 375 legal cards that print "for each creature" or "for each other
+creature": 12 gained, none lost.
+
+**Pins turned round.** D523's compile tests held that "for each creature you control" and "for
+each other creature you control" stay unread on a static size. They now hold that both read, and
+"attacking creatures" stays refused. D604's equipment test held the same for "Equipped creature
+gets +1/+1 for each creature you control"; it now reads.
+
+**Tests.** 9 engine tests:
+- The fixtures read whole, with "other" kept on the count. The "other" anthem stays unread.
+- The source counts itself among your creatures, and the opponent's creatures are not counted.
+- "Other" leaves the source out.
+- Only the opponents' creatures are counted; and every other creature on the battlefield.
+- An Aura counts the creature it is on; with "other", it does not.
+- "Creature and/or enchantment": the Aura and its host, each counted once.
+- An Equipment counts the equipped creature and is not a creature itself.
+- A land made a 3/3 creature is counted while it is one.
+- Two creatures that count each other are both sized, with no loop.
+
+**Faults injected by hand:** 8, all caught, each restored from a snapshot.
+- The count read off printed lines only.
+- "Other" ignored (4 tests).
+- "Other" on an attachment leaving out the source instead of the host.
+- Only the controller's creatures counted, for "your opponents" too. Caught once the test was
+  changed: at first both sides had the same number of creatures, so the count came out right
+  either way.
+- "And/or enchantment" ignored.
+- "Other" dropped by the reader (5 tests).
+- The "other" anthem read.
+- The host never found, so "other" always means the source.
+
+The scripts, compile, pin, automation, playout and mana tests: 7481 of 7481 pass. Test typecheck clean.
+
+Coverage: measured once for D1489 to D1491, one commit, under the D1491 entry.
+
+## D1490 — into a library second or third from the top
+
+"Put target creature into its owner's library second from the top" (Oust, Bury in Books,
+Chronostutter, Isolation at Orthanc). The top and the bottom were read (D546, D758); a place below
+the top was not.
+
+**The move** (`putIntoLibraryFromTop(state, id, depth)`): the card goes on top, then moves down
+past `depth - 1` cards. A library with fewer cards takes it at the bottom. A move a replacement
+sent somewhere else is left where it went.
+
+**Three readers**, "second" to "fifth":
+- **A target:** "Put <target permanent> into its owner's library <Nth> from the top". A permanent
+  only, as for the top and the bottom.
+- **The card itself, on the battlefield or from the graveyard a trigger left it in:** "{1}{U}:
+  Put ~ into its owner's library third from the top", "When Enigma Sphinx is put into your
+  graveyard from the battlefield, put it into your library third from the top". Only from where
+  it was, as the self-bounce is.
+- **An ability used from the graveyard:** "{2}{G}: Put Bookwurm from your graveyard into your
+  library third from the top" (Screaming Swarm). Only while it is still there.
+
+**Not yet read:**
+- "The owner … puts it into their library second from the top or on the bottom" (Temporal
+  Cleansing, Deem Inferior, Lost Days). That is the owner's choice, which the engine does not
+  ask yet.
+- The God-Eternals' "dies or is put into exile from the battlefield" trigger.
+- Teferi, Hero of Dominaria: the -3 reads now, but the +1's "At the beginning of the next end
+  step, untap up to two lands" does not. A delayed trigger that runs any clause exists only for
+  spells (D689); see below.
+
+Read whole now: Bookwurm, Bury in Books, Chronostutter, Enigma Sphinx, Gandalf, White Rider,
+Isolation at Orthanc, Oust, Screaming Swarm. Compared before and after on the 268 legal cards that
+put a card into a library from the top: 8 gained, none lost.
+
+**Found while measuring:** of the 42 legal lines that start a sentence with "At the beginning of
+the next end step, …", 41 are unread. The shape is read when the instruction comes first ("Exile
+it at the beginning of the next end step"). Most of the 41 refer back to an earlier object ("sacrifice
+it", "return them"). Rewriting them to the instruction-first form would be wrong: the self-delayed
+reader takes "it" to be the card itself. They are left for a reader that carries the object.
+
+**Tests.** 7 engine tests:
+- The fixtures read whole.
+- Second from the top of the owner's library, with the card above it unmoved; the controller
+  gains 3.
+- Third from the top. A library one card long takes it at the bottom.
+- A land is refused by "nonland permanent".
+- From the graveyard: third from the top.
+- A dies trigger puts the card third from the top.
+- An ability on the battlefield puts the permanent itself second from the top.
+
+**Faults injected by hand:** 7, all caught, each restored from a snapshot.
+- The depth ignored, so the card stays on top (5 tests).
+- One place too deep (5 tests).
+- A short library putting it on top instead of the bottom.
+- The target reader removed (3 tests).
+- "Second" read as the top (5 tests).
+- The self reader limited to the battlefield (2 tests).
+- The graveyard ability doing nothing.
+
+The scripts, compile, pin, automation, playout and mana tests: 7481 of 7481 pass. Test typecheck clean.
+
+Coverage: measured once for D1489 to D1491, one commit, under the D1491 entry.
+
+## D1491 — "can't be blocked except by three or more creatures"
+
+Pathrazer of Ulamog, Troll of Khazad-dûm, Phyrexian Colossus, Rampaging Ceratops. This is menace's
+rule with three in place of two (CR 509.1b), and nothing read it.
+
+**The reading.** It is a printed combat static beside D937's "can't be blocked by more than one
+creature" (`blockedByThree`), and an Aura or Equipment rider that grants it. "Loses all
+abilities" clears it, as it clears the others.
+
+**One count for menace and this** (`blockersNeeded`): three for this, two for menace, otherwise
+one. Every place that asked menace's count now asks this instead:
+- **The declaration.** None or at least the number needed. A refused block says "can't be blocked
+  except by three or more creatures".
+- **Blocking requirements** (D913). The search for a declaration that obeys more requirements used
+  to try moving one creature, or two for menace. It now adds a third for an attacker that needs
+  three.
+
+  **A gap found by the tests and fixed:** with a lure ("All creatures able to block it do so") and
+  three able blockers, an empty declaration was accepted. A third blocker is picked greedily: the
+  first other creature able to block. That finds the improvement whenever enough creatures are
+  free.
+- **The computer.**
+  - Its one-on-one blocks leave such an attacker alone, as they leave a menace attacker.
+  - Its spread of blockers takes the number needed.
+  - A gang block is at least that many.
+
+**Not read:** Sonorous Howlbonder ("Each creature you control with menace can't be blocked except
+by three or more creatures"), a team grant with a keyword filter. Guile, Underworld Cerberus and
+Gorilla Berserkers have this line read now, but other lines of theirs are not.
+
+Read whole now: Pathrazer of Ulamog, Phyrexian Colossus, Rampaging Ceratops, Relentless X-ATM092,
+Troll of Khazad-dûm. Compared before and after on the 535 legal cards that print "can't be blocked
+except by" or "by more than": 5 gained, none lost.
+
+**Tests.** 6 engine tests:
+- The fixtures read whole.
+- No blockers, or three, are legal; one or two are refused.
+- The computer, with two Bears, declares no illegal block.
+- The computer, with four Bears that two could kill, blocks with none or three or more, legally.
+- Against a lure, two able blockers block nothing, and three must all block.
+- An Aura can grant it.
+
+**Faults injected by hand:** 8, of which 6 were caught, each restored from a snapshot.
+- The printed static removed (5 tests).
+- Three read as two (4 tests).
+- The requirement search holding two for three.
+- The Aura's grant not applied.
+- The third blocker never added.
+- The refusal's wording.
+
+**Not caught:** the two bot faults, the one-on-one skip and the gang's size. The computer plays
+every candidate declaration through the engine and drops any that is refused, so an illegal plan
+is never chosen. Each fault only loses a legal plan. The tests pin what matters: the computer
+never declares an illegal block.
+
+The scripts, compile, pin, automation, playout and mana tests: 7481 of 7481 pass. Test typecheck clean.
+
+Coverage: 18,484 of 31,901 cards (+25 over D1488's 18,459), 42,140 of 59,871 lines (+34).
