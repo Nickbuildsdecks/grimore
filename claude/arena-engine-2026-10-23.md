@@ -53968,3 +53968,40 @@ Faults injected by hand: 5, all caught, each restored from a snapshot.
 The scripts, compile, pin, automation, playout and mana tests: 7192 of 7192 pass. Test typecheck clean.
 
 Coverage: 18,176 of 31,900 cards (+6 over D1445's 18,170), 41,571 of 59,888 lines (+7).
+
+## D1447 — staples against each other: fourteen rulings, one bug
+
+The first increment on the interaction side of the brief. Fourteen interactions between commonly
+played cards were written as engine tests from the cards' exact Oracle text, each checked against
+its ruling. Thirteen held as written. One was a bug, now fixed.
+
+**Held:**
+- Rest in Peace and persist: the creature is exiled instead, so it never died and doesn't come
+  back.
+- Rest in Peace and a death trigger: Solemn Simulacrum is exiled and draws nothing.
+- Persist without Rest in Peace: back with a -1/-1 counter, and its entry trigger gains life again.
+- Torpor Orb: a creature entering triggers nothing. Beside Panharmonicon, the Orb still wins.
+- Doubling Season and Anointed Procession: one token becomes four.
+- Panharmonicon: Mulldrifter's own entry trigger triggers twice (four cards).
+- Platinum Angel: its controller at 0 life doesn't lose.
+- Hardened Scales and Doubling Season: one counter becomes four, the order best for its
+  controller.
+- Leyline of the Void: an opponent's creature is exiled, while my own spell goes to my graveyard.
+- Elesh Norn: the opponents' 2/2s die, and mine are 4/4.
+- Grafdigger's Cage: a creature card in a graveyard can't be returned to the battlefield.
+
+**The bug: Doubling Season didn't double a planeswalker's starting loyalty.** A planeswalker's
+printed loyalty is counters it enters with (CR 306.5b, 122.6), so the replacement applies and a
+3-loyalty planeswalker enters with 6. `relocate` seeds the printed number, below the layer that
+knows the replacements, and nothing else touched it.
+- Now `arrivalReplacements` turns the printed number into what `countersAfterReplacement` makes
+  of it, once per arrival, before state-based actions and before any entry trigger. That is the
+  place the other entering counters are applied.
+- A manual table, which has no arrivals to drain, keeps the printed number, as it keeps every
+  other entering counter for the players to place.
+
+**Tests.** 14 engine tests, above. **Fault:** the loyalty replacement removed is caught.
+
+The scripts, compile, pin, automation, playout and mana tests: 7206 of 7206 pass. Test typecheck clean.
+
+Coverage: 18,176 of 31,900 cards (+0 over D1446's 18,176), 41,571 of 59,888 lines (+0).
