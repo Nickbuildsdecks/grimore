@@ -55451,3 +55451,109 @@ The scripts, compile, pin, automation, playout and mana tests: 7407 of 7407 pass
 Web: typecheck clean, 284 of 284 tests pass. The client has no component tests, so the picker is covered by the typecheck alone, as D1327's discard picker is.
 
 Coverage: 18,374 of 31,901 cards (+1 over D1475's 18,373), 41,956 of 59,871 lines (+7).
+
+## D1477 — "enters tapped with N counters on it"
+
+"Vivid Crag enters tapped with two charge counters on it." The five Vivid lands are Pauper and
+Commander staples, and none read: "enters with two charge counters" read (D1078), "enters tapped"
+read, and the one line that prints both did not.
+
+**The reading.** The counter reader takes an optional "tapped", and the line is read as both
+replacements of the one event (CR 614.1c): `entersTapped` and `entersWith`. Stun counters were
+already the engine's (CR 122.1d), so "This creature enters tapped with three stun counters on it"
+reads by the same change.
+
+Read whole now (8): Baloth Prime, Sleep-Cursed Faerie, Tonberry, Vivid Crag, Vivid Creek, Vivid
+Grove, Vivid Marsh, Vivid Meadow. Compared before and after on the 741 legal cards that print
+"enters with … counters": 8 gained, none lost.
+
+**Tests.** 4 engine tests:
+- The fixtures read whole.
+- The land played from hand is tapped, with two charge counters.
+- With counters on it, the land offers more mana abilities than without.
+- The creature cast enters tapped with three stun counters; my next untap step removes one and it
+  stays tapped.
+
+**Faults injected by hand:** 1, caught, restored from a snapshot.
+- "Tapped" read but not kept (2 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 7423 of 7423 pass. Test typecheck clean.
+
+Coverage: measured once for D1477 to D1479, one commit, under the D1479 entry.
+
+## D1478 — harmonize
+
+"Harmonize {4}{G} (You may cast this card from your graveyard for its harmonize cost. You may tap a
+creature you control to reduce that cost by {X}, where X is its power. Then exile this spell.)" On 12
+legal cards from Tarkir: Dragonstorm, a Standard set, and the keyword was on the list of keywords
+with no builder.
+
+**The reading** (CR 702.180). Harmonize is flashback for its own cost (CR 702.180a: cast from the
+graveyard, exiled after), so it is read as `flashback {cost, harmonize: true}`, and everything
+flashback has (the offer from the graveyard, the exile, a copy's rules) is harmonize's too.
+
+**The creature** (`harmonizePlan`). One untapped creature, tapped as the spell is cast, takes its
+power off the generic part only (CR 702.180b). Summoning sickness does not stop it, as it does not
+stop convoke: tapping for a cost is not an ability's {T} (CR 302.6). The engine chooses it, as it
+chooses convoke's creatures, so the offer and the payment agree:
+- none when the mana is there without one;
+- otherwise the smallest power that makes the cost payable, a creature that makes mana last.
+The cast is offered only when some choice pays for it.
+
+**A stated limit:** the choice is the engine's, not the player's. A player who would rather tap the
+larger creature, or tap one when the mana is there anyway, cannot. Convoke has the same limit.
+
+Read whole now (8): Channeled Dragonfire, Mammoth Bellow, Nature's Rhythm, Roamer's Routine,
+Synchronized Charge, Unending Whisper, Ureni's Rebuff, Wild Ride. The other four have another line
+that does not read. Compared before and after on the 230 legal cards that print flashback or
+harmonize: 8 gained, none lost.
+
+**Tests.** 6 engine tests:
+- The fixture reads whole, as a flashback that harmonizes.
+- Five lands pay it alone: no creature tapped, two cards drawn, the card exiled.
+- Two lands and a 3-power creature: the creature is tapped for {3}, both lands for the rest.
+- One land and a 3-power creature is a mana short, and is not offered.
+- Only the generic part goes down: a 6-power creature and no land is not offered; with an Island it is.
+- With two creatures, the smaller one that is enough is tapped.
+
+**Faults injected by hand:** 5, all caught, each restored from a snapshot.
+- Harmonize not read (5 tests).
+- The plan never finding a creature (3 tests).
+- The creature not tapped on the cast (2 tests).
+- The largest creature chosen first.
+- The offer not planning a creature (2 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 7423 of 7423 pass. Test typecheck clean.
+
+Coverage: measured once for D1477 to D1479, one commit, under the D1479 entry.
+
+## D1479 — the new cards against each other: five rulings; checkpoint
+
+D1470 to D1478 read cards that meet each other in play, so this batch plays them together from
+their exact Oracle text. All held; no engine change.
+
+**Held:**
+- **Vein Ripper's ward pays for its own drain.** A Shock aimed at Vein Ripper asks for a creature;
+  the Bear sacrificed dies, so Vein Ripper's "Whenever a creature dies, target opponent loses 2
+  life and you gain 2 life" triggers off the payment. The caster ends at 18, Vein Ripper's
+  controller at 22, and the Shock still deals its 2.
+- **Collective Resistance escalated.** "Destroy target artifact" and "gains hexproof and
+  indestructible" together cost {1}{G}{G} off three Forests; "artifact" and "enchantment" together
+  are not offered with no enchantment on the table.
+- **Collective Resistance in response.** A "Destroy target creature" aimed at my Bear, answered with
+  the hexproof mode: the removal resolves against a target it can no longer target and does nothing
+  (CR 608.2b), and goes to its owner's graveyard.
+- **Harmonize taps a creature that came in this turn.** Roamer's Routine from the graveyard taps a
+  4-power creature that entered this turn: tapping for a cost is not an ability's {T} (CR 302.6).
+  Its search may find nothing (CR 701.19b), and the card is then exiled.
+- **Funeral Charm's swampwalk.** Given to my Bear, it cannot be blocked by a defender who controls
+  a Swamp.
+
+**Tests.** 6 engine tests: the reads-whole pin and one for each ruling. No engine change, so no
+faults were injected; each piece's own faults are caught by its own increment's tests.
+
+Checkpoint `claude/checkpoint-2026-11-29-d1479.md` written with this increment.
+
+The scripts, compile, pin, automation, playout and mana tests: 7423 of 7423 pass. Test typecheck clean.
+
+Coverage: 18,390 of 31,901 cards (+16 over D1476's 18,374), 41,984 of 59,871 lines (+28).
