@@ -19924,17 +19924,58 @@ function soulbondShapeFor(def: CardDef, lines: readonly string[]): WholeCardRead
   if (keyword === undefined) return null;
   const self = selfRef(def.name);
   for (const line of lines) {
+    const text = plain(line).trim();
     const paired = new RegExp(
       `^As long as ${self} is paired with another creature, each of those creatures gets \\+(\\d+)/\\+(\\d+)\\.?$`,
       'i',
-    ).exec(plain(line).trim());
-    if (paired === null) continue;
-    const effect = sizeBonus(Number(paired[1]), Number(paired[2]));
-    if (effect === null) return null;
-    return {
-      fragment: { soulbond: { effect }, triggers: [...soulbondTriggers()] },
-      claimed: [keyword, line],
-    };
+    ).exec(text);
+    if (paired !== null) {
+      const effect = sizeBonus(Number(paired[1]), Number(paired[2]));
+      if (effect === null) return null;
+      return {
+        fragment: { soulbond: { effect }, triggers: [...soulbondTriggers()] },
+        claimed: [keyword, line],
+      };
+    }
+    /*
+      "Both creatures have double strike" (D1467): Silverblade Paladin, Lightning Mauler, Elgaud
+      Shieldmate and nine more. The keywords, given to the pair.
+    */
+    const keyed = new RegExp(`^As long as ${self} is paired with another creature, both creatures have (.+?)\\.?$`, 'i').exec(text);
+    if (keyed !== null) {
+      const keywords = grantedKeywordList(keyed[1]!);
+      if (keywords === null || keywords.length === 0) return null;
+      return {
+        fragment: { soulbond: { effect: { keywords } }, triggers: [...soulbondTriggers()] },
+        claimed: [keyword, line],
+      };
+    }
+    /*
+      "Each of those creatures has \"{1}{U}: Exile this creature, then return it to the battlefield
+      under your control.\"" (D1467): Deadeye Navigator, Tandem Lookout, Galvanic Alchemist, Doom
+      Weaver. The quoted line read as a line of its own, one triggered or one activated ability, and
+      granted to the pair by index, as Tandem Lookout's hand-written script grants it. "This
+      creature" in it is whichever creature holds it (CR 113.6).
+    */
+    const quoted = new RegExp(`^As long as ${self} is paired with another creature, each of those creatures has "(.+)"\\.?$`, 'i').exec(text);
+    if (quoted !== null) {
+      const grant = lineScriptFor(quoted[1]!.trim(), def.name);
+      const keys = grant === null ? [] : Object.keys(grant);
+      if (grant === null || keys.length !== 1) return null;
+      if (keys[0] === 'triggers' && grant.triggers!.length === 1) {
+        return {
+          fragment: { soulbond: { effect: { grants: [0] } }, grantedTriggers: [grant.triggers![0]!], triggers: [...soulbondTriggers()] },
+          claimed: [keyword, line],
+        };
+      }
+      if (keys[0] === 'abilities' && grant.abilities!.length === 1) {
+        return {
+          fragment: { soulbond: { effect: { grantsAbilities: [0] } }, grantedAbilities: [grant.abilities![0]!], triggers: [...soulbondTriggers()] },
+          claimed: [keyword, line],
+        };
+      }
+      return null;
+    }
   }
   return null;
 }
@@ -37115,6 +37156,11 @@ function pluralReferent(
 function composeEffects(
   printedClauses: readonly string[], name: string, where: SubjectZone | null,
 ): ReadEffect | null {
+  // The self-blink (D1467), which `clausesOf` cuts at its ", then": see `blinksItself`.
+  if (printedClauses.length === 2) {
+    const blinked = blinksItself(`${printedClauses[0]!.trim().replace(/\.$/, '')}, then ${printedClauses[1]!.trim().replace(/^then,?\s+/i, '')}`, name);
+    if (blinked !== null) return blinked;
+  }
   const asPrinted = composeEffectsAsPrinted(printedClauses, name, where);
   if (asPrinted !== null || distributing > 0) return asPrinted;
   /*
@@ -43486,6 +43532,30 @@ export function manaSpentScryTrigger(n: number, name: string): TriggerDef | null
  * prologue, and the one trigger it makes is put on the chapter numbers instead. A reflexive trigger
  * the text queues comes with it. Anything else the reading carries refuses the line.
  */
+/**
+ * The plain self-blink (D1467): "{3}{W}: Exile Flickering Spirit, then return it to the battlefield
+ * under its owner's control", and Deadeye Navigator's granted "{1}{U}: Exile this creature, then
+ * return it to the battlefield under your control". It returns as a new object (CR 400.7), with no
+ * counters, untapped and with its entry triggers. Not a bare "it", which in a trigger may be another
+ * permanent. A token exiled ceases to exist and does not return.
+ */
+function blinksItself(clause: string, name: string): ReadEffect | null {
+  const blink = new RegExp(
+    `^exile (?:this (?:creature|permanent|artifact|enchantment)|${selfRef(name)}), then return it to the battlefield under (your|its owner's) control$`, 'i',
+  ).exec(clause.trim().replace(/\.$/, ''));
+  if (blink === null) return null;
+  const toOwner = blink[1]!.toLowerCase().startsWith('its');
+  return {
+    effect: (c) => {
+      const inst = c.state.instances[c.source];
+      if (inst === undefined || inst.zone !== 'battlefield') return c.state;
+      const exiled = exileCard(c.state, c.source);
+      if (exiled.instances[c.source]?.zone !== 'exile') return exiled;
+      return putOntoBattlefield(exiled, c.source, toOwner ? inst.owner : c.controller);
+    },
+  };
+}
+
   /*
     "Exile this Saga, then return it to the battlefield transformed under your control" (D1393): the
     last chapter of Fable of the Mirror-Breaker and the Kamigawa Sagas. A new object enters showing

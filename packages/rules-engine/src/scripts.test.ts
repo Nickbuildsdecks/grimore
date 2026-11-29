@@ -56949,6 +56949,108 @@ describe('mana in any combination of colors; a mana ability is never a stack abi
   });
 });
 
+describe('soulbond keywords and granted abilities; Deadeye Navigator; the self-blink (D1467)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const PALADIN = row('Test Paladin', 'Creature — Human Knight', 'Soulbond\nAs long as Test Paladin is paired with another creature, both creatures have double strike.', { colors: ['W'], power: '2', toughness: '2' });
+  const NAVIGATOR = row('Test Navigator', 'Creature — Zombie Spirit', 'Soulbond\nAs long as Test Navigator is paired with another creature, each of those creatures has "{1}{U}: Exile this creature, then return it to the battlefield under your control."', { colors: ['U'], power: '5', toughness: '5' });
+  const WEAVER = row('Test Weaver', 'Creature — Spider', 'Soulbond\nAs long as Test Weaver is paired with another creature, each of those creatures has "When this creature dies, draw cards equal to its power."', { colors: ['B'], power: '1', toughness: '8' });
+  const SPIRIT = row('Test Spirit', 'Creature — Spirit', "{3}{U}: Exile Test Spirit, then return it to the battlefield under its owner's control.", { colors: ['U'], power: '3', toughness: '3' });
+  const DRIFTER = row('Test Drifter', 'Creature — Elemental', 'When Test Drifter enters, draw two cards.', { colors: ['U'], power: '2', toughness: '2' });
+  const OGRE = row('Test Ogre', 'Creature — Ogre', '', { colors: ['R'], power: '3', toughness: '3' });
+  const KILL = row('Test Kill', 'Instant', 'Destroy target creature.', { colors: ['B'] });
+  const MUSTER = row('Test Muster', 'Sorcery', 'Create a 1/1 white Soldier creature token.', { colors: ['W'] });
+  const ROWS = [PALADIN, NAVIGATOR, WEAVER, SPIRIT, DRIFTER, OGRE, KILL, MUSTER];
+  const deck = customDeck({ id: 'd1467', name: 'Soulbond', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 39 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], hand: readonly string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd1467', 1: 'd1467' }, deckSpecs: { d1467: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: ['Island', 'Island', 'Island', 'Island', ...mine], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const pair = (s: GameState, a: string, b: string): GameState => {
+    const x = find(s, 0, 'battlefield', a);
+    const y = find(s, 0, 'battlefield', b);
+    return { ...s, instances: { ...s.instances, [x]: { ...s.instances[x]!, pairedWith: y }, [y]: { ...s.instances[y]!, pairedWith: x } } };
+  };
+  const settle = (s0: GameState): GameState => {
+    let s = s0;
+    for (let i = 0; i < 40 && (s.stackOrder.length > 0 || s.pendingChoice !== null || s.pendingDecision !== null); i++) {
+      if (s.pendingChoice !== null) s = apply(s, { type: 'auto:choose', by: s.pendingChoice.seat, targets: [] } as Action);
+      else if (s.pendingDecision !== null) s = apply(s, { type: 'auto:decide', by: s.pendingDecision.seat, cards: [], option: s.pendingDecision.options?.[1] } as Action);
+      else s = passBoth(s);
+    }
+    return s;
+  };
+  const granted = (s: GameState, id: string) => grantedAbilitiesOn(s, s.instances[id]!);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('"both creatures have double strike": the pair has it, and it goes when the pair breaks', () => {
+    let s = board(['Test Paladin', 'Test Ogre'], ['Test Kill']);
+    s = pair(s, 'Test Paladin', 'Test Ogre');
+    const ogre = find(s, 0, 'battlefield', 'Test Ogre');
+    expect(characteristicsOf(s, s.instances[ogre]!).keywords.has('double strike')).toBe(true);
+    expect(characteristicsOf(s, s.instances[find(s, 0, 'battlefield', 'Test Paladin')]!).keywords.has('double strike')).toBe(true);
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Kill'), targets: [{ kind: 'card', id: find(s, 0, 'battlefield', 'Test Paladin') }] } as Action));
+    expect(characteristicsOf(s, s.instances[ogre]!).keywords.has('double strike')).toBe(false);
+  });
+
+  it('the compiled Paladin pairs as it enters, by its own trigger', () => {
+    let s = apply(board(['Test Ogre'], ['Test Paladin']), { type: 'auto:cast', by: 0, card: find(board(['Test Ogre'], ['Test Paladin']), 0, 'hand', 'Test Paladin') } as Action);
+    for (let i = 0; i < 6 && s.pendingChoice === null; i++) s = passBoth(s);
+    s = drain(passBoth(apply(s, { type: 'auto:choose', by: 0, targets: [{ kind: 'card', id: find(s, 0, 'battlefield', 'Test Ogre') }] } as Action)), 20);
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Ogre')]!.pairedWith).toBe(find(s, 0, 'battlefield', 'Test Paladin'));
+  });
+
+  it('Deadeye Navigator: the paired Drifter blinks itself and draws two again', () => {
+    let s = pair(board(['Test Navigator', 'Test Drifter']), 'Test Navigator', 'Test Drifter');
+    const drifter = find(s, 0, 'battlefield', 'Test Drifter');
+    expect(granted(s, drifter)).toHaveLength(1);
+    const hand = ids(s, 0, 'hand').length;
+    const play = legalActions(s, 0 as SeatIndex).plays.find((p) => p.kind === 'activate' && p.card === drifter && p.grantedBy !== undefined);
+    expect(play).toBeDefined();
+    s = settle(apply(s, { type: 'auto:activate', by: 0, card: drifter, abilityIndex: play!.abilityIndex ?? 0, grantedBy: play!.grantedBy } as Action));
+    expect(ids(s, 0, 'hand').length).toBe(hand + 2);
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test Drifter');
+  });
+
+  it('a token blinked by its granted ability is gone: it ceased to exist in exile (CR 111.7)', () => {
+    let s = board(['Test Navigator'], ['Test Muster']);
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Muster') } as Action));
+    s = pair(s, 'Test Navigator', 'Soldier');
+    const soldier = find(s, 0, 'battlefield', 'Soldier');
+    const play = legalActions(s, 0 as SeatIndex).plays.find((p) => p.kind === 'activate' && p.card === soldier && p.grantedBy !== undefined);
+    s = settle(apply(s, { type: 'auto:activate', by: 0, card: soldier, abilityIndex: play!.abilityIndex ?? 0, grantedBy: play!.grantedBy } as Action));
+    expect(namesIn(s, 0, 'battlefield')).not.toContain('Soldier');
+  });
+
+  it('a commander that blinks itself goes to the command zone and stays there (CR 903.9)', () => {
+    let s = board(['Test Spirit']);
+    const spirit = find(s, 0, 'battlefield', 'Test Spirit');
+    s = { ...s, instances: { ...s.instances, [spirit]: { ...s.instances[spirit]!, isCommander: true } } };
+    s = settle(apply(s, { type: 'auto:activate', by: 0, card: spirit, abilityIndex: 0 } as Action));
+    expect(s.instances[spirit]!.zone).toBe('command');
+  });
+
+  it('a granted trigger: the paired Ogre dies and I draw three', () => {
+    let s = pair(board(['Test Weaver', 'Test Ogre'], ['Test Kill']), 'Test Weaver', 'Test Ogre');
+    const hand = ids(s, 0, 'hand').length;
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Kill'), targets: [{ kind: 'card', id: find(s, 0, 'battlefield', 'Test Ogre') }] } as Action));
+    expect(ids(s, 0, 'hand').length).toBe(hand - 1 + 3);
+  });
+
+  it('the self-blink: Test Spirit returns untapped and without its counters', () => {
+    let s = board(['Test Spirit']);
+    const spirit = find(s, 0, 'battlefield', 'Test Spirit');
+    s = addCounters(s, spirit, '+1/+1', 2);
+    s = settle(apply(s, { type: 'auto:activate', by: 0, card: spirit, abilityIndex: 0 } as Action));
+    const back = find(s, 0, 'battlefield', 'Test Spirit');
+    expect(s.instances[back]!.counters['+1/+1'] ?? 0).toBe(0);
+    expect(s.instances[back]!.tapped).toBe(false);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

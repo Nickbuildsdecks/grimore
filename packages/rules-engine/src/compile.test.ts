@@ -898,16 +898,18 @@ describe('compileCard, against the cards a person wrote by hand', () => {
       expect(fullyCompiled(compiled)).toBe(true);
     });
 
-    it('refuses the soulbond that hands out an ability instead of a body', () => {
+    it('reads the soulbond that hands out an ability, as the pool grants it (D1467)', () => {
       /*
         Tandem Lookout's pair does not get bigger, it draws a card — "each of those creatures has
-        'Whenever this creature deals damage to an opponent, draw a card'". The pool declares that as
-        `grants: [0]` against a `grantedTriggers` entry, and nothing here can build one. Compiling
-        it as a pair that gets *nothing* would be a card that works and does half of what it says.
+        'Whenever this creature deals damage to an opponent, draw a card'". This was refused while
+        nothing here could build a \`grantedTriggers\` entry. D1467 reads the quoted line as a line of
+        its own and grants it by index, as the hand-written script does: \`grants: [0]\` and one
+        granted trigger, never a pair that gets nothing.
       */
       const lookout = compiledScript('Tandem Lookout');
-      expect(field(lookout.script, 'soulbond')).toBeUndefined();
-      expect(lookout.unread.map((u) => u.line).some((l) => /^Soulbond$/i.test(l))).toBe(true);
+      expect(field(lookout.script, 'soulbond')).toEqual({ effect: { grants: [0] } });
+      expect((field(lookout.script, 'grantedTriggers') as readonly unknown[] | undefined)?.length).toBe(1);
+      expect(lookout.unread).toEqual([]);
     });
 
     it("reads Master of Pearls' turn-up, which pumps the team rather than a list", () => {
