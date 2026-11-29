@@ -54366,3 +54366,45 @@ creatures" unread. Both read now; each row is replaced by a note pointing here.
 The scripts, compile, pin, automation, playout and mana tests: 7263 of 7263 pass (the last two after the pins were retired). Test typecheck clean.
 
 Coverage: 18,207 of 31,901 cards (+3 over D1453's 18,204), 41,626 of 59,891 lines (+6).
+
+## D1455 — a blink of several targets: Ghostly Flicker, Displace
+
+"Exile two target artifacts, creatures, and/or lands you control, then return those cards to the
+battlefield under your control." Ghostly Flicker is on the third staples list, and with Mnemonic
+Wall it is a well-known loop. D543 read the one-target blink, "then return it", and refused the
+plural, waiting on a plural referent. D1223 built `pluralReferent` for "those creatures can't
+block" and "tap them", but it had no return.
+
+**The return, through the plural referent.** "Return them / those cards to the battlefield under
+your control / under their owner's control", with or without "at the beginning of the next end
+step", is read as D543's one-target return, aimed at each exiled card in turn. "Their owner's" is
+each card's own owner. The return still says that it returns the object (`returnsTheObject`), so
+the exile's targets keep the blink and friendly marks the bot reads, as a single blink's do.
+"Tapped" and the other riders are still refused, as D543 refuses them.
+
+Read whole now: Ghostly Flicker, Displace, Illusionist's Stratagem, Lake-town Mariners, Brago,
+King Eternal, Eerie Interlude, Temporal Tribulation.
+
+**A pin retired.** D543's refusal table had "the plural (Displace)" as its fourth row. It reads now,
+and the comment says why.
+
+**Tests.** 7 engine tests:
+- The fixtures read whole.
+- The exile's targets are marked as a blink of your own permanents, two of them.
+- Ghostly Flicker on a creature and a land: the creature returns without its +1/+1 counter, its
+  entry trigger draws two, and the land returns untapped.
+- Ghostly Flicker and Mnemonic Wall: the Wall comes back, and its trigger returns the Flicker from
+  the graveyard to the hand.
+- Displace: a creature I control but don't own goes back to its owner.
+- Eerie Interlude: two creatures stay in exile through combat and the second main phase, and both
+  come back as the end step begins.
+- A blinked token does not come back (CR 111.7).
+
+**Faults injected by hand:** 3, all caught, each restored from a snapshot.
+- The return reading removed (6 tests).
+- "Their owner's" read as "your".
+- The blink mark not carried.
+
+The scripts, compile, pin, automation, playout and mana tests: 7268 of 7268 pass. Test typecheck clean.
+
+Coverage: 18,214 of 31,901 cards (+7 over D1454's 18,207), 41,635 of 59,891 lines (+9).
