@@ -372,6 +372,10 @@ export function relocate(
   if (state.automated && inst.zone === 'hand' && toZone === 'graveyard') {
     next = { ...next, discarded: [...next.discarded, inst.id] };
   }
+  // And from a library (D1508): see `GameState.milled`.
+  if (state.automated && inst.zone === 'library' && toZone === 'graveyard') {
+    next = { ...next, milled: [...(next.milled ?? []), inst.id] };
+  }
 
   /*
     A token that leaves the battlefield ceases to exist, as it does on a real table.

@@ -1716,6 +1716,12 @@ function triggerMatches(
       if (actorSeat === undefined) return false;
       return by === 'you' ? actorSeat === sourceSeat : actorSeat !== sourceSeat;
     }
+    // A batch milled from a library (D1508): from your own, with a card of the type if one is named.
+    case 'milled': {
+      if (actorSeat === undefined || actorSeat !== sourceSeat) return false;
+      const types = (event as { types?: readonly string[] }).types ?? [];
+      return want.cardType === undefined || types.includes(want.cardType);
+    }
     case 'discards':
     case 'cycles': {
       // Per card or per batch (D993): each trigger hears only its own kind of discard event.
@@ -4844,6 +4850,7 @@ function settle(state: GameState, before: GameState): GameState {
     // Cards discarded, and the ones among them that were cycled (D567). `thrown` is read here and
     // not below because the list is emptied a few lines down, after madness has asked about it.
     const thrown = next.discarded;
+    const milledNow = next.milled ?? [];
     const cycledNow = next.cycled ?? [];
     // And the counters put on permanents (D633).
     const countered = next.countersPut ?? [];
@@ -4906,6 +4913,7 @@ function settle(state: GameState, before: GameState): GameState {
       // discard is a fact about a move that has already happened, and madness is the one thing
       // that asks about it.
       discarded: [],
+      milled: [],
     };
     // The reflexive triggers (D948): each found on its card by key and put on the stack, targets asked.
     for (const entry of reflexive) {
@@ -5172,6 +5180,21 @@ function settle(state: GameState, before: GameState): GameState {
     }
     for (const [owner, amount] of discardedBy) next = raise(next, { kind: 'discards', batch: true, amount }, owner);
     for (const { card, seat } of cycledNow) next = raise(next, { kind: 'cycles' }, seat, card);
+    /*
+      Cards put into a graveyard from a library (D1508): one event per owner, with how many and the
+      card types among them, for "whenever one or more creature cards are put into your graveyard
+      from your library". The actor is the library's owner.
+    */
+    const milledBy = new Map<SeatIndex, { amount: number; types: Set<string> }>();
+    for (const id of milledNow) {
+      const inst = next.instances[id];
+      if (inst === undefined) continue;
+      const row = milledBy.get(inst.owner) ?? { amount: 0, types: new Set<string>() };
+      row.amount += 1;
+      for (const t of parseTypeLine(next.cardDefs[inst.defKey]?.typeLine ?? '').types) row.types.add(t.toLowerCase());
+      milledBy.set(inst.owner, row);
+    }
+    for (const [owner, row] of milledBy) next = raise(next, { kind: 'milled', amount: row.amount, types: [...row.types] }, owner);
     /*
       Counters put on permanents (D633), with whose permanent it was and whether it was a creature
       read now, as the trigger sees it (CR 603.2).

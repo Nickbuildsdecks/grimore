@@ -14228,15 +14228,7 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
       who: 'controller' as const,
       prompt: questions === 1 ? `Add ${manaOfAny[1]!.toLowerCase()} mana of which color?` : `Add mana ${index + 1} of ${questions}: which color?`,
       options: Object.keys(words),
-      best: (state: GameState, chooser: SeatIndex) => {
-        const pips: Record<string, number> = {};
-        for (const id of listAt(state, zoneKey(chooser, 'hand'))) {
-          const cost = state.cardDefs[state.instances[id]?.defKey ?? '']?.manaCost ?? '';
-          for (const m of cost.matchAll(/\{([WUBRG])\}/g)) pips[m[1]!] = (pips[m[1]!] ?? 0) + 1;
-        }
-        const top = Object.entries(words).sort((a, b) => (pips[b[1]] ?? 0) - (pips[a[1]] ?? 0))[0];
-        return top === undefined || (pips[top[1]] ?? 0) === 0 ? undefined : top[0];
-      },
+      best: colourByHandPips,
     });
     return {
       decisions: Array.from({ length: questions }, (_, index) => ask(index)),
@@ -22425,6 +22417,18 @@ const TRIGGER_SHAPES: readonly ({
     prologue: (self) => new RegExp(`^Whenever ${self} is dealt combat damage, (.+)$`, 'i'),
     on: [{ kind: 'damaged', combatOnly: true }],
   },
+  /*
+    "Whenever one or more creature cards are put into your graveyard from your library" (D1508):
+    Sidisi, Brood Tyrant; "… land cards …" (Hedge Shredder); "… one or more cards …" (Devourer of
+    Memory). See the `milled` event.
+  */
+  {
+    prologue: () => /^Whenever one or more (?:(?<type>creature|land) )?cards are put into your graveyard from your library, (?<clause>.+)$/i,
+    from: (matched) => {
+      const type = matched.groups?.type?.toLowerCase() as 'creature' | 'land' | undefined;
+      return [{ kind: 'milled' as const, ...(type === undefined ? {} : { cardType: type }) }];
+    },
+  },
   // "Enchanted creature is dealt damage", "enchanted creature / land becomes tapped" (D994).
   // And "equipped creature" (D1186): the Equipment's host, as an Aura's.
   {
@@ -30432,22 +30436,25 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     }
   }
   // And "put … onto the battlefield under your control" (D676): Reanimate, Animate Dead's effect.
+  // And "… under its owner's control" (D1507): Kenrith, the Returned King's black ability, from any graveyard.
   const reanimated =
-    /^(?:return|put) target (.*?)card( with mana value \d+ or (?:less|greater))? from (your|a|an opponent's) graveyard (?:to|onto) the battlefield(?: under your control)?( tapped)?$/i
+    /^(?:return|put) target (.*?)card( with mana value \d+ or (?:less|greater))? from (your|a|an opponent's) graveyard (?:to|onto) the battlefield(?: under (your|its owner's) control)?( tapped)?$/i
       .exec(text);
   if (reanimated !== null) {
     const spec = targetSpecFrom(
       graveyardPhrase(`target ${reanimated[1]!}card${reanimated[2] ?? ''}`, reanimated[3]!.toLowerCase()), false,
     );
     if (spec !== null) {
-      const tapped = reanimated[4] !== undefined;
+      const tapped = reanimated[5] !== undefined;
+      const toOwner = /owner/i.test(reanimated[4] ?? '');
       return {
         targets: [spec],
         effect: (c) => {
           const id = firstCardTarget(c);
+          const owner = id === null ? undefined : c.state.instances[id]?.owner;
           return id === null
             ? c.state
-            : putOntoBattlefield(c.state, id, c.controller, tapped ? { tapped: true } : {});
+            : putOntoBattlefield(c.state, id, toOwner && owner !== undefined ? owner : c.controller, tapped ? { tapped: true } : {});
         },
       };
     }
@@ -34229,6 +34236,24 @@ function readEffectCore(
 }
 
 /**
+ * The colour word a bot names for "one mana of any color": the colour its hand's mana costs print
+ * most, or none (the first option) when the hand prints no coloured symbol.
+ */
+function colourByHandPips(state: GameState, chooser: SeatIndex): string | undefined {
+  const words: Readonly<Record<string, ManaType>> = { White: 'W', Blue: 'U', Black: 'B', Red: 'R', Green: 'G' };
+  const pips: Record<string, number> = {};
+  for (const id of listAt(state, zoneKey(chooser, 'hand'))) {
+    const cost = state.cardDefs[state.instances[id]?.defKey ?? '']?.manaCost ?? '';
+    for (const m of cost.matchAll(/\{([WUBRG])\}/g)) pips[m[1]!] = (pips[m[1]!] ?? 0) + 1;
+  }
+  const top = Object.entries(words).sort((a, b) => (pips[b[1]] ?? 0) - (pips[a[1]] ?? 0))[0];
+  return top === undefined || (pips[top[1]] ?? 0) === 0 ? undefined : top[0];
+}
+
+/** Coalition Relic's questions (D1510): at most this many colours are asked; more mana is the last one's. */
+const RELIC_QUESTIONS = 5;
+
+/**
  * Counters taken off as an effect rather than as a cost (D1302): "remove a time counter from ~",
  * "remove all -1/-1 counters from ~", "{1}: Remove a -1/-1 counter from target creature", "you may
  * remove a slumber counter from ~", "remove all counters from target permanent". The cost form has
@@ -34240,8 +34265,11 @@ function readEffectCore(
  * so "all counters" leaves them.
  */
 function removeCountersEffect(clause: string, name: string): ReadEffect | null {
+  const said = plain(clause).trim().replace(/\.$/, '');
+  // Coalition Relic (D1510): "… Add one mana of any color for each charge counter removed this way", held by `clausesOf`.
+  const manaAfter = said.endsWith('\u0018');
   const m = new RegExp(`^remove (a|an|one|two|three|four|five|six|\\d+|all) (?:([+-]\\d+/[+-]\\d+|[a-z]+) )?counters? from (${selfRef(name)}|it|target .+)$`, 'i')
-    .exec(plain(clause).trim().replace(/\.$/, ''));
+    .exec(manaAfter ? said.slice(0, -1) : said);
   if (m === null) return null;
   const word = m[1]!.toLowerCase();
   const kind = m[2]?.toLowerCase();
@@ -34258,6 +34286,39 @@ function removeCountersEffect(clause: string, name: string): ReadEffect | null {
     const off = Math.min(inst.counters[kind] ?? 0, count);
     return off > 0 ? addCounters(state, id, kind, -off) : state;
   };
+  /*
+    "Remove all charge counters from ~. Add one mana of any color for each charge counter removed
+    this way" (D1510): one colour question for each counter on the card as the ability resolves, up
+    to RELIC_QUESTIONS, each asked only while there is a counter for it. The counters are counted
+    before they come off, and none come off a card that has left the battlefield, so then there is
+    no mana. Mana past the last question is that question's colour.
+  */
+  if (manaAfter) {
+    if (word !== 'all' || kind === undefined || /^(?:it|target )/i.test(m[3]!)) return null;
+    const words: Readonly<Record<string, ManaType>> = { White: 'W', Blue: 'U', Black: 'B', Red: 'R', Green: 'G' };
+    const on = (state: GameState, source: string): number => {
+      const inst = state.instances[source];
+      return inst === undefined || inst.zone !== 'battlefield' ? 0 : inst.counters[kind] ?? 0;
+    };
+    return {
+      decisions: Array.from({ length: RELIC_QUESTIONS }, (_, index) => ({
+        who: 'controller' as const,
+        prompt: `Add mana ${index + 1}: which color?`,
+        options: Object.keys(words),
+        askOnlyIf: (state: GameState, _controller: SeatIndex, source: string) => on(state, source) > index,
+        best: colourByHandPips,
+      })),
+      effect: (c) => {
+        const n = on(c.state, c.source);
+        let state = take(c.state, c.source);
+        for (let i = 0; i < n; i++) {
+          const colour = words[chosenOption(c, Math.min(i, RELIC_QUESTIONS - 1)) ?? ''] ?? 'W';
+          state = addToPool(state, c.controller, colour as Parameters<typeof addToPool>[2], 1);
+        }
+        return state;
+      },
+    };
+  }
   // "From it" (D1303): the permanent the event was about, or the card itself with no event (`itMeans`).
   if (/^it$/i.test(m[3]!)) return { effect: (c) => take(c.state, itMeans(undefined, c)) };
   if (!/^target /i.test(m[3]!)) return { effect: (c) => take(c.state, c.source) };
@@ -34489,6 +34550,10 @@ function clausesOf(line: string): readonly string[] {
         const rest = [...middle.split(/,\s*/).filter((kind) => kind.trim() !== ''), last];
         return [`put ${first} on ${on}`, ...rest.map((kind) => `Put ${kind.trim()} on ${again}`)].join('. ');
       })
+    // Godo, Bandit Warlord (D1511): "untap it and all Samurai you control" is two untaps, the event's creature and a team.
+    .replace(/\buntap it and all ([^.;]+? you control)(?=\.|$)/gi, 'untap it. Untap all $1')
+    // Coalition Relic (D1510): the counters and the mana for them are one clause. See `removeCountersEffect`.
+    .replace(/(remove all ([a-z]+) counters from [^.;]+?)\.\s+Add one mana of any colou?r for each \2 counter removed this way(?=\.|$)/gi, '$1\u0018')
     // An emblem's quoted abilities (D734) are one clause: their own punctuation is hidden from the
     // splitting below and put back by `emblemClause`.
     .replace(/you get an emblem with ("[^"]+"(?: and "[^"]+")?)/gi, (_m, quoted: string) => `you get an emblem with ${hideEmblemText(quoted)}`)
@@ -44821,8 +44886,13 @@ function lineScriptForWhole(line: string, name: string): Partial<CardScript> | n
   const taxed = /^creatures can't attack you unless their controller pays \{(\d+)\} for each creature they control that's attacking you\.?$/i.exec(plain(line).trim());
   if (taxed !== null) return { attackTax: Number(taxed[1]) };
   // And "you or planeswalkers you control" (D802): Archon of Absolution, Baird, Sphere of Safety's X.
-  const walkersToo = /^creatures can't attack you or planeswalkers you control unless their controller pays \{(\d+|X)\} for each of those creatures(, where X is the number of enchantments you control)?\.?$/i.exec(plain(line).trim());
+  const walkersToo = /^creatures can't attack you or planeswalkers you control unless their controller pays \{(\d+|X|[WUBRG]\/P)\} for each of those creatures(, where X is the number of enchantments you control)?\.?$/i.exec(plain(line).trim());
   if (walkersToo !== null) {
+    // Norn's Annex (D1509): one Phyrexian symbol for each creature. See `CardScript.attackTaxSymbol`.
+    if (/\/P$/i.test(walkersToo[1]!)) {
+      if (walkersToo[2] !== undefined) return null;
+      return { attackTax: 1, attackTaxWalkers: true, attackTaxSymbol: `{${walkersToo[1]!.toUpperCase()}}` };
+    }
     const isX = walkersToo[1]!.toUpperCase() === 'X';
     if (isX !== (walkersToo[2] !== undefined)) return null;
     return { attackTax: isX ? 'enchantments' : Number(walkersToo[1]), attackTaxWalkers: true };

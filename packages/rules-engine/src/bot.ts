@@ -16,7 +16,7 @@
 import { pactProtects } from './pacts.js';
 // For a clock's scale: a duel starts at 20 and a pod at 40, so the term cannot carry a literal (#258).
 import { getFormat } from './formats.js';
-import { attackTaxFor, crewPlan, legalActions, manaSources, type LegalActions, type LegalPlay } from './legalActions.js';
+import { attackTaxCostFor, attackTaxFor, crewPlan, legalActions, manaSources, type LegalActions, type LegalPlay } from './legalActions.js';
 import { zoneKey, type CardDef, type CardInstance } from './cards.js';
 import { listAt } from './cardActions.js';
 import {
@@ -3682,7 +3682,9 @@ function affordableAttack(state: GameState, seat: SeatIndex, plan: AttackPlan): 
     if (tax === 0) return kept;
     const attackers = new Set(kept.map((entry) => entry.attacker));
     const sources = manaSources(state, seat).filter((source) => !attackers.has(source.key));
-    if (canAfford(poolOf(state, seat), parseManaCost(`{${tax}}`), sources)) return kept;
+    // In mana text (D1509), with the life a Phyrexian symbol may take, as the declaration pays it.
+    const life = state.seats[seat]?.life ?? 0;
+    if (canAfford(poolOf(state, seat), parseManaCost(attackTaxCostFor(state, kept)), sources, 0, Math.max(0, life - 1))) return kept;
     const taxedAt = (entry: AttackPlan[number]) => attackTaxFor(state, [entry]) > 0;
     const candidates = kept.filter(taxedAt);
     if (candidates.length === 0) return kept;

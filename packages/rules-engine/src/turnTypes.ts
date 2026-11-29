@@ -1233,6 +1233,12 @@ export interface AutomationState {
    */
   readonly discarded: readonly string[];
   /**
+   * Cards put into a graveyard **from a library** since the last `settle` (D1508): "Whenever one or
+   * more creature cards are put into your graveyard from your library" (Sidisi). Recorded by
+   * `relocate`, drained by `settle` as one `milled` event per library's owner.
+   */
+  readonly milled?: readonly string[];
+  /**
    * Cards **cycled** since the last `settle`, with the seat that cycled each (D567).
    *
    * A cycled card is in `discarded` too — cycling's cost is a discard (CR 702.29a) — and that list

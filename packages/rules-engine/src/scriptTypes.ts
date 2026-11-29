@@ -1626,6 +1626,19 @@ export type TriggerEvent =
       readonly subjectTypes?: readonly string[];
     }
   /**
+   * "Whenever one or more [creature | land] cards are put into your graveyard from your library"
+   * (D1508): Sidisi, Brood Tyrant, Unshakable Tail, Hedge Shredder. One event per library's owner
+   * per batch, however many cards, with the card types among them (`types`, set by the engine).
+   */
+  | {
+      readonly kind: 'milled';
+      /** Only a batch with at least one card of this type. */
+      readonly cardType?: 'creature' | 'land';
+      /** Set by the engine: how many cards, and their printed card types, lowercased. */
+      readonly amount?: number;
+      readonly types?: readonly string[];
+    }
+  /**
    * "Whenever you **sacrifice** a permanent" — the act, not the death (D570).
    *
    * Raised once per permanent sacrificed, from `AutomationState.sacrificed`, with the seat that
@@ -3539,6 +3552,12 @@ export interface CardScript {
    * one of this permanent's controller's planeswalkers too.
    */
   readonly attackTaxWalkers?: true;
+  /**
+   * The symbol each unit of `attackTax` is paid in, when it is not generic mana (D1509): Norn's
+   * Annex's "{W/P} for each of those creatures", paid with {W} or 2 life (CR 107.4f). The tax
+   * counts one per attacker, and the declaration pays this symbol that many times.
+   */
+  readonly attackTaxSymbol?: string;
   /**
    * Mana added whenever a permanent this one watches is tapped for mana (D1088, CR 605.1b): Wild
    * Growth's "Whenever enchanted land is tapped for mana, its controller adds an additional {G}",

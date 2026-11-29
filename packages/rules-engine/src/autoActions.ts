@@ -55,7 +55,7 @@ import { AWAKEN_LAND, FORETELL_COST, MORPH_COST, isChoiceDecision, modeExtraCost
 import { BESTOW_TARGET, checkDivision, hasAnyLegalTargets, legalTargets, targetSeqsFor } from './targeting.js';
 import { markPactsBroken, pactLine, pactsBrokenBy } from './pacts.js';
 import {
-  abilityManaText, abilityProhibition, turnUpCostOf, attackTaxFor, tapManaEchoes, tapManaExtras, tapManaMultiplier, bouncePlan, castProhibition, escapeOf, flashGranted, costChangeFor, crewPlan, delvePlan, harmonizePlan, graveyardCostPlan, controlsACommander, spectacleRefusal, usesLeftThisTurn, pitchOptions, altCostOpen, landCostPlan, flashbackCostOf, abilityLifeCost, graveyardFodder, landDropsFor, landsFromGraveyardFor, landsFromTopFor, spellsFromTopFor, legalActions, manaSources, tapCostPlan, tapToPayPlan,
+  abilityManaText, abilityProhibition, turnUpCostOf, attackTaxFor, attackTaxCostFor, tapManaEchoes, tapManaExtras, tapManaMultiplier, bouncePlan, castProhibition, escapeOf, flashGranted, costChangeFor, crewPlan, delvePlan, harmonizePlan, graveyardCostPlan, controlsACommander, spectacleRefusal, usesLeftThisTurn, pitchOptions, altCostOpen, landCostPlan, flashbackCostOf, abilityLifeCost, graveyardFodder, landDropsFor, landsFromGraveyardFor, landsFromTopFor, spellsFromTopFor, legalActions, manaSources, tapCostPlan, tapToPayPlan,
   aftermathHalf, withCostChange, yardPermission, yardSlotFor, type TapToPayRule,
 } from './legalActions.js';
 import {
@@ -3187,10 +3187,12 @@ function declareAttackers(state: GameState, action: AutoAttackAction): Outcome {
   let paidFor = state;
   const tax = attackTaxFor(state, attacks);
   if (tax > 0) {
+    // In mana text (D1509): Norn's Annex's {W/P} is paid with {W} or 2 life, as `payFrom` pays it.
+    const taxText = attackTaxCostFor(state, attacks);
     try {
-      paidFor = payFrom(state, action.by, `{${tax}}`, 0, 0, undefined, undefined, new Set(attacks.map((a) => a.attacker))).state;
+      paidFor = payFrom(state, action.by, taxText, 0, 0, undefined, undefined, new Set(attacks.map((a) => a.attacker))).state;
     } catch {
-      throw new EngineError('RULE_NOT_APPLICABLE', `attacking there costs {${tax}}, and you cannot pay it`);
+      throw new EngineError('RULE_NOT_APPLICABLE', `attacking there costs ${taxText}, and you cannot pay it`);
     }
   }
 

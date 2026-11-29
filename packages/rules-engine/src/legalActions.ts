@@ -1382,12 +1382,31 @@ export function abilityManaText(
 export function attackTaxFor(
   state: GameState, attacks: readonly { readonly defender: SeatIndex; readonly planeswalker?: string }[],
 ): number {
-  const perDefender = new Map<string, number>();
-  const taxOf = (seat: SeatIndex, walker: boolean): number => {
+  const parts = attackTaxParts(state, attacks);
+  return parts.generic + parts.symbols.length;
+}
+
+/**
+ * The same tax as mana text (D1509), for paying it: the generic part, then each symbol a permanent
+ * such as Norn's Annex asks for in place of generic mana. Empty when there is no tax.
+ */
+export function attackTaxCostFor(
+  state: GameState, attacks: readonly { readonly defender: SeatIndex; readonly planeswalker?: string }[],
+): string {
+  const parts = attackTaxParts(state, attacks);
+  return `${parts.generic > 0 ? `{${parts.generic}}` : ''}${parts.symbols.join('')}`;
+}
+
+function attackTaxParts(
+  state: GameState, attacks: readonly { readonly defender: SeatIndex; readonly planeswalker?: string }[],
+): { generic: number; symbols: string[] } {
+  const perDefender = new Map<string, { generic: number; symbols: readonly string[] }>();
+  const taxOf = (seat: SeatIndex, walker: boolean): { generic: number; symbols: readonly string[] } => {
     const key = `${seat}:${walker}`;
     const known = perDefender.get(key);
     if (known !== undefined) return known;
     let sum = 0;
+    const symbols: string[] = [];
     const theirs = listAt(state, zoneKey(seat, 'battlefield'));
     for (const id of theirs) {
       const inst = state.instances[id];
@@ -1395,6 +1414,11 @@ export function attackTaxFor(
       const script = scriptForCard(state.cardDefs[inst.defKey]);
       const tax = script?.attackTax;
       if (tax === undefined || (walker && script?.attackTaxWalkers !== true)) continue;
+      // Norn's Annex (D1509): each unit in its own symbol rather than generic mana.
+      if (script?.attackTaxSymbol !== undefined && typeof tax === 'number') {
+        for (let i = 0; i < tax; i++) symbols.push(script.attackTaxSymbol);
+        continue;
+      }
       // Sphere of Safety (D802): one for each enchantment its controller has, as it is now.
       sum += tax === 'enchantments'
         ? theirs.filter((other) => {
@@ -1403,10 +1427,17 @@ export function attackTaxFor(
         }).length
         : tax;
     }
-    perDefender.set(key, sum);
-    return sum;
+    const parts = { generic: sum, symbols };
+    perDefender.set(key, parts);
+    return parts;
   };
-  return attacks.reduce((total, a) => total + taxOf(a.defender, a.planeswalker !== undefined), 0);
+  const total = { generic: 0, symbols: [] as string[] };
+  for (const a of attacks) {
+    const one = taxOf(a.defender, a.planeswalker !== undefined);
+    total.generic += one.generic;
+    total.symbols.push(...one.symbols);
+  }
+  return total;
 }
 
 /** The permanents on the battlefield with a `tapManaExtra` (D1088), found once per state. */

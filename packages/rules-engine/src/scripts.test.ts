@@ -84,7 +84,7 @@ const customDeck = (input: Parameters<typeof eagerDeck>[0]): ReturnType<typeof e
 import { draw as drawCards } from './effects.js';
 import { REGENERATION, cantLoseTheGame, emblemsOf, temptWithRing, becomeCopyOf, bounceToHand, copySpellOnStack, createToken, exileCard, dealDamage, equipTo, gainLife, grantExtraTurns, lifeLocked, loseLife, moveToHand, poolOf, preparedCopyOf, putOnTopOfLibrary, sacrifice, spellLeavesStack, flipPermanent, untapPermanent } from './effects.js';
 import { hasAnyLegalTargets, modeCombinations, preferredOption, settle as engineSettle } from './automation.js';
-import { attackTaxFor, costChangeFor, tapManaEchoes, tapManaExtras } from './legalActions.js';
+import { attackTaxCostFor, attackTaxFor, costChangeFor, tapManaEchoes, tapManaExtras } from './legalActions.js';
 import { canAfford, reducedCostText, solveTap } from './mana.js';
 import { ringBearerOf, ringLevel, colourIdentity, commanderIdentity, grantedAbilitiesOn, grantedTriggersOn, hasSubtype, playerProtected } from './characteristics.js';
 import { opponentLandColours, ownLandTypes, legendaryColours } from './fromCardData.js';
@@ -8196,6 +8196,13 @@ describe('deck coverage', () => {
       // D1504: the draw doublers (Thought Reflection, Teferi's Ageless Insight, Alhammarret's Archive,
       // Bard, Mr. Spock read whole); driven by "one doubler: a draw is two". No pool deck plays one.
       'script drawsDoubled',
+      // D1508: "whenever one or more creature cards are put into your graveyard from your library"
+      // (Sidisi, Brood Tyrant, Devourer of Memory read whole); driven by "two creature cards milled
+      // at once: one Zombie". No pool deck plays one.
+      'trigger milled',
+      // D1509: Norn's Annex's {W/P} attack tax (read whole); driven by "red mana does not pay it:
+      // 2 life for each attacker instead". No pool deck plays one.
+      'script attackTaxSymbol',
     ]);
 
     const declared = [
@@ -59486,6 +59493,249 @@ describe('"~ gets +2/+0 until end of turn and deals 1 damage to you" (D1506)', (
     expect(characteristicsOf(s, s.instances[eel]!).power).toBe(5);
     expect(s.seats[0]!.life).toBe(life - 2);
     expect(s.seats[1]!.life).toBe(theirs);
+  });
+});
+
+describe('"put target creature card from a graveyard onto the battlefield under its owner\'s control" (D1507)', () => {
+  const KING = { name: 'Test King', type_line: 'Legendary Creature — Human Noble', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', power: '5', toughness: '5', oracle_text: "{1}: Put target creature card from a graveyard onto the battlefield under its owner's control." };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2', oracle_text: '' };
+  const deck = customDeck({ id: 'd1507', name: 'King', entries: [{ name: 'Test King', count: 2 }, { name: 'Test Bear', count: 4 }, { name: 'Swamp', count: 54 }], data: [KING, BEAR] as never[] });
+
+  it('reads whole; an opponent\'s creature card comes back under its owner, and mine under me', () => {
+    expect(compileCard(KING as never)).toMatchObject({ ok: true, unread: [] });
+    let s = advanceTo(arena({
+      decks: { 0: 'd1507', 1: 'd1507' }, deckSpecs: { d1507: deck.deck },
+      battlefield: { 0: ['Test King', 'Swamp', 'Swamp'], 1: ['Test Bear'] }, hands: { 0: ['Test Bear'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const theirs = find(s, 1, 'battlefield', 'Test Bear');
+    const mine = find(s, 0, 'hand', 'Test Bear');
+    s = apply(s, { type: 'card:move', by: 1, card: theirs, toZone: 'graveyard' } as Action);
+    s = apply(s, { type: 'card:move', by: 0, card: mine, toZone: 'graveyard' } as Action);
+    const king = find(s, 0, 'battlefield', 'Test King');
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: king, abilityIndex: 0, targets: [{ kind: 'card', id: theirs }] } as Action)), 20);
+    expect(s.instances[theirs]!.zone).toBe('battlefield');
+    expect(s.instances[theirs]!.zoneSeat).toBe(1);
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: king, abilityIndex: 0, targets: [{ kind: 'card', id: mine }] } as Action)), 20);
+    expect(s.instances[mine]!.zoneSeat).toBe(0);
+  });
+});
+
+describe('"whenever one or more creature cards are put into your graveyard from your library" (D1508)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const SIDISI = row('Test Sidisi', 'Legendary Creature — Naga Shaman', 'Whenever one or more creature cards are put into your graveyard from your library, create a 2/2 black Zombie creature token.', { colors: ['B'], power: '3', toughness: '3' });
+  const MILL = row('Test Mill', 'Sorcery', 'Target player mills three cards.', { colors: ['U'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [SIDISI, MILL, BEAR];
+  const deck = customDeck({ id: 'd1508', name: 'Sidisi', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 48 }], data: ROWS as never[] });
+  /** Sidisi out, and `seat`'s library topped with `top`, by name. */
+  const board = (top: readonly string[], seat: 0 | 1 = 0, hand: readonly string[] = ['Test Mill']): GameState => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd1508', 1: 'd1508' }, deckSpecs: { d1508: deck.deck }, hands: { 0: [...hand] },
+      battlefield: { 0: ['Test Sidisi'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const key = zoneKey(seat as SeatIndex, 'library');
+    const library = [...(s.zones[key] ?? [])];
+    const picked: string[] = [];
+    for (const name of top) {
+      const at = library.findIndex((id) => nameOf(s, id) === name && !picked.includes(id));
+      picked.push(library.splice(at, 1)[0]!);
+    }
+    return { ...s, zones: { ...s.zones, [key]: [...picked, ...library] } };
+  };
+  const zombies = (s: GameState) => ids(s, 0, 'battlefield').filter((id) => s.instances[id]!.isToken).length;
+  const mill = (s: GameState, seat: 0 | 1): GameState => {
+    let next = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Mill'), targets: [{ kind: 'player', seat }] } as Action)), 20);
+    for (let i = 0; i < 4 && next.stackOrder.length > 0; i++) next = drain(passBoth(next), 20);
+    return next;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('two creature cards milled at once: one Zombie, for the one batch', () => {
+    expect(zombies(mill(board(['Test Bear', 'Test Bear', 'Swamp']), 0))).toBe(1);
+  });
+
+  it('no creature card among them: no Zombie', () => {
+    expect(zombies(mill(board(['Swamp', 'Swamp', 'Swamp']), 0))).toBe(0);
+  });
+
+  it("the opponent's library milled: not my graveyard, no Zombie", () => {
+    expect(zombies(mill(board(['Test Bear', 'Test Bear', 'Test Bear'], 1), 1))).toBe(0);
+  });
+
+  it('a creature card discarded is not from the library: no Zombie', () => {
+    let s = board([], 0, ['Test Bear']);
+    const bear = find(s, 0, 'hand', 'Test Bear');
+    // A tabletop move settles with the next automated action, so pass once to settle it.
+    s = drain(passBoth(apply(s, { type: 'card:move', by: 0, card: bear, toZone: 'graveyard' } as Action)), 20);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(s.instances[bear]!.zone).toBe('graveyard');
+    expect(zombies(s)).toBe(0);
+  });
+});
+
+describe('"unless their controller pays {W/P} for each of those creatures" (D1509)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const ANNEX = row('Test Annex', 'Artifact', "({W/P} can be paid with either {W} or 2 life.)\nCreatures can't attack you or planeswalkers you control unless their controller pays {W/P} for each of those creatures.", { colors: ['W'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const WALKER = row('Test Walker', 'Legendary Planeswalker — Test', '+1: You gain 1 life.', { colors: ['W'], loyalty: '3' });
+  const ROWS = [ANNEX, BEAR, WALKER];
+  const deck = customDeck({ id: 'd1509', name: 'Annex', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Plains', count: 27 }, { name: 'Mountain', count: 27 }], data: ROWS as never[] });
+  const table = (mine: readonly string[], theirs: readonly string[] = ['Test Annex']): GameState => advanceTo(arena({
+    decks: { 0: 'd1509', 1: 'd1509' }, deckSpecs: { d1509: deck.deck },
+    battlefield: { 0: [...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+  }), 'declare-attackers');
+  const bears = (s: GameState) => ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Bear');
+  const untappedLands = (s: GameState) => ids(s, 0, 'battlefield').filter((id) => /Plains|Mountain/.test(nameOf(s, id)) && !s.instances[id]!.tapped).length;
+  const attack = (s: GameState, defenders: readonly { defender: SeatIndex; planeswalker?: string }[]) =>
+    apply(s, { type: 'auto:attack', by: 0, attackers: bears(s).slice(0, defenders.length).map((id, i) => ({ attacker: id, ...defenders[i]! })) });
+
+  it('reads whole, the reminder with it', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ANNEX as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('two attackers: {W/P}{W/P}, one for each, at the player and at a planeswalker alike', () => {
+    const s = table(['Test Bear', 'Test Bear'], ['Test Annex', 'Test Walker']);
+    const walker = find(s, 1, 'battlefield', 'Test Walker');
+    expect(attackTaxCostFor(s, [{ defender: 1 }, { defender: 1, planeswalker: walker }])).toBe('{W/P}{W/P}');
+    expect(attackTaxFor(s, [{ defender: 1 }, { defender: 1 }])).toBe(2);
+  });
+
+  it('paid with white mana when there is some: two Plains tapped, no life', () => {
+    const s = table(['Test Bear', 'Test Bear', 'Plains', 'Plains', 'Mountain']);
+    const next = attack(s, [{ defender: 1 }, { defender: 1 }]);
+    expect(next.combat?.attacks).toHaveLength(2);
+    expect(next.seats[0]!.life).toBe(s.seats[0]!.life);
+    expect(ids(next, 0, 'battlefield').filter((id) => nameOf(next, id) === 'Plains' && next.instances[id]!.tapped)).toHaveLength(2);
+    expect(untappedLands(next)).toBe(1);
+  });
+
+  it('red mana does not pay it: 2 life for each attacker instead', () => {
+    const s = table(['Test Bear', 'Test Bear', 'Mountain', 'Mountain']);
+    const next = attack(s, [{ defender: 1 }, { defender: 1 }]);
+    expect(next.combat?.attacks).toHaveLength(2);
+    expect(next.seats[0]!.life).toBe(s.seats[0]!.life - 4);
+    expect(untappedLands(next)).toBe(2);
+  });
+
+  it('the bot counts the life: with no lands it still attacks with both, for 4 life', () => {
+    const s = table(['Test Bear', 'Test Bear']);
+    const chosen = botAction(s, 0) as { type: string; attackers?: readonly unknown[] } | null;
+    expect(chosen?.type).toBe('auto:attack');
+    expect(chosen?.attackers).toHaveLength(2);
+    expect(apply(s, chosen as Action).seats[0]!.life).toBe(s.seats[0]!.life - 4);
+  });
+
+  it('no Annex: no tax', () => {
+    const s = table(['Test Bear'], []);
+    expect(attackTaxCostFor(s, [{ defender: 1 }])).toBe('');
+    expect(attack(s, [{ defender: 1 }]).seats[0]!.life).toBe(s.seats[0]!.life);
+  });
+});
+
+describe('"Remove all charge counters … Add one mana of any color for each charge counter removed this way" (D1510)', () => {
+  const RELIC = { name: 'Test Relic', type_line: 'Artifact', mana_cost: '{3}', cmc: 3, colors: [], layout: 'normal', oracle_text: '{T}: Add one mana of any color.\n{T}: Put a charge counter on Test Relic.\nAt the beginning of your first main phase, remove all charge counters from Test Relic. Add one mana of any color for each charge counter removed this way.' };
+  const deck = customDeck({ id: 'd1510', name: 'Relic', entries: [{ name: 'Test Relic', count: 4 }, { name: 'Forest', count: 56 }], data: [RELIC] as never[] });
+  /** The Relic out with `charge` counters, at the upkeep before its controller's main phase. */
+  const upkeep = (charge: number): { s: GameState; relic: string } => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd1510', 1: 'd1510' }, deckSpecs: { d1510: deck.deck },
+      battlefield: { 0: ['Test Relic'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'upkeep');
+    const relic = find(s, 0, 'battlefield', 'Test Relic');
+    return { s: { ...s, instances: { ...s.instances, [relic]: { ...s.instances[relic]!, counters: { ...s.instances[relic]!.counters, charge } } } }, relic };
+  };
+  /** Into the main phase, the trigger resolved, with `colours` named in order. */
+  const resolve = (s0: GameState, colours: readonly string[]): { s: GameState; asked: number } => {
+    let s = advanceTo(s0, 'precombat-main');
+    let asked = 0;
+    for (let guard = 0; guard < 20; guard++) {
+      if (s.pendingDecision != null) {
+        s = apply(s, { type: 'auto:decide', by: 0, cards: [], option: colours[asked++] ?? 'White' } as Action);
+        continue;
+      }
+      if (s.stackOrder.length === 0) break;
+      s = passBoth(s);
+    }
+    return { s, asked };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(RELIC as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('two counters: two colours asked, one mana of each, and the counters gone', () => {
+    const { s: before, relic } = upkeep(2);
+    const { s, asked } = resolve(before, ['Green', 'Red']);
+    expect(asked).toBe(2);
+    expect(s.step).toBe('precombat-main');
+    expect(s.pools['0']).toMatchObject({ G: 1, R: 1 });
+    expect(s.instances[relic]!.counters.charge ?? 0).toBe(0);
+  });
+
+  it('no counters: nothing asked and no mana', () => {
+    const { s: before } = upkeep(0);
+    const { s, asked } = resolve(before, []);
+    expect(asked).toBe(0);
+    expect(Object.values(s.pools['0'] ?? {}).reduce((a, b) => a + (b as number), 0)).toBe(0);
+  });
+
+  it('seven counters: five questions, the last colour for the rest', () => {
+    const { s: before } = upkeep(7);
+    const { s, asked } = resolve(before, ['White', 'Blue', 'Black', 'Red', 'Green']);
+    expect(asked).toBe(5);
+    expect(s.pools['0']).toMatchObject({ W: 1, U: 1, B: 1, R: 1, G: 3 });
+  });
+
+  it("not on the opponent's main phase", () => {
+    const { s: before, relic } = upkeep(1);
+    const { s: mine } = resolve(before, ['Green']);
+    // A counter put on again, and the turn handed over: the opponent's main phase does not ask.
+    const charged = { ...mine, instances: { ...mine.instances, [relic]: { ...mine.instances[relic]!, counters: { ...mine.instances[relic]!.counters, charge: 1 } } } };
+    const s = advanceTo(nextTurn(charged), 'precombat-main');
+    expect(s.activeSeat).toBe(1);
+    expect(s.pendingDecision ?? null).toBeNull();
+    expect(s.stackOrder).toHaveLength(0);
+    expect(s.instances[relic]!.counters.charge).toBe(1);
+  });
+});
+
+describe('"untap it and all Samurai you control": Godo, Bandit Warlord (D1511)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: text, ...extra });
+  const GODO = row('Test Godo', 'Legendary Creature — Human Samurai', 'Whenever Test Godo attacks for the first time each turn, untap it and all Samurai you control. After this phase, there is an additional combat phase.', { power: '3', toughness: '3' });
+  const SAMURAI = row('Test Samurai', 'Creature — Human Samurai', '', { power: '2', toughness: '2' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [GODO, SAMURAI, BEAR];
+  const deck = customDeck({ id: 'd1511', name: 'Godo', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 51 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(GODO as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the first attack untaps Godo and every Samurai, not the Bear, and adds a combat; the second attack does not untap', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1511', 1: 'd1511' }, deckSpecs: { d1511: deck.deck },
+      battlefield: { 0: ['Test Godo', 'Test Samurai', 'Test Bear'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'declare-attackers');
+    const godo = find(s, 0, 'battlefield', 'Test Godo');
+    const samurai = find(s, 0, 'battlefield', 'Test Samurai');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    // The Samurai is tapped and stays home: "all Samurai you control", attacking or not.
+    s = { ...s, instances: { ...s.instances, [samurai]: { ...s.instances[samurai]!, tapped: true } } };
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [godo, bear].map((attacker) => ({ attacker, defender: 1 as SeatIndex })) });
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 10);
+    expect([s.instances[godo]!.tapped, s.instances[samurai]!.tapped, s.instances[bear]!.tapped]).toEqual([false, false, true]);
+    for (let i = 0; i < 20 && !(s.step === 'declare-attackers' && (s.combatsThisTurn ?? 0) === 2); i++) s = drain(passBoth(s), 10);
+    expect([s.step, s.combatsThisTurn, life(s, 1)]).toEqual(['declare-attackers', 2, 15]);
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: godo, defender: 1 as SeatIndex }] });
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 10);
+    expect(s.instances[godo]!.tapped).toBe(true);
   });
 });
 
