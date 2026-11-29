@@ -56225,6 +56225,119 @@ describe('Helm of the Host: a copy of equipped creature, and the haste that foll
   });
 });
 
+describe('the new cards against each other, against their rulings (D1459)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const STIFLE = row('Test Stifle', 'Instant', "Counter target activated or triggered ability. (Mana abilities can't be targeted.)", { colors: ['U'] });
+  const MIKAEUS = row('Test Mikaeus', 'Legendary Creature — Zombie Cleric', 'Intimidate\nWhenever a Human deals damage to you, destroy it.\nOther non-Human creatures you control get +1/+1 and have undying.', { colors: ['B'], power: '5', toughness: '5' });
+  const SOLEMNITY = row('Test Solemnity', 'Enchantment', "Players can't get counters.\nCounters can't be put on artifacts, creatures, enchantments, or lands.", { colors: ['W'] });
+  const KILL = row('Test Kill', 'Instant', 'Destroy target creature.', { colors: ['B'] });
+  const KIKI = row('Test Kiki', 'Legendary Creature — Goblin Shaman', "Haste\n{T}: Create a token that's a copy of target nonlegendary creature you control, except it has haste. Sacrifice it at the beginning of the next end step.", { colors: ['R'], power: '2', toughness: '2' });
+  const DRIFTER = row('Test Drifter', 'Creature — Elemental', 'When Test Drifter enters, draw two cards.', { colors: ['U'], power: '2', toughness: '2' });
+  const PANHARMONICON = row('Test Panharmonicon', 'Artifact', 'If an artifact or creature entering causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time.');
+  const VIAL = row('Test Vial', 'Artifact', '{T}: You may put a creature card with mana value equal to the number of charge counters on Test Vial from your hand onto the battlefield.');
+  const CHALICE = row('Test Chalice', 'Artifact', 'Test Chalice enters with X charge counters on it.\nWhenever a player casts a spell with mana value equal to the number of charge counters on Test Chalice, counter that spell.', { mana_cost: '{X}{X}' });
+  const TWO = row('Test Two', 'Creature — Bear', '', { mana_cost: '{1}{G}', cmc: 2, colors: ['G'], power: '2', toughness: '2' });
+  const PRIEST = row('Test Priest', 'Creature — Human Cleric', "Flash\nIf a nontoken creature would enter and it wasn't cast, exile it instead.", { colors: ['W'], power: '2', toughness: '2' });
+  const RIP = row('Test Rest', 'Enchantment', 'When Test Rest enters, exile all graveyards.\nIf a card or token would be put into a graveyard from anywhere, exile it instead.', { colors: ['W'] });
+  const SHEPHERD = row('Test Shepherd', 'Enchantment Creature — Demon', "Flying\nWhenever another nontoken creature you control dies, you may exile it. If you do, create a token that's a copy of that creature, except it's 1/1 and it's a Nightmare in addition to its other types.", { colors: ['B'], power: '4', toughness: '4' });
+  const HUSH = row('Test Hush', 'Creature — Faerie', "Flying, lifelink\nCreatures entering or dying don't cause abilities to trigger.", { colors: ['W'], power: '1', toughness: '2' });
+  const ONDU = row('Test Ondu', 'Creature — Spirit', 'Whenever an enchantment you control enters, you may create a token that’s a copy of it. Do this only once each turn.', { colors: ['G'], power: '2', toughness: '3' });
+  const GLOW = row('Test Glow', 'Enchantment', 'Creatures you control get +1/+0.', { colors: ['G'] });
+  const ROWS = [STIFLE, MIKAEUS, SOLEMNITY, KILL, KIKI, DRIFTER, PANHARMONICON, VIAL, CHALICE, TWO, PRIEST, RIP, SHEPHERD, HUSH, ONDU, GLOW];
+  const deck = customDeck({ id: 'd1459', name: 'Batch four', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Grizzly Bears', count: 4 }, { name: 'Forest', count: 24 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], hand: readonly string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd1459', 1: 'd1459' }, deckSpecs: { d1459: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: ['Forest', 'Forest', 'Forest', 'Forest', ...mine], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  /** Resolve the stack, answering each "may" with yes and each target question with `pick`. */
+  const settle = (s: GameState, pick: (s: GameState) => readonly Target[] = () => []): GameState => {
+    let next = s;
+    for (let i = 0; i < 40 && (next.stackOrder.length > 0 || next.pendingChoice !== null || next.pendingDecision !== null); i++) {
+      if (next.pendingChoice !== null) next = apply(next, { type: 'auto:choose', by: next.pendingChoice.seat, targets: pick(next) } as Action);
+      else if (next.pendingDecision !== null) {
+        const options = next.pendingDecision.options ?? [];
+        next = apply(next, { type: 'auto:decide', by: next.pendingDecision.seat, cards: [], ...(options.includes('Yes') ? { option: 'Yes' } : {}) } as Action);
+      } else next = passBoth(next);
+    }
+    return next;
+  };
+  const cast = (s: GameState, card: string, extra: Record<string, unknown> = {}): GameState =>
+    apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', card), ...extra } as Action);
+  const top = (s: GameState): string => s.stackOrder[s.stackOrder.length - 1]!;
+  const tokens = (s: GameState, name: string): string[] => ids(s, 0, 'battlefield').filter((id) => s.instances[id]!.isToken && nameOf(s, id) === name);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Stifle on the undying trigger Mikaeus gave: the creature stays in the graveyard', () => {
+    let s = board(['Test Mikaeus', 'Grizzly Bears'], ['Test Kill', 'Test Stifle']);
+    const bear = find(s, 0, 'battlefield', 'Grizzly Bears');
+    s = passBoth(cast(s, 'Test Kill', { targets: [{ kind: 'card', id: bear }] }));
+    // The Kill resolved, the Bears died, and the undying trigger is waiting.
+    expect(s.instances[bear]!.zone).toBe('graveyard');
+    expect(s.stackObjects[top(s)]!.kind).toBe('triggered');
+    s = settle(cast(s, 'Test Stifle', { targets: [{ kind: 'ability', id: top(s) }] }));
+    expect(s.instances[bear]!.zone).toBe('graveyard');
+    expect(namesIn(s, 0, 'battlefield')).not.toContain('Grizzly Bears');
+  });
+
+  it('Mikaeus beside Solemnity: undying returns it with no counter, so it comes back every time', () => {
+    let s = board(['Test Mikaeus', 'Test Solemnity', 'Grizzly Bears'], ['Test Kill', 'Test Kill']);
+    for (let death = 1; death <= 2; death++) {
+      const bear = find(s, 0, 'battlefield', 'Grizzly Bears');
+      s = settle(cast(s, 'Test Kill', { targets: [{ kind: 'card', id: bear }] }));
+      const back = find(s, 0, 'battlefield', 'Grizzly Bears');
+      expect(s.instances[back]!.counters['+1/+1'], `death ${death}`).toBeUndefined();
+    }
+  });
+
+  it("Panharmonicon and Kiki-Jiki: the copy's entry trigger triggers twice", () => {
+    let s = board(['Test Kiki', 'Test Drifter', 'Test Panharmonicon']);
+    const hand = ids(s, 0, 'hand').length;
+    s = settle(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Kiki'), abilityIndex: 0, targets: [{ kind: 'card', id: find(s, 0, 'battlefield', 'Test Drifter') }] } as Action));
+    expect(tokens(s, 'Test Drifter')).toHaveLength(1);
+    expect(ids(s, 0, 'hand').length).toBe(hand + 4);
+  });
+
+  it("Aether Vial and Chalice of the Void: a creature put onto the battlefield isn't cast, so the Chalice doesn't counter it", () => {
+    let s = settle(cast(board(['Test Vial'], ['Test Chalice', 'Test Two']), 'Test Chalice', { x: 2 }));
+    const vial = find(s, 0, 'battlefield', 'Test Vial');
+    s = { ...s, instances: { ...s.instances, [vial]: { ...s.instances[vial]!, counters: { charge: 2 } } } };
+    s = passBoth(apply(s, { type: 'auto:activate', by: 0, card: vial, abilityIndex: 0 } as Action));
+    const two = s.pendingDecision!.candidates[0]!;
+    s = settle(apply(s, { type: 'auto:decide', by: 0, cards: [two] } as Action));
+    expect(s.instances[two]!.zone).toBe('battlefield');
+  });
+
+  it('Containment Priest and Aether Vial: the creature that was not cast is exiled instead', () => {
+    let s = board(['Test Vial', 'Test Priest'], ['Test Two']);
+    const vial = find(s, 0, 'battlefield', 'Test Vial');
+    s = { ...s, instances: { ...s.instances, [vial]: { ...s.instances[vial]!, counters: { charge: 2 } } } };
+    s = passBoth(apply(s, { type: 'auto:activate', by: 0, card: vial, abilityIndex: 0 } as Action));
+    const two = s.pendingDecision!.candidates[0]!;
+    s = settle(apply(s, { type: 'auto:decide', by: 0, cards: [two] } as Action));
+    expect(s.instances[two]!.zone).toBe('exile');
+  });
+
+  it('Rest in Peace and Nightmare Shepherd: the creature is exiled instead of dying, so there is no copy', () => {
+    let s = board(['Test Rest', 'Test Shepherd', 'Grizzly Bears'], ['Test Kill']);
+    const bear = find(s, 0, 'battlefield', 'Grizzly Bears');
+    s = settle(cast(s, 'Test Kill', { targets: [{ kind: 'card', id: bear }] }));
+    expect(s.instances[bear]!.zone).toBe('exile');
+    expect(tokens(s, 'Grizzly Bears')).toHaveLength(0);
+  });
+
+  it("Hushbringer: an enchantment entering still triggers Ondu (it isn't a creature); a creature entering does not trigger the Drifter", () => {
+    let s = settle(cast(board(['Test Hush', 'Test Ondu'], ['Test Glow', 'Test Drifter']), 'Test Glow'));
+    expect(tokens(s, 'Test Glow')).toHaveLength(1);
+    const hand = ids(s, 0, 'hand').length;
+    s = settle(cast(s, 'Test Drifter'));
+    expect(ids(s, 0, 'hand').length).toBe(hand - 1);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

@@ -374,3 +374,4 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1455 pushed in 2bbff84. D1456 Mikaeus (non-Subtype statics; Human deals damage to you, destroy it); Mikaeus+Triskelion loop tested.
 - D1456 pushed in 10a35c0. D1457 token copy of "it" is the event subject (bug: Ondu Spiritdancer copied itself); Splinter Twin + Deceiver Exarch tested; Miirym.
 - D1457 pushed in 6c582e3. Sweep 121001 (D1457) running. D1458 Helm of the Host: copy of equipped creature; bare haste sentence after a copy.
+- D1458 pushed in 764b1ec. D1459 seven interaction rulings (Stifle undying, Mikaeus+Solemnity, Panharmonicon+Kiki, Vial vs Chalice/Priest, RIP vs Shepherd, Hushbringer vs Ondu). Checkpoint claude/checkpoint-2026-11-29-d1459.md.
