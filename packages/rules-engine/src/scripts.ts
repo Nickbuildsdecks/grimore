@@ -36829,15 +36829,27 @@ function pluralReferent(
   const one = `target ${kind}`;
   const subject = /^(?:those (?:creatures|permanents)|they) (\S+)(.*)$/i.exec(text);
   const object = /^(goad|tap|untap|exile|destroy) (?:them|those (?:creatures|permanents))$/i.exec(text);
+  /*
+    And the blink's return (D1455): "… then return those cards to the battlefield under your control"
+    (Ghostly Flicker), "… under their owner's control" (Displace, Illusionist's Stratagem), "return
+    them" (Lake-town Mariners). Each exiled card is handed back on its own, through the one-target
+    return D543 reads; "their owner's" is each card's own owner.
+  */
+  const returned = /^return (?:them|those cards) to the battlefield under (their owners?'s?|your) control( at the beginning of the next end step)?$/i.exec(text);
   const verb = subject === null ? undefined : PLURAL_VERBS[subject[1]!.toLowerCase()];
   const swapped = verb !== undefined ? `${one} ${verb}${subject![2]!}`
-    : object !== null ? `${object[1]!} ${one}` : null;
+    : object !== null ? `${object[1]!} ${one}`
+      : returned !== null
+        ? `return ${one} to the battlefield under ${/^their/i.test(returned[1]!) ? "its owner's" : 'your'} control${returned[2] ?? ''}`
+        : null;
   if (swapped === null || /\b(?:they|them|their|those|it|its)\b/i.test(subject?.[2] ?? '')) return null;
   const read = reader(swapped);
   const specs = read?.targets ?? [];
   if (read === null || specs.length !== 1 || specs[0]!.kind !== kind || (specs[0]!.count ?? 1) !== 1) return null;
   if ((read.decisions ?? []).length > 0 || read.beforeDecisions !== undefined || read.immediate !== undefined) return null;
   return {
+    // A return says so (D1455), so the exile's targets are marked as a blink, as a single one's are.
+    ...(read.returnsTheObject === true ? { returnsTheObject: true as const } : {}),
     effect: (c) => cardTargets(c).reduce((state, id) => {
       const target: Target = { kind: 'card', id };
       return read.effect({ ...c, state, targets: [target], targetSlots: [target] });

@@ -55821,6 +55821,110 @@ describe('a counted sacrifice as a spell cost: Dread Return and Bankrupt in Bloo
   });
 });
 
+describe('a blink of several targets: Ghostly Flicker, Displace (D1455)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: text, ...extra });
+  const FLICKER = row('Test Flicker', 'Instant', 'Exile two target artifacts, creatures, and/or lands you control, then return those cards to the battlefield under your control.', { mana_cost: '{2}{U}', cmc: 3 });
+  const DISPLACE = row('Test Displace', 'Instant', "Exile up to two target creatures you control, then return those cards to the battlefield under their owner's control.", { mana_cost: '{2}{U}', cmc: 3 });
+  const WALL = row('Test Wall', 'Creature — Wall', 'Defender\nWhen Test Wall enters, you may return target instant or sorcery card from your graveyard to your hand.', { power: '0', toughness: '4' });
+  const DRIFTER = row('Test Drifter', 'Creature — Elemental', 'When Test Drifter enters, draw two cards.', { power: '2', toughness: '2' });
+  const GROW = row('Test Grow', 'Sorcery', 'Put a +1/+1 counter on target creature.', { colors: ['G'] });
+  const ROWS = [FLICKER, DISPLACE, WALL, DRIFTER, GROW];
+  const deck = customDeck({ id: 'd1455', name: 'Flicker', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Island', count: 50 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], hand: readonly string[], theirs: readonly string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd1455', 1: 'd1455' }, deckSpecs: { d1455: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: ['Island', 'Island', 'Island', ...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  /** Resolve, answering yes to each "may" and pointing each target question at `pick`. */
+  const settle = (s: GameState, pick: (s: GameState) => readonly Target[] = () => []): GameState => {
+    let next = s;
+    for (let i = 0; i < 40 && (next.stackOrder.length > 0 || next.pendingChoice !== null || next.pendingDecision !== null); i++) {
+      if (next.pendingChoice !== null) next = apply(next, { type: 'auto:choose', by: next.pendingChoice.seat, targets: pick(next) } as Action);
+      else if (next.pendingDecision !== null) {
+        const options = next.pendingDecision.options ?? [];
+        next = apply(next, { type: 'auto:decide', by: next.pendingDecision.seat, cards: [], ...(options.includes('Yes') ? { option: 'Yes' } : {}) } as Action);
+      } else next = passBoth(next);
+    }
+    return next;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the targets are marked as a blink of your own permanents, as a single blink is', () => {
+    const read = compileCard(FLICKER as never);
+    const spec = read.ok ? read.script?.targets?.[0] : undefined;
+    expect(spec).toMatchObject({ blinks: true, friendly: true, count: 2 });
+  });
+
+  it('Ghostly Flicker: a creature and a land come back, each entry trigger fires, and the counters are gone', () => {
+    let s = board(['Test Drifter'], ['Test Grow', 'Test Flicker']);
+    const drifter = find(s, 0, 'battlefield', 'Test Drifter');
+    const land = find(s, 0, 'battlefield', 'Island');
+    s = settle(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Grow'), targets: [{ kind: 'card', id: drifter }] } as Action)));
+    expect(s.instances[drifter]!.counters['+1/+1']).toBe(1);
+    s = tapAllLands(s, 0);
+    const hand = ids(s, 0, 'hand').length;
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Flicker'), targets: [{ kind: 'card', id: drifter }, { kind: 'card', id: land }] } as Action));
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test Drifter');
+    const back = find(s, 0, 'battlefield', 'Test Drifter');
+    expect(s.instances[back]!.counters['+1/+1']).toBeUndefined();
+    // The Flicker left the hand; the Drifter drew two as it came back.
+    expect(ids(s, 0, 'hand').length).toBe(hand - 1 + 2);
+    // The land comes back untapped.
+    expect(ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Island' && !s.instances[id]!.tapped).length).toBeGreaterThanOrEqual(1);
+    expect(namesIn(s, 0, 'graveyard')).toContain('Test Flicker');
+  });
+
+  it('Ghostly Flicker and Mnemonic Wall: the Wall comes back and returns the Flicker to the hand', () => {
+    let s = board(['Test Wall', 'Test Drifter'], ['Test Flicker']);
+    const wall = find(s, 0, 'battlefield', 'Test Wall');
+    const drifter = find(s, 0, 'battlefield', 'Test Drifter');
+    const flicker = find(s, 0, 'hand', 'Test Flicker');
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: flicker, targets: [{ kind: 'card', id: wall }, { kind: 'card', id: drifter }] } as Action),
+      () => [{ kind: 'card', id: flicker }]);
+    expect(s.instances[flicker]!.zone).toBe('hand');
+  });
+
+  it("Displace: a creature I control but don't own goes back to its owner", () => {
+    let s = board(['Test Drifter'], ['Test Displace'], ['Test Wall']);
+    const theirs = find(s, 1, 'battlefield', 'Test Wall');
+    s = gainControl(s, theirs, 0);
+    expect(s.instances[theirs]!.zoneSeat).toBe(0);
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Displace'), targets: [{ kind: 'card', id: theirs }] } as Action),
+      () => []);
+    expect(namesIn(s, 1, 'battlefield')).toContain('Test Wall');
+    expect(namesIn(s, 0, 'battlefield')).not.toContain('Test Wall');
+  });
+
+  it('Eerie Interlude: the cards come back at the next end step, each under its owner', () => {
+    const INTERLUDE = row('Test Interlude', 'Instant', "Exile any number of target creatures you control. Return those cards to the battlefield under their owner's control at the beginning of the next end step.");
+    const d = customDeck({ id: 'd1455b', name: 'Interlude', entries: [{ name: 'Test Interlude', count: 1 }, { name: 'Test Wall', count: 2 }, { name: 'Island', count: 57 }], data: [INTERLUDE, WALL] as never[] });
+    let s = advanceTo(arena({ decks: { 0: 'd1455b', 1: 'd1455b' }, deckSpecs: { d1455b: d.deck }, hands: { 0: ['Test Interlude'] },
+      battlefield: { 0: ['Test Wall', 'Test Wall'], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const walls = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Wall');
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Interlude'), targets: walls.map((id) => ({ kind: 'card', id })) } as Action));
+    expect(namesIn(s, 0, 'battlefield')).not.toContain('Test Wall');
+    expect(namesIn(s, 0, 'exile').filter((n) => n === 'Test Wall')).toHaveLength(2);
+    // Still gone through combat and the second main phase; back as the end step begins.
+    for (let i = 0; i < 8 && s.step !== 'end'; i++) {
+      s = passBoth(s);
+      if (s.step !== 'end') expect(namesIn(s, 0, 'battlefield'), s.step).not.toContain('Test Wall');
+    }
+    s = settle(s);
+    expect(namesIn(s, 0, 'battlefield').filter((n) => n === 'Test Wall')).toHaveLength(2);
+  });
+
+  it('a token blinked is gone for good: it ceased to exist in exile (CR 111.7)', () => {
+    let s = board(['Test Drifter'], ['Test Displace']);
+    const drifter = find(s, 0, 'battlefield', 'Test Drifter');
+    s = { ...s, instances: { ...s.instances, [drifter]: { ...s.instances[drifter]!, isToken: true } } };
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Displace'), targets: [{ kind: 'card', id: drifter }] } as Action));
+    expect(namesIn(s, 0, 'battlefield')).not.toContain('Test Drifter');
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

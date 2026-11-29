@@ -16716,9 +16716,7 @@ describe("the blink's second half, read as a clause (D543)", () => {
     ['transformed (Aclazotz\'s wording)',
       'Exile target creature you control, then return it to the battlefield tapped and transformed '
       + "under its owner's control."],
-    ['the plural (Displace)',
-      'Exile up to two target creatures you control, then return those cards to the battlefield '
-      + "under their owner's control."],
+    // The plural (Displace) reads since D1455, through the plural referent (D1223); its tests are there.
   ])('refuses %s', (_what, text) => {
     /*
       Each refuses the **line** (D487), and each for its own reason rather than for a shared one.
@@ -16728,9 +16726,8 @@ describe("the blink's second half, read as a clause (D543)", () => {
       not read, and silently dropping any of them makes a strictly different card — an Aclazotz that
       came back un-transformed is the wrong card entirely.
 
-      The plural waits on the plural referent, which `referentEffect` cannot supply: it hands the
-      clause exactly one object, and "those cards" is two. That is the same deferral D538 recorded
-      and it is now the biggest single row left in this family.
+      The plural was the fourth row, waiting on a plural referent. D1223's `pluralReferent` supplied
+      one, and D1455 taught it the return, so Displace reads and the row is gone.
     */
     const read = row('Probe Rite', 'Instant', text as string);
     expect(read.ok).toBe(true);
