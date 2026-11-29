@@ -57051,6 +57051,71 @@ describe('soulbond keywords and granted abilities; Deadeye Navigator; the self-b
   });
 });
 
+describe('the Opal cycle: "if ~ is an enchantment, ~ becomes a creature" for good (D1468)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const ARCHANGEL = row('Test Archangel', 'Enchantment', 'When an opponent casts a creature spell, if Test Archangel is an enchantment, Test Archangel becomes a 5/5 Angel creature with flying and vigilance.', { colors: ['W'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const BOUNCE = row('Test Bounce', 'Instant', "Return target nonland permanent to its owner's hand.", { colors: ['U'] });
+  const SHIFTER = row('Test Shifter', 'Creature — Shapeshifter', 'At the beginning of your upkeep, Test Shifter becomes a 4/4 Beast creature.', { colors: ['G'], power: '1', toughness: '1' });
+  const ROWS = [ARCHANGEL, BEAR, BOUNCE, SHIFTER];
+  const deck = customDeck({ id: 'd1468', name: 'Opal', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Plains', count: 48 }], data: ROWS as never[] });
+  /** Seat 1's turn: they hold Bears, I have the Archangel out. */
+  const board = (): GameState => advanceTo(arena({
+    decks: { 0: 'd1468', 1: 'd1468' }, deckSpecs: { d1468: deck.deck }, hands: { 0: ['Test Bounce'], 1: ['Test Bear', 'Test Bear'] },
+    battlefield: { 0: ['Test Archangel'], 1: [] }, turn: 3, firstSeat: 1,
+  }), 'precombat-main');
+  const theirBear = (s: GameState): GameState => drain(passBoth(apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Bear') } as Action)), 20);
+  const angel = (s: GameState) => characteristicsOf(s, s.instances[find(s, 0, 'battlefield', 'Test Archangel')]!);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('an opponent’s creature spell: a 5/5 Angel with flying and vigilance, and no longer an enchantment', () => {
+    const s = theirBear(board());
+    const ch = angel(s);
+    expect([ch.power, ch.toughness]).toEqual([5, 5]);
+    expect(hasType(ch.typeLine, 'creature')).toBe(true);
+    expect(hasType(ch.typeLine, 'enchantment')).toBe(false);
+    expect(ch.typeLine.subtypes).toEqual(['Angel']);
+    expect(ch.keywords.has('flying') && ch.keywords.has('vigilance')).toBe(true);
+  });
+
+  it('a second creature spell does not trigger it again: it is not an enchantment now', () => {
+    let s = theirBear(board());
+    const effects = s.effects.length;
+    s = apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Bear') } as Action);
+    expect(stackNames(s).filter((n) => n === 'Test Archangel')).toHaveLength(0);
+    s = drain(passBoth(s), 20);
+    expect(s.effects.length).toBe(effects);
+  });
+
+  it('the new creature types replace the old: a Shapeshifter that becomes a Beast is only a Beast', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1468', 1: 'd1468' }, deckSpecs: { d1468: deck.deck }, battlefield: { 0: ['Test Shifter'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'upkeep');
+    s = drain(s, 20);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = passBoth(s);
+    const ch = characteristicsOf(s, s.instances[find(s, 0, 'battlefield', 'Test Shifter')]!);
+    expect([ch.power, ch.toughness]).toEqual([4, 4]);
+    expect(ch.typeLine.subtypes).toEqual(['Beast']);
+  });
+
+  it('it lasts as long as the permanent does: returned to hand and cast again, it is an enchantment', () => {
+    let s = advanceTo(nextTurn(theirBear(board())), 'precombat-main');
+    const archangel = find(s, 0, 'battlefield', 'Test Archangel');
+    // Still a 5/5 on a later turn: no duration is not "until end of turn".
+    expect(angel(s).power).toBe(5);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bounce'), targets: [{ kind: 'card', id: archangel }] } as Action)), 20);
+    expect(namesIn(s, 0, 'hand')).toContain('Test Archangel');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Archangel') } as Action)), 20);
+    const ch = angel(s);
+    expect(hasType(ch.typeLine, 'enchantment')).toBe(true);
+    expect(hasType(ch.typeLine, 'creature')).toBe(false);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

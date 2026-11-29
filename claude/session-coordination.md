@@ -383,3 +383,4 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1464 pushed in 41bae79. D1465 five rulings (Pulse on tokens, Sphere on tokens, Toxrill with Solemnity, Sidisi with Panharmonicon and with Rest in Peace); no bug.
 - D1465 pushed in 9d263f9. Sweep 122001 (D1462): 100 of 100 finished, no throw, no stall, 58.0 turns. D1466 mana in any combination of colors; a "<cost>: Add" line never read as a stack ability. Note for the other session: Crypt of Agadeem is now a mana ability, as Cabal Coffers is, and the D3006 test reads the pool straight after the activation (its assertion unchanged).
 - D1466 pushed in 295d288. Sweep 123001 (D1466) running. D1467 soulbond keywords and granted abilities (Deadeye Navigator, Silverblade Paladin, Tandem Lookout), the self-blink.
+- D1467 pushed in b97e9e6. D1468 the Opal cycle: "if ~ is an enchantment", a permanent becoming a creature for good.

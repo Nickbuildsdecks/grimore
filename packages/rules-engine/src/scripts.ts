@@ -31851,6 +31851,8 @@ function readEffectCore(
       },
     };
   }
+  const forGood = becomesACreatureForGood(clause, name);
+  if (forGood !== null) return forGood;
   const copied = abilityCopyEffect(clause);
   if (copied !== null) return copied;
   /*
@@ -38290,6 +38292,42 @@ function quotedGrantUntilEndOfTurn(clause: string, name: string): ReadEffect | n
   };
 }
 
+/**
+ * "Opal Archangel becomes a 5/5 Angel creature with flying and vigilance" (D1468): the Opal, Veiled
+ * and Hidden cycles. No duration, so it lasts as long as the permanent does, and no "in addition to
+ * its other types", so the new card type and creature types replace the old (CR 205.1a): it is no
+ * longer an enchantment, which is what stops its "if ~ is an enchantment" from triggering again.
+ * Supertypes and colour are kept. Keywords only; a quoted ability or a size from a count refuses.
+ */
+function becomesACreatureForGood(clause: string, name: string): ReadEffect | null {
+  const m = new RegExp(
+    `^(?:${selfRef(name)}|it) becomes an? (\\d+)/(\\d+) ((?:[A-Z][A-Za-z'-]* )*)creature(?: with ([^"]+?))?$`, 'i',
+  ).exec(plain(clause).trim().replace(/\.\s*$/, ''));
+  if (m === null) return null;
+  const subtypes = m[3]!.trim().split(/\s+/).filter((w) => w !== '');
+  if (!subtypes.every((word) => isCreatureType(word))) return null;
+  const keywords = m[4] === undefined ? [] : grantedKeywordList(m[4]);
+  if (keywords === null) return null;
+  const power = Number(m[1]);
+  const toughness = Number(m[2]);
+  return {
+    effect: (c) => {
+      const inst = c.state.instances[c.source];
+      if (inst === undefined || inst.zone !== 'battlefield') return c.state;
+      const was = characteristicsOf(c.state, inst).typeLine;
+      const removeTypes = was.types.filter((t) => t.toLowerCase() !== 'creature');
+      return pump(c.state, [c.source], c.source, c.controller, {
+        duration: 'permanent',
+        addTypes: ['Creature'],
+        ...(removeTypes.length === 0 ? {} : { removeTypes }),
+        setCreatureTypes: subtypes,
+        ...(keywords.length === 0 ? {} : { keywords }),
+        setPower: power, setToughness: toughness,
+      });
+    },
+  };
+}
+
 function animateSelf(clause: string, name: string): ReadEffect | null {
   const self = selfRef(name);
   /*
@@ -42742,6 +42780,19 @@ function interveningConditionFor(
     Prairie Dog, Wrangler of the Damned, the Thunder Junction end steps. A spell cast from anywhere
     else (a graveyard, exile, the command zone) doesn't count.
   */
+  /*
+    "If ~ is an enchantment" (D1468): the Opal and Veiled cycles' "When an opponent casts a creature
+    spell, if Opal Archangel is an enchantment, Opal Archangel becomes a 5/5 Angel creature". Asked of
+    the card as it is now, so once it has become a creature it stops triggering.
+  */
+  const isType = new RegExp(`^(?:${selfRef(name)}|this (?:enchantment|permanent)) is an? (artifact|creature|enchantment|land)$`, 'i').exec(fact);
+  if (isType !== null) {
+    const type = isType[1]!.toLowerCase();
+    return (c) => {
+      const inst = c.state.instances[c.source];
+      return inst !== undefined && inst.zone === 'battlefield' && hasType(characteristicsOf(c.state, inst).typeLine, type);
+    };
+  }
   const fromHand = /^you (haven't|have not|have|'ve) cast a spell from your hand this turn$/i.exec(fact.replace(/^you've/i, "you 've"));
   if (fromHand !== null) {
     const none = /n[o']t/i.test(fromHand[1]!);
