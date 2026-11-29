@@ -2426,7 +2426,12 @@ function fireTrigger(
   }
   // A state trigger (D1004, CR 603.8): only while the state holds, and not again while it is on the stack.
   if (trigger.on.kind === 'state') {
-    if (trigger.on.none === undefined || !stateHolds(next, holder, trigger.on.none)) return next;
+    // "When ~ has no ice counters on it" (D1460): the watcher's own counters.
+    const kind = trigger.on.noCounter;
+    const holds = kind !== undefined
+      ? (next.instances[holder]?.zone === 'battlefield' && (next.instances[holder]!.counters[kind] ?? 0) === 0)
+      : trigger.on.none !== undefined && stateHolds(next, holder, trigger.on.none);
+    if (!holds) return next;
     if (next.stackOrder.some((id) => {
       const o = next.stackObjects[id];
       return o !== undefined && o.kind === 'triggered' && o.source === holder && o.abilityIndex === abilityIndex;

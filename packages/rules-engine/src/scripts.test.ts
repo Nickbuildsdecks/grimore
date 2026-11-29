@@ -56338,6 +56338,122 @@ describe('the new cards against each other, against their rulings (D1459)', () =
   });
 });
 
+describe('Dark Depths and Thespian’s Stage: a state trigger on its own counters, a named legend, a copy that keeps its ability (D1460)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const DEPTHS = row('Test Depths', 'Legendary Land', 'Test Depths enters with ten ice counters on it.\n{3}: Remove an ice counter from Test Depths.\nWhen Test Depths has no ice counters on it, sacrifice it. If you do, create Marit Lage, a legendary 20/20 black Avatar creature token with flying and indestructible.');
+  const STAGE = row('Test Stage', 'Land', "{T}: Add {C}.\n{2}, {T}: Test Stage becomes a copy of target land, except it has this ability.");
+  const MOWU = row('Test Mowu', 'Sorcery', 'Create Mowu, a legendary 3/3 green Dog creature token.', { mana_cost: '{0}', colors: ['G'] });
+  const TOLL = row('Test Toll', 'Enchantment', 'At the beginning of your upkeep, sacrifice Test Toll. If you do, draw a card.', { mana_cost: '{0}', colors: ['B'] });
+  const ROWS = [DEPTHS, STAGE, MOWU, TOLL];
+  const deck = customDeck({ id: 'd1460', name: 'Depths', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Swamp', count: 52 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], hand: readonly string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd1460', 1: 'd1460' }, deckSpecs: { d1460: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: ['Swamp', 'Swamp', 'Swamp', 'Swamp', 'Swamp', ...mine], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const settle = (s: GameState, keep?: (s: GameState) => readonly string[]): GameState => {
+    let next = s;
+    for (let i = 0; i < 30 && (next.stackOrder.length > 0 || next.pendingDecision !== null); i++) {
+      next = next.pendingDecision !== null
+        ? apply(next, { type: 'auto:decide', by: next.pendingDecision.seat, cards: keep?.(next) ?? [] } as Action)
+        : passBoth(next);
+    }
+    return next;
+  };
+  const lage = (s: GameState): string[] => ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Marit Lage');
+  /**
+   * Dark Depths played from the hand, so it enters with its ten ice counters, then set to `ice`.
+   * `arena` places a permanent without the counters it enters with, and settles the board as it
+   * does, so a Dark Depths put there would already be gone.
+   */
+  const depthsBoard = (mine: readonly string[], ice: number): GameState => {
+    let s = board(mine, ['Test Depths']);
+    s = settle(apply(s, { type: 'auto:playLand', by: 0, card: find(s, 0, 'hand', 'Test Depths') } as Action));
+    const depths = find(s, 0, 'battlefield', 'Test Depths');
+    return { ...s, instances: { ...s.instances, [depths]: { ...s.instances[depths]!, counters: { ice } } } };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Dark Depths: ten ice counters, and nothing happens while it has any', () => {
+    let s = board([], []);
+    s = apply(s, { type: 'card:move', by: 0, card: ids(s, 0, 'library').find((id) => nameOf(s, id) === 'Test Depths')!, toZone: 'hand' } as Action);
+    s = settle(apply(s, { type: 'auto:playLand', by: 0, card: find(s, 0, 'hand', 'Test Depths') } as Action));
+    const depths = find(s, 0, 'battlefield', 'Test Depths');
+    expect(s.instances[depths]!.counters.ice).toBe(10);
+    expect(lage(s)).toHaveLength(0);
+  });
+
+  it('the last ice counter removed: it is sacrificed, and Marit Lage arrives, a legendary 20/20 with flying and indestructible', () => {
+    let s = depthsBoard([], 1);
+    const depths = find(s, 0, 'battlefield', 'Test Depths');
+    expect(lage(s)).toHaveLength(0);
+    s = settle(apply(s, { type: 'auto:activate', by: 0, card: depths, abilityIndex: 0 } as Action));
+    expect(s.instances[depths]!.zone).toBe('graveyard');
+    const [token] = lage(s);
+    expect(token).toBeDefined();
+    const ch = characteristicsOf(s, s.instances[token!]!);
+    expect([ch.power, ch.toughness]).toEqual([20, 20]);
+    expect(ch.typeLine.supertypes).toContain('Legendary');
+    expect(ch.keywords.has('flying')).toBe(true);
+    expect(ch.keywords.has('indestructible')).toBe(true);
+  });
+
+  it("Thespian's Stage copies Dark Depths: the copy has no ice, so it is sacrificed for Marit Lage", () => {
+    let s = depthsBoard(['Test Stage'], 10);
+    const depths = find(s, 0, 'battlefield', 'Test Depths');
+    expect(lage(s)).toHaveLength(0);
+    const stage = find(s, 0, 'battlefield', 'Test Stage');
+    // The legend rule asks which Dark Depths to keep: the Stage, which has no ice counters.
+    s = settle(apply(s, { type: 'auto:activate', by: 0, card: stage, abilityIndex: 1, targets: [{ kind: 'card', id: depths }] } as Action),
+      (state) => (state.pendingDecision?.candidates.includes(stage) ? [stage] : []));
+    expect(lage(s)).toHaveLength(1);
+    expect(s.instances[stage]!.zone).toBe('graveyard');
+  });
+
+  it("the Stage's copy keeps the ability that made it", () => {
+    const LANDY = row('Test Landy', 'Land', '{T}: Add {G}.');
+    const d = customDeck({ id: 'd1460b', name: 'Stage', entries: [{ name: 'Test Stage', count: 1 }, { name: 'Test Landy', count: 1 }, { name: 'Swamp', count: 58 }], data: [STAGE, LANDY] as never[] });
+    let s = advanceTo(arena({ decks: { 0: 'd1460b', 1: 'd1460b' }, deckSpecs: { d1460b: d.deck },
+      battlefield: { 0: ['Swamp', 'Swamp', 'Test Stage', 'Test Landy'], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const stage = find(s, 0, 'battlefield', 'Test Stage');
+    s = settle(apply(s, { type: 'auto:activate', by: 0, card: stage, abilityIndex: 1, targets: [{ kind: 'card', id: find(s, 0, 'battlefield', 'Test Landy') }] } as Action));
+    expect(nameOf(s, stage)).toBe('Test Landy');
+    const text = s.cardDefs[s.instances[stage]!.defKey]!.oracleText;
+    expect(text).toMatch(/this permanent becomes a copy of target land, except it has this ability/i);
+  });
+
+  it('a named legendary token is a legend: a second Mowu goes to the legend rule', () => {
+    let s = board([], ['Test Mowu', 'Test Mowu']);
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Mowu') } as Action));
+    const first = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Mowu');
+    expect(first).toHaveLength(1);
+    expect(characteristicsOf(s, s.instances[first[0]!]!).typeLine.supertypes).toContain('Legendary');
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Mowu') } as Action));
+    expect(ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Mowu')).toHaveLength(1);
+  });
+
+  it('"sacrifice ~. If you do": gone before it resolves, nothing is sacrificed and nothing is drawn', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1460', 1: 'd1460' }, deckSpecs: { d1460: deck.deck },
+      battlefield: { 0: ['Test Toll'], 1: [] }, turn: 3, firstSeat: 0 }), 'upkeep');
+    expect(s.stackOrder).toHaveLength(1);
+    const toll = find(s, 0, 'battlefield', 'Test Toll');
+    s = apply(s, { type: 'card:move', by: 0, card: toll, toZone: 'hand' } as Action);
+    const hand = ids(s, 0, 'hand').length;
+    s = settle(s);
+    expect(ids(s, 0, 'hand').length).toBe(hand);
+    // And with it there, it is sacrificed and the card is drawn.
+    let t = advanceTo(arena({ decks: { 0: 'd1460', 1: 'd1460' }, deckSpecs: { d1460: deck.deck },
+      battlefield: { 0: ['Test Toll'], 1: [] }, turn: 3, firstSeat: 0 }), 'upkeep');
+    const before = ids(t, 0, 'hand').length;
+    t = settle(t);
+    expect(namesIn(t, 0, 'graveyard')).toContain('Test Toll');
+    expect(ids(t, 0, 'hand').length).toBe(before + 1);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

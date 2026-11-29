@@ -1557,13 +1557,18 @@ export type TriggerEvent =
    */
   | {
       readonly kind: 'state';
-      /** Required on a trigger; the raised event carries none. */
+      /** Required on a trigger (or `noCounter`); the raised event carries none. */
       readonly none?: {
         readonly whose: 'you' | 'any';
         readonly type?: string;
         readonly subtype?: string;
         readonly other?: true;
       };
+      /**
+       * "When Dark Depths has no ice counters on it" (D1460, Afiya Grove's +1/+1): the watcher itself
+       * has none of this kind of counter.
+       */
+      readonly noCounter?: string;
     }
   /** `amount` set by the engine (D785): how much was gained, for "that much". */
   | { readonly kind: 'life-gained'; readonly by?: 'you' | 'opponent' | 'any'; readonly amount?: number }

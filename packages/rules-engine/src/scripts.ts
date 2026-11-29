@@ -17933,6 +17933,57 @@ function selfEffect(
     };
   }
 
+  /*
+    "~ becomes a copy of target land, except it has this ability" (D1460, Thespian's Stage). The
+    permanent takes the target's copiable values (CR 707.2) and keeps the ability that did it, as
+    a line on the copy. The line is the card's own printed one, read off its definition as it
+    resolves, with its name made "this permanent" so it still names the copy once the copy has
+    another name. Its counters stay: a copy of Dark Depths has none of its ice.
+  */
+  const becomes = new RegExp(`^(?:${self}) becomes a copy of (target .+?), except it has this ability$`, 'i').exec(text);
+  if (becomes !== null && where === 'battlefield') {
+    const spec = targetSpecFrom(becomes[1]!, false);
+    if (spec !== null && pointsAtAPermanent(spec)) {
+      return {
+        targets: [spec],
+        effect: (c) => {
+          const target = firstCardTarget(c);
+          const inst = c.state.instances[c.source];
+          if (target === null || inst?.zone !== 'battlefield' || c.state.instances[target]?.zone !== 'battlefield') return c.state;
+          const def = c.state.cardDefs[inst.defKey];
+          const line = (def?.oracleText ?? '').split('\n')
+            .find((l) => /becomes a copy of target .+, except it has this ability/i.test(l));
+          if (def === undefined || line === undefined) return c.state;
+          const own = line.split(def.name).join('this permanent');
+          return becomeCopyOf(c.state, c.source, target, () => ({
+            as: `copy-keeps-${own.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60)}`,
+            extraText: own,
+          }));
+        },
+      };
+    }
+  }
+  /*
+    "Sacrifice it. If you do, create Marit Lage, …" (D1460, Dark Depths; Marit Lage's Slumber, the
+    "sacrifice ~. If you do" upkeeps). The normaliser holds the two sentences together. "If you do"
+    is that the sacrifice happened: the card was still where the ability expects it. The second half
+    asks nothing and aims at nothing, so it can only follow the sacrifice.
+  */
+  const eatsItselfThen = new RegExp(`^sacrifice (?:(${self})|it|this (?:creature|land|artifact|enchantment|permanent)); if you do, (.+)$`, 'i').exec(text);
+  if (eatsItselfThen !== null && where !== null) {
+    const named = eatsItselfThen[1];
+    const yText = eatsItselfThen[2]!.trim();
+    const then = readEffect(`${yText.charAt(0).toUpperCase()}${yText.slice(1)}`, name, where);
+    if (then !== null && (then.targets ?? []).length === 0 && (then.decisions ?? []).length === 0 && then.beforeDecisions === undefined) {
+      return {
+        effect: (c) => {
+          const id = itMeans(named, c);
+          if (c.state.instances[id]?.zone !== where) return c.state;
+          return then.effect({ ...c, state: sacrifice(c.state, [id]) });
+        },
+      };
+    }
+  }
   const eatsItself = new RegExp(`^sacrifice (?:(${self})|it)$`, 'i').exec(text);
   if (eatsItself !== null && where !== null) {
     const named = eatsItself[1];
@@ -22745,6 +22796,15 @@ const TRIGGER_SHAPES: readonly ({
       }];
     },
   },
+  /*
+    And the watcher's own counters (D1460): "When Dark Depths has no ice counters on it, sacrifice
+    it. …", Afiya Grove's "When ~ has no +1/+1 counters on it, sacrifice it". A sacrifice after it,
+    for the reason above.
+  */
+  {
+    prologue: (self) => new RegExp(`^When (?:${self}) has no (?<kind>\\+1/\\+1|[a-z]+) counters on it, (?<clause>sacrifice .+)$`, 'i'),
+    from: (matched) => [{ kind: 'state' as const, noCounter: matched.groups!.kind!.toLowerCase() }],
+  },
   {
     prologue: () => /^When (?:there are no (?<a>creatures|lands) on the battlefield|no (?<b>creatures) are on the battlefield), (?<clause>sacrifice .+)$/,
     from: (matched) => [{
@@ -23489,6 +23549,22 @@ function tokenFrom(
     "… creature token named Kobolds of Kher Keep" (D832): the token's own name, printed last, after
     any keywords. Taken off the end first; the token is then named it rather than its subtype.
   */
+  /*
+    "Create Marit Lage, a legendary 20/20 black Avatar creature token with flying and indestructible"
+    (D1460): a named legendary token, printed name first. Read as the same token with that name and
+    the supertype, so the legend rule applies to it (CR 704.5j). About forty legal lines: Ragavan,
+    Boo, Mowu, Guenhwyvar, Avacyn, Marit Lage.
+  */
+  // Case-sensitive so the name keeps its capital; only the verb may be either.
+  const legend = /^[Cc]reate ([A-Z][\w'\u2019 -]*?), a legendary (\d+\/\d+ .+? creature token(?: with .+)?)$/.exec(body.trim());
+  if (legend !== null) {
+    const plainToken = tokenFrom(`create a ${legend[2]!}`, granted);
+    if (plainToken === null) return null;
+    return {
+      token: { ...plainToken.token, name: legend[1]!.trim(), typeLine: `Legendary ${plainToken.token.typeLine}` },
+      printed: 'a',
+    };
+  }
   const namedAs = / named ([A-Z][\w' ,-]*?)\.?$/.exec(body.trim());
   const unnamed = namedAs === null ? body.trim() : body.trim().slice(0, namedAs.index);
   const made = /^create ([\w]+) (\d+)\/(\d+) (.+?) creature tokens?(?: with (.+))?$/i
@@ -34119,6 +34195,9 @@ function clausesOf(line: string): readonly string[] {
     // D1441: "If this is the second time this ability has resolved this turn, …", and the ladder's
     // "If it's the third time, …", held to the sentence before them as one clause.
     .replace(/\.\s+((?:Then )?[Ii]f (?:this is|it's) the (?:first|second|third) time(?: this ability has resolved this turn)?,[^.;]*)/g, '\u0007$1')
+    // Dark Depths (D1460): a sacrifice of the card itself and what follows only if it happened. Not
+    // "you may sacrifice", which the optional reader takes whole, and not "a creature".
+    .replace(/(?<!may )(\bsacrifice (?:it|this (?:creature|land|artifact|enchantment|permanent)|[A-Z][^.;]*?))\.\s+If you do, /g, '$1\u0007if you do, ')
     .replace(/\.\s+(Then [^.;]*? if this is the (?:first|second|third) time this ability has resolved this turn)/g, '\u0007$1')
     // Settle the Wreckage (D1433): the search counts what the exile took. Its ", then shuffle" is
     // absorbed here, because the search shuffles as it ends (see the bare `shuffle` clause).
