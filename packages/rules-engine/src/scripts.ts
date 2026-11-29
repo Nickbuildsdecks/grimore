@@ -14166,24 +14166,43 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
       spellFlags: { makesMana: true },
     };
   }
-  if (/^add one mana of any colou?r$/i.test(text)) {
+  /*
+    "Add one mana of any color", and (D1466) "Add two mana in any combination of colors" (Manamorphose,
+    Cosmic Crucible) and "Add two mana of any one color" (Traitorous Greed): one colour question for
+    each mana that may differ, asked as the effect resolves. Up to five, the most the pool prints.
+  */
+  const manaOfAny = /^add (one|two|three|four|five) mana (of any colou?r|of any one colou?r|in any combination of colou?rs)$/i.exec(text);
+  if (manaOfAny !== null) {
+    const n = WORD_NUMBERS[manaOfAny[1]!.toLowerCase()]!;
+    const kind = manaOfAny[2]!.toLowerCase();
+    // "Two mana of any color" and "one mana of any one color" are not printed shapes.
+    if (n > 1 ? /^of any colou?r$/.test(kind) : /one colou?r$/.test(kind)) return null;
+    const questions = /combination/.test(kind) ? n : 1;
+    const each = questions === 1 ? n : 1;
     const words: Readonly<Record<string, ManaType>> = { White: 'W', Blue: 'U', Black: 'B', Red: 'R', Green: 'G' };
+    const ask = (index: number) => ({
+      who: 'controller' as const,
+      prompt: questions === 1 ? `Add ${manaOfAny[1]!.toLowerCase()} mana of which color?` : `Add mana ${index + 1} of ${questions}: which color?`,
+      options: Object.keys(words),
+      best: (state: GameState, chooser: SeatIndex) => {
+        const pips: Record<string, number> = {};
+        for (const id of listAt(state, zoneKey(chooser, 'hand'))) {
+          const cost = state.cardDefs[state.instances[id]?.defKey ?? '']?.manaCost ?? '';
+          for (const m of cost.matchAll(/\{([WUBRG])\}/g)) pips[m[1]!] = (pips[m[1]!] ?? 0) + 1;
+        }
+        const top = Object.entries(words).sort((a, b) => (pips[b[1]] ?? 0) - (pips[a[1]] ?? 0))[0];
+        return top === undefined || (pips[top[1]] ?? 0) === 0 ? undefined : top[0];
+      },
+    });
     return {
-      decisions: [{
-        who: 'controller', prompt: 'Add one mana of which color?', options: Object.keys(words),
-        best: (state, chooser) => {
-          const pips: Record<string, number> = {};
-          for (const id of listAt(state, zoneKey(chooser, 'hand'))) {
-            const cost = state.cardDefs[state.instances[id]?.defKey ?? '']?.manaCost ?? '';
-            for (const m of cost.matchAll(/\{([WUBRG])\}/g)) pips[m[1]!] = (pips[m[1]!] ?? 0) + 1;
-          }
-          const top = Object.entries(words).sort((a, b) => (pips[b[1]] ?? 0) - (pips[a[1]] ?? 0))[0];
-          return top === undefined || (pips[top[1]] ?? 0) === 0 ? undefined : top[0];
-        },
-      }],
+      decisions: Array.from({ length: questions }, (_, index) => ask(index)),
       effect: (c) => {
-        const colour = words[chosenOption(c) ?? ''];
-        return colour === undefined ? c.state : addToPool(c.state, c.controller, colour as Parameters<typeof addToPool>[2], 1);
+        let state = c.state;
+        for (let index = 0; index < questions; index++) {
+          const colour = words[chosenOption(c, index) ?? ''];
+          if (colour !== undefined) state = addToPool(state, c.controller, colour as Parameters<typeof addToPool>[2], each);
+        }
+        return state;
       },
     };
   }

@@ -92,7 +92,7 @@ import { dealDamage, drawLater, freezeNextUntap, gainLife, opponentsOf } from '.
 import { scriptForCard } from './derive.js';
 import type { AbilityDef, CardScript, SpendRestriction } from './scriptTypes.js';
 import { spendBan, spendRestriction } from './spending.js';
-import type { ManaType } from './mana.js';
+import type { Color, ManaType } from './mana.js';
 
 /**
  * A card row as the importer writes it, loosely typed because it crosses a database boundary.
@@ -1138,12 +1138,30 @@ function manaCount(phrase: string, name: string): NonNullable<AbilityDef['produc
     const key = counters[1]!.toLowerCase();
     return (state, source) => state.instances[source]?.counters[key] ?? 0;
   }
-  const board = /^(creature|artifact|land|enchantment|[A-Z][A-Za-z'-]*) (you control|on the battlefield)$/.exec(phrase);
+  /*
+    "Add {B} for each black creature card in your graveyard" (D1466, Crypt of Agadeem): the cards in
+    the controller's graveyard, of the colour named if one is.
+  */
+  const buried = /^(?:(white|blue|black|red|green) )?creature card in your graveyard$/i.exec(phrase);
+  if (buried !== null) {
+    const LETTER: Readonly<Record<string, Color>> = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
+    const colour = buried[1] === undefined ? undefined : LETTER[buried[1].toLowerCase()];
+    return (state, _source, controller) => (state.zones?.[zoneKey(controller, 'graveyard')] ?? []).filter((id) => {
+      const inst = state.instances[id];
+      if (inst === undefined) return false;
+      const ch = characteristicsOf(state, inst);
+      return hasType(ch.typeLine, 'creature') && (colour === undefined || ch.colors.includes(colour));
+    }).length;
+  }
+  // "For each basic Swamp you control" (D1466, Cabal Stronghold): the land type and the supertype.
+  const board = /^(basic )?(creature|artifact|land|enchantment|[A-Z][A-Za-z'-]*) (you control|on the battlefield)$/.exec(phrase);
   if (board === null) return null;
-  const word = board[1]!;
+  const basic = board[1] !== undefined;
+  const word = board[2]!;
   const typed = /^[a-z]/.test(word);
   if (!typed && !isCreatureType(word) && !/^(Plains|Island|Swamp|Mountain|Forest|Food|Clue|Treasure|Gate|Locus)$/.test(word)) return null;
-  const yours = board[2] === 'you control';
+  if (basic && !/^(Plains|Island|Swamp|Mountain|Forest|land)$/.test(word)) return null;
+  const yours = board[3] === 'you control';
   return (state, _source, controller) => {
     let n = 0;
     for (const seat of state.seats) {
@@ -1152,6 +1170,7 @@ function manaCount(phrase: string, name: string): NonNullable<AbilityDef['produc
         const inst = state.instances[id];
         if (inst === undefined) continue;
         const line = characteristicsOf(state, inst).typeLine;
+        if (basic && !line.supertypes.some((t) => t.toLowerCase() === 'basic')) continue;
         if (typed ? hasType(line, word) : hasSubtype(line, word)) n += 1;
       }
     }

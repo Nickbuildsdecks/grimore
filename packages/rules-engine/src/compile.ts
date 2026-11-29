@@ -1549,6 +1549,19 @@ function compileSingle(row: CardDataRow): Compilation {
     const fragment = lineScriptFor(line, def.name);
     if (fragment === null) { unread.push({ line, why: reasonFor(line) }); continue; }
     /*
+      An activated ability that adds mana is a mana ability (CR 605.1a): it does not use the stack
+      and may be activated while a spell is being paid for. So a line "<cost>: Add …" read by the
+      general reader, as an ability with an effect and no \`produces\`, would use the stack and could
+      not pay for the spell it was activated for (D1466, Cascading Cataracts' "Add five mana in any
+      combination of colors"). It is refused, as D497 refuses "{T}: Add …". A loyalty ability is
+      not a mana ability, and its cost ("+2:") has no mana symbol, so the pattern leaves it alone.
+    */
+    if (/^[^:"]*\{[^}]+\}[^:"]*:\s*Add\b/i.test(line.trim())
+      && (fragment.abilities ?? []).some((ability) => ability.produces === undefined)) {
+      unread.push({ line, why: 'no-reader' });
+      continue;
+    }
+    /*
       "The chosen type" on a card that never chose one (D641) — Chromatic Armor chooses with an
       activated ability, a Changeling lord chooses nothing — would install an anthem for no type and
       look read. Refused, so the line stays visible as unread.

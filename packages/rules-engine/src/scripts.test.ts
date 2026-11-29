@@ -41,6 +41,8 @@ import {
 import { CARD_SCRIPTS, PEST_TOKEN, ROLE_TOKENS, TREASURE_TOKEN, soleTargetSpecOf } from './scripts.js';
 import { createAttachedToken } from './effects.js';
 import { maxHandSize } from './automation.js';
+import { producedBy, type AbilityDef } from './scriptTypes.js';
+import { zoneKey } from './cards.js';
 
 /**
  * `customDeck`, built on first use rather than as the file is collected (D1227).
@@ -44283,8 +44285,8 @@ describe('"for each black creature card in your graveyard": Crypt of Agadeem (D3
     } as never), 'precombat-main');
     s = { ...s, pools: { ...s.pools, '0': { W: 0, U: 0, B: 0, R: 0, G: 0, C: 2 } } };
     const crypt = find(s, 0, 'battlefield', 'Test Crypt');
-    // Read as Cabal Coffers is, an ability that resolves.
-    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: crypt, abilityIndex: 1 })));
+    // A mana ability, as Cabal Coffers is (D1466, CR 605.1a): no stack, the mana in the pool at once.
+    s = apply(s, { type: 'auto:activate', by: 0, card: crypt, abilityIndex: 1 });
     expect(s.pools['0']!.B).toBe(2);
   });
 });
@@ -56866,6 +56868,84 @@ describe('the new cards against each other, against their rulings (D1465)', () =
     const s = cast(s0, 'Test Sidisi', [], undefined, 'Test Bear');
     expect(namesIn(s, 0, 'exile')).toContain('Test Bear');
     expect(ids(s, 0, 'hand').length).toBe(hand);
+  });
+});
+
+describe('mana in any combination of colors; a mana ability is never a stack ability (D1466)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const MORPHOSE = row('Test Morphose', 'Instant', 'Add two mana in any combination of colors.\nDraw a card.', { colors: ['R', 'G'] });
+  const GREED = row('Test Greed', 'Sorcery', 'Add two mana of any one color.', { colors: ['R'] });
+  const CRUCIBLE = row('Test Crucible', 'Artifact', 'At the beginning of your first main phase, add four mana in any combination of colors.');
+  const STRONGHOLD = row('Test Stronghold', 'Land', '{T}: Add {C}.\n{3}, {T}: Add {B} for each basic Swamp you control.');
+  const CRYPT = row('Test Crypt', 'Land', '{T}: Add {C}.\n{2}, {T}: Add {B} for each black creature card in your graveyard.');
+  const BOG = row('Test Bog', 'Land — Swamp', '({T}: Add {B}.)');
+  const SHADE = row('Test Shade', 'Creature — Shade', '', { colors: ['B'], power: '1', toughness: '1' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [MORPHOSE, GREED, CRUCIBLE, STRONGHOLD, CRYPT, BOG, SHADE, BEAR];
+  const deck = customDeck({ id: 'd1466', name: 'Any combination', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 36 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], hand: readonly string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd1466', 1: 'd1466' }, deckSpecs: { d1466: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: [...mine], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  /** Resolve everything, naming the colours in `colours`, in order. */
+  const settle = (s0: GameState, colours: readonly string[]): GameState => {
+    let s = s0;
+    let next = 0;
+    for (let i = 0; i < 40 && (s.stackOrder.length > 0 || s.pendingDecision !== null); i++) {
+      if (s.pendingDecision !== null) s = apply(s, { type: 'auto:decide', by: s.pendingDecision.seat, cards: [], option: colours[next++] } as Action);
+      else s = passBoth(s);
+    }
+    return s;
+  };
+  const ability = (card: typeof ROWS[number], index: number) => (compileCard(card as never) as unknown as { script: { abilities: AbilityDef[] } }).script.abilities[index]!;
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('"two mana in any combination of colors": a question for each, and a card drawn', () => {
+    const s0 = board([], ['Test Morphose']);
+    const hand = ids(s0, 0, 'hand').length;
+    const s = settle(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Morphose') } as Action), ['Red', 'Green']);
+    expect(s.pools['0']).toMatchObject({ R: 1, G: 1 });
+    expect(ids(s, 0, 'hand').length).toBe(hand);
+  });
+
+  it('"two mana of any one color": one question, two of it', () => {
+    const s0 = board([], ['Test Greed']);
+    const s = settle(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Greed') } as Action), ['Blue']);
+    expect(s.pools['0']).toMatchObject({ U: 2 });
+  });
+
+  it('a trigger adding four in any combination asks four times', () => {
+    const read = compileCard(CRUCIBLE as never) as unknown as { script: { triggers: { decisions?: unknown[] }[] } };
+    expect(read.script.triggers[0]!.decisions).toHaveLength(4);
+  });
+
+  it('"{5}, {T}: Add five mana in any combination" is not read as an ability that uses the stack', () => {
+    const read = compileCard(row('Test Cataracts', 'Land', '{5}, {T}: Add five mana in any combination of colors.') as never);
+    expect(read.ok && read.unread.map((u) => u.line)).toEqual(['{5}, {T}: Add five mana in any combination of colors.']);
+    // A loyalty ability is not a mana ability (CR 605.1a), so it may use the stack.
+    const walker = compileCard(row('Test Walker', 'Legendary Planeswalker — Test', '+2: Add two mana in any combination of colors.', { loyalty: '3' }) as never);
+    expect(walker.ok && walker.unread).toEqual([]);
+  });
+
+  it('Cabal Stronghold counts basic Swamps only, as a mana ability', () => {
+    const s = board(['Test Stronghold', 'Swamp', 'Swamp', 'Test Bog']);
+    const mana = ability(STRONGHOLD, 1);
+    expect(mana.produces).toBeDefined();
+    expect(producedBy(s, mana, find(s, 0, 'battlefield', 'Test Stronghold'), 0)).toEqual(['B', 'B']);
+  });
+
+  it('Crypt of Agadeem counts black creature cards in my graveyard', () => {
+    let s = board(['Test Crypt']);
+    const graveyard = zoneKey(0, 'graveyard');
+    const extra = ids(s, 0, 'library').filter((id) => ['Test Shade', 'Test Bear'].includes(nameOf(s, id))).slice(0, 4);
+    for (const id of extra) s = { ...s, instances: { ...s.instances, [id]: { ...s.instances[id]!, zone: 'graveyard' } }, zones: { ...s.zones, [zoneKey(0, 'library')]: s.zones[zoneKey(0, 'library')]!.filter((x) => x !== id), [graveyard]: [...(s.zones[graveyard] ?? []), id] } };
+    const shades = extra.filter((id) => nameOf(s, id) === 'Test Shade').length;
+    expect(producedBy(s, ability(CRYPT, 1), find(s, 0, 'battlefield', 'Test Crypt'), 0)).toHaveLength(shades);
+    expect(shades).toBeGreaterThan(0);
   });
 });
 
