@@ -7250,6 +7250,29 @@ function resolveObject(
       }
       // Edgar's "that artifact enters tapped" (D1289): it arrives tapped.
       if (object.yardTapped === true) next = withInstance(next, inst.id, { tapped: true });
+      /*
+        Sneak's "enters tapped and attacking" (D1482): the attack the returned creature was making,
+        joined by a creature (CR 506.3a: never declared, so no attack trigger). Not a creature, and
+        it only arrives tapped.
+      */
+      if (object.enteringAttack !== undefined) {
+        next = withInstance(next, inst.id, { tapped: true });
+        const arrived = next.instances[inst.id];
+        if (arrived !== undefined && characteristicsOf(next, arrived).isCreature) {
+          next = {
+            ...next,
+            combat: {
+              ...next.combat,
+              attacks: [...next.combat.attacks, {
+                attacker: inst.id, defender: object.enteringAttack.defender,
+                ...(object.enteringAttack.planeswalker === undefined ? {} : { planeswalker: object.enteringAttack.planeswalker }),
+                blockers: [],
+                ...(arrived.objectSeq === undefined ? {} : { attackerSeq: arrived.objectSeq }),
+              }],
+            },
+          };
+        }
+      }
       // Overflow Submatrix's "enters with a finality counter on it" (D1289).
       if (object.yardFinality === true) next = addCounters(next, inst.id, 'finality', 1);
       /*

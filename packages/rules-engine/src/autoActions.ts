@@ -465,7 +465,9 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     card without paying its mana cost" is itself the permission to cast a sorcery there, and a
     check that refused it would make the keyword do nothing for most of the cards it can hit.
   */
-  if (!instantSpeed && !offered && !atSorcerySpeed(state, action.by)) {
+  // Sneak (D1482) is its own window, checked with the rest of the alternative cost below.
+  const sneaking = action.altCast === true && script?.altCost?.sneak === true;
+  if (!instantSpeed && !offered && !sneaking && !atSorcerySpeed(state, action.by)) {
     throw new EngineError('RULE_NOT_APPLICABLE', `${characteristics.name} can only be cast in your main phase with an empty stack`);
   }
   // A permanent's casting limit (D788), asked where the cast is offered as well.
@@ -1198,6 +1200,22 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     if (lands === null) throw new EngineError('RULE_NOT_APPLICABLE', `you do not control enough ${script.altCost.lands.basic === true ? 'basic land' : script.altCost.lands.subtype}s`);
     next = script.altCost.lands.how === 'return' ? moveToHand(next, lands) : sacrifice(next, lands);
   }
+  // And web-slinging's tapped creature back to its owner's hand (D1481), as the cost is paid.
+  // Sneak's unblocked attacker the same way (D1482), its attack kept for the spell to join.
+  let sneakAttack: { defender: SeatIndex; planeswalker?: string } | undefined;
+  if (altCast && script?.altCost?.returns !== undefined) {
+    const returned = bouncePlan(next, action.by, script.altCost.returns, inst.id);
+    if (returned === null) {
+      throw new EngineError('RULE_NOT_APPLICABLE', script.altCost.sneak === true
+        ? 'you control no unblocked attacker to return' : 'you control no tapped creature to return');
+    }
+    if (script.altCost.sneak === true) {
+      const attack = next.combat.attacks.find((a) => a.attacker === returned[0]);
+      if (attack !== undefined) sneakAttack = { defender: attack.defender, ...(attack.planeswalker === undefined ? {} : { planeswalker: attack.planeswalker }) };
+      for (const id of returned) next = removeFromCombat(next, id);
+    }
+    next = moveToHand(next, returned);
+  }
   if (pitchedForCost !== null) {
     const card = requireInstance(next, pitchedForCost);
     next = relocate(next, card, 'exile', card.owner, 'bottom');
@@ -1355,7 +1373,8 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     left. Delve is in the same string for the same reason — a Gurmag Angler cast for {B} looks
     like a misprint until the stack says where the other six mana went.
   */
-  const escapedText = escape ? ` (escaped, ${escaping?.exile ?? 0} cards)` : '';
+  // Mayhem (D1480) is escape's machinery under its own name, and exiles nothing.
+  const escapedText = !escape ? '' : escaping?.mayhem === true ? ' (mayhem)' : ` (escaped, ${escaping?.exile ?? 0} cards)`;
   const delveText = delved.length > 0 ? ` (delved ${delved.length})` : '';
   // And foretell, for the fourth time and the same reason: a spell coming out of exile for a
   // cheaper cost is a spell the player deciding whether to answer it should be able to read as one.
@@ -1411,6 +1430,8 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     ...(awakenOn === undefined ? {} : { awakenOn }),
     // And whether a sorcery could have been cast just now (D727), for Necromancy's cleanup sacrifice.
     ...(atSorcerySpeed(state, action.by) ? {} : { castOutsideSorceryTiming: true as const }),
+    // A sneak cast's attack to join (D1482), when it resolves into a permanent.
+    ...(sneakAttack === undefined ? {} : { enteringAttack: sneakAttack }),
     ...(action.x === undefined ? {} : { x: action.x }),
     /*
       "This spell can't be countered", settled now rather than when something tries to counter it.

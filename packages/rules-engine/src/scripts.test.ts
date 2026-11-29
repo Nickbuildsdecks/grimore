@@ -57883,6 +57883,175 @@ describe('the new cards against each other: five rulings (D1479)', () => {
   });
 });
 
+describe('mayhem: cast from the graveyard the turn it was discarded (D1480)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const BOLT = row('Test Bolt', 'Instant', 'Test Bolt deals 4 damage to target creature.\nMayhem {1}{R} (You may cast this card from your graveyard for {1}{R} if you discarded it this turn. Timing rules still apply.)', { mana_cost: '{2}{R}', cmc: 3, colors: ['R'] });
+  const GOBLINS = row('Test Goblinoids', 'Creature — Goblin', 'Haste\nMayhem {2}{R} (You may cast this card from your graveyard for {2}{R} if you discarded it this turn. Timing rules still apply.)', { mana_cost: '{4}{R}', cmc: 5, colors: ['R'], power: '5', toughness: '4' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [BOLT, GOBLINS, BEAR];
+  const deck = customDeck({ id: 'd1480', name: 'Mayhem', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 51 }], data: ROWS as never[] });
+  const board = (hand: string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1480', 1: 'd1480' }, deckSpecs: { d1480: deck.deck }, hands: { 0: hand },
+    battlefield: { 0: ['Mountain', 'Mountain', 'Mountain'], 1: ['Test Bear'] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const discard = (s: GameState, name: string) => relocate(s, s.instances[find(s, 0, 'hand', name)]!, 'graveyard', 0, 'top');
+  const offeredFromYard = (s: GameState, name: string) => legalActions(s, 0 as SeatIndex).plays
+    .some((p) => p.kind === 'cast' && p.name === name && (p as { escape?: boolean }).escape === true);
+
+  it('reads whole, as an escape that exiles nothing and asks for a discard', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    expect((compileCard(BOLT as never) as unknown as { script: { escape: unknown } }).script.escape).toEqual({ cost: '{1}{R}', exile: 0, mayhem: true });
+  });
+
+  it('discarded this turn: cast for {1}{R}, the Bear dies, and the card goes back to the graveyard', () => {
+    const s0 = discard(board(['Test Bolt']), 'Test Bolt');
+    expect(offeredFromYard(s0, 'Test Bolt')).toBe(true);
+    const bear = find(s0, 1, 'battlefield', 'Test Bear');
+    const s = drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'graveyard', 'Test Bolt'), escape: true, targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    expect(s.instances[bear]!.zone).toBe('graveyard');
+    expect(namesIn(s, 0, 'graveyard')).toContain('Test Bolt');
+    expect(namesIn(s, 0, 'exile')).not.toContain('Test Bolt');
+    expect(ids(s, 0, 'battlefield').filter((id) => s.instances[id]!.tapped)).toHaveLength(2);
+  });
+
+  it('put into the graveyard some other way: not offered', () => {
+    let s = board([]);
+    const top = ids(s, 0, 'library').find((id) => nameOf(s, id) === 'Test Bolt')!;
+    s = relocate(s, s.instances[top]!, 'graveyard', 0, 'top');
+    expect(offeredFromYard(s, 'Test Bolt')).toBe(false);
+  });
+
+  it('discarded on an earlier turn: not offered', () => {
+    let s = discard(board(['Test Bolt']), 'Test Bolt');
+    s = nextTurn(nextTurn(s));
+    expect(offeredFromYard(s, 'Test Bolt')).toBe(false);
+  });
+
+  it('a creature with mayhem enters from the graveyard and stays a creature on the battlefield', () => {
+    const s0 = discard(board(['Test Goblinoids']), 'Test Goblinoids');
+    expect(offeredFromYard(s0, 'Test Goblinoids')).toBe(true);
+    const s = drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'graveyard', 'Test Goblinoids'), escape: true, targets: [] } as Action)), 20);
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test Goblinoids');
+  });
+});
+
+describe('web-slinging: cheaper, returning a tapped creature (D1481)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const SENSE = row('Test Sense', 'Instant', 'Web-slinging {U} (You may cast this spell for {U} if you also return a tapped creature you control to its owner\'s hand.)\nDraw two cards.', { mana_cost: '{3}{U}', cmc: 4, colors: ['U'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [SENSE, BEAR];
+  const deck = customDeck({ id: 'd1481', name: 'Web-slinging', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 54 }], data: ROWS as never[] });
+  const board = (bearTapped: boolean): GameState => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd1481', 1: 'd1481' }, deckSpecs: { d1481: deck.deck }, hands: { 0: ['Test Sense'] },
+      battlefield: { 0: ['Test Bear', 'Island'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    return bearTapped ? { ...s, instances: { ...s.instances, [bear]: { ...s.instances[bear]!, tapped: true } } } : s;
+  };
+  const altOffered = (s: GameState) => legalActions(s, 0 as SeatIndex).plays
+    .some((p) => p.kind === 'cast' && p.name === 'Test Sense' && (p as { altCast?: boolean }).altCast === true);
+
+  it('reads whole, as an alternative cost that returns a tapped creature', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    expect((compileCard(SENSE as never) as unknown as { script: { altCost: unknown } }).script.altCost).toEqual({ mana: '{U}', returns: { count: 1, kind: 'creature', tapped: true } });
+  });
+
+  it('with a tapped creature: cast for {U}, the creature back in hand, two cards drawn', () => {
+    const s0 = board(true);
+    expect(altOffered(s0)).toBe(true);
+    const hand = ids(s0, 0, 'hand').length;
+    const s = drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Sense'), altCast: true, targets: [] } as Action)), 20);
+    expect(namesIn(s, 0, 'hand')).toContain('Test Bear');
+    expect(namesIn(s, 0, 'battlefield')).not.toContain('Test Bear');
+    // The Sense left, the Bear came back, two cards were drawn.
+    expect(ids(s, 0, 'hand').length).toBe(hand - 1 + 1 + 2);
+  });
+
+  it('with the creature untapped: not offered, and refused if asked', () => {
+    const s0 = board(false);
+    expect(altOffered(s0)).toBe(false);
+    expect(refusal(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Sense'), altCast: true, targets: [] } as Action)).not.toBeNull();
+  });
+});
+
+describe('sneak: an unblocked attacker traded for a spell in the declare blockers step (D1482)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const NINJA = row('Test Ninja', 'Creature — Human Ninja', 'Sneak {B} (You may cast this spell for {B} if you also return an unblocked attacker you control to hand during the declare blockers step. It enters tapped and attacking.)', { mana_cost: '{3}{B}', cmc: 4, colors: ['B'], power: '3', toughness: '3' });
+  const TECHNIQUE = row('Test Technique', 'Instant', 'Sneak {U} (You may cast this spell for {U} if you also return an unblocked attacker you control to hand during the declare blockers step.)\nDraw two cards.', { mana_cost: '{2}{U}', cmc: 3, colors: ['U'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const WALL = row('Test Wall', 'Creature — Wall', 'Defender', { colors: ['W'], power: '0', toughness: '4' });
+  const ROWS = [NINJA, TECHNIQUE, BEAR, WALL];
+  const deck = customDeck({ id: 'd1482', name: 'Sneak', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 24 }, { name: 'Island', count: 24 }], data: ROWS as never[] });
+  const start = (theirs: string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1482', 1: 'd1482' }, deckSpecs: { d1482: deck.deck }, hands: { 0: ['Test Ninja', 'Test Technique'] },
+    // Enough for the printed {3}{B} too, so only the timing can keep the printed cast from being offered.
+    battlefield: { 0: ['Test Bear', 'Swamp', 'Swamp', 'Swamp', 'Swamp', 'Island'], 1: theirs }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  /** To my declare blockers step, the Bear attacking seat 1 and blocked by the Wall or not. */
+  const toBlockers = (blocked: boolean): GameState => {
+    let s = advanceTo(start(['Test Wall']), 'declare-attackers');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = passBoth(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: bear, defender: 1 }] }));
+    const wall = find(s, 1, 'battlefield', 'Test Wall');
+    return apply(s, { type: 'auto:block', by: 1, blocks: blocked ? [{ blocker: wall, attacker: bear }] : [] } as Action);
+  };
+  const rows = (s: GameState, name: string) => legalActions(s, 0 as SeatIndex).plays.filter((p) => p.kind === 'cast' && p.name === name);
+  const sneakRow = (s: GameState, name: string) => rows(s, name).some((p) => (p as { altCast?: boolean }).altCast === true);
+
+  it('reads whole, as an alternative cost in the declare blockers step', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    expect((compileCard(NINJA as never) as unknown as { script: { altCost: unknown } }).script.altCost)
+      .toEqual({ mana: '{B}', returns: { count: 1, kind: 'creature', unblockedAttacker: true }, sneak: true });
+  });
+
+  it('not in the main phase', () => {
+    expect(sneakRow(start([]), 'Test Ninja')).toBe(false);
+    expect(sneakRow(start([]), 'Test Technique')).toBe(false);
+  });
+
+  it('with the Bear unblocked: only the sneak cast of the creature, which enters tapped and attacking', () => {
+    let s = toBlockers(false);
+    expect(s.step).toBe('declare-blockers');
+    expect(rows(s, 'Test Ninja').length).toBe(1);
+    expect(sneakRow(s, 'Test Ninja')).toBe(true);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Ninja'), altCast: true, targets: [] } as Action);
+    expect(namesIn(s, 0, 'hand')).toContain('Test Bear');
+    s = passBoth(s);
+    const ninja = find(s, 0, 'battlefield', 'Test Ninja');
+    expect(s.instances[ninja]!.tapped).toBe(true);
+    expect(s.combat.attacks.find((a) => a.attacker === ninja)?.defender).toBe(1);
+    for (let i = 0; i < 6 && s.step !== 'postcombat-main'; i++) s = passBoth(s);
+    expect(life(s, 1)).toBe(17);
+  });
+
+  it('after the declare blockers step: no sneak, though the Bear is still unblocked', () => {
+    let s = toBlockers(false);
+    s = passBoth(s);
+    expect(s.step).not.toBe('declare-blockers');
+    expect(s.combat.attacks.some((a) => nameOf(s, a.attacker) === 'Test Bear')).toBe(true);
+    expect(sneakRow(s, 'Test Technique')).toBe(false);
+  });
+
+  it('with the Bear blocked: no sneak', () => {
+    const s = toBlockers(true);
+    expect(sneakRow(s, 'Test Ninja')).toBe(false);
+    expect(sneakRow(s, 'Test Technique')).toBe(false);
+  });
+
+  it('an instant: offered both ways, and the sneak cast returns the Bear and draws two', () => {
+    let s = toBlockers(false);
+    expect(sneakRow(s, 'Test Technique')).toBe(true);
+    const hand = ids(s, 0, 'hand').length;
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Technique'), altCast: true, targets: [] } as Action)), 4);
+    expect(namesIn(s, 0, 'hand')).toContain('Test Bear');
+    expect(ids(s, 0, 'hand').length).toBe(hand - 1 + 1 + 2);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

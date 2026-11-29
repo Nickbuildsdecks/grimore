@@ -776,9 +776,16 @@ export function landCostPlan(
 
 export function altCostOpen(
   state: GameState, seat: SeatIndex,
-  alt: { readonly life?: number; readonly ifControl?: string; readonly lands?: { readonly count: number; readonly subtype: string; readonly basic?: true } },
+  alt: {
+    readonly life?: number; readonly ifControl?: string; readonly lands?: { readonly count: number; readonly subtype: string; readonly basic?: true };
+    readonly returns?: NonNullable<AbilityCost['returnToHand']>; readonly sneak?: true;
+  },
 ): boolean {
+  // Sneak (D1482): the caster's own declare blockers step only.
+  if (alt.sneak === true && (state.step !== 'declare-blockers' || state.activeSeat !== seat)) return false;
   if (alt.lands !== undefined && landCostPlan(state, seat, alt.lands) === null) return false;
+  // Web-slinging (D1481): a tapped creature there to return.
+  if (alt.returns !== undefined && bouncePlan(state, seat, alt.returns, '') === null) return false;
   if (alt.ifControl !== undefined && !listAt(state, zoneKey(seat, 'battlefield')).some((id) => {
     const inst = state.instances[id];
     return inst !== undefined && characteristicsOf(state, inst).typeLine.subtypes.includes(alt.ifControl!);
@@ -911,6 +918,8 @@ export function escapeOf(state: GameState, id: string): CardScript['escape'] {
   const inst = state.instances[id];
   const def = inst === undefined ? undefined : state.cardDefs[inst.defKey];
   const own = scriptForCard(def)?.escape;
+  // Mayhem (D1480): only for a card discarded this turn.
+  if (own?.mayhem === true) return inst?.zone === 'graveyard' && inst.discardedTurn === state.turn ? own : undefined;
   if (own !== undefined || inst === undefined || def === undefined || inst.zone !== 'graveyard') return own;
   if (hasType(parseTypeLine(def.typeLine), 'land') || (def.manaCost ?? '') === '') return undefined;
   let exile: number | undefined;
@@ -1235,7 +1244,11 @@ export function bouncePlan(
     const kind = cost.kind === 'creature' ? ch.isCreature : hasType(ch.typeLine, cost.kind);
     return kind && (cost.subtype === undefined || cost.subtype === '' || hasSubtype(ch.typeLine, cost.subtype.toLowerCase()))
       // A basic one (D1329), by its supertype.
-      && (cost.basic !== true || ch.typeLine.supertypes.some((t) => /^basic$/i.test(t)));
+      && (cost.basic !== true || ch.typeLine.supertypes.some((t) => /^basic$/i.test(t)))
+      // A tapped one (D1481).
+      && (cost.tapped !== true || inst.tapped)
+      // An unblocked attacker (D1482).
+      && (cost.unblockedAttacker !== true || unblockedAttackersOf(state, seat).includes(id));
   });
   if (fits.length < cost.count) return null;
   const rank = (id: string): number => (state.instances[id]!.tapped ? 0 : 1000)
@@ -2339,7 +2352,11 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
       || flashGranted(state, seat, ch);
     // An offered cast ignores the timing, because the ability offering it is what says when: cascade
     // casts its hit mid-resolution, with a spell on the stack underneath. See `castSpell`.
-    if (!instantSpeed && !sorcerySpeed && !offered) {
+    // Sneak (D1482) opens its own window: then only the sneak cast is offered.
+    const sneakAlt = scriptForCard(state.cardDefs[inst.defKey])?.altCost;
+    const sneakOnly = !instantSpeed && !sorcerySpeed && !offered
+      && sneakAlt?.sneak === true && altCostOpen(state, seat, sneakAlt);
+    if (!instantSpeed && !sorcerySpeed && !offered && !sneakOnly) {
       why(id, 'sorcery speed: your own main phase, with nothing on the stack');
       continue;
     }
@@ -2557,7 +2574,13 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
         ...(script?.altCost === undefined || !altCostOpen(state, seat, script.altCost) ? [] : [{
           flag: 'altCast' as const,
           cost: script.altCost.mana ?? '{0}',
-          note: `alternative cost (${script.altCost.lands?.basic === true
+          note: `alternative cost (${script.altCost.sneak === true
+            // Sneak (D1482).
+            ? `${script.altCost.mana ?? '{0}'} and return an unblocked attacker you control`
+            : script.altCost.returns?.tapped === true
+            // Web-slinging (D1481).
+            ? `${script.altCost.mana ?? '{0}'} and return a tapped creature you control`
+            : script.altCost.lands?.basic === true
             // The Borderposts (D1329): the mana and the land.
             ? `${script.altCost.mana === undefined ? '' : `${script.altCost.mana} and `}return a basic land you control`
             : script.altCost.lands !== undefined
@@ -2608,6 +2631,7 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
       }]),
     ];
     for (const alternative of alternatives) {
+      if (sneakOnly && alternative.flag !== 'altCast') continue;
       const altChange = costChangeFor(state, seat, def, id);
       const altCost = withCostChange(parseManaCost(alternative.cost), altChange);
       if (altCost.unsupported !== undefined || !canAfford(poolOf(state, seat), altCost, sources)) continue;
@@ -2649,6 +2673,8 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
       });
       }
     }
+    // Cast only through sneak's window (D1482): nothing else is offered now.
+    if (sneakOnly) continue;
 
     // A top card the only permission for is Bolas's Citadel's has no printed cast (D731).
     if (!topPrinted) continue;

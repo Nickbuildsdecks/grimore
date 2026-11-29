@@ -246,6 +246,11 @@ export interface CardInstance {
    */
   readonly flashbackGrantedTurn?: number;
   /**
+   * The turn this card was discarded (D1480): set as it goes from a hand to a
+   * graveyard, cleared on any other move (CR 400.7). Mayhem asks it: "if you discarded it this turn".
+   */
+  readonly discardedTurn?: number;
+  /**
    * The Aura that put this creature onto the battlefield (D722, `AuraDef.reanimates`), which
    * sacrifices it as it leaves. Cleared on any zone change: a new object is not the one animated.
    */

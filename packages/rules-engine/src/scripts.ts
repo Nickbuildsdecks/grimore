@@ -12489,7 +12489,7 @@ export function keywordScriptFor(line: string, name: string): Partial<CardScript
     }
   }
   const alternative =
-    /^(flashback|harmonize|madness|miracle|foretell|spectacle|surge|prowl|freerunning|buyback|dash|ninjutsu|commander ninjutsu)\s+((?:\{[^}]*\})+)$/i
+    /^(flashback|harmonize|mayhem|web-slinging|sneak|madness|miracle|foretell|spectacle|surge|prowl|freerunning|buyback|dash|ninjutsu|commander ninjutsu)\s+((?:\{[^}]*\})+)$/i
       .exec(text);
   if (alternative !== null) {
     const mana = alternative[2]!;
@@ -12497,6 +12497,12 @@ export function keywordScriptFor(line: string, name: string): Partial<CardScript
       case 'flashback': return { flashback: { cost: mana } };
       // Flashback with a creature tapped to pay for part of it (D1478). See `flashback.harmonize`.
       case 'harmonize': return { flashback: { cost: mana, harmonize: true } };
+      // Escape for a card discarded this turn, with no cards exiled and the card not exiled after (D1480).
+      case 'mayhem': return { escape: { cost: mana, exile: 0, mayhem: true } };
+      // An alternative cost with a tapped creature returned to hand (D1481). See `altCost.returns`.
+      case 'web-slinging': return { altCost: { mana, returns: { count: 1, kind: 'creature', tapped: true } } };
+      // And sneak (D1482): an unblocked attacker returned, in the declare blockers step. See `altCost.sneak`.
+      case 'sneak': return { altCost: { mana, returns: { count: 1, kind: 'creature', unblockedAttacker: true }, sneak: true } };
       case 'madness': return { madness: { cost: mana } };
       case 'miracle': return { miracle: { cost: mana } };
       case 'foretell': return { foretell: { cost: mana } };

@@ -457,6 +457,8 @@ export function relocate(
     ...(toZone === 'battlefield' ? {} : { chosen: undefined }),
     // And flashback given until end of turn (D694), which the new object does not have.
     ...(inst.zone === toZone ? {} : { flashbackGrantedTurn: undefined, animatedBy: undefined }),
+    // And when it was discarded (D1480): this turn for a hand-to-graveyard move, else nothing.
+    ...(inst.zone === toZone ? {} : { discardedTurn: inst.zone === 'hand' && toZone === 'graveyard' ? state.turn : undefined }),
     // And an imprint (D717): a card that leaves exile is no longer the one the permanent exiled.
     ...(inst.zone === toZone ? {} : { imprintedOn: undefined }),
     // And an encoding (D936): a card that moves is no longer the one encoded on the creature.

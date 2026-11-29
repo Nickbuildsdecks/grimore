@@ -2874,6 +2874,10 @@ export interface AbilityCost {
     readonly subtype?: string;
     /** A basic one (D1329): the Borderposts' "return a basic land you control". */
     readonly basic?: true;
+    /** A tapped one (D1481): web-slinging's "return a tapped creature you control". */
+    readonly tapped?: true;
+    /** An unblocked attacker (D1482): sneak's "return an unblocked attacker you control". */
+    readonly unblockedAttacker?: true;
   };
   /**
    * "Exile this card from your graveyard:" — embalm's cost, and the second time the card itself is
@@ -4438,6 +4442,12 @@ export interface CardScript {
     readonly exile: number;
     /** "~ escapes with N +1/+1 counters on it" (D577): only when it was cast this way. */
     readonly counters?: number;
+    /**
+     * Mayhem (D1480, CR 702.187): "Mayhem {1}{R} (You may cast this card from your graveyard for
+     * {1}{R} if you discarded it this turn. Timing rules still apply.)" Escape's shape with no cards
+     * exiled, offered only while `CardInstance.discardedTurn` is this turn.
+     */
+    readonly mayhem?: true;
   };
   /**
    * Delve: each card you exile from your graveyard while casting this pays for {1} (CR 702.112).
@@ -4675,6 +4685,19 @@ export interface CardScript {
      * planner's answer, tapped ones first (see `landCostPlan`).
      */
     readonly lands?: { readonly how: 'return' | 'sacrifice'; readonly count: number; readonly subtype: string; readonly basic?: true };
+    /**
+     * Permanents returned to their owner's hand with the mana (D1481): web-slinging's "if you also
+     * return a tapped creature you control to its owner's hand". Which is `bouncePlan`'s answer.
+     */
+    readonly returns?: NonNullable<AbilityCost['returnToHand']>;
+    /**
+     * Sneak (D1482, CR 702.190): "You may cast this spell for {cost} if you also return an
+     * unblocked attacker you control to hand during the declare blockers step." Only in the
+     * caster's own declare blockers step, at any time an instant could be cast then, whatever the
+     * card's type; a permanent spell cast this way enters tapped and attacking whatever the
+     * returned creature was attacking (`StackObject.enteringAttack`).
+     */
+    readonly sneak?: true;
   };
   /**
    * "Shuffle ~ into its owner's library" as the last sentence of a spell (D687): Green Sun's
