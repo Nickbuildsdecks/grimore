@@ -54080,3 +54080,63 @@ Animate Dead on an opponent's creature was dropped, as D722 already tests it.
 The scripts, compile, pin, automation, playout and mana tests: 7224 of 7224 pass. Test typecheck clean.
 
 Coverage: 18,176 of 31,900 cards (+0 over D1448's 18,176), 41,571 of 59,888 lines (+0).
+
+## D1450 — countering an activated or triggered ability: Stifle and its cousins
+
+"Counter target activated or triggered ability" (Stifle, Repudiate) was unread. So was every
+other list of stack objects a counter may point at, apart from Squelch's and Disallow's two fixed
+phrases. The engine could already target an ability on the stack and counter it, for Squelch and
+Disallow. What was missing was the phrase.
+
+**One reader for the list, `stackListSpec`.** It is asked only when the counter's target phrase
+is not one `targetSpecFrom` already knows.
+- Each item is an activated ability, a triggered ability, or a spell with at most one word before
+  it: instant, sorcery, creature, noncreature, artifact, legendary, colorless. "Activated or
+  triggered ability" is two items sharing one noun.
+- The spec's kind follows the items. Abilities alone make an `ability` spec, and a spell among
+  them makes `spell-or-ability`. A filter keeps each candidate to the kinds printed.
+- "From an artifact source", "from a noncreature source" and "from an artifact or enchantment
+  source" test the ability's source permanent. They are refused beside a spell item.
+- "You don't control" and "an opponent controls" test the object's controller.
+- Any other word in the list and the reader returns null, so the line stays unread.
+
+**"Its controller" after an ability.** Ertai Resurrected's "Counter target spell, activated
+ability, or triggered ability. Its controller draws a card." The possessive borrow now reads the
+controller of an ability target off its stack object, and the ability kinds are now controllable.
+
+**A pin retired.** D490 pinned Consign to Memory's "triggered ability or colorless spell" as
+unread. Its reason was that reading it as "target colorless spell" would print a card that cannot
+answer the trigger it was printed for. It now reads as both kinds, and a test checks that it
+reaches both. The row is kept as a note.
+
+Read whole now: Stifle, Repudiate, Tale's End, Consign to Memory, Rust, Brown Ouphe, Nimble
+Obstructionist, Sublime Epiphany, Brokers Confluence, Defabricate, Adric, Mathematical Genius,
+Emerald Dragon, Ertai Resurrected, Sister of Silence, Subcommander T'Pol.
+
+Still unread in this family: Deny the Witch (the life lost is counted off the board), Trickbind
+and Interdict (the riders that stop the permanent's abilities), Green Slime and Ouphe Vandals
+(destroying the source), Louisoix's Sacrifice (its additional cost), Overcharged Amalgam
+(exploit).
+
+**Tests.** 9 engine tests:
+- The fixtures read whole.
+- Stifle counters an entry trigger: the creature stays and the cards are never drawn.
+- Stifle counters an activated ability: the cost stays paid and the life is never gained.
+- "Counter target triggered ability" can't target an activated ability, and can target a trigger.
+- Rust can target an artifact's ability, and not an enchantment's.
+- "… you don't control" refuses my own trigger. As a control, Stifle may target the same one.
+- Tale's End can target a legendary spell, and not a nonlegendary one.
+- Consign to Memory can target a trigger and a colorless spell, and not a coloured one.
+- Ertai's counter: the ability's controller draws the card.
+
+**Faults injected by hand:** 6, all caught, each restored from a snapshot.
+- The controller test removed.
+- The ability-kind test removed.
+- The source test removed.
+- The spell-word test made to accept any spell.
+- The ability's controller not supplied to "its controller".
+- The shared-noun rewrite removed (4 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 7232 of 7232 pass. Test typecheck clean.
+
+Coverage: 18,190 of 31,901 cards (+14 over D1449's 18,176), 41,599 of 59,891 lines (+28).
