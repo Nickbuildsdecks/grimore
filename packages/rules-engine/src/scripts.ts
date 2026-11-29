@@ -28823,10 +28823,12 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     has one other than its own source; the card's name, and an "it" on its own trigger ("Whenever ~
     attacks"), still copy the card. And the printed exceptions, as the targeted copy reads them.
   */
-  const selfCopy = new RegExp(`^create (a|an|one|two|three) tokens? (?:that's a copy|that are copies) of (${selfRef(name)}|it)(?:, except (.+))?$`, 'i').exec(text);
+  const selfCopy = new RegExp(`^create (a|an|one|two|three) tokens? (?:that's a copy|that are copies) of (${selfRef(name)}|it|equipped creature|enchanted creature)(?:, except (.+))?$`, 'i').exec(text);
   if (selfCopy !== null) {
     const count = WORD_NUMBERS[selfCopy[1]!.toLowerCase()];
     const pronoun = /^it$/i.test(selfCopy[2]!);
+    // Helm of the Host, Followed Footsteps (D1458): the creature this Equipment or Aura is on.
+    const host = /^(?:equipped|enchanted) creature$/i.test(selfCopy[2]!);
     const exceptions = copyExceptions(selfCopy[3]);
     if (count !== undefined && exceptions !== null && exceptions.endStep === undefined && exceptions.enterCounters === undefined) {
       return {
@@ -28837,7 +28839,10 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
             copy of it"); else the card.
           */
           const answered = c.answering === undefined ? undefined : c.state.stackObjects[c.answering]?.source;
-          const id = pronoun ? c.subject ?? answered ?? c.source : c.source;
+          // An Equipment or Aura on nothing copies nothing.
+          const id = host ? c.state.instances[c.source]?.attachedTo ?? undefined
+            : pronoun ? c.subject ?? answered ?? c.source : c.source;
+          if (id === undefined) return c.state;
           const inst = c.state.instances[id];
           const def = inst === undefined ? undefined : c.state.cardDefs[inst.defKey];
           /*
@@ -34091,6 +34096,15 @@ function clausesOf(line: string): readonly string[] {
     // step", the controller's own.
     .replace(/((?:create|put|return)[^.;]*?)\.\s+(?:(?:it|they|that creature|those creatures|the creature|the token|the tokens|that token|those tokens) gains? haste(?: until end of turn)?\.\s+)?(sacrifice|exile) (?:it|them|that token|those tokens|that creature|those creatures|the creature|the token|the tokens) at the beginning of (the|your) next end step/gi,
       (_m, first: string, verb: string, whose: string) => `${first}; ${/gains? haste/i.test(_m) ? 'with haste, ' : ''}${verb.toLowerCase()} at the beginning of ${whose.toLowerCase()} next end step`)
+    /*
+      And a haste sentence with no rider after it (D1458): Helm of the Host's "… create a token
+      that's a copy of equipped creature, …. That token gains haste.", Inspired Skypainter's "…
+      until end of turn". Read as the copy's own exception, "except it has haste". A stated
+      deviation: a copy of that token would have haste too, which "gains" would not give it. Haste
+      matters only while a creature is new, so the two differ only for a copy of the copy.
+    */
+    .replace(/(create (?:a|an|one|two|three) tokens? that(?:'s| are) (?:a )?cop(?:y|ies) of [^.;]*?)\.\s+(?:That token|The token|It|Those tokens|They) gains? haste(?: until end of turn)?(?=\.|$)/gi,
+      (_m, first: string) => `${first}${/, except /i.test(first) ? ' and it has haste' : ', except it has haste'}`)
     // And the same rider at end of combat (D1184): "… token that's tapped and attacking. Exile that
     // token at end of combat."
     .replace(/((?:create|put)[^.;]*?)\.\s+(sacrifice|exile) (?:it|them|that token|those tokens|the token|the tokens) at end of combat/gi,

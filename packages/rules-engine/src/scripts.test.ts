@@ -56163,6 +56163,68 @@ describe('a token copy of "it" on a board trigger, and "except the token isn’t
   });
 });
 
+describe('Helm of the Host: a copy of equipped creature, and the haste that follows a copy (D1458)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const HELM = row('Test Helm', 'Legendary Artifact — Equipment', "At the beginning of combat on your turn, create a token that's a copy of equipped creature, except the token isn't legendary if equipped creature is legendary. That token gains haste.\nEquip {5}");
+  const FOOTSTEPS = row('Test Footsteps', 'Enchantment — Aura', "Enchant creature\nAt the beginning of your upkeep, create a token that's a copy of enchanted creature.", { colors: ['U'] });
+  const PAINTER = row('Test Painter', 'Sorcery', "Create a token that's a copy of target creature you control. That token gains haste until end of turn.", { colors: ['R'] });
+  const HERO = row('Test Hero', 'Legendary Creature — Human', '', { colors: ['W'], power: '3', toughness: '3' });
+  // Not legendary: a plain copy of a legend is lost to the legend rule (CR 704.5j).
+  const KNIGHT = row('Test Knight', 'Creature — Human Knight', '', { colors: ['W'], power: '2', toughness: '2' });
+  const ROWS = [HELM, FOOTSTEPS, PAINTER, HERO, KNIGHT];
+  const deck = customDeck({ id: 'd1458', name: 'Helm', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Plains', count: 52 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], hand: readonly string[] = []): GameState => arena({
+    decks: { 0: 'd1458', 1: 'd1458' }, deckSpecs: { d1458: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: [...mine], 1: [] }, turn: 3, firstSeat: 0,
+  });
+  const tokens = (s: GameState, name: string): string[] => ids(s, 0, 'battlefield').filter((id) => s.instances[id]!.isToken && nameOf(s, id) === name);
+  const attach = (s: GameState, what: string, to: string): GameState => {
+    const id = find(s, 0, 'battlefield', what);
+    return { ...s, instances: { ...s.instances, [id]: { ...s.instances[id]!, attachedTo: find(s, 0, 'battlefield', to) } } };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Helm on a legend: at the beginning of combat, a nonlegendary copy with haste, and both stay', () => {
+    let s = attach(advanceTo(board(['Test Helm', 'Test Hero']), 'precombat-main'), 'Test Helm', 'Test Hero');
+    s = drain(advanceTo(s, 'begin-combat'), 20);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = passBoth(s);
+    const [copy] = tokens(s, 'Test Hero');
+    expect(copy).toBeDefined();
+    const ch = characteristicsOf(s, s.instances[copy!]!);
+    expect(ch.typeLine.supertypes).not.toContain('Legendary');
+    expect(ch.keywords.has('haste')).toBe(true);
+    expect(namesIn(s, 0, 'battlefield').filter((n) => n === 'Test Hero')).toHaveLength(2);
+  });
+
+  it('Helm on nothing makes nothing', () => {
+    let s = drain(advanceTo(advanceTo(board(['Test Helm', 'Test Hero']), 'precombat-main'), 'begin-combat'), 20);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = passBoth(s);
+    expect(tokens(s, 'Test Hero')).toHaveLength(0);
+  });
+
+  it('Followed Footsteps: a copy of the enchanted creature each upkeep', () => {
+    let s = advanceTo(board(['Test Knight'], ['Test Footsteps']), 'precombat-main');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Footsteps'), targets: [{ kind: 'card', id: find(s, 0, 'battlefield', 'Test Knight') }] } as Action)), 20);
+    expect(tokens(s, 'Test Knight')).toHaveLength(0);
+    // The next upkeep of its controller: one copy.
+    s = nextTurn(nextTurn(s));
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = passBoth(s);
+    expect(tokens(s, 'Test Knight')).toHaveLength(1);
+  });
+
+  it('"That token gains haste until end of turn": the copy can attack the turn it is made', () => {
+    let s = advanceTo(board(['Test Knight'], ['Test Painter']), 'precombat-main');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Painter'), targets: [{ kind: 'card', id: find(s, 0, 'battlefield', 'Test Knight') }] } as Action)), 20);
+    const [copy] = tokens(s, 'Test Knight');
+    expect(characteristicsOf(s, s.instances[copy!]!).keywords.has('haste')).toBe(true);
+    expect(canAttack(s, copy!, 0)).toBeNull();
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
