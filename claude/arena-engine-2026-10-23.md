@@ -54706,3 +54706,58 @@ cards, so the field has an exemption in the mechanic-coverage test, naming the t
 The scripts, compile, pin, automation, playout and mana tests: 7310 of 7310 pass. Test typecheck clean.
 
 Coverage: 18,242 of 31,901 cards (+6 over D1460's 18,236), 41,682 of 59,891 lines (+11).
+
+## D1462 — exploit: Sidisi, Undead Vizier and sixteen more
+
+Sidisi, Undead Vizier is on the third staples list: "Exploit. When Sidisi exploits a creature, you
+may search your library for a card, put it into your hand, then shuffle." Twenty-one legal cards
+print exploit, and none read.
+
+**Exploit read as a reflexive trigger.** Exploit is "When this creature enters, you may sacrifice a
+creature" (CR 702.110a). The card's own "When ~ exploits a creature, Y" triggers when that ability's
+controller sacrifices a creature as it resolves (CR 702.110b). That is exactly a reflexive trigger
+(D950), so the two lines are read as one: "When ~ enters, you may sacrifice a creature. When you do,
+Y". It follows that:
+- Y's targets are chosen as it goes on the stack, after the sacrifice, as the rules have them.
+- A creature that exploits itself still has Y, as the rulings say. The reflexive trigger is on the
+  card, wherever it is now.
+- The sacrifice may be any creature you control, the card itself included.
+
+Only a card's own exploit and its own "exploits" trigger are read this way.
+- **Not read:** Colonel Autumn, which grants exploit and watches every creature you control
+  exploit.
+- **A stated deviation:** an effect that removes the creature's abilities after the exploit trigger
+  resolves would, by the rules, also stop Y from triggering. Here Y still triggers.
+
+**A "may" in the second half of a reflexive trigger.** Sidisi's Y is itself a "may". The reflexive
+reader read only plain second halves. It now reads a "you may …" second half as a trigger's own
+"may": a question asked as the reflexive trigger resolves.
+
+Read whole now: Sidisi, Undead Vizier, Fell Stinger, Graf Reaver, Gurmag Drowner, Infernal Captor,
+Loathsome Curator, Minister of Pain, Overcharged Amalgam, Qarsi Sadist, Rakshasa Gravecaller,
+Repository Skaab, Rot-Tide Gargantua, Sidisi's Faithful, Silumgar Butcher, Silumgar Sorcerer,
+Stitched Assistant, Vulturous Aven. Diver Skaab, Mindleech Ghoul and Profaner of the Dead still
+have a second half no reader takes.
+
+**Tests.** 7 engine tests:
+- The fixtures read whole.
+- Sidisi exploits a Bear: the Bear is sacrificed and a card is searched for.
+- Sidisi exploits itself, and its trigger still searches.
+- The exploit declined: nothing sacrificed, nothing searched.
+- The search declined: the Bear is gone, and no card arrives.
+- The Butcher's target is asked once the Bear is already in the graveyard, and the 3/3 dies.
+- The Aven draws two and loses two life only when it exploits.
+
+**Faults injected by hand:** 4, all caught, each restored from a snapshot.
+- The fold never applied (6 tests).
+- A "may" second half not read (4 tests).
+- The fold made "If you do" instead of "When you do" (6 tests).
+- The fold made "another creature", so a creature couldn't exploit itself.
+
+Two parts were removed before the gate because no test could reach them:
+- a rewrite of "the exploited creature", which only Profaner prints, and Profaner doesn't read;
+- a guard against a nested "If you do", which the reader already handles.
+
+The scripts, compile, pin, automation, playout and mana tests: 7317 of 7317 pass. Test typecheck clean.
+
+Coverage: 18,260 of 31,901 cards (+18 over D1461's 18,242), 41,700 of 59,871 lines (+18).
