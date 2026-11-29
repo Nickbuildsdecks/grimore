@@ -28714,6 +28714,53 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
   }
 
   /*
+    "For each creature you control, create a token that's a copy of that creature" (D1444): Rhys the
+    Redeemed's "for each creature token you control", Multiversal Incursion's "for each nontoken
+    creature you control, … except it isn't legendary", Clone Legion's "for each creature target
+    player controls". Any scope `massScope` reads, or one target player's creatures (D1431's
+    shape), frozen before the first token is made so a copy is not itself copied. Each copy is
+    D695's, with its exceptions and its end-step exile.
+  */
+  // The normaliser has usually turned the sentence round by now: "create a token that's a copy of
+  // that creature[, except …] for each creature you control".
+  const turned = /^create a token that's a copy of that (creature|permanent|artifact)(?:, except (.+?))? for each (.+)$/i.exec(text);
+  const eachCopy = turned !== null
+    ? [turned[0], turned[3]!, turned[1]!, turned[2]] as const
+    : /^for each (.+?), create a token that's a copy of that (creature|permanent|artifact)(?:, except (.+))?$/i.exec(text);
+  if (eachCopy !== null) {
+    const aimed = /\s+target (player|opponent) controls$/i.exec(eachCopy[1]!);
+    const phrase = aimed === null ? eachCopy[1]! : eachCopy[1]!.slice(0, aimed.index);
+    const scope = /\b(?:you|your opponents|each opponent|you don't) control$/i.test(phrase) && aimed !== null ? null : massScope(phrase);
+    const exceptions = copyExceptions(eachCopy[3]);
+    if (scope !== null && exceptions !== null) {
+      const copyOne = (c: EffectContext, state: GameState, id: string): GameState => {
+        const inst = state.instances[id];
+        const def = inst === undefined ? undefined : state.cardDefs[inst.defKey];
+        if (inst === undefined || inst.zone !== 'battlefield' || def === undefined) return state;
+        const before = new Set(listAt(state, zoneKey(c.controller, 'battlefield')));
+        let next = copyAsToken(state, c.controller, id, 1, exceptions.profile?.(def));
+        if (exceptions.endStep === undefined) return next;
+        for (const token of listAt(next, zoneKey(c.controller, 'battlefield')).filter((t) => !before.has(t))) {
+          next = scheduleDelayed(next, {
+            source: c.source, controller: c.controller, abilityIndex: -1, step: 'end', of: 'any',
+            subject: token, builtin: exceptions.endStep, description: `${exceptions.endStep} ${def.name}`,
+          });
+        }
+        return next;
+      };
+      return {
+        ...(aimed === null ? {} : { targets: [aimed[1]!.toLowerCase() === 'opponent' ? TARGET_OPPONENT : TARGET_PLAYER] }),
+        effect: (c) => {
+          const seat = aimed === null ? null : firstPlayerTarget(c);
+          if (aimed !== null && seat === null) return c.state;
+          const ids = scope(c).filter((id) => seat === null || c.state.instances[id]?.zoneSeat === seat);
+          return ids.reduce((state, id) => copyOne(c, state, id), c.state);
+        },
+      };
+    }
+  }
+
+  /*
     "Target instant or sorcery card in your graveyard gains flashback until end of turn. The
     flashback cost is equal to its mana cost." (D694): Snapcaster Mage, Mission Briefing's first
     half. The card is marked for this turn (`CardInstance.flashbackGrantedTurn`), and the engine

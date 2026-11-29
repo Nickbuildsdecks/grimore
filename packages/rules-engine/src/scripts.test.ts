@@ -54803,6 +54803,50 @@ describe('a spell back to its owner’s hand as it resolves (D1443)', () => {
   });
 });
 
+describe('a token copy of each creature in a scope (D1444)', () => {
+  const card = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: text, ...extra });
+  const ECHO = card('Test Echo', 'Sorcery', 'For each creature you control, create a token that’s a copy of that creature.');
+  const LEGION = card('Test Legion', 'Sorcery', 'For each creature target player controls, create a token that’s a copy of that creature.');
+  const MIRROR = card('Test Mirror', 'Sorcery', 'For each nontoken creature you control, create a token that’s a copy of that creature, except it has haste. Exile those tokens at the beginning of the next end step.');
+  const GLUED = card('Test Glued', 'Sorcery', 'For each creature you control, create a token that\u2019s a copy of that creature, except it has haste. Exile it at the beginning of the next end step.');
+  const ROWS = [ECHO, LEGION, MIRROR, GLUED];
+  const deck = customDeck({ id: 'd1444', name: 'Copies', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Grizzly Bears', count: 8 }, { name: 'Forest', count: 46 }], data: ROWS as never[] });
+  const cast = (spell: string, mine: readonly string[], theirs: readonly string[], targets?: readonly unknown[]): GameState => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd1444', 1: 'd1444' }, deckSpecs: { d1444: deck.deck }, hands: { 0: [spell] },
+      battlefield: { 0: [...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    return drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), ...(targets === undefined ? {} : { targets }) } as Action)), 20);
+  };
+  const bears = (s: GameState, seat: number): number => namesIn(s, seat as SeatIndex, 'battlefield').filter((n) => n === 'Grizzly Bears').length;
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('two of mine become four, and the copies are not copied again', () => {
+    const s = cast('Test Echo', ['Grizzly Bears', 'Grizzly Bears'], ['Grizzly Bears']);
+    expect([bears(s, 0), bears(s, 1)]).toEqual([4, 1]);
+  });
+
+  it('a target player’s creatures, copied under my control', () => {
+    const s = cast('Test Legion', ['Grizzly Bears'], ['Grizzly Bears', 'Grizzly Bears'], [{ kind: 'player', seat: 1 }]);
+    expect([bears(s, 0), bears(s, 1)]).toEqual([3, 2]);
+  });
+
+  it('with haste, and gone at the next end step, in either printed form', () => {
+    for (const spell of ['Test Mirror', 'Test Glued']) {
+    let s = cast(spell, ['Grizzly Bears'], []);
+    expect(bears(s, 0)).toBe(2);
+    const token = Object.values(s.instances).find((i) => i.zone === 'battlefield' && i.isToken && s.cardDefs[i.defKey]?.name === 'Grizzly Bears')!;
+    expect(characteristicsOf(s, token).keywords.has('haste')).toBe(true);
+    s = drain(advanceTo(apply(advanceTo(s, 'declare-attackers'), { type: 'auto:attack', by: 0, attackers: [] } as Action), 'end'), 20);
+    expect(bears(s, 0), spell).toBe(1);
+    }
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

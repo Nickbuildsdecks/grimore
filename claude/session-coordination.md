@@ -359,3 +359,4 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1440 pushed in 4033f27. D1441 resolved-this-turn ladders (abilityUseCount under a resolved: key).
 - D1441 pushed in 1805e14. D1442 sweepDestination: players first, several scopes, keyword before controller.
 - D1442 pushed in d59bde6. D1443 spell returning itself to hand as it resolves (returnsToHandAsItResolves). Sweep 117001 (D1439): 100/100, 56.6 turns. Sweep 118001 (D1442) running.
+- D1443 pushed in 73c7e5b. D1444 a token copy of each creature in a scope (both printed orders).
