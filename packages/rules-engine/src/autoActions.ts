@@ -2579,6 +2579,8 @@ function activate(
       : { defender: attack.defender, ...(attack.planeswalker === undefined ? {} : { planeswalker: attack.planeswalker }) };
     next = removeFromCombat(moveToHand(next, [returned]), returned);
   }
+  // Its counters as it goes (D1452), for an effect that counts them on a source now in a graveyard.
+  const sourceCounters = ability.cost.sacrificeSelf ? { ...requireInstance(next, inst.id).counters } : null;
   if (ability.cost.sacrificeSelf) next = sacrifice(next, [inst.id]);
   // The card discarded as a cost: gone before the ability is on the stack, and a discard like
   // any other, so `settle` raises it for madness and for anything watching discards.
@@ -2682,6 +2684,7 @@ function activate(
     {
       ...(ninjutsuTarget === null ? {} : { enteringAttack: ninjutsuTarget }),
       ...(sacrificedStats === null ? {} : { sacrificed: sacrificedStats }),
+      ...(sourceCounters === null ? {} : { sourceCounters }),
       ...(tappedPower === null ? {} : { tappedPower }),
       ...(xPaid === undefined ? {} : { x: xPaid }),
     },

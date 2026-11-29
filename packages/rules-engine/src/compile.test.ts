@@ -35,11 +35,10 @@ for (const deck of Object.values(STARTER_DECKS)) {
 /**
  * A pool card that is **partly** read: some lines compile and at least one does not.
  *
- * Named rather than searched for, so the test below says which card it is about. Chalice of the
- * Void prints "Chalice of the Void enters with X charge counters on it.", which this compiler reads,
- * and "Whenever a player casts a spell with mana value equal to the number of charge counters on
- * Chalice of the Void, counter that spell.", which it does not. (Not a card whose read lines are
- * only printed keywords: that card's script source is `printed-only`, not `lines`.)
+ * Named rather than searched for, so the test below says which card it is about. Terminus prints
+ * a miracle line, which this compiler reads, and "Put all creatures on the bottom of their owners'
+ * libraries.", which it does not. (Not a card whose read lines are only printed keywords: that
+ * card's script source is `printed-only`, not `lines`.)
  *
  * **It is expected to stop being true**, and it has four times. D447 moved it off Mystic Remora,
  * whose sentence that increment learned to read; D528 moved it off **Contagion Clasp**, whose only
@@ -48,10 +47,11 @@ for (const deck of Object.values(STARTER_DECKS)) {
  * both read; D712 moved it off **Willbender**, when "change the target of target spell or ability
  * with a single target" was read; D836 moved it off **Dragonsguard Elite**, when "double the number
  * of +1/+1 counters on <self>" was read, onto **Chalice of the Void**, whose "enters with X charge
- * counters" reads and whose counter trigger does not. Each time the test failed loudly, which is the right failure:
+ * counters" reads and whose counter trigger does not; and D1452 moved it off Chalice, when "with mana
+value equal to the number of charge counters on ~" was read, onto **Terminus**. Each time the test failed loudly, which is the right failure:
  * whoever reads the line moves this constant to another partly-read card and says so.
  */
-const PARTLY_READ_CARD = 'Chalice of the Void';
+const PARTLY_READ_CARD = 'Terminus';
 
 /** A card's own printed data, as the row an importer would hand over. */
 function rowFor(name: string): CardDataRow {

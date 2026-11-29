@@ -55597,6 +55597,111 @@ describe("counters that can't be put on: Solemnity, Melira and their cousins (D1
   });
 });
 
+describe('mana value equal to the number of counters on it: Chalice of the Void, Engineered Explosives (D1452)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const CHALICE = row('Test Chalice', 'Artifact', 'Test Chalice enters with X charge counters on it.\nWhenever a player casts a spell with mana value equal to the number of charge counters on Test Chalice, counter that spell.', { mana_cost: '{X}{X}' });
+  const EXPLOSIVES = row('Test Explosives', 'Artifact', '{2}, Sacrifice Test Explosives: Destroy each nonland permanent with mana value equal to the number of charge counters on Test Explosives.');
+  const BOMB = row('Test Bomb', 'Artifact', '{T}: Put a charge counter on Test Bomb.\n{T}, Sacrifice Test Bomb: Destroy each nonland permanent with mana value equal to the number of charge counters on Test Bomb.', { mana_cost: '{2}', cmc: 2 });
+  const SOLEMNITY = row('Test Solemnity', 'Enchantment', "Players can't get counters.\nCounters can't be put on artifacts, creatures, enchantments, or lands.", { mana_cost: '{2}{W}', cmc: 3, colors: ['W'] });
+  const ONE = row('Test One', 'Creature — Elf', '', { mana_cost: '{G}', cmc: 1, colors: ['G'], power: '1', toughness: '1' });
+  const TWO = row('Test Two', 'Creature — Bear', '', { mana_cost: '{1}{G}', cmc: 2, colors: ['G'], power: '2', toughness: '2' });
+  const ZERO = row('Test Zero', 'Artifact', '');
+  const TROOPS = row('Test Troops', 'Sorcery', 'Create a 1/1 white Soldier creature token.', { colors: ['W'] });
+  const RACK = row('Test Rack', 'Artifact', '{T}: Destroy each creature with mana value equal to the number of charge counters on Test Rack.');
+  const ROWS = [CHALICE, EXPLOSIVES, BOMB, SOLEMNITY, ONE, TWO, ZERO, TROOPS, RACK];
+  const deck = customDeck({ id: 'd1452', name: 'Chalice', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 44 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], hand: readonly string[] = [], theirs: readonly string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd1452', 1: 'd1452' }, deckSpecs: { d1452: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: ['Forest', 'Forest', 'Forest', 'Forest', 'Forest', 'Forest', ...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const settle = (s: GameState): GameState => drain(s, 30);
+  const castIt = (s: GameState, card: string, extra: Record<string, unknown> = {}): GameState => settle(passBoth(apply(s, {
+    type: 'auto:cast', by: 0, card: find(s, 0, 'hand', card), ...extra,
+  } as Action)));
+  const withCounters = (s: GameState, id: string, n: number): GameState => ({
+    ...s, instances: { ...s.instances, [id]: { ...s.instances[id]!, counters: n === 0 ? {} : { charge: n } } },
+  });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Chalice at one: a one-mana spell is countered, a two-mana spell is not', () => {
+    let s = castIt(board([], ['Test Chalice', 'Test One', 'Test Two']), 'Test Chalice', { x: 1 });
+    const chalice = find(s, 0, 'battlefield', 'Test Chalice');
+    expect(s.instances[chalice]!.counters.charge).toBe(1);
+    s = castIt(s, 'Test One');
+    expect(namesIn(s, 0, 'graveyard')).toContain('Test One');
+    expect(namesIn(s, 0, 'battlefield')).not.toContain('Test One');
+    s = castIt(s, 'Test Two');
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test Two');
+  });
+
+  it('Chalice at zero: a zero-mana spell is countered, and a one-mana spell is not', () => {
+    let s = castIt(board([], ['Test Chalice', 'Test Zero', 'Test One']), 'Test Chalice', { x: 0 });
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Chalice')]!.counters.charge).toBeUndefined();
+    s = castIt(s, 'Test Zero');
+    expect(namesIn(s, 0, 'graveyard')).toContain('Test Zero');
+    s = castIt(s, 'Test One');
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test One');
+  });
+
+  it('Chalice beside Solemnity: X=1 puts no counter on it, so it counters zero-mana spells instead', () => {
+    let s = castIt(board(['Test Solemnity'], ['Test Chalice', 'Test Zero', 'Test One']), 'Test Chalice', { x: 1 });
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Chalice')]!.counters.charge).toBeUndefined();
+    s = castIt(s, 'Test One');
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test One');
+    s = castIt(s, 'Test Zero');
+    expect(namesIn(s, 0, 'graveyard')).toContain('Test Zero');
+  });
+
+  it('Engineered Explosives at two: sacrificed, it still counts its two counters, and takes the two-drops only', () => {
+    let s = board(['Test Explosives', 'Test Two', 'Test One'], [], ['Test Two', 'Test Bomb', 'Test One']);
+    const ee = find(s, 0, 'battlefield', 'Test Explosives');
+    s = withCounters(s, ee, 2);
+    s = settle(passBoth(apply(s, { type: 'auto:activate', by: 0, card: ee, abilityIndex: 0 } as Action)));
+    expect(s.instances[ee]!.zone).toBe('graveyard');
+    expect(namesIn(s, 0, 'battlefield')).not.toContain('Test Two');
+    expect(namesIn(s, 1, 'battlefield')).not.toContain('Test Two');
+    expect(namesIn(s, 1, 'battlefield')).not.toContain('Test Bomb');
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test One');
+    expect(namesIn(s, 1, 'battlefield')).toContain('Test One');
+    // Lands have mana value 0 too, and "nonland" keeps them.
+    expect(namesIn(s, 0, 'battlefield').filter((n) => n === 'Forest')).toHaveLength(6);
+  });
+
+  it('Engineered Explosives at zero: the tokens go, and so does every other zero', () => {
+    let s = castIt(board(['Test Explosives', 'Test One'], ['Test Troops'], ['Test Zero']), 'Test Troops');
+    expect(Object.values(s.instances).some((i) => i.zone === 'battlefield' && i.isToken)).toBe(true);
+    s = settle(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Explosives'), abilityIndex: 0 } as Action)));
+    expect(Object.values(s.instances).some((i) => i.zone === 'battlefield' && i.isToken)).toBe(false);
+    expect(namesIn(s, 1, 'battlefield')).not.toContain('Test Zero');
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test One');
+  });
+
+  it('a source that stays: the count is read live as the ability resolves', () => {
+    let s = board(['Test Rack', 'Test One', 'Test Two']);
+    const rack = find(s, 0, 'battlefield', 'Test Rack');
+    s = withCounters(s, rack, 2);
+    s = settle(passBoth(apply(s, { type: 'auto:activate', by: 0, card: rack, abilityIndex: 0 } as Action)));
+    expect(namesIn(s, 0, 'battlefield')).not.toContain('Test Two');
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test One');
+    expect(s.instances[rack]!.zone).toBe('battlefield');
+  });
+
+  it('Ratchet Bomb: ticked up to one over a turn, then sacrificed for the one-drops', () => {
+    let s = board(['Test Bomb', 'Test One', 'Test Two']);
+    const bomb = find(s, 0, 'battlefield', 'Test Bomb');
+    s = settle(passBoth(apply(s, { type: 'auto:activate', by: 0, card: bomb, abilityIndex: 0 } as Action)));
+    expect(s.instances[bomb]!.counters.charge).toBe(1);
+    s = drain(advanceTo(drain(nextTurn(nextTurn(s)), 10), 'precombat-main'), 10);
+    s = settle(passBoth(apply(s, { type: 'auto:activate', by: 0, card: bomb, abilityIndex: 1 } as Action)));
+    expect(namesIn(s, 0, 'battlefield')).not.toContain('Test One');
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test Two');
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

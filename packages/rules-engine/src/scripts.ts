@@ -16282,6 +16282,16 @@ function permanentWordMatch(word: string): ((line: TypeLine) => boolean) | null 
  * three, which is how the sentence is read (CR 608.2c). Every word must classify, so a scope with a
  * colour or a qualifier is refused rather than widened.
  */
+/**
+ * How many counters of a kind are on the effect's source (D1452): live while it is on the
+ * battlefield, or the number it had as it was sacrificed to pay for the ability.
+ */
+const countersOnSource = (c: EffectContext, kind: string): number => {
+  const inst = c.state.instances[c.source];
+  if (inst !== undefined && inst.zone === 'battlefield') return inst.counters[kind] ?? 0;
+  return c.sourceCounters?.[kind] ?? 0;
+};
+
 function massScope(phrase: string): ((c: EffectContext) => readonly string[]) | null {
   let rest = plain(phrase).trim().replace(/\.$/, '').replace(/\s+on the battlefield$/i, '');
   /*
@@ -16302,6 +16312,19 @@ function massScope(phrase: string): ((c: EffectContext) => readonly string[]) | 
         : measure === 'power' ? characteristicsOf(state, inst).power : characteristicsOf(state, inst).toughness;
       return atMost ? value <= limit : value >= limit;
     };
+  }
+  /*
+    "With mana value equal to the number of charge counters on ~" (D1452): Engineered Explosives,
+    Ratchet Bomb, Blast Zone, Powder Keg, The Filigree Sylex, Wave of Terror. The count is the
+    source's, read as the effect resolves: live while the source is on the battlefield, and the
+    number it had as it was sacrificed for the ability once it is not (CR 608.2h). A source gone
+    by any other road counts nothing.
+  */
+  let counted: string | null = null;
+  const byCounters = /\s+with mana value equal to the number of (\w+) counters on (?!target\b|each\b|another\b)[^,]+$/i.exec(rest);
+  if (bound === null && byCounters !== null) {
+    rest = rest.slice(0, byCounters.index);
+    counted = byCounters[1]!.toLowerCase();
   }
   // "That aren't enchanted" (D3005, Winds of Rath): no Aura attached to it as it resolves.
   const unenchanted = /\s+that (?:aren't|are not) enchanted$/i.exec(rest);
@@ -16437,6 +16460,7 @@ function massScope(phrase: string): ((c: EffectContext) => readonly string[]) | 
     if (who === 'you' && inst.zoneSeat !== c.controller) return false;
     if (who === 'opponents' && inst.zoneSeat === c.controller) return false;
     if (bound !== null && !bound(c.state, inst)) return false;
+    if (counted !== null && costValue(parseManaCost(c.state.cardDefs[inst.defKey]?.manaCost ?? '')) !== countersOnSource(c, counted)) return false;
     if (!inState(c.state, id, inst.tapped)) return false;
     const { typeLine, colors } = characteristicsOf(c.state, inst);
     return tests.some((test) => test({ line: typeLine, colors }));
@@ -20733,6 +20757,9 @@ function castBound(printed: string, self: string): Partial<CastEvent> | null {
       : { manaValueAtLeast: value };
   }
   if (new RegExp(`^that targets ${self}$`, 'i').test(text)) return { targetsSelf: true };
+  // D1452: "with mana value equal to the number of charge counters on ~" (Chalice of the Void).
+  const counted = new RegExp(`^with mana value equal to the number of (\\w+) counters on (?:${self}|it)$`, 'i').exec(text);
+  if (counted !== null) return { manaValueEqualsCounters: counted[1]!.toLowerCase() };
   // D988: "that's both red and white".
   const both = /^that's both (white|blue|black|red|green) and (white|blue|black|red|green)$/i.exec(text);
   if (both !== null) {

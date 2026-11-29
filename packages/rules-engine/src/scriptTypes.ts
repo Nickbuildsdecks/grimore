@@ -1365,6 +1365,12 @@ export type TriggerEvent =
       readonly manaValueAtLeast?: number;
       /** "…with mana value 3 or less" — the ceiling, inclusive. See `manaValueAtLeast`. */
       readonly manaValueAtMost?: number;
+      /**
+       * "…with mana value equal to the number of charge counters on ~" (D1452, Chalice of the
+       * Void): the counter kind, compared as the spell is cast with what is on the watching
+       * permanent then. Zero counters matches mana value 0.
+       */
+      readonly manaValueEqualsCounters?: string;
       /** Set by the engine when it raises the event: the spell's mana value as cast. */
       readonly manaValue?: number;
       /**

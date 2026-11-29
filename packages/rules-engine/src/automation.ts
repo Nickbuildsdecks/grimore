@@ -2425,6 +2425,11 @@ function fireTrigger(
       return o !== undefined && o.kind === 'triggered' && o.source === holder && o.abilityIndex === abilityIndex;
     })) return next;
   }
+  // Chalice of the Void (D1452): the spell's mana value against this permanent's counters now.
+  if (trigger.on.kind === 'spell-cast' && trigger.on.manaValueEqualsCounters !== undefined) {
+    const value = event.kind === 'spell-cast' ? event.manaValue : undefined;
+    if (value === undefined || value !== (inst.counters[trigger.on.manaValueEqualsCounters] ?? 0)) return next;
+  }
   // Increment (D1019): more mana spent on the spell than this creature's power or its toughness.
   if (trigger.on.kind === 'spell-cast' && trigger.on.manaSpentOverSelf === true) {
     const spent = event.kind === 'spell-cast' ? event.manaSpent ?? 0 : 0;
@@ -3718,6 +3723,8 @@ interface TriggerAbout {
    * anything at all. See `StackObject.sacrificedStats`.
    */
   readonly sacrificed?: SacrificedStats;
+  /** Its source's counters as it was sacrificed for it (D1452). See `StackObject.sourceCounters`. */
+  readonly sourceCounters?: Readonly<Record<string, number>>;
   /** The power tapped to pay for it (D637). See `StackObject.tappedPower`. */
   readonly tappedPower?: number;
   /** The X announced as it was activated (D789). See `AutoActivateAction.x`. */
@@ -3814,6 +3821,7 @@ function pushAbility(
     ...(about.subjectStats === undefined ? {} : { subjectStats: about.subjectStats }),
     ...(about.enteringAttack === undefined ? {} : { enteringAttack: about.enteringAttack }),
     ...(about.sacrificed === undefined ? {} : { sacrificedStats: about.sacrificed }),
+    ...(about.sourceCounters === undefined ? {} : { sourceCounters: about.sourceCounters }),
     ...(about.tappedPower === undefined ? {} : { tappedPower: about.tappedPower }),
     ...(about.x === undefined ? {} : { x: about.x }),
     ...(about.eventAmount === undefined ? {} : { eventAmount: about.eventAmount }),
@@ -5982,6 +5990,7 @@ function askingContext(state: GameState, object: StackObject, answers: readonly 
     ...aboutNow(state, object),
     answering: object.answering,
     actor: object.actor, subjectCounters: object.subjectCounters, sacrificed: object.sacrificedStats,
+    ...(object.sourceCounters === undefined ? {} : { sourceCounters: object.sourceCounters }),
     ...(object.eventAmount === undefined ? {} : { eventAmount: object.eventAmount }),
     ...(object.subjectStats === undefined ? {} : { subjectStats: object.subjectStats }),
     ...(object.tappedPower === undefined ? {} : { tappedPower: object.tappedPower }),
@@ -7089,6 +7098,8 @@ function resolveObject(
     actor: object.actor,
     // And what was sacrificed to pay for it, for one that measures the thing given up.
     sacrificed: object.sacrificedStats,
+    // And its source's counters, when the source itself was the sacrifice (D1452).
+    ...(object.sourceCounters === undefined ? {} : { sourceCounters: object.sourceCounters }),
     // And the power tapped to pay for it, for a station (D637).
     ...(object.tappedPower === undefined ? {} : { tappedPower: object.tappedPower }),
     // And the face its source showed when it was put on the stack, for CR 701.28f (D592).

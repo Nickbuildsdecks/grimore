@@ -249,6 +249,17 @@ const DISAGREE: Readonly<Record<string, { readonly why: string; readonly keys: r
     digest: 'f1b506d1',
   },
   /*
+    D1452: Chalice of the Void's counter trigger compiles now. The compiled one compares the spell's
+    mana value with the counters as the spell is cast, as the event filter of a "whenever" trigger.
+    The hand-written one asks it as a condition, again as it resolves, and carries the bot's
+    `xIsANumberToMatch` hint for choosing X. The hand-written script is the one played.
+  */
+  'Chalice of the Void': {
+    why: 'the hand-written trigger is a condition asked twice, and the card carries the xIsANumberToMatch bot hint',
+    keys: ['triggers', 'xIsANumberToMatch'],
+    digest: '9863e65f',
+  },
+  /*
     D1283: Gruul Ragebeast reads whole now that "that creature" after "~ or another creature you
     control enters" is the creature that entered. The compiled reading is two triggers, the card's
     own arrival and another creature's (D483's shape), where the hand-written card is one trigger

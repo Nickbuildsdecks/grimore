@@ -184,6 +184,8 @@ export interface EffectContext {
    * graveyard, so it is answered from what was true when it left. See `SacrificedStats`.
    */
   readonly sacrificed?: SacrificedStats;
+  /** Its source's counters as the source was sacrificed for it (D1452). See `StackObject.sourceCounters`. */
+  readonly sourceCounters?: Readonly<Record<string, number>>;
   /**
    * The card types of each permanent the clause before this one destroyed (D682), as they were on
    * the battlefield: Bane of Progress's "Put a +1/+1 counter on ~ for each permanent destroyed this

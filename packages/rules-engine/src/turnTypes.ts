@@ -474,6 +474,13 @@ export interface StackObject {
    * deals the same damage though nothing was sacrificed for the copy.
    */
   readonly sacrificedStats?: SacrificedStats;
+  /**
+   * The counters on its source as the source was sacrificed to pay for it (D1452): Engineered
+   * Explosives' "Destroy each nonland permanent with mana value equal to the number of charge
+   * counters on Engineered Explosives" is resolved with its source in the graveyard, and reads the
+   * number it last had (CR 608.2h). Absent when the cost did not sacrifice the source.
+   */
+  readonly sourceCounters?: Readonly<Record<string, number>>;
   /** The power tapped to pay for this ability (D637). See `EffectContext.tappedPower`. */
   readonly tappedPower?: number;
   /**
