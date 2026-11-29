@@ -54270,7 +54270,8 @@ describe('a flashback paid partly in life or a sacrifice (D1434)', () => {
   it('reads whole, and the costs it cannot pay stay unread', () => {
     expect(deck.unknown).toEqual([]);
     for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
-    for (const t of ['Draw a card.\nFlashback—Sacrifice three creatures.', 'Draw a card.\nFlashback—Tap three untapped white creatures you control.']) {
+    // "Sacrifice three creatures" reads since D1454 (Dread Return); its tests are there.
+    for (const t of ['Draw a card.\nFlashback—Tap three untapped white creatures you control.']) {
       const read = compileCard(card('Test Odd', t) as never);
       expect(read.ok && read.unread.length === 0, t).toBe(false);
     }
@@ -55754,6 +55755,69 @@ describe('a card from your hand with a mana value bound: Aether Vial and its cou
   it('"mana value X or less": bounded by the X paid', () => {
     expect(offeredBy(board(['Test Aerostat'], HAND), 'Test Aerostat', { x: 1 }).names).toEqual(['Test One']);
     expect(offeredBy(board(['Test Aerostat'], HAND), 'Test Aerostat', { x: 3 }).names).toEqual(['Test One', 'Test Three', 'Test Two']);
+  });
+});
+
+describe('a counted sacrifice as a spell cost: Dread Return and Bankrupt in Blood (D1454)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: text, ...extra });
+  const RETURN = row('Test Return', 'Sorcery', 'Return target creature card from your graveyard to the battlefield.\nFlashback—Sacrifice three creatures. (You may cast this card from your graveyard for its flashback cost. Then exile it.)', { mana_cost: '{2}{B}{B}', cmc: 4 });
+  const BANKRUPT = row('Test Bankrupt', 'Sorcery', 'As an additional cost to cast this spell, sacrifice two creatures.\nDraw three cards.', { mana_cost: '{1}{B}', cmc: 2 });
+  const OGRE = row('Test Ogre', 'Creature — Ogre', '', { colors: ['R'], power: '4', toughness: '4' });
+  const ROWS = [RETURN, BANKRUPT, OGRE];
+  const deck = customDeck({ id: 'd1454', name: 'Return', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Grizzly Bears', count: 10 }, { name: 'Swamp', count: 44 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], hand: readonly string[], graveyard: readonly string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd1454', 1: 'd1454' }, deckSpecs: { d1454: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: ['Swamp', 'Swamp', ...mine], 1: [] }, graveyard: { 0: [...graveyard] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const bears = (s: GameState): string[] => ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Grizzly Bears');
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Dread Return from the graveyard: three creatures sacrificed together, and the target comes back', () => {
+    let s = board(['Grizzly Bears', 'Grizzly Bears', 'Grizzly Bears'], [], ['Test Return', 'Test Ogre']);
+    const spell = find(s, 0, 'graveyard', 'Test Return');
+    const ogre = find(s, 0, 'graveyard', 'Test Ogre');
+    const row = legalActions(s, 0).plays.find((p) => p.card === spell && p.kind === 'cast');
+    expect(row?.sacrificeCount).toBe(3);
+    const fed = bears(s);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: spell, flashback: true, targets: [{ kind: 'card', id: ogre }], sacrifices: fed } as Action)), 20);
+    expect(s.instances[ogre]!.zone).toBe('battlefield');
+    for (const id of fed) expect(s.instances[id]!.zone).toBe('graveyard');
+    // Flashback: exiled as it resolves.
+    expect(s.instances[spell]!.zone).toBe('exile');
+  });
+
+  it('with two creatures, it is not offered, and two named are refused', () => {
+    const s = board(['Grizzly Bears', 'Grizzly Bears'], [], ['Test Return', 'Test Ogre']);
+    const spell = find(s, 0, 'graveyard', 'Test Return');
+    expect(legalActions(s, 0).plays.some((p) => p.card === spell && p.kind === 'cast')).toBe(false);
+    expect(() => apply(s, { type: 'auto:cast', by: 0, card: spell, flashback: true, targets: [{ kind: 'card', id: find(s, 0, 'graveyard', 'Test Ogre') }], sacrifices: bears(s) } as Action)).toThrow(/sacrifice/);
+  });
+
+  it('three named with one repeated are refused', () => {
+    const s = board(['Grizzly Bears', 'Grizzly Bears', 'Grizzly Bears'], [], ['Test Return', 'Test Ogre']);
+    const [a, b] = bears(s);
+    expect(() => apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'graveyard', 'Test Return'), flashback: true, targets: [{ kind: 'card', id: find(s, 0, 'graveyard', 'Test Ogre') }], sacrifices: [a, b, a] } as Action)).toThrow(/different/);
+  });
+
+  it('the bot leaves a counted sacrifice to a person: it does not try to cast one', () => {
+    const s = board(['Grizzly Bears', 'Grizzly Bears'], ['Test Bankrupt']);
+    const spell = find(s, 0, 'hand', 'Test Bankrupt');
+    for (let i = 0; i < 5; i++) {
+      const chosen = botAction(s, 0);
+      expect(chosen === null || chosen.type !== 'auto:cast' || chosen.card !== spell).toBe(true);
+    }
+  });
+
+  it('Bankrupt in Blood from the hand: two creatures, three cards', () => {
+    let s = board(['Grizzly Bears', 'Grizzly Bears'], ['Test Bankrupt']);
+    const hand = ids(s, 0, 'hand').length;
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bankrupt'), sacrifices: bears(s) } as Action)), 20);
+    expect(bears(s)).toHaveLength(0);
+    expect(ids(s, 0, 'hand').length).toBe(hand - 1 + 3);
   });
 });
 

@@ -2510,6 +2510,8 @@ function candidateActions(
     for (const aim of aimings(state, seat, play, opts)) {
       const targets = aim.targets;
       if (play.kind === 'cast') {
+        // A counted sacrifice (D1454) is left to a person, as an ability's is (D732).
+        if ((play.sacrificeCount ?? 1) > 1) continue;
         /*
           A spell with an additional cost: something has to be fed to it before it can be cast at
           all, and the bot has to decide whether that is worth doing.

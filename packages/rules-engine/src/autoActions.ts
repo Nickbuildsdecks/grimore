@@ -760,6 +760,8 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     than a spell that sits on the stack waiting for one.
   */
   let sacrificed: string | null = null;
+  // A counted sacrifice (D1454): every one chosen by the caster, all different, exactly as many.
+  let sacrificedMany: readonly string[] = [];
   let sacrificedName = '';
   let sacrificedStats: SacrificedStats | null = null;
   // A kicker paid in a sacrifice or in life (D1103): an additional cost of the kicked cast only.
@@ -775,7 +777,28 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
         : buybackExtra !== undefined && 'sacrifice' in buybackExtra ? buybackExtra : undefined;
   // "Pay X life" as an additional cost (D579): see `CardScript.additionalCost`.
   const lifeX = script?.additionalCost !== undefined && 'lifeX' in script.additionalCost;
-  if (sacrificeAsked !== undefined) {
+  const sacrificeCount = sacrificeAsked === undefined ? 1 : sacrificeAsked.sacrificeCount ?? 1;
+  if (action.sacrifices !== undefined && sacrificeCount <= 1) {
+    throw new EngineError('RULE_NOT_APPLICABLE', `${characteristics.name} does not sacrifice several permanents`);
+  }
+  if (sacrificeAsked !== undefined && sacrificeCount > 1) {
+    const options = sacrificeOptions(state, action.by, inst.id, sacrificeAsked);
+    const fodder = sacrificeWords(sacrificeAsked);
+    const chosen = action.sacrifices ?? [];
+    if (options.length < sacrificeCount) {
+      throw new EngineError('RULE_NOT_APPLICABLE', `${characteristics.name} asks for ${sacrificeCount} ${fodder}s to sacrifice, and you have ${options.length}`);
+    }
+    if (chosen.length !== sacrificeCount || new Set(chosen).size !== chosen.length) {
+      throw new EngineError('RULE_NOT_APPLICABLE', `choose ${sacrificeCount} different ${fodder}s to sacrifice for ${characteristics.name}`);
+    }
+    if (chosen.some((id) => !options.includes(id))) {
+      throw new EngineError('RULE_NOT_APPLICABLE', `that ${fodder} cannot be sacrificed for this`);
+    }
+    if (action.casualty === true) {
+      throw new EngineError('RULE_NOT_APPLICABLE', `${characteristics.name} already sacrifices for its additional cost`);
+    }
+    sacrificedMany = chosen;
+  } else if (sacrificeAsked !== undefined) {
     const options = sacrificeOptions(state, action.by, inst.id, sacrificeAsked);
     // What it eats, in the card's own words, so the refusal names the thing that is missing.
     const fodder = sacrificeWords(sacrificeAsked);
@@ -1210,6 +1233,11 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
       const card = next.instances[id];
       if (card !== undefined) next = relocate(next, card, 'exile', card.owner, 'bottom');
     }
+  }
+  // All at once (D1454), so a trigger on each death sees the others gone too.
+  if (sacrificedMany.length > 0) {
+    sacrificedName = sacrificedMany.map((id) => characteristicsOf(next, requireInstance(next, id)).name).join(', ');
+    next = sacrifice(next, [...sacrificedMany]);
   }
   if (sacrificed !== null) {
     const victim = requireInstance(next, sacrificed);

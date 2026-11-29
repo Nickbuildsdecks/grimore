@@ -2660,6 +2660,12 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
     let victims = sacrificeAsked === undefined
       ? []
       : sacrificeOptions(state, seat, id, sacrificeAsked);
+    // A counted one (D1454): too few to give up, and it is not offered.
+    const castSacrificeCount = sacrificeAsked?.sacrificeCount ?? 1;
+    if (sacrificeAsked !== undefined && castSacrificeCount > 1 && victims.length < castSacrificeCount) {
+      why(id, `it asks for ${castSacrificeCount} ${sacrificeWords(sacrificeAsked)}s to sacrifice, and you have ${victims.length}`);
+      continue;
+    }
     if (sacrificeAsked !== undefined && victims.length === 0) {
       const fodder = sacrificeWords(sacrificeAsked);
       why(id, sacrificeAsked.sacrifice === 'another-creature'
@@ -2695,6 +2701,7 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
       ...(sacrificeAsked?.sacrifice === 'artifact' || sacrificeAsked?.sacrifice === 'artifact-or-creature'
         ? { sacrificeKind: sacrificeAsked.sacrifice } : {}),
       ...(sacrificeAsked === undefined || sacrificeAsked === null ? {} : { sacrificeWords: sacrificeWords(sacrificeAsked) }),
+      ...(castSacrificeCount > 1 ? { sacrificeCount: castSacrificeCount } : {}),
     };
     const pitchOn = {
       ...(pitches.length === 0 ? {} : { discardOptions: pitches }), ...eats,

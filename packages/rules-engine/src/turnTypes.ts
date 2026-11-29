@@ -2083,6 +2083,8 @@ export interface AutoCastAction {
   readonly fuse?: true;
   /** The permanent sacrificed for an additional cost, when the spell asks for one. */
   readonly sacrifice?: string;
+  /** The permanents sacrificed for a counted one (D1454): "Sacrifice three creatures". */
+  readonly sacrifices?: readonly string[];
   /** The card discarded for an additional cost, when the spell asks for one (D585). */
   readonly discarded?: string;
   /**

@@ -41818,6 +41818,11 @@ function additionalCostFromLine(line: string): Partial<CardScript> | null {
   const cost = /^As an additional cost to cast this spell, (.+)$/i
     .exec(plain(line).trim().replace(/\.\s*$/, ''))?.[1];
   if (cost === undefined) return null;
+  // Counted (D1454): "sacrifice three creatures", Dread Return's flashback.
+  const counted = /^sacrifice (two|three|four|five) creatures$/i.exec(cost);
+  if (counted !== null) {
+    return { additionalCost: { sacrifice: 'creature', sacrificeCount: ({ two: 2, three: 3, four: 4, five: 5 } as const)[counted[1]!.toLowerCase() as 'two'] } };
+  }
   const creature = /^sacrifice (a|another) creature$/i.exec(cost);
   if (creature !== null) {
     return {

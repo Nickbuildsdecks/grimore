@@ -4793,7 +4793,7 @@ describe('compileCard, against the cards a person wrote by hand', () => {
       ['discard a creature card'],
       // Kinds the sacrifice has no value for. ("Sacrifice a land" and "a permanent" read since D753.)
       ['sacrifice a creature or enchantment'],
-      ['sacrifice two creatures'],
+      // ("Sacrifice two creatures" reads since D1454: a counted sacrifice, as an ability's is.)
       // A capitalised word that is not a creature type is not read as one.
       ['sacrifice a Treasure'],
       ['sacrifice a Zzyzx'],

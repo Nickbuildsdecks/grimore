@@ -4867,6 +4867,11 @@ export interface CardScript {
         readonly sacrifice: NonNullable<AbilityCost['sacrifice']>;
         readonly sacrificeSubtypes?: readonly string[];
         readonly sacrificeColours?: readonly Color[];
+        /**
+         * How many (D1454): Dread Return's "Flashback—Sacrifice three creatures". Absent is one.
+         * Paid with `AutoCastAction.sacrifices`, as an ability's counted sacrifice is (D732).
+         */
+        readonly sacrificeCount?: number;
       }
     /**
      * "As an additional cost to cast this spell, discard a card" (D585).
