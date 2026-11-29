@@ -71740,3 +71740,40 @@ End, Instrument of the Bards, and the digital "seek" cards.
 The scripts, compile, pin, automation, playout and mana tests: 7252 of 7252 pass (the last two after the pins moved). Test typecheck clean.
 
 Coverage: 18,202 of 31,901 cards (+6 over D1451's 18,196), 41,614 of 59,891 lines (+7).
+
+## D1453 — a card from your hand with a mana value bound: Aether Vial
+
+"{T}: You may put a creature card with mana value equal to the number of charge counters on Aether
+Vial from your hand onto the battlefield." Aether Vial is a staple. The reader for "put a creature
+card from your hand onto the battlefield" (D656) needed "card from your hand" side by side, so any
+mana value between the two words refused the line: Vial's, and "with mana value 3 or less"
+(Candela, Curzon Dax, Nick Fury), "4 or less" (Feroz), "X or less" (Mind into Matter, Evershrike).
+About 30 legal lines carry one.
+
+**The reader now takes a mana value between the card and the hand.**
+- A number, "N or less", "N or greater": read by the library search's own filter (D686, D1054).
+- "X or less": the X paid for the spell or ability, through the search's `manaValueAtMostX`.
+- "Equal to the number of charge counters on ~": the question is built as it is asked, from the
+  counters on the source then. Aether Vial taps as its cost and stays on the battlefield, so the
+  count is live.
+- A list of creature types with a bound is refused rather than read without the bound.
+
+Read whole now: Aether Vial, Mind into Matter. Most of the 30 lines are on cards that are still a
+line short elsewhere: a combat trigger, an "if you do", a second clause.
+
+**Tests.** 5 engine tests:
+- The fixtures read whole.
+- Aether Vial at two offers only the two-mana creature, and it enters.
+- Aether Vial at zero offers nothing in a hand of one-, two- and three-drops.
+- "Mana value 2 or less" offers the one- and two-mana creatures, and not a two-mana artifact.
+- "Mana value X or less" with X=1 offers the one-drop. With X=3 it offers all three creatures.
+
+**Faults injected by hand:** 4, all caught, each restored from a snapshot.
+- The Vial's comparison removed (2 tests).
+- The X bound dropped.
+- The numeric bound dropped (2 tests).
+- The Vial's counters read as zero.
+
+The scripts, compile, pin, automation, playout and mana tests: 7257 of 7257 pass. Test typecheck clean.
+
+Coverage: 18,204 of 31,901 cards (+2 over D1452's 18,202), 41,620 of 59,891 lines (+6).
