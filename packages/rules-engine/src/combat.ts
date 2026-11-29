@@ -13,7 +13,7 @@
  */
 import {
   allAbilitiesLost, assignsNoCombatDamage, clauseMatches, characteristicsOf, combatDamagePrevented, hasSubtype, isCreatureType, keywordBlockRules,
-  protectionApplies,
+  playerCountersPrevented, protectionApplies,
   type BlockerClause, type Characteristics,
 } from './characteristics.js';
 import { listAt } from './cardActions.js';
@@ -836,7 +836,8 @@ function hit(
   const dealer = state.instances[attacker];
   const dealt = dealer === undefined ? undefined : characteristicsOf(state, dealer);
   const toxic = dealt?.toxic ?? 0;
-  const poisoned = toxic > 0
+  // Toxic is poison counters, which a player who can't get them doesn't (D1451).
+  const poisoned = toxic > 0 && !playerCountersPrevented(next, target.seat, 'poison')
     ? replaceSeat(next, target.seat, { poison: clampValue(after.poison + toxic) })
     : next;
   return {

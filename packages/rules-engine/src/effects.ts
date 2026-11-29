@@ -15,7 +15,7 @@
  */
 import type { CardScript } from './scriptTypes.js';
 import {
-  allAbilitiesLost, characteristicsOf, THE_RING, countersAfterReplacement, effectReaches, type CreatureKindWord, hasType, parseTypeLine, playerProtected, printedColors, protectedFrom, tokenMultiplier, treasureBonus, registerCounterMarkers, type ContinuousEffect,
+  allAbilitiesLost, characteristicsOf, THE_RING, countersAfterReplacement, countersPrevented, playerCountersPrevented, effectReaches, type CreatureKindWord, hasType, parseTypeLine, playerProtected, printedColors, protectedFrom, tokenMultiplier, treasureBonus, registerCounterMarkers, type ContinuousEffect,
   type EffectDuration, type Keyword,
 } from './characteristics.js';
 import { defKeyFor, facesOf, zoneKey, type CardDef, type CardInstance } from './cards.js';
@@ -709,7 +709,11 @@ export function dealDamage(
       player while putting poison on them. Both at once is the rule rather than a generosity.
     */
     next = infect
-      ? replaceSeat(next, target.seat, { poison: clampValue(seat.poison + left), ...tally, ...dealt })
+      // A player who can't get poison counters (D1451) is still dealt the damage.
+      ? replaceSeat(next, target.seat, {
+        ...(playerCountersPrevented(next, target.seat, 'poison') ? {} : { poison: clampValue(seat.poison + left) }),
+        ...tally, ...dealt,
+      })
       // And the turn's own record of it, which is what spectacle reads. Only on the life half:
       // poison is not life lost (CR 120.3). See `recordLifeLost`.
       // Dealt and tallied, and the life left where it is while it can't change (D733).
@@ -757,11 +761,17 @@ export function dealDamage(
       so a 3/3 that took two infect damage is a 1/1 for the rest of the game. Deathtouch still
       applies on top, because damage *was* dealt and that is all deathtouch asks (CR 702.2b).
     */
+    /*
+      Damage that would be -1/-1 counters on a creature that can't have them (D1451, Melira): the
+      damage is still dealt, so deathtouch still marks it and lifelink still gains, but no counter
+      goes on.
+    */
+    const shrinks = (infect || withers) && !countersPrevented(next, inst, '-1/-1');
     next = infect || withers
       ? withInstance(next, inst.id, {
         counters: {
           ...inst.counters,
-          '-1/-1': clampValue((inst.counters['-1/-1'] ?? 0) + left),
+          ...(shrinks ? { '-1/-1': clampValue((inst.counters['-1/-1'] ?? 0) + left) } : {}),
           ...(deadly ? { deathtouched: 1 } : {}),
         },
       })
@@ -862,6 +872,7 @@ function recordDamage(
 export function givePoison(state: GameState, seat: SeatIndex, amount: number): GameState {
   const player = state.seats[seat];
   if (player === undefined) return state;
+  if (amount > 0 && playerCountersPrevented(state, seat, 'poison')) return state;
   return replaceSeat(state, seat, { poison: clampValue(player.poison + amount) });
 }
 
@@ -945,6 +956,8 @@ export function energyOf(state: GameState, seat: SeatIndex): number {
  */
 export function addEnergy(state: GameState, seat: SeatIndex, amount: number): GameState {
   if (amount === 0) return state;
+  // Solemnity (D1451): a player who can't get counters gets no energy. Paying it is not getting it.
+  if (amount > 0 && playerCountersPrevented(state, seat, ENERGY)) return state;
   const s = state.seats[seat];
   if (s === undefined) return state;
   const next = Math.max(0, clampValue((s.counters[ENERGY] ?? 0) + amount));
@@ -960,6 +973,7 @@ export function addEnergy(state: GameState, seat: SeatIndex, amount: number): Ga
  */
 export function addSeatCounters(state: GameState, seat: SeatIndex, kind: string, amount: number): GameState {
   if (amount === 0) return state;
+  if (amount > 0 && playerCountersPrevented(state, seat, kind)) return state;
   const s = state.seats[seat];
   if (s === undefined) return state;
   const next = Math.max(0, clampValue((s.counters[kind] ?? 0) + amount));
@@ -2672,11 +2686,11 @@ export function proliferate(state: GameState, chosen: readonly string[]): GameSt
       if (player === undefined || player.eliminated) continue;
       const counters: Record<string, number> = { ...player.counters };
       for (const [key, value] of Object.entries(counters)) {
-        if (value > 0) counters[key] = clampValue(value + 1);
+        if (value > 0 && !playerCountersPrevented(next, seat, key)) counters[key] = clampValue(value + 1);
       }
       next = replaceSeat(next, seat, {
         counters,
-        ...(player.poison > 0 ? { poison: clampValue(player.poison + 1) } : {}),
+        ...(player.poison > 0 && !playerCountersPrevented(next, seat, 'poison') ? { poison: clampValue(player.poison + 1) } : {}),
       });
       continue;
     }
@@ -2740,6 +2754,12 @@ export function addCounters(state: GameState, id: string, key: string, amount: n
     replaced by more. Not a marker the engine keeps as a counter (a regeneration shield, "kicked"),
     and only counters put **on** — removing them is a cost or an effect nothing here replaces.
   */
+  /*
+    And a counter that can't be put on it at all (D1451): Melira, Solemnity, Tatterkite. Before the
+    replacements, so there is nothing to double. A Saga's lore counter is a counter like any other
+    here (Solemnity stops a Saga where it is), and so is the -1/-1 counter persist returns with.
+  */
+  if (amount > 0 && inst.zone === 'battlefield' && !MARKERS.has(key) && countersPrevented(state, inst, key)) return state;
   // Nor a Saga's lore counter, which arrives by turn-based action rather than by an effect (CR 714.3b).
   if (amount > 0 && inst.zone === 'battlefield' && !MARKERS.has(key) && key !== 'lore') {
     amount = countersAfterReplacement(state, inst, key, amount);

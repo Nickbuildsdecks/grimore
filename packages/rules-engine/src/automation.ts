@@ -22,7 +22,7 @@
  * which kills something else) comes out right.
  */
 import {
-  allAbilitiesLost, characteristicsOf, countersAfterReplacement, ringBearerOf, ringLevel, expireEffects, grantedTriggersOn, hasSubtype, hasType,
+  allAbilitiesLost, characteristicsOf, countersAfterReplacement, countersPrevented, ringBearerOf, ringLevel, expireEffects, grantedTriggersOn, hasSubtype, hasType,
   isLegendary, parseTypeLine,
   type ContinuousEffect, type GrantedTriggerRef,
 } from './characteristics.js';
@@ -1011,6 +1011,8 @@ function addLore(state: GameState, id: string, amount = 1): GameState {
     if (inst === undefined || inst.zone !== 'battlefield') break;
     const reached = (inst.counters['lore'] ?? 0) + 1;
     next = addCounters(next, id, 'lore', 1);
+    // A counter that could not be put on (D1451, Solemnity) reaches no chapter.
+    if ((next.instances[id]?.counters['lore'] ?? 0) !== reached) break;
     next = raise(next, { kind: 'chapter', n: reached }, inst.zoneSeat, id);
   }
   return next;
@@ -4601,7 +4603,11 @@ function arrivalReplacements(state: GameState, done: Set<string>): GameState {
     */
     const printedLoyalty = Number.parseInt(next.cardDefs[inst.defKey]?.loyalty ?? '', 10);
     if (Number.isFinite(printedLoyalty) && printedLoyalty > 0 && inst.counters.loyalty === printedLoyalty) {
-      const replaced = countersAfterReplacement(next, inst, 'loyalty', printedLoyalty);
+      /*
+        Solemnity (D1451): a planeswalker that can't have counters put on it enters with no
+        loyalty, and the state-based actions put it into its owner's graveyard (CR 704.5i).
+      */
+      const replaced = countersPrevented(next, inst, 'loyalty') ? 0 : countersAfterReplacement(next, inst, 'loyalty', printedLoyalty);
       if (replaced !== printedLoyalty) next = withInstance(next, id, { counters: { ...inst.counters, loyalty: replaced } });
     }
     const script = scriptOf(next, id);

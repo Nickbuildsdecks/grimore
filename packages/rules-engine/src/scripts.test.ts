@@ -55444,6 +55444,159 @@ describe('countering an activated or triggered ability: Stifle and its cousins (
   });
 });
 
+describe("counters that can't be put on: Solemnity, Melira and their cousins (D1451)", () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: text, ...extra });
+  const SOLEMNITY = row('Test Solemnity', 'Enchantment', "Players can't get counters.\nCounters can't be put on artifacts, creatures, enchantments, or lands.");
+  const MELIRA = row('Test Melira', 'Legendary Creature — Human Scout', "You can't get poison counters.\nCreatures you control can't have -1/-1 counters put on them.", { colors: ['G'], power: '0', toughness: '2' });
+  const BEETLE = row('Test Beetle', 'Creature — Insect', "Protection from green\nCreatures your opponents control can't have +1/+1 counters put on them.", { colors: ['B'], power: '1', toughness: '1' });
+  const KITE = row('Test Kite', 'Artifact Creature — Scarecrow', "Flying\nTest Kite can't have counters put on it.\nTest Kite can't block.", { colors: [], power: '3', toughness: '2' });
+  const FINKS = row('Test Finks', 'Creature — Ouphe', "When Test Finks enters, you gain 2 life.\nPersist (When this creature dies, if it had no -1/-1 counters on it, return it to the battlefield under its owner's control with a -1/-1 counter on it.)", { power: '3', toughness: '2' });
+  const WALKER = row('Test Walker', 'Legendary Planeswalker — Test', '+1: You gain 1 life.', { loyalty: '3' });
+  const LORE = row('Test Lore', 'Enchantment — Saga', '(As this Saga enters and after your draw step, add a lore counter. Sacrifice after II.)\nI — You gain 1 life.\nII — You gain 1 life.');
+  const KILL = row('Test Kill', 'Instant', 'Destroy target creature.', { colors: ['B'] });
+  const GROW = row('Test Grow', 'Sorcery', 'Put a +1/+1 counter on target creature.', { colors: ['G'] });
+  const SPARK = row('Test Spark', 'Sorcery', 'You get {E}{E}.', { colors: ['R'] });
+  const VENOM = row('Test Venom', 'Sorcery', 'Target opponent gets two poison counters.', { colors: ['B'] });
+  const WITHER = row('Test Wither', 'Creature — Elemental', 'Wither\n{T}: Test Wither deals 1 damage to target creature.', { colors: ['B'], power: '2', toughness: '2' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const BLIGHT = row('Test Blight', 'Creature — Phyrexian', 'Infect\n{T}: Test Blight deals 1 damage to target player.', { colors: ['B'], power: '1', toughness: '1' });
+  const ROWS = [SOLEMNITY, MELIRA, BEETLE, KITE, FINKS, WALKER, LORE, KILL, GROW, SPARK, VENOM, WITHER, BEAR, BLIGHT];
+  const deck = customDeck({ id: 'd1451', name: 'Solemn', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Plains', count: 32 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], hand: readonly string[] = [], theirs: readonly string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd1451', 1: 'd1451' }, deckSpecs: { d1451: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: [...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const cast = (s: GameState, spell: string, targets?: readonly Target[]): GameState => drain(passBoth(apply(s, {
+    type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), ...(targets === undefined ? {} : { targets }),
+  } as Action)), 30);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Solemnity and persist: back with no counter, so it persists every time', () => {
+    let s = board(['Test Solemnity', 'Test Finks'], ['Test Kill', 'Test Kill']);
+    const finks = find(s, 0, 'battlefield', 'Test Finks');
+    for (let death = 1; death <= 2; death++) {
+      s = cast(s, 'Test Kill', [{ kind: 'card', id: find(s, 0, 'battlefield', 'Test Finks') }]);
+      const back = find(s, 0, 'battlefield', 'Test Finks');
+      expect(s.instances[back]!.counters['-1/-1'], `death ${death}`).toBeUndefined();
+      expect(life(s, 0)).toBe(20 + 2 * death);
+    }
+    expect(s.instances[finks]).toBeDefined();
+  });
+
+  it('Melira and persist: the same, for -1/-1 counters on its controller’s creatures', () => {
+    let s = board(['Test Melira', 'Test Finks'], ['Test Kill', 'Test Kill']);
+    for (let death = 1; death <= 2; death++) {
+      s = cast(s, 'Test Kill', [{ kind: 'card', id: find(s, 0, 'battlefield', 'Test Finks') }]);
+      expect(namesIn(s, 0, 'battlefield'), `death ${death}`).toContain('Test Finks');
+    }
+  });
+
+  it('and without either, persist works once: back with a counter, then gone', () => {
+    let s = board(['Test Finks'], ['Test Kill', 'Test Kill']);
+    s = cast(s, 'Test Kill', [{ kind: 'card', id: find(s, 0, 'battlefield', 'Test Finks') }]);
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Finks')]!.counters['-1/-1']).toBe(1);
+    s = cast(s, 'Test Kill', [{ kind: 'card', id: find(s, 0, 'battlefield', 'Test Finks') }]);
+    expect(namesIn(s, 0, 'battlefield')).not.toContain('Test Finks');
+  });
+
+  it('Solemnity does not name planeswalkers: one enters with its loyalty and can still use it', () => {
+    let s = cast(board(['Test Solemnity'], ['Test Walker']), 'Test Walker');
+    const walker = find(s, 0, 'battlefield', 'Test Walker');
+    expect(s.instances[walker]!.counters.loyalty).toBe(3);
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: walker, abilityIndex: 0 } as Action)), 20);
+    expect(s.instances[walker]!.counters.loyalty).toBe(4);
+  });
+
+  it('a prevention that does cover planeswalkers: no loyalty on entry, so to the graveyard (CR 704.5i)', () => {
+    // No printed card says this today; the row shows what the arrival does when one does.
+    const WARD = row('Test Ward', 'Enchantment', "Counters can't be put on planeswalkers.");
+    const d = customDeck({ id: 'd1451b', name: 'Ward', entries: [{ name: 'Test Ward', count: 1 }, { name: 'Test Walker', count: 1 }, { name: 'Plains', count: 58 }], data: [WARD, WALKER] as never[] });
+    let s = advanceTo(arena({ decks: { 0: 'd1451b', 1: 'd1451b' }, deckSpecs: { d1451b: d.deck }, hands: { 0: ['Test Walker'] },
+      battlefield: { 0: ['Test Ward'], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    s = cast(s, 'Test Walker');
+    expect(namesIn(s, 0, 'graveyard')).toContain('Test Walker');
+  });
+
+  it('Solemnity and a Saga: no lore counter, so no chapter and no sacrifice', () => {
+    let s = cast(board(['Test Solemnity'], ['Test Lore']), 'Test Lore');
+    const lore = find(s, 0, 'battlefield', 'Test Lore');
+    expect(s.instances[lore]!.counters.lore).toBeUndefined();
+    expect(life(s, 0)).toBe(20);
+    s = drain(advanceTo(drain(nextTurn(nextTurn(s)), 10), 'precombat-main'), 10);
+    expect(s.instances[lore]!.zone).toBe('battlefield');
+    expect(life(s, 0)).toBe(20);
+  });
+
+  it('Solemnity: no energy and no poison for any player; without it, both arrive', () => {
+    let s = board(['Test Solemnity'], ['Test Spark', 'Test Venom']);
+    s = cast(s, 'Test Spark');
+    s = cast(s, 'Test Venom', [{ kind: 'player', seat: 1 }]);
+    const energy = (state: GameState): number => state.seats[0]!.counters['energy'] ?? 0;
+    expect(energy(s)).toBe(0);
+    expect(s.seats[1]!.poison).toBe(0);
+    let t = board([], ['Test Spark', 'Test Venom']);
+    t = cast(t, 'Test Spark');
+    t = cast(t, 'Test Venom', [{ kind: 'player', seat: 1 }]);
+    expect(energy(t)).toBe(2);
+    expect(t.seats[1]!.poison).toBe(2);
+  });
+
+  it("Melira: its controller can't get poison counters; mine is not hers to protect", () => {
+    let s = board([], ['Test Venom'], ['Test Melira']);
+    s = cast(s, 'Test Venom', [{ kind: 'player', seat: 1 }]);
+    expect(s.seats[1]!.poison).toBe(0);
+    // Infect damage to that player is dealt, and is no poison either.
+    let u = board(['Test Blight'], [], ['Test Melira']);
+    u = drain(passBoth(apply(u, { type: 'auto:activate', by: 0, card: find(u, 0, 'battlefield', 'Test Blight'), abilityIndex: 0, targets: [{ kind: 'player', seat: 1 }] } as Action)), 20);
+    expect(u.seats[1]!.poison).toBe(0);
+    expect(life(u, 1)).toBe(20);
+    // With Melira on my side, the opponent is not protected.
+    let t = board(['Test Melira'], ['Test Venom']);
+    t = cast(t, 'Test Venom', [{ kind: 'player', seat: 1 }]);
+    expect(t.seats[1]!.poison).toBe(2);
+    let v = board(['Test Blight', 'Test Melira']);
+    v = drain(passBoth(apply(v, { type: 'auto:activate', by: 0, card: find(v, 0, 'battlefield', 'Test Blight'), abilityIndex: 0, targets: [{ kind: 'player', seat: 1 }] } as Action)), 20);
+    expect(v.seats[1]!.poison).toBe(1);
+  });
+
+  it('Blightbeetle: the opponents’ creatures get no +1/+1 counter; its controller’s still do', () => {
+    let s = board(['Test Beetle', 'Test Bear'], ['Test Grow', 'Test Grow'], ['Test Bear']);
+    const theirs = find(s, 1, 'battlefield', 'Test Bear');
+    const mine = find(s, 0, 'battlefield', 'Test Bear');
+    s = cast(s, 'Test Grow', [{ kind: 'card', id: theirs }]);
+    s = cast(s, 'Test Grow', [{ kind: 'card', id: mine }]);
+    expect(s.instances[theirs]!.counters['+1/+1']).toBeUndefined();
+    expect(s.instances[mine]!.counters['+1/+1']).toBe(1);
+  });
+
+  it('Tatterkite: itself only', () => {
+    let s = board(['Test Kite', 'Test Bear'], ['Test Grow', 'Test Grow']);
+    const kite = find(s, 0, 'battlefield', 'Test Kite');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = cast(s, 'Test Grow', [{ kind: 'card', id: kite }]);
+    s = cast(s, 'Test Grow', [{ kind: 'card', id: bear }]);
+    expect(s.instances[kite]!.counters['+1/+1']).toBeUndefined();
+    expect(s.instances[bear]!.counters['+1/+1']).toBe(1);
+  });
+
+  it('wither on a Melira creature: the damage is dealt, but no -1/-1 counter goes on', () => {
+    const ping = (mine: readonly string[]): GameState => {
+      const s = board(['Test Wither', ...mine]);
+      const bear = find(s, 0, 'battlefield', 'Test Bear');
+      return drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Wither'), abilityIndex: 0, targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    };
+    const guarded = ping(['Test Melira', 'Test Bear']);
+    const bear = find(guarded, 0, 'battlefield', 'Test Bear');
+    expect(guarded.instances[bear]!.counters['-1/-1']).toBeUndefined();
+    const bare = ping(['Test Bear']);
+    expect(bare.instances[find(bare, 0, 'battlefield', 'Test Bear')]!.counters['-1/-1']).toBe(1);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

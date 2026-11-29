@@ -529,7 +529,22 @@ type PrintedPart =
       readonly what: readonly string[] | 'self';
       readonly anyone: boolean;
       readonly op: 'double' | 'plus-one';
-    };
+    }
+  /**
+   * "Creatures you control can't have -1/-1 counters put on them" (Melira), "Creatures your
+   * opponents control can't have +1/+1 counters put on them" (Blightbeetle), "~ can't have
+   * counters put on it" (Tatterkite), and Solemnity's "Counters can't be put on artifacts,
+   * creatures, enchantments, or lands" (D1451, CR 122.1). `counter` is the kind or null for any;
+   * `what` is the any-of list of type words, or `self`; `whose` is whose permanents it covers.
+   */
+  | {
+      readonly kind: 'counter-prevention';
+      readonly counter: string | null;
+      readonly what: readonly string[] | 'self';
+      readonly whose: 'you' | 'opponents' | 'anyone';
+    }
+  /** "You can't get poison counters" (Melira, Phila), "Players can't get counters" (Solemnity). */
+  | { readonly kind: 'player-counter-prevention'; readonly counter: string | null; readonly whose: 'you' | 'anyone' };
 
 /**
  * One part of a printed ability line, or `null` if this engine has nothing for it.
@@ -766,6 +781,8 @@ function printedParts(
     if (TREASURE_PLUS.test(line)) { found.push({ kind: 'treasure-plus' }); continue; }
     const replaced = counterReplacementLine(line, name);
     if (replaced !== null) { found.push(replaced); continue; }
+    const prevented = counterPreventionLine(line, name);
+    if (prevented !== null) { found.push(prevented); continue; }
     const combat = printedCombatLine(line, name);
     if (combat !== null) { found.push(combat); continue; }
     const blockers = printedBlockerLine(line, name);
@@ -861,6 +878,91 @@ export function tokenMultiplier(state: GameState, seat: SeatIndex): number {
     }
   }
   return times;
+}
+
+/** The plural type words a counter prevention names, singular as `hasType` spells them (D1451). */
+const PREVENTION_TYPES: Readonly<Record<string, string>> = {
+  artifacts: 'artifact', creatures: 'creature', enchantments: 'enchantment', lands: 'land',
+  permanents: 'permanent', planeswalkers: 'planeswalker',
+};
+
+/** One printed counter prevention (D1451), or null. See the `counter-prevention` part. */
+function counterPreventionLine(line: string, name?: string): PrintedPart | null {
+  const text = line.trim().replace(/\.$/, '');
+  const player = /^(You|Players) can['’]t get (poison )?counters$/i.exec(text);
+  if (player !== null) {
+    return {
+      kind: 'player-counter-prevention',
+      counter: player[2] === undefined ? null : 'poison',
+      whose: /^you$/i.test(player[1]!) ? 'you' : 'anyone',
+    };
+  }
+  const solemn = /^Counters can['’]t be put on (.+)$/i.exec(text);
+  if (solemn !== null) {
+    const words = solemn[1]!.split(/,\s*(?:or\s+)?|\s+or\s+/).map((w) => PREVENTION_TYPES[w.trim().toLowerCase()]);
+    if (words.length === 0 || words.some((w) => w === undefined)) return null;
+    return { kind: 'counter-prevention', counter: null, what: words as string[], whose: 'anyone' };
+  }
+  const m = /^(.+?)( you control| your opponents control)? can['’]t have (?:(\+1\/\+1|-1\/-1) )?counters put on (it|them)$/i.exec(text);
+  if (m === null) return null;
+  const subject = m[1]!.trim();
+  const selfWords = [name?.toLowerCase(), '~', 'this creature', 'this permanent'].filter((w): w is string => w !== undefined);
+  const counter = m[3] ?? null;
+  if (selfWords.includes(subject.toLowerCase())) {
+    if (m[2] !== undefined || m[4]!.toLowerCase() !== 'it') return null;
+    return { kind: 'counter-prevention', counter, what: 'self', whose: 'anyone' };
+  }
+  const type = PREVENTION_TYPES[subject.toLowerCase()];
+  if (type === undefined || m[2] === undefined || m[4]!.toLowerCase() !== 'them') return null;
+  return { kind: 'counter-prevention', counter, what: [type], whose: /opponents/i.test(m[2]) ? 'opponents' : 'you' };
+}
+
+/**
+ * Whether a counter of `key` can't be put on this permanent (D1451): a printed prevention on any
+ * permanent on the battlefield, face up and with its abilities, that covers it. Asked before the
+ * replacements, because a counter that can't be put on is not there to be doubled.
+ */
+export function countersPrevented(state: GameState, target: CardInstance, key: string): boolean {
+  let line: TypeLine | null = null;
+  for (const seat of state.seats ?? []) {
+    for (const id of state.zones?.[zoneKey(seat.index, 'battlefield')] ?? []) {
+      const inst = state.instances[id];
+      if (inst === undefined || isFaceDownPermanent(inst) || allAbilitiesLost(state, inst)) continue;
+      const def = state.cardDefs[inst.defKey];
+      for (const part of printedParts(def?.oracleText, def?.name)) {
+        if (part.kind !== 'counter-prevention') continue;
+        if (part.counter !== null && part.counter !== key) continue;
+        if (part.what === 'self') {
+          if (inst.id === target.id) return true;
+          continue;
+        }
+        if (part.whose === 'you' && inst.zoneSeat !== target.zoneSeat) continue;
+        if (part.whose === 'opponents' && inst.zoneSeat === target.zoneSeat) continue;
+        line ??= characteristicsOf(state, target).typeLine;
+        const typed = line;
+        if (part.what.some((word) => word === 'permanent' || hasType(typed, word))) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** Whether a player can't get a counter of `key` (D1451): Melira's poison, Solemnity's any. */
+export function playerCountersPrevented(state: GameState, seat: SeatIndex, key: string): boolean {
+  for (const each of state.seats ?? []) {
+    for (const id of state.zones?.[zoneKey(each.index, 'battlefield')] ?? []) {
+      const inst = state.instances[id];
+      if (inst === undefined || isFaceDownPermanent(inst) || allAbilitiesLost(state, inst)) continue;
+      const def = state.cardDefs[inst.defKey];
+      for (const part of printedParts(def?.oracleText, def?.name)) {
+        if (part.kind !== 'player-counter-prevention') continue;
+        if (part.counter !== null && part.counter !== key) continue;
+        if (part.whose === 'you' && inst.zoneSeat !== seat) continue;
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 /** One printed counter replacement (D652), or null. See the `counter-replacement` part. */
