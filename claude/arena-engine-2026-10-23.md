@@ -53813,3 +53813,43 @@ Faults injected by hand: 4, all caught, each restored from a snapshot.
 The scripts, compile, pin, automation, playout and mana tests: 7177 of 7177 pass. Test typecheck clean.
 
 Coverage: 18,143 of 31,900 cards (+18 over D1441's 18,125), 41,531 of 59,888 lines (+23).
+
+## D1443 — a spell back to its owner's hand as it resolves
+
+"Clash with an opponent. If you win, return Research the Deep to its owner's hand." Also "Then if
+an opponent has more life than you, return Pulse of the Fields to its owner's hand", and Hanabi
+Blast's unconditional "Return Hanabi Blast to its owner's hand, then discard a card at random". On
+a spell, the sentence was unread: nothing could move a card that is still on the stack while it
+resolves.
+
+**Buyback's ending, decided by the resolution.** While a spell's resolution is read
+(`withSpellResolution`, a module flag on for `spellScriptFor`'s read and nowhere else), the
+sentence marks the resolving card with `returnsToHandAsItResolves`. On a permanent it is still the
+bounce `selfEffect` reads.
+- As the spell leaves the stack, a marked card goes to its owner's hand instead of the graveyard.
+  This is the place buyback's return is decided.
+- It doesn't go to hand past flashback or a graveyard-cast exile: "exile it instead" replaces
+  anywhere else it would go (CR 702.33a). There the mark is dropped and the card is exiled.
+
+Read whole now (8): Hanabi Blast, Pulse of the Fields, Pulse of the Tangle, Redeem the Lost,
+Release the Ants, Research the Deep, Titan's Revenge, View from Above. Revive the Fallen is still
+unread: its "target creature card from a graveyard to its owner's hand" composes with the clash
+differently.
+
+**Tests.** 4 engine tests:
+- The fixtures read whole.
+- An unconditional return: the spell is back in hand and unmarked. Cast again with flashback, it
+  is exiled and unmarked.
+- The clash: won (3 against 0), the spell is back in hand. Lost (a tie), it is in the graveyard.
+- On a permanent, the sentence is still a bounce.
+
+Faults injected by hand: 5, all caught, each restored from a snapshot.
+- The spell-only gate removed: caught. The permanent no longer bounced.
+- The mark never set: caught (2 tests).
+- The resolution branch removed: caught (2 tests).
+- The flashback guard removed: caught.
+- The mark not dropped past flashback: caught.
+
+The scripts, compile, pin, automation, playout and mana tests: 7181 of 7181 pass. Test typecheck clean.
+
+Coverage: 18,151 of 31,900 cards (+8 over D1442's 18,143), 41,539 of 59,888 lines (+8).
