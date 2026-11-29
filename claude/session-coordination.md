@@ -385,3 +385,4 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1466 pushed in 295d288. Sweep 123001 (D1466) running. D1467 soulbond keywords and granted abilities (Deadeye Navigator, Silverblade Paladin, Tandem Lookout), the self-blink.
 - D1467 pushed in b97e9e6. D1468 the Opal cycle: "if ~ is an enchantment", a permanent becoming a creature for good.
 - D1468 pushed in 8929f5b. Sweep 123001 (D1466): 100 of 100 finished, no throw, no stall, 59.8 turns. D1469 rulings (Deadeye Navigator with Peregrine Drake, Toxrill finishing a 1/1, Chalice against Manamorphose); checkpoint claude/checkpoint-2026-11-29-d1469.md.
+- D1469 pushed in 5d7743e. D1470 speed: Start your engines! (Seat.speed, shown in the player view) and Max speed abilities.

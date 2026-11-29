@@ -1048,13 +1048,23 @@ export function damagedThisTurn(state: GameState, seat: SeatIndex): number {
 export function recordLifeLost(state: GameState, seat: SeatIndex, amount: number): GameState {
   if (amount <= 0) return state;
   const key = String(seat);
-  return {
+  const recorded: GameState = {
     ...state,
     lifeLostThisTurn: {
       ...state.lifeLostThisTurn,
       [key]: (state.lifeLostThisTurn[key] ?? 0) + amount,
     },
   };
+  /*
+    Speed (D1470, CR 702.179c): an opponent of the active player lost life during that player's
+    turn, so the active player's speed rises by one, to at most 4, once a turn. With no teams every
+    other player is an opponent. **A stated deviation:** the rules make this a triggered ability,
+    which could be responded to or countered; here it happens as the life is lost.
+  */
+  const active = recorded.seats[recorded.activeSeat];
+  if (!recorded.automated || seat === recorded.activeSeat || active === undefined || active.speed === undefined
+    || active.speed >= 4 || active.speedRaisedTurn === recorded.turn) return recorded;
+  return replaceSeat(recorded, recorded.activeSeat, { speed: active.speed + 1, speedRaisedTurn: recorded.turn });
 }
 
 // ── Moving cards ─────────────────────────────────────────────────────────────────────────────────

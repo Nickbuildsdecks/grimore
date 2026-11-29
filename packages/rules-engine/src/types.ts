@@ -64,6 +64,14 @@ export interface Seat {
    * gave it.
    */
   readonly citysBlessing?: true;
+  /**
+   * Speed (D1470, CR 702.179): from 1 to 4, once a permanent with "Start your engines!" gave it.
+   * Absent until then. A player designation, kept when the permanent is gone. It rises by one, once
+   * a turn, when an opponent loses life during this player's turn (`speedRaisedTurn` is the turn it
+   * last rose).
+   */
+  readonly speed?: number;
+  readonly speedRaisedTurn?: number;
   /** Damage dealt to this seat by each other seat's commander, keyed by seat index. */
   readonly commanderDamage: Readonly<Record<string, number>>;
   /**

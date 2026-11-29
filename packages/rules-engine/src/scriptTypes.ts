@@ -3455,6 +3455,11 @@ export interface CardScript {
    */
   readonly ascend?: true;
   /**
+   * **Start your engines!** (D1470, CR 702.179a): while its controller has no speed, their speed
+   * becomes 1, checked with the state-based actions as ascend is. See `Seat.speed`.
+   */
+  readonly startYourEngines?: true;
+  /**
    * "You may choose not to untap ~ during your untap step" (D1041, CR 502.3): Vedalken Shackles,
    * Helm of Possession, Willow Satyr. The untap step keeps it tapped while it holds a control change
    * that lasts "for as long as ~ remains tapped" (D1040), or while its controller has said to keep

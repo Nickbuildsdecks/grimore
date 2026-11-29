@@ -43732,6 +43732,56 @@ export function lineScriptFor(line: string, name: string): Partial<CardScript> |
   return theirs === asIt ? null : lineScriptForPrinted(theirs, name);
 }
 
+/**
+ * Speed (D1470, CR 702.178 and 702.179): "Start your engines!" is `startYourEngines`, and "Max speed
+ * — <ability>" is the ability, there only while its controller's speed is 4. It is read as a line
+ * of its own and scoped as D638 scopes a Class's levels: activated abilities through
+ * `activateOnlyIf`, triggers through `condition`, statics through a `controller-max-speed` while.
+ * Speed never goes down, so asking a trigger's condition again as it resolves changes nothing. A
+ * mana ability is refused, and so is anything that cannot be scoped.
+ */
+function maxSpeedLine(line: string, name: string): Partial<CardScript> | null {
+  const text = plain(line).trim();
+  if (/^Start your engines!$/i.test(text)) return { startYourEngines: true };
+  const m = /^Max speed\s*[—-]\s*(.+)$/i.exec(text);
+  if (m === null) return null;
+  /*
+    "Max speed — This creature has double strike" (Burnout Bashtronaut), "… gets +1/+1 and has
+    menace" (Gastal Raider): a static about the card itself, which no line reader takes without a
+    condition, read with the predicate threshold's statics use (D502).
+  */
+  const own = new RegExp(`^(?:this creature|${selfRef(name)}) (.+?)\\.?$`, 'i').exec(m[1]!.trim());
+  const ownEffect = own === null ? null : thresholdPredicate(own[1]!);
+  if (ownEffect !== null) {
+    return { statics: [{ scope: 'self', effect: { ...ownEffect, while: { kind: 'controller-max-speed' } } }] };
+  }
+  const read = lineScriptFor(m[1]!.trim(), name);
+  if (read === null) return null;
+  if (!Object.keys(read).every((key) => ['abilities', 'triggers', 'statics'].includes(key))) return null;
+  const fast = (state: GameState, seat: SeatIndex): boolean => (state.seats[seat]?.speed ?? 0) >= 4;
+  const abilities: AbilityDef[] = [];
+  for (const ability of read.abilities ?? []) {
+    if (ability.produces !== undefined) return null;
+    const prior = ability.activateOnlyIf;
+    abilities.push({ ...ability, activateOnlyIf: (state, source, controller) => fast(state, controller) && (prior === undefined || prior(state, source, controller)) });
+  }
+  const triggers: TriggerDef[] = (read.triggers ?? []).map((trigger) => {
+    const prior = trigger.condition;
+    return { ...trigger, condition: (c: EffectContext) => fast(c.state, c.controller) && (prior === undefined || prior(c)) };
+  });
+  const statics: NonNullable<CardScript['statics']>[number][] = [];
+  for (const fixed of read.statics ?? []) {
+    const effect = (fixed as unknown as { effect?: Record<string, unknown> }).effect ?? {};
+    if (effect['while'] !== undefined || effect['grants'] !== undefined || effect['grantsAbilities'] !== undefined) return null;
+    statics.push({ ...fixed, effect: { ...effect, while: { kind: 'controller-max-speed' } } } as NonNullable<CardScript['statics']>[number]);
+  }
+  return {
+    ...(abilities.length === 0 ? {} : { abilities }),
+    ...(triggers.length === 0 ? {} : { triggers }),
+    ...(statics.length === 0 ? {} : { statics }),
+  };
+}
+
 /** "X you don't control" in the words the readers know (D1464): see `lineScriptFor`. */
 function opponentsSide(line: string): string {
   return line
@@ -43743,6 +43793,8 @@ function opponentsSide(line: string): string {
 function lineScriptForPrinted(line: string, name: string): Partial<CardScript> | null {
   const chapter = sagaChapterLine(line, name);
   if (chapter !== null) return chapter;
+  const engines = maxSpeedLine(line, name);
+  if (engines !== null) return engines;
   /*
     "When ~ dies, if it was a creature, …" (D837, the Enduring cycle): the death of the card as a
     creature, read as the same line without the condition and with the death trigger narrowed to a

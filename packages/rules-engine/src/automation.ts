@@ -3501,6 +3501,24 @@ function ascendBlessings(state: GameState): GameState {
   return next;
 }
 
+/**
+ * Start your engines! (D1470, CR 702.179a): a player with no speed who controls a permanent with it,
+ * face up and with its abilities, has speed 1.
+ */
+function engineStarts(state: GameState): GameState {
+  let next = state;
+  for (const seat of state.seats) {
+    if (seat.speed !== undefined || seat.eliminated) continue;
+    const starts = listAt(state, zoneKey(seat.index, 'battlefield')).some((id) => {
+      const inst = state.instances[id];
+      return inst !== undefined && !inst.faceDown && !allAbilitiesLost(state, inst)
+        && scriptForCard(state.cardDefs[inst.defKey])?.startYourEngines === true;
+    });
+    if (starts) next = { ...next, seats: next.seats.map((s) => (s.index === seat.index ? { ...s, speed: 1 } : s)) };
+  }
+  return next;
+}
+
 /** The city's blessing for one seat (D762). */
 function blessSeat(state: GameState, seat: SeatIndex): GameState {
   return {
@@ -4207,6 +4225,13 @@ export function stateBasedActions(state: GameState): GameState {
           changed = true;
         }
       }
+    }
+
+    // Start your engines! (D1470): speed 1 for a player who has none.
+    const started = engineStarts(next);
+    if (started !== next) {
+      next = started;
+      changed = true;
     }
 
     // Ascend on a permanent (D762): ten or more permanents, and the city's blessing for good.

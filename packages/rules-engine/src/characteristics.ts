@@ -2285,6 +2285,10 @@ export interface ContinuousEffect {
         readonly below?: number;
       }
     | {
+        /** "Max speed — …" (D1470, CR 702.178a): the effect's controller has speed 4. */
+        readonly kind: 'controller-max-speed';
+      }
+    | {
         /** A Class at this level or higher (D638, CR 716): the source's own `classLevel`, 1 if unset. */
         readonly kind: 'source-class-level';
         readonly atLeast: number;
@@ -2775,6 +2779,7 @@ function conditionMet(state: GameState, effect: ContinuousEffect): boolean {
     const devotion = devotionTo(state, effect.controller, new Set(cond.colours));
     return devotion >= (cond.atLeast ?? 0) && (cond.below === undefined || devotion < cond.below);
   }
+  if (cond.kind === 'controller-max-speed') return (state.seats[effect.controller]?.speed ?? 0) >= 4;
   if (cond.kind === 'source-class-level') {
     const source = state.instances[effect.source];
     return source !== undefined && source.zone === 'battlefield' && (source.classLevel ?? 1) >= cond.atLeast;

@@ -8177,6 +8177,9 @@ describe('deck coverage', () => {
       // D1461: equip costs changed (Puresteel Paladin, Bladehold War-Whip and four more read whole);
       // driven by "equip {0} with three artifacts, the printed {3} with two". No pool deck plays one.
       'script equipCosts',
+      // D1470: Start your engines! (Aether Syphon, Burnout Bashtronaut and twenty-one more read whole);
+      // driven by "speed 1 with the card out, none without it". No pool deck plays one.
+      'script startYourEngines',
     ]);
 
     const declared = [
@@ -46016,7 +46019,7 @@ describe('a flavour word or ability word in front of an activated ability comes 
   /*
     "Magical Tinkering — {W}, {T}, Sacrifice an artifact: …" (Oswald Fiddlebender). The label has
     no rules meaning (CR 207.2c-d), so the ability is what follows the dash. A keyword in the same
-    position is a restriction and is not a label: "Max speed —" stays unread.
+    position is a restriction and is not a label: "Max speed —" stayed unread until D1470 read it.
   */
   const R = (name: string, text: string) => ({
     name, type_line: 'Artifact Creature — Construct', oracle_text: text, mana_cost: '{1}', cmc: 1, colors: [], layout: 'normal', power: '1', toughness: '1',
@@ -46025,11 +46028,12 @@ describe('a flavour word or ability word in front of an activated ability comes 
   const SPEED = R('Test Speedster', 'Max speed — {T}: Draw a card.');
   const deck = customDeck({ id: 'd1266', name: 'Tinker', entries: [{ name: 'Test Tinkerer', count: 4 }, { name: 'Forest', count: 56 }], data: [TINKER] as never[] });
 
-  it('reads the labelled ability, and leaves a keyword in the same place unread', () => {
+  it('reads the labelled ability, and reads a keyword in the same place as the restriction it is', () => {
     expect(deck.unknown).toEqual([]);
     expect(compileCard(TINKER as never)).toMatchObject({ ok: true, unread: [] });
-    const speed = compileCard(SPEED as never);
-    expect(speed.ok && speed.unread.length).toBeGreaterThan(0);
+    // "Max speed —" is not a label: since D1470 it reads as speed 4's restriction, not as nothing.
+    const speed = compileCard(SPEED as never) as unknown as { script: { abilities: { activateOnlyIf?: unknown }[] } };
+    expect(speed.script.abilities[0]!.activateOnlyIf).toBeDefined();
   });
 
   it('the ability activates and does what follows the dash; the button keeps the label', () => {
@@ -57195,6 +57199,98 @@ describe('the new cards against each other, against their rulings (D1469)', () =
     expect(namesIn(s, 0, 'graveyard')).toContain('Test Morphose');
     // Countered: no card drawn.
     expect(ids(s, 0, 'hand').length).toBe(hand - 1);
+  });
+});
+
+describe('speed: Start your engines! and Max speed (D1470)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const RACER = row('Test Racer', 'Creature — Goblin Warrior', 'Start your engines! (If you have no speed, it starts at 1. It increases once on each of your turns when an opponent loses life. Max speed is 4.)\nMax speed — This creature has double strike.', { colors: ['R'], power: '2', toughness: '2' });
+  const SYPHON = row('Test Syphon', 'Artifact', 'Start your engines!\nMax speed — Whenever you draw a card, each opponent mills two cards.');
+  const STARTER = row('Test Starter', 'Creature — Human Pilot', 'Start your engines!\nMax speed — {T}: Draw a card.', { colors: ['U'], power: '1', toughness: '1' });
+  const SHOCK = row('Test Shock', 'Instant', 'Test Shock deals 1 damage to target player.', { colors: ['R'] });
+  const BOUNCE = row('Test Bounce', 'Instant', "Return target nonland permanent to its owner's hand.", { colors: ['U'] });
+  const ROWS = [RACER, SYPHON, STARTER, SHOCK, BOUNCE];
+  const deck = customDeck({ id: 'd1470', name: 'Speed', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Mountain', count: 40 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], hand: readonly string[] = [], firstSeat: SeatIndex = 0): GameState => advanceTo(arena({
+    decks: { 0: 'd1470', 1: 'd1470' }, deckSpecs: { d1470: deck.deck }, hands: { 0: [...hand], 1: ['Test Shock', 'Test Shock'] },
+    battlefield: { 0: [...mine], 1: [] }, turn: 3, firstSeat,
+  }), 'precombat-main');
+  const speed = (s: GameState, seat: SeatIndex = 0) => s.seats[seat]!.speed;
+  const withSpeed = (s: GameState, n: number): GameState => ({ ...s, seats: s.seats.map((seat) => (seat.index === 0 ? { ...seat, speed: n } : seat)) });
+  const shock = (s: GameState, by: SeatIndex, at: SeatIndex): GameState => drain(passBoth(apply(s, {
+    type: 'auto:cast', by, card: find(s, by, 'hand', 'Test Shock'), targets: [{ kind: 'player', seat: at }],
+  } as Action)), 20);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Start your engines!: speed 1 with the card out, none without it', () => {
+    expect(speed(drain(board(['Test Racer']), 20))).toBe(1);
+    expect(speed(drain(board([]), 20))).toBeUndefined();
+  });
+
+  it('speed rises once a turn, on my turn, when an opponent loses life', () => {
+    let s = drain(board(['Test Racer'], ['Test Shock', 'Test Shock']), 20);
+    s = shock(s, 0, 1);
+    expect(speed(s)).toBe(2);
+    s = shock(s, 0, 1);
+    expect(speed(s)).toBe(2);
+  });
+
+  it('not on an opponent’s turn, and not when I lose life', () => {
+    let s = drain(board(['Test Racer'], ['Test Shock'], 1), 20);
+    expect(s.activeSeat).toBe(1);
+    s = shock(s, 1, 0);
+    expect(speed(s)).toBe(1);
+  });
+
+  it('not when I lose life on my own turn', () => {
+    let s = drain(board(['Test Racer'], ['Test Shock']), 20);
+    s = shock(s, 0, 0);
+    expect(speed(s)).toBe(1);
+  });
+
+  it('never above 4, and kept when the card is gone', () => {
+    let s = withSpeed(drain(board(['Test Racer'], ['Test Shock', 'Test Bounce']), 20), 4);
+    s = shock(s, 0, 1);
+    expect(speed(s)).toBe(4);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bounce'), targets: [{ kind: 'card', id: find(s, 0, 'battlefield', 'Test Racer') }] } as Action)), 20);
+    expect(namesIn(s, 0, 'battlefield')).not.toContain('Test Racer');
+    expect(speed(s)).toBe(4);
+  });
+
+  it('Max speed — a static: no double strike at 3, double strike at 4', () => {
+    const s = drain(board(['Test Racer']), 20);
+    const racer = find(s, 0, 'battlefield', 'Test Racer');
+    expect(characteristicsOf(withSpeed(s, 3), s.instances[racer]!).keywords.has('double strike')).toBe(false);
+    expect(characteristicsOf(withSpeed(s, 4), s.instances[racer]!).keywords.has('double strike')).toBe(true);
+  });
+
+  it('Max speed — an activated ability: offered only at 4', () => {
+    const s = drain(board(['Test Starter']), 20);
+    const starter = find(s, 0, 'battlefield', 'Test Starter');
+    const offered = (st: GameState) => legalActions(st, 0 as SeatIndex).plays.some((p) => p.kind === 'activate' && p.card === starter);
+    expect(offered(withSpeed(s, 3))).toBe(false);
+    expect(offered(withSpeed(s, 4))).toBe(true);
+  });
+
+  it('Max speed — a mana ability stays unread, since the mana planner does not ask its condition', () => {
+    const read = compileCard(row('Test Catalyzer', 'Creature — Ogre', 'Start your engines!\nMax speed — {T}: Add {R}{R}.', { power: '3', toughness: '3' }) as never);
+    expect(read.ok && read.unread.map((u) => u.line)).toEqual(['Max speed — {T}: Add {R}{R}.']);
+  });
+
+  it('Max speed — a trigger: drawing at 4 mills each opponent two, at 3 nothing', () => {
+    const at = (n: number) => {
+      let s = withSpeed(drain(board(['Test Syphon']), 20), n);
+      const library = ids(s, 1, 'library').length;
+      s = drain(advanceTo(nextTurn(nextTurn(s)), 'precombat-main'), 20);
+      for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = passBoth(s);
+      return library - ids(s, 1, 'library').length;
+    };
+    // The opponent drew one on their own turn; at max speed my draw also milled them two.
+    expect(at(4) - at(3)).toBe(2);
   });
 });
 

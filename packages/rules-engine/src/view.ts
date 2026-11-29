@@ -256,6 +256,8 @@ export interface SeatView {
   readonly eliminatedReason: EliminatedReason | null;
   /** The city's blessing (D762), public like every player designation. See `Seat.citysBlessing`. */
   readonly citysBlessing?: boolean;
+  /** Speed (D1470), public as every player designation is: 1 to 4, absent until it starts. */
+  readonly speed?: number;
   readonly commanderTax: number;
   readonly mulligans: number;
   readonly deckId: string | null;
@@ -798,6 +800,7 @@ export function viewFor(state: GameState, viewer: SeatIndex | null): GameView {
     eliminated: seat.eliminated,
     eliminatedReason: seat.eliminatedReason,
     citysBlessing: seat.citysBlessing === true,
+    ...(seat.speed === undefined ? {} : { speed: seat.speed }),
     commanderTax: seat.commanderTax,
     mulligans: seat.mulligans,
     deckId: seat.deckId,
