@@ -72054,3 +72054,62 @@ their own increment's tests.
 The scripts, compile, pin, automation, playout and mana tests: 7297 of 7297 pass. Test typecheck clean.
 
 Coverage: 18,224 of 31,901 cards (+0 over D1458's 18,224), 41,649 of 59,891 lines (+0).
+
+## D1460 — Dark Depths and Thespian's Stage
+
+Dark Depths and Thespian's Stage are on the third staples list, and together they are a two-card
+combo: the Stage becomes a copy of Dark Depths with none of its ice, so it is sacrificed for a
+20/20 flier at once. Four things were missing, and each is general.
+
+**A state trigger on the watcher's own counters.** "When Dark Depths has no ice counters on it,
+sacrifice it." D1004 read state triggers about what you control. The state trigger now takes
+`noCounter`, a counter kind on the watcher itself. It holds while the watcher is on the battlefield
+with none of that kind. A sacrifice must follow, as for D1004's, so it can't trigger forever.
+
+**"Sacrifice it. If you do, …"** About 200 legal lines print "sacrifice … If you do". The "you may"
+ones already read; a mandatory sacrifice of the card itself did not.
+- The normaliser holds the two sentences together, for a sacrifice of the card itself only: not
+  "you may sacrifice", and not "a creature".
+- "If you do" is that the sacrifice happened, because the card was still where the ability expects
+  it. The second half may not ask a question or aim at anything.
+
+**A named legendary token.** "Create Marit Lage, a legendary 20/20 black Avatar creature token with
+flying and indestructible." About forty legal lines print this shape (Ragavan, Boo, Mowu,
+Guenhwyvar). It is read as the same token as the plain one, with its name and Legendary added, so
+the legend rule applies to it.
+
+**"~ becomes a copy of target land, except it has this ability."** The permanent becomes a copy of
+the target (`becomeCopyOf`, as the Clones use), and the copy keeps the ability that did it:
+- the card's own printed line, read off its definition as the ability resolves;
+- its name changed to "this permanent", so it still names the copy once the copy has another name.
+The permanent's counters stay, so a copy of Dark Depths has no ice.
+
+Read whole now: Dark Depths, Thespian's Stage, Jiang Yanggu, Never Alone, Minsc, Beloved Ranger,
+Kiora, the Rising Tide, Promise of Bunrei, Rinoa Heartilly, Rok-Tahk, Budding Scientist, The Spear
+of Leonidas, Tolsimir Wolfblood, Tuktuk the Explorer, Verix Bladewing.
+
+**Tests.** 7 engine tests:
+- The fixtures read whole.
+- Dark Depths played from the hand enters with ten ice counters, and nothing happens.
+- The last ice counter removed: it is sacrificed, and Marit Lage arrives, a legendary 20/20 with
+  flying and indestructible.
+- **Thespian's Stage copies Dark Depths.** The legend rule keeps the Stage, which has no ice, so it
+  is sacrificed for Marit Lage.
+- The Stage's copy keeps its ability, worded for "this permanent".
+- A named legendary token is a legend: a second Mowu goes to the legend rule.
+- "Sacrifice ~. If you do, draw a card": with the card gone before the trigger resolves, nothing is
+  drawn. With it there, it is sacrificed and a card is drawn.
+
+`arena` puts a permanent onto the battlefield without the counters it enters with, so the Dark
+Depths tests play it from the hand.
+
+**Faults injected by hand:** 5, all caught, each restored from a snapshot.
+- The own-counter state never holding (2 tests).
+- The Stage's name not replaced on the kept line.
+- The named token not legendary (2 tests).
+- "If you do" not asking whether the card was still there.
+- The two-sentence glue removed (4 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 7304 of 7304 pass. Test typecheck clean.
+
+Coverage: 18,236 of 31,901 cards (+12 over D1459's 18,224), 41,671 of 59,891 lines (+22).
