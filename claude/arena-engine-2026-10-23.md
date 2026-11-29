@@ -54140,3 +54140,72 @@ and Interdict (the riders that stop the permanent's abilities), Green Slime and 
 The scripts, compile, pin, automation, playout and mana tests: 7232 of 7232 pass. Test typecheck clean.
 
 Coverage: 18,190 of 31,901 cards (+14 over D1449's 18,176), 41,599 of 59,891 lines (+28).
+
+## D1451 — counters that can't be put on: Solemnity, Melira and their cousins
+
+"Creatures you control can't have -1/-1 counters put on them", "You can't get poison counters",
+Solemnity's two lines, Tatterkite's "~ can't have counters put on it". Fourteen legal lines. The
+family matters less for its own size than for what it does to others: Solemnity or Melira beside
+a persist creature is one of the best-known combos in Commander.
+
+**A printed part beside the counter replacements.** The prevention is read where Doubling Season
+and Hardened Scales are read (D652), from the printed text of permanents that are face up and have
+their abilities.
+- `counter-prevention`: the counter kind or any; type words, or `self`; and whose permanents it
+  covers (yours, your opponents', or anyone's).
+- `player-counter-prevention`: poison or any; you, or every player.
+- `countersPrevented` and `playerCountersPrevented` answer for one permanent or one player.
+
+**Where it applies.** Every place a counter is put on.
+- `addCounters`, before the replacements, so a prevented counter is not doubled. This covers
+  persist's return, an effect's +1/+1 counter, entering with counters, proliferate on a
+  permanent, and a Saga's lore counter.
+- A lore counter that doesn't arrive reaches no chapter. Under Solemnity a Saga stays where it is.
+- Wither and infect damage to a creature: the damage is dealt, so deathtouch and lifelink still
+  apply, but no -1/-1 counter goes on.
+- A planeswalker's starting loyalty, when a prevention covers planeswalkers. **Solemnity doesn't:**
+  its list is artifacts, creatures, enchantments and lands, so a planeswalker under it enters with
+  its loyalty and can use it. No printed card covers planeswalkers today; a test row shows what
+  would happen.
+- Players: poison from a spell, from infect damage and from toxic; energy; other named player
+  counters; proliferate on a player.
+
+Read whole now: Solemnity, Melira, Sylvok Outcast, Phila, Unsealed, Darksteel Angel, Blightbeetle,
+Tatterkite, Melira's Keepers.
+
+Still unread: Blossombind (on an Aura), Suncleanser (for as long as it stays), Melira, the Living
+Cure (one poison counter a turn), Rasputin Dreamweaver (a cap on its counters).
+
+**Tests.** 12 engine tests:
+- The fixtures read whole.
+- Solemnity and persist: the creature returns with no counter twice in a row.
+- Melira and persist: the same.
+- The control: without either, persist works once.
+- Solemnity doesn't name planeswalkers: one enters with 3 loyalty and goes to 4.
+- A prevention that covers planeswalkers: one enters with no loyalty and is put into the graveyard.
+- Solemnity and a Saga: no lore counter, no chapter, and still there a turn later.
+- Solemnity: no energy and no poison. Without it, both arrive.
+- Melira: her controller gets no poison, from a spell or from infect damage. With Melira on the
+  other side, the opponent does get it.
+- Blightbeetle: the opponent's creature gets no +1/+1 counter, and mine does.
+- Tatterkite: only itself.
+- Wither on a Melira creature: no counter. Without Melira, one.
+
+**Faults injected by hand:** 9, all caught, each restored from a snapshot.
+- The check in `addCounters` removed (5 tests).
+- The wither check removed.
+- The poison-spell check removed (2 tests).
+- The infect-to-player check removed.
+- The energy check removed.
+- The lore check removed.
+- The loyalty check removed.
+- The opponents' scope removed.
+- The "you" scope of a player prevention removed. Not caught at first: a test was added for
+  Melira on the other side, and then it was caught.
+
+Not tested on their own: toxic, proliferate on a player, and the other named player counters.
+Each is the same one-line check as the poison spell.
+
+The scripts, compile, pin, automation, playout and mana tests: 7244 of 7244 pass. Test typecheck clean.
+
+Coverage: 18,196 of 31,901 cards (+6 over D1450's 18,190), 41,607 of 59,891 lines (+8).
