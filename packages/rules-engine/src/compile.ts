@@ -1020,6 +1020,31 @@ function withExploitFolded(lines: readonly string[], name: string): readonly str
     : index === at ? [`When ${name} enters, you may sacrifice a creature. When you do, ${y}`] : [line]));
 }
 
+/**
+ * **Bargain** (D1471, CR 702.166): "You may sacrifice an artifact, enchantment, or token as you cast
+ * this spell", and the card's "if it was bargained". To the rules of casting that is an optional
+ * additional cost the spell's text asks about, which is a kicker paid in a sacrifice (D1103). So the
+ * keyword is read as "Kicker—Sacrifice an artifact, enchantment, or token." and "bargained" as
+ * "kicked", and the kicker is marked `bargain` once read, so nothing that watches kicked spells sees
+ * one. "If it's bargained" on a cost reduction is left as printed.
+ */
+function withBargainAsKicker(lines: readonly string[], name: string): { readonly lines: readonly string[]; readonly bargain: boolean } {
+  const at = lines.findIndex((line) => /^Bargain$/i.test(line.trim()));
+  if (at < 0) return { lines, bargain: false };
+  const self = `(?:${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}|it|this spell|this creature)`;
+  return {
+    bargain: true,
+    lines: lines.map((line, index) => (index === at ? 'Kicker—Sacrifice an artifact, enchantment, or token.'
+      : line.replace(new RegExp(`\\b(if|unless) (${self}) was bargained\\b`, 'gi'), '$1 $2 was kicked'))),
+  };
+}
+
+/** A kicker read from "Bargain" (D1471), marked and named as the card prints it. */
+function bargainMarked(script: CardScript, bargain: boolean): CardScript {
+  if (!bargain || script.kicker === undefined) return script;
+  return { ...script, kicker: { ...script.kicker, bargain: true, description: 'Bargain' } };
+}
+
 function withoutBattles(line: string): string {
   // Not a battle **card** ("an instant, sorcery, or battle card"): a battle card is a card like
   // any other in a hand, a library or a graveyard, refused or not.
@@ -1040,8 +1065,9 @@ function compileSingle(row: CardDataRow): Compilation {
   const typeLine = parseTypeLine(def.typeLine);
   // A plural self reference in the singular (D1107): see `singularSelf`.
   // And a battle where nothing can be one (D1111): see `withoutBattles`.
-  // And exploit's two lines read as one (D1462): see `withExploitFolded`.
-  const lines = withExploitFolded(printedRulesLines(row.oracle_text).map((line) => withoutBattles(singularSelf(line, def.name))), def.name);
+  // And exploit's two lines read as one (D1462): see `withExploitFolded`. And bargain as a kicker (D1471).
+  const bargained = withBargainAsKicker(withExploitFolded(printedRulesLines(row.oracle_text).map((line) => withoutBattles(singularSelf(line, def.name))), def.name), def.name);
+  const lines = bargained.lines;
 
   /*
     A planeswalker with no starting loyalty this engine can read is refused outright rather than
@@ -1110,7 +1136,7 @@ function compileSingle(row: CardDataRow): Compilation {
       def,
       ...(spell.script === null
         ? {}
-        : { script: { name: def.name, ...spell.script } as CardScript }),
+        : { script: bargainMarked({ name: def.name, ...spell.script } as CardScript, bargained.bargain) }),
       compiled: spell.compiled,
       unread: spell.unread.map((line) => ({ line, why: reasonFor(line) })),
       source: spell.script === null ? 'printed-only' : 'lines',
@@ -1626,7 +1652,7 @@ function compileSingle(row: CardDataRow): Compilation {
   return {
     ok: true,
     def,
-    ...(anything ? { script: { name: def.name, ...built } as CardScript } : {}),
+    ...(anything ? { script: bargainMarked({ name: def.name, ...built } as CardScript, bargained.bargain) } : {}),
     compiled,
     unread,
     source: anything ? 'lines' : 'printed-only',

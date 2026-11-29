@@ -42264,6 +42264,10 @@ function additionalCostFromLine(line: string): Partial<CardScript> | null {
   if (/^sacrifice an artifact or creature$/i.test(cost)) {
     return { additionalCost: { sacrifice: 'artifact-or-creature' } };
   }
+  // Bargain's cost (D1471), the kicker a bargain is read as.
+  if (/^sacrifice an artifact, enchantment, or token$/i.test(cost)) {
+    return { additionalCost: { sacrifice: 'artifact-enchantment-or-token' } };
+  }
   // A creature type, validated: an unknown capitalised word is not quietly read as one (#341).
   const typed = /^sacrifice an? ([A-Z][a-z]+)$/.exec(cost);
   if (typed !== null && isCreatureType(typed[1]!)) {

@@ -57294,6 +57294,73 @@ describe('speed: Start your engines! and Max speed (D1470)', () => {
   });
 });
 
+describe('bargain: a kicker paid with an artifact, enchantment or token (D1471)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const GRAPPLE = row('Test Grapple', 'Instant', 'Bargain (You may sacrifice an artifact, enchantment, or token as you cast this spell.)\nTarget creature gets -3/-3 until end of turn. If this spell was bargained, that creature gets -5/-5 until end of turn instead.', { colors: ['B'] });
+  const NEGOTIATOR = row('Test Negotiator', 'Creature — Faerie Warlock', 'Bargain (You may sacrifice an artifact, enchantment, or token as you cast this spell.)\nFlying\nWhen Test Negotiator enters, if it was bargained, each opponent loses 3 life and you gain 3 life.', { colors: ['W', 'B'], power: '3', toughness: '3' });
+  const BAUBLE = row('Test Bauble', 'Artifact', '');
+  const SPROUT = row('Test Sprout', 'Sorcery', 'Create a 1/1 green Saproling creature token.', { colors: ['G'] });
+  const GIANT = row('Test Giant', 'Creature — Giant', '', { colors: ['R'], power: '4', toughness: '4' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const WATCHER = row('Test Watcher', 'Enchantment', 'Whenever you cast a kicked spell, draw a card.', { colors: ['U'] });
+  const ROWS = [GRAPPLE, NEGOTIATOR, BAUBLE, SPROUT, GIANT, BEAR, WATCHER];
+  const deck = customDeck({ id: 'd1471', name: 'Bargain', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 42 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], hand: readonly string[], theirs: readonly string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd1471', 1: 'd1471' }, deckSpecs: { d1471: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: [...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const giantSize = (s: GameState) => characteristicsOf(s, s.instances[find(s, 1, 'battlefield', 'Test Giant')]!).power;
+
+  it('reads whole, and the kicker is named Bargain', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const read = compileCard(GRAPPLE as never) as unknown as { script: { kicker: { bargain?: true; description: string } } };
+    expect(read.script.kicker).toMatchObject({ bargain: true, description: 'Bargain' });
+  });
+
+  it('bargained with an artifact: -5/-5, and the artifact is gone', () => {
+    const s0 = board(['Test Bauble'], ['Test Grapple'], ['Test Giant']);
+    const s = drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Grapple'), kicked: true, sacrifice: find(s0, 0, 'battlefield', 'Test Bauble'), targets: [{ kind: 'card', id: find(s0, 1, 'battlefield', 'Test Giant') }] } as Action)), 20);
+    expect(namesIn(s, 0, 'graveyard')).toContain('Test Bauble');
+    expect(namesIn(s, 1, 'graveyard')).toContain('Test Giant');
+  });
+
+  it('not bargained: -3/-3 only', () => {
+    const s0 = board(['Test Bauble'], ['Test Grapple'], ['Test Giant']);
+    const s = drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Grapple'), targets: [{ kind: 'card', id: find(s0, 1, 'battlefield', 'Test Giant') }] } as Action)), 20);
+    expect(giantSize(s)).toBe(1);
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test Bauble');
+  });
+
+  it('a token of any kind pays it; a nontoken creature does not', () => {
+    let s = board(['Test Bear'], ['Test Sprout', 'Test Grapple'], ['Test Giant']);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Sprout') } as Action)), 20);
+    const grapple = find(s, 0, 'hand', 'Test Grapple');
+    const giant = { kind: 'card', id: find(s, 1, 'battlefield', 'Test Giant') };
+    expect(refusal(s, { type: 'auto:cast', by: 0, card: grapple, kicked: true, sacrifice: find(s, 0, 'battlefield', 'Test Bear'), targets: [giant] } as Action)).not.toBeNull();
+    const after = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: grapple, kicked: true, sacrifice: find(s, 0, 'battlefield', 'Saproling'), targets: [giant] } as Action)), 20);
+    expect(namesIn(after, 1, 'graveyard')).toContain('Test Giant');
+  });
+
+  it('a bargained spell is not a kicked spell to anything that watches for one', () => {
+    const s0 = board(['Test Bauble', 'Test Watcher'], ['Test Grapple'], ['Test Giant']);
+    const hand = ids(s0, 0, 'hand').length;
+    const s = drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Grapple'), kicked: true, sacrifice: find(s0, 0, 'battlefield', 'Test Bauble'), targets: [{ kind: 'card', id: find(s0, 1, 'battlefield', 'Test Giant') }] } as Action)), 20);
+    expect(ids(s, 0, 'hand').length).toBe(hand - 1);
+  });
+
+  it('a creature’s "if it was bargained": the drain only when it was', () => {
+    const s0 = board(['Test Bauble'], ['Test Negotiator', 'Test Negotiator']);
+    const yes = drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Negotiator'), kicked: true, sacrifice: find(s0, 0, 'battlefield', 'Test Bauble') } as Action)), 20);
+    let y = yes;
+    for (let i = 0; i < 4 && y.stackOrder.length > 0; i++) y = passBoth(y);
+    expect([y.seats[0]!.life - s0.seats[0]!.life, s0.seats[1]!.life - y.seats[1]!.life]).toEqual([3, 3]);
+    let no = drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Negotiator') } as Action)), 20);
+    for (let i = 0; i < 4 && no.stackOrder.length > 0; i++) no = passBoth(no);
+    expect(no.seats[1]!.life).toBe(s0.seats[1]!.life);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

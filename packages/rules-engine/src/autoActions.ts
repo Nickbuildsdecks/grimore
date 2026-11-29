@@ -1498,7 +1498,8 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     activeSeat: state.activeSeat,
     castFrom: inst.zone,
     // A promised gift rides the kicker's flag, and is no kicker to "a kicked spell" (D1096).
-    kicked: object.kicked === true && script?.kicker?.gift !== true,
+    // And a bargain (D1471), which is no kicker either.
+    kicked: object.kicked === true && script?.kicker?.gift !== true && script?.kicker?.bargain !== true,
     types: characteristics.typeLine.types.map((t) => t.toLowerCase()),
     /*
       The spell's colours and its mana value **as cast** (D474), for the two cast filters that are

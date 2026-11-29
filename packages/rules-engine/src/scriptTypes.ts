@@ -2736,7 +2736,9 @@ export interface AbilityCost {
     // "Sacrifice ten nonland permanents" (D732, Bolas's Citadel).
     | 'nonland-permanent'
     // "Sacrifice a nontoken creature", "… a nontoken artifact", "… a noncreature artifact" (D1343).
-    | 'nontoken-creature' | 'nontoken-artifact' | 'noncreature-artifact';
+    | 'nontoken-creature' | 'nontoken-artifact' | 'noncreature-artifact'
+    // "Sacrifice an artifact, enchantment, or token" (D1471): bargain's cost.
+    | 'artifact-enchantment-or-token';
   /**
    * How many `sacrifice` asks for (D732): "Sacrifice two creatures", "Sacrifice three Foods".
    * Absent for one. The player chooses them all, sent as `sacrifices` on the activation.
@@ -4072,6 +4074,12 @@ export interface CardScript {
      * for anything that watches kicked spells.
      */
     readonly gift?: true;
+    /**
+     * Bargain (D1471, CR 702.166): "You may sacrifice an artifact, enchantment, or token as you cast
+     * this spell", read on the kicker's machinery as gift is. Not a kicker to anything that watches
+     * kicked spells.
+     */
+    readonly bargain?: true;
     /**
      * A kicker paid in something besides mana (D1103): "Kicker—Sacrifice a creature.",
      * "Kicker—{2}{R}, Sacrifice a land.", "Kicker—Pay 3 life." The mana part, if any, is `cost`

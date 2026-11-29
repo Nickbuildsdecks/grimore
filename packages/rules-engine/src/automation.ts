@@ -364,6 +364,8 @@ export function sacrificeOptions(
                   : kind === 'nontoken-artifact' ? artifact && !inst.isToken
                   : kind === 'noncreature-artifact' ? artifact && !ch.isCreature
                   : kind === 'enchantment' ? hasType(ch.typeLine, 'enchantment')
+                  // Bargain's (D1471): any of the three, a token of any kind included.
+                  : kind === 'artifact-enchantment-or-token' ? artifact || hasType(ch.typeLine, 'enchantment') || inst.isToken
                     : ch.isCreature;
     if (!rightKind) return false;
     // "Sacrifice a green creature" (D686): one of the named colours, live.
@@ -406,6 +408,7 @@ export function sacrificeWords(
     case 'nontoken-artifact': return 'nontoken artifact';
     case 'noncreature-artifact': return 'noncreature artifact';
     case 'enchantment': return 'enchantment';
+    case 'artifact-enchantment-or-token': return 'artifact, enchantment, or token';
     default: return 'creature';
   }
 }
