@@ -56565,3 +56565,136 @@ becoming a basic land type: 18 gained, none lost.
 The scripts, compile, pin, automation, playout and mana tests: 7540 of 7540 pass. Test typecheck clean.
 
 Coverage: 18,578 of 31,901 cards (+33 over D1498's 18,545), 42,320 of 59,871 lines (+45).
+
+## D1503 — combat damage by toughness: filtered, of itself, and on an Aura
+
+D1318 read Doran's "Each creature (you control) assigns combat damage equal to its toughness rather
+than its power". Three more shapes:
+- **"Each creature you control with toughness greater than its power …"** (Ancient Lumberknot,
+  Bedrock Tortoise). The flag (`assignsByToughnessIfGreater`) is asked of the creature's final size,
+  after every layer, so a creature pumped past its toughness assigns by power again. "With defender"
+  is read too, as the team statics' keyword filter.
+- **"This creature assigns combat damage equal to its toughness …"**: a static on itself.
+- **The Aura rider**: Treefolk Umbra's "Enchanted creature gets +0/+2 and assigns combat damage
+  equal to its toughness rather than its power".
+
+**Not read:** a target until end of turn (Bill the Pony, Plagon), and Arcades's line, which goes on
+"… and can attack as though it didn't have defender".
+
+Read whole now: Ancient Lumberknot, Bedrock Tortoise, Treefolk Umbra. Compared before and after on the 24 legal cards that print "assigns combat damage equal to": 3 gained, none lost (Tapestry Warden, Streetwise Negotiator and Gauntlets of Light have the line read now, but other lines are not).
+
+**Tests.** 5 engine tests:
+- The fixtures read whole.
+- With toughness greater than power: the 1/4 deals 4, the 4/1 deals 4 by its power; without the
+  card, 1.
+- The card itself, a 1/1, is not greater, and deals 1.
+- "This creature": the 0/5 deals 5.
+- The Aura: a 1/4 made 1/6 deals 6.
+
+**Faults injected by hand:** 4, all caught, each restored from a snapshot.
+- The comparison dropped, so every creature assigns by toughness.
+- The filtered flag ignored.
+- The self static not built.
+- The Aura rider not granted.
+
+The scripts, compile, pin, automation, playout and mana tests: 7555 of 7555 pass. Test typecheck clean.
+
+Coverage: measured once for D1503 to D1506, one commit, under the D1506 entry.
+
+## D1504 — "If you would draw a card, draw two cards instead"
+
+Thought Reflection, Mr. Spock; "… except the first one you draw in each of your draw steps …"
+(Teferi's Ageless Insight, Alhammarret's Archive, Bard, King of Dale); "… while you have no cards
+in hand …" (Phial of Galadriel). Notion Thief's replacement was read (D891), but not these.
+
+**The rule** (`CardScript.drawsDoubled`): a replacement on each card its controller would draw
+(CR 614.1a), from their battlefield or emblems.
+- Card by card, because "the first one you draw in each of your draw steps" and "while you have no
+  cards in hand" are asked of each draw as it happens.
+- Two doublers make four: each replaces the other's draws, never its own (CR 614.5).
+- The extra cards are held to the turn's draw limit (Narset, D1233), as any draw is.
+- An opponent's Notion Thief takes the draw before a doubler sees it. By the rules the drawing
+  player orders the two (CR 616.1); the engine does not ask. Stated.
+
+Read whole now: Alhammarret's Archive, Bard, King of Dale, Mr. Spock, Science Officer, Teferi's
+Ageless Insight, Thought Reflection. Compared before and after on the 63 legal cards that print
+"would draw a card": 5 gained, none lost. Phial of Galadriel's draw line reads now, but its life
+line does not.
+
+`drawsDoubled` is a new script field that no built-in deck plays, so it has an exemption in the
+mechanic-coverage test, naming the test that drives it.
+
+**Tests.** 5 engine tests:
+- The fixtures read whole.
+- One doubler: a draw is two. Two doublers: four.
+- Except the first in the draw step: the draw step gives one, a draw after it two.
+- While you have no cards in hand: two from an empty hand, one otherwise.
+- The controller's draws only: the opponent's draw is one.
+
+**Faults injected by hand:** 4, all caught, each restored from a snapshot.
+- Two doublers counted as one.
+- The draw step's first card doubled too.
+- The empty-hand condition ignored.
+- Every player's doublers counted for each draw.
+
+The scripts, compile, pin, automation, playout and mana tests: 7555 of 7555 pass. Test typecheck clean.
+
+Coverage: measured once for D1503 to D1506, one commit, under the D1506 entry.
+
+## D1505 — "Then discard two cards unless you discard an artifact card"
+
+Thirst for Knowledge, a staple of the artifact decks, and its kin: Mystic Meditation and Thirst for
+Identity (a creature card), Thirst for Meaning (an enchantment), Practical Research (an instant or
+sorcery), Thirst for Discovery (a basic land), Winternight Stories.
+
+**The reading,** beside the loot (D651's `lootResolution`), for the reason the loot is read whole:
+the cards discarded may be the ones just drawn, so the draw runs before the questions.
+1. One card of the kind, or none.
+2. Only if none was picked: two cards of any kind (`askOnlyIfNonePicked`, D1074).
+
+A player with a card of the kind may still choose to discard two instead, as the card allows.
+
+**Not read:** Alpharael's trigger ("When ~ enters, draw two cards. Then discard two cards unless
+…"), a permanent's ability rather than a spell; and Steamcore Scholar's two-kind "instant or
+sorcery card or a creature card with flying".
+
+Read whole now: Mystic Meditation, Practical Research, Thirst for Discovery, Thirst for Identity,
+Thirst for Knowledge, Thirst for Meaning, Winternight Stories. Compared before and after on the 11
+legal cards that print "discard two cards unless you discard": 7 gained, none lost.
+
+**Tests.** 4 engine tests:
+- The fixtures read whole.
+- Three drawn first; one artifact discarded, and nothing more is asked.
+- No artifact picked: then two cards of any kind.
+- A nonartifact card cannot answer the first question.
+
+**Faults injected by hand:** 3, all caught, each restored from a snapshot.
+- The second question asked even after an artifact was discarded.
+- The kind filter removed.
+- The draw moved after the questions (2 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 7555 of 7555 pass. Test typecheck clean.
+
+Coverage: measured once for D1503 to D1506, one commit, under the D1506 entry.
+
+## D1506 — "~ gets +2/+0 until end of turn and deals 1 damage to you"
+
+Electric Eel, Stormcloud Djinn: one subject for two verbs, the pump and the damage. The two
+sentences the card means ("~ gets +2/+0 until end of turn. ~ deals 1 damage to you.") each read
+already; the joined form did not. It is now read as those two, in an activated ability. The damage
+is the creature's own, so it is damage from a red source to its controller, as printed.
+
+Read whole now: Electric Eel, Firedrinker Satyr, Stormcloud Djinn. Compared before and after on
+the 5 legal cards that print the joined form: 3 gained, none lost.
+
+**Not read:** Wormwood Dryad and Wormwood Treefolk. "~ gains forestwalk until end of turn" on the
+creature itself is a grant with no reader yet.
+
+**Tests.** 1 engine test: the fixture reads whole, and two activations make the 1/1 a 5/1 and cost
+its controller 2 life, the opponent none.
+
+**A fault injected by hand,** caught and restored: the damage half dropped.
+
+The scripts, compile, pin, automation, playout and mana tests: 7555 of 7555 pass. Test typecheck clean.
+
+Coverage: 18,596 of 31,901 cards (+18 over D1502's 18,578), 42,343 of 59,871 lines (+23).
