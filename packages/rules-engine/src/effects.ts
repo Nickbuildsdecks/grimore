@@ -3640,6 +3640,8 @@ export interface PumpOptions {
   readonly cantBeBlocked?: boolean;
   /** See `ContinuousEffect.landwalk`: the land subtypes, e.g. `['Island']` for islandwalk. */
   readonly landwalk?: readonly string[];
+  /** See `ContinuousEffect.evadesWhileDefender` (D1486). */
+  readonly evadesWhileDefender?: ContinuousEffect['evadesWhileDefender'];
   /** See `ContinuousEffect.mustAttackAnotherPlayer` — goad's second half (CR 701.38a). */
   readonly mustAttackAnotherPlayer?: boolean;
   /** See `ContinuousEffect.protectionFrom` — protection from a colour (CR 702.16). */
@@ -3773,6 +3775,7 @@ export function modsFrom(opts: PumpOptions): Omit<ContinuousEffect, 'id' | 'crea
     ...(opts.cantBeBlockedByWalls ? { cantBeBlockedByWalls: true } : {}),
     ...(opts.cantBeBlocked ? { cantBeBlocked: true } : {}),
     ...(opts.landwalk === undefined ? {} : { landwalk: [...opts.landwalk] }),
+    ...(opts.evadesWhileDefender === undefined ? {} : { evadesWhileDefender: [...opts.evadesWhileDefender] }),
     ...(opts.mustAttackAnotherPlayer ? { mustAttackAnotherPlayer: true } : {}),
     ...(opts.protectionFrom ? { protectionFrom: opts.protectionFrom } : {}),
     ...(opts.protectionSparesSource ? { protectionSparesSource: true as const } : {}),

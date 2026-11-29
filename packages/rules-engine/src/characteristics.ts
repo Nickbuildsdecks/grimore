@@ -1900,6 +1900,13 @@ export interface ContinuousEffect {
    */
   readonly landwalk?: readonly string[];
   /**
+   * "~ can't be blocked as long as defending player controls an artifact" (D1486): Neurok Spy,
+   * Scrapdiver Serpent, the Beebles. Landwalk's question with any permanent: the attacker cannot be
+   * blocked while the defending player controls `atLeast` permanents of all of `types`
+   * (`untapped` ones, where the card says so). Read where landwalk is, as blocks are declared.
+   */
+  readonly evadesWhileDefender?: readonly DefenderEvasion[];
+  /**
    * "Attacks a player other than you if able" (CR 701.38a) — goad's second half, where *you* is
    * this effect's `controller`.
    *
@@ -2684,6 +2691,8 @@ export interface Characteristics {
   readonly blocksOnly: readonly BlockerClause[] | null;
   /** Landwalk subtypes, checked against the *defending* player's lands (CR 702.14). */
   readonly landwalk: readonly string[];
+  /** See `ContinuousEffect.evadesWhileDefender` (D1486). */
+  readonly evadesWhileDefender: readonly DefenderEvasion[];
   /** Protection from these colours (CR 702.16). Empty for almost everything. */
   readonly protectionFrom: readonly Color[];
   /** And from these qualities that are not colours (D596). See `protectionQuality`. */
@@ -2713,6 +2722,13 @@ export interface Characteristics {
 
 /** Shared empties, so the common case allocates nothing at all. */
 const NO_SEATS: readonly SeatIndex[] = Object.freeze([]);
+/** One "can't be blocked as long as defending player controls …" (D1486). See `ContinuousEffect.evadesWhileDefender`. */
+export interface DefenderEvasion {
+  readonly types: readonly string[];
+  readonly atLeast: number;
+  readonly untapped?: true;
+}
+
 /** Shared empty list, so a creature with no landwalk allocates nothing. */
 const NO_SUBTYPES: readonly string[] = Object.freeze([]);
 const NO_COLORS: readonly Color[] = Object.freeze([]);
@@ -3746,6 +3762,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
   */
   const printedWalk = printedLandwalk(def?.oracleText);
   let landwalk: string[] | null = printedWalk.length === 0 ? null : [...printedWalk];
+  let evadesWhileDefender: DefenderEvasion[] = [];
   /*
     Allocated only if something actually sets them, because this is the hottest function in the
     engine: the search calls it for every candidate of every target of every play it plays out. Two
@@ -3810,6 +3827,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
       cantBlockThese = [];
       blocksOnly = null;
       landwalk = null;
+      evadesWhileDefender = [];
       goadedBy = null;
       protectionFrom = null;
       protectionQualities = NO_SUBTYPES;
@@ -3867,6 +3885,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
     }
     if (effect.cantBeBlockedByWalls) cantBeBlockedByWalls = true;
     if (effect.cantBeBlocked) cantBeBlocked = true;
+    if (effect.evadesWhileDefender !== undefined) evadesWhileDefender = [...evadesWhileDefender, ...effect.evadesWhileDefender];
     for (const subtype of effect.landwalk ?? []) {
       landwalk ??= [];
       if (!landwalk.includes(subtype)) landwalk.push(subtype);
@@ -3966,6 +3985,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
     cantBlockThese,
     blocksOnly,
     landwalk: landwalk ?? NO_SUBTYPES,
+    evadesWhileDefender,
     goadedBy: goadedBy ?? NO_SEATS,
     protectionFrom: protectionFrom ?? NO_COLORS,
     protectionQualities,

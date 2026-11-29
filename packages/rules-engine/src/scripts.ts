@@ -73,7 +73,7 @@ import type { EffectFn, TokenCopyProfile } from './effects.js';
 import { isManaAbilityLine, keywordWithCost, tapOthersCost } from './fromCardData.js';
 import { costValue, parseManaCost, reducedCostText, timesCost } from './mana.js';
 import type { Color, ManaPool, ManaType } from './mana.js';
-import type { CreatureKindWord, Keyword } from './characteristics.js';
+import type { CreatureKindWord, DefenderEvasion, Keyword } from './characteristics.js';
 import type { GameState, SeatIndex } from './types.js';
 import { isLegalTarget, legalTargets, retarget } from './targeting.js';
 import { MAIN_STEPS, targetKey, type ActivationTiming, type DecisionAnswer, type StackObject, type Target } from './turnTypes.js';
@@ -36768,6 +36768,38 @@ function discardAnyThenThatMany(clauses: readonly string[], name: string, where:
  * question would be sized before anything was sacrificed. The bot sacrifices nothing: what a
  * permanent is worth against a card or a point of damage is not something it can weigh.
  */
+/**
+ * The wheel that draws as many as it took (D1488): "Discard all the cards in your hand, then draw
+ * that many cards" (Decaying Time Loop), "Each player discards all the cards in their hand, then
+ * draws that many cards" (Incendiary Command), "Target player …" (Collective Defiance), and "that
+ * many cards plus one" or "minus one" (Chandra, Flamecaller; Dark Deal). Each player's own count,
+ * read before anything moves; a whole hand is a discard of every card in it, so nothing is asked.
+ */
+function discardHandThenThatMany(clauses: readonly string[]): ReadEffect | null {
+  if (clauses.length !== 2) return null;
+  const text = `${plain(clauses[0]!).trim()}, then ${plain(clauses[1]!).trim().replace(/^then /i, '')}`.replace(/\.$/, '');
+  const thatMany = /^(each player|target player|target opponent)?\s*(?:discards?) (?:all the cards in (?:their|your) hand|their hand|your hand), then draws? that many cards(?: (plus|minus) one)?$/i.exec(text);
+  if (thatMany === null) return null;
+  const who = (thatMany[1] ?? 'you').toLowerCase();
+  const shift = thatMany[2] === undefined ? 0 : thatMany[2].toLowerCase() === 'plus' ? 1 : -1;
+  return {
+    ...(who === 'target player' ? { targets: [TARGET_PLAYER] } : who === 'target opponent' ? { targets: [TARGET_OPPONENT] } : {}),
+    effect: (c) => {
+      let next = c.state;
+      const target = firstPlayerTarget(c);
+      const seats = who === 'each player' ? next.seats.filter((seat) => !seat.eliminated).map((seat) => seat.index)
+        : who === 'you' ? [c.controller] : target === null ? [] : [target];
+      const counts = new Map(seats.map((seat) => [seat, listAt(next, zoneKey(seat, 'hand')).length] as const));
+      for (const seat of seats) next = moveToGraveyard(next, listAt(next, zoneKey(seat, 'hand')));
+      for (const seat of seats) {
+        const n = Math.max(0, (counts.get(seat) ?? 0) + shift);
+        if (n > 0) next = draw(next, seat, n);
+      }
+      return next;
+    },
+  };
+}
+
 function sacrificeAnyThenThatMany(clauses: readonly string[], name: string, where: SubjectZone | null): ReadEffect | null {
   if (clauses.length < 2) return null;
   const first = /^sacrifice any number of (other )?(.+?)\.?$/i.exec(clauses[0]!.trim());
@@ -37427,6 +37459,9 @@ function composeEffectsAsPrinted(
   // "Discard up to two cards, then draw that many cards" (D1401): see `discardAnyThenThatMany`.
   const discardedAny = discardAnyThenThatMany(clauses, name, where);
   if (discardedAny !== null) return discardedAny;
+  // "Discard all the cards in your hand, then draw that many cards" (D1488): see `discardHandThenThatMany`.
+  const wheeled = discardHandThenThatMany(clauses);
+  if (wheeled !== null) return wheeled;
   // Demonic Consultation (D1247): see `consultation`.
   const consulted = consultation(clauses);
   if (consulted !== null) return consulted;
@@ -40579,6 +40614,28 @@ function thresholdEffect(predicate: string, name: string): {
     ...(triggers === null ? {} : { grantedTriggers: triggers }),
     ...(abilities === null ? {} : { grantedAbilities: abilities }),
   };
+}
+
+/**
+ * "~ can't be blocked as long as defending player controls an artifact" (D1486), "… three or more
+ * artifacts", "… an untapped land", and Tanglewalker's "Each creature you control can't be blocked
+ * as long as defending player controls an artifact land". See `ContinuousEffect.evadesWhileDefender`.
+ */
+function defenderEvasionFromLine(line: string, name: string): Partial<CardScript> | null {
+  const text = plain(line).trim().replace(/\.$/, '');
+  const m = new RegExp(`^(${selfRef(name)}|each creature you control) can't be blocked as long as defending player controls (an?|\\w+ or more) (untapped )?((?:artifact|enchantment|creature|land|planeswalker)(?: (?:artifact|enchantment|creature|land))*)s?$`, 'i').exec(text);
+  if (m === null) return null;
+  const atLeast = /^an?$/i.test(m[2]!) ? 1 : countFrom(m[2]!.replace(/ or more$/i, ''));
+  if (atLeast === null || atLeast < 1) return null;
+  const rule: DefenderEvasion = {
+    types: m[4]!.toLowerCase().replace(/s$/, '').split(' '),
+    atLeast,
+    ...(m[3] === undefined ? {} : { untapped: true as const }),
+  };
+  const team = /^each creature you control$/i.test(m[1]!);
+  return { statics: [team
+    ? { scope: 'controller-creatures' as const, effect: { evadesWhileDefender: [rule] } }
+    : { scope: 'self' as const, effect: { evadesWhileDefender: [rule] } }] };
 }
 
 function conditionalStaticFromLine(line: string, name: string): Partial<CardScript> | null {
@@ -44402,6 +44459,20 @@ function lineScriptForWhole(line: string, name: string): Partial<CardScript> | n
     "When you do" that is a reflexive trigger (CR 603.12) and strictly goes on the stack; done at
     once here, and only when it aims at nothing and asks nothing, so nobody could have answered it.
   */
+  /*
+    And of the card itself (D1487): "If Gloomshrieker would die, exile it instead." A replacement of
+    its own death (CR 614.1), so asked as it would die, while it is still the permanent printing it.
+  */
+  if (new RegExp(`^if ${selfRef(name)} would die, exile it instead\\.?$`, 'i').test(plain(line).trim())) {
+    return {
+      replaces: [{
+        on: 'dies',
+        description: 'exile it instead',
+        applies: (ctx) => ctx.subject === ctx.source,
+        instead: (ctx) => exileCard(ctx.state, ctx.subject),
+      }],
+    };
+  }
   const deathExile = /^if an? (nontoken )?(creature|[a-z]+) (you control|an opponent controls) would die, (?:exile it instead|instead exile (?:it|that card) and (.+?)|exile it instead\. when you do, (.+?))\.?$/i.exec(plain(line).trim());
   if (deathExile !== null) {
     const nontoken = deathExile[1] !== undefined;
@@ -44499,6 +44570,7 @@ function lineScriptForWhole(line: string, name: string): Partial<CardScript> | n
     ?? cantAloneFromLine(line, name)
     ?? groupStaticFromLine(line, name)
     ?? conditionalStaticFromLine(line, name)
+    ?? defenderEvasionFromLine(line, name)
     /*
       Before `definesSizeFromLine`, which would not match it anyway — but the order says which is
       which: 7a sets a base and 7c adds to one, and a counted size that replaced Adelbert Steiner's

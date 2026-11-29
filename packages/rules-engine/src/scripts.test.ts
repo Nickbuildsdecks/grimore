@@ -58210,6 +58210,144 @@ describe('"draws an additional card" (D1485)', () => {
   });
 });
 
+describe('"can\'t be blocked as long as defending player controls …" (D1486)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const SPY = row('Test Spy', 'Creature — Human Rogue', 'Test Spy can\'t be blocked as long as defending player controls an artifact.', { colors: ['U'], power: '2', toughness: '2' });
+  const HAZE = row('Test Haze', 'Creature — Homunculus', 'Test Haze can\'t be blocked as long as defending player controls an untapped land.', { colors: ['U'], power: '1', toughness: '1' });
+  const WALKER = row('Test Walker', 'Creature — Elf', 'Each creature you control can\'t be blocked as long as defending player controls an artifact land.', { colors: ['G'], power: '2', toughness: '2' });
+  const RELIC = row('Test Relic', 'Artifact', '');
+  const VAULT = row('Test Vault', 'Artifact Land', '{T}: Add {C}.');
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [SPY, HAZE, WALKER, RELIC, VAULT, BEAR];
+  const deck = customDeck({ id: 'd1486', name: 'Defender evasion', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 42 }], data: ROWS as never[] });
+  /** Can seat 1's Bear block my attacker? */
+  const canBlockIt = (mine: string[], theirs: string[], attackerName: string, tapTheirLands = false): boolean => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1486', 1: 'd1486' }, deckSpecs: { d1486: deck.deck },
+      battlefield: { 0: mine, 1: ['Test Bear', ...theirs] }, turn: 3, firstSeat: 0,
+    }), 'declare-attackers');
+    if (tapTheirLands) {
+      for (const id of ids(s, 1, 'battlefield')) {
+        if (characteristicsOf(s, s.instances[id]!).isLand) s = { ...s, instances: { ...s.instances, [id]: { ...s.instances[id]!, tapped: true } } };
+      }
+    }
+    const attacker = find(s, 0, 'battlefield', attackerName);
+    s = passBoth(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker, defender: 1 }] }));
+    return refusal(s, { type: 'auto:block', by: 1, blocks: [{ blocker: find(s, 1, 'battlefield', 'Test Bear'), attacker }] } as Action) === null;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('an artifact on their side: unblockable; none: blockable', () => {
+    expect(canBlockIt(['Test Spy'], ['Test Relic'], 'Test Spy')).toBe(false);
+    expect(canBlockIt(['Test Spy'], [], 'Test Spy')).toBe(true);
+  });
+
+  it('an untapped land: unblockable; their lands all tapped: blockable', () => {
+    expect(canBlockIt(['Test Haze'], ['Island'], 'Test Haze')).toBe(false);
+    expect(canBlockIt(['Test Haze'], ['Island'], 'Test Haze', true)).toBe(true);
+  });
+
+  it('a team grant needs a permanent that is both types: an artifact land, not an artifact alone', () => {
+    expect(canBlockIt(['Test Walker', 'Test Bear'], ['Test Vault'], 'Test Bear')).toBe(false);
+    expect(canBlockIt(['Test Walker', 'Test Bear'], ['Test Relic'], 'Test Bear')).toBe(true);
+  });
+});
+
+describe('"If ~ would die, exile it instead" (D1487)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const GHOUL = row('Test Ghoul', 'Creature — Zombie', 'If Test Ghoul would die, exile it instead.', { colors: ['B'], power: '2', toughness: '2' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const WATCHER = row('Test Watcher', 'Creature — Vampire', 'Whenever a creature dies, you gain 1 life.', { colors: ['B'], power: '1', toughness: '1' });
+  const SHOCK = row('Test Shock', 'Instant', 'Test Shock deals 2 damage to any target.', { colors: ['R'] });
+  const ROWS = [GHOUL, BEAR, WATCHER, SHOCK];
+  const deck = customDeck({ id: 'd1487', name: 'Exile instead', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  const shoot = (who: string): GameState => {
+    const s0 = advanceTo(arena({
+      decks: { 0: 'd1487', 1: 'd1487' }, deckSpecs: { d1487: deck.deck }, hands: { 0: ['Test Shock'] },
+      // The Ghoul is always there, so its replacement is in force for the Bear's death too.
+      battlefield: { 0: ['Test Watcher'], 1: who === 'Test Ghoul' ? [who] : ['Test Ghoul', who] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const target = find(s0, 1, 'battlefield', who);
+    return drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Shock'), targets: [{ kind: 'card', id: target }] } as Action)), 20);
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('lethal damage: exiled rather than dying, and nothing sees a death', () => {
+    const s = shoot('Test Ghoul');
+    expect(namesIn(s, 1, 'exile')).toContain('Test Ghoul');
+    expect(namesIn(s, 1, 'graveyard')).not.toContain('Test Ghoul');
+    expect(life(s, 0)).toBe(20);
+  });
+
+  it('another creature dies as usual, and is seen', () => {
+    const s = shoot('Test Bear');
+    expect(namesIn(s, 1, 'graveyard')).toContain('Test Bear');
+    expect(life(s, 0)).toBe(21);
+  });
+});
+
+describe('"discard all the cards in your hand, then draw that many cards" (D1488)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const LOOP = row('Test Loop', 'Sorcery', 'Discard all the cards in your hand, then draw that many cards.', { colors: ['R'] });
+  const DEAL = row('Test Deal', 'Sorcery', 'Each player discards all the cards in their hand, then draws that many cards minus one.', { colors: ['B'] });
+  const DEFY = row('Test Defy', 'Sorcery', 'Target player discards all the cards in their hand, then draws that many cards.', { colors: ['R'] });
+  const ROWS = [LOOP, DEAL, DEFY];
+  const deck = customDeck({ id: 'd1488', name: 'That many', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 51 }], data: ROWS as never[] });
+  const board = (mine: string[], theirs: number): GameState => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1488', 1: 'd1488' }, deckSpecs: { d1488: deck.deck }, hands: { 0: mine },
+      battlefield: { 0: [], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    // Exactly the hands the test asks for: mine as named, theirs this many Mountains.
+    for (const seat of [0, 1] as const) for (const id of ids(s, seat, 'hand')) s = relocate(s, s.instances[id]!, 'library', seat, 'bottom');
+    const want: [0 | 1, string][] = [...mine.map((n) => [0, n] as [0, string]), ...Array.from({ length: theirs }, () => [1, 'Mountain'] as [1, string])];
+    for (const [seat, n] of want) {
+      const id = ids(s, seat, 'library').find((card) => nameOf(s, card) === n)!;
+      s = relocate(s, s.instances[id]!, 'hand', seat, 'bottom');
+    }
+    return s;
+  };
+  const cast = (s: GameState, name: string, targets: unknown[] = []) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), targets } as Action)), 20);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('mine: the two other cards discarded and two drawn', () => {
+    const s0 = board(['Test Loop', 'Mountain', 'Mountain'], 3);
+    const kept = ids(s0, 0, 'hand').filter((id) => nameOf(s0, id) !== 'Test Loop');
+    const s = cast(s0, 'Test Loop');
+    for (const id of kept) expect(s.instances[id]!.zone).toBe('graveyard');
+    expect(ids(s, 0, 'hand')).toHaveLength(2);
+    expect(ids(s, 1, 'hand')).toHaveLength(3);
+  });
+
+  it('each player, minus one: four becomes three, two becomes one', () => {
+    const s0 = board(['Test Deal', 'Mountain', 'Mountain', 'Mountain', 'Mountain'], 2);
+    const s = cast(s0, 'Test Deal');
+    expect(ids(s, 0, 'hand')).toHaveLength(3);
+    expect(ids(s, 1, 'hand')).toHaveLength(1);
+  });
+
+  it('target player: only the opponent wheels', () => {
+    const s0 = board(['Test Defy', 'Mountain'], 4);
+    const theirs = [...ids(s0, 1, 'hand')];
+    const s = cast(s0, 'Test Defy', [{ kind: 'player', seat: 1 }]);
+    for (const id of theirs) expect(s.instances[id]!.zone).toBe('graveyard');
+    expect(ids(s, 1, 'hand')).toHaveLength(4);
+    expect(ids(s, 0, 'hand')).toHaveLength(1);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

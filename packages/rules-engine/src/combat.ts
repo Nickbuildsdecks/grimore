@@ -12,7 +12,7 @@
  * survive combat damage if it is pumped in response.
  */
 import {
-  allAbilitiesLost, assignsNoCombatDamage, clauseMatches, characteristicsOf, combatDamagePrevented, hasSubtype, isCreatureType, keywordBlockRules,
+  hasType, allAbilitiesLost, assignsNoCombatDamage, clauseMatches, characteristicsOf, combatDamagePrevented, hasSubtype, isCreatureType, keywordBlockRules,
   playerCountersPrevented, protectionApplies,
   type BlockerClause, type Characteristics,
 } from './characteristics.js';
@@ -392,6 +392,21 @@ export function canBlock(state: GameState, blockerId: string, attackerId: string
     rules check it: a player who cracks their last Island after blockers are declared has still
     blocked.
   */
+  /*
+    And the same question with any permanent (D1486): "can't be blocked as long as defending player
+    controls an artifact", "… three or more artifacts", "… an untapped land".
+  */
+  for (const rule of attacker.ch.evadesWhileDefender) {
+    const count = listAt(state, zoneKey(seat, 'battlefield')).filter((id) => {
+      const inst = state.instances[id];
+      if (inst === undefined || (rule.untapped === true && inst.tapped)) return false;
+      const ch = characteristicsOf(state, inst);
+      return rule.types.every((type) => hasType(ch.typeLine, type));
+    }).length;
+    if (count >= rule.atLeast) {
+      return { card: blockerId, reason: `${attacker.ch.name} can't be blocked while you control ${rule.atLeast === 1 ? 'a' : `${rule.atLeast} or more`} ${rule.untapped === true ? 'untapped ' : ''}${rule.types.join(' ')}${rule.atLeast === 1 ? '' : 's'}` };
+    }
+  }
   if (attacker.ch.landwalk.length > 0) {
     for (const id of listAt(state, zoneKey(seat, 'battlefield'))) {
       const inst = state.instances[id];
