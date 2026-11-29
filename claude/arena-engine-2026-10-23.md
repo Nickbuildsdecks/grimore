@@ -55023,3 +55023,51 @@ nothing unread.
 The scripts, compile, pin, automation, playout and mana tests: 7351 of 7351 pass. Test typecheck clean.
 
 Coverage: 18,299 of 31,901 cards (+19 over D1466's 18,280), 41,770 of 59,871 lines (+36).
+
+## D1468 — the Opal cycle: "if ~ is an enchantment, ~ becomes a creature", for good
+
+"When an opponent casts a creature spell, if Opal Archangel is an enchantment, Opal Archangel
+becomes a 5/5 Angel creature with flying and vigilance." 22 legal lines print this shape: the Opal,
+Veiled, Hidden and Lurking cycles. None read. Two pieces were missing.
+
+**"If ~ is an enchantment"**, an intervening-if (CR 603.4) about the card as it is now: an
+artifact, a creature, an enchantment or a land. It is asked as the trigger triggers and again as it
+resolves.
+
+**"~ becomes a 5/5 Angel creature with flying and vigilance", with no duration.** D754's animation
+of a land keeps its types, because the land prints "It's still a land". This line does not, and that
+matters twice:
+- **No duration**, so it lasts as long as the permanent does. The card returned to its hand is a
+  new object (CR 400.7), and cast again it is an enchantment.
+- **No "in addition to its other types"**, so the new card type and creature types replace the old
+  (CR 205.1a). It is no longer an enchantment, which is what stops it triggering again. Supertypes
+  and colour are kept.
+- A creature that "becomes a 4/4 Beast creature" is a Beast and no longer what it was.
+- Keywords only. A quoted ability, a size from a count ("power and toughness each equal to that
+  spell's mana value") or a protection quality refuses the line.
+
+Read whole now: Opal Archangel, Opal Caryatid, Opal Champion, Opal Gargoyle, Hidden Ancients,
+Hidden Gibbons, Hidden Guerrillas, Lurking Skirge, Veil of Birds. Compared before and after on the
+325 legal cards that print "becomes a N/N" or "is an artifact / creature / enchantment": 9 gained,
+none lost.
+
+**Tests.** 5 engine tests:
+- The fixtures read whole.
+- The opponent casts a Bear: the Archangel is a 5/5 Angel with flying and vigilance, and not an
+  enchantment.
+- A second creature spell puts nothing on the stack and changes nothing.
+- A Shapeshifter that becomes a 4/4 Beast creature is only a Beast.
+- Still a 5/5 on the next turn; returned to hand and cast again, it is an enchantment and not a
+  creature.
+
+**Faults injected by hand:** 5, all caught, each restored from a snapshot.
+- The type condition always true.
+- The old card types not taken away (2 tests).
+- The creature types added instead of set: caught by the Shapeshifter test, added after the first
+  run missed it (a plain enchantment has no creature types to replace).
+- The animation until end of turn instead of for good.
+- The keywords not given.
+
+The scripts, compile, pin, automation, playout and mana tests: 7356 of 7356 pass. Test typecheck clean.
+
+Coverage: 18,308 of 31,901 cards (+9 over D1467's 18,299), 41,782 of 59,871 lines (+12).
