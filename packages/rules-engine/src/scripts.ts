@@ -19139,6 +19139,8 @@ function attachmentRider(text: string): { bonus: PumpOptions; harmful: boolean }
   }
   // D937: a restriction on the count of blockers, menace's opposite.
   if (/^can't be blocked by more than one creature$/i.test(rider)) return { bonus: { blockedByOne: true }, harmful: false };
+  // D1503: Treefolk Umbra, Gauntlets of Light's "… and assigns combat damage equal to its toughness rather than its power".
+  if (/^assigns combat damage equal to its toughness rather than its power$/i.test(rider)) return { bonus: { assignsByToughness: true }, harmful: false };
   // D1491: and three or more, "Enchanted creature can't be blocked except by three or more creatures".
   if (/^can't be blocked except by three or more creatures$/i.test(rider)) return { bonus: { blockedByThree: true }, harmful: false };
   if (/^loses all abilities$/i.test(rider)) return { bonus: { losesAllAbilities: true }, harmful: true };
@@ -39907,6 +39909,13 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     ?? quotedGrantUntilEndOfTurn(clause, name)
     ?? animateSelf(clause, name)
     ?? animateThen(clause, name)
+    /*
+      "~ gets +2/+0 until end of turn and deals 1 damage to you" (D1506): Electric Eel, Stormcloud
+      Djinn; "~ gains forestwalk until end of turn and deals 1 damage to you" (Wormwood Dryad). One
+      subject for two verbs: read as the two sentences the card means, each of which reads.
+    */
+    ?? ((split) => (split === null ? null : composeEffects(clausesOf(`${split[1]!} ${split[2]!}. ${split[1]!} deals ${split[3]!} damage to you`), name, 'battlefield')))(
+      new RegExp(`^(${selfRef(name)}|this creature) ((?:gets [+-]\\d+/[+-]\\d+|gains [a-z]+) until end of turn) and deals (\\d+) damage to you$`, 'i').exec(plain(clause).trim().replace(/\.$/, '')))
     ?? composeEffects(clausesOf(clause), name, 'battlefield')
     /*
       **A "you may" an activated ability offers** (D525) — "{T}: You may put a creature card from
@@ -41721,6 +41730,14 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
       state, controller: seat, source: '', targets: [], x: 0, decisions: [], kicked: false,
     }) } };
   }
+  // D1504: the draw doublers. See `CardScript.drawsDoubled`.
+  {
+    const doubled = /^if you would draw a card( except the first one you draw in each of your draw steps| while you have no cards in hand)?, draw two cards instead\.?$/i.exec(plain(line).trim());
+    if (doubled !== null) {
+      const when = (doubled[1] ?? '').trim().toLowerCase();
+      return { drawsDoubled: when.startsWith('except') ? { exceptFirstInDrawStep: true } : when.startsWith('while') ? { whileHandEmpty: true } : {} };
+    }
+  }
   // D891: Notion Thief. See `CardScript.stealsExtraDraws`.
   if (/^if an opponent would draw a card except the first one they draw in each of their draw steps, instead that player skips that draw and you draw a card\.?$/i.test(plain(line).trim())) {
     return { stealsExtraDraws: true };
@@ -41789,9 +41806,22 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
     Doran, the Siege Tower; "each creature you control" (Belligerent Brontodon, Huatli, Rasaad). A
     static on the creatures, as an anthem is. See `ContinuousEffect.assignsByToughness`.
   */
-  const byToughness = /^each creature( you control)? assigns combat damage equal to its toughness rather than its power\.?$/i.exec(plain(line).trim());
+  const byToughness = /^each creature( you control)?( with toughness greater than its power| with defender)? assigns combat damage equal to its toughness rather than its power\.?$/i.exec(plain(line).trim());
   if (byToughness !== null) {
-    return { statics: [{ scope: byToughness[1] === undefined ? 'all-creatures' : 'controller-creatures', effect: { assignsByToughness: true } }] };
+    /*
+      And the filtered (D1503): "… with toughness greater than its power" (Ancient Lumberknot, Bedrock
+      Tortoise, Tapestry Warden), asked of the creature's final size; "… with defender" (Arcades),
+      the keyword filter the team statics use (D1445).
+    */
+    const filter = byToughness[2]?.trim().toLowerCase();
+    const effect = filter === 'with toughness greater than its power' ? { assignsByToughnessIfGreater: true }
+      : filter === 'with defender' ? { assignsByToughness: true, onlyWithKeyword: 'defender' as Keyword }
+        : { assignsByToughness: true };
+    return { statics: [{ scope: byToughness[1] === undefined ? 'all-creatures' : 'controller-creatures', effect }] };
+  }
+  // "This creature assigns combat damage equal to its toughness rather than its power" (D1503): itself.
+  if (new RegExp(`^(?:${selfRef(name)}|this creature) assigns combat damage equal to its toughness rather than its power\\.?$`, 'i').test(plain(line).trim())) {
+    return { statics: [{ scope: 'self', effect: { assignsByToughness: true } }] };
   }
   // Frostwielder, Kumano (D1321): see `CardScript.exilesWhatItDamaged`. The card's own name, full or
   // short ("Kumano"), or "this creature": no card prints this about another permanent.
@@ -46319,6 +46349,36 @@ function lootResolution(lines: readonly string[], name: string): ReadEffect | nu
       }],
       effect: (c) => [...chosenCards(c)].reverse().reduce((state, id) => putOnTopOfLibrary(state, id), c.state),
     };
+  }
+  /*
+    Thirst for Knowledge (D1505): "Draw three cards. Then discard two cards unless you discard an
+    artifact card." (Mystic Meditation's creature, Thirst for Meaning's enchantment, Practical
+    Research's instant or sorcery.) The draw before the questions, as a loot's is; then one card of
+    the kind, or none, and only if none, two cards of any kind (`askOnlyIfNonePicked`).
+  */
+  const thirst = /^draw ([\w]+) cards?\. then discard two cards unless you discard an? (.+?) card\.?$/i.exec(plain(lines[0]!).trim());
+  if (thirst !== null) {
+    const drawn = countFrom(thirst[1]!);
+    const words = thirst[2]!.toLowerCase();
+    const kind: ((card: CardDef) => boolean) | null = words === 'instant or sorcery'
+      ? (card) => { const line = parseTypeLine(card.typeLine); return hasType(line, 'instant') || hasType(line, 'sorcery'); }
+      : words === 'basic land'
+        ? (card) => { const line = parseTypeLine(card.typeLine); return hasType(line, 'land') && line.supertypes.some((w) => w.toLowerCase() === 'basic'); }
+        : spellKindTest(thirst[2]!);
+    if (drawn !== null && drawn >= 1 && kind !== null) {
+      return {
+        beforeDecisions: (c) => draw(c.state, c.controller, drawn),
+        decisions: [
+          {
+            who: 'controller', from: 'hand', min: 0, max: 1,
+            prompt: `Discard an ${thirst[2]!} card — or pick none and discard two cards`,
+            filter: (state, id) => { const def = state.cardDefs[state.instances[id]?.defKey ?? '']; return def !== undefined && kind(def); },
+          },
+          { who: 'controller', from: 'hand', min: 2, max: 2, prompt: 'Discard two cards', askOnlyIfNonePicked: true },
+        ],
+        effect: (c) => moveToGraveyard(c.state, c.decisions.flatMap((answer) => answer.ids).filter((id) => c.state.instances[id]?.zone === 'hand')),
+      };
+    }
   }
   const loot = /^draw ([\w]+) cards?, then discard ([\w]+) (cards?)\.?$/i
     .exec(plain(lines[0]!).trim());

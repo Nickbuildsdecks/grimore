@@ -1876,6 +1876,11 @@ export interface ContinuousEffect {
    * else that reads it.
    */
   readonly assignsByToughness?: boolean;
+  /**
+   * The same, only while the creature's toughness is greater than its power (D1503): Ancient
+   * Lumberknot, Bedrock Tortoise, Tapestry Warden. Asked of its final size, after every layer.
+   */
+  readonly assignsByToughnessIfGreater?: boolean;
   /** "Its activated abilities can't be activated" (D943): Arrest, mana abilities included. */
   readonly cantActivate?: boolean;
   /** "… unless they're mana abilities" (D944): Faith's Fetters, which leaves the mana abilities. */
@@ -3805,6 +3810,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
   let weakerCantBlockYours = printedCombat.weakerCantBlockYours;
   let assignsAsUnblocked = printedCombat.assignsAsUnblocked;
   let assignsByToughness = false;
+  let byToughnessIfGreater = false;
   let cantActivate = false;
   let cantActivateNonMana = false;
   let attacksOnlyIfDefenderHas: string | null = null;
@@ -3956,6 +3962,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
     if (effect.blockedByThree) blockedByThree = true;
     if (effect.assignsAsUnblocked) assignsAsUnblocked = true;
     if (effect.assignsByToughness) assignsByToughness = true;
+    if (effect.assignsByToughnessIfGreater) byToughnessIfGreater = true;
     if (effect.cantActivate) cantActivate = true;
     if (effect.cantActivateNonMana) cantActivateNonMana = true;
     if (effect.cantBlockAttacker !== undefined && !cantBlockAttackers.includes(effect.cantBlockAttacker)) {
@@ -4055,7 +4062,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
     weakerCantBlock,
     weakerCantBlockYours,
     assignsAsUnblocked,
-    ...(assignsByToughness ? { assignsByToughness: true as const } : {}),
+    ...(assignsByToughness || (byToughnessIfGreater && toughness > power) ? { assignsByToughness: true as const } : {}),
     cantActivate,
     cantActivateNonMana,
     attacksOnlyIfDefenderHas,

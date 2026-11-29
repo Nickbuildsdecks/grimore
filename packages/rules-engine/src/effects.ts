@@ -2404,7 +2404,40 @@ export function draw(state: GameState, seat: SeatIndex, wanted: number): GameSta
     // would otherwise pass one card back and forth without end. A deliberate simplification.
     return Array.from({ length: count - kept }).reduce<GameState>((s) => drawUnreplaced(s, thief, 1), own);
   }
+  /*
+    The doublers (D1504, `CardScript.drawsDoubled`): card by card, since "the first one you draw in
+    each of your draw steps" and "while you have no cards in hand" are asked of each draw as it
+    happens. Each doubler that applies doubles it, and the extra draws are held to the turn's limit
+    (Narset) as any draw is.
+  */
+  const doublers = drawDoublersOf(state, seat);
+  if (doublers.length > 0) {
+    let next = state;
+    for (let i = 0; i < count; i++) {
+      const first = next.step === 'draw' && next.activeSeat === seat && drawnThisTurn(next, seat) === 0;
+      const handEmpty = listAt(next, zoneKey(seat, 'hand')).length === 0;
+      const applying = doublers.filter((rule) => !(rule.exceptFirstInDrawStep === true && first)
+        && !(rule.whileHandEmpty === true && !handEmpty)).length;
+      const cards = Math.min(2 ** applying, Math.max(1, drawsAllowed(next, seat)));
+      next = drawUnreplaced(next, seat, cards);
+    }
+    return next;
+  }
   return drawUnreplaced(state, seat, count);
+}
+
+/** The draw doublers on `seat`'s battlefield and emblems (D1504), one entry each. */
+function drawDoublersOf(state: GameState, seat: SeatIndex): NonNullable<CardScript['drawsDoubled']>[] {
+  if (scriptLookup === null) return [];
+  const lookup = scriptLookup;
+  const found: NonNullable<CardScript['drawsDoubled']>[] = [];
+  for (const id of [...listAt(state, zoneKey(seat, 'battlefield')), ...emblemsOf(state, seat)]) {
+    const inst = state.instances[id];
+    if (inst === undefined || inst.faceDown || allAbilitiesLost(state, inst)) continue;
+    const rule = lookup(state.cardDefs[inst.defKey])?.drawsDoubled;
+    if (rule !== undefined) found.push(rule);
+  }
+  return found;
 }
 
 /** How many more cards `seat` may draw this turn under every live `drawLimit` that reaches it (D1233). */
@@ -3683,6 +3716,8 @@ export interface PumpOptions {
   readonly assignsAsUnblocked?: boolean;
   /** See `ContinuousEffect.assignsByToughness` (D1318). */
   readonly assignsByToughness?: boolean;
+  /** See `ContinuousEffect.assignsByToughnessIfGreater` (D1503). */
+  readonly assignsByToughnessIfGreater?: boolean;
   /** See `ContinuousEffect.cantActivate` (D943). */
   readonly cantActivate?: boolean;
   /** See `ContinuousEffect.cantActivateNonMana` (D944). */
@@ -3824,6 +3859,7 @@ export function modsFrom(opts: PumpOptions): Omit<ContinuousEffect, 'id' | 'crea
     ...(opts.blockedByThree ? { blockedByThree: true } : {}),
     ...(opts.assignsAsUnblocked ? { assignsAsUnblocked: true } : {}),
     ...(opts.assignsByToughness ? { assignsByToughness: true } : {}),
+    ...(opts.assignsByToughnessIfGreater ? { assignsByToughnessIfGreater: true } : {}),
     ...(opts.cantActivate ? { cantActivate: true } : {}),
     ...(opts.cantActivateNonMana ? { cantActivateNonMana: true } : {}),
     ...(opts.cantBeBlockedByWalls ? { cantBeBlockedByWalls: true } : {}),

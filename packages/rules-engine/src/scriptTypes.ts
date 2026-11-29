@@ -3759,6 +3759,14 @@ export interface CardScript {
    * instead that player skips that draw and you draw a card." (D891, Notion Thief.) Asked by `draw`.
    */
   readonly stealsExtraDraws?: true;
+  /**
+   * "If you would draw a card, draw two cards instead" (D1504): Thought Reflection, Mr. Spock;
+   * "… except the first one you draw in each of your draw steps …" (Teferi's Ageless Insight,
+   * Alhammarret's Archive, Bard); "… while you have no cards in hand …" (Phial of Galadriel). A
+   * replacement on each card its controller would draw. Two of them make four (CR 614.5: each
+   * replaces the other's draws, not its own).
+   */
+  readonly drawsDoubled?: { readonly exceptFirstInDrawStep?: true; readonly whileHandEmpty?: true };
   /** "If an opponent would lose life during your turn, they lose twice that much life instead" (D868). See `lifeLossMultiplier`. */
   readonly opponentsLoseDoubleOnYourTurn?: true;
   /**

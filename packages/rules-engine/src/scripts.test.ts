@@ -8193,6 +8193,9 @@ describe('deck coverage', () => {
       // D1499: flash for a premium (Rout, Harbinger of the Tides, Mystical Tether and five more read
       // whole); driven by "cast on the opponent's turn: it costs all three lands". No pool deck plays one.
       'script flashForCost',
+      // D1504: the draw doublers (Thought Reflection, Teferi's Ageless Insight, Alhammarret's Archive,
+      // Bard, Mr. Spock read whole); driven by "one doubler: a draw is two". No pool deck plays one.
+      'script drawsDoubled',
     ]);
 
     const declared = [
@@ -59300,6 +59303,189 @@ describe('"target land becomes the basic land type of your choice until end of t
     expect(s.pendingDecision ?? null).toBeNull();
     expect(subtypes(s, land)).toEqual(['Forest']);
     expect(offered(s, 'Test Opt')).toBe(false);
+  });
+});
+
+describe('combat damage by toughness: filtered, of itself, and on an Aura (D1503)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const KNOT = row('Test Knot', 'Creature — Treefolk', 'Each creature you control with toughness greater than its power assigns combat damage equal to its toughness rather than its power.', { colors: ['G'], power: '1', toughness: '1' });
+  const WALL = row('Test Stout', 'Creature — Turtle', '', { colors: ['G'], power: '1', toughness: '4' });
+  const BRUTE = row('Test Brute', 'Creature — Ogre', '', { colors: ['R'], power: '4', toughness: '1' });
+  const SELF = row('Test Shell', 'Creature — Turtle', 'This creature assigns combat damage equal to its toughness rather than its power.', { colors: ['G'], power: '0', toughness: '5' });
+  const UMBRA = row('Test Umbra', 'Enchantment — Aura', 'Enchant creature\nEnchanted creature gets +0/+2 and assigns combat damage equal to its toughness rather than its power.', { colors: ['G'] });
+  const ROWS = [KNOT, WALL, BRUTE, SELF, UMBRA];
+  const deck = customDeck({ id: 'd1503', name: 'Toughness', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 50 }], data: ROWS as never[] });
+  /** `attackers` swing unblocked at seat 1 with `mine` out; the life seat 1 lost. */
+  const swing = (mine: readonly string[], attackers: readonly string[], hand: readonly string[] = [], aura?: string): number => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1503', 1: 'd1503' }, deckSpecs: { d1503: deck.deck }, hands: { 0: [...hand] },
+      battlefield: { 0: [...mine], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    if (aura !== undefined) {
+      s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', aura), targets: [{ kind: 'card', id: find(s, 0, 'battlefield', attackers[0]!) }] } as Action)), 20);
+    }
+    s = advanceTo(s, 'declare-attackers');
+    const life = s.seats[1]!.life;
+    const used = new Set<string>();
+    const pick = (name: string) => {
+      const id = ids(s, 0, 'battlefield').find((one) => nameOf(s, one) === name && !used.has(one))!;
+      used.add(id);
+      return id;
+    };
+    s = drain(apply(s, { type: 'auto:attack', by: 0, attackers: attackers.map((a) => ({ attacker: pick(a), defender: 1 })) }), 20);
+    // Seat 1 has no creatures, so no blocks are owed.
+    s = drain(advanceTo(s, 'postcombat-main'), 30);
+    return life - s.seats[1]!.life;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('with toughness greater than power: the 1/4 deals 4; the 4/1 deals 4 by power; without the Knot, 1 and 4', () => {
+    expect(swing(['Test Knot', 'Test Stout'], ['Test Stout'])).toBe(4);
+    expect(swing(['Test Knot', 'Test Brute'], ['Test Brute'])).toBe(4);
+    expect(swing(['Test Stout'], ['Test Stout'])).toBe(1);
+  });
+
+  it('the Knot itself, a 1/1, is not greater: it deals 1', () => {
+    expect(swing(['Test Knot'], ['Test Knot'])).toBe(1);
+  });
+
+  it('"this creature": the 0/5 deals 5', () => {
+    expect(swing(['Test Shell'], ['Test Shell'])).toBe(5);
+  });
+
+  it('the Aura: a 1/4 made 1/6 deals 6', () => {
+    expect(swing(['Test Stout'], ['Test Stout'], ['Test Umbra'], 'Test Umbra')).toBe(6);
+  });
+});
+
+describe('"If you would draw a card, draw two cards instead" (D1504)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const REFLECT = row('Test Reflect', 'Enchantment', 'If you would draw a card, draw two cards instead.', { colors: ['U'] });
+  const INSIGHT = row('Test Insight', 'Enchantment', 'If you would draw a card except the first one you draw in each of your draw steps, draw two cards instead.', { colors: ['U'] });
+  const PHIAL = row('Test Phial', 'Artifact', 'If you would draw a card while you have no cards in hand, draw two cards instead.');
+  const OPT = row('Test Opt', 'Instant', 'Draw a card.', { colors: ['U'] });
+  const ROWS = [REFLECT, INSIGHT, PHIAL, OPT];
+  const deck = customDeck({ id: 'd1504', name: 'Draw two', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 48 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], hand: readonly string[], theirs: readonly string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd1504', 1: 'd1504' }, deckSpecs: { d1504: deck.deck }, hands: { 0: [...hand], 1: ['Test Opt'] },
+    battlefield: { 0: [...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const hand = (s: GameState, seat = 0) => ids(s, seat as SeatIndex, 'hand').length;
+  const opt = (s: GameState): GameState => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Opt') } as Action)), 20);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('one doubler: a draw is two; two doublers: four', () => {
+    let s = board(['Test Reflect'], ['Test Opt']);
+    const before = hand(s);
+    s = opt(s);
+    expect(hand(s)).toBe(before - 1 + 2);
+    const two = board(['Test Reflect', 'Test Reflect'], []);
+    expect(hand(drawCards(two, 0 as SeatIndex, 1))).toBe(hand(two) + 4);
+  });
+
+  it('except the first in the draw step: the draw step gives one, a draw after it two', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1504', 1: 'd1504' }, deckSpecs: { d1504: deck.deck }, hands: { 0: ['Test Opt'] },
+      battlefield: { 0: ['Test Insight'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'upkeep');
+    const before = hand(s);
+    s = advanceTo(s, 'precombat-main');
+    expect(hand(s)).toBe(before + 1);
+    s = opt(s);
+    expect(hand(s)).toBe(before + 1 - 1 + 2);
+  });
+
+  it('while you have no cards in hand: two from an empty hand, one otherwise', () => {
+    const s = board(['Test Phial'], []);
+    const emptied = ids(s, 0, 'hand').reduce((t, id) => apply(t, { type: 'card:move', by: 0, card: id, toZone: 'graveyard' } as Action), s);
+    expect(hand(emptied)).toBe(0);
+    expect(hand(drawCards(emptied, 0 as SeatIndex, 1))).toBe(2);
+    expect(hand(s)).toBeGreaterThan(0);
+    expect(hand(drawCards(s, 0 as SeatIndex, 1))).toBe(hand(s) + 1);
+  });
+
+  it("the controller's draws only: the opponent's draw is one", () => {
+    const s = board(['Test Reflect'], []);
+    expect(hand(drawCards(s, 1 as SeatIndex, 1), 1)).toBe(hand(s, 1) + 1);
+    expect(hand(drawCards(s, 0 as SeatIndex, 1), 0)).toBe(hand(s, 0) + 2);
+  });
+});
+
+describe('"Then discard two cards unless you discard an artifact card" (D1505)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const THIRST = row('Test Thirst', 'Instant', 'Draw three cards. Then discard two cards unless you discard an artifact card.', { colors: ['U'] });
+  const RELIC = row('Test Relic', 'Artifact', '');
+  const ROWS = [THIRST, RELIC];
+  const deck = customDeck({ id: 'd1505', name: 'Thirst', entries: [{ name: 'Test Thirst', count: 3 }, { name: 'Test Relic', count: 3 }, { name: 'Island', count: 54 }], data: ROWS as never[] });
+  const cast = (): { s: GameState; before: number } => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1505', 1: 'd1505' }, deckSpecs: { d1505: deck.deck }, hands: { 0: ['Test Thirst', 'Test Relic', 'Island'] },
+      battlefield: { 0: [], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const before = ids(s, 0, 'hand').length;
+    s = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Thirst') } as Action));
+    return { s, before };
+  };
+  const hand = (s: GameState) => ids(s, 0, 'hand');
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('three drawn first; one artifact discarded, and nothing more is asked', () => {
+    const { s: asked, before } = cast();
+    // The draw before the question: the Thirst is gone, three cards have come.
+    expect(hand(asked)).toHaveLength(before - 1 + 3);
+    const relic = hand(asked).find((id) => nameOf(asked, id) === 'Test Relic')!;
+    const s = drain(apply(asked, { type: 'auto:decide', by: 0, cards: [relic] } as Action), 10);
+    expect(s.pendingDecision ?? null).toBeNull();
+    expect(hand(s)).toHaveLength(before - 1 + 3 - 1);
+    expect(s.instances[relic]!.zone).toBe('graveyard');
+  });
+
+  it('no artifact picked: then two cards of any kind', () => {
+    const { s: asked, before } = cast();
+    let s = apply(asked, { type: 'auto:decide', by: 0, cards: [] } as Action);
+    expect(s.pendingDecision?.prompt).toBe('Discard two cards');
+    const two = hand(s).filter((id) => nameOf(s, id) === 'Island').slice(0, 2);
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: two } as Action), 10);
+    expect(hand(s)).toHaveLength(before - 1 + 3 - 2);
+  });
+
+  it('a nonartifact card cannot answer the first question', () => {
+    const { s } = cast();
+    const island = hand(s).find((id) => nameOf(s, id) === 'Island')!;
+    expect(refusal(s, { type: 'auto:decide', by: 0, cards: [island] } as Action)).not.toBeNull();
+  });
+});
+
+describe('"~ gets +2/+0 until end of turn and deals 1 damage to you" (D1506)', () => {
+  const EEL = { name: 'Test Eel', type_line: 'Creature — Fish', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', power: '1', toughness: '1', oracle_text: '{R}: Test Eel gets +2/+0 until end of turn and deals 1 damage to you.' };
+  const deck = customDeck({ id: 'd1506', name: 'Eel', entries: [{ name: 'Test Eel', count: 4 }, { name: 'Mountain', count: 56 }], data: [EEL] as never[] });
+
+  it('reads whole, and one activation is +2/+0 and a point of damage to its controller', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(EEL as never)).toMatchObject({ ok: true, unread: [] });
+    let s = advanceTo(arena({
+      decks: { 0: 'd1506', 1: 'd1506' }, deckSpecs: { d1506: deck.deck },
+      battlefield: { 0: ['Test Eel', 'Mountain', 'Mountain'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const eel = find(s, 0, 'battlefield', 'Test Eel');
+    const life = s.seats[0]!.life;
+    const theirs = s.seats[1]!.life;
+    for (let i = 0; i < 2; i++) s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: eel, abilityIndex: 0 } as Action)), 20);
+    expect(characteristicsOf(s, s.instances[eel]!).power).toBe(5);
+    expect(s.seats[0]!.life).toBe(life - 2);
+    expect(s.seats[1]!.life).toBe(theirs);
   });
 });
 
