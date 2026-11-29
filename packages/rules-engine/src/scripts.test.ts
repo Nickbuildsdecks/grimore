@@ -56780,6 +56780,95 @@ describe('Toxrill: slime counters, and "you don’t control" as the opponents’
   });
 });
 
+describe('the new cards against each other, against their rulings (D1465)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const PULSE = row('Test Pulse', 'Sorcery', 'Destroy target nonland permanent and all other permanents with the same name as that permanent.', { colors: ['B', 'G'] });
+  const SPHERE = row('Test Sphere', 'Enchantment', "When Test Sphere enters, you may exile target nonland permanent not named Test Sphere and all other permanents with the same name as that permanent.\nWhen Test Sphere leaves the battlefield, return the exiled cards to the battlefield under their owner's control.", { colors: ['W', 'U'] });
+  const MUSTER = row('Test Muster', 'Sorcery', 'Create two 1/1 white Soldier creature tokens.', { colors: ['W'] });
+  const KILL = row('Test Kill', 'Instant', 'Destroy target enchantment.', { colors: ['W'] });
+  const TOXRILL = row('Test Toxrill', 'Legendary Creature — Slug Horror', "At the beginning of each end step, put a slime counter on each creature you don't control.\nCreatures you don't control get -1/-1 for each slime counter on them.", { colors: ['U', 'B'], power: '7', toughness: '7' });
+  const SOLEMNITY = row('Test Solemnity', 'Enchantment', "Players can't get counters.\nCounters can't be put on artifacts, creatures, enchantments, or lands.", { colors: ['W'] });
+  const SIDISI = row('Test Sidisi', 'Creature — Snake Wizard', 'Exploit\nWhen Test Sidisi exploits a creature, you may search your library for a card, put it into your hand, then shuffle.', { colors: ['B'], power: '4', toughness: '6' });
+  const PANHARMONICON = row('Test Panharmonicon', 'Artifact', 'If an artifact or creature entering causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time.');
+  const RIP = row('Test Rest', 'Enchantment', 'If a card or token would be put into a graveyard from anywhere, exile it instead.', { colors: ['W'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const OGRE = row('Test Ogre', 'Creature — Ogre', '', { colors: ['R'], power: '3', toughness: '3' });
+  const ROWS = [PULSE, SPHERE, MUSTER, KILL, TOXRILL, SOLEMNITY, SIDISI, PANHARMONICON, RIP, BEAR, OGRE];
+  const deck = customDeck({ id: 'd1465', name: 'Batch five', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 27 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], hand: readonly string[], theirs: readonly string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd1465', 1: 'd1465' }, deckSpecs: { d1465: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: [...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  /** Resolve everything: "may" is yes, a target is `pick`, a card choice is the first offered or `victim`. */
+  const settle = (s0: GameState, pick: (s: GameState) => readonly Target[] = () => [], victim?: string): GameState => {
+    let s = s0;
+    for (let i = 0; i < 60 && (s.stackOrder.length > 0 || s.pendingChoice !== null || s.pendingDecision !== null); i++) {
+      if (s.pendingChoice !== null) s = apply(s, { type: 'auto:choose', by: s.pendingChoice.seat, targets: pick(s) } as Action);
+      else if (s.pendingDecision !== null) {
+        const d = s.pendingDecision;
+        if ((d.options ?? []).includes('Yes')) s = apply(s, { type: 'auto:decide', by: d.seat, cards: [], option: 'Yes' } as Action);
+        else {
+          const wanted = d.candidates.find((id) => victim !== undefined && nameOf(s, id) === victim) ?? d.candidates[0];
+          s = apply(s, { type: 'auto:decide', by: d.seat, cards: wanted === undefined ? [] : [wanted] } as Action);
+        }
+      } else s = passBoth(s);
+    }
+    return s;
+  };
+  const cast = (s: GameState, card: string, targets: readonly Target[] = [], pick?: (s: GameState) => readonly Target[], victim?: string): GameState => settle(apply(s, {
+    type: 'auto:cast', by: 0, card: find(s, 0, 'hand', card), ...(targets.length === 0 ? {} : { targets }),
+  } as Action), pick, victim);
+  const soldiers = (s: GameState) => ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Soldier');
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Maelstrom Pulse on one token: every token of that name goes', () => {
+    let s = cast(board([], ['Test Muster', 'Test Muster', 'Test Pulse']), 'Test Muster');
+    s = cast(s, 'Test Muster');
+    expect(soldiers(s)).toHaveLength(4);
+    s = cast(s, 'Test Pulse', [{ kind: 'card', id: soldiers(s)[0]! }]);
+    expect(soldiers(s)).toHaveLength(0);
+  });
+
+  it('Detention Sphere on tokens: they are exiled, and do not come back when it leaves (CR 111.7)', () => {
+    let s = cast(board([], ['Test Muster', 'Test Sphere', 'Test Kill']), 'Test Muster');
+    s = cast(s, 'Test Sphere', [], (st) => [{ kind: 'card', id: soldiers(st)[0]! }]);
+    expect(soldiers(s)).toHaveLength(0);
+    s = cast(s, 'Test Kill', [{ kind: 'card', id: find(s, 0, 'battlefield', 'Test Sphere') }]);
+    expect(soldiers(s)).toHaveLength(0);
+  });
+
+  it('Toxrill beside Solemnity: no slime counter can be put on, so nothing shrinks', () => {
+    let s = board(['Test Toxrill', 'Test Solemnity'], [], ['Test Ogre']);
+    s = drain(advanceTo(apply(advanceTo(s, 'declare-attackers'), { type: 'auto:attack', by: 0, attackers: [] } as Action), 'end'), 20);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = passBoth(s);
+    const ogre = find(s, 1, 'battlefield', 'Test Ogre');
+    expect(s.instances[ogre]!.counters['slime'] ?? 0).toBe(0);
+    expect(characteristicsOf(s, s.instances[ogre]!).power).toBe(3);
+  });
+
+  it('Sidisi with Panharmonicon: exploit triggers twice, so two creatures and two searches', () => {
+    const s0 = board(['Test Panharmonicon', 'Test Bear', 'Test Ogre'], ['Test Sidisi']);
+    const hand = ids(s0, 0, 'hand').length;
+    const s = cast(s0, 'Test Sidisi', [], undefined, 'Test Bear');
+    // The Bear to the first exploit, the Ogre to the second, and a card found for each.
+    expect(namesIn(s, 0, 'graveyard')).toEqual(expect.arrayContaining(['Test Bear', 'Test Ogre']));
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test Sidisi');
+    expect(ids(s, 0, 'hand').length).toBe(hand - 1 + 2);
+  });
+
+  it('Sidisi with Rest in Peace: the creature exploited is exiled, and it still exploits', () => {
+    const s0 = board(['Test Rest', 'Test Bear'], ['Test Sidisi']);
+    const hand = ids(s0, 0, 'hand').length;
+    const s = cast(s0, 'Test Sidisi', [], undefined, 'Test Bear');
+    expect(namesIn(s, 0, 'exile')).toContain('Test Bear');
+    expect(ids(s, 0, 'hand').length).toBe(hand);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
