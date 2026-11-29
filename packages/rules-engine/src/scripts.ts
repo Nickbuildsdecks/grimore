@@ -33,7 +33,7 @@ import {
   SQUADDED,
   addCounters, addToPool, addTokens, grantExtraTurns, battlefield, copyCardInExile, bounceToHand, cardTargets, chosenCard, MARKERS,
   chosenCards,
-  counterSpell, returnSpellToHand, putOnTopOfLibrary,
+  counterSpell, returnSpellToHand, putOnTopOfLibrary, putIntoLibraryFromTop,
   counterUnlessPaid, createToken, createAttachedToken, earthbend, putAuraOntoBattlefield,
   IMPENDED, REGENERATION, dealDamage, destroy, discardAtRandom, draw, sacrifice, drawLater, exileCard, exileTopToPlay, firstCardTarget, stealWhile,
   firstPlayerTarget,
@@ -17337,6 +17337,25 @@ function selfEffect(
       },
     };
   }
+  /*
+    And a place below the top (D1490): "{1}{U}: Put Borborygmos and Fblthp into its owner's library
+    third from the top", or from a graveyard a trigger left it in ("When Enigma Sphinx is put into
+    your graveyard from the battlefield, put it into your library third from the top"). Only from
+    where it was, as the bounce below.
+  */
+  const tucksDeeper = new RegExp(
+    `^put (?:(${self})|it) into (?:its owner's|your) library ${FROM_THE_TOP} from the top$`, 'i',
+  ).exec(text);
+  if (tucksDeeper !== null && (where === 'battlefield' || where === 'graveyard')) {
+    const named = tucksDeeper[1];
+    const depth = depthFromTop(tucksDeeper[2]!);
+    return {
+      effect: (c) => {
+        const id = itMeans(named, c);
+        return c.state.instances[id]?.zone === where ? putIntoLibraryFromTop(c.state, id, depth) : c.state;
+      },
+    };
+  }
   const picksItselfUp = new RegExp(
     `^return (?:(${self})|it) to its owner's hand$`, 'i',
   ).exec(text);
@@ -19066,6 +19085,8 @@ function attachmentRider(text: string): { bonus: PumpOptions; harmful: boolean }
   }
   // D937: a restriction on the count of blockers, menace's opposite.
   if (/^can't be blocked by more than one creature$/i.test(rider)) return { bonus: { blockedByOne: true }, harmful: false };
+  // D1491: and three or more, "Enchanted creature can't be blocked except by three or more creatures".
+  if (/^can't be blocked except by three or more creatures$/i.test(rider)) return { bonus: { blockedByThree: true }, harmful: false };
   if (/^loses all abilities$/i.test(rider)) return { bonus: { losesAllAbilities: true }, harmful: true };
   if (/^is every creature type$/i.test(rider)) return { bonus: { allCreatureTypes: true }, harmful: false };
   if (/^doesn't untap during its controller's untap step$/i.test(rider)) {
@@ -29204,6 +29225,23 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     `^put (${TARGET_QUANTIFIER_PREFIX}target .+) on (top|the bottom) of its owner's library$`, 'i',
   // "Of your library" after "target … you own" (D1064, Tel-Jilad Stylus), as the bounce above.
   ).exec(text.replace(/^(put .+? you own on (?:top|the bottom)) of your library$/i, "$1 of its owner's library"));
+  /*
+    "Put target creature into its owner's library second from the top" (D1490): Oust, Bury in Books,
+    Teferi, Hero of Dominaria's -3 ("third"). A permanent only, as the top and bottom are.
+  */
+  const toLibraryDepth = new RegExp(
+    `^put (${TARGET_QUANTIFIER_PREFIX}target .+) into its owner's library ${FROM_THE_TOP} from the top$`, 'i',
+  ).exec(text);
+  if (toLibraryDepth !== null) {
+    const spec = targetSpecFrom(toLibraryDepth[1]!, false);
+    const depth = depthFromTop(toLibraryDepth[2]!);
+    if (spec !== null && pointsAtAPermanent(spec)) {
+      return {
+        targets: [spec],
+        effect: (c) => foldCardTargets(c, (state, id) => putIntoLibraryFromTop(state, id, depth)),
+      };
+    }
+  }
   if (toLibraryTop !== null) {
     const spec = targetSpecFrom(toLibraryTop[1]!, false);
     const bottom = toLibraryTop[2]!.toLowerCase() === 'the bottom';
@@ -38701,7 +38739,27 @@ function graveyardPhrase(head: string, whose: string): string {
     : `${bound[1]!} in ${whose} graveyard with mana value ${bound[2]!} or ${bound[3]!}`;
 }
 
+/** "second" to "fifth", as a depth from the top of a library (D1490). */
+const FROM_THE_TOP = '(second|third|fourth|fifth)';
+function depthFromTop(word: string): number {
+  return ['second', 'third', 'fourth', 'fifth'].indexOf(word.toLowerCase()) + 2;
+}
+
 function graveyardSelfReturn(clause: string, name: string): ReadEffect | null {
+  /*
+    "{2}{G}: Put Bookwurm from your graveyard into your library third from the top" (D1490): the
+    same ability out of the graveyard, to a place in the library. Only if it is still there.
+  */
+  const intoLibrary = new RegExp(
+    `^put (?:${selfRef(name)}|this card) from your graveyard into your library ${FROM_THE_TOP} from the top$`, 'i',
+  ).exec(plain(clause).trim());
+  if (intoLibrary !== null) {
+    const depth = depthFromTop(intoLibrary[1]!);
+    return {
+      effect: (c) => (c.state.instances[c.source]?.zone === 'graveyard'
+        ? putIntoLibraryFromTop(c.state, c.source, depth) : c.state),
+    };
+  }
   const matched = new RegExp(
     `^return (?:${selfRef(name)}|this card) from your graveyard to (your hand|the battlefield)( tapped)?`
     // And a counter it comes back with (D1276): "… with a finality counter on it" (Grim Repriser).
@@ -40100,6 +40158,10 @@ function zoneCountFrom(phrase: string, name?: string): CdaCount | null {
  * The rows that remain are the ones answerable from printed data or instance data, and they are
  * what the corpus prints on a static size: 13 cards name a zone count and 27 a battlefield count
  * that a printed type line can answer.
+ *
+ * **Since D1489, the one exception:** "creature(s) you control" and its kin. `staticCount` reads
+ * those types after layer 4, which asks no size, under a guard that makes a count inside a count
+ * read printed lines. "Attacking creatures" is still refused here.
  */
 function staticCountOf(thing: string, name: string): StaticCountable | null {
   const text = plain(thing).trim().replace(/\.$/, '');
@@ -40156,6 +40218,23 @@ function staticCountOf(thing: string, name: string): StaticCountable | null {
       return subtype === null ? null : { kind: 'permanents-of-subtype', subtype, token: true };
     }
     return null;
+  }
+  /*
+    Creatures (D1489): "creature you control", "other creature you control", "creature your
+    opponents control", "other creature on the battlefield", "creature and/or enchantment you
+    control". D523 refused these here, because a count of creatures cannot be answered from a
+    printed line; `staticCount` now reads them after layer 4, under a guard that keeps the read from
+    re-entering itself.
+  */
+  const creatures = /^(other )?creatures?((?: and\/or (?:artifact|enchantment|land|planeswalker))*) (you control|your opponents control|on the battlefield)$/i.exec(text);
+  if (creatures !== null) {
+    const orTypes = creatures[2]!.split(/ and\/or /i).map((word) => word.trim().toLowerCase()).filter((word) => word !== '');
+    const whose = /opponents/i.test(creatures[3]!) ? 'opponents' as const : /you control/i.test(creatures[3]!) ? 'you' as const : 'all' as const;
+    return {
+      kind: 'creatures', whose,
+      ...(creatures[1] !== undefined ? { other: true as const } : {}),
+      ...(orTypes.length > 0 ? { orTypes } : {}),
+    };
   }
   const typed = /^((?:artifact|enchantment|land|planeswalker)(?: and\/or (?:artifact|enchantment|land|planeswalker))*)s? (you control|on the battlefield)$/i.exec(text);
   if (typed !== null) {
@@ -40246,6 +40325,8 @@ function staticCountedSizeFromLine(line: string, name: string): Partial<CardScri
       if (subtype === null || !isCreatureType(subtype)) return null;
       scope = other ? { subtype, other: true } : { subtype };
     }
+    // "Other" in the count is other than each creature the anthem reaches: one count per creature, not one for all.
+    if (counted.kind === 'creatures' && counted.other === true) return null;
     const teamRate = countedSizeRate(team[6]!, team[7]!, grammar);
     if (teamRate === null) return null;
     return { statics: [{ scope, effect: { sizePerCount: { of: counted, ...teamRate } } }] };

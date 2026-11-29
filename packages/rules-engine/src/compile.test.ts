@@ -14298,10 +14298,6 @@ describe('a STATIC size read off the board (D523)', () => {
   });
 
   it.each([
-    ['a count of creatures, which cannot be answered without asking what is a creature',
-      'Not A Card gets +1/+1 for each creature you control.'],
-    ['a count of OTHER creatures, for the same reason',
-      'Not A Card gets +1/+1 for each other creature you control.'],
     ['attacking creatures, which is a fact about combat rather than printed data',
       'Not A Card gets +1/+1 for each attacking creature.'],
     ['a quantity that is not a count of the board at all',
@@ -14316,11 +14312,13 @@ describe('a STATIC size read off the board (D523)', () => {
     expect(read.unread).toHaveLength(1);
   });
 
-  it('refuses the three creature counts HERE that D520 reads in a one-shot clause', () => {
+  it('reads a count of creatures here too since D1489, as D520 reads it in a one-shot clause', () => {
     /*
-      Stated as its own row because it looks like an inconsistency and is not. The same printed
-      phrase is answerable live (while an effect resolves) and unanswerable printed (inside
-      `characteristicsOf`), so the same words are read in one place and refused in the other.
+      This row held the refusal until D1489: the same printed phrase was answerable live (while an
+      effect resolves) and not inside `characteristicsOf`. D1489 counts creatures after layer 4
+      there, under a guard that keeps the count from re-entering itself, so both now read. "Other
+      creatures" reads too; "attacking creatures" is still refused above. What the count does is
+      D1489's runtime block in scripts.test.ts.
     */
     const oneShot = compileCard({
       name: 'Not A Spell', type_line: 'Sorcery', mana_cost: '{1}{B}', cmc: 2, colors: ['B'],
@@ -14330,7 +14328,9 @@ describe('a STATIC size read off the board (D523)', () => {
     expect(oneShot.ok && asStatic.ok).toBe(true);
     if (!oneShot.ok || !asStatic.ok) return;
     expect(oneShot.unread.map((u) => u.line)).toEqual([]);
-    expect(asStatic.unread).toHaveLength(1);
+    expect(asStatic.unread.map((u) => u.line)).toEqual([]);
+    const other = creature('Not A Card', 'Not A Card gets +1/+1 for each other creature you control.');
+    expect(other.ok && other.unread.map((u) => u.line)).toEqual([]);
   });
 });
 

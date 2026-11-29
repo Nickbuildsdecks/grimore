@@ -458,7 +458,7 @@ export function shortName(name: string): string | null {
 
 /** A combat restriction or requirement a creature can have printed on it as a bare statement. */
 type CombatStatic = 'cantBlock' | 'cantBeBlocked' | 'mustAttack' | 'doesntUntap' | 'mustBlock' | 'mustBeBlocked' | 'lure'
-  | 'blockedByOne' | 'weakerCantBlock' | 'weakerCantBlockYours' | 'assignsAsUnblocked';
+  | 'blockedByOne' | 'blockedByThree' | 'weakerCantBlock' | 'weakerCantBlockYours' | 'assignsAsUnblocked';
 
 /**
  * The three one-line combat statics, each spelled exactly as cards print it.
@@ -485,6 +485,8 @@ const COMBAT_STATICS: Readonly<Record<string, CombatStatic>> = Object.freeze({
   'must be blocked each combat if able': 'mustBeBlocked',
   // A blocking restriction on the count (D937, CR 509.1b): see `Characteristics.blockedByOne`.
   "can't be blocked by more than one creature": 'blockedByOne',
+  // And the other end of it (D1491): Pathrazer of Ulamog, Troll of Khazad-dûm. See `blockedByThree`.
+  "can't be blocked except by three or more creatures": 'blockedByThree',
   // Not a combat rule, but the same kind of sentence: the card's own drawback, stated of itself
   // (D589). "This artifact doesn't untap during your untap step" is Basalt Monolith.
   "doesn't untap during your untap step": 'doesntUntap',
@@ -1131,7 +1133,7 @@ export function printedCombatStatics(
 function printedCombatFlags(oracleText: string | null | undefined, name?: string): Record<CombatStatic, boolean> {
   const found: Record<CombatStatic, boolean> = {
     cantBlock: false, cantBeBlocked: false, mustAttack: false, doesntUntap: false,
-    mustBlock: false, mustBeBlocked: false, lure: false, blockedByOne: false, weakerCantBlock: false, weakerCantBlockYours: false,
+    mustBlock: false, mustBeBlocked: false, lure: false, blockedByOne: false, blockedByThree: false, weakerCantBlock: false, weakerCantBlockYours: false,
     assignsAsUnblocked: false,
   };
   for (const part of printedParts(oracleText, name)) {
@@ -1864,6 +1866,8 @@ export interface ContinuousEffect {
   readonly lure?: boolean;
   /** "Can't be blocked by more than one creature" (D937, CR 509.1b). */
   readonly blockedByOne?: boolean;
+  /** "Can't be blocked except by three or more creatures" (D1491): see `Characteristics.blockedByThree`. */
+  readonly blockedByThree?: boolean;
   /** "May assign its combat damage as though it weren't blocked", granted (D772). */
   readonly assignsAsUnblocked?: boolean;
   /**
@@ -2445,7 +2449,8 @@ export interface ContinuousEffect {
    * effects that read each other's types would not terminate. The same constraint shapes
    * metalcraft's count one field above, and the cost is the same one, stated rather than hidden: a
    * permanent whose type or subtype comes from a continuous effect is not counted. A changeling
-   * (D506) is not seen by a tribal count here, and a crewed Vehicle is not seen as a creature.
+   * (D506) is not seen by a tribal count here. The one row that reads past printed lines is
+   * `creatures` (D1489): types after layer 4, so a crewed Vehicle is counted as a creature.
    * `countOfThing` in `scripts.ts` has no such limit, because it runs while an effect resolves —
    * so the *same printed phrase* is counted live in a one-shot clause and printed in a static one.
    * That difference is real and is tested, not argued.
@@ -2617,6 +2622,11 @@ export interface Characteristics {
    * declaration, menace's opposite, checked with it.
    */
   readonly blockedByOne: boolean;
+  /**
+   * "Can't be blocked except by three or more creatures" (D1491, CR 509.1b): menace's rule with three
+   * for two. Asked through `blockersNeeded` wherever menace's count is.
+   */
+  readonly blockedByThree: boolean;
   /** "Creatures with power less than ~'s power can't block it" (D943), compared in `canBlock`. */
   readonly weakerCantBlock: boolean;
   /**
@@ -3193,10 +3203,25 @@ export type StaticCountable =
   /** "For each experience counter you have" (D1263): the controller's own counters of a kind. */
   | { readonly kind: 'player-counters'; readonly counter: string }
   /**
+   * "For each creature you control", "… other creature you control", "… creature your opponents
+   * control", "… other creature on the battlefield", "… creature and/or enchantment you control"
+   * (D1489). Unlike every other row here it reads types **after layer 4**: an animated land and a
+   * crewed Vehicle are counted, a Licid that stopped being a creature is not. That read cannot
+   * re-enter this count (see `creatureCountDepth`). `other` leaves out the creature the size is
+   * on: the source itself, or the creature an Aura or Equipment source is attached to.
+   * `orTypes` are card types also counted, read the same way.
+   */
+  | {
+    readonly kind: 'creatures';
+    readonly whose: 'you' | 'opponents' | 'all';
+    readonly other?: true;
+    readonly orTypes?: readonly string[];
+  }
+  /**
    * "for each enchantment you control", "… artifact and/or enchantment you control", "… land on the
    * battlefield" (D604): permanents with any of `types` on their printed type line, yours or
-   * everybody's. Printed for the reason `artifacts-you-control` is (see `sizePerCount`), and never
-   * "creature", which D523 refuses for the reason given there.
+   * everybody's. Printed for the reason `artifacts-you-control` is (see `sizePerCount`). A count
+   * that names "creature" is the `creatures` row instead (D1489).
    */
   | { readonly kind: 'permanents-of-type'; readonly types: readonly string[]; readonly whose: 'you' | 'all'; readonly token?: true };
 
@@ -3211,6 +3236,22 @@ export type StaticCountable =
  * - the source's own **counters**, which are instance data rather than a characteristic.
  * - a battlefield permanent's **printed** type line, which is metalcraft's compromise.
  */
+/**
+ * Whether a creature count (D1489) is being taken, so a count inside it reads printed lines.
+ *
+ * The creature row of `staticCount` asks each permanent's layer-4 type line, and layer 4 asks each
+ * type-changing effect whether it applies, which can ask a permanent's characteristics, which can
+ * hold a creature count of its own. A count taken while another is being taken reads the printed
+ * type lines instead, so the chain is one deep and always ends.
+ */
+let creatureCountDepth = 0;
+
+/** A permanent's type line through layer 4: its printed one, then the type-changing effects. */
+function layerFourTypeLine(state: GameState, instance: CardInstance): TypeLine {
+  const printed = baseTypeLine(state, instance);
+  return withAddedTypes(state, instance, printed, hasType(printed, 'creature'));
+}
+
 function staticCount(
   state: GameState,
   of: StaticCountable,
@@ -3303,6 +3344,31 @@ function staticCount(
         if (hasSubtype(parseTypeLine(state.cardDefs[inst.defKey]?.typeLine), wanted)) n += 1;
       }
       return n;
+    }
+    case 'creatures': {
+      const self = state.instances[source];
+      const selfLine = parseTypeLine(self === undefined ? undefined : state.cardDefs[self.defKey]?.typeLine);
+      const host = self !== undefined && self.attachedTo !== null && self.attachedTo !== undefined
+        && (hasSubtype(selfLine, 'aura') || hasSubtype(selfLine, 'equipment')) ? self.attachedTo : source;
+      const seats = state.seats.map((seat) => seat.index).filter((seat) => (of.whose === 'all'
+        || (of.whose === 'you' ? seat === controller : seat !== controller)));
+      const nested = creatureCountDepth > 0;
+      creatureCountDepth += 1;
+      try {
+        let n = 0;
+        for (const seat of seats) {
+          for (const id of state.zones[zoneKey(seat, 'battlefield')] ?? []) {
+            const inst = state.instances[id];
+            if (inst === undefined) continue;
+            if (of.other === true && id === host) continue;
+            const line = nested ? baseTypeLine(state, inst) : layerFourTypeLine(state, inst);
+            if (hasType(line, 'creature') || (of.orTypes ?? []).some((type) => hasType(line, type))) n += 1;
+          }
+        }
+        return n;
+      } finally {
+        creatureCountDepth -= 1;
+      }
     }
     case 'tokens-you-control':
       return (state.zones[zoneKey(controller, 'battlefield')] ?? [])
@@ -3599,6 +3665,25 @@ export function cardHasSubtype(def: CardDef | undefined, subtype: string): boole
     && isCreatureType(subtype);
 }
 
+/**
+ * What kind of object this is before any continuous effect: the printed type line, changed by the
+ * card's own face down, bestow, reconfigure and Spacecraft rules (see `characteristicsOf`).
+ */
+function baseTypeLine(
+  state: GameState, instance: CardInstance,
+  def: CardDef | undefined = isFaceDownObject(instance) ? FACE_DOWN : state.cardDefs[instance.castAs ?? instance.defKey],
+  bandNow: LevelBand | undefined = levelBandOf(def, instance),
+): TypeLine {
+  const bestowed = returnedNoncreatureTypeLine(
+    reconfiguredTypeLine(bestowTypeLine(parseTypeLine(def?.typeLine), instance), instance, def), instance,
+  );
+  // A Spacecraft at its threshold is an artifact creature (D637, CR 721): its own static ability,
+  // so part of the base type line, before any effect's layer 4.
+  return bandNow?.creature === true && !hasType(bestowed, 'creature')
+    ? { ...bestowed, types: [...bestowed.types, 'Creature'] }
+    : bestowed;
+}
+
 export function characteristicsOf(state: GameState, instance: CardInstance): Characteristics {
   /*
     Face down matters on the battlefield and on the stack, and nowhere else. A card face down in
@@ -3634,14 +3719,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
     been done to it".
   */
   const bandNow = levelBandOf(def, instance);
-  const bestowed = returnedNoncreatureTypeLine(
-    reconfiguredTypeLine(bestowTypeLine(parseTypeLine(def?.typeLine), instance), instance, def), instance,
-  );
-  // A Spacecraft at its threshold is an artifact creature (D637, CR 721): its own static ability,
-  // so part of the base type line, before any effect's layer 4.
-  const printed = bandNow?.creature === true && !hasType(bestowed, 'creature')
-    ? { ...bestowed, types: [...bestowed.types, 'Creature'] }
-    : bestowed;
+  const printed = baseTypeLine(state, instance, def, bandNow);
   /*
     Layer 4 first, in a pass of its own (CR 613.1c).
 
@@ -3722,6 +3800,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
   let mustBeBlocked = printedCombat.mustBeBlocked;
   let lure = printedCombat.lure;
   let blockedByOne = printedCombat.blockedByOne;
+  let blockedByThree = printedCombat.blockedByThree;
   let weakerCantBlock = printedCombat.weakerCantBlock;
   let weakerCantBlockYours = printedCombat.weakerCantBlockYours;
   let assignsAsUnblocked = printedCombat.assignsAsUnblocked;
@@ -3814,6 +3893,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
       mustBeBlocked = false;
       lure = false;
       blockedByOne = false;
+      blockedByThree = false;
       weakerCantBlock = false;
       weakerCantBlockYours = false;
       assignsAsUnblocked = false;
@@ -3873,6 +3953,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
     if (effect.mustBeBlocked) mustBeBlocked = true;
     if (effect.lure) lure = true;
     if (effect.blockedByOne) blockedByOne = true;
+    if (effect.blockedByThree) blockedByThree = true;
     if (effect.assignsAsUnblocked) assignsAsUnblocked = true;
     if (effect.assignsByToughness) assignsByToughness = true;
     if (effect.cantActivate) cantActivate = true;
@@ -3970,6 +4051,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
     mustBeBlocked,
     lure,
     blockedByOne,
+    blockedByThree,
     weakerCantBlock,
     weakerCantBlockYours,
     assignsAsUnblocked,

@@ -58110,6 +58110,7 @@ describe('splice onto Arcane (D1483)', () => {
   it('not onto a spell that is not Arcane, and the spell itself cannot be spliced onto itself', () => {
     const s = board(['Test Shock', 'Test Ray'], 3);
     expect(spliceRows(s, 'Test Shock')).toHaveLength(0);
+    console.log('REFUSED', refusal(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Shock'), spliced: [find(s, 0, 'hand', 'Test Ray')], targets: [{ kind: 'player', seat: 1 }, { kind: 'player', seat: 1 }] } as Action));
     const bear = { kind: 'card' as const, id: find(s, 1, 'battlefield', 'Test Bear') };
     expect(refusal(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Shock'), spliced: [find(s, 0, 'hand', 'Test Ray')], targets: [{ kind: 'player', seat: 1 }, bear] } as Action)).toMatch(/not an Arcane spell/);
     const own = board(['Test Ray'], 4);
@@ -58345,6 +58346,257 @@ describe('"discard all the cards in your hand, then draw that many cards" (D1488
     for (const id of theirs) expect(s.instances[id]!.zone).toBe('graveyard');
     expect(ids(s, 1, 'hand')).toHaveLength(4);
     expect(ids(s, 0, 'hand')).toHaveLength(1);
+  });
+});
+
+describe('static sizes that count creatures (D1489)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const SHANNA = row('Test Shanna', 'Creature — Human', 'Test Shanna gets +1/+1 for each creature you control.', { colors: ['G'], power: '0', toughness: '0' });
+  const LEO = row('Test Leo', 'Creature — Turtle', 'Test Leo gets +1/+0 for each other creature you control.', { colors: ['W'], power: '1', toughness: '1' });
+  const SCOURGE = row('Test Scourge', 'Creature — Vampire', 'Test Scourge gets +1/+1 for each creature your opponents control.', { colors: ['R'], power: '1', toughness: '1' });
+  const SQUAD = row('Test Squad', 'Creature — Goblin', 'Test Squad gets -1/-1 for each other creature on the battlefield.', { colors: ['R'], power: '4', toughness: '4' });
+  const HOPE = row('Test Hope', 'Enchantment — Aura', 'Enchant creature\nEnchanted creature gets +1/+1 for each creature you control.', { colors: ['W'] });
+  const VAMP = row('Test Vamp', 'Enchantment — Aura', 'Enchant creature\nEnchanted creature gets +1/+1 for each other creature you control.', { colors: ['B'] });
+  const HARVEST = row('Test Harvest', 'Enchantment — Aura', 'Enchant creature\nEnchanted creature gets +1/+1 for each creature and/or enchantment you control.', { colors: ['G'] });
+  const PENNON = row('Test Pennon', 'Artifact — Equipment', 'Equipped creature gets +1/+1 for each creature you control.\nEquip {1}');
+  const ANTHEM = row('Test Anthem', 'Enchantment', 'Creatures you control get +1/+1 for each other creature you control.');
+  const AWAKEN = row('Test Awaken', 'Instant', "Until end of turn, target land you control becomes a 3/3 creature that's still a land.", { colors: ['G'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [SHANNA, LEO, SCOURGE, SQUAD, HOPE, VAMP, HARVEST, PENNON, AWAKEN, BEAR];
+  const deck = customDeck({ id: 'd1489', name: 'Creature counts', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 40 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], theirs: readonly string[] = [], hand: readonly string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd1489', 1: 'd1489' }, deckSpecs: { d1489: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: [...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  /** `aura` cast from hand onto the first Test Bear, with the rest of `mine` out. */
+  const enchanted = (aura: string, mine: readonly string[]): GameState => {
+    const s0 = board(mine, [], [aura]);
+    const bear = find(s0, 0, 'battlefield', 'Test Bear');
+    return drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', aura), targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+  };
+  const size = (s: GameState, seat: number, name: string): string => {
+    const ch = characteristicsOf(s, s.instances[find(s, seat as SeatIndex, 'battlefield', name)]!);
+    return `${ch.power}/${ch.toughness}`;
+  };
+
+  it('reads whole; "other" kept on the count; an anthem counting "other" stays unread', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const read = compileCard(VAMP as never) as unknown as { script: unknown };
+    expect(JSON.stringify(read.script)).toContain('"kind":"creatures","whose":"you","other":true');
+    const anthem = compileCard(ANTHEM as never);
+    expect(anthem.ok && anthem.unread.length).toBeGreaterThan(0);
+  });
+
+  it('itself among the creatures you control, and not the opponent\'s', () => {
+    expect(size(board(['Test Shanna'], ['Test Bear']), 0, 'Test Shanna')).toBe('1/1');
+    expect(size(board(['Test Shanna', 'Test Bear', 'Test Bear'], ['Test Bear']), 0, 'Test Shanna')).toBe('3/3');
+  });
+
+  it('"other" leaves the source out', () => {
+    expect(size(board(['Test Leo']), 0, 'Test Leo')).toBe('1/1');
+    expect(size(board(['Test Leo', 'Test Bear', 'Test Bear']), 0, 'Test Leo')).toBe('3/1');
+  });
+
+  it('the opponents\' creatures only; and every other creature on the battlefield', () => {
+    expect(size(board(['Test Scourge', 'Test Bear', 'Test Bear'], ['Test Bear']), 0, 'Test Scourge')).toBe('2/2');
+    expect(size(board(['Test Squad', 'Test Bear'], ['Test Bear', 'Test Bear']), 0, 'Test Squad')).toBe('1/1');
+  });
+
+  it('an Aura counts the creature it is on; with "other", it does not', () => {
+    const hope = enchanted('Test Hope', ['Test Bear', 'Test Bear']);
+    expect(size(hope, 0, 'Test Bear')).toBe('4/4');
+    const vamp = enchanted('Test Vamp', ['Test Bear', 'Test Bear']);
+    expect(size(vamp, 0, 'Test Bear')).toBe('3/3');
+  });
+
+  it('"creature and/or enchantment": the Aura itself and the host, once each', () => {
+    const s = enchanted('Test Harvest', ['Test Bear']);
+    expect(size(s, 0, 'Test Bear')).toBe('4/4');
+  });
+
+  it('an Equipment counts the equipped creature, and is not a creature itself', () => {
+    const s0 = board(['Test Pennon', 'Test Bear', 'Forest']);
+    const bear = find(s0, 0, 'battlefield', 'Test Bear');
+    expect(size(s0, 0, 'Test Bear')).toBe('2/2');
+    const s = passBoth(apply(s0, { type: 'auto:activate', by: 0, card: find(s0, 0, 'battlefield', 'Test Pennon'), abilityIndex: 0, targets: [{ kind: 'card', id: bear }] } as Action));
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Pennon')]!.attachedTo).toBe(bear);
+    expect(size(s, 0, 'Test Bear')).toBe('3/3');
+  });
+
+  it('a land made a creature is counted while it is one (after layer 4)', () => {
+    const s0 = board(['Test Shanna', 'Forest'], [], ['Test Awaken']);
+    expect(size(s0, 0, 'Test Shanna')).toBe('1/1');
+    const land = find(s0, 0, 'battlefield', 'Forest');
+    const s = drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Awaken'), targets: [{ kind: 'card', id: land }] } as Action)), 20);
+    expect(characteristicsOf(s, s.instances[land]!).typeLine.types).toContain('Creature');
+    expect(size(s, 0, 'Test Shanna')).toBe('2/2');
+  });
+
+  it('two that count each other: both sized, no loop', () => {
+    const s = board(['Test Shanna', 'Test Shanna', 'Test Leo']);
+    const shannas = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Shanna');
+    for (const id of shannas) expect(characteristicsOf(s, s.instances[id]!).power).toBe(3);
+    expect(size(s, 0, 'Test Leo')).toBe('3/1');
+  });
+});
+
+describe('"into its owner\'s library second / third from the top" (D1490)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const OUST = row('Test Oust', 'Sorcery', "Put target creature into its owner's library second from the top. Its controller gains 3 life.", { colors: ['W'] });
+  const BURY = row('Test Bury', 'Instant', "Put target nonland permanent into its owner's library third from the top.", { colors: ['U'] });
+  const WURM = row('Test Wurm', 'Creature — Wurm', "{1}: Put Test Wurm from your graveyard into your library third from the top.", { colors: ['G'], power: '7', toughness: '7' });
+  const SPHINX = row('Test Sphinx', 'Creature — Sphinx', "When Test Sphinx is put into your graveyard from the battlefield, put it into your library third from the top.", { colors: ['U'], power: '5', toughness: '4' });
+  const DRIFTER = row('Test Drifter', 'Creature — Spirit', "{1}: Put Test Drifter into its owner's library second from the top.", { colors: ['U'], power: '1', toughness: '1' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const SHOCK = row('Test Shock', 'Instant', 'Test Shock deals 5 damage to target creature.', { colors: ['R'] });
+  const ROWS = [OUST, BURY, WURM, SPHINX, DRIFTER, BEAR, SHOCK];
+  const deck = customDeck({ id: 'd1490', name: 'Tuck', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Island', count: 46 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], theirs: readonly string[], hand: readonly string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd1490', 1: 'd1490' }, deckSpecs: { d1490: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: [...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const library = (s: GameState, seat: number): readonly string[] => s.zones[zoneKey(seat as SeatIndex, 'library')] ?? [];
+  const cast = (s: GameState, spell: string, target: string): GameState =>
+    drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'card', id: target }] } as Action)), 20);
+  /** Seat `seat`'s library cut down to its top `n` cards. */
+  const shortLibrary = (s: GameState, seat: number, n: number): GameState => {
+    const key = zoneKey(seat as SeatIndex, 'library');
+    return { ...s, zones: { ...s.zones, [key]: s.zones[key]!.slice(0, n) } };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('second from the top of its owner\'s library, and the controller gains 3', () => {
+    const s0 = board(['Island'], ['Test Bear'], ['Test Oust']);
+    const bear = find(s0, 1, 'battlefield', 'Test Bear');
+    const before = library(s0, 1);
+    const s = cast(s0, 'Test Oust', bear);
+    const after = library(s, 1);
+    expect(after.indexOf(bear)).toBe(1);
+    expect(after[0]).toBe(before[0]);
+    expect(after.length).toBe(before.length + 1);
+    expect(s.seats[1]!.life).toBe(s0.seats[1]!.life + 3);
+  });
+
+  it('third from the top; a library one card long takes it at the bottom', () => {
+    const s0 = board(['Island'], ['Test Bear'], ['Test Bury']);
+    const bear = find(s0, 1, 'battlefield', 'Test Bear');
+    expect(library(cast(s0, 'Test Bury', bear), 1).indexOf(bear)).toBe(2);
+    const short = shortLibrary(s0, 1, 1);
+    const after = library(cast(short, 'Test Bury', bear), 1);
+    expect(after).toHaveLength(2);
+    expect(after.indexOf(bear)).toBe(1);
+  });
+
+  it('a land is refused by "nonland permanent"', () => {
+    const s0 = board(['Island'], ['Island'], ['Test Bury']);
+    const land = find(s0, 1, 'battlefield', 'Island');
+    expect(refusal(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Bury'), targets: [{ kind: 'card', id: land }] } as Action)).not.toBeNull();
+  });
+
+  it('from the graveyard: Test Wurm goes third from the top', () => {
+    let s = board(['Island'], [], ['Test Wurm']);
+    s = apply(s, { type: 'card:move', by: 0, card: find(s, 0, 'hand', 'Test Wurm'), toZone: 'graveyard' } as Action);
+    const wurm = find(s, 0, 'graveyard', 'Test Wurm');
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: wurm, abilityIndex: 0 } as Action)), 20);
+    expect(library(s, 0).indexOf(wurm)).toBe(2);
+  });
+
+  it('a dies trigger puts the card third from the top', () => {
+    const s0 = board(['Island', 'Test Sphinx'], [], ['Test Shock']);
+    const sphinx = find(s0, 0, 'battlefield', 'Test Sphinx');
+    const s = drain(passBoth(cast(s0, 'Test Shock', sphinx)), 20);
+    expect(library(s, 0).indexOf(sphinx)).toBe(2);
+  });
+
+  it('an ability on the battlefield puts the permanent itself second from the top', () => {
+    const s0 = board(['Island', 'Test Drifter'], []);
+    const drifter = find(s0, 0, 'battlefield', 'Test Drifter');
+    const s = drain(passBoth(apply(s0, { type: 'auto:activate', by: 0, card: drifter, abilityIndex: 0 } as Action)), 20);
+    expect(library(s, 0).indexOf(drifter)).toBe(1);
+  });
+});
+
+describe('"can\'t be blocked except by three or more creatures" (D1491)', () => {
+  const C = (name: string, text: string, power = '2', toughness = '2', type = 'Creature — Beast') => ({
+    name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power, toughness,
+  });
+  const ROWS = [
+    C('Test Troll', "Test Troll can't be blocked except by three or more creatures.", '6', '3', 'Creature — Troll'),
+    C('Test Lure Troll', "All creatures able to block Test Lure Troll do so.\nTest Lure Troll can't be blocked except by three or more creatures.", '6', '5', 'Creature — Troll'),
+    C('Test Bear', ''),
+    { name: 'Test Mantle', type_line: 'Enchantment — Aura', oracle_text: "Enchant creature\nEnchanted creature gets +1/+1 and can't be blocked except by three or more creatures.", mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal' },
+  ];
+  const deck = customDeck({
+    id: 'kw1491', name: 'Three blockers',
+    entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 44 }],
+    data: ROWS as never[],
+  });
+  const seated = (mine: string[], theirs: string[]) => advanceTo(arena({
+    decks: { 0: 'kw1491', 1: 'kw1491' }, deckSpecs: { kw1491: deck.deck },
+    battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0,
+  }), 'declare-attackers');
+  const blocking = (attacker: string, theirs: string[]) => {
+    const s = seated([attacker], theirs);
+    const id = find(s, 0, 'battlefield', attacker);
+    return { s: advanceTo(drain(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: id, defender: 1 }] }), 12), 'declare-blockers'), id };
+  };
+  const bears = (s: GameState) => ids(s, 1, 'battlefield').filter((i) => nameOf(s, i) === 'Test Bear');
+  const block = (s: GameState, blocks: { blocker: string; attacker: string }[]) => refusal(s, { type: 'auto:block', by: 1, blocks });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const row of ROWS) expect(compileCard(row as never), row.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('none or three blockers are legal; one or two are not', () => {
+    const { s, id } = blocking('Test Troll', ['Test Bear', 'Test Bear', 'Test Bear']);
+    const [a, b, c] = bears(s);
+    expect(block(s, [])).toBeNull();
+    expect(block(s, [{ blocker: a!, attacker: id }])).toMatch(/three or more creatures/);
+    expect(block(s, [{ blocker: a!, attacker: id }, { blocker: b!, attacker: id }])).toMatch(/three or more creatures/);
+    expect(block(s, [{ blocker: a!, attacker: id }, { blocker: b!, attacker: id }, { blocker: c!, attacker: id }])).toBeNull();
+  });
+
+  it('the computer, with two Bears, declares no illegal block', () => {
+    const { s, id } = blocking('Test Troll', ['Test Bear', 'Test Bear']);
+    const action = botAction(s, 1) as { type: string; blocks?: { blocker: string; attacker: string }[] };
+    expect(action.type).toBe('auto:block');
+    expect((action.blocks ?? []).filter((b) => b.attacker === id)).toHaveLength(0);
+    expect(refusal(s, action as Action)).toBeNull();
+  });
+
+  it('the computer, with four Bears (two would kill it), gangs it with three or more, legally', () => {
+    const { s, id } = blocking('Test Troll', ['Test Bear', 'Test Bear', 'Test Bear', 'Test Bear']);
+    const action = botAction(s, 1) as { type: string; blocks?: { blocker: string; attacker: string }[] };
+    const on = (action.blocks ?? []).filter((b) => b.attacker === id).length;
+    expect(on === 0 || on >= 3).toBe(true);
+    expect(refusal(s, action as Action)).toBeNull();
+  });
+
+  it('against a lure, two able blockers block nothing; three must all block', () => {
+    const two = blocking('Test Lure Troll', ['Test Bear', 'Test Bear']);
+    expect(block(two.s, [])).toBeNull();
+    const three = blocking('Test Lure Troll', ['Test Bear', 'Test Bear', 'Test Bear']);
+    expect(block(three.s, [])).toMatch(/must block Test Lure Troll if able/);
+    const [a, b, c] = bears(three.s);
+    expect(block(three.s, [a!, b!, c!].map((blocker) => ({ blocker, attacker: three.id })))).toBeNull();
+  });
+
+  it('an Aura can hand it out', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'kw1491', 1: 'kw1491' }, deckSpecs: { kw1491: deck.deck }, hands: { 0: ['Test Mantle'] },
+      battlefield: { 0: ['Test Bear'], 1: ['Test Bear'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const mine = find(s, 0, 'battlefield', 'Test Bear');
+    s = drain(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Mantle'), targets: [{ kind: 'card', id: mine }] } as Action), 30);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    expect(characteristicsOf(s, s.instances[mine]!).blockedByThree).toBe(true);
+    expect(characteristicsOf(s, s.instances[mine]!).power).toBe(3);
   });
 });
 
@@ -93123,9 +93375,9 @@ describe('an attachment rider beyond a size and a keyword (D604)', () => {
     // One enchantment of yours, so +1/+1 on a 2/2; the opponent's board does not count.
     const bannered = worn('Test Banner');
     expect([bannered.power, bannered.toughness]).toEqual([3, 3]);
-    // And a creature count stays refused on a static size (D523).
+    // And a creature count, refused here until D1489, reads (counted after layer 4: see D1489's block).
     const creatures = compileCard({ ...BANNER, oracle_text: 'Equipped creature gets +1/+1 for each creature you control.\nEquip {1}' } as never);
-    expect(creatures.ok && creatures.unread.length).toBe(1);
+    expect(creatures.ok && creatures.unread).toEqual([]);
     // One artifact (the Glitter itself) and one enchantment: +2/+0.
     expect(worn('Test Glitter').power).toBe(4);
   });

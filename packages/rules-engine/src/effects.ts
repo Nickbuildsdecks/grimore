@@ -1789,6 +1789,25 @@ export function putOnTopOfLibrary(state: GameState, id: string): GameState {
 }
 
 /**
+ * "Into its owner's library second / third from the top" (D1490): Oust, Teferi's -3, Bookwurm.
+ *
+ * Put on top, then moved down past `depth - 1` cards. A library with fewer cards than that takes it
+ * at the bottom, which is where the rules put it (CR 401.4 asks nothing more). A move that a
+ * replacement sent elsewhere (a commander, a card that can't go there) is left where it went.
+ */
+export function putIntoLibraryFromTop(state: GameState, id: string, depth: number): GameState {
+  const inst = state.instances[id];
+  if (inst === undefined) return state;
+  const moved = relocate(state, inst, 'library', inst.owner, 'top');
+  const key = zoneKey(inst.owner, 'library');
+  const library = listAt(moved, key);
+  if (library[0] !== id || depth <= 1) return moved;
+  const rest = library.slice(1);
+  const at = Math.min(depth - 1, rest.length);
+  return withZones(moved, { [key]: [...rest.slice(0, at), id, ...rest.slice(at)] });
+}
+
+/**
  * The bottom of its owner's library, one card at a time (D954) — "put a card from your hand on the
  * bottom of your library". The sibling of `putOnTopOfLibrary`; a pile the player orders is this
  * called once per card in the order picked, and `bottomPile` is the one for a random order.
@@ -3626,6 +3645,8 @@ export interface PumpOptions {
   readonly lure?: boolean;
   /** See `ContinuousEffect.blockedByOne` (D937). */
   readonly blockedByOne?: boolean;
+  /** See `ContinuousEffect.blockedByThree` (D1491). */
+  readonly blockedByThree?: boolean;
   /** See `ContinuousEffect.assignsAsUnblocked` (D772). */
   readonly assignsAsUnblocked?: boolean;
   /** See `ContinuousEffect.assignsByToughness` (D1318). */
@@ -3768,6 +3789,7 @@ export function modsFrom(opts: PumpOptions): Omit<ContinuousEffect, 'id' | 'crea
     ...(opts.mustBeBlocked ? { mustBeBlocked: true } : {}),
     ...(opts.lure ? { lure: true } : {}),
     ...(opts.blockedByOne ? { blockedByOne: true } : {}),
+    ...(opts.blockedByThree ? { blockedByThree: true } : {}),
     ...(opts.assignsAsUnblocked ? { assignsAsUnblocked: true } : {}),
     ...(opts.assignsByToughness ? { assignsByToughness: true } : {}),
     ...(opts.cantActivate ? { cantActivate: true } : {}),

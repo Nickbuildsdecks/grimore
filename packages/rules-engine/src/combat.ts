@@ -425,12 +425,22 @@ export function canBlock(state: GameState, blockerId: string, attackerId: string
   return null;
 }
 
-/** Menace: a creature with it cannot be blocked by exactly one creature (CR 702.110a). */
+/**
+ * How many creatures it takes to block this one at all: two with menace (CR 702.110a), three with
+ * "can't be blocked except by three or more creatures" (D1491), and one otherwise.
+ */
+export function blockersNeeded(ch: Pick<Characteristics, 'keywords' | 'blockedByThree'>): number {
+  if (ch.blockedByThree) return 3;
+  return ch.keywords.has('menace') ? 2 : 1;
+}
+
+/** Menace, and D1491's three: a creature that needs N blockers takes none or at least N. */
 export function menaceSatisfied(state: GameState, attack: CombatAttack): boolean {
   const attacker = creatureOf(state, attack.attacker);
   if (attacker === null) return true;
-  if (!attacker.ch.keywords.has('menace')) return true;
-  return attack.blockers.length === 0 || attack.blockers.length >= 2;
+  const need = blockersNeeded(attacker.ch);
+  if (need <= 1) return true;
+  return attack.blockers.length === 0 || attack.blockers.length >= need;
 }
 
 /**
@@ -464,7 +474,9 @@ function blockRequirements(state: GameState, seat: SeatIndex) {
   if (mustBlock.length + asked.length + lured.length + mustBeBlocked.length === 0) return null;
   const able = new Map(blockers.map((y) => [y, new Set(attackers.filter((a) => canBlock(state, y, a, seat) === null))]));
   const named = asked.filter((r) => able.get(r.blocker)!.has(r.attacker));
-  const menace = new Set(attackers.filter((a) => state.instances[a] !== undefined && chOf(a).keywords.has('menace')));
+  // Each attacker that needs more than one blocker, with how many (menace two, D1491's three).
+  const menace = new Map(attackers.filter((a) => state.instances[a] !== undefined && blockersNeeded(chOf(a)) > 1)
+    .map((a) => [a, blockersNeeded(chOf(a))] as const));
   // And the attackers no more than one creature may block (D937), a restriction the search keeps.
   const single = new Set(attackers.filter((a) => state.instances[a] !== undefined && chOf(a).blockedByOne));
   return { attackers, blockers, able, mustBlock, named, lured, mustBeBlocked, menace, single };
@@ -485,18 +497,20 @@ function obeyed(req: Requirements, blocks: readonly BlockEntry[]): number {
 
 /**
  * A declaration's count restrictions, asked of a candidate rather than of the board: menace
- * (CR 702.110b) and "can't be blocked by more than one creature" (D937).
+ * (CR 702.110b), "can't be blocked except by three or more creatures" (D1491) and "can't be blocked
+ * by more than one creature" (D937).
  */
 function menaceHolds(req: Requirements, blocks: readonly BlockEntry[]): boolean {
-  return [...req.menace].every((a) => {
+  return [...req.menace].every(([a, need]) => {
     const n = blocks.filter((b) => b.attacker === a).length;
-    return n === 0 || n >= 2;
+    return n === 0 || n >= need;
   }) && [...req.single].every((a) => blocks.filter((b) => b.attacker === a).length <= 1);
 }
 
 /**
  * A legal declaration that obeys more requirements than `blocks` does, made by moving one creature
- * to block another attacker (two, when the attacker has menace), or `null` when there is none.
+ * to block another attacker (two, when the attacker has menace; three, D1491's), or `null` when
+ * there is none.
  *
  * CR 509.1c asks for the **maximum** number of requirements obeyed without breaking a restriction.
  * This asks the local form of that question, one or two creatures moved at a time, which is every
@@ -518,11 +532,22 @@ function betterBlocks(req: Requirements, blocks: readonly BlockEntry[]): { block
         if (obeyed(req, one) > now) return { blocks: one, blocker: y, attacker: a };
         continue;
       }
-      if (!req.menace.has(a)) continue;
+      const need = req.menace.get(a);
+      if (need === undefined) continue;
       for (const y2 of req.blockers) {
         if (y2 === y || !req.able.get(y2)!.has(a) || one.some((b) => b.blocker === y2 && b.attacker === a)) continue;
-        const two = moved(one, y2, a);
-        if (menaceHolds(req, two) && obeyed(req, two) > now) return { blocks: two, blocker: y, attacker: a };
+        let more = moved(one, y2, a);
+        /*
+          D1491: an attacker that needs three takes a third as well, the first other creature able
+          to block it. One greedy pick rather than every pair, which finds the improvement whenever
+          enough creatures are free to make one.
+        */
+        for (const y3 of req.blockers) {
+          if (more.filter((b) => b.attacker === a).length >= need) break;
+          if (y3 === y || y3 === y2 || !req.able.get(y3)!.has(a) || more.some((b) => b.blocker === y3 && b.attacker === a)) continue;
+          more = moved(more, y3, a);
+        }
+        if (menaceHolds(req, more) && obeyed(req, more) > now) return { blocks: more, blocker: y, attacker: a };
       }
     }
   }

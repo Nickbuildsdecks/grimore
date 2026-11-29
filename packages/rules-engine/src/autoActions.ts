@@ -3389,7 +3389,10 @@ function declareBlockers(state: GameState, action: AutoBlockAction): Outcome {
     if (attack.defender !== action.by) continue;
     if (!menaceSatisfied({ ...state, combat: { ...state.combat, attacks } }, attack)) {
       const name = characteristicsOf(state, requireInstance(state, attack.attacker)).name;
-      throw new EngineError('RULE_NOT_APPLICABLE', `${name} has menace and must be blocked by two or more creatures`);
+      const three = characteristicsOf(state, requireInstance(state, attack.attacker)).blockedByThree;
+      throw new EngineError('RULE_NOT_APPLICABLE', three
+        ? `${name} can't be blocked except by three or more creatures`
+        : `${name} has menace and must be blocked by two or more creatures`);
     }
     if (!singleBlockSatisfied(state, attack)) {
       const name = characteristicsOf(state, requireInstance(state, attack.attacker)).name;

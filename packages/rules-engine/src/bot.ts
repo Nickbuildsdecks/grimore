@@ -29,7 +29,7 @@ import {
   type GrantedTriggerRef, type Keyword,
 } from './characteristics.js';
 import {
-  attackAimIssue, canAttack, canBlock, damageOrdersOwed, forcedAttackers, legalAttackers,
+  attackAimIssue, blockersNeeded, canAttack, canBlock, damageOrdersOwed, forcedAttackers, legalAttackers,
   legalDefenders, meetBlockRequirements, aloneIssue, withoutLoneBlock, withinAttackLimit,
 } from './combat.js';
 import { MYRIAD, SEAT_CHOICE, UNEARTHED, creaturesControlledBy, poolOf } from './effects.js';
@@ -1078,8 +1078,8 @@ function chooseBlocks(state: GameState, seat: SeatIndex): { blocker: string; att
       const attacker = state.instances[attackerId];
       if (attacker === undefined) continue;
       if (canBlock(state, option.blocker, attackerId, seat) !== null) continue;
-      // Menace needs two blockers, which this bot does not coordinate, so it leaves them alone.
-      if (characteristicsOf(state, attacker).keywords.has('menace')) continue;
+      // Menace needs two blockers (D1491's three, three), which this bot does not coordinate here.
+      if (blockersNeeded(characteristicsOf(state, attacker)) > 1) continue;
       // `exchange` reads from the first creature's side, and here the first creature really is
       // the attacker: `iDie` is the attacker dying and `itDies` is this seat's blocker dying.
       // Naming them is not pedantry — the two are a swap away from a bot that blocks its best
@@ -1779,13 +1779,13 @@ function exposedPower(state: GameState, seat: SeatIndex): number {
   */
   for (const foe of foesOf(state, seat)) {
     /** Their attackers, biggest power first: the one I most want to answer gets the first blocker. */
-    const attackers: { id: string; power: number; menace: boolean }[] = [];
+    const attackers: { id: string; power: number; need: number }[] = [];
     for (const id of listAt(state, zoneKey(foe, 'battlefield'))) {
       const inst = state.instances[id];
       if (inst === undefined) continue;
       const ch = characteristicsOf(state, inst);
       if (!ch.isCreature || ch.cantAttack || ch.power <= 0) continue;
-      attackers.push({ id, power: ch.power, menace: ch.keywords.has('menace') });
+      attackers.push({ id, power: ch.power, need: blockersNeeded(ch) });
     }
     attackers.sort((a, b) => b.power - a.power);
 
@@ -1796,7 +1796,7 @@ function exposedPower(state: GameState, seat: SeatIndex): number {
     */
     const spent = new Set<string>();
     for (const attack of attackers) {
-      const need = attack.menace ? 2 : 1;
+      const need = attack.need;
       /*
         Stops at the first `need` blockers that can legally block, rather than filtering the whole
         list and taking a slice of it. The same answer, since both take the cheapest legal blockers
@@ -3742,6 +3742,9 @@ function gangBlock(state: GameState, seat: SeatIndex): { blocker: string; attack
     const ch = characteristicsOf(state, attacker);
     // "Can't be blocked by more than one creature" (D937): no gang is legal against it.
     if (ch.blockedByOne) continue;
+    // A gang is two at least, and as many as the attacker needs to be blocked at all (D1491).
+    const fewest = Math.max(2, blockersNeeded(ch));
+    if (blockers.length < fewest) continue;
     const needed = Math.max(1, ch.toughness - attacker.damage);
     // Cheapest first: the point is to kill it for as little as possible, and whatever is left
     // over still has the rest of the attack to answer.
@@ -3749,7 +3752,7 @@ function gangBlock(state: GameState, seat: SeatIndex): { blocker: string; attack
     const gang: string[] = [];
     let power = 0;
     for (const id of order) {
-      if (power >= needed) break;
+      if (power >= needed && gang.length >= fewest) break;
       const inst = state.instances[id];
       if (inst === undefined) continue;
       const blocker = characteristicsOf(state, inst);
@@ -3760,7 +3763,7 @@ function gangBlock(state: GameState, seat: SeatIndex): { blocker: string; attack
     if (power < needed) continue;
     // Menace is the one shape that cannot be ganged by one creature (CR 702.110a); everything
     // else can, and a "gang" of one is just a block the heuristic already considered.
-    if (gang.length < 2) continue;
+    if (gang.length < fewest) continue;
     const worth = creatureValue(state, attackerId) - gang.reduce((n, id) => n + creatureValue(state, id), 0);
     if (worth > bestWorth) {
       bestWorth = worth;
@@ -3813,7 +3816,7 @@ function blockPlans(state: GameState, seat: SeatIndex): { blocker: string; attac
         if (taken.has(attackerId)) continue;
         const attacker = state.instances[attackerId];
         if (attacker === undefined) continue;
-        if (characteristicsOf(state, attacker).keywords.has('menace')) continue;
+        if (blockersNeeded(characteristicsOf(state, attacker)) > 1) continue;
         if (best === null || by(attackerId) > by(best)) best = attackerId;
       }
       if (best === null) continue;
