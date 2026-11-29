@@ -55925,6 +55925,99 @@ describe('a blink of several targets: Ghostly Flicker, Displace (D1455)', () => 
   });
 });
 
+describe('Mikaeus, the Unhallowed: a non-Human static, the Human that hurts you, and Triskelion (D1456)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: text, ...extra });
+  const MIKAEUS = row('Test Mikaeus', 'Legendary Creature — Zombie Cleric', 'Intimidate\nWhenever a Human deals damage to you, destroy it.\nOther non-Human creatures you control get +1/+1 and have undying.', { power: '5', toughness: '5' });
+  const TRISKELION = row('Test Triskelion', 'Artifact Creature — Construct', 'Test Triskelion enters with three +1/+1 counters on it.\nRemove a +1/+1 counter from Test Triskelion: Test Triskelion deals 1 damage to any target.', { colors: [], power: '1', toughness: '1' });
+  const HUMAN = row('Test Human', 'Creature — Human Soldier', '{T}: Test Human deals 1 damage to any target.', { colors: ['R'], power: '1', toughness: '1' });
+  const GOBLIN = row('Test Goblin', 'Creature — Goblin', '{T}: Test Goblin deals 1 damage to any target.', { colors: ['R'], power: '1', toughness: '1' });
+  const KILL = row('Test Kill', 'Instant', 'Destroy target creature.');
+  const ROWS = [MIKAEUS, TRISKELION, HUMAN, GOBLIN, KILL];
+  const deck = customDeck({ id: 'd1456', name: 'Mikaeus', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Grizzly Bears', count: 4 }, { name: 'Swamp', count: 46 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], hand: readonly string[] = [], theirs: readonly string[] = [], turn = 3, firstSeat: SeatIndex = 0): GameState => advanceTo(arena({
+    decks: { 0: 'd1456', 1: 'd1456' }, deckSpecs: { d1456: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: [...mine], 1: [...theirs] }, turn, firstSeat,
+  }), 'precombat-main');
+  const size = (s: GameState, id: string): [number, number] => {
+    const ch = characteristicsOf(s, s.instances[id]!);
+    return [ch.power, ch.toughness];
+  };
+  const ping = (s: GameState, card: string, target: Target): GameState =>
+    drain(passBoth(apply(s, { type: 'auto:activate', by: s.instances[card]!.zoneSeat, card, abilityIndex: 0, targets: [target] } as Action)), 20);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the static: a non-Human gets +1/+1 and undying; a Human, Mikaeus itself and an opponent’s creature do not', () => {
+    const s = board(['Test Mikaeus', 'Grizzly Bears', 'Test Human'], [], ['Grizzly Bears']);
+    const bear = find(s, 0, 'battlefield', 'Grizzly Bears');
+    expect(size(s, bear)).toEqual([3, 3]);
+    // Undying arrives as a granted death trigger rather than a keyword; the next test plays it.
+    expect(size(s, find(s, 0, 'battlefield', 'Test Human'))).toEqual([1, 1]);
+    expect(size(s, find(s, 0, 'battlefield', 'Test Mikaeus'))).toEqual([5, 5]);
+    expect(size(s, find(s, 1, 'battlefield', 'Grizzly Bears'))).toEqual([2, 2]);
+  });
+
+  it('undying from Mikaeus: back once with a +1/+1 counter, and not a second time', () => {
+    let s = board(['Test Mikaeus', 'Grizzly Bears'], ['Test Kill', 'Test Kill']);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Kill'), targets: [{ kind: 'card', id: find(s, 0, 'battlefield', 'Grizzly Bears') }] } as Action)), 20);
+    const back = find(s, 0, 'battlefield', 'Grizzly Bears');
+    expect(s.instances[back]!.counters['+1/+1']).toBe(1);
+    expect(size(s, back)).toEqual([4, 4]);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Kill'), targets: [{ kind: 'card', id: back }] } as Action)), 20);
+    expect(namesIn(s, 0, 'battlefield')).not.toContain('Grizzly Bears');
+  });
+
+  it('Mikaeus and Triskelion: it shoots itself to death and comes back with four counters, again and again', () => {
+    let s = board(['Test Mikaeus', 'Test Triskelion']);
+    const trisk = find(s, 0, 'battlefield', 'Test Triskelion');
+    s = { ...s, instances: { ...s.instances, [trisk]: { ...s.instances[trisk]!, counters: { '+1/+1': 3 } } } };
+    let dealt = 0;
+    for (let loop = 1; loop <= 3; loop++) {
+      const id = find(s, 0, 'battlefield', 'Test Triskelion');
+      const counters = s.instances[id]!.counters['+1/+1'] ?? 0;
+      // Two counters kill it once it is a 2/2: the rest go at the opponent.
+      for (let i = 0; i < counters - 2; i++) { s = ping(s, id, { kind: 'player', seat: 1 }); dealt += 1; }
+      s = ping(s, id, { kind: 'card', id });
+      s = ping(s, id, { kind: 'card', id });
+      expect(life(s, 1), `loop ${loop}`).toBe(20 - dealt);
+      const again = find(s, 0, 'battlefield', 'Test Triskelion');
+      // Three as it enters and one for undying.
+      expect(s.instances[again]!.counters['+1/+1'], `loop ${loop}`).toBe(4);
+    }
+  });
+
+  it('a Human that deals damage to Mikaeus’s controller is destroyed; a Goblin is not', () => {
+    let s = board(['Test Mikaeus'], [], ['Test Human', 'Test Goblin'], 4, 1);
+    s = ping(s, find(s, 1, 'battlefield', 'Test Human'), { kind: 'player', seat: 0 });
+    expect(life(s, 0)).toBe(19);
+    expect(namesIn(s, 1, 'battlefield')).not.toContain('Test Human');
+    s = ping(s, find(s, 1, 'battlefield', 'Test Goblin'), { kind: 'player', seat: 0 });
+    expect(life(s, 0)).toBe(18);
+    expect(namesIn(s, 1, 'battlefield')).toContain('Test Goblin');
+  });
+
+  it('No Mercy\'s "a creature": any creature that deals damage to its controller is destroyed', () => {
+    const MERCY = row('Test Mercy', 'Enchantment', 'Whenever a creature deals damage to you, destroy it.');
+    const d = customDeck({ id: 'd1456b', name: 'Mercy', entries: [{ name: 'Test Mercy', count: 1 }, { name: 'Test Goblin', count: 2 }, { name: 'Swamp', count: 57 }], data: [MERCY, GOBLIN] as never[] });
+    expect(compileCard(MERCY as never)).toMatchObject({ ok: true, unread: [] });
+    let s = advanceTo(arena({ decks: { 0: 'd1456b', 1: 'd1456b' }, deckSpecs: { d1456b: d.deck },
+      battlefield: { 0: ['Test Mercy'], 1: ['Test Goblin'] }, turn: 4, firstSeat: 1 }), 'precombat-main');
+    s = ping(s, find(s, 1, 'battlefield', 'Test Goblin'), { kind: 'player', seat: 0 });
+    expect(life(s, 0)).toBe(19);
+    expect(namesIn(s, 1, 'battlefield')).not.toContain('Test Goblin');
+  });
+
+  it('"to you": a Human hitting the other player is not destroyed', () => {
+    let s = board(['Test Mikaeus', 'Test Human']);
+    s = ping(s, find(s, 0, 'battlefield', 'Test Human'), { kind: 'player', seat: 1 });
+    expect(life(s, 1)).toBe(19);
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test Human');
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

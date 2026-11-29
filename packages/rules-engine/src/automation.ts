@@ -1941,8 +1941,15 @@ function triggerMatches(
       if (want.kind === 'attacks' && want.alone === true && e.alone !== true) return false;
       // "Whenever a creature deals combat damage to you" (D1001): the player hit is the watcher's seat.
       // A hit on a planeswalker is already refused above (D961), so this asks only whose seat.
-      if (want.kind === 'combat-damage' && want.toYou === true
+      if ((want.kind === 'combat-damage' || want.kind === 'deals-damage') && want.toYou === true
         && (event as { defender?: SeatIndex }).defender !== sourceSeat) return false;
+      // "Whenever a Human deals damage to you" (D1456): a creature, of one of these types.
+      if (want.kind === 'deals-damage' && want.fromCreatureOf !== undefined) {
+        if (!(e.subjectTypes ?? []).includes('creature')) return false;
+        if (want.fromCreatureOf.length > 0 && !want.fromCreatureOf.some((sub) => (
+          (e.subjectSubtypes ?? []).some((printed) => printed.toLowerCase() === sub.toLowerCase())
+        ))) return false;
+      }
       // "Whenever ~ blocks a creature with flying" (D998), off the attacker's keywords at the block.
       if (want.kind === 'blocks' && want.blockedKeyword !== undefined
         && !((event as { blockedKeywords?: readonly string[] }).blockedKeywords ?? []).includes(want.blockedKeyword)) return false;
@@ -2587,6 +2594,8 @@ function fireTrigger(
         // Added with `who: 'any'` (D439): while the event was its own permanent's business the
         // subject was always the watcher, so a card had no "that creature" to mean.
         || event.kind === 'combat-damage'
+        // And the permanent that dealt damage, on a board watcher (D1456): Mikaeus's "destroy it".
+        || (event.kind === 'deals-damage' && trigger.on.kind === 'deals-damage' && trigger.on.who === 'any')
         // And the card discarded, for Necropotence's "exile that card" (D719).
         || event.kind === 'discards'
         // And the permanent sacrificed (D1243), for Tergrid's "put that card … onto the battlefield".
@@ -2989,6 +2998,15 @@ function raise(
           || attached.some((other) => kindOf(other, 'equipment'))
           || auras.some((other) => other.zoneSeat === inst.zoneSeat),
       };
+    }
+  }
+  // And the source of damage dealt (D1456), for "whenever a Human deals damage to you": its live
+  // types and subtypes as it deals the damage.
+  if (subject !== undefined && event.kind === 'deals-damage') {
+    const inst = next.instances[subject];
+    if (inst !== undefined) {
+      const live = characteristicsOf(next, inst);
+      event = { ...event, subjectTypes: live.typeLine.types.map((t) => t.toLowerCase()), subjectSubtypes: live.typeLine.subtypes };
     }
   }
   // The attacker's live subtypes, for "whenever a Dragon you control attacks" (D635), and its

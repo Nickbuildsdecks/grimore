@@ -21708,6 +21708,16 @@ const TRIGGER_SHAPES: readonly ({
     prologue: () => /^Whenever a creature deals combat damage to you, (.+)$/i,
     on: [{ kind: 'combat-damage', who: 'any', of: 'any', toYou: true }],
   },
+  // And any damage, from a creature of a type (D1456): Mikaeus, the Unhallowed's "Whenever a Human
+  // deals damage to you, destroy it." The type is capitalised where it is printed.
+  {
+    prologue: () => /^Whenever an? (creature|[A-Z][a-z]+) deals damage to you, (?<clause>.+)$/,
+    from: (matched) => {
+      const kind = matched[1]!;
+      if (kind !== 'creature' && !isCreatureType(kind)) return null;
+      return [{ kind: 'deals-damage', who: 'any', of: 'any', to: 'player', toYou: true, fromCreatureOf: kind === 'creature' ? [] : [kind] }];
+    },
+  },
   {
     prologue: () => /^Whenever you create or sacrifice a token, (.+)$/i,
     on: [
@@ -41416,9 +41426,22 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
   const allKeyworded = /^creatures with ([a-z][a-z ]*?) get ([+-]\d+\/[+-]\d+)$/i.exec(text);
   const theirKeyworded = /^creatures (?:with ([a-z][a-z ]*?) your opponents control|your opponents control with ([a-z][a-z ]*?)) get ([+-]\d+\/[+-]\d+)$/i.exec(text);
   const allAttacking = /^attacking creatures (get|have) (.+)$/i.exec(text);
+  /*
+    "Other non-Human creatures you control get +1/+1 and have undying" (D1456, Mikaeus, the
+    Unhallowed), "Non-Elf creatures get -2/-2" (Eyeblight Massacre's static cousins): one creature
+    type left out, through D828's `notSubtypes`. "Other" only with "you control", as above.
+  */
+  // Case-sensitive on purpose, so the type keeps its capital: only the first word may be either.
+  const nonTyped = /^([Oo]ther )?[Nn]on-([A-Z][a-z]+) creatures( you control| your opponents control)? (get|have) (.+)$/.exec(text);
   let filter: PumpOptions = {};
   if (scope !== null) {
     // Read above: a chosen type.
+  } else if (nonTyped !== null && isCreatureType(nonTyped[2]!) && (nonTyped[1] === undefined || nonTyped[3] === ' you control')) {
+    const whose = nonTyped[3]?.trim();
+    scope = whose === 'you control' ? (nonTyped[1] !== undefined ? 'other-controller-creatures' : 'controller-creatures')
+      : whose === 'your opponents control' ? 'opponent-creatures' : 'all-creatures';
+    filter = { notSubtypes: [nonTyped[2]!] };
+    predicate = `${nonTyped[4]!.toLowerCase()} ${nonTyped[5]}`;
   } else if (kinded !== null) {
     const words = kinded[2]!.trim().toLowerCase().split(/\s+/);
     const colours = words.filter((word) => SPELL_COLOUR_WORDS[word] !== undefined);
@@ -43432,6 +43455,28 @@ function lineScriptForWhole(line: string, name: string): Partial<CardScript> | n
     without "tapped", read as the board-entry trigger it then is, with `tapped` on each entry
     trigger. Only when every trigger it makes is an entry.
   */
+  /*
+    "Whenever a Human deals damage to you, destroy it." (D1456, Mikaeus, the Unhallowed). "It" is
+    the creature that dealt the damage, the event's subject, which no clause reader takes as its
+    object; so the trigger is read here and its effect destroys that creature, if it is still on the
+    battlefield as the ability resolves.
+  */
+  const punished = /^(whenever an? (?:creature|[A-Z][a-z]+) deals damage to you), destroy (?:it|that creature)\.?$/i.exec(plain(line).trim());
+  if (punished !== null) {
+    const inner = lineScriptFor(`${punished[1]!}, you gain 1 life.`, name);
+    const triggers = inner?.triggers ?? [];
+    if (inner !== null && Object.keys(inner).every((key) => key === 'triggers') && triggers.length === 1
+      && !Array.isArray(triggers[0]!.on) && triggers[0]!.on.kind === 'deals-damage') {
+      return {
+        triggers: [{
+          ...triggers[0]!,
+          description: 'destroy the creature that dealt the damage',
+          effect: (c: EffectContext) => (c.subject === undefined || c.state.instances[c.subject]?.zone !== 'battlefield'
+            ? c.state : destroy(c.state, c.subject)),
+        }] as TriggerDef[],
+      };
+    }
+  }
   const tappedEntry = /^(whenever (?:a|an|another|one or more) .+? you control) enters tapped, (.+)$/i.exec(plain(line).trim());
   if (tappedEntry !== null) {
     const inner = lineScriptFor(`${tappedEntry[1]!} enters, ${tappedEntry[2]!}`, name);

@@ -371,3 +371,4 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1452 pushed in 3067acc. D1453 a card from hand with a mana value bound (Aether Vial, Mind into Matter).
 - D1453 pushed in bb97825. D1454 counted sacrifice as a spell cost (Dread Return, Bankrupt in Blood): AutoCastAction.sacrifices.
 - D1454 pushed in b6b8d03. Sweep 120001 (D1450): 100/100, 58.3 turns. D1455 plural blink return (Ghostly Flicker, Displace, Eerie Interlude).
+- D1455 pushed in 2bbff84. D1456 Mikaeus (non-Subtype statics; Human deals damage to you, destroy it); Mikaeus+Triskelion loop tested.

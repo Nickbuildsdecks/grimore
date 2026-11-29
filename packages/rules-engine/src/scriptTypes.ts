@@ -946,6 +946,16 @@ export type TriggerEvent =
        * handful of cards that print "opponent" where `combat-damage` prints "player".
        */
       readonly combatOnly?: boolean;
+      /**
+       * "Whenever a Human deals damage to you" (D1456, Mikaeus, the Unhallowed): the player hit is
+       * the watcher, and the source is a creature with one of these subtypes (or any creature, for
+       * an empty list). Read off the source as it deals the damage.
+       */
+      readonly toYou?: true;
+      readonly fromCreatureOf?: readonly string[];
+      /** Set by the engine (D1456): the source's live types and subtypes as it deals the damage. */
+      readonly subjectTypes?: readonly string[];
+      readonly subjectSubtypes?: readonly string[];
       /** Set by the engine: who was dealt the damage, and whether it was combat damage. */
       readonly defender?: SeatIndex;
       readonly combat?: boolean;
