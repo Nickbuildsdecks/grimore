@@ -73566,3 +73566,101 @@ never declares an illegal block.
 The scripts, compile, pin, automation, playout and mana tests: 7481 of 7481 pass. Test typecheck clean.
 
 Coverage: 18,484 of 31,901 cards (+25 over D1488's 18,459), 42,140 of 59,871 lines (+34).
+
+## D1492 — the Myojins: a counter if cast from hand, divinity, a hand discarded
+
+The ten Myojins, a Commander favourite. Each prints "~ enters with a divinity counter on it if you
+cast it from your hand" (or an indestructible counter, in the newer printings), and each removes
+the counter for its effect. None read.
+
+**Three readers:**
+- **The entering counter "if you cast it" / "if you cast it from your hand."** Read beside
+  D1046's "if … this turn". It is asked as the permanent arrives, off the record its own
+  resolution wrote (D607). So a returned or blinked one gets no counter. The same line gives
+  Patched Plaything its two -1/-1 counters.
+- **"~ has indestructible as long as it has a divinity counter on it."** D559's counter-conditioned
+  keyword had only +1/+1 and -1/-1. It refused other counters, because a static keyed on a counter
+  nothing puts there would count as read and never do anything. The Myojins' first line now puts
+  divinity there, so `divinity` joins the two.
+- **"Each opponent discards their hand"** (Myojin of Night's Reach), and **"Target player /
+  target opponent discards their hand"** (Wit's End). Only "each player" was read before (D651).
+
+Read whole now: Brink of Madness, Curse of Obsession, Myojin of Blooming Dawn, Myojin of Cleansing
+Fire, Myojin of Infinite Rage, Myojin of Life's Web, Myojin of Night's Reach, Myojin of Roaring
+Blades, Myojin of Seeing Winds, Myojin of Towering Might, Nicol Bolas, Patched Plaything, Wit's
+End. Compared before and after on the 1,278 legal cards that print "if you cast it", a divinity
+counter, "discards their hand" or "counter on it": 13 gained, none lost.
+
+**A pin moved.** D559's compile test kept "has indestructible as long as it has a divinity counter
+on it" as its example of a counter with no agreed name. That line now reads; the example is a
+shield counter, which still has none.
+
+**Still unread:** Myojin of Cryptic Dreams and of Grim Betrayal (their removed-counter effects),
+and Nine-Lives Familiar (its return).
+
+**Tests.** 6 engine tests:
+- The fixtures read whole.
+- Cast from hand: a divinity counter, indestructible, and destroy does nothing.
+- Returned from the graveyard instead of cast: no counter, and destroy kills it.
+- The counter removed: each opponent discards their hand, mine stays, and it can die.
+- An indestructible counter cast from hand is the keyword until it is removed.
+- Target player discards their hand.
+
+**Faults injected by hand:** 5, all caught, each restored from a snapshot.
+- The "if you cast it" reading removed (4 tests).
+- The condition dropped, so any arrival gets the counter. Caught once the test was changed: at
+  first the creature was simply placed on the battlefield, which is not an arrival and passes
+  through no replacement. It is now returned from the graveyard.
+- Divinity not allowed (2 tests).
+- "Each opponent" taking every hand, mine included.
+- "Target player" emptying the caster's hand.
+
+The scripts, compile, pin, automation, playout and mana tests: 7492 of 7492 pass. Test typecheck clean.
+
+Coverage: measured once for D1492 and D1493, one commit, under the D1493 entry.
+
+## D1493 — the extra turn that ends in a loss
+
+"Take an extra turn after this one. At the beginning of that turn's end step, you lose the game."
+Final Fortune, Last Chance, Warrior's Oath. The extra turn was read (D1132); the loss that ends it
+was not, so the line stayed unread.
+
+**The reading.** The two sentences are one clause (a `clausesOf` rewrite), read as one extra turn
+for the caster, marked as doomed by the spell.
+
+**The doom** (`GameState.doomedExtraTurns`). Each entry is a place in `extraTurns` plus the spell.
+`extraTurns` is a stack, only ever pushed and popped, so a place stays the same turn.
+- **When the turn is taken**, the loss is scheduled for that turn's end step. It is a delayed
+  trigger from the spell (`builtin: 'lose'`), on the stack like any other (CR 603.7).
+- **The order follows the rules:** cast Final Fortune, then Time Walk, and the Walk's turn (the
+  newest) is taken first and is safe. The loss comes at the end of the turn after it.
+- **A doomed turn that is skipped** (Stranglehold) takes its doom with it. A doom above the top
+  of the stack is also dropped when new extra turns are granted, so a turn that has gone can never
+  mark a later one.
+
+**Not read:** Chance for Glory, whose first sentence ("Creatures you control gain
+indestructible", with no duration) is a grant for good that the engine has no reader for.
+
+Read whole now: Final Fortune, Last Chance, Warrior's Oath. Compared before and after on the 4
+legal cards that print "that turn's end step": 3 gained, none lost.
+
+**Tests.** 5 engine tests, three seats so the game goes on after a loss:
+- The fixtures read whole.
+- The extra turn is mine, and at its end step I lose; nobody else does.
+- An ordinary extra turn ends with nobody losing.
+- Fortune then Walk: the newest turn comes first and is safe, and the next is the doomed one.
+- A doomed turn that Stranglehold skips takes its loss with it, and a later extra turn is safe.
+
+**Faults injected by hand:** 5, of which 4 were caught, each restored from a snapshot.
+- The two sentences not joined (3 tests).
+- The extra turn granted without its doom (2 tests).
+- The first doom used for any extra turn, not the one at its place.
+- The loss doing nothing (2 tests).
+
+**Not caught:** keeping the dooms of turns that were popped. Every path that pops a doomed turn
+without taking it either empties the list or leaves only lower places. The grant then drops any
+doom above the top as well, so the fault has nothing left to mark.
+
+The scripts, compile, pin, automation, playout and mana tests: 7492 of 7492 pass. Test typecheck clean.
+
+Coverage: 18,500 of 31,901 cards (+16 over D1491's 18,484), 42,165 of 59,871 lines (+25).
