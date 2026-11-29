@@ -8184,6 +8184,9 @@ describe('deck coverage', () => {
       // read whole); driven by "cast spliced: one damage to the opponent, two to the Bear". No pool
       // deck plays one.
       'script splice',
+      // D1496: the life floor (Worship, Ali from Cairo, Fortune Thief, Sustaining Spirit read whole);
+      // driven by "five damage at three life leaves one". No pool deck plays one.
+      'script damageLifeFloor',
     ]);
 
     const declared = [
@@ -58743,6 +58746,203 @@ describe('the extra turn that ends in a loss, Final Fortune (D1493)', () => {
     s = drain(advanceTo(s, 'end'), 30);
     for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
     expect(s.seats[0]!.eliminated).toBe(false);
+  });
+});
+
+describe('"return it to its owner\'s hand" at end of combat or the next end step (D1494)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const GOD = row('Test God', 'Legendary Creature — God', "When Test God dies, return it to its owner's hand at the beginning of the next end step.", { colors: ['U'], power: '4', toughness: '4' });
+  const ANGEL = row('Test Angel', 'Creature — Angel', "Whenever another nontoken creature you control dies, return that card to its owner's hand at the beginning of the next end step.", { colors: ['W'], power: '4', toughness: '4' });
+  const WHELP = row('Test Whelp', 'Creature — Illusion Dragon', "When Test Whelp attacks or blocks, return it to its owner's hand at end of combat.", { colors: ['U'], power: '2', toughness: '2' });
+  const TEARS = row('Test Tears', 'Creature — Wall', "Defender\nWhenever Test Tears blocks a creature, return that creature to its owner's hand at end of combat.", { colors: ['U'], power: '0', toughness: '7' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const MURDER = row('Test Murder', 'Instant', 'Destroy target creature.', { colors: ['B'] });
+  const PURGE = row('Test Purge', 'Instant', 'Exile target card from a graveyard.', { colors: ['B'] });
+  const MASK = row('Test Mask', 'Artifact', "{1}, {T}: Target creature you control gets +2/+2 until end of turn. Return it to its owner's hand at the beginning of the next end step.");
+  const ROWS = [GOD, ANGEL, WHELP, TEARS, BEAR, MURDER, PURGE, MASK];
+  const deck = customDeck({ id: 'd1494', name: 'Back to hand', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Island', count: 46 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], theirs: readonly string[], hand: readonly string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd1494', 1: 'd1494' }, deckSpecs: { d1494: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: ['Island', 'Island', ...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const cast = (s: GameState, name: string, id: string): GameState =>
+    drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), targets: [{ kind: 'card', id }] } as Action)), 20);
+  /** On to the end step, with whatever triggers there resolved. */
+  const toEnd = (s: GameState): GameState => {
+    // With a creature on my side, the declaration is owed first: none.
+    const declared = ids(s, 0, 'battlefield').some((id) => characteristicsOf(s, s.instances[id]!).isCreature)
+      ? drain(apply(advanceTo(s, 'declare-attackers'), { type: 'auto:attack', by: 0, attackers: [] } as Action), 20)
+      : s;
+    let next = drain(advanceTo(declared, 'end'), 30);
+    for (let i = 0; i < 6 && next.stackOrder.length > 0; i++) next = drain(passBoth(next), 30);
+    return next;
+  };
+  const zoneOf = (s: GameState, id: string) => s.instances[id]?.zone;
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the God dies: in the graveyard until the end step, then back in hand', () => {
+    let s = board(['Test God'], [], ['Test Murder']);
+    const god = find(s, 0, 'battlefield', 'Test God');
+    s = cast(s, 'Test Murder', god);
+    expect(zoneOf(s, god)).toBe('graveyard');
+    s = toEnd(s);
+    expect(zoneOf(s, god)).toBe('hand');
+  });
+
+  it('exiled from the graveyard before then: it stays exiled', () => {
+    let s = board(['Test God'], [], ['Test Murder', 'Test Purge']);
+    const god = find(s, 0, 'battlefield', 'Test God');
+    s = cast(s, 'Test Murder', god);
+    s = cast(s, 'Test Purge', god);
+    expect(zoneOf(s, god)).toBe('exile');
+    expect(zoneOf(toEnd(s), god)).toBe('exile');
+  });
+
+  it('the Angel returns another creature of mine that dies, not itself or theirs', () => {
+    let s = board(['Test Angel', 'Test Bear'], ['Test Bear'], ['Test Murder', 'Test Murder']);
+    const mine = find(s, 0, 'battlefield', 'Test Bear');
+    const theirs = find(s, 1, 'battlefield', 'Test Bear');
+    s = cast(s, 'Test Murder', mine);
+    s = cast(s, 'Test Murder', theirs);
+    s = toEnd(s);
+    expect(zoneOf(s, mine)).toBe('hand');
+    expect(s.instances[mine]!.zoneSeat).toBe(0);
+    expect(zoneOf(s, theirs)).toBe('graveyard');
+  });
+
+  it('after a target, "it" is the target: the Mask returns the creature, not itself', () => {
+    let s = board(['Test Mask', 'Test Bear'], []);
+    const mask = find(s, 0, 'battlefield', 'Test Mask');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: mask, abilityIndex: 0, targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    expect(characteristicsOf(s, s.instances[bear]!).power).toBe(4);
+    s = toEnd(s);
+    expect(zoneOf(s, bear)).toBe('hand');
+    expect(zoneOf(s, mask)).toBe('battlefield');
+  });
+
+  it('the Whelp attacks, deals its damage, and is back in hand after combat', () => {
+    let s = advanceTo(board(['Test Whelp'], []), 'declare-attackers');
+    const whelp = find(s, 0, 'battlefield', 'Test Whelp');
+    const life = s.seats[1]!.life;
+    s = drain(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: whelp, defender: 1 }] }), 20);
+    s = drain(advanceTo(s, 'postcombat-main'), 30);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    expect(s.seats[1]!.life).toBe(life - 2);
+    expect(zoneOf(s, whelp)).toBe('hand');
+  });
+
+  it('the Wall blocks: the attacker goes back to its owner\'s hand at end of combat', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1494', 1: 'd1494' }, deckSpecs: { d1494: deck.deck },
+      battlefield: { 0: ['Test Bear'], 1: ['Test Tears'] }, turn: 3, firstSeat: 0,
+    }), 'declare-attackers');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = drain(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: bear, defender: 1 }] }), 20);
+    s = advanceTo(s, 'declare-blockers');
+    s = drain(apply(s, { type: 'auto:block', by: 1, blocks: [{ blocker: find(s, 1, 'battlefield', 'Test Tears'), attacker: bear }] } as Action), 20);
+    s = drain(advanceTo(s, 'postcombat-main'), 30);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    expect(zoneOf(s, bear)).toBe('hand');
+    expect(s.instances[bear]!.zoneSeat).toBe(0);
+  });
+});
+
+describe('"~ becomes colorless until end of turn" (D1495)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const KAVU = row('Test Kavu', 'Creature — Kavu', '{1}: Test Kavu becomes colorless until end of turn.', { mana_cost: '{3}{R}', cmc: 4, colors: ['R'], power: '4', toughness: '4' });
+  const HEX = row('Test Hex', 'Instant', 'Destroy target red creature.', { colors: ['B'] });
+  const ROWS = [KAVU, HEX];
+  const deck = customDeck({ id: 'd1495', name: 'Colorless', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Mountain', count: 56 }], data: ROWS as never[] });
+  const board = (): GameState => advanceTo(arena({
+    decks: { 0: 'd1495', 1: 'd1495' }, deckSpecs: { d1495: deck.deck }, hands: { 0: ['Test Hex'] },
+    battlefield: { 0: ['Test Kavu', 'Mountain'], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const hex = (s: GameState, kavu: string): Action => ({ type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Hex'), targets: [{ kind: 'card', id: kavu }] } as Action);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('colourless until the turn ends, and no longer a red creature to target', () => {
+    let s = board();
+    const kavu = find(s, 0, 'battlefield', 'Test Kavu');
+    expect(characteristicsOf(s, s.instances[kavu]!).colors).toEqual(['R']);
+    expect(refusal(s, hex(s, kavu))).toBeNull();
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: kavu, abilityIndex: 0 } as Action)), 20);
+    expect(characteristicsOf(s, s.instances[kavu]!).colors).toEqual([]);
+    expect(refusal(s, hex(s, kavu))).not.toBeNull();
+    s = drain(nextTurn(s), 30);
+    expect(characteristicsOf(s, s.instances[kavu]!).colors).toEqual(['R']);
+  });
+});
+
+describe('the life floor: Worship and Ali from Cairo (D1496)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const ALI = row('Test Ali', 'Creature — Human', 'Damage that would reduce your life total to less than 1 reduces it to 1 instead.', { colors: ['R'], power: '0', toughness: '1' });
+  const WORSHIP = row('Test Worship', 'Enchantment', 'If you control a creature, damage that would reduce your life total to less than 1 reduces it to 1 instead.', { colors: ['W'] });
+  const BLAST = row('Test Blast', 'Instant', 'Test Blast deals 5 damage to target player.', { colors: ['R'] });
+  const DRAIN = row('Test Drain', 'Instant', 'Target player loses 5 life.', { colors: ['B'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const SCALE = row('Test Scale', 'Creature — Wurm', 'As long as you have 7 or more life, damage that would reduce your life total to less than 7 reduces it to 7 instead.', { colors: ['G'], power: '7', toughness: '7' });
+  const ROWS = [ALI, WORSHIP, BLAST, DRAIN, BEAR, SCALE];
+  const deck = customDeck({ id: 'd1496', name: 'Floor', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Plains', count: 50 }], data: ROWS as never[] });
+  /** Seat 1 at `life` with `theirs` out; seat 0 casts `spell` at seat 1. */
+  const hit = (theirs: readonly string[], life: number, spell: string): GameState => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1496', 1: 'd1496' }, deckSpecs: { d1496: deck.deck }, hands: { 0: [spell] },
+      battlefield: { 0: [], 1: [...theirs] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = { ...s, seats: s.seats.map((seat) => (seat.index === 1 ? { ...seat, life } : seat)) };
+    return drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'player', seat: 1 }] } as Action)), 20);
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('five damage at three life leaves one, and the player is still in', () => {
+    const s = hit(['Test Ali'], 3, 'Test Blast');
+    expect(s.seats[1]!.life).toBe(1);
+    expect(s.seats[1]!.eliminated).toBe(false);
+  });
+
+  it('at one life, damage takes nothing more', () => {
+    expect(hit(['Test Ali'], 1, 'Test Blast').seats[1]!.life).toBe(1);
+  });
+
+  it('life loss is not damage: the floor does not stop it', () => {
+    const s = hit(['Test Ali'], 3, 'Test Drain');
+    expect(s.seats[1]!.life).toBe(-2);
+    expect(s.seats[1]!.eliminated).toBe(true);
+  });
+
+  it('Worship with a creature holds; with none it does not', () => {
+    expect(hit(['Test Worship', 'Test Bear'], 3, 'Test Blast').seats[1]!.life).toBe(1);
+    const bare = hit(['Test Worship'], 3, 'Test Blast');
+    expect(bare.seats[1]!.life).toBe(-2);
+    expect(bare.seats[1]!.eliminated).toBe(true);
+  });
+
+  it('a floor of 7 while at 7 or more: five at nine leaves seven; five at five leaves nought', () => {
+    expect(hit(['Test Scale'], 9, 'Test Blast').seats[1]!.life).toBe(7);
+    expect(hit(['Test Scale'], 5, 'Test Blast').seats[1]!.life).toBe(0);
+  });
+
+  it('only for its controller: the caster is not protected by the opponent\'s Ali', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1496', 1: 'd1496' }, deckSpecs: { d1496: deck.deck }, hands: { 0: ['Test Blast'] },
+      battlefield: { 0: [], 1: ['Test Ali'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = { ...s, seats: s.seats.map((seat) => (seat.index === 0 ? { ...seat, life: 3 } : seat)) };
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Blast'), targets: [{ kind: 'player', seat: 0 }] } as Action)), 20);
+    expect(s.seats[0]!.life).toBe(-2);
   });
 });
 

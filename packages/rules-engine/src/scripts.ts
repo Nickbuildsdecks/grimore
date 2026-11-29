@@ -17380,6 +17380,36 @@ function selfEffect(
       },
     };
   }
+  /*
+    And later (D1494): "When Phantom Whelp attacks or blocks, return it to its owner's hand at end
+    of combat", "When The Locust God dies, return it to its owner's hand at the beginning of the next
+    end step", Liesa's "Whenever another nontoken creature you control dies, return that card …".
+    Scheduled about the object it is now, if it is still where the trigger left it; the engine-known
+    `return-to-hand` delayed ability then takes it from the battlefield or a graveyard.
+  */
+  const handLater = new RegExp(
+    `^return (?:(${self})|it|that card) to its owner's hand (at end of combat|at the beginning of the next end step)$`, 'i',
+  ).exec(text);
+  if (handLater !== null && where !== null) {
+    const named = handLater[1];
+    const combat = /combat/i.test(handLater[2]!);
+    /*
+      After a clause that targeted a card, "it" is that card, not this one: Dragon Mask's
+      "Target creature you control gets +2/+2 until end of turn. Return it to its owner's hand at
+      the beginning of the next end step." Then from the battlefield, wherever the source is.
+    */
+    const aboutTarget = named === undefined && earlierCardTarget;
+    return {
+      effect: (c) => {
+        const id = aboutTarget ? firstCardTarget(c) : itMeans(named, c);
+        if (id === null || id === undefined) return c.state;
+        return c.state.instances[id]?.zone !== (aboutTarget ? 'battlefield' : where) ? c.state : scheduleDelayed(c.state, {
+          source: c.source, controller: c.controller, abilityIndex: -1, step: combat ? 'end-combat' : 'end', of: 'any',
+          subject: id, builtin: 'return-to-hand', description: `return ${nameOfCard(c.state, id)} to its owner's hand`,
+        });
+      },
+    };
+  }
   const picksItselfUp = new RegExp(
     `^return (?:(${self})|it) to its owner's hand$`, 'i',
   ).exec(text);
@@ -25476,6 +25506,19 @@ function eventRelativeEffect(
     };
   }
 
+  /*
+    And the bounce (D1494): "Whenever Wall of Tears blocks a creature, return that creature to its
+    owner's hand at end of combat" (Kaijin of the Vanishing Touch, Aether Membrane).
+  */
+  if (/^return that creature to its owner's hand at end of combat$/i.test(text) && aboutTheOther) {
+    return {
+      effect: (c) => (c.blocked === undefined ? c.state : scheduleDelayed(c.state, {
+        source: c.source, controller: c.controller, abilityIndex: -1, step: 'end-combat', of: 'any',
+        subject: c.blocked, builtin: 'return-to-hand', description: `return ${nameOfCard(c.state, c.blocked)} to its owner's hand at end of combat`,
+      })),
+    };
+  }
+
   // Flailing Drake: the pump that lands on the other creature rather than on this one.
   const sized = /^that creature gets ([+-]\d+)\/([+-]\d+) until end of turn$/i.exec(text);
   if (sized !== null && aboutTheOther) {
@@ -31120,24 +31163,26 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     choice is a question as the ability resolves, with the five colours. "Target spell or permanent"
     stays unread: a spell's colour on the stack is not something an effect here can set.
   */
-  const recoloured = new RegExp(`^(${selfRef(name)}|it|(?:another |up to one )?target [^,]+?) (?:becomes|gets ([+-]\\d+)/([+-]\\d+) and becomes) (white|blue|black|red|green|the colou?r of your choice) until end of turn$`, 'i').exec(text);
+  const recoloured = new RegExp(`^(${selfRef(name)}|it|(?:another |up to one )?target [^,]+?) (?:becomes|gets ([+-]\\d+)/([+-]\\d+) and becomes) (white|blue|black|red|green|colou?rless|the colou?r of your choice) until end of turn$`, 'i').exec(text);
   if (recoloured !== null) {
     const who = recoloured[1]!;
     const targeted = /\btarget\b/i.test(who);
     const aimed = targeted && !/\bspell\b/i.test(who) ? targetSpecFrom(who, false) : null;
     const spec = aimed !== null && (aimed.kind === 'creature' || aimed.kind === 'permanent') ? aimed : null;
     if (!targeted || spec !== null) {
-      const fixed = /^the\b/i.test(recoloured[4]!) ? null : TOKEN_COLOURS[recoloured[4]!.toLowerCase()] ?? null;
+      // "Becomes colorless" (D1495): Ancient Kavu, Moonlace's "target spell or permanent" aside. No colour at all.
+      const colourless = /^colou?rless$/i.test(recoloured[4]!);
+      const fixed = /^the\b/i.test(recoloured[4]!) || colourless ? null : TOKEN_COLOURS[recoloured[4]!.toLowerCase()] ?? null;
       const sized = recoloured[2] === undefined ? {} : { power: Number(recoloured[2]), toughness: Number(recoloured[3]) };
       const WORDS: Readonly<Record<string, Color>> = { White: 'W', Blue: 'U', Black: 'B', Red: 'R', Green: 'G' };
       return {
         ...(spec === null ? {} : { targets: [spec] }),
-        ...(fixed === null ? { decisions: [{ who: 'controller' as const, prompt: 'Which color?', options: Object.keys(WORDS) }] } : {}),
+        ...(fixed === null && !colourless ? { decisions: [{ who: 'controller' as const, prompt: 'Which color?', options: Object.keys(WORDS) }] } : {}),
         effect: (c) => {
           const colour = fixed ?? WORDS[chosenOption(c) ?? ''];
           const id = spec !== null ? firstCardTarget(c) : /^it$/i.test(who) ? itMeans(undefined, c) : c.source;
-          if (colour === undefined || id === null || c.state.instances[id]?.zone !== 'battlefield') return c.state;
-          return pump(c.state, [id], c.source, c.controller, { ...sized, setColors: [colour] });
+          if ((colour === undefined && !colourless) || id === null || c.state.instances[id]?.zone !== 'battlefield') return c.state;
+          return pump(c.state, [id], c.source, c.controller, { ...sized, setColors: colourless ? [] : [colour!] });
         },
       };
     }
@@ -41906,6 +41951,18 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
   }
   // "Your life total can't change." (D733): Platinum Emperion.
   if (/^your life total can't change\.?$/i.test(plain(line).trim())) return { lifeTotalCantChange: true };
+  /*
+    The life floor (D1496): "Damage that would reduce your life total to less than 1 reduces it to 1
+    instead", alone (Ali from Cairo), behind "If you control a creature," (Worship), or behind "As
+    long as you have N or more life," with the same N (Elderscale Wurm), which is the floor's own
+    condition. See `CardScript.damageLifeFloor`.
+  */
+  {
+    const floored = /^(?:(if you control a creature), |as long as you have (\d+) or more life, )?damage that would reduce your life total to less than (\d+) reduces it to (\d+) instead\.?$/i.exec(plain(line).trim());
+    if (floored !== null && floored[3] === floored[4] && (floored[2] === undefined || floored[2] === floored[3])) {
+      return { damageLifeFloor: { floor: Number(floored[3]), ...(floored[1] !== undefined ? { ifYouControlACreature: true as const } : {}) } };
+    }
+  }
   // The replacements on gaining life (D1127): see `CardScript.lifeGainReplacement`.
   {
     const said = plain(line).trim().replace(/\.$/, '');

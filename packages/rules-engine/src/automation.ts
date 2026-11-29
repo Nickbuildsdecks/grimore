@@ -48,7 +48,7 @@ import {
   canPayLife, lifeLocked, drawLater, energyOf, opponentsOf, exileCard, loseLife, mill, moveToGraveyard, moveToHand, sacrifice, spendEnergy,
   suspendedCast,
   madnessOffer, miracleOffer,
-  gainControl, controlTermsHold, loseTheGame, modsFrom, poolOf, pump, removeEffectsFrom, scheduleDelayed, setPool, spellLeavesStack,
+  bounceToHand, gainControl, controlTermsHold, loseTheGame, modsFrom, poolOf, pump, removeEffectsFrom, scheduleDelayed, setPool, spellLeavesStack,
   spendRegeneration, spendUmbraArmor, untapAll, phaseIn, phaseOut, emblemsOf, putOnTopOfLibrary, shuffleLibrary,
   type EffectContext, type EffectFn, type PumpOptions, damageSourceRef, damagedThisTurn,
   chosenOption, CHOSEN_COLOR, CHOSEN_NAME, CHOSEN_TYPE, ENTERS_COUNTER_OPTION, dayNightAfter, establishDayNight, matchDayNight,
@@ -7696,7 +7696,18 @@ function resolveObject(
  * if that object is still on the battlefield; one that left, or became a new object (CR 400.7),
  * has no subject and nothing happens.
  */
-const BUILTIN_DELAYED: Readonly<Record<'sacrifice' | 'exile' | 'to-hand' | 'destroy' | 'return-to-owner' | 'return-to-you' | 'draw' | 'remove-plus-one' | 'return-tapped' | 'lose', Resolvable>> = {
+const BUILTIN_DELAYED: Readonly<Record<'sacrifice' | 'exile' | 'to-hand' | 'destroy' | 'return-to-owner' | 'return-to-you' | 'draw' | 'remove-plus-one' | 'return-tapped' | 'lose' | 'return-to-hand', Resolvable>> = {
+  /*
+    "Return it to its owner's hand at end of combat" (Phantom Whelp) and "… at the beginning of the
+    next end step" (The Locust God, Liesa), D1494: from the battlefield or a graveyard, the object
+    it was scheduled about (CR 400.7). From anywhere else it has moved on, and stays.
+  */
+  'return-to-hand': {
+    effect: (c) => {
+      const inst = c.subject === undefined ? undefined : c.state.instances[c.subject];
+      return inst === undefined || (inst.zone !== 'battlefield' && inst.zone !== 'graveyard') ? c.state : bounceToHand(c.state, inst.id);
+    },
+  },
   // Final Fortune's "at the beginning of that turn's end step, you lose the game" (D1493).
   lose: { effect: (c) => (c.state.seats[c.controller]?.eliminated === false ? loseTheGame(c.state, c.controller) : c.state) },
   // The basilisks' "destroy that creature at end of combat" (D969). Only from the battlefield.

@@ -721,10 +721,16 @@ export function dealDamage(
       // Dealt and tallied, and the life left where it is while it can't change (D733).
       : lifeLocked(next, target.seat)
         ? replaceSeat(next, target.seat, { ...tally, ...dealt })
-        : recordLifeLost(
-          replaceSeat(next, target.seat, { life: clampValue(seat.life - left * lifeLossMultiplier(next, target.seat)), ...tally, ...dealt }),
-          target.seat, left * lifeLossMultiplier(next, target.seat),
-        );
+        : (() => {
+          // A life floor (D1496): Worship, Ali from Cairo. The damage is dealt in full; the life lost stops at the floor.
+          const loss = left * lifeLossMultiplier(next, target.seat);
+          const floor = damageLifeFloor(next, target.seat);
+          const lost = floor === null ? loss : Math.max(0, Math.min(loss, seat.life - floor));
+          return recordLifeLost(
+            replaceSeat(next, target.seat, { life: clampValue(seat.life - lost), ...tally, ...dealt }),
+            target.seat, lost,
+          );
+        })();
     // After both branches, because both dealt damage: poison or life is what it *did* (D558).
     next = recordDamaged(next, target.seat, left);
     // And whether it was combat damage (D1259): Tymna's count.
@@ -1434,6 +1440,32 @@ function preventionSwitchedOff(
     if (kind === true) return true;
     return kind === 'combat-by-your-creatures' && dealerIsCreature && dealer!.zoneSeat === inst.zoneSeat;
   }));
+}
+
+/**
+ * The life total damage can't take this seat below (D1496, `CardScript.damageLifeFloor`), or `null`.
+ * The highest floor among the seat's permanents and emblems whose condition holds. A player already
+ * below the floor is not raised to it: the replacement is on damage that would reduce the total to
+ * less than the floor, from at or above it.
+ */
+export function damageLifeFloor(state: GameState, seat: SeatIndex): number | null {
+  if (scriptLookup === null) return null;
+  const lookup = scriptLookup;
+  const life = state.seats[seat]?.life ?? 0;
+  let best: number | null = null;
+  const own = listAt(state, zoneKey(seat, 'battlefield'));
+  for (const id of [...own, ...emblemsOf(state, seat)]) {
+    const inst = state.instances[id];
+    if (inst === undefined || inst.faceDown || allAbilitiesLost(state, inst)) continue;
+    const rule = lookup(state.cardDefs[inst.defKey])?.damageLifeFloor;
+    if (rule === undefined || life < rule.floor) continue;
+    if (rule.ifYouControlACreature === true && !own.some((other) => {
+      const one = state.instances[other];
+      return one !== undefined && characteristicsOf(state, one).isCreature;
+    })) continue;
+    best = best === null ? rule.floor : Math.max(best, rule.floor);
+  }
+  return best;
 }
 
 export function lifeLocked(state: GameState, seat: SeatIndex): boolean {
@@ -2595,7 +2627,7 @@ export function scheduleDelayed(
     readonly of: 'you' | 'any';
     readonly subject?: string;
     readonly description: string;
-    readonly builtin?: 'sacrifice' | 'exile' | 'to-hand' | 'destroy' | 'return-to-owner' | 'return-to-you' | 'draw' | 'remove-plus-one' | 'return-tapped' | 'lose';
+    readonly builtin?: 'sacrifice' | 'exile' | 'to-hand' | 'destroy' | 'return-to-owner' | 'return-to-you' | 'draw' | 'remove-plus-one' | 'return-tapped' | 'lose' | 'return-to-hand';
     readonly onDeath?: true;
     readonly lasting?: true;
     readonly orExiled?: true;

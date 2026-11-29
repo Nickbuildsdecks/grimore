@@ -4816,6 +4816,13 @@ export interface CardScript {
   /** "Your life total can't change." (D733) — Platinum Emperion, while it is on your battlefield. */
   readonly lifeTotalCantChange?: true;
   /**
+   * "Damage that would reduce your life total to less than 1 reduces it to 1 instead" (D1496): Ali
+   * from Cairo, Fortune Thief, Sustaining Spirit; Worship's "If you control a creature, …", and
+   * Elderscale Wurm's "As long as you have 7 or more life, … less than 7 reduces it to 7". A
+   * replacement on damage to the controller (CR 614.1a), while the permanent is on their battlefield.
+   */
+  readonly damageLifeFloor?: { readonly floor: number; readonly ifYouControlACreature?: true };
+  /**
    * "You have hexproof." / "You have shroud." (D1126): Leyline of Sanctity, Aegis of the Gods, Ivory
    * Mask. The controller can't be the target of spells or abilities an opponent controls
    * (hexproof), or of any (shroud), while the permanent is on the battlefield with its abilities.
