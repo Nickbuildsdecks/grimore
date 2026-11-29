@@ -8187,6 +8187,9 @@ describe('deck coverage', () => {
       // D1496: the life floor (Worship, Ali from Cairo, Fortune Thief, Sustaining Spirit read whole);
       // driven by "five damage at three life leaves one". No pool deck plays one.
       'script damageLifeFloor',
+      // D1497: a card's own casting limit (Panic, Aleatory, Hewed Stone Retainers and twenty-three
+      // more read whole); driven by "during combat before blockers". No pool deck plays one.
+      'script castOnlyIf',
     ]);
 
     const declared = [
@@ -58943,6 +58946,157 @@ describe('the life floor: Worship and Ali from Cairo (D1496)', () => {
     s = { ...s, seats: s.seats.map((seat) => (seat.index === 0 ? { ...seat, life: 3 } : seat)) };
     s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Blast'), targets: [{ kind: 'player', seat: 0 }] } as Action)), 20);
     expect(s.seats[0]!.life).toBe(-2);
+  });
+});
+
+describe('"Cast this spell only …", a card\'s own limit on casting (D1497)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const PANIC = row('Test Panic', 'Instant', "Cast this spell only during combat before blockers are declared.\nTarget creature can't block this turn.", { colors: ['R'] });
+  const AMBUSH = row('Test Ambush', 'Instant', "Cast this spell only during the declare attackers step and only if you've been attacked this step.\nYou gain 5 life.", { colors: ['W'] });
+  const RETAINER = row('Test Retainer', 'Creature — Golem', "Cast this spell only if you've cast another spell this turn.", { power: '4', toughness: '4' });
+  const FESTIVAL = row('Test Festival', 'Instant', "Cast this spell only during an opponent's upkeep.\nYou gain 1 life.", { colors: ['W'] });
+  const PACT = row('Test Pact', 'Sorcery', 'Cast this spell only if you control two or more Vampires.\nDraw a card.', { colors: ['B'] });
+  const OPT = row('Test Opt', 'Instant', 'Draw a card.', { colors: ['U'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const VAMP = row('Test Vamp', 'Creature — Vampire', '', { colors: ['B'], power: '1', toughness: '1' });
+  const ROWS = [PANIC, AMBUSH, RETAINER, FESTIVAL, PACT, OPT, BEAR, VAMP];
+  const deck = customDeck({ id: 'd1497', name: 'Cast only', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Island', count: 44 }], data: ROWS as never[] });
+  const table = (hands: { 0?: string[]; 1?: string[] }, mine: string[] = [], theirs: string[] = []): GameState => arena({
+    decks: { 0: 'd1497', 1: 'd1497' }, deckSpecs: { d1497: deck.deck }, hands: { 0: hands[0] ?? [], 1: hands[1] ?? [] },
+    battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0,
+  });
+  const offered = (s: GameState, seat: number, name: string) =>
+    legalActions(s, seat as SeatIndex).plays.some((p) => p.kind === 'cast' && p.name === name);
+
+  it('reads whole; "before blockers are declared" alone stays unread', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const alone = compileCard(row('Test Early', 'Instant', 'Cast this spell only before blockers are declared.\nDraw a card.') as never);
+    expect(alone.ok && alone.unread.length).toBeGreaterThan(0);
+  });
+
+  it('during combat before blockers: not in the main phase, yes in the declare attackers step, not after blockers', () => {
+    let s = advanceTo(table({ 0: ['Test Panic'] }, ['Test Bear'], ['Test Bear']), 'precombat-main');
+    expect(offered(s, 0, 'Test Panic')).toBe(false);
+    s = advanceTo(s, 'declare-attackers');
+    s = drain(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: find(s, 0, 'battlefield', 'Test Bear'), defender: 1 }] }), 20);
+    expect(offered(s, 0, 'Test Panic')).toBe(true);
+    s = advanceTo(s, 'declare-blockers');
+    s = drain(apply(s, { type: 'auto:block', by: 1, blocks: [] } as Action), 20);
+    const cast = { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Panic'), targets: [{ kind: 'card', id: find(s, 1, 'battlefield', 'Test Bear') }] } as Action;
+    expect(refusal(s, cast)).toMatch(/cast this spell only during combat before blockers are declared/);
+  });
+
+  it('"if you\'ve been attacked this step": the player attacked, not the one beside them', () => {
+    let s = advanceTo(arena({
+      format: 'pod', seats: 3, decks: { 0: 'd1497', 1: 'd1497', 2: 'd1497' }, deckSpecs: { d1497: deck.deck },
+      hands: { 1: ['Test Ambush'], 2: ['Test Ambush'] }, battlefield: { 0: ['Test Bear'] }, turn: 3, firstSeat: 0,
+    } as never), 'declare-attackers');
+    s = drain(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: find(s, 0, 'battlefield', 'Test Bear'), defender: 2 }] }), 20);
+    const holding = (seat: number) => {
+      let t = s;
+      for (let i = 0; i < 3 && t.priority !== seat; i++) t = apply(t, { type: 'auto:pass', by: t.priority } as Action);
+      expect(t.step).toBe('declare-attackers');
+      expect(t.priority).toBe(seat);
+      return t;
+    };
+    expect(offered(holding(1), 1, 'Test Ambush')).toBe(false);
+    expect(offered(holding(2), 2, 'Test Ambush')).toBe(true);
+  });
+
+  it('"if you\'ve cast another spell this turn": the creature only after a first spell', () => {
+    let s = advanceTo(table({ 0: ['Test Retainer', 'Test Opt'] }), 'precombat-main');
+    expect(offered(s, 0, 'Test Retainer')).toBe(false);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Opt') } as Action)), 20);
+    expect(offered(s, 0, 'Test Retainer')).toBe(true);
+  });
+
+  it('"during an opponent\'s upkeep": never on my own turn', () => {
+    const s = advanceTo(table({ 0: ['Test Festival'] }), 'precombat-main');
+    expect(offered(s, 0, 'Test Festival')).toBe(false);
+    expect(refusal(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Festival') } as Action)).toMatch(/opponent's upkeep/);
+  });
+
+  it('a condition on the board: two Vampires, not one', () => {
+    expect(offered(advanceTo(table({ 0: ['Test Pact'] }, ['Test Vamp']), 'precombat-main'), 0, 'Test Pact')).toBe(false);
+    expect(offered(advanceTo(table({ 0: ['Test Pact'] }, ['Test Vamp', 'Test Vamp']), 'precombat-main'), 0, 'Test Pact')).toBe(true);
+  });
+});
+
+describe('rulings across D1489 to D1497 (D1498)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const SEASON = row('Test Season', 'Enchantment', 'If an effect would create one or more tokens under your control, it creates twice that many of those tokens instead.\nIf an effect would put one or more counters on a permanent you control, it puts twice that many of those counters on that permanent instead.', { colors: ['G'] });
+  const MYOJIN = row('Test Myojin', 'Legendary Creature — Spirit', 'Test Myojin enters with a divinity counter on it if you cast it from your hand.\nTest Myojin has indestructible as long as it has a divinity counter on it.\nRemove a divinity counter from Test Myojin: You gain 2 life.', { colors: ['W'], power: '4', toughness: '6' });
+  const ALI = row('Test Ali', 'Creature — Human', 'Damage that would reduce your life total to less than 1 reduces it to 1 instead.', { colors: ['R'], power: '0', toughness: '1' });
+  const ELF = row('Test Elf', 'Creature — Phyrexian Elf', 'Infect', { colors: ['G'], power: '1', toughness: '1' });
+  const FORTUNE = row('Test Fortune', 'Instant', "Take an extra turn after this one. At the beginning of that turn's end step, you lose the game.", { colors: ['R'] });
+  const WHELP = row('Test Whelp', 'Creature — Illusion Dragon', "When Test Whelp attacks or blocks, return it to its owner's hand at end of combat.", { colors: ['U'], power: '2', toughness: '2' });
+  const OGRE = row('Test Ogre', 'Creature — Ogre', '', { colors: ['R'], power: '3', toughness: '3' });
+  const OUST = row('Test Oust', 'Sorcery', "Put target creature into its owner's library second from the top.", { colors: ['W'] });
+  const CALL = row('Test Call', 'Sorcery', 'Create a 2/2 green Bear creature token.', { colors: ['G'] });
+  const ROWS = [SEASON, MYOJIN, ALI, ELF, FORTUNE, WHELP, OGRE, OUST, CALL];
+  const deck = customDeck({ id: 'd1498', name: 'Rulings', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Plains', count: 42 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], hand: readonly string[], theirs: readonly string[] = [], pod = false): GameState => advanceTo(arena({
+    ...(pod ? { format: 'pod', seats: 3 } : {}),
+    decks: pod ? { 0: 'd1498', 1: 'd1498', 2: 'd1498' } : { 0: 'd1498', 1: 'd1498' }, deckSpecs: { d1498: deck.deck },
+    hands: { 0: [...hand] }, battlefield: { 0: ['Plains', ...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+  } as never), 'precombat-main');
+  const cast = (s: GameState, name: string, targets: readonly { kind: string; id?: string }[] = []): GameState =>
+    drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), targets } as Action)), 20);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Doubling Season and a Myojin: two divinity counters, and one removed leaves it indestructible', () => {
+    let s = cast(board(['Test Season'], ['Test Myojin']), 'Test Myojin');
+    const myojin = find(s, 0, 'battlefield', 'Test Myojin');
+    expect(s.instances[myojin]!.counters.divinity).toBe(2);
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: myojin, abilityIndex: 0 } as Action)), 20);
+    expect(s.instances[myojin]!.counters.divinity).toBe(1);
+    expect(characteristicsOf(s, s.instances[myojin]!).keywords.has('indestructible')).toBe(true);
+  });
+
+  it('Ali from Cairo does not stop poison: infect at nine poison still finishes the player', () => {
+    let s = advanceTo(board(['Test Elf'], [], ['Test Ali']), 'declare-attackers');
+    s = { ...s, seats: s.seats.map((seat) => (seat.index === 1 ? { ...seat, poison: 9 } : seat)) };
+    s = drain(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: find(s, 0, 'battlefield', 'Test Elf'), defender: 1 }] }), 20);
+    s = advanceTo(s, 'declare-blockers');
+    s = drain(apply(s, { type: 'auto:block', by: 1, blocks: [] } as Action), 20);
+    s = drain(advanceTo(s, 'combat-damage'), 30);
+    expect(s.seats[1]!.poison).toBe(10);
+    expect(s.seats[1]!.eliminated).toBe(true);
+  });
+
+  it('Ali from Cairo does not stop Final Fortune: the loss is not damage', () => {
+    let s = cast(board(['Test Ali'], ['Test Fortune'], [], true), 'Test Fortune');
+    s = drain(nextTurn(s), 30);
+    s = drain(apply(advanceTo(s, 'declare-attackers'), { type: 'auto:attack', by: 0, attackers: [] } as Action), 20);
+    s = drain(advanceTo(s, 'end'), 30);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    expect(s.seats[0]!.eliminated).toBe(true);
+  });
+
+  it('Phantom Whelp that dies in combat stays in the graveyard: the return finds a new object', () => {
+    let s = advanceTo(board(['Test Whelp'], [], ['Test Ogre']), 'declare-attackers');
+    const whelp = find(s, 0, 'battlefield', 'Test Whelp');
+    s = drain(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: whelp, defender: 1 }] }), 20);
+    s = advanceTo(s, 'declare-blockers');
+    s = drain(apply(s, { type: 'auto:block', by: 1, blocks: [{ blocker: find(s, 1, 'battlefield', 'Test Ogre'), attacker: whelp }] } as Action), 20);
+    s = drain(advanceTo(s, 'postcombat-main'), 30);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    expect(s.instances[whelp]!.zone).toBe('graveyard');
+  });
+
+  it('Oust on a token: it ceases to exist, and the library is as it was', () => {
+    let s = cast(board([], ['Test Call', 'Test Oust']), 'Test Call');
+    const token = ids(s, 0, 'battlefield').find((id) => s.instances[id]!.isToken)!;
+    const before = (s.zones[zoneKey(0 as SeatIndex, 'library')] ?? []).length;
+    s = cast(s, 'Test Oust', [{ kind: 'card', id: token }]);
+    expect(s.instances[token]?.zone === 'battlefield').toBe(false);
+    expect((s.zones[zoneKey(0 as SeatIndex, 'library')] ?? [])).not.toContain(token);
+    expect((s.zones[zoneKey(0 as SeatIndex, 'library')] ?? []).length).toBe(before);
   });
 });
 

@@ -2369,6 +2369,12 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
       why(id, prohibited);
       continue;
     }
+    // The card's own limit (D1497): "Cast this spell only during combat".
+    const ownLimit = scriptForCard(state.cardDefs[inst.defKey])?.castOnlyIf;
+    if (ownLimit !== undefined && !ownLimit.holds(state, seat, id)) {
+      why(id, `cast this spell only ${ownLimit.words}`);
+      continue;
+    }
     // A plotted card is cast "as a sorcery", an instant included (D922).
     const plottedCast = impulse && inst.playFromExile?.through === 'plotted';
     if (plottedCast && !sorcerySpeed) {

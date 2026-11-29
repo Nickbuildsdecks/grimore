@@ -10507,9 +10507,10 @@ describe("a spell's non-resolution lines (D487)", () => {
       resolution" — it is that the spell read **without** this line gives its controller no more
       than the printed card does.
     */
-    ['Cast this spell only if you control two or more Vampires.',
+    // D1497 reads most casting limits and enforces them (`castOnlyIf`); these two it does not read.
+    ['Cast this spell only if you\'ve cast another green spell this turn.',
       'a casting restriction: dropping it casts a card the rules forbid'],
-    ['Cast this spell only during the declare attackers step.',
+    ['Cast this spell only before blockers are declared.',
       'the same, on a timing restriction'],
     // Fireball's and Strive's own spelling reads since D1357; a hybrid symbol is not read, and
     // dropping the line would make the spell cheaper than printed.
@@ -10523,6 +10524,17 @@ describe("a spell's non-resolution lines (D487)", () => {
     if (!read.ok) return;
     // Both lines unread: the spell is compiled whole or not at all.
     expect(read.unread.map((u) => u.line).sort()).toEqual([RESOLUTION, other].sort());
+  });
+
+  it.each([
+    'Cast this spell only if you control two or more Vampires.',
+    'Cast this spell only during the declare attackers step.',
+  ])('reads "%s" whole since D1497, with the limit kept on the card', (other) => {
+    const read = spell(`${RESOLUTION}\n${other}`);
+    expect(read.ok).toBe(true);
+    if (!read.ok) return;
+    expect(read.unread).toEqual([]);
+    expect((read.script as { castOnlyIf?: { words: string } }).castOnlyIf?.words).toBe(other.replace(/^Cast this spell only /, '').replace(/\.$/, ''));
   });
 });
 

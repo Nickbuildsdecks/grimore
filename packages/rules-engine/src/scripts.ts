@@ -76,7 +76,7 @@ import type { Color, ManaPool, ManaType } from './mana.js';
 import type { CreatureKindWord, DefenderEvasion, Keyword } from './characteristics.js';
 import type { GameState, SeatIndex } from './types.js';
 import { isLegalTarget, legalTargets, retarget } from './targeting.js';
-import { MAIN_STEPS, targetKey, type ActivationTiming, type DecisionAnswer, type StackObject, type Target } from './turnTypes.js';
+import { MAIN_STEPS, STEPS, targetKey, type ActivationTiming, type Step, type DecisionAnswer, type StackObject, type Target } from './turnTypes.js';
 
 /**
  * The biggest toughness on the battlefield, which is where a sweeper's useful range stops.
@@ -41951,6 +41951,11 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
   }
   // "Your life total can't change." (D733): Platinum Emperion.
   if (/^your life total can't change\.?$/i.test(plain(line).trim())) return { lifeTotalCantChange: true };
+  // "Cast this spell only during combat" (D1497): see `castOnlyFromLine`.
+  {
+    const limit = castOnlyFromLine(line, name);
+    if (limit !== null) return limit;
+  }
   /*
     The life floor (D1496): "Damage that would reduce your life total to less than 1 reduces it to 1
     instead", alone (Ali from Cairo), behind "If you control a creature," (Worship), or behind "As
@@ -45780,7 +45785,9 @@ export function spellScriptFor(lines: readonly string[], name: string): SpellRea
       continue;
     }
     const keyword = keywordScriptFor(line, name) ?? additionalCostFromLine(line) ?? pitchFromLine(line) ?? altCostFromLine(line)
-      ?? spellStaticFromLine(line) ?? selfCostChangeFromLine(line, name);
+      ?? spellStaticFromLine(line) ?? selfCostChangeFromLine(line, name)
+      // A spell's own casting limit (D1497): "Cast this spell only during combat".
+      ?? castOnlyFromLine(line, name);
     if (keyword === null) {
       /*
         A keyword nothing here can build is still not part of the resolution. Putting it there is
@@ -46423,3 +46430,76 @@ function readResolution(lines: readonly string[], name: string): ReadEffect | nu
     */
     ?? optionalResolution(lines, name);
 }
+
+/**
+ * "Cast this spell only <when>" (D1497, CR 601.3): the card's own limit on casting, as
+ * `CardScript.castOnlyIf`. 65 legal lines print one and none were read. The limit is one or more
+ * parts joined by "and" / "and only", every one of which must hold:
+ *
+ * - **a step or phase:** during combat, before or after blockers are declared, during the declare
+ *   attackers or blockers step, before the combat damage step, after combat, during your end step,
+ *   during an opponent's upkeep;
+ * - **whose turn:** during your turn, during an opponent's turn, on an opponent's turn;
+ * - **a fact:** "if you've been attacked this step", "if you've cast another spell this turn", or
+ *   any condition `interveningConditionFor` reads ("if you control two or more Vampires"), asked of
+ *   the caster with the card as its source.
+ *
+ * Anything else leaves the line unread, and the card with it: a spell that could be cast when its
+ * card says it cannot is worse than one that is not offered.
+ */
+function castOnlyFromLine(line: string, name: string): Partial<CardScript> | null {
+  const text = plain(line).trim().replace(/\.$/, '');
+  const head = /^cast this spell only (.+)$/i.exec(text);
+  if (head === null) return null;
+  const words = head[1]!;
+  const at = (step: Step): number => STEPS.indexOf(step);
+  type Test = (state: GameState, seat: SeatIndex, source: string) => boolean;
+  const inSteps = (steps: readonly Step[]): Test => (state) => steps.includes(state.step);
+  const combat: readonly Step[] = ['begin-combat', 'declare-attackers', 'declare-blockers', 'first-strike-damage', 'combat-damage', 'end-combat'];
+  const yours: Test = (state, seat) => state.activeSeat === seat;
+  const theirs: Test = (state, seat) => state.activeSeat !== seat;
+  const PARTS: readonly (readonly [RegExp, Test])[] = [
+    [/^during combat before blockers are declared$/i, inSteps(['begin-combat', 'declare-attackers'])],
+    [/^during combat after blockers are declared$/i, inSteps(['declare-blockers', 'first-strike-damage', 'combat-damage', 'end-combat'])],
+    [/^during combat$/i, inSteps(combat)],
+    [/^during the declare attackers step$/i, inSteps(['declare-attackers'])],
+    [/^during your declare attackers step$/i, (s, seat) => s.step === 'declare-attackers' && s.activeSeat === seat],
+    [/^during the declare blockers step$/i, inSteps(['declare-blockers'])],
+    [/^before the combat damage step$/i, (s) => at(s.step) < at('first-strike-damage')],
+    [/^after combat$/i, inSteps(['postcombat-main', 'end', 'cleanup'])],
+    [/^during your end step$/i, (s, seat) => s.step === 'end' && s.activeSeat === seat],
+    [/^during an opponent's upkeep$/i, (s, seat) => s.step === 'upkeep' && s.activeSeat !== seat],
+    [/^during your turn$/i, yours],
+    [/^(?:during an opponent's turn|on an opponent's turn)$/i, theirs],
+    [/^if you've been attacked this step$/i, (s, seat) => s.step === 'declare-attackers' && s.combat.attacks.some((a) => a.defender === seat)],
+    [/^if you've cast another spell this turn$/i, (s, seat) => (s.spellsCastThisTurnBy[String(seat)] ?? 0) >= 1],
+  ];
+  /*
+    "During combat on an opponent's turn", "the declare blockers step on an opponent's turn": a
+    trailing whose-turn is a part of its own. "Before combat or during combat before blockers are
+    declared" is one part with an "or", read as the steps up to the declare attackers step.
+  */
+  const spaced = words
+    .replace(/^before combat or during combat before blockers are declared$/i, 'BEFORE-BLOCKERS')
+    .replace(/ (on an opponent's turn)$/i, ' and $1')
+    .replace(/^during an opponent's turn, (before attackers are declared)$/i, "during an opponent's turn and $1")
+    .replace(/^during an opponent's turn (after their upkeep step)$/i, "during an opponent's turn and $1");
+  const tests: Test[] = [];
+  for (const part of spaced.split(/ and (?:only )?/i)) {
+    const one = part.trim();
+    if (one === 'BEFORE-BLOCKERS') { tests.push((s) => at(s.step) <= at('declare-attackers')); continue; }
+    if (/^before attackers are declared$/i.test(one)) { tests.push((s) => at(s.step) < at('declare-attackers')); continue; }
+    if (/^after their upkeep step$/i.test(one)) { tests.push((s) => at(s.step) > at('upkeep')); continue; }
+    const known = PARTS.find(([re]) => re.test(one));
+    if (known !== undefined) { tests.push(known[1]); continue; }
+    const cond = /^if (.+)$/i.exec(one);
+    const holds = cond === null ? null : interveningConditionFor(cond[1]!, name);
+    if (holds === null) return null;
+    tests.push((state, seat, source) => holds({
+      state, controller: seat, source, targets: [], decisions: [], x: 0, kicked: false,
+    } as unknown as EffectContext));
+  }
+  if (tests.length === 0) return null;
+  return { castOnlyIf: { words, holds: (state, seat, source) => tests.every((test) => test(state, seat, source)) } };
+}
+

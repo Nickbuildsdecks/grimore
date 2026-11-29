@@ -474,6 +474,10 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
   const prohibited = castProhibition(state, action.by, characteristics.isCreature, offered, inst.zone === 'hand',
     hasType(characteristics.typeLine, 'artifact'), printedDef?.name, inst.zone);
   if (prohibited !== null) throw new EngineError('RULE_NOT_APPLICABLE', prohibited);
+  // The card's own limit (D1497), asked where the cast is offered as well.
+  if (script?.castOnlyIf !== undefined && !script.castOnlyIf.holds(state, action.by, inst.id)) {
+    throw new EngineError('RULE_NOT_APPLICABLE', `${characteristics.name}: cast this spell only ${script.castOnlyIf.words}`);
+  }
 
   const cost = parseManaCost(def?.manaCost);
   /*

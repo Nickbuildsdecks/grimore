@@ -4816,6 +4816,12 @@ export interface CardScript {
   /** "Your life total can't change." (D733) — Platinum Emperion, while it is on your battlefield. */
   readonly lifeTotalCantChange?: true;
   /**
+   * "Cast this spell only during combat", "… only if you've cast another spell this turn" (D1497): the
+   * card's own limit on when it may be cast (CR 601.3), asked where the cast is offered and where it
+   * is made, by every way of casting it. `words` is the printed limit, for the refusal.
+   */
+  readonly castOnlyIf?: { readonly words: string; readonly holds: (state: GameState, seat: SeatIndex, source: string) => boolean };
+  /**
    * "Damage that would reduce your life total to less than 1 reduces it to 1 instead" (D1496): Ali
    * from Cairo, Fortune Thief, Sustaining Spirit; Worship's "If you control a creature, …", and
    * Elderscale Wurm's "As long as you have 7 or more life, … less than 7 reduces it to 7". A
