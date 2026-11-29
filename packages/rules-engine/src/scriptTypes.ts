@@ -4384,6 +4384,13 @@ export interface CardScript {
      * the vocabulary of `kicker.additional`.
      */
     readonly additional?: NonNullable<NonNullable<CardScript['kicker']>['additional']>;
+    /**
+     * Harmonize (D1478, CR 702.180): "Harmonize {4}{G} (You may cast this card from your graveyard
+     * for its harmonize cost. You may tap a creature you control to reduce that cost by {X}, where
+     * X is its power. Then exile this spell.)" A flashback for `cost`, with one creature tapped as
+     * it is cast to take its power off the generic part (`harmonizePlan`).
+     */
+    readonly harmonize?: true;
   };
   /**
    * Escape: cast this from your graveyard for a cost that is partly mana and partly cards

@@ -57691,6 +57691,198 @@ describe('"Ward—Sacrifice a creature." and its kin (D1476)', () => {
   });
 });
 
+describe('"enters tapped with N counters on it" (D1477)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const VIVID = row('Test Vivid', 'Land', 'Test Vivid enters tapped with two charge counters on it.\n{T}: Add {R}.\n{T}, Remove a charge counter from Test Vivid: Add one mana of any color.');
+  const FAERIE = row('Test Faerie', 'Creature — Faerie', 'Flying\nThis creature enters tapped with three stun counters on it. (If a permanent with a stun counter would become untapped, remove one from it instead.)', { mana_cost: '{U}', cmc: 1, colors: ['U'], power: '3', toughness: '3' });
+  const ROWS = [VIVID, FAERIE];
+  const deck = customDeck({ id: 'd1477', name: 'Enters tapped with counters', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 52 }], data: ROWS as never[] });
+  const board = (hand: string[], lands: string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd1477', 1: 'd1477' }, deckSpecs: { d1477: deck.deck }, hands: { 0: hand },
+    battlefield: { 0: lands, 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the land enters tapped with two charge counters', () => {
+    const s0 = board(['Test Vivid']);
+    const s = drain(apply(s0, { type: 'auto:playLand', by: 0, card: find(s0, 0, 'hand', 'Test Vivid') } as Action), 4);
+    const land = s.instances[find(s, 0, 'battlefield', 'Test Vivid')]!;
+    expect(land.tapped).toBe(true);
+    expect(land.counters['charge']).toBe(2);
+  });
+
+  it('untapped, a counter buys a mana of any colour', () => {
+    const s0 = board([], ['Test Vivid']);
+    const land = find(s0, 0, 'battlefield', 'Test Vivid');
+    const s1 = addCounters(s0, land, 'charge', 2);
+    const offered = (s: GameState) => legalActions(s, 0 as SeatIndex).plays.filter((p) => p.kind === 'activate' && p.card === land).length;
+    expect(offered(s1)).toBeGreaterThan(offered(s0));
+  });
+
+  it('the creature enters tapped with three stun counters, and an untap step removes one', () => {
+    const s0 = board(['Test Faerie'], ['Island']);
+    let s = drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Faerie'), targets: [] } as Action)), 20);
+    const faerie = find(s, 0, 'battlefield', 'Test Faerie');
+    expect(s.instances[faerie]!.tapped).toBe(true);
+    expect(s.instances[faerie]!.counters['stun']).toBe(3);
+    s = nextTurn(nextTurn(s));
+    expect(s.instances[faerie]!.tapped).toBe(true);
+    expect(s.instances[faerie]!.counters['stun']).toBe(2);
+  });
+});
+
+describe('harmonize: flashback with a creature tapped to pay for it (D1478)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const STORIES = row('Test Stories', 'Sorcery', 'Draw two cards.\nHarmonize {4}{U} (You may cast this card from your graveyard for its harmonize cost. You may tap a creature you control to reduce that cost by {X}, where X is its power. Then exile this spell.)', { mana_cost: '{2}{U}', cmc: 3, colors: ['U'] });
+  const BEAST = row('Test Beast', 'Creature — Beast', '', { colors: ['G'], power: '3', toughness: '3' });
+  const GIANT = row('Test Giant', 'Creature — Giant', '', { colors: ['G'], power: '6', toughness: '6' });
+  const ROWS = [STORIES, BEAST, GIANT];
+  const deck = customDeck({ id: 'd1478', name: 'Harmonize', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 51 }], data: ROWS as never[] });
+  const board = (mine: string[]): GameState => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1478', 1: 'd1478' }, deckSpecs: { d1478: deck.deck }, hands: { 0: ['Test Stories'] },
+      battlefield: { 0: mine, 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const card = find(s, 0, 'hand', 'Test Stories');
+    s = relocate(s, s.instances[card]!, 'graveyard', 0, 'top');
+    return s;
+  };
+  const offered = (s: GameState) => legalActions(s, 0 as SeatIndex).plays
+    .some((p) => p.kind === 'cast' && p.name === 'Test Stories' && (p as { flashback?: boolean }).flashback === true);
+  const cast = (s: GameState) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'graveyard', 'Test Stories'), flashback: true, targets: [] } as Action)), 20);
+  const lands = ['Island', 'Island', 'Island', 'Island', 'Island'];
+
+  it('reads whole, as a flashback that harmonizes', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    expect((compileCard(STORIES as never) as unknown as { script: { flashback: unknown } }).script.flashback).toEqual({ cost: '{4}{U}', harmonize: true });
+  });
+
+  it('five lands pay it alone: no creature tapped, two cards drawn, the card exiled', () => {
+    const s0 = board([...lands, 'Test Beast']);
+    expect(offered(s0)).toBe(true);
+    const hand = ids(s0, 0, 'hand').length;
+    const s = cast(s0);
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Beast')]!.tapped).toBe(false);
+    expect(ids(s, 0, 'hand').length).toBe(hand + 2);
+    expect(namesIn(s, 0, 'exile')).toContain('Test Stories');
+  });
+
+  it('two lands and a 3-power creature: the creature is tapped for {3}', () => {
+    const s0 = board(['Island', 'Island', 'Test Beast']);
+    expect(offered(s0)).toBe(true);
+    const s = cast(s0);
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Beast')]!.tapped).toBe(true);
+    expect(ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Island' && s.instances[id]!.tapped)).toHaveLength(2);
+    expect(namesIn(s, 0, 'exile')).toContain('Test Stories');
+  });
+
+  it('one land and a 3-power creature is a mana short, and is not offered', () => {
+    expect(offered(board(['Island', 'Test Beast']))).toBe(false);
+  });
+
+  it('only the generic part goes down: a 6-power creature and no land is not offered', () => {
+    expect(offered(board(['Test Giant']))).toBe(false);
+    expect(offered(board(['Island', 'Test Giant']))).toBe(true);
+  });
+
+  it('the smaller creature is tapped when it is enough', () => {
+    const s = cast(board(['Island', 'Island', 'Test Beast', 'Test Giant']));
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Beast')]!.tapped).toBe(true);
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Giant')]!.tapped).toBe(false);
+  });
+});
+
+describe('the new cards against each other: five rulings (D1479)', () => {
+  // Exact Oracle text, from the cards themselves.
+  const card = (name: string, type: string, cost: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: cost, cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const RIPPER = card('Vein Ripper', 'Creature — Vampire Assassin', '{3}{B}{B}{B}', 'Flying\nWard—Sacrifice a creature.\nWhenever a creature dies, target opponent loses 2 life and you gain 2 life.', { colors: ['B'], power: '6', toughness: '5' });
+  const RESISTANCE = card('Collective Resistance', 'Instant', '{1}{G}', 'Escalate {G} (Pay this cost for each mode chosen beyond the first.)\nChoose one or more —\n• Destroy target artifact.\n• Destroy target enchantment.\n• Target creature gains hexproof and indestructible until end of turn.', { colors: ['G'] });
+  const ROUTINE = card('Roamer\'s Routine', 'Sorcery', '{2}{G}', 'Search your library for a basic land card, put it onto the battlefield tapped, then shuffle.\nHarmonize {4}{G} (You may cast this card from your graveyard for its harmonize cost. You may tap a creature you control to reduce that cost by {X}, where X is its power. Then exile this spell.)', { colors: ['G'] });
+  const FUNERAL = card('Funeral Charm', 'Instant', '{B}', 'Choose one —\n• Target player discards a card.\n• Target creature gets +2/-1 until end of turn.\n• Target creature gains swampwalk until end of turn. (It can\'t be blocked as long as defending player controls a Swamp.)', { colors: ['B'] });
+  // Fixtures standing in for whatever the other side plays.
+  const SHOCK = card('Test Shock', 'Instant', '{0}', 'Test Shock deals 2 damage to any target.', { colors: ['R'] });
+  const BLADE = card('Test Blade', 'Instant', '{0}', 'Destroy target creature.', { colors: ['B'] });
+  const RELIC = card('Test Relic', 'Artifact', '{0}', '');
+  const BEAR = card('Test Bear', 'Creature — Bear', '{0}', '', { colors: ['G'], power: '2', toughness: '2' });
+  const BRUTE = card('Test Brute', 'Creature — Ogre', '{0}', '', { colors: ['G'], power: '4', toughness: '4' });
+  const ROWS = [RIPPER, RESISTANCE, ROUTINE, FUNERAL, SHOCK, BLADE, RELIC, BEAR, BRUTE];
+  const deck = customDeck({ id: 'd1479', name: 'Rulings', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 14 }, { name: 'Swamp', count: 14 }, { name: 'Island', count: 14 }], data: ROWS as never[] });
+  const table = (hands: Record<number, string[]>, fields: Record<number, string[]>, firstSeat = 0): GameState => advanceTo(arena({
+    decks: { 0: 'd1479', 1: 'd1479' }, deckSpecs: { d1479: deck.deck }, hands, battlefield: fields, turn: 3, firstSeat: firstSeat as SeatIndex,
+  }), 'precombat-main');
+
+  it('the real cards read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [RIPPER, RESISTANCE, ROUTINE, FUNERAL]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Vein Ripper: the creature sacrificed to its ward dies, so the payer loses 2 more', () => {
+    let s = table({ 0: ['Test Shock'] }, { 0: ['Test Bear'], 1: ['Vein Ripper'] });
+    const ripper = find(s, 1, 'battlefield', 'Vein Ripper');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Shock'), targets: [{ kind: 'card', id: ripper }] } as Action));
+    expect(legalActions(s, 0).mustPay?.sacrifice?.options).toEqual([bear]);
+    s = apply(s, { type: 'auto:pay', by: 0, pay: true, sacrificed: [bear] } as Action);
+    // The drain targets an opponent; with one opponent the engine aims it there.
+    s = drain(s, 30);
+    expect(life(s, 0)).toBe(18);
+    expect(life(s, 1)).toBe(22);
+    expect(s.instances[ripper]!.damage).toBe(2);
+    expect(s.instances[ripper]!.zone).toBe('battlefield');
+  });
+
+  it('Collective Resistance escalated: two modes cost {1}{G}{G}', () => {
+    const s0 = table({ 0: ['Collective Resistance'] }, { 0: ['Test Bear', 'Forest', 'Forest', 'Forest'], 1: ['Test Relic'] });
+    const offers = legalActions(s0, 0 as SeatIndex).plays.filter((p) => p.kind === 'cast' && p.name === 'Collective Resistance').map((p) => (p.modes ?? []).join('+'));
+    expect(offers).toContain('0+2');
+    expect(offers).not.toContain('0+1');
+    const relic = find(s0, 1, 'battlefield', 'Test Relic');
+    const bear = find(s0, 0, 'battlefield', 'Test Bear');
+    const s = drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Collective Resistance'), modes: [0, 2], targets: [{ kind: 'card', id: relic }, { kind: 'card', id: bear }] } as Action)), 20);
+    expect(s.instances[relic]!.zone).toBe('graveyard');
+    expect(characteristicsOf(s, s.instances[bear]!).keywords.has('hexproof')).toBe(true);
+    expect(ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Forest' && s.instances[id]!.tapped)).toHaveLength(3);
+  });
+
+  it('Collective Resistance in response: the removal finds its target hexproof and does nothing', () => {
+    let s = table({ 0: ['Collective Resistance'], 1: ['Test Blade'] }, { 0: ['Test Bear', 'Forest', 'Forest'], 1: [] }, 1);
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Blade'), targets: [{ kind: 'card', id: bear }] } as Action);
+    s = apply(s, { type: 'auto:pass', by: 1 } as Action);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Collective Resistance'), modes: [2], targets: [{ kind: 'card', id: bear }] } as Action);
+    s = drain(passBoth(passBoth(s)), 20);
+    expect(s.instances[bear]!.zone).toBe('battlefield');
+    expect(namesIn(s, 1, 'graveyard')).toContain('Test Blade');
+  });
+
+  it('harmonize may tap a creature that came in this turn', () => {
+    let s = table({ 0: ['Roamer\'s Routine'] }, { 0: ['Forest', 'Test Brute'] });
+    const brute = find(s, 0, 'battlefield', 'Test Brute');
+    s = { ...s, instances: { ...s.instances, [brute]: { ...s.instances[brute]!, enteredTurn: s.turn } } };
+    s = relocate(s, s.instances[find(s, 0, 'hand', 'Roamer\'s Routine')]!, 'graveyard', 0, 'top');
+    s = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'graveyard', 'Roamer\'s Routine'), flashback: true, targets: [] } as Action));
+    expect(s.instances[brute]!.tapped).toBe(true);
+    // The search asks; finding nothing is a legal answer (CR 701.19b), and the spell then finishes.
+    if (s.pendingDecision !== null) s = apply(s, { type: 'auto:decide', by: 0, cards: [] } as Action);
+    s = drain(s, 20);
+    expect(namesIn(s, 0, 'exile')).toContain('Roamer\'s Routine');
+  });
+
+  it('Funeral Charm: swampwalk against a defender with a Swamp, and the Bear gets through', () => {
+    let s = table({ 0: ['Funeral Charm'] }, { 0: ['Test Bear', 'Swamp'], 1: ['Swamp', 'Test Brute'] });
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Funeral Charm'), modes: [2], targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    s = advanceTo(s, 'declare-attackers');
+    s = passBoth(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: bear, defender: 1 }] }));
+    expect(refusal(s, { type: 'auto:block', by: 1, blocks: [{ blocker: find(s, 1, 'battlefield', 'Test Brute'), attacker: bear }] } as Action)).not.toBeNull();
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

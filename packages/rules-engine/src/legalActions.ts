@@ -1171,6 +1171,35 @@ export function tapToPayPlan(
 }
 
 /**
+ * The creature tapped for a harmonize cost (D1478, CR 702.180a), and the cost left after it.
+ *
+ * "You may tap a creature you control to reduce that cost by {X}, where X is its power": one
+ * creature, untapped, summoning sick or not (tapping it is neither attacking nor an ability's {T},
+ * CR 302.6), and only the generic part goes down (CR 702.180b). Chosen by the engine, as convoke's
+ * creatures are, so the offer and the payment agree: none when the mana is there without one; else
+ * the smallest power that makes the cost payable, a creature that makes mana last.
+ */
+export function harmonizePlan(
+  state: GameState, seat: SeatIndex, cost: ManaCost, sources: readonly ManaSourceEntry[],
+): { readonly tapped: readonly string[]; readonly cost: ManaCost } | null {
+  const pool = poolOf(state, seat);
+  if (canAfford(pool, cost, sources)) return { tapped: [], cost };
+  if (cost.generic <= 0) return null;
+  const makesMana = new Set(sources.map((source) => source.key));
+  const creatures = listAt(state, zoneKey(seat, 'battlefield'))
+    .map((id) => ({ id, inst: state.instances[id] }))
+    .filter((one): one is { id: string; inst: NonNullable<typeof one.inst> } => one.inst !== undefined && !one.inst.tapped)
+    .map(({ id, inst }) => ({ id, ch: characteristicsOf(state, inst) }))
+    .filter(({ ch }) => ch.isCreature && ch.power > 0)
+    .sort((a, b) => Number(makesMana.has(a.id)) - Number(makesMana.has(b.id)) || a.ch.power - b.ch.power);
+  for (const { id, ch } of creatures) {
+    const left: ManaCost = { ...cost, generic: Math.max(0, cost.generic - ch.power) };
+    if (canAfford(pool, left, sources.filter((source) => source.key !== id))) return { tapped: [id], cost: left };
+  }
+  return null;
+}
+
+/**
  * The cards a cost paid out of the graveyard would take, in the order it would take them.
  *
  * Escape and delve both say "exile cards from your graveyard" and neither says which, so the
@@ -2805,7 +2834,14 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
     */
     const tapRule: TapToPayRule | null = script?.convoke === true ? 'convoke'
       : script?.improvise === true ? 'improvise' : null;
-    const convoked = tapRule === null ? null : tapToPayPlan(state, seat, payable, sources, tapRule);
+    // Harmonize (D1478): its creature is planned the way convoke's are, for the graveyard casting only.
+    const harmonized = flashback && script?.flashback?.harmonize === true;
+    const convoked = harmonized ? harmonizePlan(state, seat, payable, sources)
+      : tapRule === null ? null : tapToPayPlan(state, seat, payable, sources, tapRule);
+    if (harmonized && convoked === null) {
+      why(id, 'not enough mana, counting every land you could tap and the creature you could tap to harmonize');
+      continue;
+    }
     if (tapRule !== null && convoked === null) {
       why(id, tapRule === 'convoke'
         ? 'not enough mana, counting every land you could tap and every creature you could convoke'

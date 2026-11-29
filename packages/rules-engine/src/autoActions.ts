@@ -55,7 +55,7 @@ import { AWAKEN_LAND, FORETELL_COST, MORPH_COST, isChoiceDecision, modeExtraCost
 import { BESTOW_TARGET, checkDivision, hasAnyLegalTargets, legalTargets, targetSeqsFor } from './targeting.js';
 import { markPactsBroken, pactLine, pactsBrokenBy } from './pacts.js';
 import {
-  abilityManaText, abilityProhibition, turnUpCostOf, attackTaxFor, tapManaEchoes, tapManaExtras, tapManaMultiplier, bouncePlan, castProhibition, escapeOf, flashGranted, costChangeFor, crewPlan, delvePlan, graveyardCostPlan, controlsACommander, spectacleRefusal, usesLeftThisTurn, pitchOptions, altCostOpen, landCostPlan, flashbackCostOf, abilityLifeCost, graveyardFodder, landDropsFor, landsFromGraveyardFor, landsFromTopFor, spellsFromTopFor, legalActions, manaSources, tapCostPlan, tapToPayPlan,
+  abilityManaText, abilityProhibition, turnUpCostOf, attackTaxFor, tapManaEchoes, tapManaExtras, tapManaMultiplier, bouncePlan, castProhibition, escapeOf, flashGranted, costChangeFor, crewPlan, delvePlan, harmonizePlan, graveyardCostPlan, controlsACommander, spectacleRefusal, usesLeftThisTurn, pitchOptions, altCostOpen, landCostPlan, flashbackCostOf, abilityLifeCost, graveyardFodder, landDropsFor, landsFromGraveyardFor, landsFromTopFor, spellsFromTopFor, legalActions, manaSources, tapCostPlan, tapToPayPlan,
   aftermathHalf, withCostChange, yardPermission, yardSlotFor, type TapToPayRule,
 } from './legalActions.js';
 import {
@@ -1112,6 +1112,18 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     }
     convoked = plan.tapped;
     // The plan's cost already carries the tax, so it must not be added a second time.
+    toPay = plan.cost;
+    taxToPay = 0;
+  }
+  // Harmonize (D1478): the creature `harmonizePlan` picks, tapped as convoke's are. See `flashback.harmonize`.
+  if (flashback && script?.flashback?.harmonize === true && !offered) {
+    const printed = parseManaCost(costText);
+    const taxed = surcharge > 0 ? { ...printed, generic: printed.generic + surcharge } : printed;
+    const plan = harmonizePlan(state, action.by, withCostChange(taxed, change), manaSources(state, action.by));
+    if (plan === null) {
+      throw new EngineError('RULE_NOT_APPLICABLE', `cannot pay for ${characteristics.name}, even tapping a creature to harmonize`);
+    }
+    convoked = plan.tapped;
     toPay = plan.cost;
     taxToPay = 0;
   }

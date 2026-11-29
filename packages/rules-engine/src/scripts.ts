@@ -12489,12 +12489,14 @@ export function keywordScriptFor(line: string, name: string): Partial<CardScript
     }
   }
   const alternative =
-    /^(flashback|madness|miracle|foretell|spectacle|surge|prowl|freerunning|buyback|dash|ninjutsu|commander ninjutsu)\s+((?:\{[^}]*\})+)$/i
+    /^(flashback|harmonize|madness|miracle|foretell|spectacle|surge|prowl|freerunning|buyback|dash|ninjutsu|commander ninjutsu)\s+((?:\{[^}]*\})+)$/i
       .exec(text);
   if (alternative !== null) {
     const mana = alternative[2]!;
     switch (alternative[1]!.toLowerCase()) {
       case 'flashback': return { flashback: { cost: mana } };
+      // Flashback with a creature tapped to pay for part of it (D1478). See `flashback.harmonize`.
+      case 'harmonize': return { flashback: { cost: mana, harmonize: true } };
       case 'madness': return { madness: { cost: mana } };
       case 'miracle': return { miracle: { cost: mana } };
       case 'foretell': return { foretell: { cost: mana } };
@@ -42173,12 +42175,15 @@ function entersWithFromLine(line: string, name: string): Partial<CardScript> | n
     return { entersWith: { ...fixed, if: holds } };
   }
   const matched = new RegExp(
-    `^${selfRef(name)} ${ENTERS} with (X|[\\w+/]+) ((?:first |double )?[\\w+/-]+) counters? on it$`,
+    `^${selfRef(name)} ${ENTERS}( tapped)? with (X|[\\w+/]+) ((?:first |double )?[\\w+/-]+) counters? on it$`,
     'i',
   ).exec(plain(line).trim().replace(/\.\s*$/, ''));
   if (matched === null) return null;
+  // And tapped as well (D1477): "Vivid Crag enters tapped with two charge counters on it" — the
+  // two replacements of one event (CR 614.1c), so both fields of the one line.
+  const tapped = matched[1] !== undefined;
 
-  const kind = matched[2]!.toLowerCase();
+  const kind = matched[3]!.toLowerCase();
   // And a keyword counter (D1032): "enters with a lifelink counter on it".
   /*
     And a counter that is the card's own (D1078): oil, wish, net, omen, gem, study — read by
@@ -42190,10 +42195,10 @@ function entersWithFromLine(line: string, name: string): Partial<CardScript> | n
   const ownCounter = /^[a-z]+$/.test(kind) && !RULES_COUNTERS.includes(kind);
   if (!SENTENCE_COUNTERS.includes(kind) && kind !== '-1/-1' && !isKeyword(kind) && !ownCounter) return null;
 
-  const printed = matched[1]!;
+  const printed = matched[2]!;
   const amount = printed.toLowerCase() === 'x' ? 'x' as const : countFrom(printed);
   if (amount === null) return null;
-  return { entersWith: { counter: kind, amount } };
+  return { entersWith: { counter: kind, amount }, ...(tapped ? { entersTapped: true } : {}) };
 }
 
 /**
