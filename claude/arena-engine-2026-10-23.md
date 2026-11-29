@@ -55101,3 +55101,72 @@ Checkpoint `claude/checkpoint-2026-11-29-d1469.md` written with this increment.
 The scripts, compile, pin, automation, playout and mana tests: 7360 of 7360 pass. Test typecheck clean.
 
 Coverage: 18,308 of 31,901 cards (+0 over D1468's 18,308), 41,782 of 59,871 lines (+0).
+
+## D1470 — speed: Start your engines! and Max speed
+
+Aetherdrift's speed is on 46 legal cards, and a Standard player meets it in every other deck. "Start
+your engines!" was a keyword this engine had no builder for, and "Max speed — …" a line nothing
+read. This builds the mechanic.
+
+**Speed** (CR 702.179). `Seat.speed`, 1 to 4, a player designation like the city's blessing: kept
+when the card that gave it is gone, and shown in the player view.
+- **It starts** at 1 for a player with no speed who controls a permanent with "Start your engines!",
+  face up and with its abilities. This is checked with the state-based actions, as ascend is
+  (`engineStarts`).
+- **It rises** by one when an opponent of the active player loses life during that player's turn:
+  once a turn, never above 4. Asked where life lost is recorded (`recordLifeLost`), so damage and
+  life loss alike count. With no teams, every other player is an opponent.
+- **A stated deviation:** by the rules the rise is a triggered ability, which could be responded to
+  or countered. Here it happens as the life is lost.
+
+**Max speed** (CR 702.178a): "Max speed — <ability>" is the ability, there only while its
+controller's speed is 4. It is read as a line of its own and scoped as D638 scopes a Class's levels:
+- an activated ability through `activateOnlyIf`;
+- a trigger through `condition`;
+- a static through a new `controller-max-speed` condition.
+"This creature has double strike" and "gets +1/+1 and has menace", statics about the card itself
+that no line reader takes without a condition, are read with the predicate threshold uses (D502).
+Speed never goes down, so asking a trigger's condition again as it resolves changes nothing.
+- **Refused:** a mana ability (Endrider Catalyzer's "{T}: Add {R}{R}"). The mana planner does not
+  ask an ability's condition, so it would make mana below max speed.
+
+Read whole now (23): Aether Syphon, Amonkhet Raceway, Avishkar Raceway, Burnout Bashtronaut,
+Deviant Skytech, Embalmed Ascendant, Endrider Spikespitter, Gastal Raider, Gastal Thrillseeker,
+Glitch Ghost Surveyor, Goblin Surveyor, Hour of Victory, Leonin Surveyor, Loxodon Surveyor, Mutant
+Surveyor, Nesting Bot, Perilous Snare, Risen Necroregent, Starting Column, Streaking Oilgorger,
+Swiftwing Assailant, Walking Sarcophagus, Zahur, Glory's Past. Compared before and after on the 49
+legal cards that print speed: 23 gained, none lost.
+
+**A pin turned round.** D1266's test held that "Max speed —" in front of an ability stays unread,
+because it is a keyword and not a label to strip. It now holds that the ability reads, with its
+restriction.
+
+`startYourEngines` is a new script field that no built-in deck plays, so it has an exemption in the
+mechanic-coverage test, naming the test that drives it.
+
+**Tests.** 10 engine tests:
+- The fixtures read whole.
+- Speed 1 with the card out, none without it.
+- Two shocks at an opponent on my turn: speed 2, not 3.
+- On the opponent's turn, my losing life raises nothing.
+- On my own turn, my losing life raises nothing.
+- At 4 it stays 4, and is kept when the card is returned to hand.
+- A max speed static: no double strike at 3, double strike at 4.
+- A max speed activated ability: offered only at 4.
+- A max speed mana ability stays unread.
+- A max speed trigger: at 4 my draw mills each opponent two, at 3 nothing.
+
+**Faults injected by hand:** 9, all caught, each restored from a snapshot.
+- Speed never starting (4 tests).
+- The once-a-turn limit removed.
+- The active player's own loss counted.
+- No cap at 4.
+- The max speed condition always true for a static.
+- Not asked for an activated ability.
+- Not asked for a trigger.
+- The self-static branch removed (2 tests).
+- A mana ability allowed.
+
+The scripts, compile, pin, automation, playout and mana tests: 7370 of 7370 pass. Test typecheck clean.
+
+Coverage: 18,330 of 31,901 cards (+22 over D1469's 18,308), 41,845 of 59,871 lines (+63).
