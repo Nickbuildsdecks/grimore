@@ -74164,3 +74164,166 @@ its controller 2 life, the opponent none.
 The scripts, compile, pin, automation, playout and mana tests: 7555 of 7555 pass. Test typecheck clean.
 
 Coverage: 18,596 of 31,901 cards (+18 over D1502's 18,578), 42,343 of 59,871 lines (+23).
+
+## D1507 — reanimation "under its owner's control"
+
+Kenrith, the Returned King's black ability: "{4}{B}: Put target creature card from a graveyard onto
+the battlefield under its owner's control." D676's reanimation reader took "under your control" or
+no words; "under its owner's control" left the line unread, and Kenrith with it. Kenrith is on the
+third Commander staples list.
+
+The card comes back under its owner's control, whoever activated the ability. A card of the
+caster's own returns to the caster.
+
+Read whole now: Bilbo, Unexpected Adventurer, Kenrith, the Returned King. Compared before and after
+on the 3 legal cards that print it: 2 gained, none lost. The third staples list moves to 329 of 355.
+
+**Tests.** 1 engine test: Kenrith's line reads whole; an opponent's creature card comes back under
+its owner, and mine under me.
+
+**A fault injected by hand,** caught and restored: the owner read as the ability's controller.
+
+The scripts, compile, pin, automation, playout and mana tests: 7574 of 7574 pass. Test typecheck clean.
+
+Coverage: measured once for D1507 to D1511, one commit, under the D1511 entry.
+
+## D1508 — "whenever one or more cards are put into your graveyard from your library"
+
+Sidisi, Brood Tyrant: "Whenever one or more creature cards are put into your graveyard from your
+library, create a 2/2 black Zombie creature token." There was no event for a card leaving a library
+for a graveyard. `died` is the battlefield's, `discards` the hand's, and the graveyard arrival
+events do not say where a card came from.
+
+The new trigger event is `milled`. `relocate` records each card that goes from a library to a
+graveyard on an automated table, in `GameState.milled`. `settle` then raises one event per
+library's owner for the whole batch, with the count and the card types in it, and clears the list.
+So three cards milled at once are one trigger, however many of them are creatures, as the rules
+say for "one or more" (CR 603.2c). The trigger hears only its controller's own library, and,
+when the line names "creature" or "land", only a batch that holds a card of that type.
+
+A card put there by any means counts: a mill, a surveil, a dredge, a self-mill cost. A card moved
+by hand on the tabletop is recorded the same way and is announced at the next automated action, as
+every other event list is.
+
+Read whole now: Sidisi, Brood Tyrant, Devourer of Memory. Compared before and after on the 7 legal
+cards that print the trigger: 2 gained, none lost. And the third staples list moves to 330 of 355. The other five have other lines that still
+refuse: Unshakable Tail, Hedge Shredder, Colossal Grave-Reaver, Polluted Cistern, Zimone the
+Calculating.
+
+**Tests.** 5 engine tests: the trigger and the mill read whole; two creature cards milled at once
+make one Zombie; three lands make none; the opponent's library milled makes none; a creature card
+discarded from the hand makes none.
+
+**Faults injected by hand,** each caught and restored:
+1. the library-to-graveyard move not recorded;
+2. the creature filter dropped;
+3. the controller check dropped, so an opponent's mill triggers;
+4. the list not cleared after it is announced, so the batch triggers twice;
+5. any move to a graveyard but a death recorded as a mill.
+
+The last one was first missed. The discard test moved the card by hand and never reached a settle;
+it now passes priority once, so the discard is announced, and the fault is caught.
+
+The scripts, compile, pin, automation, playout and mana tests: 7574 of 7574 pass. Test typecheck clean.
+
+Coverage: measured once for D1507 to D1511, one commit, under the D1511 entry.
+
+## D1509 — an attack tax in Phyrexian mana
+
+Norn's Annex: "Creatures can't attack you or planeswalkers you control unless their controller pays
+{W/P} for each of those creatures." D802's reader took {N} or {X}, both generic mana. The Annex's
+tax is a Phyrexian symbol per attacker, paid with {W} or with 2 life (CR 107.4f). It is on the
+third Commander staples list.
+
+`CardScript.attackTaxSymbol` names the symbol, and `attackTax` counts one per attacker.
+`attackTaxCostFor` builds the declaration's cost as mana text: the generic part first, then each
+symbol. The declaration pays that text through `payFrom`, which pays a Phyrexian symbol with mana
+when it can and with 2 life when it cannot, as it does for a Phyrexian spell. `attackTaxFor` still
+gives the total as a number, each symbol counted as one, so "attacks each combat if able" and the
+bot's choice of which attackers to keep work as before. The bot now checks the real cost, with the
+life it could pay, so with no lands it still attacks for 2 life a creature.
+
+Read whole now: Norn's Annex. Compared before and after on the 50 legal cards that print "can't
+attack you": 1 gained, none lost. The third staples list moves to 331 of 355.
+
+**Tests.** 6 engine tests: the Annex reads whole with its reminder; two attackers cost {W/P}{W/P},
+at the player and at a planeswalker; white mana pays it, two Plains tapped and no life; red mana
+does not, so it is 4 life; the bot attacks with both creatures and no lands, for 4 life; no Annex,
+no tax.
+
+**Faults injected by hand,** each caught and restored:
+1. the symbol ignored, so the tax is generic;
+2. the reader drops the symbol;
+3. the cost text drops the symbols;
+4. the declaration pays the old generic text;
+5. the bot checks the old generic cost with no life.
+
+The first full run of the suite failed one test: the mechanic-coverage test, because the new
+`attackTaxSymbol` field had no deck card behind it and no exemption. No pool deck plays the Annex,
+so it is exempt, with the test that drives it named, as D1508's `milled` is.
+
+The scripts, compile, pin, automation, playout and mana tests: 7574 of 7574 pass. Test typecheck clean.
+
+Coverage: measured once for D1507 to D1511, one commit, under the D1511 entry.
+
+## D1510 — Coalition Relic: the counters removed and the mana for them
+
+Coalition Relic: "At the beginning of your first main phase, remove all charge counters from
+Coalition Relic. Add one mana of any color for each charge counter removed this way." Each sentence
+read alone, but the second needs the first's count. Read apart, the second sentence counted counters
+that were already gone. It stayed unread, and the Relic with it. The Relic is on the third
+Commander staples list.
+
+`clausesOf` now holds the two sentences together, and `removeCountersEffect` reads them as one.
+The counters are counted as the trigger resolves, before they come off, and the controller names
+one colour for each. A Relic that has left the battlefield has no counters to remove, so it makes
+no mana. Up to five colours are asked, each only while there is a counter for it. Mana past the
+fifth is the fifth's colour, a stated limit, as with the five questions of D1466. The bot names
+the colour its hand needs most, the same pick as "one mana of any color", now shared as
+`colourByHandPips`.
+
+Read whole now: Coalition Relic. Compared before and after on the 843 legal cards that print "mana
+of any color", "mana in any combination" or "remove all": 1 gained, none lost. The third staples
+list moves to 332 of 355.
+
+**Tests.** 5 engine tests: the Relic reads whole; two counters ask two colours and make one mana of
+each, and the counters are gone; no counters ask nothing and make no mana; seven counters ask five
+and make the last colour three times; the opponent's main phase asks nothing and leaves the counter.
+
+**Faults injected by hand,** each caught and restored:
+1. the two sentences not held together;
+2. every question asked, whatever the counters;
+3. the counters left on;
+4. the sixth and seventh mana taken from questions that were never asked;
+5. the counters counted after they come off.
+
+The scripts, compile, pin, automation, playout and mana tests: 7574 of 7574 pass. Test typecheck clean.
+
+Coverage: measured once for D1507 to D1511, one commit, under the D1511 entry.
+
+## D1511 — Godo: "untap it and all Samurai you control"
+
+Godo, Bandit Warlord: "Whenever Godo attacks for the first time each turn, untap it and all Samurai
+you control. After this phase, there is an additional combat phase." Each half read on its own.
+"Untap it and all Samurai you control" as one object list did not, and Godo, on the third
+Commander staples list, with it.
+
+`clausesOf` now cuts it into two sentences: "untap it. Untap all Samurai you control". The first
+untaps the creature the event was about, and the second untaps the team by type, attacking or not.
+Godo is the only legal card that prints the shape, so the change reaches no other line.
+
+Read whole now: Godo, Bandit Warlord. The third staples list moves to 333 of 355.
+
+**Tests.** 2 engine tests: Godo reads whole. His first attack untaps him and a tapped Samurai that
+stayed home, but not an attacking Bear, and adds a combat. His attack in that second combat does
+not untap him.
+
+**Faults injected by hand:**
+1. the cut not made: caught.
+2. the team untap dropped: caught.
+3. the "untap it" dropped: not caught, and not a fault on this card. Godo is a Samurai, so the team
+   untap untaps him too.
+
+The scripts, compile, pin, automation, playout and mana tests: 7574 of 7574 pass. Test typecheck clean.
+
+Coverage: 18,603 of 31,901 cards (+7 over D1506's 18,596), 42,351 of 59,871 lines (+8).
