@@ -54408,3 +54408,53 @@ and the comment says why.
 The scripts, compile, pin, automation, playout and mana tests: 7268 of 7268 pass. Test typecheck clean.
 
 Coverage: 18,214 of 31,901 cards (+7 over D1454's 18,207), 41,635 of 59,891 lines (+9).
+
+## D1456 — Mikaeus, the Unhallowed, and Triskelion
+
+Mikaeus is on the third staples list, and Mikaeus with Triskelion is one of the best-known
+Commander combos. Two of its lines were unread.
+
+**"Other non-Human creatures you control get +1/+1 and have undying."** The team statics read
+"Zombie creatures" and "nontoken creatures", but not a creature type left out. The reader now takes
+"[other] non-<type> creatures [you control / your opponents control] get / have …", through D828's
+`notSubtypes` (Death Baron's). "Other" is read only with "you control", as for the other scopes.
+The type keeps its capital, so the match is case-sensitive except for the sentence's first word.
+
+**"Whenever a Human deals damage to you, destroy it."**
+- A new trigger prologue, "Whenever a(n) creature / <type> deals damage to you". It is the
+  deals-damage event with `toYou` and `fromCreatureOf`, the source's types.
+- The damage event now carries its source's live types and subtypes, as the combat events already
+  did.
+- A board watcher of that event now carries the source as its subject, as combat damage's do.
+- "Destroy it" is read for this one prologue: no clause reader takes the event's subject as "it".
+  So the line is read whole, and the effect destroys the creature that dealt the damage, if it is
+  still on the battlefield.
+
+Read whole now: Mikaeus, the Unhallowed, No Mercy, Dread.
+
+**Tests.** 8 engine tests:
+- The fixtures read whole.
+- The static: a non-Human of mine is 3/3. A Human, Mikaeus itself and an opponent's creature are
+  unchanged.
+- Undying from Mikaeus: the creature comes back once with a +1/+1 counter, as a 4/4, and not a
+  second time.
+- Mikaeus and Triskelion, three loops. Each time Triskelion spends its spare counters on the
+  opponent, then two on itself, dies, and comes back with four counters: three as it enters, one
+  for undying. This also plays D1440's last known information, which is how a granted undying
+  fires.
+- A Human that damages Mikaeus's controller is destroyed. A Goblin is not.
+- No Mercy's "a creature": any creature that damages its controller is destroyed.
+- "To you": a Human hitting the other player is not destroyed.
+
+**Faults injected by hand:** 7, all caught, each restored from a snapshot.
+- The static branch removed (4 tests).
+- The left-out type dropped.
+- "To you" not asked of the damage event.
+- The source's type not asked.
+- The any-creature list asked as a type list.
+- The source not carried as the subject.
+- The source's types not put on the event.
+
+The scripts, compile, pin, automation, playout and mana tests: 7275 of 7275 pass. Test typecheck clean.
+
+Coverage: 18,217 of 31,901 cards (+3 over D1455's 18,214), 41,640 of 59,891 lines (+5).
