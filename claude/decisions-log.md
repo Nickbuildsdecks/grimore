@@ -72113,3 +72113,62 @@ Depths tests play it from the hand.
 The scripts, compile, pin, automation, playout and mana tests: 7304 of 7304 pass. Test typecheck clean.
 
 Coverage: 18,236 of 31,901 cards (+12 over D1459's 18,224), 41,671 of 59,891 lines (+22).
+
+## D1461 — equip costs changed: Puresteel Paladin and the equip discounts
+
+Puresteel Paladin is on the third staples list: with three artifacts, every Equipment you control
+has equip {0}. Fourteen legal lines change what equip abilities cost, and none read.
+
+**`CardScript.equipCosts`.** Each change covers the equip abilities its controller activates. Two
+kinds:
+- **A reduction**, generic mana off: "Equip abilities you activate cost {1} less to activate"
+  (Bureau Headmaster, Fighter Class), "Equip costs you pay cost {1} less" (Auriok Steelshaper).
+  Narrowed by "of other Equipment" (Bladehold War-Whip: not its own), "that target ~" or "that target
+  this creature" (Fervent Champion, Dwarven Mauler, Helitrooper), and "that target enchanted
+  creature" (Strong Back).
+- **A second price**: "Equipment you control have equip {1}" (Astor), and Puresteel Paladin's
+  "equip {0} as long as you control three or more artifacts".
+
+**How the cost is worked out.** Asked wherever an ability's mana is asked (`abilityManaText`, D781),
+for an ability whose description starts "Equip":
+- the second price is taken when it is cheaper than the printed one;
+- then every reduction that covers it comes off the generic part, and they add.
+
+**A stated deviation.** "Have equip {1}" gives each Equipment another equip ability. It is read as a
+second price for each equip ability the Equipment prints, with the printed one's target rule. The two
+differ only for an Equipment whose printed equip is typed ("Equip legendary creature"), which this
+reading leaves typed.
+
+**A target-bound reduction.** Its target is known only once chosen:
+- The offer counts it, so an equip that is affordable onto the Mauler is offered.
+- The payment asks again with the target chosen, so onto any other creature it costs the full price.
+
+**A Class level.** Fighter Class's reduction holds from level 2, scoped as D638 scopes a Class's
+statics. Fighter Class itself still has an unread level 3 line.
+
+Read whole now: Puresteel Paladin, Bladehold War-Whip, Bureau Headmaster, Dwarven Mauler, Fervent
+Champion, Helitrooper.
+
+**Tests.** 6 engine tests:
+- The fixtures read whole.
+- Puresteel Paladin: with two artifacts the {3} equip is neither offered nor allowed; with three it
+  costs nothing.
+- "That target Test Mauler": {1} onto the Mauler with one land, refused onto a Bear.
+- "Of other Equipment": the Sword costs {2}, and the Whip's own {2} is not reduced.
+- Steelshaper's {1} less, and two reductions adding up.
+- A Class: refused at level 1, paid at level 2.
+
+**Faults injected by hand:** 6, all caught, each restored from a snapshot.
+- Metalcraft not asked.
+- The second price never taken.
+- The chosen target not passed to the payment.
+- "Of other Equipment" not asked.
+- The Class level not asked.
+- Steelshaper's line not read (2 tests).
+
+`equipCosts` accumulates across lines, as `costModifiers` does. No built-in deck plays one of these
+cards, so the field has an exemption in the mechanic-coverage test, naming the test that drives it.
+
+The scripts, compile, pin, automation, playout and mana tests: 7310 of 7310 pass. Test typecheck clean.
+
+Coverage: 18,242 of 31,901 cards (+6 over D1460's 18,236), 41,682 of 59,891 lines (+11).
