@@ -54957,3 +54957,69 @@ unchanged.
 The scripts, compile, pin, automation, playout and mana tests: 7343 of 7343 pass. Test typecheck clean.
 
 Coverage: 18,280 of 31,901 cards (+4 over D1465's 18,276), 41,734 of 59,871 lines (+9).
+
+## D1467 — soulbond's keywords and granted abilities; Deadeye Navigator; the self-blink
+
+Deadeye Navigator is on the third staples list, and it is a soulbond card: "As long as Deadeye
+Navigator is paired with another creature, each of those creatures has "{1}{U}: Exile this
+creature, then return it to the battlefield under your control."" The engine has played soulbond
+since the hand-written Wolfir Silverheart and Tandem Lookout: the pairing triggers, the pair scope,
+the breaking. But the compiler read only "each of those creatures gets +N/+N", three of the 24 legal
+soulbond lines.
+
+**Two more soulbond shapes**, read beside the pump in `soulbondShapeFor`:
+- **"Both creatures have <keywords>"**: Silverblade Paladin's double strike, Lightning Mauler's
+  haste, Elgaud Shieldmate's hexproof and nine more. The keywords are given to the pair.
+- **"Each of those creatures has "<ability>""**: the quoted line read as a line of its own, one
+  triggered or one activated ability, and granted to the pair by index. That is how Tandem Lookout's
+  hand-written script grants its draw. "This creature" in it is whichever creature holds it
+  (CR 113.6).
+
+**The self-blink.** "{3}{W}: Exile Flickering Spirit, then return it to the battlefield under its
+owner's control", and Deadeye's granted "Exile this creature, then return it …". The card is exiled
+and returned as a new object (CR 400.7): untapped, without its counters, and with its entry
+triggers.
+- **Not returned if it never reached exile.** A token has ceased to exist (CR 111.7). A commander
+  goes to the command zone instead (CR 903.9) and stays there.
+- **Read across the comma.** The clause splitter cuts the sentence at ", then", so the two halves
+  are joined again and tried first. Not a bare "it", which in a trigger may be another permanent.
+
+Read whole now (19): Deadeye Navigator, Silverblade Paladin, Tandem Lookout, Flickering Spirit,
+Aethergeode Miner, Doom Weaver, Elgaud Shieldmate, Galvanic Alchemist, Geist Trappers, Hanweir
+Lancer, Lightning Mauler, Nearheath Pilgrim, Nightshade Peddler, Pathbreaker Wurm, Spectral
+Gateguards, Stern Mentor, Stonewright, Thundering Mightmare, Wingcrafter.
+- Compared before and after on the 3,016 legal cards that print ", then", soulbond or "paired":
+  19 gained, none lost.
+- Breathkeeper Seraph, Diregraf Escort, Imperious Mindbreaker and Mirage Phalanx still have a
+  keyword line or a quoted ability no reader takes.
+
+**A pin turned round.** compile.test.ts held that Tandem Lookout's soulbond was refused, since no
+reader could build a granted trigger. It now holds the reading: `grants: [0]`, one granted trigger,
+nothing unread.
+
+**Tests.** 8 engine tests:
+- The fixtures read whole.
+- "Both creatures have double strike": the pair has it, and the survivor loses it when the Paladin
+  dies.
+- The compiled Paladin pairs with the Ogre by its own entry trigger.
+- **Deadeye Navigator and an entry-trigger creature.** The paired Drifter has the granted ability,
+  blinks itself, and draws two cards again.
+- A token blinked by the granted ability is gone.
+- A commander that blinks itself goes to the command zone and stays there.
+- A granted trigger: the paired 3/3 dies and its controller draws three.
+- The self-blink: the Spirit returns untapped and without its two +1/+1 counters.
+
+**Faults injected by hand:** 7, of which 6 caught, each restored from a snapshot.
+- Soulbond keywords not read (3 tests).
+- A granted activated ability refused (2 tests).
+- A granted trigger refused (2 tests).
+- The self-blink never returning the card (2 tests).
+- The two halves not joined (3 tests).
+- The not-in-exile guard removed: caught by the commander test, after the token test alone did not
+  catch it (a token that ceased to exist cannot be put anywhere).
+- **Not caught:** the self-blink tried as a single clause as well. No path hands it the whole
+  sentence, so that call was taken out.
+
+The scripts, compile, pin, automation, playout and mana tests: 7351 of 7351 pass. Test typecheck clean.
+
+Coverage: 18,299 of 31,901 cards (+19 over D1466's 18,280), 41,770 of 59,871 lines (+36).
