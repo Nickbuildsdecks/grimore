@@ -73885,3 +73885,149 @@ the two guards is the other's cover.
 The scripts, compile, pin, automation, playout and mana tests: 7523 of 7523 pass. Test typecheck clean.
 
 Coverage: 18,545 of 31,901 cards (+25 over D1496's 18,520), 42,275 of 59,871 lines (+87).
+
+## D1499 — flash for {2} more
+
+"You may cast ~ as though it had flash if you pay {2} more to cast it." Rout, Harbinger of the
+Tides, Mystical Tether, Ghitu Fire, Saproling Symbiosis, Oakshade Stalker, Twilight's Call,
+Breaking Wave, Asinine Antics. D1408's conditional flash ("… if you control a Faerie") took the
+line and refused it, since "you pay {2} more to cast it" is no condition.
+
+**The rule** (`CardScript.flashForCost`): a permission to cast at instant speed, with an additional
+cost (CR 601.2f) added only when nothing else would allow the cast at that moment.
+- At sorcery speed, the card costs what it costs.
+- With flash from elsewhere (Leyline of Anticipation, its own keyword), it costs what it costs.
+- Otherwise the premium is added: in the offer, so a cast is offered only when the whole is
+  payable, and at the cast, with the same rule asked again.
+- On the printed cost only. A flashback or other replacement cost of these cards gets no premium,
+  in the offer and the cast alike.
+
+**The reader**, for permanents (beside D1408's) and for spells (the spell compiler's own lines).
+
+Read whole now: Ghitu Fire, Harbinger of the Tides, Mystical Tether, Oakshade Stalker, Rout,
+Saproling Symbiosis. Compared before and after on the 45 legal cards that print "as though it had
+flash": 6 gained, none lost. Twilight's Call, Breaking Wave and Asinine Antics have this line read
+now, but other lines of theirs are not.
+
+`flashForCost` is a new script field that no built-in deck plays, so it has an exemption in the
+mechanic-coverage test, naming the test that drives it.
+
+**Tests.** 6 engine tests:
+- The fixtures read whole.
+- At sorcery speed: the printed cost, one land.
+- On the opponent's turn: offered for three lands, and not offered with two.
+- Cast on the opponent's turn, it costs all three lands.
+- A creature the same: in the opponent's upkeep, three lands for a one-drop.
+- Cast on the opponent's turn with two lands is refused.
+
+**Faults injected by hand:** 5, all caught, each restored from a snapshot.
+- The offer without the premium (2 tests).
+- The cast without the premium (3 tests).
+- The premium charged at sorcery speed too.
+- The permission not giving instant speed (2 tests).
+- The spell compiler's reader removed (4 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 7540 of 7540 pass. Test typecheck clean.
+
+Coverage: measured once for D1499 to D1502, one commit, under the D1502 entry.
+
+## D1500 — "When enchanted creature is dealt damage, destroy it"
+
+Frozen Solid, Mire Blight, Mortal Wound, Hot Soup's "Whenever equipped creature is dealt damage,
+destroy it". The trigger was read (D994, D1186), and so was "destroy enchanted creature", but
+"destroy it" was not: in a trigger about the Aura's or Equipment's host, nothing said what "it"
+was.
+
+**The reading.** When every event of the trigger is about the attached creature, "destroy it",
+"exile it", "tap it" or "untap it" is read as the same verb on "enchanted creature" (or "equipped
+creature"), which the attachment readers know. Only those verbs, which take the pronoun as their
+whole object. On a creature's own trigger ("Whenever ~ is dealt damage, destroy it"), "it" is
+not rewritten.
+
+Read whole now: Frozen Solid, Hot Soup, Mire Blight, Mortal Wound. Compared before and after on the
+99 legal cards that print the trigger or one of the four verbs on "it": 4 gained, none lost.
+Cracked Skull and Sporogenic Infection have this line read now, but their entering lines are not.
+
+**Tests.** 3 engine tests:
+- The fixtures read whole.
+- One damage to the enchanted 4/4 destroys it; the other 4/4, hit the same way, lives; the Aura
+  goes to the graveyard with its host.
+- On a creature's own trigger, "destroy it" is not read as an attachment's host.
+
+**Faults injected by hand:** 2, both caught, each restored from a snapshot.
+- The rewrite never applied (2 tests).
+- The rewrite applied to every trigger, not only the attached ones.
+
+The scripts, compile, pin, automation, playout and mana tests: 7540 of 7540 pass. Test typecheck clean.
+
+Coverage: measured once for D1499 to D1502, one commit, under the D1502 entry.
+
+## D1501 — "the first / second spell you cast each turn costs less"
+
+"The second spell you cast each turn costs {1} less to cast" (Highspire Bell-Ringer, Raging Battle
+Mouse, Uthros Psionicist, Alisaie's Dualcast, Monk Class). "The first creature spell you cast each
+turn costs {2} less" (Shadow in the Warp, Conduit of Ruin). "The first instant or sorcery spell you
+cast each turn costs {3} less" (Melek, Reforged Researcher).
+
+**The reading** (D940's `costModifiers`): a generic reduction for the controller's spells of that
+kind, while the caster has cast none (first) or one (second) of that kind this turn. The count is
+the turn's own (D1114's per-kind tallies), taken before this spell is counted: a spell is counted
+as it goes on the stack with its costs paid (`countCast`). Only the kinds the turn keeps a count
+of: any spell, creature, noncreature, instant or sorcery. "First artifact spell", "first legendary
+creature spell" and "first kicked spell" stay unread.
+
+Read whole now: Alisaie Leveilleur, Highspire Bell-Ringer, Melek, Reforged Researcher, Raging
+Battle Mouse, Shadow in the Warp, Uthros Psionicist. Compared before and after on the 25 legal
+cards that print "the first / second … spell you cast each turn": 6 gained, none lost (Monk Class
+and Conduit of Ruin have other lines unread).
+
+**Tests.** 5 engine tests:
+- The fixtures read whole.
+- The second spell costs {1} less: one land pays for two {1} spells, not three.
+- The first creature spell costs {2} less: a {2} creature for nothing, the second at full price.
+- A noncreature spell first neither uses up the creature discount nor gets it.
+- Only for its controller: on the opponent's turn, their second spell pays full; with the card on
+  their side, it does not.
+
+**Faults injected by hand:** 4, all caught, each restored from a snapshot.
+- "First" read as "second" (2 tests).
+- The kind ignored. Caught once the test asked whether an instant gets the creature discount.
+- Every player's spells reduced.
+- The per-kind count read as the total.
+
+The scripts, compile, pin, automation, playout and mana tests: 7540 of 7540 pass. Test typecheck clean.
+
+Coverage: measured once for D1499 to D1502, one commit, under the D1502 entry.
+
+## D1502 — "target land becomes the basic land type of your choice until end of turn"
+
+Dream Thrush, Reef Shaman, Jinx, Mystic Compass, Grixis Illusionist's "target land you control";
+and a named type, "Target land becomes an Island until end of turn" (Floodchaser, Dreamwinder,
+Tidal Warrior, Zombie Trailblazer's Swamp).
+
+**The reading.** Layer 4: the land's land types are replaced by the one chosen (`setLandTypes`,
+CR 305.7, as Blood Moon's are since D1246). A basic land type carries its mana ability, so the
+land taps for that colour and only that until the turn ends. "Of your choice" is a question as the
+spell or ability resolves, with the five basic types. A named type asks nothing. Navigator's
+Compass's "… in addition to its other types" is a different effect and stays unread.
+
+Read whole now (18): Dream Thrush, Dreamwinder, Floodchaser, Grixis Illusionist, Jinx, Kavu
+Recluse, Moonbow Illusionist, Mystic Compass, Pixie Illusionist, Reef Shaman, Sea Snidd,
+Shimmering Mirage, Slimy Kavu, Streambed Aquitects, Tidal Warrior, Tideshaper Mystic, Unstable
+Frontier, Zombie Trailblazer. Compared before and after on the 27 legal cards that print a land
+becoming a basic land type: 18 gained, none lost.
+
+**Tests.** 3 engine tests:
+- The fixtures read whole.
+- A Forest made an Island taps for blue until the turn ends, then is a Forest again; the question
+  offers the five basic types.
+- A named type asks nothing: an Island made a Forest, and blue is gone.
+
+**Faults injected by hand:** 3, all caught, each restored from a snapshot.
+- The type added instead of replacing (2 tests).
+- The choice ignored.
+- A named type asked about anyway.
+
+The scripts, compile, pin, automation, playout and mana tests: 7540 of 7540 pass. Test typecheck clean.
+
+Coverage: 18,578 of 31,901 cards (+33 over D1498's 18,545), 42,320 of 59,871 lines (+45).
