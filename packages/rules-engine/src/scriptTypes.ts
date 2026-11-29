@@ -3360,6 +3360,12 @@ export interface ModeDef {
    * half that was fine.
    */
   readonly preventsDamage?: boolean;
+  /**
+   * See `CardScript.protectsACreature` (D1474). On the mode for the same reason again: Collective
+   * Resistance's first two modes destroy an artifact and an enchantment, and holding the spell for
+   * a threat to a creature would hold those too. The bot reads it off the modes it chose.
+   */
+  readonly protectsACreature?: boolean;
 }
 
 /**
@@ -3390,6 +3396,18 @@ export interface ModalDef {
    * cast, which is when `modeCombinations` is asked with the state.
    */
   readonly maxWithCommander?: number;
+  /**
+   * The same shape with another condition (D1474): "Choose one. If you control a Wizard as you cast
+   * this spell, you may choose two instead" (Flame of Anor), "If you descended this turn, you may
+   * choose both instead" (Molten Collapse). `max` while `when` holds for the caster as the modes are
+   * chosen (CR 601.2b); `must` where the card says "choose both instead" without "you may", so the
+   * smaller choices are not offered then.
+   */
+  readonly moreModesIf?: {
+    readonly max: number;
+    readonly when: (state: GameState, seat: SeatIndex) => boolean;
+    readonly must?: boolean;
+  };
   /**
    * "Entwine {2} (Choose both if you pay the entwine cost.)" (D675, CR 702.42): paid as the card's
    * `kicker` (so the cast charges it), and a kicked cast takes every mode and nothing else.

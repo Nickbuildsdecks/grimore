@@ -44678,6 +44678,39 @@ function modalScriptFor(lines: readonly string[], name: string): { modal: ModalD
     if (rest.modal.modes.some((mode) => mode.beforeDecisions !== undefined)) return null;
     return { modal: { modes: rest.modal.modes, min: picks, max: picks, repeats: true } };
   }
+  /*
+    The Will cycle's shape with another condition (D1474): "Choose one. If you control a Wizard as
+    you cast this spell, you may choose two instead." The condition is a static's, read by
+    `staticCondition` and asked as the modes are chosen. Without "you may" the larger choice is
+    the only one then ("If you have max speed, choose both instead"). A condition about how the
+    spell was cast (kicked, teamwork, an additional cost) is not a static's and stays unread.
+  */
+  const conditional = willHeader || header !== null || repeated !== null ? null
+    : /^choose one\. if (.+?)(?: as you cast this spell)?, (you may )?choose (both|two)(?: instead)?\.?$/i
+      .exec(plain(lines[0]!).replace(/\([^)]*\)/g, '').trim());
+  if (conditional !== null) {
+    const printedCondition = conditional[1]!.trim();
+    const holds = /^you have max speed$/i.test(printedCondition)
+      ? ((c: EffectContext) => conditionHolds(c.state, { kind: 'controller-max-speed' }, c.controller, c.source))
+      : interveningConditionFor(printedCondition, name);
+    if (holds === null) return null;
+    const rest = modalScriptFor(['Choose one —', ...lines.slice(1)], name);
+    if (rest === null || rest.kicker !== undefined || rest.modal.modes.length < 2) return null;
+    // More than one mode may resolve: the same refusal as any header that chooses more than one (D955).
+    if (rest.modal.modes.some((mode) => mode.beforeDecisions !== undefined)) return null;
+    return {
+      modal: {
+        modes: rest.modal.modes,
+        moreModesIf: {
+          max: 2,
+          // Asked of the caster before the spell has a place on the stack, so with no source: the
+          // conditions read here are about the caster ("you control", "you descended").
+          when: (state, seat) => holds({ state, controller: seat, source: '', targets: [] } as unknown as EffectContext),
+          ...(conditional[2] === undefined ? { must: true } : {}),
+        },
+      },
+    };
+  }
   if (header === null) return null;
 
   const modes: ModeDef[] = [];
@@ -44722,6 +44755,9 @@ function modalScriptFor(lines: readonly string[], name: string): { modal: ModalD
       the bot undervalue it. A play-quality gap, not a rules one; the mana is made exactly.
     */
     delete flags['makesMana'];
+    // And `protectsACreature` (D1474), kept on the mode: see `ModeDef.protectsACreature`.
+    const protects = flags['protectsACreature'] === true;
+    delete flags['protectsACreature'];
     if (Object.keys(flags).length > 0) return null;
     /*
       A mode's first half, before its question (D955) — "~ deals 2 damage to target creature.
@@ -44738,6 +44774,7 @@ function modalScriptFor(lines: readonly string[], name: string): { modal: ModalD
       effect: read.effect,
       ...(expires ? { expiresAtEndOfTurn: true } : {}),
       ...(prevents ? { preventsDamage: true } : {}),
+      ...(protects ? { protectsACreature: true } : {}),
     });
   }
   // See the note at `modes.push`: a first half before a question only where one mode is chosen.

@@ -5951,9 +5951,13 @@ export function modeCombinations(
   // The Will cycle (D668): more modes while the caster controls a commander on the battlefield.
   const commanded = modal.maxWithCommander !== undefined && state !== undefined && seat !== undefined
     && Object.values(state.instances).some((inst) => inst.isCommander && inst.zone === 'battlefield' && inst.zoneSeat === seat);
+  // And any other condition on the caster (D1474), asked the same way.
+  const more = modal.moreModesIf !== undefined && state !== undefined && seat !== undefined
+    && modal.moreModesIf.when(state, seat);
   // Capped by the modes there are, unless a mode may be picked again (D1275).
-  const max = Math.min(commanded ? modal.maxWithCommander! : modal.max ?? 1, modal.repeats === true ? Infinity : total);
-  const min = Math.min(Math.max(modal.min ?? 1, 1), max);
+  const max = Math.min(more ? modal.moreModesIf!.max : commanded ? modal.maxWithCommander! : modal.max ?? 1,
+    modal.repeats === true ? Infinity : total);
+  const min = Math.min(Math.max(more && modal.moreModesIf!.must === true ? max : modal.min ?? 1, 1), max);
   const out: number[][] = [];
   const walk = (start: number, picked: number[]): void => {
     if (picked.length >= min) out.push([...picked]);

@@ -57471,6 +57471,90 @@ describe('escalate: a cost for each mode beyond the first (D1473)', () => {
   });
 });
 
+describe('modal spells: a protective mode, and more modes on a condition (D1474)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const RESIST = row('Test Resistance', 'Instant', 'Choose one or more —\n• Destroy target artifact.\n• Destroy target enchantment.\n• Target creature gains hexproof and indestructible until end of turn.', { mana_cost: '{G}', cmc: 1, colors: ['G'] });
+  const CHARM = row('Test Charm', 'Instant', 'Choose one —\n• Test Charm deals 4 damage to target player or planeswalker.\n• Permanents you control gain indestructible until end of turn.\n• Target creature gains double strike until end of turn.', { mana_cost: '{R}', cmc: 1, colors: ['R'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [RESIST, CHARM, BEAR];
+  const deck = customDeck({ id: 'd1474', name: 'Protective modes', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 27 }, { name: 'Mountain', count: 27 }], data: ROWS as never[] });
+  const board = (): GameState => advanceTo(arena({
+    decks: { 0: 'd1474', 1: 'd1474' }, deckSpecs: { d1474: deck.deck }, hands: { 0: ['Test Resistance', 'Test Charm'] },
+    battlefield: { 0: ['Test Bear', 'Forest', 'Mountain'], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+
+  it('reads whole, with the hint on the protective mode only', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const read = compileCard(RESIST as never) as unknown as { script: { protectsACreature?: boolean; modal: { modes: Record<string, unknown>[] } } };
+    expect(read.script.modal.modes).toHaveLength(3);
+    expect(read.script.protectsACreature).toBeUndefined();
+    expect(read.script.modal.modes.map((mode) => mode['protectsACreature'] === true)).toEqual([false, false, true]);
+  });
+
+  it('the protective mode gives the Bear hexproof and indestructible until end of turn', () => {
+    const s0 = board();
+    const bear = find(s0, 0, 'battlefield', 'Test Bear');
+    const s = drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Resistance'), modes: [2], targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    const ch = characteristicsOf(s, s.instances[bear]!);
+    expect(ch.keywords.has('hexproof')).toBe(true);
+    expect(ch.keywords.has('indestructible')).toBe(true);
+    const later = nextTurn(s);
+    const after = characteristicsOf(later, later.instances[bear]!);
+    expect(after.keywords.has('hexproof')).toBe(false);
+  });
+
+  it('a mass indestructible mode covers my permanents', () => {
+    const s0 = board();
+    const s = drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Charm'), modes: [1], targets: [] } as Action)), 20);
+    for (const id of ids(s, 0, 'battlefield')) {
+      expect(characteristicsOf(s, s.instances[id]!).keywords.has('indestructible'), s.instances[id]!.defKey).toBe(true);
+    }
+  });
+
+  const FLAME = row('Test Flame', 'Instant', 'Choose one. If you control a Wizard as you cast this spell, you may choose two instead.\n• Target player draws two cards.\n• Destroy target artifact.\n• Test Flame deals 5 damage to target creature.', { mana_cost: '{R}', cmc: 1, colors: ['R'] });
+  const SURE = row('Test Surge', 'Instant', 'Choose one. If you control a Wizard as you cast this spell, choose both instead.\n• Target player draws two cards.\n• Target player gains 3 life.', { mana_cost: '{R}', cmc: 1, colors: ['R'] });
+  const WIZARD = row('Test Wizard', 'Creature — Human Wizard', '', { colors: ['U'], power: '1', toughness: '1' });
+  const RELIC = row('Test Relic', 'Artifact', '');
+  const ROWS2 = [FLAME, SURE, WIZARD, RELIC, BEAR];
+  const deck2 = customDeck({ id: 'd1474b', name: 'Conditional modes', entries: [...ROWS2.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 51 }], data: ROWS2 as never[] });
+  const wizardBoard = (wizard: boolean): GameState => advanceTo(arena({
+    decks: { 0: 'd1474b', 1: 'd1474b' }, deckSpecs: { d1474b: deck2.deck }, hands: { 0: ['Test Flame', 'Test Surge'] },
+    battlefield: { 0: [...(wizard ? ['Test Wizard'] : []), 'Mountain'], 1: ['Test Relic', 'Test Bear'] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const offered = (s: GameState, name: string) => legalActions(s, 0 as SeatIndex).plays
+    .filter((p) => p.kind === 'cast' && p.name === name).map((p) => (p.modes ?? []).join('+')).sort();
+
+  it('the conditional headers read whole', () => {
+    expect(deck2.unknown).toEqual([]);
+    for (const r of ROWS2) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('without a Wizard: one mode at a time', () => {
+    expect(offered(wizardBoard(false), 'Test Flame')).toEqual(['0', '1', '2']);
+  });
+
+  it('with a Wizard: one or two modes, and two resolve', () => {
+    const s0 = wizardBoard(true);
+    expect(offered(s0, 'Test Flame')).toEqual(['0', '0+1', '0+2', '1', '1+2', '2']);
+    const bear = { kind: 'card', id: find(s0, 1, 'battlefield', 'Test Bear') };
+    const hand = ids(s0, 0, 'hand').length;
+    const s = drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Flame'), modes: [0, 2], targets: [{ kind: 'player', seat: 0 }, bear] } as Action)), 20);
+    expect(ids(s, 0, 'hand').length).toBe(hand - 1 + 2);
+    expect(ids(s, 1, 'graveyard').map((id) => nameOf(s, id))).toContain('Test Bear');
+  });
+
+  it('"choose both instead": with a Wizard only both are offered', () => {
+    expect(offered(wizardBoard(false), 'Test Surge')).toEqual(['0', '1']);
+    expect(offered(wizardBoard(true), 'Test Surge')).toEqual(['0+1']);
+  });
+
+  it('a condition on how the spell was cast stays unread', () => {
+    const read = compileCard(row('Test Inscription', 'Sorcery', 'Kicker {2}\nChoose one. If this spell was kicked, choose any number instead.\n• Target player draws two cards.\n• Target player gains 3 life.') as never);
+    expect(read.ok && read.unread.length).toBeGreaterThan(0);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

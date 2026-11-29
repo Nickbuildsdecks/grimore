@@ -389,3 +389,4 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1470 pushed in 718b73e. D1471 bargain on the kicker's machinery; sacrifice kind artifact-enchantment-or-token.
 - D1471 pushed in 28c5da3. D1472 spree: each mode chosen adds its cost (ModalDef.modeCosts), offered and paid.
 - D1472 pushed in 5881a2d. D1473 escalate (ModalDef.escalate, modeExtraCost); a target may repeat across modes, CR 601.2c.
+- D1473 pushed in 9c89142. D1474 modal spells: a protective mode's bot hint dropped; ModalDef.moreModesIf for "Choose one. If <condition>, you may choose both".

@@ -5011,7 +5011,12 @@ function sweepTakesMoreThanItGives(state: GameState, seat: SeatIndex): boolean {
 function castsAProtection(state: GameState, action: Action): boolean {
   if (action.type !== 'auto:cast') return false;
   const name = state.cardDefs[state.instances[action.card]?.defKey ?? '']?.name;
-  return name !== undefined && playedScript(state, action.card)?.protectsACreature === true;
+  if (name === undefined) return false;
+  const script = playedScript(state, action.card);
+  if (script?.protectsACreature === true) return true;
+  // A modal spell (D1474): a protection when every mode chosen is one.
+  const chosen = modesOf(script, action.modes);
+  return chosen.length > 0 && chosen.every((mode) => mode.protectsACreature === true);
 }
 
 /**

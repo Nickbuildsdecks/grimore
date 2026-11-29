@@ -2751,13 +2751,14 @@ describe('compileCard, against the cards a person wrote by hand', () => {
       expect(field(charm.script, 'removesACreature')).toBeUndefined();
     });
 
-    it('refuses a mode whose hint the shape cannot hold and nothing else enforces', () => {
+    it('keeps a protection hint on the mode that prints it', () => {
       /*
         The other half of the rule above. "Gets +0/+3 and gains hexproof" reads as a protection
         trick — `protectsACreature`, hold this until something threatens one of your creatures —
         and that is advice about *timing*, which no mode combination enforces the way a mandatory
-        target does. `ModeDef` cannot carry it, so the card is refused rather than shipped with the
-        hint quietly gone.
+        target does. This card was refused while `ModeDef` could not carry the hint, rather than
+        shipped with it quietly gone. Since D1474 the mode carries it, and the bot reads it off the
+        modes it chose: the life mode alone is not held.
       */
       const trick = synthetic(
         'Choose one —\n• Target creature gets +0/+3 and gains hexproof until end of turn.'
@@ -2765,8 +2766,9 @@ describe('compileCard, against the cards a person wrote by hand', () => {
       );
       expect(trick.ok).toBe(true);
       if (!trick.ok) return;
-      expect(trick.script).toBeUndefined();
-      expect(trick.unread).toHaveLength(3);
+      expect(trick.unread).toEqual([]);
+      const modes = (trick.script as unknown as { modal: { modes: { protectsACreature?: boolean }[] } }).modal.modes;
+      expect(modes.map((mode) => mode.protectsACreature === true)).toEqual([true, false]);
     });
   });
   describe('the drain and the edict, against the cards that print them', () => {
