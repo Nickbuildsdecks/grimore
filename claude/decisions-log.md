@@ -73790,3 +73790,98 @@ the test that drives it.
 The scripts, compile, pin, automation, playout and mana tests: 7509 of 7509 pass. Test typecheck clean.
 
 Coverage: 18,520 of 31,901 cards (+20 over D1493's 18,500), 42,188 of 59,871 lines (+23).
+
+## D1497 — "Cast this spell only …": a card's own limit on casting
+
+"Cast this spell only during combat before blockers are declared" (Panic), "… during the declare
+attackers step and only if you've been attacked this step" (14 lines, the ambush instants), "…
+only if you've cast another spell this turn" (Hewed Stone Retainers), "… during an opponent's
+upkeep" (Festival). 65 legal lines print one, and none were read: there was no reader for the
+family at all.
+
+**The limit** (`CardScript.castOnlyIf`): the card's own restriction on casting (CR 601.3). It is
+asked where the cast is offered (`legalActions`) and where it is made (`castSpell`), for every way
+of casting the card, an offered cast (cascade) included. A refusal names the printed limit.
+
+**The reader** (`castOnlyFromLine`), for creatures and spells both. The limit is one or more parts
+joined by "and" or "and only", and every part must hold:
+- **A step or phase:** during combat; before or after blockers are declared; the declare attackers
+  or declare blockers step; before the combat damage step; after combat; your end step; an
+  opponent's upkeep; before attackers are declared; after their upkeep step.
+- **Whose turn:** yours, an opponent's.
+- **A fact:** "if you've been attacked this step" (a creature attacking you, not your
+  planeswalker); "if you've cast another spell this turn"; or any condition the trigger
+  conditions read ("if you control two or more Vampires").
+
+Anything else leaves the line unread, and the card with it: a spell that could be cast when its
+card says it cannot is worse than one that is not offered. Still unread (6 lines): "before blockers
+are declared" alone, "another green spell", "dealt damage this turn by a red instant or sorcery
+spell", "fewer creatures than each opponent", a named permanent's absence, and "an opponent cast a
+creature spell this turn".
+
+Read whole now (26): Aleatory, Assassin's Blade, Blood Frenzy, Champion's Victory, Command of
+Unsummoning, Confront the Assault, Defiant Stand, Eightfold Maze, Feast of Blood, Festival, Gorilla
+War Cry, Grim Wanderer, Hewed Stone Retainers, Illusory Angel, Just Fate, Necrologia, Panic, Rally
+the Troops, Remove, Reset, Scorching Winds, Skyshroud Condor, Teleport, Treetop Defense, Twice Upon
+a Time, Warrior's Stand. Compared before and after on the 67 legal cards that print "Cast this spell
+only": 26 gained, none lost.
+
+**Pins moved.** D487's compile test held that "Cast this spell only if you control two or more
+Vampires" and "… only during the declare attackers step" refuse the whole spell, since dropping
+the line would let it be cast when the card forbids it. Both now read, with the limit kept on the
+card. The refusal is pinned instead on two limits that still do not read: "another green spell"
+and "before blockers are declared".
+
+`castOnlyIf` is a new script field that no built-in deck plays, so it has an exemption in the
+mechanic-coverage test, naming the test that drives it.
+
+**Tests.** 6 engine tests:
+- The fixtures read whole. "Before blockers are declared" alone stays unread.
+- During combat before blockers: not in the main phase, yes in the declare attackers step, refused
+  after blockers.
+- "If you've been attacked this step", at a three-player table: the player attacked, not the one
+  beside them.
+- "If you've cast another spell this turn": the creature only after a first spell.
+- "During an opponent's upkeep": never on my own turn, and refused when cast.
+- A condition on the board: two Vampires, not one.
+
+**Faults injected by hand:** 7, all caught, each restored from a snapshot.
+- The offer not asking (5 tests).
+- The cast not asking (2 tests).
+- Any attack counted as an attack on you.
+- "Another spell" true with none cast.
+- The reader missing from the spell compiler (5 tests).
+- A condition on the board always true.
+- "Before blockers" read as all of combat.
+
+The scripts, compile, pin, automation, playout and mana tests: 7523 of 7523 pass. Test typecheck clean.
+
+Coverage: measured once for D1497 and D1498, one commit, under the D1498 entry.
+
+## D1498 — rulings across D1489 to D1497
+
+Interactions between this stretch's mechanics and the older ones, played through as the rules
+have them. All of them held; no engine change.
+
+- **Doubling Season and a Myojin.** "Enters with a divinity counter" is a counter put on the
+  permanent, so the Season doubles it (CR 614.1c): two counters. One removed for the ability leaves
+  one, and the Myojin is still indestructible.
+- **Ali from Cairo and infect.** The floor is on life, and infect deals its damage as poison
+  (CR 702.90b). A player at nine poison with Ali on the battlefield still takes the tenth and loses.
+- **Ali from Cairo and Final Fortune.** The loss at the end of the extra turn is not damage, so the
+  floor does not stop it (CR 104.3a).
+- **Phantom Whelp that dies in combat.** Blocked by a 3/3, it dies, and the delayed return at end of
+  combat finds a new object in the graveyard (CR 400.7). It stays there.
+- **Oust on a token.** The token goes to the library and ceases to exist (CR 111.7, 704.5d), and
+  the library is as long as it was.
+
+**Tests.** 6 engine tests: the fixtures read whole, and the five above.
+
+**A fault injected by hand,** to show the batch bites: the delayed ability's object pin removed,
+so it acts on whatever has the id now. The Whelp ruling caught it. D1494's own test of a card
+exiled from the graveyard did not, because the return's zone check refuses exile anyway. Each of
+the two guards is the other's cover.
+
+The scripts, compile, pin, automation, playout and mana tests: 7523 of 7523 pass. Test typecheck clean.
+
+Coverage: 18,545 of 31,901 cards (+25 over D1496's 18,520), 42,275 of 59,871 lines (+87).
