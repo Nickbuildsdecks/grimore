@@ -73275,3 +73275,97 @@ The Mine tests pin the reader that already worked beside the new one, as one fam
 The scripts, compile, pin, automation, playout and mana tests: 7450 of 7450 pass (the finisher's gate). Test typecheck clean.
 
 Coverage: 18,443 of 31,901 cards (+24 over D1482's 18,419), 42,081 of 59,871 lines (+34).
+
+## D1486 — "can't be blocked as long as defending player controls …"
+
+"Neurok Spy can't be blocked as long as defending player controls an artifact." Landwalk's question
+(CR 702.14) with any permanent: the answer is on the defending player's battlefield, asked as blocks
+are declared. Landwalk was the only evasion read there, and only for land subtypes.
+
+**The rule** (`ContinuousEffect.evadesWhileDefender`, `Characteristics.evadesWhileDefender`): the
+attacker cannot be blocked while the defending player controls `atLeast` permanents that have every
+one of `types`, `untapped` where the card says so. Lost with the creature's abilities, as landwalk is.
+- "an artifact", "an enchantment", "three or more artifacts", "an untapped land", and Tanglewalker's
+  "an artifact land" (both types on one permanent).
+- On the card itself, or on "each creature you control".
+
+**Left unread:** "the most creatures or is tied for the most" (Hooded Horror), "has a rad counter",
+and Ayesha Tanaka, Armorer, whose printed line names her "Ayesha", a short name the self reference
+does not take yet.
+
+Read whole now (6): Bouncing Beebles, Bubbling Beebles, Hazy Homunculus, Neurok Spy, Scrapdiver
+Serpent, Tanglewalker.
+
+**Tests.** 4 engine tests:
+- The fixtures read whole.
+- An artifact on the defender's side: the Bear cannot block; with none, it can.
+- An untapped land: cannot block; with the defender's lands all tapped, it can.
+- Tanglewalker's team grant needs a permanent that is both an artifact and a land: an artifact land
+  stops the block, an artifact alone does not.
+
+**Faults injected by hand:** 4, all caught, each restored from a snapshot.
+- The line not read (4 tests).
+- The block not checked (3 tests).
+- "Untapped" ignored.
+- Any one of the types enough, rather than all.
+
+The scripts, compile, pin, automation, playout and mana tests: 7461 of 7461 pass. Test typecheck clean.
+
+Coverage: measured once for D1486 to D1488, one commit, under the D1488 entry.
+
+## D1487 — "If ~ would die, exile it instead"
+
+"If Gloomshrieker would die, exile it instead." A replacement of the card's own death (CR 614.1),
+beside D1239's "If a creature an opponent controls would die, exile it instead": a `dies`
+replacement that applies when the creature dying is the card printing it. It never dies, so nothing
+that watches deaths sees it, and it is not in a graveyard to be returned from.
+
+Read whole now (3): Gloomshrieker, Possessed Skaab, Wildwood Escort. Compared before and after on
+the 20 legal cards that print "would die, exile it instead": 3 gained, none lost.
+
+**Tests.** 3 engine tests:
+- The fixtures read whole.
+- Lethal damage: the creature is exiled, not in the graveyard, and a "whenever a creature dies"
+  watcher gains nothing.
+- With it on the battlefield, another creature dies as usual and is seen.
+
+**Faults injected by hand:** 2, both caught, each restored from a snapshot.
+- The replacement applying to every other creature but this one.
+- The replacement applying to every creature. Not caught at first: the test for another creature
+  had no exiling creature beside it; it has now.
+
+The scripts, compile, pin, automation, playout and mana tests: 7461 of 7461 pass. Test typecheck clean.
+
+Coverage: measured once for D1486 to D1488, one commit, under the D1488 entry.
+
+## D1488 — "discard all the cards in your hand, then draw that many cards"
+
+The wheel that draws as many as it took: "Discard all the cards in your hand, then draw that many
+cards" (Decaying Time Loop), "Each player discards all the cards in their hand, then draws that many
+cards" (Incendiary Command), "Target player …" (Collective Defiance), and "that many cards plus one"
+or "minus one" (Chandra, Flamecaller; Dark Deal). Wheel of Fortune's "then draws seven" read (D651),
+and "discard up to two cards, then draw that many" (D1401); this one did not.
+
+**The reading.** A two-clause reader beside D1401's. Each player's own count is read before anything
+moves; every hand goes to its graveyard, a discard of each card in it (so madness sees them); then
+each player draws their count, shifted by one where the card says so, never below none. A whole
+hand is discarded, so nothing is asked.
+
+Read whole now (7): Collective Defiance, Dark Deal, Decaying Time Loop, Incendiary Command,
+Shattered Perception, Soratami Seer, Tolarian Winds. Compared before and after on the 122 legal cards
+that print a discard or a draw of "that many": 7 gained, none lost.
+
+**Tests.** 4 engine tests:
+- The fixtures read whole.
+- Mine: the two other cards discarded and two drawn; the opponent's hand untouched.
+- Each player, minus one: four becomes three and two becomes one.
+- Target player: the opponent's four go to the graveyard and four are drawn; mine untouched.
+
+**Faults injected by hand:** 3, all caught, each restored from a snapshot.
+- The reader not called (4 tests).
+- "Plus" and "minus one" ignored.
+- The target player ignored, the caster wheeling instead.
+
+The scripts, compile, pin, automation, playout and mana tests: 7461 of 7461 pass. Test typecheck clean.
+
+Coverage: 18,459 of 31,901 cards (+16 over D1485's 18,443), 42,106 of 59,871 lines (+25).
