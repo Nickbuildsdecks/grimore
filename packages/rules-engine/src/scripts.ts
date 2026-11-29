@@ -5248,10 +5248,14 @@ const CLUE: CardScript = {
  */
 const exileUntilItLeaves = (
   name: string, target: TargetSpec, optional = false,
+  /** "And all other … with the same name as that permanent" (D1463): exiled with it, held the same way. */
+  sameName?: { readonly scope: SameNameScope; readonly words: string },
 ): Pick<CardScript, 'name' | 'triggers'> => {
-  const clause = `exile ${target.description} until ${name} leaves the battlefield`;
+  const clause = `exile ${target.description}${sameName === undefined ? '' : ` and ${sameName.words}`} until ${name} leaves the battlefield`;
   // Every card target (D1375): one for most cards, one for each opponent for Grasp of Fate.
-  const exile = (c: EffectContext): GameState => foldCardTargets(c, (state, id) => exileUntilLeaves(state, id, c.source));
+  const exile = (c: EffectContext): GameState => foldCardTargets(c, (state, id) => [
+    id, ...(sameName === undefined ? [] : sameNamed(state, id, c.controller, sameName.scope)),
+  ].reduce((held, each) => exileUntilLeaves(held, each, c.source), state));
   return {
   name,
   triggers: [
@@ -19790,6 +19794,8 @@ function exileUntilLeavesShapeFor(
   const exiling = new RegExp(
     // And "exile up to one target …" (D1415, Liminal Hold, Prayer of Binding): group 3, an optional target.
     `^When ${self} ${ENTERS}, (you may )?(?:for each opponent, exile up to one (target .+?) that player controls|exile (up to one )?(target .+?|another target .+?))`
+    // And all other permanents with its name (D1463): groups 5 (the kind) and 6 (the side).
+    + '(?: and all other (.+?)( its controller controls| that player controls| your opponents control)? with the same name as that \\w+)?'
     + `(\\s+until ${self} leaves the battlefield)?\\.?$`,
     'i',
   );
@@ -19807,22 +19813,38 @@ function exileUntilLeavesShapeFor(
     controls, any number of them, no two with one controller.
   */
   const perOpponent = matched[2] !== undefined;
-  const single = targetSpecFrom(perOpponent ? `${matched[2]!} an opponent controls` : matched[4]!, false);
+  /*
+    "Target nonland permanent not named Detention Sphere" (D1463): the target spec without the name,
+    and a filter that refuses a permanent of the card's own name.
+  */
+  const notNamed = new RegExp(`^(.+?) not named ${self}$`, 'i').exec(matched[4] ?? '');
+  const read = targetSpecFrom(perOpponent ? `${matched[2]!} an opponent controls` : notNamed?.[1] ?? matched[4]!, false);
+  const single = read === null || notNamed === null ? read : {
+    ...read,
+    description: matched[4]!,
+    filter: (state: GameState, candidate: Target, controller: SeatIndex, source?: string) => (read.filter === undefined || read.filter(state, candidate, controller, source))
+      && !(candidate.kind === 'card' && state.instances[candidate.id] !== undefined
+        && characteristicsOf(state, state.instances[candidate.id]!).name.toLowerCase() === def.name.toLowerCase()),
+  };
   if (single === null || !pointsAtAPermanent(single)) return null;
+  const sameName = matched[5] === undefined ? undefined : sameNameScope(matched[5], matched[6]);
+  if (sameName === null) return null;
   const spec: TargetSpec = perOpponent
     ? { ...single, count: ANY_NUMBER_OF_TARGETS, optional: true, differentControllers: true, botWhileSameSide: true,
       description: `up to one ${matched[2]!} each opponent controls` }
     : matched[3] !== undefined ? { ...single, optional: true } : single;
 
   // The return, either inside the `until` clause or as its own printed line.
+  // "The exiled cards … under their owner's control" (D1463) where more than one may be held.
   const returning = lines.find((other) => new RegExp(
-    `^When ${self} leaves the battlefield, return the exiled card to the battlefield`
-    + ` under its owner's control\\.?$`,
+    `^When ${self} leaves the battlefield, return the exiled (?:card|cards) to the battlefield`
+    + ` under (?:its|their) owner's control\\.?$`,
     'i',
   ).test(plain(other).trim()));
-  if (matched[5] === undefined && returning === undefined) return null;
+  if (matched[7] === undefined && returning === undefined) return null;
 
-  const { name: _ignored, ...pair } = exileUntilItLeaves(def.name, spec, matched[1] !== undefined);
+  const { name: _ignored, ...pair } = exileUntilItLeaves(def.name, spec, matched[1] !== undefined,
+    sameName === undefined ? undefined : { scope: sameName, words: `all other ${matched[5]!}${matched[6] ?? ''} with the same name` });
   // See the docblock: a creature exiled by a card with no body of its own. Both tests matter —
   // Banisher Priest fails the second and Banishing Light the first.
   const bodyless = spec.kind === 'creature' && !hasType(parseTypeLine(def.typeLine), 'creature');
@@ -31598,6 +31620,48 @@ function abilityCopyEffect(clause: string): ReadEffect | null {
 }
 
 /**
+ * "All other <kind> [on a side] with the same name as that <noun>" (D1463): the kind's type words
+ * and the side, read once. `null` for a kind word this file has no test for.
+ */
+interface SameNameScope {
+  readonly tests: readonly ((t: TypeLine) => boolean)[];
+  readonly side: 'anyone' | 'its-controller' | 'opponents';
+}
+function sameNameScope(kind: string, side: string | undefined): SameNameScope | null {
+  const tests: ((t: TypeLine) => boolean)[] = [];
+  for (const word of kind.trim().replace(/s$/i, '').split(/\s+/)) {
+    if (/^permanent$/i.test(word)) continue;
+    if (/^nonland$/i.test(word)) { tests.push((t) => !hasType(t, 'land')); continue; }
+    const match = permanentWordMatch(word);
+    if (match === null) return null;
+    tests.push(match);
+  }
+  const words = (side ?? '').trim().toLowerCase();
+  return {
+    tests,
+    side: words === '' ? 'anyone' : words === 'your opponents control' ? 'opponents' : 'its-controller',
+  };
+}
+
+/**
+ * The other permanents with the target's name, of the kind and on the side `scope` says (D1463).
+ * A face-down permanent has no name (CR 708.2), so it shares none, and a face-down target names none.
+ */
+function sameNamed(state: GameState, target: string, controller: SeatIndex, scope: SameNameScope): readonly string[] {
+  const first = state.instances[target];
+  if (first === undefined || first.zone !== 'battlefield' || first.faceDown === true) return [];
+  const named = characteristicsOf(state, first).name;
+  return state.seats.flatMap((seat) => listAt(state, zoneKey(seat.index, 'battlefield'))).filter((id) => {
+    const inst = state.instances[id];
+    if (id === target || inst === undefined || inst.faceDown === true) return false;
+    if (scope.side === 'its-controller' && inst.zoneSeat !== first.zoneSeat) return false;
+    if (scope.side === 'opponents' && inst.zoneSeat === controller) return false;
+    const ch = characteristicsOf(state, inst);
+    return ch.name === named && scope.tests.every((test) => test(ch.typeLine));
+  });
+}
+
+/**
  * A clause, read (`readEffectCore`), and failing that (D1415) read with its one "up to one target"
  * as "target": "When ~ enters, exile up to one target creature an opponent controls until ~ leaves
  * the battlefield", "return up to one target creature card from your graveyard to your hand",
@@ -31691,6 +31755,39 @@ function readEffectCore(
     if (inner !== null && many.length === 1 && (inner.targets ?? []).length === 1 && (inner.decisions ?? []).length === 0) {
       return { ...inner, targets: [{ ...inner.targets![0]!, totalManaValueAtMost: Number(totalled[2]) }] };
     }
+  }
+  /*
+    "… target X and all other Ys with the same name as that X" (D1463): Detention Sphere, Bile Blight,
+    Echoing Truth and the Echoing cycle, Homing Lightning, Banishment, Deputy of Detention. Read as
+    the clause about the one target, done to the target and then to every other permanent of the
+    kind named, on the side named, with the target's name. Which ones is settled as the clause
+    resolves and before it does anything, so an exiled target still names its others. A face-down
+    permanent has no name (CR 708.2), so it shares none.
+  */
+  const sameName = /^(.*?\btarget (.+?)) and (?:all|each) other (.+?)( its controller controls| that player controls| your opponents control)? with the same name as that \w+\b(.*)$/i
+    .exec(clause.trim().replace(/\.$/, ''));
+  if (sameName !== null) {
+    const same = sameNameScope(sameName[3]!, sameName[4]);
+    if (same === null) return null;
+    // The one-target clause, its verb put back in the singular.
+    const single = `${sameName[1]!}${sameName[5]!}`.replace(/^(target .+?) get\b/i, '$1 gets');
+    const inner = readEffectCore(single, name, where);
+    if (inner === null || (inner.targets ?? []).length !== 1 || inner.immediate !== undefined
+      || (inner.decisions ?? []).length > 0 || inner.beforeDecisions !== undefined) return null;
+    return {
+      ...inner,
+      effect: (c) => {
+        const target = firstCardTarget(c);
+        // Settled before the clause does anything, so an exiled target still names its others.
+        const others = target === null ? [] : sameNamed(c.state, target, c.controller, same);
+        let state = inner.effect(c);
+        for (const id of others) {
+          if (state.instances[id]?.zone !== 'battlefield') continue;
+          state = inner.effect({ ...c, state, targets: [{ kind: 'card', id }] });
+        }
+        return state;
+      },
+    };
   }
   const copied = abilityCopyEffect(clause);
   if (copied !== null) return copied;

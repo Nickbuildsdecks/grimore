@@ -56631,6 +56631,92 @@ describe('exploit: the sacrifice and "when it exploits a creature" (D1462)', () 
   });
 });
 
+describe('"and all other … with the same name": Maelstrom Pulse, Detention Sphere (D1463)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const PULSE = row('Test Pulse', 'Sorcery', 'Destroy target nonland permanent and all other permanents with the same name as that permanent.', { colors: ['B', 'G'] });
+  const BLIGHT = row('Test Blight', 'Instant', 'Target creature and all other creatures with the same name as that creature get -3/-3 until end of turn.', { colors: ['B'] });
+  const TRUTH = row('Test Truth', 'Instant', "Return target nonland permanent and all other permanents with the same name as that permanent to their owners' hands.", { colors: ['U'] });
+  const STONE = row('Test Stone', 'Sorcery', 'Destroy target creature and all other creatures its controller controls with the same name as that creature.', { colors: ['W'] });
+  const SPHERE = row('Test Sphere', 'Enchantment', "When Test Sphere enters, you may exile target nonland permanent not named Test Sphere and all other permanents with the same name as that permanent.\nWhen Test Sphere leaves the battlefield, return the exiled cards to the battlefield under their owner's control.", { colors: ['W', 'U'] });
+  const KILL = row('Test Kill', 'Instant', 'Destroy target enchantment.', { colors: ['W'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const OGRE = row('Test Ogre', 'Creature — Ogre', '', { colors: ['R'], power: '3', toughness: '3' });
+  const ROWS = [PULSE, BLIGHT, TRUTH, STONE, SPHERE, KILL, BEAR, OGRE];
+  const deck = customDeck({ id: 'd1463', name: 'Same name', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 36 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], hand: readonly string[], theirs: readonly string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1463', 1: 'd1463' }, deckSpecs: { d1463: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: [...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const settle = (s0: GameState, pick: (s: GameState) => readonly Target[] = () => []): GameState => {
+    let s = s0;
+    for (let i = 0; i < 40 && (s.stackOrder.length > 0 || s.pendingChoice !== null || s.pendingDecision !== null); i++) {
+      if (s.pendingChoice !== null) s = apply(s, { type: 'auto:choose', by: s.pendingChoice.seat, targets: pick(s) } as Action);
+      else if (s.pendingDecision !== null) s = apply(s, { type: 'auto:decide', by: s.pendingDecision.seat, cards: [], option: 'Yes' } as Action);
+      else s = passBoth(s);
+    }
+    return s;
+  };
+  const cast = (s: GameState, card: string, target: string): GameState => settle(apply(s, {
+    type: 'auto:cast', by: 0, card: find(s, 0, 'hand', card), targets: [{ kind: 'card', id: target }],
+  } as Action));
+  const count = (s: GameState, seat: SeatIndex, zone: string, card: string) => namesIn(s, seat, zone as never).filter((n) => n === card).length;
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Maelstrom Pulse: every permanent of that name, on both sides, and nothing else', () => {
+    const s0 = board(['Test Bear', 'Test Ogre'], ['Test Pulse'], ['Test Bear', 'Test Bear', 'Test Ogre']);
+    const s = cast(s0, 'Test Pulse', find(s0, 1, 'battlefield', 'Test Bear'));
+    expect(count(s, 1, 'battlefield', 'Test Bear') + count(s, 0, 'battlefield', 'Test Bear')).toBe(0);
+    expect(count(s, 1, 'graveyard', 'Test Bear')).toBe(2);
+    expect(count(s, 0, 'graveyard', 'Test Bear')).toBe(1);
+    expect(count(s, 0, 'battlefield', 'Test Ogre') + count(s, 1, 'battlefield', 'Test Ogre')).toBe(2);
+  });
+
+  it('a pump of the whole name: three Bears get -3/-3 and die, the Ogre lives', () => {
+    const s0 = board(['Test Bear'], ['Test Blight'], ['Test Bear', 'Test Bear', 'Test Ogre']);
+    const s = cast(s0, 'Test Blight', find(s0, 1, 'battlefield', 'Test Bear'));
+    expect(count(s, 0, 'graveyard', 'Test Bear') + count(s, 1, 'graveyard', 'Test Bear')).toBe(3);
+    expect(count(s, 1, 'battlefield', 'Test Ogre')).toBe(1);
+  });
+
+  it('a return to their owners’ hands: each to its own owner', () => {
+    const s0 = board(['Test Bear'], ['Test Truth'], ['Test Bear']);
+    const s = cast(s0, 'Test Truth', find(s0, 1, 'battlefield', 'Test Bear'));
+    expect(count(s, 0, 'hand', 'Test Bear')).toBe(1);
+    expect(count(s, 1, 'hand', 'Test Bear')).toBe(1);
+  });
+
+  it('"its controller controls": the opponent’s Bears go, mine stays', () => {
+    const s0 = board(['Test Bear'], ['Test Stone'], ['Test Bear', 'Test Bear']);
+    const s = cast(s0, 'Test Stone', find(s0, 1, 'battlefield', 'Test Bear'));
+    expect(count(s, 1, 'graveyard', 'Test Bear')).toBe(2);
+    expect(count(s, 0, 'battlefield', 'Test Bear')).toBe(1);
+  });
+
+  it('Detention Sphere: holds every Bear, and gives them all back', () => {
+    let s = board(['Test Sphere'], ['Test Sphere', 'Test Kill'], ['Test Bear', 'Test Bear', 'Test Ogre']);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Sphere') } as Action);
+    s = settle(s, (st) => [{ kind: 'card', id: find(st, 1, 'battlefield', 'Test Bear') }]);
+    expect(count(s, 1, 'exile', 'Test Bear')).toBe(2);
+    expect(count(s, 1, 'battlefield', 'Test Ogre')).toBe(1);
+    // The new Sphere gone: both Bears come back.
+    const sphere = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Sphere').at(-1)!;
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Kill'), targets: [{ kind: 'card', id: sphere }] } as Action));
+    expect(count(s, 1, 'battlefield', 'Test Bear')).toBe(2);
+  });
+
+  it('"not named Test Sphere": the other Sphere is not a legal target', () => {
+    const s0 = board(['Test Sphere'], [], ['Test Bear']);
+    const sphere = compileCard(SPHERE as never) as unknown as { script: { triggers: { targets?: { filter?: (...a: unknown[]) => boolean }[] }[] } };
+    const filter = sphere.script.triggers[0]!.targets![0]!.filter!;
+    expect(filter(s0, { kind: 'card', id: find(s0, 0, 'battlefield', 'Test Sphere') }, 0, undefined)).toBe(false);
+    expect(filter(s0, { kind: 'card', id: find(s0, 1, 'battlefield', 'Test Bear') }, 0, undefined)).toBe(true);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
