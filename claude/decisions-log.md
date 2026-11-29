@@ -72336,3 +72336,28 @@ rules-counter refusal, which is only a question about counters, and a +0/+0 refu
 The scripts, compile, pin, automation, playout and mana tests: 7330 of 7330 pass. Test typecheck clean.
 
 Coverage: 18,276 of 31,901 cards (+2 over D1463's 18,274), 41,725 of 59,871 lines (+10).
+
+## D1465 — the new cards against each other: five rulings
+
+D1461 to D1464 read cards people play beside each other, so this batch plays them together, and
+against older staples, from their exact Oracle text. All five held. No bug this time.
+
+**Held:**
+- **Maelstrom Pulse on one token.** Four Soldier tokens from two spells share a name, so the Pulse
+  aimed at one destroys all four.
+- **Detention Sphere on tokens.** Both Soldiers are exiled. When the Sphere is destroyed nothing
+  comes back, because a token that left the battlefield has ceased to exist (CR 111.7).
+- **Toxrill beside Solemnity.** No slime counter can be put on the Ogre, so at the end step it gets
+  none and stays 3/3.
+- **Sidisi with Panharmonicon.** A creature entering triggers exploit an additional time. The first
+  exploit takes the Bear and the second the Ogre, and each search finds a card: two in all.
+- **Sidisi with Rest in Peace.** The Bear sacrificed is exiled instead of going to the graveyard. It
+  was still sacrificed, so Sidisi still exploits and the search happens.
+
+**Tests.** 6 engine tests: the reads-whole pin and one for each ruling. No engine change, so no
+faults were injected. Each ruling is the interaction of pieces whose own faults are caught by their
+own increment's tests.
+
+The scripts, compile, pin, automation, playout and mana tests: 7336 of 7336 pass. Test typecheck clean.
+
+Coverage: 18,276 of 31,901 cards (+0 over D1464's 18,276), 41,725 of 59,871 lines (+0).
