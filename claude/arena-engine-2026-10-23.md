@@ -55259,3 +55259,43 @@ one or more": 10 gained, none lost.
 The scripts, compile, pin, automation, playout and mana tests: 7382 of 7382 pass. Test typecheck clean.
 
 Coverage: 18,349 of 31,901 cards (+10 over D1471's 18,339), 41,893 of 59,871 lines (+32).
+
+## D1473 — escalate, and one target per mode (CR 601.2c)
+
+"Escalate {1}{W} (Pay this cost for each mode chosen beyond the first.)" is on 9 legal cards from
+Eldritch Moon, and none read.
+
+**The reading** (CR 702.120). An escalate spell is a modal spell that chooses more than one mode,
+and each mode chosen beyond the first adds the escalate cost.
+- "Escalate <mana cost>" is kept on the modal (`ModalDef.escalate`), only if the rest of the card
+  reads whole and its header chooses more than one ("Choose one or more", "Choose one or both").
+- What spree and escalate add for a set of modes is one helper, `modeExtraCost`, which the offer
+  and the payment both use. Each combination is offered only when the whole of it can be paid.
+- **Left unread:** a non-mana escalate ("Escalate—Discard a card", Collective Brutality;
+  "Escalate—Tap an untapped creature you control", Collective Effort).
+
+**A bug fixed: two modes may choose the same target.** By CR 601.2c the same object can be chosen
+once for each instance of the word "target" on the spell, so Borrowed Hostility's two modes may
+both target one creature. The target check refused that, treating the targets of all the modes as
+one list. Each mode's targets now carry the mode they belong to (`TargetSpec.modeInstance`), and a
+target is refused only when it repeats within one mode.
+
+Read whole now: Borrowed Grace, Borrowed Hostility, Borrowed Malevolence. The other mana escalate
+cards (Blessed Alliance, Collective Defiance, Collective Resistance, Savage Alliance) each have a
+mode that does not read yet.
+
+**Tests.** 5 engine tests:
+- The fixture reads whole, with {3} on the modal.
+- One land offers each mode alone; four lands offer both.
+- Both modes on one Bear cost four lands, and the Bear gets +3/+0 and first strike.
+- Both modes off three lands are refused when cast.
+- "Escalate—Discard a card" stays unread.
+
+**Faults injected by hand:** 3, all caught, each restored from a snapshot.
+- The escalate cost not kept on the modal (4 tests).
+- `modeExtraCost` not adding the escalate part (3 tests).
+- The target check not keyed by mode.
+
+The scripts, compile, pin, automation, playout and mana tests: 7387 of 7387 pass. Test typecheck clean.
+
+Coverage: 18,352 of 31,901 cards (+3 over D1472's 18,349), 41,896 of 59,871 lines (+3).
