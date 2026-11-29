@@ -72361,3 +72361,65 @@ own increment's tests.
 The scripts, compile, pin, automation, playout and mana tests: 7336 of 7336 pass. Test typecheck clean.
 
 Coverage: 18,276 of 31,901 cards (+0 over D1464's 18,276), 41,725 of 59,871 lines (+0).
+
+## D1466 — mana in any combination of colors; a mana ability never uses the stack
+
+Manamorphose is a staple of every format it is legal in, and prints "Add two mana in any combination
+of colors". So do about thirty other legal lines. None read outside a mana ability, and in a mana
+ability only two or three did (D1209).
+
+**A question for each mana that may differ.** A spell's or trigger's "Add one mana of any color" has
+always asked one colour question. It now also reads, up to five mana, the most the pool prints:
+- "Add N mana in any combination of colors": N questions, one mana each.
+- "Add N mana of any one color": one question, N mana of it.
+
+**Found while measuring: a mana ability read as an ability that uses the stack.** Cascading
+Cataracts' "{5}, {T}: Add five mana in any combination of colors" came out of the general reader as
+an ability with an effect. By the rules (CR 605.1a), an activated ability that adds mana is a mana
+ability. It does not use the stack, and it may be activated while a spell is being paid for. As a
+stack ability it could not pay for the spell it was activated for.
+- Cabal Stronghold and Crypt of Agadeem were already read that way, before this change.
+- The fix is at the merge: a "<cost>: Add …" line read by the general reader, with no mana ability
+  in what it read, is refused, as D497 refuses "{T}: Add …".
+- A loyalty ability is not a mana ability, and its cost has no mana symbol, so it is left alone.
+  Chandra's "+2: Add two mana in any combination of colors" still uses the stack, as it should.
+
+**Cabal Stronghold and Crypt of Agadeem, read as mana abilities.** The mana reader's counts (D662)
+now take:
+- "for each basic Swamp you control": the land type and the supertype;
+- "for each black creature card in your graveyard": of the colour named, if one is.
+
+Read whole now: Manamorphose, Traitorous Greed, Branch of Vitu-Ghazi, Culber and Stamets,
+Star-Crossed. Compared before and after:
+- 828 legal cards print "mana of any" or "in any combination": 4 gained, none lost.
+- 1,844 print a "<cost>: Add" line: 1 gained, none lost.
+- Cabal Stronghold and Crypt of Agadeem stay read, now as mana abilities.
+
+**The other session's D3006 test changed.** D3006 read Crypt of Agadeem's count "as Cabal Coffers is,
+an ability that resolves": activated, then priority passed, then the pool read. Crypt is now a mana
+ability, as Coffers really is, so the mana is in the pool at once, and passing priority would move
+to the next step and empty it. The test now reads the pool straight after the activation, as
+D665's Coffers test does. Its assertion, two black from two black Zombies and a green Bear, is
+unchanged.
+
+**Tests.** 7 engine tests:
+- The fixtures read whole.
+- "Two mana in any combination": red and green named, one of each, and a card drawn.
+- "Two mana of any one color": blue named, two blue.
+- A trigger adding four in any combination asks four questions.
+- "{5}, {T}: Add five mana in any combination" stays unread, and the loyalty line reads.
+- Cabal Stronghold is a mana ability counting the two basic Swamps and not the nonbasic one.
+- Crypt of Agadeem counts the black creature cards in the graveyard and not the green one.
+
+**Faults injected by hand:** 6, of which 5 caught, each restored from a snapshot.
+- The stack-ability refusal removed.
+- One question for "any combination" (2 tests).
+- One mana for "any one color".
+- "Basic" not asked.
+- The colour of a graveyard creature not asked.
+- **Not caught:** the loyalty exclusion removed. A loyalty cost has no mana symbol, so the pattern
+  never matched one. The exclusion was taken out, and the test stays as the guard.
+
+The scripts, compile, pin, automation, playout and mana tests: 7343 of 7343 pass. Test typecheck clean.
+
+Coverage: 18,280 of 31,901 cards (+4 over D1465's 18,276), 41,734 of 59,871 lines (+9).
