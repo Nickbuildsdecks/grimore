@@ -72765,3 +72765,57 @@ mode that does not read yet.
 The scripts, compile, pin, automation, playout and mana tests: 7387 of 7387 pass. Test typecheck clean.
 
 Coverage: 18,352 of 31,901 cards (+3 over D1472's 18,349), 41,896 of 59,871 lines (+3).
+
+## D1474 — modal spells: a protective mode, and more modes on a condition
+
+Two gaps that held back modal spells whose modes each read on their own. Found by reading every
+unread legal modal instant and sorcery one bullet at a time: 170 are unread, and 31 of them read
+bullet by bullet.
+
+**A mode that protects a creature.** "Target creature gains hexproof and indestructible until end of
+turn" reads alone, but as a mode it was refused. Its reader marks the spell `protectsACreature`, a
+hint that tells the bot to hold the spell until something threatens a creature. A mode had nowhere
+to put it, and a compile pin held that such a card is refused rather than shipped without its hint.
+- The mode now carries it (`ModeDef.protectsACreature`), as it already carries `preventsDamage`.
+- The bot treats a cast as a protection when every mode chosen is one. Holding Collective
+  Resistance for its third mode would also hold the two that destroy an artifact and an enchantment.
+- The pin is turned round: the card reads, with the hint on its protective mode and not the other.
+
+**"Choose one. If <condition>, you may choose both / two instead."** The Will cycle's shape with a
+condition other than a commander (D668).
+- `ModalDef.moreModesIf {max, when, must?}`: the larger maximum while the condition holds for the
+  caster, asked as the modes are chosen (CR 601.2b).
+- The condition is read by the intervening-if reader, so "you control a Wizard", "you control an
+  artifact and an enchantment", "you descended this turn" and "you have max speed" all read.
+- Without "you may" ("choose both instead") only the larger choice is offered while it holds.
+- **Left unread:** a condition on how the spell was cast: "if this spell was kicked, choose any
+  number" (the Inscriptions), teamwork, an additional cost paid (Pyrrhic Strike).
+
+Read whole now: Collective Resistance, Dawn Charm, Flame of Anor, Molten Collapse, Soul Transfer,
+Vigorbloom Charm, Vitality Charm, You See a Guard Approach. Compared before and after on the 1,076
+legal cards that print a mode choice: 8 gained, none lost.
+
+**Tests.** 7 engine tests and the pin:
+- The protective fixtures read whole, with the hint on the protective mode only.
+- The protective mode gives a Bear hexproof and indestructible, gone the next turn.
+- A mass indestructible mode covers all my permanents.
+- The conditional headers read whole.
+- Without a Wizard, one mode at a time.
+- With a Wizard, one or two modes, and two resolve: two cards drawn and the opponent's Bear dead.
+- "Choose both instead": both alone while a Wizard is there, one at a time otherwise.
+- "If this spell was kicked, choose any number instead" stays unread.
+
+**Faults injected by hand:** 6, 5 caught, each restored from a snapshot.
+- The hint left among the spell flags, so the mode is refused (2 tests).
+- The hint not put on the mode (2 tests).
+- The condition never asked (2 tests).
+- "Must" ignored.
+- The condition always true (2 tests).
+- **Not caught:** the bot not reading the hint off the modes. In every position tried, the bot's
+  search already holds the spell with nothing threatened, so the hint decides nothing there. The
+  check is a play-quality hint that can only make the bot hold a spell longer, and it is left
+  without a test rather than with one that proves nothing.
+
+The scripts, compile, pin, automation, playout and mana tests: 7395 of 7395 pass. Test typecheck clean.
+
+Coverage: 18,360 of 31,901 cards (+8 over D1473's 18,352), 41,926 of 59,871 lines (+30).
