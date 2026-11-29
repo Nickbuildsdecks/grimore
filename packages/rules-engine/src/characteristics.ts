@@ -1719,6 +1719,11 @@ export interface ContinuousEffect {
   readonly keywords?: readonly Keyword[];
   /** Removes keywords, for effects like "loses flying". */
   readonly removeKeywords?: readonly Keyword[];
+  /**
+   * "… and can't have or gain flying" (D1446, the Archetypes): removed after every other effect is
+   * folded, whatever its timestamp, so no grant brings the keyword back while this applies.
+   */
+  readonly cantHaveKeywords?: readonly Keyword[];
   /** Blanket "can't attack or block", which is Pacifism and friends. */
   readonly cantAttack?: boolean;
   readonly cantBlock?: boolean;
@@ -3571,6 +3576,8 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
   if (ringBearing) keywords.add('skulk');
   // Suspected (D1156, CR 701.60): menace, and can't block below.
   if (instance.suspected === true && instance.zone === 'battlefield') keywords.add('menace');
+  // Keywords an effect says this can't have (D1446), taken away after every effect below.
+  const cantHave = new Set<Keyword>();
   let cantAttack = false;
   /*
     Printed combat statics, seeded exactly as printed landwalk and printed protection are below and
@@ -3722,6 +3729,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
     }
     for (const k of effect.keywords ?? []) keywords.add(k);
     for (const k of effect.removeKeywords ?? []) keywords.delete(k);
+    for (const k of effect.cantHaveKeywords ?? []) cantHave.add(k);
     if (effect.cantAttack) cantAttack = true;
     if (effect.doesntUntap) doesntUntap = true;
     if (effect.cantBlock) cantBlock = true;
@@ -3798,6 +3806,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
   const power = switched ? summedToughness : summedPower;
   const toughness = switched ? summedPower : summedToughness;
 
+  for (const k of cantHave) keywords.delete(k);
   if (hasType(typeLine, 'creature') && keywords.has('defender')) cantAttack = true;
   if (keywords.has('decayed')) cantBlock = true;
   if (instance.suspected === true && instance.zone === 'battlefield') cantBlock = true;

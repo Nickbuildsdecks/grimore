@@ -39850,6 +39850,24 @@ function sacrificeAtEndOfTurnFromLine(line: string, name: string): Partial<CardS
  */
 function thresholdPredicate(predicate: string): PumpOptions | null {
   /*
+    "loses flying", "loses hexproof and shroud", and the Archetypes' "lose flying and can't have or
+    gain flying" (D1446): keywords taken away in layer 6, and with the second half, kept away from
+    every grant whatever its timestamp (`cantHaveKeywords`). The whole predicate or nothing: a loss
+    beside a pump is a different line.
+  */
+  const lost = /^loses? ([a-z][a-z ,]*?)(?: and can't have(?: or gain)? ([a-z][a-z ,]*?))?$/i.exec(predicate.trim());
+  if (lost !== null) {
+    const words = (list: string): Keyword[] | null => {
+      const each = list.split(/,\s*(?:and\s+)?|\s+and\s+/).map((w) => w.trim().toLowerCase()).filter((w) => w !== '');
+      return each.length > 0 && each.every((w) => isKeyword(w)) ? each as Keyword[] : null;
+    };
+    const gone = words(lost[1]!);
+    const kept = lost[2] === undefined ? [] : words(lost[2]);
+    if (gone !== null && kept !== null && kept.every((k) => gone.includes(k))) {
+      return { removeKeywords: gone, ...(kept.length === 0 ? {} : { cantHaveKeywords: kept }) };
+    }
+  }
+  /*
     Commas as well as "and", because the three-or-more-part printings use both: the Possessed cycle
     prints "gets +1/+1, is black, and has …" and Wayward Angel prints four parts. A trailing comma
     is left behind by the quote split in `thresholdEffect`, which the empty filter below drops.
@@ -41194,7 +41212,7 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
   }
   const yours = scope !== null ? null : /^(other )?(?:creatures|([A-Z][A-Za-z'-]*) creatures|([A-Z][A-Za-z'-]*)) you control (get|have) (.+)$/i.exec(text);
   const everyone = /^All (?:([A-Z][A-Za-z'-]*) creatures|([A-Z][A-Za-z'-]*)) (get|have) (.+)$/.exec(text);
-  const allCreatures = /^All creatures (get|have) (.+)$/i.exec(text);
+  const allCreatures = /^All creatures (get|have|lose) (.+)$/i.exec(text);
   /*
     "Creature tokens you control get +1/+1 and have vigilance" (D655): Intangible Virtue, and the
     token half of a go-wide deck. A token scope rather than a filter on the creature one, because a
@@ -41215,7 +41233,8 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
     +1/+1 counters on them have …"). The last two are filters on the controller's creatures,
     read live by `effectApplies`.
   */
-  const theirs = /^creatures your opponents control (get|have) (.+)$/i.exec(text);
+  // "lose" too (D1446): "Creatures your opponents control lose flying and can't have or gain flying".
+  const theirs = /^creatures your opponents control (get|have|lose) (.+)$/i.exec(text);
   const attacking = /^attacking creatures you control (get|have) (.+)$/i.exec(text);
   /*
     D1126: "Other creatures you control with flying get +1/+1" (Empyrean Eagle, Thunderclap Wyvern,

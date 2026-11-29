@@ -54896,6 +54896,38 @@ describe('team statics over everyone’s creatures and the opponents’, with a 
   });
 });
 
+describe('losing a keyword, and not being able to have it (D1446)', () => {
+  const card = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: text, ...extra });
+  const ARCH = card('Test Archetype', 'Enchantment', "Creatures you control have flying.\nCreatures your opponents control lose flying and can't have or gain flying.");
+  const SPHERE = card('Test Sphere', 'Enchantment', 'All creatures lose flying.');
+  const WINGS = card('Test Wings', 'Enchantment', 'Creatures you control have flying.');
+  const BIRD = card('Test Bird', 'Creature — Bird', 'Flying', { power: '1', toughness: '1' });
+  const ROWS = [ARCH, SPHERE, WINGS, BIRD];
+  const deck = customDeck({ id: 'd1446', name: 'Keyword loss', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Grizzly Bears', count: 8 }, { name: 'Island', count: 44 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], theirs: readonly string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1446', 1: 'd1446' }, deckSpecs: { d1446: deck.deck }, hands: { 0: [] },
+    battlefield: { 0: [...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const flies = (s: GameState, seat: number, name: string): boolean => characteristicsOf(s, s.instances[find(s, seat as SeatIndex, 'battlefield', name)]!).keywords.has('flying');
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Archetype: mine fly, theirs do not, whatever grants them flying and in either order', () => {
+    for (const theirs of [['Test Wings', 'Test Bird', 'Grizzly Bears'], ['Test Bird', 'Grizzly Bears', 'Test Wings']]) {
+      const s = board(['Test Archetype', 'Grizzly Bears'], theirs);
+      expect([flies(s, 0, 'Grizzly Bears'), flies(s, 1, 'Test Bird'), flies(s, 1, 'Grizzly Bears')], theirs.join()).toEqual([true, false, false]);
+    }
+  });
+
+  it('a plain loss: every flier loses flying', () => {
+    const s = board(['Test Sphere', 'Test Bird'], ['Test Bird']);
+    expect([flies(s, 0, 'Test Bird'), flies(s, 1, 'Test Bird')]).toEqual([false, false]);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

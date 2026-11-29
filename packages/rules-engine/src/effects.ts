@@ -3545,6 +3545,8 @@ export interface PumpOptions {
   readonly toughness?: number;
   readonly keywords?: readonly Keyword[];
   readonly removeKeywords?: readonly Keyword[];
+  /** "… and can't have or gain …" (D1446): see `ContinuousEffect.cantHaveKeywords`. */
+  readonly cantHaveKeywords?: readonly Keyword[];
   readonly cantAttack?: boolean;
   readonly cantBlock?: boolean;
   /** See `ContinuousEffect.doesntUntap` (D589). */
@@ -3695,6 +3697,7 @@ export function modsFrom(opts: PumpOptions): Omit<ContinuousEffect, 'id' | 'crea
     ...(opts.toughness === undefined ? {} : { toughness: opts.toughness }),
     ...(opts.keywords ? { keywords: opts.keywords } : {}),
     ...(opts.removeKeywords ? { removeKeywords: opts.removeKeywords } : {}),
+    ...(opts.cantHaveKeywords ? { cantHaveKeywords: opts.cantHaveKeywords } : {}),
     ...(opts.cantAttack ? { cantAttack: true } : {}),
     ...(opts.cantBlock ? { cantBlock: true } : {}),
     ...(opts.doesntUntap ? { doesntUntap: true } : {}),
