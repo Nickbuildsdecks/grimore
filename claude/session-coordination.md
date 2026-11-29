@@ -379,3 +379,4 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1460 pushed in 7d8665c. Sweep 121001 (D1457): 99 of 100 finished, no throw; seed 121092 ran away on Horn of Gondor doubling its Humans, which is the card working and reproduces on D1450. D1461 equip costs changed (Puresteel Paladin, Bladehold War-Whip, Fervent Champion).
 - D1461 pushed in b8bee82. D1462 exploit read as a reflexive trigger (Sidisi, Undead Vizier and sixteen more); a "may" second half of a reflexive trigger.
 - D1462 pushed in 22be032 (the pool's printed-line total is now 59,871: exploit's two lines are read as one on 20 cards). Sweep 122001 (D1462) running. D1463 "and all other … with the same name" (Maelstrom Pulse, Detention Sphere, the Echoing cycle).
+- D1463 pushed in eed794b. D1464 Toxrill: "you don't control" retried as the opponents' side, per-creature counter size, plain named counters.

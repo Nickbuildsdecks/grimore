@@ -20295,8 +20295,9 @@ function boardFilter(printed: string): Partial<BoardEvent> | null {
       ? (least ? { powerAtLeast: value } : { powerAtMost: value })
       : (least ? { toughnessAtLeast: value } : { toughnessAtMost: value });
   }
-  const counter = /^with a (\+1\/\+1|-1\/-1) counter on it$/i.exec(text);
-  if (counter !== null) return { withCounter: counter[1]! };
+  // And a named counter (D1464): Toxrill's "with a slime counter on it". A question, so any kind.
+  const counter = /^with an? (\+1\/\+1|-1\/-1|[a-z]+) counter on it$/i.exec(text);
+  if (counter !== null) return { withCounter: counter[1]!.toLowerCase() };
   // "With a counter on it" (D1008): any counter at all.
   if (/^with a counter on it$/i.test(text)) return { withCounter: 'any' };
   /*
@@ -31224,7 +31225,8 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     <creature>" phrase is the plural set the team pump already reads (`massPumpSubject`), so the
     sets are the same ones, taken as the clause resolves; "with a <kind> counter on it" narrows them.
   */
-  const onEach = new RegExp(`^put (a|an|one|two|three|four|five|\\d+) (${PT_COUNTER}|stun|shield|${KEYWORD_COUNTER_WORDS}) counters? on each (other )?(creature|[A-Z][a-z'-]+)( you control| target player controls| your opponents control)?( with an? ([+-]1\\/[+-]1|[a-z]+) counter on it)?$`, 'i').exec(text);
+  // And a plain named counter (D1464): Toxrill's slime, a marker other lines read. Not a rules counter (below).
+  const onEach = new RegExp(`^put (a|an|one|two|three|four|five|\\d+) (${PT_COUNTER}|stun|shield|${KEYWORD_COUNTER_WORDS}|[a-z]+) counters? on each (other )?(creature|[A-Z][a-z'-]+)( you control| target player controls| your opponents control)?( with an? ([+-]1\\/[+-]1|[a-z]+) counter on it)?$`, 'i').exec(text);
   if (onEach !== null) {
     const many = countFrom(onEach[1]!.toLowerCase() === 'an' ? 'a' : onEach[1]!);
     const kind = onEach[2]!.toLowerCase();
@@ -31235,7 +31237,7 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
       : `${onEach[3] ?? ''}${plural} ${whose}`;
     const subject = phrase === null || (noun !== 'creature' && whose !== 'you control') ? null : massPumpSubject(phrase);
     const withCounter = onEach[7];
-    if (many !== null && many > 0 && subject !== null) {
+    if (many !== null && many > 0 && subject !== null && !RULES_COUNTERS.includes(kind)) {
       return {
         ...(subject.targets === undefined ? {} : { targets: subject.targets }),
         effect: (c) => subject.ids(c)
@@ -39965,6 +39967,20 @@ function staticCountOf(thing: string, name: string): StaticCountable | null {
 function staticCountedSizeFromLine(line: string, name: string): Partial<CardScript> | null {
   const self = selfRef(name);
   const flat = plain(line).trim().replace(/\.\s*$/, '');
+  /*
+    "Creatures your opponents control get -1/-1 for each slime counter on them" (D1464, Toxrill, with
+    "you don't control" read as the opponents' side): each creature's own counters, not one count
+    for all (`sizePerOwnCounter`).
+  */
+  const own = /^Creatures (you control|your opponents control) get ([+-]\d+)\/([+-]\d+) for each ([a-z]+) counter on them$/i.exec(flat);
+  if (own !== null) {
+    return {
+      statics: [{
+        scope: /opponents/i.test(own[1]!) ? 'opponent-creatures' : 'controller-creatures',
+        effect: { sizePerOwnCounter: { counter: own[4]!.toLowerCase(), power: Number(own[2]), toughness: Number(own[3]) } },
+      }],
+    };
+  }
 
   const perThing = /^(.*?) for each (.+)$/i.exec(flat);
   const announced = perThing !== null ? null
@@ -43564,7 +43580,24 @@ export function lineScriptFor(line: string, name: string): Partial<CardScript> |
   */
   const plainLine = plain(line);
   const asIt = selfPronouns(plainLine);
-  return asIt === plainLine ? null : lineScriptForPrinted(asIt, name);
+  const pronouns = asIt === plainLine ? null : lineScriptForPrinted(asIt, name);
+  if (pronouns !== null) return pronouns;
+  /*
+    "You don't control" as the opponents' side (D1464): "Creatures you don't control get -1/-1",
+    "Whenever a creature you don't control dies", "each creature you don't control" (Toxrill, Grave
+    Betrayal). With no teams, every player but you is an opponent, so the two say the same thing.
+    Asked only when the printed line did not read, so no line that reads today changes.
+  */
+  const theirs = opponentsSide(asIt);
+  return theirs === asIt ? null : lineScriptForPrinted(theirs, name);
+}
+
+/** "X you don't control" in the words the readers know (D1464): see `lineScriptFor`. */
+function opponentsSide(line: string): string {
+  return line
+    .replace(/\b(each(?: other)?) ((?:non)?[a-z]+(?: [a-z]+)?) you don['’]t control\b/gi, '$1 $2 your opponents control')
+    .replace(/\b(a|an|another|target|that) ((?:non)?[a-z]+(?: [a-z]+)?) you don['’]t control\b/gi, '$1 $2 an opponent controls')
+    .replace(/\b([A-Za-z]+s) you don['’]t control\b/g, '$1 your opponents control');
 }
 
 function lineScriptForPrinted(line: string, name: string): Partial<CardScript> | null {

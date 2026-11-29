@@ -2445,6 +2445,11 @@ export interface ContinuousEffect {
     readonly power: number;
     readonly toughness: number;
   };
+  /**
+   * "Creatures you don't control get -1/-1 for each slime counter on them" (D1464, Toxrill): a rate
+   * times the counters of that kind on **each** creature it covers, so every creature its own size.
+   */
+  readonly sizePerOwnCounter?: { readonly counter: string; readonly power: number; readonly toughness: number };
   readonly definesSize?: {
     /**
      * One count, because one card needs one count. "Cards in your hand", "lands you control" and
@@ -3824,6 +3829,11 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
       to be — which is why it sits here beside the fixed modifiers and not with `definesSize` above,
       where it would replace a printed size instead of lifting it.
     */
+    if (effect.sizePerOwnCounter !== undefined) {
+      const held = instance.counters[effect.sizePerOwnCounter.counter] ?? 0;
+      modPower += held * effect.sizePerOwnCounter.power;
+      modToughness += held * effect.sizePerOwnCounter.toughness;
+    }
     if (effect.sizePerCount !== undefined) {
       const per = staticCount(state, effect.sizePerCount.of, effect.controller, effect.source);
       modPower += per * effect.sizePerCount.power;

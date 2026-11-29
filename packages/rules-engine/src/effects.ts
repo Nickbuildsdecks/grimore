@@ -3649,6 +3649,8 @@ export interface PumpOptions {
   readonly definesSize?: ContinuousEffect['definesSize'];
   /** See `ContinuousEffect.sizePerCount` — layer 7c, a rate times a live count of the board. */
   readonly sizePerCount?: ContinuousEffect['sizePerCount'];
+  /** See `ContinuousEffect.sizePerOwnCounter` (D1464): each creature's own counters of one kind. */
+  readonly sizePerOwnCounter?: ContinuousEffect['sizePerOwnCounter'];
   /** See `ContinuousEffect.while` — metalcraft, and any other "as long as" clause. */
   readonly while?: ContinuousEffect['while'];
   /**
@@ -3764,6 +3766,7 @@ export function modsFrom(opts: PumpOptions): Omit<ContinuousEffect, 'id' | 'crea
     ...(opts.setColors ? { setColors: opts.setColors } : {}),
     ...(opts.definesSize ? { definesSize: opts.definesSize } : {}),
     ...(opts.sizePerCount ? { sizePerCount: opts.sizePerCount } : {}),
+    ...(opts.sizePerOwnCounter ? { sizePerOwnCounter: opts.sizePerOwnCounter } : {}),
     ...(opts.while ? { while: opts.while } : {}),
     ...(opts.grants ? { grants: [...opts.grants] } : {}),
     ...(opts.grantsAbilities ? { grantsAbilities: [...opts.grantsAbilities] } : {}),

@@ -56717,6 +56717,69 @@ describe('"and all other … with the same name": Maelstrom Pulse, Detention Sph
   });
 });
 
+describe('Toxrill: slime counters, and "you don’t control" as the opponents’ side (D1464)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const TOXRILL = row('Test Toxrill', 'Legendary Creature — Slug Horror', "At the beginning of each end step, put a slime counter on each creature you don't control.\nCreatures you don't control get -1/-1 for each slime counter on them.\nWhenever a creature you don't control with a slime counter on it dies, create a 1/1 black Slug creature token.\n{U}{B}, Sacrifice a Slug: Draw a card. Activate only as a sorcery.", { colors: ['U', 'B'], power: '7', toughness: '7' });
+  const BETRAYAL = row('Test Watcher', 'Enchantment', "Whenever a creature you don't control dies, draw a card.", { colors: ['B'] });
+  const OGRE = row('Test Ogre', 'Creature — Ogre', '', { colors: ['R'], power: '3', toughness: '3' });
+  const KILL = row('Test Kill', 'Instant', 'Destroy target creature.', { colors: ['B'] });
+  const ROWS = [TOXRILL, BETRAYAL, OGRE, KILL];
+  const deck = customDeck({ id: 'd1464', name: 'Slime', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 48 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], theirs: readonly string[], hand: readonly string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd1464', 1: 'd1464' }, deckSpecs: { d1464: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: [...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const size = (s: GameState, id: string) => { const ch = characteristicsOf(s, s.instances[id]!); return `${ch.power}/${ch.toughness}`; };
+  const kill = (s: GameState, id: string) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Kill'), targets: [{ kind: 'card', id }] } as Action)), 20);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('each end step: a slime counter on each creature I don’t control, none on mine', () => {
+    let s = board(['Test Toxrill', 'Test Ogre'], ['Test Ogre']);
+    s = drain(advanceTo(apply(advanceTo(s, 'declare-attackers'), { type: 'auto:attack', by: 0, attackers: [] } as Action), 'end'), 20);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = passBoth(s);
+    const theirs = find(s, 1, 'battlefield', 'Test Ogre');
+    expect(s.instances[theirs]!.counters['slime']).toBe(1);
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Ogre')]!.counters['slime'] ?? 0).toBe(0);
+  });
+
+  it('-1/-1 for each slime counter on each of their creatures, and nothing for mine', () => {
+    let s = board(['Test Toxrill', 'Test Ogre'], ['Test Ogre']);
+    const theirs = find(s, 1, 'battlefield', 'Test Ogre');
+    const mine = find(s, 0, 'battlefield', 'Test Ogre');
+    s = addCounters(addCounters(s, theirs, 'slime', 2), mine, 'slime', 2);
+    expect(size(s, theirs)).toBe('1/1');
+    expect(size(s, mine)).toBe('3/3');
+  });
+
+  it('a Slug when a creature I don’t control dies with a slime counter, and not without one', () => {
+    let s = board(['Test Toxrill'], ['Test Ogre', 'Test Ogre'], ['Test Kill', 'Test Kill']);
+    const [slimed, plain] = ids(s, 1, 'battlefield').filter((id) => nameOf(s, id) === 'Test Ogre');
+    s = addCounters(s, slimed!, 'slime', 1);
+    s = kill(s, plain!);
+    expect(namesIn(s, 0, 'battlefield').filter((n) => n === 'Slug')).toHaveLength(0);
+    s = kill(s, slimed!);
+    expect(namesIn(s, 0, 'battlefield').filter((n) => n === 'Slug')).toHaveLength(1);
+  });
+
+  it('"Whenever a creature you don’t control dies": theirs draws me a card, mine does not', () => {
+    let s = board(['Test Watcher', 'Test Ogre'], ['Test Ogre'], ['Test Kill', 'Test Kill']);
+    const hand = ids(s, 0, 'hand').length;
+    s = kill(s, find(s, 0, 'battlefield', 'Test Ogre'));
+    expect(ids(s, 0, 'hand').length).toBe(hand - 1);
+    s = kill(s, find(s, 1, 'battlefield', 'Test Ogre'));
+    expect(ids(s, 0, 'hand').length).toBe(hand - 1);
+  });
+
+  it('a counter the rules give a meaning stays unread, here as before', () => {
+    const read = compileCard(row('Test Clock', 'Artifact', 'At the beginning of your upkeep, put a time counter on each creature you control.') as never);
+    expect(read.ok && read.unread.length).toBe(1);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
