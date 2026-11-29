@@ -57022,3 +57022,178 @@ line, but "Enchanted land is snow" still refuses.
 The scripts, compile, pin, automation, playout and mana tests: 7590 of 7590 pass. Test typecheck clean.
 
 Coverage: 18,615 of 31,901 cards (+12 over D1511's 18,603), 42,369 of 59,871 lines (+18).
+
+## D1516 — "Enchanted land is snow", "Enchanted permanent is legendary"
+
+Glittering Frost: "Enchanted land is snow." In Bolas's Clutches: "You control enchanted permanent.
+Enchanted permanent is legendary." Layer 4 could add and remove card types and subtypes, but not a
+supertype.
+
+`ContinuousEffect.addSupertypes` adds one, in `withAddedTypes` beside the card types. Everything
+that reads a supertype reads it from there: a snow land's mana pays {S} (D769), and the legend rule
+asks the live type line. The bonus reader takes "is snow" and "is legendary" after "Enchanted
+land / permanent / creature / artifact".
+
+Read whole now: Glittering Frost, In Bolas's Clutches. Compared before and after on the 84 legal
+cards that print "is snow", "is legendary" or "Enchanted land / permanent is": 2 gained, none
+lost. Leyline of Singularity's "All nonland permanents are legendary" and Rimefeather Owl's ice
+counters are other scopes, and still refuse.
+
+**Tests.** 3 engine tests:
+- both Auras read whole;
+- under the Frost, a Forest is snow and pays a {S} Golem; without it, it cannot;
+- under the Clutch, an opponent's Bear changes sides and is legendary, and is not once the Clutch
+  is gone.
+
+**Faults injected by hand,** each caught and restored:
+1. the supertypes added but not returned;
+2. an effect with only a supertype skipped;
+3. the field dropped between the option and the effect.
+
+The scripts, compile, pin, automation, playout and mana tests: 7608 of 7608 pass. Test typecheck clean.
+
+Coverage: measured once for D1516 to D1520, one commit, under the D1520 entry.
+
+## D1517 — rulings across D1507 to D1516
+
+Three interactions between this stretch's mechanics and older ones, played through, with no engine
+change. All held.
+
+- **Norn's Annex beside Ghostly Prison** (CR 508.1h). The costs add up, so one attacker costs
+  {2}{W/P}. With two Mountains and no white source, the attack taps both Mountains and pays 2 life.
+- **A flashback cost is mana spent** (CR 601.2h, 702.34a). Molten Note's damage "equal to the
+  amount of mana spent to cast this spell", cast from the graveyard for {6}{R}, is 7, and the card
+  is exiled.
+- **A mana doubler and Fertile Ground** (CR 106.12). A Mana Reflection doubles the mana a permanent
+  produces when tapped. The Aura's extra mana comes from its own triggered mana ability, not from
+  the land, so it is not doubled. A Forest under both makes three mana, not four.
+
+**Tests.** 3 engine tests, one for each.
+
+The scripts, compile, pin, automation, playout and mana tests: 7608 of 7608 pass. Test typecheck clean.
+
+Coverage: measured once for D1516 to D1520, one commit, under the D1520 entry.
+
+## D1518 — "… from among them onto the battlefield tapped and attacking": Jet, Winota
+
+Winota, Joiner of Forces: "Whenever a non-Human creature you control attacks, look at the top six
+cards of your library. You may put a Human creature card from among them onto the battlefield
+tapped and attacking. It gains indestructible until end of turn. Put the rest of the cards on the
+bottom of your library in a random order." Jet, Rebel Leader prints the same pick for any creature
+with mana value 3 or less. D973 put such a pick onto the battlefield, tapped or not, but not into the
+attack. Winota is on the third Commander staples list.
+
+Three readings were missing, and each is added:
+- **The destination.** `chosenGoTo: 'battlefield-attacking'` leaves the pick where it is when the
+  question is answered. The ability's own effect then puts it in with `enterAttacking`, attacking
+  whom the trigger's creature attacks (`EffectContext.attacked`), as the hand version does (D1255).
+  With no attack to join, it comes in tapped.
+- **Winota's middle sentence.** "It gains indestructible until end of turn", about the creature
+  put, between the pick and the rest.
+- **Winota's trigger.** "Whenever a non-Human creature you control attacks" is the attack event
+  with `notSubtypes`. And "Put the rest of the cards …" is read as "Put the rest …".
+
+Read whole now: Jet, Rebel Leader, Winota, Joiner of Forces. Compared before and after on the 80
+legal cards that print "from among them onto the battlefield", a non-tribe attack trigger, or "put
+the rest of the cards": 2 gained, none lost. Owlbear Cub's trigger condition ("attacks a player who
+controls eight or more lands") and Arthur's "return that creature to its owner's hand at end of
+combat" still refuse. The third staples list moves to 336 of 355.
+
+**Tests.** 4 engine tests:
+- Jet and Winota read whole.
+- Jet's pick, a Bear, comes in tapped and attacking, and the Bear's 2 is dealt with Jet's 3.
+- Winota, on a Bear's attack, puts a Human Soldier in attacking and indestructible. Winota's own
+  attack triggers nothing, since she is Human.
+- A Bear on top is not offered to Winota.
+
+**Faults injected by hand:**
+1. the answer's no-op for the new destination dropped: not caught, and not a fault. The picks fall
+   through to the bottom of the library, where the effect finds them just the same.
+2. the pick put onto the battlefield but not into the attack: caught.
+3. the non-Human filter dropped: caught.
+4. the indestructible not given: caught.
+5. "the rest of the cards" not read: caught.
+
+The scripts, compile, pin, automation, playout and mana tests: 7608 of 7608 pass. Test typecheck clean.
+
+Coverage: measured once for D1516 to D1520, one commit, under the D1520 entry.
+
+## D1519 — a trigger that chooses several modes
+
+Black Market Connections: "At the beginning of your first main phase, choose one or more —" and
+three bullets, each with its own life cost. Modal triggers (D757) chose one mode, or up to one
+(D1338). Modal spells already chose ranges ("choose two", "one or both", "one or more"), but a
+trigger header asking for more than one mode refused the card. Black Market Connections is on the
+third Commander staples list.
+
+The reader now takes "choose two / three / one or more / one or both / up to two / up to three /
+any number", and gives the trigger's `ModalDef` its `min` and `max`. As the ability goes on the
+stack, the engine offers every set of modes the header allows:
+- each set comes from `modeCombinations`, the modal spells' list, so they agree on order;
+- a set is offered only when each of its modes can be aimed;
+- "up to" and "any number" add the empty set, "Choose no mode".
+
+The answer is a new question shape, `PendingDecision.modeSets`, one set of mode indices per option.
+The chosen modes are recorded on the stack object, their targets are asked together in the
+modal-spell layout (`modeTargetSpecs`), and they resolve in printed order through `runModes`. If no
+set can be chosen, the ability is not put on the stack. So "choose two" with only one aimable mode
+does nothing (CR 700.2). One mode keeps the old question, unchanged.
+
+Read whole now: Black Market Connections, Craftwork Crusher, Flash Thompson, Spider-Fan, Rankle,
+Master of Pranks. Compared before and after on the 193 legal cards that print a triggered "choose
+… —" header: 4 gained, none lost. A dozen more now read their header but have a bullet that still
+refuses, such as Titan of Industry and Storvald. The third staples list moves to 337 of 355.
+
+**Tests.** 5 engine tests:
+- the three fixtures read whole;
+- one or more of three offers seven sets, and two chosen both happen;
+- "choose two" with no opposing creature offers only the pair without the damage, and takes it;
+- "choose two" with a target in the second mode aims it, and the 2/2 dies;
+- "up to two" offers "Choose no mode", which does nothing.
+
+**Faults injected by hand,** each caught and restored:
+1. sets with an unaimable mode offered;
+2. the empty set dropped;
+3. only the first mode of a set kept;
+4. the reader drops `min` and `max`;
+5. the targets taken from the first mode only.
+
+The last one was missed at first: no test had a targeted mode after an untargeted one. A test was
+added, and the fault is caught.
+
+The scripts, compile, pin, automation, playout and mana tests: 7608 of 7608 pass. Test typecheck clean.
+
+Coverage: measured once for D1516 to D1520, one commit, under the D1520 entry.
+
+## D1520 — "During your turn, equipped creature gets +2/+0 and has first strike"
+
+Javelin of Lightning, Hookblade, Quick-Draw Katana and their cousins give their creature a bonus on
+their controller's turn only. D1407 read an attachment's bonus with a condition about its
+controller ("as long as you control …"), and `staticCondition` already reads "it's your turn".
+Two things kept them apart:
+- "During your turn, …" was not read as "As long as it's your turn, …" for an attachment, as D941
+  reads it for the creature itself.
+- The guard that leaves a condition about the host to D814 ("as long as it's a Human") matched the
+  "it" in "it's your turn".
+
+Both are fixed: the opening is rewritten, and the guard lets "it's (not) your turn" through. The
+bonus is the attachment's, so "your turn" is its controller's.
+
+Read whole now: Bilbo's Ring, Hexgold Halberd, Hook Swords, Hookblade, Javelin of Lightning,
+Jousting Lance, Knife, Quick-Draw Katana. Compared before and after on the 12 legal cards that
+print the shape: 8 gained, none lost. Blacksmith's Talent, Dragoon's Lance and Zamriel have other
+lines that still refuse.
+
+**Tests.** 3 engine tests:
+- an Equipment and an Aura in the two wordings read whole;
+- the equipped Bear is 4/2 with first strike on its controller's turn, and 2/2 without it on the
+  opponent's;
+- "As long as it's your turn, enchanted creature gets +2/+0" does the same on an Aura.
+
+**Faults injected by hand,** each caught and restored:
+1. "During your turn," not rewritten;
+2. the host guard taking "it's your turn" again.
+
+The scripts, compile, pin, automation, playout and mana tests: 7608 of 7608 pass. Test typecheck clean.
+
+Coverage: 18,629 of 31,901 cards (+14 over D1515's 18,615), 42,394 of 59,871 lines (+25).
