@@ -1000,6 +1000,26 @@ const BATTLES_PLAYED = false;
  * this is only what the readers are given. When battles are played, this goes, and the readers
  * have to learn the word instead.
  */
+/**
+ * **Exploit** (D1462, CR 702.110): "When this creature enters, you may sacrifice a creature", and the
+ * card's own "When ~ exploits a creature, Y". The second triggers when the first's controller
+ * sacrifices a creature as it resolves (CR 702.110b), so it is read as the reflexive trigger of that
+ * sacrifice (D950): "When ~ enters, you may sacrifice a creature. When you do, Y". Y's targets are
+ * chosen as it goes on the stack, after the sacrifice, and a card that sacrificed itself still has Y.
+ * Only for the card's own exploit and its own trigger; anything else is left as printed.
+ */
+function withExploitFolded(lines: readonly string[], name: string): readonly string[] {
+  const keyword = lines.findIndex((line) => /^Exploit$/i.test(line.trim()));
+  if (keyword < 0) return lines;
+  const self = `(?:${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}|this creature|~)`;
+  const when = new RegExp(`^When ${self} exploits a creature, (.+)$`, 'i');
+  const at = lines.findIndex((line) => when.test(line.trim()));
+  if (at < 0) return lines;
+  const y = when.exec(lines[at]!.trim())![1]!;
+  return lines.flatMap((line, index) => (index === keyword ? []
+    : index === at ? [`When ${name} enters, you may sacrifice a creature. When you do, ${y}`] : [line]));
+}
+
 function withoutBattles(line: string): string {
   // Not a battle **card** ("an instant, sorcery, or battle card"): a battle card is a card like
   // any other in a hand, a library or a graveyard, refused or not.
@@ -1020,7 +1040,8 @@ function compileSingle(row: CardDataRow): Compilation {
   const typeLine = parseTypeLine(def.typeLine);
   // A plural self reference in the singular (D1107): see `singularSelf`.
   // And a battle where nothing can be one (D1111): see `withoutBattles`.
-  const lines = printedRulesLines(row.oracle_text).map((line) => withoutBattles(singularSelf(line, def.name)));
+  // And exploit's two lines read as one (D1462): see `withExploitFolded`.
+  const lines = withExploitFolded(printedRulesLines(row.oracle_text).map((line) => withoutBattles(singularSelf(line, def.name))), def.name);
 
   /*
     A planeswalker with no starting loyalty this engine can read is refused outright rather than

@@ -25443,7 +25443,13 @@ function optionalEffect(
     */
     const paysX = /^you may pay (?:\{X\})+(?:\{[^X}]+\})*$/i.test(reflex[1]!.trim());
     const yRead = paysX ? markPaidX(yText) : yText;
-    const y = sacrifices ? withSacrificeInCost(true, () => reader(yRead)) : reader(yRead);
+    /*
+      A second half that is itself a "may" (D1462: Sidisi's "you may search your library for a
+      card"): read as a trigger's own "may" is, a question as the reflexive trigger resolves.
+    */
+    const readY = (): ReadEffect | null => reader(yRead)
+      ?? (/^you may /i.test(yRead) ? optionalEffect(yRead, reader) : null);
+    const y = sacrifices ? withSacrificeInCost(true, readY) : readY();
     if (y === null || y.beforeDecisions !== undefined || y.reflexive !== undefined || dividesAQuantity(y)) return null;
     const key = yText;
     const queue: ReadEffect = {

@@ -56532,6 +56532,105 @@ describe('equip costs changed: Puresteel Paladin, Fervent Champion, Bladehold Wa
   });
 });
 
+describe('exploit: the sacrifice and "when it exploits a creature" (D1462)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const SIDISI = row('Test Sidisi', 'Creature — Snake Wizard', 'Deathtouch\nExploit (When this creature enters, you may sacrifice a creature.)\nWhen Test Sidisi exploits a creature, you may search your library for a card, put it into your hand, then shuffle.', { colors: ['B'], power: '4', toughness: '6' });
+  const BUTCHER = row('Test Butcher', 'Creature — Zombie Djinn', 'Exploit\nWhen Test Butcher exploits a creature, target creature gets -3/-3 until end of turn.', { colors: ['B'], power: '3', toughness: '3' });
+  const AVEN = row('Test Aven', 'Creature — Bird Warrior', 'Flying\nExploit\nWhen Test Aven exploits a creature, you draw two cards and you lose 2 life.', { colors: ['B'], power: '2', toughness: '3' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const OGRE = row('Test Ogre', 'Creature — Ogre', '', { colors: ['R'], power: '3', toughness: '3' });
+  const ROWS = [SIDISI, BUTCHER, AVEN, BEAR, OGRE];
+  const deck = customDeck({ id: 'd1462', name: 'Exploit', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Swamp', count: 50 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], hand: readonly string[], theirs: readonly string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd1462', 1: 'd1462' }, deckSpecs: { d1462: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: [...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  interface Plan { readonly exploit: boolean; readonly victim?: string; readonly search?: boolean; readonly target?: (s: GameState) => readonly Target[] }
+  /** Cast `card` and resolve everything, answering the exploit and its trigger by `plan`. */
+  const castAndSettle = (s0: GameState, card: string, plan: Plan): GameState => {
+    let s = apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', card) } as Action);
+    for (let i = 0; i < 40 && (s.stackOrder.length > 0 || s.pendingChoice !== null || s.pendingDecision !== null); i++) {
+      if (s.pendingChoice !== null) s = apply(s, { type: 'auto:choose', by: s.pendingChoice.seat, targets: plan.target?.(s) ?? [] } as Action);
+      else if (s.pendingDecision !== null) {
+        const d = s.pendingDecision;
+        if ((d.options ?? []).includes('Yes')) {
+          const yes = /^Sacrifice/i.test(d.prompt) ? plan.exploit : plan.search ?? true;
+          s = apply(s, { type: 'auto:decide', by: d.seat, cards: [], option: yes ? 'Yes' : 'No' } as Action);
+        } else {
+          const wanted = d.candidates.find((id) => plan.victim !== undefined && nameOf(s, id) === plan.victim) ?? d.candidates[0];
+          s = apply(s, { type: 'auto:decide', by: d.seat, cards: wanted === undefined ? [] : [wanted] } as Action);
+        }
+      } else s = passBoth(s);
+    }
+    return s;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Sidisi exploits the Bear: the Bear is sacrificed, and a card is searched for', () => {
+    const s0 = board(['Test Bear'], ['Test Sidisi']);
+    const hand = ids(s0, 0, 'hand').length;
+    const s = castAndSettle(s0, 'Test Sidisi', { exploit: true, victim: 'Test Bear' });
+    expect(namesIn(s, 0, 'graveyard')).toContain('Test Bear');
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test Sidisi');
+    // The Sidisi left the hand and a searched card arrived.
+    expect(ids(s, 0, 'hand').length).toBe(hand);
+  });
+
+  it('Sidisi exploits itself, and its trigger still searches', () => {
+    const s0 = board(['Test Bear'], ['Test Sidisi']);
+    const hand = ids(s0, 0, 'hand').length;
+    const s = castAndSettle(s0, 'Test Sidisi', { exploit: true, victim: 'Test Sidisi' });
+    expect(namesIn(s, 0, 'graveyard')).toContain('Test Sidisi');
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test Bear');
+    expect(ids(s, 0, 'hand').length).toBe(hand);
+  });
+
+  it('declined: nothing is sacrificed and nothing searched', () => {
+    const s0 = board(['Test Bear'], ['Test Sidisi']);
+    const hand = ids(s0, 0, 'hand').length;
+    const s = castAndSettle(s0, 'Test Sidisi', { exploit: false });
+    expect(namesIn(s, 0, 'battlefield')).toEqual(expect.arrayContaining(['Test Bear', 'Test Sidisi']));
+    expect(ids(s, 0, 'hand').length).toBe(hand - 1);
+  });
+
+  it('the second "may" declined: the Bear is gone, and no card is searched', () => {
+    const s0 = board(['Test Bear'], ['Test Sidisi']);
+    const hand = ids(s0, 0, 'hand').length;
+    const s = castAndSettle(s0, 'Test Sidisi', { exploit: true, victim: 'Test Bear', search: false });
+    expect(namesIn(s, 0, 'graveyard')).toContain('Test Bear');
+    expect(ids(s, 0, 'hand').length).toBe(hand - 1);
+  });
+
+  it('the Butcher: its target is chosen after the sacrifice, and the Ogre dies', () => {
+    const s0 = board(['Test Bear'], ['Test Butcher'], ['Test Ogre']);
+    let asked: readonly string[] = [];
+    const s = castAndSettle(s0, 'Test Butcher', {
+      exploit: true, victim: 'Test Bear',
+      target: (st) => {
+        // Asked once the Bear is already in the graveyard.
+        asked = namesIn(st, 0, 'graveyard');
+        return [{ kind: 'card', id: find(st, 1, 'battlefield', 'Test Ogre') }];
+      },
+    });
+    expect(asked).toContain('Test Bear');
+    expect(namesIn(s, 1, 'graveyard')).toContain('Test Ogre');
+  });
+
+  it('the Aven: two cards and two life, only when it exploits', () => {
+    const s0 = board(['Test Bear'], ['Test Aven']);
+    const hand = ids(s0, 0, 'hand').length;
+    const yes = castAndSettle(s0, 'Test Aven', { exploit: true, victim: 'Test Bear' });
+    expect(ids(yes, 0, 'hand').length).toBe(hand + 1);
+    expect(yes.seats[0]!.life).toBe(s0.seats[0]!.life - 2);
+    const no = castAndSettle(s0, 'Test Aven', { exploit: false });
+    expect(no.seats[0]!.life).toBe(s0.seats[0]!.life);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
