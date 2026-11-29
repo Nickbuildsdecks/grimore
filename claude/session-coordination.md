@@ -363,3 +363,4 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1444 pushed in 2be927c; merged the other session's 28240ec (legal hygiene) as 947e229, gated on its own. D1445 team statics over everyone's/opponents' creatures with a filter.
 - D1445 pushed in c88f4ae. D1446 losing a keyword, and cantHaveKeywords (Archetypes).
 - D1446 pushed in a7e920f. D1447 interaction tests (14 rulings; Doubling Season doubles starting loyalty, fixed in arrivalReplacements). Sweep 118001 (D1442): 100/100, 57.0 turns.
+- D1447 pushed in 9c9b6a7. D1448 combo wins played out (tests only).

@@ -55070,6 +55070,77 @@ describe('interactions between staples, against their rulings (D1447)', () => {
   });
 });
 
+describe('the common wins, played out (D1448)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: text, ...extra });
+  const ORACLE = row('Test Oracle', 'Creature — Merfolk Wizard', 'When Test Oracle enters, look at the top X cards of your library, where X is your devotion to blue. Put up to one of them on top of your library and the rest on the bottom of your library in a random order. If X is greater than or equal to the number of cards in your library, you win the game.', { mana_cost: '{U}{U}', cmc: 2, power: '1', toughness: '3' });
+  const CONSULT = row('Test Consultation', 'Instant', 'Choose a card name. Exile the top six cards of your library, then reveal cards from the top of your library until you reveal a card with the chosen name. Put that card into your hand and exile all other cards revealed this way.', { colors: ['B'] });
+  const MANIAC = row('Test Maniac', 'Creature — Human Wizard', 'If you would draw a card while your library has no cards in it, you win the game instead.', { power: '2', toughness: '2' });
+  const BLOOD = row('Test Blood', 'Enchantment', 'Whenever an opponent loses life, you gain that much life.', { colors: ['B'] });
+  const BOND = row('Test Bond', 'Enchantment', 'Whenever you gain life, target opponent loses that much life.', { colors: ['B'] });
+  const DRAIN = row('Test Drain', 'Sorcery', 'Target opponent loses 1 life.', { colors: ['B'] });
+  const PEEK = row('Test Peek', 'Sorcery', 'Draw a card.');
+  const ROWS = [ORACLE, CONSULT, MANIAC, BLOOD, BOND, DRAIN, PEEK];
+  const deck = customDeck({ id: 'd1448', name: 'Wins', entries: [...ROWS.map((r) => ({ name: r.name, count: 1 })), { name: 'Island', count: 54 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], hand: readonly string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1448', 1: 'd1448' }, deckSpecs: { d1448: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: [...mine], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const emptyLibrary = (s: GameState): GameState => ids(s, 0, 'library')
+    .reduce((state, id) => apply(state, { type: 'card:move', by: 0, card: id, toZone: 'exile' } as Action), s);
+  const answerAll = (s: GameState): GameState => {
+    let next = s;
+    for (let i = 0; i < 6 && next.pendingDecision !== null; i++) {
+      const p = next.pendingDecision;
+      next = apply(next, { type: 'auto:decide', by: p.seat, cards: [] } as Action);
+    }
+    return drain(next, 30);
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Thassa’s Oracle with an empty library wins', () => {
+    let s = emptyLibrary(board(['Island', 'Island'], ['Test Oracle']));
+    s = answerAll(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Oracle') } as Action)));
+    expect(s.seats[1]!.eliminated).toBe(true);
+    expect(s.seats[0]!.eliminated ?? false).toBe(false);
+  });
+
+  it('Thassa’s Oracle with a full library does not', () => {
+    let s = board(['Island', 'Island'], ['Test Oracle']);
+    s = answerAll(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Oracle') } as Action)));
+    expect(s.seats[1]!.eliminated ?? false).toBe(false);
+  });
+
+  it('Laboratory Maniac: drawing from an empty library wins instead of losing', () => {
+    let s = emptyLibrary(board(['Test Maniac'], ['Test Peek']));
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Peek') } as Action)), 20);
+    expect(s.seats[0]!.eliminated ?? false).toBe(false);
+    expect(s.seats[1]!.eliminated).toBe(true);
+  });
+
+  it('and without the Maniac, the same draw loses (CR 704.5b)', () => {
+    let s = emptyLibrary(board([], ['Test Peek']));
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Peek') } as Action)), 20);
+    expect(s.seats[0]!.eliminated).toBe(true);
+  });
+
+  it('Exquisite Blood and Sanguine Bond: one point of drain loops until the opponent is gone, and stops', () => {
+    let s = board(['Test Blood', 'Test Bond'], ['Test Drain']);
+    s = { ...s, seats: s.seats.map((seat) => (seat.index === 1 ? { ...seat, life: 5 } : seat)) };
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Drain'), targets: [{ kind: 'player', seat: 1 }] } as Action);
+    for (let i = 0; i < 60 && (s.stackOrder.length > 0 || s.pendingChoice !== null) && !(s.seats[1]!.eliminated ?? false); i++) {
+      s = s.pendingChoice !== null
+        ? apply(s, { type: 'auto:choose', by: s.pendingChoice.seat, targets: [{ kind: 'player', seat: 1 }] } as Action)
+        : passBoth(s);
+    }
+    expect(s.seats[1]!.eliminated).toBe(true);
+    expect(life(s, 0)).toBeGreaterThan(20);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
