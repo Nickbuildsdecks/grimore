@@ -57555,6 +57555,67 @@ describe('modal spells: a protective mode, and more modes on a condition (D1474)
   });
 });
 
+describe('landwalk granted, and a grant beside a size bonus (D1475)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const SWAMPWALK = row('Test Walk', 'Instant', 'Target creature gains swampwalk until end of turn.', { mana_cost: '{B}', cmc: 1, colors: ['B'] });
+  const CLOAK = row('Test Cloak', 'Instant', 'Creatures you control gain forestwalk until end of turn.', { mana_cost: '{B}', cmc: 1, colors: ['B'] });
+  const PONY = row('Test Tide', 'Instant', 'Target creature gets +1/+1 and gains islandwalk until end of turn.', { mana_cost: '{B}', cmc: 1, colors: ['B'] });
+  const WARD = row('Test Ward', 'Instant', 'Target creature gets +2/+0 and gains protection from white until end of turn.', { mana_cost: '{B}', cmc: 1, colors: ['B'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [SWAMPWALK, CLOAK, PONY, WARD, BEAR];
+  const deck = customDeck({ id: 'd1475', name: 'Landwalk granted', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 25 }, { name: 'Forest', count: 20 }], data: ROWS as never[] });
+  const board = (theirs: string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1475', 1: 'd1475' }, deckSpecs: { d1475: deck.deck }, hands: { 0: ['Test Walk', 'Test Cloak', 'Test Tide', 'Test Ward'] },
+    battlefield: { 0: ['Test Bear', 'Swamp'], 1: theirs }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const castOn = (s0: GameState, name: string, target: boolean): GameState => {
+    const bear = find(s0, 0, 'battlefield', 'Test Bear');
+    return drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', name), targets: target ? [{ kind: 'card', id: bear }] : [] } as Action)), 20);
+  };
+  const ch = (s: GameState) => characteristicsOf(s, s.instances[find(s, 0, 'battlefield', 'Test Bear')]!);
+  const attackAndBlock = (s0: GameState): GameState | string => {
+    let s = advanceTo(s0, 'declare-attackers');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = passBoth(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: bear, defender: 1 }] }));
+    const action = { type: 'auto:block', by: 1, blocks: [{ blocker: find(s, 1, 'battlefield', 'Test Bear'), attacker: bear }] } as Action;
+    return refusal(s, action) ?? apply(s, action);
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('swampwalk: the Bear has it until end of turn', () => {
+    const s = castOn(board(['Swamp', 'Test Bear']), 'Test Walk', true);
+    expect(ch(s).landwalk).toEqual(['Swamp']);
+    expect(ch(nextTurn(s)).landwalk ?? []).toEqual([]);
+  });
+
+  it('swampwalk: a defender with a Swamp cannot block it; one without can', () => {
+    expect(typeof attackAndBlock(castOn(board(['Swamp', 'Test Bear']), 'Test Walk', true))).toBe('string');
+    expect(typeof attackAndBlock(castOn(board(['Forest', 'Test Bear']), 'Test Walk', true))).not.toBe('string');
+  });
+
+  it('a team grant: my creatures gain forestwalk', () => {
+    const s = castOn(board(['Forest', 'Test Bear']), 'Test Cloak', false);
+    expect(ch(s).landwalk).toEqual(['Forest']);
+  });
+
+  it('a size bonus and islandwalk together', () => {
+    const s = castOn(board([]), 'Test Tide', true);
+    expect(ch(s).power).toBe(3);
+    expect(ch(s).toughness).toBe(3);
+    expect(ch(s).landwalk).toEqual(['Island']);
+  });
+
+  it('a size bonus and protection from white together', () => {
+    const s = castOn(board([]), 'Test Ward', true);
+    expect(ch(s).power).toBe(4);
+    expect(ch(s).protectionFrom).toEqual(['W']);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

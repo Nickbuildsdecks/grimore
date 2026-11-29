@@ -2296,9 +2296,17 @@ describe('compileCard, against the cards a person wrote by hand', () => {
         test was asserting the past (D516) and failed as it should. Phasing stood in until D1023 gave
         the engine that keyword too; banding stands in now, a keyword the rules define and nothing
         here models, which is the property the row needs.
+
+        Protection from red was the first row until D1475, which reads it beside a size bonus as the
+        grant reader does alone (D1205): `PumpOptions.protectionFrom`. The engine-test D1475 block
+        holds that the creature then has it.
       */
+      const shielded = compileCard({
+        name: 'Nonesuch', type_line: 'Instant', mana_cost: '{G}', cmc: 1, colors: ['G'],
+        oracle_text: 'Target creature gets +2/+2 and gains protection from red until end of turn.',
+      });
+      expect(shielded).toMatchObject({ ok: true, unread: [] });
       for (const text of [
-        'Target creature gets +2/+2 and gains protection from red until end of turn.',
         'Target creature gets +2/+2 and gains banding until end of turn.',
       ]) {
         const spell = compileCard({

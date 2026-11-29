@@ -15342,6 +15342,7 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
         effect: (c) => pump(c.state, subject.ids(c), c.source, c.controller, {
           keywords: words.keywords,
           ...(words.protectionFrom.length === 0 ? {} : { protectionFrom: words.protectionFrom }),
+          ...(words.landwalk === undefined ? {} : { landwalk: words.landwalk }),
         }),
       };
     }
@@ -16862,7 +16863,16 @@ function pumpAndGrant(
   if (bonus === null) return null;
   if (granted === undefined) return bonus;
   const words = grantedKeywordList(granted);
-  return words === null ? null : { ...bonus, keywords: words };
+  if (words !== null) return { ...bonus, keywords: words };
+  // And landwalk or protection from colours with the bonus (D1475): "gets +1/+1 and gains
+  // islandwalk", "gets +2/+0 and gains protection from white".
+  const grant = grantedWithProtection(granted);
+  if (grant === null) return null;
+  return {
+    ...bonus, keywords: grant.keywords,
+    ...(grant.protectionFrom.length === 0 ? {} : { protectionFrom: grant.protectionFrom }),
+    ...(grant.landwalk === undefined ? {} : { landwalk: grant.landwalk }),
+  };
 }
 
 /**
@@ -16879,13 +16889,37 @@ function pumpAndGrant(
  * nothing and a spell that looks like it worked. "Protection from red" is the shape that catches —
  * refused here, reported unread, played by hand (D362).
  */
+/** What a grant reads to: keywords, protection's colours, and landwalk's land types (D1475). */
+interface GrantedWords {
+  readonly keywords: Keyword[];
+  readonly protectionFrom: Color[];
+  readonly landwalk?: readonly string[];
+}
+
 /**
  * A grant that may end in protection (D1205): "gains protection from red", "gain flying and
  * protection from black and from red", "gain protection from each color". The keywords before it
  * are `grantedKeywordList`'s, and the colours are protection's (`PumpOptions.protectionFrom`).
  * "From creatures", "from instants" and "from the chosen color" stay unread here.
  */
-function grantedWithProtection(granted: string): { readonly keywords: Keyword[]; readonly protectionFrom: Color[] } | null {
+function grantedWithProtection(granted: string): GrantedWords | null {
+  /*
+    Landwalk among them (D1475): "gains swampwalk", "gain forestwalk and trample". Not a keyword
+    here but its own field, as the printed line's is (`Characteristics.landwalk`), so the words are
+    taken out of the list and kept as land types for `PumpOptions.landwalk`.
+  */
+  const walks: string[] = [];
+  const kept = granted.trim().split(/(,\s*(?:and\s+)?|\s+and\s+)/);
+  const rest: string[] = [];
+  for (const part of kept) {
+    const walk = /^(plains|island|swamp|mountain|forest)walk$/i.exec(part.trim());
+    if (walk !== null) walks.push(walk[1]![0]!.toUpperCase() + walk[1]!.slice(1).toLowerCase());
+    else if (part.trim() !== '' && !/^(,\s*(?:and\s+)?|\s+and\s+)$/.test(part)) rest.push(part.trim());
+  }
+  if (walks.length > 0) {
+    const others = rest.length === 0 ? { keywords: [] as Keyword[], protectionFrom: [] as Color[] } : grantedWithProtection(rest.join(', '));
+    return others === null ? null : { ...others, landwalk: walks };
+  }
   const text = granted.trim();
   const prot = /^(.*?),?\s*(?:and\s+)?protection from (each colou?r|all colou?rs|(?:white|blue|black|red|green)(?:,? (?:and )?from (?:white|blue|black|red|green))*)$/i.exec(text);
   if (prot === null) {
@@ -28790,7 +28824,11 @@ function newBodyFrom(predicates: string): { readonly opts: PumpOptions; readonly
       // And protection from a colour (D1205): "gains protection from red".
       const words = grantedWithProtection(gains[1]!);
       if (words === null) { ok = false; break; }
-      opts = { ...opts, keywords: words.keywords, ...(words.protectionFrom.length === 0 ? {} : { protectionFrom: words.protectionFrom }) };
+      opts = {
+        ...opts, keywords: words.keywords,
+        ...(words.protectionFrom.length === 0 ? {} : { protectionFrom: words.protectionFrom }),
+        ...(words.landwalk === undefined ? {} : { landwalk: words.landwalk }),
+      };
     } else if (becomes !== null && opts.setCreatureTypes === undefined && opts.addSubtypes === undefined) {
       const types = becomes[2]!.split(' ');
       if (!types.every((word) => isCreatureType(word))) { ok = false; break; }
@@ -31069,7 +31107,10 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
       const protective = shield.length > 0 || words.some((word) => word === 'hexproof' || word === 'shroud');
       const forTheAttack = words.some((word) => word === 'infect' || word === 'haste');
       const lasting = granted[4] === undefined;
-      const shielded = shield.length === 0 ? {} : { protectionFrom: shield };
+      const shielded = {
+        ...(shield.length === 0 ? {} : { protectionFrom: shield }),
+        ...(grant?.landwalk === undefined ? {} : { landwalk: grant.landwalk }),
+      };
       const options: PumpOptions = becomes === undefined || becomes === null
         ? { keywords: words, ...shielded, ...(lasting ? { duration: 'permanent' as const } : {}) }
         : { keywords: words, setColors: [becomes], ...shielded, ...(lasting ? { duration: 'permanent' as const } : {}) };
