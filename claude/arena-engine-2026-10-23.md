@@ -55353,3 +55353,44 @@ legal cards that print a mode choice: 8 gained, none lost.
 The scripts, compile, pin, automation, playout and mana tests: 7395 of 7395 pass. Test typecheck clean.
 
 Coverage: 18,360 of 31,901 cards (+8 over D1473's 18,352), 41,926 of 59,871 lines (+30).
+
+## D1475 — landwalk granted, and a grant beside a size bonus
+
+"Target creature gains swampwalk until end of turn" (Funeral Charm), "Creatures you control gain
+forestwalk until end of turn" (Nature's Cloak), "gets +1/+1 and gains islandwalk". The engine has had
+landwalk since #324 (`Characteristics.landwalk`, `PumpOptions.landwalk`), but only off a printed
+line: a grant of it was unread, because landwalk is not a `Keyword` and the grant readers asked for
+keywords only. 30 legal lines grant a landwalk.
+
+**The reading.** The grant reader (`grantedWithProtection`, D1205) now takes the landwalk words out
+of the list and keeps them as land types, beside the keywords and protection's colours, so all three
+grant sites pass them on: a target's grant, a team's grant, and a creature's own.
+
+**A size bonus with a grant that is not a keyword.** "Gets +1/+1 and gains islandwalk" and "gets
++2/+0 and gains protection from white" were read by a pump reader that took keywords only. It now
+falls back to the same grant reader, so landwalk and protection from colours read beside a bonus.
+A compile pin held "gets +2/+2 and gains protection from red" unread, as a grant a pump could not
+make. It now holds that it reads; banding stays its example of a keyword nothing models.
+
+Read whole now (13): Cave People, Dwarven Pony, Elvish Pathcutter, Funeral Charm, Ivy Dancer,
+Nature's Cloak, Nighthaze, Piracy Charm, Restless Bones, Unseen Walker, Veldrane of Sengir, Viscid
+Lemures, Weatherseed Elf. Compared before and after on the 190 legal cards that print a landwalk or
+a bonus with protection: 13 gained, none lost.
+
+**Tests.** 6 engine tests:
+- The fixtures read whole.
+- Swampwalk granted: the Bear has it, and not the next turn.
+- A defender with a Swamp cannot block it; one with a Forest can.
+- A team grant: my creatures gain forestwalk.
+- A bonus and islandwalk: a 3/3 with islandwalk.
+- A bonus and protection from white: a 4/2 with it.
+
+**Faults injected by hand:** 4, all caught, each restored from a snapshot.
+- Landwalk words not taken out of the list (5 tests).
+- The team grant not passing landwalk on.
+- The pump reader's fallback removed (3 tests).
+- A target's grant not passing landwalk on (2 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 7401 of 7401 pass. Test typecheck clean.
+
+Coverage: 18,373 of 31,901 cards (+13 over D1474's 18,360), 41,949 of 59,871 lines (+23).
