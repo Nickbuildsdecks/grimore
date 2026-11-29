@@ -54761,3 +54761,62 @@ Two parts were removed before the gate because no test could reach them:
 The scripts, compile, pin, automation, playout and mana tests: 7317 of 7317 pass. Test typecheck clean.
 
 Coverage: 18,260 of 31,901 cards (+18 over D1461's 18,242), 41,700 of 59,871 lines (+18).
+
+## D1463 — "and all other … with the same name": Maelstrom Pulse, Detention Sphere
+
+Maelstrom Pulse and Detention Sphere are Commander staples, and both print the same shape: "target
+nonland permanent and all other permanents with the same name as that permanent". Eighteen legal
+lines print it, and none read.
+
+**A clause about one target, done to its namesakes too.** The tail "and all other <kind> [its
+controller controls | that player controls | your opponents control] with the same name as that
+<noun>" is taken off, and the clause about the one target is read as it already reads. As it
+resolves:
+- the other permanents are found first: on the battlefield, of the kind named, on the side named,
+  with the target's name;
+- then the clause is done to the target, and then to each of those, as if each were its target.
+
+Some consequences:
+- **Found first**, so an exiled target still names its others.
+- **Not targeted**, since only the first one is. A hexproof namesake is still destroyed.
+- **No name when face down** (CR 708.2): a face-down permanent shares no name, and a face-down
+  target names nothing.
+- **"Target creature and all other creatures … get -3/-3"** is read with its verb in the singular.
+
+**Detention Sphere, Banishment, Deputy of Detention.** The exile-until-it-leaves reading (D575,
+D1375) takes the same tail. Each namesake is held by the card as the target is, so the return gives
+them all back.
+- It now reads "the exiled cards … under their owner's control" as well as the single card.
+- **"Target nonland permanent not named Detention Sphere"** is the target with a filter that refuses
+  a permanent of the card's own name.
+
+Read whole now: Maelstrom Pulse, Detention Sphere, Banishment, Deputy of Detention, Bile Blight,
+Echoing Calm, Echoing Courage, Echoing Decay, Echoing Ruin, Echoing Truth, Homing Lightning, Izzet
+Staticaster, Sever the Bloodline, Wake of Destruction.
+- Compared before and after on the 482 legal cards that print "leaves the battlefield" or "same
+  name as": 14 gained, none lost.
+- Declaration in Stone still has its investigate sentence unread.
+
+**Tests.** 7 engine tests:
+- The fixtures read whole.
+- Maelstrom Pulse destroys every Bear on both sides and no Ogre.
+- A -3/-3 on a name kills three Bears and spares the Ogre.
+- "To their owners' hands": each Bear to its own owner.
+- "Its controller controls": the opponent's two Bears go and mine stays.
+- Detention Sphere holds both Bears and not the Ogre, and when it is destroyed both come back.
+- "Not named Test Sphere": the other Sphere is not a legal target, and a Bear is.
+
+**Faults injected by hand:** 8, of which 7 caught, each restored from a snapshot.
+- No namesakes (4 tests).
+- The namesakes looked for after the clause, not before (3 tests).
+- "Its controller controls" not asked.
+- The name not compared (3 tests).
+- The Sphere's exile holding only the target.
+- "Not named" not asked.
+- The verb not put in the singular (2 tests).
+- **Not caught:** "to their owners' hands" not put in the singular. The return reader already reads
+  both, so the rewrite was taken out.
+
+The scripts, compile, pin, automation, playout and mana tests: 7324 of 7324 pass. Test typecheck clean.
+
+Coverage: 18,274 of 31,901 cards (+14 over D1462's 18,260), 41,715 of 59,871 lines (+15).
