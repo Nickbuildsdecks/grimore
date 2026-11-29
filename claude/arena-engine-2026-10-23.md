@@ -55394,3 +55394,60 @@ a bonus with protection: 13 gained, none lost.
 The scripts, compile, pin, automation, playout and mana tests: 7401 of 7401 pass. Test typecheck clean.
 
 Coverage: 18,373 of 31,901 cards (+13 over D1474's 18,360), 41,949 of 59,871 lines (+23).
+
+## D1476 — ward paid by sacrifice
+
+"Ward—Sacrifice a creature." (Vein Ripper), "Ward—Sacrifice two permanents." (Ulamog, the Defiler),
+"Ward—Sacrifice three nonland permanents." (Valgavoth, Terror Eater), "Ward—Sacrifice a Food." (Ygra,
+Eater of All). Ward could charge mana, life (D578) and a discard (D1327); a sacrifice was a payment
+`pendingPayment` could not ask for, so these lines stayed unread. Vein Ripper is a widely played
+Commander card.
+
+**The reading.** The words after "Sacrifice" are read by the ability-cost reader, as the cost
+"Sacrifice <words>:" would be, so a ward and an activated ability that print the same sacrifice are
+one reading. Only the sacrifice is kept; a cost that reads to anything else, or to "another", stays
+unread.
+
+**The payment** (CR 702.21a). A fourth currency on the same question: `pendingPayment.sacrifice`,
+with the cost, how many, and the printed words.
+- **Asked:** the payer is offered the permanents `sacrificeOptions` says can pay (`mustPay.sacrifice`,
+  the same list an ability's sacrifice uses), and sends them as `auto:pay`'s `sacrificed`.
+- **Paid:** exactly that many, all different, each one that can pay, or the payment is refused.
+  They are sacrificed like any other sacrifice, so dies triggers see them.
+- **Unaffordable:** too few that can pay, and the spell is countered without asking, as a ward
+  in mana is.
+- **The bot** gives up tokens first, then the cards it values least (`cardWorth`).
+- **The table:** one button per permanent that can pay. With one to give, the press pays; with
+  more, each press picks or unpicks, and the last one needed pays.
+
+**Left unread:** "a legendary artifact or legendary creature" (Sauron, the Dark Lord), "a permanent
+with mana value 1 or greater" (Ulamog's Dreadsire), "Pay life equal to ~'s power". The cost reader
+has no kind for them.
+
+Read whole now: Vein Ripper. The ward lines of Emrakul, the Exigent Doom; Forge, Neverwinter
+Charlatan; Ulamog, the Defiler; Valgavoth, Terror Eater and Ygra, Eater of All read too, but each of
+those cards has another line that does not. Compared before and after on the 156 legal cards that print
+ward: 1 gained, none lost.
+
+**Tests.** 6 engine tests:
+- The fixtures read whole.
+- A creature asked for: the Bear is offered and the land is not; with nothing chosen, or the land
+  chosen, refused; the Bear sacrificed and the Shock deals its 2.
+- Declined, the Shock is countered and the Bear stays; with no creature, countered without asking.
+- Two permanents: one alone, or the same one twice, refused; two sacrificed and the spell goes on;
+  with one permanent only, countered without asking.
+- The bot gives up a Soldier token before the Bear.
+- "A legendary artifact or legendary creature" stays unread.
+
+**Faults injected by hand:** 6, all caught, each restored from a snapshot.
+- The sacrifice ward not read (5 tests).
+- An unaffordable sacrifice still asked (2 tests).
+- The chosen permanents not checked (2 tests).
+- The chosen permanents not sacrificed (2 tests).
+- The bot giving up its most valuable permanents.
+- The offer not listing the permanents (3 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 7407 of 7407 pass. Test typecheck clean.
+Web: typecheck clean, 284 of 284 tests pass. The client has no component tests, so the picker is covered by the typecheck alone, as D1327's discard picker is.
+
+Coverage: 18,374 of 31,901 cards (+1 over D1475's 18,373), 41,956 of 59,871 lines (+7).
