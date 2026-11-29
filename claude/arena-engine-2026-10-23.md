@@ -54517,3 +54517,45 @@ creature" is still unread.
 The scripts, compile, pin, automation, playout and mana tests: 7284 of 7284 pass. Test typecheck clean.
 
 Coverage: 18,222 of 31,901 cards (+5 over D1456's 18,217), 41,645 of 59,891 lines (+5).
+
+## D1458 — Helm of the Host: a copy of equipped creature, and the haste after a copy
+
+"At the beginning of combat on your turn, create a token that's a copy of equipped creature, except
+the token isn't legendary if equipped creature is legendary. That token gains haste." Helm of the
+Host is on the third staples list. D1457 read its exception. Two parts were left.
+
+**"A copy of equipped creature" / "of enchanted creature".** The self-copy reader (D744, D1457) now
+takes either. The copy is of the permanent the Equipment or Aura is attached to as the ability
+resolves. An Equipment or Aura on nothing copies nothing.
+
+**"That token gains haste" with nothing after it.** D696's glue already joins a haste sentence to
+the copy when an end-step rider follows ("Sacrifice it at the beginning of the next end step").
+Without a rider it was left as a sentence of its own about a token no reader could name.
+- The glue now reads "That token / The token / It gains haste [until end of turn]" straight after a
+  token copy as the copy's own exception, "except it has haste".
+- **A stated deviation:** a copy of that token would have haste too, which "gains" would not give
+  it. Haste matters only while a creature is new, so the two differ only for a copy of the copy.
+
+Read whole now: Helm of the Host, Followed Footsteps.
+
+**Tests.** 5 engine tests:
+- The fixtures read whole.
+- Helm on a legend: at the beginning of combat, a nonlegendary copy with haste arrives, and both
+  stay.
+- Helm on nothing makes nothing.
+- Followed Footsteps: nothing on the turn it is cast, and one copy of the enchanted creature at its
+  controller's next upkeep.
+- "That token gains haste until end of turn": the copy may attack the turn it is made.
+
+The test creature is nonlegendary where the copy is plain, because a plain copy of a legend is lost
+to the legend rule. That is the rule, and it cost a wrong first draft of the test.
+
+**Faults injected by hand:** 3, of which 2 caught, each restored from a snapshot.
+- The haste glue removed (3 tests).
+- The copy made of the Equipment instead of its creature (2 tests).
+- The guard for an Equipment on nothing removed: **not caught**, because the lookup below it already
+  found nothing. The two were folded into one check on the chosen permanent.
+
+The scripts, compile, pin, automation, playout and mana tests: 7289 of 7289 pass. Test typecheck clean.
+
+Coverage: 18,224 of 31,901 cards (+2 over D1457's 18,222), 41,649 of 59,891 lines (+4).
