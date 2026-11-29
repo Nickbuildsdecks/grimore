@@ -55170,3 +55170,49 @@ mechanic-coverage test, naming the test that drives it.
 The scripts, compile, pin, automation, playout and mana tests: 7370 of 7370 pass. Test typecheck clean.
 
 Coverage: 18,330 of 31,901 cards (+22 over D1469's 18,308), 41,845 of 59,871 lines (+63).
+
+## D1471 — bargain, on the kicker's machinery
+
+"Bargain (You may sacrifice an artifact, enchantment, or token as you cast this spell.)" is on 22
+legal cards from Wilds of Eldraine, and the spell's text asks "if this spell was bargained". To the
+rules of casting (CR 702.166) that is an optional additional cost the spell's text asks about,
+which is what a kicker paid in a sacrifice already is (D1103). Gift was read the same way (D1096).
+
+**The reading:**
+- "Bargain" is read as "Kicker—Sacrifice an artifact, enchantment, or token."
+- "If it / this spell / ~ was bargained" is read as "… was kicked", and the card is read by the
+  kicker readers.
+- The kicker is marked `bargain` and named "Bargain" on the play. A bargained spell is no kicked
+  spell to anything that watches for one ("Whenever you cast a kicked spell"), as a promised gift
+  is not.
+
+**A new sacrifice kind**, `artifact-enchantment-or-token`: an artifact, an enchantment, or a token
+of any kind. It is read as an additional cost wherever one is, so a "Kicker—Sacrifice an artifact,
+enchantment, or token" reads the same.
+
+**Left unread:** "This spell costs {2} less to cast if it's bargained" (Hamlet Glutton, Ice Out,
+Johann's Stopgap). A kicker's cost cannot yet lower the spell's own cost.
+
+Read whole now: Agatha's Champion, Archon's Glory, Candy Grapple, Diminisher Witch, High Fae
+Negotiator, Kellan's Lightblades, Realm-Scorcher Hellkite, Tenacious Tomeseeker, Troublemaker
+Ouphe. Compared before and after on the 293 legal cards that print bargain, kicker or "kicked": 9
+gained, none lost.
+
+**Tests.** 6 engine tests:
+- The fixtures read whole, and the kicker is named Bargain and marked.
+- Bargained with an artifact: the Giant gets -5/-5 and dies, and the artifact is sacrificed.
+- Not bargained: -3/-3 only, and the artifact stays.
+- A Saproling token pays it, and a nontoken Bear is refused.
+- A bargained spell does not trigger "Whenever you cast a kicked spell".
+- A creature's "if it was bargained": the drain of 3 when it was, nothing when not.
+
+**Faults injected by hand:** 5, all caught, each restored from a snapshot.
+- The fold never applied (5 tests).
+- "Bargained" not read as "kicked" (6 tests).
+- A token not accepted as the sacrifice.
+- A bargained spell counted as a kicked spell.
+- The kicker not marked or named.
+
+The scripts, compile, pin, automation, playout and mana tests: 7376 of 7376 pass. Test typecheck clean.
+
+Coverage: 18,339 of 31,901 cards (+9 over D1470's 18,330), 41,861 of 59,871 lines (+16).
