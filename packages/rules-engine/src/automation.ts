@@ -3941,8 +3941,13 @@ export function stateBasedActions(state: GameState): GameState {
           Saga sits there while chapter III waits to resolve, which is what makes "return a creature
           from a graveyard" able to see the board the chapter is about.
         */
+        /*
+          Only a Saga that has its chapter abilities (D1449, CR 714.4 as amended in 2025). Under
+          Blood Moon, an Urza's Saga is a Mountain that has lost all its abilities (CR 305.7), and
+          it stays on the battlefield whatever its lore counters say.
+        */
         const chapters = sagaChapters(scriptForCard(next.cardDefs[inst.defKey]));
-        if (chapters > 0 && (inst.counters['lore'] ?? 0) >= chapters
+        if (chapters > 0 && (inst.counters['lore'] ?? 0) >= chapters && !allAbilitiesLost(next, inst)
           && !next.stackOrder.some((objectId) => next.stackObjects[objectId]?.source === id)) {
           // "Its controller sacrifices it" (CR 714.4), so it is a sacrifice and says so (D570).
           next = sacrifice(next, [id]);

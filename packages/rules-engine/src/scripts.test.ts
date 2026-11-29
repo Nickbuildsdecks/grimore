@@ -55141,6 +55141,192 @@ describe('the common wins, played out (D1448)', () => {
   });
 });
 
+describe('combo pieces together, against their rulings (D1449)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: text, ...extra });
+  const KIKI = row('Test Kiki', 'Legendary Creature — Goblin Shaman', "Haste\n{T}: Create a token that's a copy of target nonlegendary creature you control, except it has haste. Sacrifice it at the beginning of the next end step.", { colors: ['R'], power: '2', toughness: '2' });
+  const PESTERMITE = row('Test Pestermite', 'Creature — Faerie Rogue', 'Flash\nFlying\nWhen Test Pestermite enters, you may tap or untap target permanent.', { colors: ['U'], power: '2', toughness: '1' });
+  const HELIOD = row('Test Heliod', 'Legendary Enchantment Creature — God', "Indestructible\nAs long as your devotion to white is less than five, Test Heliod isn't a creature.\nWhenever you gain life, put a +1/+1 counter on target creature or enchantment you control.\n{1}{W}: Another target creature gains lifelink until end of turn.", { mana_cost: '{2}{W}', cmc: 3, power: '5', toughness: '5' });
+  const BALLISTA = row('Test Ballista', 'Artifact Creature — Construct', 'Remove a +1/+1 counter from Test Ballista: It deals 1 damage to any target.', { colors: [], power: '1', toughness: '1' });
+  const CRAWLER = row('Test Crawler', 'Creature — Zombie Rat', "Test Crawler can't block.\nYou may cast Test Crawler from your graveyard as long as you control a Zombie.", { mana_cost: '{B}', cmc: 1, colors: ['B'], power: '2', toughness: '1' });
+  const CORPSE = row('Test Corpse', 'Creature — Zombie', '', { colors: ['B'], power: '2', toughness: '2' });
+  const ALTAR = row('Test Altar', 'Artifact', 'Sacrifice a creature: Add one mana of any color.', { colors: [] });
+  const MYR = row('Test Myr', 'Artifact Creature — Myr', 'Indestructible', { colors: [], power: '0', toughness: '1' });
+  const SHRINK = row('Test Shrink', 'Instant', 'Target creature gets -2/-2 until end of turn.', { colors: ['B'] });
+  const TOLL = row('Test Toll', 'Sorcery', 'Each player loses 2 life.', { colors: ['B'] });
+  const SHIELD = row('Test Shield', 'Instant', "Until your next turn, your life total can't change and you gain protection from everything. All permanents you control phase out. (While they're phased out, they're treated as though they don't exist. They phase in before you untap during your untap step.)\nExile Test Shield.");
+  const SANCTITY = row('Test Sanctity', 'Enchantment', 'You have hexproof.');
+  const DRAIN = row('Test Drain', 'Sorcery', 'Target opponent loses 1 life.', { colors: ['B'] });
+  const WURM = row('Test Wurm', 'Creature — Wurm', 'Deathtouch, trample', { colors: ['G'], power: '5', toughness: '5' });
+  const OGRE = row('Test Ogre', 'Creature — Ogre', '', { colors: ['R'], power: '4', toughness: '4' });
+  const EXTORTIONIST = row('Test Extortionist', 'Creature — Goblin Pirate', 'When Test Extortionist enters, create X Treasure tokens, where X is the number of artifacts and enchantments your opponents control.', { colors: ['R'], power: '1', toughness: '2' });
+  const ROWS = [KIKI, PESTERMITE, HELIOD, BALLISTA, CRAWLER, CORPSE, ALTAR, MYR, SHRINK, TOLL, SHIELD, SANCTITY, DRAIN, WURM, OGRE, EXTORTIONIST];
+  const deck = customDeck({ id: 'd1449', name: 'Combos', entries: [...ROWS.map((r) => ({ name: r.name, count: 1 })), { name: 'Plains', count: 44 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], hand: readonly string[] = [], theirs: readonly string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd1449', 1: 'd1449' }, deckSpecs: { d1449: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: [...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const named = (s: GameState, seat: number, name: string) => ids(s, seat, 'battlefield').filter((id) => s.cardDefs[s.instances[id]!.defKey]!.name === name);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  /** Resolve everything, answering each target question with `pick` and each yes/no with yes. */
+  const settle = (s: GameState, pick: (s: GameState) => unknown[] = () => []): GameState => {
+    let next = s;
+    for (let i = 0; i < 40 && (next.stackOrder.length > 0 || next.pendingChoice !== null || next.pendingDecision !== null); i++) {
+      if (next.pendingChoice !== null) next = apply(next, { type: 'auto:choose', by: next.pendingChoice.seat, targets: pick(next) } as Action);
+      else if (next.pendingDecision !== null) {
+        const options = next.pendingDecision.options ?? [];
+        const option = ['Yes', 'Untap'].find((o) => options.includes(o)) ?? options[0];
+        next = apply(next, { type: 'auto:decide', by: next.pendingDecision.seat, cards: [], ...(option === undefined ? {} : { option }) } as Action);
+      } else next = passBoth(next);
+    }
+    return next;
+  };
+
+  it('Kiki-Jiki and Pestermite: each copy untaps Kiki, so it goes again', () => {
+    let s = board(['Test Kiki', 'Test Pestermite']);
+    const kiki = find(s, 0, 'battlefield', 'Test Kiki');
+    const mite = find(s, 0, 'battlefield', 'Test Pestermite');
+    for (let round = 1; round <= 3; round++) {
+      s = apply(s, { type: 'auto:activate', by: 0, card: kiki, abilityIndex: 0, targets: [{ kind: 'card', id: mite }] } as Action);
+      expect(s.instances[kiki]!.tapped).toBe(true);
+      s = settle(s, () => [{ kind: 'card', id: kiki }]);
+      expect(s.instances[kiki]!.tapped, `round ${round}`).toBe(false);
+      expect(named(s, 0, 'Test Pestermite').length).toBe(1 + round);
+    }
+  });
+
+  it('Heliod and a lifelinking Ballista: each ping gains a life, and the life puts the counter back', () => {
+    let s = board(['Test Heliod', 'Test Ballista', 'Plains', 'Plains']);
+    const ballista = find(s, 0, 'battlefield', 'Test Ballista');
+    s = { ...s, instances: { ...s.instances, [ballista]: { ...s.instances[ballista]!, counters: { '+1/+1': 1 } } } };
+    s = settle(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Heliod'), abilityIndex: 0, targets: [{ kind: 'card', id: ballista }] } as Action));
+    expect(characteristicsOf(s, s.instances[ballista]!).keywords.has('lifelink')).toBe(true);
+    for (let ping = 1; ping <= 4; ping++) {
+      s = settle(apply(s, { type: 'auto:activate', by: 0, card: ballista, abilityIndex: 0, targets: [{ kind: 'player', seat: 1 }] } as Action), () => [{ kind: 'card', id: ballista }]);
+      expect(life(s, 1), `ping ${ping}`).toBe(20 - ping);
+      expect(life(s, 0)).toBe(20 + ping);
+      expect(s.instances[ballista]!.counters['+1/+1']).toBe(1);
+    }
+  });
+
+  it('Gravecrawler and a sacrifice outlet: sacrificed for its own mana, and cast again from the graveyard', () => {
+    let s = board(['Test Altar', 'Test Corpse', 'Test Crawler']);
+    const crawler = find(s, 0, 'battlefield', 'Test Crawler');
+    const altar = find(s, 0, 'battlefield', 'Test Altar');
+    for (let round = 1; round <= 3; round++) {
+      // "Any color" is one ability per colour, in WUBRG order: black is the third.
+      s = apply(s, { type: 'auto:activate', by: 0, card: altar, abilityIndex: 2, sacrifice: crawler } as Action);
+      expect(s.pools['0'], `round ${round}`).toMatchObject({ B: 1 });
+      expect(s.instances[crawler]!.zone, `round ${round}`).toBe('graveyard');
+      expect(legalActions(s, 0).plays.some((p) => p.kind === 'cast' && p.card === crawler)).toBe(true);
+      s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: crawler, yardBy: crawler } as Action)), 20);
+      expect(s.instances[crawler]!.zone).toBe('battlefield');
+    }
+  });
+
+  it('indestructible does not save a creature with 0 toughness (CR 704.5f)', () => {
+    let s = board(['Test Myr'], ['Test Shrink']);
+    const myr = find(s, 0, 'battlefield', 'Test Myr');
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Shrink'), targets: [{ kind: 'card', id: myr }] } as Action));
+    expect(s.instances[myr]!.zone).toBe('graveyard');
+  });
+
+  it("Teferi's Protection: a life total that can't change loses nothing to a symmetric drain", () => {
+    let s = board([], ['Test Shield', 'Test Toll']);
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Shield') } as Action));
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Toll') } as Action));
+    expect(life(s, 0)).toBe(20);
+    expect(life(s, 1)).toBe(18);
+  });
+
+  it('Leyline of Sanctity: a spell that must target the opponent has no target, so it is not offered', () => {
+    const s = board([], ['Test Drain'], ['Test Sanctity']);
+    const drainId = find(s, 0, 'hand', 'Test Drain');
+    expect(legalActions(s, 0).plays.some((p) => p.card === drainId)).toBe(false);
+    expect(() => apply(s, { type: 'auto:cast', by: 0, card: drainId, targets: [{ kind: 'player', seat: 1 }] } as Action)).toThrow();
+  });
+
+  it('deathtouch and trample: one damage is lethal to the blocker, and the rest tramples over (CR 702.2c, 702.19c)', () => {
+    let s = board(['Test Wurm'], [], ['Test Ogre']);
+    const wurm = find(s, 0, 'battlefield', 'Test Wurm');
+    const ogre = find(s, 1, 'battlefield', 'Test Ogre');
+    s = apply(advanceTo(s, 'declare-attackers'), { type: 'auto:attack', by: 0, attackers: [{ attacker: wurm, defender: 1 }] } as Action);
+    s = passBoth(s);
+    s = apply(s, { type: 'auto:block', by: 1, blocks: [{ blocker: ogre, attacker: wurm }] } as Action);
+    for (let i = 0; i < 6 && s.step !== 'postcombat-main'; i++) s = passBoth(s);
+    expect(s.instances[ogre]!.zone).toBe('graveyard');
+    expect(life(s, 1)).toBe(16);
+    expect(s.instances[wurm]!.zone).toBe('battlefield');
+  });
+
+  it("Dockside Extortionist: a Treasure for each of the opponents' artifacts and enchantments, none for mine", () => {
+    let s = board(['Test Altar'], ['Test Extortionist'], ['Test Sanctity', 'Test Myr', 'Test Altar']);
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Extortionist') } as Action));
+    expect(named(s, 0, 'Treasure').length).toBe(3);
+  });
+
+  it('Kiki-Jiki: every hasty copy is sacrificed at the next end step', () => {
+    let s = board(['Test Kiki', 'Test Pestermite']);
+    const kiki = find(s, 0, 'battlefield', 'Test Kiki');
+    const mite = find(s, 0, 'battlefield', 'Test Pestermite');
+    for (let round = 1; round <= 2; round++) {
+      s = settle(apply(s, { type: 'auto:activate', by: 0, card: kiki, abilityIndex: 0, targets: [{ kind: 'card', id: mite }] } as Action), () => [{ kind: 'card', id: kiki }]);
+    }
+    expect(named(s, 0, 'Test Pestermite').length).toBe(3);
+    s = advanceTo(apply(advanceTo(s, 'declare-attackers'), { type: 'auto:attack', by: 0, attackers: [] } as Action), 'end');
+    s = settle(s, () => []);
+    expect(named(s, 0, 'Test Pestermite')).toEqual([mite]);
+  });
+
+  it("Blood Moon and Urza's Saga: a Mountain with no chapter abilities, which is not sacrificed (CR 714.4)", () => {
+    const MOON = row('Test Moon', 'Enchantment', 'Nonbasic lands are Mountains.', { colors: ['R'] });
+    const SAGA = row('Test Saga', "Enchantment Land — Urza's Saga", "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI — Test Saga gains \"{T}: Add {C}.\"\nII — Test Saga gains \"{2}, {T}: Create a 0/0 colorless Construct artifact creature token with 'This token gets +1/+1 for each artifact you control.'\"\nIII — Search your library for an artifact card with mana cost {0} or {1}, put it onto the battlefield, then shuffle.", { colors: [] });
+    const real = customDeck({ id: 'd1449b', name: 'Moon', entries: [{ name: 'Test Moon', count: 1 }, { name: 'Test Saga', count: 1 }, { name: 'Plains', count: 58 }], data: [MOON, SAGA] as never[] });
+    expect(real.unknown).toEqual([]);
+    let s = advanceTo(arena({ decks: { 0: 'd1449b', 1: 'd1449b' }, deckSpecs: { d1449b: real.deck },
+      battlefield: { 0: ['Test Saga'], 1: ['Test Moon'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    s = drain(s, 10);
+    const saga = find(s, 0, 'battlefield', 'Test Saga');
+    const seen = characteristicsOf(s, s.instances[saga]!);
+    expect(seen.typeLine.subtypes).toContain('Mountain');
+    expect(seen.typeLine.subtypes).toContain('Saga');
+    expect(seen.typeLine.subtypes).not.toContain("Urza's");
+    expect(s.instances[saga]!.zone).toBe('battlefield');
+    // Three more of its controller's turns: past the point where it would have reached chapter III.
+    for (let turn = 0; turn < 3; turn++) {
+      s = drain(advanceTo(drain(nextTurn(nextTurn(s)), 10), 'precombat-main'), 10);
+      expect(s.instances[saga]!.zone, `turn ${turn}`).toBe('battlefield');
+    }
+    // Its only ability is the Mountain's: it taps for red, not colourless.
+    expect(potentialMana(s, 0).R).toBeGreaterThanOrEqual(1);
+    expect(manaSources(s, 0 as SeatIndex).filter((e) => e.key === saga).length).toBeGreaterThan(0);
+    expect(potentialMana(s, 0).C ?? 0).toBe(0);
+  });
+
+  it("Blood Moon: a nonbasic land's own entry trigger is a rules-text ability, so it does not trigger (CR 305.7)", () => {
+    const MOON = row('Test Moon', 'Enchantment', 'Nonbasic lands are Mountains.', { colors: ['R'] });
+    const LAIR = row('Test Lair', 'Land', 'When Test Lair enters, you gain 3 life.\n{T}: Add {G}.', { colors: [] });
+    const d = customDeck({ id: 'd1449d', name: 'Lair', entries: [{ name: 'Test Moon', count: 1 }, { name: 'Test Lair', count: 2 }, { name: 'Plains', count: 57 }], data: [MOON, LAIR] as never[] });
+    expect(d.unknown).toEqual([]);
+    const play = (moon: boolean): GameState => {
+      let s = advanceTo(arena({ decks: { 0: 'd1449d', 1: 'd1449d' }, deckSpecs: { d1449d: d.deck }, hands: { 0: ['Test Lair'] },
+        battlefield: { 0: [], 1: moon ? ['Test Moon'] : [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+      s = apply(s, { type: 'auto:playLand', by: 0, card: find(s, 0, 'hand', 'Test Lair') } as Action);
+      return settle(s);
+    };
+    expect(life(play(false), 0)).toBe(23);
+    const mooned = play(true);
+    expect(life(mooned, 0)).toBe(20);
+    expect(potentialMana(mooned, 0).R).toBe(1);
+    expect(potentialMana(mooned, 0).G).toBe(0);
+  });
+
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
