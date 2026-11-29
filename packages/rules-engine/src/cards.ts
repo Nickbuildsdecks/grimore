@@ -378,6 +378,12 @@ export interface CardInstance {
    */
   readonly onAdventure?: true;
   /**
+   * The spell said "return ~ to its owner's hand" as it resolved (D1443): Research the Deep's "If you
+   * win, return Research the Deep to its owner's hand". Read as it leaves the stack, where buyback's
+   * return is, and cleared there. Not past flashback, whose exile replaces anywhere else (CR 702.33a).
+   */
+  readonly returnsToHandAsItResolves?: true;
+  /**
    * Prepared (D978): "While it's prepared, you may cast a copy of its spell. Doing so unprepares it."
    *
    * A designation on the permanent, set by "enters prepared" and "~ becomes prepared", cleared by

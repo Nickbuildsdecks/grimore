@@ -7490,6 +7490,10 @@ function resolveObject(
         // "… with three time counters on it" (D1130): suspended again.
         const timed = script.exilesWithTimeCounters ?? 0;
         if (timed > 0 && next.instances[inst.id]?.zone === 'exile') next = addCounters(next, inst.id, TIME, timed);
+      } else if (next.instances[inst.id]?.returnsToHandAsItResolves === true && object.flashback !== true && object.yardExile !== true) {
+        // "Return ~ to its owner's hand" as it resolved (D1443): buyback's ending.
+        const { returnsToHandAsItResolves: _done, ...card } = next.instances[inst.id]!;
+        next = moveToHand({ ...next, instances: { ...next.instances, [inst.id]: card } }, [inst.id]);
       } else if (script?.shufflesIntoLibrary === true && object.flashback !== true) {
         // "Shuffle ~ into its owner's library" (D687): only on resolving, and not past flashback.
         next = shuffleLibrary(putOnTopOfLibrary(next, inst.id), inst.owner);
@@ -7497,6 +7501,11 @@ function resolveObject(
         // Graveyard, or exile when it was cast with flashback, or exile on an adventure. The last
         // of the three is the only one that depends on the spell having *resolved*, which is what
         // this call site knows and the other two do not. See `spellLeavesStack`.
+        // A return-to-hand mark past flashback's exile (D1443) is dropped on the way.
+        if (next.instances[inst.id]?.returnsToHandAsItResolves === true) {
+          const { returnsToHandAsItResolves: _dropped, ...card } = next.instances[inst.id]!;
+          next = { ...next, instances: { ...next.instances, [inst.id]: card } };
+        }
         next = spellLeavesStack(next, object, requireInstance(next, inst.id), true);
       }
     }

@@ -23149,6 +23149,19 @@ function withEarlierCardTarget<T>(on: boolean, read: () => T): T {
   }
 }
 
+/** On while `spellScriptFor` reads a spell's resolution (D1443): see `returnsToHandAsItResolves`. */
+let readingSpellResolution = false;
+
+function withSpellResolution<T>(read: () => T): T {
+  const before = readingSpellResolution;
+  readingSpellResolution = true;
+  try {
+    return read();
+  } finally {
+    readingSpellResolution = before;
+  }
+}
+
 function withSacrificeInCost<T>(on: boolean, read: () => T): T {
   const before = sacrificeInCost;
   sacrificeInCost = on;
@@ -33283,6 +33296,21 @@ function readEffectCore(
     Elephant creature token." The targets are the first sentence's alone; the second may not have
     any of its own.
   */
+  /*
+    **A spell back to its owner's hand as it resolves** (D1443): "Clash with an opponent. If you win,
+    return Research the Deep to its owner's hand" (Lorwyn's clash spells: Research the Deep, Release
+    the Ants, Titan's Revenge, Revive the Fallen, Redeem the Lost). Only while a spell's resolution is
+    read: on a permanent the sentence is a bounce, and `selfEffect` reads it. The card is marked, and
+    goes to its owner's hand instead of the graveyard as it leaves the stack — buyback's ending,
+    decided by the resolution rather than by a cost — and not past flashback's exile.
+  */
+  if (readingSpellResolution && new RegExp(`^return ${selfRef(name)} to its owner's hand$`, 'i').test(clause.trim().replace(/\.$/, ''))) {
+    return {
+      effect: (c) => (c.state.instances[c.source]?.zone === 'stack'
+        ? withInstance(c.state, c.source, { returnsToHandAsItResolves: true })
+        : c.state),
+    };
+  }
   /*
     **How many times this ability has resolved this turn** (D1441): "Landfall — Whenever a land you
     control enters, Tannuk deals 1 damage to each opponent. If this is the second time this ability
@@ -44782,7 +44810,7 @@ export function spellScriptFor(lines: readonly string[], name: string): SpellRea
     : null;
   const readMain = granting !== null ? granting : upgradedRead !== null ? upgradedRead : readNow.length === 0 && laterTrigger !== null
     ? { effect: (c: EffectContext) => c.state } as ReadEffect
-    : withSacrificeInCost(paidBySacrifice, () => readResolution(readNow, name));
+    : withSacrificeInCost(paidBySacrifice, () => withSpellResolution(() => readResolution(readNow, name)));
   const read = readMain === null || laters.length === 0
     || laters.some((l) => l.aboutTarget && (readMain.targets ?? []).length === 0)
     ? (laters.length === 0 ? readMain : null)

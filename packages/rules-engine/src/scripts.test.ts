@@ -54741,6 +54741,68 @@ describe('damage to each opponent and each of a scope, and to more than one scop
   });
 });
 
+describe('a spell back to its owner’s hand as it resolves (D1443)', () => {
+  const card = (name: string, type: string, text: string) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: text });
+  const DEEP = card('Test Deep', 'Sorcery', 'Draw a card. Clash with an opponent. If you win, return Test Deep to its owner’s hand.');
+  const LOOP = card('Test Loop', 'Instant', 'You gain 1 life. Return Test Loop to its owner’s hand.\nFlashback {0}');
+  const BOUNCER = { ...card('Test Bouncer', 'Creature — Bird', '{0}: Return Test Bouncer to its owner’s hand.'), power: '1', toughness: '1' };
+  const BIG = { ...card('Test Big', 'Creature — Giant', ''), mana_cost: '{3}', cmc: 3, power: '3', toughness: '3' };
+  const ROWS = [DEEP, LOOP, BOUNCER, BIG];
+  const deck = customDeck({ id: 'd1443', name: 'Back to hand', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Island', count: 50 }], data: ROWS as never[] });
+  const board = (hand: readonly string[], mine: readonly string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd1443', 1: 'd1443' }, deckSpecs: { d1443: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: [...mine], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('an unconditional return: back in hand, unmarked; cast again with flashback it is exiled', () => {
+    let s = board(['Test Loop']);
+    const id = find(s, 0, 'hand', 'Test Loop');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: id } as Action)), 20);
+    expect(life(s, 0)).toBe(21);
+    expect(s.instances[id]!.zone).toBe('hand');
+    expect(s.instances[id]!.returnsToHandAsItResolves).toBeUndefined();
+    s = apply(s, { type: 'card:move', by: 0, card: id, toZone: 'graveyard' } as Action);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: id, flashback: true } as Action)), 20);
+    expect(s.instances[id]!.zone).toBe('exile');
+    expect(s.instances[id]!.returnsToHandAsItResolves).toBeUndefined();
+  });
+
+  it('the clash: won, the spell is back in hand; lost, it is in the graveyard', () => {
+    const play = (second: string): GameState => {
+      let s = board(['Test Deep']);
+      // The draw takes the top card; the clash reveals the one under it.
+      const under = ids(s, 0, 'library').find((x) => nameOf(s, x) === second)!;
+      s = apply(s, { type: 'card:move', by: 0, card: under, toZone: 'library', position: 'top' } as Action);
+      const over = ids(s, 0, 'library').find((x) => nameOf(s, x) === 'Island' && x !== under)!;
+      s = apply(s, { type: 'card:move', by: 0, card: over, toZone: 'library', position: 'top' } as Action);
+      const theirs = ids(s, 1, 'library').find((x) => nameOf(s, x) === 'Island')!;
+      s = apply(s, { type: 'card:move', by: 1, card: theirs, toZone: 'library', position: 'top' } as Action);
+      s = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Deep') } as Action));
+      for (let i = 0; i < 4 && s.pendingDecision !== null; i++) {
+        s = apply(s, { type: 'auto:decide', by: s.pendingDecision.seat, option: 'Keep it on top' } as Action);
+      }
+      return drain(s, 20);
+    };
+    // 3 against 0 wins; 0 against 0 is a tie, and a tie loses (CR 701.23b).
+    const won = play('Test Big');
+    expect(namesIn(won, 0, 'hand')).toContain('Test Deep');
+    const lost = play('Island');
+    expect(namesIn(lost, 0, 'graveyard')).toContain('Test Deep');
+  });
+
+  it('on a permanent the sentence is still a bounce', () => {
+    let s = board([], ['Test Bouncer']);
+    const id = find(s, 0, 'battlefield', 'Test Bouncer');
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: id, abilityIndex: 0 } as Action)), 20);
+    expect(s.instances[id]!.zone).toBe('hand');
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

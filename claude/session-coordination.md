@@ -358,3 +358,4 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1439 pushed in d5a150f; checkpoint 4f8e255. D1440 last known information (GameState.lastKnown in relocate; raise reads grants and characteristics from it; D1439 refusal lifted). Sweep 117001 (D1439) running.
 - D1440 pushed in 4033f27. D1441 resolved-this-turn ladders (abilityUseCount under a resolved: key).
 - D1441 pushed in 1805e14. D1442 sweepDestination: players first, several scopes, keyword before controller.
+- D1442 pushed in d59bde6. D1443 spell returning itself to hand as it resolves (returnsToHandAsItResolves). Sweep 117001 (D1439): 100/100, 56.6 turns. Sweep 118001 (D1442) running.
