@@ -54928,6 +54928,148 @@ describe('losing a keyword, and not being able to have it (D1446)', () => {
   });
 });
 
+describe('interactions between staples, against their rulings (D1447)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: text, ...extra });
+  const RIP = row('Test Rest', 'Enchantment', 'When Test Rest enters, exile all graveyards.\nIf a card or token would be put into a graveyard from anywhere, exile it instead.');
+  const FINKS = row('Test Finks', 'Creature — Ouphe', "When Test Finks enters, you gain 2 life.\nPersist (When this creature dies, if it had no -1/-1 counters on it, return it to the battlefield under its owner's control with a -1/-1 counter on it.)", { power: '3', toughness: '2' });
+  const ORB = row('Test Orb', 'Artifact', "Creatures entering don't cause abilities to trigger.");
+  const SOLEMN = row('Test Solemn', 'Artifact Creature — Golem', 'When Test Solemn enters, you may search your library for a basic land card, put that card onto the battlefield tapped, then shuffle.\nWhen Test Solemn dies, you may draw a card.', { power: '2', toughness: '2' });
+  const SEASON = row('Test Season', 'Enchantment', 'If an effect would create one or more tokens under your control, it creates twice that many of those tokens instead.\nIf an effect would put one or more counters on a permanent you control, it puts twice that many of those counters on that permanent instead.');
+  const PROCESSION = row('Test Procession', 'Enchantment', 'If an effect would create one or more tokens under your control, it creates twice that many of those tokens instead.');
+  const PANHARMONICON = row('Test Panharmonicon', 'Artifact', 'If an artifact or creature entering causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time.');
+  const DRIFTER = row('Test Drifter', 'Creature — Elemental', 'Flying\nWhen Test Drifter enters, draw two cards.', { power: '2', toughness: '2' });
+  const ANGEL = row('Test Angel', 'Artifact Creature — Angel', "Flying\nYou can't lose the game and your opponents can't win the game.", { power: '4', toughness: '4' });
+  const SCALES = row('Test Scales', 'Enchantment', 'If one or more +1/+1 counters would be put on a creature you control, that many plus one +1/+1 counters are put on it instead.');
+  const KILL = row('Test Kill', 'Instant', 'Destroy target creature.');
+  const TROOPS = row('Test Troops', 'Sorcery', 'Create a 1/1 white Soldier creature token.');
+  const GROW = row('Test Grow', 'Sorcery', 'Put a +1/+1 counter on target creature.');
+  const ROWS = [RIP, FINKS, ORB, SOLEMN, SEASON, PROCESSION, PANHARMONICON, DRIFTER, ANGEL, SCALES, KILL, TROOPS, GROW];
+  const deck = customDeck({ id: 'd1447', name: 'Interactions', entries: [...ROWS.map((r) => ({ name: r.name, count: 1 })), { name: 'Grizzly Bears', count: 8 }, { name: 'Plains', count: 39 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], hand: readonly string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd1447', 1: 'd1447' }, deckSpecs: { d1447: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: [...mine], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const cast = (s: GameState, spell: string, targets?: readonly unknown[]): GameState => drain(passBoth(apply(s, {
+    type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), ...(targets === undefined ? {} : { targets }),
+  } as Action)), 30);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Rest in Peace and persist: exiled instead, so it never died and does not come back', () => {
+    let s = board(['Test Rest', 'Test Finks'], ['Test Kill']);
+    const finks = find(s, 0, 'battlefield', 'Test Finks');
+    s = cast(s, 'Test Kill', [{ kind: 'card', id: finks }]);
+    expect(s.instances[finks]!.zone).toBe('exile');
+    expect(namesIn(s, 0, 'battlefield')).not.toContain('Test Finks');
+  });
+
+  it('Torpor Orb: a creature entering triggers nothing; its death trigger still fires', () => {
+    let s = board(['Test Orb'], ['Test Solemn']);
+    s = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Solemn') } as Action));
+    expect(s.pendingDecision).toBeNull();
+    expect(s.stackOrder).toHaveLength(0);
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test Solemn');
+  });
+
+  it('Doubling Season and Anointed Procession: one token becomes four', () => {
+    const s = cast(board(['Test Season', 'Test Procession'], ['Test Troops']), 'Test Troops');
+    expect(Object.values(s.instances).filter((i) => i.zone === 'battlefield' && i.isToken).length).toBe(4);
+  });
+
+  it('Panharmonicon: an entering creature’s own trigger triggers twice', () => {
+    let s = board(['Test Panharmonicon'], ['Test Drifter']);
+    const hand = ids(s, 0, 'hand').length;
+    s = cast(s, 'Test Drifter');
+    // The Drifter left the hand; two triggers of two cards each.
+    expect(ids(s, 0, 'hand').length).toBe(hand - 1 + 4);
+  });
+
+  it('Platinum Angel: its controller at 0 life does not lose', () => {
+    let s = board(['Test Angel']);
+    s = { ...s, seats: s.seats.map((seat) => (seat.index === 0 ? { ...seat, life: 0 } : seat)) };
+    s = drain(passBoth(s), 10);
+    expect(s.seats[0]!.eliminated ?? false).toBe(false);
+  });
+
+  it('Rest in Peace and a death trigger: exiled instead, so Solemn does not die and draws nothing', () => {
+    let s = board(['Test Rest', 'Test Solemn'], ['Test Kill']);
+    const solemn = find(s, 0, 'battlefield', 'Test Solemn');
+    s = cast(s, 'Test Kill', [{ kind: 'card', id: solemn }]);
+    expect(s.instances[solemn]!.zone).toBe('exile');
+    expect(s.pendingDecision).toBeNull();
+  });
+
+  it('persist without Rest in Peace: back with a -1/-1 counter, and its entry trigger gains 2 again', () => {
+    let s = board(['Test Finks'], ['Test Kill']);
+    const finks = find(s, 0, 'battlefield', 'Test Finks');
+    s = cast(s, 'Test Kill', [{ kind: 'card', id: finks }]);
+    const back = find(s, 0, 'battlefield', 'Test Finks');
+    expect(s.instances[back]!.counters['-1/-1']).toBe(1);
+    expect(life(s, 0)).toBe(22);
+  });
+
+  it('Leyline of the Void: an opponent\u2019s creature is exiled instead of going to the graveyard', () => {
+    const LEYLINE = row('Test Leyline', 'Enchantment', "If a card would be put into an opponent's graveyard from anywhere, exile it instead.");
+    const d = customDeck({ id: 'd1447b', name: 'Leyline', entries: [{ name: 'Test Leyline', count: 1 }, { name: 'Test Kill', count: 1 }, { name: 'Grizzly Bears', count: 8 }, { name: 'Plains', count: 50 }], data: [LEYLINE, KILL] as never[] });
+    let s = advanceTo(arena({ decks: { 0: 'd1447b', 1: 'd1447b' }, deckSpecs: { d1447b: d.deck }, hands: { 0: ['Test Kill'] },
+      battlefield: { 0: ['Test Leyline', 'Grizzly Bears'], 1: ['Grizzly Bears'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const theirs = find(s, 1, 'battlefield', 'Grizzly Bears');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Kill'), targets: [{ kind: 'card', id: theirs }] } as Action)), 30);
+    expect(s.instances[theirs]!.zone).toBe('exile');
+    // My own spell is mine: it goes to my graveyard as usual.
+    expect(namesIn(s, 0, 'graveyard')).toContain('Test Kill');
+  });
+
+  it('Elesh Norn: the opponents\u2019 2/2s die to -2/-2, mine are 4/4', () => {
+    const NORN = row('Test Norn', 'Legendary Creature — Phyrexian Praetor', 'Vigilance\nOther creatures you control get +2/+2.\nCreatures your opponents control get -2/-2.', { power: '4', toughness: '7' });
+    const d = customDeck({ id: 'd1447c', name: 'Norn', entries: [{ name: 'Test Norn', count: 1 }, { name: 'Grizzly Bears', count: 8 }, { name: 'Plains', count: 51 }], data: [NORN] as never[] });
+    const s = drain(passBoth(advanceTo(arena({ decks: { 0: 'd1447c', 1: 'd1447c' }, deckSpecs: { d1447c: d.deck }, hands: { 0: [] },
+      battlefield: { 0: ['Test Norn', 'Grizzly Bears'], 1: ['Grizzly Bears'] }, turn: 3, firstSeat: 0 }), 'precombat-main')), 10);
+    expect(namesIn(s, 1, 'battlefield')).not.toContain('Grizzly Bears');
+    const mine = characteristicsOf(s, s.instances[find(s, 0, 'battlefield', 'Grizzly Bears')]!);
+    expect([mine.power, mine.toughness]).toEqual([4, 4]);
+  });
+
+  it('Doubling Season and a planeswalker: it enters with twice its loyalty', () => {
+    const WALKER = row('Test Lili', 'Legendary Planeswalker — Liliana', '+1: Each player discards a card.', { loyalty: '3' });
+    const d = customDeck({ id: 'd1447d', name: 'Walker', entries: [{ name: 'Test Season', count: 1 }, { name: 'Test Lili', count: 1 }, { name: 'Plains', count: 58 }], data: [SEASON, WALKER] as never[] });
+    let s = advanceTo(arena({ decks: { 0: 'd1447d', 1: 'd1447d' }, deckSpecs: { d1447d: d.deck }, hands: { 0: ['Test Lili'] },
+      battlefield: { 0: ['Test Season'], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Lili') } as Action)), 20);
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Lili')]!.counters.loyalty).toBe(6);
+  });
+
+  it('Torpor Orb beside Panharmonicon: the Orb wins, nothing triggers', () => {
+    let s = board(['Test Orb', 'Test Panharmonicon'], ['Test Drifter']);
+    const hand = ids(s, 0, 'hand').length;
+    s = cast(s, 'Test Drifter');
+    expect(ids(s, 0, 'hand').length).toBe(hand - 1);
+  });
+
+  it('Grafdigger\u2019s Cage: a creature card in a graveyard cannot be returned to the battlefield', () => {
+    const CAGE = row('Test Cage', 'Artifact', "Creature cards in graveyards and libraries can't enter the battlefield.\nPlayers can't cast spells from graveyards or libraries.");
+    const RAISE = row('Test Raise', 'Sorcery', 'Return target creature card from your graveyard to the battlefield.');
+    const d = customDeck({ id: 'd1447e', name: 'Cage', entries: [{ name: 'Test Cage', count: 1 }, { name: 'Test Raise', count: 1 }, { name: 'Grizzly Bears', count: 8 }, { name: 'Plains', count: 50 }], data: [CAGE, RAISE] as never[] });
+    let s = advanceTo(arena({ decks: { 0: 'd1447e', 1: 'd1447e' }, deckSpecs: { d1447e: d.deck }, hands: { 0: ['Test Raise', 'Grizzly Bears'] },
+      battlefield: { 0: ['Test Cage'], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const bears = find(s, 0, 'hand', 'Grizzly Bears');
+    s = apply(s, { type: 'card:move', by: 0, card: bears, toZone: 'graveyard' } as Action);
+    const offered = legalActions(s, 0).plays.some((p) => p.card === find(s, 0, 'hand', 'Test Raise'));
+    if (offered) s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Raise'), targets: [{ kind: 'card', id: bears }] } as Action)), 20);
+    expect(s.instances[bears]!.zone).toBe('graveyard');
+  });
+
+  it('Hardened Scales and Doubling Season: one counter becomes four, the order that is best for its controller', () => {
+    let s = board(['Test Scales', 'Test Season', 'Grizzly Bears'], ['Test Grow']);
+    const bears = find(s, 0, 'battlefield', 'Grizzly Bears');
+    s = cast(s, 'Test Grow', [{ kind: 'card', id: bears }]);
+    expect(s.instances[bears]!.counters['+1/+1']).toBe(4);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

@@ -22,7 +22,7 @@
  * which kills something else) comes out right.
  */
 import {
-  allAbilitiesLost, characteristicsOf, ringBearerOf, ringLevel, expireEffects, grantedTriggersOn, hasSubtype, hasType,
+  allAbilitiesLost, characteristicsOf, countersAfterReplacement, ringBearerOf, ringLevel, expireEffects, grantedTriggersOn, hasSubtype, hasType,
   isLegendary, parseTypeLine,
   type ContinuousEffect, type GrantedTriggerRef,
 } from './characteristics.js';
@@ -4589,6 +4589,16 @@ function arrivalReplacements(state: GameState, done: Set<string>): GameState {
     done.add(id);
     const inst = next.instances[id];
     if (inst === undefined || inst.zone !== 'battlefield') continue;
+    /*
+      A planeswalker's printed loyalty is counters it enters with (CR 306.5b, 122.6), so Doubling
+      Season doubles it (D1447). `relocate` seeds the printed number, below the layer that knows the
+      replacements; here, once per arrival, the number becomes what the replacements make of it.
+    */
+    const printedLoyalty = Number.parseInt(next.cardDefs[inst.defKey]?.loyalty ?? '', 10);
+    if (Number.isFinite(printedLoyalty) && printedLoyalty > 0 && inst.counters.loyalty === printedLoyalty) {
+      const replaced = countersAfterReplacement(next, inst, 'loyalty', printedLoyalty);
+      if (replaced !== printedLoyalty) next = withInstance(next, id, { counters: { ...inst.counters, loyalty: replaced } });
+    }
     const script = scriptOf(next, id);
     const arrives = script?.entersWith;
     // A condition (D1046) and a count (D1047) are asked of the table as it arrives, under its new controller.
