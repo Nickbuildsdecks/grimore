@@ -5972,9 +5972,12 @@ export function modesOf(script: CardScript | undefined, modes: readonly number[]
   return (modes ?? []).map((i) => script.modal!.modes[i]).filter((m): m is ModeDef => m !== undefined);
 }
 
-/** The target specs a chosen set of modes wants, concatenated in printed order. */
+/**
+ * The target specs a chosen set of modes wants, concatenated in printed order, each marked with the
+ * mode it belongs to (D1473), so the same object may be chosen once for each mode.
+ */
 export const modeTargetSpecs = (modes: readonly ModeDef[]): TargetSpec[] =>
-  modes.flatMap((mode) => [...(mode.targets ?? [])]);
+  modes.flatMap((mode, n) => (mode.targets ?? []).map((spec) => ({ ...spec, modeInstance: n })));
 
 /**
  * Runs each chosen mode in printed order, handing each the targets that belong to it.

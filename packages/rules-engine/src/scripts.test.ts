@@ -57421,6 +57421,56 @@ describe('spree: each mode chosen adds its cost (D1472)', () => {
   });
 });
 
+describe('escalate: a cost for each mode beyond the first (D1473)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const HOSTILITY = row('Test Hostility', 'Instant', 'Escalate {3} (Pay this cost for each mode chosen beyond the first.)\nChoose one or both —\n• Target creature gets +3/+0 until end of turn.\n• Target creature gains first strike until end of turn.', { mana_cost: '{R}', cmc: 1, colors: ['R'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [HOSTILITY, BEAR];
+  const deck = customDeck({ id: 'd1473', name: 'Escalate', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 54 }], data: ROWS as never[] });
+  const board = (lands: number): GameState => advanceTo(arena({
+    decks: { 0: 'd1473', 1: 'd1473' }, deckSpecs: { d1473: deck.deck }, hands: { 0: ['Test Hostility'] },
+    battlefield: { 0: ['Test Bear', ...Array.from({ length: lands }, () => 'Mountain')], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const offers = (s: GameState) => legalActions(s, 0 as SeatIndex).plays
+    .filter((p) => p.kind === 'cast' && p.name === 'Test Hostility').map((p) => (p.modes ?? []).join('+'));
+  const both = (s: GameState): Action => {
+    const bear = { kind: 'card', id: find(s, 0, 'battlefield', 'Test Bear') };
+    return { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Hostility'), modes: [0, 1], targets: [bear, bear] } as Action;
+  };
+  const tapped = (s: GameState) => ids(s, 0, 'battlefield').filter((id) => s.instances[id]!.tapped).length;
+
+  it('reads whole, with the escalate cost on the modal', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const read = compileCard(HOSTILITY as never) as unknown as { script: { modal: { escalate?: string } } };
+    expect(read.script.modal.escalate).toBe('{3}');
+  });
+
+  it('one land: one mode at a time; four lands: both', () => {
+    expect(offers(board(1)).sort()).toEqual(['0', '1']);
+    expect(offers(board(4))).toContain('0+1');
+  });
+
+  it('both modes cost the spell and one escalate: four lands', () => {
+    const s0 = board(5);
+    const s = drain(passBoth(apply(s0, both(s0))), 20);
+    expect(tapped(s)).toBe(4);
+    const ch = characteristicsOf(s, s.instances[find(s, 0, 'battlefield', 'Test Bear')]!);
+    expect(ch.power).toBe(5);
+    expect(ch.keywords.has('first strike')).toBe(true);
+  });
+
+  it('both modes off three lands are refused when cast', () => {
+    const s0 = board(3);
+    expect(refusal(s0, both(s0))).not.toBeNull();
+  });
+
+  it('"Escalate—Discard a card" stays unread', () => {
+    const read = compileCard(row('Test Brutality', 'Sorcery', 'Escalate—Discard a card.\nChoose one or more —\n• Target opponent loses 2 life.\n• You gain 2 life.') as never);
+    expect(read.ok && read.unread.length).toBeGreaterThan(0);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

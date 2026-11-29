@@ -24,6 +24,12 @@ import type { ActivationTiming, AttackedTarget, DecisionAnswer, DecisionZone, St
 /** What a spell or ability needs pointed at it before it can be put on the stack. */
 export interface TargetSpec {
   /**
+   * Which of the chosen modes this spec belongs to, by position among them (D1473), set by
+   * \`modeTargetSpecs\`. Each mode's "target" is its own instance of the word (CR 601.2c), so two
+   * modes may choose the same object; within one mode they may not.
+   */
+  readonly modeInstance?: number;
+  /**
    * What may be pointed at. The `graveyard-*` kinds point at a *card* in a graveyard rather than a
    * permanent on the battlefield — a different object in a different zone, which is why they are
    * their own kinds rather than a filter on `creature`. A card in a graveyard has no continuous
@@ -3410,6 +3416,21 @@ export interface ModalDef {
    * chosen add theirs to whatever the spell's cost is, an alternative cost included.
    */
   readonly modeCosts?: readonly string[];
+  /**
+   * Escalate (D1473, CR 702.120): "Escalate {2}", paid once for each mode chosen beyond the first.
+   */
+  readonly escalate?: string;
+}
+
+/**
+ * What a combination of modes adds to a spell's cost (D1472, D1473): spree's cost for each mode
+ * chosen, and escalate's for each beyond the first. Empty when it adds nothing.
+ */
+export function modeExtraCost(modal: ModalDef | undefined, modes: readonly number[]): string {
+  if (modal === undefined) return '';
+  const spree = modes.map((i) => modal.modeCosts?.[i] ?? '').join('');
+  const escalate = modal.escalate === undefined ? '' : modal.escalate.repeat(Math.max(0, modes.length - 1));
+  return `${spree}${escalate}`;
 }
 
 /** One of `CardScript.castLimits` (D788). */

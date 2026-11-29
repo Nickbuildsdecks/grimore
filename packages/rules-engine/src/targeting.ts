@@ -295,10 +295,17 @@ export function checkTargets(
       if (!isLegalTarget(state, spec, candidate, controller, source)) {
         return { ok: false, reason: `that is not ${spec.description}` };
       }
-      if (seen.has(targetKey(candidate))) {
+      /*
+        Each instance of "target" may choose an object once (CR 601.2c). Within one sentence or mode
+        this engine keeps the conservative reading, all of its specs apart, which is what "another
+        target" needs (Leeching Bite, Pit Fight); two modes of a modal spell are two instances, so
+        each mode is checked on its own (D1473): Borrowed Hostility's two modes on one creature.
+      */
+      const key = `${spec.modeInstance ?? ''}|${targetKey(candidate)}`;
+      if (seen.has(key)) {
         return { ok: false, reason: 'the same target cannot be chosen twice' };
       }
-      seen.add(targetKey(candidate));
+      seen.add(key);
       taken.push(candidate);
       index += 1;
     }

@@ -1076,6 +1076,26 @@ function spreeCostsOn(read: ReturnType<typeof spellScriptFor>, spree: ReturnType
   return { ...read, compiled: back(read.compiled), script: { ...read.script, modal: { ...modal, modeCosts: spree.costs } } };
 }
 
+/**
+ * **Escalate** (D1473, CR 702.120): "Escalate {2} (Pay this cost for each mode chosen beyond the
+ * first.)" on a "Choose one or more" or "Choose one or both" spell. A mana cost only; "Escalate—
+ * Discard a card" and "—Tap an untapped creature you control" stay unread.
+ */
+function escalateLine(lines: readonly string[]): { readonly at: number; readonly cost: string } | null {
+  const at = lines.findIndex((line) => /^Escalate\s+((?:\{[^}]+\})+)$/i.test(line.trim()));
+  if (at < 0) return null;
+  return { at, cost: /^Escalate\s+((?:\{[^}]+\})+)$/i.exec(lines[at]!.trim())![1]! };
+}
+
+/** The escalate cost put on the modal read without its line, which must choose more than one. */
+function escalateOn(read: ReturnType<typeof spellScriptFor>, escalate: { readonly cost: string }, printed: string): ReturnType<typeof spellScriptFor> {
+  const modal = read.script?.modal;
+  if (read.script === null || modal === undefined || (modal.max ?? 1) < 2 || read.unread.length > 0) {
+    return { ...read, script: null, unread: [printed, ...read.compiled, ...read.unread], compiled: [] };
+  }
+  return { ...read, compiled: [printed, ...read.compiled], script: { ...read.script, modal: { ...modal, escalate: escalate.cost } } };
+}
+
 /** A kicker read from "Bargain" (D1471), marked and named as the card prints it. */
 function bargainMarked(script: CardScript, bargain: boolean): CardScript {
   if (!bargain || script.kicker === undefined) return script;
@@ -1165,9 +1185,12 @@ function compileSingle(row: CardDataRow): Compilation {
     const table = dieTableFor(lines);
     const spellLines = table === null ? lines
       : lines.filter((line) => !table.claimed.includes(line) || line === table.roll).map((line) => (line === table.roll ? table.synthetic : line));
-    // Spree (D1472): see `withSpreeAsModes`.
+    // Spree (D1472): see `withSpreeAsModes`. And escalate (D1473): see `escalateOn`.
     const spree = withSpreeAsModes(spellLines);
-    const read = spreeCostsOn(spellScriptFor(spree?.lines ?? spellLines, def.name), spree);
+    const escalate = spree === null ? escalateLine(spellLines) : null;
+    const read = escalate !== null
+      ? escalateOn(spellScriptFor(spellLines.filter((_line, i) => i !== escalate.at), def.name), escalate, spellLines[escalate.at]!)
+      : spreeCostsOn(spellScriptFor(spree?.lines ?? spellLines, def.name), spree);
     const back = (list: readonly string[]): string[] => list.flatMap((line) => (table !== null && line === table.synthetic ? [...table.claimed] : [line]));
     const spell = table === null ? read : { ...read, compiled: back(read.compiled), unread: back(read.unread) };
     return {

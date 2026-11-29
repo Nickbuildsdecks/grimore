@@ -30,7 +30,7 @@ import {
 } from './mana.js';
 import { abilityTargetSpecs } from './scripts.js';
 import { scriptForCard } from './derive.js';
-import { AWAKEN_LAND,
+import { modeExtraCost, AWAKEN_LAND,
   FORETELL_COST, MORPH_COST, isChoiceDecision, morphCostText, producedBy,
   type AbilityCost, type AbilityDef, type CardScript, type CastLimit, type PaymentFor, type TargetSpec,
 } from './scriptTypes.js';
@@ -2900,7 +2900,7 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
           Spree (D1472): each mode chosen adds its cost, so a combination is offered only when the
           whole of it can be paid, as entwine's row is below.
         */
-        const spree = modes.map((i) => script?.modal?.modeCosts?.[i] ?? '').join('');
+        const spree = modeExtraCost(script?.modal, modes);
         if (spree !== '') {
           const withSpree = parseManaCost(`${costShown}${spree}`);
           const spreeCost = withCostChange(fromCommand && tax > 0 ? { ...withSpree, generic: withSpree.generic + tax } : withSpree, change);

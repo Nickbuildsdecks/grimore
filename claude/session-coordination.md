@@ -388,3 +388,4 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1469 pushed in 5d7743e. D1470 speed: Start your engines! (Seat.speed, shown in the player view) and Max speed abilities.
 - D1470 pushed in 718b73e. D1471 bargain on the kicker's machinery; sacrifice kind artifact-enchantment-or-token.
 - D1471 pushed in 28c5da3. D1472 spree: each mode chosen adds its cost (ModalDef.modeCosts), offered and paid.
+- D1472 pushed in 5881a2d. D1473 escalate (ModalDef.escalate, modeExtraCost); a target may repeat across modes, CR 601.2c.

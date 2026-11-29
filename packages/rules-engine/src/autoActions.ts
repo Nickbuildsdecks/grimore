@@ -51,7 +51,7 @@ import { aloneIssue, attackLimitIssue, blockLimitIssue, blockRequirementIssue } 
   with a hand-written script this is exactly `scriptFor(def.name)`, so nothing in the pool changes.
 */
 import { scriptForCard } from './derive.js';
-import { AWAKEN_LAND, FORETELL_COST, MORPH_COST, isChoiceDecision, producedBy, type CardScript, type TargetSpec } from './scriptTypes.js';
+import { AWAKEN_LAND, FORETELL_COST, MORPH_COST, isChoiceDecision, modeExtraCost, producedBy, type CardScript, type TargetSpec } from './scriptTypes.js';
 import { BESTOW_TARGET, checkDivision, hasAnyLegalTargets, legalTargets, targetSeqsFor } from './targeting.js';
 import { markPactsBroken, pactLine, pactsBrokenBy } from './pacts.js';
 import {
@@ -977,7 +977,8 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
                       ? `${def?.manaCost ?? ''}${(script?.replicate?.cost ?? '').repeat(replicated)}`
                       : def?.manaCost;
   // Spree (D1472): the chosen modes' additional costs, on top of whichever cost this is.
-  const spreeExtra = (modes ?? []).map((i) => script?.modal?.modeCosts?.[i] ?? '').join('');
+  // And escalate's for each mode beyond the first (D1473): see `modeExtraCost`.
+  const spreeExtra = modeExtraCost(script?.modal, modes ?? []);
   const costText = spreeExtra === '' ? chainCost : `${chainCost ?? ''}${spreeExtra}`;
   /*
     **X, checked against the cost being paid** (CR 601.2b, CR 107.3b, D481).
