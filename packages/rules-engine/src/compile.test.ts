@@ -17830,6 +17830,8 @@ describe('the Fabricate, Riot and Unleash keyword lines (D559)', () => {
     ['Zhur-Taa Goblin has reach as long as it has a +1/+1 counter on it.', ['reach'], '+1/+1'],
     ['As long as Zhur-Taa Goblin has a +1/+1 counter on it, it has flying and trample.', ['flying', 'trample'], '+1/+1'],
     ['Zhur-Taa Goblin has trample as long as it has a -1/-1 counter on it.', ['trample'], '-1/-1'],
+    // D1492: divinity, which the Myojins' "enters with a divinity counter on it if you cast it" puts there.
+    ['Zhur-Taa Goblin has indestructible as long as it has a divinity counter on it.', ['indestructible'], 'divinity'],
   ])('reads the counter-conditional keyword static: %s', (line, keywords, counter) => {
     const got = read(line);
     expect(got.unread.map((u) => u.line)).toEqual([]);
@@ -17840,7 +17842,7 @@ describe('the Fabricate, Riot and Unleash keyword lines (D559)', () => {
   });
 
   it.each([
-    ['a counter the engine keeps under no agreed name', 'Zhur-Taa Goblin has indestructible as long as it has a divinity counter on it.'],
+    ['a counter the engine keeps under no agreed name', 'Zhur-Taa Goblin has indestructible as long as it has a shield counter on it.'],
     ['a grant that is not a keyword', "As long as Zhur-Taa Goblin has a +1/+1 counter on it, it can attack as though it didn't have defender."],
     ['a condition about some other creature', 'As long as a creature has a -1/-1 counter on it, Zhur-Taa Goblin has vigilance and deathtouch.'],
     ['a mismatched counter', 'Zhur-Taa Goblin has trample as long as it has a +1/-1 counter on it.'],

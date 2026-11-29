@@ -15553,6 +15553,30 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
       };
     }
   }
+  /*
+    The hand alone, for one side (D1492): "Each opponent discards their hand" (Myojin of Night's
+    Reach), "Target player discards their hand" (Wit's End). No draw after it.
+  */
+  const handGone = /^(each opponent|target player|target opponent) discards their hand$/i.exec(text);
+  if (handGone !== null) {
+    const who = handGone[1]!.toLowerCase();
+    if (who === 'each opponent') {
+      return {
+        effect: (c) => opponentsOf(c.state, c.controller)
+          .reduce((next, seat) => moveToGraveyard(next, listAt(next, zoneKey(seat, 'hand'))), c.state),
+      };
+    }
+    const spec = targetSpecFrom(who, false);
+    if (spec !== null) {
+      return {
+        targets: [spec],
+        effect: (c) => {
+          const seat = firstPlayerTarget(c);
+          return seat === null ? c.state : moveToGraveyard(c.state, listAt(c.state, zoneKey(seat, 'hand')));
+        },
+      };
+    }
+  }
   const wheel = /^each player discards their hand(?:, then draws ([\w]+) cards)?$/i.exec(text);
   if (wheel !== null) {
     const n = wheel[1] === undefined ? 0 : countFrom(wheel[1]);
@@ -30995,6 +31019,15 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     Manipulation), "you take …", "target player takes an extra turn" (Time Warp, Beacon of
     Tomorrows), "… two extra turns" (Time Stretch). See `GameState.extraTurns`.
   */
+  /*
+    And the turn that ends in a loss (D1493): "Take an extra turn after this one. At the beginning of
+    that turn's end step, you lose the game." (Final Fortune, Last Chance, Warrior's Oath, Chance for
+    Glory). `clausesOf` hands the two sentences over as one clause (D1493's rewrite there). See
+    `GameState.doomedExtraTurns`.
+  */
+  if (/^take an extra turn after this one\. at the beginning of that turn's end step, you lose the game$/i.test(text)) {
+    return { effect: (c) => grantExtraTurns(c.state, c.controller, 1, c.source) };
+  }
   const extra = /^(?:(you )?take|(target player|target opponent) takes) (an|one|two|three) extra turns? after this one$/i.exec(text);
   if (extra !== null) {
     const count = ({ an: 1, one: 1, two: 2, three: 3 } as Record<string, number>)[extra[3]!.toLowerCase()]!;
@@ -34556,6 +34589,8 @@ function clausesOf(line: string): readonly string[] {
     .replace(/\.\s+Then if (it has [^,.]+ counters on it), ([^.]+)/gi,
       (whole: string, condition: string, then: string) => (/ if /i.test(then) ? whole : `. ${then} if ${condition}`))
     .replace(/(^|\.\s+)(you may [^.;]+)\.\s+(If you do, [^.]+)/gi, (_m, lead: string, may: string, then: string) => `${lead}${may}\u0009${then}`)
+    // Final Fortune (D1493): the extra turn and the loss that ends it are one clause.
+    .replace(/(take an extra turn after this one)\.\s+(At the beginning of that turn's end step, you lose the game)/gi, '$1\u0009$2')
     // "Clash with an opponent. If you win, Y. [Otherwise, Z.]" (D1071): one clash and its outcome.
     .replace(/(^|\.\s+)(clash with an opponent)\.\s+(If you win, [^.]+)(?:\.\s+(Otherwise, [^.]+))?/gi,
       (_m, lead: string, clash: string, won: string, lost: string | undefined) => `${lead}${clash}\u0009${won}${lost === undefined ? '' : `\u0009${lost}`}`)
@@ -40826,14 +40861,17 @@ function conditionalStaticFromLine(line: string, name: string): Partial<CardScri
 
     Chaos Imps' third line, and the same static unleash's own "can't block" half is: a condition on
     the permanent's own counters, read live. Only the two counters the engine keeps by those exact
-    names — a `divinity` or `shield` counter is somebody else's reader to name, and a static keyed
-    on a counter nothing can put there would be a line counted as read that never does anything.
+    names — a `shield` counter is somebody else's reader to name, and a static keyed on a counter
+    nothing can put there would be a line counted as read that never does anything.
+
+    And `divinity` (D1492): the Kamigawa Myojins, whose other line now puts one there ("enters with
+    a divinity counter on it if you cast it from your hand").
   */
   const whileCountered = new RegExp(
-    `^(?:${self}|it) has (.+) as long as it has a (\\+1/\\+1|-1/-1) counter on it$`, 'i',
+    `^(?:${self}|it) has (.+) as long as it has a (\\+1/\\+1|-1/-1|divinity) counter on it$`, 'i',
   ).exec(text);
   const counteredFirst = whileCountered === null ? new RegExp(
-    `^as long as (?:${self}|it) has a (\\+1/\\+1|-1/-1) counter on it, (?:${self}|it) has (.+)$`, 'i',
+    `^as long as (?:${self}|it) has a (\\+1/\\+1|-1/-1|divinity) counter on it, (?:${self}|it) has (.+)$`, 'i',
   ).exec(text) : null;
   const countered = whileCountered !== null
     ? { granted: whileCountered[1]!, counter: whileCountered[2]! }
@@ -42324,7 +42362,12 @@ function entersWithFromLine(line: string, name: string): Partial<CardScript> | n
       return { entersWith: { ...fixed, if: holds } };
     }
   }
-  const conditioned = /^(.+) if (.+ this turn)$/i.exec(withoutAbilityWord(plain(line).trim()).replace(/\.\s*$/, ''));
+  /*
+    And "if you cast it" / "if you cast it from your hand" (D1492): the Myojins, Patched Plaything,
+    Nine-Lives Familiar. Asked as the permanent arrives, off the record its own resolution wrote
+    (D607), so a reanimated or blinked one has none.
+  */
+  const conditioned = /^(.+) if (.+ this turn|you cast it(?: from your hand)?)$/i.exec(withoutAbilityWord(plain(line).trim()).replace(/\.\s*$/, ''));
   if (conditioned !== null) {
     const holds = interveningConditionFor(conditioned[2]!, name);
     const plainRead = holds === null ? null : entersWithFromLine(conditioned[1]!, name);

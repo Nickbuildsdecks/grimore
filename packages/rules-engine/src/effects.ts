@@ -2595,7 +2595,7 @@ export function scheduleDelayed(
     readonly of: 'you' | 'any';
     readonly subject?: string;
     readonly description: string;
-    readonly builtin?: 'sacrifice' | 'exile' | 'to-hand' | 'destroy' | 'return-to-owner' | 'return-to-you' | 'draw' | 'remove-plus-one' | 'return-tapped';
+    readonly builtin?: 'sacrifice' | 'exile' | 'to-hand' | 'destroy' | 'return-to-owner' | 'return-to-you' | 'draw' | 'remove-plus-one' | 'return-tapped' | 'lose';
     readonly onDeath?: true;
     readonly lasting?: true;
     readonly orExiled?: true;
@@ -3839,10 +3839,19 @@ function pushEffect(state: GameState, effect: Omit<ContinuousEffect, 'id' | 'cre
   return { ...state, autoSeq: seq, effects: [...state.effects, full] };
 }
 
-/** "Take an extra turn after this one" (D1132, CR 500.7): `count` more turns owed to `seat`. */
-export function grantExtraTurns(state: GameState, seat: SeatIndex, count: number): GameState {
+/**
+ * "Take an extra turn after this one" (D1132, CR 500.7): `count` more turns owed to `seat`. With
+ * `doomedBy` (D1493), the turn ends in its player's loss: see `GameState.doomedExtraTurns`.
+ */
+export function grantExtraTurns(state: GameState, seat: SeatIndex, count: number, doomedBy?: string): GameState {
   if (count <= 0 || state.seats[seat]?.eliminated !== false) return state;
-  return { ...state, extraTurns: [...(state.extraTurns ?? []), ...Array.from({ length: count }, () => seat)] };
+  const before = (state.extraTurns ?? []).length;
+  const extraTurns = [...(state.extraTurns ?? []), ...Array.from({ length: count }, () => seat)];
+  // A doom above the stack's top belongs to a turn already gone, and must not mark the new ones.
+  const kept = (state.doomedExtraTurns ?? []).filter((doom) => doom.at < before);
+  const dooms = doomedBy === undefined ? [] : Array.from({ length: count }, (_, i) => ({ at: before + i, source: doomedBy }));
+  const doomedExtraTurns = [...kept, ...dooms];
+  return { ...state, extraTurns, doomedExtraTurns: doomedExtraTurns.length === 0 ? undefined : doomedExtraTurns };
 }
 
 /** "Target creature gets +3/+3 until end of turn", and everything shaped like it. */

@@ -82,7 +82,7 @@ const customDeck = (input: Parameters<typeof eagerDeck>[0]): ReturnType<typeof e
   };
 };
 import { draw as drawCards } from './effects.js';
-import { REGENERATION, cantLoseTheGame, emblemsOf, temptWithRing, becomeCopyOf, bounceToHand, copySpellOnStack, createToken, exileCard, dealDamage, equipTo, gainLife, lifeLocked, loseLife, moveToHand, poolOf, preparedCopyOf, putOnTopOfLibrary, sacrifice, spellLeavesStack, flipPermanent, untapPermanent } from './effects.js';
+import { REGENERATION, cantLoseTheGame, emblemsOf, temptWithRing, becomeCopyOf, bounceToHand, copySpellOnStack, createToken, exileCard, dealDamage, equipTo, gainLife, grantExtraTurns, lifeLocked, loseLife, moveToHand, poolOf, preparedCopyOf, putOnTopOfLibrary, sacrifice, spellLeavesStack, flipPermanent, untapPermanent } from './effects.js';
 import { hasAnyLegalTargets, modeCombinations, preferredOption, settle as engineSettle } from './automation.js';
 import { attackTaxFor, costChangeFor, tapManaEchoes, tapManaExtras } from './legalActions.js';
 import { canAfford, reducedCostText, solveTap } from './mana.js';
@@ -58597,6 +58597,152 @@ describe('"can\'t be blocked except by three or more creatures" (D1491)', () => 
     for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
     expect(characteristicsOf(s, s.instances[mine]!).blockedByThree).toBe(true);
     expect(characteristicsOf(s, s.instances[mine]!).power).toBe(3);
+  });
+});
+
+describe('the Myojins: a counter if cast from hand, divinity, and a hand discarded (D1492)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const NIGHT = row('Test Myojin', 'Legendary Creature — Spirit', 'Test Myojin enters with a divinity counter on it if you cast it from your hand.\nTest Myojin has indestructible as long as it has a divinity counter on it.\nRemove a divinity counter from Test Myojin: Each opponent discards their hand.', { colors: ['B'], power: '5', toughness: '2' });
+  const DAWN = row('Test Dawn', 'Legendary Creature — Spirit', 'Test Dawn enters with an indestructible counter on it if you cast it from your hand.\nRemove an indestructible counter from Test Dawn: You gain 3 life.', { colors: ['W'], power: '3', toughness: '6' });
+  const WIT = row("Test Wit", 'Sorcery', 'Target player discards their hand.', { colors: ['B'] });
+  const MURDER = row('Test Murder', 'Instant', 'Destroy target creature.', { colors: ['B'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const RAISE = row('Test Raise', 'Sorcery', 'Return target creature card from your graveyard to the battlefield.', { colors: ['B'] });
+  const ROWS = [NIGHT, DAWN, WIT, MURDER, BEAR, RAISE];
+  const deck = customDeck({ id: 'd1492', name: 'Myojins', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Swamp', count: 50 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], hand: readonly string[], theirHand: readonly string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd1492', 1: 'd1492' }, deckSpecs: { d1492: deck.deck }, hands: { 0: [...hand], 1: [...theirHand] },
+    battlefield: { 0: ['Swamp', ...mine], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const cast = (s: GameState, name: string, targets: readonly { kind: string; id?: string; seat?: number }[] = []): GameState =>
+    drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), targets } as Action)), 20);
+  const kill = (s: GameState, id: string): GameState =>
+    drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Murder'), targets: [{ kind: 'card', id }] } as Action)), 20);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('cast from hand: a divinity counter, indestructible, and destroy does nothing', () => {
+    let s = cast(board([], ['Test Myojin', 'Test Murder']), 'Test Myojin');
+    const myojin = find(s, 0, 'battlefield', 'Test Myojin');
+    expect(s.instances[myojin]!.counters.divinity).toBe(1);
+    expect(characteristicsOf(s, s.instances[myojin]!).keywords.has('indestructible')).toBe(true);
+    s = kill(s, myojin);
+    expect(s.instances[myojin]!.zone).toBe('battlefield');
+  });
+
+  it('put onto the battlefield without casting: no counter, and destroy kills it', () => {
+    let s = board([], ['Test Myojin', 'Test Raise', 'Test Murder']);
+    s = apply(s, { type: 'card:move', by: 0, card: find(s, 0, 'hand', 'Test Myojin'), toZone: 'graveyard' } as Action);
+    s = cast(s, 'Test Raise', [{ kind: 'card', id: find(s, 0, 'graveyard', 'Test Myojin') }]);
+    const myojin = find(s, 0, 'battlefield', 'Test Myojin');
+    expect(s.instances[myojin]!.counters.divinity ?? 0).toBe(0);
+    expect(characteristicsOf(s, s.instances[myojin]!).keywords.has('indestructible')).toBe(false);
+    s = kill(s, myojin);
+    expect(s.instances[myojin]!.zone).toBe('graveyard');
+  });
+
+  it('the counter removed: each opponent discards their hand, mine stays, and it can die', () => {
+    let s = cast(board([], ['Test Myojin', 'Test Murder', 'Test Bear'], ['Test Bear', 'Test Bear']), 'Test Myojin');
+    const myojin = find(s, 0, 'battlefield', 'Test Myojin');
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: myojin, abilityIndex: 0 } as Action)), 20);
+    expect(ids(s, 1, 'hand')).toHaveLength(0);
+    expect(namesIn(s, 0, 'hand')).toContain('Test Bear');
+    expect(s.instances[myojin]!.counters.divinity ?? 0).toBe(0);
+    expect(characteristicsOf(s, s.instances[myojin]!).keywords.has('indestructible')).toBe(false);
+    s = kill(s, myojin);
+    expect(s.instances[myojin]!.zone).toBe('graveyard');
+  });
+
+  it('an indestructible counter, cast from hand, is the keyword until it is removed', () => {
+    let s = cast(board([], ['Test Dawn']), 'Test Dawn');
+    const dawn = find(s, 0, 'battlefield', 'Test Dawn');
+    expect(characteristicsOf(s, s.instances[dawn]!).keywords.has('indestructible')).toBe(true);
+    const life = s.seats[0]!.life;
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: dawn, abilityIndex: 0 } as Action)), 20);
+    expect(s.seats[0]!.life).toBe(life + 3);
+    expect(characteristicsOf(s, s.instances[dawn]!).keywords.has('indestructible')).toBe(false);
+  });
+
+  it('target player discards their hand', () => {
+    const s = cast(board([], ['Test Wit'], ['Test Bear', 'Test Bear', 'Test Murder']), 'Test Wit', [{ kind: 'player', seat: 1 }]);
+    expect(ids(s, 1, 'hand')).toHaveLength(0);
+    expect(namesIn(s, 1, 'graveyard').filter((n) => n === 'Test Bear')).toHaveLength(2);
+  });
+});
+
+describe('the extra turn that ends in a loss, Final Fortune (D1493)', () => {
+  const S = (name: string, text: string) => ({ name, type_line: 'Instant', mana_cost: '{R}', cmc: 1, colors: ['R'], layout: 'normal', oracle_text: text });
+  const FORTUNE = S('Test Fortune', "Take an extra turn after this one. At the beginning of that turn's end step, you lose the game.");
+  const WALK = S('Test Walk', 'Take an extra turn after this one.');
+  const HOLD = { name: 'Test Hold', type_line: 'Enchantment', mana_cost: '{3}{R}', cmc: 4, colors: ['R'], layout: 'normal', oracle_text: 'If an opponent would begin an extra turn, that player skips that turn instead.' };
+  const ROWS = [FORTUNE, WALK, HOLD];
+  const deck = customDeck({
+    id: 'd1493', name: 'Fortune', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Mountain', count: 56 }], data: ROWS as never[],
+  });
+  /** Seat 0 casts each of `spells` in turn on turn 3, three-seat when `pod`. */
+  const cast = (spells: readonly string[], pod = false, theirs: readonly string[] = []): GameState => {
+    let s = advanceTo(arena({
+      ...(pod ? { format: 'pod', seats: 3 } : {}),
+      decks: pod ? { 0: 'd1493', 1: 'd1493', 2: 'd1493' } : { 0: 'd1493', 1: 'd1493' }, deckSpecs: { d1493: deck.deck },
+      hands: { 0: [...spells] }, battlefield: { 0: ['Mountain', 'Mountain'], 1: [...theirs] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    for (const spell of spells) s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell) } as Action)), 30);
+    return s;
+  };
+  /** Walk to the next turn's beginning, then through its end step with everything resolved. */
+  const throughEndStep = (s: GameState): GameState => {
+    let next = drain(nextTurn(s), 30);
+    next = drain(advanceTo(next, 'end'), 30);
+    for (let i = 0; i < 6 && next.stackOrder.length > 0; i++) next = drain(passBoth(next), 30);
+    return next;
+  };
+
+  it('reads whole, as one clause', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the extra turn is mine, and at its end step I lose', () => {
+    const s = cast(['Test Fortune'], true);
+    expect(s.doomedExtraTurns).toHaveLength(1);
+    const after = throughEndStep(s);
+    expect(after.turn).toBe(s.turn + 1);
+    expect(after.seats[0]!.eliminated).toBe(true);
+    expect(after.seats[1]!.eliminated).toBe(false);
+  });
+
+  it('an ordinary extra turn ends with nobody losing', () => {
+    const after = throughEndStep(cast(['Test Walk'], true));
+    expect(after.activeSeat).toBe(0);
+    expect(after.step).toBe('end');
+    expect(after.seats[0]!.eliminated).toBe(false);
+  });
+
+  it('Fortune then Walk: the newest turn comes first and is safe, the one after is the doomed one', () => {
+    const s = cast(['Test Fortune', 'Test Walk'], true);
+    const first = throughEndStep(s);
+    expect(first.activeSeat).toBe(0);
+    expect(first.seats[0]!.eliminated).toBe(false);
+    const second = throughEndStep(first);
+    expect(second.seats[0]!.eliminated).toBe(true);
+  });
+
+  it('a doomed turn that is skipped takes its loss with it: a later extra turn is safe', () => {
+    // Stranglehold skips the Fortune's turn, so seat 1's turn comes next and nobody loses.
+    let s = cast(['Test Fortune'], true, ['Test Hold']);
+    s = drain(nextTurn(s), 30);
+    expect(s.activeSeat).toBe(1);
+    expect(s.doomedExtraTurns).toBeUndefined();
+    // The Hold gone, a plain extra turn later on is not the doomed one.
+    s = apply(s, { type: 'card:move', by: 1, card: find(s, 1, 'battlefield', 'Test Hold'), toZone: 'graveyard' } as Action);
+    s = grantExtraTurns(s, 0 as SeatIndex, 1);
+    while (s.activeSeat !== 0) s = drain(nextTurn(s), 30);
+    s = drain(advanceTo(s, 'end'), 30);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    expect(s.seats[0]!.eliminated).toBe(false);
   });
 });
 

@@ -48,7 +48,7 @@ import {
   canPayLife, lifeLocked, drawLater, energyOf, opponentsOf, exileCard, loseLife, mill, moveToGraveyard, moveToHand, sacrifice, spendEnergy,
   suspendedCast,
   madnessOffer, miracleOffer,
-  gainControl, controlTermsHold, modsFrom, poolOf, pump, removeEffectsFrom, scheduleDelayed, setPool, spellLeavesStack,
+  gainControl, controlTermsHold, loseTheGame, modsFrom, poolOf, pump, removeEffectsFrom, scheduleDelayed, setPool, spellLeavesStack,
   spendRegeneration, spendUmbraArmor, untapAll, phaseIn, phaseOut, emblemsOf, putOnTopOfLibrary, shuffleLibrary,
   type EffectContext, type EffectFn, type PumpOptions, damageSourceRef, damagedThisTurn,
   chosenOption, CHOSEN_COLOR, CHOSEN_NAME, CHOSEN_TYPE, ENTERS_COUNTER_OPTION, dayNightAfter, establishDayNight, matchDayNight,
@@ -249,10 +249,19 @@ function searchLimitFor(state: GameState, seat: SeatIndex): { readonly cant: boo
  */
 function takeExtraTurn(state: GameState): {
   activeSeat: SeatIndex; extraTurns?: readonly SeatIndex[]; extraTurnResume?: SeatIndex;
+  doomedExtraTurns?: GameState['doomedExtraTurns'];
+  /** The spell whose extra turn this is, when that turn ends in a loss (D1493). */
+  doomedBy?: string;
 } {
   const owed = [...(state.extraTurns ?? [])];
+  // A doom whose turn is popped goes with it, taken or skipped (D1493).
+  const doomsLeft = () => {
+    const left = (state.doomedExtraTurns ?? []).filter((doom) => doom.at < owed.length);
+    return left.length === 0 ? undefined : left;
+  };
   while (owed.length > 0) {
     const seat = owed.pop()!;
+    const doom = (state.doomedExtraTurns ?? []).find((entry) => entry.at === owed.length);
     // Stranglehold (D1232): an opponent's extra turn is skipped.
     if (extraTurnSkipped(state, seat)) continue;
     if (state.seats[seat]?.eliminated === false) {
@@ -260,10 +269,15 @@ function takeExtraTurn(state: GameState): {
         activeSeat: seat,
         extraTurns: owed.length === 0 ? undefined : owed,
         extraTurnResume: state.extraTurnResume ?? state.activeSeat,
+        doomedExtraTurns: doomsLeft(),
+        ...(doom === undefined ? {} : { doomedBy: doom.source }),
       };
     }
   }
-  return { activeSeat: nextAlive(state, state.extraTurnResume ?? state.activeSeat), extraTurns: undefined, extraTurnResume: undefined };
+  return {
+    activeSeat: nextAlive(state, state.extraTurnResume ?? state.activeSeat), extraTurns: undefined, extraTurnResume: undefined,
+    doomedExtraTurns: undefined,
+  };
 }
 
 /** The seat whose turn comes before `from`. `startAutomation` needs it to begin on the right seat. */
@@ -871,6 +885,7 @@ function advanceStep(state: GameState): GameState {
     if (isLast) {
       // Cleanup has finished: the turn ends and the next player's begins.
       const previous = next.activeSeat;
+      const { doomedBy, ...taken } = takeExtraTurn(next);
       next = {
         // Empty again here (D1034): this loop can walk from the end step into the next turn's
         // upkeep in one call, and mana kept "until end of turn" was still kept when it began.
@@ -878,12 +893,22 @@ function advanceStep(state: GameState): GameState {
         ...emptyPools(next),
         turn: next.turn + 1,
         // An extra turn first (D1132, CR 500.7): the most recently created, of a player still in it.
-        ...takeExtraTurn(next),
+        ...taken,
         combat: EMPTY_COMBAT,
         // Added phases belong to the turn that made them (D726).
         extraPhases: undefined,
         extraPhaseRun: undefined,
       };
+      /*
+        A doomed extra turn (D1493): its player loses at the beginning of this turn's end step, as
+        a delayed trigger from the spell, on the stack like any other (CR 603.7).
+      */
+      if (doomedBy !== undefined) {
+        next = scheduleDelayed(next, {
+          source: doomedBy, controller: next.activeSeat, abilityIndex: -1, step: 'end', of: 'you',
+          builtin: 'lose', description: 'you lose the game',
+        });
+      }
       // And day or night may change, from what the turn that just ended cast (CR 726.3a, D593).
       // Neither stays neither here, so a change is always day to night or night to day.
       const was = next.dayNight ?? null;
@@ -7671,7 +7696,9 @@ function resolveObject(
  * if that object is still on the battlefield; one that left, or became a new object (CR 400.7),
  * has no subject and nothing happens.
  */
-const BUILTIN_DELAYED: Readonly<Record<'sacrifice' | 'exile' | 'to-hand' | 'destroy' | 'return-to-owner' | 'return-to-you' | 'draw' | 'remove-plus-one' | 'return-tapped', Resolvable>> = {
+const BUILTIN_DELAYED: Readonly<Record<'sacrifice' | 'exile' | 'to-hand' | 'destroy' | 'return-to-owner' | 'return-to-you' | 'draw' | 'remove-plus-one' | 'return-tapped' | 'lose', Resolvable>> = {
+  // Final Fortune's "at the beginning of that turn's end step, you lose the game" (D1493).
+  lose: { effect: (c) => (c.state.seats[c.controller]?.eliminated === false ? loseTheGame(c.state, c.controller) : c.state) },
   // The basilisks' "destroy that creature at end of combat" (D969). Only from the battlefield.
   destroy: {
     effect: (c) => (c.subject === undefined || c.state.instances[c.subject]?.zone !== 'battlefield'

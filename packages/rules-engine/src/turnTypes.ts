@@ -230,7 +230,7 @@ export interface DelayedTrigger {
    * (D1310) is Carrier Pigeons': "draw a card at the beginning of the next turn's upkeep", by the
    * ability's controller, with no subject.
    */
-  readonly builtin?: 'sacrifice' | 'exile' | 'to-hand' | 'destroy' | 'return-to-owner' | 'return-to-you' | 'draw' | 'remove-plus-one' | 'return-tapped';
+  readonly builtin?: 'sacrifice' | 'exile' | 'to-hand' | 'destroy' | 'return-to-owner' | 'return-to-you' | 'draw' | 'remove-plus-one' | 'return-tapped' | 'lose';
   /**
    * Fires when `subject` dies, not at a step (D1222): "When that creature dies this turn, …". Only
    * during the turn it was made in (`createdTurn`), and only for the object it was made about
@@ -321,7 +321,7 @@ export interface StackObject {
   /** Which of the source's abilities, for activated and triggered objects. */
   readonly abilityIndex?: number;
   /** An engine-known delayed ability (D696); see `DelayedTrigger.builtin`. */
-  readonly builtin?: 'sacrifice' | 'exile' | 'to-hand' | 'destroy' | 'return-to-owner' | 'return-to-you' | 'draw' | 'remove-plus-one' | 'return-tapped';
+  readonly builtin?: 'sacrifice' | 'exile' | 'to-hand' | 'destroy' | 'return-to-owner' | 'return-to-you' | 'draw' | 'remove-plus-one' | 'return-tapped' | 'lose';
   /**
    * Where this triggered ability was **defined**, when the permanent that has it did not print it.
    *
@@ -911,6 +911,13 @@ export interface AutomationState {
    * the extra turns.
    */
   readonly extraTurns?: readonly SeatIndex[];
+  /**
+   * The extra turns that end in a loss (D1493): Final Fortune's "Take an extra turn after this one.
+   * At the beginning of that turn's end step, you lose the game." `at` is the turn's place in
+   * `extraTurns`, which only ever pushes and pops, so the place is stable; `source` is the spell.
+   * When that turn is taken, the loss is scheduled for its end step as a delayed trigger (`lose`).
+   */
+  readonly doomedExtraTurns?: readonly { readonly at: number; readonly source: string }[];
   /**
    * The Ring (D1144, CR 701.54): per seat, how many times the Ring has tempted that player and which
    * creature they chose as their Ring-bearer. A seat is absent until the Ring first tempts it. The
