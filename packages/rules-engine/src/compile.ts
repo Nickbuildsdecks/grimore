@@ -183,7 +183,8 @@ export function fullyCompiled(result: Compilation): boolean {
  * of them on three lines ("White spells you cast cost {1} less", "Blue spells …", "Spells your
  * opponents cast cost {1} more"), and the second was refused as a conflict with the first.
  */
-const ACCUMULATING = new Set(['triggers', 'abilities', 'statics', 'costModifiers']);
+// And `equipCosts` (D1461), a list for the same reason: two lines that change equip costs must not conflict.
+const ACCUMULATING = new Set(['triggers', 'abilities', 'statics', 'costModifiers', 'equipCosts']);
 
 /**
  * Merges one line's fragment into the script being built.
@@ -418,6 +419,7 @@ function readClassLevels(lines: readonly string[], first: number, name: string):
   const abilities: AbilityDef[] = [];
   const triggers: TriggerDef[] = [];
   const statics: unknown[] = [];
+  const equipCosts: NonNullable<CardScript['equipCosts']>[number][] = [];
   let index = first;
   while (index < lines.length) {
     const header = /^((?:\{[^}]+\})+): Level (\d+)$/i.exec(lines[index]!.trim());
@@ -435,7 +437,11 @@ function readClassLevels(lines: readonly string[], first: number, name: string):
       if (read === null) return null;
       // A grant (`grantedTriggers`, `grantedAbilities`) cannot be scoped, so it refuses, as in a band.
       for (const key of Object.keys(read)) {
-        if (!['abilities', 'triggers', 'statics'].includes(key)) return null;
+        if (!['abilities', 'triggers', 'statics', 'equipCosts'].includes(key)) return null;
+      }
+      // An equip cost change (D1461) is asked as it applies, so it is scoped there.
+      for (const change of read.equipCosts ?? []) {
+        equipCosts.push({ ...change, applies: (state, seat, equipment, target, source) => reached(state, source) && change.applies(state, seat, equipment, target, source) });
       }
       for (const ability of read.abilities ?? []) {
         const prior = ability.activateOnlyIf;
@@ -458,6 +464,7 @@ function readClassLevels(lines: readonly string[], first: number, name: string):
       abilities,
       ...(triggers.length === 0 ? {} : { triggers }),
       ...(statics.length === 0 ? {} : { statics }),
+      ...(equipCosts.length === 0 ? {} : { equipCosts }),
     },
     claimed: lines.slice(first),
   };

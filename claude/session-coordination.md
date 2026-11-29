@@ -376,3 +376,4 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1457 pushed in 6c582e3. Sweep 121001 (D1457) running. D1458 Helm of the Host: copy of equipped creature; bare haste sentence after a copy.
 - D1458 pushed in 764b1ec. D1459 seven interaction rulings (Stifle undying, Mikaeus+Solemnity, Panharmonicon+Kiki, Vial vs Chalice/Priest, RIP vs Shepherd, Hushbringer vs Ondu). Checkpoint claude/checkpoint-2026-11-29-d1459.md.
 - D1459 pushed in 9ee27d9. D1460 Dark Depths + Thespian's Stage (own-counter state trigger, sacrifice-it-if-you-do, named legendary tokens, becomes a copy keeping this ability).
+- D1460 pushed in 7d8665c. Sweep 121001 (D1457): 99 of 100 finished, no throw; seed 121092 ran away on Horn of Gondor doubling its Humans, which is the card working and reproduces on D1450. D1461 equip costs changed (Puresteel Paladin, Bladehold War-Whip, Fervent Champion).

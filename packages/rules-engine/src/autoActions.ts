@@ -2471,7 +2471,10 @@ function activate(
     ...sacrificedMany,
   ]);
   // What it costs now (D781): see `abilityManaText`.
-  const manaText = abilityManaText(state, action.by, ability, action.card);
+  // And an equip ability's, which may depend on the creature it targets (D1461).
+  const aimedAt = chosen.find((t) => t.kind === 'card');
+  const manaText = abilityManaText(state, action.by, ability, action.card,
+    aimedAt?.kind === 'card' ? aimedAt.id : undefined);
   /*
     The X announced with it (D789, CR 602.2b): only on a cost that has one, a whole number, and paid
     with the rest. Absent on a cost with one, it is zero, as a spell's is.

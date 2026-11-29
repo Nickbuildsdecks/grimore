@@ -8172,6 +8172,9 @@ describe('deck coverage', () => {
       // D1374: Tribute N (Shrike Harpy, Snake of the Golden Grove and eight more read whole); driven by
       // "paid: two +1/+1 counters, and no life; declined: no counters, and 4 life". No pool deck plays one.
       'script tribute',
+      // D1461: equip costs changed (Puresteel Paladin, Bladehold War-Whip and four more read whole);
+      // driven by "equip {0} with three artifacts, the printed {3} with two". No pool deck plays one.
+      'script equipCosts',
     ]);
 
     const declared = [
@@ -56451,6 +56454,81 @@ describe('Dark Depths and Thespian’s Stage: a state trigger on its own counter
     t = settle(t);
     expect(namesIn(t, 0, 'graveyard')).toContain('Test Toll');
     expect(ids(t, 0, 'hand').length).toBe(before + 1);
+  });
+});
+
+describe('equip costs changed: Puresteel Paladin, Fervent Champion, Bladehold War-Whip (D1461)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const PALADIN = row('Test Paladin', 'Creature — Human Knight', 'Metalcraft — Equipment you control have equip {0} as long as you control three or more artifacts.', { colors: ['W'], power: '2', toughness: '2' });
+  const SWORD = row('Test Sword', 'Artifact — Equipment', 'Equipped creature gets +1/+1.\nEquip {3}');
+  const WHIP = row('Test Whip', 'Artifact — Equipment', 'Equip abilities you activate of other Equipment cost {1} less to activate.\nEquip {2}');
+  const MAULER = row('Test Mauler', 'Creature — Dwarf Berserker', 'Equip abilities you activate that target Test Mauler cost {2} less to activate.', { colors: ['R'], power: '2', toughness: '2' });
+  const STEEL = row('Test Steelshaper', 'Creature — Human Soldier', 'Equip costs you pay cost {1} less.', { colors: ['W'], power: '1', toughness: '1' });
+  const KLASS = row('Test Fighter Class', 'Enchantment — Class', '(Gain the next level as a sorcery to add its ability.)\nCreatures you control have vigilance.\n{1}: Level 2\nEquip abilities you activate cost {2} less to activate.', { colors: ['R', 'W'] });
+  const BAUBLE = row('Test Bauble', 'Artifact', '');
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [PALADIN, SWORD, WHIP, MAULER, STEEL, KLASS, BAUBLE, BEAR];
+  const deck = customDeck({ id: 'd1461', name: 'Equip costs', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Plains', count: 44 }], data: ROWS as never[] });
+  const board = (mine: readonly string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1461', 1: 'd1461' }, deckSpecs: { d1461: deck.deck },
+    battlefield: { 0: [...mine], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const equip = (s: GameState, what: string, onto: string): Action => ({
+    type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', what), abilityIndex: 0,
+    targets: [{ kind: 'card', id: find(s, 0, 'battlefield', onto) }],
+  } as Action);
+  const offered = (s: GameState, what: string) => legalActions(s, 0 as SeatIndex).plays
+    .some((p) => p.kind === 'activate' && p.card === find(s, 0, 'battlefield', what));
+  const on = (s: GameState, what: string) => s.instances[find(s, 0, 'battlefield', what)]!.attachedTo;
+  const untappedPlains = (s: GameState) => ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Plains' && !s.instances[id]!.tapped).length;
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Puresteel Paladin: equip {0} with three artifacts, the printed {3} with two', () => {
+    const two = board(['Test Paladin', 'Test Sword', 'Test Bauble']);
+    expect(offered(two, 'Test Sword')).toBe(false);
+    expect(refusal(two, equip(two, 'Test Sword', 'Test Paladin'))).not.toBeNull();
+    const three = board(['Test Paladin', 'Test Sword', 'Test Bauble', 'Test Bauble']);
+    expect(offered(three, 'Test Sword')).toBe(true);
+    const s = drain(passBoth(apply(three, equip(three, 'Test Sword', 'Test Paladin'))), 20);
+    expect(on(s, 'Test Sword')).toBe(find(s, 0, 'battlefield', 'Test Paladin'));
+  });
+
+  it('"That target Test Mauler": {2} less onto the Mauler, the full cost onto anything else', () => {
+    const s0 = board(['Plains', 'Test Mauler', 'Test Bear', 'Test Sword']);
+    expect(refusal(s0, equip(s0, 'Test Sword', 'Test Bear'))).not.toBeNull();
+    const s = drain(passBoth(apply(s0, equip(s0, 'Test Sword', 'Test Mauler'))), 20);
+    expect(on(s, 'Test Sword')).toBe(find(s, 0, 'battlefield', 'Test Mauler'));
+    expect(untappedPlains(s)).toBe(0);
+  });
+
+  it('"Of other Equipment": the Whip makes the Sword cheaper, not itself', () => {
+    const s0 = board(['Plains', 'Plains', 'Test Whip', 'Test Sword', 'Test Bear']);
+    const s = drain(passBoth(apply(s0, equip(s0, 'Test Sword', 'Test Bear'))), 20);
+    expect(on(s, 'Test Sword')).toBe(find(s, 0, 'battlefield', 'Test Bear'));
+    const one = board(['Plains', 'Test Whip', 'Test Bear']);
+    expect(refusal(one, equip(one, 'Test Whip', 'Test Bear'))).not.toBeNull();
+  });
+
+  it('"Equip costs you pay cost {1} less", and two reductions add', () => {
+    const s0 = board(['Plains', 'Plains', 'Test Steelshaper', 'Test Sword', 'Test Bear']);
+    const s = drain(passBoth(apply(s0, equip(s0, 'Test Sword', 'Test Bear'))), 20);
+    expect(on(s, 'Test Sword')).toBe(find(s, 0, 'battlefield', 'Test Bear'));
+    expect(untappedPlains(s)).toBe(0);
+    const both = board(['Plains', 'Test Steelshaper', 'Test Whip', 'Test Sword', 'Test Bear']);
+    expect(refusal(both, equip(both, 'Test Sword', 'Test Bear'))).toBeNull();
+  });
+
+  it('A Class level: the reduction only from level 2', () => {
+    const s0 = board(['Plains', 'Test Fighter Class', 'Test Sword', 'Test Bear']);
+    expect(refusal(s0, equip(s0, 'Test Sword', 'Test Bear'))).not.toBeNull();
+    const klass = find(s0, 0, 'battlefield', 'Test Fighter Class');
+    const s1 = { ...s0, instances: { ...s0.instances, [klass]: { ...s0.instances[klass]!, classLevel: 2 } } };
+    const s = drain(passBoth(apply(s1, equip(s1, 'Test Sword', 'Test Bear'))), 20);
+    expect(on(s, 'Test Sword')).toBe(find(s, 0, 'battlefield', 'Test Bear'));
   });
 });
 

@@ -25,7 +25,7 @@ import {
 import { BOUND_MANA_KEY, canPayLife, energyOf, evidencePlan, lifeLocked, paymentWords, poolOf, preparedCopyOf } from './effects.js';
 import { spendRestriction } from './spending.js';
 import {
-  addMana, canAfford, maxAffordableX, parseManaCost, reducedCostText,
+  addMana, canAfford, costValue, maxAffordableX, parseManaCost, reducedCostText,
   type Color, type ManaCost, type ManaPool, type ManaType,
 } from './mana.js';
 import { abilityTargetSpecs } from './scripts.js';
@@ -1306,11 +1306,27 @@ export function delvePlan(
  * it counts, off the generic part only. Undefined when the ability costs no mana.
  */
 export function abilityManaText(
-  state: GameState, seat: SeatIndex, ability: AbilityDef, source: string,
+  state: GameState, seat: SeatIndex, ability: AbilityDef, source: string, target?: string,
 ): string | undefined {
-  const printed = ability.cost.mana;
-  if (printed === undefined || ability.costLess === undefined) return printed;
-  const by = ability.costLess.per * Math.max(0, ability.costLess.count(state, source, seat));
+  let printed = ability.cost.mana;
+  if (printed === undefined) return printed;
+  let by = ability.costLess === undefined ? 0 : ability.costLess.per * Math.max(0, ability.costLess.count(state, source, seat));
+  /*
+    An equip ability (D1461): the equip costs its controller's permanents change. A second price
+    ("Equipment you control have equip {1}") is taken when it is cheaper, and the reductions come off
+    whichever is paid.
+  */
+  if (/^Equip\b/.test(ability.description)) {
+    for (const id of listAt(state, zoneKey(seat, 'battlefield'))) {
+      const inst = state.instances[id];
+      if (inst === undefined || isFaceDownPermanent(inst) || allAbilitiesLost(state, inst)) continue;
+      for (const change of scriptForCard(state.cardDefs[inst.defKey])?.equipCosts ?? []) {
+        if (!change.applies(state, seat, source, target, id)) continue;
+        if (change.setTo !== undefined && change.setTo < costValue(parseManaCost(printed))) printed = `{${change.setTo}}`;
+        by += change.less ?? 0;
+      }
+    }
+  }
   return by <= 0 ? printed : reducedCostText(printed, by) ?? printed;
 }
 

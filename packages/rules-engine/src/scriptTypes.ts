@@ -5105,6 +5105,23 @@ export interface CardScript {
    * noncreature spell, artifact spells, spells with a creature type in them — and an enum would be
    * short of what the next card needs.
    */
+  /**
+   * **Equip costs changed** (D1461, CR 702.6): "Equip abilities you activate cost {1} less to
+   * activate" (Fighter Class, Auriok Steelshaper's "Equip costs you pay cost {1} less"), the targeted
+   * "that target ~" (Fervent Champion) and "that target enchanted creature" (Strong Back), "of other
+   * Equipment" (Bladehold War-Whip), and "Equipment you control have equip {1}" (Astor, Puresteel
+   * Paladin's {0} with metalcraft). Each covers the equip abilities its controller activates.
+   *
+   * `less` is generic mana off. `setTo` is the generic cost of the equip ability the Equipment are
+   * given, which this engine reads as a second price for each equip ability they print: whichever is
+   * cheaper. `applies` is asked of the Equipment and, once chosen, the creature it targets; with no
+   * target yet (the offer) a target-bound change is counted, and the payment asks again.
+   */
+  readonly equipCosts?: readonly {
+    readonly less?: number;
+    readonly setTo?: number;
+    readonly applies: (state: GameState, seat: SeatIndex, equipment: string, target: string | undefined, source: string) => boolean;
+  }[];
   readonly costModifiers?: readonly {
     /**
      * Whose spells this applies to. `everyone` includes the permanent's own controller, which is

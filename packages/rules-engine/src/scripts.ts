@@ -40795,6 +40795,42 @@ function cantAloneFromLine(line: string, name: string): Partial<CardScript> | nu
   return { cantAlone: { ...(which !== 'block' ? { attack: true as const } : {}), ...(which !== 'attack' ? { block: true as const } : {}) } };
 }
 
+/**
+ * The equip cost changes (D1461): see `CardScript.equipCosts`. The Equipment is the one whose equip
+ * ability is being activated, and the target the creature it is aimed at, if chosen yet.
+ */
+function equipCostFromLine(line: string, name: string): Partial<CardScript> | null {
+  const printed = withoutAbilityWord(plain(line).trim()).replace(/\.$/, '');
+  const given = /^Equipment you control have equip \{(\d+)\}( as long as you control three or more artifacts)?$/i.exec(printed);
+  if (given !== null) {
+    const metalcraft = given[2] !== undefined;
+    return {
+      equipCosts: [{
+        setTo: Number(given[1]),
+        applies: (state, seat) => !metalcraft || listAt(state, zoneKey(seat, 'battlefield'))
+          .filter((id) => hasType(characteristicsOf(state, state.instances[id]!).typeLine, 'artifact')).length >= 3,
+      }],
+    };
+  }
+  const steel = /^Equip costs you pay cost \{(\d+)\} less$/i.exec(printed);
+  const m = steel === null
+    ? new RegExp(`^Equip abilities you activate( of other Equipment)?(?: that target (${selfRef(name)}|this creature|enchanted creature))? cost \\{(\\d+)\\} less to activate$`, 'i').exec(printed)
+    : null;
+  if (steel === null && m === null) return null;
+  const other = m?.[1] !== undefined;
+  const aim = m?.[2] === undefined ? null : /^enchanted creature$/i.test(m[2]) ? 'enchanted' as const : 'self' as const;
+  return {
+    equipCosts: [{
+      less: Number(steel?.[1] ?? m![3]),
+      applies: (state, _seat, equipment, target, source) => {
+        if (other && equipment === source) return false;
+        if (aim === null || target === undefined) return true;
+        return target === (aim === 'self' ? source : state.instances[source]?.attachedTo);
+      },
+    }],
+  };
+}
+
 function costModifierFromLine(line: string, name: string): Partial<CardScript> | null {
   /*
     Eminence (D1262): "As long as ~ is in the command zone or on the battlefield, other Dragon spells
@@ -44029,6 +44065,7 @@ function lineScriptForWhole(line: string, name: string): Partial<CardScript> | n
     ?? damageToSelfFromLine(line, name)
     ?? preventionStaticFromLine(line, name)
     ?? costModifierFromLine(line, name)
+    ?? equipCostFromLine(line, name)
     ?? cantAloneFromLine(line, name)
     ?? groupStaticFromLine(line, name)
     ?? conditionalStaticFromLine(line, name)
