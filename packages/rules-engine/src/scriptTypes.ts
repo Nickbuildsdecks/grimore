@@ -4879,6 +4879,13 @@ export interface CardScript {
    */
   readonly castAsThoughFlash?: 'sacrifice-at-cleanup';
   /**
+   * "You may cast ~ as though it had flash if you pay {2} more to cast it" (D1499): Rout, Twilight's
+   * Call, Harbinger of the Tides. The cost is added only to a cast made when the spell could not
+   * otherwise have been cast (CR 601.2f): at sorcery speed, or with flash from elsewhere, it costs
+   * what it costs.
+   */
+  readonly flashForCost?: string;
+  /**
    * "No more than one creature can attack each combat" (D1412, Silent Arbiter, Dueling Grounds),
    * "No more than two creatures can attack you each combat" (Crawlspace), "No more than one creature
    * can block each combat". A restriction on the declaration (CR 508.1c, 509.1b), counted across the

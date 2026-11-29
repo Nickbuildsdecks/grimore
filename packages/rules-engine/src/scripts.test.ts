@@ -8190,6 +8190,9 @@ describe('deck coverage', () => {
       // D1497: a card's own casting limit (Panic, Aleatory, Hewed Stone Retainers and twenty-three
       // more read whole); driven by "during combat before blockers". No pool deck plays one.
       'script castOnlyIf',
+      // D1499: flash for a premium (Rout, Harbinger of the Tides, Mystical Tether and five more read
+      // whole); driven by "cast on the opponent's turn: it costs all three lands". No pool deck plays one.
+      'script flashForCost',
     ]);
 
     const declared = [
@@ -59097,6 +59100,206 @@ describe('rulings across D1489 to D1497 (D1498)', () => {
     expect(s.instances[token]?.zone === 'battlefield').toBe(false);
     expect((s.zones[zoneKey(0 as SeatIndex, 'library')] ?? [])).not.toContain(token);
     expect((s.zones[zoneKey(0 as SeatIndex, 'library')] ?? []).length).toBe(before);
+  });
+});
+
+describe('"as though it had flash if you pay {2} more" (D1499)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{1}', cmc: 1, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const ROUT = row('Test Rout', 'Sorcery', 'You may cast Test Rout as though it had flash if you pay {2} more to cast it.\nDestroy all creatures.', { colors: ['W'] });
+  const SEER = row('Test Seer', 'Creature — Merfolk', 'You may cast Test Seer as though it had flash if you pay {2} more to cast it.', { colors: ['U'], power: '2', toughness: '2' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { mana_cost: '{0}', cmc: 0, colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [ROUT, SEER, BEAR];
+  const deck = customDeck({ id: 'd1499', name: 'Flash premium', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 51 }], data: ROWS as never[] });
+  /** Seat 1 holds `spell`, with `lands` Plains, on seat 0's turn at `step`; or on its own main phase. */
+  const holding = (spell: string, lands: number, own: boolean): GameState => {
+    const plains = Array.from({ length: lands }, () => 'Plains');
+    const s = arena({
+      decks: { 0: 'd1499', 1: 'd1499' }, deckSpecs: { d1499: deck.deck }, hands: { 1: [spell] },
+      battlefield: { 0: ['Test Bear'], 1: [...plains, 'Test Bear'] }, turn: 3, firstSeat: own ? 1 : 0,
+    });
+    return advanceTo(s, own ? 'precombat-main' : 'upkeep');
+  };
+  const giveSeat1 = (s: GameState): GameState => (s.priority === 1 ? s : apply(s, { type: 'auto:pass', by: s.priority } as Action));
+  const offer = (s: GameState, name: string) =>
+    legalActions(s, 1 as SeatIndex).plays.find((p) => p.kind === 'cast' && p.name === name);
+  const tapped = (s: GameState) => ids(s, 1, 'battlefield').filter((id) => s.instances[id]!.tapped).length;
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('at sorcery speed: the printed cost, one land', () => {
+    const s = holding('Test Rout', 1, true);
+    expect(offer(s, 'Test Rout')?.manaCost).toBe('{1}');
+    const after = drain(passBoth(apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Rout') } as Action)), 20);
+    expect(tapped(after)).toBe(1);
+    expect(namesIn(after, 0, 'battlefield')).not.toContain('Test Bear');
+  });
+
+  it("on the opponent's turn: offered for three, not with two lands", () => {
+    expect(offer(giveSeat1(holding('Test Rout', 2, false)), 'Test Rout')).toBeUndefined();
+    const s = giveSeat1(holding('Test Rout', 3, false));
+    expect(offer(s, 'Test Rout')?.manaCost).toBe('{1}{2}');
+  });
+
+  it("cast on the opponent's turn: it costs all three lands", () => {
+    const s = giveSeat1(holding('Test Rout', 3, false));
+    const after = drain(passBoth(apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Rout') } as Action)), 20);
+    expect(tapped(after)).toBe(3);
+    expect(namesIn(after, 0, 'battlefield')).not.toContain('Test Bear');
+  });
+
+  it('a creature the same: in the opponent\'s upkeep, three lands for a one-drop', () => {
+    const s = giveSeat1(holding('Test Seer', 3, false));
+    expect(offer(s, 'Test Seer')?.manaCost).toBe('{1}{2}');
+    const after = drain(passBoth(apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Seer') } as Action)), 20);
+    expect(namesIn(after, 1, 'battlefield')).toContain('Test Seer');
+    expect(tapped(after)).toBe(3);
+  });
+
+  it("cast on the opponent's turn with two lands is refused", () => {
+    const s = giveSeat1(holding('Test Rout', 2, false));
+    expect(refusal(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Rout') } as Action)).not.toBeNull();
+  });
+});
+
+describe('"When enchanted creature is dealt damage, destroy it" (D1500)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const WOUND = row('Test Wound', 'Enchantment — Aura', 'Enchant creature\nWhen enchanted creature is dealt damage, destroy it.', { colors: ['B'] });
+  const ZAP = row('Test Zap', 'Instant', 'Test Zap deals 1 damage to any target.', { colors: ['R'] });
+  const OX = row('Test Ox', 'Creature — Ox', '', { colors: ['W'], power: '4', toughness: '4' });
+  const ROWS = [WOUND, ZAP, OX];
+  const deck = customDeck({ id: 'd1500', name: 'Wound', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 51 }], data: ROWS as never[] });
+  const board = (): GameState => advanceTo(arena({
+    decks: { 0: 'd1500', 1: 'd1500' }, deckSpecs: { d1500: deck.deck }, hands: { 0: ['Test Wound', 'Test Zap'] },
+    battlefield: { 0: ['Test Ox'], 1: ['Test Ox'] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const cast = (s: GameState, name: string, id: string): GameState =>
+    drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), targets: [{ kind: 'card', id }] } as Action)), 20);
+
+  it('reads whole, and the trigger destroys the creature the Aura is on', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('one damage to the enchanted Ox destroys it; the other Ox, hit the same, lives', () => {
+    let s = board();
+    const theirs = find(s, 1, 'battlefield', 'Test Ox');
+    const mine = find(s, 0, 'battlefield', 'Test Ox');
+    s = cast(s, 'Test Wound', theirs);
+    s = cast(s, 'Test Zap', theirs);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(s.instances[theirs]!.zone).toBe('graveyard');
+    expect(s.instances[mine]!.zone).toBe('battlefield');
+    expect(namesIn(s, 0, 'graveyard')).toContain('Test Wound');
+  });
+
+  it('the Aura itself is not what "it" means: on a creature, "destroy it" is not read as the host', () => {
+    const own = compileCard(row('Test Brittle', 'Creature — Golem', 'Whenever Test Brittle is dealt damage, destroy it.', { power: '1', toughness: '1' }) as never);
+    const script = (own as unknown as { script?: { triggers?: { description: string }[] } }).script;
+    expect(JSON.stringify(script ?? {})).not.toContain('enchanted creature');
+  });
+});
+
+describe('"the first / second spell you cast each turn costs less" (D1501)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{1}', cmc: 1, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const RINGER = row('Test Ringer', 'Creature — Faerie', 'The second spell you cast each turn costs {1} less to cast.', { mana_cost: '{0}', cmc: 0, power: '1', toughness: '1' });
+  const CONDUIT = row('Test Conduit', 'Creature — Eldrazi', 'The first creature spell you cast each turn costs {2} less to cast.', { mana_cost: '{0}', cmc: 0, power: '1', toughness: '1' });
+  const OPT = row('Test Opt', 'Instant', 'Draw a card.', { colors: ['U'] });
+  const OGRE = row('Test Ogre', 'Creature — Ogre', '', { mana_cost: '{2}', cmc: 2, power: '3', toughness: '3' });
+  const ROWS = [RINGER, CONDUIT, OPT, OGRE];
+  const deck = customDeck({ id: 'd1501', name: 'Nth spell', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 48 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], hand: readonly string[], lands: number): GameState => advanceTo(arena({
+    decks: { 0: 'd1501', 1: 'd1501' }, deckSpecs: { d1501: deck.deck }, hands: { 0: [...hand], 1: ['Test Opt'] },
+    battlefield: { 0: [...mine, ...Array.from({ length: lands }, () => 'Island')], 1: ['Island'] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const offered = (s: GameState, seat: number, name: string) =>
+    legalActions(s, seat as SeatIndex).plays.some((p) => p.kind === 'cast' && p.name === name);
+  const cast = (s: GameState, name: string): GameState =>
+    drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name) } as Action)), 20);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the second spell costs {1} less: one land pays for two Opts, not three', () => {
+    let s = board(['Test Ringer'], ['Test Opt', 'Test Opt', 'Test Opt'], 1);
+    s = cast(s, 'Test Opt');
+    expect(offered(s, 0, 'Test Opt')).toBe(true);
+    s = cast(s, 'Test Opt');
+    expect(offered(s, 0, 'Test Opt')).toBe(false);
+  });
+
+  it('the first creature spell costs {2} less: an Ogre for nothing, the second Ogre at full price', () => {
+    let s = board(['Test Conduit'], ['Test Ogre', 'Test Ogre'], 0);
+    expect(offered(s, 0, 'Test Ogre')).toBe(true);
+    s = cast(s, 'Test Ogre');
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test Ogre');
+    expect(offered(s, 0, 'Test Ogre')).toBe(false);
+  });
+
+  it('a noncreature spell first does not use up the creature discount, nor get it', () => {
+    expect(offered(board(['Test Conduit'], ['Test Opt'], 0), 0, 'Test Opt')).toBe(false);
+    let s = board(['Test Conduit'], ['Test Opt', 'Test Ogre'], 1);
+    s = cast(s, 'Test Opt');
+    expect(offered(s, 0, 'Test Ogre')).toBe(true);
+  });
+
+  it('only for its controller: on the opponent\'s turn, their second spell pays full', () => {
+    const theirTurn = (ringerSide: 0 | 1): GameState => {
+      const s = advanceTo(arena({
+        decks: { 0: 'd1501', 1: 'd1501' }, deckSpecs: { d1501: deck.deck }, hands: { 1: ['Test Opt'] },
+        battlefield: { [ringerSide]: ['Test Ringer'] }, turn: 3, firstSeat: 1,
+      } as never), 'precombat-main');
+      return { ...s, spellsCastThisTurnBy: { ...s.spellsCastThisTurnBy, 1: 1 } };
+    };
+    expect(offered(theirTurn(0), 1, 'Test Opt')).toBe(false);
+    expect(offered(theirTurn(1), 1, 'Test Opt')).toBe(true);
+  });
+});
+
+describe('"target land becomes the basic land type of your choice until end of turn" (D1502)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const JINX = row('Test Jinx', 'Instant', 'Target land becomes the basic land type of your choice until end of turn.', { colors: ['U'] });
+  const GROW = row('Test Grow', 'Instant', 'Target land becomes a Forest until end of turn.', { colors: ['G'] });
+  const OPT = row('Test Opt', 'Instant', 'Draw a card.', { mana_cost: '{U}', cmc: 1, colors: ['U'] });
+  const ROWS = [JINX, GROW, OPT];
+  const deck = customDeck({ id: 'd1502', name: 'Land types', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 27 }, { name: 'Island', count: 24 }], data: ROWS as never[] });
+  const board = (land: string, hand: readonly string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1502', 1: 'd1502' }, deckSpecs: { d1502: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: [land], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const subtypes = (s: GameState, id: string) => characteristicsOf(s, s.instances[id]!).typeLine.subtypes;
+  const offered = (s: GameState, name: string) => legalActions(s, 0 as SeatIndex).plays.some((p) => p.kind === 'cast' && p.name === name);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a Forest made an Island taps for blue until the turn ends, then is a Forest again', () => {
+    let s = board('Forest', ['Test Jinx', 'Test Opt']);
+    const land = find(s, 0, 'battlefield', 'Forest');
+    expect(offered(s, 'Test Opt')).toBe(false);
+    s = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Jinx'), targets: [{ kind: 'card', id: land }] } as Action));
+    expect(s.pendingDecision?.options).toEqual(['Plains', 'Island', 'Swamp', 'Mountain', 'Forest']);
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [], option: 'Island' } as Action), 6);
+    expect(subtypes(s, land)).toEqual(['Island']);
+    expect(offered(s, 'Test Opt')).toBe(true);
+    s = nextTurn(s);
+    expect(subtypes(s, land)).toEqual(['Forest']);
+  });
+
+  it('a named type needs no question: an Island becomes a Forest, and blue is gone', () => {
+    let s = board('Island', ['Test Grow', 'Test Opt']);
+    const land = find(s, 0, 'battlefield', 'Island');
+    expect(offered(s, 'Test Opt')).toBe(true);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Grow'), targets: [{ kind: 'card', id: land }] } as Action)), 10);
+    expect(s.pendingDecision ?? null).toBeNull();
+    expect(subtypes(s, land)).toEqual(['Forest']);
+    expect(offered(s, 'Test Opt')).toBe(false);
   });
 });
 

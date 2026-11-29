@@ -453,6 +453,8 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     characteristics.keywords.has('flash') ||
     // "As though it had flash" (D727), which is a permission and not the keyword.
     script?.castAsThoughFlash !== undefined ||
+    // "As though it had flash if you pay {2} more" (D1499); the premium is added below.
+    script?.flashForCost !== undefined ||
     // A condition on it (D1408): Hungering Yeti. See `CardScript.flashWhile`.
     (script?.flashWhile !== undefined && conditionHolds(state, script.flashWhile, action.by, inst.id)) ||
     // And a permanent of the caster's that grants it (D800): Leyline of Anticipation.
@@ -1012,7 +1014,18 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
   const spreeExtra = modeExtraCost(script?.modal, modes ?? []);
   // And splice's costs (D1483), each added to whatever this casting pays.
   const spliceExtra = splicedScriptsNow.map((s) => s.splice!.cost).join('');
-  const costText = spreeExtra === '' && spliceExtra === '' ? chainCost : `${chainCost ?? ''}${spreeExtra}${spliceExtra}`;
+  /*
+    The flash premium (D1499): paid only when the cast is made at a time the spell could not
+    otherwise be cast — not at sorcery speed, and with no other flash. On the printed cost only, as
+    the offer adds it.
+  */
+  const flashFree = characteristics.typeLine.types.some((t) => t.toLowerCase() === 'instant') || characteristics.keywords.has('flash')
+    || script?.castAsThoughFlash !== undefined
+    || (script?.flashWhile !== undefined && conditionHolds(state, script.flashWhile, action.by, inst.id))
+    || flashGranted(state, action.by, characteristics);
+  const flashPremium = script?.flashForCost !== undefined && !offered && !flashFree && !atSorcerySpeed(state, action.by)
+    && chainCost === def?.manaCost ? script.flashForCost : '';
+  const costText = spreeExtra === '' && spliceExtra === '' && flashPremium === '' ? chainCost : `${chainCost ?? ''}${spreeExtra}${spliceExtra}${flashPremium}`;
   /*
     **X, checked against the cost being paid** (CR 601.2b, CR 107.3b, D481).
 

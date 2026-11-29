@@ -26556,7 +26556,17 @@ function triggerFromLine(line: string, name: string): Partial<CardScript> | null
       event is known, and read by `readEffect` as an X that is the event's amount. Anywhere else
       the words name some other number, and no reader knows the mark.
     */
-    const printedClause = (matched.groups?.clause ?? matched[1]!).replace(/\.\s*$/, '').trim();
+    const printedRaw = (matched.groups?.clause ?? matched[1]!).replace(/\.\s*$/, '').trim();
+    /*
+      "When enchanted creature is dealt damage, destroy it" (D1500): Cracked Skull, Frozen Solid,
+      Mortal Wound. In a trigger about the Aura's or Equipment's host, "it" is the host, so the clause
+      is read as "destroy enchanted creature", which the attachment readers know. Only for these
+      verbs, which take the pronoun as their whole object.
+    */
+    const host = on.every((k) => 'who' in k && k.who === 'attached') ? /\b(enchanted|equipped) creature\b/i.exec(text)?.[1] : undefined;
+    const printedClause = host !== undefined && /^(destroy|exile|tap|untap) it$/i.test(printedRaw)
+      ? printedRaw.replace(/ it$/i, ` ${host.toLowerCase()} creature`)
+      : printedRaw;
     const clause = on.every((k) => k.kind === 'combat-damage' || k.kind === 'deals-damage' || k.kind === 'damaged'
       || k.kind === 'life-lost' || k.kind === 'life-gained'
       // And how many of a batch (D1110): "whenever one or more tokens you control enter, … that many".
@@ -31212,6 +31222,32 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
                 : c.source;
           if (type === null || id === null || c.state.instances[id]?.zone !== 'battlefield') return c.state;
           return pump(c.state, [id], c.source, c.controller, { setCreatureTypes: [type] });
+        },
+      };
+    }
+  }
+  /*
+    **"Target land becomes the basic land type of your choice until end of turn"** (D1502): Dream
+    Thrush, Reef Shaman, Jinx, Mystic Compass; "target land you control" (Grixis Illusionist); and a
+    named type, "Target land becomes a Forest until end of turn". Layer 4: the land types replaced by
+    the one chosen (`setLandTypes`, CR 305.7), so the land taps for that colour and only that until
+    the turn ends. Navigator's Compass's "in addition to its other types" is a different effect and
+    stays unread.
+  */
+  const reLanded = /^((?:up to one )?target land(?: you control)?) becomes (the basic land type of your choice|an? (?:Plains|Island|Swamp|Mountain|Forest)) until end of turn$/i.exec(text);
+  if (reLanded !== null) {
+    const spec = targetSpecFrom(reLanded[1]!, false);
+    const named = /^an? (Plains|Island|Swamp|Mountain|Forest)$/i.exec(reLanded[2]!)?.[1];
+    if (spec !== null) {
+      const BASICS = ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest'];
+      return {
+        targets: [spec],
+        ...(named === undefined ? { decisions: [{ who: 'controller' as const, prompt: 'Choose a basic land type', options: BASICS }] } : {}),
+        effect: (c) => {
+          const type = named === undefined ? chosenOption(c) : named.charAt(0).toUpperCase() + named.slice(1).toLowerCase();
+          const id = firstCardTarget(c);
+          if (type === null || id === null || c.state.instances[id]?.zone !== 'battlefield') return c.state;
+          return pump(c.state, [id], c.source, c.controller, { setLandTypes: [type] });
         },
       };
     }
@@ -41439,6 +41475,39 @@ function costModifierFromLine(line: string, name: string): Partial<CardScript> |
       }],
     };
   }
+  /*
+    "The second spell you cast each turn costs {1} less to cast" (D1501): Highspire Bell-Ringer, Monk
+    Class, Alisaie's Dualcast; "The first creature spell you cast each turn costs {2} less" (Conduit
+    of Ruin, Hymn of the Wilds), "… first instant or sorcery spell …" (Melek). The count is the
+    caster's spells of that kind this turn before this one, which the cost is asked before it is
+    taken (`countCast` runs as the spell goes on the stack). Only the kinds the turn keeps a count of.
+  */
+  const nth = /^The (first|second) (creature |noncreature |instant or sorcery )?spell you cast each turn costs \{(\d+)\} less to cast$/i.exec(printed);
+  if (nth !== null) {
+    const before = nth[1]!.toLowerCase() === 'first' ? 0 : 1;
+    const kindWord = (nth[2] ?? '').trim().toLowerCase();
+    const amount = Number(nth[3]);
+    const fits = (card: CardDef): boolean => {
+      const line = parseTypeLine(card.typeLine);
+      if (kindWord === 'creature') return hasType(line, 'creature');
+      if (kindWord === 'noncreature') return !hasType(line, 'creature');
+      if (kindWord === 'instant or sorcery') return hasType(line, 'instant') || hasType(line, 'sorcery');
+      return true;
+    };
+    const counted = (state: GameState, caster: SeatIndex): number => {
+      if (kindWord === '') return state.spellsCastThisTurnBy[String(caster)] ?? 0;
+      const key = kindWord === 'instant or sorcery' ? 'instant-or-sorcery' : kindWord;
+      return state.spellsCastThisTurnByKind?.[`${caster}:${key}`] ?? 0;
+    };
+    return {
+      costModifiers: [{
+        whose: 'controller',
+        applies: (state, caster, card) => fits(card) && counted(state, caster) === before,
+        generic: -amount,
+        description: `${name} — ${printed.charAt(0).toLowerCase()}${printed.slice(1)}`,
+      }],
+    };
+  }
   const m = /^(.*?)spells(?: and (.+?) spells)?( you cast| your opponents cast)? cost \{(\d+|[WUBRG])\} (less|more) to cast$/i.exec(printed);
   if (m === null) return null;
   // A coloured symbol only as an increase (D1313): the Leeches. Nothing prints "{W} less".
@@ -44220,6 +44289,9 @@ function lineScriptForWhole(line: string, name: string): Partial<CardScript> | n
     const after = new RegExp(`^You may cast ${it} as though it had flash (?:if|as long as) (.+)$`, 'i').exec(text);
     const before = after === null ? new RegExp(`^(?:If|As long as) ([^,]+), you may cast ${it} as though it had flash$`, 'i').exec(text) : null;
     const printed = after?.[1] ?? before?.[1];
+    // "… if you pay {2} more to cast it" (D1499): a premium, not a condition. See `CardScript.flashForCost`.
+    const premium = after === null ? null : /^you pay ((?:\{[^}]+\})+) more to cast it$/i.exec(after[1]!);
+    if (premium !== null) return { flashForCost: premium[1]! };
     if (printed !== undefined) {
       const condition = staticCondition(printed, name);
       return condition === null ? null : { flashWhile: condition };
@@ -45787,7 +45859,9 @@ export function spellScriptFor(lines: readonly string[], name: string): SpellRea
     const keyword = keywordScriptFor(line, name) ?? additionalCostFromLine(line) ?? pitchFromLine(line) ?? altCostFromLine(line)
       ?? spellStaticFromLine(line) ?? selfCostChangeFromLine(line, name)
       // A spell's own casting limit (D1497): "Cast this spell only during combat".
-      ?? castOnlyFromLine(line, name);
+      ?? castOnlyFromLine(line, name)
+      // Flash for a premium (D1499): Rout, Twilight's Call.
+      ?? flashForCostFromLine(line, name);
     if (keyword === null) {
       /*
         A keyword nothing here can build is still not part of the resolution. Putting it there is
@@ -46503,3 +46577,9 @@ function castOnlyFromLine(line: string, name: string): Partial<CardScript> | nul
   return { castOnlyIf: { words, holds: (state, seat, source) => tests.every((test) => test(state, seat, source)) } };
 }
 
+/** "You may cast ~ as though it had flash if you pay {2} more to cast it" (D1499), on a spell's own lines. */
+function flashForCostFromLine(line: string, name: string): Partial<CardScript> | null {
+  const text = withoutAbilityWord(plain(line)).trim().replace(/\.$/, '');
+  const read = new RegExp(`^You may cast (?:${selfRef(name)}|this spell) as though it had flash if you pay ((?:\\{[^}]+\\})+) more to cast it$`, 'i').exec(text);
+  return read === null ? null : { flashForCost: read[1]! };
+}

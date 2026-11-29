@@ -2345,13 +2345,17 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
       continue;
     }
 
-    const instantSpeed = ch.typeLine.types.some((t) => t.toLowerCase() === 'instant') || ch.keywords.has('flash')
+    const instantSpeedFree = ch.typeLine.types.some((t) => t.toLowerCase() === 'instant') || ch.keywords.has('flash')
       // "As though it had flash" (D727).
       || scriptForCard(state.cardDefs[inst.defKey])?.castAsThoughFlash !== undefined
       // A condition on it (D1408): Hungering Yeti. See `CardScript.flashWhile`.
       || ((cond) => cond !== undefined && conditionHolds(state, cond, seat, inst.id))(scriptForCard(state.cardDefs[inst.defKey])?.flashWhile)
       // And a permanent that grants it (D800): Leyline of Anticipation.
       || flashGranted(state, seat, ch);
+    // "As though it had flash if you pay {2} more" (D1499): the premium only when nothing else allows the cast now.
+    const flashForCost = scriptForCard(state.cardDefs[inst.defKey])?.flashForCost;
+    const flashPremium = flashForCost !== undefined && !instantSpeedFree && !sorcerySpeed && !offered ? flashForCost : '';
+    const instantSpeed = instantSpeedFree || flashForCost !== undefined;
     // An offered cast ignores the timing, because the ability offering it is what says when: cascade
     // casts its hit mid-resolution, with a spell on the stack underneath. See `castSpell`.
     // Sneak (D1482) opens its own window: then only the sneak cast is offered.
@@ -2724,7 +2728,8 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
         // what this spell costs in mana, and the card half is counted separately below.
         : escape ? escapeOf(state, id)?.cost ?? ''
           : foretold ? script?.foretell?.cost ?? ''
-            : def?.manaCost ?? '';
+            // The flash premium (D1499) on the printed cost.
+            : `${def?.manaCost ?? ''}${flashPremium}`;
     const printed = parseManaCost(costShown);
     if (printed.unsupported !== undefined) {
       why(id, 'this cost is not one the engine can pay — move it by hand');
