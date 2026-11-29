@@ -71675,3 +71675,68 @@ Each is the same one-line check as the poison spell.
 The scripts, compile, pin, automation, playout and mana tests: 7244 of 7244 pass. Test typecheck clean.
 
 Coverage: 18,196 of 31,901 cards (+6 over D1450's 18,190), 41,607 of 59,891 lines (+8).
+
+## D1452 — mana value equal to the number of counters on it: Chalice of the Void, Engineered Explosives
+
+"Whenever a player casts a spell with mana value equal to the number of charge counters on
+Chalice of the Void, counter that spell." "{2}, Sacrifice Engineered Explosives: Destroy each
+nonland permanent with mana value equal to the number of charge counters on Engineered
+Explosives." Both are staples, and so are Ratchet Bomb and Blast Zone. The fixed-number versions
+of both sentences already read ("with mana value 3 or less"). What was missing was a number taken
+from the card's own counters.
+
+**The cast trigger** (Chalice). The cast filter takes `manaValueEqualsCounters`, the counter kind.
+When a spell is cast, the spell's mana value is compared with the counters on the watching
+permanent at that moment. Zero counters matches mana value 0, so a Chalice cast for X=0 counters
+zero-mana spells.
+
+**The mass scope** (Engineered Explosives, Ratchet Bomb, Blast Zone, Powder Keg, Wave of Terror).
+The scope's bound is read as the effect resolves, from the source's counters.
+- While the source is on the battlefield, the count is live (Wave of Terror, and a test row).
+- These cards are sacrificed as part of the cost, so the source is in a graveyard when the
+  ability resolves. The count is then the number it had as it was sacrificed (CR 608.2h).
+- An activated ability whose cost sacrifices its own source now records the source's counters on
+  the stack object (`StackObject.sourceCounters`), and the effect context carries them. A source
+  that left by any other road counts nothing.
+
+**An interaction on the way.** Chalice beside Solemnity (D1451): cast for X=1, it gets no counter,
+so it counters zero-mana spells instead. That is the ruling, and a test plays it.
+
+Read whole now: Chalice of the Void, Engineered Explosives, Ratchet Bomb, Blast Zone, Powder Keg,
+Wave of Terror.
+
+Still unread in this family: Aether Vial ("put a creature card with mana value equal to …" from
+the hand, which does not read with a fixed number either), Imminent Doom (its count grows as it
+triggers), The Filigree Sylex (its other cost), Brain in a Jar, Wishing Well, Yisan, Hibernation's
+End, Instrument of the Bards, and the digital "seek" cards.
+
+**Two pins moved.**
+- The compile test's example of a partly read pool card was Chalice of the Void, which now reads
+  whole. It moved to Terminus, the sixth move of that constant, and its comment says so.
+- The compiled Chalice now differs from the hand-written one, which is the one played. The
+  hand-written trigger asks its comparison as a condition, a second time as it resolves, and the
+  card carries the bot's hint for choosing X (`xIsANumberToMatch`). Added to the compared-scripts
+  list with that reason.
+
+**Tests.** 8 engine tests:
+- The fixtures read whole.
+- Chalice at one counters a one-mana spell, and not a two-mana spell.
+- Chalice at zero counters a zero-mana spell, and not a one-mana spell.
+- Chalice beside Solemnity counters a zero-mana spell, and not a one-mana spell.
+- Engineered Explosives at two: sacrificed, it destroys the two-drops on both sides, artifacts
+  included. The one-drops and the lands stay.
+- Engineered Explosives at zero: the tokens and a zero-cost artifact go, and the one-drop stays.
+- A source that stays: the count is read live.
+- Ratchet Bomb: one counter added, then a turn later sacrificed for the one-drops.
+
+**Faults injected by hand:** 6, all caught, each restored from a snapshot.
+- The cast-filter reading removed (4 tests).
+- The Chalice comparison removed (3 tests).
+- The sacrificed source's counters not read (2 tests).
+- The live count removed.
+- The counters not carried onto the stack object (2 tests).
+- The scope's comparison removed (4 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 7252 of 7252 pass (the last two after the pins moved). Test typecheck clean.
+
+Coverage: 18,202 of 31,901 cards (+6 over D1451's 18,196), 41,614 of 59,891 lines (+7).
