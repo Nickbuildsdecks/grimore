@@ -71396,3 +71396,41 @@ Faults injected by hand: 5, all caught, each restored from a snapshot.
 The scripts, compile, pin, automation, playout and mana tests: 7189 of 7189 pass. Test typecheck clean.
 
 Coverage: 18,170 of 31,900 cards (+14 over D1444's 18,156), 41,564 of 59,888 lines (+19).
+
+## D1446 — losing a keyword, and not being able to have it
+
+"Creatures your opponents control lose flying and can't have or gain flying" (Archetype of
+Imagination and its cycle), "All creatures lose flying" (Gravity Sphere). `removeKeywords` has
+taken a keyword away in layer 6 since D600's statics, but the team-static readers had no "lose"
+verb, and the predicate grammar had no "loses".
+
+**The predicate.** `thresholdPredicate` reads "lose(s) X[, Y and Z]" as the whole predicate, the
+grammar the team and self statics share. A loss beside a pump is a different line.
+
+**"Can't have or gain"** is a new `cantHaveKeywords`, on `PumpOptions` and `ContinuousEffect`.
+`characteristicsOf` collects it while it folds the effects and takes those keywords away after
+every effect is folded. So no grant brings the keyword back, whatever its timestamp, which is
+what the Archetypes say. A plain "lose" stays timestamp-ordered, as layer 6 is.
+
+The team readers take "lose" for every creature ("All creatures lose …") and for the opponents'
+("Creatures your opponents control lose …").
+
+Read whole now: Archetype of Aggression, Courage, Endurance, Finality, Imagination; Gravity
+Sphere. Mystic Decree is still unread, because islandwalk is not a keyword the engine has.
+
+**Tests.** 3 engine tests:
+- The fixtures read whole.
+- The Archetype: mine fly and theirs don't, with their own "Creatures you control have flying"
+  installed before and after it.
+- A plain loss: every flier loses flying.
+
+Faults injected by hand: 5, all caught, each restored from a snapshot.
+- The after-everything removal dropped: caught.
+- `cantHaveKeywords` not carried into the continuous effect: caught.
+- The "can't have" half not read: caught.
+- The loss itself not read: caught.
+- The opponents' "lose" verb dropped: caught (2 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 7192 of 7192 pass. Test typecheck clean.
+
+Coverage: 18,176 of 31,900 cards (+6 over D1445's 18,170), 41,571 of 59,888 lines (+7).
