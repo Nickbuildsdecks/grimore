@@ -74327,3 +74327,164 @@ not untap him.
 The scripts, compile, pin, automation, playout and mana tests: 7574 of 7574 pass. Test typecheck clean.
 
 Coverage: 18,603 of 31,901 cards (+7 over D1506's 18,596), 42,351 of 59,871 lines (+8).
+
+## D1512 — "you may cast target artifact card from your graveyard this turn"
+
+Silas Renn, Seeker Adept: "Whenever Silas Renn deals combat damage to a player, choose target
+artifact card in your graveyard. You may cast that card this turn." Emry, Lurker of the Loch prints
+the same two sentences on a tap ability. Zul Ashur, Heiko Yamazaki and Norika Yamazaki print one:
+"you may cast target Zombie creature / artifact / enchantment card from your graveyard this turn".
+The engine had graveyard casting for a permanent's standing permission (D1287), and for a card's own
+(D1405). It had nothing for one card told it may be cast this turn.
+
+`CardInstance.yardCastTurn` holds the grant: who may cast the card, and on which turn.
+`yardPermission` honours it through the card's own permit path, so the offer and the cast both
+see it. The card is cast at its own timing and for its own cost, and a land is never cast.
+`relocate` clears the grant when the card leaves the graveyard. A card cast and then put back is a
+new object that was never told anything. `clausesOf` turns "choose target … card in your
+graveyard. You may cast that card this turn" into the one-sentence form, and `yardCastGrant` reads
+it.
+
+Read whole now: Emry, Lurker of the Loch, Heiko Yamazaki, the General, Norika Yamazaki, the Poet,
+Silas Renn, Seeker Adept, Zul Ashur, Lich Lord. Compared before and after on the 1,776 legal cards
+that print "you may cast": 5 gained, none lost. The third staples list moves to 334 of 355.
+Mavinda and Vohar print the same grant with "If that spell would be put into a graveyard, exile it
+instead", which still refuses.
+
+**Tests.** 5 engine tests:
+- Emry and Zul Ashur read whole.
+- Emry's chosen artifact is offered from the graveyard and casts; a second copy is not offered;
+  put back into the graveyard by hand in the same main phase, it is not offered again.
+- The grant is gone by the next turn.
+- An artifact land is a legal target, but it is not offered and its cast is refused.
+- Zul Ashur refuses a non-Zombie target, and the Zombie casts for its own {1}.
+
+**Faults injected by hand:**
+1. the grant not honoured: caught.
+2. the turn not checked: caught.
+3. the land guard dropped: not caught. The cast refuses a land on its own, so the guard is a second
+   statement of a rule that holds anyway.
+4. the grant not cleared when the card leaves the graveyard: caught, once the test stopped passing
+   priority. The pass had moved the game out of the main phase, where an artifact cannot be cast
+   anyway.
+5. the two sentences not joined: caught.
+
+The scripts, compile, pin, automation, playout and mana tests: 7590 of 7590 pass. Test typecheck clean.
+
+Coverage: measured once for D1512 to D1515, one commit, under the D1515 entry.
+
+## D1513 — "where X is the amount of mana spent to cast it"
+
+Prossh, Skyraider of Kher: "When you cast this spell, create X 0/1 red Kobold creature tokens named
+Kobolds of Kher Keep, where X is the amount of mana spent to cast it." D1171 measured "the amount
+of mana spent to cast **that spell**", the spell a cast trigger answers. A card that measures
+itself, with "it" or "this spell", was refused. Prossh is on the third Commander staples list.
+
+The measure now takes both spellings, and reads the right object for each moment:
+- A cast trigger, Prossh's, answers its own spell, so it measures the spell on the stack, as before.
+- A resolving spell, Molten Note's "damage equal to the amount of mana spent to cast this spell",
+  measures `resolving`, where converge already reads its colours.
+- An enters trigger, Toph's "earthbend X, where X is the amount of mana spent to cast her", runs
+  after the spell is gone. So the permanent now keeps what was spent on its spell:
+  `CardInstance.castManaSpent`, set as the spell resolves, as `castX` is (D985), and cleared when the
+  permanent leaves the battlefield. A permanent put onto the battlefield without being cast measures
+  0.
+
+Read whole now: Molten Note, Prossh, Skyraider of Kher, Toph, Greatest Earthbender. Compared before
+and after on the 77 legal cards that print "mana spent to cast": 3 gained, none lost. The "enters
+with a number of +1/+1 counters equal to the amount of mana spent to cast it" lines (Marath,
+Gyrus, Kurbis and others) still refuse. They are a replacement as the permanent arrives, before
+the record is written, and are a separate change. The third staples list moves to 335 of 355.
+
+**Tests.** 4 engine tests:
+- the three fixtures read whole;
+- Prossh for {2}{R} makes three Kobolds;
+- the Note for {1}{R} deals 2;
+- an enters trigger for {3} makes three tokens. Put onto the battlefield uncast it makes none, and
+  cast, returned to hand and put out again it makes no more.
+
+**Faults injected by hand:**
+1. the new spellings dropped: caught.
+2. the resolving spell not read: caught.
+3. a stack lookup by the card for the cast trigger dropped: not caught. The cast trigger's
+   `answering` already measures its spell, so the lookup was dead and is removed. So is a second
+   one by the card's id among the stack objects, which are keyed by their own ids.
+4. the permanent's record not written: caught.
+5. the record not cleared when the permanent leaves: caught.
+
+The scripts, compile, pin, automation, playout and mana tests: 7590 of 7590 pass. Test typecheck clean.
+
+Coverage: measured once for D1512 to D1515, one commit, under the D1515 entry.
+
+## D1514 — "enters with a number of +1/+1 counters on it equal to the amount of mana spent to cast it"
+
+Marath, Will of the Wild, Gyrus, Waker of Corpses, Kurbis, Harvest Celebrant and Dyadrine,
+Synthesis Amalgam each enter with +1/+1 counters equal to the mana spent to cast them. D1513 left
+the line unread. The counters are a replacement as the permanent arrives (CR 614.1c), before
+`castManaSpent` is written, so that record cannot serve.
+
+The line is read as the X form it is, with `entersWith.spent`, and applied where an X is: as the
+spell resolves into the permanent, from the mana its spell was paid with. Anything that arrives
+without being cast gets none, as with an X.
+
+No card reads whole from this alone: each of the four has another line that still refuses. Across
+the 77 legal cards that print "mana spent to cast", D1513 and D1514 together take the unread lines
+from 61 to 53. Abby's cast trigger is one of them, though her "enters under the control of an
+opponent of your choice" still refuses.
+
+**Tests.** 3 engine tests:
+- the line reads whole;
+- cast for {2}{G}, a 0/0 enters with three counters and lives;
+- put onto the battlefield uncast, it has none and dies.
+
+**Faults injected by hand,** each caught and restored:
+1. the X read in place of the mana spent;
+2. the reader drops the `spent` flag.
+
+The scripts, compile, pin, automation, playout and mana tests: 7590 of 7590 pass. Test typecheck clean.
+
+Coverage: measured once for D1512 to D1515, one commit, under the D1515 entry.
+
+## D1515 — "its controller adds an additional one mana of any color"
+
+Fertile Ground: "Whenever enchanted land is tapped for mana, its controller adds an additional one
+mana of any color." D1088 read the fixed extra (Wild Growth's {G}) and the chosen colour (Utopia
+Sprawl), and left "any color" unread on purpose, as a second choice on the tap that the payment
+planner did not make. This entry makes it.
+
+`tapManaExtra.adds` gains `'any'`, counted per land by `tapManaAnyExtras`. The planner gets it in
+`manaSources`, two ways:
+- **A land that makes one thing**, such as a Forest: the source becomes a choice of the five colours,
+  with the land's own mana riding beside it as `extra`. So a lone Forest under the Aura pays {U}{G}.
+  Two such Auras make one colour twice (`chooseRun`), one of the ways the two could be picked.
+- **A land that is itself a choice**, such as a dual: the extra is the colour it is tapped for,
+  again. So a {W}/{B} land pays {B}{B}. That is a legal pick, though not every pick: {W}{B} from a
+  single tap of the dual is not offered. A stated limit.
+
+A tap pressed by hand names only its own row, so the extra is the colour that row made. When the
+row made colourless mana, it is the colour the hand's costs print most. The control bar's pips
+light every colour for it, as they light both colours of a dual.
+
+Read whole now: Blighted Burgeoning, Buried in the Garden, Fertile Ground, Trace of Abundance,
+Verdant Haven. Compared before and after on the 681 legal cards that print "tapped for mana",
+"tap … for mana" or "mana of any color": 5 gained, none lost. Glittering Frost also reads this
+line, but "Enchanted land is snow" still refuses.
+
+**Pin moved.** D1088's test pinned this line as unread. It is pinned now as read since D1515.
+
+**Tests.** 4 engine tests:
+- the Aura reads whole;
+- a Forest under it pays {U}{G} and casts, and without it cannot;
+- a dual under it pays {B}{B};
+- by hand, a Forest makes {G}{G}, and a colourless land makes {C} and the {U} the hand needs.
+
+**Faults injected by hand,** each caught and restored:
+1. the five-colour choice not offered for a single-row land;
+2. the extra not added for a land that is a choice;
+3. the extra not added on a tap by hand;
+4. the hand tap's colour taken as {C} when the row made {C};
+5. the land's own mana dropped from the five-colour source.
+
+The scripts, compile, pin, automation, playout and mana tests: 7590 of 7590 pass. Test typecheck clean.
+
+Coverage: 18,615 of 31,901 cards (+12 over D1511's 18,603), 42,369 of 59,871 lines (+18).
