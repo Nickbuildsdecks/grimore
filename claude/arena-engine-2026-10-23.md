@@ -53853,3 +53853,39 @@ Faults injected by hand: 5, all caught, each restored from a snapshot.
 The scripts, compile, pin, automation, playout and mana tests: 7181 of 7181 pass. Test typecheck clean.
 
 Coverage: 18,151 of 31,900 cards (+8 over D1442's 18,143), 41,539 of 59,888 lines (+8).
+
+## D1444 — a token copy of each creature in a scope
+
+"For each creature token you control, create a token that's a copy of that creature" (Rhys the
+Redeemed), "For each nontoken creature you control, …, except it isn't legendary" (Multiversal
+Incursion), "For each creature target player controls, …" (Clone Legion). D695 read a copy of
+one target creature. A copy of each creature in a scope had no reader.
+
+**The scope** is any one `massScope` reads, including "of the chosen type" (Kindred Charge), or
+one target player's creatures (D1431's shape).
+- It is frozen before the first token is made, so a copy is not itself copied.
+- Each copy is D695's: the printed card, with the printed exceptions `copyExceptions` reads.
+- The normaliser has usually turned the sentence round by the time it arrives ("create a token
+  that's a copy of that creature for each creature you control"), so both orders are read.
+
+Read whole now: Rhys the Redeemed, Multiversal Incursion, Clone Legion, Kindred Charge. Face
+Yourself is still unread: its exception grants a quoted end-step sacrifice.
+
+**Tests.** 4 engine tests:
+- The fixtures read whole.
+- Two of my Bears become four, the copies are not copied again, and the opponent's Bears are left
+  alone.
+- A target player's creatures are copied under my control.
+- With haste, and gone at the next end step, in both printed forms of the exile.
+
+Faults injected by hand: 4, of which 3 caught, each restored from a snapshot.
+- The target player's filter dropped: caught.
+- The exceptions dropped: caught (haste).
+- The turned-round form not matched: caught (4 tests).
+- This reader's own end-step branch removed: **not caught**. Both printed forms ("Exile those
+  tokens …", and "except it has haste. Exile it …") are read by D696's end-step rider, which wraps
+  the whole create. The branch is kept because it is D695's tested copy, unchanged.
+
+The scripts, compile, pin, automation, playout and mana tests: 7185 of 7185 pass. Test typecheck clean.
+
+Coverage: 18,156 of 31,900 cards (+5 over D1443's 18,151), 41,545 of 59,888 lines (+6).
