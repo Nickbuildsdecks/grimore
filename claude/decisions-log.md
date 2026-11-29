@@ -71924,3 +71924,62 @@ Read whole now: Mikaeus, the Unhallowed, No Mercy, Dread.
 The scripts, compile, pin, automation, playout and mana tests: 7275 of 7275 pass. Test typecheck clean.
 
 Coverage: 18,217 of 31,901 cards (+3 over D1455's 18,214), 41,640 of 59,891 lines (+5).
+
+## D1457 — a token copy of "it" on a board trigger; Splinter Twin; one bug
+
+Miirym, Sentinel Wyrm and Helm of the Host are on the third staples list. Both print "a token
+that's a copy of …, except the token isn't legendary". Following Miirym's line turned up a bug.
+
+**The bug: "a copy of it" copied the wrong permanent.** The one reader of "create a token that's a
+copy of it" was the self-copy reader (D744), written for "Whenever ~ attacks, create a token that's
+a copy of it". It always copied the trigger's source. Ondu Spiritdancer ("Whenever an enchantment
+you control enters, you may create a token that's a copy of it") read whole and copied itself
+instead of the enchantment that entered. Now "it" is, in order:
+- the event's subject, the permanent the trigger is about;
+- else, on a cast trigger, the spell it answers;
+- else the card itself.
+The card's name, and an "it" on the card's own trigger, still copy the card.
+
+**Copies of cards that have just moved.** A token copy of a card is a copy of the printed card
+(CR 707.2). So "it" may also be a spell on the stack (Osgood's "When you cast this spell …"), or a
+card just put into a graveyard or exile (Nightmare Shepherd's "you may exile it. If you do, create a
+token that's a copy of that creature"). A token that left the battlefield has ceased to exist, so it
+copies nothing.
+
+**The exceptions.** The self-copy reader now takes the printed exceptions the targeted copy reads
+(`copyExceptions`, D594 and D1428). And `copyExceptions` reads:
+- "the token isn't legendary" or "the token has …", as "it …";
+- "isn't legendary if that Dragon is legendary", which says the same as "isn't legendary";
+- "has flying and isn't legendary", the second part given its "it".
+
+Read whole now: Miirym, Sentinel Wyrm, Splinter Twin, Nightmare Shepherd, Osgood, Operation Double,
+Irenicus's Vile Duplication, Welcome to Mini-apolis. Splinter Twin read once its granted ability's
+exception did: its "this creature" is the enchanted creature. Helm of the Host's "a copy of equipped
+creature" is still unread.
+
+**Tests.** 9 engine tests:
+- The fixtures read whole.
+- Ondu Spiritdancer copies the enchantment that entered, not itself, and only once a turn.
+- Miirym: a legendary Dragon is copied as a nonlegendary token and both stay. A Drake is not copied.
+- "Except the token has flying and isn't legendary": a copy of a legend keeps both.
+- Osgood: its cast trigger makes a nonlegendary token copy, and both Osgoods are on the battlefield.
+- "It" on the card's own attack trigger still copies the card.
+- Nightmare Shepherd: the creature that died is exiled, and a 1/1 Nightmare copy of it arrives.
+- **Splinter Twin on Deceiver Exarch**, three rounds. Each hasty copy's entry trigger untaps the
+  original, so it goes again: the infinite combo.
+- Welcome to Mini-apolis: an opponent's creature spell gives me a 1/1 copy, and the enchantment is
+  not copied.
+
+**Faults injected by hand:** 8, all caught, each restored from a snapshot.
+- The old behaviour, "it" always the source: Ondu and Miirym fail, which is the bug.
+- A spell on the stack refused.
+- The exceptions not applied (2 tests).
+- "The token" not read as "it" (3 tests).
+- "And isn't legendary" not given its "it" (2 tests).
+- The "if that Dragon is legendary" tail not read (2 tests).
+- The answered spell not used.
+- Graveyard and exile refused.
+
+The scripts, compile, pin, automation, playout and mana tests: 7284 of 7284 pass. Test typecheck clean.
+
+Coverage: 18,222 of 31,901 cards (+5 over D1456's 18,217), 41,645 of 59,891 lines (+5).
