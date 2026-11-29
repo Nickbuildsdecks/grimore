@@ -55216,3 +55216,46 @@ gained, none lost.
 The scripts, compile, pin, automation, playout and mana tests: 7376 of 7376 pass. Test typecheck clean.
 
 Coverage: 18,339 of 31,901 cards (+9 over D1470's 18,330), 41,861 of 59,871 lines (+16).
+
+## D1472 — spree: each mode chosen adds its cost
+
+"Spree (Choose one or more additional costs.)" and "+ {2} — Explosive Derailment deals 4 damage to
+target creature." Spree is on 21 legal cards from Outlaws of Thunder Junction, and none read.
+
+**The reading** (CR 702.172). A spree spell is a modal spell that chooses one or more, where each
+mode chosen adds its own cost.
+- "Spree" is read as "Choose one or more —", and each "+ {N} — <mode>" as a bullet.
+- The modal readers read the rest, and the costs are kept by mode on the modal (`modeCosts`), only
+  if the modes read are the printed ones.
+- A card that does not read is reported in its printed words, not the rewritten ones.
+
+**The cost.** Each mode chosen adds its cost to whatever the spell's cost is.
+- **The offer.** `legalActions` offers each combination of modes only when the whole of it can be
+  paid, as entwine's row is.
+- **The payment.** `autoActions` adds the chosen modes' costs to the cost the casting pays, an
+  alternative cost included, since these are additional costs. An offered cast (cascade and the
+  like) still pays the offer's own cost.
+
+Read whole now: Dance of the Tumbleweeds, Explosive Derailment, Insatiable Avarice, Lively Dirge,
+Metamorphic Blast, Phantom Interference, Requisition Raid, Rustler Rampage, Shifting Grift,
+Unfortunate Accident. Compared before and after on the 39 legal cards that print spree or "Choose
+one or more": 10 gained, none lost.
+
+**Tests.** 6 engine tests:
+- The fixtures read whole, with {2} on each mode.
+- Three lands: each mode alone is offered, both together are not.
+- Five lands: both are offered, cost all five, and the Giant and the artifact both go.
+- One mode costs the spell and that mode: three of five lands, and the other mode does nothing.
+- A spree card that does not read is reported in its printed words.
+- Both modes off three lands are refused when cast.
+
+**Faults injected by hand:** 5, all caught, each restored from a snapshot.
+- The costs not kept on the modal (5 tests).
+- The offer not asking whether the combination can be paid.
+- The payment not adding the modes' costs (3 tests).
+- The fold not applied (4 tests).
+- The unread lines not read back to the printed ones.
+
+The scripts, compile, pin, automation, playout and mana tests: 7382 of 7382 pass. Test typecheck clean.
+
+Coverage: 18,349 of 31,901 cards (+10 over D1471's 18,339), 41,893 of 59,871 lines (+32).
