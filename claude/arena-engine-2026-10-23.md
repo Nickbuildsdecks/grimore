@@ -53889,3 +53889,44 @@ Faults injected by hand: 4, of which 3 caught, each restored from a snapshot.
 The scripts, compile, pin, automation, playout and mana tests: 7185 of 7185 pass. Test typecheck clean.
 
 Coverage: 18,156 of 31,900 cards (+5 over D1443's 18,151), 41,545 of 59,888 lines (+6).
+
+## D1445 — team statics over everyone's creatures and the opponents', with a filter
+
+"White creatures get -1/-1" (Dread of Night), "Creatures with flying get -1/-1", "Creature tokens
+get -1/-1" (Illness in the Ranks), "Attacking creatures get +1/+0", "Creatures with flying your
+opponents control get -1/-1". D735, D941 and D1126 read these filters on **your** creatures. With
+no "you control", or with "your opponents control", the line was unread.
+
+**The same filters, on two more scopes**, read live by `effectApplies` as the you-control ones
+are:
+- One colour is the colour scope with `everyone`.
+- Kind words (nontoken, nonartifact, tapped, legendary, …) are `onlyKind`, and "creature tokens"
+  is `onlyKind: token`.
+- A keyword is `onlyWithKeyword`, for a size change only (D1126's rule).
+- Attacking is `onlyAttacking`.
+- The scope is `all-creatures` or `opponent-creatures`.
+
+**Refused:**
+- "Other creatures get …" with no controller.
+- A colour on the opponents' side, which would be everyone's colour scope.
+
+Read whole now (13): Bad Moon, Crosswinds, Dread of Night, Illness in the Ranks, Leyline of the
+Meek, Mightstone, One-Eyed Scarecrow, Serra Aviary, Smog Elemental, Sulfur Elemental, Sunken City,
+Virulent Plague, Weakstone.
+
+**Tests.** 4 engine tests:
+- The fixtures read whole, and the two refusals stay unread.
+- A colour across the table: every white creature, mine and theirs, and nothing else.
+- A keyword: every flier. The opponents' version shrinks only theirs.
+- Creature tokens: a token shrinks, and a card doesn't.
+
+Faults injected by hand: 5, all caught, each restored from a snapshot.
+- The colour scope without `everyone`: caught.
+- The keyword filter dropped: caught.
+- The opponents' keyword scope widened to everyone: caught.
+- The token filter dropped: caught.
+- The opponents' colour refusal removed: caught.
+
+The scripts, compile, pin, automation, playout and mana tests: 7189 of 7189 pass. Test typecheck clean.
+
+Coverage: 18,170 of 31,900 cards (+14 over D1444's 18,156), 41,564 of 59,888 lines (+19).
