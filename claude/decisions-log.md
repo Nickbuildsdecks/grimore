@@ -72025,3 +72025,32 @@ to the legend rule. That is the rule, and it cost a wrong first draft of the tes
 The scripts, compile, pin, automation, playout and mana tests: 7289 of 7289 pass. Test typecheck clean.
 
 Coverage: 18,224 of 31,901 cards (+2 over D1457's 18,222), 41,649 of 59,891 lines (+4).
+
+## D1459 — the new cards against each other: seven rulings
+
+The cards read in D1450 to D1458 are mostly ones people play together, so this batch plays them
+against each other, and against older staples, from their exact Oracle text. All seven held. No
+bug this time.
+
+**Held:**
+- **Stifle on a granted undying trigger.** Mikaeus gives the Bears undying. They die, the trigger
+  waits on the stack, and Stifle counters it: the Bears stay in the graveyard.
+- **Mikaeus beside Solemnity.** Undying returns the creature with no +1/+1 counter, because
+  Solemnity stops the counter. So it comes back every time it dies (two deaths played).
+- **Panharmonicon and Kiki-Jiki.** The token copy of the Drifter enters, and its entry trigger
+  triggers twice: four cards.
+- **Aether Vial and Chalice of the Void.** A creature put onto the battlefield isn't cast, so a
+  Chalice at two doesn't counter the two-drop the Vial puts in.
+- **Containment Priest and Aether Vial.** The same two-drop, not cast, is exiled instead of entering.
+- **Rest in Peace and Nightmare Shepherd.** The creature is exiled instead of dying, so the Shepherd
+  never triggers and there is no copy.
+- **Hushbringer, Ondu and the Drifter.** An enchantment entering still triggers Ondu, because it
+  isn't a creature. A creature entering doesn't trigger the Drifter's draw.
+
+**Tests.** 8 engine tests: the reads-whole pin and one for each ruling. No engine change, so no
+faults were injected. Each ruling is the interaction of two pieces whose own faults are caught by
+their own increment's tests.
+
+The scripts, compile, pin, automation, playout and mana tests: 7297 of 7297 pass. Test typecheck clean.
+
+Coverage: 18,224 of 31,901 cards (+0 over D1458's 18,224), 41,649 of 59,891 lines (+0).
