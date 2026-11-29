@@ -702,6 +702,8 @@ export type TriggerEvent =
        * these, compared as the board events' `ofSubtypes` is (D479).
        */
       readonly ofSubtypes?: readonly string[];
+      /** "Whenever a non-Human creature you control attacks" (D1518): none of these subtypes. */
+      readonly notSubtypes?: readonly string[];
       /** Set by the engine: the attacker's live subtypes, for `ofSubtypes` (D635). */
       readonly subjectSubtypes?: readonly string[];
       /**
@@ -2175,7 +2177,13 @@ export interface CardsDecisionSpec {
   readonly again?: true;
   readonly chosenGoTo?: 'bottom' | 'graveyard' | 'hand' | 'top'
     /** Onto the battlefield under the chooser's control (D973), tapped or not. */
-    | 'battlefield' | 'battlefield-tapped';
+    | 'battlefield' | 'battlefield-tapped'
+    /**
+     * "… onto the battlefield tapped and attacking" (D1518): left where they are by the answer, and
+     * put attacking by the ability's own effect, which knows whom the attack trigger's creature is
+     * attacking (`EffectContext.attacked`).
+     */
+    | 'battlefield-attacking';
   /**
    * For `library-top`: where the cards that were looked at and **not** picked go (D584).
    *

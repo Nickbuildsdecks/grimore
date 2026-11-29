@@ -1997,6 +1997,10 @@ function triggerMatches(
       if (want.kind === 'attacks' && want.ofSubtypes !== undefined && !want.ofSubtypes.some((sub) => (
         (e.subjectSubtypes ?? []).some((printed) => printed.toLowerCase() === sub.toLowerCase())
       ))) return false;
+      // And its opposite (D1518): "a non-Human creature you control attacks" (Winota).
+      if (want.kind === 'attacks' && want.notSubtypes !== undefined && want.notSubtypes.some((sub) => (
+        (e.subjectSubtypes ?? []).some((printed) => printed.toLowerCase() === sub.toLowerCase())
+      ))) return false;
       // And battalion's: at least N creatures in the declaration, counted where it happened.
       if (want.kind === 'attacks' && want.withAtLeast !== undefined
         && (e.declared ?? 0) < want.withAtLeast) return false;
@@ -2681,6 +2685,34 @@ function fireTrigger(
       const wants = mode.targets ?? [];
       return wants.length === 0 || hasAnyLegalTargets(next, wants, seat, holder) ? [i] : [];
     });
+    /*
+      Several modes (D1519): every set the header allows whose modes can each be aimed, in the
+      order `modeCombinations` gives a modal spell's, and the empty set where "up to" allows none.
+      A set too small for the header is never offered, so "choose two" with one aimable mode is not
+      put on the stack.
+    */
+    if ((trigger.modal.max ?? 1) > 1) {
+      const sets: (readonly number[])[] = modeCombinations({ modal: trigger.modal } as CardScript)
+        .filter((set) => set.every((i) => legal.includes(i)));
+      if (trigger.modal.min === 0) sets.push([]);
+      if (sets.length === 0) return next;
+      next = pushAbility(next, holder, seat, abilityIndex, [], 'triggered', trigger.description, about, grantedBy);
+      const setId = next.stackOrder[next.stackOrder.length - 1]!;
+      if (sets.length === 1) return aimModalTrigger(next, setId, sets[0]!, trigger);
+      return {
+        ...next,
+        priority: null,
+        passed: [],
+        pendingDecision: {
+          seat, stackId: setId,
+          prompt: `${next.cardDefs[inst.defKey]?.name ?? 'This ability'}: ${trigger.description}`,
+          candidates: [], min: 0, max: 0,
+          options: sets.map((set) => (set.length === 0 ? 'Choose no mode' : set.map((i) => trigger.modal!.modes[i]!.description).join(' + '))),
+          modeSets: sets,
+          resume: { plan: [], at: 0, answers: [] },
+        },
+      };
+    }
     if (legal.length === 0) return next;
     next = pushAbility(next, holder, seat, abilityIndex, [], 'triggered', trigger.description, about, grantedBy);
     const stackId = next.stackOrder[next.stackOrder.length - 1]!;
@@ -6748,6 +6780,8 @@ function applyLibraryTop(
   } else if (picked.length > 0 && (spec?.chosenGoTo === 'battlefield' || spec?.chosenGoTo === 'battlefield-tapped')) {
     // "Put … from among them onto the battlefield (tapped)" (D973), under the chooser's control.
     for (const id of picked) next = putOntoBattlefield(next, id, seat, { tapped: spec.chosenGoTo === 'battlefield-tapped' });
+  } else if (picked.length > 0 && spec?.chosenGoTo === 'battlefield-attacking') {
+    // Left on top for the effect (D1518): it knows whom to attack. See `CardsDecisionSpec.chosenGoTo`.
   } else if (picked.length > 0 && spec?.chosenGoTo === 'top') {
     // Back on top in the order picked: the first picked is the new top card (D651).
     const rest = listAt(next, key).filter((id) => !picked.includes(id));
@@ -6786,9 +6820,9 @@ export function answerDecision(
     A modal trigger's mode (D757), answered: recorded, then the ability is aimed. No answer (its
     controller left the game) removes the ability, which nobody can now choose for.
   */
-  if (pending.modeChoice !== undefined) {
+  if (pending.modeChoice !== undefined || pending.modeSets !== undefined) {
     const at = option === undefined ? -1 : (pending.options ?? []).indexOf(option);
-    const mode = pending.modeChoice[at];
+    const mode = pending.modeSets !== undefined ? pending.modeSets[at] : pending.modeChoice![at];
     const trigger = object === undefined ? undefined : abilityOrTrigger(scriptOnStack(next, object), { ...object, modes: undefined }, next.cardDefs);
     if (mode === undefined || object === undefined || trigger === undefined || !('modal' in trigger)) {
       const objects = { ...next.stackObjects };
@@ -7888,13 +7922,17 @@ function modalReading(trigger: TriggerDef, chosen: readonly number[] | undefined
  * aimed as `fireTrigger` aims any other — by the engine where the answer is obvious, else by its
  * controller through `pendingChoice`.
  */
-function aimModalTrigger(state: GameState, stackId: string, mode: number, trigger: TriggerDef): GameState {
+function aimModalTrigger(state: GameState, stackId: string, mode: number | readonly number[], trigger: TriggerDef): GameState {
   const object = state.stackObjects[stackId];
-  const chosen = trigger.modal?.modes[mode];
-  if (object === undefined || chosen === undefined) return state;
+  // One mode, or a set of them (D1519), in printed order.
+  const set = typeof mode === 'number' ? [mode] : [...mode];
+  const modes = set.map((i) => trigger.modal?.modes[i]);
+  if (object === undefined || modes.some((m) => m === undefined)) return state;
+  const chosen = modes as ModeDef[];
+  const description = chosen.length === 0 ? 'Choose no mode' : chosen.map((m) => m.description).join(' + ');
   // The chosen mode is public from here (CR 700.2b), so the stack says it.
-  let next: GameState = { ...state, stackObjects: { ...state.stackObjects, [stackId]: { ...object, modes: [mode], description: chosen.description } } };
-  const specs = chosen.targets ?? [];
+  let next: GameState = { ...state, stackObjects: { ...state.stackObjects, [stackId]: { ...object, modes: set, description } } };
+  const specs = chosen.length === 1 ? chosen[0]!.targets ?? [] : modeTargetSpecs(chosen);
   if (specs.length === 0) return next;
   const auto = obviousTargets(next, specs, object.controller, object.source);
   if (auto !== null) {
@@ -7908,7 +7946,7 @@ function aimModalTrigger(state: GameState, stackId: string, mode: number, trigge
     pendingChoice: withTargetQuestion(next, {
       seat: object.controller,
       stackId,
-      description: chosen.description,
+      description,
       remaining: specs.reduce((n, spec) => n + Math.max(1, spec.count ?? 1), 0),
     }),
   };

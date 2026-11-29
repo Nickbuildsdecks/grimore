@@ -2207,6 +2207,12 @@ export interface ContinuousEffect {
    */
   readonly addTypes?: readonly string[];
   /**
+   * Supertypes this effect adds (D1516), same layer: "Enchanted land is snow" (Glittering Frost),
+   * "Enchanted permanent is legendary" (In Bolas's Clutches). A snow land's mana then pays {S}, and
+   * a legendary permanent is under the legend rule (CR 704.5j).
+   */
+  readonly addSupertypes?: readonly string[];
+  /**
    * Card types this effect **takes away**, same layer (D657): "As long as your devotion to red is
    * less than five, Purphoros isn't a creature" (CR 700.5, the Theros gods). Applied in effect order
    * with `addTypes`, so a later "becomes a creature" puts the type back.
@@ -3437,6 +3443,7 @@ function withAddedTypes(
   state: GameState, instance: CardInstance, printed: TypeLine, printedCreature: boolean,
 ): TypeLine {
   let types: string[] | null = null;
+  let supers: string[] | null = null;
   let removed: Set<string> | null = null;
   // The subtypes as they stand so far, or `null` while nothing has touched the printed ones.
   let subtypes: string[] | null = null;
@@ -3446,9 +3453,14 @@ function withAddedTypes(
   };
   for (const effect of state.effects ?? []) {
     if (effect.addTypes === undefined && effect.addSubtypes === undefined && effect.removeTypes === undefined
+      && effect.addSupertypes === undefined
       && effect.setCreatureTypes === undefined && effect.allCreatureTypes !== true && effect.setLandTypes === undefined) continue;
     if (silenced(state, effect.source)) continue;
     if (!effectApplies(state, effect, instance, printedCreature, printed)) continue;
+    // A supertype (D1516): snow, legendary.
+    for (const sup of effect.addSupertypes ?? []) {
+      if (!(supers ?? printed.supertypes).some((s) => s.toLowerCase() === sup.toLowerCase())) supers = [...(supers ?? printed.supertypes), sup];
+    }
     for (const type of effect.addTypes ?? []) {
       removed?.delete(type.toLowerCase());
       if (hasType(printed, type) || (types !== null && types.includes(type))) continue;
@@ -3480,10 +3492,10 @@ function withAddedTypes(
     for (const sub of effect.addSubtypes ?? []) add(sub);
     if (effect.allCreatureTypes === true) for (const sub of CREATURE_TYPES) add(sub);
   }
-  if (types === null && subtypes === null && (removed === null || removed.size === 0)) return printed;
+  if (types === null && subtypes === null && supers === null && (removed === null || removed.size === 0)) return printed;
   const all = types === null ? printed.types : [...printed.types, ...types];
   return {
-    supertypes: printed.supertypes,
+    supertypes: supers ?? printed.supertypes,
     types: removed === null ? all : all.filter((t) => !removed!.has(t.toLowerCase())),
     subtypes: subtypes ?? printed.subtypes,
   };

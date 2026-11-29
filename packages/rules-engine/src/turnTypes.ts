@@ -1906,6 +1906,12 @@ export interface AutomationState {
      * answer sets the stack object's `modes` and the ability is then aimed as any other.
      */
     readonly modeChoice?: readonly number[];
+    /**
+     * The same for a trigger that chooses several modes (D1519): "choose two —", "choose one or
+     * more —", "choose up to two —". Each option stands for a set of mode indices, in printed order;
+     * an empty set is "choose no mode".
+     */
+    readonly modeSets?: readonly (readonly number[])[];
     readonly resume: {
       /** Every question this resolution asks, in order: a spec index and who answers it. */
       readonly plan: readonly { readonly seat: SeatIndex; readonly specIndex: number }[];

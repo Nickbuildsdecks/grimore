@@ -18985,6 +18985,12 @@ function attachmentBonus(
     "Enchanted land is an Island" (D1246, Spreading Seas, Evil Presence, Sea's Claim): its land types
     replaced and its rules-text abilities gone (CR 305.7); it taps for the new type's colour.
   */
+  // "Enchanted land is snow", "Enchanted permanent is legendary" (D1516): a supertype added.
+  const supered = /^is (snow|legendary)$/i.exec(tail);
+  if (supered !== null && /^enchanted (?:land|permanent|creature|artifact)\b/i.test(plain(line).trim())) {
+    const sup = supered[1]!.charAt(0).toUpperCase() + supered[1]!.slice(1).toLowerCase();
+    return { bonus: { addSupertypes: [sup] }, harmful: false };
+  }
   const retyped = /^is an? (plains|island|swamp|mountain|forest)$/i.exec(tail);
   if (retyped !== null && /^enchanted land\b/i.test(plain(line).trim())) {
     const type = retyped[1]!.charAt(0).toUpperCase() + retyped[1]!.slice(1).toLowerCase();
@@ -19229,13 +19235,15 @@ const ARRIVES_ATTACHED: Readonly<Record<string, string>> = {
 function controllerConditional(
   line: string, host: 'enchanted' | 'equipped', name: string,
 ): { readonly rest: string; readonly condition: NonNullable<PumpOptions['while']> } | null {
-  const text = withoutAbilityWord(plain(line)).trim().replace(/\.$/, '');
+  // "During your turn, equipped creature …" (D1520): "As long as it's your turn", as D941 reads the self form.
+  const text = withoutAbilityWord(plain(line)).trim().replace(/\.$/, '')
+    .replace(/^during your turn, /i, "as long as it's your turn, ");
   const after = new RegExp(`^${host} creature ((?:gets|has) [^"]+?) as long as ([^"]+)$`, 'i').exec(text);
   const before = after === null ? new RegExp(`^as long as ([^,"]+), ${host} creature (.+)$`, 'i').exec(text) : null;
   if (after === null && before === null) return null;
   const printed = after !== null ? after[2]! : before![1]!;
-  // About the host ("as long as it's a Human") is D814's, not this.
-  if (/^(?:it|enchanted|equipped)\b/i.test(printed)) return null;
+  // About the host ("as long as it's a Human") is D814's, not this. "It's (not) your turn" is the turn's (D1520).
+  if (/^(?:it|enchanted|equipped)\b/i.test(printed) && !/^it's (?:not )?your turn$/i.test(printed)) return null;
   const condition = staticCondition(printed, name);
   return condition === null ? null : { rest: after !== null ? after[1]! : before![2]!, condition };
 }
@@ -22646,6 +22654,14 @@ const TRIGGER_SHAPES: readonly ({
   {
     prologue: () => /^Whenever you play a land or cast a spell, (.+)$/i,
     on: [{ kind: 'land-played', by: 'you' }, { kind: 'spell-cast', by: 'you' }],
+  },
+  // "Whenever a non-Human creature you control attacks" (D1518): Winota.
+  {
+    prologue: () => /^Whenever an? non-(?<sub>[A-Z][a-z]+) creature you control attacks, (?<clause>.+)$/,
+    from: (matched) => {
+      const sub = matched.groups!.sub!;
+      return isCreatureType(sub) ? [{ kind: 'attacks' as const, who: 'any' as const, of: 'you' as const, notSubtypes: [sub] }] : null;
+    },
   },
   // "Whenever a nontoken creature you control attacks" (D1184): Militia's Pride, Myrel's Kithkin.
   {
@@ -35767,11 +35783,45 @@ function digGroup(
       return inst !== undefined && test(line, def) && (most === null || (def?.cmc ?? 0) <= most);
     };
   };
-  const later = clauses[at + 2]?.trim().replace(/^then\s+/i, '');
-  const theRest = later === undefined ? null : /^put the rest (.+)$/i.exec(later);
-  const fielded = /^(?:you may put an? |put up to (one|two|three) )(.+?) cards?(?: with mana value (\d+) or less)? from among them onto the battlefield( tapped)?$/i
+  /*
+    And "… tapped and attacking (that player)" (D1518): Winota, Jet, Owlbear Cub. Winota prints "It
+    gains indestructible until end of turn." between the pick and the rest, about the creature put.
+  */
+  const gift = /^it gains (indestructible|haste|first strike|trample|vigilance|lifelink) until end of turn$/i.exec(clauses[at + 2]?.trim() ?? '');
+  const restAt = gift === null ? at + 2 : at + 3;
+  const later = clauses[restAt]?.trim().replace(/^then\s+/i, '');
+  // "Put the rest of the cards …" (Winota) is "put the rest …".
+  const theRest = later === undefined ? null : /^put the rest (?:of the cards )?(.+)$/i.exec(later);
+  const fielded = /^(?:you may put an? |put up to (one|two|three) )(.+?) cards?(?: with mana value (\d+) or less)? from among them onto the battlefield( tapped)?( and attacking(?: that player)?)?$/i
     .exec(second);
-  if (fielded !== null && theRest !== null) {
+  if (fielded !== null && theRest !== null && fielded[5] !== undefined) {
+    const most = fielded[1] === undefined ? 1 : WORD_NUMBERS[fielded[1].toLowerCase()];
+    const fits = kindTest(fielded[2]!, fielded[3]);
+    const restGoTo = digRest(theRest[1]!);
+    if (most === undefined || most >= look || fits === null || restGoTo === null) return null;
+    const keyword = gift?.[1]?.toLowerCase() as Keyword | undefined;
+    return {
+      read: {
+        decisions: [{
+          who: 'controller', from: 'library-top', look, restGoTo, revealPicked: true,
+          prompt: `${name}: choose up to ${most === 1 ? 'one' : most} ${fielded[2]!} card${most === 1 ? '' : 's'} to put onto the battlefield tapped and attacking`,
+          min: 0, max: most, chosenGoTo: 'battlefield-attacking', filter: fits,
+        } as CardsDecisionSpec],
+        // Attacking whom the trigger's creature attacks; tapped and not attacking with no attack to join.
+        effect: (c: EffectContext) => chosenCards(c).reduce((state, id) => {
+          if (state.instances[id]?.zone !== 'library') return state;
+          const placed = c.attacked !== undefined && state.combat.attacks.length > 0
+            ? enterAttacking(state, id, c.controller, c.attacked)
+            : putOntoBattlefield(state, id, c.controller, { tapped: true });
+          return keyword === undefined || placed.instances[id]?.zone !== 'battlefield' ? placed
+            : pump(placed, [id], c.source, c.controller, { keywords: [keyword] });
+        }, c.state),
+      },
+      consumed: restAt - at + 1,
+    };
+  }
+  if (gift !== null) return null;
+  if (fielded !== null && theRest !== null && fielded[5] === undefined) {
     const most = fielded[1] === undefined ? 1 : WORD_NUMBERS[fielded[1].toLowerCase()];
     const fits = kindTest(fielded[2]!, fielded[3]);
     const restGoTo = digRest(theRest[1]!);
@@ -45125,11 +45175,17 @@ export function modalTriggerFor(
       claimed: inner.claimed.map((line) => (line === rewritten[chapterAt] ? lines[chapterAt]! : line)),
     };
   }
-  const at = lines.findIndex((line) => /^.+, choose (?:up to )?one\s*[—-]$/i.test(plain(line).trim()));
+  /*
+    And several modes (D1519): "choose two", "choose one or more", "choose one or both", "choose
+    up to two / three", "choose any number". See `PendingDecision.modeSets`.
+  */
+  const HEAD = /^(.+), choose (up to one|one|two|three|one or more|one or both|up to two|up to three|any number)\s*[—-]$/i;
+  const at = lines.findIndex((line) => HEAD.test(plain(line).trim()));
   if (at < 0) return null;
-  const headed = /^(.+), choose (up to )?one\s*[—-]$/i.exec(plain(lines[at]!).trim())!;
+  const headed = HEAD.exec(plain(lines[at]!).trim())!;
   const prologue = headed[1]!;
-  const upTo = headed[2] !== undefined;
+  const how = headed[2]!.toLowerCase();
+  const upTo = how === 'up to one';
   const bullets: string[] = [];
   for (let i = at + 1; i < lines.length && /^[•\u2022]/.test(plain(lines[i]!).trim()); i++) bullets.push(lines[i]!);
   if (bullets.length < 2) return null;
@@ -45160,9 +45216,17 @@ export function modalTriggerFor(
     other mode can be chosen. The game it leaves is the one choosing no mode leaves.
   */
   if (upTo) modes.push({ description: 'Choose no mode', effect: (c) => c.state });
+  const n = modes.length;
+  const range: Readonly<Record<string, readonly [number, number]>> = {
+    'up to one': [1, 1], one: [1, 1], two: [2, 2], three: [3, 3], 'one or more': [1, n], 'one or both': [1, 2],
+    'up to two': [0, 2], 'up to three': [0, 3], 'any number': [0, n],
+  };
+  const [min, max] = range[how]!;
+  // A header asking for more modes than are printed is not a card; "one or both" is two modes by definition.
+  if (max > n || (how === 'one or both' && n !== 2)) return null;
   return {
     fragment: {
-      triggers: [{ ...trigger, description: upTo ? 'choose up to one' : 'choose one', modal: { modes }, effect: (c) => c.state }],
+      triggers: [{ ...trigger, description: `choose ${how}`, modal: { modes, ...(max > 1 ? { min, max } : {}) }, effect: (c) => c.state }],
     },
     claimed: [lines[at]!, ...bullets],
   };
