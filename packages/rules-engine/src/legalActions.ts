@@ -886,6 +886,10 @@ export function yardPermission(state: GameState, seat: SeatIndex, id: string): s
   if (own !== undefined && own.zone === 'graveyard' && own.zoneSeat === seat) {
     const self = scriptForCard(state.cardDefs[own.defKey])?.castsSelfFromGraveyard;
     if (self !== undefined && (self.while === undefined || conditionHolds(state, self.while, seat, id))) return id;
+    // A grant made to this card this turn (D1512): "You may cast that card this turn". Not a land,
+    // which is played and never cast.
+    if (own.yardCastTurn?.by === seat && own.yardCastTurn.turn === state.turn
+      && !hasType(parseTypeLine(state.cardDefs[own.defKey]?.typeLine), 'land')) return id;
   }
   if (state.activeSeat !== seat) return null;
   const inst = state.instances[id];
@@ -1504,7 +1508,7 @@ export function tapManaExtras(state: GameState, tapped: string): readonly ManaTy
   let ch: ReturnType<typeof characteristicsOf> | undefined;
   for (const watcher of watchers) {
     const extra = scriptForCard(state.cardDefs[watcher.defKey])!.tapManaExtra!;
-    if (extra.adds === 'produced' || !watcherSees(state, watcher, extra.watches, target, () => (ch ??= characteristicsOf(state, target)))) continue;
+    if (extra.adds === 'produced' || extra.adds === 'any' || !watcherSees(state, watcher, extra.watches, target, () => (ch ??= characteristicsOf(state, target)))) continue;
     if (allAbilitiesLost(state, watcher)) continue;
     if (extra.adds === 'chosen') {
       const colour = watcher.chosen?.color;
@@ -1514,6 +1518,25 @@ export function tapManaExtras(state: GameState, tapped: string): readonly ManaTy
     }
   }
   return out;
+}
+
+/**
+ * How many mana of any colour tapping `tapped` for mana adds (D1515): one per Fertile Ground on it.
+ * Each is a colour picked as the land is tapped, so it is not in `tapManaExtras`.
+ */
+export function tapManaAnyExtras(state: GameState, tapped: string): number {
+  const watchers = tapWatchers(state);
+  if (watchers.length === 0) return 0;
+  const target = state.instances[tapped];
+  if (target === undefined || target.zone !== 'battlefield') return 0;
+  let ch: ReturnType<typeof characteristicsOf> | undefined;
+  let n = 0;
+  for (const watcher of watchers) {
+    const extra = scriptForCard(state.cardDefs[watcher.defKey])!.tapManaExtra!;
+    if (extra.adds !== 'any' || allAbilitiesLost(state, watcher)) continue;
+    if (watcherSees(state, watcher, extra.watches, target, () => (ch ??= characteristicsOf(state, target)))) n += 1;
+  }
+  return n;
 }
 
 /** Whether a watcher's `watches` takes in this tapped permanent (D1088, D1106). */
@@ -1839,12 +1862,31 @@ export function manaSources(
     const echo = usable.every((u) => u.taps) ? tapManaEchoes(state, id) : 0;
     // And a Mana Reflection's doubling (D1426): the whole of what the tap makes, before the echo.
     const times = usable.every((u) => u.taps) ? tapManaMultiplier(state, id) : 1;
+    // And a Fertile Ground's (D1515): mana of any colour, a choice of its own on the tap.
+    const anyN = usable.every((u) => u.taps) ? tapManaAnyExtras(state, id) : 0;
     // One source per permanent, because tapping it is what pays — and several tap abilities on
     // one permanent are a *choice* between them, not a sum. That is what a dual land is: two
     // abilities, one tap, one mana. Treating them as a sum would offer spells nobody can cast.
     if (usable.length === 1) {
+      const made = [...Array.from({ length: times }, () => usable[0]!.produces).flat(), ...Array.from({ length: usable[0]!.produces.length > 0 ? echo : 0 }, () => usable[0]!.produces[0]!), ...extra];
+      /*
+        Under a Fertile Ground (D1515): the any-colour mana is the choice, and what the land makes on
+        its own rides beside it as `extra`. Two of them make one colour twice (`chooseRun`), which is
+        one of the ways the two could be picked.
+      */
+      if (anyN > 0) {
+        bucket.push({
+          key: id, produces: ['W', 'U', 'B', 'R', 'G'], choose: true, ...(anyN > 1 ? { chooseRun: anyN } : {}),
+          ...(made.length > 0 ? { extra: made } : {}), abilityIndex: usable[0]!.index,
+          ...(usable[0]!.grantedBy === undefined ? {} : { grantedBy: usable[0]!.grantedBy }),
+          ...(cost > 0 ? { life: cost } : {}),
+          ...(eats ? { sacrifices: true } : {}),
+          ...snowy,
+        });
+        continue;
+      }
       bucket.push({
-        key: id, produces: [...Array.from({ length: times }, () => usable[0]!.produces).flat(), ...Array.from({ length: usable[0]!.produces.length > 0 ? echo : 0 }, () => usable[0]!.produces[0]!), ...extra], abilityIndex: usable[0]!.index,
+        key: id, produces: made, abilityIndex: usable[0]!.index,
         ...(usable[0]!.grantedBy === undefined ? {} : { grantedBy: usable[0]!.grantedBy }),
         ...(usable[0]!.restricted === true ? { restricted: true as const } : {}),
         ...(cost > 0 ? { life: cost } : {}),
@@ -1869,7 +1911,8 @@ export function manaSources(
       choose: true,
       ...(extra.length > 0 ? { extra } : {}),
       // The doubling as more of the colour picked (D1426): the run's length again, per extra time.
-      ...(echo + (times - 1) * (runs ? run : 1) > 0 ? { echo: echo + (times - 1) * (runs ? run : 1) } : {}),
+      // And a Fertile Ground's mana on a land that is itself a choice (D1515): the colour picked again.
+      ...(echo + anyN + (times - 1) * (runs ? run : 1) > 0 ? { echo: echo + anyN + (times - 1) * (runs ? run : 1) } : {}),
       ...(cost > 0 ? { life: cost } : {}),
       ...(eats ? { sacrifices: true } : {}),
       ...snowy,
@@ -1969,6 +2012,8 @@ export function potentialMana(state: GameState, seat: SeatIndex): ManaPool {
     for (const [type, n] of tapMost) pool = addMana(pool, type, n * times);
     // A Wild Growth's mana, once for the one tap (D1088).
     if (tapsForMana) for (const type of tapManaExtras(state, id)) pool = addMana(pool, type, 1);
+    // A Fertile Ground's (D1515): any colour, so every colour's pip, as a dual lights both.
+    if (tapsForMana && tapManaAnyExtras(state, id) > 0) for (const type of ['W', 'U', 'B', 'R', 'G'] as const) pool = addMana(pool, type, 1);
     // A Mana Flare's (D1106).
     const echoes = tapsForMana ? tapManaEchoes(state, id) : 0;
     for (let i = 0; i < echoes; i++) for (const type of tapKinds) pool = addMana(pool, type, 1);

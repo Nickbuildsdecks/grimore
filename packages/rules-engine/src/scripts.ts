@@ -23680,7 +23680,9 @@ function devotionCount(phrase: string): ((c: EffectContext) => number) | null {
  * The measures of the spell a cast trigger answers (D1171): "that spell's mana value", "the mana
  * value of that spell", "the amount of mana spent to cast that spell". See `spellMeasure`.
  */
-const SPELL_MEASURE = "that spell's mana value|the mana value of that spell|the amount of mana spent to cast that spell";
+const SPELL_MEASURE = "that spell's mana value|the mana value of that spell|the amount of mana spent to cast that spell"
+  // And of the spell itself (D1513): Prossh's and Abby's cast triggers, Molten Note, Memory Deluge.
+  + '|the amount of mana spent to cast (?:it|this spell)';
 
 /**
  * The printed spellings of a measure of what was sacrificed, as a regex source. See below. Since
@@ -23719,9 +23721,17 @@ function spellMeasure(phrase: string): ((c: EffectContext) => number) | null {
       const gone = c.state.counteredSpellsThisTurn?.[id];
       if (gone !== undefined) return spent ? gone.manaSpent : gone.manaValue;
     }
+    if (self && spent) {
+      // The spell resolving (D1513): Molten Note, as converge reads its colours (`resolving`).
+      if (c.resolving !== undefined) return c.resolving.manaSpent ?? 0;
+      // (Prossh's cast trigger answers its own spell, so `answering` above has measured it.)
+      // Or the permanent its spell became: Toph's enters trigger, after the spell has resolved.
+      return c.state.instances[c.source]?.castManaSpent ?? 0;
+    }
     return 0;
   };
   const spent = text.includes('mana spent');
+  const self = /cast (?:it|this spell)$/.test(text);
   return (c) => measure(c, spent);
 }
 
@@ -34225,6 +34235,7 @@ function readEffectCore(
     ?? targetedEffect(clause, name)
     // Counters taken off as an effect (D1302).
     ?? removeCountersEffect(clause, name)
+    ?? yardCastGrant(clause)
     // Last, and the docblock on `conjoinedEffect` is about why: a conjunction any reader above
     // understands as one clause must keep that reading.
     ?? conjoinedEffect(clause, name, where)
@@ -34233,6 +34244,23 @@ function readEffectCore(
     ?? anotherPlayersMay(clause, name, where)
     ?? xAsPaid(clause, name, where)
     ?? null;
+}
+
+/**
+ * "You may cast target artifact card from your graveyard this turn" (D1512), and "Choose target
+ * artifact card in your graveyard. You may cast that card this turn", which `clausesOf` turns into
+ * the same words. The card is told it may be cast from the graveyard this turn by the ability's
+ * controller (`CardInstance.yardCastTurn`), at its own timing and for its own cost. One target.
+ */
+function yardCastGrant(clause: string): ReadEffect | null {
+  const m = /^you may cast (target [^.]+? cards?) (?:in|from) your graveyard this turn$/i.exec(plain(clause).trim().replace(/\.$/, ''));
+  if (m === null) return null;
+  const spec = targetSpecFrom(`${m[1]!} in your graveyard`, false);
+  if (spec === null || (spec.count ?? 1) !== 1 || !spec.kind.startsWith('graveyard-')) return null;
+  return {
+    targets: [spec],
+    effect: (c) => foldCardTargets(c, (state, id) => withInstance(state, id, { yardCastTurn: { by: c.controller, turn: state.turn } })),
+  };
 }
 
 /**
@@ -34550,6 +34578,8 @@ function clausesOf(line: string): readonly string[] {
         const rest = [...middle.split(/,\s*/).filter((kind) => kind.trim() !== ''), last];
         return [`put ${first} on ${on}`, ...rest.map((kind) => `Put ${kind.trim()} on ${again}`)].join('. ');
       })
+    // Silas Renn and Emry (D1512): "choose target … card in your graveyard. You may cast that card this turn" is one grant.
+    .replace(/\bchoose (target [^.;]+? card in your graveyard)\.\s+You may cast (?:that card|it) this turn(?=\.|$)/gi, 'you may cast $1 this turn')
     // Godo, Bandit Warlord (D1511): "untap it and all Samurai you control" is two untaps, the event's creature and a team.
     .replace(/\buntap it and all ([^.;]+? you control)(?=\.|$)/gi, 'untap it. Untap all $1')
     // Coalition Relic (D1510): the counters and the mana for them are one clause. See `removeCountersEffect`.
@@ -42567,6 +42597,13 @@ function entersWithFromLine(line: string, name: string): Partial<CardScript> | n
   const flat = withoutAbilityWord(plain(line).trim()).replace(/\.\s*$/, '');
   const announced = new RegExp(`^(.+ ${ENTERS}) with (?:X ((?:first |double )?[\\w+/-]+) counters? on it, where X is|a number of ((?:first |double )?[\\w+/-]+) counters? on it equal to) (.+)$`, 'i').exec(flat);
   if (announced !== null) {
+    // The mana spent on its spell (D1514): Marath, Gyrus, Kurbis. Applied as the spell resolves, as an X is.
+    if (/^the amount of mana spent to cast (?:it|this spell|this creature)$/i.test(announced[4]!.trim())) {
+      const xRead = entersWithFromLine(`${announced[1]!} with X ${announced[2] ?? announced[3]!} counters on it`, name);
+      const asX = xRead?.entersWith;
+      if (xRead === null || asX === undefined || asX.amount !== 'x' || Object.keys(xRead).length !== 1) return null;
+      return { entersWith: { ...asX, spent: true } };
+    }
     if (!/\bother\b|graveyard|died|your opponents control|an opponent controls/i.test(announced[4]!)) return null;
     const count = whereXCount(announced[4]!, name);
     const plainRead = count === null ? null : entersWithFromLine(`${announced[1]!} with a ${announced[2] ?? announced[3]!} counter on it`, name);
@@ -44703,16 +44740,18 @@ function lineScriptForWhole(line: string, name: string): Partial<CardScript> | n
   /*
     "Whenever enchanted land is tapped for mana, its controller adds an additional {G}" and "Whenever
     you tap a Swamp for mana, add an additional {B}" (D1088): see `CardScript.tapManaExtra`. Fixed
-    mana, or "one mana of the chosen color"; "one mana of any color" is a second choice on the tap,
-    which the solver does not make, so it stays unread.
+    mana, or "one mana of the chosen color"; and (D1515) "one mana of any color", a second choice on
+    the tap, which `manaSources` hands the solver as the choice and the land's own mana as `extra`.
   */
-  const tapExtra = /^whenever (enchanted (?:land|forest|island|swamp|mountain|plains) is tapped for mana, its controller adds|you tap an? (land creature|creature|land|forest|island|swamp|mountain|plains) for mana, add) an additional ((?:\{[WUBRGC]\})+|one mana of the chosen colou?r)\.?$/i.exec(plain(line).trim());
+  const tapExtra = /^whenever (enchanted (?:land|forest|island|swamp|mountain|plains) is tapped for mana, its controller adds|you tap an? (land creature|creature|land|forest|island|swamp|mountain|plains) for mana, add) an additional ((?:\{[WUBRGC]\})+|one mana of the chosen colou?r|one mana of any colou?r)\.?$/i.exec(plain(line).trim());
   if (tapExtra !== null) {
     const kind = tapExtra[2]?.toLowerCase();
     const watches = kind === undefined ? 'enchanted' as const
       : kind === 'land' || kind === 'creature' || kind === 'land creature' ? { yours: kind as 'land' | 'creature' | 'land creature' }
         : { yours: { subtype: kind[0]!.toUpperCase() + kind.slice(1) } };
-    const adds = /^one mana/i.test(tapExtra[3]!) ? 'chosen' as const
+    // "One mana of any color" (D1515): Fertile Ground, Trace of Abundance. See `tapManaAnyExtras`.
+    const adds = /^one mana of any/i.test(tapExtra[3]!) ? 'any' as const
+      : /^one mana/i.test(tapExtra[3]!) ? 'chosen' as const
       : [...tapExtra[3]!.matchAll(/\{([WUBRGC])\}/gi)].map((m) => m[1]!.toUpperCase() as ManaType);
     return { tapManaExtra: { watches, adds } };
   }

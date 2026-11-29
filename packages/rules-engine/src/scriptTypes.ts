@@ -3584,9 +3584,10 @@ export interface CardScript {
       | { readonly anyone: 'land' | 'basic land' | { readonly subtypes: readonly string[] } };
     /**
      * The mana added, or one of the colour this permanent chose as it entered (Utopia Sprawl), or
-     * (D1106) "one mana of any type that land produced": one more of what the tap made.
+     * (D1106) "one mana of any type that land produced": one more of what the tap made, or (D1515)
+     * "one mana of any color" (Fertile Ground): a colour picked as the land is tapped.
      */
-    readonly adds: readonly ManaType[] | 'chosen' | 'produced';
+    readonly adds: readonly ManaType[] | 'chosen' | 'produced' | 'any';
   };
   /**
    * "If ~ is in your opening hand, you may begin the game with it on the battlefield" (D778, CR
@@ -4057,6 +4058,12 @@ export interface CardScript {
   readonly entersWith?: {
     readonly counter: string;
     readonly amount: number | 'x';
+    /**
+     * With `amount: 'x'` (D1514): the X is the mana spent on its spell rather than the X chosen.
+     * "Marath enters with a number of +1/+1 counters on it equal to the amount of mana spent to cast
+     * it." Known only to the spell that was cast, as an X is, so anything else arriving gets none.
+     */
+    readonly spent?: true;
     /**
      * "~ enters with a +1/+1 counter on it if you attacked this turn" (D1046): asked as it arrives,
      * of the table, with no event behind it. Only a printed number takes one.

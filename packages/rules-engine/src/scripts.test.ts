@@ -31940,9 +31940,9 @@ describe('mana a land adds when it is tapped for mana: Wild Growth, Crypt Ghast 
     for (const row of ROWS.slice(0, 4)) expect(compileCard(row as never), row.name).toMatchObject({ ok: true, unread: [] });
     const sprawl = compileCard(aura('Test Sprawl', 'As Test Sprawl enters, choose a color.\nWhenever enchanted Forest is tapped for mana, its controller adds an additional one mana of the chosen color.') as never);
     expect(sprawl.ok && sprawl.unread).toEqual([]);
-    // "One mana of any color" is a second choice on the tap, which the solver does not make.
+    // "One mana of any color" is a second choice on the tap, which the solver makes since D1515.
     const fertile = compileCard(aura('Test Fertile', 'Whenever enchanted land is tapped for mana, its controller adds an additional one mana of any color.') as never);
-    expect(fertile.ok && fertile.unread.length).toBe(1);
+    expect(fertile.ok && fertile.unread).toEqual([]);
   });
 
   it('a Forest under it taps for {G}{G}, in the sources, the pips, and by hand', () => {
@@ -59736,6 +59736,208 @@ describe('"untap it and all Samurai you control": Godo, Bandit Warlord (D1511)',
     s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: godo, defender: 1 as SeatIndex }] });
     for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 10);
     expect(s.instances[godo]!.tapped).toBe(true);
+  });
+});
+
+describe('"you may cast target artifact card from your graveyard this turn" (D1512)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const EMRY = row('Test Emry', 'Legendary Creature — Merfolk Wizard', '{T}: Choose target artifact card in your graveyard. You may cast that card this turn.', { colors: ['U'], power: '1', toughness: '2' });
+  const ZUL = row('Test Zul', 'Legendary Creature — Zombie Warlock', '{T}: You may cast target Zombie creature card from your graveyard this turn.', { colors: ['B'], power: '2', toughness: '4' });
+  const RELIC = row('Test Trinket', 'Artifact', '', { mana_cost: '{1}', cmc: 1 });
+  const SEAT = row('Test Seat', 'Artifact Land', '{T}: Add {C}.');
+  const ZOMBIE = row('Test Zombie', 'Creature — Zombie', '', { colors: ['B'], mana_cost: '{1}', cmc: 1, power: '2', toughness: '2' });
+  const ROWS = [EMRY, ZUL, RELIC, SEAT, ZOMBIE];
+  const deck = customDeck({ id: 'd1512', name: 'Yard', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Swamp', count: 50 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], yard: readonly string[]): GameState => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1512', 1: 'd1512' }, deckSpecs: { d1512: deck.deck }, hands: { 0: [...yard] },
+      battlefield: { 0: [...mine, 'Swamp', 'Swamp'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    for (const name of yard) s = apply(s, { type: 'card:move', by: 0, card: find(s, 0, 'hand', name), toZone: 'graveyard' } as Action);
+    return s;
+  };
+  const activate = (s: GameState, source: string, target: string): GameState =>
+    drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', source), abilityIndex: 0, targets: [{ kind: 'card', id: find(s, 0, 'graveyard', target) }] } as Action)), 20);
+  const yardPlays = (s: GameState) => legalActions(s, 0).plays.filter((p) => p.yardBy !== undefined).map((p) => nameOf(s, p.card));
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [EMRY, ZUL]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Emry: the chosen artifact is offered from the graveyard, and casts; the other is not', () => {
+    let s = board(['Test Emry'], ['Test Trinket', 'Test Trinket']);
+    expect(yardPlays(s)).toEqual([]);
+    s = activate(s, 'Test Emry', 'Test Trinket');
+    const chosen = ids(s, 0, 'graveyard').find((id) => s.instances[id]!.yardCastTurn !== undefined)!;
+    expect(yardPlays(s)).toEqual(['Test Trinket']);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: chosen, yardBy: chosen } as Action)), 20);
+    expect(s.instances[chosen]!.zone).toBe('battlefield');
+    expect(ids(s, 0, 'graveyard').filter((id) => nameOf(s, id) === 'Test Trinket')).toHaveLength(1);
+    expect(yardPlays(s)).toEqual([]);
+    // Back in the graveyard the same turn, it is a new object, and was told nothing.
+    // Moved by hand, so the main phase is still on and an artifact could be cast.
+    s = apply(s, { type: 'card:move', by: 0, card: chosen, toZone: 'graveyard' } as Action);
+    expect([s.instances[chosen]!.zone, s.step]).toEqual(['graveyard', 'precombat-main']);
+    expect(yardPlays(s)).toEqual([]);
+  });
+
+  it('this turn only: by the next turn the grant is gone', () => {
+    let s = activate(board(['Test Emry'], ['Test Trinket']), 'Test Emry', 'Test Trinket');
+    expect(yardPlays(s)).toEqual(['Test Trinket']);
+    s = advanceTo(nextTurn(nextTurn(s)), 'precombat-main');
+    expect(yardPlays(s)).toEqual([]);
+  });
+
+  it('an artifact land is a legal target but is never cast', () => {
+    const s = activate(board(['Test Emry'], ['Test Seat']), 'Test Emry', 'Test Seat');
+    expect(yardPlays(s)).toEqual([]);
+    const seat = find(s, 0, 'graveyard', 'Test Seat');
+    expect(refusal(s, { type: 'auto:cast', by: 0, card: seat, yardBy: seat } as Action)).not.toBeNull();
+  });
+
+  it('Zul Ashur: a Zombie creature card only, at its own timing and cost', () => {
+    let s = board(['Test Zul'], ['Test Zombie', 'Test Trinket']);
+    expect(refusal(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Zul'), abilityIndex: 0, targets: [{ kind: 'card', id: find(s, 0, 'graveyard', 'Test Trinket') }] } as Action)).not.toBeNull();
+    s = activate(s, 'Test Zul', 'Test Zombie');
+    const zombie = find(s, 0, 'graveyard', 'Test Zombie');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: zombie, yardBy: zombie } as Action)), 20);
+    expect(s.instances[zombie]!.zone).toBe('battlefield');
+    expect(ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Swamp' && s.instances[id]!.tapped)).toHaveLength(1);
+  });
+});
+
+describe('"where X is the amount of mana spent to cast it / this spell" (D1513)', () => {
+  const row = (name: string, type: string, cost: string, cmc: number, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: cost, cmc, colors: ['R'], layout: 'normal', oracle_text: text, ...extra });
+  const PROSSH = row('Test Prossh', 'Legendary Creature — Dragon', '{2}{R}', 3, 'When you cast this spell, create X 0/1 red Kobold creature tokens named Kobolds of Kher Keep, where X is the amount of mana spent to cast it.\nFlying', { power: '6', toughness: '6' });
+  const NOTE = row('Test Note', 'Instant', '{1}{R}', 2, 'Test Note deals damage to target creature equal to the amount of mana spent to cast this spell.');
+  const ENT = row('Test Ent', 'Creature — Treefolk', '{3}', 3, 'When Test Ent enters, create X 1/1 green Saproling creature tokens, where X is the amount of mana spent to cast it.', { colors: [], power: '2', toughness: '2' });
+  const WALL = row('Test Wall', 'Creature — Wall', '{0}', 0, '', { colors: ['W'], power: '0', toughness: '5' });
+  const ROWS = [PROSSH, NOTE, ENT, WALL];
+  const deck = customDeck({ id: 'd1513', name: 'Spent', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Mountain', count: 52 }], data: ROWS as never[] });
+  const board = (hand: readonly string[], theirs: readonly string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd1513', 1: 'd1513' }, deckSpecs: { d1513: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: ['Mountain', 'Mountain', 'Mountain', 'Mountain'], 1: [...theirs] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const settle = (s: GameState): GameState => {
+    let next = drain(s, 20);
+    for (let i = 0; i < 6 && next.stackOrder.length > 0; i++) next = drain(passBoth(next), 20);
+    return next;
+  };
+  const tokens = (s: GameState, name?: string) => ids(s, 0, 'battlefield').filter((id) => s.instances[id]!.isToken && (name === undefined || nameOf(s, id) === name)).length;
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [PROSSH, NOTE, ENT]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a cast trigger: Prossh for {2}{R} makes three Kobolds', () => {
+    let s = board(['Test Prossh']);
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Prossh') } as Action));
+    expect(tokens(s, 'Kobolds of Kher Keep')).toBe(3);
+  });
+
+  it('a spell: the Note for {1}{R} deals 2', () => {
+    let s = board(['Test Note'], ['Test Wall']);
+    const wall = find(s, 1, 'battlefield', 'Test Wall');
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Note'), targets: [{ kind: 'card', id: wall }] } as Action));
+    expect(damageOn(s, wall)).toBe(2);
+  });
+
+  it('an enters trigger, after the spell has resolved: the Ent for {3} makes three; put onto the battlefield uncast, none', () => {
+    let s = board(['Test Ent']);
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Ent') } as Action));
+    expect(tokens(s, 'Saproling')).toBe(3);
+    let t = board(['Test Ent']);
+    t = settle(apply(t, { type: 'card:move', by: 0, card: find(t, 0, 'hand', 'Test Ent'), toZone: 'battlefield' } as Action));
+    t = settle(passBoth(t));
+    expect(tokens(t, 'Saproling')).toBe(0);
+    // Cast, then back to hand and put out again uncast: the record went with the first object.
+    const ent = find(s, 0, 'battlefield', 'Test Ent');
+    s = apply(s, { type: 'card:move', by: 0, card: ent, toZone: 'hand' } as Action);
+    s = settle(passBoth(apply(s, { type: 'card:move', by: 0, card: ent, toZone: 'battlefield' } as Action)));
+    expect(tokens(s, 'Saproling')).toBe(3);
+  });
+});
+
+describe('"enters with a number of +1/+1 counters on it equal to the amount of mana spent to cast it" (D1514)', () => {
+  const ELF = { name: 'Test Marath', type_line: 'Creature — Elemental Beast', mana_cost: '{2}{G}', cmc: 3, colors: ['G'], layout: 'normal', power: '0', toughness: '0', oracle_text: 'Test Marath enters with a number of +1/+1 counters on it equal to the amount of mana spent to cast it.' };
+  const deck = customDeck({ id: 'd1514', name: 'Spent', entries: [{ name: 'Test Marath', count: 4 }, { name: 'Forest', count: 56 }], data: [ELF] as never[] });
+  const board = (): GameState => advanceTo(arena({
+    decks: { 0: 'd1514', 1: 'd1514' }, deckSpecs: { d1514: deck.deck }, hands: { 0: ['Test Marath'] },
+    battlefield: { 0: ['Forest', 'Forest', 'Forest', 'Forest'], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+
+  it('reads whole', () => {
+    expect(compileCard(ELF as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('cast for {2}{G}: three counters, and it lives', () => {
+    let s = board();
+    const elf = find(s, 0, 'hand', 'Test Marath');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: elf } as Action)), 20);
+    expect(s.instances[elf]!.zone).toBe('battlefield');
+    expect(s.instances[elf]!.counters['+1/+1']).toBe(3);
+  });
+
+  it('put onto the battlefield uncast: no counters, and a 0/0 dies', () => {
+    let s = board();
+    const elf = find(s, 0, 'hand', 'Test Marath');
+    s = drain(passBoth(apply(s, { type: 'card:move', by: 0, card: elf, toZone: 'battlefield' } as Action)), 20);
+    expect(s.instances[elf]!.zone).toBe('graveyard');
+  });
+});
+
+describe('"its controller adds an additional one mana of any color" (D1515)', () => {
+  const row = (name: string, type: string, cost: string, cmc: number, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: cost, cmc, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const GROUND = row('Test Ground', 'Enchantment — Aura', '{0}', 0, 'Enchant land\nWhenever enchanted land is tapped for mana, its controller adds an additional one mana of any color.', { colors: ['G'] });
+  const DUAL = row('Test Dual', 'Land', '', 0, '{T}: Add {W} or {B}.');
+  const WASTE = row('Test Waste', 'Land', '', 0, '{T}: Add {C}.');
+  const BLUE = row('Test Blue', 'Sorcery', '{U}{G}', 2, 'Draw a card.', { colors: ['U', 'G'] });
+  const BLACK = row('Test Black', 'Sorcery', '{B}{B}', 2, 'Draw a card.', { colors: ['B'] });
+  const OPT = row('Test Opt', 'Instant', '{U}', 1, 'Draw a card.', { colors: ['U'] });
+  const ROWS = [GROUND, DUAL, WASTE, BLUE, BLACK, OPT];
+  const deck = customDeck({ id: 'd1515', name: 'Ground', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  /** One land out, with the Ground cast on it if `grounded`, and `hand` in hand. */
+  const board = (land: string, grounded: boolean, hand: readonly string[]): GameState => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1515', 1: 'd1515' }, deckSpecs: { d1515: deck.deck }, hands: { 0: [...hand, 'Test Ground'] },
+      battlefield: { 0: [land], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    if (grounded) {
+      s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Ground'), targets: [{ kind: 'card', id: find(s, 0, 'battlefield', land) }] } as Action)), 20);
+    }
+    return s;
+  };
+  const castable = (s: GameState, name: string) => legalActions(s, 0).plays.some((p) => nameOf(s, p.card) === name);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(GROUND as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('one Forest under the Ground pays {U}{G}; without the Ground it cannot', () => {
+    expect(castable(board('Forest', false, ['Test Blue']), 'Test Blue')).toBe(false);
+    let s = board('Forest', true, ['Test Blue']);
+    expect(castable(s, 'Test Blue')).toBe(true);
+    const before = ids(s, 0, 'hand').length;
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Blue') } as Action)), 20);
+    expect(ids(s, 0, 'hand').length).toBe(before - 1 + 1);
+    expect(s.instances[find(s, 0, 'battlefield', 'Forest')]!.tapped).toBe(true);
+  });
+
+  it('a dual under the Ground pays {B}{B}: the colour it is tapped for, twice', () => {
+    const s = board('Test Dual', true, ['Test Black']);
+    expect(castable(s, 'Test Black')).toBe(true);
+  });
+
+  it('a tap by hand: the Forest makes {G} and {G}; a colourless land makes {C} and the colour the hand needs', () => {
+    let s = board('Forest', true, []);
+    s = apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Forest'), abilityIndex: 0 } as Action);
+    expect(s.pools['0']).toMatchObject({ G: 2 });
+    let t = board('Test Waste', true, ['Test Opt']);
+    t = apply(t, { type: 'auto:activate', by: 0, card: find(t, 0, 'battlefield', 'Test Waste'), abilityIndex: 0 } as Action);
+    expect(t.pools['0']).toMatchObject({ C: 1, U: 1 });
   });
 });
 

@@ -404,6 +404,12 @@ export interface CardInstance {
    */
   readonly castX?: number;
   /**
+   * The mana spent on its spell (D1513), for its own enters abilities: Toph's "earthbend X, where X
+   * is the amount of mana spent to cast her". Set as the spell resolves into this permanent, only
+   * when some was spent; gone when it leaves the battlefield, as `castX` is.
+   */
+  readonly castManaSpent?: number;
+  /**
    * Set on a card in exile that one seat has been told it may **play** until a deadline (D583) —
    * "Exile the top card of your library. You may play that card this turn."
    *
@@ -428,6 +434,13 @@ export interface CardInstance {
    * `addCounters` so a Hardened Scales sees them. Set and consumed within the one resolution.
    */
   readonly pendingCounters?: Readonly<Record<string, number>>;
+  /**
+   * "You may cast target artifact card from your graveyard this turn" (D1512): Silas Renn, Emry,
+   * Zul Ashur, Heiko, Norika, Vohar. `by` may cast this card from the graveyard during `turn`, at
+   * its own timing and for its own cost; `yardPermission` reads it. Cleared by `relocate` when the
+   * card leaves the graveyard, so the new object it becomes was never told anything.
+   */
+  readonly yardCastTurn?: { readonly by: SeatIndex; readonly turn: number };
   readonly playFromExile?: {
     readonly by: SeatIndex;
     readonly grantedTurn: number;

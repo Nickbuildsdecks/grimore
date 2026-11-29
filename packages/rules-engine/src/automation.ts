@@ -7518,7 +7518,8 @@ function resolveObject(
       */
       const arrives = script?.entersWith;
       if (arrives !== undefined && arrives.amount === 'x') {
-        const amount = object.x ?? 0;
+        // Or the mana spent on it (D1514): "equal to the amount of mana spent to cast it".
+        const amount = arrives.spent === true ? object.manaSpent ?? 0 : object.x ?? 0;
         if (amount > 0) next = addCounters(next, inst.id, arrives.counter, amount);
       }
       // A clone's "enters with an additional +1/+1 counter" (D1429), decided as it resolved.
@@ -7532,6 +7533,10 @@ function resolveObject(
       // And the X itself, for its enters abilities that say "X" (D985, CR 107.3m).
       if ((object.x ?? 0) > 0 && next.instances[inst.id]?.zone === 'battlefield') {
         next = withInstance(next, inst.id, { castX: object.x! });
+      }
+      // And the mana spent on it (D1513), for "the amount of mana spent to cast it".
+      if ((object.manaSpent ?? 0) > 0 && next.instances[inst.id]?.zone === 'battlefield') {
+        next = withInstance(next, inst.id, { castManaSpent: object.manaSpent! });
       }
       /*
         Riot and unleash (CR 702.136a, 702.98a): the answer to the question this spell asked as it

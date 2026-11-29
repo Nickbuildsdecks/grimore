@@ -39,7 +39,7 @@ import {
   untapPermanent,
 } from './effects.js';
 import { actionSeed, assertSeatIndex, mulberry32, replaceSeat, seatName } from './internal.js';
-import { costColors, reducedCostText, canPay, parseManaCost, type ManaCost } from './mana.js';
+import { costColors, reducedCostText, canPay, parseManaCost, type ManaCost, type ManaType } from './mana.js';
 import { abilityTargetSpecs } from './scripts.js';
 import { aloneIssue, attackLimitIssue, blockLimitIssue, blockRequirementIssue } from './combat.js';
 /*
@@ -55,7 +55,7 @@ import { AWAKEN_LAND, FORETELL_COST, MORPH_COST, isChoiceDecision, modeExtraCost
 import { BESTOW_TARGET, checkDivision, hasAnyLegalTargets, legalTargets, targetSeqsFor } from './targeting.js';
 import { markPactsBroken, pactLine, pactsBrokenBy } from './pacts.js';
 import {
-  abilityManaText, abilityProhibition, turnUpCostOf, attackTaxFor, attackTaxCostFor, tapManaEchoes, tapManaExtras, tapManaMultiplier, bouncePlan, castProhibition, escapeOf, flashGranted, costChangeFor, crewPlan, delvePlan, harmonizePlan, graveyardCostPlan, controlsACommander, spectacleRefusal, usesLeftThisTurn, pitchOptions, altCostOpen, landCostPlan, flashbackCostOf, abilityLifeCost, graveyardFodder, landDropsFor, landsFromGraveyardFor, landsFromTopFor, spellsFromTopFor, legalActions, manaSources, tapCostPlan, tapToPayPlan,
+  abilityManaText, abilityProhibition, turnUpCostOf, attackTaxFor, attackTaxCostFor, tapManaAnyExtras, tapManaEchoes, tapManaExtras, tapManaMultiplier, bouncePlan, castProhibition, escapeOf, flashGranted, costChangeFor, crewPlan, delvePlan, harmonizePlan, graveyardCostPlan, controlsACommander, spectacleRefusal, usesLeftThisTurn, pitchOptions, altCostOpen, landCostPlan, flashbackCostOf, abilityLifeCost, graveyardFodder, landDropsFor, landsFromGraveyardFor, landsFromTopFor, spellsFromTopFor, legalActions, manaSources, tapCostPlan, tapToPayPlan,
   aftermathHalf, withCostChange, yardPermission, yardSlotFor, type TapToPayRule,
 } from './legalActions.js';
 import {
@@ -2760,6 +2760,13 @@ function activate(
     }
     // A Wild Growth on it, a Crypt Ghast beside it (D1088): read before the tap, as the mana is.
     if (ability.cost.tap) for (const type of tapManaExtras(state, inst.id)) next = addToPool(next, action.by, type, 1);
+    /*
+      A Fertile Ground (D1515): one mana of any colour. A tap pressed by hand names only its own
+      row, so the colour is the one it made when that is a colour, else the colour the hand's costs
+      print most. The payment planner picks it freely.
+    */
+    const anyExtra = ability.cost.tap ? tapManaAnyExtras(state, inst.id) : 0;
+    if (anyExtra > 0) next = addToPool(next, action.by, anyColourFor(state, action.by, made), anyExtra);
     // A Mana Flare (D1106): one more of the first mana the tap made, per Flare.
     if (ability.cost.tap && made.length > 0) next = addToPool(next, action.by, made[0]!, tapManaEchoes(state, inst.id));
     /*
@@ -4404,3 +4411,16 @@ export function reduceAutoAction(state: GameState, action: AutoAction, _ctx: Act
 }
 
 export { bottomOwed, sacrificeOptions, stillDeciding, canPay, hasAnyLegalTargets, MAIN_STEPS, pendingDeclaration, stackTop, stateBasedActions, legalAttackers, legalBlockers, poolOf, handOf, spellTargets };
+
+/** The colour a hand-pressed tap's any-colour extra takes (D1515): see the tap in `activate`. */
+function anyColourFor(state: GameState, seat: SeatIndex, made: readonly ManaType[]): ManaType {
+  const coloured = made.find((type) => type !== 'C');
+  if (coloured !== undefined) return coloured;
+  const pips: Record<string, number> = {};
+  for (const id of listAt(state, zoneKey(seat, 'hand'))) {
+    const cost = state.cardDefs[state.instances[id]?.defKey ?? '']?.manaCost ?? '';
+    for (const m of cost.matchAll(/\{([WUBRG])\}/g)) pips[m[1]!] = (pips[m[1]!] ?? 0) + 1;
+  }
+  const top = (['W', 'U', 'B', 'R', 'G'] as const).reduce((a, b) => ((pips[b] ?? 0) > (pips[a] ?? 0) ? b : a));
+  return top;
+}

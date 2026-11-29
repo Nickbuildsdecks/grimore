@@ -509,11 +509,15 @@ export function relocate(
     ...(toZone === 'battlefield' ? {} : { prepared: undefined }),
     // And the X it was cast with (D985), which only its own arrival can have meant.
     ...(toZone === 'battlefield' ? {} : { castX: undefined }),
+    // And the mana spent on it (D1513), for the same reason.
+    ...(toZone === 'battlefield' ? {} : { castManaSpent: undefined }),
     // And a permission to play this card out of exile ends when it is no longer there (D583):
     // played, or moved by something else, it is a new object that was never told anything.
     ...(inst.zone === 'exile' && toZone !== 'exile' && inst.playFromExile !== undefined
       ? { playFromExile: undefined }
       : {}),
+    // And a permission to cast it from the graveyard this turn (D1512), for the same reason.
+    ...(inst.yardCastTurn !== undefined ? { yardCastTurn: undefined } : {}),
     revealed: false,
     /*
       A copy stops being a copy when the permanent leaves the battlefield.
