@@ -547,6 +547,16 @@ function cardToPitch(
   return hand.find((card) => !card.land)?.id ?? hand[0]?.id;
 }
 
+/**
+ * The permanents to give up for a sacrifice ward (D1476): `count` of `options`, tokens first, then
+ * by `cardWorth`. Declining loses the spell, which the bot never prefers (see the ward note below),
+ * so this only chooses which permanents go.
+ */
+function cheapestFodder(state: GameState, options: readonly string[], count: number): string[] {
+  const rank = (id: string): number => (state.instances[id]?.isToken === true ? -1 : cardWorth(state, id));
+  return [...options].sort((a, b) => rank(a) - rank(b)).slice(0, count);
+}
+
 function cheapestCreature(state: GameState, ids: readonly string[]): string | null {
   let best: { id: string; rank: number; power: number } | null = null;
   for (const id of ids) {
@@ -3343,6 +3353,11 @@ function answerPending(state: GameState): Action | null {
     const payer = state.pendingPayment.seat;
     // A discard ward (D1327): the least valuable cards, as the seat's own answer chooses them.
     const owed = state.pendingPayment.discard ?? 0;
+    // A sacrifice ward (D1476): the least valuable permanents that can pay.
+    const fodder = legalActions(state, payer).mustPay?.sacrifice;
+    if (fodder !== undefined) {
+      return { type: 'auto:pay', by: payer, pay: true, sacrificed: cheapestFodder(state, fodder.options, fodder.count) };
+    }
     if (owed > 0) {
       const hand = [...listAt(state, zoneKey(payer, 'hand'))].sort((a, b) => cardWorth(state, a) - cardWorth(state, b));
       return { type: 'auto:pay', by: payer, pay: true, discarded: hand.slice(0, owed) };
@@ -5343,6 +5358,10 @@ export function botAction(state: GameState, seat: SeatIndex, opts: BotOptions = 
   */
   const ward = actions.mustPay;
   // A discard ward (D1327): its least valuable cards, the way a discard cost is chosen.
+  // A sacrifice ward (D1476): its least valuable permanents that can pay.
+  if (ward !== null && ward.sacrifice !== undefined) {
+    return { type: 'auto:pay', by: seat, pay: true, sacrificed: cheapestFodder(state, ward.sacrifice.options, ward.sacrifice.count) };
+  }
   if (ward !== null && (ward.discard ?? 0) > 0) {
     const hand = [...listAt(state, zoneKey(seat, 'hand'))].sort((a, b) => cardWorth(state, a) - cardWorth(state, b));
     return { type: 'auto:pay', by: seat, pay: true, discarded: hand.slice(0, ward.discard) };

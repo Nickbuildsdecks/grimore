@@ -54,6 +54,8 @@ export function ArenaBar({ view, mode, dispatch, onAct }: ArenaBarProps) {
   const [arming, setArming] = useState(false)
   /** Whether the deals sheet is open. A sheet, so an unused feature costs the table no height. */
   const [dealing, setDealing] = useState(false)
+  // The permanents picked so far for a sacrifice ward (D1476), sent once there are enough.
+  const [fodder, setFodder] = useState<readonly string[]>([])
   const auto = view.automation
   const you = auto?.you
   if (!auto || !you) return null
@@ -790,8 +792,37 @@ export function ArenaBar({ view, mode, dispatch, onAct }: ArenaBarProps) {
           <Shield className="size-3.5 text-[var(--g-gold-400)]" />
           <span className="font-semibold text-[var(--g-text-high)]">{you.mustPay.prompt}</span>
           <span className="ml-auto flex flex-wrap gap-1.5">
-            {/* A discard ward (D1327): one button per card in hand, which is the card discarded. */}
-            {(you.mustPay.discard ?? 0) > 0 ? (
+            {/*
+              A sacrifice ward (D1476): one button per permanent that can pay. With one to give it
+              pays at once; with more, each press picks or unpicks, and the last one needed pays.
+            */}
+            {you.mustPay.sacrifice !== undefined ? (
+              you.mustPay.sacrifice.options.map((id) => {
+                const need = you.mustPay?.sacrifice?.count ?? 1
+                const picked = fodder.includes(id)
+                return (
+                  <Button
+                    key={id}
+                    size="sm"
+                    variant={picked ? "default" : "outline"}
+                    data-testid={`ward-sacrifice-${id}`}
+                    aria-pressed={need > 1 ? picked : undefined}
+                    onClick={() => {
+                      const next = picked ? fodder.filter((one) => one !== id) : [...fodder, id]
+                      if (next.length >= need) {
+                        setFodder([])
+                        onAct({ type: "auto:pay", pay: true, sacrificed: next.slice(0, need) })
+                      } else {
+                        setFodder(next)
+                      }
+                    }}
+                  >
+                    <Check className="size-3.5" /> Sacrifice {view.cards[id]?.card?.name ?? "this permanent"}
+                    {need > 1 ? ` (${fodder.length}/${need})` : ""}
+                  </Button>
+                )
+              })
+            ) : (you.mustPay.discard ?? 0) > 0 ? (
               handCards.map((card) => (
                 <Button
                   key={card.id}
@@ -811,7 +842,7 @@ export function ArenaBar({ view, mode, dispatch, onAct }: ArenaBarProps) {
               size="sm"
               variant="ghost"
               data-testid="ward-decline"
-              onClick={() => onAct({ type: "auto:pay", pay: false })}
+              onClick={() => { setFodder([]); onAct({ type: "auto:pay", pay: false }) }}
             >
               <X className="size-3.5" /> Let it be countered
             </Button>

@@ -3763,7 +3763,9 @@ function chooseTargets(state: GameState, action: { by: SeatIndex; targets: reado
  * `settlePayment` has already ruled out the case where the cost cannot be met at all, so a refusal
  * here means the state moved underneath the table rather than that the player is short.
  */
-function payWard(state: GameState, action: { by: SeatIndex; pay: boolean; discarded?: readonly string[] }): Outcome {
+function payWard(
+  state: GameState, action: { by: SeatIndex; pay: boolean; discarded?: readonly string[]; sacrificed?: readonly string[] },
+): Outcome {
   requireAutomated(state);
   const pending = state.pendingPayment;
   if (pending === null) throw new EngineError('RULE_NOT_APPLICABLE', 'nothing is waiting to be paid');
@@ -3785,8 +3787,21 @@ function payWard(state: GameState, action: { by: SeatIndex; pay: boolean; discar
   } else if ((action.discarded ?? []).length > 0) {
     throw new EngineError('RULE_NOT_APPLICABLE', 'this payment discards nothing');
   }
+  // The permanents, for a sacrifice (D1476): exactly that many, all different, each one that can pay.
+  const asked = pending.sacrifice;
+  const given = action.sacrificed ?? [];
+  if (action.pay && asked !== undefined) {
+    const options = sacrificeOptions(state, action.by, '', asked.cost);
+    if (given.length !== asked.count || new Set(given).size !== given.length || !given.every((id) => options.includes(id))) {
+      throw new EngineError('RULE_NOT_APPLICABLE', `choose ${asked.words} to sacrifice`);
+    }
+  } else if (given.length > 0) {
+    throw new EngineError('RULE_NOT_APPLICABLE', 'this payment sacrifices nothing');
+  }
   let next: GameState = { ...state, pendingPayment: null };
   if (action.pay) {
+    // A sacrifice like any other (D1476), so dies triggers and anything watching see it.
+    if (asked !== undefined) next = sacrifice(next, [...given]);
     // A discard like any other (D1327), so `settle` raises it for madness and anything watching.
     for (const id of thrown) next = relocate(next, requireInstance(next, id), 'graveyard', requireInstance(next, id).owner, 'bottom');
     // Mana first and life second, which is the order the card prints them in ("{2}, Pay 2 life");

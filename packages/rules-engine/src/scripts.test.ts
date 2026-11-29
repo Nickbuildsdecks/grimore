@@ -57616,6 +57616,81 @@ describe('landwalk granted, and a grant beside a size bonus (D1475)', () => {
   });
 });
 
+describe('"Ward—Sacrifice a creature." and its kin (D1476)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const RIPPER = row('Test Ripper', 'Creature — Vampire', 'Ward—Sacrifice a creature.', { colors: ['B'], power: '6', toughness: '5' });
+  const DEFILER = row('Test Defiler', 'Creature — Eldrazi', 'Ward—Sacrifice two permanents.', { power: '7', toughness: '7' });
+  const SHOCK = row('Test Shock', 'Instant', 'Test Shock deals 2 damage to any target.', { colors: ['R'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [RIPPER, DEFILER, SHOCK, BEAR];
+  const deck = customDeck({ id: 'd1476', name: 'Sacrifice ward', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  const warded = (who: string, mine: readonly string[]): { s: GameState; warded: string; shock: string } => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1476', 1: 'd1476' }, deckSpecs: { d1476: deck.deck },
+      hands: { 0: ['Test Shock'] }, battlefield: { 0: [...mine], 1: [who] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const target = find(s, 1, 'battlefield', who);
+    const shock = find(s, 0, 'hand', 'Test Shock');
+    s = passBoth(apply(s, { type: 'auto:cast', by: 0, card: shock, targets: [{ kind: 'card', id: target }] } as Action));
+    return { s, warded: target, shock };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('asks the caster for a creature; the one chosen is sacrificed and the spell goes on', () => {
+    let { s, warded: ripper, shock } = warded('Test Ripper', ['Test Bear', 'Mountain']);
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    expect(s.pendingPayment).toMatchObject({ seat: 0, sacrifice: { count: 1 } });
+    expect(legalActions(s, 0).mustPay).toMatchObject({ cost: 'sacrifice a creature', sacrifice: { count: 1, options: [bear] } });
+    expect(() => apply(s, { type: 'auto:pay', by: 0, pay: true } as Action)).toThrow(/choose a creature to sacrifice/);
+    const land = find(s, 0, 'battlefield', 'Mountain');
+    expect(() => apply(s, { type: 'auto:pay', by: 0, pay: true, sacrificed: [land] } as Action)).toThrow(/choose a creature to sacrifice/);
+    s = drain(apply(s, { type: 'auto:pay', by: 0, pay: true, sacrificed: [bear] } as Action), 4);
+    expect(s.instances[bear]!.zone).toBe('graveyard');
+    expect(s.instances[shock]!.zone).toBe('graveyard');
+    expect(s.instances[ripper]!.damage).toBe(2);
+  });
+
+  it('declined, or with no creature, the spell is countered', () => {
+    let { s, warded: ripper } = warded('Test Ripper', ['Test Bear']);
+    s = drain(apply(s, { type: 'auto:pay', by: 0, pay: false } as Action), 4);
+    expect(s.instances[ripper]!.damage).toBe(0);
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test Bear');
+    const none = warded('Test Ripper', ['Mountain']);
+    expect(none.s.pendingPayment).toBeNull();
+    expect(none.s.instances[none.warded]!.damage).toBe(0);
+  });
+
+  it('two permanents: exactly two, and one alone cannot pay', () => {
+    let { s, warded: defiler } = warded('Test Defiler', ['Test Bear', 'Mountain', 'Mountain']);
+    const [a, b] = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Mountain');
+    expect(legalActions(s, 0).mustPay?.sacrifice?.count).toBe(2);
+    expect(() => apply(s, { type: 'auto:pay', by: 0, pay: true, sacrificed: [a!] } as Action)).toThrow(/two permanents/);
+    expect(() => apply(s, { type: 'auto:pay', by: 0, pay: true, sacrificed: [a!, a!] } as Action)).toThrow(/two permanents/);
+    s = drain(apply(s, { type: 'auto:pay', by: 0, pay: true, sacrificed: [a!, b!] } as Action), 4);
+    expect(s.instances[a!]!.zone).toBe('graveyard');
+    expect(s.instances[b!]!.zone).toBe('graveyard');
+    expect(s.instances[defiler]!.damage).toBe(2);
+    const short = warded('Test Defiler', ['Mountain']);
+    expect(short.s.pendingPayment).toBeNull();
+  });
+
+  it('the bot gives up a token before a card', () => {
+    let { s } = warded('Test Ripper', ['Test Bear']);
+    s = createToken(s, 0 as SeatIndex, SOLDIER_TOKEN, 1);
+    const token = ids(s, 0, 'battlefield').find((id) => s.instances[id]!.isToken)!;
+    expect(botAction(s, 0 as SeatIndex)).toMatchObject({ type: 'auto:pay', pay: true, sacrificed: [token] });
+  });
+
+  it('a ward the cost reader does not take stays unread', () => {
+    const read = compileCard(row('Test Lord', 'Creature — Avatar', 'Ward—Sacrifice a legendary artifact or legendary creature.', { power: '4', toughness: '4' }) as never);
+    expect(read.ok && read.unread.length).toBeGreaterThan(0);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

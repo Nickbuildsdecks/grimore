@@ -9,6 +9,7 @@
 import type { CardInstance, ZoneId } from './cards.js';
 import type { ContinuousEffect, GrantedTriggerRef } from './characteristics.js';
 import type { Color, ManaPool, ManaType } from './mana.js';
+import type { AbilityCost } from './scriptTypes.js';
 import type { SeatIndex } from './types.js';
 
 /**
@@ -1369,6 +1370,17 @@ export interface AutomationState {
      */
     /** Cards to discard as the payment (D1327): "Ward—Discard a card." Chosen by the payer. */
     readonly discard?: number;
+    /**
+     * Permanents to sacrifice as the payment (D1476): "Ward—Sacrifice a creature" (Vein Ripper),
+     * "Ward—Sacrifice three nonland permanents" (Valgavoth). The sacrifice half of an ability's
+     * cost, so `sacrificeOptions` says which permanents can pay; `count` of them, chosen by the payer.
+     */
+    readonly sacrifice?: {
+      readonly cost: Pick<AbilityCost, 'sacrifice' | 'sacrificeSubtypes' | 'sacrificeColours'>;
+      readonly count: number;
+      /** "a creature", "three nonland permanents": the words the card prints. */
+      readonly words: string;
+    };
     readonly life?: number;
     /** Shown to the player paying, in their own words. */
     readonly prompt: string;
@@ -2354,6 +2366,8 @@ export interface AutoPayAction {
   readonly type: 'auto:pay'; readonly by: SeatIndex; readonly pay: boolean;
   /** The cards discarded to pay (D1327), for a payment that asks for a discard: from the payer's hand. */
   readonly discarded?: readonly string[];
+  /** The permanents sacrificed to pay (D1476), for a payment that asks for a sacrifice. */
+  readonly sacrificed?: readonly string[];
 }
 /**
  * Answers a dredge (CR 702.52a): mill for it, or take the draw it would have replaced.

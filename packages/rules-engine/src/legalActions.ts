@@ -503,6 +503,11 @@ export interface LegalActions {
     readonly spell: string;
     /** Cards to discard to pay (D1327), chosen from the hand and sent as `auto:pay`'s `discarded`. */
     readonly discard?: number;
+    /**
+     * Permanents to sacrifice to pay (D1476): `count` of `options`, sent as `auto:pay`'s
+     * `sacrificed`. There are always enough, for the reason `canPay` is always true.
+     */
+    readonly sacrifice?: { readonly count: number; readonly options: readonly string[] };
   } | null;
   /**
    * A draw this seat may replace with a dredge (CR 702.52a), and what it would cost.
@@ -3847,6 +3852,9 @@ export function legalActions(state: GameState, seat: SeatIndex): LegalActions {
         ward: payment.source,
         spell: state.stackObjects[payment.counters]?.description ?? 'it',
         ...((payment.discard ?? 0) > 0 ? { discard: payment.discard } : {}),
+        ...(payment.sacrifice === undefined ? {} : {
+          sacrifice: { count: payment.sacrifice.count, options: sacrificeOptions(state, seat, '', payment.sacrifice.cost) },
+        }),
       }
     : null;
 

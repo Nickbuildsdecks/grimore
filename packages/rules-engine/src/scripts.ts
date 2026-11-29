@@ -8226,7 +8226,10 @@ export const DISGUISED_FACE_DOWN: CardScript = {
 };
 export const DISGUISE_GRANT = { card: '#disguised', index: 0 } as const;
 
-function ward(name: string, cost: string, life = 0, discard = 0): TriggerDef {
+function ward(
+  name: string, cost: string, life = 0, discard = 0,
+  sacrifice?: NonNullable<GameState['pendingPayment']>['sacrifice'],
+): TriggerDef {
   return {
     on: { kind: 'targeted', by: 'opponent' },
     /*
@@ -8234,12 +8237,14 @@ function ward(name: string, cost: string, life = 0, discard = 0): TriggerDef {
       with "Ward—{2}, Pay 2 life" for both (D578). The words after the dash are the cost exactly as
       the card states it, so the stack reads what the card reads.
     */
-    description: discard > 0
+    description: sacrifice !== undefined
+      ? `Ward—Sacrifice ${sacrifice.words}`
+      : discard > 0
       ? 'Ward—Discard a card'
       : life <= 0
         ? `Ward ${cost}`
         : `Ward—${cost === '' ? '' : `${cost}, `}Pay ${life} life`,
-    effect: (c) => wardAsks(c, cost, name, life, discard),
+    effect: (c) => wardAsks(c, cost, name, life, discard, sacrifice),
   };
 }
 
@@ -12377,6 +12382,33 @@ export function keywordScriptFor(line: string, name: string): Partial<CardScript
   */
   // And paid with a card (D1327): "Ward—Discard a card." The payer chooses which.
   if (/^ward\s*[—-]\s*discard a card\.?$/i.test(text)) return { triggers: [ward(name, '', 0, 1)] };
+  /*
+    And paid with permanents (D1476): "Ward—Sacrifice a creature." (Vein Ripper), "Ward—Sacrifice
+    two permanents." (Ulamog, the Defiler), "… three nonland permanents" (Valgavoth), "… a Food".
+    The words are read by the ability-cost reader, as the cost "Sacrifice <words>:" would be, so
+    a ward and an ability that print the same sacrifice are one reading. Only the sacrifice: a
+    cost that reads to anything else, or to "another", is left unread.
+  */
+  const sacrificeWard = /^ward\s*[—-]\s*sacrifice (.+?)\.?$/i.exec(text);
+  if (sacrificeWard !== null) {
+    const asCost = abilityFromLine(`Sacrifice ${sacrificeWard[1]!}: You gain 1 life.`, name);
+    const read = asCost?.abilities?.length === 1 ? asCost.abilities[0]!.cost : undefined;
+    const allowed = new Set(['sacrifice', 'sacrificeCount', 'sacrificeSubtypes', 'sacrificeColours']);
+    if (read !== undefined && read.sacrifice !== undefined && !read.sacrifice.startsWith('another-')
+      && Object.keys(read).every((key) => allowed.has(key))) {
+      return {
+        triggers: [ward(name, '', 0, 0, {
+          cost: {
+            sacrifice: read.sacrifice,
+            ...(read.sacrificeSubtypes === undefined ? {} : { sacrificeSubtypes: read.sacrificeSubtypes }),
+            ...(read.sacrificeColours === undefined ? {} : { sacrificeColours: read.sacrificeColours }),
+          },
+          count: read.sacrificeCount ?? 1,
+          words: sacrificeWard[1]!.trim(),
+        })],
+      };
+    }
+  }
   const lifeWard = /^ward\s*[—-]\s*(?:((?:\{[^}]+\})+),\s*)?pay (\d+) life\.?$/i.exec(text);
   if (lifeWard !== null) {
     return { triggers: [ward(name, lifeWard[1] ?? '', Number(lifeWard[2]))] };

@@ -391,3 +391,4 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1472 pushed in 5881a2d. D1473 escalate (ModalDef.escalate, modeExtraCost); a target may repeat across modes, CR 601.2c.
 - D1473 pushed in 9c89142. D1474 modal spells: a protective mode's bot hint dropped; ModalDef.moreModesIf for "Choose one. If <condition>, you may choose both".
 - D1474 pushed in dce2a5c. D1475 landwalk granted (PumpOptions.landwalk from the grant readers); a size bonus beside landwalk or protection.
+- D1475 pushed in ec0ccd5. D1476 ward paid by sacrifice (pendingPayment.sacrifice, auto:pay sacrificed, mustPay.sacrifice; ArenaBar picker).
