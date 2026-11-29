@@ -56198,3 +56198,129 @@ doom above the top as well, so the fault has nothing left to mark.
 The scripts, compile, pin, automation, playout and mana tests: 7492 of 7492 pass. Test typecheck clean.
 
 Coverage: 18,500 of 31,901 cards (+16 over D1491's 18,484), 42,165 of 59,871 lines (+25).
+
+## D1494 — "return it to its owner's hand" at end of combat or the next end step
+
+"When The Locust God dies, return it to its owner's hand at the beginning of the next end step"
+(The Scorpion God too). Liesa's "Whenever another nontoken creature you control dies, return that
+card …". "When Phantom Whelp attacks or blocks, return it to its owner's hand at end of combat".
+"Whenever Wall of Tears blocks a creature, return that creature to its owner's hand at end of
+combat". The engine could sacrifice, exile or destroy at those times (D696, D969), but not return a
+card to hand.
+
+**The return** (`builtin: 'return-to-hand'`): an engine-known delayed ability, like the others.
+It takes the object it was scheduled about from the battlefield or a graveyard. A card that has
+moved on since is a new object (CR 400.7), so the ability has no subject and does nothing.
+
+**Three readers:**
+- **The card itself, or the trigger's card** ("it", "that card", or the name), if it is still
+  where the trigger left it: the graveyard for a dies trigger, the battlefield for attacks and
+  blocks.
+- **After a clause that targeted a card, "it" is that card.** Dragon Mask: "Target creature you
+  control gets +2/+2 until end of turn. Return it to its owner's hand at the beginning of the next
+  end step." The first reading took "it" to be the Mask. The measure showed the Mask among the
+  gains, which is how it was found.
+- **The blocked creature** ("return that creature … at end of combat"), beside the basilisks'
+  "destroy that creature at end of combat".
+
+**Not read:** Rienne ("another multicolored creature you control dies" is a trigger nothing reads)
+and The Scarab God (other lines).
+
+Read whole now: Aether Membrane, Dragon Mask, Kaijin of the Vanishing Touch, Liesa, Forgotten
+Archangel, Phantom Whelp, Quicksilver Behemoth, Rakalite, The Locust God, The Scorpion God, Wall of
+Junk, Wall of Tears, Windscouter. Compared before and after on the 47 legal cards that print
+"owner's hand at end of combat" or "… at the beginning of": 12 gained, none lost. Dragon Mask was
+among them at first with the wrong reading, and is now among them with the right one.
+
+**Tests.** 7 engine tests:
+- The fixtures read whole.
+- The God dies: in the graveyard until the end step, then back in hand.
+- Exiled from the graveyard before then: it stays exiled.
+- The Angel returns another creature of mine that dies, but not the opponent's.
+- After a target, "it" is the target: the Mask returns the creature, not itself.
+- The Whelp attacks, deals its damage, and is back in hand after combat.
+- The Wall blocks, and the attacker goes back to its owner's hand at end of combat.
+
+**Faults injected by hand:** 8, of which 7 were caught, each restored from a snapshot.
+- The return doing nothing (4 tests).
+- From the battlefield only (2 tests).
+- The self reader never applying (4 tests).
+- The blocked-creature reader removed (2 tests).
+- End of combat read as the end step.
+- "That card" read as the source.
+- "It" after a target read as the source.
+
+**Not caught:** removing the return's zone check. A card exiled from the graveyard is a new object
+(CR 400.7), so the ability has lost its subject before the zone is asked. The check is the second
+of two guards.
+
+The scripts, compile, pin, automation, playout and mana tests: 7509 of 7509 pass. Test typecheck clean.
+
+Coverage: measured once for D1494 to D1496, one commit, under the D1496 entry.
+
+## D1495 — "~ becomes colorless until end of turn"
+
+Ancient Kavu, Blazing Blade Askari, Raging Spirit: "{2}: ~ becomes colorless until end of turn".
+D1315 read "becomes red", "becomes the color of your choice", but not "colorless". It is the same
+layer 5 effect (`setColors`), set to no colour at all (CR 105.2c) until the turn ends, and asks no
+question.
+
+Read whole now: Ancient Kavu, Blazing Blade Askari, Raging Spirit. Compared before and after on
+the 25 legal cards that print "becomes <colour> until end of turn": 3 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixtures read whole.
+- Colourless until the turn ends, so no longer a red creature to target; red again next turn.
+
+**Faults injected by hand:** 2, both caught, each restored from a snapshot.
+- "Colorless" set to red.
+- The word not read (2 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 7509 of 7509 pass. Test typecheck clean.
+
+Coverage: measured once for D1494 to D1496, one commit, under the D1496 entry.
+
+## D1496 — the life floor: Worship, Ali from Cairo
+
+"Damage that would reduce your life total to less than 1 reduces it to 1 instead" (Ali from Cairo,
+Fortune Thief, Sustaining Spirit), and Worship's "If you control a creature, …", a Commander
+staple of the white decks.
+
+**The rule** (`CardScript.damageLifeFloor`): a replacement on damage dealt to the permanent's
+controller (CR 614.1a), while it is on their battlefield.
+- The damage is still dealt in full: what it was dealt by, lifelink and the commander tally all
+  see it. Only the life it takes stops at the floor.
+- Life loss that is not damage ("loses 5 life") is not stopped, as the card says.
+- A player already below the floor is not raised to it. This is also Elderscale Wurm's condition,
+  "As long as you have 7 or more life, … less than 7 reduces it to 7", which is read only when its
+  number is the floor's.
+- Worship asks whether you control a creature as the damage is dealt.
+
+Read whole now: Ali from Cairo, Fortune Thief, Serra the Benevolent, Sustaining Spirit, Worship.
+Compared before and after on the 8 legal cards that print the floor: 5 gained, none lost. Serra's
+-6 emblem holds Worship's text. Emblems are read through the same lookup as Platinum Emperion's
+(D733), but no test here plays one. Elderscale Wurm's
+entering line ("your life total becomes 7") is still unread. `damageLifeFloor` is a new script
+field that no built-in deck plays, so it has an exemption in the mechanic-coverage test, naming
+the test that drives it.
+
+**Tests.** 7 engine tests:
+- The fixtures read whole.
+- Five damage at three life leaves one, and the player is still in.
+- At one life, damage takes nothing more.
+- Life loss is not damage: the floor does not stop it.
+- Worship with a creature holds; with none, it does not.
+- A floor of 7, while at 7 or more: five at nine leaves seven; five at five leaves nought.
+- Only for its controller: the caster is not protected by the opponent's Ali.
+
+**Faults injected by hand:** 6, all caught, each restored from a snapshot.
+- The floor never asked (3 tests).
+- A player below the floor raised to it. Caught once the floor of 7 was tested: with a floor of 1,
+  no player in the game is ever below it.
+- Worship's creature condition ignored.
+- Every player's permanents counted, not the controller's.
+- The creature condition dropped by the reader.
+
+The scripts, compile, pin, automation, playout and mana tests: 7509 of 7509 pass. Test typecheck clean.
+
+Coverage: 18,520 of 31,901 cards (+20 over D1493's 18,500), 42,188 of 59,871 lines (+23).
