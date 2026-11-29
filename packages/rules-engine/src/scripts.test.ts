@@ -54847,6 +54847,55 @@ describe('a token copy of each creature in a scope (D1444)', () => {
   });
 });
 
+describe('team statics over everyone’s creatures and the opponents’, with a filter (D1445)', () => {
+  const card = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: text, ...extra });
+  const DREAD = card('Test Dread', 'Enchantment', 'White creatures get -1/-1.');
+  const STORM = card('Test Storm', 'Enchantment', 'Creatures with flying get -1/-1.');
+  const CURSE = card('Test Curse', 'Enchantment', 'Creatures with flying your opponents control get -1/-1.');
+  const TOKENS = card('Test Tokens', 'Enchantment', 'Creature tokens get -1/-1.');
+  const KNIGHT = card('Test Knight', 'Creature — Knight', '', { colors: ['W'], power: '2', toughness: '2' });
+  const BIRD = card('Test Bird', 'Creature — Bird', 'Flying', { colors: ['U'], power: '2', toughness: '2' });
+  const ROWS = [DREAD, STORM, CURSE, TOKENS, KNIGHT, BIRD];
+  const deck = customDeck({ id: 'd1445', name: 'Team statics', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Grizzly Bears', count: 8 }, { name: 'Swamp', count: 40 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], theirs: readonly string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1445', 1: 'd1445' }, deckSpecs: { d1445: deck.deck }, hands: { 0: [] },
+    battlefield: { 0: [...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const size = (s: GameState, seat: number, name: string): number[] => {
+    const ch = characteristicsOf(s, s.instances[find(s, seat as SeatIndex, 'battlefield', name)]!);
+    return [ch.power, ch.toughness];
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    for (const t of ['Other creatures get +1/+1.', 'White creatures your opponents control get -1/-1.']) {
+      const read = compileCard(card('Test Odd', 'Enchantment', t) as never);
+      expect(read.ok && read.unread.length === 0, t).toBe(false);
+    }
+  });
+
+  it('a colour across the table: every white creature, mine and theirs, and nothing else', () => {
+    const s = board(['Test Dread', 'Test Knight', 'Grizzly Bears'], ['Test Knight']);
+    expect([size(s, 0, 'Test Knight'), size(s, 1, 'Test Knight'), size(s, 0, 'Grizzly Bears')]).toEqual([[1, 1], [1, 1], [2, 2]]);
+  });
+
+  it('a keyword: every flier; the opponents’ version, only theirs', () => {
+    const all = board(['Test Storm', 'Test Bird', 'Grizzly Bears'], ['Test Bird']);
+    expect([size(all, 0, 'Test Bird'), size(all, 1, 'Test Bird'), size(all, 0, 'Grizzly Bears')]).toEqual([[1, 1], [1, 1], [2, 2]]);
+    const theirs = board(['Test Curse', 'Test Bird'], ['Test Bird']);
+    expect([size(theirs, 0, 'Test Bird'), size(theirs, 1, 'Test Bird')]).toEqual([[2, 2], [1, 1]]);
+  });
+
+  it('creature tokens: a token shrinks, a card does not', () => {
+    let s = board(['Test Tokens', 'Grizzly Bears'], []);
+    s = apply(s, { type: 'token:create', by: 1, seat: 1, count: 1, card: {
+      name: 'Beast', typeLine: 'Token Creature — Beast', manaCost: '', cmc: 0, power: '3', toughness: '3', oracleText: '', colors: ['G'],
+    } } as Action);
+    expect([size(s, 1, 'Beast'), size(s, 0, 'Grizzly Bears')]).toEqual([[2, 2], [2, 2]]);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

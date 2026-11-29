@@ -41234,6 +41234,21 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
     words, so they do not match and stay unread; a run names at most one colour.
   */
   const kinded = new RegExp(`^(other )?((?:(?:${KIND_WORDS}) )+)creatures you control (get|have) (.+)$`, 'i').exec(text);
+  /*
+    D1445: the same filters on **everyone's** creatures and on the opponents': "White creatures get
+    -1/-1" (Dread of Night), "Nonartifact creatures get …", "Creature tokens get -1/-1", "Creatures
+    with flying get -1/-1", "Attacking creatures get +1/+0", "Creatures with flying your opponents
+    control get -1/-1", "Nontoken creatures your opponents control …". One colour is the colour
+    scope with `everyone`; the other words are `onlyKind`, a keyword is `onlyWithKeyword` (a size
+    only, D1126's rule), attacking is `onlyAttacking` — each on `all-creatures` or
+    `opponent-creatures`, read live by `effectApplies`. "Other" with no controller stays unread.
+  */
+  const allKinded = new RegExp(`^((?:(?:${KIND_WORDS}) )+)creatures (get|have) (.+)$`, 'i').exec(text);
+  const theirKinded = new RegExp(`^((?:(?:${KIND_WORDS}) )+)creatures your opponents control (get|have) (.+)$`, 'i').exec(text);
+  const allTokens = /^creature tokens (get|have) (.+)$/i.exec(text);
+  const allKeyworded = /^creatures with ([a-z][a-z ]*?) get ([+-]\d+\/[+-]\d+)$/i.exec(text);
+  const theirKeyworded = /^creatures (?:with ([a-z][a-z ]*?) your opponents control|your opponents control with ([a-z][a-z ]*?)) get ([+-]\d+\/[+-]\d+)$/i.exec(text);
+  const allAttacking = /^attacking creatures (get|have) (.+)$/i.exec(text);
   let filter: PumpOptions = {};
   if (scope !== null) {
     // Read above: a chosen type.
@@ -41264,6 +41279,33 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
     filter = { onlyWithCounter: anyKind ? '*' : '+1/+1' };
     // Either number of verb: the predicate is made singular below anyway.
     predicate = `${(countered[2] ?? countered[4]!).toLowerCase()} ${countered[5]}`;
+  } else if (allKinded !== null || theirKinded !== null) {
+    const m = (allKinded ?? theirKinded)!;
+    const words = m[1]!.trim().toLowerCase().split(/\s+/);
+    const colours = words.filter((word) => SPELL_COLOUR_WORDS[word] !== undefined);
+    const kinds = words.filter((word) => SPELL_COLOUR_WORDS[word] === undefined) as CreatureKindWord[];
+    // A colour on the opponents' side has no scope here: it would be everyone's colour scope.
+    if (colours.length > 1 || (theirKinded !== null && colours.length > 0)) return null;
+    scope = colours.length === 1 ? { color: SPELL_COLOUR_WORDS[colours[0]!]!, everyone: true }
+      : theirKinded !== null ? 'opponent-creatures' : 'all-creatures';
+    if (kinds.length > 0) filter = { onlyKind: kinds };
+    predicate = `${m[2]!.toLowerCase()} ${m[3]}`;
+  } else if (allTokens !== null) {
+    scope = 'all-creatures';
+    filter = { onlyKind: ['token'] };
+    predicate = `${allTokens[1]!.toLowerCase()} ${allTokens[2]}`;
+  } else if (allKeyworded !== null && isKeyword(allKeyworded[1]!.toLowerCase())) {
+    scope = 'all-creatures';
+    filter = { onlyWithKeyword: allKeyworded[1]!.toLowerCase() as Keyword };
+    predicate = `get ${allKeyworded[2]}`;
+  } else if (theirKeyworded !== null && isKeyword((theirKeyworded[1] ?? theirKeyworded[2]!).toLowerCase())) {
+    scope = 'opponent-creatures';
+    filter = { onlyWithKeyword: (theirKeyworded[1] ?? theirKeyworded[2]!).toLowerCase() as Keyword };
+    predicate = `get ${theirKeyworded[3]}`;
+  } else if (allAttacking !== null) {
+    scope = 'all-creatures';
+    filter = { onlyAttacking: true };
+    predicate = `${allAttacking[1]!.toLowerCase()} ${allAttacking[2]}`;
   }
   if (scope !== null) {
     // Read above: a chosen type.
