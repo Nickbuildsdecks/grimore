@@ -31,6 +31,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { LegalFooter } from "@/components/LegalFooter"
 
 const NAV = [
   { to: "/discover", label: "Discover", short: "Discover", icon: CrystalBall },
@@ -254,6 +255,7 @@ export function AppShell() {
 
       <main className={cn("app-main min-h-dvh transition-[padding] duration-200", !immersive && (collapsed ? "md:pl-[68px]" : "md:pl-[224px]"), !immersive && "pt-[52px] pb-[calc(62px+env(safe-area-inset-bottom))] md:pt-0 md:pb-0")}>
         <Outlet />
+        {!immersive && <LegalFooter />}
       </main>
 
       {!immersive && (

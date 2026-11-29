@@ -81,7 +81,7 @@ function fetchJson(url) {
   return new Promise((resolve, reject) => {
     https.get(url, {
       headers: {
-        'User-Agent': 'Grimore/1.0 (grimore@lgs.com)',
+        'User-Agent': 'Grimore/1.0',
         'Accept': 'application/json'
       }
     }, (res) => {
@@ -110,7 +110,7 @@ function downloadBulkFile(url, destPath) {
     const fileStream = fs.createWriteStream(destPath);
     https.get(url, {
       headers: {
-        'User-Agent': 'Grimore/1.0 (grimore@lgs.com)'
+        'User-Agent': 'Grimore/1.0'
       }
     }, (response) => {
       if (response.statusCode !== 200) {
