@@ -72286,3 +72286,53 @@ Staticaster, Sever the Bloodline, Wake of Destruction.
 The scripts, compile, pin, automation, playout and mana tests: 7324 of 7324 pass. Test typecheck clean.
 
 Coverage: 18,274 of 31,901 cards (+14 over D1462's 18,260), 41,715 of 59,871 lines (+15).
+
+## D1464 — Toxrill, and "you don't control" as the opponents' side
+
+Toxrill, the Corrosive is on the third staples list, with three lines unread. Each was missing a
+general piece.
+
+**"You don't control" as the opponents' side.** "Creatures you don't control get -1/-1", "Whenever a
+creature you don't control dies", "each creature you don't control". The readers know the same
+thing as "your opponents control" and "an opponent controls". This engine has no teams, so every
+player but you is an opponent, and the two say the same thing.
+- A line that does not read is asked again with the opponents' words.
+- So no line that reads today changes, as for D1389's pronouns.
+- 339 legal cards print "you don't control". Compared before and after, none lost a reading.
+
+**"For each slime counter on them": each creature's own counters.** A team static whose size is a
+rate times the counters of one kind on each creature it covers (`sizePerOwnCounter`, layer 7c beside
+D523's counted size). Every creature is its own size: under Toxrill a Bear with two slime counters gets -2/-2, and
+one with none is untouched.
+
+**Plain named counters.** A counter with no rules of its own (slime, here) is a marker other lines
+read. So:
+- "Put a slime counter on each creature …" now reads, as stun and shield already did. A counter the
+  rules give a meaning (time, lore, loyalty and the rest) is still refused.
+- "With a slime counter on it" is a question about any kind of counter.
+
+Read whole now: Toxrill, the Corrosive, Sporesower Thallid. Compared before and after on the 2,420
+legal cards that print "counter on each" or "counter on it": 2 gained, none lost.
+
+**Tests.** 6 engine tests:
+- The fixtures read whole.
+- At an end step, a slime counter goes on the opponent's creature and none on mine.
+- -1/-1 for each slime counter: their 3/3 with two is 1/1, and mine with two is still 3/3.
+- A Slug token when their creature dies with a slime counter, and none when it dies without one.
+- "Whenever a creature you don't control dies": theirs draws me a card, mine does not.
+- A time counter "on each creature you control" stays unread.
+
+**Faults injected by hand:** 6, all caught, each restored from a snapshot.
+- The "you don't control" retry removed (5 tests).
+- "Each … you don't control" given the singular words, which no mass reader takes (2 tests).
+- The per-counter size not applied.
+- The per-counter size counting one, whatever the number.
+- "With a slime counter on it" not read (2 tests).
+- A rules counter allowed on each creature.
+
+Two guards in the static reader were removed before the gate because no test could reach them: a
+rules-counter refusal, which is only a question about counters, and a +0/+0 refusal.
+
+The scripts, compile, pin, automation, playout and mana tests: 7330 of 7330 pass. Test typecheck clean.
+
+Coverage: 18,276 of 31,901 cards (+2 over D1463's 18,274), 41,725 of 59,871 lines (+10).
