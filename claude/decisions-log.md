@@ -71494,3 +71494,55 @@ the part above.
 The scripts, compile, pin, automation, playout and mana tests: 7212 of 7212 pass. Test typecheck clean.
 
 Coverage: 18,176 of 31,900 cards (+0 over D1447's 18,176), 41,571 of 59,888 lines (+0).
+
+## D1449 — combo pieces together: ten rulings, one bug
+
+The second batch on the interaction side. Each pair of commonly played cards was written as engine
+tests from the cards' exact Oracle text, then checked against its ruling. Nine held. One was a
+bug, now fixed.
+
+**Held:**
+- Kiki-Jiki and Pestermite: each copy's entry trigger untaps Kiki. Three rounds give three copies.
+  At the next end step every copy is sacrificed, and the original Pestermite stays.
+- Heliod, Sun-Crowned and a lifelinking Walking Ballista: each ping drains 1 and gains 1. The gain
+  puts the counter back, so after four pings the Ballista still has its one counter.
+- Gravecrawler and Phyrexian Altar, with another Zombie: the Crawler is sacrificed for {B}, then
+  cast from the graveyard with that mana, three times in a row.
+- Indestructible doesn't save a creature at 0 toughness (CR 704.5f).
+- Teferi's Protection: a life total that can't change loses nothing to "each player loses 2 life".
+  The opponent still loses 2.
+- Leyline of Sanctity: a spell that must target the opponent isn't offered, and is refused if
+  forced.
+- Deathtouch and trample: 1 damage is lethal to a 4/4 blocker and 4 tramples over
+  (CR 702.2c, 702.19c).
+- Dockside Extortionist: one Treasure for each of the opponents' artifacts and enchantments, and
+  none for mine.
+- Blood Moon and a nonbasic land's own entry trigger: the trigger is a rules-text ability, so it
+  doesn't trigger, and the land taps for {R}, not {G}. The control case without the Moon gains the
+  life.
+
+**The bug: Blood Moon sacrificed Urza's Saga.** Under Blood Moon, an Urza's Saga is a Mountain
+Saga that has lost all its abilities (CR 305.7). The 2025 amendment to CR 714.4 limits the
+sacrifice to a Saga that has chapter abilities, so it should stay. The engine counted chapters off
+the printed card, so the Saga was sacrificed as its third lore counter arrived.
+- The fix: the state-based action now skips a Saga whose abilities are all gone.
+- The test plays three more of its controller's turns, past chapter III. The Saga stays, and it
+  taps for {R} only.
+- Lore counters still arrive. Sources disagree on whether they should, and with no chapter
+  abilities the count changes nothing.
+
+**A fix tried and taken out.** The first version also stopped a retyped land's printed triggers
+from being looked for. A fault showed it changed nothing: Blood Moon already sets "loses all
+abilities", which the trigger search honours. It was removed.
+
+**Tests.** 12 engine tests: one for each ruling, a second for Kiki-Jiki, and the reads-whole pin.
+Animate Dead on an opponent's creature was dropped, as D722 already tests it.
+
+**Faults injected by hand:** 2, each restored from a snapshot.
+- The Saga check removed: caught.
+- The retyped-land trigger check removed: not caught, because it was redundant. Taken out, as
+  above.
+
+The scripts, compile, pin, automation, playout and mana tests: 7224 of 7224 pass. Test typecheck clean.
+
+Coverage: 18,176 of 31,900 cards (+0 over D1448's 18,176), 41,571 of 59,888 lines (+0).
