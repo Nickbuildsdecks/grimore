@@ -57116,6 +57116,88 @@ describe('the Opal cycle: "if ~ is an enchantment, ~ becomes a creature" for goo
   });
 });
 
+describe('the new cards against each other, against their rulings (D1469)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const NAVIGATOR = row('Test Navigator', 'Creature — Spirit', 'Soulbond (You may pair this creature with another unpaired creature when either enters. They remain paired for as long as you control both of them.)\nAs long as Test Navigator is paired with another creature, each of those creatures has "{1}{U}: Exile this creature, then return it to the battlefield under your control."', { colors: ['U'], power: '5', toughness: '5' });
+  const DRAKE = row('Test Drake', 'Creature — Drake', 'Flying\nWhen Test Drake enters, untap up to five lands.', { colors: ['U'], power: '2', toughness: '3' });
+  const TOXRILL = row('Test Toxrill', 'Legendary Creature — Slug Horror', "At the beginning of each end step, put a slime counter on each creature you don't control.\nCreatures you don't control get -1/-1 for each slime counter on them.\nWhenever a creature you don't control with a slime counter on it dies, create a 1/1 black Slug creature token.", { colors: ['U', 'B'], power: '7', toughness: '7' });
+  const CHALICE = row('Test Chalice', 'Artifact', 'Test Chalice enters with X charge counters on it.\nWhenever a player casts a spell with mana value equal to the number of charge counters on Test Chalice, counter that spell.', { mana_cost: '{X}{X}' });
+  const MORPHOSE = row('Test Morphose', 'Instant', 'Add two mana in any combination of colors.\nDraw a card.', { mana_cost: '{1}{R/G}', cmc: 2, colors: ['R', 'G'] });
+  const ELF = row('Test Elf', 'Creature — Elf', '', { colors: ['G'], power: '1', toughness: '1' });
+  const ROWS = [NAVIGATOR, DRAKE, TOXRILL, CHALICE, MORPHOSE, ELF];
+  const deck = customDeck({ id: 'd1469', name: 'Batch six', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 21 }, { name: 'Mountain', count: 21 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], theirs: readonly string[] = [], hand: readonly string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd1469', 1: 'd1469' }, deckSpecs: { d1469: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: [...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const pair = (s: GameState, a: string, b: string): GameState => {
+    const x = find(s, 0, 'battlefield', a);
+    const y = find(s, 0, 'battlefield', b);
+    return { ...s, instances: { ...s.instances, [x]: { ...s.instances[x]!, pairedWith: y }, [y]: { ...s.instances[y]!, pairedWith: x } } };
+  };
+  /** Resolve everything: every card offered is chosen, every target question answered with `pick`, "Pair them" said. */
+  const settle = (s0: GameState, pick: (s: GameState) => readonly Target[] = () => []): GameState => {
+    let s = s0;
+    for (let i = 0; i < 60 && (s.stackOrder.length > 0 || s.pendingChoice !== null || s.pendingDecision !== null); i++) {
+      if (s.pendingChoice !== null) s = apply(s, { type: 'auto:choose', by: s.pendingChoice.seat, targets: pick(s) } as Action);
+      else if (s.pendingDecision !== null) {
+        const d = s.pendingDecision;
+        const options = d.options ?? [];
+        s = options.length > 0
+          ? apply(s, { type: 'auto:decide', by: d.seat, cards: [], option: options.includes('Pair them') ? 'Pair them' : options[0] } as Action)
+          : apply(s, { type: 'auto:decide', by: d.seat, cards: d.candidates.slice(0, d.max ?? d.candidates.length) } as Action);
+      } else s = passBoth(s);
+    }
+    return s;
+  };
+  const untapped = (s: GameState) => ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Island' && !s.instances[id]!.tapped).length;
+  const blink = (s: GameState, card: string): GameState => {
+    const id = find(s, 0, 'battlefield', card);
+    const play = legalActions(s, 0 as SeatIndex).plays.find((p) => p.kind === 'activate' && p.card === id && p.grantedBy !== undefined);
+    expect(play).toBeDefined();
+    return settle(apply(s, { type: 'auto:activate', by: 0, card: id, abilityIndex: play!.abilityIndex ?? 0, grantedBy: play!.grantedBy } as Action));
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Deadeye Navigator and Peregrine Drake: each blink costs two and untaps five, so the mana grows', () => {
+    let s = pair(board(['Test Navigator', 'Test Drake', 'Island', 'Island', 'Island', 'Island', 'Island']), 'Test Navigator', 'Test Drake');
+    expect(untapped(s)).toBe(5);
+    s = blink(s, 'Test Drake');
+    // Two Islands paid, five untapped by the Drake's return: all five ready again.
+    expect(untapped(s)).toBe(5);
+    // The Drake came back as a new object, unpaired, and the Navigator paired with it again as it entered.
+    const drake = find(s, 0, 'battlefield', 'Test Drake');
+    expect(s.instances[drake]!.pairedWith).toBe(find(s, 0, 'battlefield', 'Test Navigator'));
+    s = blink(s, 'Test Drake');
+    expect(untapped(s)).toBe(5);
+  });
+
+  it('Toxrill finishes a 1/1 at the first end step, and the Slug is mine', () => {
+    let s = board(['Test Toxrill'], ['Test Elf']);
+    s = drain(advanceTo(apply(advanceTo(s, 'declare-attackers'), { type: 'auto:attack', by: 0, attackers: [] } as Action), 'end'), 20);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = passBoth(s);
+    s = drain(s, 20);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = passBoth(s);
+    expect(namesIn(s, 1, 'graveyard')).toContain('Test Elf');
+    expect(namesIn(s, 0, 'battlefield').filter((n) => n === 'Slug')).toHaveLength(1);
+  });
+
+  it('Chalice of the Void on two counters Manamorphose, whose mana value is two', () => {
+    // Put onto the battlefield with its two counters: its X is D1452's business, this is the counter.
+    let s = board(['Mountain', 'Mountain', 'Test Chalice'], [], ['Test Morphose']);
+    s = addCounters(s, find(s, 0, 'battlefield', 'Test Chalice'), 'charge', 2);
+    const hand = ids(s, 0, 'hand').length;
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Morphose') } as Action));
+    expect(namesIn(s, 0, 'graveyard')).toContain('Test Morphose');
+    // Countered: no card drawn.
+    expect(ids(s, 0, 'hand').length).toBe(hand - 1);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
