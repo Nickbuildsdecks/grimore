@@ -55685,3 +55685,127 @@ cards that print sneak, ninjutsu or "unblocked": 14 gained, none lost.
 The scripts, compile, pin, automation, playout and mana tests: 7437 of 7437 pass (the finisher's gate, with D1482 in). Test typecheck clean.
 
 Coverage: 18,419 of 31,901 cards (+29 over D1479's 18,390), 42,047 of 59,871 lines (+63).
+
+## D1483 — splice onto Arcane
+
+"Splice onto Arcane {1}{R} (As you cast an Arcane spell, you may reveal this card from your hand and
+pay its splice cost. If you do, add this card's effects to that spell.)" On 30 legal cards from the
+Kamigawa block, among them Through the Breach, Desperate Ritual and Glacial Ray, and none read.
+
+**The reading** (CR 702.47). `CardScript.splice {onto: 'Arcane', cost}`. The card's own effect,
+targets and questions are what a spell it is spliced onto gains.
+
+**Casting.** As an Arcane spell is cast from hand for its own cost, any number of other cards in the
+caster's hand with splice onto Arcane may be revealed (`auto:cast`'s `spliced`). Each adds its cost
+to the spell's, and its targets after the spell's own; the cards stay in hand. Refused: a spell that
+is not Arcane, the spell itself, a card twice, a card not in hand, and a spell not cast from hand.
+
+**The offer.** The same cast again for each set of splice cards in hand (up to three cards, so seven
+sets), each offered only when the whole is payable and every target can be found. A card whose
+effect has a first half before its questions is not offered as a splice: a spell's questions are
+all asked before any effect runs.
+
+**Resolving** (CR 702.47b). The spell's own effect runs with its own targets and questions; then
+each spliced card's effect in turn with the ones after, as a modal spell's modes do. The spliced
+cards are kept on the stack object by definition (`StackObject.spliced`), not looked up on cards
+that may have left the hand since. The fizzle check and the questions include them.
+
+**One target per instance of the word, again** (CR 601.2c). A spliced card brings its own "target",
+so the spell and its spliced card may choose the same object, as two modes may (D1473): Glacial Ray
+spliced onto a burn spell may hit the same player. Each spliced card's targets are their own
+instance (`TargetSpec.modeInstance`). The first fault run found this: the test that meant to catch
+a missing Arcane check was being refused for the repeated player instead.
+
+**Left unread:** a non-mana splice cost ("Splice onto Arcane—Exile four cards from your graveyard",
+"—Sacrifice two Mountains") and "Splice onto instant or sorcery" (Splicer's Skill, Everdream).
+
+**The bot and the table** both carry `spliced` from the play to the action.
+
+**The gate caught a miss.** The first finisher run of this increment failed: `splice` is a new
+script field that no built-in deck plays, and the mechanic-coverage test requires an exemption naming
+the test that drives it. It now has one. The increment's own block had passed; the full suite had
+not been run before the gate, which is the gate's job, and it did it. Nothing was committed.
+
+Read whole now (19): Blessed Breath, Consuming Vortex, Dampen Thought, Desperate Ritual, Evermind,
+Glacial Ray, Goryo's Vengeance, Hideous Laughter, Into the Fray, Kodama's Might, Lifted by Clouds,
+Psychic Puppetry, Shifting Borders, Soulless Revival, Spiritual Visit, Strange Inversion, Through the
+Breach, Vital Surge, Wear Away. Compared before and after on the 109 legal cards that are Arcane or
+print splice: 19 gained, none lost.
+
+**Tests.** 6 engine tests:
+- The fixtures read whole, with the splice cost on the card.
+- Offered onto an Arcane spell with three lands, for {R}{1}{R} and two targets; not with two lands.
+- Cast spliced: 1 damage to the opponent, 2 to the Bear, the spliced card still in hand, three
+  lands tapped.
+- A mana spell spliced onto another: six red mana, and the second card still in hand.
+- Onto a spell that is not Arcane: not offered, and refused as not Arcane; the spell spliced onto
+  itself: refused.
+- The spell and its spliced card both aimed at the opponent: 3 damage.
+
+**Faults injected by hand:** 7, all caught, each restored from a snapshot.
+- Splice not read (5 tests).
+- The spliced effects not run (3 tests).
+- No splice row offered.
+- The splice costs not added.
+- The Arcane check removed.
+- The spell allowed to splice itself.
+- The spliced targets not their own instance.
+
+The scripts, compile, pin, automation, playout and mana tests: 7450 of 7450 pass (the finisher's gate, with D1484 and D1485 in). Test typecheck clean.
+Web: typecheck clean, 284 of 284 tests pass.
+
+Coverage: measured once for D1483 to D1485, one commit, under the D1485 entry.
+
+## D1484 — splice onto instant or sorcery
+
+"Splice onto instant or sorcery {2}{U}" (Everdream, Splicer's Skill, Fell Beast's Shriek): D1483's
+splice with a wider spell to go onto. `splice.onto` is now `'Arcane'` or `'instant-or-sorcery'`, and
+one helper (`spliceFits`) answers both the offer and the cast. A splice onto a spell that does not
+fit is refused in the card's own words ("not an instant or sorcery spell").
+
+Read whole now (2): Everdream, Splicer's Skill. Fell Beast's Shriek has another line that does not
+read ("Tap and goad the chosen creatures").
+
+**Tests.** 3 engine tests:
+- The fixture reads whole, onto instant or sorcery.
+- Onto an instant that is not Arcane: 2 damage and a card drawn, the spliced card still in hand.
+- Onto a creature spell: not offered, and refused as not an instant or sorcery spell.
+
+**Faults injected by hand:** 3, all caught, each restored from a snapshot.
+- The keyword not read (3 tests).
+- An instant not fitting.
+- A creature fitting.
+
+The scripts, compile, pin, automation, playout and mana tests: 7450 of 7450 pass (the finisher's gate). Test typecheck clean.
+
+Coverage: measured once for D1483 to D1485, one commit, under the D1485 entry.
+
+## D1485 — "draw an additional card"
+
+"At the beginning of your draw step, draw an additional card." (Avaricious Dragon, Grafted Skullcap,
+Overbeing of Myth), "draw two additional cards". "Each player's draw step, that player draws an
+additional card" (Howling Mine, Rites of Flourishing, Font of Mythos) already read through its own
+reader; the same words after "your draw step" did not, because the clause reader knew "draw a card"
+and not "draw an additional card".
+
+**The reading.** "Additional" says the draw is on top of the draw step's own, which it is by being a
+separate draw; the effect is the same draw. A clause that does not read is read again with "an
+additional card" as "a card" and "two additional cards" as "two cards".
+
+Read whole now (3): Avaricious Dragon, Grafted Skullcap, Overbeing of Myth. Compared before and after
+on the 4,621 legal cards that print "draw": 3 gained by this (and Everdream by D1484), none lost.
+
+**Tests.** 4 engine tests:
+- The fixtures read whole.
+- A Howling Mine fixture: the opponent draws two in their draw step while it is untapped.
+- Tapped, nobody gets a card.
+- "Draw two additional cards" in my own draw step: three in all.
+The Mine tests pin the reader that already worked beside the new one, as one family.
+
+**Faults injected by hand:** 2, both caught, each restored from a snapshot.
+- The second reading removed (2 tests).
+- "Two additional cards" read as one.
+
+The scripts, compile, pin, automation, playout and mana tests: 7450 of 7450 pass (the finisher's gate). Test typecheck clean.
+
+Coverage: 18,443 of 31,901 cards (+24 over D1482's 18,419), 42,081 of 59,871 lines (+34).
