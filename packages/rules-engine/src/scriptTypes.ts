@@ -2809,6 +2809,12 @@ export interface AbilityCost {
    */
   readonly sacrificeCount?: number;
   /**
+   * "Sacrifice X artifacts" (D1622): Chatterfang, Krav, Grim Hireling, Springjack Pasture, Ruthless
+   * Technomancer. As many of `sacrifice` as the X announced with the activation (`ActivateAction.x`),
+   * sent as `sacrifices`; the X is the ability's X, so "draw X cards" reads it. Zero is a legal X.
+   */
+  readonly sacrificeX?: true;
+  /**
    * The permanent `sacrifice` names is **exiled** rather than sacrificed (D1398): Food Chain's
    * "Exile a creature you control:", City of Shadows. Chosen exactly as a sacrifice is, from the
    * same options, but it does not die: no death trigger sees it and nothing that stops a sacrifice
@@ -3260,6 +3266,13 @@ export interface AbilityDef {
    * returns is a new object that may activate it again (CR 400.7).
    */
   readonly onceEver?: true;
+  /**
+   * Power-up (D1618): "Reduce the cost by its mana cost if it entered this turn." The permanent's
+   * printed mana cost comes off this ability's mana cost while `enteredTurn` is this turn: each
+   * coloured symbol off a matching symbol (or a hybrid one that has its colour), and what has no
+   * match off the generic part (CR 118.7d). See `reducedByManaCost`.
+   */
+  readonly powerUp?: true;
   /**
    * "Activate only during your turn / your upkeep / your turn, before attackers are declared."
    * — CR 602.5d, and **32 legal corpus cards across the three clauses** (18, 8 and 6), measured

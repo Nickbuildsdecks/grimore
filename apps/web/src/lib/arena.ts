@@ -158,9 +158,13 @@ export type Decision = NonNullable<LegalActions["mustDecide"]>
  */
 export function feedWords(
   cost: "sacrifice" | "returned" | "discarded", sacrificeKind?: LegalPlay["sacrificeKind"], words?: string,
-  pitchWords?: string, count = 1, chosen = 0,
+  pitchWords?: string, count = 1, chosen = 0, anyNumber = false,
 ): string {
   if (cost === "returned") return "tap an unblocked attacker to return to your hand"
+  // "Sacrifice X artifacts" (D1622): any number, and X is how many.
+  if (cost === "sacrifice" && anyNumber) {
+    return `tap any number of ${words !== undefined && words !== "" ? words : "creature"}s to sacrifice, then confirm (X is ${chosen})`
+  }
   // A counted sacrifice (D732): how many, in the cost's own words, and how many are picked.
   if (cost === "sacrifice" && count > 1) {
     return `tap ${count} ${words !== undefined && words !== "" ? words : "creature"}s to sacrifice (${chosen} of ${count} chosen)`
@@ -656,6 +660,11 @@ export function arenaReducer(mode: ArenaMode, event: ArenaEvent): ArenaResult {
         once there are as many as the cost asks for.
       */
       const count = mode.cost === "discarded" ? mode.play.discardCount ?? 1 : mode.play.sacrificeCount ?? 1
+      // "Sacrifice X artifacts" (D1622): each tap adds or takes back, and the confirm button sends it.
+      if (mode.cost === "sacrifice" && mode.play.sacrificeX === true) {
+        const fed = mode.fed ?? []
+        return { mode: { ...mode, fed: fed.includes(event.card) ? fed.filter((id) => id !== event.card) : [...fed, event.card] }, action: null }
+      }
       let many: readonly string[] | undefined
       // And a counted discard (D1330), "Discard two cards", collected the same way.
       if ((mode.cost === "sacrifice" || mode.cost === "discarded") && count > 1) {
@@ -811,6 +820,14 @@ export function arenaReducer(mode: ArenaMode, event: ArenaEvent): ArenaResult {
     }
 
     case "confirm": {
+      // "Sacrifice X artifacts" (D1622): what was tapped is the sacrifice, and how many is X.
+      if (mode.kind === "feeding" && mode.cost === "sacrifice" && mode.play.sacrificeX === true) {
+        const fed = mode.fed ?? []
+        if (targetsWanted(mode.play) === 0) {
+          return { mode: IDLE, action: playAction(mode.play, [], fed, fed.length) }
+        }
+        return { mode: { kind: "targeting", play: mode.play, chosen: [], sacrifice: fed, x: fed.length }, action: null }
+      }
       if (mode.kind === "payingX") {
         if (targetsWanted(mode.play) === 0) {
           return { mode: IDLE, action: playAction(mode.play, [], undefined, mode.chosen) }

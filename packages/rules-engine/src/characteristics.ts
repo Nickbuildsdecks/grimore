@@ -1951,6 +1951,12 @@ export interface ContinuousEffect {
    */
   readonly blockableOnlyByGranted?: readonly BlockerClause[];
   /**
+   * "~ can't be blocked by creatures with power 2 or less this turn" (D1619, Cavern Stomper): the
+   * printed ban on who may block it (`cantBeBlockedBy`, D498) given by an effect, added to the
+   * creature's own: a blocker answering any clause of either may not block.
+   */
+  readonly cantBeBlockedByGranted?: readonly BlockerClause[];
+  /**
    * "Creatures you control can boast twice during each of your turns rather than once" (D1563,
    * Birgi, God of Storytelling). Read by `usesLeftThisTurn` on a boast ability.
    */
@@ -4132,6 +4138,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
       const same = (a: BlockerClause, b: BlockerClause): boolean => JSON.stringify(a) === JSON.stringify(b);
       blocksOnly = blocksOnly === null ? granted : blocksOnly.filter((one) => granted.some((other) => same(one, other)));
     }
+    if (effect.cantBeBlockedByGranted !== undefined) cantBeBlockedBy = [...cantBeBlockedBy, ...effect.cantBeBlockedByGranted];
     if (effect.blockableOnlyByGranted !== undefined) {
       const granted = effect.blockableOnlyByGranted;
       const same = (a: BlockerClause, b: BlockerClause): boolean => JSON.stringify(a) === JSON.stringify(b);

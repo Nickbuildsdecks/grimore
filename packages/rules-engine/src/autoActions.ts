@@ -2396,9 +2396,10 @@ function activate(
     A counted sacrifice (D732): every one chosen by the player, all different, each one the cost
     can take, and exactly as many as it asks for. Sacrificed together with the rest of the cost.
   */
-  const sacrificeCount = ability.cost.sacrificeCount ?? 1;
+  // Or as many as the X announced (D1622): "Sacrifice X artifacts".
+  const sacrificeCount = ability.cost.sacrificeX === true ? action.x ?? 0 : ability.cost.sacrificeCount ?? 1;
   let sacrificedMany: readonly string[] = [];
-  if (ability.cost.sacrifice !== undefined && sacrificeCount > 1) {
+  if (ability.cost.sacrifice !== undefined && (sacrificeCount > 1 || ability.cost.sacrificeX === true)) {
     const options = sacrificeOptions(state, action.by, inst.id, ability.cost);
     const words = sacrificeWords(ability.cost);
     if (options.length < sacrificeCount) {
@@ -2406,6 +2407,9 @@ function activate(
     }
     const chosen = action.sacrifices ?? [];
     if (chosen.length !== sacrificeCount || new Set(chosen).size !== chosen.length) {
+      if (ability.cost.sacrificeX === true) {
+        throw new EngineError('RULE_NOT_APPLICABLE', `choose X different ${words}s to sacrifice, as many as the X announced`);
+      }
       throw new EngineError('RULE_NOT_APPLICABLE', `choose ${sacrificeCount} different ${words}s to sacrifice`);
     }
     if (chosen.some((id) => !options.includes(id))) {
@@ -2568,7 +2572,7 @@ function activate(
     with the rest. Absent on a cost with one, it is zero, as a spell's is.
   */
   // Or an X of counters removed (D1307), which is the ability's X as well.
-  const paysX = parseManaCost(manaText).x || ability.cost.removeXCounters !== undefined;
+  const paysX = parseManaCost(manaText).x || ability.cost.removeXCounters !== undefined || ability.cost.sacrificeX === true;
   if (action.x !== undefined && !paysX) {
     throw new EngineError('RULE_NOT_APPLICABLE', 'that ability has no X in its cost');
   }

@@ -238,9 +238,14 @@ export function ArenaBar({ view, mode, dispatch, onAct }: ArenaBarProps) {
           <span className="text-[var(--g-text-muted)]">
             {feedWords(
               mode.cost, mode.play.sacrificeKind, mode.play.sacrificeWords, mode.play.pitchWords,
-              mode.play.sacrificeCount, mode.fed?.length ?? 0,
+              mode.play.sacrificeCount, mode.fed?.length ?? 0, mode.play.sacrificeX === true,
             )}
           </span>
+          {mode.play.sacrificeX === true ? (
+            <Button size="sm" data-testid="confirm-sacrifices" onClick={() => dispatch({ kind: "confirm" })}>
+              Confirm
+            </Button>
+          ) : null}
           <Button size="sm" variant="ghost" className="ml-auto" data-testid="cancel-mode" onClick={() => dispatch({ kind: "cancel" })}>
             <X className="size-3.5" /> Cancel
           </Button>

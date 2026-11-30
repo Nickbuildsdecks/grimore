@@ -13015,6 +13015,8 @@ const KEYWORD_ABILITY_NAMES: readonly string[] = [
   // `Living weapon` and `For Mirrodin!` — the same mechanic under two older names — did not.
   'job select',
   'start your engines!', 'exhaust', 'harmonize', 'mobilize', 'warp',
+  // Power-up (D1618): the label is the restriction, as exhaust's is.
+  'power-up',
 ];
 
 /**
@@ -19405,6 +19407,22 @@ export function attachmentRider(text: string): { bonus: PumpOptions; harmful: bo
   if (/^can't attack or block,? and its activated abilities can't be activated$/i.test(rider)) {
     return { bonus: { cantAttack: true, cantBlock: true, cantActivate: true }, harmful: true };
   }
+  /*
+    "Enchanted creature has base power and toughness 0/2" (D1621): Illusory Wrappings, Reduce in
+    Stature, and Almost Perfect's 9/4 (with "and has indestructible", split off by the caller). The
+    creature's base set in layer 7b while attached. Harmful when it leaves a power of 1 or less: the
+    bot puts those on an opponent's creature.
+  */
+  // And with "loses all abilities and" first (D1623): Kasmina's Transmutation, Utter Insignificance.
+  const lostToBase = /^loses all abilities and has base power and toughness (\d+)\/(\d+)$/i.exec(rider);
+  if (lostToBase !== null) {
+    return { bonus: { losesAllAbilities: true, setPower: Number(lostToBase[1]), setToughness: Number(lostToBase[2]) }, harmful: true };
+  }
+  const basePT = /^has base power and toughness (\d+)\/(\d+)$/i.exec(rider);
+  if (basePT !== null) {
+    const power = Number(basePT[1]);
+    return { bonus: { setPower: power, setToughness: Number(basePT[2]) }, harmful: power <= 1 };
+  }
   // Demotion, Gelid Shackles (D1614): the block alone, with Arrest's lock.
   if (/^can't block,? and its activated abilities can't be activated$/i.test(rider)) {
     return { bonus: { cantBlock: true, cantActivate: true }, harmful: true };
@@ -25177,6 +25195,8 @@ type ReferentPronoun =
    */
   | 'its controller' | "that creature's controller" | "that permanent's controller"
   | "that land's controller" | "that spell's controller"
+  /** The owner of the object the earlier clause pointed at (D1624): "Its owner gains 4 life". */
+  | 'its owner'
   /** The controller of whatever targeted the watcher, on a targeted trigger (D1220). */
   | "that spell or ability's controller"
   // And the other permanent nouns (D1035), possessive and plain.
@@ -25196,6 +25216,12 @@ type ReferentKind = 'creature' | 'player' | 'permanent';
  * not the borrowed object.
  */
 type ReferentSupply = 'object' | 'controller'
+  /**
+   * The **owner** of the borrowed object (D1624): Path of Peace's "Destroy target creature. Its owner
+   * gains 4 life", Funeral Pyre's "Exile target card from a graveyard. Its owner creates …". A card's
+   * owner does not change with its zone, so it is read as the clause resolves.
+   */
+  | 'owner'
   /**
    * The target itself if it is a player, else its controller (D1058): "Blightning deals 3 damage to
    * target player or planeswalker. That player or that planeswalker's controller discards two cards."
@@ -25248,6 +25274,7 @@ readonly (readonly [ReferentPronoun, ReferentKind, ReferentSupply])[] = [
     exist and which one has no supply.
   */
   ['its controller', 'player', 'controller'],
+  ['its owner', 'player', 'owner'],
   /*
     And "that player" after a permanent aimed "… an opponent controls" (D781): Boseiju's "Destroy
     target artifact, enchantment, or nonbasic land an opponent controls. That player may search …".
@@ -25477,6 +25504,24 @@ function eventRelativeEffect(
     they pay {2}", Erosion's "destroy that land unless …". The trigger (D618) names no object but
     the host, so "that <noun>" is the enchanted one, and the sentence is read as if it said so.
   */
+  /*
+    **"Counter that spell or ability"** on the permanent's own targeted trigger (D1617): Glyph Keeper
+    and the Glasskites ("… for the first time each turn", which `triggerRestriction` has already
+    taken off), Frost Titan's "… unless its controller pays {2}", Reality Smasher's "… unless its
+    controller discards a card". The object is the one that targeted it (`c.answering`), as for
+    ward; the payment is ward's question (`wardAsks`).
+  */
+  const answered = /^counter that (?:spell or ability|spell|ability)(?: unless its controller (?:pays ((?:\{[^}]+\})+)|(discards a card)))?$/i.exec(text);
+  if (answered !== null && events.length > 0 && events.every((one) => one.kind === 'targeted'
+    && ((one as { readonly who?: string }).who ?? 'self') === 'self')) {
+    const cost = answered[1];
+    const discard = answered[2] !== undefined;
+    return {
+      effect: (c) => (c.answering === undefined ? c.state
+        : cost === undefined && !discard ? counterSpell(c.state, c.answering)
+        : wardAsks(c, cost ?? '', nameOfCard(c.state, c.source), 0, discard ? 1 : 0)),
+    };
+  }
   const hostNoun = /\bthat (creature|land|artifact|enchantment|permanent)\b/gi;
   if (events.length > 0 && hostNoun.test(text) && events.every((one) => one.kind === 'step'
     && (one as { readonly of?: string }).of === 'enchanted-controller')) {
@@ -29201,22 +29246,28 @@ function damageEffect(clause: string, name: string): ReadEffect | null {
     "Distribute four +1/+1 counters among any number of target creatures" (D1416, Blessings of
     Nature, Ajani's Presence): D749's division with counters for damage. Each target gets at least
     one; the targets are the caster's to help, so the bot divides among its own creatures.
+
+    And the other power/toughness counters (D1616): Splendid Agony's "Distribute two -1/-1 counters
+    among one or two target creatures", Contagion's -2/-1. Not the caster's to help: the bot aims
+    those at its opponents' creatures.
   */
-  const counterSpread = /^distribute (\w+) \+1\/\+1 counters among (any number of|[a-z, ]+?) (target .+?)$/i.exec(clause.trim().replace(/\.\s*$/, ''));
+  const counterSpread = /^distribute (\w+) ([+-]\d+\/[+-]\d+) counters among (any number of|[a-z, ]+?) (target .+?)$/i.exec(clause.trim().replace(/\.\s*$/, ''));
   if (counterSpread !== null) {
     const amount = countFrom(counterSpread[1]!);
+    const kind = counterSpread[2]!;
+    const helps = !kind.includes('-');
     if (amount !== null && amount >= 2) {
       let count: number | null = amount;
-      if (!/^any number of$/i.test(counterSpread[2]!)) {
-        const counts = counterSpread[2]!.split(/\s*(?:,|\bor\b)\s*/).map((word) => word.trim()).filter((word) => word !== '').map((word) => countFrom(word));
+      if (!/^any number of$/i.test(counterSpread[3]!)) {
+        const counts = counterSpread[3]!.split(/\s*(?:,|\bor\b)\s*/).map((word) => word.trim()).filter((word) => word !== '').map((word) => countFrom(word));
         count = counts.length === 0 || counts.some((n) => n === null) ? null : Math.max(...(counts as number[]));
       }
-      const spec = targetSpecFrom(counterSpread[3]!.replace(/\bcreatures\b/i, 'creature'), true);
+      const spec = targetSpecFrom(counterSpread[4]!.replace(/\bcreatures\b/i, 'creature'), helps);
       if (count !== null && count >= 2 && spec !== null && spec.kind === 'creature') {
         return {
-          targets: [{ ...spec, count: Math.min(count, amount), optional: true, divided: amount, friendly: true, ...(/^any number of$/i.test(counterSpread[2]!) ? { botTakes: 1 } : {}) }],
+          targets: [{ ...spec, count: Math.min(count, amount), optional: true, divided: amount, friendly: helps, ...(/^any number of$/i.test(counterSpread[3]!) ? { botTakes: 1 } : {}) }],
           effect: (c) => dividedAmong(c).reduce(
-            (state, { target, amount: n }) => (target.kind === 'card' ? addCounters(state, target.id, '+1/+1', n) : state),
+            (state, { target, amount: n }) => (target.kind === 'card' ? addCounters(state, target.id, kind, n) : state),
             c.state,
           ),
         };
@@ -32672,6 +32723,25 @@ function readEffect(
       };
     }
   }
+  /*
+    And who may not block it (D1619): Cavern Stomper's "{2}{G}: ~ can't be blocked by creatures with
+    power 2 or less this turn", Ghirapur Guide's "target creature you control …", Tower of Coireall's
+    "… by Walls this turn". D498's ban (`cantBeBlockedBy`) until end of turn
+    (`ContinuousEffect.cantBeBlockedByGranted`).
+  */
+  const bannedBlockers = new RegExp(`^(${TARGET_QUANTIFIER_PREFIX}?target [^.]+?|${selfRef(name)}) can't be blocked by (.+?) this turn\\.?$`, 'i').exec(clause.trim());
+  if (bannedBlockers !== null && name !== '') {
+    const clauses = blockerFilter(bannedBlockers[2]!.toLowerCase());
+    const aimed = /\btarget\b/i.test(bannedBlockers[1]!);
+    const spec = aimed ? targetSpecFrom(bannedBlockers[1]!, true) : null;
+    if (clauses !== null && (!aimed || (spec !== null && spec.kind === 'creature'))) {
+      const options: PumpOptions = { cantBeBlockedByGranted: clauses };
+      return {
+        ...(spec === null ? {} : { targets: [{ ...spec, helpsInCombat: true }] }),
+        effect: (c) => pump(c.state, spec === null ? [c.source] : cardTargets(c), c.source, c.controller, options),
+      };
+    }
+  }
   const ownMeasure = new RegExp(`^((?:${selfRef(name)}) gets .+?),\\s*where X is its (power|toughness)\\.?$`, 'i').exec(clause.trim());
   if (ownMeasure !== null && name !== '') {
     const named = readEffectCore(`${ownMeasure[1]!}, where X is ${name}'s ${ownMeasure[2]!.toLowerCase()}`, name, where);
@@ -35539,6 +35609,9 @@ function clausesOf(line: string): readonly string[] {
     .replace(/\bchoose an exiled card an opponent owns with an? ([a-z]+) counter on it\.\s+You may play it this turn without paying its mana cost(?=\.|$)/gi, 'you may play an exiled card an opponent owns with a $1 counter on it this turn without paying its mana cost')
     // Subtlety (D1546): the target and where its owner puts it are one clause. See `spellToLibrary`.
     .replace(/\bchoose (up to one )?(target [^.]+? spell)\.\s+Its owner puts it on the top or bottom of their library(?=\.|$)/gi, 'put $1$2 on the top or bottom of its owner\'s library')
+    // "They each get +2/+2" (D1625, Join Forces, Fancy Footwork, Synchronized Strike) and Hope and Glory's
+    // "Each of them gets": D1223's plural referent "They get", after a clause aiming at target creatures.
+    .replace(/(\btarget creatures\b[^.]*\.\s+)(?:They each get|Each of them gets)\b/g, '$1They get')
     // And "Its owner shuffles it into their library" (D1587, Deglamer): the reading "target …'s owner shuffles it" has.
     .replace(/\bchoose (target [^.]+?)\.\s+Its owner shuffles it into their library(?=\.|$)/gi, '$1\'s owner shuffles it into their library')
     // And a permanent, or a spell or permanent (D1582, Aether Gust). See `permanentToLibrary`.
@@ -39166,6 +39239,8 @@ function composeEffectsAsPrinted(
     const offered = aimed === null ? [] : REFERENT_PRONOUNS.filter(
       ([, kind, supply]) => (supply === 'controller'
         ? CONTROLLABLE_KINDS.has(aimed.kind)
+        : supply === 'owner'
+          ? !aimed.kind.includes('player') && aimed.kind !== 'ability' && aimed.kind !== 'spell-or-ability'
         : supply === 'player-or-controller'
           ? aimed.kind === 'player-or-planeswalker'
           : kind === aimed.kind),
@@ -39175,6 +39250,12 @@ function composeEffectsAsPrinted(
         clause, pronoun, kind,
         supply === 'object'
           ? (c) => c.targets[0] ?? null
+          : supply === 'owner'
+          ? (c) => {
+            const aimedAt = c.targets[0];
+            const owner = aimedAt?.kind === 'card' ? c.state.instances[aimedAt.id]?.owner : undefined;
+            return owner === undefined ? null : { kind: 'player', seat: owner };
+          }
           /*
             The controller of the borrowed object, taken from `EffectContext.referentSeat` — which
             `composeEffects` computes **before any part runs**, because the printed sentence destroys
@@ -39198,6 +39279,8 @@ function composeEffectsAsPrinted(
           : supply === 'player-or-controller' ? ['target-or-its-controller' as const] : []),
       );
       if (one === null) continue;
+      // A question asked of the owner would be asked of nobody (`decisionPlan` has no "owner"): refused.
+      if (supply === 'owner' && (one.decisions ?? []).length > 0) continue;
       borrowed = one;
       // A possessive borrow has nothing to say about the earlier spec's kind — the licence below
       // checks kinds, and `aimed.kind` was already checked against `CONTROLLABLE_KINDS` above.
@@ -40178,6 +40261,18 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
       }],
     };
   }
+  /*
+    Power-up (D1618): "Power-up — <cost>: <effect>", activated only once (exhaust's `onceEver`), its
+    cost reduced by the permanent's mana cost if it entered this turn (`AbilityDef.powerUp`, paid in
+    `abilityManaText`). The reminder text is gone by now.
+  */
+  const powerUp = /^power-up\s*[\u2014\u2013]\s*(.+)$/i.exec(text);
+  if (powerUp !== null) {
+    const inner = abilityFromLine(powerUp[1]!, name);
+    const abilities = inner?.abilities ?? [];
+    if (inner === null || abilities.length !== 1 || abilities[0]!.cost.mana === undefined) return null;
+    return { ...inner, abilities: [{ ...abilities[0]!, onceEver: true, powerUp: true, description: text }] };
+  }
   const exhaust = /^exhaust\s*[\u2014\u2013]\s*(.+)$/i.exec(text);
   if (exhaust !== null) {
     const inner = abilityFromLine(exhaust[1]!, name);
@@ -40302,7 +40397,8 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
   if (split === null) return null;
   // An X in an activated ability is the one its own cost pays, or none (D1055). See `xPayable`.
   // Or removes X counters (D1307): Brain in a Jar's "Remove X charge counters from ~: Scry X".
-  const paysX = /\{X\}/i.test(split[1]!) || /\bRemove X \S+ counters from\b/i.test(split[1]!);
+  // Or sacrifices X (D1622): Krav's "Sacrifice X creatures: Target player draws X cards".
+  const paysX = /\{X\}/i.test(split[1]!) || /\bRemove X \S+ counters from\b/i.test(split[1]!) || /\bSacrifice X\b/.test(split[1]!);
   if (xPayable !== paysX) {
     const was = xPayable;
     xPayable = paysX;
@@ -40436,6 +40532,7 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
   let sacrificedSubtype: string | null = null;
   let sacrificedColours: readonly Color[] | null = null;
   let sacrificeCount = 1;
+  let sacrificedX = false;
   const mana: string[] = [];
   const self = selfRef(name);
   /*
@@ -40669,6 +40766,19 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
       continue;
     }
     /*
+      "Sacrifice X artifacts" (D1622): the counted kinds, as many as the X announced
+      (`AbilityCost.sacrificeX`).
+    */
+    const xSacrifice = /^Sacrifice X (.+)$/.exec(component);
+    const xCounted = xSacrifice === null ? null : countedSacrifice(`Sacrifice two ${xSacrifice[1]!}`);
+    if (xCounted !== null) {
+      if (sacrifices !== null) return null;
+      sacrifices = xCounted.kind;
+      sacrificedX = true;
+      if (xCounted.subtype !== undefined) sacrificedSubtype = xCounted.subtype;
+      continue;
+    }
+    /*
       A colour, or two (D1343): "Sacrifice a white creature", "… a red or white creature" (D686's
       \`sacrificeColours\`, Natural Order's, on an ability's cost). And three narrower kinds: a
       nontoken creature, a nontoken artifact, a noncreature artifact.
@@ -40848,6 +40958,7 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     ...(sacrificedSubtype === null ? {} : { sacrificeSubtypes: [sacrificedSubtype] }),
     ...(sacrificedColours === null ? {} : { sacrificeColours: sacrificedColours }),
     ...(sacrificeCount === 1 ? {} : { sacrificeCount }),
+    ...(sacrificedX ? { sacrificeX: true as const } : {}),
     ...(removes === null ? {} : { removeCounter: removes }),
     ...(removesX === null ? {} : { removeXCounters: removesX }),
     ...(puts === null ? {} : { putCounter: puts }),

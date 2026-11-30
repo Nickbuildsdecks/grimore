@@ -378,6 +378,24 @@ describe("paying for an ability by sacrificing something", () => {
     expect(result.action).toEqual({ type: "auto:activate", card: "c1", abilityIndex: 0, sacrifices: ["b", "c"] })
   })
 
+  it("collects any number for \"Sacrifice X\", and the confirm sends them with X as their count (D1622)", () => {
+    const krav = outlet({ sacrificeOptions: ["a", "b", "c"], sacrificeX: true, xMax: 3, sacrificeWords: "creature" })
+    let mode = arenaReducer(IDLE, { kind: "choosePlay", play: krav }).mode
+    expect(mode.kind).toBe("feeding")
+    let result = arenaReducer(mode, { kind: "feed", card: "a" })
+    expect(result.action).toBeNull()
+    mode = arenaReducer(result.mode, { kind: "feed", card: "c" }).mode
+    mode = arenaReducer(mode, { kind: "feed", card: "a" }).mode
+    mode = arenaReducer(mode, { kind: "feed", card: "b" }).mode
+    expect(mode.kind === "feeding" ? mode.fed : undefined).toEqual(["c", "b"])
+    expect(feedWords("sacrifice", undefined, "creature", undefined, 1, 2, true)).toBe("tap any number of creatures to sacrifice, then confirm (X is 2)")
+    result = arenaReducer(mode, { kind: "confirm" })
+    expect(result.action).toEqual({ type: "auto:activate", card: "c1", abilityIndex: 0, sacrifices: ["c", "b"], x: 2 })
+    // None is an X of zero.
+    const none = arenaReducer(arenaReducer(IDLE, { kind: "choosePlay", play: krav }).mode, { kind: "confirm" })
+    expect(none.action).toEqual({ type: "auto:activate", card: "c1", abilityIndex: 0, sacrifices: [], x: 0 })
+  })
+
   it("collects a counted discard the same way, and sends it as discards (D1330)", () => {
     const steed = outlet({ sacrificeOptions: [], discardOptions: ["a", "b", "c"], discardCount: 2 })
     let mode = arenaReducer(IDLE, { kind: "choosePlay", play: steed }).mode

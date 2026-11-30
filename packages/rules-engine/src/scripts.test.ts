@@ -85,7 +85,7 @@ import { draw as drawCards } from './effects.js';
 import { REGENERATION, cantLoseTheGame, emblemsOf, temptWithRing, becomeCopyOf, bounceToHand, copySpellOnStack, createToken, exileCard, dealDamage, equipTo, gainLife, grantExtraTurns, lifeLocked, loseLife, moveToHand, poolOf, preparedCopyOf, putOnTopOfLibrary, sacrifice, spellLeavesStack, flipPermanent, untapPermanent } from './effects.js';
 import { hasAnyLegalTargets, modeCombinations, preferredOption, settle as engineSettle } from './automation.js';
 import { attackTaxCostFor, attackTaxFor, costChangeFor, turnUpCostOf, tapManaEchoes, tapManaExtras } from './legalActions.js';
-import { canAfford, reducedCostText, solveTap } from './mana.js';
+import { canAfford, reducedByManaCost, reducedCostText, solveTap } from './mana.js';
 import { ringBearerOf, ringLevel, colourIdentity, commanderIdentity, grantedAbilitiesOn, grantedTriggersOn, hasSubtype, playerProtected } from './characteristics.js';
 import { opponentLandColours, ownLandTypes, legendaryColours } from './fromCardData.js';
 import { scriptForCard, unreadLines } from './derive.js';
@@ -21934,7 +21934,8 @@ describe('a counted sacrifice: "Sacrifice two creatures", and Bolas\'s Citadel\'
       'Sacrifice two Elves: Draw a card.',
       'Sacrifice two other artifacts and/or creatures: Draw a card.',
     ]) expect(reads(text), text).toMatchObject({ ok: true, unread: [] });
-    for (const text of ['Sacrifice X creatures: Draw a card.', 'Sacrifice two other lands: Draw a card.']) {
+    // "Sacrifice X creatures" was the first of these until D1622 read it, with X the count.
+    for (const text of ['Sacrifice any number of creatures: Draw a card.', 'Sacrifice two other lands: Draw a card.']) {
       const read = reads(text);
       expect(read.ok && read.unread.length, text).toBe(1);
     }
@@ -64376,6 +64377,369 @@ describe('"When enchanted creature dies, return that card to its owner\'s hand" 
     expect(s.instances[bear]!.zoneSeat).toBe(1);
     expect(namesIn(s, 0, 'graveyard')).toContain('Test Vigor');
     expect(namesIn(s, 0, 'hand')).not.toContain('Test Vigor');
+  });
+});
+
+describe('"Distribute two -1/-1 counters among one or two target creatures" (D1616)', () => {
+  const AGONY = { name: 'Test Agony', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: 'Distribute two -1/-1 counters among one or two target creatures.' };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: '', power: '2', toughness: '2' };
+  const ROWS = [AGONY, BEAR];
+  const deck = customDeck({ id: 'd1616', name: 'Agony', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 52 }], data: ROWS as never[] });
+  const table = (mine: string[]) => advanceTo(arena({ decks: { 0: 'd1616', 1: 'd1616' }, deckSpecs: { d1616: deck.deck }, hands: { 0: ['Test Agony'] }, battlefield: { 0: mine, 1: ['Test Bear', 'Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const theirs = (s: GameState) => Object.values(s.instances).filter((i) => i.zone === 'battlefield' && i.zoneSeat === 1 && s.cardDefs[i.defKey]?.name === 'Test Bear').map((i) => i.id);
+
+  it('reads whole, as a divided target the bot does not help', () => {
+    expect(deck.unknown).toEqual([]);
+    const read = compileCard(AGONY as never);
+    expect(read).toMatchObject({ ok: true, unread: [] });
+    const spec = read.ok ? read.script?.targets?.[0] : undefined;
+    expect(spec).toMatchObject({ divided: 2, count: 2 });
+    expect(spec?.friendly).toBe(false);
+  });
+
+  it('one counter on each Bear makes two 1/1s; both on one kills it', () => {
+    let s = table([]);
+    const [a, b] = theirs(s);
+    const split = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Agony'),
+      targets: [{ kind: 'card', id: a! }, { kind: 'card', id: b! }], division: [1, 1] } as Action)), 20);
+    expect(split.instances[a!]!.counters['-1/-1']).toBe(1);
+    expect(characteristicsOf(split, split.instances[b!]!).power).toBe(1);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Agony'),
+      targets: [{ kind: 'card', id: a! }], division: [2] } as Action)), 20);
+    expect(s.instances[a!]!.zone).toBe('graveyard');
+  });
+
+  it('the bot aims it at its opponent\'s creatures, not its own', () => {
+    const s = table(['Test Bear']);
+    const only = { ...s, zones: { ...s.zones, [zoneKey(0 as SeatIndex, 'hand')]: [find(s, 0, 'hand', 'Test Agony')] } };
+    const action = botAction(only, 0) as unknown as { type: string; targets?: Target[] };
+    expect(action.type).toBe('auto:cast');
+    for (const t of action.targets ?? []) expect(t.kind === 'card' && only.instances[t.id]!.zoneSeat).toBe(1);
+  });
+});
+
+describe('"Whenever ~ becomes the target of a spell or ability, counter that spell or ability" (D1617)', () => {
+  const C = (name: string, text: string, pt = '2/2') => ({ name, type_line: 'Creature — Golem', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: text, power: pt[0], toughness: pt[2] });
+  const KEEPER = C('Test Keeper', 'Flying\nWhenever Test Keeper becomes the target of a spell or ability for the first time each turn, counter that spell or ability.');
+  const TITAN = C('Test Titan', 'Whenever Test Titan becomes the target of a spell or ability an opponent controls, counter that spell or ability unless its controller pays {2}.', '6/6');
+  const KIRA = C('Test Kira', 'Creatures you control have "Whenever this creature becomes the target of a spell or ability for the first time each turn, counter that spell or ability."');
+  const BEAR = C('Test Bear', '');
+  const SHOCK = { name: 'Test Shock', type_line: 'Instant', mana_cost: '{R}', cmc: 1, colors: ['R'], layout: 'normal', oracle_text: 'Test Shock deals 2 damage to any target.' };
+  const ROWS = [KEEPER, TITAN, KIRA, BEAR, SHOCK];
+  const deck = customDeck({ id: 'd1617', name: 'Glyphs', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 45 }], data: ROWS as never[] });
+  const settle = (s: GameState) => { let t = drain(s, 30); for (let i = 0; i < 6 && t.stackOrder.length > 0 && t.pendingPayment == null; i++) t = drain(passBoth(t), 30); return t; };
+  // Seat 0's permanent; seat 1 holds Shocks and Mountains, and casts in seat 0's main phase.
+  const table = (mine: string[], shocks: number, mountains: number) => advanceTo(arena({
+    decks: { 0: 'd1617', 1: 'd1617' }, deckSpecs: { d1617: deck.deck },
+    hands: { 1: Array(shocks).fill('Test Shock') }, battlefield: { 0: mine, 1: Array(mountains).fill('Mountain') }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const shockAt = (s: GameState, id: string) => {
+    const passed = apply(s, { type: 'auto:pass', by: 0 });
+    return settle(apply(passed, { type: 'auto:cast', by: 1, card: find(passed, 1, 'hand', 'Test Shock'), targets: [{ kind: 'card', id }] } as Action));
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [KEEPER, TITAN, KIRA]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Keeper counters the first spell aimed at it in a turn, not the second', () => {
+    let s = table(['Test Keeper'], 2, 2);
+    const keeper = find(s, 0, 'battlefield', 'Test Keeper');
+    s = shockAt(s, keeper);
+    expect(s.instances[keeper]!.zone).toBe('battlefield');
+    expect(s.instances[keeper]!.damage ?? 0).toBe(0);
+    expect(namesIn(s, 1, 'graveyard')).toContain('Test Shock');
+    s = shockAt(s, keeper);
+    expect(s.instances[keeper]!.zone).toBe('graveyard');
+  });
+
+  it('Kira gives it to each creature its controller controls', () => {
+    let t = table(['Test Kira', 'Test Bear'], 1, 1);
+    const bear = find(t, 0, 'battlefield', 'Test Bear');
+    t = shockAt(t, bear);
+    expect(t.instances[bear]!.zone).toBe('battlefield');
+  });
+
+  it('the Titan: its controller asked to pay {2}; unpaid, the spell is countered; paid, it resolves', () => {
+    let s = table(['Test Titan'], 1, 3);
+    const titan = find(s, 0, 'battlefield', 'Test Titan');
+    s = shockAt(s, titan);
+    expect(s.pendingPayment).toMatchObject({ seat: 1, cost: '{2}' });
+    const unpaid = settle(drain(apply(s, { type: 'auto:pay', by: 1, pay: false } as Action)));
+    expect(unpaid.instances[titan]!.damage ?? 0).toBe(0);
+    const paid = settle(drain(apply(s, { type: 'auto:pay', by: 1, pay: true } as Action)));
+    expect(paid.instances[titan]!.damage).toBe(2);
+  });
+
+  it('the Titan does not answer its own controller\'s spell', () => {
+    const read = compileCard(TITAN as never);
+    expect(read.ok && read.script?.triggers?.[0]?.on).toMatchObject({ kind: 'targeted', by: 'opponent' });
+  });
+});
+
+describe('Power-up: once only, cheaper by its mana cost the turn it entered (D1618)', () => {
+  const BRAWLER = { name: 'Test Brawler', type_line: 'Creature — Human Hero', mana_cost: '{1}{W}', cmc: 2, colors: ['W'], layout: 'normal', power: '2', toughness: '2',
+    oracle_text: 'Power-up — {4}{W}: Put two +1/+1 counters on this creature. (Activate each power-up ability only once. Reduce the cost by its mana cost if it entered this turn.)' };
+  const ROWS = [BRAWLER];
+  const deck = customDeck({ id: 'd1618', name: 'Power-up', entries: [{ name: 'Test Brawler', count: 4 }, { name: 'Plains', count: 56 }], data: ROWS as never[] });
+  const table = (plains: number, enteredNow: boolean) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1618', 1: 'd1618' }, deckSpecs: { d1618: deck.deck }, battlefield: { 0: ['Test Brawler', ...Array(plains).fill('Plains')], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const brawler = find(s, 0, 'battlefield', 'Test Brawler');
+    s = { ...s, instances: { ...s.instances, [brawler]: { ...s.instances[brawler]!, enteredTurn: enteredNow ? s.turn : s.turn - 1, summoningSick: false } as never } };
+    return { s, brawler };
+  };
+  const up = (brawler: string) => ({ type: 'auto:activate', by: 0, card: brawler, abilityIndex: 0 }) as Action;
+
+  it('reads whole, once only and with the reduction', () => {
+    expect(deck.unknown).toEqual([]);
+    const read = compileCard(BRAWLER as never);
+    expect(read).toMatchObject({ ok: true, unread: [] });
+    expect(read.ok && read.script?.abilities?.[0]).toMatchObject({ onceEver: true, powerUp: true });
+  });
+
+  it('the turn it entered it costs {3}: three Plains do, two do not', () => {
+    const three = table(3, true);
+    expect(refusal(three.s, up(three.brawler))).toBeNull();
+    const done = drain(passBoth(apply(three.s, up(three.brawler))), 20);
+    expect(done.instances[three.brawler]!.counters['+1/+1']).toBe(2);
+    const two = table(2, true);
+    expect(refusal(two.s, up(two.brawler))).not.toBeNull();
+  });
+
+  it('a later turn it costs {4}{W}: four Plains do not, five do', () => {
+    const four = table(4, false);
+    expect(refusal(four.s, up(four.brawler))).not.toBeNull();
+    const five = table(5, false);
+    expect(refusal(five.s, up(five.brawler))).toBeNull();
+  });
+
+  it('only once, with mana to spare', () => {
+    const { s, brawler } = table(10, false);
+    const once = drain(passBoth(apply(s, up(brawler))), 20);
+    expect(once.instances[brawler]!.counters['+1/+1']).toBe(2);
+    expect(refusal(once, up(brawler))).not.toBeNull();
+  });
+
+  it('the reduction itself: coloured symbols first, the rest off generic (CR 118.7d)', () => {
+    expect(reducedByManaCost('{4}{W}', '{1}{W}')).toBe('{3}');
+    expect(reducedByManaCost('{5}{R/G}{R/G}', '{3}{R}{G}')).toBe('{2}');
+    expect(reducedByManaCost('{6}', '{2}{U}')).toBe('{3}');
+    expect(reducedByManaCost('{W}{U}{B}{R}{G}', '{2}{W}{U}')).toBe('{B}{R}{G}');
+    expect(reducedByManaCost('{2}', '{5}')).toBe('{0}');
+    // A hybrid symbol of the creature's cost comes off a symbol of either of its colours.
+    expect(reducedByManaCost('{4}{G}', '{1}{G/U}')).toBe('{3}');
+  });
+});
+
+describe('"~ can\'t be blocked by creatures with power 2 or less this turn" (D1619)', () => {
+  const C = (name: string, text: string, pt: string) => ({ name, type_line: 'Creature — Giant', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: text, power: pt[0], toughness: pt[2] });
+  const STOMPER = C('Test Stomper', '{2}{G}: Test Stomper can\'t be blocked by creatures with power 2 or less this turn.', '3/3');
+  const BEAR = C('Test Bear', '', '2/2');
+  const OGRE = C('Test Ogre', '', '3/3');
+  const ROWS = [STOMPER, BEAR, OGRE];
+  const deck = customDeck({ id: 'd1619', name: 'Stomper', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 51 }], data: ROWS as never[] });
+  const table = (activate: boolean) => {
+    let s = arena({ decks: { 0: 'd1619', 1: 'd1619' }, deckSpecs: { d1619: deck.deck }, battlefield: { 0: ['Test Stomper', 'Forest', 'Forest', 'Forest'], 1: ['Test Bear', 'Test Ogre'] }, turn: 3, firstSeat: 0 });
+    s = { ...s, instances: Object.fromEntries(Object.entries(s.instances).map(([id, inst]) => [id, { ...inst, enteredTurn: 0, summoningSick: false }])) as never };
+    s = advanceTo(s, 'precombat-main');
+    const stomper = find(s, 0, 'battlefield', 'Test Stomper');
+    if (activate) s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: stomper, abilityIndex: 0 } as Action)), 20);
+    s = advanceTo(s, 'declare-attackers');
+    s = passBoth(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: stomper, defender: 1 }] }));
+    return { s, stomper };
+  };
+  const block = (s: GameState, blocker: string, attacker: string) => ({ type: 'auto:block', by: 1, blocks: [{ blocker, attacker }] }) as unknown as Action;
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(STOMPER as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('activated: the 2/2 may not block it, the 3/3 may', () => {
+    const { s, stomper } = table(true);
+    expect(refusal(s, block(s, find(s, 1, 'battlefield', 'Test Bear'), stomper))).not.toBeNull();
+    expect(refusal(s, block(s, find(s, 1, 'battlefield', 'Test Ogre'), stomper))).toBeNull();
+  });
+
+  it('not activated: the 2/2 may block it', () => {
+    const { s, stomper } = table(false);
+    expect(refusal(s, block(s, find(s, 1, 'battlefield', 'Test Bear'), stomper))).toBeNull();
+  });
+});
+
+describe('"Enchanted creature has base power and toughness 0/2" (D1621)', () => {
+  const WRAP = { name: 'Test Wrap', type_line: 'Enchantment — Aura', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: 'Enchant creature\nEnchanted creature has base power and toughness 0/2.' };
+  const OGRE = { name: 'Test Ogre', type_line: 'Creature — Ogre', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: '', power: '5', toughness: '5' };
+  const GROWTH = { name: 'Test Growth', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: 'Target creature gets +3/+3 until end of turn.' };
+  const ROWS = [WRAP, OGRE, GROWTH];
+  const deck = customDeck({ id: 'd1621', name: 'Wraps', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 51 }], data: ROWS as never[] });
+  const settle = (s: GameState) => { let t = drain(s, 30); for (let i = 0; i < 6 && t.stackOrder.length > 0; i++) t = drain(passBoth(t), 30); return t; };
+  const pt = (s: GameState, id: string) => { const c = characteristicsOf(s, s.instances[id]!); return `${c.power}/${c.toughness}`; };
+
+  it('reads whole, and the bot aims it at an opponent\'s creature', () => {
+    expect(deck.unknown).toEqual([]);
+    const read = compileCard(WRAP as never);
+    expect(read).toMatchObject({ ok: true, unread: [] });
+    // A 0/2 body is removal: the Aura is marked so, and its target is not a friendly one.
+    expect(read.ok && read.script?.removesACreature).toBe(true);
+    const s = advanceTo(arena({ decks: { 0: 'd1621', 1: 'd1621' }, deckSpecs: { d1621: deck.deck }, hands: { 0: ['Test Wrap'] }, battlefield: { 0: ['Test Ogre'], 1: ['Test Ogre'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const only = { ...s, zones: { ...s.zones, [zoneKey(0 as SeatIndex, 'hand')]: [find(s, 0, 'hand', 'Test Wrap')] } };
+    const action = botAction(only, 0) as unknown as { type: string; targets?: Target[] };
+    expect(action.type).toBe('auto:cast');
+    expect(action.targets?.[0]).toEqual({ kind: 'card', id: find(only, 1, 'battlefield', 'Test Ogre') });
+  });
+
+  it('the 5/5 is a 0/2 while enchanted; a +3/+3 and a counter apply on top (layer 7c after 7b)', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1621', 1: 'd1621' }, deckSpecs: { d1621: deck.deck }, hands: { 0: ['Test Wrap', 'Test Growth'] }, battlefield: { 0: [], 1: ['Test Ogre'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const ogre = find(s, 1, 'battlefield', 'Test Ogre');
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Wrap'), targets: [{ kind: 'card', id: ogre }] } as Action));
+    expect(pt(s, ogre)).toBe('0/2');
+    s = { ...s, instances: { ...s.instances, [ogre]: { ...s.instances[ogre]!, counters: { '+1/+1': 1 } } as never } };
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Growth'), targets: [{ kind: 'card', id: ogre }] } as Action));
+    expect(pt(s, ogre)).toBe('4/6');
+  });
+});
+
+describe('"Sacrifice X creatures" as a cost: X is how many (D1622)', () => {
+  const ALTAR = { name: 'Test Altar', type_line: 'Artifact', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: '{1}, Sacrifice X creatures: You gain X life. Draw X cards.' };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: '', power: '2', toughness: '2' };
+  const ROWS = [ALTAR, BEAR];
+  const deck = customDeck({ id: 'd1622', name: 'Altar', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 52 }], data: ROWS as never[] });
+  const table = () => advanceTo(arena({ decks: { 0: 'd1622', 1: 'd1622' }, deckSpecs: { d1622: deck.deck }, battlefield: { 0: ['Test Altar', 'Test Bear', 'Test Bear', 'Test Bear', 'Swamp'], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const bears = (s: GameState) => Object.values(s.instances).filter((i) => i.zone === 'battlefield' && s.cardDefs[i.defKey]?.name === 'Test Bear').map((i) => i.id);
+  const activate = (s: GameState, x: number, sacrifices: string[]) => ({ type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Altar'), abilityIndex: 0, x, sacrifices }) as unknown as Action;
+
+  it('reads whole, with the X sacrifice on the cost', () => {
+    expect(deck.unknown).toEqual([]);
+    const read = compileCard(ALTAR as never);
+    expect(read).toMatchObject({ ok: true, unread: [] });
+    expect(read.ok && read.script?.abilities?.[0]?.cost).toMatchObject({ sacrifice: 'creature', sacrificeX: true });
+  });
+
+  it('offered with X up to the creatures there are, as any number of sacrifices', () => {
+    const s = table();
+    const play = legalActions(s, 0).plays.find((p) => p.kind === 'activate' && p.card === find(s, 0, 'battlefield', 'Test Altar'));
+    expect(play).toMatchObject({ sacrificeX: true, xMax: 3 });
+  });
+
+  it('X of 2: two Bears sacrificed, 2 life and 2 cards', () => {
+    const s = table();
+    const [a, b] = bears(s);
+    const hand = ids(s, 0, 'hand').length;
+    const done = drain(passBoth(apply(s, activate(s, 2, [a!, b!]))), 20);
+    expect(done.instances[a!]!.zone).toBe('graveyard');
+    expect(done.instances[b!]!.zone).toBe('graveyard');
+    expect(done.seats[0]!.life).toBe(s.seats[0]!.life + 2);
+    expect(ids(done, 0, 'hand').length).toBe(hand + 2);
+  });
+
+  it('the count must match X, and each must be a creature', () => {
+    const s = table();
+    const [a] = bears(s);
+    expect(refusal(s, activate(s, 2, [a!]))).not.toBeNull();
+    expect(refusal(s, activate(s, 1, [find(s, 0, 'battlefield', 'Swamp')]))).not.toBeNull();
+    expect(refusal(s, activate(s, 0, []))).toBeNull();
+  });
+
+  it('the bot leaves it to a person, and plays on', () => {
+    const s = table();
+    const action = botAction(s, 0) as unknown as { type: string; card?: string };
+    expect(action.type === 'auto:activate' && action.card === find(s, 0, 'battlefield', 'Test Altar')).toBe(false);
+  });
+});
+
+describe('"Enchanted creature loses all abilities and has base power and toughness 1/1" (D1623)', () => {
+  const AURA = { name: 'Test Transmutation', type_line: 'Enchantment — Aura', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: 'Enchant creature\nEnchanted creature loses all abilities and has base power and toughness 1/1.' };
+  const DRAKE = { name: 'Test Drake', type_line: 'Creature — Drake', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: 'Flying', power: '4', toughness: '4' };
+  const ROWS = [AURA, DRAKE];
+  const deck = customDeck({ id: 'd1623', name: 'Transmutation', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 54 }], data: ROWS as never[] });
+
+  it('reads whole, as removal', () => {
+    expect(deck.unknown).toEqual([]);
+    const read = compileCard(AURA as never);
+    expect(read).toMatchObject({ ok: true, unread: [] });
+    expect(read.ok && read.script?.removesACreature).toBe(true);
+  });
+
+  it('a 4/4 flier is a 1/1 without flying while enchanted', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1623', 1: 'd1623' }, deckSpecs: { d1623: deck.deck }, hands: { 0: ['Test Transmutation'] }, battlefield: { 0: [], 1: ['Test Drake'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const drake = find(s, 1, 'battlefield', 'Test Drake');
+    expect(characteristicsOf(s, s.instances[drake]!).keywords).toContain('flying');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Transmutation'), targets: [{ kind: 'card', id: drake }] } as Action)), 20);
+    const c = characteristicsOf(s, s.instances[drake]!);
+    expect(`${c.power}/${c.toughness}`).toBe('1/1');
+    expect(c.keywords).not.toContain('flying');
+  });
+});
+
+describe('"Its owner gains 4 life" after a targeted clause (D1624)', () => {
+  const PEACE = { name: 'Test Peace', type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: 'Destroy target creature. Its owner gains 4 life.' };
+  const PYRE = { name: 'Test Pyre', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: 'Exile target card from a graveyard. Its owner creates a 1/1 white Spirit creature token with flying.' };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: '', power: '2', toughness: '2' };
+  const ROWS = [PEACE, PYRE, BEAR];
+  const deck = customDeck({ id: 'd1624', name: 'Owners', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 51 }], data: ROWS as never[] });
+  const table = (hand: string[]) => advanceTo(arena({ decks: { 0: 'd1624', 1: 'd1624' }, deckSpecs: { d1624: deck.deck }, hands: { 0: hand }, battlefield: { 0: [], 1: ['Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const cast = (s: GameState, name: string, id: string) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), targets: [{ kind: 'card', id }] } as Action)), 20);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [PEACE, PYRE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the destroyed creature\'s owner gains 4', () => {
+    const s = table(['Test Peace']);
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    const done = cast(s, 'Test Peace', bear);
+    expect(done.instances[bear]!.zone).toBe('graveyard');
+    expect(done.seats[1]!.life).toBe(s.seats[1]!.life + 4);
+    expect(done.seats[0]!.life).toBe(s.seats[0]!.life);
+  });
+
+  it('a stolen creature: its owner gains the life, not its controller', () => {
+    let s = table(['Test Peace']);
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    s = apply(s, { type: 'card:move', by: 1, card: bear, toZone: 'battlefield', toSeat: 0 } as unknown as Action);
+    expect(s.instances[bear]!.zoneSeat).toBe(0);
+    expect(s.instances[bear]!.owner).toBe(1);
+    const done = cast(s, 'Test Peace', bear);
+    expect(done.seats[1]!.life).toBe(s.seats[1]!.life + 4);
+    expect(done.seats[0]!.life).toBe(s.seats[0]!.life);
+  });
+
+  it('a card exiled from a graveyard: its owner gets the Spirit', () => {
+    let s = table(['Test Pyre']);
+    s = apply(s, { type: 'card:move', by: 1, card: find(s, 1, 'library', 'Test Bear'), toZone: 'graveyard' } as Action);
+    const dead = find(s, 1, 'graveyard', 'Test Bear');
+    const done = cast(s, 'Test Pyre', dead);
+    expect(done.instances[dead]!.zone).toBe('exile');
+    expect(namesIn(done, 1, 'battlefield')).toContain('Spirit');
+    expect(namesIn(done, 0, 'battlefield')).not.toContain('Spirit');
+  });
+});
+
+describe('"Untap up to two target creatures. They each get +2/+2 until end of turn." (D1625)', () => {
+  const FORCES = { name: 'Test Forces', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: 'Untap up to two target creatures. They each get +2/+2 until end of turn.' };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: '', power: '2', toughness: '2' };
+  const ROWS = [FORCES, BEAR];
+  const deck = customDeck({ id: 'd1625', name: 'Forces', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 52 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(FORCES as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('both targets untap and get +2/+2; a third creature does not', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1625', 1: 'd1625' }, deckSpecs: { d1625: deck.deck }, hands: { 0: ['Test Forces'] }, battlefield: { 0: ['Test Bear', 'Test Bear', 'Test Bear'], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const [a, b, c] = Object.values(s.instances).filter((i) => i.zone === 'battlefield' && s.cardDefs[i.defKey]?.name === 'Test Bear').map((i) => i.id);
+    for (const id of [a!, b!, c!]) s = { ...s, instances: { ...s.instances, [id]: { ...s.instances[id]!, tapped: true } as never } };
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Forces'), targets: [{ kind: 'card', id: a! }, { kind: 'card', id: b! }] } as Action)), 20);
+    for (const id of [a!, b!]) {
+      expect(s.instances[id]!.tapped).toBe(false);
+      expect(characteristicsOf(s, s.instances[id]!).power).toBe(4);
+    }
+    expect(s.instances[c!]!.tapped).toBe(true);
+    expect(characteristicsOf(s, s.instances[c!]!).power).toBe(2);
   });
 });
 

@@ -25,7 +25,7 @@ import {
 import { BOUND_MANA_KEY, canPayLife, energyOf, evidencePlan, lifeLocked, paymentWords, poolOf, preparedCopyOf } from './effects.js';
 import { spendRestriction } from './spending.js';
 import {
-  addMana, canAfford, costValue, maxAffordableX, parseManaCost, reducedCostText,
+  addMana, canAfford, costValue, maxAffordableX, parseManaCost, reducedByManaCost, reducedCostText,
   type Color, type ManaCost, type ManaPool, type ManaType,
 } from './mana.js';
 import { abilityTargetSpecs } from './scripts.js';
@@ -371,6 +371,11 @@ export interface LegalPlay {
    * two creatures", Bolas's Citadel's ten. The activation sends them as `sacrifices`.
    */
   readonly sacrificeCount?: number;
+  /**
+   * "Sacrifice X artifacts" (D1622): any number of `sacrificeOptions`, sent as `sacrifices`, and the
+   * X sent is how many. `xMax` is how many there are.
+   */
+  readonly sacrificeX?: true;
   /**
    * Unblocked attackers that could be **returned to hand** to pay for this, when its cost asks for
    * one — ninjutsu, and nothing else so far (CR 702.49a).
@@ -1366,6 +1371,12 @@ export function abilityManaText(
 ): string | undefined {
   let printed = ability.cost.mana;
   if (printed === undefined) return printed;
+  // Power-up (D1618): less the permanent's mana cost while it entered this turn.
+  if (ability.powerUp === true) {
+    const inst = state.instances[source];
+    const own = inst === undefined ? undefined : state.cardDefs[inst.defKey]?.manaCost;
+    if (inst !== undefined && inst.enteredTurn === state.turn && own !== undefined) printed = reducedByManaCost(printed, own) ?? printed;
+  }
   let by = ability.costLess === undefined ? 0 : ability.costLess.per * Math.max(0, ability.costLess.count(state, source, seat));
   /*
     An equip ability (D1461): the equip costs its controller's permanents change. A second price
@@ -1748,6 +1759,8 @@ export function manaSources(
       if (ability.cost.tapUntapped !== undefined) continue;
       // Nor one whose X of counters is the player's to announce (D1307): a storage land.
       if (ability.cost.removeXCounters !== undefined) continue;
+      // Nor one that sacrifices X (D1622): Springjack Pasture's Goats are the player's to choose.
+      if (ability.cost.sacrificeX === true) continue;
       /*
         Nor one that takes a counter off (D1417): Mirrodin's Core's "{T}, Remove a charge counter from
         Mirrodin's Core: Add one mana of any color" taps, so it passes the line above, and `tapSources`
@@ -3621,7 +3634,7 @@ function activatablePlays(state: GameState, seat: SeatIndex, sources: ManaSource
       if (!canPayLife(state, seat, lifeCost)) continue;
       // An ability whose cost is a sacrifice is not activatable with nothing to sacrifice.
       const victims = sacrificeOptions(state, seat, id, ability.cost);
-      if (ability.cost.sacrifice !== undefined && victims.length < (ability.cost.sacrificeCount ?? 1)) continue;
+      if (ability.cost.sacrifice !== undefined && ability.cost.sacrificeX !== true && victims.length < (ability.cost.sacrificeCount ?? 1)) continue;
       /*
         Ninjutsu, which is the same rule about a different list — and the list is the timing
         (CR 702.49a).
@@ -3691,7 +3704,7 @@ function activatablePlays(state: GameState, seat: SeatIndex, sources: ManaSource
         if (spent.size > 0 && !affords()) continue;
         if (ability.cost.sacrifice !== undefined) {
           fodder = victims.filter((victim) => affords(victim));
-          if (fodder.length < (ability.cost.sacrificeCount ?? 1)) continue;
+          if (ability.cost.sacrificeX !== true && fodder.length < (ability.cost.sacrificeCount ?? 1)) continue;
         }
       }
 
@@ -3715,7 +3728,9 @@ function activatablePlays(state: GameState, seat: SeatIndex, sources: ManaSource
               .filter((source) => !(ability.cost.tap === true && source.key === id) && !(crew ?? []).includes(source.key) && !(tapped ?? []).includes(source.key))),
           // And no more than the counters an X of them removes (D1307): Talon of Pain.
           ability.cost.removeXCounters === undefined ? Infinity : inst.counters[ability.cost.removeXCounters] ?? 0),
-        } : ability.cost.removeXCounters !== undefined ? { xMax: inst.counters[ability.cost.removeXCounters] ?? 0 } : {}),
+        } : ability.cost.removeXCounters !== undefined ? { xMax: inst.counters[ability.cost.removeXCounters] ?? 0 }
+          // "Sacrifice X artifacts" (D1622): no more than there are to sacrifice.
+          : ability.cost.sacrificeX === true ? { xMax: fodder.length, sacrificeX: true as const } : {}),
         // Which card defines it, when this permanent did not print it. See `LegalPlay.grantedBy`.
         ...(grantedBy === undefined ? {} : { grantedBy }),
         ...(zone === 'hand' ? { fromHand: true } : {}),

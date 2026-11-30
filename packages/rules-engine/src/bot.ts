@@ -2578,7 +2578,7 @@ function candidateActions(
       const targets = aim.targets;
       if (play.kind === 'cast') {
         // A counted sacrifice (D1454) is left to a person, as an ability's is (D732).
-        if ((play.sacrificeCount ?? 1) > 1) continue;
+        if ((play.sacrificeCount ?? 1) > 1 || play.sacrificeX === true) continue;
         /*
           A spell with an additional cost: something has to be fed to it before it can be cast at
           all, and the bot has to decide whether that is worth doing.
@@ -2854,7 +2854,7 @@ function candidateActions(
         willing to lose is the whole question, and the two costs answer it differently.
       */
       // A counted sacrifice (D732) is left to a person: which ten permanents is not a sort.
-      if ((play.sacrificeCount ?? 1) > 1) continue;
+      if ((play.sacrificeCount ?? 1) > 1 || play.sacrificeX === true) continue;
       if (play.sacrificeKind === 'artifact') {
         const spent = spentArtifact(state, play.sacrificeOptions);
         if (spent === null) continue;

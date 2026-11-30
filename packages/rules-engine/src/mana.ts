@@ -227,6 +227,39 @@ export function reducedCostText(text: string, by: number): string | null {
   return generic === 0 && symbols === '' ? '{0}' : `${generic > 0 ? `{${generic}}` : ''}${symbols}`;
 }
 
+/**
+ * A mana cost less another mana cost (D1618, power-up): each coloured symbol of `by` comes off a
+ * matching symbol in `text`, or off a hybrid symbol that has its colour, and what finds no match
+ * comes off the generic part (CR 118.7d); a hybrid symbol of `by` comes off itself or either of its
+ * colours. X in `by` counts as zero. Null when `text` is not plain symbols.
+ */
+export function reducedByManaCost(text: string, by: string): string | null {
+  const symbols = text.match(/\{[^}]+\}/g) ?? [];
+  if (symbols.join('') !== text.replace(/\s+/g, '')) return null;
+  let generic = 0;
+  const rest: string[] = [];
+  for (const symbol of symbols) {
+    const inner = symbol.slice(1, -1);
+    if (/^\d+$/.test(inner)) generic += Number(inner);
+    else rest.push(symbol);
+  }
+  let off = 0;
+  for (const symbol of by.match(/\{[^}]+\}/g) ?? []) {
+    const inner = symbol.slice(1, -1).toUpperCase();
+    if (/^\d+$/.test(inner)) { off += Number(inner); continue; }
+    if (inner === 'X') continue;
+    const colours = inner.split('/').filter((part) => /^[WUBRGC]$/.test(part));
+    let at = rest.indexOf(symbol.toUpperCase());
+    if (at < 0) at = rest.findIndex((one) => colours.some((colour) => one.toUpperCase() === `{${colour}}`));
+    if (at < 0) at = rest.findIndex((one) => one.includes('/') && colours.some((colour) => one.toUpperCase().slice(1, -1).split('/').includes(colour)));
+    if (at >= 0) rest.splice(at, 1);
+    else off += 1;
+  }
+  const left = Math.max(0, generic - off);
+  const out = `${left > 0 ? `{${left}}` : ''}${rest.join('')}`;
+  return out === '' ? '{0}' : out;
+}
+
 export function withAdditionalGeneric(cost: ManaCost, extra: number): ManaCost {
   return { ...cost, generic: Math.max(0, cost.generic + extra) };
 }
