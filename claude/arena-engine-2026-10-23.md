@@ -57521,3 +57521,175 @@ now, but its -6 does not.
 The scripts, compile, pin, automation, playout and mana tests: 7642 of 7642 pass. Test typecheck clean.
 
 Coverage: 18,695 of 31,901 cards (+30 over D1525's 18,665), 42,496 of 59,871 lines (+39).
+
+## D1531 — "Whenever ~ attacks, it doesn't untap during its controller's next untap step"
+
+Apes of Rath, Lead Golem, Arbalest Elite ("~ doesn't untap during your next untap step" after its
+own activation), and Stitcher's Graft's "Whenever equipped creature attacks, it doesn't untap …".
+The engine has the flag already (`freezeNextUntap`, exert's, D915). The reading is new: "~" is the
+permanent, and "it" is the event's creature, which is the attacker for its own trigger and the
+equipped creature for the Graft's. A permanent's ability only.
+
+**Found and fixed: quoted text in the "that creature" rewrite.** A trigger about another creature
+reads its "that creature" as "it" (D964). The rewrite also reached inside quotation marks, so
+Mesmerizing Benthid's Illusions were made with "Whenever this token blocks a creature, it doesn't
+untap …". The line was unread until this change, so nothing played wrong; with the new reading the
+token would have frozen itself. The rewrite now leaves quoted text alone. Of the 14 legal cards
+that print "that creature" or "that permanent" in quotes, only the Benthid's reading changed.
+
+**"It" after a target is still the target.** "Whenever ~ attacks, tap target creature an opponent
+controls. It doesn't untap …" borrows "it" from the earlier target before any plain reading is tried
+(D533), so the new reading cannot take it as the attacker. A test plays it out.
+
+**An old pin moved.** D530's pin on a pronoun with nothing to borrow was Apes of Rath, which this
+change reads. The refusal is pinned now on a spell's "Draw a card. It doesn't untap …", and Apes of
+Rath as read.
+
+**Not read:** the Spectral pair's "if defending player controls no black permanents" (no reader for
+the condition), and Stitcher's Graft's unattach line.
+
+Read whole now: Apes of Rath, Arbalest Elite, Lead Golem, Mesmerizing Benthid. Compared before and
+after on the 249 legal cards that print "doesn't untap during" and the 14 above: 4 gained, none
+lost.
+
+**Tests.** 6 engine tests:
+- The fixtures read whole.
+- The attackers stay tapped through their next untap step; a creature beside them untaps.
+- Only the next one: it untaps the untap step after.
+- The Benthid's token: the creature it blocked is frozen, not the token.
+- After "tap target creature", the target is frozen, not the attacker.
+- The Equipment: the equipped creature is frozen, not the Equipment.
+
+**Faults injected by hand:** 5, all caught, each restored from a snapshot.
+- "It" read as the permanent itself.
+- The freeze not applied (2 tests).
+- The reading refused on the battlefield (3 tests).
+- The rewrite applied inside quotation marks again.
+- The pronoun's borrow no longer tried first.
+
+The scripts, compile, pin, automation, playout and mana tests: 7664 of 7664 pass. Test typecheck clean.
+
+Coverage: measured once for D1531 to D1535, one commit, under the D1535 entry.
+
+## D1532 — "An opponent gains control of ~": Wishclaw Talisman
+
+A staple of the third list. The search, the counter and "Activate only during your turn" already
+read. What was left is the donation after them: "An opponent gains control of Wishclaw Talisman."
+
+**The reading.** Not a target, so nothing is chosen as the ability is activated. The opponent is the
+next one in turn order after the controller, as tribute's is (D1374). In a duel that is the only
+opponent. In a pod the controller would choose; the engine does not ask. Stated. A question here
+would come after the search's, and the composition refuses an answer read after a question whose
+count it cannot know. The Talisman then moves to that player's battlefield for good, as "target
+opponent gains control of ~" does (D1217), and on their own turn they can use it to send it back.
+
+Read whole now: Wishclaw Talisman. Compared before and after on the 76 legal cards that print
+"gains control of": 1 gained, none lost.
+
+**Tests.** 4 engine tests:
+- The fixture reads whole.
+- The card is found, the opponent has the Talisman with one counter fewer, and they cannot use it
+  on my turn.
+- On their own turn they can, and it comes back.
+- In a pod: the next opponent in turn order, seat 0 to 1, seat 2 to 3, and seat 3 round to 0.
+
+**Faults injected by hand:** 2, all caught, each restored from a snapshot.
+- Control not given (3 tests).
+- The first opponent by seat number instead of in turn order.
+
+The scripts, compile, pin, automation, playout and mana tests: 7664 of 7664 pass. Test typecheck clean.
+
+Coverage: measured once for D1531 to D1535, one commit, under the D1535 entry.
+
+## D1533 — "Return all artifact and enchantment cards from your graveyard to the battlefield"
+
+D804's mass return read one kind ("all land cards", "all artifact cards", and since D1430
+enchantment and permanent cards). Three more phrasings:
+- **Two kinds:** "all artifact and enchantment cards" (Brilliant Restoration, Redress Fate), "all
+  artifact and creature cards". A card of either kind comes back.
+- **"All nonland permanent cards"** (Return to the Light Realms).
+- **"All legendary permanent cards"** (Primevals' Glorious Rebirth).
+
+They all arrive at once, the Auras first, as D1430 does it. "All cards" with no kind still goes only
+to the hand.
+
+**Not read:** Wake the Past's second sentence ("They gain haste until end of turn") and Storm of
+Souls' "Each of them is a 1/1 Spirit".
+
+Read whole now: Brilliant Restoration, Primevals' Glorious Rebirth, Redress Fate, Return to the
+Light Realms. Compared before and after on the 37 legal cards that print "return all … cards from":
+4 gained, none lost.
+
+**Tests.** 4 engine tests, over a graveyard of an artifact, an enchantment, a creature, a legendary
+creature, an instant and a land:
+- The fixtures read whole.
+- Artifact and enchantment cards: those two and nothing else.
+- Nonland permanent cards: not the land, and not the instant.
+- Legendary permanent cards: the legend only.
+
+**Faults injected by hand:** 3, all caught, each restored from a snapshot.
+- Only the first of the two kinds.
+- "Nonland" ignored.
+- "Legendary" ignored.
+
+The scripts, compile, pin, automation, playout and mana tests: 7664 of 7664 pass. Test typecheck clean.
+
+Coverage: measured once for D1531 to D1535, one commit, under the D1535 entry.
+
+## D1534 — "Can block an additional creature", granted
+
+D942 read the count a creature prints of itself ("~ can block an additional creature each combat").
+The same permission granted by something else had no field to land in. It is now
+`ContinuousEffect.extraBlocks`, added to the printed count (CR 509.1b), and three readings put it
+there:
+- **The team:** "Each creature you control can block an additional creature each combat" (High
+  Ground, Brave the Sands).
+- **The attached creature:** "Equipped creature can block an additional creature each combat" (Echo
+  Circlet), and as a rider after a size, "Equipped creature gets +0/+3 and can block …" (Vanguard's
+  Shield).
+- **Itself, this turn:** "{1}{G}: ~ can block an additional creature this turn" (Anurid
+  Swarmsnapper, Coastline Chimera, Luminous Guardian, Mounted Archers). Until end of turn.
+
+**Not read:** Iona's Blessing's three-part list ("gets +2/+2, has vigilance, and can block …"), Act of
+Heroism's "it … can block an additional creature this turn" after a target, Cenn's Tactician's "with a
++1/+1 counter on it", and "can block any number of creatures".
+
+Read whole now: Anurid Swarmsnapper, Brave the Sands, Coastline Chimera, Echo Circlet, High Ground,
+Luminous Guardian, Mounted Archers, Vanguard's Shield. Compared before and after on the 40 legal
+cards that print "can block an additional / any number of": 8 gained, none lost.
+
+**Tests.** 4 engine tests, one blocker against two attacking Bears:
+- The fixtures read whole.
+- Without a grant one blocker blocks one; with the team static, both.
+- The Equipment, equipped through its own ability: the equipped creature blocks two, another does
+  not.
+- "This turn": refused before the activation, allowed after it, and gone the next turn.
+
+**Faults injected by hand:** 5, all caught, each restored from a snapshot.
+- The granted count not added to the printed one (3 tests).
+- The team static granting none.
+- The Equipment's rider granting none.
+- The activation granting none.
+- The pump not carrying the field (3 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 7664 of 7664 pass. Test typecheck clean.
+
+Coverage: measured once for D1531 to D1535, one commit, under the D1535 entry.
+
+## D1535 — rulings across D1530 to D1534
+
+Three interactions of this stretch's readings, each played out. All held; no engine change.
+- **Two Doublecasts** (CR 603.2): each delayed trigger sees the same cast, so the next Bolt is
+  copied twice. 9 damage.
+- **The copy trigger countered** (CR 603.7c): Stifle on Doublecast's trigger means no copy, and the
+  watch is spent all the same, since it triggered. The next Bolt is not copied.
+- **A printed extra block and a granted one** (CR 509.1b): a Wall that prints "can block an
+  additional creature each combat", under High Ground, blocks three attackers.
+
+**Tests.** 4 engine tests: the fixtures read whole, and one for each ruling.
+
+**A fault injected by hand,** caught and restored: only the first waiting watch fires on a cast.
+
+The scripts, compile, pin, automation, playout and mana tests: 7664 of 7664 pass. Test typecheck clean.
+
+Coverage: 18,712 of 31,901 cards (+17 over D1530's 18,695), 42,514 of 59,871 lines (+18).
