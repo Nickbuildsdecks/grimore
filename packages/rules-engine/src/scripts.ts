@@ -17567,10 +17567,15 @@ function selfEffect(
       },
     };
   }
+  /*
+    And "that card" on a death (D1615): Demonic Vigor's and Fool's Demise's "When enchanted creature
+    dies, return that card to its owner's hand". The card the event put in the graveyard, as "that
+    card" is for `backFromTheGrave` above; only from a graveyard, where the words have one meaning.
+  */
   const picksItselfUp = new RegExp(
-    `^return (?:(${self})|it) to its owner's hand$`, 'i',
+    `^return (?:(${self})|it|(that card)) to its owner's hand$`, 'i',
   ).exec(text);
-  if (picksItselfUp !== null && where !== null) {
+  if (picksItselfUp !== null && where !== null && (picksItselfUp[2] === undefined || where === 'graveyard')) {
     const named = picksItselfUp[1];
     return {
       effect: (c) => {
@@ -19399,6 +19404,10 @@ export function attachmentRider(text: string): { bonus: PumpOptions; harmful: bo
   // Arrest (D943): the whole rider, which is one printed list.
   if (/^can't attack or block,? and its activated abilities can't be activated$/i.test(rider)) {
     return { bonus: { cantAttack: true, cantBlock: true, cantActivate: true }, harmful: true };
+  }
+  // Demotion, Gelid Shackles (D1614): the block alone, with Arrest's lock.
+  if (/^can't block,? and its activated abilities can't be activated$/i.test(rider)) {
+    return { bonus: { cantBlock: true, cantActivate: true }, harmful: true };
   }
   // Faith's Fetters (D944): the same, its mana abilities spared.
   if (/^can't attack or block,? and its activated abilities can't be activated unless they're mana abilities$/i.test(rider)) {
@@ -25462,6 +25471,20 @@ function eventRelativeEffect(
   const text = plain(clause).trim().replace(/\.\s*$/, '');
   const self = selfRef(name);
   /*
+    **"That creature" on the upkeep of the enchanted creature's controller** (D1613): Unstable
+    Mutation's and Essence Flare's "put a -1/-1 counter on that creature", Venarian Gold's "remove a
+    sleep counter from that creature", Slow Motion's "that player sacrifices that creature unless
+    they pay {2}", Erosion's "destroy that land unless …". The trigger (D618) names no object but
+    the host, so "that <noun>" is the enchanted one, and the sentence is read as if it said so.
+  */
+  const hostNoun = /\bthat (creature|land|artifact|enchantment|permanent)\b/gi;
+  if (events.length > 0 && hostNoun.test(text) && events.every((one) => one.kind === 'step'
+    && (one as { readonly of?: string }).of === 'enchanted-controller')) {
+    const named = text.replace(hostNoun, 'enchanted $1');
+    const read = eventRelativeEffect(named, name, events) ?? composeEffects(clausesOf(named), name, 'battlefield');
+    if (read !== null) return read;
+  }
+  /*
     **"That player" is read only where the event's `actor` is the player the sentence means** (D475),
     and `events` is here for that one question.
 
@@ -25711,6 +25734,44 @@ function eventRelativeEffect(
     return {
       effect: (c) => (c.subject === undefined ? c.state : moveCounter(c.state, c.source, c.subject)),
     };
+  }
+
+  /*
+    **"Its controller loses 2 life"** on an Aura's or Equipment's own host event (D1611): Contaminated
+    Ground and Pooling Venom ("enchanted land becomes tapped"), Contaminated Bond and Nettling Curse
+    ("enchanted creature attacks or blocks"), Chronic Flooding's mill, Relic Putrescence's poison
+    counter, Ragged Veins's "that much". The player is whoever controls the host as the ability
+    resolves; a host that has left is read where it went, as D1069's damage is. And "destroy it" on
+    the host's tap (Blight, Brink of Disaster), whose event carries no subject of its own.
+
+    Only on events that leave the host on the battlefield. Fate Foretold's "When enchanted creature
+    dies, its controller draws a card" asks for the controller as the creature last existed (CR
+    608.2h), which `lastKnown` does not record, and a stolen creature is where it differs: refused,
+    as D1069 refuses the death.
+  */
+  const hostStays = ['becomes-tapped', 'attacks', 'blocks', 'becomes-blocked', 'damaged', 'deals-damage'];
+  if (events.length > 0 && events.every((one) => (one as { readonly who?: string }).who === 'attached' && hostStays.includes(one.kind))) {
+    const host = (c: EffectContext): string | undefined => hostOf(c) ?? c.subject;
+    const hostSeat = (c: EffectContext): Target | null => {
+      const about = host(c);
+      const seat = about === undefined ? undefined : c.state.instances[about]?.zoneSeat;
+      return seat === undefined ? null : { kind: 'player', seat };
+    };
+    const spoken = text.replace(/^(?:enchanted|equipped) (?:creature|land|artifact|permanent)'s controller\b/i, 'its controller');
+    // Not Spiteful Shadows's "it deals that much damage to its controller": the creature is the
+    // source there, and the reading would make the Aura one.
+    const possessives = ['its controller', "that creature's controller", "that land's controller", "that artifact's controller", "that permanent's controller"] as const;
+    for (const pronoun of /^it deals\b/i.test(text) ? [] : possessives) {
+      const read = referentEffect(spoken, pronoun, 'player', hostSeat, (swapped) => readEffect(swapped, name, null), 'acting-player');
+      if (read !== null) return read;
+    }
+    if (events.every((one) => one.kind === 'becomes-tapped')) {
+      const read = referentEffect(text, 'it', 'permanent', (c) => {
+        const about = host(c);
+        return about === undefined ? null : { kind: 'card', id: about };
+      }, (swapped) => readEffect(swapped, name, null));
+      if (read !== null) return read;
+    }
   }
 
   const toItsController = new RegExp(
@@ -42453,6 +42514,8 @@ function staticCondition(printed: string, name: string): NonNullable<PumpOptions
     const atMost = n(theirLife[1]!);
     if (atMost !== null) return { kind: 'opponent-life-at-most', atMost };
   }
+  // "You control no untapped lands" (D1609): Scoria Cat, Fen Stalker, Spur Grappler, Vintara Snapper.
+  if (/^you control no untapped lands$/i.test(text)) return { kind: 'board-has', whose: 'you', types: ['land'], untapped: true, atLeast: 0, atMost: 0 };
   // "Your life total is less than or equal to half your starting life total" (D1598): Bane, Bhaal, Myrkul.
   if (/^your life total is less than or equal to half your starting life total$/i.test(text)) return { kind: 'controller-life-half-starting' };
   const life = /^you have (\S+) or more life$/i.exec(text);
@@ -42575,6 +42638,35 @@ function targetTaxFromLine(line: string, name: string): Partial<CardScript> | nu
         : describedBy(state, spec, target, state.instances[source]?.zoneSeat ?? 0, source)),
     }],
   };
+}
+
+/**
+ * Everyone's permanents of a printed kind (D1574, widened by D1608), as a static's scope and filter:
+ * "Creatures", "Lands", "Artifacts", "Nonbasic lands", "Legendary creatures", a basic land type, one
+ * colour of creature, "Creatures with <keyword>", "Creatures without <keyword>", and "Creatures you
+ * control" / "Creatures your opponents control". `creatures` says whether only creatures are covered.
+ */
+function everyonesKind(who: string): {
+  readonly scope: NonNullable<CardScript['statics']>[number]['scope']; readonly filter: PumpOptions; readonly creatures: boolean;
+} | null {
+  const lower = who.toLowerCase();
+  const LAND_TYPES: Readonly<Record<string, string>> = { islands: 'Island', forests: 'Forest', mountains: 'Mountain', plains: 'Plains', swamps: 'Swamp' };
+  const colour = /^(white|blue|black|red|green) creatures$/i.exec(who);
+  const withKeyword = /^creatures with(out)? ([a-z]+)$/i.exec(who);
+  if (lower === 'creatures') return { scope: 'all-creatures', filter: {}, creatures: true };
+  if (lower === 'creatures you control') return { scope: 'controller-creatures', filter: {}, creatures: true };
+  if (lower === 'creatures your opponents control') return { scope: 'opponent-creatures', filter: {}, creatures: true };
+  if (lower === 'lands') return { scope: 'all-lands', filter: {}, creatures: false };
+  if (lower === 'artifacts') return { scope: 'all-artifacts', filter: {}, creatures: false };
+  if (lower === 'nonbasic lands') return { scope: 'nonbasic-lands', filter: {}, creatures: false };
+  if (lower === 'legendary creatures') return { scope: 'all-creatures', filter: { onlyKind: ['legendary'] }, creatures: true };
+  if (LAND_TYPES[lower] !== undefined) return { scope: 'all-lands', filter: { onlySubtypes: [LAND_TYPES[lower]!] }, creatures: false };
+  if (colour !== null) return { scope: { color: SPELL_COLOUR_WORDS[colour[1]!.toLowerCase()]!, everyone: true }, filter: {}, creatures: true };
+  if (withKeyword !== null && isKeyword(withKeyword[2]!.toLowerCase())) {
+    const word = withKeyword[2]!.toLowerCase() as Keyword;
+    return { scope: 'all-creatures', filter: withKeyword[1] === undefined ? { onlyWithKeyword: word } : { onlyWithoutKeyword: word }, creatures: true };
+  }
+  return null;
 }
 
 /** "~ can't attack or block alone" (D1128): see `CardScript.cantAlone`. */
@@ -43059,23 +43151,32 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
   */
   const untapLock = /^(.+?) don't untap during their controllers' untap steps\.?$/i.exec(plain(line).trim());
   if (untapLock !== null) {
-    const who = untapLock[1]!.trim();
-    const lower = who.toLowerCase();
-    const LAND_TYPES: Readonly<Record<string, string>> = { islands: 'Island', forests: 'Forest', mountains: 'Mountain', plains: 'Plains', swamps: 'Swamp' };
-    const colour = /^(white|blue|black|red|green) creatures$/i.exec(who);
-    const withKeyword = /^creatures with ([a-z]+)$/i.exec(who);
-    const lock = (scope: NonNullable<CardScript['statics']>[number]['scope'], filter: PumpOptions = {}): Partial<CardScript> => (
-      { statics: [{ scope, effect: { doesntUntap: true, ...filter } }] });
-    if (lower === 'creatures') return lock('all-creatures');
-    if (lower === 'lands') return lock('all-lands');
-    if (lower === 'artifacts') return lock('all-artifacts');
-    if (lower === 'nonbasic lands') return lock('nonbasic-lands');
-    if (lower === 'legendary creatures') return lock('all-creatures', { onlyKind: ['legendary'] });
-    if (LAND_TYPES[lower] !== undefined) return lock('all-lands', { onlySubtypes: [LAND_TYPES[lower]!] });
-    if (colour !== null) return lock({ color: SPELL_COLOUR_WORDS[colour[1]!.toLowerCase()]!, everyone: true });
-    if (withKeyword !== null && isKeyword(withKeyword[1]!.toLowerCase())) {
-      return lock('all-creatures', { onlyWithKeyword: withKeyword[1]!.toLowerCase() as Keyword });
-    }
+    const kind = everyonesKind(untapLock[1]!.trim());
+    if (kind !== null) return { statics: [{ scope: kind.scope, effect: { doesntUntap: true, ...kind.filter } }] };
+  }
+  /*
+    "Creatures without flying can't attack" (D1608): Moat and Magus of the Moat, Peacekeeper's
+    "Creatures can't attack", Bedlam's "Creatures can't block", Light of Day's "Black creatures can't
+    attack or block", Glacial Chasm's "Creatures you control can't attack". The same subjects as the
+    untap locks, and D495's combat bans on each.
+  */
+  const banned = /^(.+?) can't (attack or block|attack|block)\.?$/i.exec(plain(line).trim());
+  if (banned !== null) {
+    const kind = everyonesKind(banned[1]!.trim());
+    const how = banned[2]!.toLowerCase();
+    const ban: PumpOptions = how === 'attack' ? { cantAttack: true } : how === 'block' ? { cantBlock: true } : { cantAttack: true, cantBlock: true };
+    if (kind !== null && kind.creatures) return { statics: [{ scope: kind.scope, effect: { ...ban, ...kind.filter } }] };
+  }
+  /*
+    "All creatures attack each combat if able" (D1612): Grand Melee (and its "block"), Thantis,
+    Invasion Plans, Angler Turtle's and Fumiko's "Creatures your opponents control …". D1607's
+    requirements (CR 508.1d, 509.1c) as a static on the same subjects as the bans above.
+  */
+  const required = /^(?:all )?(.+?) (attack|block) each combat if able\.?$/i.exec(plain(line).trim());
+  if (required !== null) {
+    const kind = everyonesKind(required[1]!.trim());
+    const need: PumpOptions = required[2]!.toLowerCase() === 'attack' ? { mustAttack: true } : { mustBlock: true };
+    if (kind !== null && kind.creatures) return { statics: [{ scope: kind.scope, effect: { ...need, ...kind.filter } }] };
   }
   // Shang-Chi, Thousand-Year Elixir, Tyvar, Dynaheir (D1564): see `ContinuousEffect.activateAsHaste`.
   const asHaste = /^you may activate abilities of (other )?creatures you control as though those creatures had haste\.?$/i.exec(plain(line).trim());
@@ -43512,7 +43613,10 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
   const allKinded = new RegExp(`^((?:(?:${KIND_WORDS}) )+)creatures (get|have) (.+)$`, 'i').exec(text);
   const theirKinded = new RegExp(`^((?:(?:${KIND_WORDS}) )+)creatures your opponents control (get|have) (.+)$`, 'i').exec(text);
   const allTokens = /^creature tokens (get|have) (.+)$/i.exec(text);
-  const allKeyworded = /^creatures with ([a-z][a-z ]*?) get ([+-]\d+\/[+-]\d+)$/i.exec(text);
+  // And "without" (D1610): Gravitational Shift's "Creatures without flying get -2/-0".
+  const allKeyworded = /^creatures with(out)? ([a-z][a-z ]*?) get ([+-]\d+\/[+-]\d+)$/i.exec(text);
+  // "Other black creatures get -1/-1" (D1610): Stronghold Taskmaster, Celestial Crusader's white.
+  const otherColoured = /^other (white|blue|black|red|green) creatures (get|have) (.+)$/i.exec(text);
   const theirKeyworded = /^creatures (?:with ([a-z][a-z ]*?) your opponents control|your opponents control with ([a-z][a-z ]*?)) get ([+-]\d+\/[+-]\d+)$/i.exec(text);
   const allAttacking = /^attacking creatures (get|have) (.+)$/i.exec(text);
   /*
@@ -43573,10 +43677,14 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
     scope = 'all-creatures';
     filter = { onlyKind: ['token'] };
     predicate = `${allTokens[1]!.toLowerCase()} ${allTokens[2]}`;
-  } else if (allKeyworded !== null && isKeyword(allKeyworded[1]!.toLowerCase())) {
+  } else if (allKeyworded !== null && isKeyword(allKeyworded[2]!.toLowerCase())) {
     scope = 'all-creatures';
-    filter = { onlyWithKeyword: allKeyworded[1]!.toLowerCase() as Keyword };
-    predicate = `get ${allKeyworded[2]}`;
+    const word = allKeyworded[2]!.toLowerCase() as Keyword;
+    filter = allKeyworded[1] === undefined ? { onlyWithKeyword: word } : { onlyWithoutKeyword: word };
+    predicate = `get ${allKeyworded[3]}`;
+  } else if (otherColoured !== null) {
+    scope = { color: SPELL_COLOUR_WORDS[otherColoured[1]!.toLowerCase()]!, other: true, everyone: true };
+    predicate = `${otherColoured[2]!.toLowerCase()} ${otherColoured[3]}`;
   } else if (theirKeyworded !== null && isKeyword((theirKeyworded[1] ?? theirKeyworded[2]!).toLowerCase())) {
     scope = 'opponent-creatures';
     filter = { onlyWithKeyword: (theirKeyworded[1] ?? theirKeyworded[2]!).toLowerCase() as Keyword };

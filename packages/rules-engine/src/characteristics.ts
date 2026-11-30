@@ -701,6 +701,9 @@ function printedCombatLine(line: string, name: string | undefined): PrintedPart 
       so here it is passed over and the rest is read.
     */
     if (clause === 'enters tapped' && clauses.length > 1) continue;
+    // "Attacks or blocks each combat if able" (D1607, Iron Golem): both requirements, each of which
+    // only ever applies on its own side of the turn.
+    if (clause === 'attacks or blocks each combat if able') { statics.push('mustAttack', 'mustBlock'); continue; }
     const found = COMBAT_STATICS[clause];
     if (found === undefined) return null;
     statics.push(found);
@@ -2094,6 +2097,8 @@ export interface ContinuousEffect {
    * out cannot change a keyword.
    */
   readonly onlyWithKeyword?: Keyword;
+  /** "Creatures **without flying** can't attack" (D1608, Moat): the mirror of `onlyWithKeyword`. */
+  readonly onlyWithoutKeyword?: Keyword;
   /**
    * And by what the creature is (D735): "Artifact creatures you control get +1/+1", "Legendary
    * creatures …", "Untapped creatures …", "Multicolored creatures …". Every word must hold, read
@@ -2533,6 +2538,8 @@ export interface ContinuousEffect {
         readonly token?: true;
         /** "Another multicolored permanent" (D1188): two or more printed colours. */
         readonly multicolored?: true;
+        /** "You control no untapped lands" (D1609, Scoria Cat): untapped ones only. */
+        readonly untapped?: true;
         readonly atLeast: number;
         /** "Exactly one creature" (D1188). */
         readonly atMost?: number;
@@ -3063,6 +3070,7 @@ function conditionMet(state: GameState, effect: ContinuousEffect): boolean {
         if (inst === undefined || isFaceDownPermanent(inst)) continue;
         if (cond.nontoken === true && inst.isToken) continue;
         if (cond.token === true && inst.isToken !== true) continue;
+        if (cond.untapped === true && inst.tapped) continue;
         const def = state.cardDefs[inst.defKey];
         if (cond.multicolored === true && (def?.colors ?? []).length < 2) continue;
         const line = parseTypeLine(def?.typeLine);
@@ -3192,6 +3200,16 @@ function effectApplies(
     keywordFilterGuard.add(instance.id);
     try {
       if (!characteristicsOf(state, instance).keywords.has(effect.onlyWithKeyword)) return false;
+    } finally {
+      keywordFilterGuard.delete(instance.id);
+    }
+  }
+  // And without one (D1608), by the same guard: a combat ban changes no keyword.
+  if (effect.onlyWithoutKeyword !== undefined) {
+    if (keywordFilterGuard.has(instance.id)) return false;
+    keywordFilterGuard.add(instance.id);
+    try {
+      if (characteristicsOf(state, instance).keywords.has(effect.onlyWithoutKeyword)) return false;
     } finally {
       keywordFilterGuard.delete(instance.id);
     }

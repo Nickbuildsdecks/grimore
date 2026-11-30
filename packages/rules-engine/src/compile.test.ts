@@ -11183,7 +11183,8 @@ describe('the three one-line combat statics (D495)', () => {
     */
     ['Enchanted creature', "Enchanted creature can't block."],
     ['Equipped creature', "Equipped creature can't be blocked."],
-    ['Creatures', "Creatures can't block."],
+    // "Creatures can't block." was a row here until D1608 read it as what it is, Bedlam's static on
+    // every creature (`everyonesKind`), and not on the card printing it.
     ['Goaded creatures', "Goaded creatures your opponents control can't block."],
     ['Blue creatures', "Blue creatures you control can't be blocked."],
     /*
