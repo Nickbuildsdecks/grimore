@@ -62579,3 +62579,105 @@ the sum (1 test), the tax not halved (3 tests), one copy too few (1 test), and t
 read as nothing (1 test).
 
 Coverage: 19,619 of 31,901 cards (+25 over D1717's 19,594), 43,725 of 59,872 lines (+36).
+
+## D1722 — Thousand-Year Storm
+
+- **A snapshot on the stack object** (`StackObject.castNumberInstantOrSorcery`): how many instant
+  and sorcery spells the caster had cast this turn before this one, taken as it is cast, beside
+  storm's `castNumber` and for storm's reason: spells cast in response are not "before it".
+- **`countOfThing`** reads "for each other instant and sorcery spell you've cast before it this
+  turn" off the spell the ability answers, and D1721's `copiesForEach` copies it that many times.
+
+Thousand-Year Storm reads whole (1 card gained, none lost).
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- With the enchantment out: the first instant resolves once, the second twice, a creature spell
+  between them counts for nothing, and the third instant resolves three times.
+
+**Faults injected by hand,** caught and restored: every spell counted rather than instants and
+sorceries (1 test), and the snapshot left at nothing (1 test).
+
+## D1723 — "Then if it has no ice counters on it" (Thing in the Ice)
+
+- **The condition "it has no <kind> counters on it"**, beside D1314's "it has N or more <kind>
+  counters on it": live, on "it" as the clause reads it (`itMeans`). With D1314's rewrite of "Then
+  if …, transform it" into "transform it if …", Thing in the Ice's trigger reads whole: one counter
+  off for each instant or sorcery, and it turns over when the last one goes.
+
+Compared before and after on the 43 legal cards that print "has no … counters on it": 1 gained
+(Thing in the Ice), none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- With two counters: the first spell leaves one and does nothing else; the second takes the last
+  and the effect happens.
+
+**A fault injected by hand,** caught and restored: the condition holding at one counter (1 test).
+
+## D1724 — Arclight Phoenix, and attackers already in combat kept at the declaration
+
+Arclight Phoenix, Warcry Phoenix, Interceptor, Shadow's Hound.
+- **The condition "you've cast three or more instant and sorcery spells this turn"** (D680's
+  reader): D1114's tally of the two kinds together (`<seat>:instant-or-sorcery`).
+- **"Return ~ from your graveyard to the battlefield tapped and attacking"** (`graveyardSelfReturn`,
+  D626): it enters attacking (CR 508.4, never declared). The player it attacks is its controller's
+  to choose, asked only in a pod, as the gift's recipient is (D1096); with one opponent, that one.
+- **A fix the card needed**: declaring attackers replaced the combat's list of attacks, so a
+  creature put onto the battlefield attacking at the beginning of combat was dropped from the
+  combat it had just joined. The declaration now keeps attackers already on the battlefield and
+  adds the declared ones.
+
+Compared before and after on the 12 legal cards that print either wording: 3 gained, none lost.
+
+**Tests.** 3 engine tests:
+- The fixture reads whole.
+- After three instants, at the beginning of combat it is back, tapped and attacking the opponent;
+  declaring another attacker keeps it in the combat, and both deal their damage.
+- After two instants and a creature spell, it stays in the graveyard.
+
+**Faults injected by hand,** caught and restored: the declaration dropping earlier attackers (1
+test), every spell counted rather than instants and sorceries (1 test), and the card returned
+tapped but not attacking (1 test).
+
+## D1725 — Excess damage
+
+Lacerate Flesh, Goblin Negotiation, Hell to Pay, Razor Rings, Orbital Plunge.
+- **`excessDamageGroup`** (CR 120.4a): "~ deals N (X) damage to target creature [or planeswalker]."
+  followed by one of three uses of the excess:
+  - "Create a number of <tokens> equal to the amount of excess damage dealt to that creature this
+    way": the single token's sentence, made that many times;
+  - "You gain life equal to the excess damage dealt this way";
+  - "If excess damage was dealt this way, <effect>": the effect once, if there was any.
+  The excess is Flame Spill's measure (D1631): the damage beyond lethal, which for a creature is
+  its toughness less the damage already marked and for a planeswalker its loyalty, worked out as
+  the damage is dealt.
+
+Compared before and after on the 31 legal cards that print "excess damage": 5 gained, none lost.
+The rest use the excess in a sentence of their own (Nahiri's Warcrafting's look, Unleash the
+Inferno's reflexive trigger, Violent Echoes's empower) or on a different shape of damage.
+
+**Tests.** 4 engine tests:
+- The three fixtures read whole.
+- 4 damage to a 2/2 makes two Goblins and kills it; to a 5/5, none, and it lives.
+- A 2/2 with 1 damage already marked takes 4 for 3 excess, and that life is gained.
+- "If excess damage was dealt": a Treasure off the 2/2, none off the 5/5.
+
+**Faults injected by hand,** caught and restored: the marked damage ignored (1 test), the "if"
+effect run with no excess (1 test), and the excess one short (2 tests).
+
+## D1726 — "Enchanted creature gets +3/+1 and is black"
+
+Sinister Strength, Grave Servitude.
+- **`attachmentBonus`** reads "is <colour>" on the host, after another predicate as "is goaded" is
+  (D736): the host's colour set (layer 5, `setColors`), D513's colour change for an attachment.
+
+Compared before and after on the 2 legal cards that print it: 2 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- The enchanted Bears are 5/3 and black; the other Bears stay green.
+
+**A fault injected by hand,** caught and restored: the colour dropped (1 test).
+
+Coverage: 19,634 of 31,901 cards (+15 over D1721's 19,619), 43,744 of 59,872 lines (+19).
