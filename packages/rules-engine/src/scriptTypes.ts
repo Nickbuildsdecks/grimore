@@ -3258,6 +3258,12 @@ export interface AbilityDef {
    */
   readonly onceEachTurn?: true;
   /**
+   * "Any player may activate this ability" (D1683, CR 602.1): offered to every seat, not only the
+   * permanent's controller. The player who activates it pays the cost and controls the ability, so
+   * "you" in it is that player.
+   */
+  readonly anyPlayer?: true;
+  /**
    * A boast ability (D1563, CR 702.142a), whose "only once each turn" Birgi raises to twice during
    * its controller's turns. See `ContinuousEffect.boastsTwice`.
    */

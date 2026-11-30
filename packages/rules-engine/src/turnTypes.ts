@@ -926,6 +926,18 @@ export interface AutomationState {
    */
   readonly extraTurns?: readonly SeatIndex[];
   /**
+   * Turns a player is to skip (D1681, CR 500.11): "You skip your next turn" (Meditate, Chronatog),
+   * "Target player skips their next turn" (Lethal Vapors). One entry per turn owed; asked when the
+   * regular order reaches that player, which then passes to the next player in order.
+   */
+  readonly skippedTurns?: readonly SeatIndex[];
+  /**
+   * Steps and phases a player is to skip (D1682, CR 500.11): "that player skips their next untap
+   * step" (Shisato), "Target player skips their next draw step" (Fatigue), "… their next combat
+   * phase" (Stonehorn Dignitary). One entry each; spent when that player's turn reaches it.
+   */
+  readonly skippedSteps?: readonly { readonly seat: SeatIndex; readonly step: 'untap' | 'draw' | 'combat' }[];
+  /**
    * The extra turns that end in a loss (D1493): Final Fortune's "Take an extra turn after this one.
    * At the beginning of that turn's end step, you lose the game." `at` is the turn's place in
    * `extraTurns`, which only ever pushes and pops, so the place is stable; `source` is the spell.

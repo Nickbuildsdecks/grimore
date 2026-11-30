@@ -2245,7 +2245,9 @@ function activate(
   const wantedZone = fromHand ? 'hand' : fromGraveyard ? 'graveyard' : 'battlefield';
   // Commander ninjutsu (D1346): from the command zone as well, while it is that seat's commander there.
   const fromCommand = ability?.cost.alsoFromCommandZone === true && inst.zone === 'command' && inst.isCommander;
-  if (!fromCommand && (inst.zone !== wantedZone || inst.zoneSeat !== action.by)) {
+  // "Any player may activate this ability" (D1683): from another player's battlefield as well.
+  const anyone = wantedZone === 'battlefield' && ability?.anyPlayer === true && action.grantedBy === undefined;
+  if (!fromCommand && (inst.zone !== wantedZone || (inst.zoneSeat !== action.by && !anyone))) {
     throw new EngineError('RULE_NOT_APPLICABLE',
       fromHand ? 'that card is not in your hand'
         : fromGraveyard ? 'that card is not in your graveyard'

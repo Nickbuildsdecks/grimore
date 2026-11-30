@@ -260,7 +260,7 @@ function searchLimitFor(state: GameState, seat: SeatIndex): { readonly cant: boo
  * dropped (CR 800.4a: what they would have done does not happen).
  */
 function takeExtraTurn(state: GameState): {
-  activeSeat: SeatIndex; extraTurns?: readonly SeatIndex[]; extraTurnResume?: SeatIndex;
+  activeSeat: SeatIndex; extraTurns?: readonly SeatIndex[]; extraTurnResume?: SeatIndex; skippedTurns?: readonly SeatIndex[];
   doomedExtraTurns?: GameState['doomedExtraTurns'];
   /** The spell whose extra turn this is, when that turn ends in a loss (D1493). */
   doomedBy?: string;
@@ -286,9 +286,22 @@ function takeExtraTurn(state: GameState): {
       };
     }
   }
+  /*
+    Skipped turns (D1681, CR 500.11): the regular order passes over a player who owes one, once per
+    turn owed. At most one round of the table, so a table where every player owes turns still moves.
+  */
+  let seat = nextAlive(state, state.extraTurnResume ?? state.activeSeat);
+  const skipped = [...(state.skippedTurns ?? [])];
+  for (let i = 0; i < state.seats.length; i++) {
+    const at = skipped.indexOf(seat);
+    if (at < 0) break;
+    skipped.splice(at, 1);
+    seat = nextAlive(state, seat);
+  }
   return {
-    activeSeat: nextAlive(state, state.extraTurnResume ?? state.activeSeat), extraTurns: undefined, extraTurnResume: undefined,
+    activeSeat: seat, extraTurns: undefined, extraTurnResume: undefined,
     doomedExtraTurns: undefined,
+    ...(state.skippedTurns === undefined ? {} : { skippedTurns: skipped.length === 0 ? undefined : skipped }),
   };
 }
 
@@ -961,6 +974,21 @@ function advanceStep(state: GameState): GameState {
     if (step === 'first-strike-damage' && !needsFirstStrikeStep(next, next.combat)) step = 'combat-damage';
     // "Skip your draw step" (D719, CR 614.10): the step does not happen, so nothing in it does.
     if (step === 'draw' && skipsDrawStep(next, next.activeSeat)) step = 'precombat-main';
+    /*
+      A skip owed by an effect (D1682, CR 500.11): the active player's next untap step, draw step or
+      combat phase does not happen, and the entry is spent. A combat phase skipped goes straight to
+      the second main phase.
+    */
+    {
+      const owed = next.skippedSteps ?? [];
+      const kind = step === 'untap' ? 'untap' : step === 'draw' ? 'draw' : step === 'begin-combat' ? 'combat' : null;
+      const at = kind === null ? -1 : owed.findIndex((entry) => entry.seat === next.activeSeat && entry.step === kind);
+      if (at >= 0) {
+        const left = owed.filter((_, i) => i !== at);
+        next = { ...next, skippedSteps: left.length === 0 ? undefined : left };
+        step = kind === 'untap' ? 'upkeep' : kind === 'draw' ? 'precombat-main' : 'postcombat-main';
+      }
+    }
 
     next = { ...next, step };
     next = onEnterStep(next, step);

@@ -92,6 +92,7 @@ import { scriptForCard, unreadLines } from './derive.js';
 import type { Action, GameState, SeatIndex } from './types.js';
 import type { StackObject, Step, Target } from './turnTypes.js';
 import { relocate } from './cardActions.js';
+import { playOut } from './bot.js';
 import { legalDefenders, meetBlockRequirements } from './combat.js';
 
 const BASICS = new Set(['Mountain', 'Forest', 'Plains', 'Island', 'Swamp']);
@@ -66428,6 +66429,199 @@ describe('"Prevent all damage that would be dealt to you this turn by attacking 
 
   it('"by creatures with flying": the Bird is stopped, the Cub is not', () => {
     expect(lifeAfter('Test Scare', ['Test Cub', 'Test Bird'])).toBe(18);
+  });
+});
+
+describe('"Search … for up to two creature cards. Put one into your hand and the other into your graveyard." (D1679)', () => {
+  const ORDERS = { name: 'Test Orders', type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['B', 'G'], layout: 'normal', oracle_text: 'Search your library for up to two creature cards and reveal them. Put one into your hand and the other into your graveyard. Then shuffle.' };
+  const BEAR = { name: 'Test Cub', type_line: 'Creature — Bear', mana_cost: '{1}{G}', cmc: 2, colors: ['G'], layout: 'normal', power: '2', toughness: '2', oracle_text: '' };
+  const deck = customDeck({ id: 'd1679', name: 'Orders', entries: [{ name: ORDERS.name, count: 4 }, { name: BEAR.name, count: 8 }, { name: 'Forest', count: 48 }], data: [ORDERS, BEAR] as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ORDERS as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the first chosen goes to the hand, the second to the graveyard', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1679', 1: 'd1679' }, deckSpecs: { d1679: deck.deck }, hands: { 0: ['Test Orders'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    s = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Orders') } as Action));
+    const cubs = ids(s, 0, 'library').filter((id) => nameOf(s, id) === 'Test Cub').slice(0, 2);
+    expect(cubs.length).toBe(2);
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: cubs } as Action), 20);
+    expect(s.instances[cubs[0]!]!.zone).toBe('hand');
+    expect(s.instances[cubs[1]!]!.zone).toBe('graveyard');
+  });
+});
+
+describe('"Return all instant and sorcery cards from your graveyard to your hand", "… Zombie cards from all graveyards …" (D1680)', () => {
+  const WISDOM = { name: 'Test Wisdom', type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: 'Return all instant and sorcery cards from your graveyard to your hand.' };
+  const CARETAKER = { name: 'Test Caretaker', type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: "Return all Zombie cards from all graveyards to their owners' hands." };
+  const BOLT = { name: 'Test Zap', type_line: 'Instant', mana_cost: '{R}', cmc: 1, colors: ['R'], layout: 'normal', oracle_text: 'Test Zap deals 1 damage to any target.' };
+  const ZOMBIE = { name: 'Test Ghoul', type_line: 'Creature — Zombie', mana_cost: '{B}', cmc: 1, colors: ['B'], layout: 'normal', power: '1', toughness: '1', oracle_text: '' };
+  const BEAR = { name: 'Test Cub', type_line: 'Creature — Bear', mana_cost: '{G}', cmc: 1, colors: ['G'], layout: 'normal', power: '1', toughness: '1', oracle_text: '' };
+  const ROWS = [WISDOM, CARETAKER, BOLT, ZOMBIE, BEAR];
+  const deck = customDeck({ id: 'd1680', name: 'Returns', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 40 }], data: ROWS as never[] });
+  const run = (spell: string, mine: string[], theirs: string[]): GameState => {
+    const s = advanceTo(arena({ decks: { 0: 'd1680', 1: 'd1680' }, deckSpecs: { d1680: deck.deck }, hands: { 0: [spell] }, graveyard: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    return drain(drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell) } as Action)), 20), 20);
+  };
+  const names = (s: GameState, seat: SeatIndex, zone: 'hand' | 'graveyard') => ids(s, seat, zone).map((id) => nameOf(s, id)).sort();
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [WISDOM, CARETAKER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('instants and sorceries come back, the creature stays', () => {
+    const s = run('Test Wisdom', ['Test Zap', 'Test Caretaker', 'Test Cub'], []);
+    expect(names(s, 0, 'hand')).toEqual(expect.arrayContaining(['Test Caretaker', 'Test Zap']));
+    expect(names(s, 0, 'graveyard')).toEqual(['Test Cub', 'Test Wisdom']);
+  });
+
+  it('every Zombie in every graveyard goes to its owner\'s hand; the Bear stays', () => {
+    const s = run('Test Caretaker', ['Test Ghoul', 'Test Cub'], ['Test Ghoul']);
+    expect(names(s, 0, 'hand')).toContain('Test Ghoul');
+    expect(names(s, 1, 'hand')).toContain('Test Ghoul');
+    expect(names(s, 0, 'graveyard')).toEqual(['Test Caretaker', 'Test Cub']);
+    expect(names(s, 1, 'graveyard')).toEqual([]);
+  });
+});
+
+describe('"You skip your next turn" (D1681)', () => {
+  const MEDITATE = { name: 'Test Meditate', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: 'Draw four cards. You skip your next turn.' };
+  const VAPORS = { name: 'Test Vapors', type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: 'Target player skips their next turn.' };
+  const ROWS = [MEDITATE, VAPORS];
+  const deck = customDeck({ id: 'd1681', name: 'Skips', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 52 }], data: ROWS as never[] });
+  const cast = (spell: string, target?: SeatIndex): GameState => {
+    const s = advanceTo(arena({ decks: { 0: 'd1681', 1: 'd1681' }, deckSpecs: { d1681: deck.deck }, hands: { 0: [spell] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    return drain(drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), ...(target === undefined ? {} : { targets: [{ kind: 'player', seat: target }] }) } as Action)), 20), 20);
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the caster\'s next turn is passed over: the opponent takes two in a row, then the order resumes', () => {
+    let s = cast('Test Meditate');
+    expect(s.skippedTurns).toEqual([0]);
+    s = nextTurn(s);
+    expect(s.activeSeat).toBe(1);
+    s = nextTurn(s);
+    expect(s.activeSeat).toBe(1);
+    expect(s.skippedTurns).toBeUndefined();
+    s = nextTurn(s);
+    expect(s.activeSeat).toBe(0);
+  });
+
+  it('"target player skips their next turn": the opponent\'s turn is passed over', () => {
+    let s = cast('Test Vapors', 1);
+    s = nextTurn(s);
+    expect(s.activeSeat).toBe(0);
+    s = nextTurn(s);
+    expect(s.activeSeat).toBe(1);
+  });
+});
+
+describe('"skips their next untap step / draw step / combat phase" (D1682)', () => {
+  const FATIGUE = { name: 'Test Fatigue', type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: 'Target player skips their next draw step.' };
+  const HUNTER = { name: 'Test Hunter', type_line: 'Creature — Ninja', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', power: '2', toughness: '2', oracle_text: 'Whenever Test Hunter deals combat damage to a player, that player skips their next untap step.' };
+  const DIGNITARY = { name: 'Test Dignitary', type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: 'Target opponent skips their next combat phase.' };
+  const ROWS = [FATIGUE, HUNTER, DIGNITARY];
+  const deck = customDeck({ id: 'd1682', name: 'SkipSteps', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 48 }], data: ROWS as never[] });
+  const table = (hand: string[], mine: string[], theirs: string[]): GameState => advanceTo(arena({ decks: { 0: 'd1682', 1: 'd1682' }, deckSpecs: { d1682: deck.deck }, hands: { 0: hand }, battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const castAt = (s: GameState, spell: string, seat: SeatIndex) => drain(drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'player', seat }] } as Action)), 20), 20);
+
+  it('reads all three whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a skipped draw step: the opponent\'s hand is the same size at its main phase', () => {
+    const s = castAt(table(['Test Fatigue'], [], []), 'Test Fatigue', 1);
+    const before = ids(s, 1, 'hand').length;
+    const theirs = advanceTo(nextTurn(s), 'precombat-main');
+    expect(theirs.activeSeat).toBe(1);
+    expect(ids(theirs, 1, 'hand').length).toBe(before);
+    expect(theirs.skippedSteps).toBeUndefined();
+  });
+
+  it('"that player skips their next untap step": the damaged player\'s land stays tapped', () => {
+    let s = table([], ['Test Hunter'], ['Island']);
+    const island = find(s, 1, 'battlefield', 'Island');
+    s = { ...s, instances: { ...s.instances, [island]: { ...s.instances[island]!, tapped: true } } };
+    s = advanceTo(s, 'declare-attackers');
+    s = drain(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: find(s, 0, 'battlefield', 'Test Hunter'), defender: 1 }] } as Action), 20);
+    s = drain(advanceTo(s, 'end-combat'), 20);
+    expect(s.skippedSteps).toEqual([{ seat: 1, step: 'untap' }]);
+    const theirs = advanceTo(nextTurn(s), 'upkeep');
+    expect(theirs.instances[island]!.tapped).toBe(true);
+    // And the turn after, it untaps as usual.
+    const later = advanceTo(nextTurn(nextTurn(theirs)), 'upkeep');
+    expect(later.activeSeat).toBe(1);
+    expect(later.instances[island]!.tapped).toBe(false);
+  });
+
+  it('a skipped combat phase is spent on the opponent\'s own turn', () => {
+    const s = castAt(table(['Test Dignitary'], [], []), 'Test Dignitary', 1);
+    expect(s.skippedSteps).toEqual([{ seat: 1, step: 'combat' }]);
+    // The caster's own combat phase does not spend it.
+    const ownCombat = advanceTo(s, 'postcombat-main');
+    expect(ownCombat.skippedSteps).toEqual([{ seat: 1, step: 'combat' }]);
+    const theirs = advanceTo(nextTurn(ownCombat), 'postcombat-main');
+    expect(theirs.activeSeat).toBe(1);
+    expect(theirs.skippedSteps).toBeUndefined();
+  });
+});
+
+describe('"Any player may activate this ability" (D1683)', () => {
+  const CLUSTER = { name: 'Test Cluster', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: '{1}: Create a 1/1 green Saproling creature token. Any player may activate this ability.' };
+  const MONGER = { name: 'Test Monger', type_line: 'Creature — Monkey', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '3', toughness: '3', oracle_text: '{2}: Test Monger deals 1 damage to each player. Any player may activate this ability.' };
+  const MINE = { name: 'Test Mine', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: '{1}: Create a 1/1 green Saproling creature token.' };
+  const MIXED = { name: 'Test Mixed', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: '{1}: You gain 1 life.\n{1}: Create a 1/1 green Saproling creature token. Any player may activate this ability.' };
+  const ROWS = [CLUSTER, MONGER, MINE, MIXED];
+  const deck = customDeck({ id: 'd1683', name: 'Anyone', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  const table = (theirs: string[]): GameState => advanceTo(arena({ decks: { 0: 'd1683', 1: 'd1683' }, deckSpecs: { d1683: deck.deck }, battlefield: { 0: ['Forest', 'Forest'], 1: theirs }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const offer = (s: GameState, name: string) => legalActions(s, 0).plays.find((p) => p.kind === 'activate' && p.card === find(s, 1, 'battlefield', name));
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [CLUSTER, MONGER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the opponent\'s permanent offers its ability to this seat; one without the words does not', () => {
+    const s = table(['Test Cluster', 'Test Mine']);
+    expect(offer(s, 'Test Cluster')).toBeDefined();
+    expect(offer(s, 'Test Mine')).toBeUndefined();
+    expect(() => apply(s, { type: 'auto:activate', by: 0, card: find(s, 1, 'battlefield', 'Test Mine'), abilityIndex: 0 } as Action)).toThrow();
+    // A permanent with both: only the one any player may activate.
+    const mixed = table(['Test Mixed']);
+    const offered = legalActions(mixed, 0).plays.filter((p) => p.kind === 'activate' && p.card === find(mixed, 1, 'battlefield', 'Test Mixed'));
+    expect(offered.map((p) => p.abilityIndex)).toEqual([1]);
+  });
+
+  it('the activating player pays and is "you": the Saproling is theirs, the permanent stays the opponent\'s', () => {
+    const s = table(['Test Cluster']);
+    const cluster = find(s, 1, 'battlefield', 'Test Cluster');
+    const after = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: cluster, abilityIndex: offer(s, 'Test Cluster')!.abilityIndex! } as Action)), 20);
+    expect(ids(after, 0, 'battlefield').filter((id) => /Saproling/.test(nameOf(after, id))).length).toBe(1);
+    expect(ids(after, 1, 'battlefield').filter((id) => /Saproling/.test(nameOf(after, id))).length).toBe(0);
+    expect(after.instances[cluster]!.zoneSeat).toBe(1);
+    expect(ids(after, 0, 'battlefield').filter((id) => after.instances[id]!.tapped).length).toBe(1);
+  });
+
+  it('bots play a game out with these on both sides of the table, and it ends', () => {
+    const BEAR = { name: 'Test Cub', type_line: 'Creature — Bear', mana_cost: '{1}{G}', cmc: 2, colors: ['G'], layout: 'normal', power: '2', toughness: '2', oracle_text: '' };
+    const game = customDeck({ id: 'd1683g', name: 'AnyoneGame', entries: [{ name: 'Test Cluster', count: 2 }, { name: 'Test Monger', count: 2 }, { name: 'Test Mixed', count: 2 }, { name: 'Test Cub', count: 24 }, { name: 'Forest', count: 30 }], data: [...ROWS, BEAR] as never[] });
+    const s = advanceTo(arena({ decks: { 0: 'd1683g', 1: 'd1683g' }, deckSpecs: { d1683g: game.deck }, battlefield: { 0: ['Test Cluster', 'Test Monger', 'Test Mixed', 'Forest', 'Forest', 'Forest'], 1: ['Test Cluster', 'Test Monger', 'Test Mixed', 'Forest', 'Forest', 'Forest'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const played = playOut(s, 8000, { lookahead: false });
+    expect(played.state.finished).toBe(true);
+  });
+
+  it('a damage ability works whoever presses it', () => {
+    const s = table(['Test Monger']);
+    const after = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 1, 'battlefield', 'Test Monger'), abilityIndex: offer(s, 'Test Monger')!.abilityIndex! } as Action)), 20);
+    expect([after.seats[0]!.life, after.seats[1]!.life]).toEqual([19, 19]);
   });
 });
 

@@ -3504,6 +3504,14 @@ function activatablePlays(state: GameState, seat: SeatIndex, sources: ManaSource
     // And the command zone, for a commander's commander ninjutsu (D1346).
     ...listAt(state, zoneKey(seat, 'command')).filter((id) => state.instances[id]?.isCommander === true)
       .map((id) => ({ id, zone: 'command' as const })),
+    /*
+      And every other player's battlefield, for an ability "any player may activate" (D1683): only
+      those abilities are offered from there (the check in the loop below).
+    */
+    ...state.seats.filter((other) => other.index !== seat && !other.eliminated)
+      .flatMap((other) => listAt(state, zoneKey(other.index, 'battlefield')))
+      .filter((id) => scriptForCard(state.cardDefs[state.instances[id]?.defKey ?? ''])?.abilities?.some((a) => a.anyPlayer === true) === true)
+      .map((id) => ({ id, zone: 'battlefield' as const })),
   ];
 
   for (const { id, zone } of reachable) {
@@ -3557,6 +3565,8 @@ function activatablePlays(state: GameState, seat: SeatIndex, sources: ManaSource
     ];
 
     for (const { ability, index: i, grantedBy } of offered) {
+      // Another player's permanent (D1683): only an ability any player may activate, and no mana ability.
+      if (inst.zoneSeat !== seat && (ability.anyPlayer !== true || grantedBy !== undefined || ability.produces !== undefined)) continue;
       /*
         A restricted mana ability is not a button (D595): the mana could only float, and floating
         mana does not remember what it may pay for. The engine taps it while paying for something

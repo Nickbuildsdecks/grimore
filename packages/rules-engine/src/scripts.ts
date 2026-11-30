@@ -31,7 +31,7 @@ import {
   BLITZED,
   SURGED, ESCAPED, TRIBUTED, TRIBUTE_PAID, READ_AHEAD_CHAPTERS, TRIBUTE_DECLINED,
   SQUADDED,
-  addCounters, addToPool, addTokens, grantExtraTurns, battlefield, copyCardInExile, bounceToHand, cardTargets, chosenCard, MARKERS,
+  addCounters, addToPool, addTokens, grantExtraTurns, skipTurns, skipStep, battlefield, copyCardInExile, bounceToHand, cardTargets, chosenCard, MARKERS,
   chosenCards,
   counterSpell, returnSpellToHand, putSpellIntoLibrary, putOnTopOfLibrary, putIntoLibraryFromTop,
   counterUnlessPaid, createToken, createAttachedToken, earthbend, putAuraOntoBattlefield, putAuraOntoBattlefieldAttached,
@@ -2428,20 +2428,35 @@ function searchClause(text: string, name: string): ReadEffect | null {
     the hand — the prompt says so. One card found goes onto the battlefield, which is the land a
     player wants out of a ramp spell.
   */
-  const split = /^search your library for (up to two .+?)(?:, reveal (?:them|those cards))?, put one onto the battlefield tapped and the other into your hand$/i.exec(text.trim());
-  if (split !== null) {
-    const quantity = searchQuantity(split[1]!.trim());
+  /*
+    And "put one into your hand and the other into your graveyard" (D1679, Final Parting, Fork in
+    the Road, Jarad's Orders), with "two" as well as "up to two": the first chosen goes to the hand,
+    the second to the graveyard.
+  */
+  const split = /^search your library for ((?:up to )?two .+?)(?:,? (?:and )?reveal (?:them|those cards))?, put one (onto the battlefield tapped|into your hand) and the other (into your hand|into your graveyard)$/i.exec(text.trim());
+  if (split !== null && split[2]!.toLowerCase() !== split[3]!.toLowerCase()) {
+    const printed = split[1]!.trim().replace(/^two /i, 'up to two ');
+    const quantity = searchQuantity(printed);
     const filter = quantity === null ? null : libraryFilter(quantity.singular, name);
     if (quantity === null || quantity.max !== 2 || filter === null || filter.xBound === true) return null;
+    const ramp = /^onto/i.test(split[2]!);
+    if (!ramp && !/graveyard/i.test(split[3]!)) return null;
     return {
       decisions: [searchYourLibrary(
-        `Search your library for ${split[1]!.trim()}: the first you choose enters tapped, the second goes to your hand`,
+        ramp
+          ? `Search your library for ${split[1]!.trim()}: the first you choose enters tapped, the second goes to your hand`
+          : `Search your library for ${split[1]!.trim()}: the first you choose goes to your hand, the second to your graveyard`,
         filter.filter === null ? undefined : filter.filter, 2,
       )],
       effect: (c) => {
-        const [land, kept] = chosenCards(c);
-        let next = land === undefined ? c.state : putOntoBattlefield(c.state, land, c.controller, { tapped: true });
-        if (kept !== undefined) next = moveToHand(next, [kept]);
+        const [first, second] = chosenCards(c);
+        if (!ramp) {
+          let next = first === undefined ? c.state : moveToHand(c.state, [first]);
+          if (second !== undefined) next = moveToGraveyard(next, [second]);
+          return next;
+        }
+        let next = first === undefined ? c.state : putOntoBattlefield(c.state, first, c.controller, { tapped: true });
+        if (second !== undefined) next = moveToHand(next, [second]);
         return next;
       },
     };
@@ -32058,6 +32073,54 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
   if (/^take an extra turn after this one\. at the beginning of that turn's end step, you lose the game$/i.test(text)) {
     return { effect: (c) => grantExtraTurns(c.state, c.controller, 1, c.source) };
   }
+  /*
+    Skipped turns (D1681, CR 500.11): "You skip your next turn" (Meditate, Chronatog, Magosi),
+    "Target player skips their next turn" (Lethal Vapors), "… your next two turns". See
+    `GameState.skippedTurns`.
+  */
+  const skip = /^((?:you )?skip your|(target player|target opponent|each opponent) skips? their) next (two |three )?turns?$/i.exec(text);
+  if (skip !== null && (skip[3] === undefined) === /turn$/i.test(text)) {
+    const count = skip[3] === undefined ? 1 : skip[3].trim().toLowerCase() === 'two' ? 2 : 3;
+    if (skip[2] === undefined) return { effect: (c) => skipTurns(c.state, c.controller, count) };
+    if (/^each opponent$/i.test(skip[2])) {
+      return { effect: (c) => c.state.seats.filter((seat) => seat.index !== c.controller).reduce((state, seat) => skipTurns(state, seat.index, count), c.state) };
+    }
+    const spec = targetSpecFrom(skip[2], false);
+    if (spec !== null) {
+      return {
+        targets: [spec],
+        effect: (c) => {
+          const seat = firstPlayerTarget(c);
+          return seat === null ? c.state : skipTurns(c.state, seat, count);
+        },
+      };
+    }
+  }
+  /*
+    And a step or phase (D1682): "Target player skips their next draw step" (Fatigue), "that player
+    skips their next untap step" (Shisato, after combat damage to a player), "each opponent skips
+    their next untap step" (Brine Elemental), "target opponent skips their next combat phase"
+    (Stonehorn Dignitary), "You skip your next untap step" (Avizoa). See `GameState.skippedSteps`.
+  */
+  const skipped = /^((?:you )?skip your|(target player|target opponent|each opponent) skips their) next (untap step|draw step|combat phase)(?: this turn)?$/i.exec(text);
+  if (skipped !== null) {
+    const step = ({ 'untap step': 'untap', 'draw step': 'draw', 'combat phase': 'combat' } as const)[skipped[3]!.toLowerCase() as 'untap step' | 'draw step' | 'combat phase'];
+    const who = skipped[2]?.toLowerCase();
+    if (who === undefined) return { effect: (c) => skipStep(c.state, c.controller, step) };
+    if (who === 'each opponent') {
+      return { effect: (c) => c.state.seats.filter((seat) => seat.index !== c.controller).reduce((state, seat) => skipStep(state, seat.index, step), c.state) };
+    }
+    const spec = targetSpecFrom(skipped[2]!, false);
+    if (spec !== null) {
+      return {
+        targets: [spec],
+        effect: (c) => {
+          const seat = firstPlayerTarget(c);
+          return seat === null ? c.state : skipStep(c.state, seat, step);
+        },
+      };
+    }
+  }
   const extra = /^(?:(you )?take|(target player|target opponent) takes) (an|one|two|three) extra turns? after this one$/i.exec(text);
   if (extra !== null) {
     const count = ({ an: 1, one: 1, two: 2, three: 3 } as Record<string, number>)[extra[3]!.toLowerCase()]!;
@@ -34757,6 +34820,38 @@ function readEffectCore(
     }
   }
   /*
+    And to the hand, of any kind a card's type line can say (D1680): "all instant and sorcery cards"
+    (Wisdom of Ages, Metallurgic Summonings), "all legendary creature cards" (Lychguard), a creature
+    type ("all Doctor cards", Gallifrey Stands), and "from all graveyards to their owners' hands"
+    (Infernal Caretaker's Zombies). Each card goes to its owner's hand.
+  */
+  const toHands = /^(?:then )?return all (.+?) cards from (your graveyard|all graveyards) to (your hand|their owners' hands)$/i.exec(clause.trim());
+  if (toHands !== null && /^your/i.test(toHands[2]!) === /^your/i.test(toHands[3]!)) {
+    const TYPES = ['artifact', 'creature', 'enchantment', 'land', 'planeswalker', 'instant', 'sorcery', 'battle'];
+    const kinds = toHands[1]!.split(/,? and |, /).map((k) => k.trim());
+    const tests = kinds.map((kind): ((line: ReturnType<typeof parseTypeLine>) => boolean) | null => {
+      const lower = kind.toLowerCase();
+      if (TYPES.includes(lower)) return (line) => hasType(line, lower);
+      const legendary = /^legendary (\w+)$/.exec(lower);
+      if (legendary !== null && TYPES.includes(legendary[1]!)) return (line) => isLegendary(line) && hasType(line, legendary[1]!);
+      if (/^[A-Z][a-z]+$/.test(kind) && isCreatureType(kind)) return (line) => hasSubtype(line, kind);
+      return null;
+    });
+    if (tests.every((t) => t !== null)) {
+      const every = !/^your/i.test(toHands[2]!);
+      return {
+        effect: (c) => {
+          const seats = every ? c.state.seats.map((_, seat) => seat as SeatIndex) : [c.controller];
+          const ids = seats.flatMap((seat) => listAt(c.state, zoneKey(seat, 'graveyard'))).filter((id) => {
+            const line = parseTypeLine(c.state.cardDefs[c.state.instances[id]?.defKey ?? '']?.typeLine);
+            return tests.some((t) => t!(line));
+          });
+          return moveToHand(c.state, ids);
+        },
+      };
+    }
+  }
+  /*
     "Put all creature cards from all graveyards onto the battlefield under your control" (D845, Rise
     of the Dark Realms, Liliana, Death's Majesty's ultimate's cousins): D804's mass return, from
     every graveyard, all under the controller. Land, artifact and creature cards only, for D804's
@@ -36006,6 +36101,15 @@ function clausesOf(line: string): readonly string[] {
     */
     .replace(/\b((?:target|each) (?:player|opponent) searches their library for )([^.]+)/gi, (_m, head: string, rest: string) =>
       `${head}${rest.replace(/\bputs\b/gi, 'put').replace(/\bshuffles\b/gi, 'shuffle').replace(/\breveals\b/gi, 'reveal')}`)
+    /*
+      The split search in three sentences (D1679): "Search your library for up to two creature cards
+      and reveal them. Put one into your hand and the other into your graveyard. Then shuffle."
+      (Jarad's Orders, Fork in the Road, Final Parting) is Cultivate's one sentence. See the split
+      reader in `searchFromClause`.
+    */
+    .replace(/\bsearch your library for ((?:up to )?two [^.]+?)(?: and reveal them)?\.\s+Put one into your hand and the other into your graveyard\.\s+Then shuffle(?=\.|$)/gi, 'search your library for $1, reveal them, put one into your hand and the other into your graveyard, then shuffle')
+    // And after a look at the top two (Faerie Snoop): "Put one into your hand" is "Put one of them …".
+    .replace(/\b(look at the top two cards of your library\.\s+Put one) (into your hand and the other into your graveyard)(?=\.|$)/gi, '$1 of them $2')
     // Atraxa, Grand Unifier (D1549): the reveal, the picks and the rest are one clause. See `eachTypeLook`.
     .replace(/\b(reveal|look at) the top (\w+) cards of your library\.\s+For each card type, you may put a card of that type from among the revealed cards into your hand\.\s+Put the rest on the bottom of your library in a random order(?=\.|$)/gi, '$1 the top $2 cards of your library and put a card of each card type from among them into your hand and the rest on the bottom of your library in a random order')
     // Dauthi Voidwalker (D1547): the exiled card chosen and the permission for it are one clause. See `voidPlay`.
@@ -40579,6 +40683,7 @@ function animateThen(clause: string, name: string): ReadEffect | null {
  * 38 and 213 of them.
  */
 interface ActivationFlags {
+  anyPlayer?: true;
   sorcerySpeed?: true;
   onceEachTurn?: true;
   onceEver?: true;
@@ -40590,6 +40695,16 @@ interface ActivationFlags {
 function activationRestriction(
   text: string, name: string,
 ): { readonly rest: string; readonly flags: ActivationFlags } | null {
+  /*
+    "Any player may activate this ability." (D1683), its own sentence, after any other restriction
+    or before it, and "… but only as a sorcery" (Task Mage Assembly): see `AbilityDef.anyPlayer`.
+  */
+  const anyone = /^(.*?)\.?\s*Any player may activate this ability( but only as a sorcery)?\.?\s*(.*)$/i.exec(text);
+  if (anyone !== null) {
+    const inner = activationRestriction(`${anyone[1]!}.${anyone[3]!.trim() === '' ? '' : ` ${anyone[3]!.trim()}`}`, name);
+    if (inner === null) return null;
+    return { rest: inner.rest, flags: { ...inner.flags, anyPlayer: true, ...(anyone[2] === undefined ? {} : { sorcerySpeed: true as const }) } };
+  }
   // "Activate no more than twice each turn." (D943), its own sentence: see `AbilityDef.timesEachTurn`.
   const capped = /^(.*?)\.?\s*Activate no more than (twice|three times) each turn\.?\s*$/i.exec(text);
   if (capped !== null) {

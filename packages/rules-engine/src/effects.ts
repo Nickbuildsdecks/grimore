@@ -4022,6 +4022,18 @@ export function grantExtraTurns(state: GameState, seat: SeatIndex, count: number
   return { ...state, extraTurns, doomedExtraTurns: doomedExtraTurns.length === 0 ? undefined : doomedExtraTurns };
 }
 
+/** "Skips their next untap step / draw step / combat phase" (D1682, CR 500.11). */
+export function skipStep(state: GameState, seat: SeatIndex, step: 'untap' | 'draw' | 'combat'): GameState {
+  if (state.seats[seat]?.eliminated !== false) return state;
+  return { ...state, skippedSteps: [...(state.skippedSteps ?? []), { seat, step }] };
+}
+
+/** "You skip your next turn" (D1681, CR 500.11): one more turn `seat` passes over. */
+export function skipTurns(state: GameState, seat: SeatIndex, count = 1): GameState {
+  if (count <= 0 || state.seats[seat]?.eliminated !== false) return state;
+  return { ...state, skippedTurns: [...(state.skippedTurns ?? []), ...Array.from({ length: count }, () => seat)] };
+}
+
 /** "Target creature gets +3/+3 until end of turn", and everything shaped like it. */
 export function pump(
   state: GameState, ids: readonly string[], source: string, controller: SeatIndex, opts: PumpOptions,
