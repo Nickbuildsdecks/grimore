@@ -79353,3 +79353,165 @@ sacrificing anyway (2 tests), the table's answer never to pay (1 test), and the 
 tests).
 
 Coverage: 19,442 of 31,901 cards (+12 over D1691's 19,430), 43,444 of 59,872 lines (+13).
+
+## D1694 — "When ~ enters and at the beginning of your upkeep"
+
+Unshakable Tail, Quantum Entanglement.
+- **Trigger rows** for "When ~ enters and (or) at the beginning of your upkeep / your first main
+  phase / your end step, …": one trigger on two events, the permanent's own arrival and its
+  controller's step, as "When you cycle ~ or it dies" is.
+
+Compared before and after on the 13 legal cards that print it: 2 gained, none lost. The rest wait on
+their bodies, not the trigger: Crack in Time's "exile … until ~ leaves the battlefield" is read only
+on an arrival, Frenzied Fugue's control of the enchanted permanent, Old Rutstein's milled-card
+conditions, Mystic Barrier's direction.
+
+**Tests.** 3 engine tests:
+- Both fixtures read whole.
+- The life is gained as it enters and again in its controller's upkeep, not in the opponent's.
+- "Or at the beginning of your end step": as it enters, then at the end step.
+
+**Faults injected by hand,** caught and restored: the upkeep event dropped (1 test), any player's
+upkeep (1 test), and the arrival dropped from the end-step row (1 test).
+
+## D1695 — "The number of permanents you've sacrificed this turn"
+
+Pyre-Sledge Arsonist; The Balrog, Durin's Bane's cost (its other line is D1696).
+- **Counts** (`countOfThing`) off D1689's record of sacrifices (`GameState.sacrificedThisTurn`):
+  "the number of permanents / artifacts / creatures / enchantments / lands you've sacrificed this
+  turn", the controller's, by the kind the permanent was as it left; and "for each permanent
+  sacrificed this turn", every player's.
+
+Compared before and after on the 7 legal cards that print "sacrificed this turn": 1 gained here
+(Pyre-Sledge Arsonist), and The Balrog with D1696; none lost. Obsessive Pursuit's count now reads; its
+"If X is three or greater" does not yet.
+
+**Tests.** 3 engine tests:
+- Both fixtures read whole.
+- After two sacrifices the Arsonist deals 2.
+- The cost reduction counts the opponent's sacrifice as well as its controller's.
+
+**Faults injected by hand,** caught and restored: the controller's permanents not counted (1 test),
+and only one player's sacrifices counted for "sacrificed this turn" (1 test).
+
+## D1696 — Who may block it: legendary creatures, and any creature type in the plural
+
+Stromkirk Noble, Cynical Loner, Deathcult Rogue, Departed Deckhand, Rampart Smasher, River Darter,
+Vindictive Mob, The Balrog, Durin's Bane (with D1695).
+- **D498's blocker words** (`blockerFilter`) gain:
+  - "legendary creatures" (and "snow creatures"): a new supertype clause;
+  - any creature type in the plural, checked against the creature types ("Humans", "Rogues",
+    "Spirits", "Elves", "Dwarves"), where only Walls and Wizards were listed before; and "Vehicles";
+  - lists written "A, B, and C" (Serpent of Yawning Depths' "Krakens, Leviathans, Octopuses, and
+    Serpents").
+  The same words serve both the ban ("can't be blocked by Humans") and the allow list ("can't be
+  blocked except by legendary creatures"), printed or granted until end of turn.
+
+Compared before and after on the 940 legal cards that print "blocked by", "blocked except by", "can
+block only" or "sacrificed this turn" (shared with D1695): 9 gained across the two, none lost.
+
+**Tests.** 4 engine tests:
+- The three fixtures read whole.
+- "Except by legendary creatures": only the legendary creature may block.
+- "By Humans": everything but the Human may block.
+- "Except by Krakens, Leviathans, Octopuses, and Serpents": only the Kraken may block.
+
+**Faults injected by hand,** caught and restored: the supertype never matching (1 test), every
+creature type read as Human (1 test), and the "A, B, and C" list not split (2 tests).
+
+## D1697 — "Deals damage equal to twice its power"
+
+Animist's Might, Polliwallop, Punishing Punch, Thing Swing.
+- **The bite reader** (D848's "target creature you control deals damage equal to its power to …")
+  reads "twice its power": the same two targets, and twice the creature's power as the spell
+  resolves.
+
+Compared before and after on the 253 legal cards that print "deals damage equal to (twice) its
+power": 4 gained, none lost.
+
+**Tests.** 1 engine test: the fixture reads whole; a 2/2 deals 4 to the other creature and takes
+none.
+
+**A fault injected by hand,** caught and restored: "twice" ignored (1 test).
+
+## D1698 — Digs: "the rest on top of your library in any order", and "reveal any number of"
+
+Diabolic Vision, Lead the Stampede, Forging the Anchor, You Meet in a Tavern.
+- **"Put one of them into your hand and the rest on top of your library in any order"**: two
+  questions, the pick and then the order of the rest, which is Ponder's question (D651, every card
+  left is chosen and the first chosen ends on top). A first version kept the cards in the order they
+  were in, and D584's pin ("the rest on top, which is an order to choose") caught it in the suite:
+  on top, unlike on the bottom, the order decides the next draws. The pin row moved, with a note.
+- **"You may reveal any number of creature cards from among them and put the revealed cards into
+  your hand"**: the dig's several-card reveal (D973) with no count, every card of the kind among
+  those looked at.
+
+Compared before and after on the 1,151 legal cards that print "look at the top" or "reveal the top":
+4 gained, none lost.
+
+**Tests.** 3 engine tests:
+- Both fixtures read whole.
+- One card into the hand, then the other four back on top in the order chosen.
+- All three creatures among the five may be taken; the two lands go to the bottom.
+
+**Faults injected by hand,** caught and restored: the rest put into the hand instead of ordered on
+top (1 test), and "any number" capped at two (1 test).
+
+## D1699 — "Gets +2/+2 as long as it's a Vampire. Otherwise, it gets -2/-2."
+
+Gift of Fangs, Clutch of Undeath, Nyx Infusion, Serra's Boon, Phyrexian Boon, Sea Legs, Tahngarth's
+Rage.
+- **`ContinuousEffect.otherwise`**: the host filters D814 gave the Auras (attacking, a kind, a
+  subtype, a colour) inverted. The Aura's bonus is two parts with one filter: the first reaches the
+  creature while the filter holds, the second, flagged `otherwise`, while it does not, so the two
+  never apply together and the size changes the moment the creature starts or stops attacking.
+- **The reader** (`hostConditionalParts`): "Enchanted creature gets +A/+B as long as it's a Vampire /
+  white / attacking / an enchantment. Otherwise, it gets -C/-D." Sizes only. The line is no longer
+  taken as the Aura's plain bonus line first.
+- **A limitation**: the Aura counts as helpful for the bot's choice of host, from its first part, so
+  the bot may put it on a creature that then shrinks.
+
+Compared before and after on the 1,298 legal cards that print "enchanted creature gets/has" or
+"equipped creature gets/has": 7 gained, none lost.
+
+**Tests.** 4 engine tests:
+- Both fixtures read whole.
+- A Vampire gets +2/+2.
+- Any other creature gets -2/-2.
+- "As long as it's attacking": -2/-1 at rest, +3/+0 once it attacks.
+
+**Faults injected by hand,** caught and restored: the "otherwise" part applied regardless (2 tests),
+the "otherwise" part dropped (2 tests), and the flag not carried onto the effect (3 tests).
+
+## D1700 — "Whenever one or more legendary creatures you control attack (a player)"
+
+Amazing Alliance, Jolene, Plundering Pugilist, Mavren Fein, Dusk Apostle, Meriadoc Brandybuck, Crimson
+Cowl, Master of Evil, Mordor Trebuchet.
+- **The declaration names its attackers**: the raised `attack-declared` carries `attackerIds`, and
+  which of them went at a player (`attackerAtPlayer`), in declaration order.
+- **`withAttacker`** on the watched event: at least one attacker of every kind word ("legendary",
+  "artifact", "nontoken", "tokens") and answering to one of D498's blocker words ("creatures with
+  power 4 or greater", "Goblins and/or Orcs", a creature type), aimed at a player where "attack a
+  player" is printed. Read live (`permanentFits`), so `triggerMatches` is now handed the board.
+- **"That much" / "that many"** on such a trigger counts the attackers that fit, not every attacker:
+  Amazing Alliance gains life for its legendary attackers only.
+- **The rows**: "Whenever one or more <kind> you control attack (a player)" and "Whenever you attack
+  with one or more <kind> (a player)", after the bare creature-type rows, which read as before.
+  "Modified", "suspected" and "creatures with counters on them" stay unread.
+
+Compared before and after on the 502 legal cards that print "whenever you attack" or "whenever one
+or more": 6 gained, none lost.
+
+**Tests.** 5 engine tests:
+- The three fixtures read whole.
+- "Power 4 or greater": nothing for a 2/2 alone, once with the 4/4 beside it.
+- "That much" is the two legendary attackers, not the three; nothing without one.
+- A nontoken Demon attacking a player triggers; another creature does not.
+- Nor a Demon attacking a planeswalker, nor a token Demon.
+
+**Faults injected by hand,** caught and restored: "a player" ignored (1 test), "that much" counting
+every attacker (1 test), the kind words ignored (2 tests), and "nontoken" dropped (1 test). The
+first and the last survived the first set of tests; the planeswalker and token test was added for
+them.
+
+Coverage: 19,476 of 31,901 cards (+34 over D1693's 19,442), 43,487 of 59,872 lines (+43).
