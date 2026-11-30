@@ -102,6 +102,8 @@ export interface LegalPlay {
    * which is why it travels on the play and not into the resolution.
    */
   readonly xMax?: number;
+  /** The least X the play allows (D1661, "X can't be 0"). Absent is 0. */
+  readonly xMin?: number;
   /**
    * The X to open the question on, when the card says its largest X is not its best: see
    * `CardScript.bestX`. Absent for every other X play, where the table opens on `xMax`.
@@ -1038,7 +1040,16 @@ export function landsFromGraveyardFor(state: GameState, seat: SeatIndex): boolea
 
 /** Whether this seat's top card is revealed to everybody now (D649): Courser of Kruphix. */
 export function topRevealedFor(state: GameState, seat: SeatIndex): boolean {
-  return staticsOf(state, seat).some((script) => script.topRevealed === true);
+  return staticsOf(state, seat).some((script) => script.topRevealed === true)
+    // Or every player's (D1663): Field of Dreams, on anybody's battlefield.
+    || state.seats.some((other) => staticsOf(state, other.index).some((script) => script.topsRevealed === true));
+}
+
+/** Whether this seat's hand is revealed to the table now (D1663): Telepathy, Revelation. */
+export function handRevealedFor(state: GameState, seat: SeatIndex): boolean {
+  return state.seats.some((other) => staticsOf(state, other.index).some((script) => script.handsRevealed === 'all'
+    || (script.handsRevealed === 'opponents' && other.index !== seat)
+    || (script.handsRevealed === 'you' && other.index === seat)));
 }
 
 /** The permissions this seat has now to cast spells off the top of its library (D731). */
@@ -3714,6 +3725,8 @@ function activatablePlays(state: GameState, seat: SeatIndex, sources: ManaSource
         if (ability.cost.sacrifice !== undefined) {
           fodder = victims.filter((victim) => affords(victim));
           if (ability.cost.sacrificeX !== true && fodder.length < (ability.cost.sacrificeCount ?? 1)) continue;
+          // "Sacrifice X …. X can't be 0" (D1661): not offered with nothing to sacrifice.
+          if (ability.cost.sacrificeX === true && ability.xAtLeastOne === true && fodder.length < 1) continue;
         }
       }
 
@@ -3740,6 +3753,8 @@ function activatablePlays(state: GameState, seat: SeatIndex, sources: ManaSource
         } : ability.cost.removeXCounters !== undefined ? { xMax: inst.counters[ability.cost.removeXCounters] ?? 0 }
           // "Sacrifice X artifacts" (D1622): no more than there are to sacrifice.
           : ability.cost.sacrificeX === true ? { xMax: fodder.length, sacrificeX: true as const } : {}),
+        // "X can't be 0" (D1661).
+        ...(ability.xAtLeastOne === true ? { xMin: 1 } : {}),
         // Which card defines it, when this permanent did not print it. See `LegalPlay.grantedBy`.
         ...(grantedBy === undefined ? {} : { grantedBy }),
         ...(zone === 'hand' ? { fromHand: true } : {}),

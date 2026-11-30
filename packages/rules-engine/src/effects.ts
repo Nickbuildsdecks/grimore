@@ -1520,12 +1520,20 @@ export function cantLoseTheGame(state: GameState, seat: SeatIndex): boolean {
   if (scriptLookup === null) return false;
   const lookup = scriptLookup;
   // And an emblem's (D1391), which is in the command zone rather than on the battlefield.
-  return [...listAt(state, zoneKey(seat, 'battlefield')), ...emblemsOf(state, seat)].some((id) => {
+  const own = [...listAt(state, zoneKey(seat, 'battlefield')), ...emblemsOf(state, seat)].some((id) => {
     const inst = state.instances[id];
     if (inst === undefined || inst.faceDown || allAbilitiesLost(state, inst)) return false;
     const rule = lookup(state.cardDefs[inst.defKey])?.cantLose;
     return rule === true || (rule !== undefined && rule.while(state, seat));
   });
+  if (own) return true;
+  // And an opponent's Abyssal Persecutor (D1664): "your opponents can't lose the game".
+  return state.seats.some((other) => other.index !== seat && !other.eliminated
+    && listAt(state, zoneKey(other.index, 'battlefield')).some((id) => {
+      const inst = state.instances[id];
+      if (inst === undefined || inst.faceDown || allAbilitiesLost(state, inst)) return false;
+      return lookup(state.cardDefs[inst.defKey])?.opponentsCantLose === true;
+    }));
 }
 
 /** See `CardScript.winsOnEmptyDraw` (D852): a permanent of the seat's that wins it the game instead. */

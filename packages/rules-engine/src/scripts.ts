@@ -28161,7 +28161,9 @@ function targetSpecFrom(
     .exec(printed);
   if (sized !== null && parsed && (sized[4] !== undefined || sized[3] === 'X')) {
     const inner = targetSpecFrom(`${sized[1]!.trim()}${sized[5] ?? ''}`, friendly, parsed);
-    if (inner === null || inner.kind !== 'creature') return null;
+    // And a creature card in a graveyard (D1661): Ruthless Technomancer's "target creature card with
+    // power X or less", its power as a card there (its characteristic-defining abilities apply).
+    if (inner === null || (inner.kind !== 'creature' && inner.kind !== 'graveyard-creature')) return null;
     const toughness = sized[2]!.toLowerCase() === 'toughness';
     const ofX = sized[3] === 'X';
     const exact = sized[4] === undefined;
@@ -28616,6 +28618,8 @@ const TARGET_QUANTIFIERS: Readonly<Record<string, {
     `botWhileSameSide` rather than filling it to the ceiling.
   */
   'any number of': { optional: true, count: ANY_NUMBER_OF_TARGETS, botWhileSameSide: true },
+  // "One or more target creatures" (D1662): any number, and at least one.
+  'one or more': { optional: true, count: ANY_NUMBER_OF_TARGETS, min: 1, botWhileSameSide: true },
   // "One or two target creatures" (D1024): up to two, and at least one. See `TargetSpec.min`.
   'one or two': { optional: true, count: 2, min: 1 },
   'one or two other': { optional: true, count: 2, min: 1, another: true },
@@ -28746,7 +28750,7 @@ function parsedTargetPhrase(printed: string): Omit<TargetSpec, 'description'> | 
     capital is a subtype (CR 205.3) and lower case is a card type off an allow-list.
   */
   const whole = printed.trim();
-  const opened = /^(any number of|one, two, or three|one or two other|one or two|another|up to one other|up to one|up to two other|up to two|up to three other|up to three|each of up to two other|each of up to two|each of up to three other|each of up to three|each of two|each of three|two|three|each of up to X|each of X|up to X|X)?\s*target\s+(.+)$/i
+  const opened = /^(any number of|one or more|one, two, or three|one or two other|one or two|another|up to one other|up to one|up to two other|up to two|up to three other|up to three|each of up to two other|each of up to two|each of up to three other|each of up to three|each of two|each of three|two|three|each of up to X|each of X|up to X|X)?\s*target\s+(.+)$/i
     .exec(whole);
   if (opened === null) return null;
   const quantifier = TARGET_QUANTIFIERS[(opened[1] ?? '').trim().toLowerCase()];
@@ -31272,7 +31276,7 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
   // And "put … onto the battlefield under your control" (D676): Reanimate, Animate Dead's effect.
   // And "… under its owner's control" (D1507): Kenrith, the Returned King's black ability, from any graveyard.
   const reanimated =
-    /^(?:return|put) target (.*?)card( with mana value (?:\d+ or (?:less|greater)|X(?: or (?:less|greater))?))? from (your|a|an opponent's|defending player's) graveyard (?:to|onto) the battlefield(?: under (your|its owner's) control)?( tapped)?$/i
+    /^(?:return|put) target (.*?)card( with (?:mana value|power) (?:\d+ or (?:less|greater)|X(?: or (?:less|greater))?))? from (your|a|an opponent's|defending player's) graveyard (?:to|onto) the battlefield(?: under (your|its owner's) control)?( tapped)?$/i
       .exec(text);
   if (reanimated !== null) {
     const spec = targetSpecFrom(
@@ -32912,6 +32916,19 @@ function readEffect(
         ...(spec === null ? {} : { targets: [{ ...spec, helpsInCombat: true }] }),
         effect: (c) => pump(c.state, spec === null ? [c.source] : cardTargets(c), c.source, c.controller, options),
       };
+    }
+  }
+  /*
+    "One or more target creatures become red until end of turn" (D1662): Dwarven Song, Heaven's Gate,
+    Sea Kings' Blessing, Sylvan Paradise, Touch of Darkness. Each chosen creature's colour is set
+    (layer 5) until end of turn.
+  */
+  const recoloured = /^((?:one or more|any number of) target creatures) become (white|blue|black|red|green) until end of turn$/i.exec(clause.trim().replace(/\.$/, ''));
+  if (recoloured !== null) {
+    const spec = targetSpecFrom(recoloured[1]!, true);
+    const colour = COLOUR_WORDS[recoloured[2]!.toLowerCase()];
+    if (spec !== null && spec.kind === 'creature' && colour !== undefined) {
+      return { targets: [spec], effect: (c) => pump(c.state, cardTargets(c), c.source, c.controller, { setColors: [colour] }) };
     }
   }
   /*
@@ -40444,11 +40461,11 @@ function activationRestriction(
  * to the end is all it takes; the bound itself is D492's, read off the printed mana cost.
  */
 function graveyardPhrase(head: string, whose: string): string {
-  // And X (D1577), or X exactly: "with mana value X".
-  const bound = /^(.*?) with mana value (\d+|X)( or (?:less|greater))?$/.exec(head.trim());
-  return bound === null || (bound[3] === undefined && bound[2] !== 'X')
+  // And X (D1577), or X exactly: "with mana value X". And power (D1661): "with power X or less".
+  const bound = /^(.*?) with (mana value|power) (\d+|X)( or (?:less|greater))?$/.exec(head.trim());
+  return bound === null || (bound[4] === undefined && bound[3] !== 'X')
     ? `${head.trim()} in ${whose} graveyard`
-    : `${bound[1]!} in ${whose} graveyard with mana value ${bound[2]!}${bound[3] ?? ''}`;
+    : `${bound[1]!} in ${whose} graveyard with ${bound[2]!} ${bound[3]!}${bound[4] ?? ''}`;
 }
 
 /**
@@ -40562,6 +40579,19 @@ function affinityCount(phrase: string): ((state: GameState, id: string) => boole
 }
 
 function abilityFromLine(line: string, name: string): Partial<CardScript> | null {
+  /*
+    "X can't be 0." after an activated ability (D1661): the ability read without it, and marked
+    `xAtLeastOne`. Only on an ability that has an X to announce.
+  */
+  const nonZero = /^(.+?\.)\s+X can['’]t be 0\.?$/i.exec(plain(line).trim());
+  if (nonZero !== null && /:/.test(nonZero[1]!)) {
+    const inner = abilityFromLine(nonZero[1]!, name);
+    const abilities = inner?.abilities ?? [];
+    if (inner === null || Object.keys(inner).some((key) => key !== 'abilities') || abilities.length !== 1) return null;
+    const ability = abilities[0]!;
+    if (ability.cost.sacrificeX !== true && !parseManaCost(ability.cost.mana).x && ability.cost.removeXCounters === undefined) return null;
+    return { abilities: [{ ...ability, xAtLeastOne: true }] };
+  }
   const text = plain(line).trim();
   /*
     Exhaust (D1133, CR 702.177a): "Exhaust — <cost>: <effect>" is an activated ability that may be
@@ -43545,6 +43575,8 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
   }
   // D3009: Platinum Angel. See `CardScript.cantLose`.
   if (/^you can't lose the game and your opponents can't win the game\.?$/i.test(plain(line).trim())) return { cantLose: true };
+  // D1664: Abyssal Persecutor. See `CardScript.opponentsCantLose`.
+  if (/^you can't win the game and your opponents can't lose the game\.?$/i.test(plain(line).trim())) return { opponentsCantLose: true };
   // And while a condition holds (D1391): Gideon of the Trials' emblem.
   const cantLoseWhile = /^as long as (.+?), you can't lose the game and your opponents can't win the game\.?$/i.exec(plain(line).trim());
   const lossCondition = cantLoseWhile === null ? null : interveningConditionFor(cantLoseWhile[1]!, name);
@@ -43977,6 +44009,12 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
   if (/^you may play lands from your graveyard\.?$/i.test(plain(line).trim())) return { landsFromGraveyard: true };
   // The top of the library (D649): Courser of Kruphix, Oracle of Mul Daya.
   if (/^play with the top card of your library revealed\.?$/i.test(plain(line).trim())) return { topRevealed: true };
+  // Every player's top card, and hands played revealed (D1663).
+  if (/^players play with the top card of their libraries revealed\.?$/i.test(plain(line).trim())) return { topsRevealed: true };
+  const handsShown = /^(players|your opponents) play with their hands revealed\.?$|^play with your hand revealed\.?$/i.exec(plain(line).trim());
+  if (handsShown !== null) {
+    return { handsRevealed: handsShown[1] === undefined ? 'you' : /^players$/i.test(handsShown[1]) ? 'all' : 'opponents' };
+  }
   if (/^you may play lands from the top of your library\.?$/i.test(plain(line).trim())) return { landsFromTop: true };
   // "Damage can't be prevented." (D3012): see `CardScript.damageUnpreventable`.
   if (/^damage can't be prevented\.?$/i.test(plain(line).trim())) return { damageUnpreventable: true };

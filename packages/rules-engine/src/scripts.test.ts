@@ -8203,6 +8203,11 @@ describe('deck coverage', () => {
       // D1509: Norn's Annex's {W/P} attack tax (read whole); driven by "red mana does not pay it:
       // 2 life for each attacker instead". No pool deck plays one.
       'script attackTaxSymbol',
+      // D1663: hands and library tops played revealed (Telepathy, Revelation, Field of Dreams read
+      // whole); driven by "Telepathy shows its controller the opponent's hand". No pool deck plays one.
+      'script handsRevealed', 'script topsRevealed',
+      // D1664: Abyssal Persecutor; driven by "the opponent at 0 life stays in". No pool deck plays one.
+      'script opponentsCantLose',
     ]);
 
     const declared = [
@@ -65829,6 +65834,143 @@ describe('"Whenever ~ becomes blocked by a white creature, destroy that creature
     };
     expect(blocks('Test Knight')).toBe(true);
     expect(blocks('Test Archer')).toBe(false);
+  });
+});
+
+describe('Ruthless Technomancer: "with power X or less from your graveyard" and "X can\'t be 0" (D1661)', () => {
+  const MANCER = { name: 'Test Mancer', type_line: 'Creature — Human Wizard', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', power: '2', toughness: '3', oracle_text: "{0}, Sacrifice X artifacts: Return target creature card with power X or less from your graveyard to the battlefield. X can't be 0." };
+  const TRINKET = { name: 'Test Trinket', type_line: 'Artifact', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: '' };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: '', power: '2', toughness: '2' };
+  const OGRE = { name: 'Test Ogre', type_line: 'Creature — Ogre', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: '', power: '3', toughness: '3' };
+  const WALL = { name: 'Test Wall', type_line: 'Creature — Wall', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: 'Defender', power: '0', toughness: '4' };
+  const ROWS = [MANCER, TRINKET, BEAR, OGRE, WALL];
+  const deck = customDeck({ id: 'd1661', name: 'Mancer', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 45 }], data: ROWS as never[] });
+  const table = () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1661', 1: 'd1661' }, deckSpecs: { d1661: deck.deck }, hands: { 0: ['Test Bear', 'Test Ogre', 'Test Wall'] }, battlefield: { 0: ['Test Mancer', 'Test Trinket', 'Test Trinket'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    for (const name of ['Test Bear', 'Test Ogre', 'Test Wall']) s = apply(s, { type: 'card:move', by: 0, card: find(s, 0, 'hand', name), toZone: 'graveyard' });
+    return s;
+  };
+  const trinkets = (s: GameState) => ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Trinket');
+  const activate = (s: GameState, x: number, sacrifices: string[], target: string) => ({ type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Mancer'), abilityIndex: 0, x, sacrifices, targets: [{ kind: 'card', id: target }] }) as unknown as Action;
+
+  it('reads whole, with X at least 1', () => {
+    expect(deck.unknown).toEqual([]);
+    const read = compileCard(MANCER as never);
+    expect(read).toMatchObject({ ok: true, unread: [] });
+    expect(read.ok && read.script?.abilities?.[0]).toMatchObject({ xAtLeastOne: true, cost: { sacrificeX: true } });
+  });
+
+  it('offered with X from 1 to 2', () => {
+    const s = table();
+    const play = legalActions(s, 0).plays.find((p) => p.kind === 'activate' && p.card === find(s, 0, 'battlefield', 'Test Mancer'));
+    expect(play).toMatchObject({ sacrificeX: true, xMin: 1, xMax: 2 });
+  });
+
+  it('X of 2 returns the Bear; the Ogre is out of reach, and X of 0 is refused even for the 0-power Wall', () => {
+    const s = table();
+    const [a, b] = trinkets(s);
+    const bear = find(s, 0, 'graveyard', 'Test Bear');
+    const ogre = find(s, 0, 'graveyard', 'Test Ogre');
+    expect(refusal(s, activate(s, 2, [a!, b!], ogre))).not.toBeNull();
+    expect(refusal(s, activate(s, 0, [], find(s, 0, 'graveyard', 'Test Wall')))).not.toBeNull();
+    const done = drain(passBoth(apply(s, activate(s, 2, [a!, b!], bear))), 20);
+    expect(done.instances[bear]!.zone).toBe('battlefield');
+    expect(done.instances[a!]!.zone).toBe('graveyard');
+  });
+
+  it('with no artifact to sacrifice it is not offered', () => {
+    let s = table();
+    for (const id of trinkets(s)) s = apply(s, { type: 'card:move', by: 0, card: id, toZone: 'graveyard' });
+    expect(legalActions(s, 0).plays.some((p) => p.kind === 'activate' && p.card === find(s, 0, 'battlefield', 'Test Mancer'))).toBe(false);
+  });
+});
+
+describe('"One or more target creatures become red until end of turn" (D1662)', () => {
+  const SONG = { name: 'Test Song', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: 'One or more target creatures become red until end of turn.' };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: '', power: '2', toughness: '2' };
+  const ROWS = [SONG, BEAR];
+  const deck = customDeck({ id: 'd1662', name: 'Song', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 54 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(SONG as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('both Bears are red until end of turn, and none aimed at is refused', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1662', 1: 'd1662' }, deckSpecs: { d1662: deck.deck }, hands: { 0: ['Test Song'] }, battlefield: { 0: ['Test Bear'], 1: ['Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const mine = find(s, 0, 'battlefield', 'Test Bear');
+    const theirs = find(s, 1, 'battlefield', 'Test Bear');
+    const song = find(s, 0, 'hand', 'Test Song');
+    expect(refusal(s, { type: 'auto:cast', by: 0, card: song, targets: [] } as Action)).not.toBeNull();
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: song, targets: [{ kind: 'card', id: mine }, { kind: 'card', id: theirs }] } as Action)), 20);
+    expect(characteristicsOf(s, s.instances[mine]!).colors).toEqual(['R']);
+    expect(characteristicsOf(s, s.instances[theirs]!).colors).toEqual(['R']);
+    s = drain(advanceTo(nextTurn(s), 'upkeep'), 20);
+    expect(characteristicsOf(s, s.instances[mine]!).colors).toEqual(['G']);
+  });
+});
+
+describe('hands and library tops played revealed (D1663)', () => {
+  const TELEPATHY = { name: 'Test Telepathy', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: 'Your opponents play with their hands revealed.' };
+  const REVELATION = { name: 'Test Revelation', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: 'Players play with their hands revealed.' };
+  const DREAMS = { name: 'Test Dreams', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: 'Players play with the top card of their libraries revealed.' };
+  const ROWS = [TELEPATHY, REVELATION, DREAMS];
+  const deck = customDeck({ id: 'd1663', name: 'Telepathy', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 51 }], data: ROWS as never[] });
+  const table = (mine: string[]) => advanceTo(arena({ decks: { 0: 'd1663', 1: 'd1663' }, deckSpecs: { d1663: deck.deck }, hands: { 0: ['Island', 'Island'], 1: ['Island', 'Island'] }, battlefield: { 0: mine }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const seesHand = (s: GameState, viewer: 0 | 1, whose: 0 | 1) => {
+    const hand = ids(s, whose, 'hand');
+    return hand.length > 0 && hand.every((id) => viewFor(s, viewer).cards[id]?.card !== undefined);
+  };
+
+  it('reads all three whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Telepathy shows its controller the opponent\'s hand, and not the other way; Revelation shows both', () => {
+    const none = table([]);
+    expect(seesHand(none, 0, 1)).toBe(false);
+    const tele = table(['Test Telepathy']);
+    expect(ids(tele, 1, 'hand').length).toBeGreaterThan(0);
+    expect(seesHand(tele, 0, 1)).toBe(true);
+    expect(seesHand(tele, 1, 0)).toBe(false);
+    const rev = table(['Test Revelation']);
+    expect(seesHand(rev, 0, 1)).toBe(true);
+    expect(seesHand(rev, 1, 0)).toBe(true);
+  });
+
+  it('Field of Dreams shows every player\'s top card to everybody', () => {
+    const s = table(['Test Dreams']);
+    expect(viewFor(s, 0).seats[1]!.libraryTop).toBe(ids(s, 1, 'library')[0]);
+    expect(viewFor(s, 1).seats[0]!.libraryTop).toBe(ids(s, 0, 'library')[0]);
+    expect(viewFor(table([]), 0).seats[1]!.libraryTop).toBeUndefined();
+  });
+});
+
+describe('"You can\'t win the game and your opponents can\'t lose the game" (D1664)', () => {
+  const PERSECUTOR = { name: 'Test Persecutor', type_line: 'Creature — Demon', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', power: '6', toughness: '6', oracle_text: "Flying, trample\nYou can't win the game and your opponents can't lose the game." };
+  const ROWS = [PERSECUTOR];
+  const deck = customDeck({ id: 'd1664', name: 'Persecutor', entries: [{ name: 'Test Persecutor', count: 3 }, { name: 'Swamp', count: 57 }], data: ROWS as never[] });
+  const atZero = (mine: string[]) => {
+    const s = advanceTo(arena({ decks: { 0: 'd1664', 1: 'd1664' }, deckSpecs: { d1664: deck.deck }, battlefield: { 0: mine }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const hurt = { ...s, seats: s.seats.map((seat) => (seat.index === 1 ? { ...seat, life: 0 } : seat)) } as GameState;
+    return drain(passBoth(hurt), 10);
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(PERSECUTOR as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the opponent at 0 life stays in while the Persecutor is out, and is out of the game without it', () => {
+    expect(atZero(['Test Persecutor']).seats[1]!.eliminated).toBe(false);
+    expect(atZero([]).seats[1]!.eliminated).toBe(true);
+  });
+
+  it('it does not keep its own controller in', () => {
+    const s = advanceTo(arena({ decks: { 0: 'd1664', 1: 'd1664' }, deckSpecs: { d1664: deck.deck }, battlefield: { 0: ['Test Persecutor'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const hurt = drain(passBoth({ ...s, seats: s.seats.map((seat) => (seat.index === 0 ? { ...seat, life: 0 } : seat)) } as GameState), 10);
+    expect(hurt.seats[0]!.eliminated).toBe(true);
   });
 });
 

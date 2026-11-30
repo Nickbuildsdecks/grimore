@@ -396,6 +396,16 @@ describe("paying for an ability by sacrificing something", () => {
     expect(none.action).toEqual({ type: "auto:activate", card: "c1", abilityIndex: 0, sacrifices: [], x: 0 })
   })
 
+  it("holds the confirm for \"Sacrifice X\" below its least X, \"X can't be 0\" (D1661)", () => {
+    const mancer = outlet({ sacrificeOptions: ["a", "b"], sacrificeX: true, xMin: 1, xMax: 2, sacrificeWords: "artifact" })
+    let mode = arenaReducer(IDLE, { kind: "choosePlay", play: mancer }).mode
+    const held = arenaReducer(mode, { kind: "confirm" })
+    expect(held.action).toBeNull()
+    expect(held.mode.kind).toBe("feeding")
+    mode = arenaReducer(mode, { kind: "feed", card: "a" }).mode
+    expect(arenaReducer(mode, { kind: "confirm" }).action).toEqual({ type: "auto:activate", card: "c1", abilityIndex: 0, sacrifices: ["a"], x: 1 })
+  })
+
   it("collects a counted discard the same way, and sends it as discards (D1330)", () => {
     const steed = outlet({ sacrificeOptions: [], discardOptions: ["a", "b", "c"], discardCount: 2 })
     let mode = arenaReducer(IDLE, { kind: "choosePlay", play: steed }).mode

@@ -3281,6 +3281,12 @@ export interface AbilityDef {
    */
   readonly powerUp?: true;
   /**
+   * "X can't be 0." (D1661), after an ability whose X its cost announces: Ruthless Technomancer's
+   * "Sacrifice X artifacts". The activation with an X of 0 is refused, and the play carries
+   * `LegalPlay.xMin` of 1 so a table does not offer it.
+   */
+  readonly xAtLeastOne?: true;
+  /**
    * "Activate only during your turn / your upkeep / your turn, before attackers are declared."
    * — CR 602.5d, and **32 legal corpus cards across the three clauses** (18, 8 and 6), measured
    * the same way D508's 38 were and recorded under D509 in `claude/decisions-log.md`.
@@ -3850,6 +3856,13 @@ export interface CardScript {
    */
   readonly cantLose?: true | { readonly while: (state: GameState, seat: SeatIndex) => boolean };
   /**
+   * "You can't win the game and your opponents can't lose the game" (D1664, Abyssal Persecutor):
+   * while it is on its controller's battlefield, no opponent of that controller is eliminated, by the
+   * rules or by an effect. Winning here is every opponent losing (D811), so the first half is the
+   * second.
+   */
+  readonly opponentsCantLose?: true;
+  /**
    * "If an opponent would draw a card except the first one they draw in each of their draw steps,
    * instead that player skips that draw and you draw a card." (D891, Notion Thief.) Asked by `draw`.
    */
@@ -3956,6 +3969,17 @@ export interface CardScript {
    * seat's top card (`SeatView.libraryTop`).
    */
   readonly topRevealed?: true;
+  /**
+   * "Players play with the top card of their libraries revealed." (D1663) — Field of Dreams, Lantern
+   * of Insight, Wizened Snitches: every player's top card, as `topRevealed` shows its controller's.
+   */
+  readonly topsRevealed?: true;
+  /**
+   * "Play with your hand revealed" (`you`, Enduring Renewal), "Your opponents play with their hands
+   * revealed" (`opponents`, Telepathy, Seer's Vision), "Players play with their hands revealed"
+   * (`all`, Revelation, Wandering Eye, Zur's Weirding) (D1663). Only what a viewer may see changes.
+   */
+  readonly handsRevealed?: 'you' | 'opponents' | 'all';
   /**
    * "You may play lands from the top of your library." (D649) — Courser, Oracle. The top card, when
    * it is a land, is offered as a land drop and accepted by `playLand`.

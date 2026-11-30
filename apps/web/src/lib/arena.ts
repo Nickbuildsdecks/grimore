@@ -478,7 +478,7 @@ function playAction(
   // X travels with the cast for the same reason: it is announced, not resolved. Sent whenever the
   // cost has an {X} in it, including zero — the engine refuses an x on a cost without one, and a
   // missing x on a cost with one would silently cast it for nothing.
-  const withX = play.xMax === undefined ? {} : { x: Math.max(0, Math.min(x ?? 0, play.xMax)) }
+  const withX = play.xMax === undefined ? {} : { x: Math.max(play.xMin ?? 0, Math.min(x ?? 0, play.xMax)) }
   /*
     And replicate's **count**, which is the twelfth cost flag and the only one that is a number.
 
@@ -649,7 +649,8 @@ export function arenaReducer(mode: ArenaMode, event: ArenaEvent): ArenaResult {
     case "setX": {
       if (mode.kind !== "payingX") return { mode, action: null }
       const max = mode.play.xMax ?? 0
-      return { mode: { ...mode, chosen: Math.max(0, Math.min(event.amount, max)) }, action: null }
+      // And no lower than the play allows (D1661, "X can't be 0").
+      return { mode: { ...mode, chosen: Math.max(mode.play.xMin ?? 0, Math.min(event.amount, max)) }, action: null }
     }
 
     case "feed": {
@@ -823,6 +824,8 @@ export function arenaReducer(mode: ArenaMode, event: ArenaEvent): ArenaResult {
       // "Sacrifice X artifacts" (D1622): what was tapped is the sacrifice, and how many is X.
       if (mode.kind === "feeding" && mode.cost === "sacrifice" && mode.play.sacrificeX === true) {
         const fed = mode.fed ?? []
+        // Not with fewer than the play allows (D1661, "X can't be 0"): the engine would refuse it.
+        if (fed.length < (mode.play.xMin ?? 0)) return { mode, action: null }
         if (targetsWanted(mode.play) === 0) {
           return { mode: IDLE, action: playAction(mode.play, [], fed, fed.length) }
         }

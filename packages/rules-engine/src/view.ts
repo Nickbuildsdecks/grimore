@@ -32,7 +32,7 @@ import {
   characteristicsOf, combatDamagePrevented, grantedTriggersOn, type Keyword,
 } from './characteristics.js';
 import { shieldOn } from './effects.js';
-import { legalActions, lookAtTopFor, topRevealedFor, type LegalActions } from './legalActions.js';
+import { handRevealedFor, legalActions, lookAtTopFor, topRevealedFor, type LegalActions } from './legalActions.js';
 import { scriptFor } from './scripts.js';
 import { scriptForCard } from './derive.js';
 import { autoPassFor, pendingDeclaration, stillDeciding } from './automation.js';
@@ -523,6 +523,8 @@ function canIdentify(state: GameState, inst: CardInstance, viewer: SeatIndex | n
   switch (inst.zone) {
     case 'hand': {
       if (isOwnSide) return true;
+      // A hand played revealed (D1663): Telepathy, Revelation.
+      if (handRevealedFor(state, inst.zoneSeat)) return true;
       /*
         **A hand somebody else is being asked to choose out of** (D531) — "Target opponent reveals
         their hand. You choose a nonland card from it."

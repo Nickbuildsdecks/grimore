@@ -197,7 +197,7 @@ export function ArenaBar({ view, mode, dispatch, onAct }: ArenaBarProps) {
           <span className="font-semibold text-[var(--g-text-high)]">{mode.play.name}</span>
           <span className="text-[var(--g-text-muted)]">choose X</span>
           <span className="flex flex-wrap items-center gap-1">
-            {Array.from({ length: (mode.play.xMax ?? 0) + 1 }, (_, n) => n).map((n) => (
+            {Array.from({ length: Math.max(0, (mode.play.xMax ?? 0) + 1 - (mode.play.xMin ?? 0)) }, (_, n) => n + (mode.play.xMin ?? 0)).map((n) => (
               <Button
                 key={n}
                 size="sm"

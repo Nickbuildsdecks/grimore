@@ -2401,6 +2401,10 @@ function activate(
     can take, and exactly as many as it asks for. Sacrificed together with the rest of the cost.
   */
   // Or as many as the X announced (D1622): "Sacrifice X artifacts".
+  // "X can't be 0" (D1661).
+  if (ability.xAtLeastOne === true && (action.x ?? 0) < 1) {
+    throw new EngineError('RULE_NOT_APPLICABLE', "X can't be 0");
+  }
   const sacrificeCount = ability.cost.sacrificeX === true ? action.x ?? 0 : ability.cost.sacrificeCount ?? 1;
   let sacrificedMany: readonly string[] = [];
   if (ability.cost.sacrifice !== undefined && (sacrificeCount > 1 || ability.cost.sacrificeX === true)) {
