@@ -76100,3 +76100,141 @@ uncaught: offering a cast asks the auto-tapper, not the display. The test now ch
 The scripts, compile, pin, automation, playout and mana tests: 7775 of 7775 pass. Test typecheck clean.
 
 Coverage: 18,809 of 31,901 cards (+10 over D1560's 18,799), 42,642 of 59,872 lines (+25).
+
+## D1566 — "X target creatures": a target count that is the announced X
+
+"Tap X target creatures" (Gridlock), "Return X target creature cards from your graveyard to your
+hand" (Death Denied), "{X}, {T}: Untap X target lands" (Candelabra of Tawnos), "Return up to X
+target creatures" (Distorting Wake's "X target nonland permanents"). 129 legal cards print a target
+count of X. The engine's X is announced with the spell or ability (CR 601.2b), before its targets
+are chosen (CR 601.2c), and nothing could carry a count that waits for it.
+- **The phrase** (`TARGET_QUANTIFIERS`): "X", "up to X", "each of X" and "each of up to X" read
+  with an open count and `TargetSpec.countFromX`, exact or up to.
+- **The cast** (`withAnnouncedX`, at the cast and at an activation): once X is known, the spec asks
+  for exactly X targets, or at most X. An X of 0 leaves the spec out: the spell targets nothing.
+- **The bot** takes as many targets as the X its mana allows, and sends X as the number it took,
+  since an exact X must equal it.
+- **An X the card counts itself** ("where X is the number of opponents you have", 28 printings) is
+  not announced, and stays unread: reading it as the announced X would target nothing.
+
+Compared before and after on the 129 legal cards that print the count: 31 gained, none lost. And on
+the 972 legal cards that print both "target" and an X: 31 gained, none lost. The other "X target"
+cards have another line unread, or count X themselves. Meteor Blast's "each of X targets" (any
+target) is a damage phrase this does not reach.
+
+**An old pin moved.** D259's "refuses a target count that is X" pinned the Death Denied line as
+unread. It is pinned now as read, exact; the refusal moved to a "where X is" line, which still
+refuses.
+
+**Tests.** 6 engine tests:
+- The fixtures read whole, and the spec is counted by X.
+- An X of 2 taps two; one target for an X of 2 is refused; an X of 0 targets nothing.
+- "Up to X": fewer is allowed, more is not.
+- Graveyard targets: X creature cards back to hand.
+- An activated "{X}, {T}: Untap X target lands", and one target for an X of 2 refused.
+- The bot, with mana for an X of 3 and two creatures to tap, casts with X of 2 and both targets.
+
+**Faults injected by hand:** 6, all caught, each restored from a snapshot.
+- The cast not told the X (2 tests).
+- Exact read as up to (2 tests).
+- The bot's X not matched to its targets.
+- An X of 0 not leaving the spec out.
+- The activation not told the X.
+- The bot taking one target whatever the X.
+
+The first bot test looked at whatever the bot cast, and the bot cast a Bear it had drawn. The test
+now leaves only the Gridlock in hand.
+
+The scripts, compile, pin, automation, playout and mana tests: 7793 of 7793 pass. Test typecheck clean.
+
+Coverage: measured once for D1566 to D1570, one commit, under the D1570 entry.
+
+## D1567 — "~ deals 4 damage to each of X targets"
+
+The damage phrase with a count of X, which D1566's target phrase does not reach: "each of X
+targets" names no kind, so it is any target, and its reader is the damage spread (D887), which took
+only "one", "two" or "three".
+- **The reader** (`damageEffect`): "deals N damage", "deals X damage" or "deals five times X damage"
+  to "each of X targets" or "each of up to X targets". The spec is any target counted by the
+  announced X (`countFromX`, D1566); each target is dealt the amount on its own.
+
+Read whole now: Meteor Blast, Crackle with Power. Firestorm's damage line reads but the card's
+"As an additional cost to cast this spell, discard X cards" does not, so the card stays unread.
+
+**Tests.** 3 engine tests:
+- The fixtures read whole.
+- X of 2: 4 damage to the creature and 4 to the player; one target for an X of 2 refused.
+- Five times X to each of up to X: an X of 1 deals 5 to one creature, which dies.
+
+**Faults injected by hand:** 2, both caught, each restored from a snapshot.
+- The count not tied to X, so one target for an X of 2 was allowed.
+- "Five times X" read as X.
+
+The scripts, compile, pin, automation, playout and mana tests: 7793 of 7793 pass. Test typecheck clean.
+
+Coverage: measured once for D1566 to D1570, one commit, under the D1570 entry.
+
+## D1568 — Death's Shadow: "gets -X/-X, where X is your life total"
+
+A Modern staple, and The Last Ride. The static self-pump (D1178's counted size) read "where X is the
+number of …" only, and a static count had no row for a life total (the characteristic-defining
+counts had one, D975, but those are another table).
+- **The count** (`StaticCountable` `your-life-total`, read by `staticCount`): the controller's life
+  as the characteristic is asked, so the creature shrinks and grows as life is lost and gained.
+- **The phrase**: "where X is your life total" beside "where X is the number of …".
+
+Read whole now: Death's Shadow, The Last Ride.
+
+**Tests.** 3 engine tests:
+- The fixture reads whole.
+- At 5 life an 8/8, and an 11/11 at 2 life.
+- At 20 life it is -7/-7 and dies to the state-based check as it arrives.
+
+**Faults injected by hand:** 2, both caught, each restored from a snapshot.
+- The count read as 0 (2 tests).
+- The count read from the next player's life.
+
+The scripts, compile, pin, automation, playout and mana tests: 7793 of 7793 pass. Test typecheck clean.
+
+Coverage: measured once for D1566 to D1570, one commit, under the D1570 entry.
+
+## D1569 — "When ~ dies, put it on the bottom of its owner's library"
+
+Murderous Rider's death trigger, Dark Revenant's "on top", Fell Horseman, Undying Beast, Avenging
+Angel's "may", The Balrog. D1082 read "put ~ on top of its owner's library" from the battlefield only
+(Sensei's Divining Top).
+- **The reader** (`selfEffect`): "on top" or "on the bottom", and from a graveyard that a death left
+  the card in, as well as from the battlefield. Only from the zone the event leaves it in, as the
+  deeper tuck beside it (D1490): a card exiled from the graveyard in response stays in exile.
+
+Compared before and after on the 121 legal cards that print a permanent put on top or bottom of its
+owner's library: 7 gained, none lost. Murderous Rider is one of them.
+
+**Tests.** 3 engine tests:
+- The fixtures read whole.
+- The Rider dies: to the bottom of its owner's library.
+- The Revenant dies: to the top.
+
+**Faults injected by hand:** 2, both caught, each restored from a snapshot.
+- Bottom read as top.
+- The card asked to be on the battlefield (2 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 7793 of 7793 pass. Test typecheck clean.
+
+Coverage: measured once for D1566 to D1570, one commit, under the D1570 entry.
+
+## D1570 — rulings across D1566 to D1569
+
+Two interactions of this stretch's readings, each played out. Both held; no engine change.
+- **One of two X targets gone before resolution** (CR 608.2b): Gridlock cast with X of 2 at two
+  Bears, one killed in response. The spell resolves for the target that is still legal, and that
+  Bear is tapped.
+- **Murderous Rider dies under "exile it instead"**: with Rest in Peace's replacement in play the
+  Rider is exiled rather than put into a graveyard. Its trigger looks for it in the graveyard,
+  finds nothing there, and the Rider stays in exile.
+
+**Tests.** 3 engine tests: the fixtures read whole, and one for each.
+
+The scripts, compile, pin, automation, playout and mana tests: 7793 of 7793 pass. Test typecheck clean.
+
+Coverage: 18,852 of 31,901 cards (+43 over D1565's 18,809), 42,694 of 59,872 lines (+52).
