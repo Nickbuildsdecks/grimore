@@ -80147,3 +80147,88 @@ Compared before and after on the 2 legal cards that print it: 2 gained, none los
 **A fault injected by hand,** caught and restored: the colour dropped (1 test).
 
 Coverage: 19,634 of 31,901 cards (+15 over D1721's 19,619), 43,744 of 59,872 lines (+19).
+
+## D1727 — Attachments that decide who may block the host
+
+Dust Corona, Skyblinder Staff, Saddle of the Cavalier, Treetop Bracers, the five Scarabs, Cloak of
+Invisibility, Invisibility, Field of Reality, Hedgewitch's Mask, Prowler's Helm, Seeker.
+- **Two riders on an attachment** (`attachmentBonus`), each read by D498's blocker vocabulary
+  (`blockerFilter`):
+  - "can't be blocked by <blockers>": `cantBeBlockedByGranted`, D1619's ban, for as long as it is
+    attached;
+  - "can't be blocked except by <blockers>": `blockableOnlyByGranted`, D1592's, the same way.
+  Alone or after "gets +N/+N and", as the other riders are read.
+
+Compared before and after on the 25 legal cards that print either rider on an attachment: 15
+gained, none lost.
+
+**Tests.** 3 engine tests:
+- The two fixtures read whole.
+- "Can't be blocked by creatures with flying": the opponent's Bird may not block the enchanted
+  attacker, their Bears may.
+- "Can't be blocked except by creatures with flying": the Bears may not, the Bird may.
+
+**Faults injected by hand,** caught and restored: each rider read as nothing (1 test each).
+
+**Pin moved.** D671's Backup row that a static line is not handed on used "can't be blocked by creatures with power 2 or less", which is handed on now; it uses "This creature can't block."
+## D1728 — "As long as there is a land card in your graveyard" and kin
+
+Murasa Behemoth, Elvish Reclaimer, Ramunap Hydra, Windwright Mage, Vengeful Firebrand, Ghitu
+Lavarunner, Spelleater Wolverine, Serpent of the Pass, Platypus-Bear, The Lion-Turtle, Chakra
+Meditation.
+- **`staticCondition`** reads cards of a kind in your graveyard: "there is a land card in your
+  graveyard", "there are three or more land cards …", "an artifact card is in your graveyard", "a
+  Warrior card is in your graveyard", "two or more instant and/or sorcery cards". Each word a card
+  type or a capitalised subtype, any of them.
+- **The condition `controller-graveyard`** (D1188) takes those kinds (`types`), read off each
+  card's printed type line, beside its creature and permanent counts.
+
+Compared before and after on the 301 legal cards that print a count of cards in your graveyard: 11
+gained, none lost.
+
+**Tests.** 4 engine tests:
+- The three fixtures read whole.
+- An empty graveyard: none of the three bonuses.
+- One land and a non-Warrior creature card: only "a land card".
+- Three lands and a Warrior card: all three.
+
+**Faults injected by hand,** caught and restored: subtypes not matched (1 test), the count ignored
+(1 test), and the kinds ignored (1 test).
+
+**Pin moved.** D502's row for a count of a kind of card the vocabulary lacks used "seven or more instant cards", which reads now; it uses "snow cards".
+## D1729 — Static conditions joined by "or" and "and", and spells cast this turn
+
+Blood Baron of Vizkopa, Kumena's Speaker, Leapfrog, Stoic Sphinx, Howlpack Wolf, Packsong Pup,
+Brightspear Zealot, Haunting Figment, Olog-hai Crusher, Sword Coast Serpent, War Falcon.
+- **Two condition combinators** (`ContinuousEffect.while`): `any` (either of several) and `all`
+  (every one of several), each asked of its parts by `conditionMet`.
+- **"Or" on the board** (`boardCondition`): "you control an artifact or enchantment", "another Wolf
+  or Werewolf", "another Merfolk or an Island": each half read as its own condition with the same
+  owner and count, either one enough. D1406's colour pair ("a red or white permanent") is read as
+  before.
+- **"And" between two conditions** (`staticCondition`): "you have 30 or more life and an opponent
+  has 10 or less life", "it's your turn and you control four or more Mountains". Split at an "and"
+  only where both halves read alone, so a phrase like "instant and sorcery" stays one.
+- **Spells cast this turn** as a static condition (`controller-cast`, off the per-kind tallies):
+  "you've cast an instant or sorcery spell this turn", "two or more noncreature spells", and "you
+  haven't cast a spell this turn" as its negation.
+- **Plural basic land types and Gates** on the board count ("four or more Mountains", "two or more
+  Gates").
+
+Compared before and after on the 1,489 legal cards that print "as long as", "if you control",
+"unless you control" and the like: 11 gained by this decision (22 with D1727 and D1728 in the same
+build), none lost.
+
+**Tests.** 4 engine tests:
+- The four fixtures read whole.
+- "An artifact or enchantment": the bonus with an enchantment, none with neither.
+- Spells cast this turn: no flying and hexproof before any spell; after an instant, flying and no
+  hexproof.
+- "30 or more life and an opponent has 10 or less": the bonus at 30 and 10, not at 29 and 10 or at
+  30 and 11.
+
+**Faults injected by hand,** caught and restored: `any` asked as every (1 test), `all` asked as
+some (1 test), the spell count off by one (1 test), and "haven't cast" read without its negation
+(1 test).
+
+Coverage: 19,681 of 31,901 cards (+47 over D1726's 19,634), 43,802 of 59,872 lines (+58).
