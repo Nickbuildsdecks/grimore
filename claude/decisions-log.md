@@ -78635,3 +78635,108 @@ controller covered too (1 test).
 The scripts, compile, pin, automation, playout and mana tests: 8041 of 8041 pass. Test typecheck clean.
 
 Coverage: 19,301 of 31,901 cards (+16 over D1660's 19,285), 43,269 of 59,872 lines (+22).
+
+## D1665 — "When ~ enters, attach it to target Pirate you control"
+
+Pirate's Cutlass, Dwarven Mattock, Shining Armor.
+- **The Equipment's entering attach** (D972's reader): "target <creature type> you control" beside
+  "target (legendary) creature you control", the type a real creature type, asked of the creature
+  as it is now. The follow-up sentences read as before.
+
+Compared before and after on the 50 legal cards that print an entering attach: 3 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- Cast beside a Bear and a Pirate, it attaches to the Pirate, which is 3/2.
+
+**A fault injected by hand,** caught and restored: the creature type not asked (1 test).
+
+## D1666 — "for each other creature you control named ~"
+
+Timberpack Wolf, Cleric of the Forward Order, Faerie Miscreant, Seven Dwarves, Biovisionary.
+- **`namedSelfCount`** (scripts): "(other) creatures (you control) named ~" as a count of the
+  controller's creatures with the card's own name, the source left out for "other". `forEachCount`
+  asks it first, so "gain 2 life for each creature you control named ~" reads.
+- **`StaticCountable` `named-self`** (characteristics): the same count for a printed size, read off
+  the printed names and type lines of the controller's battlefield, as the counts around it are.
+- **The intervening condition** "if you control another creature named ~" and "if you control four
+  or more creatures named ~" (Biovisionary's upkeep win).
+
+Compared before and after on the 23 legal cards that print "creatures … named ~": 5 gained, none
+lost.
+
+**Tests.** 4 engine tests:
+- The three fixtures read whole.
+- Two Wolves of the controller's are 3/3 each; the opponent's Wolf and a creature of another name
+  are not counted.
+- The second Cleric gains 4 life, counting itself.
+- The Faerie draws only beside another Faerie.
+
+**Faults injected by hand,** caught and restored: "other" not leaving the source out, in the static
+count (1 test) and in the condition's count (1 test); the condition's threshold lowered (2 tests); the
+name not asked in the static count (1 test, after the Wolf test was given a creature of another
+name: the first version missed it).
+
+## D1667 — "Other creatures you control have melee", and the other keywords that are a trigger
+
+Adriana, Captain of the Guard; Sublime Archangel; Marchesa, the Black Rose; Hunter Sliver; First
+Sliver's Chosen; Titania, Proud Pummeler; Zarda, the Power Princess; Order of Sacred Dusk; Pontiff of
+Blight; Propagator Drone; Tyranid Prime; Cyberman Patrol; Elder Arthur Maxson; Dagger of the Worthy;
+Glory to the Empire!
+- **`wardAsQuoted`** (D1439's undying and persist): a keyword that the keyword reader reads as a
+  trigger and nothing else is handed out as that quoted trigger: melee, training, exalted, battle
+  cry, mentor, evolve, extort, dethrone, provoke, ingest, and afflict, bushido, rampage, renown,
+  annihilator, soulshift and afterlife with their number. Each creature in scope gets its own
+  instance, so each triggers (exalted's "each instance" rule, CR 702.83b).
+- Keywords that are cast triggers (cascade, storm) or entering ones (fabricate) are left out: a
+  creature already on the battlefield cannot use them.
+
+Compared before and after on the 35 legal cards that print one of these keywords after "has" or
+"have": 15 gained, none lost.
+
+**Tests.** 3 engine tests:
+- Both lords read whole.
+- Melee: a Cub attacking beside the Captain is 3/3 (one opponent); the Captain, attacking too, is
+  not pumped; without the Captain a Cub has no melee.
+- Exalted: a Cub attacking alone beside the Archangel and another Cub is 5/5, from the printed
+  instance and the two granted ones; the other Cub is untouched.
+
+**Faults injected by hand,** caught and restored: melee dropped from the list (2 tests), exalted
+dropped (2 tests).
+
+**A pin moved**: D557's "leaves a grant unread" row printed "Other creatures you control have
+mentor", which now reads; the row prints toxic 1 instead, which still does not.
+
+## D1668 — Auras that animate their host: the Zendikons, Living Terrain, Ensoul Artifact
+
+Corrupted, Crusher, Guardian, Nissa's, Vastwood and Wind Zendikon; Living Terrain; Ensoul Artifact,
+Mightstone's Animation, Tezzeret's Touch, Zoetic Glyph; Viridian Harvest.
+- **`attachmentBonus`**: "Enchanted land is a 4/2 red Beast creature with trample. It's still a
+  land" and "a 5/6 green Treefolk creature that's still a land": layer 4 adds the creature type and
+  the printed creature types (the land keeps its own), layer 5 sets a printed colour, layer 6 the
+  keywords, layer 7b the base power and toughness. And "Enchanted artifact (permanent) is a Golem
+  creature with base power and toughness 5/4 in addition to its other types": the same without a
+  colour.
+- **The host-dies trigger row**: "When enchanted land dies" and "When enchanted artifact (land,
+  permanent) is put into a graveyard" beside D437's "When enchanted creature dies". The engine
+  raises `dies` for every permanent leaving the battlefield for a graveyard, and the row asks no
+  card type, so the host is heard whether or not it is still a creature.
+
+Stated limits: the Emergences' destruction replacement, Puppet Crafting's "artifact or non-Aura
+enchantment", One with the Stars and Swift Reconfiguration stay unread.
+
+Compared before and after on the 18 legal cards that print "Enchanted land / artifact / permanent
+is a … creature", and the 10 that print the host's death: 12 gained, none lost.
+
+**Tests.** 4 engine tests:
+- Both fixtures read whole.
+- The Zendikon makes a Forest a red 4/2 Beast creature with trample, still a land and a Forest.
+- The land destroyed as a creature goes to its owner's hand, not the graveyard.
+- Ensoul makes a bare artifact a colourless 5/5 artifact creature.
+
+**Faults injected by hand,** caught and restored: the colour not set (1 test), the keywords not
+granted (1 test), the land's death not heard (2 tests), Ensoul's size not set (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 8,054 of 8,054 pass. Test typecheck clean.
+
+Coverage: 19,336 of 31,901 cards (+35 over D1664's 19,301), 43,319 of 59,872 lines (+50).
