@@ -75515,3 +75515,157 @@ And two that held:
 The scripts, compile, pin, automation, playout and mana tests: 7704 of 7704 pass. Test typecheck clean.
 
 Coverage: 18,756 of 31,901 cards (+18 over D1540's 18,738), 42,566 of 59,871 lines (+18).
+
+## D1546 — Subtlety: "Its owner puts it on the top or bottom of their library"
+
+A staple of the third list: "When Subtlety enters, choose up to one target creature spell or
+planeswalker spell. Its owner puts it on the top or bottom of their library."
+- **The target:** "target creature spell or planeswalker spell" is read as "target creature or
+  planeswalker spell", which the spell target reader had (D1018).
+- **The move** (`putSpellIntoLibrary`): the spell leaves the stack for its owner's library, top or
+  bottom. Not a counter, as Remand's hand is not (D1337): "can't be countered" does not stop it and
+  nothing that watches for a counter sees one. A copy simply ceases to exist; a flashback spell is
+  exiled instead (CR 702.34a).
+- **The choice:** top or bottom is asked of the spell's controller, who owns it unless control of it
+  changed. Stated. With no target chosen ("up to one"), nobody is asked.
+
+Read whole now: Subtlety. Compared before and after on the 29 legal cards that print either phrase:
+1 gained, none lost.
+
+**Tests.** 4 engine tests, the opponent's spell answered with Subtlety's trigger:
+- The fixtures read whole.
+- The creature spell leaves the stack for the top of its owner's library, as they chose.
+- Or the bottom.
+- An instant is not a creature or planeswalker spell: it resolves, and nobody is asked.
+
+**Faults injected by hand:** 3, all caught, each restored from a snapshot.
+- The owner's choice ignored.
+- The spell put into the graveyard (2 tests).
+- An instant allowed as a target.
+
+A first version asked the question even with no target chosen, of the trigger's own controller. The
+instant test found it.
+
+The scripts, compile, pin, automation, playout and mana tests: 7726 of 7726 pass. Test typecheck clean.
+
+Coverage: measured once for D1546 to D1550, one commit, under the D1550 entry.
+
+## D1547 — Dauthi Voidwalker: "instead exile it with a void counter on it", and playing one
+
+A staple of the third list. Two readings, and a new decision zone:
+- **The replacement:** "If a card would be put into an opponent's graveyard from anywhere, instead
+  exile it with a void counter on it." D1239's graveyard-to-exile replacement (Leyline of the Void),
+  with the counter put on the card it exiled.
+- **The ability:** "{T}, Sacrifice ~: Choose an exiled card an opponent owns with a void counter on
+  it. You may play it this turn without paying its mana cost." Not a target: the card is chosen as
+  the ability resolves, from every exile, and is told its chooser may play it this turn for nothing
+  (D1344's free `playFromExile`).
+- **`any-exile`:** a decision zone of every player's exile, in seat order, beside D1326's
+  `any-battlefield`. The bot takes the best card, as for a library or graveyard search. The web table
+  says "tap an exiled card", and the opponents' exile piles are already shown and pickable.
+
+Read whole now: Dauthi Voidwalker. 1 gained, none lost, on the cards that print "void counter".
+
+**Tests.** 5 engine tests:
+- The fixtures read whole.
+- The opponent's resolved Bolt is exiled with a void counter.
+- Sacrificed: the Bolt is chosen, and cast for nothing at its owner.
+- An exiled card without a void counter is not offered.
+- My own card is not an opponent's: it goes to my graveyard.
+
+**Faults injected by hand:** 4, all caught, each restored from a snapshot.
+- The void counter not put on (2 tests).
+- The counter not required to be offered.
+- The permission not free.
+- Only the chooser's own exile offered.
+
+The scripts, compile, pin, automation, playout and mana tests: 7726 of 7726 pass. Test typecheck clean.
+
+Coverage: measured once for D1546 to D1550, one commit, under the D1550 entry.
+
+## D1548 — Vorinclex, Monstrous Raider: counters doubled when you put them, halved when an opponent does
+
+A staple of the third list. Doubling Season's replacement (D652) is keyed on whose permanent gets the
+counters; Vorinclex's two lines are keyed on **who puts them**, on any permanent or player:
+- "If you would put one or more counters on a permanent or player, put twice that many …"
+- "If an opponent would put one or more counters …, they put half that many …, rounded down."
+
+**The reading:** a printed part, `counters-by`, as Doubling Season's is, applied after the other
+counter replacements. Who puts the counters is `GameState.countersBy`, which a resolution sets for
+its length (D1300). On a permanent through `addCounters`, and on a player through poison, energy and
+the other player counters.
+
+**Stated limits:** with nobody named as putting the counters, nothing changes: a cost that puts
+counters, a planeswalker's loyalty as it enters, and the poison from infect damage. The order among
+several replacements is the most counters for "you" (CR 616.1 would let the affected player or
+controller choose).
+
+Read whole now: Vorinclex, Monstrous Raider.
+
+**Tests.** 4 engine tests:
+- The fixtures read whole.
+- My spell's two +1/+1 counters are four.
+- The opponent's two are one.
+- On a player too: my two energy are four.
+
+**Faults injected by hand:** 3, all caught, each restored from a snapshot.
+- The opponent's halving dropped.
+- Anyone's counters doubled.
+- Energy not doubled.
+
+The scripts, compile, pin, automation, playout and mana tests: 7726 of 7726 pass. Test typecheck clean.
+
+Coverage: measured once for D1546 to D1550, one commit, under the D1550 entry.
+
+## D1549 — Atraxa, Grand Unifier: "For each card type, you may put a card of that type … into your hand"
+
+A staple of the third list: "When Atraxa enters, reveal the top ten cards of your library. For each
+card type, you may put a card of that type from among the revealed cards into your hand. Put the
+rest on the bottom of your library in a random order."
+
+**The reading.** The three sentences are one look at the top ten (`clausesOf` joins them): any
+number picked, revealed into the hand, the rest to the bottom in a random order (D584's
+`restGoTo`). The new rule is on the answer, `distinctTypes`, beside D1340's `distinctNames`: the
+cards picked must each stand for a different card type they have. An artifact creature stands for
+either, so the check is a small matching of cards to types, by augmenting paths: an artifact
+creature picked first and an artifact after it is allowed, the creature taking "creature".
+
+Read whole now: Atraxa, Grand Unifier.
+
+**Tests.** 5 engine tests, Atraxa cast over ten known cards:
+- The fixtures read whole.
+- A creature, the artifact creature, an instant and a land go to the hand; the artifact stays.
+- The artifact creature first and the artifact after: allowed.
+- Two creatures are refused, and so are a creature, the artifact creature and the artifact.
+- The rest go to the bottom: none of the ten is on top.
+
+**Faults injected by hand:** 4; 3 caught, each restored from a snapshot.
+- The type rule not checked.
+- The matching without augmenting paths. Missed at first; the "artifact creature first" test was
+  added for it.
+- The rule not carried to the question.
+- Not caught: the rest in their own order rather than a random one. A random order cannot be told
+  apart from that in one game. Stated.
+
+The scripts, compile, pin, automation, playout and mana tests: 7726 of 7726 pass. Test typecheck clean.
+
+Coverage: measured once for D1546 to D1550, one commit, under the D1550 entry.
+
+## D1550 — rulings across D1546 to D1549
+
+Three interactions of this stretch's readings, each played out. All held; no engine change.
+- **Vorinclex and Doubling Season together** (CR 616.1): my spell's two +1/+1 counters on my creature
+  are eight, each doubling applied once.
+- **Dauthi Voidwalker and a creature dying:** the opponent's destroyed creature is exiled with a void
+  counter rather than put into a graveyard; "from anywhere" includes the battlefield.
+- **Subtlety and "This spell can't be countered":** the creature spell still goes to its owner's
+  library, since Subtlety does not counter it.
+
+**Tests.** 4 engine tests: the fixtures read whole, and one for each.
+
+**A fault injected by hand,** caught and restored: Subtlety's move made as a counter, which the
+spell's "can't be countered" stops.
+
+The scripts, compile, pin, automation, playout and mana tests: 7726 of 7726 pass. Test typecheck clean.
+
+Coverage: 18,760 of 31,901 cards (+4 over D1545's 18,756), 42,572 of 59,871 lines (+6).
