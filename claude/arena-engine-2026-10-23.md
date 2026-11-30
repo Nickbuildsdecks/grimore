@@ -62349,3 +62349,113 @@ left unsearched (2 tests), the basic-land exclusion dropped (1 test), and the ca
 searched instead of the target's player's (2 tests).
 
 Coverage: 19,560 of 31,901 cards (+12 over D1712's 19,548), 43,607 of 59,872 lines (+14).
+
+## D1715 — Disturb, and a transforming card's back face no longer cast from the hand
+
+Beloved Beggar, Baithook Angler, Mourning Patrol, Lunarch Veteran, Malevolent Hermit, Overwhelmed
+Archivist, Galedrifter, Devoted Grafkeeper, Covert Cutpurse, and the Aura backs: Binding Geist,
+Drogskol Infantry, Kindly Ancestor, Lantern Bearer, Twinblade Geist, Mirrorhall Mimic.
+- **Disturb** (CR 702.146): "Disturb {4}{W}{W}" is escape's machinery with no cards exiled
+  (`escape.disturb`, as mayhem is, D1480), offered from the graveyard as the card's back face and
+  only as that face. Its cost, timing and targets are the back face's (an Aura back face aims as an
+  Aura), and its description says "(disturbed)".
+- **A transforming card cast as its back face enters as that face** (CR 712.14): `defKey` points at
+  the back and `printedDefKey` keeps the card, as a transformed permanent's do.
+- **"If ~ would be put into a graveyard from anywhere, exile it instead"**, the back faces' own
+  line: a replacement of the card's own move, from anywhere, as Blightsteel Colossus's tuck is
+  (D1116).
+- **Its own replacement asked as the face it was** (`GameState.graveyardFaces`): by the time a
+  replacement is asked the card has reached the graveyard and is its front face again, whose script
+  has no such line. `relocate` now notes the face a card was as it went to a graveyard, where that
+  differs (a transformed or disturbed permanent, a spell cast as one face, a copy), and the card's
+  own replacements are read from both. This also makes a copy's own "from anywhere" replacement
+  apply as it dies, which is the rule for last known information.
+- **A fix found on the way**: a transforming card in hand was offered as its back face too, which
+  has no mana cost, so Delver of Secrets could be cast as Insectile Aberration for nothing. Only the
+  front face is offered from the hand now, and a back-face cast is refused unless it is disturb.
+
+Compared before and after on the 33 legal cards that print disturb or the back faces' line: 15
+gained, none lost. The rest wait on one other line each (Chaplain of Alms's team ward, Dennick's
+graveyard-target ban, Faithbound Judge's counters, Brine Comber's Aura-target trigger).
+
+**Tests.** 6 engine tests:
+- The two fixtures read whole, as transforming cards.
+- From the graveyard only the back face is offered; from the hand only the front; a disturb cast as
+  the front and a hand cast as the back are both refused.
+- Disturbed, it enters as the back face (a 4/4 flier); destroyed, it is exiled, and is its front
+  face there.
+- Cast from the hand, the front face dies to the graveyard as usual.
+- An Aura back face enchants the Bears (+2/+2) and is exiled when they die.
+- An Aura back face whose target dies in response goes to exile, not the graveyard.
+
+**Faults injected by hand,** caught and restored: the back face offered from the hand again
+(1 test), the disturbed permanent entering as its front (2 tests), the own replacement read only
+from the front face (2 tests), disturb offered as the front face (1 test), the exile replacement
+doing nothing (2 tests), and the face not noted for a spell leaving the stack (1 test).
+
+## D1716 — "Each creature you control has ward {1}", and ward on artifacts and permanents
+
+Chaplain of Alms (with D1715's disturb), Bronze Guardian, Elder Owyn Lyons.
+- **The singular wording of the team statics**: "Each creature you control has …" and "Each other
+  creature you control gets … and has …" are read as "Creatures you control have …" and "Other
+  creatures you control get … and have …". Only with nothing between "control" and the verb, so
+  "Each creature you control with a counter on it has …" keeps its own reader (D941).
+- **Ward on the noncreature scopes** (D801's reader): "Other artifacts you control have ward {2}",
+  "Permanents you control have ward {2}", alone or at the end of a keyword list. Ward is a trigger
+  (CR 702.21a), granted to each permanent in scope as a quoted ward is to creatures (D736).
+
+Compared before and after on the 4 legal cards that print these: 3 gained, none lost (Wondrous
+Crucible waits on its end-step line).
+
+**Tests.** 3 engine tests:
+- The two fixtures read whole.
+- "Each creature you control has ward {1}": the opponent's removal asks {1}; declined, it is
+  countered and the creature lives.
+- "Other artifacts you control have ward {2}": removal aimed at another artifact asks {2} and,
+  declined, is countered; aimed at the Guardian itself it asks nothing and destroys it.
+
+**Faults injected by hand,** caught and restored: the singular wording left unread (2 tests), the
+ward trigger not handed out (1 test), and "other" dropped from the artifact scope (1 test).
+
+## D1717 — A choice of additional costs: "sacrifice a creature or pay {3}"
+
+Bayou Groff, Bone Shards, Bitter Triumph, Lightning Axe, Eaten Alive, Spark Harvest, Morkrut
+Behemoth, Lash of the Balrog, Annihilating Glare, Deadly Precision, Demand Answers, Minion Missile,
+Pumpkin Bombardment, Redirect Lightning, Souls of the Lost, Stir Up Trouble.
+- **`additionalCost.either`** (CR 601.2f): "As an additional cost to cast this spell, A or B" (and
+  "A, B, or C"). The line is split before each verb, so "sacrifice an artifact or creature" stays
+  one option; each option is read as a whole additional cost would be (a sacrifice, a discard, a
+  life payment) or as mana, and every option must read.
+- **One play per option** (`LegalPlay.costOption`, `AutoCastAction.costOption`): the offer and the
+  cast both treat the chosen option as the spell's whole additional cost, so each is checked and
+  paid by the path that already pays it alone; a mana option is added to the card's cost, so every
+  row that prices the card prices it too. An option that cannot be paid is not offered. A cast of
+  such a card must name its option, and a cast of any other card may not.
+- **The bot and the table** send the option back with the cast (`bot.ts`, `apps/web` `arena.ts`),
+  and the bot's play key tells the options apart.
+
+Compared before and after on the 348 legal cards that print "As an additional cost to cast this
+spell": 16 gained, none lost. Left unread: options the single readers do not have (sacrificing "a
+creature or enchantment", blight, forage, behold, tapping an artifact, exiling graveyard cards).
+
+**Tests.** 5 engine tests:
+- The fixtures read whole.
+- "Sacrifice a creature or discard a card": two plays, one with sacrifice candidates and one with
+  discard candidates; each cast pays its own and only its own.
+- "Sacrifice a creature or pay {3}" with no creature: only the mana play is offered, priced {0}{3},
+  and the cast taps three lands; with two lands nothing is offered.
+- "Discard a card or pay 3 life": the life is paid.
+- A cast without its option, or with one out of range, is refused; a card with no choice refuses
+  an option and is cast without one.
+
+**Two pins moved** (D585's, in compile.test): "sacrifice a creature or pay {3}{B}" and "discard a
+card or pay 3 life" were its examples of a choice of costs the engine could not express. Both read
+now; the rows are replaced by choices one of whose options does not read alone ("sacrifice a
+creature or enchantment or pay {2}", "blight 1 or pay {3}"), which are still refused.
+
+**Faults injected by hand,** caught and restored: the choice left unread (4 tests), the option
+dropped from the plays (2 tests), the mana left off the offer (1 test), the mana left off the cast
+(1 test), the option check skipped (1 test each, three ways), and the chosen option not applied to
+the cast (2 tests).
+
+Coverage: 19,594 of 31,901 cards (+34 over D1714's 19,560), 43,689 of 59,872 lines (+82).
