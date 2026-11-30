@@ -276,6 +276,19 @@ export interface TargetCheck {
  * the same spec must be different objects (CR 601.2c) — "deals 1 damage to two target creatures"
  * cannot both be the same creature.
  */
+/**
+ * The specs as cast, with X announced (D1566): a spec whose count is X becomes exactly X, or at
+ * most X, and an X of 0 drops it. See `TargetSpec.countFromX`.
+ */
+export function withAnnouncedX(specs: readonly TargetSpec[], x: number): TargetSpec[] {
+  return specs.flatMap((spec) => {
+    if (spec.countFromX === undefined) return [spec];
+    if (x <= 0) return [];
+    const { optional: _optional, ...rest } = spec;
+    return spec.countFromX === 'exact' ? [{ ...rest, count: x }] : [{ ...rest, count: x, optional: true }];
+  });
+}
+
 export function checkTargets(
   state: GameState,
   specs: readonly TargetSpec[],

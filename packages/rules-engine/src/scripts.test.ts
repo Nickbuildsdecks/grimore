@@ -62554,6 +62554,227 @@ describe('rulings across D1561 to D1564', () => {
   });
 });
 
+describe('"X target creatures": targets counted by the X announced (D1566)', () => {
+  const row = (name: string, type: string, cost: string, cmc: number, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: cost, cmc, colors: ['U'], layout: 'normal', oracle_text: text, ...extra });
+  const GRIDLOCK = row('Test Gridlock', 'Instant', '{X}{1}', 1, 'Tap X target creatures.');
+  const WAKE = row('Test Wake', 'Sorcery', '{X}', 0, "Return up to X target creatures to their owners' hands.");
+  const DENIED = row('Test Denied', 'Instant', '{X}', 0, 'Return X target creature cards from your graveyard to your hand.', { colors: ['B'] });
+  const CANDELABRA = row('Test Candelabra', 'Artifact', '{0}', 0, '{X}, {T}: Untap X target lands.', { colors: [] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '{0}', 0, '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [GRIDLOCK, WAKE, DENIED, CANDELABRA, BEAR];
+  const deck = customDeck({ id: 'd1566', name: 'X targets', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 45 }], data: ROWS as never[] });
+  const table = (hand: string[], mine: string[], theirs: string[]) => advanceTo(arena({
+    decks: { 0: 'd1566', 1: 'd1566' }, deckSpecs: { d1566: deck.deck }, hands: { 0: hand },
+    battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const bears = (s: GameState, seat: SeatIndex) => ids(s, seat, 'battlefield').filter((id) => nameOf(s, id) === 'Test Bear');
+  const cast = (s: GameState, card: string, x: number, targets: Target[]) => apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', card), x, targets } as Action);
+
+  it('reads whole, and the spec is counted by X', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const read = compileCard(GRIDLOCK as never);
+    expect(read.ok && read.script?.targets?.[0]?.countFromX).toBe('exact');
+  });
+
+  it('X of 2 taps two; one target for an X of 2 is refused; an X of 0 targets nothing', () => {
+    const s = table(['Test Gridlock'], ['Island', 'Island', 'Island'], ['Test Bear', 'Test Bear', 'Test Bear']);
+    const [a, b] = bears(s, 1) as [string, string];
+    expect(refusal(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Gridlock'), x: 2, targets: [{ kind: 'card', id: a }] } as Action)).not.toBeNull();
+    const done = drain(passBoth(cast(s, 'Test Gridlock', 2, [{ kind: 'card', id: a }, { kind: 'card', id: b }])), 20);
+    expect(bears(done, 1).filter((id) => done.instances[id]!.tapped)).toHaveLength(2);
+    const zero = drain(passBoth(cast(s, 'Test Gridlock', 0, [])), 20);
+    expect(zero.instances[find(s, 0, 'hand', 'Test Gridlock')]!.zone).toBe('graveyard');
+    expect(bears(zero, 1).filter((id) => zero.instances[id]!.tapped)).toHaveLength(0);
+  });
+
+  it('"up to X": fewer is allowed, more is not', () => {
+    const s = table(['Test Wake'], ['Island', 'Island'], ['Test Bear', 'Test Bear', 'Test Bear']);
+    const [a, b, c] = bears(s, 1) as [string, string, string];
+    expect(refusal(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Wake'), x: 2, targets: [a, b, c].map((id) => ({ kind: 'card', id })) } as Action)).not.toBeNull();
+    const done = drain(passBoth(cast(s, 'Test Wake', 2, [{ kind: 'card', id: a }])), 20);
+    expect(done.instances[a]!.zone).toBe('hand');
+    expect(bears(done, 1)).toHaveLength(2);
+  });
+
+  it('graveyard targets: X creature cards back to hand', () => {
+    let s = table(['Test Denied'], ['Island', 'Island'], []);
+    const yard = zoneKey(0 as SeatIndex, 'graveyard');
+    const library = zoneKey(0 as SeatIndex, 'library');
+    const two = (s.zones[library] ?? []).filter((id) => nameOf(s, id) === 'Test Bear').slice(0, 2);
+    s = { ...s, zones: { ...s.zones, [library]: (s.zones[library] ?? []).filter((id) => !two.includes(id)), [yard]: two },
+      instances: { ...s.instances, ...Object.fromEntries(two.map((id) => [id, { ...s.instances[id]!, zone: 'graveyard' as const }])) } };
+    const done = drain(passBoth(cast(s, 'Test Denied', 2, two.map((id) => ({ kind: 'card', id })))), 20);
+    for (const id of two) expect(done.instances[id]!.zone).toBe('hand');
+  });
+
+  it('an activated "{X}, {T}: Untap X target lands"', () => {
+    let s = table([], ['Test Candelabra', 'Island', 'Island', 'Island', 'Island'], []);
+    const islands = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Island');
+    // Two tapped to be untapped; the other two pay X.
+    s = { ...s, instances: { ...s.instances, [islands[0]!]: { ...s.instances[islands[0]!]!, tapped: true }, [islands[1]!]: { ...s.instances[islands[1]!]!, tapped: true } } };
+    const candelabra = find(s, 0, 'battlefield', 'Test Candelabra');
+    expect(refusal(s, { type: 'auto:activate', by: 0, card: candelabra, abilityIndex: 0, x: 2, targets: [{ kind: 'card', id: islands[0]! }] } as Action)).not.toBeNull();
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: candelabra, abilityIndex: 0, x: 2, targets: [islands[0]!, islands[1]!].map((id) => ({ kind: 'card', id })) } as Action)), 20);
+    expect([islands[0]!, islands[1]!].map((id) => s.instances[id]!.tapped)).toEqual([false, false]);
+  });
+
+  it('the bot casts it with X equal to the targets it took', () => {
+    let s = table(['Test Gridlock'], ['Island', 'Island', 'Island', 'Island'], ['Test Bear', 'Test Bear']);
+    // Only the Gridlock in hand: two Bears to tap and mana for an X of three.
+    const hand = zoneKey(0 as SeatIndex, 'hand');
+    const gridlock = find(s, 0, 'hand', 'Test Gridlock');
+    s = { ...s, zones: { ...s.zones, [hand]: [gridlock] } };
+    const action = botAction(s, 0);
+    expect(action).toMatchObject({ type: 'auto:cast', card: gridlock });
+    const sent = action as unknown as { x?: number; targets?: Target[] };
+    expect(sent.targets).toHaveLength(2);
+    expect(sent.x).toBe(2);
+    const done = drain(passBoth(apply(s, action!)), 20);
+    expect(bears(done, 1).filter((id) => done.instances[id]!.tapped)).toHaveLength(2);
+  });
+});
+
+describe('"~ deals 4 damage to each of X targets" (D1567)', () => {
+  const row = (name: string, type: string, cost: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: cost, cmc: 0, colors: ['R'], layout: 'normal', oracle_text: text, ...extra });
+  const BLAST = row('Test Blast', 'Sorcery', '{X}', 'Test Blast deals 4 damage to each of X targets.');
+  const CRACKLE = row('Test Crackle', 'Sorcery', '{X}', 'Test Crackle deals five times X damage to each of up to X targets.');
+  const GIANT = row('Test Giant', 'Creature — Giant', '{0}', '', { colors: ['G'], power: '5', toughness: '5' });
+  const ROWS = [BLAST, CRACKLE, GIANT];
+  const deck = customDeck({ id: 'd1567', name: 'X damage', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 51 }], data: ROWS as never[] });
+  const table = (hand: string) => advanceTo(arena({
+    decks: { 0: 'd1567', 1: 'd1567' }, deckSpecs: { d1567: deck.deck }, hands: { 0: [hand] },
+    battlefield: { 0: ['Mountain', 'Mountain'], 1: ['Test Giant'] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('X of 2: 4 to the creature and 4 to the player; one target for X of 2 refused', () => {
+    let s = table('Test Blast');
+    const giant = find(s, 1, 'battlefield', 'Test Giant');
+    const blast = find(s, 0, 'hand', 'Test Blast');
+    expect(refusal(s, { type: 'auto:cast', by: 0, card: blast, x: 2, targets: [{ kind: 'player', seat: 1 }] } as Action)).not.toBeNull();
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: blast, x: 2, targets: [{ kind: 'card', id: giant }, { kind: 'player', seat: 1 }] } as Action)), 20);
+    expect(s.seats[1]!.life).toBe(16);
+    expect(s.instances[giant]!.damage).toBe(4);
+  });
+
+  it('five times X to each of up to X: X of 1 deals 5 to one target', () => {
+    let s = table('Test Crackle');
+    const giant = find(s, 1, 'battlefield', 'Test Giant');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Crackle'), x: 1, targets: [{ kind: 'card', id: giant }] } as Action)), 20);
+    expect(s.instances[giant]!.zone).toBe('graveyard');
+    expect(s.seats[1]!.life).toBe(20);
+  });
+});
+
+describe('Death\'s Shadow: "gets -X/-X, where X is your life total" (D1568)', () => {
+  const SHADOW = { name: 'Test Shadow', type_line: 'Creature — Avatar', mana_cost: '{B}', cmc: 1, colors: ['B'], layout: 'normal', power: '13', toughness: '13', oracle_text: 'Test Shadow gets -X/-X, where X is your life total.' };
+  const deck = customDeck({ id: 'd1568', name: 'Shadow', entries: [{ name: 'Test Shadow', count: 4 }, { name: 'Swamp', count: 56 }], data: [SHADOW] as never[] });
+  const at = (life: number) => {
+    let s = arena({ decks: { 0: 'd1568', 1: 'd1568' }, deckSpecs: { d1568: deck.deck }, hands: { 0: ['Test Shadow'] }, battlefield: { 0: ['Swamp'], 1: [] }, turn: 3, firstSeat: 0 });
+    s = { ...s, seats: s.seats.map((seat) => (seat.index === 0 ? { ...seat, life } : seat)) };
+    s = advanceTo(s, 'precombat-main');
+    const card = find(s, 0, 'hand', 'Test Shadow');
+    return { s: drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card } as Action)), 20), card };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(SHADOW as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('at 5 life an 8/8, and it changes with the life total', () => {
+    const { s, card } = at(5);
+    const ch = characteristicsOf(s, s.instances[card]!);
+    expect([ch.power, ch.toughness]).toEqual([8, 8]);
+    const hurt = { ...s, seats: s.seats.map((seat) => (seat.index === 0 ? { ...seat, life: 2 } : seat)) };
+    expect(characteristicsOf(hurt, hurt.instances[card]!).power).toBe(11);
+  });
+
+  it('at 20 life it is -7/-7 and dies to the state-based check', () => {
+    const { s, card } = at(20);
+    expect(s.instances[card]!.zone).toBe('graveyard');
+  });
+});
+
+describe('"When ~ dies, put it on the bottom of its owner\'s library" (D1569)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: text, ...extra });
+  const RIDER = row('Test Rider', 'Creature — Zombie Knight', "Lifelink\nWhen Test Rider dies, put it on the bottom of its owner's library.", { power: '2', toughness: '3' });
+  const REVENANT = row('Test Revenant', 'Creature — Spirit', "Flying\nWhen Test Revenant dies, put it on top of its owner's library.", { power: '2', toughness: '2' });
+  const BOLT = row('Test Bolt', 'Instant', 'Test Bolt deals 3 damage to any target.', { colors: ['R'] });
+  const ROWS = [RIDER, REVENANT, BOLT];
+  const deck = customDeck({ id: 'd1569', name: 'Tuck', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 51 }], data: ROWS as never[] });
+  const killed = (victim: string) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1569', 1: 'd1569' }, deckSpecs: { d1569: deck.deck }, hands: { 0: ['Test Bolt'] },
+      battlefield: { 0: [], 1: [victim] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const id = find(s, 1, 'battlefield', victim);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bolt'), targets: [{ kind: 'card', id }] } as Action);
+    for (let i = 0; i < 4 && (s.stackOrder.length > 0 || s.instances[id]!.zone === 'battlefield'); i++) s = drain(passBoth(s), 20);
+    return { s, id };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Rider dies: to the bottom of its owner\'s library', () => {
+    const { s, id } = killed('Test Rider');
+    expect(s.instances[id]!.zone).toBe('library');
+    const library = ids(s, 1, 'library');
+    expect(library[library.length - 1]).toBe(id);
+  });
+
+  it('the Revenant dies: to the top', () => {
+    const { s, id } = killed('Test Revenant');
+    expect(ids(s, 1, 'library')[0]).toBe(id);
+  });
+});
+
+describe('rulings across D1566 to D1569', () => {
+  const row = (name: string, type: string, cost: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: cost, cmc: 0, colors: ['U'], layout: 'normal', oracle_text: text, ...extra });
+  const GRIDLOCK = row('Test Gridlock', 'Instant', '{X}', 'Tap X target creatures.');
+  const BOLT = row('Test Bolt', 'Instant', '{0}', 'Test Bolt deals 3 damage to any target.', { colors: ['R'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '{0}', '', { colors: ['G'], power: '2', toughness: '2' });
+  const RIDER = row('Test Rider', 'Creature — Zombie Knight', '{0}', "When Test Rider dies, put it on the bottom of its owner's library.", { colors: ['B'], power: '2', toughness: '3' });
+  const PEACE = row('Test Peace', 'Enchantment', '{0}', 'If a card or token would be put into a graveyard from anywhere, exile it instead.', { colors: ['W'] });
+  const ROWS = [GRIDLOCK, BOLT, BEAR, RIDER, PEACE];
+  const deck = customDeck({ id: 'd1570', name: 'Rulings', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 45 }], data: ROWS as never[] });
+  const table = (hand: string[], mine: string[], theirs: string[]) => advanceTo(arena({
+    decks: { 0: 'd1570', 1: 'd1570' }, deckSpecs: { d1570: deck.deck }, hands: { 0: hand },
+    battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('one of two X targets gone before resolution: the other is still tapped (CR 608.2b)', () => {
+    let s = table(['Test Gridlock', 'Test Bolt'], ['Island', 'Island'], ['Test Bear', 'Test Bear']);
+    const [a, b] = ids(s, 1, 'battlefield').filter((id) => nameOf(s, id) === 'Test Bear') as [string, string];
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Gridlock'), x: 2, targets: [{ kind: 'card', id: a }, { kind: 'card', id: b }] } as Action);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bolt'), targets: [{ kind: 'card', id: a }] } as Action);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(s.instances[a]!.zone).toBe('graveyard');
+    expect(s.instances[b]!.tapped).toBe(true);
+  });
+
+  it('the Rider dies with "exile it instead" in play: it stays in exile', () => {
+    let s = table(['Test Bolt'], ['Test Peace'], ['Test Rider']);
+    const rider = find(s, 1, 'battlefield', 'Test Rider');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bolt'), targets: [{ kind: 'card', id: rider }] } as Action);
+    for (let i = 0; i < 4 && (s.stackOrder.length > 0 || s.instances[rider]!.zone === 'battlefield'); i++) s = drain(passBoth(s), 20);
+    expect(s.instances[rider]!.zone).toBe('exile');
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

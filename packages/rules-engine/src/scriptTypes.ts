@@ -61,6 +61,13 @@ export interface TargetSpec {
   /** "up to": the spell is castable with fewer, including none. */
   readonly optional?: boolean;
   /**
+   * "X target creatures", "up to X target creatures" (D1566): how many is the X announced with the
+   * spell or ability (CR 601.2b, before targets are chosen at CR 601.2c). Read with an open count;
+   * `withAnnouncedX` makes it exactly X (`'exact'`) or at most X (`'up-to'`) once X is known, and an X
+   * of 0 leaves the spec out: nothing is targeted.
+   */
+  readonly countFromX?: 'exact' | 'up-to';
+  /**
    * "This ability still resolves if its target becomes illegal" (D1249, Gilded Drake): the
    * ability is not countered for having lost its target (CR 608.2b), and its effect checks the
    * target itself.

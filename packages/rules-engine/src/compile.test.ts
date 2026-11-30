@@ -16307,19 +16307,30 @@ describe('the graveyard return, opened up and counted (D540)', () => {
     expect(read.unread.length).toBe(1);
   });
 
-  it('refuses a target count that is X', () => {
+  it('reads a target count that is the announced X (D1566), and refuses one that is counted', () => {
     /*
-      "Return **X** target creature cards from your graveyard to your hand" (5 printings). The
-      engine's X is announced as a cost is paid and `TargetSpec.count` is a number read when the
-      targets are asked for; a count of X is a third thing, and reading it as one or as two would
-      be a different card either way.
+      "Return **X** target creature cards from your graveyard to your hand". This pin refused it
+      while a count of X had nowhere to go; D1566 gave it `TargetSpec.countFromX`, made exact once
+      the X announced with the spell is known (CR 601.2b, before targets at CR 601.2c).
     */
     const read = row('Probe Rite', 'Sorcery',
       'Return X target creature cards from your graveyard to your hand.',
       { mana_cost: '{X}{B}', cmc: 1 });
     expect(read.ok).toBe(true);
     if (!read.ok) return;
-    expect(read.unread.length).toBe(1);
+    expect(read.unread).toEqual([]);
+    expect(read.script?.targets?.[0]?.countFromX).toBe('exact');
+    /*
+      An X the card counts itself ("where X is the number of opponents you have") is not announced,
+      and reading it as the announced one would target nothing: still refused (Rot Hulk, Reap, the
+      verse-counter Sagas' kin, 28 printings).
+    */
+    const counted = row('Probe Rite', 'Sorcery',
+      'Return up to X target creature cards from your graveyard to your hand, where X is the number of opponents you have.',
+      { mana_cost: '{3}{B}', cmc: 4 });
+    expect(counted.ok).toBe(true);
+    if (!counted.ok) return;
+    expect(counted.unread.length).toBe(1);
   });
 });
 

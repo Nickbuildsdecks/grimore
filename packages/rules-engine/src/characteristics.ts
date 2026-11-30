@@ -3298,6 +3298,8 @@ export type StaticCountable =
   | { readonly kind: 'basic-land-types' }
   /** "For each experience counter you have" (D1263): the controller's own counters of a kind. */
   | { readonly kind: 'player-counters'; readonly counter: string }
+  /** "Where X is your life total" (D1568): Death's Shadow, The Last Ride. */
+  | { readonly kind: 'your-life-total' }
   /**
    * "For each creature you control", "… other creature you control", "… creature your opponents
    * control", "… other creature on the battlefield", "… creature and/or enchantment you control"
@@ -3471,6 +3473,8 @@ function staticCount(
         .filter((id) => state.instances[id]?.isToken === true).length;
     case 'player-counters':
       return state.seats[controller]?.counters[of.counter] ?? 0;
+    case 'your-life-total':
+      return state.seats[controller]?.life ?? 0;
     case 'basic-land-types': {
       const found = new Set<string>();
       for (const id of state.zones[zoneKey(controller, 'battlefield')] ?? []) {

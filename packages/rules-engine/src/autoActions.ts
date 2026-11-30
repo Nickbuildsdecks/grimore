@@ -52,7 +52,7 @@ import { aloneIssue, attackLimitIssue, blockLimitIssue, blockRequirementIssue } 
 */
 import { scriptForCard } from './derive.js';
 import { AWAKEN_LAND, FORETELL_COST, MORPH_COST, isChoiceDecision, modeExtraCost, producedBy, spliceFits, type CardScript, type TargetSpec } from './scriptTypes.js';
-import { BESTOW_TARGET, checkDivision, hasAnyLegalTargets, legalTargets, targetSeqsFor } from './targeting.js';
+import { BESTOW_TARGET, checkDivision, hasAnyLegalTargets, legalTargets, targetSeqsFor, withAnnouncedX } from './targeting.js';
 import { markPactsBroken, pactLine, pactsBrokenBy } from './pacts.js';
 import {
   abilityManaText, abilityProhibition, turnUpCostOf, attackTaxFor, attackTaxCostFor, tapManaAnyExtras, tapManaEchoes, tapManaExtras, tapManaMultiplier, bouncePlan, castProhibition, escapeOf, flashGranted, costChangeFor, crewPlan, delvePlan, harmonizePlan, graveyardCostPlan, controlsACommander, spectacleRefusal, usesLeftThisTurn, pitchOptions, altCostOpen, landCostPlan, flashbackCostOf, abilityLifeCost, graveyardFodder, landDropsFor, landsFromGraveyardFor, landsFromTopFor, spellsFromTopFor, legalActions, manaSources, tapCostPlan, tapToPayPlan,
@@ -772,7 +772,9 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     awakenOn = land.id;
   }
   const chosen = awakened ? sent.slice(0, -1) : sent;
-  const check = checkTargets(state, specs, chosen, action.by, inst.id);
+  // "X target creatures" (D1566): counted by the X announced with the cast. See `withAnnouncedX`.
+  const announced = withAnnouncedX(specs, action.x ?? 0);
+  const check = checkTargets(state, announced, chosen, action.by, inst.id);
   if (!check.ok) throw new EngineError('RULE_NOT_APPLICABLE', check.reason ?? 'illegal targets');
 
   /*
@@ -2370,7 +2372,8 @@ function activate(
       `you do not have ${ability.cost.energy} energy to pay`);
   }
 
-  const specs = ability.targets ?? [];
+  // "{X}, {T}: Tap X target creatures" (D1566): the X announced with the activation.
+  const specs = withAnnouncedX(ability.targets ?? [], action.x ?? 0);
   const chosen = action.targets ?? [];
   const check = checkTargets(state, specs, chosen, action.by, inst.id);
   if (!check.ok) throw new EngineError('RULE_NOT_APPLICABLE', check.reason ?? 'illegal targets');

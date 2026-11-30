@@ -402,7 +402,7 @@ const foesOf = (state: GameState, seat: SeatIndex): SeatIndex[] =>
  * the damage *you* were about to deal. Those are aimed the other way round — see `friendlyRank`.
  */
 function chooseTargets(
-  state: GameState, seat: SeatIndex, play: LegalPlay, opts: BotOptions = {},
+  state: GameState, seat: SeatIndex, play: LegalPlay, opts: BotOptions = {}, xTaken?: { count: number },
 ): Target[] | null {
   const chosen: Target[] = [];
   const used = new Set<string>();
@@ -416,7 +416,9 @@ function chooseTargets(
     // A spell that charges for each target beyond the first (Strive, D1357) takes one: the offer
     // was priced at one target, and a second it could not pay for would be a cast refused.
     const charged = (play.extraTargetCost ?? 0) > 0 || (play.extraTargetColoured ?? []).length > 0;
-    const want = spec.botTakes ?? (charged && spec.optional === true ? 1 : Math.max(1, spec.count ?? 1));
+    // "X target creatures" (D1566): as many as the X it will announce, the most its mana allows.
+    const want = spec.countFromX !== undefined ? play.xDefault ?? play.xMax ?? 0
+      : spec.botTakes ?? (charged && spec.optional === true ? 1 : Math.max(1, spec.count ?? 1));
     const firstHere = chosen.length;
     for (let taken = 0; taken < want; taken++) {
       // "From a single graveyard" (D1216): after the first, only cards with its owner.
@@ -484,6 +486,7 @@ function chooseTargets(
       used.add(targetKey(pick));
       chosen.push(pick);
     }
+    if (spec.countFromX !== undefined && xTaken !== undefined) xTaken.count = chosen.length - firstHere;
   }
   return chosen;
 }
@@ -2269,6 +2272,17 @@ const AIM_WIDTH = 4;
 interface Aiming {
   readonly targets: readonly Target[];
   readonly division?: readonly number[];
+  /** How many targets the X spec took (D1566), which is the X an exact "X target creatures" is cast with. */
+  readonly xTargets?: number;
+}
+
+/**
+ * The X to send (D1566): for "X target creatures", the number of targets the aim took, since X must
+ * equal it; otherwise the X the play would have been sent with.
+ */
+function xSent(play: LegalPlay, aim: Aiming, x: number): number {
+  const exact = play.targetSpecs.some((spec) => spec.countFromX === 'exact');
+  return exact && aim.xTargets !== undefined ? Math.min(x, aim.xTargets) : x;
 }
 
 /**
@@ -2301,9 +2315,12 @@ function aimings(
     const amount = spec.dividedX === true ? play.xDefault ?? play.xMax ?? 0 : spec.divided;
     return amount > 0 ? dividedAimings(state, seat, spec, play.candidates[0] ?? [], amount) : [];
   }
-  const first = chooseTargets(state, seat, play, opts);
+  const xTaken = { count: 0 };
+  const first = chooseTargets(state, seat, play, opts, xTaken);
   if (first === null) return [];
-  if (first.length === 0) return [{ targets: [] }];
+  const counted = play.targetSpecs.some((one) => one.countFromX !== undefined) ? { xTargets: xTaken.count } : {};
+  if (first.length === 0) return [{ targets: [], ...counted }];
+  if (Object.keys(counted).length > 0) return [{ targets: first, ...counted }];
   const foes = foesOf(state, seat);
   const candidates = play.candidates[0] ?? [];
   const byEnemy = [...candidates].sort((a, b) => rank(state, b, foes) - rank(state, a, foes));
@@ -2697,7 +2714,7 @@ function candidateActions(
                 ?.xIsANumberToMatch === true
                 ? xToMatch(state, seat, play.xMax)
                 // The card's own answer where it has one (`CardScript.bestX`), else everything.
-                : play.xDefault ?? play.xMax,
+                : xSent(play, aim, play.xDefault ?? play.xMax),
             }),
             ...(play.modes === undefined ? {} : { modes: [...play.modes] }),
             ...(targets.length > 0 ? { targets: [...targets] } : {}),
@@ -2748,7 +2765,7 @@ function candidateActions(
           action: {
             type: 'auto:activate', by: seat, card: play.card, abilityIndex: play.abilityIndex ?? 0,
             // The most X it can pay (D789), as a Fireball is cast for everything available.
-            ...(play.xMax === undefined ? {} : { x: play.xMax }),
+            ...(play.xMax === undefined ? {} : { x: xSent(play, aim, play.xMax) }),
             // Which card defines the ability, when this permanent did not print it (CR 113.6) —
             // copied from the play unchanged, because `abilityIndex` means nothing without it.
             ...(play.grantedBy === undefined ? {} : { grantedBy: play.grantedBy }),
@@ -2796,7 +2813,7 @@ function candidateActions(
           action: {
             type: 'auto:activate', by: seat, card: play.card, abilityIndex: play.abilityIndex ?? 0,
             // The most X it can pay (D789), as a Fireball is cast for everything available.
-            ...(play.xMax === undefined ? {} : { x: play.xMax }),
+            ...(play.xMax === undefined ? {} : { x: xSent(play, aim, play.xMax) }),
             ...(play.grantedBy === undefined ? {} : { grantedBy: play.grantedBy }),
             discarded: pitch,
             ...(targets.length > 0 ? { targets: [...targets] } : {}),
@@ -2824,7 +2841,7 @@ function candidateActions(
           action: {
             type: 'auto:activate', by: seat, card: play.card, abilityIndex: play.abilityIndex ?? 0,
             // The most X it can pay (D789), as a Fireball is cast for everything available.
-            ...(play.xMax === undefined ? {} : { x: play.xMax }),
+            ...(play.xMax === undefined ? {} : { x: xSent(play, aim, play.xMax) }),
             // Which card defines the ability, when this permanent did not print it (CR 113.6) —
             // copied from the play unchanged, because `abilityIndex` means nothing without it.
             ...(play.grantedBy === undefined ? {} : { grantedBy: play.grantedBy }),
@@ -2847,7 +2864,7 @@ function candidateActions(
           action: {
             type: 'auto:activate', by: seat, card: play.card, abilityIndex: play.abilityIndex ?? 0,
             // The most X it can pay (D789), as a Fireball is cast for everything available.
-            ...(play.xMax === undefined ? {} : { x: play.xMax }),
+            ...(play.xMax === undefined ? {} : { x: xSent(play, aim, play.xMax) }),
             // Which card defines the ability, when this permanent did not print it (CR 113.6) —
             // copied from the play unchanged, because `abilityIndex` means nothing without it.
             ...(play.grantedBy === undefined ? {} : { grantedBy: play.grantedBy }),
@@ -2862,7 +2879,7 @@ function candidateActions(
         action: {
           type: 'auto:activate', by: seat, card: play.card, abilityIndex: play.abilityIndex ?? 0,
             // The most X it can pay (D789), as a Fireball is cast for everything available.
-            ...(play.xMax === undefined ? {} : { x: play.xMax }),
+            ...(play.xMax === undefined ? {} : { x: xSent(play, aim, play.xMax) }),
           ...(play.grantedBy === undefined ? {} : { grantedBy: play.grantedBy }),
           ...(targets.length > 0 ? { targets: [...targets] } : {}),
           // And the division (D1378), for an ability that divides a quantity among its targets.

@@ -17418,13 +17418,20 @@ function selfEffect(
     battlefield, and only while it is still there (CR 400.7): one that left in response stays where
     it went.
   */
-  const tucksItself = new RegExp(`^put (?:(${self})|it) on top of its owner's library$`, 'i').exec(text);
-  if (tucksItself !== null && where === 'battlefield') {
+  /*
+    And the bottom, and from a graveyard a death left it in (D1569): "When Murderous Rider dies, put
+    it on the bottom of its owner's library", Dark Revenant's top, Fell Horseman's bottom. Only from
+    the zone the event leaves it in, as `tucksDeeper` below: one exiled in response stays there.
+  */
+  const tucksItself = new RegExp(`^put (?:(${self})|it) on (top|the bottom) of its owner's library$`, 'i').exec(text);
+  if (tucksItself !== null && (where === 'battlefield' || where === 'graveyard')) {
     const named = tucksItself[1];
+    const bottom = tucksItself[2]!.toLowerCase() !== 'top';
     return {
       effect: (c) => {
         const id = itMeans(named, c);
-        return c.state.instances[id]?.zone === 'battlefield' ? putOnTopOfLibrary(c.state, id) : c.state;
+        if (c.state.instances[id]?.zone !== where) return c.state;
+        return bottom ? putOnBottomOfLibrary(c.state, id) : putOnTopOfLibrary(c.state, id);
       },
     };
   }
@@ -27497,6 +27504,7 @@ function graveyardCardPhrase(printed: string): Omit<TargetSpec, 'description'> |
       ...(quantifier.min === undefined ? {} : { min: quantifier.min }),
 
       ...(quantifier.botWhileSameSide === true ? { botWhileSameSide: true as const } : {}),
+      ...(quantifier.countFromX === undefined ? {} : { countFromX: quantifier.countFromX }),
     };
   }
   return {
@@ -27513,6 +27521,7 @@ function graveyardCardPhrase(printed: string): Omit<TargetSpec, 'description'> |
     ...(quantifier.optional === true ? { optional: true } : {}),
     ...(quantifier.min === undefined ? {} : { min: quantifier.min }),
     ...(quantifier.botWhileSameSide === true ? { botWhileSameSide: true as const } : {}),
+    ...(quantifier.countFromX === undefined ? {} : { countFromX: quantifier.countFromX }),
   };
 }
 
@@ -28160,8 +28169,14 @@ const TARGET_QUANTIFIERS: Readonly<Record<string, {
   readonly another?: true;
   readonly min?: number;
   readonly botWhileSameSide?: true;
+  readonly countFromX?: 'exact' | 'up-to';
 }>> = {
   '': {},
+  // "X target creatures" and "up to X" (D1566): see `TargetSpec.countFromX`.
+  x: { optional: true, count: ANY_NUMBER_OF_TARGETS, countFromX: 'exact' },
+  'each of x': { optional: true, count: ANY_NUMBER_OF_TARGETS, countFromX: 'exact' },
+  'up to x': { optional: true, count: ANY_NUMBER_OF_TARGETS, countFromX: 'up-to' },
+  'each of up to x': { optional: true, count: ANY_NUMBER_OF_TARGETS, countFromX: 'up-to' },
   /*
     "Any number of target creatures" (D1356): a ceiling the engine needs a number for, the same one
     Fireball's "any number of targets" uses, and none of them required. The bot reads
@@ -28298,7 +28313,7 @@ function parsedTargetPhrase(printed: string): Omit<TargetSpec, 'description'> | 
     capital is a subtype (CR 205.3) and lower case is a card type off an allow-list.
   */
   const whole = printed.trim();
-  const opened = /^(any number of|one, two, or three|one or two other|one or two|another|up to one other|up to one|up to two other|up to two|up to three other|up to three|each of up to two other|each of up to two|each of up to three other|each of up to three|each of two|each of three|two|three)?\s*target\s+(.+)$/i
+  const opened = /^(any number of|one, two, or three|one or two other|one or two|another|up to one other|up to one|up to two other|up to two|up to three other|up to three|each of up to two other|each of up to two|each of up to three other|each of up to three|each of two|each of three|two|three|each of up to X|each of X|up to X|X)?\s*target\s+(.+)$/i
     .exec(whole);
   if (opened === null) return null;
   const quantifier = TARGET_QUANTIFIERS[(opened[1] ?? '').trim().toLowerCase()];
@@ -28308,6 +28323,7 @@ function parsedTargetPhrase(printed: string): Omit<TargetSpec, 'description'> | 
     ...(quantifier.optional === true ? { optional: true } : {}),
     ...(quantifier.min === undefined ? {} : { min: quantifier.min }),
     ...(quantifier.botWhileSameSide === true ? { botWhileSameSide: true as const } : {}),
+    ...(quantifier.countFromX === undefined ? {} : { countFromX: quantifier.countFromX }),
   };
   let body = opened[2]!.trim();
 
@@ -28869,6 +28885,30 @@ function damageEffect(clause: string, name: string): ReadEffect | null {
         const amount = first !== null && i === 0 ? first : each;
         return dealDamage(state, target, amount, { controller: c.controller, source: c.source });
       }, c.state),
+    };
+  }
+
+  /*
+    "~ deals 4 damage to each of X targets" (D1567, Meteor Blast), "… X damage to each of X targets"
+    (Firestorm), "… five times X damage to each of up to X targets" (Crackle with Power): the count
+    is the announced X (`TargetSpec.countFromX`, D1566), each target dealt the amount on its own.
+  */
+  const spreadX = new RegExp(`^(?:${self}|it) deals (\\d+|X|(?:two|three|four|five) times X) damage to each of (up to )?X targets$`, 'i')
+    .exec(clause.trim().replace(/\.$/, ''));
+  if (spreadX !== null) {
+    const printed = spreadX[1]!.toLowerCase();
+    const times = /^(\w+) times x$/.exec(printed);
+    const amountOf = (x: number): number => (printed === 'x' ? x
+      : times !== null ? (WORD_NUMBERS[times[1]!] ?? 0) * x : Number(printed));
+    const upTo = spreadX[2] !== undefined;
+    const group: TargetSpec = {
+      kind: 'any', description: `each of ${upTo ? 'up to ' : ''}X targets`,
+      count: ANY_NUMBER_OF_TARGETS, optional: true, countFromX: upTo ? 'up-to' : 'exact',
+    };
+    return {
+      targets: [group],
+      effect: (c) => c.targets.reduce((state, target) => (target.kind !== 'card' && target.kind !== 'player' ? state
+        : dealDamage(state, target, amountOf(c.x), { controller: c.controller, source: c.source })), c.state),
     };
   }
 
@@ -41075,6 +41115,7 @@ function staticCountOf(thing: string, name: string): StaticCountable | null {
   const self = selfRef(name);
 
   if (/^cards? in your hand$/i.test(text)) return { kind: 'cards-in-hand' };
+  if (/^your life total$/i.test(text)) return { kind: 'your-life-total' };
   if (/^cards? in your graveyard$/i.test(text)) return { kind: 'cards-in-graveyard' };
   if (/^creature cards? in your graveyard$/i.test(text)) {
     return { kind: 'creature-cards-in-graveyard' };
@@ -41202,10 +41243,11 @@ function staticCountedSizeFromLine(line: string, name: string): Partial<CardScri
   }
 
   const perThing = /^(.*?) for each (.+)$/i.exec(flat);
+  // And "where X is your life total" (D1568): Death's Shadow's "gets -X/-X".
   const announced = perThing !== null ? null
-    : /^(.*?),\s*where X is the number of (.+)$/i.exec(flat);
+    : /^(.*?),\s*where X is (?:the number of (.+)|(your life total))$/i.exec(flat);
   if (perThing === null && announced === null) return null;
-  const counted = staticCountOf((perThing ?? announced)![2]!, name);
+  const counted = staticCountOf((perThing ?? announced)![2] ?? announced![3]!, name);
   if (counted === null) return null;
   const body = (perThing ?? announced)![1]!.trim();
   const grammar = perThing !== null ? 'per-thing' as const : 'announced' as const;
