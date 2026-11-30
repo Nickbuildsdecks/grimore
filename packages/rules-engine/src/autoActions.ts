@@ -1487,6 +1487,8 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     // How many spells came before this one this turn, which is storm's whole number and has to be
     // read now rather than when the trigger resolves. See `StackObject.castNumber`.
     castNumber: state.spellsCastThisTurn,
+    // And how many instants and sorceries its caster cast before it (D1722): Thousand-Year Storm's number.
+    castNumberInstantOrSorcery: state.spellsCastThisTurnByKind?.[`${action.by}:instant-or-sorcery`] ?? 0,
     // And where it was cast from (D607): `inst` is the card before it moved to the stack.
     castFrom: inst.zone,
     // And how many colours of mana were spent on it (D917), for sunburst and converge.
@@ -3329,7 +3331,13 @@ function declareAttackers(state: GameState, action: AutoAttackAction): Outcome {
       };
     }),
     combat: {
-      attacks, firstStrikeDealt: false, attackersDeclared: true, blockersDeclaredBy: [],
+      /*
+        And a creature already attacking (D1724): put onto the battlefield tapped and attacking at
+        the beginning of combat (Arclight Phoenix), it was never declared (CR 508.4) and is still
+        attacking when the others are. Dropped here, it was out of the combat it had just joined.
+      */
+      attacks: [...state.combat.attacks.filter((a) => state.instances[a.attacker]?.zone === 'battlefield'), ...attacks],
+      firstStrikeDealt: false, attackersDeclared: true, blockersDeclaredBy: [],
       damageOrdered: false,
     },
   };

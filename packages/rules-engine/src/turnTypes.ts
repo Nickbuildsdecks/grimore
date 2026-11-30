@@ -432,6 +432,12 @@ export interface StackObject {
    * be forgotten in another, and the number is one addition.
    */
   readonly castNumber?: number;
+  /**
+   * How many instant and sorcery spells this spell's controller had cast this turn **before this
+   * one** (D1722): Thousand-Year Storm's "for each other instant and sorcery spell you've cast before
+   * it this turn". `castNumber`'s snapshot, narrowed to the caster and the kind.
+   */
+  readonly castNumberInstantOrSorcery?: number;
   /** The zone this spell was cast from (D607), for "if you cast it from your hand". */
   readonly castFrom?: ZoneId;
   /** Casualty was paid as this spell was cast (D923): its cast trigger copies it. */

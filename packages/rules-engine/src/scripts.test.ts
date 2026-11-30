@@ -68070,6 +68070,154 @@ describe('"for each time you\'ve cast your commander from the command zone this 
   });
 });
 
+describe('Thousand-Year Storm: "copy it for each other instant and sorcery spell you\'ve cast before it this turn" (D1722)', () => {
+  const STORM = { name: 'Test Thousand', type_line: 'Enchantment', oracle_text: "Whenever you cast an instant or sorcery spell, copy it for each other instant and sorcery spell you've cast before it this turn. You may choose new targets for the copies.", mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' };
+  const SIP = { name: 'Test Sip', type_line: 'Instant', oracle_text: 'You gain 1 life.', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal' };
+  const BEAR = { name: 'Test Cub', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '1', toughness: '1' };
+  const ROWS = [STORM, SIP, BEAR];
+  const deck = customDeck({ id: 'd1722', name: 'Thousand', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 48 }], data: ROWS as never[] });
+  const cast = (s: GameState, name: string) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name) } as Action)), 30);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(STORM as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the first instant is not copied, the second once, the third twice; a creature spell in between counts for nothing', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1722', 1: 'd1722' }, deckSpecs: { d1722: deck.deck }, hands: { 0: ['Test Sip', 'Test Sip', 'Test Cub', 'Test Sip'] }, battlefield: { 0: ['Test Thousand'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const start = life(s, 0);
+    s = cast(s, 'Test Sip');
+    expect(life(s, 0) - start).toBe(1);
+    s = cast(s, 'Test Sip');
+    expect(life(s, 0) - start).toBe(1 + 2);
+    s = cast(s, 'Test Cub');
+    s = cast(s, 'Test Sip');
+    expect(life(s, 0) - start).toBe(1 + 2 + 3);
+  });
+});
+
+describe('"Then if it has no ice counters on it" (D1723)', () => {
+  const ICE = { name: 'Test Ice', type_line: 'Creature — Horror', oracle_text: 'Whenever you cast an instant or sorcery spell, remove an ice counter from Test Ice. Then if it has no ice counters on it, you gain 5 life.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '0', toughness: '4' };
+  const SIP = { name: 'Test Sip', type_line: 'Instant', oracle_text: 'Draw a card.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' };
+  const ROWS = [ICE, SIP];
+  const deck = customDeck({ id: 'd1723', name: 'Ice', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 52 }], data: ROWS as never[] });
+  const cast = (s: GameState) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Sip') } as Action)), 30);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ICE as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('two counters: the first spell leaves one and nothing else; the second takes the last and the life comes', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1723', 1: 'd1723' }, deckSpecs: { d1723: deck.deck }, hands: { 0: ['Test Sip', 'Test Sip'] }, battlefield: { 0: ['Test Ice'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const ice = find(s, 0, 'battlefield', 'Test Ice');
+    s = addCounters(s, ice, 'ice', 2);
+    const start = life(s, 0);
+    s = cast(s);
+    expect([s.instances[ice]!.counters['ice'] ?? 0, life(s, 0)]).toEqual([1, start]);
+    s = cast(s);
+    expect([s.instances[ice]!.counters['ice'] ?? 0, life(s, 0)]).toEqual([0, start + 5]);
+  });
+});
+
+describe('Arclight Phoenix: back from the graveyard tapped and attacking after three instants and sorceries (D1724)', () => {
+  const PHOENIX = { name: 'Test Phoenix', type_line: 'Creature — Phoenix', oracle_text: "Flying, haste\nAt the beginning of combat on your turn, if you've cast three or more instant and sorcery spells this turn, return Test Phoenix from your graveyard to the battlefield tapped and attacking.", mana_cost: '{3}{R}', cmc: 4, colors: ['R'], layout: 'normal', power: '3', toughness: '2' };
+  const SIP = { name: 'Test Sip', type_line: 'Instant', oracle_text: 'You gain 1 life.', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal' };
+  const CUB = { name: 'Test Cub', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2' };
+  const ROWS = [PHOENIX, SIP, CUB];
+  const deck = customDeck({ id: 'd1724', name: 'Phoenix', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  const table = (spells: string[]) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1724', 1: 'd1724' }, deckSpecs: { d1724: deck.deck }, hands: { 0: spells }, graveyard: { 0: ['Test Phoenix'] }, battlefield: { 0: ['Test Cub'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    for (const spell of spells) s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell) } as Action)), 30);
+    return drain(advanceTo(s, 'declare-attackers'), 30);
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(PHOENIX as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('after three instants it is back, tapped and attacking, and still attacking once the others are declared', () => {
+    let s = table(['Test Sip', 'Test Sip', 'Test Sip']);
+    const phoenix = find(s, 0, 'battlefield', 'Test Phoenix');
+    expect([s.instances[phoenix]!.tapped, s.combat.attacks.map((a) => [a.attacker, a.defender])]).toEqual([true, [[phoenix, 1]]]);
+    const cub = find(s, 0, 'battlefield', 'Test Cub');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: cub, defender: 1 }] });
+    expect(s.combat.attacks.map((a) => a.attacker).sort()).toEqual([cub, phoenix].sort());
+    const before = life(s, 1);
+    s = drain(advanceTo(advanceTo(s, 'declare-blockers'), 'postcombat-main'), 30);
+    expect(life(s, 1)).toBe(before - 5);
+  });
+
+  it('after two instants and a creature spell it stays in the graveyard', () => {
+    const s = table(['Test Sip', 'Test Sip', 'Test Cub']);
+    expect(find(s, 0, 'graveyard', 'Test Phoenix')).toBeDefined();
+    expect(s.combat.attacks).toEqual([]);
+  });
+});
+
+describe('excess damage: what the damage is beyond lethal (D1725)', () => {
+  const R = (name: string, text: string) => ({ name, type_line: 'Instant', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal' });
+  const FLESH = R('Test Flesh', 'Test Flesh deals 4 damage to target creature. Create a number of 1/1 red Goblin creature tokens equal to the amount of excess damage dealt to that creature this way.');
+  const RINGS = R('Test Rings', 'Test Rings deals 4 damage to target creature. You gain life equal to the excess damage dealt this way.');
+  const PLUNGE = R('Test Plunge', 'Test Plunge deals 4 damage to target creature. If excess damage was dealt this way, create a Treasure token.');
+  const OX = { name: 'Test Ox', type_line: 'Creature — Ox', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '5', toughness: '5' };
+  const ROWS = [FLESH, RINGS, PLUNGE, OX];
+  const deck = customDeck({ id: 'd1725', name: 'Excess', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Grizzly Bears', count: 4 }, { name: 'Mountain', count: 44 }], data: ROWS as never[] });
+  const table = (spell: string, victim: string, marked = 0) => {
+    const s = advanceTo(arena({ decks: { 0: 'd1725', 1: 'd1725' }, deckSpecs: { d1725: deck.deck }, hands: { 0: [spell] }, battlefield: { 1: [victim] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const id = find(s, 1, 'battlefield', victim);
+    return { s: { ...s, instances: { ...s.instances, [id]: { ...s.instances[id]!, damage: marked } } } as GameState, id };
+  };
+  const cast = (s: GameState, spell: string, id: string) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'card', id }] } as Action)), 30);
+  const named = (s: GameState, name: string) => ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === name).length;
+
+  it('reads all three whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [FLESH, RINGS, PLUNGE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('4 damage to a 2/2 is 2 excess: two Goblins; to a 5/5 none, and it lives', () => {
+    const bears = table('Test Flesh', 'Grizzly Bears');
+    const s = cast(bears.s, 'Test Flesh', bears.id);
+    expect([s.instances[bears.id]!.zone, named(s, 'Goblin')]).toEqual(['graveyard', 2]);
+    const ox = table('Test Flesh', 'Test Ox');
+    const t = cast(ox.s, 'Test Flesh', ox.id);
+    expect([t.instances[ox.id]!.zone, named(t, 'Goblin')]).toEqual(['battlefield', 0]);
+  });
+
+  it('damage already marked counts: a 2/2 with 1 damage takes 4 for 3 excess, and the life is gained', () => {
+    const { s, id } = table('Test Rings', 'Grizzly Bears', 1);
+    expect(life(cast(s, 'Test Rings', id), 0) - life(s, 0)).toBe(3);
+  });
+
+  it('"if excess damage was dealt": a Treasure off the 2/2, none off the 5/5', () => {
+    const bears = table('Test Plunge', 'Grizzly Bears');
+    expect(named(cast(bears.s, 'Test Plunge', bears.id), 'Treasure')).toBe(1);
+    const ox = table('Test Plunge', 'Test Ox');
+    expect(named(cast(ox.s, 'Test Plunge', ox.id), 'Treasure')).toBe(0);
+  });
+});
+
+describe('"Enchanted creature gets +3/+1 and is black" (D1726)', () => {
+  const STRENGTH = { name: 'Test Strength', type_line: 'Enchantment — Aura', oracle_text: 'Enchant creature\nEnchanted creature gets +3/+1 and is black.', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' };
+  const deck = customDeck({ id: 'd1726', name: 'Strength', entries: [{ name: 'Test Strength', count: 4 }, { name: 'Grizzly Bears', count: 4 }, { name: 'Swamp', count: 52 }], data: [STRENGTH] as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(STRENGTH as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the enchanted Bears are 5/3 and black; the other Bears stay green', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1726', 1: 'd1726' }, deckSpecs: { d1726: deck.deck }, hands: { 0: ['Test Strength'] }, battlefield: { 0: ['Grizzly Bears', 'Grizzly Bears'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const [bears, other] = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Grizzly Bears');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Strength'), targets: [{ kind: 'card', id: bears! }] } as Action)), 30);
+    const ch = characteristicsOf(s, s.instances[bears!]!);
+    expect([ch.power, ch.toughness, [...ch.colors]]).toEqual([5, 3, ['B']]);
+    expect([...characteristicsOf(s, s.instances[other!]!).colors]).toEqual(['G']);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

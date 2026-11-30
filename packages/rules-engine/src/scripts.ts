@@ -19229,6 +19229,22 @@ function attachmentBonus(
     };
   }
   /*
+    "Is black" (D1726): the host's colour set (layer 5, `setColors`), after another predicate read
+    with that one as "is goaded" is: Sinister Strength's and Grave Servitude's "gets +3/+1 and is
+    black", and alone.
+  */
+  const recoloured = /^(?:(.+?)(?:,? and |, ))?is (white|blue|black|red|green)$/i.exec(tail);
+  if (recoloured !== null) {
+    const before = recoloured[1]?.replace(/^(gets [+-]\d+\/[+-]\d+), has /i, '$1 and has ');
+    const head = before === undefined ? null : attachmentBonus(`${host} creature ${before}`, name);
+    if (recoloured[1] !== undefined && head === null) return null;
+    return {
+      ...(head ?? {}),
+      bonus: { ...(head?.bonus ?? {}), setColors: [COLOUR_WORDS[recoloured[2]!.toLowerCase()]!] },
+      harmful: head?.harmful ?? false,
+    };
+  }
+  /*
     "Gets +1/+1 and has "…"" (D736): the size and the quoted grant, each read on its own and joined.
   */
   const sizeAndGrant = /^(gets [^"]+?) and (has (?:[^"]+? and )?"[^"]+")$/i.exec(tail);
@@ -24808,6 +24824,14 @@ function countOfThing(
       : c.state.spellsCastThisTurnByKind?.[`${c.controller}:${kind}`] ?? 0);
   }
   if (/^(?:the number of )?spells? cast this turn$/i.test(text)) return (c) => c.state.spellsCastThisTurn;
+  /*
+    "For each other instant and sorcery spell you've cast before it this turn" (D1722, Thousand-Year
+    Storm): the snapshot the spell the ability answers took as it was cast
+    (`StackObject.castNumberInstantOrSorcery`), so spells cast in response are not counted.
+  */
+  if (/^other instant and sorcery spells? you've cast before it this turn$/i.test(text)) {
+    return (c) => (c.answering === undefined ? 0 : c.state.stackObjects[c.answering]?.castNumberInstantOrSorcery ?? 0);
+  }
   /*
     "For each permanent you've sacrificed this turn", "the number of creatures you've sacrificed this
     turn" (D1695): Obsessive Pursuit, Carnival Elephant Meteor's cousins. The turn's record of
@@ -39506,6 +39530,50 @@ function insteadGroup(clauses: readonly string[], name: string, where: SubjectZo
 }
 
 /**
+ * **Excess damage** (D1725, CR 120.4a): "~ deals 4 damage to target creature. Create a number of Blood
+ * tokens equal to the amount of excess damage dealt to that creature this way." (Lacerate Flesh,
+ * Goblin Negotiation, Hell to Pay), "You gain life equal to the excess damage dealt this way" (Razor
+ * Rings), "If excess damage was dealt this way, create a Lander token" (Orbital Plunge). Flame
+ * Spill's measure (D1631): what the damage is beyond lethal, which for a creature is its toughness
+ * less the damage already marked and for a planeswalker its loyalty, worked out as the damage is
+ * dealt; then the second sentence runs that many times, gains that much, or runs once if any.
+ */
+function excessDamageGroup(clauses: readonly string[], name: string): ReadEffect | null {
+  const trimmed = clauses.map((c) => c.trim().replace(/\.$/, ''));
+  if (trimmed.length !== 2) return null;
+  const hit = new RegExp(`^(?:${selfRef(name)}|it) deals (\\d+|X) damage to (target (?:attacking or blocking )?creature(?: or planeswalker)?)$`, 'i').exec(trimmed[0]!);
+  if (hit === null) return null;
+  const spec = targetSpecFrom(hit[2]!, false);
+  if (spec === null) return null;
+  const second = trimmed[1]!;
+  const tokens = /^create a number of (.+?) tokens equal to the amount of excess damage dealt to that (?:creature|permanent) this way$/i.exec(second);
+  const life = /^you gain life equal to the (?:amount of )?excess damage dealt (?:to that (?:creature|permanent) )?this way$/i.test(second);
+  const any = /^if excess damage was dealt (?:to that (?:creature|permanent) )?this way, (.+)$/i.exec(second);
+  const once = tokens !== null ? composeEffects([`create a ${tokens[1]!} token`], name, null)
+    : any !== null ? composeEffects([any[1]!], name, null) : null;
+  if (!life && (once === null || (once.targets ?? []).length > 0 || (once.decisions ?? []).length > 0)) return null;
+  return {
+    targets: [spec],
+    effect: (c) => {
+      const aimed = c.targets[0];
+      if (aimed?.kind !== 'card') return c.state;
+      const theirs = c.state.instances[aimed.id];
+      if (theirs === undefined || theirs.zone !== 'battlefield') return c.state;
+      const amount = /^x$/i.test(hit[1]!) ? c.x ?? 0 : Number(hit[1]);
+      const ch = characteristicsOf(c.state, theirs);
+      const lethal = ch.isCreature ? Math.max(0, ch.toughness - (theirs.damage ?? 0)) : Math.max(0, theirs.counters['loyalty'] ?? 0);
+      const excess = Math.max(0, amount - lethal);
+      let next = dealDamage(c.state, aimed, amount, { controller: c.controller, source: c.source });
+      if (life) return excess > 0 ? gainLife(next, c.controller, excess) : next;
+      const times = tokens !== null ? excess : excess > 0 ? 1 : 0;
+      for (let i = 0; i < times; i += 1) next = once!.effect({ ...c, state: next, targets: [] });
+      return next;
+    },
+    spellFlags: { removesACreature: true },
+  };
+}
+
+/**
  * **"Copy it for each <count>"** (D1721): the Commander storm spells' "When you cast this spell, copy
  * it for each time you've cast your commander from the command zone this game. [You may choose new
  * targets for the copies.]" (Empyrial Storm, Fury Storm, Skull Storm, Echo Storm, Genesis Storm,
@@ -39947,6 +40015,9 @@ function composeEffectsAsPrinted(
   // "A. If it's a Vampire, it (also) gains first strike …" (D1711): see `alsoGroup`.
   const also = alsoGroup(clauses, name, where);
   if (also !== null) return also;
+  // "~ deals 4 damage to target creature. Create a number of Blood tokens equal to the amount of excess damage …" (D1725): see `excessDamageGroup`.
+  const excessive = excessDamageGroup(clauses, name);
+  if (excessive !== null) return excessive;
   // "When you cast this spell, copy it for each time you've cast your commander …" (D1721): see `copiesForEach`.
   const copiesEach = copiesForEach(clauses, name);
   if (copiesEach !== null) return copiesEach;
@@ -41422,15 +41493,38 @@ function graveyardSelfReturn(clause: string, name: string): ReadEffect | null {
     };
   }
   const matched = new RegExp(
-    `^return (?:${selfRef(name)}|this card) from your graveyard to (your hand|the battlefield)( tapped)?`
+    `^return (?:${selfRef(name)}|this card) from your graveyard to (your hand|the battlefield)( tapped)?( and attacking)?`
     // And a counter it comes back with (D1276): "… with a finality counter on it" (Grim Repriser).
     + `(?: with an? (finality|\\+1/\\+1|-1/-1) counter on it)?$`, 'i',
   ).exec(plain(clause).trim());
   if (matched === null) return null;
   if (matched[1]!.toLowerCase() === 'your hand') {
-    return matched[2] === undefined && matched[3] === undefined ? { effect: (c) => bounceToHand(c.state, c.source) } : null;
+    return matched[2] === undefined && matched[3] === undefined && matched[4] === undefined ? { effect: (c) => bounceToHand(c.state, c.source) } : null;
   }
-  const counter = matched[3]?.toLowerCase();
+  const counter = matched[4]?.toLowerCase();
+  /*
+    "… to the battlefield tapped and attacking" (D1724, Arclight Phoenix): it enters attacking
+    (CR 508.4, never declared), the player it attacks chosen by its controller, which is a question
+    only in a pod; with one opponent, that one. The gift's question (D1096) in other words.
+  */
+  if (matched[3] !== undefined) {
+    if (matched[2] === undefined || counter !== undefined) return null;
+    const label = (state: GameState, seat: SeatIndex): string => `${state.seats[seat]?.name ?? 'Player'} (seat ${seat + 1})`;
+    return {
+      decisions: [{
+        who: 'controller', prompt: 'Which opponent does it attack?', options: [],
+        optionsFor: (state, chooser) => opponentsOf(state, chooser).map((seat) => label(state, seat)),
+        askOnlyIf: (state, controller) => opponentsOf(state, controller).length > 1,
+      }],
+      effect: (c) => {
+        if (c.state.instances[c.source]?.zone !== 'graveyard') return c.state;
+        const opponents = opponentsOf(c.state, c.controller);
+        const named = chosenOption(c, 0);
+        const to = opponents.find((seat) => label(c.state, seat) === named) ?? opponents[0];
+        return to === undefined ? putOntoBattlefield(c.state, c.source, c.controller, { tapped: true }) : enterAttacking(c.state, c.source, c.controller, { defender: to });
+      },
+    };
+  }
   /*
     **To the battlefield** (D626): "{1}{B}: Return Bone Dragon... from your graveyard to the
     battlefield tapped", Advanced Stitchwing, Necrosavant's upkeep-only one. About 20 legal lines.
@@ -46388,6 +46482,12 @@ function interveningConditionRows(
       return (c) => (c.state.instances[itMeans(undefined, c)]?.counters[kind] ?? 0) >= least;
     }
   }
+  // And "if it has no ice counters on it" (D1723, Thing in the Ice): live, on "it" as above.
+  const hasNone = /^it has no ([+-]\d+\/[+-]\d+|[a-z]+) counters on it$/i.exec(text);
+  if (hasNone !== null) {
+    const kind = hasNone[1]!.toLowerCase();
+    return (c) => (c.state.instances[itMeans(undefined, c)]?.counters[kind] ?? 0) <= 0;
+  }
   const had = /^it had (?:(no|one or more|an?) )?(?:([+-]\d+\/[+-]\d+|[a-z]+) )?counters? on it$/i.exec(text);
   if (had !== null) {
     const kind = had[2];
@@ -46577,10 +46677,12 @@ function interveningConditionRows(
     "if you've cast a spell this turn", "if you haven't cast a spell this turn", "if you've cast two
     or more spells this turn". Spells cast, so a copy or a land does not count (CR 601.2).
   */
-  const castThisTurn = /^you(?:'ve| have) cast (a|an|two or more|three or more) (creature |noncreature )?spells? this turn$/i.exec(text);
+  // And "three or more instant and sorcery spells" (D1724, Arclight Phoenix): D1114's tally of the two together.
+  const castThisTurn = /^you(?:'ve| have) cast (a|an|two or more|three or more) (creature |noncreature |instant (?:and|or) sorcery )?spells? this turn$/i.exec(text);
   if (castThisTurn !== null) {
     const atLeast = castThisTurn[1]!.startsWith('two') ? 2 : castThisTurn[1]!.startsWith('three') ? 3 : 1;
-    const kind = castThisTurn[2]?.trim().toLowerCase();
+    const kind = castThisTurn[2] === undefined ? undefined
+      : /^instant/i.test(castThisTurn[2]) ? 'instant-or-sorcery' : castThisTurn[2].trim().toLowerCase();
     return (c) => (kind === undefined
       ? c.state.spellsCastThisTurnBy[String(c.controller)] ?? 0
       : c.state.spellsCastThisTurnByKind?.[`${c.controller}:${kind}`] ?? 0) >= atLeast;
