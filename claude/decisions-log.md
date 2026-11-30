@@ -78070,3 +78070,266 @@ the row (1 test), the library check left out of `legalActions` (1 test) and of `
 The scripts, compile, pin, automation, playout and mana tests: 7993 of 7993 pass. Test typecheck clean.
 
 Coverage: 19,195 of 31,901 cards (+29 over D1636's 19,166), 43,135 of 59,872 lines (+36).
+
+## D1645 — "Enchanted creature has protection from creatures"
+
+Holy Mantle, Spirit Mantle, Unquestioned Authority, Guildscorn Ward.
+- **`ContinuousEffect.protectionQualities`** (characteristics; `PumpOptions` and the pump spread in
+  effects): protection from a quality that is not a colour, granted. The tags are D596's
+  `protectionQuality` (now exported), added to the printed ones in
+  `Characteristics.protectionQualities`, so damage, blocking, targeting and attachment ask them
+  as they ask printed ones.
+- **`attachmentRider`**: "has protection from creatures", and from the other card types,
+  "everything", "multicolored" and "monocolored".
+
+Stated limit: Crypsis's "protection from creatures your opponents control" stays unread. The
+granted forms inside spells ("gains protection from artifacts until end of turn") are D1649's.
+
+Compared before and after on the 7 legal cards that print a granted quality: 4 gained, none lost.
+
+**Pin moved.** D604's rider that stays unread (`scripts.test.ts`) is now "has protection from
+Goblins": "from creatures" reads.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- The enchanted Bear is 4/4 with protection from creatures, and a creature may not block it;
+  without the Aura one may.
+
+**Faults injected by hand,** caught and restored: the quality not merged (1 test), and the pump not
+carrying it (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 8013 of 8013 pass. Test typecheck clean.
+
+Coverage: measured once for D1645 to D1653, one commit, under the D1653 entry.
+
+## D1646 — "~ can attack as though it didn't have defender"
+
+Mirror Wall, Returned Phalanx, Krotiq Nestguard, Dark Maze, Hightide Hermit, Glade Watcher, Assault
+Formation; the conditions of Ogre Jailbreaker, Pillar of War, Slithering Shade, Spire Serpent,
+Geist of the Lonely Vigil, Mechan Shieldmate, Shipwreck Sentry, Thoughtbound Phantasm and Wall of
+One Thousand Cuts; the triggers of Skyclave Squid, Steelclad Spirit, Prismari Pledgemage and
+Territorial Witchstalker; and the pumps of Walking Wall, Wall of Wonder, Mobile Fort and Nivix
+Cyclops.
+- **`ContinuousEffect.attacksDespiteDefender`** (characteristics; `PumpOptions` and the pump spread
+  in effects): defender's ban on attacking (CR 702.3b) is lifted while it applies. The keyword
+  stays, for whatever else reads it. The bot's "never attacks" hint asks the same.
+- **`thresholdPredicate`**: "can attack as though it didn't have defender", so D605's "As long as
+  <condition>, ~ …" and "~ … as long as <condition>" read it under every condition they read.
+- **`readEffect`**: "~ can attack this turn as though it didn't have defender" and "target
+  creature with defender can attack this turn …", until end of turn; and "~ gets +N/-N until end of
+  turn and can attack this turn …".
+
+Stated limits: Animate Wall's "Enchanted Wall", Arcades's and Walking Bulwark's toughness
+assignment, Prison Barricade's kicked grant, Weathered Sentinels' player limit, and the conditions
+`staticCondition` does not read (counters on it, monstrous, power of N or greater, spells cast this
+turn) stay unread.
+
+Compared before and after on the 49 legal cards that print it: 24 gained, none lost.
+
+**Pin moved.** D559's "a grant that is not a keyword" row (`compile.test.ts`) is now "it assigns
+combat damage equal to its toughness rather than its power": the defender line reads.
+
+**Tests.** 4 engine tests:
+- The three fixtures read whole.
+- The Mirror Wall may not attack until its ability resolves; then it may, keeps defender, and
+  attacks.
+- The Wonder Wall is 5/1 after its ability and may attack.
+- The Grove Wall may attack only while its controller has a Forest.
+
+**Faults injected by hand,** caught and restored: the ban not lifted (3 tests), the predicate not
+read (2 tests), the pump form without the flag (1 test), and the pump not carrying it (3 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 8013 of 8013 pass. Test typecheck clean.
+
+Coverage: measured once for D1645 to D1653, one commit, under the D1653 entry.
+
+## D1647 — "As long as ~ has a +1/+1 counter on it, …"
+
+Scuttlegator, Skyclave Sentinel, Rhox Pummeler, Skarrgan Hellkite, Dual-Sun Technique.
+- **`staticCondition`**: "~ has a <kind> counter on it", one of that kind, as D798's "N or more
+  <kind> counters" reads (`source-has-counter`), so every reader that takes a condition takes this
+  one. Before, only D559's "has a +1/+1 counter on it, ~ has <keywords>" shape read it.
+
+The kind is "+1/+1", "-1/-1" or one word, so a mismatched "+1/-1" stays unread.
+
+**Pin removed.** D559's "a counter the engine keeps under no agreed name" row (`compile.test.ts`),
+Zhur-Taa Goblin's "indestructible as long as it has a shield counter on it", now reads: the engine
+keeps shield counters as `shield`, and the condition is this one. A note says so in its place.
+
+Stated limit: Demon Wall's "has a counter on it", of any kind, stays unread.
+
+Compared before and after on the 83 legal cards that print "has a … counter on it": 5 gained, none
+lost.
+
+**Tests.** 2 engine tests:
+- Both fixtures read whole.
+- The Crab may attack only with a +1/+1 counter on it; the second Wall only with a -1/-1 counter,
+  not a +1/+1 one.
+
+**Faults injected by hand,** caught and restored: the counter kind ignored (1 test), and no counter
+needed (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 8013 of 8013 pass. Test typecheck clean.
+
+Coverage: measured once for D1645 to D1653, one commit, under the D1653 entry.
+
+## D1648 — "Spells you cast from your graveyard cost {1} less to cast", and off your turn
+
+Patrician Geist, Gravebreaker Lamia, Sage of the Beyond; Geyser Drake and Naiad of Hidden Coves;
+the same lines on Emet-Selch, Doc Aurlock, Advanced Reconstruction, Fortune Teller's Talent, Savvy
+Trader and Bilbo, which keep another unread line.
+- **`costModifiers.castFrom`** (scriptTypes): "from your graveyard", "from exile", "from your
+  graveyard or from exile", "from anywhere other than your hand". `costChangeFor` asks the card's
+  zone as the cost is computed, which is before it moves to the stack; a cost asked of no card is
+  not changed.
+- **"As long as it's not your turn, spells you cast cost {1} less to cast"**: the modifier applies
+  while the caster is not the active player.
+
+Compared before and after on the 11 legal cards that print one of these: 5 gained, none lost.
+
+**Tests.** 3 engine tests:
+- The three fixtures read whole.
+- The Geist takes {1} off an Ogre in the graveyard and nothing off one in hand or one asked of no
+  card; the Sage takes {2} off the one in the graveyard and nothing off the one in hand.
+- The Drake takes {1} off its controller's spell on the other player's turn, and nothing on its
+  controller's.
+
+**Faults injected by hand,** caught and restored: a cost of no card changed (1 test), the hand not
+left out (1 test), the turn not asked (1 test), and the graveyard read as exile (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 8013 of 8013 pass. Test typecheck clean.
+
+Coverage: measured once for D1645 to D1653, one commit, under the D1653 entry.
+
+## D1649 — "Target creature gains protection from artifacts until end of turn"
+
+Tower of the Magistrate, Tel-Jilad Defiance.
+- **`grantedWithProtection`**: "protection from artifacts", "from creatures" and the other
+  qualities D1645 reads, after any keywords, as `GrantedWords.protectionQualities`. Every reader that
+  takes its colours takes the quality too: the targeted grant, the team grant, the pump-and-grant
+  and the composed pump. A targeted grant with a quality is to a creature only.
+
+Stated limits: "from artifacts or from the color of your choice" (Apostle's Blessing, Razor
+Barrier, Jeweled Spirit), Crypsis's "creatures your opponents control", and "you gain protection
+from everything" stay unread.
+
+Compared before and after on the 49 legal cards that print protection from a quality: 6 gained
+(4 of them D1645's, read with it), none lost.
+
+**Pin moved.** The grant family's refusal row (`compile.test.ts`) is now "gains protection from
+Goblins": "from creatures" reads.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- The Tower's target has protection from artifacts: an artifact creature may not block it and a
+  Bear may, and it is gone the next turn.
+
+**Faults injected by hand,** caught and restored: the quality not carried by the targeted grant (1
+test), and the wrong quality read (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 8013 of 8013 pass. Test typecheck clean.
+
+Coverage: measured once for D1645 to D1653, one commit, under the D1653 entry.
+
+## D1650 — "Enchanted creature can't attack."
+
+Cessation, Demonic Torment, Forced Worship; the same line on Hobble, Kirtar's Desire, Weight of
+Conscience, Manacles of Decay, Captured by the Consulate and Calming Licid, which keep another unread
+line.
+- **`attachmentRider`**: "can't attack" alone, beside Pacifism's "can't attack or block": the host
+  may not attack and may still block. Harmful, so the computer opponent aims it at somebody else's
+  creature.
+
+Compared before and after on the 60 legal cards that print an enchanted or equipped "can't attack":
+3 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole, marked as removal.
+- The enchanted Bear may not attack and may still block.
+
+**Faults injected by hand,** caught and restored: blocking taken away too (1 test), and the rider
+marked helpful (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 8013 of 8013 pass. Test typecheck clean.
+
+Coverage: measured once for D1645 to D1653, one commit, under the D1653 entry.
+
+## D1651 — Two events joined by "or" before one effect
+
+The five Staffs ("Whenever you cast a black spell or a Swamp you control enters, you gain 1 life"),
+the four Shrines ("At the beginning of your upkeep or whenever you cast a green spell, put a charge
+counter on ~"), and Sludge Strider ("Whenever another artifact you control enters or another
+artifact you control leaves the battlefield, …").
+- **`eitherTriggerFromLine`**, the last of the line readers: the condition is split at each "or" in
+  turn, and the line is read as two triggers when each half reads on its own as exactly one trigger
+  and nothing else. Only for two different kinds of event, so one event can never set off both
+  halves where the printed ability would trigger once (CR 603.2c). Last, so no line that reads
+  today changes.
+
+Stated limit: two halves of one kind ("you cast a black spell or you cast a red spell") stay
+unread, and so do the halves that do not read alone ("a creature attacks you or a planeswalker you
+control").
+
+Compared before and after on the 1,390 legal cards that print a joined trigger condition: 10
+gained, none lost. (Nivix Cyclops, also in the list, is D1646's.)
+
+**Tests.** 2 engine tests:
+- Both fixtures read as two triggers each, and two halves of one kind stay unread.
+- The Shrine has a counter after its controller's upkeep; the Staff gains a life for a Swamp
+  played and another for a black creature spell, and the spell gives the Shrine its second counter.
+
+**Faults injected by hand,** caught and restored: the kind check left out (1 test), only the first
+half kept (2 tests), and the "or whenever" half not read (2 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 8013 of 8013 pass. Test typecheck clean.
+
+Coverage: measured once for D1645 to D1653, one commit, under the D1653 entry.
+
+## D1652 — "Target creature or planeswalker that's green or white"
+
+Noxious Grasp, Fry, Devout Decree, Refute Destiny, Terminal Criticism.
+- **`targetSpecFrom`**: "<target phrase> that's <colour>" and "… that's <colour> or <colour>", a
+  wrapper like D1011's counters: the permanent's colours now, as each target is chosen and again as
+  the spell resolves. A permanent only.
+
+Stated limits: Aether Gust's "target spell or permanent that's red or green" and Flourishing
+Grapple's two targets stay unread.
+
+Compared before and after on the 7 legal cards that print it: 5 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- The green Bear is offered and the black Rat is not, and aiming at the Rat is refused; the Bear is
+  destroyed and its caster gains a life.
+
+**Faults injected by hand,** caught and restored: the colour not asked (1 test), and only the
+second colour kept (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 8013 of 8013 pass. Test typecheck clean.
+
+Coverage: measured once for D1645 to D1653, one commit, under the D1653 entry.
+
+## D1653 — "~ gets +1/+1 for each Swamp your opponents control"
+
+Crusading Knight, Marauding Knight.
+- **`staticCountOf`**: "<basic land type> your opponents control" and "<artifact, enchantment,
+  land or planeswalker> your opponents control", counted on the battlefields of every opponent still
+  in the game (characteristics: `permanents-of-subtype` gains `whose: 'opponents'`,
+  `permanents-of-type` gains `'opponents'` beside `'you'` and `'all'`).
+
+Stated limit: Renewing Dawn's "for each Mountain target opponent controls" stays unread.
+
+Compared before and after on the 34 legal cards that print a land or other permanent type "your
+opponents control": 2 gained, none lost.
+
+**Tests.** 2 engine tests:
+- Both fixtures read whole.
+- With one Swamp of its controller's and two Swamps and a Plains of the opponent's, the Knight is
+  4/4 and the Giant ("+1/+0 for each land your opponents control") is 4/1.
+
+**Faults injected by hand,** caught and restored: the controller's Swamps counted instead (1 test),
+and every player's lands counted (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 8013 of 8013 pass. Test typecheck clean.
+
+Coverage: 19,255 of 31,901 cards (+60 over D1644's 19,195), 43,212 of 59,872 lines (+77).
