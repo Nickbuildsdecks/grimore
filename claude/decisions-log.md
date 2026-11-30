@@ -75341,3 +75341,177 @@ And two that held:
 The scripts, compile, pin, automation, playout and mana tests: 7685 of 7685 pass. Test typecheck clean.
 
 Coverage: 18,738 of 31,901 cards (+26 over D1535's 18,712), 42,548 of 59,871 lines (+34).
+
+## D1541 — Anim Pakal: "you attack with one or more non-Gnome creatures", and X attacking tokens
+
+A staple of the third list. Two readings:
+- **The trigger:** "Whenever you attack with one or more non-Gnome creatures". The declaration
+  event (D442) with `withoutSubtype`: at least one attacker not of the type, asked of each
+  attacker's subtypes as declared. D1279's "with one or more Elves" was the type itself.
+- **The tokens:** "create X 1/1 colorless Gnome artifact creature tokens that are tapped and
+  attacking, where X is the number of +1/+1 counters on ~". D1183's attacking tokens took a printed
+  count only. The "where X is" tail is now read with the general reader, and the tokens made are
+  joined to the combat as before. X is counted as the sentence reaches it, after the "put a +1/+1
+  counter" before it.
+
+The tokens attack whom the creature the ability is about attacks, else the first opponent, as
+D1183 says. Anim Pakal need not attack itself, so its Gnomes attack the first opponent; the
+controller would choose among the players attacked. Stated.
+
+Read whole now: Anim Pakal, Thousandth Moon. Compared before and after on the 4 legal cards that
+print either phrase: 1 gained, none lost.
+
+**Tests.** 4 engine tests:
+- The fixtures read whole.
+- The Bear attacks: a counter on Anim, then one Gnome, tapped and attacking the defender.
+- With two counters already: three Gnomes.
+- Only a Gnome attacking: nothing.
+
+**Faults injected by hand:** 2, all caught, each restored from a snapshot.
+- The non-Gnome filter dropped.
+- The "where X is" tail not read (3 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 7704 of 7704 pass. Test typecheck clean.
+
+Coverage: measured once for D1541 to D1545, one commit, under the D1545 entry.
+
+## D1542 — "… not named ~ that each have different names": Tiamat
+
+A staple of the third list: "When Tiamat enters, if you cast it, search your library for up to five
+Dragon cards not named Tiamat that each have different names, reveal them, put them into your hand,
+then shuffle." The trigger, the cast condition and the plain search read; the phrase between did
+not.
+
+**The reading.** The search is read without the phrase, and its one question is told two things:
+- **Different names:** D1340's `distinctNames` (Gifts Ungiven), checked on the answer, since no one
+  card is wrong on its own.
+- **Not named ~:** a card with that name is not offered.
+
+"With different names" is read the same way without the name: Saheeli Rai's ultimate ("up to three
+artifact cards with different names"), Shared Summons, Three Dreams, Deathbellow War Cry.
+
+Read whole now: Deathbellow War Cry, Saheeli Rai, Shared Summons, Three Dreams, Tiamat. Compared
+before and after on the 31 legal cards that print "different names": 5 gained, none lost.
+
+**Tests.** 3 engine tests, Tiamat cast with Dragons in the library:
+- The fixtures read whole.
+- Two cards with the same name are refused; two different Dragons go to the hand.
+- Another copy of Tiamat is refused.
+
+**Faults injected by hand:** 2, all caught, each restored from a snapshot.
+- Different names not required.
+- The excluded name allowed.
+
+The scripts, compile, pin, automation, playout and mana tests: 7704 of 7704 pass. Test typecheck clean.
+
+Coverage: measured once for D1541 to D1545, one commit, under the D1545 entry.
+
+## D1543 — "Target player / each player searches their library for …"
+
+D647 read somebody else's search when it was optional: "target player may search their library for
+a basic land card, put it onto the battlefield, then shuffle". The mandatory sentence conjugates its
+verbs ("searches …, puts it onto the battlefield tapped, then shuffles"), and the clause splitter
+cut it apart at ", then", so nothing read it.
+- **The verbs:** `clausesOf` puts the verbs after "searches" in their base form, so the sentence
+  stays whole as the "you" and "may" searches do. "Target player searches …" is then D647's reading
+  as it stands: Fertilid, Fertilid's Favor, and Varragoth's "then shuffles and puts that card on
+  top".
+- **Each player:** "Each player searches their library for a basic land card, puts it onto the
+  battlefield, then shuffles" (Field of Ruin, Avatar of Growth) is new. One question per seat in
+  turn order, and each player's own answer runs the search for them, as its controller.
+
+**Not read:** Scheming Symmetry's "Choose two target players. Each of them searches …", which would
+need a question per targeted player; and the searches with a count chosen by mana (Collective
+Voyage).
+
+Read whole now: Avatar of Growth, Fertilid, Fertilid's Favor, Field of Ruin, Varragoth, Bloodsky
+Sire. Compared before and after on the 24 legal cards that print "searches their library": 5
+gained, none lost.
+
+**Tests.** 3 engine tests:
+- The fixtures read whole.
+- Target player: the opponent is asked, from their own library, and their land enters tapped.
+- Each player: both are asked, and each puts a land of their own onto the battlefield.
+
+**Faults injected by hand:** 3, all caught, each restored from a snapshot.
+- Each player's search run as the caster's.
+- The verbs left conjugated (3 tests).
+- The each-player question asked of the caster only.
+
+A first version also read "target player searches" here. A fault in it went uncaught: D647's reader
+was taking the sentence first. That half was removed.
+
+The scripts, compile, pin, automation, playout and mana tests: 7704 of 7704 pass. Test typecheck clean.
+
+Coverage: measured once for D1541 to D1545, one commit, under the D1545 entry.
+
+## D1544 — "… with power and toughness each equal to its mana value": Opalescence and Karn's Touch
+
+**The rule** (`ContinuousEffect.ptFromManaValue`): layer 7b like a set size, with each object's own
+mana value, read off the definition it has. A token's is 0, and an X counts as 0 on the battlefield
+(CR 202.3b).
+
+**Three readings:**
+- **Opalescence:** "Each other non-Aura enchantment is a creature in addition to its other types and
+  has base power and base toughness each equal to its mana value". Anybody's, not itself, not an
+  Aura (D828's `notSubtypes`).
+- **Starfield of Nyx:** "As long as you control five or more enchantments, each other non-Aura
+  enchantment you control is …". The condition wrapper read already; the inside is the same static
+  on its controller's enchantments.
+- **Karn's Touch and its kin:** "Target noncreature artifact becomes an artifact creature with power
+  and toughness each equal to its mana value until end of turn" (Karn, Silver Golem, Sydri, Toymaker),
+  and with a printed size, "… becomes a 4/4 artifact creature until end of turn" (Alloy Animist,
+  Tough Cookie).
+
+**An old pin moved.** D1068 pinned "Until end of turn, target noncreature artifact you control
+becomes a 4/4 artifact creature" as unread, since it read only an artifact animating itself. This
+change reads it, as the targeted animation above. Pinned now as read; the other half of the pin
+(a creature that is not an artifact creature) still refuses.
+
+**Not read:** March of the Machines' "Each noncreature artifact is an artifact creature …" (the set
+it applies to depends on the effect itself, CR 613.8), Titania's Song, Karn, the Great Creator's
+"until your next turn", and Zur's "until end of turn"-less form.
+
+Read whole now: Alloy Animist, Karn, Silver Golem, Karn's Touch, Opalescence, Starfield of Nyx,
+Sydri, Galvanic Genius, Tough Cookie, Toymaker. Compared before and after on the 23 legal cards that
+print "each equal to its mana value" or "becomes a N/N artifact creature": 8 gained, none lost.
+
+**Tests.** 5 engine tests:
+- The fixtures read whole.
+- Opalescence: another enchantment is a 3/3, anybody's; not Opalescence itself.
+- Opalescence: an Aura stays an Aura.
+- Starfield: nothing under five enchantments; at five, my others are creatures and the opponent's
+  are not.
+- Karn's Touch: the artifact is a 3/3 until end of turn, and not the next turn.
+
+**Faults injected by hand:** 4, all caught, each restored from a snapshot.
+- The size not the mana value (3 tests).
+- "Non-Aura" dropped. Missed at first, as no Aura was on the battlefield; the Aura test was added.
+- "You control" dropped.
+- The pump not carrying the field (3 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 7704 of 7704 pass. Test typecheck clean.
+
+Coverage: measured once for D1541 to D1545, one commit, under the D1545 entry.
+
+## D1545 — rulings across D1541 to D1544, and an Equipment that becomes a creature
+
+**Found and fixed: an Equipment made a creature stayed attached** (CR 301.5c, CR 704.5n). Karn's
+Touch (D1544) on an attached Sword left it on the Bear, still handing it +2/+0, while being a 3/3
+creature itself. An Equipment that is also a creature can't equip a creature, so the state-based
+check now unattaches it, and the bonus goes with it. Reconfigure is the exception the rule names,
+and it is read off the printed text, since the engine has no keyword for it.
+
+And two that held:
+- **An enchantment made a creature by Opalescence** is destroyed by "destroy target creature" and
+  goes to the graveyard.
+- **Each player searches, one with no basic land:** that player finds nothing, the other still puts
+  theirs onto the battlefield, and the spell finishes.
+
+**Tests.** 4 engine tests: the fixtures read whole, and one for each.
+
+**A fault injected by hand,** caught and restored: the Equipment's own creature-ness not asked.
+
+The scripts, compile, pin, automation, playout and mana tests: 7704 of 7704 pass. Test typecheck clean.
+
+Coverage: 18,756 of 31,901 cards (+18 over D1540's 18,738), 42,566 of 59,871 lines (+18).
