@@ -3541,6 +3541,11 @@ export function modeExtraCost(modal: ModalDef | undefined, modes: readonly numbe
 export type CastLimit =
   | 'each-one-spell' | 'each-one-noncreature' | 'you-one-spell' | 'own-turn-only'
   | 'opponents-sorcery-speed' | 'opponents-no-spells-your-turn' | 'opponents-no-abilities-your-turn'
+  /**
+   * "You can't cast creature spells" (Grid Monitor, Steel Golem), "… noncreature spells" (Nikya,
+   * Nullhide Ferox), "… spells" (Form of the Squirrel) (D1629): the controller's own casts only.
+   */
+  | 'you-no-creature' | 'you-no-noncreature' | 'you-no-spells'
   /** "Your opponents can't cast spells from anywhere other than their hands" (D803): Drannith Magistrate. */
   | 'opponents-hand-only'
   /**

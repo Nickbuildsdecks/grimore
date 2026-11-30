@@ -2506,6 +2506,8 @@ export interface ContinuousEffect {
     | { readonly kind: 'controller-subtype'; readonly subtype: string; readonly atLeast: number }
     /** "You have N or more life". */
     | { readonly kind: 'controller-life'; readonly atLeast: number }
+    /** "As long as you have 5 or less life" (D1628): fateful hour and its kin. */
+    | { readonly kind: 'controller-life-at-most'; readonly atMost: number }
     /** "As long as your life total is less than or equal to half your starting life total" (D1598). */
     | { readonly kind: 'controller-life-half-starting' }
     /** "As long as an opponent has 10 or less life" (D807): Bloodghast, Blood Baron of Vizkopa. */
@@ -3058,6 +3060,9 @@ function conditionMet(state: GameState, effect: ContinuousEffect): boolean {
   if (cond.kind === 'controller-life') {
     return (state.seats[effect.controller]?.life ?? 0) >= cond.atLeast;
   }
+  if (cond.kind === 'controller-life-at-most') {
+    return (state.seats[effect.controller]?.life ?? 0) <= cond.atMost;
+  }
   if (cond.kind === 'controller-life-half-starting') {
     return 2 * (state.seats[effect.controller]?.life ?? 0) <= getFormat(state.format).startingLife;
   }
@@ -3352,6 +3357,8 @@ export type StaticCountable =
   | { readonly kind: 'basic-land-types' }
   /** "For each experience counter you have" (D1263): the controller's own counters of a kind. */
   | { readonly kind: 'player-counters'; readonly counter: string }
+  /** "For each poison counter your opponents have" (D1636): Mycosynth Fiend, Vishgraz. */
+  | { readonly kind: 'opponents-poison' }
   /** "Where X is your life total" (D1568): Death's Shadow, The Last Ride. */
   | { readonly kind: 'your-life-total' }
   /**
@@ -3527,6 +3534,8 @@ function staticCount(
         .filter((id) => state.instances[id]?.isToken === true).length;
     case 'player-counters':
       return state.seats[controller]?.counters[of.counter] ?? 0;
+    case 'opponents-poison':
+      return state.seats.filter((seat) => seat.index !== controller && !seat.eliminated).reduce((n, seat) => n + seat.poison, 0);
     case 'your-life-total':
       return state.seats[controller]?.life ?? 0;
     case 'basic-land-types': {

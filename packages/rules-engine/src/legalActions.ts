@@ -962,6 +962,10 @@ export function castProhibition(
     const theirs = from !== seat;
     if (limit === 'each-one-spell' && cast >= 1) return `${name}: no more than one spell each turn`;
     if (limit === 'you-one-spell' && !theirs && cast >= 1) return `${name}: no more than one spell each turn`;
+    // D1629: the controller's own casts, by kind.
+    if (limit === 'you-no-creature' && !theirs && isCreature) return `${name}: you can't cast creature spells`;
+    if (limit === 'you-no-noncreature' && !theirs && !isCreature) return `${name}: you can't cast noncreature spells`;
+    if (limit === 'you-no-spells' && !theirs) return `${name}: you can't cast spells`;
     if (limit === 'each-one-noncreature' && !isCreature && noncreature >= 1) return `${name}: no more than one noncreature spell each turn`;
     if (limit === 'own-turn-only' && state.activeSeat !== seat) return `${name}: spells only during your own turn`;
     if (limit === 'opponents-sorcery-speed' && theirs && !offered && !atSorcerySpeed(state, seat)) {

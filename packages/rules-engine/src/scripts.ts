@@ -13800,6 +13800,14 @@ function countTailOf(text: string, name: string): {
 } | null {
   const flat = text.trim().replace(/\.\s*$/, '');
 
+  // "… where X is the number of cards in your hand minus 4" (D1634): the count less the number, never below zero.
+  const less = /^(.*?),\s*where X is (the number of .+) minus (\d+)$/i.exec(flat);
+  if (less !== null) {
+    const base = boardCount(less[2]!, name);
+    const off = Number(less[3]);
+    return base === null ? null : { body: less[1]!.trim(), counted: (c) => Math.max(0, base(c) - off), grammar: 'announced' as const };
+  }
+
   const announced = new RegExp(`^(.*?),\\s*where X is ((?:\\w+ plus |twice )?the number of .+|your devotion to .+|your life total|the greatest mana value of a commander you own .+|the amount of life you gained this turn|the (?:greatest|highest) (?:power|toughness|mana value) among .+|the total (?:power|toughness) of .+|(?:its|that (?:creature|permanent|card)'s) mana value|(?:its|that creature's) (?:power|toughness)|${SACRIFICED_MEASURE}|(?:${selfRef(name)})'s (?:power|toughness))$`, 'i').exec(flat);
   if (announced !== null) {
     const counted = boardCount(announced[2]!, name);
@@ -19413,6 +19421,10 @@ export function attachmentRider(text: string): { bonus: PumpOptions; harmful: bo
     creature's base set in layer 7b while attached. Harmful when it leaves a power of 1 or less: the
     bot puts those on an opponent's creature.
   */
+  // And the untap lock with it (D1627): Flood the Engine's "loses all abilities and doesn't untap during its controller's untap step".
+  if (/^loses all abilities and doesn't untap during its controller's untap step$/i.test(rider)) {
+    return { bonus: { losesAllAbilities: true, doesntUntap: true }, harmful: true };
+  }
   // And with "loses all abilities and" first (D1623): Kasmina's Transmutation, Utter Insignificance.
   const lostToBase = /^loses all abilities and has base power and toughness (\d+)\/(\d+)$/i.exec(rider);
   if (lostToBase !== null) {
@@ -24192,6 +24204,10 @@ function forEachCount(phrase: string, name: string): ((c: EffectContext) => numb
   if (/^opponent you attacked this turn$/i.test(plain(phrase).trim().replace(/\.$/, ''))) {
     return (c) => opponentsAttacked(c.state, c.controller);
   }
+  // "For each poison counter your opponents have" (D1636): Mycosynth Fiend, Phyrexian Swarmlord, Vishgraz.
+  if (/^poison counter your opponents have$/i.test(plain(phrase).trim().replace(/\.$/, ''))) {
+    return (c) => opponentsOf(c.state, c.controller).reduce((n, seat) => n + (c.state.seats[seat]?.poison ?? 0), 0);
+  }
   // "For each experience counter you have" (D1263): the player's own counters.
   const own = /^experience counter you have$/i.test(plain(phrase).trim().replace(/\.$/, ''));
   if (own) return (c) => c.state.seats[c.controller]?.counters['experience'] ?? 0;
@@ -25520,6 +25536,22 @@ function eventRelativeEffect(
       effect: (c) => (c.answering === undefined ? c.state
         : cost === undefined && !discard ? counterSpell(c.state, c.answering)
         : wardAsks(c, cost ?? '', nameOfCard(c.state, c.source), 0, discard ? 1 : 0)),
+    };
+  }
+  /*
+    "That player adds {G}{G}" on a step (D1630): Eladamri's Vineyard and Magus of the Vineyard ("At the
+    beginning of each player's first main phase"), Eladamri, Lord of Leaves Avatar. A step is raised
+    with the active seat (`c.actor`, absent when it is the controller's own turn), and the mana goes
+    to that player's pool, which empties as the phase ends.
+  */
+  const theyAdd = /^that player adds ((?:\{[WUBRGC]\})+)$/i.exec(text);
+  if (theyAdd !== null && events.length > 0 && events.every((one) => one.kind === 'step')) {
+    const symbols = [...theyAdd[1]!.toUpperCase().matchAll(/\{([WUBRGC])\}/g)].map((m) => m[1]!);
+    return {
+      effect: (c) => symbols.reduce(
+        (state, symbol) => addToPool(state, c.actor ?? c.controller, symbol as Parameters<typeof addToPool>[2], 1),
+        c.state,
+      ),
     };
   }
   const hostNoun = /\bthat (creature|land|artifact|enchantment|permanent)\b/gi;
@@ -27021,6 +27053,12 @@ function triggerFromLine(line: string, name: string): Partial<CardScript> | null
   if (hitTarget !== null) {
     return triggerFromLine(`${hitTarget[1]!}${hitTarget[2]!.replace(/\bthat player controls\b/gi, 'defending player controls')}`, name);
   }
+  // And "from that player's graveyard" (D1635): Ink-Eyes, Scion of Darkness, Skullsnatcher.
+  const hitGrave = new RegExp(`^(Whenever (?:${selfRef(name)}) deals combat damage to (?:a player|an opponent), )(.*\\btarget [^,.]*\\bfrom that player's graveyard\\b.*)$`, 'i')
+    .exec(withoutAbilityWord(plain(line).trim()));
+  if (hitGrave !== null) {
+    return triggerFromLine(`${hitGrave[1]!}${hitGrave[2]!.replace(/\bfrom that player's graveyard\b/gi, "from defending player's graveyard")}`, name);
+  }
   /*
     The filtered basilisks (D969): "Whenever ~ blocks or becomes blocked by a non-Wall creature /
     a nonblack creature / a green or white creature, destroy that creature at end of combat". The
@@ -27708,7 +27746,7 @@ const GRAVEYARD_CARD_TYPES: readonly string[] = [
 function graveyardCardPhrase(printed: string): Omit<TargetSpec, 'description'> | null {
   const matched = new RegExp(
     `^(?:another )?(${TARGET_QUANTIFIER_PREFIX})target (.*?)cards? `
-    + `in (your|a|an opponent's) graveyard$`,
+    + `in (your|a|an opponent's|defending player's) graveyard$`,
     'i',
   ).exec(printed.trim());
   if (matched === null) return null;
@@ -27729,8 +27767,9 @@ function graveyardCardPhrase(printed: string): Omit<TargetSpec, 'description'> |
   const test = graveyardTypeTest(matched[2]!);
   if (test === null) return null;
   const whose = matched[3]!.toLowerCase();
-  const scope: 'yours' | 'any' | 'opponents' = whose === 'your' ? 'yours'
-    : whose === 'a' ? 'any' : 'opponents';
+  // And "defending player's" (D1635): the defender of the source's attack, as D960's "defending player controls".
+  const scope: 'yours' | 'any' | 'opponents' | 'defending' = whose === 'your' ? 'yours'
+    : whose === 'a' ? 'any' : whose === "defending player's" ? 'defending' : 'opponents';
   /*
     A bare "target card in a graveyard" (D799): any card in any graveyard, which `satisfies` already
     asks of every `graveyard-*` kind, so no filter — the shape the hand-written Scavenging Ooze has
@@ -27749,11 +27788,12 @@ function graveyardCardPhrase(printed: string): Omit<TargetSpec, 'description'> |
   }
   return {
     kind: 'graveyard-card',
-    filter: (state, candidate, controller) => {
+    filter: (state, candidate, controller, source) => {
       if (candidate.kind !== 'card') return false;
       const inst = state.instances[candidate.id];
       if (inst === undefined) return false;
       if (scope === 'yours' && inst.zoneSeat !== controller) return false;
+      if (scope === 'defending' && !defendersOf(state, controller, source).includes(inst.zoneSeat)) return false;
       if (scope === 'opponents' && inst.zoneSeat === controller) return false;
       return test(parseTypeLine(state.cardDefs[inst.defKey]?.typeLine), state.cardDefs[inst.defKey]);
     },
@@ -28050,6 +28090,28 @@ function targetSpecFrom(
       return inner.filter === undefined || inner.filter(state, candidate, controller, source);
     };
     return { ...inner, description: printed, filter: alone };
+  }
+  /*
+    "Target creature blocking it" (D1632): Flowstone Salamander, Goblin Javelineer, Godo's Irregulars,
+    and the card's name in its place (Knight of Dusk, Master of Arms, Urborg Panther); "target creature
+    it's blocking" (Tinder Wall, Wall of Vipers, Serene Master): a creature in the same combat with
+    the source, blocking it or blocked by it, as the combat stands.
+  */
+  // And "blocking or blocked by ~" (Cromat, Sisters of Stone Death, Steadfast Armasaur): either.
+  const combatPair = /^(.*?) (?:(blocking or blocked by) (?:it|this creature|[A-Z][^,.]*)|blocking (?:it|this creature|[A-Z][^,.]*)|(it's blocking))$/.exec(printed);
+  if (combatPair !== null && parsed && /^target creature$/i.test(combatPair[1]!.trim())) {
+    const inner = targetSpecFrom(combatPair[1]!.trim(), friendly, parsed);
+    if (inner === null || inner.kind !== 'creature') return null;
+    const either = combatPair[2] !== undefined;
+    const blockedBySource = combatPair[3] !== undefined;
+    const paired: NonNullable<TargetSpec['filter']> = (state, candidate, controller, source) => {
+      if (candidate.kind !== 'card' || source === undefined) return false;
+      const blockedByIt = state.combat.attacks.some((one) => one.attacker === candidate.id && one.blockers.includes(source));
+      const blockingIt = state.combat.attacks.some((one) => one.attacker === source && one.blockers.includes(candidate.id));
+      const ok = either ? blockedByIt || blockingIt : blockedBySource ? blockedByIt : blockingIt;
+      return ok && (inner.filter === undefined || inner.filter(state, candidate, controller, source));
+    };
+    return { ...inner, description: printed, filter: paired };
   }
   const hurt = /^(.*?) that was dealt damage this turn$/i.exec(printed);
   if (hurt !== null && parsed) {
@@ -31102,7 +31164,7 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
   // And "put … onto the battlefield under your control" (D676): Reanimate, Animate Dead's effect.
   // And "… under its owner's control" (D1507): Kenrith, the Returned King's black ability, from any graveyard.
   const reanimated =
-    /^(?:return|put) target (.*?)card( with mana value (?:\d+ or (?:less|greater)|X(?: or (?:less|greater))?))? from (your|a|an opponent's) graveyard (?:to|onto) the battlefield(?: under (your|its owner's) control)?( tapped)?$/i
+    /^(?:return|put) target (.*?)card( with mana value (?:\d+ or (?:less|greater)|X(?: or (?:less|greater))?))? from (your|a|an opponent's|defending player's) graveyard (?:to|onto) the battlefield(?: under (your|its owner's) control)?( tapped)?$/i
       .exec(text);
   if (reanimated !== null) {
     const spec = targetSpecFrom(
@@ -31251,7 +31313,7 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     would be a different card.
   */
   const upToFromGraveyard =
-    /^exile up to (one|two|three|four) target (.*?)cards? from (a graveyard|graveyards|your graveyard|an opponent's graveyard)$/i
+    /^exile up to (one|two|three|four) target (.*?)cards? from (a graveyard|graveyards|your graveyard|an opponent's graveyard|defending player's graveyard)$/i
       .exec(text);
   if (upToFromGraveyard !== null) {
     const n = WORD_NUMBERS[upToFromGraveyard[1]!.toLowerCase()];
@@ -32739,6 +32801,25 @@ function readEffect(
       return {
         ...(spec === null ? {} : { targets: [{ ...spec, helpsInCombat: true }] }),
         effect: (c) => pump(c.state, spec === null ? [c.source] : cardTargets(c), c.source, c.controller, options),
+      };
+    }
+  }
+  /*
+    "Move a +1/+1 counter from ~ onto target creature" (D1633): Simic Fluxmage, Afiya Grove, Explorer's
+    Cache, Costume Closet ("from this artifact"), Diamond City's shield counter. D1093's `moveCounter`,
+    from the source to the creature aimed at, as it resolves; nothing moves when the source has none.
+  */
+  const movesFrom = new RegExp(`^move an? (\\+1\\/\\+1|shield) counter from (?:${selfRef(name)}|this (?:creature|artifact|permanent|enchantment)) onto (target [^.]+?)\\.?$`, 'i').exec(clause.trim());
+  if (movesFrom !== null && name !== '') {
+    const spec = targetSpecFrom(movesFrom[2]!, true);
+    if (spec !== null && spec.kind === 'creature') {
+      const key = movesFrom[1]!.toLowerCase();
+      return {
+        targets: [spec],
+        effect: (c) => {
+          const to = c.targets[0];
+          return to?.kind === 'card' ? moveCounter(c.state, c.source, to.id, key) : c.state;
+        },
       };
     }
   }
@@ -38981,6 +39062,35 @@ function composeEffectsAsPrinted(
       }
     }
     /*
+      "Flame Spill deals 4 damage to target creature. Excess damage is dealt to that creature's
+      controller instead." (D1631, Pigment Storm as well): Ram Through's split (D886) for a spell's own
+      damage. Lethal is the toughness less the damage already marked (CR 120.4a); the rest goes to the
+      creature's controller as it resolves.
+    */
+    const spilled = new RegExp(`^(?:${selfRef(name)}|it) deals (\\d+) damage to target creature$`, 'i').exec(clause.trim().replace(/\.$/, ''));
+    if (spilled !== null && /^excess damage is dealt to that creature's controller instead$/i.test((rest[at + 1] ?? '').trim().replace(/\.$/, ''))) {
+      const spec = targetSpecFrom('target creature', false);
+      const amount = Number(spilled[1]);
+      if (spec !== null) {
+        parts.push({
+          targets: [spec],
+          effect: (c) => {
+            const aimed = c.targets[0];
+            if (aimed?.kind !== 'card') return c.state;
+            const theirs = c.state.instances[aimed.id];
+            if (theirs === undefined || theirs.zone !== 'battlefield') return c.state;
+            const lethal = Math.max(0, characteristicsOf(c.state, theirs).toughness - (theirs.damage ?? 0));
+            const excess = Math.max(0, amount - lethal);
+            const hit = dealDamage(c.state, aimed, amount - excess, { controller: c.controller, source: c.source });
+            return excess > 0 ? dealDamage(hit, { kind: 'player', seat: theirs.zoneSeat }, excess, { controller: c.controller, source: c.source }) : hit;
+          },
+          spellFlags: { removesACreature: true },
+        });
+        at++;
+        continue;
+      }
+    }
+    /*
       Peer into the Abyss (D889): "Target player draws cards equal to half the number of cards in their
       library and loses half their life. Round up each time." The draw first, half the library rounded
       up; then half the life they have after it, rounded up.
@@ -41643,6 +41753,8 @@ function staticCountOf(thing: string, name: string): StaticCountable | null {
   if (/^artifacts? you control$/i.test(text)) return { kind: 'artifacts-you-control' };
   // "Experience counter you have" (D1263): Kalemne.
   if (/^experience counters? you have$/i.test(text)) return { kind: 'player-counters', counter: 'experience' };
+  // "Poison counter your opponents have" (D1636): Mycosynth Fiend, Vishgraz.
+  if (/^poison counters? your opponents have$/i.test(text)) return { kind: 'opponents-poison' };
   /*
     "~ gets +2/+2 for each Aura attached to it" (D3016, Kor Spiritdancer, Rabid Wombat), and
     "Equipment" or "Aura and Equipment": `attached-to-self`.
@@ -42629,6 +42741,12 @@ function staticCondition(printed: string, name: string): NonNullable<PumpOptions
   if (/^you control no untapped lands$/i.test(text)) return { kind: 'board-has', whose: 'you', types: ['land'], untapped: true, atLeast: 0, atMost: 0 };
   // "Your life total is less than or equal to half your starting life total" (D1598): Bane, Bhaal, Myrkul.
   if (/^your life total is less than or equal to half your starting life total$/i.test(text)) return { kind: 'controller-life-half-starting' };
+  // "You have 5 or less life" (D1628): fateful hour (Gavony Ironwright, Thraben Doomsayer), Bloodcrazed Paladin's kin.
+  const lowLife = /^you have (\S+) or less life$/i.exec(text);
+  if (lowLife !== null) {
+    const atMost = n(lowLife[1]!);
+    if (atMost !== null) return { kind: 'controller-life-at-most', atMost };
+  }
   const life = /^you have (\S+) or more life$/i.exec(text);
   if (life !== null) {
     const atLeast = n(life[1]!);
@@ -43494,6 +43612,10 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
     [/^each player can't cast more than one spell each turn$/i, ['each-one-spell']],
     [/^each player can't cast more than one noncreature spell each turn$/i, ['each-one-noncreature']],
     [/^you can't cast more than one spell each turn$/i, ['you-one-spell']],
+    // D1629: the controller's own casts, by kind.
+    [/^you can't cast creature spells$/i, ['you-no-creature']],
+    [/^you can't cast noncreature spells$/i, ['you-no-noncreature']],
+    [/^you can't cast spells$/i, ['you-no-spells']],
     [/^players can cast spells only during their own turns$/i, ['own-turn-only']],
     [/^each opponent can cast spells only any time they could cast a sorcery$/i, ['opponents-sorcery-speed']],
     [/^your opponents can't cast spells during your turn$/i, ['opponents-no-spells-your-turn']],
