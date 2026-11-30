@@ -68218,6 +68218,112 @@ describe('"Enchanted creature gets +3/+1 and is black" (D1726)', () => {
   });
 });
 
+describe('attachments that decide who may block the host (D1727)', () => {
+  const A = (name: string, text: string) => ({ name, type_line: 'Enchantment — Aura', oracle_text: `Enchant creature\n${text}`, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' });
+  const CORONA = A('Test Corona', "Enchanted creature gets +2/+0 and can't be blocked by creatures with flying.");
+  const BRACERS = A('Test Bracers', "Enchanted creature gets +1/+1 and can't be blocked except by creatures with flying.");
+  const BIRD = { name: 'Test Bird', type_line: 'Creature — Bird', oracle_text: 'Flying', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: '1', toughness: '1' };
+  const ROWS = [CORONA, BRACERS, BIRD];
+  const deck = customDeck({ id: 'd1727', name: 'Evasion', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Grizzly Bears', count: 6 }, { name: 'Island', count: 45 }], data: ROWS as never[] });
+  const swing = (aura: string) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1727', 1: 'd1727' }, deckSpecs: { d1727: deck.deck }, hands: { 0: [aura] }, battlefield: { 0: ['Grizzly Bears'], 1: ['Test Bird', 'Grizzly Bears'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const attacker = find(s, 0, 'battlefield', 'Grizzly Bears');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', aura), targets: [{ kind: 'card', id: attacker }] } as Action)), 30);
+    s = advanceTo(s, 'declare-attackers');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker, defender: 1 }] });
+    return { s: advanceTo(s, 'declare-blockers'), attacker };
+  };
+  const block = (s: GameState, blocker: string, attacker: string) => refusal(s, { type: 'auto:block', by: 1, blocks: [{ blocker: find(s, 1, 'battlefield', blocker), attacker }] } as Action);
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [CORONA, BRACERS]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('"can\'t be blocked by creatures with flying": the Bird may not block it, the Bears may', () => {
+    const { s, attacker } = swing('Test Corona');
+    expect(block(s, 'Test Bird', attacker)).not.toBeNull();
+    expect(block(s, 'Grizzly Bears', attacker)).toBeNull();
+  });
+
+  it('"can\'t be blocked except by creatures with flying": only the Bird may', () => {
+    const { s, attacker } = swing('Test Bracers');
+    expect(block(s, 'Grizzly Bears', attacker)).not.toBeNull();
+    expect(block(s, 'Test Bird', attacker)).toBeNull();
+  });
+});
+
+describe('"as long as there is a land card in your graveyard" and kin (D1728)', () => {
+  const C = (name: string, text: string, type = 'Creature — Beast') => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2' });
+  const BEHEMOTH = C('Test Behemoth', 'Test Behemoth gets +3/+3 as long as there is a land card in your graveyard.');
+  const RECLAIMER = C('Test Reclaimer', 'Test Reclaimer gets +2/+2 as long as there are three or more land cards in your graveyard.');
+  const FIREBRAND = C('Test Firebrand', 'Test Firebrand has haste as long as a Warrior card is in your graveyard.');
+  const WARRIOR = C('Test Warrior', '', 'Creature — Human Warrior');
+  const ROWS = [BEHEMOTH, RECLAIMER, FIREBRAND, WARRIOR];
+  const deck = customDeck({ id: 'd1728', name: 'Yard', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  const table = (graveyard: string[]) => advanceTo(arena({ decks: { 0: 'd1728', 1: 'd1728' }, deckSpecs: { d1728: deck.deck }, battlefield: { 0: ['Test Behemoth', 'Test Reclaimer', 'Test Firebrand'] }, graveyard: { 0: graveyard }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const ch = (s: GameState, name: string) => characteristicsOf(s, s.instances[find(s, 0, 'battlefield', name)]!);
+
+  it('reads all three whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [BEHEMOTH, RECLAIMER, FIREBRAND]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('an empty graveyard: none of the three', () => {
+    const s = table([]);
+    expect([ch(s, 'Test Behemoth').power, ch(s, 'Test Reclaimer').power, ch(s, 'Test Firebrand').keywords.has('haste' as never)]).toEqual([2, 2, false]);
+  });
+
+  it('one land and a non-Warrior creature: the Behemoth only', () => {
+    const s = table(['Forest', 'Test Behemoth']);
+    expect([ch(s, 'Test Behemoth').power, ch(s, 'Test Reclaimer').power, ch(s, 'Test Firebrand').keywords.has('haste' as never)]).toEqual([5, 2, false]);
+  });
+
+  it('three lands and a Warrior: all three', () => {
+    const s = table(['Forest', 'Forest', 'Forest', 'Test Warrior']);
+    expect([ch(s, 'Test Behemoth').power, ch(s, 'Test Reclaimer').power, ch(s, 'Test Firebrand').keywords.has('haste' as never)]).toEqual([5, 4, true]);
+  });
+});
+
+describe('static conditions joined by "or" and "and", and spells cast this turn (D1729)', () => {
+  const C = (name: string, text: string) => ({ name, type_line: 'Creature — Fox', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: '2', toughness: '2' });
+  const FOX = C('Test Fox', 'Test Fox gets +2/+2 as long as you control an artifact or enchantment.');
+  const FROG = C('Test Frog', "Test Frog has flying as long as you've cast an instant or sorcery spell this turn.");
+  const SPHINX = C('Test Sphinx', "Test Sphinx has hexproof as long as you haven't cast a spell this turn.");
+  const BARON = C('Test Baron', 'As long as you have 30 or more life and an opponent has 10 or less life, Test Baron gets +6/+6.');
+  const CHARM = { name: 'Test Charm', type_line: 'Enchantment', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal' };
+  const SIP = { name: 'Test Sip', type_line: 'Instant', oracle_text: 'You gain 1 life.', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal' };
+  const ROWS = [FOX, FROG, SPHINX, BARON, CHARM, SIP];
+  const deck = customDeck({ id: 'd1729', name: 'Conditions', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 42 }], data: ROWS as never[] });
+  const table = (mine: string[], hand: string[] = []) => advanceTo(arena({ decks: { 0: 'd1729', 1: 'd1729' }, deckSpecs: { d1729: deck.deck }, hands: { 0: hand }, battlefield: { 0: mine }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const ch = (s: GameState, name: string) => characteristicsOf(s, s.instances[find(s, 0, 'battlefield', name)]!);
+
+  it('reads all four whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [FOX, FROG, SPHINX, BARON]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('"an artifact or enchantment": either one is enough, neither is not', () => {
+    expect(ch(table(['Test Fox']), 'Test Fox').power).toBe(2);
+    expect(ch(table(['Test Fox', 'Test Charm']), 'Test Fox').power).toBe(4);
+  });
+
+  it('spells cast this turn: flying after an instant, hexproof only before any spell', () => {
+    let s = table(['Test Frog', 'Test Sphinx'], ['Test Sip']);
+    expect([ch(s, 'Test Frog').keywords.has('flying' as never), ch(s, 'Test Sphinx').keywords.has('hexproof' as never)]).toEqual([false, true]);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Sip') } as Action)), 30);
+    expect([ch(s, 'Test Frog').keywords.has('flying' as never), ch(s, 'Test Sphinx').keywords.has('hexproof' as never)]).toEqual([true, false]);
+  });
+
+  it('"30 or more life and an opponent has 10 or less": both, not either', () => {
+    const at = (mine: number, theirs: number) => {
+      const s = table(['Test Baron']);
+      return ch({ ...s, seats: s.seats.map((seat, i) => ({ ...seat, life: i === 0 ? mine : theirs })) } as GameState, 'Test Baron').power;
+    };
+    expect([at(30, 10), at(29, 10), at(30, 11)]).toEqual([8, 2, 2]);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

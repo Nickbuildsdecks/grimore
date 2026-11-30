@@ -11081,7 +11081,8 @@ describe('Backup reads only when what it hands on is keywords (D671)', () => {
     expect(read.ok && read.unread).toEqual([]);
   });
   it.each([
-    ['Backup 1\nThis creature can\'t be blocked by creatures with power 2 or less.', 'a static line this reader does not hand on'],
+    // "Can't be blocked by creatures with power 2 or less" is handed on since D1727 (attachment evasion riders).
+    ['Backup 1\nThis creature can\'t block.', 'a static line this reader does not hand on'],
     ['Backup 1\nFlying, banding', 'a list with a keyword the engine does not have'],
   ])('leaves "%s" with Backup unread: %s', (text) => {
     const read = backer(text);
@@ -12263,8 +12264,9 @@ describe('the threshold condition: a static that is on while your graveyard is b
       + ' Probe Beast gets +1/+1.'],
     ['somebody else\'s graveyard', 'Probe Beast gets +1/+1 as long as there are seven or more cards'
       + " in an opponent's graveyard."],
-    // "Seven or more creature cards in your graveyard" (a count of a kind of card) reads since D1188.
-    ['a count of a kind of card the vocabulary lacks', 'Probe Beast gets +1/+1 as long as there are seven or more instant'
+    // "Seven or more creature cards in your graveyard" (a count of a kind of card) reads since D1188,
+    // and "instant cards" (any card type or subtype) since D1728.
+    ['a count of a kind of card the vocabulary lacks', 'Probe Beast gets +1/+1 as long as there are seven or more snow'
       + ' cards in your graveyard.'],
   ])('leaves a line unread: %s', (_why, text) => {
     const read = creature('Probe Beast', text as string);

@@ -2502,6 +2502,12 @@ export interface ContinuousEffect {
         readonly permanents?: true;
         /** "N or more **creature** cards in your graveyard" (D1188). */
         readonly creatures?: true;
+        /**
+         * Cards of any of these card types or subtypes (D1728), lower case: "a land card" (Murasa
+         * Behemoth), "a Desert card" (Ramunap Hydra), "two or more instant and/or sorcery cards"
+         * (Ghitu Lavarunner), read off the printed type line.
+         */
+        readonly types?: readonly string[];
         /** Whose graveyard (D1188): "an opponent has eight or more cards in their graveyard". */
         readonly whose?: 'an-opponent';
       }
@@ -2561,6 +2567,17 @@ export interface ContinuousEffect {
     | { readonly kind: 'controller-life'; readonly atLeast: number }
     /** "You've cast a creature spell this turn" (D1638): Goblin Cohort, Mogg Conscripts. */
     | { readonly kind: 'controller-cast-creature' }
+    /**
+     * Spells the controller cast this turn (D1729): "you've cast an instant or sorcery spell this
+     * turn" (Leapfrog), "two or more noncreature spells" (Lyse Hext), "you haven't cast a spell" (with
+     * `not`, Stoic Sphinx). `key` is the per-kind tally's (`instant-or-sorcery`, `noncreature`,
+     * `creature`), absent for every spell.
+     */
+    | { readonly kind: 'controller-cast'; readonly atLeast: number; readonly key?: string }
+    /** Either of several conditions (D1729): "you control an artifact or enchantment". */
+    | { readonly kind: 'any'; readonly of: readonly NonNullable<ContinuousEffect['while']>[] }
+    /** All of several (D1729): "you have 30 or more life and an opponent has 10 or less life". */
+    | { readonly kind: 'all'; readonly of: readonly NonNullable<ContinuousEffect['while']>[] }
     /** "As long as you have 5 or less life" (D1628): fateful hour and its kin. */
     | { readonly kind: 'controller-life-at-most'; readonly atMost: number }
     /** "As long as your life total is less than or equal to half your starting life total" (D1598). */
@@ -2976,6 +2993,14 @@ function conditionMet(state: GameState, effect: ContinuousEffect): boolean {
   const cond = effect.while;
   if (cond === undefined) return true;
   if (cond.kind === 'not') return !conditionMet(state, { ...effect, while: cond.of });
+  // D1729: either of several, all of several.
+  if (cond.kind === 'any') return cond.of.some((of) => conditionMet(state, { ...effect, while: of }));
+  if (cond.kind === 'all') return cond.of.every((of) => conditionMet(state, { ...effect, while: of }));
+  if (cond.kind === 'controller-cast') {
+    return (cond.key === undefined
+      ? state.spellsCastThisTurnBy[String(effect.controller)] ?? 0
+      : state.spellsCastThisTurnByKind?.[`${effect.controller}:${cond.key}`] ?? 0) >= cond.atLeast;
+  }
   /*
     A condition about the effect's own source, which is the whole of monstrosity's second half.
 
@@ -3026,6 +3051,13 @@ function conditionMet(state: GameState, effect: ContinuousEffect): boolean {
       const cards = state.zones[zoneKey(seat, 'graveyard')] ?? [];
       if (cond.creatures === true) {
         return cards.filter((id) => hasType(parseTypeLine(state.cardDefs[state.instances[id]?.defKey ?? '']?.typeLine), 'creature')).length >= cond.atLeast;
+      }
+      if (cond.types !== undefined) {
+        const kinds = cond.types;
+        return cards.filter((id) => {
+          const line = parseTypeLine(state.cardDefs[state.instances[id]?.defKey ?? '']?.typeLine);
+          return kinds.some((kind) => hasType(line, kind) || hasSubtype(line, kind));
+        }).length >= cond.atLeast;
       }
       if (cond.permanents !== true) return cards.length >= cond.atLeast;
       return cards.filter((id) => isPermanentCard(state.cardDefs[state.instances[id]?.defKey ?? '']?.typeLine)).length >= cond.atLeast;

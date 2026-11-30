@@ -19639,6 +19639,19 @@ export function attachmentRider(text: string): { bonus: PumpOptions; harmful: bo
   if (/^assigns combat damage equal to its toughness rather than its power$/i.test(rider)) return { bonus: { assignsByToughness: true }, harmful: false };
   // D1491: and three or more, "Enchanted creature can't be blocked except by three or more creatures".
   if (/^can't be blocked except by three or more creatures$/i.test(rider)) return { bonus: { blockedByThree: true }, harmful: false };
+  /*
+    Who may and may not block the host (D1727), D498's blocker vocabulary on an attachment: "can't be
+    blocked by creatures with flying" (Dust Corona, Skyblinder Staff), "… by creatures with power 3 or
+    less" (Saddle of the Cavalier), and "can't be blocked except by creatures with flying" (Treetop
+    Bracers). The granted forms of D1592's and D1619's until-end-of-turn evasion, for as long as it
+    is attached.
+  */
+  const exceptBy = /^can't be blocked except by (.+)$/i.exec(rider);
+  const exceptClauses = exceptBy === null ? null : blockerFilter(exceptBy[1]!.toLowerCase());
+  if (exceptClauses !== null) return { bonus: { blockableOnlyByGranted: exceptClauses }, harmful: false };
+  const bannedBy = exceptBy !== null ? null : /^can't be blocked by (.+)$/i.exec(rider);
+  const bannedClauses = bannedBy === null ? null : blockerFilter(bannedBy[1]!.toLowerCase());
+  if (bannedClauses !== null) return { bonus: { cantBeBlockedByGranted: bannedClauses }, harmful: false };
   if (/^loses all abilities$/i.test(rider)) return { bonus: { losesAllAbilities: true }, harmful: true };
   if (/^is every creature type$/i.test(rider)) return { bonus: { allCreatureTypes: true }, harmful: false };
   /*
@@ -43832,6 +43845,27 @@ function conditionalStaticFromLine(line: string, name: string): Partial<CardScri
  * "you control a Plains" stays with the older subtype row, which this leaves alone.
  */
 function boardCondition(text: string): NonNullable<PumpOptions['while']> | null {
+  /*
+    Either of two kinds (D1729): "you control an artifact or enchantment" (Flutterfox), "another Wolf
+    or Werewolf" (Hungry Ridgewolf), "a Goblin or Orc", "another Merfolk or an Island" (Kumena's
+    Speaker). Each half read as its own condition with the same owner and count; a colour pair ("a
+    red or white permanent", D1406) is read below as it was.
+  */
+  const either = /^(you control|an opponent controls) (another|an?) (.+?) or (an? )?(.+)$/i.exec(text);
+  if (either !== null && !/^(white|blue|black|red|green)$/i.test(either[3]!.split(' ').pop() ?? '')) {
+    // A lone "you control an Island" is the subtype row's (`staticCondition`), read here the same way.
+    const one = (half: string): NonNullable<PumpOptions['while']> | null => {
+      const lone = /^you control an? ([A-Z][A-Za-z'-]*)$/.exec(half);
+      return boardConditionOne(half) ?? (lone === null ? null : { kind: 'controller-subtype', subtype: lone[1]!, atLeast: 1 });
+    };
+    const first = one(`${either[1]} ${either[2]} ${either[3]}`);
+    const second = one(`${either[1]} ${either[4] === undefined ? either[2] : either[4].trim()} ${either[5]}`);
+    if (first !== null && second !== null) return { kind: 'any', of: [first, second] };
+  }
+  return boardConditionOne(text);
+}
+
+function boardConditionOne(text: string): NonNullable<PumpOptions['while']> | null {
   // "Nontoken" on either side of the colour: "a nontoken white permanent", "a white nontoken creature".
   // A second colour (D1406): "a red or white permanent", either one.
   const m = /^(you control|an opponent controls) (another|an?|(\S+) or more) (nontoken )?(?:(white|blue|black|red|green)(?: or (white|blue|black|red|green))? )?(nontoken )?(.+?)$/i.exec(text);
@@ -43863,7 +43897,9 @@ function boardCondition(text: string): NonNullable<PumpOptions['while']> | null 
     */
     const walker = sub[2]?.toLowerCase() === 'planeswalker';
     const single = walker ? sub[1]! : isCreatureType(sub[1]!) ? sub[1]! : singularCreatureType(sub[1]!)
-      ?? (['Plains', 'Island', 'Swamp', 'Mountain', 'Forest', 'Equipment', 'Aura', 'Vehicle', 'Gate', 'Desert'].includes(sub[1]!) ? sub[1]! : null);
+      ?? (['Plains', 'Island', 'Swamp', 'Mountain', 'Forest', 'Equipment', 'Aura', 'Vehicle', 'Gate', 'Desert'].includes(sub[1]!) ? sub[1]!
+        // And the plurals (D1729): "four or more Mountains", "two or more Gates".
+        : ['Islands', 'Swamps', 'Mountains', 'Forests', 'Vehicles', 'Gates', 'Deserts'].includes(sub[1]!) ? sub[1]!.slice(0, -1) : null);
     if (single === null) return null;
     if (walker) types = ['planeswalker'];
     // "You control a Plains" with nothing else is the older row's.
@@ -43891,6 +43927,24 @@ function staticCondition(printed: string, name: string): NonNullable<PumpOptions
   const text = plain(printed).trim();
   const self = `(?:${selfRef(name)}|it)`;
   const n = (word: string): number | null => (/^an?$/i.test(word) ? 1 : countFrom(word));
+  /*
+    Two conditions joined by "and" (D1729): Blood Baron's "you have 30 or more life and an opponent has
+    10 or less life", Sardian Cliffstomper's "it's your turn and you control four or more Mountains".
+    Split at an "and" only where both halves read alone, so "instant and sorcery" stays one phrase.
+  */
+  for (const at of [...text.matchAll(/ and /g)].map((m) => m.index!)) {
+    const left = staticCondition(text.slice(0, at), name);
+    const right = left === null ? null : staticCondition(text.slice(at + 5), name);
+    if (left !== null && right !== null) return { kind: 'all', of: [left, right] };
+  }
+  // Spells cast this turn (D1729): "you've cast an instant or sorcery spell this turn", "you haven't cast a spell this turn".
+  const castThisTurn = /^you(?:'ve| have) cast (a|an|two or more|three or more) (noncreature |instant (?:and|or) sorcery )?spells? this turn$/i.exec(text);
+  if (castThisTurn !== null) {
+    const atLeast = castThisTurn[1]!.startsWith('two') ? 2 : castThisTurn[1]!.startsWith('three') ? 3 : 1;
+    const key = castThisTurn[2] === undefined ? undefined : /^instant/i.test(castThisTurn[2]) ? 'instant-or-sorcery' : 'noncreature';
+    return { kind: 'controller-cast', atLeast, ...(key === undefined ? {} : { key }) };
+  }
+  if (/^you haven't cast a spell this turn$/i.test(text)) return { kind: 'not', of: { kind: 'controller-cast', atLeast: 1 } };
 
   // "As long as you have the city's blessing" (D762).
   if (/^you have the city's blessing$/i.test(text)) return { kind: 'controller-citys-blessing' };
@@ -43979,6 +44033,21 @@ function staticCondition(printed: string, name: string): NonNullable<PumpOptions
     if (atLeast === null) return null;
     // "permanent cards" is descend (D612).
     return threshold[2] === undefined ? { kind: 'controller-graveyard', atLeast } : { kind: 'controller-graveyard', atLeast, permanents: true };
+  }
+  /*
+    Cards of a kind in your graveyard (D1728): "there is a land card in your graveyard" (Murasa
+    Behemoth), "there are three or more land cards …" (Elvish Reclaimer), "an artifact card is in
+    your graveyard" (Windwright Mage), "a Warrior card is in your graveyard" (Vengeful Firebrand),
+    "two or more instant and/or sorcery cards" (Ghitu Lavarunner, Spelleater Wolverine). Each word
+    a card type or a capitalised subtype, any of them.
+  */
+  const kindedCards = /^(?:there (?:is|are) (an?|\S+ or more) (.+?) cards? in your graveyard|(an?) (.+?) card is in your graveyard)$/i.exec(text);
+  if (kindedCards !== null) {
+    const atLeast = n((kindedCards[1] ?? kindedCards[3]!).replace(/ or more$/i, ''));
+    const words = (kindedCards[2] ?? kindedCards[4]!).split(/,? and\/or |,? or |, /);
+    const kinds = words.every((word) => GRAVEYARD_CARD_TYPES.includes(word.toLowerCase()) || /^[A-Z][a-z]+$/.test(word))
+      ? words.map((word) => word.toLowerCase()) : null;
+    if (atLeast !== null && kinds !== null && !kinds.includes('permanent')) return { kind: 'controller-graveyard', atLeast, types: kinds };
   }
   const delirium = /^there are (\S+) or more card types among cards in your graveyard$/i.exec(text);
   if (delirium !== null) {
