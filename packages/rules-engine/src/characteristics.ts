@@ -1934,6 +1934,17 @@ export interface ContinuousEffect {
    * the two differ, and the same where they agree. Stated.
    */
   readonly blocksOnlyGranted?: readonly BlockerClause[];
+  /**
+   * "Creatures you control can boast twice during each of your turns rather than once" (D1563,
+   * Birgi, God of Storytelling). Read by `usesLeftThisTurn` on a boast ability.
+   */
+  readonly boastsTwice?: boolean;
+  /**
+   * "You may activate abilities of creatures you control as though those creatures had haste"
+   * (D1564): Shang-Chi, Thousand-Year Elixir, Tyvar; "other creatures" (Dynaheir). Summoning
+   * sickness no longer stops a {T} or {Q} ability (CR 302.6), and the creature still may not attack.
+   */
+  readonly activateAsHaste?: boolean;
   /** "Its activated abilities can't be activated" (D943): Arrest, mana abilities included. */
   readonly cantActivate?: boolean;
   /** "… unless they're mana abilities" (D944): Faith's Fetters, which leaves the mana abilities. */
@@ -2736,6 +2747,10 @@ export interface Characteristics {
    * is split across them (CR 510.1d); see `dealCombatDamage`.
    */
   readonly extraBlocks: number;
+  /** See `ContinuousEffect.boastsTwice` (D1563). */
+  readonly boastsTwice: boolean;
+  /** See `ContinuousEffect.activateAsHaste` (D1564): read where a {T} or {Q} cost meets summoning sickness. */
+  readonly activateAsHaste: boolean;
   /** "Can't be blocked by Walls", read from the attacker when a block is offered. */
   readonly cantBeBlockedByWalls: boolean;
   /** "Can't be blocked" outright, read from the attacker when a block is offered. */
@@ -3899,6 +3914,8 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
   let cantActivateNonMana = false;
   let attacksOnlyIfDefenderHas: string | null = null;
   let extraBlocks = 0;
+  let boastsTwice = false;
+  let activateAsHaste = false;
   for (const part of printedParts(def?.oracleText, def?.name)) {
     if (part.kind === 'attack-unless') attacksOnlyIfDefenderHas = part.landType;
     if (part.kind === 'extra-blocks') extraBlocks += part.count;
@@ -4054,6 +4071,8 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
     if (effect.assignsByToughness) assignsByToughness = true;
     if (effect.assignsByToughnessIfGreater) byToughnessIfGreater = true;
     if (effect.extraBlocks !== undefined) extraBlocks += effect.extraBlocks;
+    if (effect.boastsTwice) boastsTwice = true;
+    if (effect.activateAsHaste) activateAsHaste = true;
     if (effect.blocksOnlyGranted !== undefined) {
       const granted = effect.blocksOnlyGranted;
       const same = (a: BlockerClause, b: BlockerClause): boolean => JSON.stringify(a) === JSON.stringify(b);
@@ -4167,6 +4186,8 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
     cantActivateNonMana,
     attacksOnlyIfDefenderHas,
     extraBlocks,
+    boastsTwice,
+    activateAsHaste,
     cantBeBlockedByWalls,
     cantBeBlocked,
     cantBeBlockedBy,

@@ -1350,6 +1350,24 @@ function compileSingle(row: CardDataRow): Compilation {
       continue;
     }
     /*
+      Lines that say nothing about the game being played (D1561), compiled and emitting nothing as
+      Partner's are:
+      - "A deck can have any number of cards named ~" (Relentless Rats, Persistent Petitioners), and
+        "… up to seven cards named ~" (Seven Dwarves): a permission to build the deck (CR 100.2a).
+        `customDeck` limits no card's copies, so the permission is already had.
+      - "Companion — <condition>" (CR 702.139a): an ability that works only outside the game,
+        before it begins. A companion in the deck is an ordinary card, which is how the engine plays
+        Lurrus, Kaheera or Jegantha. Choosing one from outside the game is not offered: the engine
+        has no cards outside the game (as for Learn, D1522). Stated.
+    */
+    const deckLine = line.replace(/\([^)]*\)/g, '').trim();
+    const ownName = def.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`^a deck can have (?:any number of|up to (?:one|two|three|four|five|six|seven|eight|nine|ten)) cards named ${ownName}\\.?$`, 'i').test(deckLine)
+      || /^companion\s*[—-]\s*\S.*$/i.test(deckLine)) {
+      compiled.push(line);
+      continue;
+    }
+    /*
       "Partner with <name>" (D1091, CR 702.124j): the deck half is `partnersLegally`'s, and the game
       half is the reminder text's enter trigger — "When this creature enters, target player may
       search their library for a card named <name>, reveal it, put it into their hand, then

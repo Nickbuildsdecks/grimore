@@ -3763,6 +3763,10 @@ export interface PumpOptions {
   readonly extraBlocks?: number;
   /** See `ContinuousEffect.blocksOnlyGranted` (D1559). */
   readonly blocksOnlyGranted?: readonly BlockerClause[];
+  /** See `ContinuousEffect.boastsTwice` (D1563). */
+  readonly boastsTwice?: boolean;
+  /** See `ContinuousEffect.activateAsHaste` (D1564). */
+  readonly activateAsHaste?: boolean;
   /** See `ContinuousEffect.cantActivate` (D943). */
   readonly cantActivate?: boolean;
   /** See `ContinuousEffect.cantActivateNonMana` (D944). */
@@ -3913,6 +3917,8 @@ export function modsFrom(opts: PumpOptions): Omit<ContinuousEffect, 'id' | 'crea
     ...(opts.assignsByToughnessIfGreater ? { assignsByToughnessIfGreater: true } : {}),
     ...(opts.extraBlocks === undefined ? {} : { extraBlocks: opts.extraBlocks }),
     ...(opts.blocksOnlyGranted === undefined ? {} : { blocksOnlyGranted: opts.blocksOnlyGranted }),
+    ...(opts.boastsTwice ? { boastsTwice: true } : {}),
+    ...(opts.activateAsHaste ? { activateAsHaste: true } : {}),
     ...(opts.cantActivate ? { cantActivate: true } : {}),
     ...(opts.cantActivateNonMana ? { cantActivateNonMana: true } : {}),
     ...(opts.cantBeBlockedByWalls ? { cantBeBlockedByWalls: true } : {}),

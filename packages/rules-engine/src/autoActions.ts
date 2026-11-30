@@ -2318,14 +2318,14 @@ function activate(
     if (inst.tapped) throw new EngineError('RULE_NOT_APPLICABLE', `${ch.name} is already tapped`);
     // A creature's {T} ability needs it to have been there since the start of the turn, same as
     // attacking (CR 302.6). A non-creature permanent has no such restriction.
-    if (ch.isCreature && inst.enteredTurn >= state.turn && !ch.keywords.has('haste')) {
+    if (ch.isCreature && inst.enteredTurn >= state.turn && !ch.keywords.has('haste') && !ch.activateAsHaste) {
       throw new EngineError('RULE_NOT_APPLICABLE', `${ch.name} has summoning sickness`);
     }
   }
   // The untap symbol (D627): the mirror of the check above (CR 107.6, CR 302.6).
   if (ability.cost.untap === true) {
     if (!inst.tapped) throw new EngineError('RULE_NOT_APPLICABLE', `${ch.name} is not tapped`);
-    if (ch.isCreature && inst.enteredTurn >= state.turn && !ch.keywords.has('haste')) {
+    if (ch.isCreature && inst.enteredTurn >= state.turn && !ch.keywords.has('haste') && !ch.activateAsHaste) {
       throw new EngineError('RULE_NOT_APPLICABLE', `${ch.name} has summoning sickness`);
     }
   }
@@ -2640,8 +2640,8 @@ function activate(
     const before = now.abilityUsedTurn?.[useKey] === state.turn ? now.abilityUseCount?.[useKey] ?? 1 : 0;
     next = withInstance(next, inst.id, {
       abilityUsedTurn: { ...now.abilityUsedTurn, [useKey]: state.turn },
-      // The count beside it (D943), for "no more than twice each turn".
-      ...(ability.timesEachTurn === undefined ? {} : { abilityUseCount: { ...now.abilityUseCount, [useKey]: before + 1 } }),
+      // The count beside it (D943), for "no more than twice each turn", and for a boast Birgi lets twice (D1563).
+      ...(ability.timesEachTurn === undefined && ability.boast !== true ? {} : { abilityUseCount: { ...now.abilityUseCount, [useKey]: before + 1 } }),
     });
   }
   // And "only once" (D1133): spent as it is activated, against this object.

@@ -838,11 +838,14 @@ export function spectacleRefusal(
  * for "only once each turn", N for "no more than N times each turn", less what was used this turn.
  */
 export function usesLeftThisTurn(
-  state: GameState, inst: CardInstance, ability: { readonly onceEachTurn?: true; readonly timesEachTurn?: number; readonly onceEver?: true }, key: string,
+  state: GameState, inst: CardInstance, ability: { readonly onceEachTurn?: true; readonly timesEachTurn?: number; readonly onceEver?: true; readonly boast?: true }, key: string,
 ): number {
   // "Activate only once" / exhaust (D1133): spent for as long as this object exists.
   if (ability.onceEver === true && inst.abilityExhausted?.[key] === (inst.objectSeq ?? 0)) return 0;
-  const limit = ability.onceEachTurn === true ? 1 : ability.timesEachTurn;
+  // Birgi (D1563): a boast twice during its controller's own turns.
+  const twice = ability.boast === true && inst.zone === 'battlefield' && state.activeSeat === inst.zoneSeat
+    && characteristicsOf(state, inst).boastsTwice;
+  const limit = twice ? 2 : ability.onceEachTurn === true ? 1 : ability.timesEachTurn;
   if (limit === undefined) return Infinity;
   const used = inst.abilityUsedTurn?.[key] === state.turn ? inst.abilityUseCount?.[key] ?? 1 : 0;
   return limit - used;
@@ -1753,7 +1756,7 @@ export function manaSources(
       if (ability.cost.removeCounter !== undefined) continue;
       // Nor one that discards the hand (D1331): Lion's Eye Diamond is the player's to press.
       if (ability.cost.discardHand === true) continue;
-      if (ch.isCreature && inst.enteredTurn >= state.turn && !ch.keywords.has('haste')) continue;
+      if (ch.isCreature && inst.enteredTurn >= state.turn && !ch.keywords.has('haste') && !ch.activateAsHaste) continue;
       // A cost you cannot pay is not a cost you may pay (CR 118.4) — and paying down to nothing
       // is a legal way to lose the game, so the engine stops one short of it.
       const cost = ability.cost.life ?? 0;
@@ -1982,7 +1985,7 @@ export function potentialMana(state: GameState, seat: SeatIndex): ManaPool {
       if (ability.cost.sacrifice !== undefined) continue;
       if (ability.cost.tap) {
         // A creature's tap ability is unavailable while it is summoning sick.
-        if (ch.isCreature && inst.enteredTurn >= state.turn && !ch.keywords.has('haste')) continue;
+        if (ch.isCreature && inst.enteredTurn >= state.turn && !ch.keywords.has('haste') && !ch.activateAsHaste) continue;
       }
       // Only offered mana abilities count towards what is reachable; one that costs mana would need
       // the mana first, and pretending otherwise would offer spells that cannot be cast.
@@ -3585,12 +3588,12 @@ function activatablePlays(state: GameState, seat: SeatIndex, sources: ManaSource
       }
       if (ability.cost.tap) {
         if (inst.tapped) continue;
-        if (ch.isCreature && inst.enteredTurn >= state.turn && !ch.keywords.has('haste')) continue;
+        if (ch.isCreature && inst.enteredTurn >= state.turn && !ch.keywords.has('haste') && !ch.activateAsHaste) continue;
       }
       // The untap symbol (D627): only while tapped, and the same summoning-sickness rule as {T}.
       if (ability.cost.untap === true) {
         if (!inst.tapped) continue;
-        if (ch.isCreature && inst.enteredTurn >= state.turn && !ch.keywords.has('haste')) continue;
+        if (ch.isCreature && inst.enteredTurn >= state.turn && !ch.keywords.has('haste') && !ch.activateAsHaste) continue;
       }
       // A counter is a cost like the life and the loyalty above: with none left to remove, the
       // ability is not offered at all rather than offered and then refused.

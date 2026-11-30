@@ -62353,6 +62353,207 @@ describe('rulings across D1556 to D1559', () => {
   });
 });
 
+describe('the bot answers a look at the top with at least its minimum (D1562)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: text, ...extra });
+  const DREAD = row('Test Dread', 'Sorcery', 'Manifest dread.');
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { power: '3', toughness: '3' });
+  const SPELL = row('Test Growth', 'Instant', 'Target creature gets +2/+2 until end of turn.');
+  const ROWS = [DREAD, BEAR, SPELL];
+  const deck = customDeck({ id: 'd1562', name: 'Dread bot', entries: [{ name: 'Test Dread', count: 4 }, { name: 'Test Bear', count: 4 }, { name: 'Test Growth', count: 4 }, { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  /** Sweep 129001, seed 129096: manifest dread with no land among the top two and fewer than five lands. */
+  it('no land on top and lands short: the bot still manifests one, and the game goes on', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1562', 1: 'd1562' }, deckSpecs: { d1562: deck.deck }, hands: { 0: ['Test Dread'] },
+      battlefield: { 0: ['Forest', 'Forest'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const key = zoneKey(0 as SeatIndex, 'library');
+    const library = [...(s.zones[key] ?? [])];
+    const top = ['Test Growth', 'Test Bear'].map((name) => library.splice(library.findIndex((id) => nameOf(s, id) === name), 1)[0]!);
+    s = { ...s, zones: { ...s.zones, [key]: [...top, ...library] } };
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Dread') } as Action)), 20);
+    expect(s.pendingDecision?.min).toBe(1);
+    const answer = botAction(s, 0)!;
+    expect(answer).toMatchObject({ type: 'auto:decide', by: 0 });
+    expect((answer as unknown as { cards: string[] }).cards).toHaveLength(1);
+    s = drain(apply(s, answer), 20);
+    expect(top.filter((id) => s.instances[id]!.zone === 'battlefield' && s.instances[id]!.faceDown)).toHaveLength(1);
+    expect(top.filter((id) => s.instances[id]!.zone === 'graveyard')).toHaveLength(1);
+  });
+});
+
+describe('lines with no effect on the game: "A deck can have any number of cards named ~", and Companion (D1561)', () => {
+  const RATS = { name: 'Test Rats', type_line: 'Creature — Rat', mana_cost: '{1}{B}', cmc: 2, colors: ['B'], layout: 'normal', power: '2', toughness: '2', oracle_text: 'A deck can have any number of cards named Test Rats.' };
+  const DWARVES = { name: 'Test Dwarves', type_line: 'Creature — Dwarf', mana_cost: '{1}{R}', cmc: 2, colors: ['R'], layout: 'normal', power: '2', toughness: '2', oracle_text: 'A deck can have up to seven cards named Test Dwarves.' };
+  const LURRUS = { name: 'Test Lurrus', type_line: 'Legendary Creature — Cat Nightmare', mana_cost: '{1}{W/B}{W/B}', cmc: 3, colors: ['W', 'B'], layout: 'normal', power: '3', toughness: '2', oracle_text: 'Companion — Each permanent card in your starting deck has mana value 2 or less. (If this card is your chosen companion, you may put it into your hand from outside the game for {3} any time you could cast a sorcery.)\nLifelink' };
+  it('each reads whole, and a deck of 20 copies is built', () => {
+    for (const r of [RATS, DWARVES, LURRUS]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const deck = customDeck({ id: 'd1561', name: 'Rats', entries: [{ name: 'Test Rats', count: 20 }, { name: 'Swamp', count: 40 }], data: [RATS] as never[] });
+    expect(deck.unknown).toEqual([]);
+  });
+
+  it('a companion in the deck is an ordinary card: cast from hand, with its lifelink', () => {
+    const deck = customDeck({ id: 'd1561b', name: 'Lurrus', entries: [{ name: 'Test Lurrus', count: 4 }, { name: 'Plains', count: 28 }, { name: 'Swamp', count: 28 }], data: [LURRUS] as never[] });
+    let s = advanceTo(arena({
+      decks: { 0: 'd1561b', 1: 'd1561b' }, deckSpecs: { d1561b: deck.deck }, hands: { 0: ['Test Lurrus'] },
+      battlefield: { 0: ['Plains', 'Swamp', 'Swamp'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const card = find(s, 0, 'hand', 'Test Lurrus');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card } as Action)), 20);
+    expect(s.instances[card]!.zone).toBe('battlefield');
+    expect(characteristicsOf(s, s.instances[card]!).keywords.has('lifelink')).toBe(true);
+  });
+
+  it('a line that only looks like one stays unread', () => {
+    const odd = { ...RATS, name: 'Test Odd', oracle_text: 'A deck can have any number of cards named Test Odd, and you draw a card.' };
+    const read = compileCard(odd as never);
+    expect(read.ok && read.unread.length === 0).toBe(false);
+  });
+});
+
+describe('Birgi: "creatures you control can boast twice during each of your turns" (D1563)', () => {
+  const HAGI = { name: 'Test Hagi', type_line: 'Creature — Dwarf', mana_cost: '{G}', cmc: 1, colors: ['G'], layout: 'normal', power: '1', toughness: '1', oracle_text: 'Boast — {G}: You gain 2 life.' };
+  const BIRGI = { name: 'Test Birgi', type_line: 'Legendary Enchantment Creature — God', mana_cost: '{2}{R}', cmc: 3, colors: ['R'], layout: 'normal', power: '3', toughness: '3', oracle_text: 'Creatures you control can boast twice during each of your turns rather than once.' };
+  const deck = customDeck({
+    id: 'd1563', name: 'Birgi', entries: [{ name: 'Test Hagi', count: 4 }, { name: 'Test Birgi', count: 2 }, { name: 'Forest', count: 54 }], data: [HAGI, BIRGI] as never[],
+  });
+  const offered = (s: GameState, id: string) => legalActions(s, 0).plays.some((p) => p.kind === 'activate' && p.card === id);
+  /** Hagi attacks with three Forests up; Birgi beside it when `birgi`. */
+  const attacked = (birgi: boolean) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1563', 1: 'd1563' }, deckSpecs: { d1563: deck.deck },
+      battlefield: { 0: ['Forest', 'Forest', 'Forest', 'Test Hagi', ...(birgi ? ['Test Birgi'] : [])] }, turn: 3, firstSeat: 0,
+    }), 'declare-attackers');
+    const hagi = find(s, 0, 'battlefield', 'Test Hagi');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: hagi, defender: 1 }] } as Action);
+    return { s, hagi };
+  };
+  const boast = (s: GameState, hagi: string) => drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: hagi, abilityIndex: 0 } as Action)), 30);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(BIRGI as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('with Birgi: twice, and not a third time', () => {
+    let { s, hagi } = attacked(true);
+    const before = life(s, 0);
+    s = boast(s, hagi);
+    expect(offered(s, hagi)).toBe(true);
+    s = boast(s, hagi);
+    expect(life(s, 0)).toBe(before + 4);
+    expect(offered(s, hagi)).toBe(false);
+    expect(refusal(s, { type: 'auto:activate', by: 0, card: hagi, abilityIndex: 0 } as Action)).toMatch(/already used/);
+  });
+
+  it('without Birgi: once', () => {
+    let { s, hagi } = attacked(false);
+    s = boast(s, hagi);
+    expect(offered(s, hagi)).toBe(false);
+  });
+});
+
+describe('"You may activate abilities of creatures you control as though those creatures had haste" (D1564)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: text, ...extra });
+  const ELIXIR = row('Test Elixir', 'Legendary Artifact', 'You may activate abilities of creatures you control as though those creatures had haste.', { colors: [] });
+  const ADEPT = row('Test Adept', 'Legendary Creature — Human Wizard', 'You may activate abilities of other creatures you control as though those creatures had haste.\n{T}: You gain 1 life.', { colors: ['U'], power: '2', toughness: '2' });
+  const MEDIC = row('Test Medic', 'Creature — Human Cleric', '{T}: You gain 1 life.', { colors: ['W'], power: '1', toughness: '1' });
+  const ROWS = [ELIXIR, ADEPT, MEDIC];
+  const deck = customDeck({ id: 'd1564', name: 'Haste', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 51 }], data: ROWS as never[] });
+  const offered = (s: GameState, id: string) => legalActions(s, 0).plays.some((p) => p.kind === 'activate' && p.card === id);
+  /** `hand` cast this turn, with `mine` already in play. */
+  const castNow = (hand: string[], mine: string[]) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1564', 1: 'd1564' }, deckSpecs: { d1564: deck.deck }, hands: { 0: hand },
+      battlefield: { 0: mine, 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    for (const name of hand) s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name) } as Action)), 20);
+    return s;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('with the Elixir: a creature cast this turn may use its {T} ability, and still may not attack', () => {
+    let s = castNow(['Test Medic'], ['Test Elixir']);
+    const medic = find(s, 0, 'battlefield', 'Test Medic');
+    expect(offered(s, medic)).toBe(true);
+    const before = life(s, 0);
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: medic, abilityIndex: 0 } as Action)), 20);
+    expect(life(s, 0)).toBe(before + 1);
+    const fresh = castNow(['Test Medic'], ['Test Elixir']);
+    expect(canAttack(fresh, find(fresh, 0, 'battlefield', 'Test Medic'), 0)?.reason).toContain('summoning sickness');
+  });
+
+  it('without it: summoning sick', () => {
+    const s = castNow(['Test Medic'], []);
+    const medic = find(s, 0, 'battlefield', 'Test Medic');
+    expect(offered(s, medic)).toBe(false);
+    expect(refusal(s, { type: 'auto:activate', by: 0, card: medic, abilityIndex: 0 } as Action)).toMatch(/summoning sickness/);
+  });
+
+  it('"other creatures": the Adept lets the Medic, and not itself', () => {
+    const s = castNow(['Test Adept', 'Test Medic'], []);
+    expect(offered(s, find(s, 0, 'battlefield', 'Test Medic'))).toBe(true);
+    expect(offered(s, find(s, 0, 'battlefield', 'Test Adept'))).toBe(false);
+  });
+});
+
+describe('rulings across D1561 to D1564', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: text, ...extra });
+  const HAGI = row('Test Hagi', 'Creature — Dwarf', 'Boast — {G}: You gain 2 life.', { mana_cost: '{G}', cmc: 1, power: '1', toughness: '1' });
+  const BIRGI = row('Test Birgi', 'Legendary Enchantment Creature — God', 'Creatures you control can boast twice during each of your turns rather than once.', { colors: ['R'], power: '3', toughness: '3' });
+  const BOLT = row('Test Bolt', 'Instant', 'Test Bolt deals 3 damage to any target.', { colors: ['R'] });
+  const ELIXIR = row('Test Elixir', 'Legendary Artifact', 'You may activate abilities of creatures you control as though those creatures had haste.', { colors: [] });
+  const ELF = row('Test Elf', 'Creature — Elf Druid', '{T}: Add {G}.', { power: '1', toughness: '1' });
+  const GIANT = row('Test Giant', 'Creature — Giant', '', { mana_cost: '{G}', cmc: 1, power: '3', toughness: '3' });
+  const DREAD = row('Test Dread', 'Sorcery', 'Manifest dread.');
+  const ROWS = [HAGI, BIRGI, BOLT, ELIXIR, ELF, GIANT, DREAD];
+  const deck = customDeck({ id: 'd1565', name: 'Rulings', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 39 }], data: ROWS as never[] });
+  const table = (hand: string[], mine: string[], step: Step = 'precombat-main') => advanceTo(arena({
+    decks: { 0: 'd1565', 1: 'd1565' }, deckSpecs: { d1565: deck.deck }, hands: { 0: hand },
+    battlefield: { 0: mine, 1: [] }, turn: 3, firstSeat: 0,
+  }), step);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Birgi leaves after the first boast: the second is refused, the limit back to once', () => {
+    let s = table(['Test Bolt'], ['Forest', 'Forest', 'Test Hagi', 'Test Birgi'], 'declare-attackers');
+    const hagi = find(s, 0, 'battlefield', 'Test Hagi');
+    const birgi = find(s, 0, 'battlefield', 'Test Birgi');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: hagi, defender: 1 }] } as Action);
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: hagi, abilityIndex: 0 } as Action)), 30);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bolt'), targets: [{ kind: 'card', id: birgi }] } as Action)), 30);
+    expect(s.instances[birgi]!.zone).toBe('graveyard');
+    expect(refusal(s, { type: 'auto:activate', by: 0, card: hagi, abilityIndex: 0 } as Action)).toMatch(/already used/);
+  });
+
+  it("the Elixir: a mana creature cast this turn pays for a spell", () => {
+    let s = table(['Test Elf', 'Test Giant'], ['Test Elixir']);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Elf') } as Action)), 20);
+    const giant = find(s, 0, 'hand', 'Test Giant');
+    // Shown as well as spent: the displayed pool counts it too.
+    expect(legalActions(s, 0).potential.G).toBe(1);
+    expect(legalActions(s, 0).plays.some((p) => p.kind === 'cast' && p.card === giant)).toBe(true);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: giant } as Action)), 20);
+    expect(s.instances[giant]!.zone).toBe('battlefield');
+  });
+
+  it('manifest dread with one card left: the bot answers with that card', () => {
+    let s = table(['Test Dread'], []);
+    const key = zoneKey(0 as SeatIndex, 'library');
+    const last = (s.zones[key] ?? []).find((id) => nameOf(s, id) === 'Test Bolt')!;
+    s = { ...s, zones: { ...s.zones, [key]: [last] } };
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Dread') } as Action)), 20);
+    if (s.pendingDecision != null) s = drain(apply(s, botAction(s, 0)!), 20);
+    expect([s.instances[last]!.zone, s.instances[last]!.faceDown]).toEqual(['battlefield', true]);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

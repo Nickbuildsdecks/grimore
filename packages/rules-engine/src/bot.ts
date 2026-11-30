@@ -135,7 +135,25 @@ function decideAction(
   if (ask.counters === true) {
     return { type: 'auto:decide', by: seat, cards: proliferateChoice(state, seat, ask.candidates) };
   }
-  return { type: 'auto:decide', by: seat, cards: decideCards(state, seat, ask) };
+  return { type: 'auto:decide', by: seat, cards: atLeastTheMinimum(state, ask, decideCards(state, seat, ask)) };
+}
+
+/**
+ * An answer never short of the question's minimum (D1562). Each rule in `decideCards` says what this
+ * seat would rather choose, and some may choose nothing: the scry rule for a look at the top keeps
+ * nothing while lands are short. Manifest dread asks the same look with a minimum of one ("put one
+ * onto the battlefield face down"), and the empty answer was refused ("choose exactly 1"), which
+ * threw sweep 129001's seed 129096. So whatever the rule, an answer below the minimum is topped up
+ * with the best cards left on offer, and none is ever more than the maximum.
+ */
+function atLeastTheMinimum(
+  state: GameState, ask: NonNullable<LegalActions['mustDecide']>, chosen: readonly string[],
+): string[] {
+  const picked = chosen.slice(0, ask.max);
+  if (picked.length >= ask.min) return picked;
+  const rest = ask.candidates.filter((id) => !picked.includes(id))
+    .sort((a, b) => cardWorth(state, b) - cardWorth(state, a));
+  return [...picked, ...rest.slice(0, ask.min - picked.length)];
 }
 
 /**

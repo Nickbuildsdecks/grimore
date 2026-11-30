@@ -39739,6 +39739,7 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
       abilities: [{
         ...ability,
         onceEachTurn: true,
+        boast: true,
         activateOnlyIf: (state, source) => {
           const seq = state.instances[source]?.objectSeq ?? 0;
           return (state.attackersThisTurn ?? []).includes(`${source}#${seq}`);
@@ -42635,6 +42636,15 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
         effect: { addTypes: ['Creature'], notSubtypes: ['Aura'], ptFromManaValue: true },
       }],
     };
+  }
+  // Shang-Chi, Thousand-Year Elixir, Tyvar, Dynaheir (D1564): see `ContinuousEffect.activateAsHaste`.
+  const asHaste = /^you may activate abilities of (other )?creatures you control as though those creatures had haste\.?$/i.exec(plain(line).trim());
+  if (asHaste !== null) {
+    return { statics: [{ scope: asHaste[1] === undefined ? 'controller-creatures' : 'other-controller-creatures', effect: { activateAsHaste: true } }] };
+  }
+  // Birgi, God of Storytelling (D1563): see `ContinuousEffect.boastsTwice`.
+  if (/^creatures you control can boast twice during each of your turns rather than once\.?$/i.test(plain(line).trim())) {
+    return { statics: [{ scope: 'controller-creatures', effect: { boastsTwice: true } }] };
   }
   // "Each creature you control can block an additional creature each combat" (D1534): High Ground, Brave the Sands.
   if (/^each creature you control can block an additional creature each combat\.?$/i.test(plain(line).trim())) {

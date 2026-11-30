@@ -3228,6 +3228,11 @@ export interface AbilityDef {
    */
   readonly onceEachTurn?: true;
   /**
+   * A boast ability (D1563, CR 702.142a), whose "only once each turn" Birgi raises to twice during
+   * its controller's turns. See `ContinuousEffect.boastsTwice`.
+   */
+  readonly boast?: true;
+  /**
    * "Activate no more than twice each turn." (D943, CR 602.5f): `onceEachTurn` with a number,
    * recorded on `CardInstance.abilityUseCount` beside the turn. See `activationsLeft`.
    */
