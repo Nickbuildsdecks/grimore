@@ -17301,6 +17301,13 @@ function selfEffect(
   if (new RegExp(`^${self} can'?t be blocked this turn$`, 'i').test(text)) {
     return { effect: (c) => pump(c.state, [c.source], c.source, c.controller, UNBLOCKABLE) };
   }
+  // "~ can block an additional creature this turn" (D1534): Anurid Swarmsnapper, Mounted Archers. Until end of turn.
+  if (new RegExp(`^${self} can block an additional creature this turn$`, 'i').test(text)) {
+    return {
+      effect: (c) => (c.state.instances[c.source]?.zone !== 'battlefield' ? c.state
+        : pump(c.state, [c.source], c.source, c.controller, { extraBlocks: 1 })),
+    };
+  }
 
   /*
     "Return ~ to its owner's hand" — a card that picks itself up, and the reason `SubjectZone` exists.
@@ -18352,6 +18359,24 @@ function selfEffect(
     }
   }
 
+  /*
+    "An opponent gains control of ~" (D1532): Wishclaw Talisman, the staple, after its search. Not a
+    target: the opponent is the next one in turn order, as tribute's is (D1374). In a duel that is
+    the only one; in a pod the choice of which is not offered. A question here would follow the
+    search's, and a composition refuses an answer read after a question it cannot count.
+  */
+  const toAnOpponent = new RegExp(`^an opponent gains control of (?:${self}|this (?:artifact|creature|enchantment|permanent))$`, 'i').exec(text);
+  if (toAnOpponent !== null) {
+    return {
+      effect: (c) => {
+        const n = c.state.seats.length;
+        const after = (seat: SeatIndex) => (seat - c.controller + n) % n;
+        const to = [...opponentsOf(c.state, c.controller)].sort((a, b) => after(a) - after(b))[0];
+        return to === undefined ? c.state : gainControl(c.state, c.source, to);
+      },
+    };
+  }
+
   const grown = new RegExp(
     `^(?:(${self})|it) gets ([+-]\\d+)/([+-]\\d+)(?: and gains ([a-z][a-z', ]*?))? until end of turn$`,
     'i',
@@ -19164,6 +19189,8 @@ function attachmentRider(text: string): { bonus: PumpOptions; harmful: boolean }
   }
   // D937: a restriction on the count of blockers, menace's opposite.
   if (/^can't be blocked by more than one creature$/i.test(rider)) return { bonus: { blockedByOne: true }, harmful: false };
+  // Echo Circlet, Vanguard's Shield, Iona's Blessing (D1534): see `ContinuousEffect.extraBlocks`.
+  if (/^can block an additional creature each combat$/i.test(rider)) return { bonus: { extraBlocks: 1 }, harmful: false };
   // D1503: Treefolk Umbra, Gauntlets of Light's "… and assigns combat damage equal to its toughness rather than its power".
   if (/^assigns combat damage equal to its toughness rather than its power$/i.test(rider)) return { bonus: { assignsByToughness: true }, harmful: false };
   // D1491: and three or more, "Enchanted creature can't be blocked except by three or more creatures".
@@ -26821,8 +26848,13 @@ function triggerFromLine(line: string, name: string): Partial<CardScript> | null
       });
     // And "that permanent" (D1021): Cloud Cover's "you may return that permanent to its owner's hand".
     const thatCreature = clause.search(/\bthat (?:creature|permanent)\b(?!['\u2019]s)/i);
+    /*
+      Outside quotation marks only (D1531): a token's quoted ability is its own text, and its "that
+      creature" is about its own event. Mesmerizing Benthid's Illusions ("Whenever this token blocks
+      a creature, that creature doesn't untap …") were made with "it" there, which is the token.
+    */
     const asRead = aboutAnother && thatCreature >= 0
-      ? clause.replace(/\bthat (?:creature|permanent)\b(?!['\u2019]s)/gi, 'it')
+      ? clause.split(/("[^"]*")/).map((part) => (part.startsWith('"') ? part : part.replace(/\bthat (?:creature|permanent)\b(?!['\u2019]s)/gi, 'it'))).join('')
       : clause;
     const read = reader(asRead) ?? optionalEffect(asRead, reader, true, name) ?? punisherEffect(asRead, reader, on, name);
     if (read === null) return null;
@@ -33570,17 +33602,27 @@ function readEffectCore(
     kinds that need nothing to arrive: an Aura must be attached to something as it enters, so
     enchantment and permanent returns stay unread.
   */
-  const massReturn = /^(?:then )?return all (land |artifact |creature |enchantment |permanent )?cards from your graveyard to (the battlefield( tapped)?|your hand)$/i.exec(clause.trim());
+  /*
+    And two kinds (D1533): "all artifact and enchantment cards" (Brilliant Restoration, Redress Fate),
+    "all artifact and creature cards"; and "all nonland permanent cards" (Return to the Light Realms)
+    and "all legendary permanent cards" (Primevals' Glorious Rebirth). A card of either kind comes.
+  */
+  const KIND = '(?:land|artifact|creature|enchantment)';
+  const massReturn = new RegExp(`^(?:then )?return all (${KIND} and ${KIND} |${KIND} |permanent |nonland permanent |legendary permanent )?cards from your graveyard to (the battlefield( tapped)?|your hand)$`, 'i').exec(clause.trim());
   if (massReturn !== null) {
     const kind = massReturn[1]?.trim().toLowerCase();
     const toHand = /hand/i.test(massReturn[2]!);
     // And enchantment and permanent cards (D1430, Replenish): an Aura is attached as it arrives.
-    if (toHand || kind === 'land' || kind === 'artifact' || kind === 'creature' || kind === 'enchantment' || kind === 'permanent') {
+    // "All cards" with no kind only to the hand: to the battlefield it would be lands and spells alike.
+    if (toHand || kind !== undefined) {
       const fits = (state: GameState, id: string): boolean => {
         if (kind === undefined) return true;
         const line = parseTypeLine(state.cardDefs[state.instances[id]?.defKey ?? '']?.typeLine);
-        if (kind === 'permanent') return ['artifact', 'creature', 'enchantment', 'land', 'planeswalker', 'battle'].some((t) => hasType(line, t));
-        return hasType(line, kind);
+        const PERMANENT = ['artifact', 'creature', 'enchantment', 'land', 'planeswalker', 'battle'];
+        if (kind === 'permanent') return PERMANENT.some((t) => hasType(line, t));
+        if (kind === 'nonland permanent') return !hasType(line, 'land') && PERMANENT.some((t) => hasType(line, t));
+        if (kind === 'legendary permanent') return isLegendary(line) && PERMANENT.some((t) => hasType(line, t));
+        return kind.split(' and ').some((one) => hasType(line, one));
       };
       const tapped = massReturn[3] !== undefined;
       return {
@@ -34055,6 +34097,22 @@ function readEffectCore(
   // Exert (D915): the card won't untap during its controller's next untap step. See `triggerFromLine`.
   if (new RegExp(`^exert (?:${selfRef(name)})$`, 'i').test(clause.trim())) {
     return { effect: (c) => freezeNextUntap(c.state, c.source) };
+  }
+  /*
+    "Whenever ~ attacks, it doesn't untap during its controller's next untap step" (D1531): Apes of
+    Rath, Lead Golem, the Spectral pair ("… your next untap step"), and Stitcher's Graft's "equipped
+    creature … it". A permanent's ability only: "it" is the event's creature, which for the
+    attacker's own trigger is the permanent itself, and "~" is always the permanent.
+  */
+  const selfFrozen = new RegExp(`^((?:${selfRef(name)})|it) doesn['\u2019]t untap during (?:its controller['\u2019]s|your) next untap step$`, 'i').exec(clause.trim().replace(/\.$/, ''));
+  if (selfFrozen !== null && where === 'battlefield') {
+    const itself = selfFrozen[1]!.toLowerCase() !== 'it';
+    return {
+      effect: (c) => {
+        const id = itself ? c.source : c.subject ?? c.source;
+        return c.state.instances[id]?.zone === 'battlefield' ? freezeNextUntap(c.state, id) : c.state;
+      },
+    };
   }
   const others = /^each other player (.+)$/i.exec(clause.trim());
   if (others !== null) return readEffect(`each opponent ${others[1]}`, name, where);
@@ -42080,6 +42138,10 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
       : filter === 'with defender' ? { assignsByToughness: true, onlyWithKeyword: 'defender' as Keyword }
         : { assignsByToughness: true };
     return { statics: [{ scope: byToughness[1] === undefined ? 'all-creatures' : 'controller-creatures', effect }] };
+  }
+  // "Each creature you control can block an additional creature each combat" (D1534): High Ground, Brave the Sands.
+  if (/^each creature you control can block an additional creature each combat\.?$/i.test(plain(line).trim())) {
+    return { statics: [{ scope: 'controller-creatures', effect: { extraBlocks: 1 } }] };
   }
   // "This creature assigns combat damage equal to its toughness rather than its power" (D1503): itself.
   if (new RegExp(`^(?:${selfRef(name)}|this creature) assigns combat damage equal to its toughness rather than its power\\.?$`, 'i').test(plain(line).trim())) {

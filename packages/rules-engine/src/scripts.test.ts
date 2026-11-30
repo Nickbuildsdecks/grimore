@@ -60720,6 +60720,340 @@ describe('"When you cast your next instant or sorcery spell this turn, copy that
   });
 });
 
+describe('"Whenever ~ attacks, it doesn\'t untap during its controller\'s next untap step" (D1531)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const GOLEM = row('Test Golem', 'Artifact Creature — Golem', "Whenever Test Golem attacks, it doesn't untap during its controller's next untap step.", { power: '3', toughness: '5' });
+  const APES = row('Test Apes', 'Creature — Ape', "Whenever Test Apes attacks, Test Apes doesn't untap during your next untap step.", { colors: ['G'], power: '5', toughness: '4' });
+  const GRAFT = row('Test Graft', 'Artifact — Equipment', "Equipped creature gets +3/+3.\nWhenever equipped creature attacks, it doesn't untap during its controller's next untap step.\nEquip {2}");
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const BENTHID = row('Test Benthid', 'Creature — Octopus', 'When Test Benthid enters, create two 0/2 blue Illusion creature tokens with "Whenever this token blocks a creature, that creature doesn\'t untap during its controller\'s next untap step."', { colors: ['U'], power: '4', toughness: '5' });
+  const TAPPER = row('Test Tapper', 'Creature — Ape', "Whenever Test Tapper attacks, tap target creature an opponent controls. It doesn't untap during its controller's next untap step.", { colors: ['G'], power: '3', toughness: '3' });
+  const ROWS = [GOLEM, APES, GRAFT, BEAR, BENTHID, TAPPER];
+  const deck = customDeck({ id: 'd1531', name: 'Lead Golem', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  const attackWith = (names: string[], setup: (s: GameState) => GameState = (s) => s) => {
+    let s = setup(advanceTo(arena({
+      decks: { 0: 'd1531', 1: 'd1531' }, deckSpecs: { d1531: deck.deck },
+      battlefield: { 0: names, 1: [] }, turn: 3, firstSeat: 0,
+    }), 'declare-attackers'));
+    const attackers = ids(s, 0, 'battlefield').filter((id) => s.instances[id]!.isToken !== true && ['Test Golem', 'Test Apes', 'Test Bear'].includes(nameOf(s, id)));
+    s = drain(apply(s, { type: 'auto:attack', by: 0, attackers: attackers.map((attacker) => ({ attacker, defender: 1 })) } as Action), 12);
+    return { s, attackers };
+  };
+  const afterMyNextUntap = (s: GameState) => {
+    const next = nextTurn(nextTurn(s));
+    expect(next.activeSeat).toBe(0);
+    return next;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the attacker stays tapped through its next untap step; a creature beside it untaps', () => {
+    const { s, attackers } = attackWith(['Test Golem', 'Test Apes', 'Test Bear']);
+    const later = afterMyNextUntap(s);
+    for (const id of attackers) {
+      expect(later.instances[id]!.tapped, nameOf(later, id)).toBe(nameOf(later, id) !== 'Test Bear');
+    }
+  });
+
+  it('only the next one: it untaps the untap step after', () => {
+    const { s, attackers } = attackWith(['Test Golem']);
+    const golem = attackers[0]!;
+    expect(afterMyNextUntap(afterMyNextUntap(s)).instances[golem]!.tapped).toBe(false);
+  });
+
+  it('a token\'s "that creature" after a block is the creature it blocked, not the token', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1531', 1: 'd1531' }, deckSpecs: { d1531: deck.deck }, hands: { 0: ['Test Benthid'] },
+      battlefield: { 0: [], 1: ['Test Bear'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Benthid') } as Action)), 20);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    const token = ids(s, 0, 'battlefield').find((id) => s.instances[id]!.isToken)!;
+    expect(token).toBeDefined();
+    s = advanceTo(nextTurn(s), 'declare-attackers');
+    expect(s.activeSeat).toBe(1);
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    s = passBoth(apply(s, { type: 'auto:attack', by: 1, attackers: [{ attacker: bear, defender: 0 }] } as Action));
+    s = drain(apply(s, { type: 'auto:block', by: 0, blocks: [{ blocker: token, attacker: bear }] } as Action), 20);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(s.instances[bear]!.frozen).toBe(true);
+    expect(s.instances[token]?.frozen ?? false).toBe(false);
+  });
+
+  it('after "tap target creature", "it" is still the target, not the attacker', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1531', 1: 'd1531' }, deckSpecs: { d1531: deck.deck },
+      battlefield: { 0: ['Test Tapper'], 1: ['Test Bear'] }, turn: 3, firstSeat: 0,
+    }), 'declare-attackers');
+    const tapper = find(s, 0, 'battlefield', 'Test Tapper');
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    s = drain(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: tapper, defender: 1 }] } as Action), 12);
+    if (s.pendingChoice !== null) s = drain(apply(s, { type: 'auto:choose', by: 0, targets: [{ kind: 'card', id: bear }] } as Action), 12);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 12);
+    expect(s.instances[bear]!.frozen).toBe(true);
+    expect(s.instances[tapper]!.frozen ?? false).toBe(false);
+  });
+
+  it('the Equipment: "it" is the equipped creature, not the Equipment', () => {
+    const { s, attackers } = attackWith(['Test Bear', 'Test Graft'], (t) => {
+      const graft = find(t, 0, 'battlefield', 'Test Graft');
+      const bear = find(t, 0, 'battlefield', 'Test Bear');
+      return { ...t, instances: { ...t.instances, [graft]: { ...t.instances[graft]!, attachedTo: bear } } };
+    });
+    const bear = attackers[0]!;
+    expect(s.instances[bear]!.frozen).toBe(true);
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Graft')]!.frozen ?? false).toBe(false);
+    expect(afterMyNextUntap(s).instances[bear]!.tapped).toBe(true);
+  });
+});
+
+describe('"An opponent gains control of ~" (D1532): Wishclaw Talisman', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const WISH = row('Test Wish', 'Artifact', 'Test Wish enters with three wish counters on it.\n{0}, {T}, Remove a wish counter from Test Wish: Search your library for a card, put it into your hand, then shuffle. An opponent gains control of Test Wish. Activate only during your turn.');
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [WISH, BEAR];
+  const deck = customDeck({ id: 'd1532', name: 'Wishclaw', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 54 }], data: ROWS as never[] });
+  const table = (seats: number, holder: SeatIndex) => {
+    const s = advanceTo(arena({
+      ...(seats > 2 ? { format: 'pod', seats } : {}),
+      decks: Object.fromEntries(Array.from({ length: seats }, (_, i) => [i, 'd1532'])), deckSpecs: { d1532: deck.deck },
+      battlefield: { [holder]: ['Test Wish'] }, turn: 3, firstSeat: holder,
+    } as never), 'precombat-main');
+    const wish = find(s, holder, 'battlefield', 'Test Wish');
+    return { s: { ...s, instances: { ...s.instances, [wish]: { ...s.instances[wish]!, counters: { ...s.instances[wish]!.counters, wish: 3 } } } }, wish };
+  };
+  /** Activates it for `seat`, answering the search with a Bear from the library. */
+  const wishFor = (start: GameState, seat: SeatIndex, wish: string) => {
+    let s = apply(start, { type: 'auto:activate', by: seat, card: wish, abilityIndex: 0 } as Action);
+    s = drain(passBoth(s), 20);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0 && s.pendingDecision === null; i++) s = drain(passBoth(s), 20);
+    const bear = ids(s, seat, 'library').find((id) => nameOf(s, id) === 'Test Bear')!;
+    if (s.pendingDecision !== null) s = drain(apply(s, { type: 'auto:decide', by: seat, cards: [bear] } as Action), 20);
+    return { s, bear };
+  };
+  const holderOf = (s: GameState, id: string) => s.instances[id]!.zoneSeat;
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the card found, and the opponent has it, one counter fewer; they cannot use it on my turn', () => {
+    const { s: start, wish } = table(2, 0);
+    const { s, bear } = wishFor(start, 0, wish);
+    expect(s.instances[bear]!.zone).toBe('hand');
+    expect(holderOf(s, wish)).toBe(1);
+    expect(s.instances[wish]!.counters['wish']).toBe(2);
+    expect(refusal(s, { type: 'auto:activate', by: 1, card: wish, abilityIndex: 0 } as Action)).not.toBeNull();
+  });
+
+  it('on their own turn they can, and it comes back', () => {
+    const { s: start, wish } = table(2, 0);
+    let { s } = wishFor(start, 0, wish);
+    s = advanceTo(nextTurn(s), 'precombat-main');
+    expect(s.activeSeat).toBe(1);
+    s = { ...s, instances: { ...s.instances, [wish]: { ...s.instances[wish]!, tapped: false } } };
+    s = wishFor(s, 1, wish).s;
+    expect(holderOf(s, wish)).toBe(0);
+    expect(s.instances[wish]!.counters['wish']).toBe(1);
+  });
+
+  it('in a pod: the next opponent in turn order, wrapping round the table', () => {
+    const first = table(4, 0);
+    expect(holderOf(wishFor(first.s, 0, first.wish).s, first.wish)).toBe(1);
+    const third = table(4, 2);
+    expect(holderOf(wishFor(third.s, 2, third.wish).s, third.wish)).toBe(3);
+    const last = table(4, 3);
+    expect(holderOf(wishFor(last.s, 3, last.wish).s, last.wish)).toBe(0);
+  });
+});
+
+describe('"Return all artifact and enchantment cards from your graveyard to the battlefield" (D1533)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const TWO = row('Test Restore', 'Sorcery', 'Return all artifact and enchantment cards from your graveyard to the battlefield.', { colors: ['W'] });
+  const NONLAND = row('Test Realms', 'Sorcery', 'Return all nonland permanent cards from your graveyard to the battlefield.', { colors: ['W'] });
+  const LEGEND = row('Test Rebirth', 'Instant', 'Return all legendary permanent cards from your graveyard to the battlefield.', { colors: ['W', 'B'] });
+  const RELIC = row('Test Relic', 'Artifact', '');
+  const GLYPH = row('Test Glyph', 'Enchantment', '');
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const HERO = row('Test Hero', 'Legendary Creature — Human', '', { colors: ['W'], power: '2', toughness: '2' });
+  const BOLT = row('Test Bolt', 'Instant', 'Test Bolt deals 3 damage to any target.', { colors: ['R'] });
+  const ROWS = [TWO, NONLAND, LEGEND, RELIC, GLYPH, BEAR, HERO, BOLT];
+  const deck = customDeck({ id: 'd1533', name: 'Restoration', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Plains', count: 44 }], data: ROWS as never[] });
+  const YARD = ['Test Relic', 'Test Glyph', 'Test Bear', 'Test Hero', 'Test Bolt', 'Plains'];
+  /** Casts `spell` over the graveyard above, and names what came back. */
+  const returned = (spell: string): string[] => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1533', 1: 'd1533' }, deckSpecs: { d1533: deck.deck }, hands: { 0: [spell] },
+      graveyard: { 0: YARD }, battlefield: { 0: [], 1: [] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell) } as Action)), 20);
+    return ids(s, 0, 'battlefield').map((id) => nameOf(s, id)).sort();
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('artifact and enchantment cards: those two, and nothing else', () => {
+    expect(returned('Test Restore')).toEqual(['Test Glyph', 'Test Relic']);
+  });
+
+  it('nonland permanent cards: not the land, and not the instant', () => {
+    expect(returned('Test Realms')).toEqual(['Test Bear', 'Test Glyph', 'Test Hero', 'Test Relic']);
+  });
+
+  it('legendary permanent cards: the legend only', () => {
+    expect(returned('Test Rebirth')).toEqual(['Test Hero']);
+  });
+});
+
+describe('"can block an additional creature", granted (D1534)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const GROUND = row('Test Ground', 'Enchantment', 'Each creature you control can block an additional creature each combat.', { colors: ['W'] });
+  const CIRCLET = row('Test Circlet', 'Artifact — Equipment', 'Equipped creature can block an additional creature each combat.\nEquip {0}');
+  const SNAPPER = row('Test Snapper', 'Creature — Beast', '{0}: Test Snapper can block an additional creature this turn.', { colors: ['G'], power: '2', toughness: '7' });
+  const WALL = row('Test Wall', 'Creature — Wall', 'Defender', { colors: ['W'], power: '0', toughness: '7' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [GROUND, CIRCLET, SNAPPER, WALL, BEAR];
+  const deck = customDeck({ id: 'd1534', name: 'High Ground', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 45 }], data: ROWS as never[] });
+  /** The opponent's turn: two Bears attack me, at declare blockers. `mine` is my battlefield. */
+  const twoAttack = (mine: string[], setup: (s: GameState) => GameState = (s) => s) => {
+    let s = setup(advanceTo(arena({
+      decks: { 0: 'd1534', 1: 'd1534' }, deckSpecs: { d1534: deck.deck },
+      battlefield: { 0: mine, 1: ['Test Bear', 'Test Bear'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main'));
+    s = advanceTo(nextTurn(s), 'declare-attackers');
+    const bears = ids(s, 1, 'battlefield').filter((id) => nameOf(s, id) === 'Test Bear');
+    s = passBoth(apply(s, { type: 'auto:attack', by: 1, attackers: bears.map((attacker) => ({ attacker, defender: 0 })) } as Action));
+    return { s, bears };
+  };
+  /** The same attack, stopped where I have priority in the declare-attackers step. */
+  const attackedAndHeld = (mine: string[]): GameState => {
+    let s = advanceTo(nextTurn(advanceTo(arena({
+      decks: { 0: 'd1534', 1: 'd1534' }, deckSpecs: { d1534: deck.deck },
+      battlefield: { 0: mine, 1: ['Test Bear', 'Test Bear'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main')), 'declare-attackers');
+    const bears = ids(s, 1, 'battlefield').filter((id) => nameOf(s, id) === 'Test Bear');
+    s = apply(s, { type: 'auto:attack', by: 1, attackers: bears.map((attacker) => ({ attacker, defender: 0 })) } as Action);
+    return apply(s, { type: 'auto:pass', by: 1 } as Action);
+  };
+  const both = (s: GameState, blocker: string, bears: string[]): Action =>
+    ({ type: 'auto:block', by: 0, blocks: bears.map((attacker) => ({ blocker, attacker })) } as Action);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('without it, one blocker blocks one; with the team static, both', () => {
+    const plain = twoAttack(['Test Wall']);
+    expect(refusal(plain.s, both(plain.s, find(plain.s, 0, 'battlefield', 'Test Wall'), plain.bears))).not.toBeNull();
+    const ground = twoAttack(['Test Wall', 'Test Ground']);
+    expect(refusal(ground.s, both(ground.s, find(ground.s, 0, 'battlefield', 'Test Wall'), ground.bears))).toBeNull();
+  });
+
+  it('the Equipment: the equipped creature blocks two, and another does not', () => {
+    const { s, bears } = twoAttack(['Test Wall', 'Test Wall', 'Test Circlet'], (t) => {
+      const circlet = find(t, 0, 'battlefield', 'Test Circlet');
+      const wall = ids(t, 0, 'battlefield').filter((id) => nameOf(t, id) === 'Test Wall')[0]!;
+      let next = apply(t, { type: 'auto:activate', by: 0, card: circlet, abilityIndex: 0, targets: [{ kind: 'card', id: wall }] } as Action);
+      next = drain(passBoth(next), 20);
+      expect(next.instances[circlet]!.attachedTo).toBe(wall);
+      return next;
+    });
+    const [equipped, other] = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Wall');
+    expect(refusal(s, both(s, equipped!, bears))).toBeNull();
+    expect(refusal(s, both(s, other!, bears))).not.toBeNull();
+  });
+
+  it('"this turn": after the activation it blocks two, and the next turn one again', () => {
+    let { s, bears } = twoAttack(['Test Snapper']);
+    const snapper = find(s, 0, 'battlefield', 'Test Snapper');
+    expect(refusal(s, both(s, snapper, bears))).not.toBeNull();
+    // Back to the declare-attackers step, where I hold priority after the attack, to activate it.
+    s = attackedAndHeld(['Test Snapper']);
+    s = apply(s, { type: 'auto:activate', by: 0, card: snapper, abilityIndex: 0 } as Action);
+    s = passBoth(s);
+    s = passBoth(s);
+    expect(s.step).toBe('declare-blockers');
+    expect(refusal(s, both(s, snapper, bears))).toBeNull();
+    expect(characteristicsOf(nextTurn(s), s.instances[snapper]!).extraBlocks).toBe(0);
+  });
+});
+
+describe('rulings across D1530 to D1534', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: text, ...extra });
+  const DOUBLE = row('Test Double', 'Sorcery', 'When you cast your next instant or sorcery spell this turn, copy that spell. You may choose new targets for the copy.');
+  const BOLT = row('Test Bolt', 'Instant', 'Test Bolt deals 3 damage to any target.');
+  const STIFLE = row('Test Stifle', 'Instant', 'Counter target activated or triggered ability.', { colors: ['U'] });
+  const GROUND = row('Test Ground', 'Enchantment', 'Each creature you control can block an additional creature each combat.', { colors: ['W'] });
+  const GUARD = row('Test Guard', 'Creature — Wall', 'Defender\nTest Guard can block an additional creature each combat.', { colors: ['W'], power: '0', toughness: '9' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [DOUBLE, BOLT, STIFLE, GROUND, GUARD, BEAR];
+  const deck = customDeck({ id: 'd1535', name: 'Rulings', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 42 }], data: ROWS as never[] });
+  const table = (hand: string[], opponent: string[] = []) => advanceTo(arena({
+    decks: { 0: 'd1535', 1: 'd1535' }, deckSpecs: { d1535: deck.deck }, hands: { 0: hand, 1: opponent },
+    battlefield: { 0: [], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const cast = (s: GameState, seat: 0 | 1, name: string, targets: Target[] = []) =>
+    apply(s, { type: 'auto:cast', by: seat, card: find(s, seat, 'hand', name), ...(targets.length === 0 ? {} : { targets }) } as Action);
+  const settle = (s: GameState): GameState => {
+    let next = drain(passBoth(s));
+    for (let i = 0; i < 16 && (next.pendingDecision !== null || next.stackOrder.length > 0); i += 1) {
+      next = next.pendingDecision !== null
+        ? drain(apply(next, { type: 'auto:decide', by: next.pendingDecision.seat, cards: [] } as Action))
+        : drain(passBoth(next));
+    }
+    return next;
+  };
+  const AT_THEM: Target[] = [{ kind: 'player', seat: 1 }];
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('two Doublecasts: each watch triggers on the same spell, so the Bolt is copied twice (CR 603.2)', () => {
+    let s = settle(cast(table(['Test Double', 'Test Double', 'Test Bolt']), 0, 'Test Double'));
+    s = settle(cast(s, 0, 'Test Double'));
+    const life = s.seats[1]!.life;
+    s = settle(cast(s, 0, 'Test Bolt', AT_THEM));
+    expect(s.seats[1]!.life).toBe(life - 9);
+  });
+
+  it('the copy trigger countered: no copy, and the watch is spent all the same (CR 603.7c)', () => {
+    let s = settle(cast(table(['Test Double', 'Test Bolt', 'Test Bolt'], ['Test Stifle']), 0, 'Test Double'));
+    const life = s.seats[1]!.life;
+    s = cast(s, 0, 'Test Bolt', AT_THEM);
+    const trigger = s.stackOrder[s.stackOrder.length - 1]!;
+    expect(s.stackObjects[trigger]!.kind).toBe('triggered');
+    s = apply(s, { type: 'auto:pass', by: 0 } as Action);
+    s = cast(s, 1, 'Test Stifle', [{ kind: 'ability', id: trigger }]);
+    s = settle(s);
+    expect(s.seats[1]!.life).toBe(life - 3);
+    expect(s.delayed.filter((d) => d.onNextCast !== undefined)).toHaveLength(0);
+    s = settle(cast(s, 0, 'Test Bolt', AT_THEM));
+    expect(s.seats[1]!.life).toBe(life - 6);
+  });
+
+  it('a printed extra block and a granted one add up: three attackers, one blocker (CR 509.1b)', () => {
+    let s = advanceTo(nextTurn(advanceTo(arena({
+      decks: { 0: 'd1535', 1: 'd1535' }, deckSpecs: { d1535: deck.deck },
+      battlefield: { 0: ['Test Guard', 'Test Ground'], 1: ['Test Bear', 'Test Bear', 'Test Bear'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main')), 'declare-attackers');
+    const bears = ids(s, 1, 'battlefield').filter((id) => nameOf(s, id) === 'Test Bear');
+    s = passBoth(apply(s, { type: 'auto:attack', by: 1, attackers: bears.map((attacker) => ({ attacker, defender: 0 })) } as Action));
+    const guard = find(s, 0, 'battlefield', 'Test Guard');
+    expect(characteristicsOf(s, s.instances[guard]!).extraBlocks).toBe(2);
+    expect(refusal(s, { type: 'auto:block', by: 0, blocks: bears.map((attacker) => ({ blocker: guard, attacker })) } as Action)).toBeNull();
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

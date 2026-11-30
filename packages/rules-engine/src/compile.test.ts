@@ -16053,17 +16053,23 @@ describe('the freeze: "doesn\'t untap during its controller\'s next untap step" 
 
   it('refuses a pronoun with nothing in front of it to borrow', () => {
     /*
-      Apes of Rath's "it" is the attacker itself, not a target — there is no earlier clause, so
-      `composeEffects` has nothing aimed and the pronoun table is never consulted. The honest
-      reading is that the line is unread, and the discriminating half is the row above it: the same
-      sentence after a tap reads, so this refusal is about the missing antecedent and not about the
-      clause.
+      A spell's "it" with no earlier clause to point at: `composeEffects` has nothing aimed and the
+      pronoun table is never consulted, so the line is unread. The discriminating half is the row
+      below it: the same sentence after a tap reads, so this refusal is about the missing antecedent
+      and not about the clause.
+
+      Apes of Rath was this pin until D1531, which reads its "it" as the attacker: on a permanent's
+      own trigger the event has a creature, and that is what the pronoun means. Pinned now as read.
     */
-    const alone = row('Apes of Rath', 'Creature — Ape',
-      "Whenever Apes of Rath attacks, it doesn't untap during its controller's next untap step.",
-      { mana_cost: '{2}{G}{G}', cmc: 4, colors: ['G'], power: '5', toughness: '4' });
+    const alone = row('Probe Spell', 'Sorcery',
+      "Draw a card. It doesn't untap during its controller's next untap step.",
+      { mana_cost: '{1}{U}', cmc: 2, colors: ['U'] });
     expect(alone.ok).toBe(true);
     if (alone.ok) expect(alone.unread.length).toBe(1);
+    const apes = row('Apes of Rath', 'Creature — Ape',
+      "Whenever Apes of Rath attacks, it doesn't untap during its controller's next untap step.",
+      { mana_cost: '{2}{G}{G}', cmc: 4, colors: ['G'], power: '5', toughness: '4' });
+    expect(apes.ok && apes.unread.map((u) => u.line)).toEqual([]);
 
     const borrowed = row('Probe Ape', 'Creature — Ape',
       'Whenever Probe Ape attacks, tap target creature an opponent controls. '

@@ -1881,6 +1881,13 @@ export interface ContinuousEffect {
    * Lumberknot, Bedrock Tortoise, Tapestry Warden. Asked of its final size, after every layer.
    */
   readonly assignsByToughnessIfGreater?: boolean;
+  /**
+   * "Can block an additional creature each combat", granted (D1534): High Ground and Brave the Sands
+   * on the team, Echo Circlet and Vanguard's Shield on the equipped creature, and "this turn" from an
+   * ability (Anurid Swarmsnapper, Act of Heroism). Added to the printed count, as each is another
+   * permission (CR 509.1b).
+   */
+  readonly extraBlocks?: number;
   /** "Its activated abilities can't be activated" (D943): Arrest, mana abilities included. */
   readonly cantActivate?: boolean;
   /** "… unless they're mana abilities" (D944): Faith's Fetters, which leaves the mana abilities. */
@@ -3977,6 +3984,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
     if (effect.assignsAsUnblocked) assignsAsUnblocked = true;
     if (effect.assignsByToughness) assignsByToughness = true;
     if (effect.assignsByToughnessIfGreater) byToughnessIfGreater = true;
+    if (effect.extraBlocks !== undefined) extraBlocks += effect.extraBlocks;
     if (effect.cantActivate) cantActivate = true;
     if (effect.cantActivateNonMana) cantActivateNonMana = true;
     if (effect.cantBlockAttacker !== undefined && !cantBlockAttackers.includes(effect.cantBlockAttacker)) {

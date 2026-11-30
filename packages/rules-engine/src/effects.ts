@@ -3738,6 +3738,8 @@ export interface PumpOptions {
   readonly assignsByToughness?: boolean;
   /** See `ContinuousEffect.assignsByToughnessIfGreater` (D1503). */
   readonly assignsByToughnessIfGreater?: boolean;
+  /** See `ContinuousEffect.extraBlocks` (D1534). */
+  readonly extraBlocks?: number;
   /** See `ContinuousEffect.cantActivate` (D943). */
   readonly cantActivate?: boolean;
   /** See `ContinuousEffect.cantActivateNonMana` (D944). */
@@ -3882,6 +3884,7 @@ export function modsFrom(opts: PumpOptions): Omit<ContinuousEffect, 'id' | 'crea
     ...(opts.assignsAsUnblocked ? { assignsAsUnblocked: true } : {}),
     ...(opts.assignsByToughness ? { assignsByToughness: true } : {}),
     ...(opts.assignsByToughnessIfGreater ? { assignsByToughnessIfGreater: true } : {}),
+    ...(opts.extraBlocks === undefined ? {} : { extraBlocks: opts.extraBlocks }),
     ...(opts.cantActivate ? { cantActivate: true } : {}),
     ...(opts.cantActivateNonMana ? { cantActivateNonMana: true } : {}),
     ...(opts.cantBeBlockedByWalls ? { cantBeBlockedByWalls: true } : {}),
