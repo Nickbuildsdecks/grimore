@@ -75954,3 +75954,149 @@ of the power as it last was.
 The scripts, compile, pin, automation, playout and mana tests: 7760 of 7760 pass. Test typecheck clean.
 
 Coverage: 18,799 of 31,901 cards (+24 over D1555's 18,775), 42,617 of 59,872 lines (+29).
+
+## D1561 — Lines with no effect on the game: "A deck can have any number of cards named ~", and Companion
+
+Two kinds of line that say how a deck may be built and nothing about the game being played. Both
+are compiled and emit nothing, as Partner and "Choose a Background" are (D670).
+- **"A deck can have any number of cards named ~"** (Persistent Petitioners, Relentless Rats, Rat
+  Colony, Shadowborn Apostle), and "… up to seven cards named ~" (Seven Dwarves, Nazgûl's nine): a
+  permission to build the deck (CR 100.2a). `customDeck` limits no card's copies, so the deck
+  already has it. Only with the card's own name, so a longer sentence beginning the same way stays
+  unread.
+- **"Companion — <condition>"** (CR 702.139a): an ability that works only outside the game, before
+  it begins. A companion in the deck is an ordinary card, which is how the engine plays Lurrus,
+  Keruga or Lutri. Keeping one outside the game and putting it into your hand for {3} is not
+  offered, since the engine has no cards outside the game (as for Learn, D1522). Stated.
+
+Read whole now: Lurrus of the Dream-Den (a third-list staple), Keruga, Lutri, Nazgûl, Persistent
+Petitioners, Tempest Hawk. Compared before and after on the 23 legal cards that print either line:
+6 gained, none lost. The rest have another line unread.
+
+**Tests.** 3 engine tests:
+- Each fixture reads whole, and a deck of 20 copies is built.
+- A companion in the deck is an ordinary card: cast from hand, with its lifelink.
+- "A deck can have any number of cards named ~, and you draw a card" stays unread.
+
+**Faults injected by hand:** 2, both caught, each restored from a snapshot.
+- The Companion line unread.
+- The deck line unread.
+
+The first version took any name after "cards named", and the third test found it reading the
+longer sentence. It now takes the card's own name only.
+
+The scripts, compile, pin, automation, playout and mana tests: 7775 of 7775 pass. Test typecheck clean.
+
+Coverage: measured once for D1561 to D1565, one commit, under the D1565 entry.
+
+## D1562 — Found by sweep 129001: the bot answered manifest dread with no card
+
+Sweep 129001 (100 four-player Commander games on the legal pool, built at D1530) finished 99 and
+threw once: seed 129096, "choose exactly 1". Replayed alone with the same legality filter it threw
+the same way, so it is the game and not an earlier one; seed 129092 on the unfiltered pool is the
+same throw.
+
+**The cause.** Unnatural Summons manifested dread (D1524): "look at the top two cards, put one onto
+the battlefield face down", a question with a minimum of one. The bot answers a look at the top
+with the scry rule unless the picks go to the hand or the top: it keeps nothing while it has fewer
+than five lands, and otherwise only the lands. With no land among the two cards, it answered with
+none, and the engine refused the answer.
+
+**The fix** (`atLeastTheMinimum`, in `decideAction`, the one place the bot answers a question with
+cards): whatever rule chose, an answer below the question's minimum is topped up with the best cards
+left on offer, and none is ever more than the maximum. Every rule keeps its own preference; only an
+answer the engine would refuse changes.
+
+The sweep seed now finishes (42 turns), and so does 129092 (49 turns).
+
+**Tests.** 1 engine test: manifest dread with no land on top and two lands in play. The bot's own
+answer is one card, one card is manifested face down, and the other goes to the graveyard.
+
+**A fault injected by hand,** caught and restored: the top-up removed. The test fails with the
+engine's "choose exactly 1".
+
+The scripts, compile, pin, automation, playout and mana tests: 7775 of 7775 pass. Test typecheck clean.
+
+Coverage: measured once for D1561 to D1565, one commit, under the D1565 entry.
+
+## D1563 — Birgi: "Creatures you control can boast twice during each of your turns rather than once"
+
+A staple of the third list. Birgi's first line ("Whenever you cast a spell, add {R} …") already read;
+this is the second.
+- **The flag** (`AbilityDef.boast`): the boast reader (D1134) marks its ability, beside the "only
+  once each turn" it already carried.
+- **The static** (`ContinuousEffect.boastsTwice`, on the creatures you control): `usesLeftThisTurn`
+  allows a boast ability twice when its creature has it and it is its controller's turn.
+- **The count.** An "only once each turn" ability recorded that it had been used and not how often,
+  so a limit of two needed the count too: a boast now records it, as "no more than twice each turn"
+  does (D943).
+
+Read whole now: Birgi, God of Storytelling. The third staples list goes from 346 to 348 of 355 with
+D1561's Lurrus. The seven left are Tainted Pact, Opposition Agent, Scheming Symmetry, Ruthless
+Technomancer, Jeska, Selvala and Comeuppance.
+
+**Tests.** 3 engine tests:
+- The fixture reads whole.
+- With Birgi: the boast twice for 4 life, and not a third time (not offered, and refused).
+- Without Birgi: once.
+
+**Faults injected by hand:** 3, all caught, each restored from a snapshot.
+- The limit not raised.
+- The count not recorded, so a third boast was allowed.
+- The boast flag not set on the ability.
+
+The scripts, compile, pin, automation, playout and mana tests: 7775 of 7775 pass. Test typecheck clean.
+
+Coverage: measured once for D1561 to D1565, one commit, under the D1565 entry.
+
+## D1564 — "You may activate abilities of creatures you control as though those creatures had haste"
+
+Shang-Chi, Thousand-Year Elixir, Tyvar, Jubilant Brawler; Dynaheir prints "other creatures".
+- **The static** (`ContinuousEffect.activateAsHaste`, on the creatures you control or the other
+  ones): a characteristic read where a {T} or {Q} cost meets summoning sickness (CR 302.6). The six
+  places that check it (offering an ability, counting a mana ability, and activating one) now let
+  it through.
+- **Not attacking.** "As though it had haste" is about abilities only; the attack check is
+  unchanged, and the creature still may not attack the turn it arrived.
+
+Read whole now: Shang-Chi, Thousand-Year Elixir, Tyvar. Dynaheir has another line unread.
+
+**Tests.** 4 engine tests:
+- The fixtures read whole.
+- With the Elixir: a creature cast this turn uses its {T} ability for 1 life, and still may not
+  attack.
+- Without it: the ability is not offered, and refused for summoning sickness.
+- "Other creatures": the Adept lets the Medic, and not itself.
+
+**Faults injected by hand:** 4, all caught, each restored from a snapshot.
+- Offering not told (2 tests).
+- Activation not told.
+- The attack check told too, so the creature could attack.
+- "Other" read as every creature (2 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 7775 of 7775 pass. Test typecheck clean.
+
+Coverage: measured once for D1561 to D1565, one commit, under the D1565 entry.
+
+## D1565 — rulings across D1561 to D1564
+
+Three interactions of this stretch's readings, each played out. All held; no engine change.
+- **Birgi leaves after the first boast:** the limit is read as each boast is activated, so with
+  Birgi gone the second is refused, the boast back to once.
+- **Thousand-Year Elixir and a mana creature cast this turn:** its {T} mana ability pays for the next
+  spell, and the displayed pool shows it: both the auto-tapper (`manaSources`) and the display
+  (`potentialMana`) ask the same characteristic.
+- **Manifest dread with one card left, answered by the bot:** that card is manifested face down.
+
+**Tests.** 4 engine tests: the fixtures read whole, and one for each.
+
+**Faults injected by hand:** 2, both caught, each restored from a snapshot.
+- The auto-tapper not told about the Elixir, so the spell was not offered.
+- The displayed pool not told.
+
+The first version of the test checked only that the spell was offered, and the display fault went
+uncaught: offering a cast asks the auto-tapper, not the display. The test now checks the pool too.
+
+The scripts, compile, pin, automation, playout and mana tests: 7775 of 7775 pass. Test typecheck clean.
+
+Coverage: 18,809 of 31,901 cards (+10 over D1560's 18,799), 42,642 of 59,872 lines (+25).
