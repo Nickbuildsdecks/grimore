@@ -959,7 +959,26 @@ function compileUncached(row: CardDataRow): Compilation {
   const faceKind = FACE_LAYOUTS[layout];
   const faces = faceKind === undefined ? [] : faceRowsOf(row);
   if (faceKind !== undefined && faces.length >= 2) return compileFaces(row, faceKind, faces);
-  return compileSingle(row);
+  return rejoinedLocks(compileSingle(row), row.oracle_text ?? '');
+}
+
+/**
+ * The printed line `enteringLocked` split, reported as the one line it is (D1586): compiled when
+ * both halves are, and unread with the first half's reason otherwise, so coverage counts it once.
+ */
+function rejoinedLocks(read: Compilation, text: string): Compilation {
+  if (!read.ok) return read;
+  let { compiled, unread } = read;
+  for (const line of printedRulesLines(text)) {
+    const halves = enteringLocked(line);
+    if (halves.length !== 2) continue;
+    const missed = unread.find((u) => halves.includes(u.line));
+    compiled = compiled.filter((c) => !halves.includes(c));
+    unread = unread.filter((u) => !halves.includes(u.line));
+    if (missed === undefined) compiled = [...compiled, line];
+    else unread = [...unread, { ...missed, line }];
+  }
+  return { ...read, compiled, unread };
 }
 
 /** The verbs a card names itself with in the plural (D1107), and their singular. */
@@ -1114,6 +1133,16 @@ function withoutBattles(line: string): string {
     .replace(/ (?:or|and\/or) battles?\b(?! cards?\b)/gi, '');
 }
 
+/**
+ * "Grimgrin enters tapped and doesn't untap during your untap step" (D1586): Grimgrin, Leviathan,
+ * Traxos. Two statics in one sentence, each of which this compiler reads on its own line, so the
+ * sentence is read as those two lines.
+ */
+function enteringLocked(line: string): string[] {
+  const read = /^(.+?) enters tapped and doesn't untap during your untap step\.?$/.exec(line.trim());
+  return read === null ? [line] : [`${read[1]!} enters tapped.`, `${read[1]!} doesn't untap during your untap step.`];
+}
+
 /** One face, or a card with only one. */
 function compileSingle(row: CardDataRow): Compilation {
   const printed = printedDef(row);
@@ -1123,7 +1152,8 @@ function compileSingle(row: CardDataRow): Compilation {
   // A plural self reference in the singular (D1107): see `singularSelf`.
   // And a battle where nothing can be one (D1111): see `withoutBattles`.
   // And exploit's two lines read as one (D1462): see `withExploitFolded`. And bargain as a kicker (D1471).
-  const bargained = withBargainAsKicker(withExploitFolded(printedRulesLines(row.oracle_text).map((line) => withoutBattles(singularSelf(line, def.name))), def.name), def.name);
+  // And "~ enters tapped and doesn't untap during your untap step" as its two lines (D1586).
+  const bargained = withBargainAsKicker(withExploitFolded(printedRulesLines(row.oracle_text).flatMap(enteringLocked).map((line) => withoutBattles(singularSelf(line, def.name))), def.name), def.name);
   const lines = bargained.lines;
 
   /*

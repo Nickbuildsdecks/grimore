@@ -694,6 +694,12 @@ function printedCombatLine(line: string, name: string | undefined): PrintedPart 
   if (clauses.length === 0) return null;
   const statics: CombatStatic[] = [];
   for (const clause of clauses) {
+    /*
+      "Grimgrin enters tapped and doesn't untap during your untap step" (D1586): the entry is the
+      script's `entersTapped`, which the compiler reads off the same sentence (`enteringLocked`),
+      so here it is passed over and the rest is read.
+    */
+    if (clause === 'enters tapped' && clauses.length > 1) continue;
     const found = COMBAT_STATICS[clause];
     if (found === undefined) return null;
     statics.push(found);
@@ -1935,10 +1941,22 @@ export interface ContinuousEffect {
    */
   readonly blocksOnlyGranted?: readonly BlockerClause[];
   /**
+   * "~ can't be blocked this turn except by creatures with haste" (D1592, Gingerbrute): the printed
+   * allow list on who may block it (`blockableOnlyBy`, D498) given by an effect, merged as
+   * `blocksOnlyGranted` is: a creature with a list of its own keeps only the clauses both share.
+   */
+  readonly blockableOnlyByGranted?: readonly BlockerClause[];
+  /**
    * "Creatures you control can boast twice during each of your turns rather than once" (D1563,
    * Birgi, God of Storytelling). Read by `usesLeftThisTurn` on a boast ability.
    */
   readonly boastsTwice?: boolean;
+  /**
+   * "Target creature can't be regenerated this turn" (D1593, Furnace Brood, Orcish Healer): a
+   * regeneration shield on it does nothing while this lasts (CR 701.15). Read by
+   * `spendRegeneration`, which a destruction and lethal damage both go through.
+   */
+  readonly cantBeRegenerated?: boolean;
   /**
    * "You may activate abilities of creatures you control as though those creatures had haste"
    * (D1564): Shang-Chi, Thousand-Year Elixir, Tyvar; "other creatures" (Dynaheir). Summoning
@@ -2459,8 +2477,11 @@ export interface ContinuousEffect {
     | { readonly kind: 'source-suspected'; readonly suspected: boolean }
     /** "As long as you've completed a dungeon" (D1163): `GameState.dungeonsCompleted`. */
     | { readonly kind: 'controller-completed-dungeon'; readonly name?: string; readonly not?: true }
-    /** "As long as it's attacking". */
-    | { readonly kind: 'source-attacking' }
+    /**
+     * "As long as it's attacking", and "… attacking alone" (D1584): the only creature attacking, as
+     * CR 506.5 defines it — another removed from combat leaves it attacking alone.
+     */
+    | { readonly kind: 'source-attacking'; readonly alone?: true }
     /** "As long as ~ is enchanted": Auras attached to the source. */
     | { readonly kind: 'source-auras'; readonly atLeast: number }
     /** Hellbent and its cousins: "you have no cards in hand", "N or more cards in hand". */
@@ -2749,6 +2770,8 @@ export interface Characteristics {
   readonly extraBlocks: number;
   /** See `ContinuousEffect.boastsTwice` (D1563). */
   readonly boastsTwice: boolean;
+  /** See `ContinuousEffect.cantBeRegenerated` (D1593). Absent when false. */
+  readonly cantBeRegenerated?: true;
   /** See `ContinuousEffect.activateAsHaste` (D1564): read where a {T} or {Q} cost meets summoning sickness. */
   readonly activateAsHaste: boolean;
   /** "Can't be blocked by Walls", read from the attacker when a block is offered. */
@@ -2988,6 +3011,7 @@ function conditionMet(state: GameState, effect: ContinuousEffect): boolean {
     return source !== undefined && source.zone === 'battlefield' && (source.prepared === true) === cond.prepared;
   }
   if (cond.kind === 'source-attacking') {
+    if (cond.alone === true) return state.combat.attacks.length === 1 && state.combat.attacks[0]!.attacker === effect.source;
     return state.combat.attacks.some(({ attacker }) => attacker === effect.source);
   }
   if (cond.kind === 'source-auras') {
@@ -3919,6 +3943,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
   let attacksOnlyIfDefenderHas: string | null = null;
   let extraBlocks = 0;
   let boastsTwice = false;
+  let cantBeRegenerated = false;
   let activateAsHaste = false;
   for (const part of printedParts(def?.oracleText, def?.name)) {
     if (part.kind === 'attack-unless') attacksOnlyIfDefenderHas = part.landType;
@@ -4076,11 +4101,17 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
     if (effect.assignsByToughnessIfGreater) byToughnessIfGreater = true;
     if (effect.extraBlocks !== undefined) extraBlocks += effect.extraBlocks;
     if (effect.boastsTwice) boastsTwice = true;
+    if (effect.cantBeRegenerated) cantBeRegenerated = true;
     if (effect.activateAsHaste) activateAsHaste = true;
     if (effect.blocksOnlyGranted !== undefined) {
       const granted = effect.blocksOnlyGranted;
       const same = (a: BlockerClause, b: BlockerClause): boolean => JSON.stringify(a) === JSON.stringify(b);
       blocksOnly = blocksOnly === null ? granted : blocksOnly.filter((one) => granted.some((other) => same(one, other)));
+    }
+    if (effect.blockableOnlyByGranted !== undefined) {
+      const granted = effect.blockableOnlyByGranted;
+      const same = (a: BlockerClause, b: BlockerClause): boolean => JSON.stringify(a) === JSON.stringify(b);
+      blockableOnlyBy = blockableOnlyBy === null ? granted : blockableOnlyBy.filter((one) => granted.some((other) => same(one, other)));
     }
     if (effect.cantActivate) cantActivate = true;
     if (effect.cantActivateNonMana) cantActivateNonMana = true;
@@ -4191,6 +4222,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
     attacksOnlyIfDefenderHas,
     extraBlocks,
     boastsTwice,
+    ...(cantBeRegenerated ? { cantBeRegenerated: true as const } : {}),
     activateAsHaste,
     cantBeBlockedByWalls,
     cantBeBlocked,

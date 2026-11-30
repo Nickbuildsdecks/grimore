@@ -8069,6 +8069,20 @@ function chosenSelfStaticFromLine(line: string, name: string): Partial<CardScrip
   if (new RegExp(`^${self} is the chosen type in addition to its other types$`, 'i').test(text)) {
     return { statics: [{ scope: 'self', effect: { addSubtypes: [CHOSEN_TYPE] } }] };
   }
+  /*
+    "~ is also a Cleric, Rogue, Warrior, and Wizard" (D1583, Stonework Packbeast), and "~ is a Zombie
+    in addition to its other types": printed creature types added to its own, each a real creature
+    type. Read as a static on the permanent, so on the battlefield only; the rule makes it a
+    characteristic-defining ability that works in every zone (CR 604.3), which no reader of a card
+    in hand or a graveyard here asks about yet.
+  */
+  const also = new RegExp(`^${self} is (?:also an? (.+)|an? (.+?) in addition to its other types)$`).exec(text);
+  if (also !== null) {
+    const words = (also[1] ?? also[2]!).split(/,\s*(?:and\s+)?|\s+and\s+/).map((w) => w.trim()).filter((w) => w !== '');
+    if (words.length > 0 && words.every((w) => isCreatureType(w))) {
+      return { statics: [{ scope: 'self', effect: { addSubtypes: words } }] };
+    }
+  }
   if (new RegExp(`^${self} has protection from the chosen color$`, 'i').test(text)) {
     return { statics: [{ scope: 'self', effect: {}, chosenColor: 'protection' }] };
   }
@@ -15029,6 +15043,21 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
     }
     if (scope !== null && aimed === null && (tail === null || (returns && verb === 'exile')) && (verb === 'return') === toHand) {
       return { effect: (c) => scope(c).reduce((state, id) => act(c, state, id), c.state) };
+    }
+  }
+
+  /*
+    "Put all creatures on the bottom of their owners' libraries" (D1588, Terminus, Hallowed Burial),
+    and "… on top of …" (Harmonic Convergence): every permanent of a printed scope (`massScope`),
+    each into its owner's library. The list is built once, before anything moves. Several cards
+    going to one library at once are its owner's to order (CR 401.4); here they go in board order.
+  */
+  const massTuck = /^put all (.+?) on (top|the bottom) of their owners' libraries$/i.exec(text);
+  if (massTuck !== null) {
+    const scope = massScope(massTuck[1]!);
+    const top = massTuck[2]!.toLowerCase() === 'top';
+    if (scope !== null) {
+      return { effect: (c) => scope(c).reduce((state, id) => (top ? putOnTopOfLibrary(state, id) : putOnBottomOfLibrary(state, id)), c.state) };
     }
   }
 
@@ -23567,6 +23596,10 @@ const TOKEN_COLOURS: Readonly<Record<string, Color | null>> = {
  * than a guessed one.
  */
 function boardCount(phrase: string, name: string): ((c: EffectContext) => number) | null {
+  // "The number of opponents you attacked this turn" (D1589): battlefront, Kurn, Militant Angel.
+  if (/^the number of opponents you attacked this turn$/i.test(plain(phrase).trim().replace(/\.$/, ''))) {
+    return (c) => opponentsAttacked(c.state, c.controller);
+  }
   /*
     D1193: compound measures. "2 plus the number of artifacts you control", "the number of
     creatures you control plus the number of Foods you control", "twice the number of white
@@ -24059,7 +24092,16 @@ function sacrificedMeasure(phrase: string): ((c: EffectContext) => number) | nul
  * order: the first names the thing in the **plural** and the second in the **singular**. That is why
  * the noun's number is a parameter of the shared reader rather than something it guesses.
  */
+/** How many opponents a seat attacked this turn (D1589): see `GameState.playersAttackedThisTurn`. */
+function opponentsAttacked(state: GameState, seat: SeatIndex): number {
+  return (state.playersAttackedThisTurn?.[String(seat)] ?? []).filter((other) => other !== seat).length;
+}
+
 function forEachCount(phrase: string, name: string): ((c: EffectContext) => number) | null {
+  // "For each opponent you attacked this turn" (D1589): Fast Forward, Own the Day, Rite of Ascension.
+  if (/^opponent you attacked this turn$/i.test(plain(phrase).trim().replace(/\.$/, ''))) {
+    return (c) => opponentsAttacked(c.state, c.controller);
+  }
   // "For each experience counter you have" (D1263): the player's own counters.
   const own = /^experience counter you have$/i.test(plain(phrase).trim().replace(/\.$/, ''));
   if (own) return (c) => c.state.seats[c.controller]?.counters['experience'] ?? 0;
@@ -27829,6 +27871,17 @@ function targetSpecFrom(
     that was dealt damage this turn" (Spikefield Hazard's family of finishers). The fact is
     `wasDealtDamageThisTurn`, the turn's record of permanents damage landed on.
   */
+  // "… that's attacking alone" (D1584, Viper, Cruel Conspirator): the only creature attacking (CR 506.5).
+  const lone = /^(.*?) that's attacking alone$/i.exec(printed);
+  if (lone !== null && parsed) {
+    const inner = targetSpecFrom(lone[1]!.trim(), friendly, parsed);
+    if (inner === null || inner.kind !== 'creature') return null;
+    const alone: NonNullable<TargetSpec['filter']> = (state, candidate, controller, source) => {
+      if (candidate.kind !== 'card' || state.combat.attacks.length !== 1 || state.combat.attacks[0]!.attacker !== candidate.id) return false;
+      return inner.filter === undefined || inner.filter(state, candidate, controller, source);
+    };
+    return { ...inner, description: printed, filter: alone };
+  }
   const hurt = /^(.*?) that was dealt damage this turn$/i.exec(printed);
   if (hurt !== null && parsed) {
     const inner = targetSpecFrom(hurt[1]!.trim(), friendly, parsed);
@@ -29707,7 +29760,8 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
 
   // And the bottom (D758): "Put target creature on the bottom of its owner's library" — `putOnBottomOfLibrary`.
   const toLibraryTop = new RegExp(
-    `^put (${TARGET_QUANTIFIER_PREFIX}target .+) on (top|the bottom) of its owner's library$`, 'i',
+    // And the plural (D1588): "Put two target lands on top of their owners' libraries" (Plow Under).
+    `^put (${TARGET_QUANTIFIER_PREFIX}target .+) on (top|the bottom) of (?:its owner's library|their owners' libraries)$`, 'i',
   // "Of your library" after "target … you own" (D1064, Tel-Jilad Stylus), as the bounce above.
   ).exec(text.replace(/^(put .+? you own on (?:top|the bottom)) of your library$/i, "$1 of its owner's library"));
   /*
@@ -31122,6 +31176,17 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     Blow Your House Down that unblocked one of three creatures would be a card doing a third of what
     it prints.
   */
+  /*
+    "Target creature can't be regenerated this turn" (D1593): Furnace Brood, Hurr Jackal, Orcish
+    Healer, Gravebind. See \`ContinuousEffect.cantBeRegenerated\`. Aimed across the table.
+  */
+  const unregenerable = new RegExp(`^(${TARGET_QUANTIFIER_PREFIX}?target [^.]+?) can't be regenerated this turn$`, 'i').exec(text);
+  if (unregenerable !== null) {
+    const spec = targetSpecFrom(unregenerable[1]!, false);
+    if (spec !== null && spec.kind === 'creature') {
+      return { targets: [spec], effect: (c) => pump(c.state, cardTargets(c), c.source, c.controller, { cantBeRegenerated: true }) };
+    }
+  }
   // The quantifier is the shared one (D1024), so "one or two target creatures" and "two target creatures" read too.
   const blocking =
     new RegExp(`^(${TARGET_QUANTIFIER_PREFIX}?target [^.]+?) can'?t (be blocked|block|attack|attack or block) this turn$`, 'i').exec(text);
@@ -32461,6 +32526,33 @@ function readEffect(
     as the board stands each time it is asked, as the target is chosen and again as it resolves
     (CR 608.2b), and the body's own X is the same count.
   */
+  /*
+    "Chameleon Colossus gets +X/+X until end of turn, where X is its power" (D1591): "its" is the
+    card's own, as "where X is Chameleon Colossus's power" (D1386) is read.
+  */
+  /*
+    "Gingerbrute can't be blocked this turn except by creatures with haste" (D1592), and "target
+    creature can't be blocked this turn except by creatures with flying": who may block it, until
+    end of turn (`ContinuousEffect.blockableOnlyByGranted`), read by D498's blocker vocabulary.
+  */
+  const except = new RegExp(`^(${TARGET_QUANTIFIER_PREFIX}?target [^.]+?|${selfRef(name)}) can't be blocked this turn except by (.+?)\\.?$`, 'i').exec(clause.trim());
+  if (except !== null && name !== '') {
+    const clauses = blockerFilter(except[2]!.toLowerCase());
+    const aimed = /\btarget\b/i.test(except[1]!);
+    const spec = aimed ? targetSpecFrom(except[1]!, true) : null;
+    if (clauses !== null && (!aimed || (spec !== null && spec.kind === 'creature'))) {
+      const options: PumpOptions = { blockableOnlyByGranted: clauses };
+      return {
+        ...(spec === null ? {} : { targets: [{ ...spec, helpsInCombat: true }] }),
+        effect: (c) => pump(c.state, spec === null ? [c.source] : cardTargets(c), c.source, c.controller, options),
+      };
+    }
+  }
+  const ownMeasure = new RegExp(`^((?:${selfRef(name)}) gets .+?),\\s*where X is its (power|toughness)\\.?$`, 'i').exec(clause.trim());
+  if (ownMeasure !== null && name !== '') {
+    const named = readEffectCore(`${ownMeasure[1]!}, where X is ${name}'s ${ownMeasure[2]!.toLowerCase()}`, name, where);
+    if (named !== null) return named;
+  }
   const boundTail = /^(.*\btarget\b.*\bwith (?:power|toughness|mana value) X\b.*?),\s*where X is (.+?)\.?$/i.exec(clause.trim());
   if (boundTail !== null) {
     const body = readEffect(boundTail[1]!, name, where);
@@ -34791,6 +34883,7 @@ function readEffectCore(
     ?? nextCastCopy(clause)
     ?? artifactAnimation(clause)
     ?? spellToLibrary(clause)
+    ?? permanentToLibrary(clause)
     ?? voidPlay(clause)
     ?? eachTypeLook(clause)
     // Last, and the docblock on `conjoinedEffect` is about why: a conjunction any reader above
@@ -34863,6 +34956,35 @@ function voidPlay(clause: string): ReadEffect | null {
  * leaves the stack, not countered (`putSpellIntoLibrary`), and the owner chooses top or bottom: the
  * question goes to the spell's controller, who owns it unless control of it changed.
  */
+/**
+ * "Target creature's owner puts it on their choice of the top or bottom of their library" (D1582):
+ * Run Behind, Dire Downdraft, and Aether Gust's "spell or permanent that's red or green" (joined by
+ * the same normaliser as Subtlety's, D1546). A permanent goes to its owner's library, a spell
+ * leaves the stack as Subtlety's does. The question goes to the target's controller, the owner
+ * unless control of it changed, as Subtlety's does.
+ */
+function permanentToLibrary(clause: string): ReadEffect | null {
+  const text = clause.trim().replace(/\.$/, '');
+  const read = /^(target .+?)'s owner puts it on (?:their choice of )?the top or bottom of their library$/i.exec(text)
+    ?? /^put (target .+?) on the top or bottom of its owner's library$/i.exec(text);
+  if (read === null) return null;
+  const spec = targetSpecFrom(read[1]!, false);
+  if (spec === null || !(pointsAtAPermanent(spec) || spec.kind === 'spell-or-permanent')) return null;
+  const TOP = 'Top of the library';
+  return {
+    targets: [spec],
+    decisions: [{ who: 'target-or-its-controller', prompt: 'Put it on the top or the bottom of your library?', options: [TOP, 'Bottom of the library'] }],
+    effect: (c) => {
+      const id = firstCardTarget(c);
+      if (id === null) return c.state;
+      const top = chosenOption(c, 0) === TOP;
+      if (c.state.stackObjects[id]?.kind === 'spell') return putSpellIntoLibrary(c.state, id, top ? 'top' : 'bottom');
+      if (c.state.instances[id]?.zone !== 'battlefield') return c.state;
+      return top ? putOnTopOfLibrary(c.state, id) : putOnBottomOfLibrary(c.state, id);
+    },
+  };
+}
+
 function spellToLibrary(clause: string): ReadEffect | null {
   const read = /^put (up to one )?(target .+? spell) on the top or bottom of its owner's library$/i.exec(clause.trim().replace(/\.$/, ''));
   if (read === null) return null;
@@ -35293,6 +35415,10 @@ function clausesOf(line: string): readonly string[] {
     .replace(/\bchoose an exiled card an opponent owns with an? ([a-z]+) counter on it\.\s+You may play it this turn without paying its mana cost(?=\.|$)/gi, 'you may play an exiled card an opponent owns with a $1 counter on it this turn without paying its mana cost')
     // Subtlety (D1546): the target and where its owner puts it are one clause. See `spellToLibrary`.
     .replace(/\bchoose (up to one )?(target [^.]+? spell)\.\s+Its owner puts it on the top or bottom of their library(?=\.|$)/gi, 'put $1$2 on the top or bottom of its owner\'s library')
+    // And "Its owner shuffles it into their library" (D1587, Deglamer): the reading "target …'s owner shuffles it" has.
+    .replace(/\bchoose (target [^.]+?)\.\s+Its owner shuffles it into their library(?=\.|$)/gi, '$1\'s owner shuffles it into their library')
+    // And a permanent, or a spell or permanent (D1582, Aether Gust). See `permanentToLibrary`.
+    .replace(/\bchoose (target [^.]+?)\.\s+Its owner puts it on the top or bottom of their library(?=\.|$)/gi, 'put $1 on the top or bottom of its owner\'s library')
     // Doublecast and its kin (D1530): the copy and its retarget are one clause. See `nextCastCopy`.
     .replace(/(when you cast your next instant or sorcery spell(?: with mana value \d+ or less)? this turn, copy (?:that spell|it))\.\s+You may choose new targets for the copy(?=\.|$)/gi, '$1\u0019')
     // Silas Renn and Emry (D1512): "choose target … card in your graveyard. You may cast that card this turn" is one grant.
@@ -40798,8 +40924,20 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     for mana and would not run the rest of it, so the player presses it.
   */
   const withMore = /^(add (?:((?:\{[WUBRGC]\})+)|one mana of any colou?r))\.\s+(.+)$/i.exec(manaClause);
-  if (withMore !== null && restrictedTo === null && cost.mana !== undefined && cost.loyalty === undefined) {
-    const more = composeEffects(clausesOf(withMore[3]!), name, 'battlefield');
+  /*
+    "If there are no depletion counters on ~, sacrifice it" (D1581): Hickory Woodlot and the other
+    four Mercadian depletion lands, after "{T}, Remove a depletion counter from ~: Add {G}{G}". The
+    counter comes off as the cost is paid, so this reads the count after it. A cost that takes a
+    counter off is never offered to the auto-payer (D1417), so the player presses it and the rest of
+    the ability always runs: the reason `cost.mana` is asked for below does not apply.
+  */
+  const depleted = withMore === null ? null
+    : new RegExp(`^if there are no (\\w+) counters on (?:${selfRef(name)}|it), sacrifice (?:it|${selfRef(name)})\\.?$`, 'i').exec(withMore[3]!.trim());
+  const emptied: ReadEffect | null = depleted === null || cost.removeCounter === undefined ? null : {
+    effect: (c) => ((c.state.instances[c.source]?.counters[depleted[1]!.toLowerCase()] ?? 0) === 0 ? sacrificeSelf(c) : c.state),
+  };
+  if (withMore !== null && restrictedTo === null && (cost.mana !== undefined || emptied !== null) && cost.loyalty === undefined) {
+    const more = emptied ?? composeEffects(clausesOf(withMore[3]!), name, 'battlefield');
     // `immediate` is the same clause done now, for a clause something comes after; this one is last.
     if (more !== null && Object.keys(more).every((key) => key === 'effect' || key === 'immediate') && more.effect !== undefined) {
       const fixed = withMore[2] === undefined ? null
@@ -42190,8 +42328,11 @@ function staticCondition(printed: string, name: string): NonNullable<PumpOptions
     return { kind: 'source-suspected', suspected: !negated };
   }
   if (new RegExp(`^(?:${self} is|it's) attacking$`, 'i').test(text)) return { kind: 'source-attacking' };
+  // "As long as it's attacking alone" (D1584): Dream Prowler, Errant Minion's cousins.
+  if (new RegExp(`^(?:${self} is|it's) attacking alone$`, 'i').test(text)) return { kind: 'source-attacking', alone: true };
   if (new RegExp(`^(?:${self} is|it's) equipped$`, 'i').test(text)) return { kind: 'source-equipment', atLeast: 1 };
-  if (new RegExp(`^${self} is enchanted$`, 'i').test(text)) return { kind: 'source-auras', atLeast: 1 };
+  // And "it's enchanted" (D1585, Fledgling Osprey), the spelling "it's equipped" already had.
+  if (new RegExp(`^(?:${self} is|it's) enchanted$`, 'i').test(text)) return { kind: 'source-auras', atLeast: 1 };
   if (/^you have no cards in hand$/i.test(text)) return { kind: 'controller-hand', atMost: 0 };
   // "You have exactly 13 cards in your hand" (D3001, Triskaidekaphile): both bounds at N.
   const exactHand = /^you have exactly (\S+) cards? in (?:your )?hand$/i.exec(text);

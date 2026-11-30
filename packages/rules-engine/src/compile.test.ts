@@ -35,9 +35,7 @@ for (const deck of Object.values(STARTER_DECKS)) {
 /**
  * A pool card that is **partly** read: some lines compile and at least one does not.
  *
- * Named rather than searched for, so the test below says which card it is about. Terminus prints
- * a miracle line, which this compiler reads, and "Put all creatures on the bottom of their owners'
- * libraries.", which it does not. (Not a card whose read lines are only printed keywords: that
+ * Named rather than searched for, so the test below says which card it is about. (Not a card whose read lines are only printed keywords: that
  * card's script source is `printed-only`, not `lines`.)
  *
  * **It is expected to stop being true**, and it has four times. D447 moved it off Mystic Remora,
@@ -48,10 +46,13 @@ for (const deck of Object.values(STARTER_DECKS)) {
  * with a single target" was read; D836 moved it off **Dragonsguard Elite**, when "double the number
  * of +1/+1 counters on <self>" was read, onto **Chalice of the Void**, whose "enters with X charge
  * counters" reads and whose counter trigger does not; and D1452 moved it off Chalice, when "with mana
-value equal to the number of charge counters on ~" was read, onto **Terminus**. Each time the test failed loudly, which is the right failure:
+value equal to the number of charge counters on ~" was read, onto **Terminus**; and D1588 moved it
+ * off Terminus, when "put all creatures on the bottom of their owners' libraries" was read, onto
+ * **Kalitas, Traitor of Ghet**, whose exile replacement reads and whose "Sacrifice another Vampire or
+ * Zombie" ability does not. Each time the test failed loudly, which is the right failure:
  * whoever reads the line moves this constant to another partly-read card and says so.
  */
-const PARTLY_READ_CARD = 'Terminus';
+const PARTLY_READ_CARD = 'Kalitas, Traitor of Ghet';
 
 /** A card's own printed data, as the row an importer would hand over. */
 function rowFor(name: string): CardDataRow {

@@ -1433,6 +1433,7 @@ export function endTurnCleanup(state: GameState): GameState {
     // And D564's four: who attacked, what died, what left and who gained life.
     attackedThisTurn: {},
     attackersThisTurn: [],
+    playersAttackedThisTurn: {},
     // And the combat phases begun (D885).
     combatsThisTurn: 0,
     // And which permanents were dealt damage (D759).

@@ -3221,6 +3221,11 @@ function declareAttackers(state: GameState, action: AutoAttackAction): Outcome {
         ...(state.attackedThisTurn ?? {}),
         [String(action.by)]: (state.attackedThisTurn?.[String(action.by)] ?? 0) + attacks.length,
       },
+      // And which players (D1589), for "the number of opponents you attacked this turn".
+      playersAttackedThisTurn: {
+        ...(state.playersAttackedThisTurn ?? {}),
+        [String(action.by)]: [...new Set([...(state.playersAttackedThisTurn?.[String(action.by)] ?? []), ...attacks.map((a) => a.defender)])],
+      },
       // And which creatures (D726), for "untap all creatures that attacked this turn".
       attackersThisTurn: [
         ...(state.attackersThisTurn ?? []),

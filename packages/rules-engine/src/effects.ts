@@ -1276,6 +1276,8 @@ export function spendRegeneration(state: GameState, id: string): GameState | nul
   if (inst === undefined || inst.zone !== 'battlefield') return null;
   const shields = inst.counters[REGENERATION] ?? 0;
   if (shields <= 0) return null;
+  // "Can't be regenerated this turn" (D1593): the shield stays, and does nothing.
+  if (characteristicsOf(state, inst).cantBeRegenerated === true) return null;
   const counters = { ...inst.counters };
   if (shields > 1) counters[REGENERATION] = shields - 1;
   else delete counters[REGENERATION];
@@ -3763,8 +3765,12 @@ export interface PumpOptions {
   readonly extraBlocks?: number;
   /** See `ContinuousEffect.blocksOnlyGranted` (D1559). */
   readonly blocksOnlyGranted?: readonly BlockerClause[];
+  /** See `ContinuousEffect.blockableOnlyByGranted` (D1592). */
+  readonly blockableOnlyByGranted?: readonly BlockerClause[];
   /** See `ContinuousEffect.boastsTwice` (D1563). */
   readonly boastsTwice?: boolean;
+  /** See `ContinuousEffect.cantBeRegenerated` (D1593). */
+  readonly cantBeRegenerated?: boolean;
   /** See `ContinuousEffect.activateAsHaste` (D1564). */
   readonly activateAsHaste?: boolean;
   /** See `ContinuousEffect.cantActivate` (D943). */
@@ -3917,7 +3923,9 @@ export function modsFrom(opts: PumpOptions): Omit<ContinuousEffect, 'id' | 'crea
     ...(opts.assignsByToughnessIfGreater ? { assignsByToughnessIfGreater: true } : {}),
     ...(opts.extraBlocks === undefined ? {} : { extraBlocks: opts.extraBlocks }),
     ...(opts.blocksOnlyGranted === undefined ? {} : { blocksOnlyGranted: opts.blocksOnlyGranted }),
+    ...(opts.blockableOnlyByGranted === undefined ? {} : { blockableOnlyByGranted: opts.blockableOnlyByGranted }),
     ...(opts.boastsTwice ? { boastsTwice: true } : {}),
+    ...(opts.cantBeRegenerated ? { cantBeRegenerated: true } : {}),
     ...(opts.activateAsHaste ? { activateAsHaste: true } : {}),
     ...(opts.cantActivate ? { cantActivate: true } : {}),
     ...(opts.cantActivateNonMana ? { cantActivateNonMana: true } : {}),

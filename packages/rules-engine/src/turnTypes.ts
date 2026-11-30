@@ -1650,6 +1650,14 @@ export interface AutomationState {
    * "untap all creatures that attacked this turn". Cleared with the other turn facts.
    */
   readonly attackersThisTurn?: readonly string[];
+  /**
+   * Which players each seat attacked this turn (D1589), attacking seat → defending seats in the
+   * order first attacked: "the number of opponents you attacked this turn" (battlefront, Kurn, Son
+   * of Mogh). A planeswalker's controller is the seat the attack is recorded against
+   * (`CombatAttack.defender`), so attacking a planeswalker attacks that player too. Cleared with the
+   * other turn facts.
+   */
+  readonly playersAttackedThisTurn?: Readonly<Record<string, readonly SeatIndex[]>>;
   /** How many combat phases have begun this turn (D885), for "if it's the first combat phase of the turn". */
   readonly combatsThisTurn?: number;
   /**
