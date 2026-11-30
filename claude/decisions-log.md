@@ -76238,3 +76238,152 @@ Two interactions of this stretch's readings, each played out. Both held; no engi
 The scripts, compile, pin, automation, playout and mana tests: 7793 of 7793 pass. Test typecheck clean.
 
 Coverage: 18,852 of 31,901 cards (+43 over D1565's 18,809), 42,694 of 59,872 lines (+52).
+
+## D1571 — "Target player draws a card, then discards a card"
+
+Cephalid Looter's ability, Cephalid Broker, Cephalid Coliseum, Reckless Scholar, Dack Fayden's +1.
+`clausesOf` cuts at ", then ", so the discard arrived without its subject. D794 normalised the "each
+player" form; this is the same for a target: "target player draws N. That player discards M", the
+second sentence the referent reading "that player" already has, so the targeted player chooses the
+discard.
+
+Compared before and after on the 10 legal cards that print it: 5 gained, none lost.
+
+**Tests.** 3 engine tests:
+- The fixture reads whole.
+- Aimed at the opponent: they draw and they discard; the controller does neither.
+- Aimed at yourself: your own loot.
+
+**A fault injected by hand,** caught and restored: the discard given to the ability's controller.
+
+**An old pin moved.** D497's "keeps the mana on a land whose other ability it cannot read" used
+Cephalid Coliseum, whose threshold line is this sentence; the full suite found it read. The real
+card is pinned now as read whole, and the pin's land is a probe whose second line still refuses.
+
+The scripts, compile, pin, automation, playout and mana tests: 7811 of 7811 pass. Test typecheck clean.
+
+Coverage: measured once for D1571 to D1576, one commit, under the D1576 entry.
+
+## D1572 — "{U}: ~ gains islandwalk until end of turn"
+
+Deeptread Merrow, Enslaved Scout's mountainwalk, River Merfolk, Shore Snapper, Wormwood Dryad and
+three more. "Target creature gains islandwalk" already read (D1475); the card granting it to itself
+did not, because the self reader takes keywords and landwalk is its own field.
+- **The reader** (`selfEffect`): "~ gains <land>walk until end of turn", read as
+  `PumpOptions.landwalk` for the turn.
+- **The bot is told what it grants**, as for a self-granted keyword (D1231, Mist Dragon's thousand
+  activations): `AbilityDef.selfShrink` carries the landwalk too, so a second activation is not
+  offered while one waits on the stack or once the creature has it.
+
+Compared before and after on the 28 legal cards that print a landwalk granted until end of turn:
+8 gained, none lost.
+
+**Tests.** 3 engine tests:
+- The fixture reads whole.
+- Activated: the creature has islandwalk, and an opponent with an Island cannot block it.
+- The bot does not activate it again, while one is waiting or once it has islandwalk.
+
+**Faults injected by hand:** 3, 2 caught, each restored from a snapshot.
+- The landwalk not granted: caught.
+- The bot not told what the ability grants: caught (the stack case).
+- The bot's "already has it" comparison made always true: not caught. It can only make the bot
+  more reluctant, never loop; the test does not ask whether the bot uses the ability the first
+  time. Stated.
+
+The scripts, compile, pin, automation, playout and mana tests: 7811 of 7811 pass. Test typecheck clean.
+
+Coverage: measured once for D1571 to D1576, one commit, under the D1576 entry.
+
+## D1573 — "Target player mills half their library, rounded down"
+
+Traumatize, Cut Your Losses, Kitsune's Technique's "rounded up", Fleet Swallower's and Terisian
+Mindbreaker's attack triggers (whose "defending player" is swapped for the target, D963), and
+Maddening Cacophony's kicked "each opponent mills half …".
+- **The reader** (beside the counted mill, D748): target player or opponent, or each player or
+  opponent, mills half of their library as the effect resolves, rounded down or up as printed.
+
+Compared before and after on the 8 legal cards that print it: 6 gained, none lost. Singularity
+Rupture's "any number of target players each mill half" and Lord Xander's other lines stay unread.
+
+**Tests.** 2 engine tests:
+- The fixtures read whole.
+- A library of 9: rounded down mills 4, rounded up mills 5.
+
+**Faults injected by hand:** 2, both caught, each restored from a snapshot.
+- Rounded up read as down.
+- The caster's library milled instead of the target's.
+
+The scripts, compile, pin, automation, playout and mana tests: 7811 of 7811 pass. Test typecheck clean.
+
+Coverage: measured once for D1571 to D1576, one commit, under the D1576 entry.
+
+## D1574 — "Islands don't untap during their controllers' untap steps"
+
+The untap lock (D604) as a static on everyone's permanents of a kind: Choke and Curse of Marit
+Lage ("Islands"), Back to Basics ("Nonbasic lands"), Blizzard ("Creatures with flying"), Intruder
+Alarm ("Creatures"), Arena of the Ancients ("Legendary creatures"), Wrath of Marit Lage ("Red
+creatures").
+- **The reader** (`staticLineScript`): the subject read to an existing scope and filter.
+  Creatures, lands and artifacts are the "all-" scopes; nonbasic lands is D1394's scope; a basic
+  land type is every land with that subtype; one colour is the colour scope on everyone; "legendary"
+  is the `onlyKind` filter; "with <keyword>" is the keyword filter, which is safe here because an
+  untap lock changes no keyword.
+- "With power 3 or greater" (Meekstone, Crackdown), "permanents" (Mist of Stagnation) and "snow
+  permanents" have no scope or filter yet and stay unread.
+
+Compared before and after on the 26 legal cards that print it: 7 gained, none lost.
+
+**Tests.** 4 engine tests, each through the opponent's real untap step:
+- The fixtures read whole.
+- Choke: the opponent's Island stays tapped, their Forest untaps.
+- Nonbasic lands stay tapped, basic ones untap.
+- Creatures with flying stay tapped, the others untap.
+
+**Faults injected by hand:** 3, all caught, each restored from a snapshot.
+- The land type ignored, so every land was locked.
+- Nonbasic read as every land.
+- The keyword filter dropped.
+
+The first deck for the test had no Islands to put on the battlefield.
+
+The scripts, compile, pin, automation, playout and mana tests: 7811 of 7811 pass. Test typecheck clean.
+
+Coverage: measured once for D1571 to D1576, one commit, under the D1576 entry.
+
+## D1575 — rulings across D1571 to D1574
+
+Three interactions of this stretch's readings, each played out. All held; no engine change.
+- **Choke stops the untap step only:** an "Untap target land" spell still untaps an Island (CR
+  502.3 is the step; an effect that untaps is not it).
+- **Back to Basics locks its own controller's nonbasic land too:** "their controllers' untap steps"
+  is everyone's, the enchantment's controller included.
+- **A library of one card:** "half, rounded down" mills nothing; "rounded up" mills the one card.
+
+**Tests.** 4 engine tests: the fixtures read whole, and one for each.
+
+The scripts, compile, pin, automation, playout and mana tests: 7811 of 7811 pass. Test typecheck clean.
+
+Coverage: measured once for D1571 to D1576, one commit, under the D1576 entry.
+
+## D1576 — Brainstorm on a trigger: "draw three cards, then put two cards from your hand on top"
+
+Cavalier of Gales's entry, Riverwise Augur, Gustha Ebbasdotter, Brainstone's ability. D651 read the
+sentence on a spell, whole, so the draw runs before the question (the cards put back may be ones
+just drawn). On a trigger or an ability the body reached `composeEffects` already cut at ", then",
+and the second half had no reader.
+- **`composeEffects`**: two clauses whose second is "put N cards from your hand on top of your
+  library in any order" are joined again and handed to the whole-card reader, as the wheel's two
+  halves are (D1488).
+
+Compared before and after on the 8 legal cards that print the sentence: 4 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- On entering: the top three are drawn first, then the two chosen go on top, the first picked on
+  top, and the third stays in hand.
+
+**A fault injected by hand,** caught and restored: the rejoining removed (2 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 7811 of 7811 pass. Test typecheck clean.
+
+Coverage: 18,883 of 31,901 cards (+31 over D1570's 18,852), 42,741 of 59,872 lines (+47).
