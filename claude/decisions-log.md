@@ -79648,3 +79648,71 @@ gained, none lost.
 **A fault injected by hand,** caught and restored: "five or more" read as more than five (1 test).
 
 Coverage: 19,503 of 31,901 cards (+14 over D1704's 19,489), 43,517 of 59,872 lines (+17).
+
+## D1708 — Chosen discard: "a nonbasic land card", "a Spirit or Arcane card"
+
+Encroach, Psychic Spear.
+- **`handCardTypeTest`** (D970's words for a card chosen out of a hand) reads "nonbasic land" (a
+  land without the basic supertype) and a list of subtypes joined by "or", each a creature type or
+  Arcane, any one of which will do.
+
+Compared before and after on the 159 legal cards that print "reveals their hand" or "hand and
+choose": 2 gained, none lost.
+
+**Tests.** 2 engine tests:
+- Both fixtures read whole.
+- Psychic Spear's question offers the Spirit and the Arcane spell, not the Bears; Encroach takes the
+  Gate, not the Forest (the one card that fits, so the engine takes it without asking).
+
+**Faults injected by hand,** caught and restored: a basic land accepted (1 test), and only the first
+subtype of the list accepted (1 test).
+
+## D1709 — "Target token", "target creature token", "target enchanted creature"
+
+Esika's Chariot, Rootcast Apprenticeship, Specimen Collector, Three Blind Mice, Dogged Hunter,
+Kraul Whipcracker, Hivespine Wolverine, Temmet, Conduct Electricity, Trick Shot, Ramses Overdark,
+Venomous Vines and five more.
+- **The target vocabulary** (`targetSpecFrom`, D1011's qualifiers):
+  - "token" as the noun: "target token" is a permanent that is a token, "target creature token" a
+    creature that is one, with "you control" / "an opponent controls" as before;
+  - "enchanted" as a qualifier: a creature with an Aura attached, whoever controls the Aura.
+
+Compared before and after on the 42 legal cards that print "target … token" or "target enchanted":
+17 gained, none lost.
+
+**Tests.** 4 engine tests:
+- The three fixtures read whole.
+- "Destroy target creature token": refused on a card, and destroys a token.
+- "Destroy target enchanted creature": refused on a bare creature, and destroys one wearing an Aura.
+- "Create a token that's a copy of target token you control": refused on a card; a copy of the
+  token arrives.
+
+**A pin moved** (D611's): "This spell costs {3} less to cast if it targets a creature token" was its
+example of a target phrase the reader could not say. It reads now, with the reduction aimed at the
+target; the row keeps its point with "a creature whose controller has eight or more cards in their
+graveyard", and the token form is asserted to read.
+
+**Faults injected by hand,** caught and restored: the token check dropped (2 tests), and the Aura
+check dropped (1 test).
+
+## D1710 — "Target creature that player controls" on each player's upkeep
+
+Tooth Collector, Topplegeist.
+- **"At the beginning of each player's / each opponent's upkeep (draw step, end step), … target …
+  that player controls"**: the player whose step it is, the active player, so the phrase is read as
+  "the active player controls", as D960 reads a combat-damage trigger's "that player" as the
+  defending player.
+- **The target phrase** "… the active player controls" (`parsedTargetPhrase`): the phrase without
+  the suffix, narrowed to permanents the active player controls.
+- **Left unread**: The Abyss and its Magus, whose target is chosen by "that player … of their
+  choice", a different chooser.
+
+Compared before and after on the 4 legal cards that print it: 2 gained, none lost.
+
+**Tests.** 1 engine test: the fixture reads whole; on the opponent's upkeep the only legal target is
+the opponent's creature (so the engine aims it without asking), which is tapped, and its
+controller's own creature is not.
+
+**A fault injected by hand,** caught and restored: any player's creature allowed (1 test).
+
+Coverage: 19,527 of 31,901 cards (+24 over D1707's 19,503), 43,555 of 59,872 lines (+38).
