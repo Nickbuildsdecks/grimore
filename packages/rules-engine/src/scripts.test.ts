@@ -46893,11 +46893,11 @@ describe('"that creature" on the other side of a block, by the borrow (D1282)', 
     return { s, a, b };
   };
 
-  it('reads both; "that creature" after an enters or an attack prologue is still not claimed', () => {
+  it('reads both; "that creature" after an attack prologue is still not claimed', () => {
     expect(deck.unknown).toEqual([]);
     for (const r of [OGRE, CHAMP]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
-    const entered = compileCard(C('Test Odd', 'Whenever a creature you control enters, Test Odd deals 1 damage to that creature.', '1', '1') as never);
-    expect(entered.ok && entered.unread.length).toBe(1);
+    // "Whenever a creature you control enters, ~ deals 1 damage to that creature" was a row here until
+    // D1657 read "that creature" there as the creature that entered.
     // An attack carries no other creature, so "that creature" there names nothing and stays unread.
     const attacking = compileCard(C('Test Odder', 'Whenever Test Odder attacks, that creature gains flying until end of turn.', '1', '1') as never);
     expect(attacking.ok && attacking.unread.length).toBe(1);
@@ -65608,6 +65608,227 @@ describe('"for each Swamp your opponents control" and "for each land your oppone
     const giant = characteristicsOf(s, s.instances[find(s, 0, 'battlefield', 'Test Giant')]!);
     expect([knight.power, knight.toughness]).toEqual([4, 4]);
     expect([giant.power, giant.toughness]).toEqual([4, 1]);
+  });
+});
+
+describe('"loses life equal to the number of …" (D1654)', () => {
+  const SHAMAN = { name: 'Test Shaman', type_line: 'Creature — Elf Shaman', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', power: '3', toughness: '2', oracle_text: 'When Test Shaman enters, target opponent loses life equal to the number of Elves you control.' };
+  const ELF = { name: 'Test Elf', type_line: 'Creature — Elf', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '1', toughness: '1', oracle_text: '' };
+  const ROWS = [SHAMAN, ELF];
+  const deck = customDeck({ id: 'd1654', name: 'Shaman', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 54 }], data: ROWS as never[] });
+
+  it('reads whole, and leaves a count of the losing player\'s own unread', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(SHAMAN as never)).toMatchObject({ ok: true, unread: [] });
+    const theirs = compileCard({ ...SHAMAN, name: 'Test Theirs', oracle_text: 'When Test Theirs enters, each opponent loses life equal to the number of cards in their graveyard.' } as never);
+    expect(theirs.ok && theirs.unread.length).toBe(1);
+  });
+
+  it('with two Elves already out the opponent loses 3, the Shaman being an Elf too', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1654', 1: 'd1654' }, deckSpecs: { d1654: deck.deck }, hands: { 0: ['Test Shaman'] }, battlefield: { 0: ['Test Elf', 'Test Elf'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const life = s.seats[1]!.life;
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Shaman') } as Action)), 20);
+    s = drain(s, 20);
+    expect(s.seats[1]!.life).toBe(life - 3);
+    expect(s.seats[0]!.life).toBe(20);
+  });
+
+  it('reads the mill and the counters the same way, and the mill counts as it resolves', () => {
+    const GROVE = { ...ELF, name: 'Test Grove', oracle_text: 'When Test Grove enters, put a number of +1/+1 counters on target creature equal to the number of Elves you control.' };
+    const SILT = { ...ELF, name: 'Test Silt', oracle_text: 'When Test Silt enters, target opponent mills cards equal to the number of Elves you control.' };
+    for (const r of [GROVE, SILT]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const rows = [GROVE, SILT, ELF];
+    const two = customDeck({ id: 'd1654b', name: 'Grove', entries: [...rows.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 51 }], data: rows as never[] });
+    expect(two.unknown).toEqual([]);
+    let s = advanceTo(arena({ decks: { 0: 'd1654b', 1: 'd1654b' }, deckSpecs: { d1654b: two.deck }, hands: { 0: ['Test Silt'] }, battlefield: { 0: ['Test Elf', 'Test Elf'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const library = (s.zones[zoneKey(1 as SeatIndex, 'library')] ?? []).length;
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Silt') } as Action)), 20);
+    s = drain(s, 20);
+    expect(library - (s.zones[zoneKey(1 as SeatIndex, 'library')] ?? []).length).toBe(3);
+  });
+});
+
+describe('"Vehicles you control have flying" (D1655)', () => {
+  const ADMIRAL = { name: 'Test Admiral', type_line: 'Creature — Human Pilot', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: '2', toughness: '2', oracle_text: 'Vehicles you control get +1/+1 and have flying.' };
+  const CART = { name: 'Test Cart', type_line: 'Artifact — Vehicle', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', power: '3', toughness: '3', oracle_text: 'Crew 1' };
+  const GOLEM = { name: 'Test Golem', type_line: 'Artifact Creature — Golem', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', power: '2', toughness: '2', oracle_text: '' };
+  const ROWS = [ADMIRAL, CART, GOLEM];
+  const deck = customDeck({ id: 'd1655', name: 'Admiral', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 51 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ADMIRAL as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Vehicle is 4/4 with flying, and the Golem and the opponent\'s Vehicle are not', () => {
+    const s = advanceTo(arena({ decks: { 0: 'd1655', 1: 'd1655' }, deckSpecs: { d1655: deck.deck }, battlefield: { 0: ['Test Admiral', 'Test Cart', 'Test Golem'], 1: ['Test Cart'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const ch = (seat: 0 | 1, name: string) => characteristicsOf(s, s.instances[find(s, seat, 'battlefield', name)]!);
+    expect([ch(0, 'Test Cart').power, ch(0, 'Test Cart').toughness, ch(0, 'Test Cart').keywords.has('flying')]).toEqual([4, 4, true]);
+    expect([ch(0, 'Test Golem').power, ch(0, 'Test Golem').keywords.has('flying')]).toEqual([2, false]);
+    expect([ch(1, 'Test Cart').power, ch(1, 'Test Cart').keywords.has('flying')]).toEqual([3, false]);
+  });
+});
+
+describe('"Enchanted creature gets +2/+2 and can\'t attack" (D1656)', () => {
+  const CAGEMAIL = { name: 'Test Cagemail', type_line: 'Enchantment — Aura', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: "Enchant creature\nEnchanted creature gets +2/+2 and can't attack." };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: '', power: '2', toughness: '2' };
+  const ROWS = [CAGEMAIL, BEAR];
+  const deck = customDeck({ id: 'd1656', name: 'Cagemail', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 54 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(CAGEMAIL as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the enchanted Bear is 4/4 and may not attack', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1656', 1: 'd1656' }, deckSpecs: { d1656: deck.deck }, hands: { 0: ['Test Cagemail'] }, battlefield: { 0: ['Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Cagemail'), targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    const ch = characteristicsOf(s, s.instances[bear]!);
+    expect([ch.power, ch.toughness, ch.cantAttack, ch.cantBlock]).toEqual([4, 4, true, false]);
+  });
+});
+
+describe('"Whenever a creature enters, ~ deals 2 damage to it" (D1657)', () => {
+  const FLASH = { name: 'Test Flash', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: 'Whenever a creature enters, Test Flash deals 2 damage to it.' };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: '', power: '2', toughness: '2' };
+  const OX = { name: 'Test Ox', type_line: 'Creature — Ox', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: '', power: '1', toughness: '4' };
+  const ROWS = [FLASH, BEAR, OX];
+  const deck = customDeck({ id: 'd1657', name: 'Flash', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 51 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(FLASH as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the entering Bear dies, the entering Ox keeps 2 damage, and the Flash is untouched', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1657', 1: 'd1657' }, deckSpecs: { d1657: deck.deck }, hands: { 0: ['Test Bear', 'Test Ox'] }, battlefield: { 0: ['Test Flash'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const bear = find(s, 0, 'hand', 'Test Bear');
+    const ox = find(s, 0, 'hand', 'Test Ox');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: bear } as Action)), 20);
+    s = drain(s, 20);
+    expect(s.instances[bear]!.zone).toBe('graveyard');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: ox } as Action)), 20);
+    s = drain(s, 20);
+    expect(s.instances[ox]!.zone).toBe('battlefield');
+    expect(s.instances[ox]!.damage).toBe(2);
+  });
+});
+
+describe('"Return target creature you control and target creature you don\'t control to their owners\' hands" (D1658)', () => {
+  const PEEL = { name: 'Test Peel', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: "Return target creature you control and target creature you don't control to their owners' hands." };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: '', power: '2', toughness: '2' };
+  const ROWS = [PEEL, BEAR];
+  const deck = customDeck({ id: 'd1658', name: 'Peel', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 54 }], data: ROWS as never[] });
+  const table = () => advanceTo(arena({ decks: { 0: 'd1658', 1: 'd1658' }, deckSpecs: { d1658: deck.deck }, hands: { 0: ['Test Peel'] }, battlefield: { 0: ['Test Bear'], 1: ['Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+
+  it('reads whole, with two targets', () => {
+    expect(deck.unknown).toEqual([]);
+    const read = compileCard(PEEL as never);
+    expect(read).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('returns both Bears to their owners\' hands, and the mine-and-theirs order is enforced', () => {
+    let s = table();
+    const mine = find(s, 0, 'battlefield', 'Test Bear');
+    const theirs = find(s, 1, 'battlefield', 'Test Bear');
+    const peel = find(s, 0, 'hand', 'Test Peel');
+    expect(refusal(s, { type: 'auto:cast', by: 0, card: peel, targets: [{ kind: 'card', id: theirs }, { kind: 'card', id: mine }] } as Action)).not.toBeNull();
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: peel, targets: [{ kind: 'card', id: mine }, { kind: 'card', id: theirs }] } as Action)), 20);
+    expect([s.instances[mine]!.zone, s.instances[mine]!.zoneSeat]).toEqual(['hand', 0]);
+    expect([s.instances[theirs]!.zone, s.instances[theirs]!.zoneSeat]).toEqual(['hand', 1]);
+  });
+
+  it('with one target gone in response, the other is still returned', () => {
+    let s = table();
+    const mine = find(s, 0, 'battlefield', 'Test Bear');
+    const theirs = find(s, 1, 'battlefield', 'Test Bear');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Peel'), targets: [{ kind: 'card', id: mine }, { kind: 'card', id: theirs }] } as Action);
+    s = apply(s, { type: 'card:move', by: 1, card: theirs, toZone: 'graveyard' });
+    s = drain(passBoth(s), 20);
+    expect(s.instances[mine]!.zone).toBe('hand');
+    expect(s.instances[theirs]!.zone).toBe('graveyard');
+  });
+});
+
+describe('Donate: "Target player gains control of target permanent you control" (D1659)', () => {
+  const DONATE = { name: 'Test Donate', type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: 'Target player gains control of target permanent you control.' };
+  const AGENT = { name: 'Test Agent', type_line: 'Creature — Phyrexian Minion', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', power: '3', toughness: '3', oracle_text: 'When Test Agent enters, target opponent gains control of it.' };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: '', power: '2', toughness: '2' };
+  const ROWS = [DONATE, AGENT, BEAR];
+  const deck = customDeck({ id: 'd1659', name: 'Donate', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 51 }], data: ROWS as never[] });
+  const table = () => advanceTo(arena({ decks: { 0: 'd1659', 1: 'd1659' }, deckSpecs: { d1659: deck.deck }, hands: { 0: ['Test Donate', 'Test Agent'] }, battlefield: { 0: ['Test Bear'], 1: ['Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [DONATE, AGENT]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Donate gives the caster\'s Bear to the opponent, and may not be aimed at the opponent\'s', () => {
+    let s = table();
+    const mine = find(s, 0, 'battlefield', 'Test Bear');
+    const theirs = find(s, 1, 'battlefield', 'Test Bear');
+    const donate = find(s, 0, 'hand', 'Test Donate');
+    expect(refusal(s, { type: 'auto:cast', by: 0, card: donate, targets: [{ kind: 'player', seat: 1 }, { kind: 'card', id: theirs }] } as Action)).not.toBeNull();
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: donate, targets: [{ kind: 'player', seat: 1 }, { kind: 'card', id: mine }] } as Action)), 20);
+    expect([s.instances[mine]!.zone, s.instances[mine]!.zoneSeat]).toEqual(['battlefield', 1]);
+  });
+
+  it('the Agent goes to the opponent as it enters', () => {
+    let s = table();
+    const agent = find(s, 0, 'hand', 'Test Agent');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: agent } as Action)), 20);
+    s = drain(s, 20);
+    expect([s.instances[agent]!.zone, s.instances[agent]!.zoneSeat]).toEqual(['battlefield', 1]);
+  });
+});
+
+describe('"Whenever ~ becomes blocked by a white creature, destroy that creature" (D1660)', () => {
+  const SLAYER = { name: 'Test Slayer', type_line: 'Creature — Minion', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', power: '2', toughness: '2', oracle_text: "Flying\nWhenever Test Slayer becomes blocked by a white creature, destroy that creature. It can't be regenerated." };
+  const KNIGHT = { name: 'Test Knight', type_line: 'Creature — Knight', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: '1', toughness: '5', oracle_text: 'Reach' };
+  const ARCHER = { name: 'Test Archer', type_line: 'Creature — Elf', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '1', toughness: '5', oracle_text: 'Reach' };
+  const ROWS = [SLAYER, KNIGHT, ARCHER];
+  const deck = customDeck({ id: 'd1660', name: 'Slayer', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 51 }], data: ROWS as never[] });
+  const blockedBy = (blocker: string) => {
+    let s = arena({ decks: { 0: 'd1660', 1: 'd1660' }, deckSpecs: { d1660: deck.deck }, battlefield: { 0: ['Test Slayer'], 1: [blocker, blocker] }, turn: 3, firstSeat: 0 });
+    s = { ...s, instances: Object.fromEntries(Object.entries(s.instances).map(([id, inst]) => [id, { ...inst, enteredTurn: 0, summoningSick: false }])) as never };
+    s = advanceTo(s, 'declare-attackers');
+    const slayer = find(s, 0, 'battlefield', 'Test Slayer');
+    s = passBoth(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: slayer, defender: 1 }] } as Action));
+    const id = find(s, 1, 'battlefield', blocker);
+    s = drain(passBoth(apply(s, { type: 'auto:block', by: 1, blocks: [{ blocker: id, attacker: slayer }] } as Action)), 20);
+    return { s, id };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(SLAYER as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a white blocker is destroyed; a green one is not', () => {
+    const white = blockedBy('Test Knight');
+    expect(white.s.instances[white.id]!.zone).toBe('graveyard');
+    const green = blockedBy('Test Archer');
+    expect(green.s.instances[green.id]!.zone).toBe('battlefield');
+  });
+
+  it('"blocks or becomes blocked by a white creature": the Hounds blocking a white attacker gain first strike, a green one not', () => {
+    const HOUNDS = { name: 'Test Hounds', type_line: 'Creature — Dog', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', power: '2', toughness: '2', oracle_text: 'Whenever Test Hounds blocks or becomes blocked by a white creature, Test Hounds gains first strike until end of turn.' };
+    expect(compileCard(HOUNDS as never)).toMatchObject({ ok: true, unread: [] });
+    const rows = [HOUNDS, KNIGHT, ARCHER];
+    const two = customDeck({ id: 'd1660b', name: 'Hounds', entries: [...rows.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 51 }], data: rows as never[] });
+    const blocks = (attacker: string) => {
+      let s = arena({ decks: { 0: 'd1660b', 1: 'd1660b' }, deckSpecs: { d1660b: two.deck }, battlefield: { 0: [attacker], 1: ['Test Hounds', 'Test Hounds'] }, turn: 3, firstSeat: 0 });
+      s = { ...s, instances: Object.fromEntries(Object.entries(s.instances).map(([id, inst]) => [id, { ...inst, enteredTurn: 0, summoningSick: false }])) as never };
+      s = advanceTo(s, 'declare-attackers');
+      const att = find(s, 0, 'battlefield', attacker);
+      s = passBoth(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: att, defender: 1 }] } as Action));
+      const hounds = find(s, 1, 'battlefield', 'Test Hounds');
+      s = drain(passBoth(apply(s, { type: 'auto:block', by: 1, blocks: [{ blocker: hounds, attacker: att }] } as Action)), 20);
+      return characteristicsOf(s, s.instances[hounds]!).keywords.has('first strike');
+    };
+    expect(blocks('Test Knight')).toBe(true);
+    expect(blocks('Test Archer')).toBe(false);
   });
 });
 

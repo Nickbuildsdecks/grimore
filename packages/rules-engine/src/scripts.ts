@@ -18531,7 +18531,8 @@ function selfEffect(
     "Target opponent gains control of ~" (D1217): Jinxed Idol, Witch Engine, Humble Defector. For
     good: the card moves to that player's battlefield, as an exchange or a donation does.
   */
-  const donated = new RegExp(`^(target opponent|target player) gains control of (?:${self}|this (?:artifact|creature|enchantment|permanent))$`, 'i').exec(text);
+  // And "it" for the card itself on its own trigger (D1659): Sleeper Agent, Akroan Horse.
+  const donated = new RegExp(`^(target opponent|target player) gains control of (?:${self}|it|this (?:artifact|creature|enchantment|permanent))$`, 'i').exec(text);
   if (donated !== null) {
     const spec = targetSpecFrom(donated[1]!, false);
     if (spec !== null) {
@@ -18546,12 +18547,34 @@ function selfEffect(
   }
 
   /*
+    Donate (D1659): "Target player gains control of target permanent you control" (Donate, Harmless
+    Offering's "target opponent"). The permanent moves to that player for good, if it is still the
+    caster's as the spell resolves; aimed at the caster, nothing changes.
+  */
+  const donates = /^(target opponent|target player) gains control of (target [^.]+? you control)$/i.exec(text);
+  if (donates !== null) {
+    const who = targetSpecFrom(donates[1]!, false);
+    const what = targetSpecFrom(donates[2]!, false);
+    if (who !== null && what !== null && pointsAtAPermanent(what) && targetCount(what) === 1 && what.optional !== true) {
+      return {
+        targets: [who, what],
+        effect: (c) => {
+          const seat = firstPlayerTarget(c);
+          const id = firstCardTarget(c);
+          if (seat === null || id === null || seat === c.controller) return c.state;
+          const inst = c.state.instances[id];
+          return inst === undefined || inst.zone !== 'battlefield' || inst.zoneSeat !== c.controller ? c.state : gainControl(c.state, id, seat);
+        },
+      };
+    }
+  }
+  /*
     "An opponent gains control of ~" (D1532): Wishclaw Talisman, the staple, after its search. Not a
     target: the opponent is the next one in turn order, as tribute's is (D1374). In a duel that is
     the only one; in a pod the choice of which is not offered. A question here would follow the
     search's, and a composition refuses an answer read after a question it cannot count.
   */
-  const toAnOpponent = new RegExp(`^an opponent gains control of (?:${self}|this (?:artifact|creature|enchantment|permanent))$`, 'i').exec(text);
+  const toAnOpponent = new RegExp(`^an opponent gains control of (?:${self}|it|this (?:artifact|creature|enchantment|permanent))$`, 'i').exec(text);
   if (toAnOpponent !== null) {
     return {
       effect: (c) => {
@@ -19238,10 +19261,6 @@ function attachmentBonus(
   if (/^can't attack or block$/i.test(tail)) {
     return { bonus: { cantAttack: true, cantBlock: true }, harmful: true };
   }
-  // "Enchanted creature can't attack." (D1650): Cessation, Hobble, Kirtar's Desire, Weight of Conscience.
-  if (/^can't attack$/i.test(tail)) {
-    return { bonus: { cantAttack: true }, harmful: true };
-  }
   /*
     "Enchanted creature doesn't untap during its controller's untap step" (D589) — Apathy's and
     Claustrophobia's line, and "Equipped creature …" on an Equipment. Harmful, so the computer
@@ -19422,6 +19441,8 @@ function attachmentBonus(
 export function attachmentRider(text: string): { bonus: PumpOptions; harmful: boolean } | null {
   const rider = text.trim().replace(/\.$/, '');
   if (/^can't block$/i.test(rider)) return { bonus: { cantBlock: true }, harmful: true };
+  // "Enchanted creature can't attack." (D1650): Cessation, Hobble, Kirtar's Desire; and after a size.
+  if (/^can't attack$/i.test(rider)) return { bonus: { cantAttack: true }, harmful: true };
   if (/^attacks each combat if able$/i.test(rider)) return { bonus: { mustAttack: true }, harmful: true };
   // The blocking requirements (D913): one hands a creature to the attacker, one draws every blocker.
   if (/^blocks each combat if able$/i.test(rider)) return { bonus: { mustBlock: true }, harmful: true };
@@ -25568,6 +25589,20 @@ function eventRelativeEffect(
     with the active seat (`c.actor`, absent when it is the controller's own turn), and the mana goes
     to that player's pool, which empties as the phase ends.
   */
+  /*
+    "Whenever a creature enters, ~ deals 2 damage to it" (D1657): Aether Flash, Marauding Raptor's
+    first sentence. "It" and "that creature" are the creature that entered, dealt the damage as the
+    trigger resolves if it is still on the battlefield.
+  */
+  const toEntering = new RegExp(`^(?:${self}|this (?:creature|enchantment|artifact|permanent)) deals (\\d+) damage to (?:it|that creature)$`, 'i').exec(text);
+  if (toEntering !== null && events.length > 0 && events.every((one) => one.kind === 'etb'
+    && ((one as { readonly who?: string }).who ?? 'self') !== 'self')) {
+    const amount = Number(toEntering[1]);
+    return {
+      effect: (c) => (c.subject === undefined || c.state.instances[c.subject]?.zone !== 'battlefield' ? c.state
+        : dealDamage(c.state, { kind: 'card', id: c.subject }, amount, { controller: c.controller, source: c.source })),
+    };
+  }
   const theyAdd = /^that player adds ((?:\{[WUBRGC]\})+)$/i.exec(text);
   if (theyAdd !== null && events.length > 0 && events.every((one) => one.kind === 'step')) {
     const symbols = [...theyAdd[1]!.toUpperCase().matchAll(/\{([WUBRGC])\}/g)].map((m) => m[1]!);
@@ -27102,6 +27137,33 @@ function triggerFromLine(line: string, name: string): Partial<CardScript> | null
         : (state, id, controller, source) => spec.filter === undefined || spec.filter(state, { kind: 'card', id }, controller, source);
     if (fits === null) return null;
     return { triggers: basiliskTriggers(words, fits) };
+  }
+  /*
+    "Whenever ~ becomes blocked by a green creature, destroy that creature" (D1660): Phyrexian Reaper,
+    Phyrexian Slayer, Ogre Leadfoot's "an artifact creature", Tel-Jilad Wolf. The unfiltered line's
+    trigger, once per blocker, with the blocker's colour or type asked as it triggers and again as it
+    resolves (an intervening condition, CR 603.4).
+  */
+  const blockedBy = new RegExp(`^(Whenever (?:${selfRef(name)}) (?:blocks or )?becomes blocked by) an? (white|blue|black|red|green|artifact) creature, (.+)$`, 'i')
+    .exec(withoutAbilityWord(plain(line).trim()));
+  if (blockedBy !== null) {
+    const read = triggerFromLine(`${blockedBy[1]!} a creature, ${blockedBy[3]!}`, name);
+    const inners = read !== null && Object.keys(read).length === 1 ? read.triggers ?? [] : [];
+    if (inners.length === 0) return null;
+    const word = blockedBy[2]!.toLowerCase();
+    const colour = COLOUR_WORDS[word];
+    const fits: NonNullable<TriggerDef['condition']> = (c) => {
+      const blocker = c.blocked === undefined ? undefined : c.state.instances[c.blocked];
+      if (blocker === undefined) return false;
+      const ch = characteristicsOf(c.state, blocker);
+      return colour !== undefined ? ch.colors.includes(colour) : hasType(ch.typeLine, word);
+    };
+    return {
+      triggers: inners.map((inner) => {
+        const own = inner.condition;
+        return { ...inner, condition: own === undefined ? fits : (c: Parameters<typeof fits>[0]) => fits(c) && own(c) };
+      }),
+    };
   }
   // And prowl's and freerunning's (D935), on the same marker: Earwig Squad.
   const surgeIf = new RegExp(`^(When (?:${selfRef(name)}) enters), if its (surge|prowl|freerunning) cost was paid, (.+)$`, 'i')
@@ -33888,6 +33950,24 @@ function readEffectCore(
       }
     }
   }
+  /*
+    Two targets returned together (D1658): "Return target creature and target land to their owners'
+    hands" (Churning Eddy), "… target permanent you control and target permanent you don't control …"
+    (Aether Tradewinds, Peel from Reality, Rite of Undoing). Each one that is still a legal target is
+    returned as the spell resolves (CR 608.2b); one gone does not stop the other.
+  */
+  const bounceTwo = /^return (target .+?) and (target .+?) to their owners['’] hands$/i.exec(clause.trim().replace(/\.$/, ''));
+  if (bounceTwo !== null) {
+    const first = targetSpecFrom(bounceTwo[1]!, false);
+    const second = targetSpecFrom(bounceTwo[2]!, false);
+    if (first !== null && second !== null && pointsAtAPermanent(first) && pointsAtAPermanent(second)
+      && targetCount(first) === 1 && targetCount(second) === 1 && first.optional !== true && second.optional !== true) {
+      return {
+        targets: [first, second],
+        effect: (c) => moveToHand(c.state, c.targets.flatMap((t) => (t.kind === 'card' && c.state.instances[t.id]?.zone === 'battlefield' ? [t.id] : []))),
+      };
+    }
+  }
   const takes = /^gain control of (target .+)$/i.exec(clause.trim());
   if (takes !== null && !/\b(?:until end of turn|for as long as)\b/i.test(takes[1]!)) {
     const spec = targetSpecFrom(takes[1]!, false);
@@ -35765,6 +35845,19 @@ function clausesOf(line: string): readonly string[] {
     .replace(/\bchoose an exiled card an opponent owns with an? ([a-z]+) counter on it\.\s+You may play it this turn without paying its mana cost(?=\.|$)/gi, 'you may play an exiled card an opponent owns with a $1 counter on it this turn without paying its mana cost')
     // Subtlety (D1546): the target and where its owner puts it are one clause. See `spellToLibrary`.
     .replace(/\bchoose (up to one )?(target [^.]+? spell)\.\s+Its owner puts it on the top or bottom of their library(?=\.|$)/gi, 'put $1$2 on the top or bottom of its owner\'s library')
+    /*
+      "That player loses life equal to the number of creature cards in your graveyard" (D1654,
+      Graveblade Marauder, Black Widow, Deny the Witch): the "loses X life, where X is the number of …"
+      every count reader already takes. Not where the count is the losing player's own ("their
+      graveyard", "they control"), which a single X cannot say for each of several players.
+    */
+    .replace(/\b(loses?) life equal to (the number of [^.]+?)(?=\.|$)/gi, (whole, verb: string, count: string) =>
+      (/\b(?:their|they|them)\b/i.test(count) ? whole : `${verb} X life, where X is ${count}`))
+    // And "mills cards equal to …" and "put a number of +1/+1 counters on … equal to …", the same way.
+    .replace(/\b(mills?) cards equal to (the number of [^.]+?)(?=\.|$)/gi, (whole, verb: string, count: string) =>
+      (/\b(?:their|they|them)\b/i.test(count) ? whole : `${verb} X cards, where X is ${count}`))
+    .replace(/\bput a number of ([^.]+? counters) on ([^.]+?) equal to (the number of [^.]+?)(?=\.|$)/gi, (whole, kind: string, on: string, count: string) =>
+      (/\b(?:their|they|them)\b/i.test(count) ? whole : `put X ${kind} on ${on}, where X is ${count}`))
     // "They each get +2/+2" (D1625, Join Forces, Fancy Footwork, Synchronized Strike) and Hope and Glory's
     // "Each of them gets": D1223's plural referent "They get", after a clause aiming at target creatures.
     .replace(/(\btarget creatures\b[^.]*\.\s+)(?:They each get|Each of them gets)\b/g, '$1They get')
@@ -43817,6 +43910,26 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
       : other ? null : 'controller-lands' as const;
     if (scope !== null && keywords !== null && keywords.length > 0 && keywords.every((word) => word === 'indestructible' || word === 'hexproof' || word === 'shroud')) {
       return { statics: [{ scope, effect: { keywords } }] };
+    }
+  }
+  /*
+    "Vehicles you control have flying" (D1655): Aeronaut Admiral, Mu Yanling, Fearless Swashbuckler's
+    haste, Balthier and Fran's "get +1/+1 and have vigilance and reach". The controller's artifacts
+    with the Vehicle subtype, the predicate read as threshold's is; what it gives matters while the
+    Vehicle is a creature, which is when it is crewed.
+  */
+  const vehicles = /^(other )?vehicles you control (have|get) (.+?)\.?$/i.exec(plain(line).trim());
+  if (vehicles !== null) {
+    const predicate = `${vehicles[2]!.toLowerCase() === 'get' ? 'gets' : 'has'} ${vehicles[3]!}`
+      .replace(/\band have\b/gi, 'and has');
+    const effect = thresholdPredicate(predicate);
+    if (effect !== null) {
+      return {
+        statics: [{
+          scope: vehicles[1] === undefined ? 'artifacts-you-control' as const : 'other-artifacts-you-control' as const,
+          effect: { ...effect, onlySubtypes: ['Vehicle'] },
+        }],
+      };
     }
   }
   // Casting limits (D788): see `CardScript.castLimits`.

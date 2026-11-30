@@ -2551,6 +2551,10 @@ function fireTrigger(
     ...((event.kind === 'attacks' || event.kind === 'attacks-unblocked' || event.kind === 'blocked-creature'
       || event.kind === 'becomes-blocked') && event.attacked !== undefined
       ? { attacked: event.attacked } : {}),
+    // And the other creature of a block (D1660), which the second ask reads off the stack object:
+    // "becomes blocked by a white creature" is a condition on it.
+    ...((event.kind === 'blocks' || event.kind === 'becomes-blocked') && event.blocked !== undefined
+      ? { blocked: event.blocked } : {}),
     /*
       And what the subject had on it, which the second ask has always had for the same reason.
 

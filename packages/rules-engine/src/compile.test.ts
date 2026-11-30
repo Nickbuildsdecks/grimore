@@ -10177,7 +10177,8 @@ describe('the block trigger, read off the prologue', () => {
     // A filter on the other creature, which no field on either event asks.
     ['Whenever Blocking Thing blocks or becomes blocked by a non-Wall creature',
       'Thicket Basilisk’s filter on the other creature'],
-    ['Whenever Blocking Thing becomes blocked by a green creature', 'a colour filter on the other'],
+    // "Becomes blocked by a green creature" was a row here, "a colour filter on the other", until
+    // D1660 read the colour as a condition on the blocker.
     ['Whenever Blocking Thing becomes blocked by two or more creatures',
       'a count of blockers, which is a different question again'],
     ['Whenever Blocking Thing blocks a Wall', 'a subtype in place of "a creature"'],
@@ -10198,7 +10199,11 @@ describe('the block trigger, read off the prologue', () => {
       different creature and a different field — so the gate refuses rather than reading the wrong
       one (D475's rule, applied to a creature instead of a player).
     */
-    ['Whenever a creature you control enters, Blocking Thing deals 1 damage to that creature'],
+    /*
+      "Whenever a creature you control enters, Blocking Thing deals 1 damage to that creature" was the
+      first row until D1657 read "that creature" under an entering prologue as the creature that
+      entered, which is the meaning this note gives it (Aether Flash, Marauding Raptor).
+    */
     /*
       "Whenever a creature you control dies, put a -1/-1 counter on that creature" was the second
       row until D1270. It reads now, as the +1/+1 and stun versions already did: "that creature" is
