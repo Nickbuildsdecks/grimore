@@ -1938,6 +1938,12 @@ export interface ContinuousEffect {
    */
   readonly mustAttackAnotherPlayer?: boolean;
   /**
+   * "Can't attack you or planeswalkers you control" (D1537), "you" being this effect's controller:
+   * the Vow cycle, Gift of Doom's kin. The creature may attack anybody else. See
+   * `Characteristics.cantAttackSeats`.
+   */
+  readonly cantAttackController?: boolean;
+  /**
    * Protection from each of these colours (CR 702.16).
    *
    * One flag for four rules, which is what makes protection the awkward keyword it is: a creature
@@ -2746,6 +2752,11 @@ export interface Characteristics {
    * of them did it. `attackAimIssue` is the only thing that should read it.
    */
   readonly goadedBy: readonly SeatIndex[];
+  /**
+   * The seats this creature can't attack, nor their planeswalkers (D1537): the controllers of every
+   * `cantAttackController` effect on it. Read by `attackAimIssue`, beside `goadedBy`.
+   */
+  readonly cantAttackSeats: readonly SeatIndex[];
 }
 
 /** Shared empties, so the common case allocates nothing at all. */
@@ -3881,6 +3892,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
     allocating nothing is simpler than allocating something, not because a number says so.
   */
   let goadedBy: SeatIndex[] | null = null;
+  let cantAttackSeats: SeatIndex[] | null = null;
   /*
     Printed protection, seeded exactly as printed landwalk is above and for the same reason: it is a
     *base* characteristic, so it starts here and is cleared by "loses all abilities" in the loop
@@ -3936,6 +3948,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
       landwalk = null;
       evadesWhileDefender = [];
       goadedBy = null;
+      cantAttackSeats = null;
       protectionFrom = null;
       protectionQualities = NO_SUBTYPES;
       toxic = 0;
@@ -4003,6 +4016,10 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
     if (effect.mustAttackAnotherPlayer) {
       goadedBy ??= [];
       if (!goadedBy.includes(effect.controller)) goadedBy.push(effect.controller);
+    }
+    if (effect.cantAttackController) {
+      cantAttackSeats ??= [];
+      if (!cantAttackSeats.includes(effect.controller)) cantAttackSeats.push(effect.controller);
     }
     // D1190: the source's chosen colour, as if printed in `protectionFrom`.
     const chosenColour = effect.protectionFromChosen === true
@@ -4098,6 +4115,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
     landwalk: landwalk ?? NO_SUBTYPES,
     evadesWhileDefender,
     goadedBy: goadedBy ?? NO_SEATS,
+    cantAttackSeats: cantAttackSeats ?? NO_SEATS,
     protectionFrom: protectionFrom ?? NO_COLORS,
     protectionQualities,
     ...(spares.length === 0 ? {} : { protectionSpares: spares, protectionUnspared: unspared }),

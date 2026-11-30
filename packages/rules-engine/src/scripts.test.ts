@@ -61054,6 +61054,280 @@ describe('rulings across D1530 to D1534', () => {
   });
 });
 
+describe('an attachment\'s three predicates in a list, and "is a Demon in addition to its other types" (D1536)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: text, ...extra });
+  const aura = (name: string, text: string) => row(name, 'Enchantment — Aura', `Enchant creature\n${text}`);
+  const DEMON = aura('Test Demon', 'Enchanted creature gets +2/+2, has flying, and is a Demon in addition to its other types.');
+  const KNIGHT = aura('Test Knight', 'Enchanted creature gets +2/+2, has first strike and vigilance, and is a legendary Soldier in addition to its other types.');
+  const BLESSING = aura('Test Blessing', 'Enchanted creature gets +2/+2, has vigilance, and can block an additional creature each combat.');
+  const BLOODLUST = aura('Test Bloodlust', 'Enchanted creature gets +2/+1, has haste, and attacks each combat if able.');
+  const GOAD = aura('Test Goad', 'Enchanted creature gets +1/+1, has deathtouch, and is goaded.');
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [DEMON, KNIGHT, BLESSING, BLOODLUST, GOAD, BEAR];
+  const deck = customDeck({ id: 'd1536', name: 'Auras', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Swamp', count: 48 }], data: ROWS as never[] });
+  /** The Bear with `name` on it, and what it is now. */
+  const wearing = (name: string) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1536', 1: 'd1536' }, deckSpecs: { d1536: deck.deck }, hands: { 0: [name] },
+      battlefield: { 0: ['Test Bear'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    expect(s.instances[find(s, 0, 'battlefield', name)]!.attachedTo).toBe(bear);
+    return characteristicsOf(s, s.instances[bear]!);
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the size, the keyword and the creature type, all three', () => {
+    const ch = wearing('Test Demon');
+    expect([ch.power, ch.toughness]).toEqual([4, 4]);
+    expect(ch.keywords.has('flying')).toBe(true);
+    expect(ch.typeLine.subtypes).toEqual(expect.arrayContaining(['Bear', 'Demon']));
+  });
+
+  it('two keywords before the last, and "legendary" with the type', () => {
+    const ch = wearing('Test Knight');
+    expect([ch.keywords.has('first strike'), ch.keywords.has('vigilance')]).toEqual([true, true]);
+    expect(ch.typeLine.subtypes).toEqual(expect.arrayContaining(['Bear', 'Soldier']));
+    expect(ch.typeLine.supertypes).toContain('Legendary');
+  });
+
+  it('a rider last: an extra block; and "attacks each combat if able"', () => {
+    const blessed = wearing('Test Blessing');
+    expect([blessed.power, blessed.keywords.has('vigilance'), blessed.extraBlocks]).toEqual([4, true, 1]);
+    const lusting = wearing('Test Bloodlust');
+    expect([lusting.power, lusting.toughness, lusting.keywords.has('haste'), lusting.mustAttack]).toEqual([4, 3, true, true]);
+  });
+
+  it('goaded after a list: the size and deathtouch, and it must attack', () => {
+    const ch = wearing('Test Goad');
+    expect([ch.power, ch.keywords.has('deathtouch'), ch.mustAttack]).toEqual([3, true, true]);
+  });
+});
+
+describe('"can\'t attack you or planeswalkers you control" (D1537)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: text, ...extra });
+  const VOW = row('Test Vow', 'Enchantment — Aura', "Enchant creature\nEnchanted creature gets +2/+2, has vigilance, and can't attack you or planeswalkers you control.");
+  const SANDWURM = row('Test Sandwurm', 'Enchantment', "Creatures with flying can't attack you or planeswalkers you control.", { colors: ['G'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const BIRD = row('Test Bird', 'Creature — Bird', 'Flying', { colors: ['U'], power: '1', toughness: '1' });
+  const ROWS = [VOW, SANDWURM, BEAR, BIRD];
+  const deck = customDeck({ id: 'd1537', name: 'Vows', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 48 }], data: ROWS as never[] });
+  const attack = (s: GameState, by: SeatIndex, attacker: string, defender: SeatIndex): Action =>
+    ({ type: 'auto:attack', by, attackers: [{ attacker, defender }] } as Action);
+  /** Seat 1's turn, at declare attackers, after my Vow went on their Bear on my turn. */
+  const vowed = (seats: number) => {
+    let s = advanceTo(arena({
+      ...(seats > 2 ? { format: 'pod', seats } : {}),
+      decks: Object.fromEntries(Array.from({ length: seats }, (_, i) => [i, 'd1537'])), deckSpecs: { d1537: deck.deck },
+      hands: { 0: ['Test Vow'] }, battlefield: { 1: ['Test Bear'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Vow'), targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    s = advanceTo(nextTurn(s), 'declare-attackers');
+    expect(s.activeSeat).toBe(1);
+    return { s, bear };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Vow on their Bear: it is a 4/4, and it cannot attack me', () => {
+    const { s, bear } = vowed(2);
+    expect(characteristicsOf(s, s.instances[bear]!).power).toBe(4);
+    expect(refusal(s, attack(s, 1, bear, 0))).not.toBeNull();
+  });
+
+  it('in a pod it may attack somebody else', () => {
+    const { s, bear } = vowed(3);
+    expect(refusal(s, attack(s, 1, bear, 0))).not.toBeNull();
+    expect(refusal(s, attack(s, 1, bear, 2))).toBeNull();
+  });
+
+  it('creatures with flying, and only those', () => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd1537', 1: 'd1537' }, deckSpecs: { d1537: deck.deck },
+      battlefield: { 0: ['Test Sandwurm'], 1: ['Test Bird', 'Test Bear'] }, turn: 3, firstSeat: 1,
+    }), 'declare-attackers');
+    expect(refusal(s, attack(s, 1, find(s, 1, 'battlefield', 'Test Bird'), 0))).not.toBeNull();
+    expect(refusal(s, attack(s, 1, find(s, 1, 'battlefield', 'Test Bear'), 0))).toBeNull();
+  });
+});
+
+describe('"Whenever a nonartifact permanent you control enters, you may return another permanent you control that shares a permanent type with it" (D1538)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const CURIO = row('Test Curio', 'Artifact', "Whenever a nonartifact permanent you control enters, you may return another permanent you control that shares a permanent type with it to its owner's hand.");
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const WALL = row('Test Wall', 'Creature — Wall', 'Defender', { colors: ['W'], power: '0', toughness: '4' });
+  const RELIC = row('Test Relic', 'Artifact', '');
+  const ROWS = [CURIO, BEAR, WALL, RELIC];
+  const deck = customDeck({ id: 'd1538', name: 'Curio', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  const table = (hand: string[]) => advanceTo(arena({
+    decks: { 0: 'd1538', 1: 'd1538' }, deckSpecs: { d1538: deck.deck }, hands: { 0: hand },
+    battlefield: { 0: ['Test Curio', 'Test Wall', 'Test Wall', 'Test Relic'], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  /** Casts `name` and lets it resolve, stopping at the Curio's question if one is asked. */
+  const enter = (name: string, extraHand: string[] = []) => {
+    const s = table([name, ...extraHand]);
+    let next = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name) } as Action)), 20);
+    for (let i = 0; i < 4 && next.stackOrder.length > 0 && next.pendingDecision === null; i++) next = drain(passBoth(next), 20);
+    return next;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a creature enters: another creature may go back, the artifact may not', () => {
+    let s = enter('Test Bear');
+    while (s.pendingDecision !== null && s.pendingDecision.options !== undefined && s.pendingDecision.options.length > 0) {
+      s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [], option: s.pendingDecision.options[0]! } as Action), 20);
+    }
+    // Two Walls, so the question is asked rather than answered for the one choice.
+    expect(s.pendingDecision).not.toBeNull();
+    const wall = find(s, 0, 'battlefield', 'Test Wall');
+    const relic = find(s, 0, 'battlefield', 'Test Relic');
+    expect(refusal(s, { type: 'auto:decide', by: 0, cards: [relic] } as Action)).not.toBeNull();
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [wall] } as Action), 20);
+    expect(s.instances[wall]!.zone).toBe('hand');
+    expect(s.instances[relic]!.zone).toBe('battlefield');
+  });
+
+  it('the creature that entered is not "another": it is not offered', () => {
+    let s = enter('Test Bear');
+    while (s.pendingDecision !== null && s.pendingDecision.options !== undefined && s.pendingDecision.options.length > 0) {
+      s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [], option: s.pendingDecision.options[0]! } as Action), 20);
+    }
+    expect(s.pendingDecision).not.toBeNull();
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    expect(refusal(s, { type: 'auto:decide', by: 0, cards: [bear] } as Action)).not.toBeNull();
+  });
+
+  it('an artifact enters: nonartifact, so nothing triggers', () => {
+    const s = enter('Test Relic');
+    expect(s.pendingDecision).toBeNull();
+    expect(ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Relic')).toHaveLength(2);
+  });
+});
+
+describe('"Whenever ~ becomes blocked, defending player …", and afflict once (D1539)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: text, ...extra });
+  const GRIFTER = row('Test Grifter', 'Creature — Human Rogue', 'Whenever Test Grifter becomes blocked, defending player discards a card.', { power: '4', toughness: '4' });
+  const GOLEM = row('Test Golem', 'Artifact Creature — Golem', 'Whenever Test Golem becomes blocked, defending player mills three cards.', { colors: [], power: '2', toughness: '3' });
+  const AFFLICTER = row('Test Afflicter', 'Creature — Zombie', 'Afflict 2', { power: '5', toughness: '5' });
+  const WALL = row('Test Wall', 'Creature — Wall', 'Defender', { colors: ['W'], power: '0', toughness: '6' });
+  const ROWS = [GRIFTER, GOLEM, AFFLICTER, WALL];
+  const deck = customDeck({ id: 'd1539', name: 'Blocked', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 48 }], data: ROWS as never[] });
+  /** `attacker` attacks seat 1, which blocks it with `walls` Walls, and the block's triggers resolve. */
+  const blocked = (attacker: string, walls: number) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1539', 1: 'd1539' }, deckSpecs: { d1539: deck.deck }, hands: { 1: ['Swamp', 'Swamp', 'Swamp'] },
+      battlefield: { 0: [attacker], 1: Array.from({ length: walls }, () => 'Test Wall') }, turn: 3, firstSeat: 0,
+    }), 'declare-attackers');
+    const me = find(s, 0, 'battlefield', attacker);
+    s = passBoth(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: me, defender: 1 }] } as Action));
+    const before = { life: s.seats[1]!.life, hand: ids(s, 1, 'hand').length, library: ids(s, 1, 'library').length };
+    const blockers = ids(s, 1, 'battlefield').filter((id) => nameOf(s, id) === 'Test Wall');
+    s = apply(s, { type: 'auto:block', by: 1, blocks: blockers.map((blocker) => ({ blocker, attacker: me })) } as Action);
+    for (let i = 0; i < 6 && (s.stackOrder.length > 0 || s.pendingDecision !== null); i++) {
+      s = s.pendingDecision !== null
+        ? drain(apply(s, { type: 'auto:decide', by: s.pendingDecision.seat, cards: ids(s, s.pendingDecision.seat, 'hand').slice(0, 1) } as Action), 20)
+        : drain(passBoth(s), 20);
+    }
+    return { s, before };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('blocked: the defending player discards a card', () => {
+    const { s, before } = blocked('Test Grifter', 1);
+    expect(ids(s, 1, 'hand')).toHaveLength(before.hand - 1);
+  });
+
+  it('blocked by two: still one discard, and three cards milled for the Golem', () => {
+    const grifter = blocked('Test Grifter', 2);
+    expect(ids(grifter.s, 1, 'hand')).toHaveLength(grifter.before.hand - 1);
+    const golem = blocked('Test Golem', 1);
+    expect(ids(golem.s, 1, 'library')).toHaveLength(golem.before.library - 3);
+  });
+
+  it('afflict 2, blocked by two Walls: the defending player loses 2, not 4 (CR 702.130a)', () => {
+    const { s, before } = blocked('Test Afflicter', 2);
+    expect(s.seats[1]!.life).toBe(before.life - 2);
+  });
+});
+
+describe('rulings across D1536 to D1539', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: text, ...extra });
+  const VOW = row('Test Vow', 'Enchantment — Aura', "Enchant creature\nEnchanted creature gets +2/+2, has vigilance, and can't attack you or planeswalkers you control.");
+  const GOAD = row('Test Goad', 'Enchantment — Aura', 'Enchant creature\nEnchanted creature gets +1/+1 and is goaded.', { colors: ['R'] });
+  const DEMON = row('Test Demon', 'Enchantment — Aura', 'Enchant creature\nEnchanted creature gets +2/+2, has flying, and is a Demon in addition to its other types.', { colors: ['B'] });
+  const CURIO = row('Test Curio', 'Artifact', "Whenever a nonartifact permanent you control enters, you may return another permanent you control that shares a permanent type with it to its owner's hand.", { colors: [] });
+  const GOLEM = row('Test Golem', 'Artifact Creature — Golem', '', { colors: [], power: '3', toughness: '3' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const SHATTER = row('Test Shatter', 'Instant', 'Destroy target enchantment.', { colors: ['G'] });
+  const ROWS = [VOW, GOAD, DEMON, CURIO, GOLEM, BEAR, SHATTER];
+  const deck = customDeck({ id: 'd1540', name: 'Rulings', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Plains', count: 46 }], data: ROWS as never[] });
+  const castOn = (s: GameState, seat: SeatIndex, name: string, target: string) =>
+    drain(passBoth(apply(s, { type: 'auto:cast', by: seat, card: find(s, seat, 'hand', name), targets: [{ kind: 'card', id: target }] } as Action)), 20);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('goaded by one player and vowed by the other: the goader may be attacked, since the other is barred (CR 508.1d)', () => {
+    let s = advanceTo(arena({
+      format: 'pod', seats: 3, decks: { 0: 'd1540', 1: 'd1540', 2: 'd1540' }, deckSpecs: { d1540: deck.deck },
+      hands: { 0: ['Test Goad'], 2: ['Test Vow'] }, battlefield: { 1: ['Test Bear'] }, turn: 3, firstSeat: 2,
+    } as never), 'precombat-main');
+    // The Vow first, on seat 2's turn; then the goad on seat 0's; then seat 1 attacks.
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    s = castOn(s, 2, 'Test Vow', bear);
+    s = advanceTo(nextTurn(s), 'precombat-main');
+    expect(s.activeSeat).toBe(0);
+    s = castOn(s, 0, 'Test Goad', bear);
+    s = advanceTo(nextTurn(s), 'declare-attackers');
+    expect(s.activeSeat).toBe(1);
+    const attack = (defender: SeatIndex) => ({ type: 'auto:attack', by: 1, attackers: [{ attacker: bear, defender }] } as Action);
+    expect(refusal(s, attack(2))).not.toBeNull();
+    expect(refusal(s, attack(0))).toBeNull();
+  });
+
+  it('an artifact creature is an artifact: the Curio does not trigger for it', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1540', 1: 'd1540' }, deckSpecs: { d1540: deck.deck }, hands: { 0: ['Test Golem'] },
+      battlefield: { 0: ['Test Curio', 'Test Bear', 'Test Bear'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Golem') } as Action)), 20);
+    expect(s.pendingDecision).toBeNull();
+    expect(ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Bear')).toHaveLength(2);
+  });
+
+  it('the Aura destroyed: the creature is no longer a Demon, and its size and flying go with it (CR 613)', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1540', 1: 'd1540' }, deckSpecs: { d1540: deck.deck }, hands: { 0: ['Test Demon', 'Test Shatter'] },
+      battlefield: { 0: ['Test Bear'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = castOn(s, 0, 'Test Demon', bear);
+    expect(characteristicsOf(s, s.instances[bear]!).typeLine.subtypes).toContain('Demon');
+    s = castOn(s, 0, 'Test Shatter', find(s, 0, 'battlefield', 'Test Demon'));
+    const ch = characteristicsOf(s, s.instances[bear]!);
+    expect([ch.power, ch.keywords.has('flying'), ch.typeLine.subtypes.includes('Demon')]).toEqual([2, false, false]);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

@@ -116,9 +116,18 @@ export function attackAimIssue(
   if (ch.attacksOnlyIfDefenderHas !== null && !controlsLandType(state, defender, ch.attacksOnlyIfDefenderHas)) {
     return { card: id, reason: `${ch.name} can't attack unless defending player controls ${anOf(ch.attacksOnlyIfDefenderHas)}` };
   }
+  // "Can't attack you or planeswalkers you control" (D1537): that player, and so their planeswalkers too.
+  if (ch.cantAttackSeats.includes(defender)) {
+    return { card: id, reason: `${ch.name} can't attack ${state.seats[defender]?.name ?? 'that player'} or their planeswalkers` };
+  }
   if (!ch.goadedBy.includes(defender)) return null;
+  /*
+    Only a player it may legally attack counts as somebody else (D1540, CR 508.1d): goaded by one
+    player and under another's "can't attack you" (a Vow), it may attack the goader, since the
+    requirement cannot be met by an attack the restriction forbids.
+  */
   const elsewhere = state.seats.some((s) => (
-    s.index !== seat && !s.eliminated && !ch.goadedBy.includes(s.index)
+    s.index !== seat && !s.eliminated && !ch.goadedBy.includes(s.index) && !ch.cantAttackSeats.includes(s.index)
   ));
   if (!elsewhere) return null;
   return {

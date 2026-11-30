@@ -1968,6 +1968,8 @@ function triggerMatches(
         && (e.subjectOwner === undefined || (want.owner === 'you') !== (e.subjectOwner === sourceSeat))) return false;
       if ((want.kind === 'dies' || want.kind === 'etb' || want.kind === 'attacks') && want.nontoken === true
         && e.subjectIsToken === true) return false;
+      // "A nonartifact permanent you control enters" (D1538): not of that card type, off the live type line.
+      if (want.kind === 'etb' && want.notType !== undefined && (e.subjectTypes ?? [want.notType]).includes(want.notType)) return false;
       // And its opposite on the entry (D706): "whenever you create a token".
       // And on an attack (D899): "whenever a Zombie token you control attacks".
       if ((want.kind === 'etb' || want.kind === 'attacks') && (want as { token?: true }).token === true && e.subjectIsToken !== true) return false;
@@ -2526,7 +2528,9 @@ function fireTrigger(
     ...(answeringFor(event) === undefined ? {} : { answering: answeringFor(event) }),
     // And what an attack was aimed at (D765), which the second ask reads off the stack object:
     // "whenever a creature attacks enchanted player" is a condition on it.
-    ...((event.kind === 'attacks' || event.kind === 'attacks-unblocked') && event.attacked !== undefined
+    // And the block events (D1539), which carry the attack's too: "becomes blocked, defending player …".
+    ...((event.kind === 'attacks' || event.kind === 'attacks-unblocked' || event.kind === 'blocked-creature'
+      || event.kind === 'becomes-blocked') && event.attacked !== undefined
       ? { attacked: event.attacked } : {}),
     /*
       And what the subject had on it, which the second ask has always had for the same reason.
@@ -2576,7 +2580,9 @@ function fireTrigger(
     way rather than growing a second field for the second card that needs it. See
     `StackObject.attacked`.
   */
+  // The block events too (D1539): "becomes blocked, defending player …" is about the attack's player.
   const attacked = event.kind === 'attacks' || event.kind === 'attacks-unblocked'
+    || event.kind === 'blocked-creature' || event.kind === 'becomes-blocked'
     ? event.attacked
     /*
       "That player" after a player is dealt damage (D1115): the one hit, unless it was the watcher's

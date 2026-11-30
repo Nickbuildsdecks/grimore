@@ -61,6 +61,7 @@ import {
 import {
   EMPTY_COMBAT, MAIN_STEPS, targetKey, type CombatAttack, type SacrificedStats, type StackObject, type Target,
   type AutoTurnUpAction, type AutoForetellAction, type AutoSuspendAction, type AutoPlotAction, type AutoUnlockAction,
+  type AttackedTarget,
 } from './turnTypes.js';
 import { EngineError, type ActionContext, type GameState, type Outcome, type SeatIndex } from './types.js';
 
@@ -3369,6 +3370,19 @@ function declareAttackers(state: GameState, action: AutoAttackAction): Outcome {
   };
 }
 
+/**
+ * What an attack is aimed at, as the block events carry it (D1539): "Whenever ~ becomes blocked,
+ * defending player discards a card" reads the seat off it, as an attack trigger reads its own.
+ */
+const attackedOf = (attack: { readonly defender: SeatIndex; readonly planeswalker?: string }): AttackedTarget => ({
+  defender: attack.defender,
+  ...(attack.planeswalker === undefined ? {} : { planeswalker: attack.planeswalker }),
+});
+const attackedFor = (state: GameState, attacker: string): { attacked?: AttackedTarget } => {
+  const attack = state.combat.attacks.find((a) => a.attacker === attacker);
+  return attack === undefined ? {} : { attacked: attackedOf(attack) };
+};
+
 function declareBlockers(state: GameState, action: AutoBlockAction): Outcome {
   requireAutomated(state);
   if (state.step !== 'declare-blockers') throw new EngineError('RULE_NOT_APPLICABLE', 'it is not the declare blockers step');
@@ -3477,7 +3491,7 @@ function declareBlockers(state: GameState, action: AutoBlockAction): Outcome {
       */
       next = raise(
         next,
-        { kind: 'becomes-blocked', subjectSeat: state.activeSeat, blocked: blocker },
+        { kind: 'becomes-blocked', subjectSeat: state.activeSeat, blocked: blocker, attacked: attackedOf(attack) },
         action.by,
         attack.attacker,
       );
@@ -3515,7 +3529,7 @@ function declareBlockers(state: GameState, action: AutoBlockAction): Outcome {
   for (const attacker of blockedOnce) {
     next = raise(
       next,
-      { kind: 'blocked-creature', subjectSeat: state.activeSeat },
+      { kind: 'blocked-creature', subjectSeat: state.activeSeat, ...attackedFor(state, attacker) },
       action.by,
       attacker,
     );

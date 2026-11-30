@@ -3414,9 +3414,12 @@ const DETHRONE_TRIGGER: TriggerDef = {
 /**
  * Afflict N (CR 702.130a, D905): "Whenever this creature becomes blocked, defending player loses N
  * life." The defending player is the one its attack is against, read off the combat.
+ *
+ * Once however many creatures block it (D1539): the batched event, `blocked-creature` (D482). It was
+ * the per-blocker `becomes-blocked`, so two blockers made the defending player lose the life twice.
  */
 const afflictTrigger = (n: number): TriggerDef => ({
-  on: { kind: 'becomes-blocked' },
+  on: { kind: 'blocked-creature' },
   description: `defending player loses ${n} life`,
   effect: (c) => {
     const attack = c.state.combat.attacks.find((a) => a.attacker === c.source);
@@ -14693,11 +14696,31 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
     cards, recorded as task #337 rather than bought with a guess, and keeping the non-`another`
     spellings as literals is what lets the other `you may return…` cards (Tazeem Raptor) through.
   */
-  const ownBounce = /^return (a|an|another|each other|up to one other|up to two other|up to one|up to two|up to three|two|three) (.+?) you control to (?:its|their) owner's hand$/i
+  const ownBounce = /^return (a|an|another|each other|up to one other|up to two other|up to one|up to two|up to three|two|three) (.+?) you control( that shares a (?:card|permanent) type with it)? to (?:its|their) owner's hand$/i
     .exec(text);
   if (ownBounce !== null) {
     const counts = BOUNCE_COUNTS[ownBounce[1]!.toLowerCase()];
-    const describes = permanentDescribed(ownBounce[2]!);
+    const plainDescribes = permanentDescribed(ownBounce[2]!);
+    /*
+      "… that shares a permanent type with it" (D1538, Cloudstone Curio): "it" is the event's
+      permanent, the one that entered. A card type both have, among the permanent types (CR 110.4).
+      Without an event to name one, nothing shares. And "another" is then other than that permanent,
+      not other than the source: the Curio's own ruling is that the one that entered can't go back.
+    */
+    const sharing = ownBounce[3] !== undefined;
+    const PERMANENT_TYPES = ['artifact', 'creature', 'enchantment', 'land', 'planeswalker', 'battle'];
+    const typesOf = (state: GameState, id: string): string[] => {
+      const inst = state.instances[id] ?? state.vanished[id];
+      if (inst === undefined) return [];
+      const line = inst.zone === 'battlefield' ? characteristicsOf(state, inst).typeLine : parseTypeLine(state.cardDefs[inst.defKey]?.typeLine);
+      return PERMANENT_TYPES.filter((t) => hasType(line, t));
+    };
+    const describes = plainDescribes === null ? null : !sharing ? plainDescribes
+      : (state: GameState, id: string, subject?: string): boolean => {
+        if (subject === undefined || !plainDescribes(state, id)) return false;
+        const theirs = typesOf(state, subject);
+        return typesOf(state, id).some((t) => theirs.includes(t));
+      };
     if (counts !== undefined && describes !== null) {
       // "Each other creature you control" asks nothing: every one of them goes back.
       if (counts.all === true) {
@@ -14719,11 +14742,12 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
         max: counts.max,
       };
       return {
-        decisions: [counts.another === true
-          // The thunk, for the one qualifier that needs the source. See the docblock above.
-          ? (_state: GameState, source: string): CardsDecisionSpec => ({
+        decisions: [counts.another === true || sharing
+          // The thunk, for the qualifiers that need the source or the event's permanent. See the docblock above.
+          ? (_state: GameState, source: string, at?: EffectContext): CardsDecisionSpec => ({
             ...shared,
-            filter: (state: GameState, id: string) => id !== source && describes(state, id),
+            // With "shares a type with it" (D1538), "another" is other than "it", the permanent that entered.
+            filter: (state: GameState, id: string) => (counts.another !== true || id !== (sharing ? at?.subject : source)) && describes(state, id, at?.subject),
           })
           : { ...shared, filter: (state: GameState, id: string) => describes(state, id) }],
         effect: (c) => moveToHand(c.state, chosenCards(c)),
@@ -18891,7 +18915,9 @@ function attachmentBonus(
   */
   const goaded = /^(?:(.+?)(?:,? and |, ))?is goaded$/i.exec(tail);
   if (goaded !== null) {
-    const head = goaded[1] === undefined ? null : attachmentBonus(`${host} creature ${goaded[1]}`, name);
+    // And after a list (D1536): "gets +1/+1, has deathtouch, and is goaded" is the size and the keyword first.
+    const before = goaded[1]?.replace(/^(gets [+-]\d+\/[+-]\d+), has /i, '$1 and has ');
+    const head = before === undefined ? null : attachmentBonus(`${host} creature ${before}`, name);
     if (goaded[1] !== undefined && head === null) return null;
     return {
       ...(head ?? {}),
@@ -18913,6 +18939,27 @@ function attachmentBonus(
       bonus: { ...size.bonus, ...grant.bonus, ...(keywords.length === 0 ? {} : { keywords }) },
       harmful: size.harmful || grant.harmful,
     };
+  }
+
+  /*
+    Three predicates in a list (D1536): "gets +2/+2, has vigilance, and can block an additional
+    creature each combat" (Iona's Blessing), "gets +2/+2, has flying, and is a Demon in addition to its
+    other types", "gets +3/+2, has haste, and attacks each combat if able". Read as "gets … and has …"
+    and the last predicate on its own, each by this reader, and joined; nothing when either half
+    does not read.
+  */
+  const listed = /^(gets [+-]\d+\/[+-]\d+), has ([^",]+?), and ([^"]+)$/i.exec(tail);
+  if (listed !== null) {
+    const first = attachmentBonus(`${host} creature ${listed[1]} and has ${listed[2]}`, name);
+    const last = attachmentBonus(`${host} creature ${listed[3]}`, name);
+    if (first !== null && last !== null && first.grantedTriggers === undefined && first.grantedAbilities === undefined) {
+      const keywords = [...(first.bonus.keywords ?? []), ...(last.bonus.keywords ?? [])];
+      return {
+        ...last,
+        bonus: { ...first.bonus, ...last.bonus, ...(keywords.length === 0 ? {} : { keywords }) },
+        harmful: first.harmful || last.harmful,
+      };
+    }
   }
 
   /*
@@ -19189,6 +19236,8 @@ function attachmentRider(text: string): { bonus: PumpOptions; harmful: boolean }
   }
   // D937: a restriction on the count of blockers, menace's opposite.
   if (/^can't be blocked by more than one creature$/i.test(rider)) return { bonus: { blockedByOne: true }, harmful: false };
+  // The Vow cycle (D1537): see `ContinuousEffect.cantAttackController`. Aimed at another player's creature.
+  if (/^can't attack you or (?:a )?planeswalkers? you control$/i.test(rider)) return { bonus: { cantAttackController: true }, harmful: false };
   // Echo Circlet, Vanguard's Shield, Iona's Blessing (D1534): see `ContinuousEffect.extraBlocks`.
   if (/^can block an additional creature each combat$/i.test(rider)) return { bonus: { extraBlocks: 1 }, harmful: false };
   // D1503: Treefolk Umbra, Gauntlets of Light's "… and assigns combat damage equal to its toughness rather than its power".
@@ -19197,6 +19246,19 @@ function attachmentRider(text: string): { bonus: PumpOptions; harmful: boolean }
   if (/^can't be blocked except by three or more creatures$/i.test(rider)) return { bonus: { blockedByThree: true }, harmful: false };
   if (/^loses all abilities$/i.test(rider)) return { bonus: { losesAllAbilities: true }, harmful: true };
   if (/^is every creature type$/i.test(rider)) return { bonus: { allCreatureTypes: true }, harmful: false };
+  /*
+    "Is a Demon in addition to its other types" (D1536): Demonic Appetite's kin, Fallen Ideal, Wings
+    of Hubris's cousins. A creature type added in layer 4 (CR 613.1d), and "legendary" with it
+    ("is a legendary Soldier"). Only words that are creature types, so a colour or card type in the
+    phrase ("a white Angel in addition to its other colors and types") is left unread.
+  */
+  const typed = /^is an? (legendary )?([A-Z][a-z]+(?: [A-Z][a-z]+)?) in addition to its other (?:creature )?types$/.exec(rider);
+  if (typed !== null) {
+    const words = typed[2]!.split(' ');
+    if (words.every((word) => isCreatureType(word))) {
+      return { bonus: { addSubtypes: words, ...(typed[1] === undefined ? {} : { addSupertypes: ['Legendary'] }) }, harmful: false };
+    }
+  }
   if (/^doesn't untap during its controller's untap step$/i.test(rider)) {
     return { bonus: { doesntUntap: true }, harmful: true };
   }
@@ -20978,6 +21040,12 @@ function boardTrigger(matched: RegExpExecArray): readonly BoardEvent[] | null {
       ...filter,
     } as BoardEvent];
   }
+  // "A nonartifact / nonland / noncreature permanent you control enters" (D1538): see the event's `notType`.
+  const non = /^non(artifact|creature|land|enchantment) permanent$/.exec(what);
+  if (non !== null) {
+    if (dies) return null;
+    return [{ kind: 'etb', who, of: 'you', what: 'permanent', notType: non[1], ...nonToken, ...filter } as BoardEvent];
+  }
   if (what !== 'creature' && what !== 'artifact' && what !== 'enchantment'
     && what !== 'land' && what !== 'permanent') return null;
   // "Whenever a land you control dies" is not printed, and `dies` is defined for creatures only
@@ -21876,7 +21944,8 @@ const TRIGGER_SHAPES: readonly ({
     prologue: () => new RegExp(
       // `nontoken` is part of the subject rather than of the filter (D484), so the group takes it
       // as an optional first word and `boardTrigger` lifts it off.
-      `^When(?:ever)? (?<who>a|an|another) (?<what>(?:nontoken )?[a-z]+) you control(?<filter>[^,]*)`
+      // And "a nonartifact permanent" (D1538), the type it must not have before the noun.
+      `^When(?:ever)? (?<who>a|an|another) (?<what>(?:nontoken )?(?:non(?:artifact|creature|land|enchantment) permanent|[a-z]+)) you control(?<filter>[^,]*)`
       + ` (?<event>${ENTERS}|dies), (?<clause>.+)$`,
       'i',
     ),
@@ -25498,7 +25567,13 @@ function eventRelativeEffect(
     `defender`), so it is `that player`'s hit referent with the attack events added. Whose turn or
     whose creature is never consulted: the attack says who was attacked.
   */
-  const ATTACK_EVENTS = new Set(['attacks', 'attacks-unblocked', ...HIT_EVENTS]);
+  /*
+    And after "becomes blocked" (D1539): "Whenever ~ becomes blocked, defending player discards a
+    card" (Alley Grifters, Slate Street Ruffian), "… mills three cards" (Flint Golem), "… loses 4
+    life" (Vedalken Ghoul). The block events carry the attack's `attacked` too, so they are the attack
+    events here.
+  */
+  const ATTACK_EVENTS = new Set(['attacks', 'attacks-unblocked', 'blocked-creature', 'becomes-blocked', ...HIT_EVENTS]);
   if (events.length > 0 && events.every((one) => ATTACK_EVENTS.has(one.kind))) {
     const defending = referentEffect(
       text, 'defending player', 'player',
@@ -42138,6 +42213,16 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
       : filter === 'with defender' ? { assignsByToughness: true, onlyWithKeyword: 'defender' as Keyword }
         : { assignsByToughness: true };
     return { statics: [{ scope: byToughness[1] === undefined ? 'all-creatures' : 'controller-creatures', effect }] };
+  }
+  /*
+    "Creatures with flying can't attack you or planeswalkers you control" (D1537, Sandwurm
+    Convergence) and "Inklings can't …" (Combat Calligrapher): every creature of the kind, anybody's,
+    under the card's controller's restriction. See `ContinuousEffect.cantAttackController`.
+  */
+  const kindCantAttack = /^(?:[Cc]reatures with (flying)|([A-Z][a-z]+)s) can't attack you or planeswalkers you control\.?$/.exec(plain(line).trim());
+  if (kindCantAttack !== null && (kindCantAttack[1] !== undefined || isCreatureType(kindCantAttack[2]!))) {
+    const filter = kindCantAttack[1] !== undefined ? { onlyWithKeyword: 'flying' as Keyword } : { onlySubtypes: [kindCantAttack[2]!] };
+    return { statics: [{ scope: 'all-creatures', effect: { cantAttackController: true, ...filter } }] };
   }
   // "Each creature you control can block an additional creature each combat" (D1534): High Ground, Brave the Sands.
   if (/^each creature you control can block an additional creature each combat\.?$/i.test(plain(line).trim())) {

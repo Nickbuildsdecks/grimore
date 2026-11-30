@@ -3754,6 +3754,8 @@ export interface PumpOptions {
   readonly evadesWhileDefender?: ContinuousEffect['evadesWhileDefender'];
   /** See `ContinuousEffect.mustAttackAnotherPlayer` — goad's second half (CR 701.38a). */
   readonly mustAttackAnotherPlayer?: boolean;
+  /** See `ContinuousEffect.cantAttackController` (D1537). */
+  readonly cantAttackController?: boolean;
   /** See `ContinuousEffect.protectionFrom` — protection from a colour (CR 702.16). */
   readonly protectionFrom?: readonly Color[];
   /** See `ContinuousEffect.protectionSparesSource` (D1189). */
@@ -3892,6 +3894,7 @@ export function modsFrom(opts: PumpOptions): Omit<ContinuousEffect, 'id' | 'crea
     ...(opts.landwalk === undefined ? {} : { landwalk: [...opts.landwalk] }),
     ...(opts.evadesWhileDefender === undefined ? {} : { evadesWhileDefender: [...opts.evadesWhileDefender] }),
     ...(opts.mustAttackAnotherPlayer ? { mustAttackAnotherPlayer: true } : {}),
+    ...(opts.cantAttackController ? { cantAttackController: true } : {}),
     ...(opts.protectionFrom ? { protectionFrom: opts.protectionFrom } : {}),
     ...(opts.protectionSparesSource ? { protectionSparesSource: true as const } : {}),
     ...(opts.protectionFromChosen ? { protectionFromChosen: true as const } : {}),

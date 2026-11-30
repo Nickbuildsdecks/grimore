@@ -286,6 +286,12 @@ export type TriggerEvent =
        */
       readonly what?: 'creature' | 'permanent' | 'land' | 'artifact' | 'enchantment';
       /**
+       * "Whenever a **nonartifact** permanent you control enters" (D1538, Cloudstone Curio), "a
+       * nonland / noncreature permanent": the card type it must not have, asked of the live type line
+       * the event carries (`subjectTypes`). A missing type line refuses.
+       */
+      readonly notType?: 'artifact' | 'creature' | 'land' | 'enchantment';
+      /**
        * "a **nontoken** creature you control enters" (D484) — `dies`' own filter, on the entry.
        *
        * **101 legal corpus lines** print it across the board prologues, 68 of them on a plain
@@ -790,6 +796,8 @@ export type TriggerEvent =
       readonly subject?: string;
       /** Set by the engine: one of the creatures blocking it. See `EffectContext.blocked`. */
       readonly blocked?: string;
+      /** Set by the engine (D1539): what its attack is aimed at, for "defending player". */
+      readonly attacked?: AttackedTarget;
     }
   /**
    * "Whenever this creature becomes blocked" — becoming a blocked creature, **once** (CR 509.1h).
@@ -815,6 +823,8 @@ export type TriggerEvent =
       readonly subjectSeat?: SeatIndex;
       /** Set by the engine: the creature that became blocked. See `subject`. */
       readonly subject?: string;
+      /** Set by the engine (D1539): what its attack is aimed at, for "defending player". */
+      readonly attacked?: AttackedTarget;
     }
   /**
    * "Whenever this creature blocks" — becoming a blocking creature, **once** (CR 509.1a).
