@@ -77629,3 +77629,249 @@ stated rather than caught), the stated limits added, sweep 131001 stopped unfini
 The scripts, compile, pin, automation, playout and mana tests: 7945 of 7945 pass. Test typecheck clean.
 
 Coverage: 19,133 of 31,901 cards (+57 over D1615's 19,076), 43,056 of 59,872 lines (+68).
+
+## D1627 — "Enchanted creature loses all abilities and doesn't untap during its controller's untap step"
+
+Flood the Engine, Stop Cold, Enchanted River's Grasp.
+- **`attachmentRider`**: the two predicates joined, `losesAllAbilities` and `doesntUntap`, harmful,
+  beside D1623's "loses all abilities and has base power and toughness".
+
+Stated limit: Infinite Coursework's "It becomes unprepared" and Tamiyo's Compleation's Equipment
+clause stay unread.
+
+Compared before and after on the 5 legal cards that print it: 3 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole, marked as removal.
+- The Drake is tapped by the Aura's entering trigger, loses flying, and is still tapped after its
+  controller's untap step.
+
+**Faults injected by hand,** caught and restored: the untap lock dropped (1 test), and the abilities
+kept (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 7972 of 7972 pass. Test typecheck clean.
+
+Coverage: measured once for D1627 to D1636, one commit, under the D1636 entry.
+
+## D1628 — "As long as you have 5 or less life, other creatures you control get +1/+4"
+
+Gavony Ironwright, Thraben Doomsayer, Village Survivors (fateful hour).
+- **`staticCondition`**: "you have N or less life", a new condition `controller-life-at-most`
+  (characteristics), the controller's own life only, beside D807's "an opponent has 10 or less life".
+
+Stated limit: the one-shot "If you have 5 or less life, …" sentences inside spells and triggers are
+a different reader and stay unread where they were.
+
+Compared before and after on the 27 legal cards that print a life threshold of their controller's:
+3 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- At 6 life nothing; at 5 the other creature is 3/6, the Ironwright itself unchanged, the
+  opponent's creature unchanged; with only the opponent at 3 life, nothing.
+
+**Faults injected by hand,** caught and restored: "or less" read as "less than" (1 test), and any
+player's life counted (1 test, after the test was given the opponent's low life; the first draft
+missed it).
+
+The scripts, compile, pin, automation, playout and mana tests: 7972 of 7972 pass. Test typecheck clean.
+
+Coverage: measured once for D1627 to D1636, one commit, under the D1636 entry.
+
+## D1629 — "You can't cast creature spells", "You can't cast noncreature spells"
+
+Grid Monitor, Steel Golem, Nikya of the Old Ways; Form of the Squirrel's "You can't cast spells".
+- **`CardScript.castLimits`** (D788): three more limits, `you-no-creature`, `you-no-noncreature` and
+  `you-no-spells`, on the controller's own casts only, enforced in `castProhibition` beside the
+  existing ones. The bot is held to them as any player is, through the legal plays.
+
+Stated limits: "You can't cast permanent spells" (Codie) and "… instant or sorcery spells" (Hymn of
+the Wilds) stay unread: `castProhibition` is told whether a spell is a creature or an artifact, not
+its other types. Nullhide Ferox and Form of the Squirrel keep other unread lines.
+
+Compared before and after on the 5 legal cards that print one of the three: 3 gained, none lost.
+
+**Tests.** 4 engine tests:
+- The fixtures read whole.
+- The Monitor: its controller may not cast a creature spell; an instant is fine.
+- Nikya: its controller may not cast an instant; a creature is fine.
+- An opponent's Monitor does not stop the other player's creature spell.
+
+**Faults injected by hand,** caught and restored: the limit on every player (1 test), and
+noncreature read as creature (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 7972 of 7972 pass. Test typecheck clean.
+
+Coverage: measured once for D1627 to D1636, one commit, under the D1636 entry.
+
+## D1630 — "At the beginning of each player's first main phase, that player adds {G}{G}"
+
+Eladamri's Vineyard, Magus of the Vineyard.
+- **`eventRelativeEffect`**: on a step trigger, "that player adds {G}{G}" puts the mana in the
+  active player's pool (`c.actor`, absent on the controller's own turn), where it empties as the
+  phase ends.
+
+Stated limit: Shizuko's "Until end of turn, they don't lose this mana as steps and phases end" stays
+unread, and so does the Vanguard avatar's "Hand -1, life +2".
+
+Compared before and after on the 4 legal cards that print it on a step: 2 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- Its controller has {G}{G} in their first main phase and the opponent none; on the opponent's turn
+  the opponent has {G}{G} and its controller none.
+
+**A fault injected by hand,** caught and restored: the mana given to the Vineyard's controller (1
+test).
+
+The scripts, compile, pin, automation, playout and mana tests: 7972 of 7972 pass. Test typecheck clean.
+
+Coverage: measured once for D1627 to D1636, one commit, under the D1636 entry.
+
+## D1631 — "Excess damage is dealt to that creature's controller instead"
+
+Flame Spill, Pigment Storm.
+- **`composeEffects`**: "~ deals N damage to target creature" followed by "Excess damage is dealt to
+  that creature's controller instead", Ram Through's split (D886) for a spell's own damage. Lethal is
+  the creature's toughness less the damage already marked (CR 120.4a), read as it resolves; the rest
+  goes to the creature's controller.
+
+Stated limit: Gandalf's Sanction's X ("where X is …") and Ravenous Tyrannosaurus's attack trigger
+stay unread.
+
+Compared before and after on the 4 legal cards that print it: 2 gained, none lost.
+
+**Tests.** 3 engine tests:
+- The fixture reads whole.
+- A 2/2 with 1 damage marked: 1 to it, 3 to its controller.
+- A 5/5: all 4 to it, none to its controller.
+
+**Faults injected by hand,** caught and restored: the marked damage ignored (1 test), and the
+excess dropped (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 7972 of 7972 pass. Test typecheck clean.
+
+Coverage: measured once for D1627 to D1636, one commit, under the D1636 entry.
+
+## D1632 — "Target creature blocking it", "target creature it's blocking", "… blocking or blocked by ~"
+
+Flowstone Salamander, Goblin Javelineer, Godo's Irregulars, Knight of Dusk and Master of Arms (the
+card's name for "it"), Tinder Wall ("it's blocking"), Cromat ("blocking or blocked by Cromat").
+- **`targetSpecFrom`**: a target creature qualified by its place in combat with the source, as the
+  combat stands: blocking the source, blocked by it, or either. The card's own name is accepted where
+  "it" stands, as a capitalised name after "blocking".
+
+Stated limits: Wall of Vipers ("Destroy ~ and target creature it's blocking"), Serene Master's power
+exchange, Sworn Defender, Sentinel and Lesser Werewolf keep other unread clauses.
+
+Compared before and after on the 17 legal cards that print one of the three: 7 gained, none lost.
+
+**Tests.** 3 engine tests:
+- The fixtures read whole.
+- An attacker may aim at the creature blocking it and deals it 1; not at another creature.
+- A blocker may aim at the creature it is blocking, not at another attacker.
+
+**Faults injected by hand:** the two sides swapped, caught (2 tests) and restored. Both sides
+accepted for every form was not caught, and is not a fault the board can show: in one combat a
+creature is either an attacker or a blocker, so for a given source only one side is ever non-empty.
+
+The scripts, compile, pin, automation, playout and mana tests: 7972 of 7972 pass. Test typecheck clean.
+
+Coverage: measured once for D1627 to D1636, one commit, under the D1636 entry.
+
+## D1633 — "Move a +1/+1 counter from ~ onto target creature"
+
+Simic Fluxmage, Afiya Grove, Explorer's Cache, Weapon Rack ("from this artifact"), Diamond City's
+shield counter.
+- **`readEffect`**: D1093's `moveCounter`, from the source to the creature aimed at, of a +1/+1 or
+  shield counter. Nothing moves when the source has none, or either has left the battlefield.
+
+Stated limit: the other moves ("from target creature onto another target creature", Bioshift's "any
+number", Forgotten Ancient's "onto other creatures") stay unread.
+
+Compared before and after on the 25 legal cards that print a counter move: 5 gained, none lost.
+
+**Tests.** 3 engine tests:
+- The fixture reads whole.
+- With two counters on the Fluxmage, one moves to the Bear: one each.
+- With none on the Fluxmage, the Bear gets none.
+
+**A fault injected by hand,** caught and restored: a counter added rather than moved (2 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 7972 of 7972 pass. Test typecheck clean.
+
+Coverage: measured once for D1627 to D1636, one commit, under the D1636 entry.
+
+## D1634 — "You gain X life, where X is the number of cards in your hand minus 4"
+
+Ivory Tower.
+- **`countTailOf`**: "…, where X is the number of <things> minus N", D1257's count less the number,
+  never below zero.
+
+Stated limits: The Archimandrite keeps another unread line; Iron Maiden's and Black Vise's "the
+number of cards in **their** hand minus 4" count the other player's hand, which this count does not
+read.
+
+Compared before and after on the 9 legal cards that print "where X is … minus N": 1 gained, none
+lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- Six cards in hand at the upkeep: 2 life; three cards: none.
+
+**Faults injected by hand:** the subtraction dropped, caught (1 test) and restored. The floor at
+zero removed was not caught: gaining a negative amount of life already does nothing, so the two are
+the same on this card.
+
+The scripts, compile, pin, automation, playout and mana tests: 7972 of 7972 pass. Test typecheck clean.
+
+Coverage: measured once for D1627 to D1636, one commit, under the D1636 entry.
+
+## D1635 — "… target creature card from that player's graveyard" on combat damage
+
+Ink-Eyes, Servant of Oni, Scion of Darkness, Skullsnatcher ("exile up to two target cards from that
+player's graveyard"), and Rakshasa Debaser's "defending player's graveyard" on its attack.
+- **`graveyardCardPhrase`**: "in defending player's graveyard", the defender of the source's attack
+  (`defendersOf`), as D960's "defending player controls" reads it. The reanimation and "exile up to N
+  target cards" readers take the same words.
+- **`triggerFromLine`**: on "Whenever ~ deals combat damage to a player", "from that player's
+  graveyard" is rewritten to "from defending player's graveyard", as D1388 rewrites "that player
+  controls".
+
+Compared before and after on the 1,433 legal cards that print a targeted graveyard card: 4 gained,
+none lost.
+
+**Tests.** 3 engine tests:
+- The fixture reads whole.
+- An unblocked hit: the defending player's creature card comes back under the attacker's control;
+  the attacker's own does not.
+- With a creature card only in the attacker's own graveyard, nothing comes back.
+
+**A fault injected by hand,** caught and restored: the defender's graveyard not required (1 test,
+after the test was given the own-graveyard case; the bot's own choice of the opponent's card hid it
+in the first).
+
+The scripts, compile, pin, automation, playout and mana tests: 7972 of 7972 pass. Test typecheck clean.
+
+Coverage: measured once for D1627 to D1636, one commit, under the D1636 entry.
+
+## D1636 — "For each poison counter your opponents have"
+
+Mycosynth Fiend, Vishgraz, the Doomhive (a static size), Phyrexian Swarmlord (an upkeep's tokens).
+- **`staticCountOf`**: a new countable, `opponents-poison` (characteristics), the poison counters of
+  every opponent still in the game, summed.
+- **`forEachCount`**: the same count for a one-shot "for each".
+
+Compared before and after on the 3 legal cards that print it: 3 gained, none lost.
+
+**Tests.** 3 engine tests:
+- The fixtures read whole.
+- The Fiend is 5/5 with the opponent at 3 poison, and 2/2 with only its controller poisoned.
+- The Swarmlord's upkeep makes two Insects with the opponent at 2 poison and its controller at 5.
+
+**Faults injected by hand,** caught and restored: the controller's own poison counted in the static
+(1 test), and in the one-shot count (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 7972 of 7972 pass. Test typecheck clean.
+
+Coverage: 19,166 of 31,901 cards (+33 over D1626's 19,133), 43,099 of 59,872 lines (+43).
