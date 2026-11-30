@@ -61274,3 +61274,112 @@ granted (1 test), the land's death not heard (2 tests), Ensoul's size not set (1
 The scripts, compile, pin, automation, playout and mana tests: 8,054 of 8,054 pass. Test typecheck clean.
 
 Coverage: 19,336 of 31,901 cards (+35 over D1664's 19,301), 43,319 of 59,872 lines (+50).
+
+## D1669 — "Whenever a Forest is tapped for mana, its controller adds an additional {G}"
+
+Vernal Bloom, Gauntlet of Might.
+- **`tapManaExtra`** (D1088, D1106): "Whenever a <basic type> is tapped for mana, its controller
+  adds an additional {G}" and "Whenever a player taps an Island for mana, that player adds an
+  additional {U}" read as D1106's `anyone` watch with fixed mana, which goes to whoever tapped the
+  land.
+
+Stated limit: High Tide and Bubbling Muck's "Until end of turn, whenever a player taps …" (a
+spell's effect for the turn) stay unread.
+
+Compared before and after on the 71 legal cards that print a tap for mana watched: 2 gained, none
+lost.
+
+**Tests.** 3 engine tests:
+- Both fixtures read whole.
+- With the Bloom, each player's Forest makes {G}{G} (the sources and by hand) and an Island {U}.
+- "A player taps an Island" doubles the opponent's Island and not a Forest.
+
+**Faults injected by hand,** caught and restored: the watch narrowed to the controller's lands (2
+tests), and widened to every land (2 tests).
+
+## D1670 — "Delirium — This spell costs {2} less to cast if …"
+
+Drag to the Roots, Own the Day, Stoic Rebuttal, Rime Chill, Scour the Laboratory, Distorted
+Curiosity, Cloak and Phaser.
+- **`selfCostChangeFromLine`** (D601) drops an ability word in front (`withoutAbilityWord`, as the
+  trigger and static readers already do): "Delirium —", "Metalcraft —", "Spell mastery —". The
+  sentence after the dash states the whole condition, so nothing is lost.
+
+Stated limit: Temporal Intervention's warp condition and The Capitoline Triad's historic count stay
+unread.
+
+Compared before and after on the 39 legal cards that print an ability word before "This spell
+costs": 7 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- Three card types in the graveyard leave the cost alone; four make it {2} less.
+
+**A fault injected by hand,** caught and restored: the ability word not dropped (2 tests).
+
+## D1671 — "At the beginning of your end step, if you didn't attack with a creature this turn, sacrifice ~"
+
+Curious Obsession, See Red.
+- **`sacrificeAtEndOfTurnFromLine`** (D514, D1528): the intervening-if form reads on "your end step"
+  as well as "the end step". The sentence is read as D1528's "each end step" form and the trigger
+  narrowed to its controller's end step. The condition is D763's ("you didn't attack with a creature
+  this turn", raid's record read the other way).
+
+Compared before and after on the 18 legal cards that print "At the beginning of the/your end step,
+if …, sacrifice": 2 gained, none lost.
+
+**Tests.** 3 engine tests:
+- The fixture reads whole.
+- With no attack, it is sacrificed at its controller's end step.
+- After an attack it stays, and at the opponent's end step (its controller did not attack that turn)
+  nothing is asked: it is still there.
+
+**Faults injected by hand,** caught and restored: the condition always true (1 test), and the
+trigger left on every player's end step (1 test).
+
+## D1672 — "When you cast or cycle ~"
+
+Drownyard Lurker, Warped Tusker.
+- **A trigger row**: "When you cast or cycle ~", two events on one trigger: the cast from the stack
+  (`spell-cast` with `self`, as "When you cast this spell") and the cycle from the hand (`cycles`
+  with `self`), beside "When you cycle ~ or it dies".
+
+Compared before and after on the 2 legal cards that print it: 2 gained.
+
+**Tests.** 3 engine tests:
+- The fixture reads whole.
+- Cast: a Spawn token, and the creature resolves beside it.
+- Cycled: a Spawn token, and the card in the graveyard.
+
+**Faults injected by hand,** caught and restored: the cast dropped (1 test), the cycle dropped (1
+test).
+
+## D1673 — Sweep 134001's stall: Varchild's Crusader pressed a thousand times
+
+Sweep 134001 (four-player Commander, build e174f76) finished 99 of 100 games. Seed 134099 stopped
+in a postcombat main phase on turn 27: 1,000 activations of Varchild's Crusader's "{0}: ~ can't be
+blocked this turn except by Walls. Sacrifice ~ at the beginning of the next end step." Each
+activation resolved, so the rule against a free activation whose copy is already on the stack never
+saw a repeat, and nothing said the second press bought nothing. Reproduced on f0188ca.
+
+- **`evasionBuysNothing`**: a creature's own "can't be blocked this turn except by …" (D1592) and
+  "can't be blocked by … this turn" (D1619) now carry `buysNothingIf`. Nothing is bought off its
+  controller's turn, once blockers can no longer be declared this turn (after declare attackers),
+  or when the creature already has every clause the ability would give it. The player may still
+  press it; only the bot's search skips it.
+- **The composition of clauses** carries the first clause's `buysNothingIf`, as it already carried
+  `animates` (D1109): the evasion is the ability's point, and the sacrifice its price.
+
+The seed now finishes, in 57 turns.
+
+**Tests.** 2 engine tests:
+- Both fixtures (the Crusader's wording and Cavern Stomper's) read whole, each with the hint.
+- Before combat in its own main phase it is worth pressing; once pressed (still in that main phase),
+  after combat, and for the other seat, it is not.
+
+**Faults injected by hand,** caught and restored: the step not asked (1 test), the evasion already
+held not asked (1 test), and the composition dropping the hint (2 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 8,067 of 8,067 pass. Test typecheck clean.
+
+Coverage: 19,349 of 31,901 cards (+13 over D1668's 19,336), 43,332 of 59,872 lines (+13).
