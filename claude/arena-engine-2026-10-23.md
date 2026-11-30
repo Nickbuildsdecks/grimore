@@ -62298,3 +62298,54 @@ casting, the Talents' other levels).
 test), and the queue not cleared, so a gain announced twice (1 test).
 
 Coverage: 19,548 of 31,901 cards (+21 over D1710's 19,527), 43,593 of 59,872 lines (+38).
+
+## D1713 — "Whenever you cast a red instant or sorcery spell"
+
+Cloven Casting, Mindsparker, Momir Vig, Simic Visionary.
+- **The cast family's descriptor** (`castDescriptor`, D474) reads a colour and a kind together: "a
+  multicolored instant or sorcery spell", "a red instant or sorcery spell", "a white or blue instant
+  or sorcery spell", "a green creature spell". Each half is read as it is alone and both must hold.
+  The first half is only colour words, multicolored or colorless; D474's docblock had listed
+  Mindsparker's phrase as refused for exactly this reason.
+
+Compared before and after on the 277 legal cards that print a colour or kind before "spell" in a
+cast trigger: 3 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- A red instant gives the life; a blue instant and a red creature do not.
+
+**A pin moved** (D474's, in compile.test): "Whenever an opponent casts a white or blue instant or
+sorcery spell" was its example of a descriptor read as neither half. It reads now, so the row is
+replaced by a note.
+
+**A fault injected by hand,** caught and restored: the colour half dropped (1 test).
+
+## D1714 — The extirpations: "Search its controller's graveyard, hand, and library for all cards with the same name"
+
+Splinter, Scour, Sowing Salt, Crumble to Dust, Eradicate, Counterbore, Quash, Surgical Extraction,
+Extirpate.
+- **`extirpateGroup`**: "A. Search its controller's (its owner's) graveyard, hand, and library for
+  all (any number of) cards with the same name as that <noun> and exile them. Then that player
+  shuffles." A runs on its one target; the name and the player are read from the target before A
+  (its controller, a spell's controller, or its owner where printed), then every card of that name
+  in that player's graveyard, hand and library is exiled and the library shuffled. "Any number of"
+  is read as all of them, the caster's answer whenever there is a choice.
+- **"Choose target card in a graveyard (other than a basic land card)"** as A: a graveyard-card
+  target, with basic lands refused where printed.
+
+Compared before and after on the 94 legal cards that print "same name as that" or "Then that player
+shuffles": 9 gained, none lost.
+
+**Tests.** 3 engine tests:
+- The two fixtures read whole.
+- Splinter on the opponent's artifact: it and the copies in their hand, graveyard and library are
+  exiled (4 in all); their other cards and the caster's own copies stay.
+- Surgical Extraction: refused on a basic land in a graveyard; on a creature card, every copy its
+  owner has outside the battlefield is exiled and the caster's own copies stay.
+
+**Faults injected by hand,** caught and restored: the library left unsearched (2 tests), the hand
+left unsearched (2 tests), the basic-land exclusion dropped (1 test), and the caster's own zones
+searched instead of the target's player's (2 tests).
+
+Coverage: 19,560 of 31,901 cards (+12 over D1712's 19,548), 43,607 of 59,872 lines (+14).
