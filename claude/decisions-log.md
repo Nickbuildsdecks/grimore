@@ -79185,3 +79185,65 @@ cleared at the turn's end (1 test), and the static always on (1 test).
 The scripts, compile, pin, automation, playout and mana tests: 8,108 of 8,108 pass. Test typecheck clean.
 
 Coverage: 19,419 of 31,901 cards (+9 over D1683's 19,410), 43,418 of 59,872 lines (+10).
+
+## D1688 — "if it's night"
+
+Wolf Strike, Olivia's Midnight Ambush.
+- **`interveningConditionFor`**: "it's night" and "it's day", off `GameState.dayNight` (CR 726),
+  which is neither until something makes it day.
+
+Compared before and after on the 4 legal cards that print "it's night" or "it's day": 2 gained, none
+lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- At night the spell draws a card; by day it does not, nor before it has been day or night.
+
+**A fault injected by hand,** caught and restored: any day or night counted (1 test).
+
+## D1689 — "if you've sacrificed an artifact this turn"
+
+Suspicious Detonation, Count Nefaria, Detective's Satchel.
+- **`GameState.sacrificedThisTurn`**: permanents each seat sacrificed this turn, by seat and by each
+  of artifact, creature, enchantment and land the permanent was as it left. Counted in `sacrifice`,
+  where D570 already records the act; cleared each turn.
+- **The condition** "you('ve) sacrificed a permanent / an artifact / a creature / an enchantment / a
+  land this turn" (`interveningConditionFor`).
+
+Compared before and after on the 7 legal cards that print "sacrificed a(n) … this turn": 3 gained,
+none lost.
+
+**Tests.** 2 engine tests:
+- Both fixtures read whole.
+- A creature sacrificed counts as a permanent and not as an artifact; an artifact then counts as
+  both; the next turn the record is gone.
+
+**Faults injected by hand,** caught and restored: every type recorded whatever was sacrificed (1
+test), and the record not cleared (1 test).
+
+## D1690 — Quoted triggers granted until end of turn: to several targets, and before another line
+
+Rabid Attack, Warriors' Lesson, Launch the Fleet, Verdant Rebirth.
+- **`quotedGrantUntilEndOfTurn`** (D1062) reads several targets: "any number of / up to two (three)
+  target creatures (you control) each (get +1/+0 and) gain "…"". Each chosen creature gets its own
+  copy of the granted trigger.
+- **A spell's resolution** reads that grant followed by lines that aim at nothing (Verdant Rebirth's
+  "Draw a card."): the grant first, then the rest as it reads on its own. Refused when the rest
+  targets, asks a question or grants an ability of its own. Before, the grant was read only when it
+  was the whole resolution.
+
+Compared before and after on the 31 legal cards that grant a quoted trigger to a target: 4 gained,
+none lost.
+
+**Tests.** 3 engine tests:
+- Both fixtures read whole.
+- Both chosen creatures get +1/+0, and each one destroyed draws its controller a card.
+- The grant and then the draw happen; the creature destroyed later that turn goes back to its
+  owner's hand.
+
+**Faults injected by hand,** caught and restored: only the first target given the trigger (1 test),
+and the grant dropped before the following line (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 8,115 of 8,115 pass. Test typecheck clean.
+
+Coverage: 19,430 of 31,901 cards (+11 over D1687's 19,419), 43,431 of 59,872 lines (+13).
