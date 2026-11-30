@@ -1770,6 +1770,12 @@ function triggerMatches(
     case 'attack-declared': {
       // "One or more Dragons you control attack" (D1261): at least one attacker of the type.
       if (want.withSubtype !== undefined && attackersOfType(event, want.withSubtype) === 0) return false;
+      // "One or more non-Gnome creatures" (D1541, Anim Pakal): at least one attacker not of the type.
+      if (want.withoutSubtype !== undefined) {
+        const subtypes = (event as Extract<TriggerEvent, { kind: 'attack-declared' }>).attackerSubtypes ?? [];
+        const without = want.withoutSubtype.toLowerCase();
+        if (!subtypes.some((subs) => !subs.some((s) => s.toLowerCase() === without))) return false;
+      }
       // "With three or more creatures" (D631): the count travels on the raised event.
       if (want.atLeast !== undefined
         && ((event as Extract<TriggerEvent, { kind: 'attack-declared' }>).attackers ?? 0) < want.atLeast) return false;
@@ -4207,7 +4213,14 @@ export function stateBasedActions(state: GameState): GameState {
         // rest of the game, waiting to be applied to whatever next took that instance id.
         if (hasSubtype(ch.typeLine, 'equipment')) {
           const host = inst.attachedTo === null ? undefined : next.instances[inst.attachedTo];
-          const stillLegal = host !== undefined && host.zone === 'battlefield'
+          /*
+            And not while it is a creature itself (D1545, CR 301.5c): Karn's Touch or March of the
+            Machines on an attached Equipment unattaches it. Reconfigure is the exception the rule
+            names (read off the printed text, as the engine has no keyword for it); a reconfigured
+            Equipment stops being a creature as it attaches.
+          */
+          const selfCreature = ch.isCreature && !/^reconfigure\b/im.test(next.cardDefs[inst.defKey]?.oracleText ?? '');
+          const stillLegal = host !== undefined && host.zone === 'battlefield' && !selfCreature
             && host.zoneSeat === inst.zoneSeat && characteristicsOf(next, host).isCreature;
           // Checked on the *effect* as well as on the attachment, and that is the whole trick:
           // `relocate` detaches everything pointing at a card as it leaves, so by the time this

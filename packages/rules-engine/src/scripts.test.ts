@@ -30512,12 +30512,14 @@ describe('an artifact that animates itself (D1068)', () => {
     expect(deck.unknown).toEqual([]);
     for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
     for (const text of [
-      '{0}: Until end of turn, target noncreature artifact you control becomes a 4/4 artifact creature.',
       '{0}: Test Odd becomes a 2/2 Bird creature until end of turn.',
     ]) {
       const read = compileCard(A('Test Odd', text) as never);
       expect(read.ok && read.unread.length, text).toBe(1);
     }
+    // A target was this pin's other line until D1544, which reads it: Karn's Touch's targeted animation.
+    const aimed = compileCard(A('Test Odd', '{0}: Until end of turn, target noncreature artifact you control becomes a 4/4 artifact creature.') as never);
+    expect(aimed.ok && aimed.unread).toEqual([]);
   });
 
   it('a 2/2 white and blue Bird artifact creature with flying, until the turn ends', () => {
@@ -61325,6 +61327,266 @@ describe('rulings across D1536 to D1539', () => {
     s = castOn(s, 0, 'Test Shatter', find(s, 0, 'battlefield', 'Test Demon'));
     const ch = characteristicsOf(s, s.instances[bear]!);
     expect([ch.power, ch.keywords.has('flying'), ch.typeLine.subtypes.includes('Demon')]).toEqual([2, false, false]);
+  });
+});
+
+describe('Anim Pakal: "you attack with one or more non-Gnome creatures", and X attacking tokens (D1541)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['R', 'W'], layout: 'normal', oracle_text: text, ...extra });
+  const ANIM = row('Test Anim', 'Legendary Creature — Human Monk', 'Whenever you attack with one or more non-Gnome creatures, put a +1/+1 counter on Test Anim, then create X 1/1 colorless Gnome artifact creature tokens that are tapped and attacking, where X is the number of +1/+1 counters on Test Anim.', { power: '1', toughness: '1' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const GNOME = row('Test Gnome', 'Artifact Creature — Gnome', '', { colors: [], power: '1', toughness: '1' });
+  const ROWS = [ANIM, BEAR, GNOME];
+  const deck = customDeck({ id: 'd1541', name: 'Gnomes', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 51 }], data: ROWS as never[] });
+  const attackWith = (start: GameState, names: string[]) => {
+    let s = advanceTo(start, 'declare-attackers');
+    const attackers = names.map((n) => ids(s, 0, 'battlefield').find((id) => nameOf(s, id) === n && s.instances[id]!.isToken !== true && !s.instances[id]!.tapped)!);
+    s = drain(apply(s, { type: 'auto:attack', by: 0, attackers: attackers.map((attacker) => ({ attacker, defender: 1 })) } as Action), 12);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 12);
+    return s;
+  };
+  const table = (mine: string[]) => advanceTo(arena({
+    decks: { 0: 'd1541', 1: 'd1541' }, deckSpecs: { d1541: deck.deck },
+    battlefield: { 0: mine, 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const gnomeTokens = (s: GameState) => ids(s, 0, 'battlefield').filter((id) => s.instances[id]!.isToken === true);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Bear attacks: a counter on Anim, then one Gnome token, tapped and attacking', () => {
+    const s = attackWith(table(['Test Anim', 'Test Bear']), ['Test Bear']);
+    const anim = find(s, 0, 'battlefield', 'Test Anim');
+    expect(s.instances[anim]!.counters['+1/+1']).toBe(1);
+    const tokens = gnomeTokens(s);
+    expect(tokens).toHaveLength(1);
+    expect(s.instances[tokens[0]!]!.tapped).toBe(true);
+    expect(s.combat.attacks.some((a) => a.attacker === tokens[0] && a.defender === 1)).toBe(true);
+  });
+
+  it('X counts the counters after the new one: with two already, three Gnomes', () => {
+    let s = table(['Test Anim', 'Test Bear']);
+    const anim = find(s, 0, 'battlefield', 'Test Anim');
+    s = { ...s, instances: { ...s.instances, [anim]: { ...s.instances[anim]!, counters: { '+1/+1': 2 } } } };
+    s = attackWith(s, ['Test Bear']);
+    expect(gnomeTokens(s)).toHaveLength(3);
+  });
+
+  it('only Gnomes attacking: nothing', () => {
+    const s = attackWith(table(['Test Anim', 'Test Gnome']), ['Test Gnome']);
+    expect(gnomeTokens(s)).toHaveLength(0);
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Anim')]!.counters['+1/+1'] ?? 0).toBe(0);
+  });
+});
+
+describe('"search for up to five Dragon cards not named ~ that each have different names" (D1542)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: text, ...extra });
+  const TIAMAT = row('Test Tiamat', 'Legendary Creature — Dragon God', 'Flying\nWhen Test Tiamat enters, search your library for up to five Dragon cards not named Test Tiamat that each have different names, reveal them, put them into your hand, then shuffle.', { power: '7', toughness: '7' });
+  const RED = row('Test Red Dragon', 'Creature — Dragon', 'Flying', { power: '4', toughness: '4' });
+  const BLUE = row('Test Blue Dragon', 'Creature — Dragon', 'Flying', { colors: ['U'], power: '3', toughness: '3' });
+  const ROWS = [TIAMAT, RED, BLUE];
+  const deck = customDeck({ id: 'd1542', name: 'Dragons', entries: [{ name: 'Test Tiamat', count: 3 }, { name: 'Test Red Dragon', count: 3 }, { name: 'Test Blue Dragon', count: 3 }, { name: 'Mountain', count: 51 }], data: ROWS as never[] });
+  const asked = (): GameState => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd1542', 1: 'd1542' }, deckSpecs: { d1542: deck.deck }, hands: { 0: ['Test Tiamat'] },
+      battlefield: { 0: [], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    let next = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Tiamat') } as Action)), 20);
+    for (let i = 0; i < 4 && next.stackOrder.length > 0 && next.pendingDecision === null; i++) next = drain(passBoth(next), 20);
+    return next;
+  };
+  const inLibrary = (s: GameState, name: string) => ids(s, 0, 'library').filter((id) => nameOf(s, id) === name);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('two cards with the same name are refused; two different Dragons are taken', () => {
+    const s = asked();
+    expect(s.pendingDecision).not.toBeNull();
+    const reds = inLibrary(s, 'Test Red Dragon');
+    expect(refusal(s, { type: 'auto:decide', by: 0, cards: reds.slice(0, 2) } as Action)).not.toBeNull();
+    const pick = [reds[0]!, inLibrary(s, 'Test Blue Dragon')[0]!];
+    const after = drain(apply(s, { type: 'auto:decide', by: 0, cards: pick } as Action), 20);
+    expect(pick.map((id) => after.instances[id]!.zone)).toEqual(['hand', 'hand']);
+  });
+
+  it('not named ~: another copy of itself is refused', () => {
+    const s = asked();
+    const self = inLibrary(s, 'Test Tiamat')[0]!;
+    expect(refusal(s, { type: 'auto:decide', by: 0, cards: [self] } as Action)).not.toBeNull();
+  });
+});
+
+describe('"target player / each player searches their library for …" (D1543)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: text, ...extra });
+  const FAVOR = row('Test Favor', 'Sorcery', 'Target player searches their library for a basic land card, puts it onto the battlefield tapped, then shuffles.');
+  const RUIN = row('Test Ruin', 'Sorcery', 'Each player searches their library for a basic land card, puts it onto the battlefield, then shuffles.', { colors: [] });
+  const ROWS = [FAVOR, RUIN];
+  const deck = customDeck({ id: 'd1543', name: 'Searches', entries: [{ name: 'Test Favor', count: 3 }, { name: 'Test Ruin', count: 3 }, { name: 'Forest', count: 54 }], data: ROWS as never[] });
+  const table = (hand: string[]) => advanceTo(arena({
+    decks: { 0: 'd1543', 1: 'd1543' }, deckSpecs: { d1543: deck.deck }, hands: { 0: hand },
+    battlefield: { 0: [], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const lands = (s: GameState, seat: 0 | 1) => ids(s, seat, 'battlefield').filter((id) => nameOf(s, id) === 'Forest');
+  /** Answers each library question with a Forest from the asked player's own library. */
+  const answerAll = (start: GameState) => {
+    let s = start;
+    for (let i = 0; i < 6 && s.pendingDecision !== null; i++) {
+      const seat = s.pendingDecision.seat as 0 | 1;
+      const forest = ids(s, seat, 'library').find((id) => nameOf(s, id) === 'Forest')!;
+      s = drain(apply(s, { type: 'auto:decide', by: seat, cards: [forest] } as Action), 20);
+    }
+    return s;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('target player: the opponent is asked, from their own library, and their land enters tapped', () => {
+    const start = table(['Test Favor']);
+    let s = drain(passBoth(apply(start, { type: 'auto:cast', by: 0, card: find(start, 0, 'hand', 'Test Favor'), targets: [{ kind: 'player', seat: 1 }] } as Action)), 20);
+    expect(s.pendingDecision?.seat).toBe(1);
+    s = answerAll(s);
+    expect(lands(s, 1)).toHaveLength(1);
+    expect(s.instances[lands(s, 1)[0]!]!.tapped).toBe(true);
+    expect(lands(s, 0)).toHaveLength(0);
+  });
+
+  it('each player: both are asked, and each puts a land of their own onto the battlefield', () => {
+    const start = table(['Test Ruin']);
+    let s = drain(passBoth(apply(start, { type: 'auto:cast', by: 0, card: find(start, 0, 'hand', 'Test Ruin') } as Action)), 20);
+    const asked = new Set<number>();
+    for (let i = 0; i < 6 && s.pendingDecision !== null; i++) {
+      asked.add(s.pendingDecision.seat);
+      const seat = s.pendingDecision.seat as 0 | 1;
+      const forest = ids(s, seat, 'library').find((id) => nameOf(s, id) === 'Forest')!;
+      s = drain(apply(s, { type: 'auto:decide', by: seat, cards: [forest] } as Action), 20);
+    }
+    expect([...asked].sort()).toEqual([0, 1]);
+    expect([lands(s, 0).length, lands(s, 1).length]).toEqual([1, 1]);
+  });
+});
+
+describe('"… has base power and base toughness each equal to its mana value" (D1544)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: text, ...extra });
+  const OPAL = row('Test Opal', 'Enchantment', 'Each other non-Aura enchantment is a creature in addition to its other types and has base power and base toughness each equal to its mana value.', { mana_cost: '{4}', cmc: 4 });
+  const STARFIELD = row('Test Starfield', 'Enchantment', 'As long as you control five or more enchantments, each other non-Aura enchantment you control is a creature in addition to its other types and has base power and base toughness each equal to its mana value.', { mana_cost: '{5}', cmc: 5 });
+  const GLYPH = row('Test Glyph', 'Enchantment', '', { mana_cost: '{3}', cmc: 3 });
+  const AURA = row('Test Aura', 'Enchantment — Aura', 'Enchant creature\nEnchanted creature gets +1/+1.', { mana_cost: '{2}', cmc: 2 });
+  const TOUCH = row('Test Touch', 'Instant', 'Target noncreature artifact becomes an artifact creature with power and toughness each equal to its mana value until end of turn.', { colors: ['U'] });
+  const RELIC = row('Test Relic', 'Artifact', '', { colors: [], mana_cost: '{3}', cmc: 3 });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [OPAL, STARFIELD, GLYPH, AURA, TOUCH, RELIC, BEAR];
+  const deck = customDeck({ id: 'd1544', name: 'Opalescence', entries: [...ROWS.map((r) => ({ name: r.name, count: 5 })), { name: 'Plains', count: 30 }], data: ROWS as never[] });
+  const table = (mine: string[], theirs: string[] = [], hand: string[] = []) => advanceTo(arena({
+    decks: { 0: 'd1544', 1: 'd1544' }, deckSpecs: { d1544: deck.deck }, hands: { 0: hand },
+    battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const ch = (s: GameState, seat: 0 | 1, name: string) => characteristicsOf(s, s.instances[find(s, seat, 'battlefield', name)]!);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Opalescence: another enchantment is a 3/3, anybody\'s; not itself, and not an Aura', () => {
+    const s = table(['Test Opal', 'Test Glyph'], ['Test Glyph']);
+    expect([ch(s, 0, 'Test Glyph').isCreature, ch(s, 0, 'Test Glyph').power, ch(s, 0, 'Test Glyph').toughness]).toEqual([true, 3, 3]);
+    expect(ch(s, 1, 'Test Glyph').isCreature).toBe(true);
+    expect(ch(s, 0, 'Test Opal').isCreature).toBe(false);
+  });
+
+  it('Opalescence: an Aura stays an Aura, not a creature', () => {
+    let s = table(['Test Opal', 'Test Bear', 'Plains', 'Plains'], [], ['Test Aura']);
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Aura'), targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    expect(ch(s, 0, 'Test Aura').isCreature).toBe(false);
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Aura')]!.attachedTo).toBe(bear);
+  });
+
+  it('Starfield: nothing under five enchantments; at five, my others are creatures and the opponent\'s are not', () => {
+    const four = table(['Test Starfield', 'Test Glyph', 'Test Glyph', 'Test Glyph']);
+    expect(ch(four, 0, 'Test Glyph').isCreature).toBe(false);
+    const five = table(['Test Starfield', 'Test Glyph', 'Test Glyph', 'Test Glyph', 'Test Glyph'], ['Test Glyph']);
+    expect([ch(five, 0, 'Test Glyph').isCreature, ch(five, 0, 'Test Glyph').power]).toEqual([true, 3]);
+    expect(ch(five, 1, 'Test Glyph').isCreature).toBe(false);
+    expect(ch(five, 0, 'Test Starfield').isCreature).toBe(false);
+  });
+
+  it('Karn\'s Touch: the artifact is a 3/3 until end of turn, and not the next turn', () => {
+    let s = table(['Test Relic'], [], ['Test Touch']);
+    const relic = find(s, 0, 'battlefield', 'Test Relic');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Touch'), targets: [{ kind: 'card', id: relic }] } as Action)), 20);
+    const now = characteristicsOf(s, s.instances[relic]!);
+    expect([now.isCreature, now.power, now.toughness]).toEqual([true, 3, 3]);
+    expect(characteristicsOf(nextTurn(s), s.instances[relic]!).isCreature).toBe(false);
+  });
+});
+
+describe('rulings across D1541 to D1544', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: text, ...extra });
+  const OPAL = row('Test Opal', 'Enchantment', 'Each other non-Aura enchantment is a creature in addition to its other types and has base power and base toughness each equal to its mana value.', { mana_cost: '{4}', cmc: 4 });
+  const GLYPH = row('Test Glyph', 'Enchantment', '', { mana_cost: '{3}', cmc: 3 });
+  const MURDER = row('Test Murder', 'Instant', 'Destroy target creature.', { colors: ['B'] });
+  const TOUCH = row('Test Touch', 'Instant', 'Target noncreature artifact becomes an artifact creature with power and toughness each equal to its mana value until end of turn.', { colors: ['U'] });
+  const SWORD = row('Test Sword', 'Artifact — Equipment', 'Equipped creature gets +2/+0.\nEquip {0}', { colors: [], mana_cost: '{2}', cmc: 2 });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const RUIN = row('Test Ruin', 'Sorcery', 'Each player searches their library for a basic land card, puts it onto the battlefield, then shuffles.', { colors: [] });
+  const ROWS = [OPAL, GLYPH, MURDER, TOUCH, SWORD, BEAR, RUIN];
+  const deck = customDeck({ id: 'd1545', name: 'Rulings', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 39 }], data: ROWS as never[] });
+  const NO_LANDS = customDeck({ id: 'd1545b', name: 'No lands', entries: [{ name: 'Test Bear', count: 60 }], data: ROWS as never[] });
+  const castOn = (s: GameState, name: string, target: string) =>
+    drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), targets: [{ kind: 'card', id: target }] } as Action)), 20);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('an enchantment that is a creature under Opalescence is destroyed as a creature, and goes to the graveyard', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1545', 1: 'd1545' }, deckSpecs: { d1545: deck.deck }, hands: { 0: ['Test Murder'] },
+      battlefield: { 0: ['Test Opal'], 1: ['Test Glyph'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const glyph = find(s, 1, 'battlefield', 'Test Glyph');
+    s = castOn(s, 'Test Murder', glyph);
+    expect(s.instances[glyph]!.zone).toBe('graveyard');
+  });
+
+  it('an Equipment made a creature comes unattached (CR 301.5c)', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1545', 1: 'd1545' }, deckSpecs: { d1545: deck.deck }, hands: { 0: ['Test Touch'] },
+      battlefield: { 0: ['Test Bear', 'Test Sword', 'Plains', 'Plains'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const sword = find(s, 0, 'battlefield', 'Test Sword');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: sword, abilityIndex: 0, targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    expect(s.instances[sword]!.attachedTo).toBe(bear);
+    s = castOn(s, 'Test Touch', sword);
+    expect(characteristicsOf(s, s.instances[sword]!).isCreature).toBe(true);
+    expect(s.instances[sword]!.attachedTo ?? null).toBeNull();
+    expect(characteristicsOf(s, s.instances[bear]!).power).toBe(2);
+  });
+
+  it('each player searches: a player with no basic land finds nothing, and the other still gets theirs', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1545', 1: 'd1545b' }, deckSpecs: { d1545: deck.deck, d1545b: NO_LANDS.deck }, hands: { 0: ['Test Ruin'] },
+      battlefield: { 0: [], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Ruin') } as Action)), 20);
+    for (let i = 0; i < 6 && s.pendingDecision !== null; i++) {
+      const seat = s.pendingDecision.seat as 0 | 1;
+      const land = ids(s, seat, 'library').find((id) => nameOf(s, id) === 'Plains');
+      s = drain(apply(s, { type: 'auto:decide', by: seat, cards: land === undefined ? [] : [land] } as Action), 20);
+    }
+    expect(s.stackOrder).toHaveLength(0);
+    expect(ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Plains')).toHaveLength(1);
+    expect(ids(s, 1, 'battlefield')).toHaveLength(0);
   });
 });
 

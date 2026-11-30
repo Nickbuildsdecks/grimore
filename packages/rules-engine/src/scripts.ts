@@ -2278,6 +2278,32 @@ function searchClause(text: string, name: string): ReadEffect | null {
       };
     }
   }
+  /*
+    "… up to five Dragon cards not named Tiamat that each have different names, …" (D1542, Tiamat),
+    and "… with different names" without the name. The search read without the phrase, and its one
+    question told the cards must have different names (D1340's `distinctNames`, checked on the
+    answer) and none may have the excluded name.
+  */
+  const distinct = /^(search your library for up to \w+ .+? cards)( not named ([^,]+?))?(?: that each have| with) different names, (.+)$/i.exec(text.trim());
+  if (distinct !== null) {
+    const inner = searchClause(`${distinct[1]!}, ${distinct[4]!}`, name);
+    const question = inner?.decisions?.length === 1 ? inner.decisions[0]! : undefined;
+    if (inner !== null && inner.targets === undefined && question !== undefined
+      && typeof question !== 'function' && isCardsDecision(question) && question.from === 'library') {
+      const excluded = distinct[3]?.trim().toLowerCase();
+      return {
+        ...inner,
+        decisions: [{
+          ...question,
+          distinctNames: true as const,
+          ...(excluded === undefined ? {} : {
+            filter: (state: GameState, id: string, chooser: SeatIndex) => (question.filter === undefined || question.filter(state, id, chooser))
+              && (state.cardDefs[state.instances[id]?.defKey ?? '']?.name ?? '').toLowerCase() !== excluded,
+          }),
+        }],
+      };
+    }
+  }
   const sharing = /^search your library for up to (two|three) basic land cards that share a land type, (.+)$/i.exec(text.trim());
   if (sharing !== null) {
     const inner = searchClause(`search your library for up to ${sharing[1]!} basic land cards, ${sharing[2]!}`, name);
@@ -23006,6 +23032,12 @@ const TRIGGER_SHAPES: readonly ({
       return single === undefined ? [] : [{ kind: 'attack-declared' as const, by: 'you' as const, withSubtype: single }];
     },
   },
+  // And "with one or more non-Gnome creatures" (D1541, Anim Pakal): an attacker not of the type.
+  {
+    prologue: () => /^Whenever you attack with one or more non-(?<tribe>[A-Z][a-z]+) creatures, (?<clause>.+)$/,
+    from: (m: RegExpExecArray) => (isCreatureType(m.groups?.tribe ?? '')
+      ? [{ kind: 'attack-declared' as const, by: 'you' as const, withoutSubtype: m.groups!.tribe! }] : []),
+  },
   /*
     "Whenever you attack with **two / three or more** creatures" (D631): the same declaration with a
     count on it, which `attack-declared` now carries. 8 + 6 legal lines; Chivalric Alliance, Armasaur
@@ -24713,7 +24745,14 @@ function attackingTokenEffect(clause: string, name: string): ReadEffect | null {
     return seat === undefined ? [] : [seat];
   };
   // A trailing full stop off, and a count in digits (D1345: both were escaped twice since D1183).
-  const flat = (theirs === null ? clause : theirs[1]!).trim().replace(/\.$/, '');
+  const whole = (theirs === null ? clause : theirs[1]!).trim().replace(/\.$/, '');
+  /*
+    And a count after it (D1541): "create X 1/1 colorless Gnome artifact creature tokens that are
+    tapped and attacking, where X is the number of +1/+1 counters on Anim Pakal". The tokens are read
+    with their "where X is" by the general reader, then joined to the combat as below.
+  */
+  const whereX = theirs === null ? /^(.+?), (where X is .+)$/i.exec(whole) : null;
+  const flat = whereX === null ? whole : whereX[1]!;
   const shapes = [
     /^(create .+? tokens?) (?:that's |that are )?tapped and attacking$/i,
     /^(create (?:an?|one|two|three|four|five|x|\d+)) tapped and attacking (.+)$/i,
@@ -24724,7 +24763,8 @@ function attackingTokenEffect(clause: string, name: string): ReadEffect | null {
   const before = after === null ? shapes[1]!.exec(flat) : null;
   if (before !== null) plainClause = `${before[1]!} ${before[2]!}`;
   if (plainClause === null) return null;
-  const made = tokenEffect(plainClause, name, undefined, recipients);
+  const made = whereX === null ? tokenEffect(plainClause, name, undefined, recipients)
+    : readEffect(`${plainClause}, ${whereX[2]!}`, name, null);
   if (made === null || made.targets !== undefined || made.decisions !== undefined) return null;
   const join = (fn: EffectFn): EffectFn => (c) => {
     const had = new Set(Object.keys(c.state.instances));
@@ -32029,6 +32069,39 @@ function anotherPlayersMay(
 }
 
 /**
+ * **A search every player must make** (D1543): "Each player searches their library for a basic land
+ * card, puts it onto the battlefield, then shuffles" (Field of Ruin, Avatar of Growth). The search
+ * read as if each player had printed it, one question per seat in turn order, and each player's own
+ * answer runs the search for them, as its controller.
+ *
+ * "Target player searches …" is D647's reading in `searchClause`, reached once `clausesOf` has put
+ * the verbs after the first in their base form; only "each" is read here.
+ *
+ * `undefined` when the clause is not this shape, `null` when it is and does not read.
+ */
+function anotherPlayersSearch(
+  clause: string, name: string, where: SubjectZone | null,
+): ReadEffect | null | undefined {
+  const matched = /^(each player|each opponent) searches their library for (.+)$/i.exec(clause.trim().replace(/\.$/, ''));
+  if (matched === null) return undefined;
+  const opponentsOnly = matched[1]!.toLowerCase() === 'each opponent';
+  const rest = matched[2]!.replace(/\btheir\b/gi, 'your').replace(/\bthey\b/gi, 'you');
+  const inner = searchClause(`search your library for ${rest}`, name) ?? readEffect(`search your library for ${rest}`, name, where);
+  if (inner === null || inner.beforeDecisions !== undefined || (inner.targets ?? []).length > 0) return null;
+  const questions = inner.decisions ?? [];
+  if (questions.length !== 1) return null;
+  const question = questions[0]!;
+  if (typeof question === 'function' || !('who' in question) || question.who !== 'controller') return null;
+  return {
+    decisions: [{ ...question, who: opponentsOnly ? 'each-opponent' : 'each-player' } as DecisionSpecOf],
+    effect: (c) => c.decisions.reduce(
+      (state, answer) => inner.effect({ ...c, state, controller: answer.seat, decisions: [answer] }),
+      c.state,
+    ),
+  };
+}
+
+/**
  * How many clauses being read announce their own X ("…, where X is …") (D1055). While one is, an X
  * in any part of it is that count, never the X paid, so `xAsPaid` stands down: "Tendrils of
  * Corruption deals X damage to target creature and you gain X life, where X is the number of Swamps
@@ -34438,14 +34511,40 @@ function readEffectCore(
     ?? removeCountersEffect(clause, name)
     ?? yardCastGrant(clause)
     ?? nextCastCopy(clause)
+    ?? artifactAnimation(clause)
     // Last, and the docblock on `conjoinedEffect` is about why: a conjunction any reader above
     // understands as one clause must keep that reading.
     ?? conjoinedEffect(clause, name, where)
     // After every other reader (D658): "target player may search …" already reads as one search
     // that may come back empty (D647), which is one question where this would ask two.
     ?? anotherPlayersMay(clause, name, where)
+    ?? anotherPlayersSearch(clause, name, where)
     ?? xAsPaid(clause, name, where)
     ?? null;
+}
+
+/**
+ * A targeted artifact made a creature until end of turn (D1544): "Target noncreature artifact
+ * becomes an artifact creature with power and toughness each equal to its mana value until end of
+ * turn" (Karn's Touch, Karn, Silver Golem, Sydri, Toymaker), and with a printed size, "… becomes a
+ * 4/4 artifact creature until end of turn". Layer 4 for the type, 7b for the size, as the land
+ * animations are (D1048). The mana value is the artifact's own.
+ */
+function artifactAnimation(clause: string): ReadEffect | null {
+  const read = /^(target (?:noncreature )?artifact(?: you control)?) becomes (?:an artifact creature with (?:base )?power and (?:base )?toughness each equal to its mana value|an? (\d+)\/(\d+) artifact creature) until end of turn$/i
+    .exec(clause.trim().replace(/\.$/, ''));
+  if (read === null) return null;
+  const spec = targetSpecFrom(read[1]!, false);
+  if (spec === null || !pointsAtAPermanent(spec)) return null;
+  const size = read[2] === undefined ? { ptFromManaValue: true as const } : { setPower: Number(read[2]), setToughness: Number(read[3]) };
+  return {
+    targets: [spec],
+    effect: (c) => {
+      const id = firstCardTarget(c);
+      return id === null || c.state.instances[id]?.zone !== 'battlefield' ? c.state
+        : pump(c.state, [id], c.source, c.controller, { addTypes: ['Artifact', 'Creature'], ...size });
+    },
+  };
 }
 
 /**
@@ -34822,6 +34921,13 @@ function clausesOf(line: string): readonly string[] {
       the rummage, which is a legal way to learn.
     */
     .replace(/(^|\.\s+|,\s+|:\s+)learn(?=\.|$)/gi, (_m, lead: string) => `${lead}${/^[.:]/.test(lead) || lead === '' ? 'You' : 'you'} may discard a card. If you do, draw a card`)
+    /*
+      Another player's search (D1543): "Target player searches their library for …, puts it onto the
+      battlefield tapped, then shuffles". The verbs after the first in their base form, so the sentence
+      stays whole the way "you" and "may" searches do. See `anotherPlayersSearch`.
+    */
+    .replace(/\b((?:target|each) (?:player|opponent) searches their library for )([^.]+)/gi, (_m, head: string, rest: string) =>
+      `${head}${rest.replace(/\bputs\b/gi, 'put').replace(/\bshuffles\b/gi, 'shuffle').replace(/\breveals\b/gi, 'reveal')}`)
     // Doublecast and its kin (D1530): the copy and its retarget are one clause. See `nextCastCopy`.
     .replace(/(when you cast your next instant or sorcery spell(?: with mana value \d+ or less)? this turn, copy (?:that spell|it))\.\s+You may choose new targets for the copy(?=\.|$)/gi, '$1\u0019')
     // Silas Renn and Emry (D1512): "choose target … card in your graveyard. You may cast that card this turn" is one grant.
@@ -42223,6 +42329,20 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
   if (kindCantAttack !== null && (kindCantAttack[1] !== undefined || isCreatureType(kindCantAttack[2]!))) {
     const filter = kindCantAttack[1] !== undefined ? { onlyWithKeyword: 'flying' as Keyword } : { onlySubtypes: [kindCantAttack[2]!] };
     return { statics: [{ scope: 'all-creatures', effect: { cantAttackController: true, ...filter } }] };
+  }
+  /*
+    "Each other non-Aura enchantment is a creature in addition to its other types and has base power
+    and base toughness each equal to its mana value" (D1544): Opalescence, and "… you control"
+    (Starfield of Nyx's second half). Layer 4 for the type, 7b for the size, each its own mana value.
+  */
+  const opalescent = /^each other non-aura enchantment( you control)? is a creature in addition to its other types and has base power and base toughness each equal to its mana value\.?$/i.exec(plain(line).trim());
+  if (opalescent !== null) {
+    return {
+      statics: [{
+        scope: opalescent[1] === undefined ? 'other-enchantments' : 'other-enchantments-you-control',
+        effect: { addTypes: ['Creature'], notSubtypes: ['Aura'], ptFromManaValue: true },
+      }],
+    };
   }
   // "Each creature you control can block an additional creature each combat" (D1534): High Ground, Brave the Sands.
   if (/^each creature you control can block an additional creature each combat\.?$/i.test(plain(line).trim())) {

@@ -3766,6 +3766,8 @@ export interface PumpOptions {
   readonly protectionOutsideIdentity?: true;
   /** See `ContinuousEffect.setPower` — layer 7b, "becomes 1/1" rather than "gets +1/+1". */
   readonly setPower?: number;
+  /** See `ContinuousEffect.ptFromManaValue` (D1544). */
+  readonly ptFromManaValue?: true;
   /** See `ContinuousEffect.switchPowerToughness` (D1211) — layer 7d. */
   readonly switchPowerToughness?: true;
   readonly setToughness?: number;
@@ -3900,6 +3902,7 @@ export function modsFrom(opts: PumpOptions): Omit<ContinuousEffect, 'id' | 'crea
     ...(opts.protectionFromChosen ? { protectionFromChosen: true as const } : {}),
     ...(opts.protectionOutsideIdentity ? { protectionOutsideIdentity: true as const } : {}),
     ...(opts.setPower === undefined ? {} : { setPower: opts.setPower }),
+    ...(opts.ptFromManaValue === true ? { ptFromManaValue: true as const } : {}),
     ...(opts.setToughness === undefined ? {} : { setToughness: opts.setToughness }),
     ...(opts.switchPowerToughness ? { switchPowerToughness: true as const } : {}),
     ...(opts.losesAllAbilities ? { losesAllAbilities: true } : {}),

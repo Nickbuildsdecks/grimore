@@ -2194,6 +2194,12 @@ export interface ContinuousEffect {
   readonly setPower?: number;
   readonly setToughness?: number;
   /**
+   * "… has base power and base toughness each equal to its mana value" (D1544): Opalescence,
+   * Starfield of Nyx. Layer 7b like `setPower`, with each object's own mana value, read off the
+   * definition it has (a token's is 0, and an X counts as 0 on the battlefield, CR 202.3b).
+   */
+  readonly ptFromManaValue?: true;
+  /**
    * "Switch its power and toughness" (D1211): layer 7d (CR 613.4d), after every other change to
    * power and toughness, counters included. Two switches cancel, so the count's parity decides.
    */
@@ -3963,6 +3969,10 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
       }
     }
     if (effect.setPower !== undefined) setPower = effect.setPower;
+    if (effect.ptFromManaValue === true) {
+      setPower = def?.cmc ?? 0;
+      setToughness = def?.cmc ?? 0;
+    }
     if (effect.switchPowerToughness === true) switches += 1;
     if (effect.setToughness !== undefined) setToughness = effect.setToughness;
     modPower += effect.power ?? 0;

@@ -608,6 +608,8 @@ export type TriggerEvent =
        * raised event, is each attacker's subtypes as it was declared.
        */
       readonly withSubtype?: string;
+      /** And its opposite (D1541): "you attack with one or more non-Gnome creatures" — an attacker not of it. */
+      readonly withoutSubtype?: string;
       readonly attackerSubtypes?: readonly (readonly string[])[];
       /** Set by the engine (D996): the seats attacked as players, and the seats attacked at all. */
       readonly playersAttacked?: readonly SeatIndex[];
