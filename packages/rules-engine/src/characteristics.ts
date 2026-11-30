@@ -1983,6 +1983,8 @@ export interface ContinuousEffect {
    * in `Keyword`, and `canBlock` reads it the way `dealCombatDamage` reads `preventsCombatDamage`.
    */
   readonly cantBeBlockedByWalls?: boolean;
+  /** "~ can block creatures with shadow as though it had shadow" (D1642): Heartwood Dryad, Aetherflame Wall. */
+  readonly blocksAsShadow?: boolean;
   /**
    * "Can't be blocked" with nothing after it — the absolute kind of evasion, which this pool had
    * none of. Read off the attacker by `canBlock`, like `cantBeBlockedByWalls`.
@@ -2000,6 +2002,13 @@ export interface ContinuousEffect {
    * and cannot be decided when the attack is declared.
    */
   readonly landwalk?: readonly string[];
+  /**
+   * "Creatures with swampwalk can be blocked as though they didn't have swampwalk" (D1641): Quagmire,
+   * Gosta Dirk, Great Wall, Undertow, Crevasse, Deadfall, Lord Magnus, Ur-Drago. The land type is
+   * taken out of the creature's `landwalk` after every effect has been merged, so a walk granted later
+   * is ignored too.
+   */
+  readonly ignoresLandwalk?: string;
   /**
    * "~ can't be blocked as long as defending player controls an artifact" (D1486): Neurok Spy,
    * Scrapdiver Serpent, the Beebles. Landwalk's question with any permanent: the attacker cannot be
@@ -2506,6 +2515,8 @@ export interface ContinuousEffect {
     | { readonly kind: 'controller-subtype'; readonly subtype: string; readonly atLeast: number }
     /** "You have N or more life". */
     | { readonly kind: 'controller-life'; readonly atLeast: number }
+    /** "You've cast a creature spell this turn" (D1638): Goblin Cohort, Mogg Conscripts. */
+    | { readonly kind: 'controller-cast-creature' }
     /** "As long as you have 5 or less life" (D1628): fateful hour and its kin. */
     | { readonly kind: 'controller-life-at-most'; readonly atMost: number }
     /** "As long as your life total is less than or equal to half your starting life total" (D1598). */
@@ -2794,6 +2805,8 @@ export interface Characteristics {
   readonly activateAsHaste: boolean;
   /** "Can't be blocked by Walls", read from the attacker when a block is offered. */
   readonly cantBeBlockedByWalls: boolean;
+  /** See `ContinuousEffect.blocksAsShadow` (D1642): read from the blocker against shadow's rule. */
+  readonly blocksAsShadow: boolean;
   /** "Can't be blocked" outright, read from the attacker when a block is offered. */
   readonly cantBeBlocked: boolean;
   /**
@@ -3059,6 +3072,9 @@ function conditionMet(state: GameState, effect: ContinuousEffect): boolean {
   }
   if (cond.kind === 'controller-life') {
     return (state.seats[effect.controller]?.life ?? 0) >= cond.atLeast;
+  }
+  if (cond.kind === 'controller-cast-creature') {
+    return (state.spellsCastThisTurnByKind?.[`${effect.controller}:creature`] ?? 0) > 0;
   }
   if (cond.kind === 'controller-life-at-most') {
     return (state.seats[effect.controller]?.life ?? 0) <= cond.atMost;
@@ -3991,6 +4007,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
   const mustBlockAttackers: string[] = [];
   const cantBlockAttackers: string[] = [];
   let cantBeBlockedByWalls = false;
+  let blocksAsShadow = false;
   let cantBeBlocked = printedCombat.cantBeBlocked;
   /*
     Printed blocker restrictions, seeded here with the other printed characteristics and for the
@@ -4016,6 +4033,8 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
   */
   const printedWalk = printedLandwalk(def?.oracleText);
   let landwalk: string[] | null = printedWalk.length === 0 ? null : [...printedWalk];
+  // D1641: land types whose walk is ignored, applied after every effect.
+  const walkIgnored = new Set<string>();
   let evadesWhileDefender: DefenderEvasion[] = [];
   /*
     Allocated only if something actually sets them, because this is the hottest function in the
@@ -4162,12 +4181,14 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
       mustBlockAttackers.push(effect.mustBlockAttacker);
     }
     if (effect.cantBeBlockedByWalls) cantBeBlockedByWalls = true;
+    if (effect.blocksAsShadow) blocksAsShadow = true;
     if (effect.cantBeBlocked) cantBeBlocked = true;
     if (effect.evadesWhileDefender !== undefined) evadesWhileDefender = [...evadesWhileDefender, ...effect.evadesWhileDefender];
     for (const subtype of effect.landwalk ?? []) {
       landwalk ??= [];
       if (!landwalk.includes(subtype)) landwalk.push(subtype);
     }
+    if (effect.ignoresLandwalk !== undefined) walkIgnored.add(effect.ignoresLandwalk);
     if (effect.mustAttackAnotherPlayer) {
       goadedBy ??= [];
       if (!goadedBy.includes(effect.controller)) goadedBy.push(effect.controller);
@@ -4265,12 +4286,13 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
     ...(cantBeRegenerated ? { cantBeRegenerated: true as const } : {}),
     activateAsHaste,
     cantBeBlockedByWalls,
+    blocksAsShadow,
     cantBeBlocked,
     cantBeBlockedBy,
     blockableOnlyBy,
     cantBlockThese,
     blocksOnly,
-    landwalk: landwalk ?? NO_SUBTYPES,
+    landwalk: landwalk === null ? NO_SUBTYPES : walkIgnored.size === 0 ? landwalk : landwalk.filter((subtype) => !walkIgnored.has(subtype)),
     evadesWhileDefender,
     goadedBy: goadedBy ?? NO_SEATS,
     cantAttackSeats: cantAttackSeats ?? NO_SEATS,

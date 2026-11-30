@@ -4494,6 +4494,7 @@ function costIsNothing(cost: AbilityCost): boolean {
     && cost.returnsUnblockedAttacker !== true
     && cost.removeCounter === undefined
     && (cost.energy ?? 0) === 0
+    && (cost.mill ?? 0) === 0
     && cost.fromGraveyard !== true
     && (cost.crew ?? 0) === 0;
 }

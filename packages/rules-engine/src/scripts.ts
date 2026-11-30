@@ -24204,6 +24204,8 @@ function forEachCount(phrase: string, name: string): ((c: EffectContext) => numb
   if (/^opponent you attacked this turn$/i.test(plain(phrase).trim().replace(/\.$/, ''))) {
     return (c) => opponentsAttacked(c.state, c.controller);
   }
+  // "For each creature tapped this way" (D1637): the count `tapAnyThenForEach` ran as the event amount.
+  if (/^\w+ tapped this way$/i.test(plain(phrase).trim().replace(/\.$/, ''))) return (c) => c.eventAmount ?? 0;
   // "For each poison counter your opponents have" (D1636): Mycosynth Fiend, Phyrexian Swarmlord, Vishgraz.
   if (/^poison counter your opponents have$/i.test(plain(phrase).trim().replace(/\.$/, ''))) {
     return (c) => opponentsOf(c.state, c.controller).reduce((n, seat) => n + (c.state.seats[seat]?.poison ?? 0), 0);
@@ -38191,6 +38193,43 @@ function pluralPermanentKinds(words: string): ((state: GameState, id: string) =>
 }
 
 /**
+ * "(You may) tap any number of untapped creatures you control. <effect> for each creature tapped this
+ * way" (D1637): Harmony of Nature, Marshaling the Troops, Devout Invocation, Jaddi Lifestrider, and
+ * the attackers Ledev Champion, Orphans of the Wheat and Siege Striker.
+ *
+ * D1332's shape with a tap for a sacrifice: the controller chooses as it resolves, nought or more of
+ * their untapped permanents of the kind, they are tapped, and the count is how many were, run as the
+ * event amount that `forEachCount`'s "<kind> tapped this way" reads. "You may" changes nothing a
+ * choice of nought would not.
+ */
+function tapAnyThenForEach(clauses: readonly string[], name: string, where: SubjectZone | null): ReadEffect | null {
+  if (clauses.length < 2) return null;
+  const first = /^(?:you may )?tap any number of untapped (.+?) you control\.?$/i.exec(clauses[0]!.trim());
+  if (first === null) return null;
+  const kinds = pluralPermanentKinds(first[1]!);
+  if (kinds === null) return null;
+  const rest = clauses.slice(1);
+  if (rest.length !== 1 || !/\bfor each \w+ tapped this way\.?$/i.test(rest[0]!.trim())) return null;
+  const then = composeEffects(rest, name, where);
+  if (then === null || then.reflexive !== undefined || then.cardFields !== undefined || (then.decisions ?? []).length > 0) return null;
+  return {
+    ...(then.targets === undefined ? {} : { targets: then.targets }),
+    ...(then.spellFlags === undefined ? {} : { spellFlags: then.spellFlags }),
+    decisions: [(_state: GameState, _source: string): DecisionSpec => ({
+      who: 'controller', from: 'battlefield', min: 0, max: ANY_NUMBER, prompt: `Tap any number of untapped ${first[1]!} you control`,
+      filter: (state: GameState, id: string) => kinds(state, id) && state.instances[id]?.tapped !== true,
+      pick: () => [],
+    })],
+    effect: (c) => {
+      const chosen = chosenCards(c).filter((id) => c.state.instances[id]?.zone === 'battlefield'
+        && c.state.instances[id]?.zoneSeat === c.controller && c.state.instances[id]?.tapped !== true);
+      const tapped = chosen.reduce((state, id) => tap(state, id), c.state);
+      return then.effect({ ...c, state: tapped, eventAmount: chosen.length, decisions: c.decisions.slice(1) });
+    },
+  };
+}
+
+/**
  * "Discard up to two cards, then draw that many cards" (D1401): the rummage of Kinetic Augur, Jaya
  * Ballard, Daretti, Cathartic Pyre and Fable of the Mirror-Breaker's chapter II, and "discard any
  * number of cards, then draw that many cards (plus one)" (Cavalier of Flame, Into the Night).
@@ -38933,6 +38972,9 @@ function composeEffectsAsPrinted(
   const paid = payXLifeDrawX(clauses, name);
   if (paid !== null) return paid;
   // "Sacrifice any number of lands. … that many" (D1332): see `sacrificeAnyThenThatMany`.
+  // "Tap any number of untapped creatures you control. … for each creature tapped this way" (D1637).
+  const tappedAny = tapAnyThenForEach(clauses, name, where);
+  if (tappedAny !== null) return tappedAny;
   const sacrificedAny = sacrificeAnyThenThatMany(clauses, name, where);
   if (sacrificedAny !== null) return sacrificedAny;
   // "Discard up to two cards, then draw that many cards" (D1401): see `discardAnyThenThatMany`.
@@ -39114,18 +39156,32 @@ function composeEffectsAsPrinted(
       Eldrazi Monument (D896): "Sacrifice a creature. If you can't, sacrifice ~." The controller chooses
       a creature of theirs; with none to choose, the source goes instead.
     */
-    const upkeepEdict = /^sacrifice an? (creature|artifact|land|enchantment|permanent)$/i.exec(clause.trim().replace(/\.$/, ''));
-    if (upkeepEdict !== null && new RegExp(`^if you can't, sacrifice (?:${selfRef(name)}|this (?:artifact|creature|enchantment|permanent))$`, 'i').test((rest[at + 1] ?? '').trim().replace(/\.$/, ''))) {
+    /*
+      And "other than ~", with "~ deals 7 damage to you" for want of one (D1640): Lord of the Pit and
+      Liege of the Pit. The source is never offered; with nothing else to give, the damage.
+    */
+    const upkeepEdict = new RegExp(`^sacrifice an? (creature|artifact|land|enchantment|permanent)( other than (?:${selfRef(name)}|this (?:artifact|creature|enchantment|permanent)))?$`, 'i').exec(clause.trim().replace(/\.$/, ''));
+    const edictElse = (rest[at + 1] ?? '').trim().replace(/\.$/, '');
+    const selfSacrifice = new RegExp(`^if you can't, sacrifice (?:${selfRef(name)}|this (?:artifact|creature|enchantment|permanent))$`, 'i').test(edictElse);
+    const selfDamage = new RegExp(`^if you can't, (?:${selfRef(name)}|this (?:artifact|creature|enchantment|permanent)) deals (\\d+) damage to you$`, 'i').exec(edictElse);
+    if (upkeepEdict !== null && (selfSacrifice || selfDamage !== null)) {
       const kind = upkeepEdict[1]!.toLowerCase();
-      const fits = (state: GameState, id: string) => {
+      const others = upkeepEdict[2] !== undefined;
+      const fits = (state: GameState, id: string, source: string) => {
         const inst = state.instances[id];
-        return inst !== undefined && (kind === 'permanent' || hasType(characteristicsOf(state, inst).typeLine, kind));
+        return inst !== undefined && !(others && id === source) && (kind === 'permanent' || hasType(characteristicsOf(state, inst).typeLine, kind));
       };
+      const hurt = selfDamage === null ? 0 : Number(selfDamage[1]);
       parts.push({
-        decisions: [{ who: 'controller', from: 'battlefield', prompt: `Sacrifice a ${kind}`, min: 1, max: 1, filter: (state: GameState, id: string) => fits(state, id) }],
+        decisions: [(_state: GameState, source: string): DecisionSpec => ({
+          who: 'controller', from: 'battlefield', prompt: `Sacrifice a ${kind}${others ? ' other than this' : ''}`, min: 1, max: 1,
+          filter: (state: GameState, id: string) => fits(state, id, source),
+        })],
         effect: (c) => {
-          const chosen = c.decisions.flatMap((answer) => answer.ids).filter((id) => c.state.instances[id]?.zone === 'battlefield');
-          return chosen.length > 0 ? sacrifice(c.state, chosen) : sacrifice(c.state, [c.source]);
+          const chosen = c.decisions.flatMap((answer) => answer.ids).filter((id) => c.state.instances[id]?.zone === 'battlefield' && id !== (others ? c.source : ''));
+          if (chosen.length > 0) return sacrifice(c.state, chosen);
+          return selfSacrifice ? sacrifice(c.state, [c.source])
+            : dealDamage(c.state, { kind: 'player', seat: c.controller }, hurt, { controller: c.controller, source: c.source });
         },
       });
       at++;
@@ -40637,6 +40693,7 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
   let exilesCards: NonNullable<AbilityCost['exileFromGraveyard']> | null = null;
   let discardKind: NonNullable<AbilityCost['discardKind']> | null = null;
   let discardsAtRandom = false;
+  let mills = 0;
   let returnsSelf = false;
   let returnsOthers: NonNullable<AbilityCost['returnToHand']> | null = null;
   let sacrificedSubtype: string | null = null;
@@ -40762,6 +40819,13 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     if (/^Discard a card at random$/i.test(component)) {
       if (discardsACard || discardKind !== null || discardsAtRandom) return null;
       discardsAtRandom = true;
+      continue;
+    }
+    // "Mill a card", "Mill two cards" (D1644): see `AbilityCost.mill`.
+    const milled = /^Mill (a|two|three) cards?$/i.exec(component);
+    if (milled !== null) {
+      if (mills > 0) return null;
+      mills = milled[1]!.toLowerCase() === 'a' ? 1 : WORD_NUMBERS[milled[1]!.toLowerCase()]!;
       continue;
     }
     /*
@@ -41034,7 +41098,7 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
   const anything = taps > 0 || untaps > 0 || mana.length > 0 || life > 0
     || sacrificesSelf || discardsSelf || discardsACard || sacrifices !== null
     || exilesSelf || energy > 0 || removes !== null || puts !== null || tapsOthers !== null || exilesCards !== null
-    || discardsAtRandom || returnsSelf || returnsOthers !== null || exilesSelfFromHand;
+    || discardsAtRandom || returnsSelf || returnsOthers !== null || exilesSelfFromHand || mills > 0;
   // `{T}` and `{Q}` together is no printing, and each is one symbol at most.
   if (taps > 1 || untaps > 1 || (taps > 0 && untaps > 0) || !anything) return null;
   /*
@@ -41080,6 +41144,7 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     ...(exilesCards === null ? {} : { exileFromGraveyard: exilesCards }),
     ...(discardKind === null ? {} : { discardKind }),
     ...(discardsAtRandom ? { discardAtRandom: true as const } : {}),
+    ...(mills === 0 ? {} : { mill: mills }),
     ...(returnsSelf ? { returnSelf: true as const } : {}),
     ...(returnsOthers === null ? {} : { returnToHand: returnsOthers }),
   };
@@ -42057,6 +42122,30 @@ function definesSizeFromLine(line: string, name: string): Partial<CardScript> | 
  * `of: 'any'` and not `of: 'you'`: "the end step" is every player's, which is what makes a Ball
  * Lightning cast on somebody else's turn die on that turn.
  */
+/**
+ * The God-Eternals (D1639): "When ~ dies or is put into exile from the battlefield, you may put it into
+ * its owner's library third from the top." A leave-the-battlefield trigger (CR 603.6c) asked only
+ * where it went to a graveyard or exile, and asked again as it resolves; D1490's
+ * `putIntoLibraryFromTop`, if its controller says so. Stated: a card moved between those two zones in
+ * response is still found, though it is a new object there (CR 400.7).
+ */
+function godEternalFromLine(line: string, name: string): Partial<CardScript> | null {
+  const m = new RegExp(`^When (?:${selfRef(name)}) dies or is put into exile from the battlefield, you may put it into its owner's library third from the top\\.?$`, 'i')
+    .exec(plain(line).trim());
+  if (m === null) return null;
+  const PUT = 'Third from the top';
+  const gone = (c: EffectContext): boolean => ['graveyard', 'exile'].includes(c.state.instances[c.source]?.zone ?? '');
+  return {
+    triggers: [{
+      on: { kind: 'leaves' },
+      description: "you may put it into its owner's library third from the top",
+      condition: gone,
+      decisions: [{ who: 'controller', prompt: "Put it into its owner's library third from the top?", options: [PUT, "Don't"], best: () => PUT }],
+      effect: (c) => (chosenOption(c) === PUT && gone(c) ? putIntoLibraryFromTop(c.state, c.source, 3) : c.state),
+    }],
+  };
+}
+
 function sacrificeAtEndOfTurnFromLine(line: string, name: string): Partial<CardScript> | null {
   const self = selfRef(name);
   /*
@@ -42741,6 +42830,8 @@ function staticCondition(printed: string, name: string): NonNullable<PumpOptions
   if (/^you control no untapped lands$/i.test(text)) return { kind: 'board-has', whose: 'you', types: ['land'], untapped: true, atLeast: 0, atMost: 0 };
   // "Your life total is less than or equal to half your starting life total" (D1598): Bane, Bhaal, Myrkul.
   if (/^your life total is less than or equal to half your starting life total$/i.test(text)) return { kind: 'controller-life-half-starting' };
+  // "You've cast a creature spell this turn" (D1638): Goblin Cohort's and Mogg Conscripts's "can't attack unless …".
+  if (/^you['\u2019]ve cast a creature spell this turn$/i.test(text)) return { kind: 'controller-cast-creature' };
   // "You have 5 or less life" (D1628): fateful hour (Gavony Ironwright, Thraben Doomsayer), Bloodcrazed Paladin's kin.
   const lowLife = /^you have (\S+) or less life$/i.exec(text);
   if (lowLife !== null) {
@@ -43406,6 +43497,16 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
     const kind = everyonesKind(required[1]!.trim());
     const need: PumpOptions = required[2]!.toLowerCase() === 'attack' ? { mustAttack: true } : { mustBlock: true };
     if (kind !== null && kind.creatures) return { statics: [{ scope: kind.scope, effect: { ...need, ...kind.filter } }] };
+  }
+  // Heartwood Dryad, Aetherflame Wall (D1642): see `ContinuousEffect.blocksAsShadow`.
+  if (new RegExp(`^(?:${selfRef(name)}|this creature) can block creatures with shadow as though (?:it had shadow|they didn't have shadow)\\.?$`, 'i').test(plain(line).trim())) {
+    return { statics: [{ scope: 'self', effect: { blocksAsShadow: true } }] };
+  }
+  // Quagmire, Gosta Dirk and the rest (D1641): see `ContinuousEffect.ignoresLandwalk`.
+  const walkless = /^creatures with (plains|island|swamp|mountain|forest)walk can be blocked as though they didn't have \1walk\.?$/i.exec(plain(line).trim());
+  if (walkless !== null) {
+    const type = walkless[1]![0]!.toUpperCase() + walkless[1]!.slice(1).toLowerCase();
+    return { statics: [{ scope: 'all-creatures', effect: { ignoresLandwalk: type } }] };
   }
   // Shang-Chi, Thousand-Year Elixir, Tyvar, Dynaheir (D1564): see `ContinuousEffect.activateAsHaste`.
   const asHaste = /^you may activate abilities of (other )?creatures you control as though those creatures had haste\.?$/i.exec(plain(line).trim());
@@ -44639,6 +44740,18 @@ function entersTappedFromLine(line: string, name: string): Partial<CardScript> |
   if (unless !== null) {
     const test = untappedCondition(unless[1]!);
     return test === null ? null : { entersUntappedIf: { test, words: unless[1]!.trim() } };
+  }
+  /*
+    "If you control two or more other lands, ~ enters tapped." (D1643) The creature lands of
+    Forgotten Realms: the same table read the other way, so it enters untapped when the condition
+    is false. `words` is the condition that taps it.
+  */
+  const tappedIf = new RegExp(`^If (you control .+), ${selfRef(name)} ${ENTERS} tapped$`, 'i').exec(text);
+  if (tappedIf !== null) {
+    const tapsIt = untappedCondition(tappedIf[1]!);
+    return tapsIt === null ? null : {
+      entersUntappedIf: { test: (state, controller, self) => !tapsIt(state, controller, self), words: tappedIf[1]!.trim() },
+    };
   }
   /*
     The shock lands: "As ~ enters, you may pay 2 life. If you don't, it enters tapped." Two
@@ -46511,6 +46624,7 @@ function lineScriptForWhole(line: string, name: string): Partial<CardScript> | n
       would also match: see its docblock for why the trigger and the flag are one unit.
     */
     ?? sacrificeAtEndOfTurnFromLine(line, name)
+    ?? godEternalFromLine(line, name)
     ?? triggerFromLine(line, name)
     ?? interveningIfFromLine(line, name)
     ?? abilityFromLine(line, name);

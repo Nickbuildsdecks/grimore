@@ -377,6 +377,8 @@ export function canBlock(state: GameState, blockerId: string, attackerId: string
   for (const rule of keywordBlockRules(attacker.ch)) {
     const clauses = rule.blockedOnlyBy;
     if (clauses === undefined) continue;
+    // "Can block creatures with shadow as though it had shadow" (D1642): the blocker answers shadow's rule.
+    if (rule.keyword === 'shadow' && blocker.ch.blocksAsShadow) continue;
     if (!clauses.some((clause) => clauseMatches(clause, blocker.ch, attacker.ch))) {
       return {
         card: blockerId,

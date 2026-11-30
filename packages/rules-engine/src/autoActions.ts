@@ -2371,6 +2371,10 @@ function activate(
     throw new EngineError('RULE_NOT_APPLICABLE',
       `you do not have ${ability.cost.energy} energy to pay`);
   }
+  // "Mill a card" (D1644): not with fewer cards in the library than that (CR 118.3).
+  if (ability.cost.mill !== undefined && (state.zones[zoneKey(action.by, 'library')] ?? []).length < ability.cost.mill) {
+    throw new EngineError('RULE_NOT_APPLICABLE', `you do not have ${ability.cost.mill} cards in your library to mill`);
+  }
 
   // "{X}, {T}: Tap X target creatures" (D1566): the X announced with the activation.
   const specs = withAnnouncedX(ability.targets ?? [], action.x ?? 0);
@@ -2612,6 +2616,8 @@ function activate(
   // And the energy, spent as the ability is activated rather than as it resolves — so it is gone
   // whether or not the ability is countered, and an opponent cannot drain it in response.
   if (ability.cost.energy !== undefined) next = spendEnergy(next, action.by, ability.cost.energy);
+  // And the mill (D1644), from the top as the cost is paid.
+  if (ability.cost.mill !== undefined) next = mill(next, action.by, ability.cost.mill);
   /*
     The counter comes off as the cost is paid, before the ability is on the stack.
 

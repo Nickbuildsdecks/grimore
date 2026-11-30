@@ -1683,9 +1683,10 @@ function compileSingle(row: CardDataRow): Compilation {
         any color" (Servant of the Conduit, Solar Transformer), and one counter taken off, "{T}, Remove
         a charge counter from ~: Add one mana of any color" (Mirrodin's Core, Tendo Ice Bridge). The
         general reader reads both costs, and `manaSources` keeps such a row from the auto-payer,
-        which pays neither: the player presses it.
+        which pays neither: the player presses it. "{T}, Mill a card: Add {C}" (D1644, Millikin,
+        Deranged Assistant) is the same again: `AbilityCost.mill`.
       */
-      const paidFor = /^\{T\},\s*(?:Pay (?:\{E\})+|Remove an? [^:,]+ counter from [^:,]+):/i.test(line.trim());
+      const paidFor = /^\{T\},\s*(?:Pay (?:\{E\})+|Remove an? [^:,]+ counter from [^:,]+|Mill (?:a|two|three) cards?):/i.test(line.trim());
       const sacrificing = urza || storage || paidFor || /^\{T\},\s*Sacrifice (?:an?|another) [^:,]+:/i.test(line.trim())
         ? lineScriptFor(line, def.name) : null;
       const makesMana = sacrificing !== null && Object.keys(sacrificing).every((key) => key === 'abilities')
@@ -1693,7 +1694,7 @@ function compileSingle(row: CardDataRow): Compilation {
         && (sacrificing.abilities ?? []).every((ability) => (ability.produces ?? []).length > 0
           && (ability.cost.sacrifice !== undefined || (urza && ability.producesTimes !== undefined)
             || (storage && ability.cost.removeXCounters !== undefined && ability.producesPerX !== undefined)
-            || (paidFor && (ability.cost.energy !== undefined || ability.cost.removeCounter !== undefined))));
+            || (paidFor && (ability.cost.energy !== undefined || ability.cost.removeCounter !== undefined || ability.cost.mill !== undefined))));
       if (!makesMana) { unread.push({ line, why: 'no-reader' }); continue; }
       if (merge(built, sacrificing!) === 'conflict') { unread.push({ line, why: 'field-conflict' }); continue; }
       compiled.push(line);

@@ -3769,6 +3769,10 @@ export interface PumpOptions {
   readonly blockableOnlyByGranted?: readonly BlockerClause[];
   /** See `ContinuousEffect.cantBeBlockedByGranted` (D1619). */
   readonly cantBeBlockedByGranted?: readonly BlockerClause[];
+  /** See `ContinuousEffect.ignoresLandwalk` (D1641). */
+  readonly ignoresLandwalk?: string;
+  /** See `ContinuousEffect.blocksAsShadow` (D1642). */
+  readonly blocksAsShadow?: boolean;
   /** See `ContinuousEffect.boastsTwice` (D1563). */
   readonly boastsTwice?: boolean;
   /** See `ContinuousEffect.cantBeRegenerated` (D1593). */
@@ -3929,6 +3933,8 @@ export function modsFrom(opts: PumpOptions): Omit<ContinuousEffect, 'id' | 'crea
     ...(opts.blocksOnlyGranted === undefined ? {} : { blocksOnlyGranted: opts.blocksOnlyGranted }),
     ...(opts.blockableOnlyByGranted === undefined ? {} : { blockableOnlyByGranted: opts.blockableOnlyByGranted }),
     ...(opts.cantBeBlockedByGranted === undefined ? {} : { cantBeBlockedByGranted: opts.cantBeBlockedByGranted }),
+    ...(opts.ignoresLandwalk === undefined ? {} : { ignoresLandwalk: opts.ignoresLandwalk }),
+    ...(opts.blocksAsShadow ? { blocksAsShadow: true } : {}),
     ...(opts.boastsTwice ? { boastsTwice: true } : {}),
     ...(opts.cantBeRegenerated ? { cantBeRegenerated: true } : {}),
     ...(opts.activateAsHaste ? { activateAsHaste: true } : {}),

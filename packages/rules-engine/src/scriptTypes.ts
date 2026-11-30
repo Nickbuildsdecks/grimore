@@ -3054,6 +3054,13 @@ export interface AbilityCost {
    */
   readonly energy?: number;
   /**
+   * "Mill a card" as a cost (D1644): Millikin, Deranged Assistant, Sinister Concoction. That many
+   * cards from the top of the controller's library to their graveyard as the cost is paid. Not
+   * offered with fewer cards in the library than that (CR 118.3). Never the auto-payer's: a mana
+   * ability with it is pressed by the player, like the energy rows.
+   */
+  readonly mill?: number;
+  /**
    * Waterbend (D1421): "While paying a waterbend cost, you can tap your artifacts and creatures to
    * help. Each one pays for {1}." The whole of `mana` is the waterbend cost, generic only. Which
    * permanents are tapped is the engine's choice, as convoke's is (`tapToPayPlan`): mana first,
