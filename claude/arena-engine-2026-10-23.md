@@ -61383,3 +61383,125 @@ held not asked (1 test), and the composition dropping the hint (2 tests).
 The scripts, compile, pin, automation, playout and mana tests: 8,067 of 8,067 pass. Test typecheck clean.
 
 Coverage: 19,349 of 31,901 cards (+13 over D1668's 19,336), 43,332 of 59,872 lines (+13).
+
+## D1674 — "If that creature is white or blue, ~ deals 4 damage to it instead", and "instead if …"
+
+Bring Low, Burning Hands, Lightning Dart, Electrostatic Bolt, Lithomantic Barrage, Ray of
+Enfeeblement, Chandra's Triumph, Planetary Bombardment, Invasive Maneuvers.
+- **`targetConditionFor`**: a condition about the one card A targets, asked of it as the spell
+  resolves: "that creature has a +1/+1 counter on it", "that creature has toxic" (a keyword),
+  "it's an artifact creature" (a card type), "that permanent is green", "that target is white and/or
+  blue" (a colour, either of two). `insteadGroup` (D1203) asks it when the intervening-if reader does
+  not read the condition.
+- **"B instead if <condition>"** after A, beside "If <condition>, B instead": Chandra's Triumph's
+  "~ deals 5 damage instead if you control a Chandra planeswalker".
+- B's "~ deals N damage to it / to that creature" is A with the new number, as D1203's bare "it deals
+  N damage" was.
+
+Compared before and after on the 791 legal cards that print "instead" beside an "if": 9 gained,
+none lost.
+
+**Tests.** 4 engine tests:
+- The four fixtures read whole.
+- A colour of the target: 4 damage to a white creature, 1 to a green one.
+- A +1/+1 counter on the target: 5 damage with it, 3 without; an artifact creature takes 4, a
+  non-artifact one 2.
+- "Instead if you control a Wizard": 5 with one, 3 without.
+
+**Faults injected by hand,** caught and restored: "white or blue" read as both (1 test), the counter
+always present (1 test), the target never found (2 tests), the card type not asked (1 test), and the
+"instead if" form not read (2 tests).
+
+**A pin moved**: D693's refusal row, an upgrade "Creatures you control get +2/+2 until end of turn
+instead if …" after "Target creature gets +2/+2", now reads: the spell still targets as the first
+line says and the upgrade replaces what it does. The row now prints an upgrade with a different
+target of its own ("Destroy target artifact instead if …"), which is still refused.
+
+## D1675 — "You choose a card from it. That player shuffles that card into their library."
+
+Perish the Thought.
+- **`chosenDiscardPrefix`** (D916, D970): a third destination beside the graveyard and exile. The
+  card the caster picks out of the revealed hand goes into its owner's library, which is then
+  shuffled.
+
+Compared before and after on the 143 legal cards that print "reveals their hand": 1 gained, none
+lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- The chosen card leaves the opponent's hand for their library (one card more there), not their
+  graveyard.
+
+**A fault injected by hand,** caught and restored: the card sent to the graveyard (1 test).
+
+## D1676 — "Return … to the battlefield with two additional +1/+1 counters on it"
+
+Evil Reawakened, Prison Break, Generous Revival.
+- **D894's return with a counter** reads "with an additional +1/+1 counter on it" and "with two
+  (three) additional +1/+1 counters on it" as well as "with a +1/+1 counter on it". "Additional"
+  says nothing more for a card arriving from a graveyard, which has none to add to; the number is
+  how many go on. The article has to agree with the noun ("a … counter", "two … counters").
+
+Stated limit: "If it's an Angel, put two +1/+1 counters on it" (Defy Death, Fearsome Awakening)
+stays unread: its condition and its effect both say "it", and the referent reading takes one.
+
+Compared before and after on the 146 legal cards that print "to the battlefield … with … counter(s)
+on it": 3 gained, none lost.
+
+**Tests.** 2 engine tests:
+- Both fixtures read whole.
+- The returned creature has two counters from one, and one from the other.
+
+**A fault injected by hand,** caught and restored: the number not asked (1 test).
+
+## D1677 — "Other permanents you control have "{T}: Add one mana of any color."", and "Foods you control have …"
+
+A Realm Reborn, Night of the Sweets' Revenge.
+- **The quoted-grant reader** (D1104, D873) takes "Other permanents you control" (the scope
+  `other-permanents-you-control`: the source left out) and an artifact type's plural ("Foods",
+  "Clues", "Treasures", "Vehicles", "Equipment", "Blood tokens", "Maps" you control): the
+  controller's artifacts of that subtype, D1655's `onlySubtypes`.
+
+Compared before and after on the 47 legal cards that print a quoted "{T}: Add …" granted by "have"
+or "gain": 2 gained, none lost.
+
+**Tests.** 3 engine tests:
+- Both fixtures read whole.
+- "Other permanents": a bare artifact taps for mana, the enchantment itself does not, and without
+  the enchantment the artifact does not.
+- "Foods": the Food taps for {G}, a plain artifact does not.
+
+**Faults injected by hand,** caught and restored: the subtype filter dropped (1 test), and "other"
+read as every permanent (1 test).
+
+## D1678 — "Prevent all damage that would be dealt to you this turn by attacking creatures"
+
+Deep Wood, Heavy Fog, Scarecrow, Eerie Interference; and Judgment of Alexander's first line.
+- **`ContinuousEffect.preventsDamageBy`** (D1218) gains `attacking` (the source is an attacking
+  creature as it deals the damage) and `opponents` (an opponent of the effect's controller controls
+  the source). It is now asked of damage to a player as well as to a permanent: a "to you … by …"
+  prevention lets damage from other sources through.
+- **The reader**: "Prevent all damage that would be dealt to you (and creatures you control) this
+  turn by attacking creatures / by creatures / by creatures with <keyword> / by sources your
+  opponents control", through `preventDamageThisTurn`'s new `by`.
+
+Stated limits: Al-abara's Carpet's "without flying" and Judgment of Alexander's "Whenever damage
+from a creature is prevented this way" stay unread.
+
+Compared before and after on the 243 legal cards that print "Prevent all (combat) damage": 4
+gained, none lost.
+
+**Tests.** 3 engine tests (a real attack on the opponent's turn, the fog cast after attackers are
+declared):
+- Both fixtures read whole.
+- An attacking 2/2 takes its controller's opponent to 18 without the fog, and nothing with it.
+- "By creatures with flying": the flying attacker's 3 is stopped, the 2/2's is not.
+
+**Faults injected by hand,** caught and restored: the source not asked on damage to a player (1
+test), and "attacking" read backwards (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 8,081 of 8,081 pass. Test typecheck clean.
+
+Checkpoint: `claude/checkpoint-2026-11-30-d1678.md`.
+
+Coverage: 19,370 of 31,901 cards (+21 over D1673's 19,349), 43,356 of 59,872 lines (+24).
