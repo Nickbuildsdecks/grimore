@@ -4741,6 +4741,13 @@ export function sacrifice(state: GameState, ids: readonly string[]): GameState {
     if (inst === undefined || inst.zone !== 'battlefield') continue;
     if (next.automated) {
       next = { ...next, sacrificed: [...(next.sacrificed ?? []), { card: id, seat: inst.zoneSeat }] };
+      // The turn's tally (D1689), by seat and by what it was as it left.
+      const line = characteristicsOf(next, inst).typeLine;
+      const keys = [String(inst.zoneSeat), ...['artifact', 'creature', 'enchantment', 'land']
+        .filter((type) => hasType(line, type)).map((type) => `${inst.zoneSeat}:${type}`)];
+      const tally = { ...(next.sacrificedThisTurn ?? {}) };
+      for (const key of keys) tally[key] = (tally[key] ?? 0) + 1;
+      next = { ...next, sacrificedThisTurn: tally };
     }
     next = relocate(next, inst, 'graveyard', inst.owner, 'bottom');
   }

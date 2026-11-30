@@ -66743,6 +66743,93 @@ describe('"if you\'ve committed a crime this turn" (D1687)', () => {
   });
 });
 
+describe('"if it\'s night" (D1688)', () => {
+  const OWL = { name: 'Test Owl', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: "Draw a card if it's night." };
+  const deck = customDeck({ id: 'd1688', name: 'Night', entries: [{ name: OWL.name, count: 4 }, { name: 'Island', count: 56 }], data: [OWL] as never[] });
+  const drawn = (dayNight: 'day' | 'night' | null): number => {
+    const base = advanceTo(arena({ decks: { 0: 'd1688', 1: 'd1688' }, deckSpecs: { d1688: deck.deck }, hands: { 0: ['Test Owl'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const s = { ...base, dayNight };
+    const after = drain(drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Owl') } as Action)), 20), 20);
+    return ids(after, 0, 'hand').length - (ids(s, 0, 'hand').length - 1);
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(OWL as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a card at night; none by day, nor before it has been either', () => {
+    expect(drawn('night')).toBe(1);
+    expect(drawn('day')).toBe(0);
+    expect(drawn(null)).toBe(0);
+  });
+});
+
+describe('"if you\'ve sacrificed an artifact this turn" (D1689)', () => {
+  const DETONATE = { name: 'Test Detonate', type_line: 'Sorcery', mana_cost: '{4}{R}', cmc: 5, colors: ['R'], layout: 'normal', oracle_text: "This spell costs {4} less to cast if you've sacrificed an artifact this turn.\nTest Detonate deals 4 damage to target creature." };
+  const NEFARIA = { name: 'Test Nefaria', type_line: 'Sorcery', mana_cost: '{3}{B}', cmc: 4, colors: ['B'], layout: 'normal', oracle_text: "This spell costs {2} less to cast if you've sacrificed a permanent this turn.\nYou gain 2 life." };
+  const TRINKET = { name: 'Test Trinket', type_line: 'Artifact', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: 'Sacrifice Test Trinket: You gain 1 life.' };
+  const MARTYR = { name: 'Test Martyr', type_line: 'Creature — Human', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: '1', toughness: '1', oracle_text: 'Sacrifice Test Martyr: You gain 1 life.' };
+  const ROWS = [DETONATE, NEFARIA, TRINKET, MARTYR];
+  const deck = customDeck({ id: 'd1689', name: 'Sacrificed', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Mountain', count: 44 }], data: ROWS as never[] });
+  const table = (): GameState => advanceTo(arena({ decks: { 0: 'd1689', 1: 'd1689' }, deckSpecs: { d1689: deck.deck }, hands: { 0: ['Test Detonate', 'Test Nefaria'] }, battlefield: { 0: ['Test Trinket', 'Test Martyr'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const sac = (s: GameState, name: string) => drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', name), abilityIndex: 0 } as Action)), 20);
+  const change = (s: GameState, name: string) => { const id = find(s, 0, 'hand', name); return costChangeFor(s, 0, s.cardDefs[s.instances[id]!.defKey], id).generic; };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [DETONATE, NEFARIA]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a creature sacrificed counts as a permanent, not an artifact; an artifact counts as both', () => {
+    let s = table();
+    expect([change(s, 'Test Detonate'), change(s, 'Test Nefaria')]).toEqual([0, 0]);
+    s = sac(s, 'Test Martyr');
+    expect([change(s, 'Test Detonate'), change(s, 'Test Nefaria')]).toEqual([0, -2]);
+    s = sac(s, 'Test Trinket');
+    expect([change(s, 'Test Detonate'), change(s, 'Test Nefaria')]).toEqual([-4, -2]);
+    expect(nextTurn(s).sacrificedThisTurn).toBeUndefined();
+  });
+});
+
+describe('quoted triggers granted until end of turn: to several targets, and before another line (D1690)', () => {
+  const RABID = { name: 'Test Rabid', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: 'Until end of turn, any number of target creatures you control each get +1/+0 and gain "When this creature dies, draw a card."' };
+  const REBIRTH = { name: 'Test Rebirth', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: "Until end of turn, target creature gains \"When this creature dies, return it to its owner's hand.\"\nDraw a card." };
+  const SMASH = { name: 'Test Smash', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: 'Destroy target creature.' };
+  const BEAR = { name: 'Test Cub', type_line: 'Creature — Bear', mana_cost: '{1}{G}', cmc: 2, colors: ['G'], layout: 'normal', power: '2', toughness: '2', oracle_text: '' };
+  const ROWS = [RABID, REBIRTH, SMASH, BEAR];
+  const deck = customDeck({ id: 'd1690', name: 'Granted', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 44 }], data: ROWS as never[] });
+  const table = (hand: string[], mine: string[]): GameState => advanceTo(arena({ decks: { 0: 'd1690', 1: 'd1690' }, deckSpecs: { d1690: deck.deck }, hands: { 0: hand }, battlefield: { 0: mine }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const cast = (s: GameState, name: string, targets: Target[]) => drain(drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), targets } as Action)), 20), 20);
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [RABID, REBIRTH]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('both chosen creatures get +1/+0, and each one that dies draws a card', () => {
+    let s = table(['Test Rabid', 'Test Smash', 'Test Smash'], ['Test Cub', 'Test Cub']);
+    const [a, b] = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Cub');
+    s = cast(s, 'Test Rabid', [{ kind: 'card', id: a! }, { kind: 'card', id: b! }]);
+    expect([power(s, a!), power(s, b!)]).toEqual([3, 3]);
+    const hand = ids(s, 0, 'hand').length;
+    s = cast(s, 'Test Smash', [{ kind: 'card', id: a! }]);
+    expect(ids(s, 0, 'hand').length).toBe(hand - 1 + 1);
+    s = cast(s, 'Test Smash', [{ kind: 'card', id: b! }]);
+    expect(ids(s, 0, 'hand').length).toBe(hand - 2 + 2);
+  });
+
+  it('the grant and then the draw; the creature destroyed goes back to its owner\'s hand', () => {
+    let s = table(['Test Rebirth', 'Test Smash'], ['Test Cub']);
+    const cub = find(s, 0, 'battlefield', 'Test Cub');
+    const hand = ids(s, 0, 'hand').length;
+    s = cast(s, 'Test Rebirth', [{ kind: 'card', id: cub }]);
+    expect(ids(s, 0, 'hand').length).toBe(hand - 1 + 1);
+    s = cast(s, 'Test Smash', [{ kind: 'card', id: cub }]);
+    expect(s.instances[cub]!.zone).toBe('hand');
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

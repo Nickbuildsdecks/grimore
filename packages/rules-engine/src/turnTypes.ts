@@ -1714,6 +1714,12 @@ export interface AutomationState {
    */
   readonly crimesThisTurn?: Readonly<Record<string, number>>;
   /**
+   * Permanents each seat sacrificed this turn (D1689): keyed by seat, and `<seat>:<type>` for each of
+   * artifact, creature, enchantment and land it was as it left. "If you've sacrificed an artifact
+   * this turn" (Suspicious Detonation), "… a permanent …" (Count Nefaria). Cleared each turn.
+   */
+  readonly sacrificedThisTurn?: Readonly<Record<string, number>>;
+  /**
    * What entered the battlefield under each seat's control this turn, by kind (D1424): "as long as
    * two or more nonland permanents entered the battlefield under your control this turn", "if you
    * had a land enter …", "if an artifact entered …". Counted as each arrival is settled, by its

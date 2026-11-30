@@ -1486,6 +1486,7 @@ export function endTurnCleanup(state: GameState): GameState {
     lifeGainedThisTurn: {},
     tokensCreatedThisTurn: {},
     crimesThisTurn: undefined,
+    sacrificedThisTurn: undefined,
     enteredThisTurn: {},
     manaSpentOnSpellsThisTurn: {},
     counteredSpellsThisTurn: {},

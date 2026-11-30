@@ -40510,7 +40510,14 @@ function quotedGrantUntilEndOfTurn(clause: string, name: string): ReadEffect | n
       },
     };
   }
-  const read = /^(until end of turn, )?((?:another |up to one )?target creature[^"]*?) (?:gets ([+-]\d+)\/([+-]\d+),? and )?gains (?:([a-z][a-z, ]*?),? and )?"([^"]+)"( until end of turn)?$/i.exec(text);
+  /*
+    And several (D1690): "Until end of turn, any number of target creatures you control each get
+    +1/+0 and gain "When this creature dies, draw a card."" (Rabid Attack), "up to two target
+    creatures you control each gain …" (Warriors' Lesson), "any number of target creatures each gain"
+    (Launch the Fleet). Each chosen creature gets its own copy of the granted trigger.
+  */
+  const plural = /^(until end of turn, )?((?:any number of|up to (?:two|three)) target creatures[^"]*?) each (?:get ([+-]\d+)\/([+-]\d+),? and )?gain (?:([a-z][a-z, ]*?),? and )?"([^"]+)"( until end of turn)?$/i.exec(text);
+  const read = plural ?? /^(until end of turn, )?((?:another |up to one )?target creature[^"]*?) (?:gets ([+-]\d+)\/([+-]\d+),? and )?gains (?:([a-z][a-z, ]*?),? and )?"([^"]+)"( until end of turn)?$/i.exec(text);
   if (read === null || (read[1] === undefined) === (read[7] === undefined)) return null;
   const spec = targetSpecFrom(read[2]!, false);
   if (spec === null || !pointsAtAPermanent(spec)) return null;
@@ -40525,9 +40532,9 @@ function quotedGrantUntilEndOfTurn(clause: string, name: string): ReadEffect | n
     targets: [{ ...spec, friendly: true }],
     cardFields: triggers !== null ? { grantedTriggers: triggers } : { grantedAbilities: abilities! },
     effect: (c) => {
-      const id = firstCardTarget(c);
-      if (id === null) return c.state;
-      return pump(c.state, [id], c.source, c.controller, {
+      const ids = plural !== null ? cardTargets(c) : [firstCardTarget(c)].filter((id): id is string => id !== null);
+      if (ids.length === 0) return c.state;
+      return pump(c.state, ids, c.source, c.controller, {
         ...(power === undefined ? {} : { power, toughness: toughness! }),
         ...(keywords.length === 0 ? {} : { keywords }),
         ...(triggers === null ? {} : { grants: triggers.map((_t, i) => i) }),
@@ -46008,6 +46015,18 @@ function interveningConditionRows(
       return cast - (resolvingItself ? 1 : 0) >= 1;
     };
   }
+  // "If it's night" / "if it's day" (D1688): `GameState.dayNight`, which is neither until something makes it day.
+  const dayOrNight = /^it(?:'s| is) (day|night)$/i.exec(text);
+  if (dayOrNight !== null) {
+    const which = dayOrNight[1]!.toLowerCase() as 'day' | 'night';
+    return (c) => c.state.dayNight === which;
+  }
+  // "If you've sacrificed a permanent / an artifact this turn" (D1689): see `GameState.sacrificedThisTurn`.
+  const sacrificedThis = /^you(?:'ve| have) sacrificed an? (permanent|artifact|creature|enchantment|land) this turn$/i.exec(text);
+  if (sacrificedThis !== null) {
+    const kind = sacrificedThis[1]!.toLowerCase();
+    return (c) => (c.state.sacrificedThisTurn?.[kind === 'permanent' ? String(c.controller) : `${c.controller}:${kind}`] ?? 0) > 0;
+  }
   // "If you've committed a crime this turn" (D1687): see `GameState.crimesThisTurn`.
   if (/^you(?:'ve| have) committed a crime this turn$/i.test(text)) {
     return (c) => (c.state.crimesThisTurn?.[String(c.controller)] ?? 0) > 0;
@@ -48626,10 +48645,30 @@ export function spellScriptFor(lines: readonly string[], name: string): SpellRea
     A quoted ability granted until end of turn (D1062), when it is the whole resolution: the other of
     its two callers, and the only spell-side one, because this is where its table is merged below.
   */
-  const granting = upgradedRead === null && laters.length === 0 && readNow.length === 1
+  const grantingAlone = upgradedRead === null && laters.length === 0 && readNow.length === 1
     && built['grantedTriggers'] === undefined && built['grantedAbilities'] === undefined
     ? quotedGrantUntilEndOfTurn(readNow[0]!, name)
     : null;
+  /*
+    And followed by lines that aim at nothing (D1690): Verdant Rebirth's "Until end of turn, target
+    creature gains "When this creature dies, return it to its owner's hand." / Draw a card." The
+    grant first, then the rest as it reads on its own; refused when the rest targets or asks.
+  */
+  const grantFirst = grantingAlone === null && upgradedRead === null && laters.length === 0 && readNow.length > 1
+    && built['grantedTriggers'] === undefined && built['grantedAbilities'] === undefined
+    ? quotedGrantUntilEndOfTurn(readNow[0]!, name)
+    : null;
+  const grantRest = grantFirst === null ? null
+    : withSacrificeInCost(paidBySacrifice, () => withSpellResolution(() => readResolution(readNow.slice(1), name)));
+  const granting = grantingAlone ?? (grantFirst !== null && grantRest !== null && (grantRest.targets ?? []).length === 0
+    && (grantRest.decisions ?? []).length === 0 && grantRest.beforeDecisions === undefined && grantRest.reflexive === undefined
+    && grantRest.cardFields === undefined
+    ? {
+      ...grantFirst,
+      effect: (c: EffectContext) => grantRest.effect({ ...c, state: grantFirst.effect(c) }),
+      ...(grantRest.spellFlags === undefined ? {} : { spellFlags: { ...(grantFirst.spellFlags ?? {}), ...grantRest.spellFlags } }),
+    } as ReadEffect
+    : null);
   const readMain = granting !== null ? granting : upgradedRead !== null ? upgradedRead : readNow.length === 0 && laterTrigger !== null
     ? { effect: (c: EffectContext) => c.state } as ReadEffect
     : withSacrificeInCost(paidBySacrifice, () => withSpellResolution(() => readResolution(readNow, name)));
