@@ -7711,8 +7711,8 @@ describe('the cast trigger, read off the prologue', () => {
     // "A historic spell" was a row here ("artifact or legendary or Saga, not one field"); D606 gave
     // it that one field, answered from the event's types, supertypes and subtypes.
     // Retargeted by D1120: 'Whenever you cast a legendary spell' reads, on the cast event's `legendary`.
-    ['Whenever an opponent casts a white or blue instant or sorcery spell',
-      'a colour and a type in one descriptor: read as neither, not as half of each'],
+    // "A white or blue instant or sorcery spell" was a row here ("a colour and a type in one
+    // descriptor"); D1713 reads the two halves together, both of which must hold.
     ['Whenever an opponent casts a spell that targets you or a creature you control',
       'a seat and a board filter in one phrase; its "targets ~" sibling reads since D476'],
     // "from your graveyard", "during an opponent's turn" and "a kicked spell" read since D616.

@@ -67618,6 +67618,71 @@ describe('"When this Class becomes level N" (D1712)', () => {
   });
 });
 
+describe('"Whenever you cast a red instant or sorcery spell" (D1713)', () => {
+  const WATCH = { name: 'Test Watch', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: 'Whenever you cast a red instant or sorcery spell, you gain 1 life.' };
+  const RED = { name: 'Test Red', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: 'Draw a card.' };
+  const BLUE = { name: 'Test Blue', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: 'Draw a card.' };
+  const BEAST = { name: 'Test Beast', type_line: 'Creature — Beast', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', power: '1', toughness: '1', oracle_text: '' };
+  const ROWS = [WATCH, RED, BLUE, BEAST];
+  const deck = customDeck({ id: 'd1713', name: 'Red spells', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Mountain', count: 44 }], data: ROWS as never[] });
+  const cast = (spell: string) => {
+    const s = advanceTo(arena({ decks: { 0: 'd1713', 1: 'd1713' }, deckSpecs: { d1713: deck.deck }, battlefield: { 0: ['Test Watch'] }, hands: { 0: [spell] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    return life(drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell) } as Action)), 20), 0);
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(WATCH as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a red instant: 1 life; a blue instant or a red creature: none', () => {
+    expect([cast('Test Red'), cast('Test Blue'), cast('Test Beast')]).toEqual([21, 20, 20]);
+  });
+});
+
+describe('the extirpations: every card of that name from graveyard, hand and library (D1714)', () => {
+  const SPLINTER = { name: 'Test Splinter', type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: "Exile target artifact. Search its controller's graveyard, hand, and library for all cards with the same name as that artifact and exile them. Then that player shuffles." };
+  const EXTRACT = { name: 'Test Extraction', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: "Choose target card in a graveyard other than a basic land card. Search its owner's graveyard, hand, and library for any number of cards with the same name as that card and exile them. Then that player shuffles." };
+  const RELIC = { name: 'Test Relic', type_line: 'Artifact', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: '' };
+  const ROWS = [SPLINTER, EXTRACT, RELIC];
+  const deck = customDeck({ id: 'd1714', name: 'Extirpate', entries: [{ name: 'Test Splinter', count: 2 }, { name: 'Test Extraction', count: 2 }, { name: 'Test Relic', count: 4 }, { name: 'Grizzly Bears', count: 4 }, { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  const table = (spell: string) => advanceTo(arena({
+    decks: { 0: 'd1714', 1: 'd1714' }, deckSpecs: { d1714: deck.deck },
+    hands: { 0: [spell], 1: ['Test Relic', 'Grizzly Bears'] },
+    battlefield: { 1: ['Test Relic'] },
+    graveyard: { 1: ['Test Relic', 'Grizzly Bears', 'Forest'] },
+    turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const cast = (s: GameState, spell: string, target: string) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'card', id: target }] } as Action)), 20);
+  const named = (s: GameState, seat: 0 | 1, zone: 'hand' | 'graveyard' | 'library' | 'battlefield' | 'exile', name: string) => ids(s, seat, zone).filter((id) => nameOf(s, id) === name).length;
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [SPLINTER, EXTRACT]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Splinter exiles the artifact and every copy its controller has; the caster keeps theirs', () => {
+    const s0 = table('Test Splinter');
+    const mine = named(s0, 0, 'library', 'Test Relic');
+    expect(named(s0, 1, 'library', 'Test Relic')).toBe(1);
+    const s = cast(s0, 'Test Splinter', find(s0, 1, 'battlefield', 'Test Relic'));
+    for (const zone of ['battlefield', 'hand', 'graveyard', 'library'] as const) expect(named(s, 1, zone, 'Test Relic'), zone).toBe(0);
+    expect(named(s, 1, 'exile', 'Test Relic')).toBe(4);
+    expect(named(s, 1, 'hand', 'Grizzly Bears')).toBe(1);
+    expect(named(s, 0, 'library', 'Test Relic')).toBe(mine);
+  });
+
+  it('Surgical Extraction: a card in a graveyard, never a basic land; its owner loses every copy', () => {
+    const s0 = table('Test Extraction');
+    expect(() => cast(s0, 'Test Extraction', find(s0, 1, 'graveyard', 'Forest'))).toThrow();
+    const s = cast(s0, 'Test Extraction', find(s0, 1, 'graveyard', 'Grizzly Bears'));
+    for (const zone of ['hand', 'graveyard', 'library'] as const) expect(named(s, 1, zone, 'Grizzly Bears'), zone).toBe(0);
+    expect(named(s, 1, 'exile', 'Grizzly Bears')).toBe(4);
+    expect(named(s, 1, 'battlefield', 'Test Relic')).toBe(1);
+    expect(named(s, 0, 'library', 'Grizzly Bears')).toBe(4);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

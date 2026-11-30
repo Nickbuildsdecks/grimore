@@ -21616,6 +21616,19 @@ function castDescriptor(printed: string): Partial<CastEvent> | null {
   if (colours.every((colour) => colour !== undefined)) return { ofColours: colours as Color[] };
   // A subtype is capitalised where it is printed; nothing else in this position is.
   if (words.every((word) => /^[A-Z][A-Za-z'-]*$/.test(word))) return { ofSubtypes: words };
+  /*
+    A colour and a kind together (D1713), which the descriptor read as neither: "a multicolored
+    instant or sorcery spell" (Cloven Casting), "a red instant or sorcery spell", "a white or blue
+    instant or sorcery spell" (Mindsparker), "a green creature spell". Both halves must hold, each
+    read as it is alone; the first is only colour words, multicolored or colorless.
+  */
+  const pair = /^(.+?) (instant or sorcery|creature|noncreature|artifact|enchantment|instant|sorcery)$/i.exec(text);
+  if (pair !== null) {
+    const colour = castDescriptor(pair[1]!);
+    const kind = castDescriptor(pair[2]!);
+    const colourOnly = colour !== null && Object.keys(colour).every((key) => key === 'ofColours' || key === 'multicoloured' || key === 'colorless');
+    if (colourOnly && kind !== null && Object.keys(kind).every((key) => !(key in colour!))) return { ...colour, ...kind };
+  }
   return null;
 }
 
@@ -39443,6 +39456,64 @@ function insteadGroup(clauses: readonly string[], name: string, where: SubjectZo
 }
 
 /**
+ * **The extirpations** (D1714): "Exile target artifact. Search its controller's graveyard, hand, and
+ * library for all cards with the same name as that artifact and exile them. Then that player
+ * shuffles." Splinter, Scour, Sowing Salt, Crumble to Dust, Eradicate, Counterbore, Quash; and
+ * Surgical Extraction's and Extirpate's "Choose target card in a graveyard other than a basic land
+ * card. Search its owner's …".
+ *
+ * A runs on its one target; the name and the player are read before it, as the target last was
+ * (its controller, or its owner where printed). Then every card of that name in that player's
+ * graveyard, hand and library is exiled and the library shuffled. "Any number of" is read as all of
+ * them, which is the caster's answer whenever there is a choice to make.
+ */
+function extirpateGroup(clauses: readonly string[], name: string, where: SubjectZone | null): ReadEffect | null {
+  const trimmed = clauses.map((c) => c.trim().replace(/\.$/, ''));
+  if (trimmed.length !== 3) return null;
+  const search = /^search (its controller's|its owner's) graveyard, hand, and library for (?:all|any number of) cards with the same name as that (?:spell|creature|land|enchantment|artifact|card|permanent) and exile them$/i.exec(trimmed[1]!);
+  if (search === null || !/^(?:then )?that player shuffles$/i.test(trimmed[2]!)) return null;
+  const choose = /^choose target card in a graveyard( other than a basic land card)?$/i.exec(trimmed[0]!);
+  const a: ReadEffect | null = choose !== null
+    ? {
+      targets: [{
+        kind: 'graveyard-card',
+        description: `target card in a graveyard${choose[1] ?? ''}`,
+        ...(choose[1] === undefined ? {} : {
+          filter: (state: GameState, candidate: Target) => {
+            const def = candidate.kind === 'card' ? state.cardDefs[state.instances[candidate.id]?.defKey ?? ''] : undefined;
+            const line = parseTypeLine(def?.typeLine);
+            return !(hasType(line, 'land') && line.supertypes.some((t) => t.toLowerCase() === 'basic'));
+          },
+        }),
+      }],
+      effect: (c: EffectContext) => c.state,
+    }
+    : composeEffects([trimmed[0]!], name, where);
+  if (a === null || (a.targets ?? []).length !== 1 || (a.decisions ?? []).length > 0 || a.reflexive !== undefined || a.beforeDecisions !== undefined) return null;
+  const owner = /owner/i.test(search[1]!);
+  return {
+    targets: a.targets,
+    effect: (c) => {
+      const target = c.targets[0];
+      if (target === undefined || target.kind !== 'card') return a.effect(c);
+      const inst = c.state.instances[target.id];
+      const spell = c.state.stackObjects[target.id];
+      const cardName = inst === undefined ? undefined : c.state.cardDefs[inst.printedDefKey ?? inst.defKey]?.name;
+      const seat = inst === undefined ? undefined : owner ? inst.owner : spell?.controller ?? inst.zoneSeat;
+      let next = a.effect(c);
+      if (cardName === undefined || seat === undefined) return next;
+      for (const zone of ['graveyard', 'hand', 'library'] as const) {
+        for (const id of listAt(next, zoneKey(seat, zone))) {
+          const card = next.instances[id];
+          if (card !== undefined && next.cardDefs[card.defKey]?.name === cardName) next = exileCard(next, id);
+        }
+      }
+      return shuffleLibrary(next, seat);
+    },
+  };
+}
+
+/**
  * "A. If <condition about A's target>, B." (D1711): "Target creature gets +2/+2 until end of turn.
  * If it's a Vampire, it gains first strike until end of turn" (Vampire's Bite's kin), "If it's
  * legendary, it also gains trample", "If it has a counter on it, it also gains flying and lifelink".
@@ -39757,6 +39828,9 @@ function composeEffectsAsPrinted(
   // "A. If it's a Vampire, it (also) gains first strike …" (D1711): see `alsoGroup`.
   const also = alsoGroup(clauses, name, where);
   if (also !== null) return also;
+  // "Exile target artifact. Search its controller's graveyard, hand, and library …" (D1714): see `extirpateGroup`.
+  const extirpated = extirpateGroup(clauses, name, where);
+  if (extirpated !== null) return extirpated;
   // "You get an experience counter" (D1263): see `addSeatCounters`.
   const experienced = clauses.length === 1 ? /^you get (an?|one|two|three) experience counters?\.?$/i.exec(clauses[0]!.trim()) : null;
   if (experienced !== null) {
