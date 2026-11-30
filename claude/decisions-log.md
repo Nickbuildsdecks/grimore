@@ -77875,3 +77875,198 @@ Compared before and after on the 3 legal cards that print it: 3 gained, none los
 The scripts, compile, pin, automation, playout and mana tests: 7972 of 7972 pass. Test typecheck clean.
 
 Coverage: 19,166 of 31,901 cards (+33 over D1626's 19,133), 43,099 of 59,872 lines (+43).
+
+## D1637 — "Tap any number of untapped creatures you control. … for each creature tapped this way"
+
+Harmony of Nature, Marshaling the Troops, Devout Invocation, Jaddi Lifestrider, and the attackers
+Ledev Champion, Orphans of the Wheat and Siege Striker.
+- **`tapAnyThenForEach`**: D1332's shape with a tap for a sacrifice. The controller chooses as it
+  resolves, nought or more of their untapped permanents of the kind; they are tapped, and how many
+  is the event amount.
+- **`forEachCount`**: "<kind> tapped this way" reads that event amount.
+
+Stated limits: the kinds are D1332's plural types and basic land types, so Guild Summit's "Gates"
+and Minas Tirith Garrison's "Humans" stay unread; so do the additional-cost forms (Burn at the
+Stake, Explosive Singularity) and Mossbridge Troll's cost.
+
+Compared before and after on the 16 legal cards that print "tap any number of untapped": 7 gained,
+none lost.
+
+**Tests.** 3 engine tests:
+- The fixtures read whole.
+- Three untapped Bears and one tapped: the choice offers the three; two chosen are tapped and gain 8
+  life, the third stays untapped.
+- None chosen: nothing tapped and no life.
+
+**Faults injected by hand,** caught and restored: tapped creatures offered (1 test), and the choice
+not tapped (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 7993 of 7993 pass. Test typecheck clean.
+
+Coverage: measured once for D1637 to D1644, one commit, under the D1644 entry.
+
+## D1638 — "~ can't attack unless you've cast a creature spell this turn"
+
+Goblin Cohort, Mogg Conscripts.
+- **`staticCondition`**: "you've cast a creature spell this turn", a new condition
+  `controller-cast-creature` (characteristics), read off the turn's count of the controller's
+  creature spells (`spellsCastThisTurnByKind`, `<seat>:creature`).
+
+Compared before and after on the 2 legal cards that print it: 2 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- No creature spell yet: the Cohort may not attack; after an instant it still may not; after a
+  creature spell it may.
+
+**A fault injected by hand,** caught and restored: any spell counted (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 7993 of 7993 pass. Test typecheck clean.
+
+Coverage: measured once for D1637 to D1644, one commit, under the D1644 entry.
+
+## D1639 — "When ~ dies or is put into exile from the battlefield, you may put it into its owner's library third from the top"
+
+God-Eternal Bontu, God-Eternal Oketra; the same line on Kefnet and Rhonas, which keep another
+unread line.
+- **`godEternalFromLine`**: a leave-the-battlefield trigger (CR 603.6c) asked only when the card went
+  to a graveyard or to exile, and asked again as it resolves; D1490's `putIntoLibraryFromTop`, third
+  from the top, if its controller says so.
+
+Stated limit: a card moved between a graveyard and exile in response is still found and tucked,
+though it is a new object there (CR 400.7).
+
+Compared before and after on the 6 legal cards that print it: 2 gained, none lost.
+
+**Tests.** 4 engine tests:
+- The fixture reads whole.
+- Destroyed: third from the top of its owner's library.
+- Exiled: the same.
+- Returned to hand: it stays in the hand.
+
+**Faults injected by hand,** caught and restored: the hand let through (1 test), the depth read as
+the top (2 tests), and exile left out (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 7993 of 7993 pass. Test typecheck clean.
+
+Coverage: measured once for D1637 to D1644, one commit, under the D1644 entry.
+
+## D1640 — "Sacrifice a creature other than ~. If you can't, ~ deals 7 damage to you."
+
+Lord of the Pit, Liege of the Pit.
+- **The upkeep edict** (Eldrazi Monument's reader in `composeEffects`): "other than ~" keeps the
+  source out of the choice, and "If you can't, ~ deals N damage to you" is read beside "If you can't,
+  sacrifice ~". The damage is the source's, to its controller, when nothing else could be given.
+
+Stated limit: Rust Elemental's "tap ~ and you lose 4 life" stays unread.
+
+Compared before and after on the 4 legal cards that print the edict: 2 gained, none lost; Eldrazi
+Monument still reads.
+
+**Tests.** 3 engine tests:
+- The fixture reads whole.
+- With a Bear: the Bear is the only creature offered, it is sacrificed, and the Lord stays.
+- Alone: 7 damage to its controller, and the Lord stays.
+
+**Faults injected by hand,** caught and restored: the Lord offered as its own sacrifice (1 test),
+and the damage read as the self-sacrifice (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 7993 of 7993 pass. Test typecheck clean.
+
+Coverage: measured once for D1637 to D1644, one commit, under the D1644 entry.
+
+## D1641 — "Creatures with swampwalk can be blocked as though they didn't have swampwalk"
+
+Quagmire, Ur-Drago, Gosta Dirk, Undertow, Great Wall, Lord Magnus (two lines), Crevasse, Deadfall.
+- **`ContinuousEffect.ignoresLandwalk`** (characteristics; `PumpOptions` and the pump spread in
+  effects): a land type whose walk is taken out of a creature's `landwalk` after every effect has been
+  merged, so a walk granted later is ignored as well. A static over every creature.
+
+Compared before and after on the 8 legal cards that print it: 8 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- A swampwalker attacking a player with a Swamp cannot be blocked; with the Quagmire out, its
+  landwalk is empty and it can.
+
+**A fault injected by hand,** caught and restored: the ignored walk not collected (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 7993 of 7993 pass. Test typecheck clean.
+
+Coverage: measured once for D1637 to D1644, one commit, under the D1644 entry.
+
+## D1642 — "This creature can block creatures with shadow as though it had shadow"
+
+Heartwood Dryad, Aetherflame Wall, Wall of Diffusion.
+- **`ContinuousEffect.blocksAsShadow`** (characteristics; `PumpOptions` and the pump spread in
+  effects): merged like `cantBeBlockedByWalls`. In combat, shadow's "blocked only by creatures with
+  shadow" rule (CR 702.28b) passes a blocker that has it; the blocker keeps blocking creatures
+  without shadow, since it does not gain shadow.
+
+Stated limit: Aether Web's Aura rider ("enchanted creature … can block creatures with shadow as
+though they didn't have shadow") stays unread.
+
+Compared before and after on the 4 legal cards that print it: 3 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- A shadow attacker and a Bear attack: a Bear may not block the shadow creature, the Dryad may, and
+  the Dryad may still block the Bear.
+
+**Faults injected by hand,** caught and restored: the combat check keyed to the wrong keyword
+(1 test), and the flag not merged (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 7993 of 7993 pass. Test typecheck clean.
+
+Coverage: measured once for D1637 to D1644, one commit, under the D1644 entry.
+
+## D1643 — "If you control two or more other lands, ~ enters tapped"
+
+Cave of the Frost Dragon, Den of the Bugbear; the same line on Hall of Storm Giants, Hive of the Eye
+Tyrant and Lair of the Hydra, which keep their animation lines unread.
+- **`entersTappedFromLine`**: "If <condition>, ~ enters tapped" is D587's table read the other way
+  round: the land enters untapped when the condition is false. The land row names the condition
+  when it would tap the land.
+
+Compared before and after on the 5 legal cards that print it: 2 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- Beside one other land it enters untapped; beside two it enters tapped, and the land row says
+  why.
+
+**A fault injected by hand,** caught and restored: the condition not inverted (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 7993 of 7993 pass. Test typecheck clean.
+
+Coverage: measured once for D1637 to D1644, one commit, under the D1644 entry.
+
+## D1644 — "Mill a card" as a cost
+
+Millikin, Deranged Assistant, Sinister Concoction.
+- **`AbilityCost.mill`** (scriptTypes), read by the ability cost parser: "Mill a card", "Mill two
+  cards", "Mill three cards". Checked by `activate`, which refuses it with fewer cards in the library
+  than that (CR 118.3), and paid with the rest of the cost, from the top, through `mill`.
+  `legalActions` does not offer it then either.
+- **Mana abilities**: compile's mana-line exception for costs the mana parser does not take (D1417)
+  now covers "{T}, Mill a card: Add …". `manaSources` and the reachable-mana count leave such a row
+  out, so the player presses it, as with the energy rows; the bot does not count it as free.
+
+Stated limits: Charmed Pendant ("for each colored mana symbol in the milled card's mana cost") and
+The Warring Triad ("Target player adds") stay unread.
+
+Compared before and after on the 11 legal cards that print a mill cost or a mill clause: 3 gained,
+none lost.
+
+**Tests.** 3 engine tests:
+- Both fixtures read whole, and Millikin's row is {C} for a mill of one.
+- Millikin is not among the auto-payer's sources; pressed, it adds {C}, taps, and its controller's
+  top card goes to the graveyard.
+- With an empty library it is not offered, and is refused.
+
+**Faults injected by hand,** caught and restored: the mill not paid (1 test), the auto-payer given
+the row (1 test), the library check left out of `legalActions` (1 test) and of `activate` (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 7993 of 7993 pass. Test typecheck clean.
+
+Coverage: 19,195 of 31,901 cards (+29 over D1636's 19,166), 43,135 of 59,872 lines (+36).
