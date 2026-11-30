@@ -59656,3 +59656,232 @@ still running.
 The scripts, compile, pin, automation, playout and mana tests: 7887 of 7887 pass. Test typecheck clean.
 
 Coverage: 19,038 of 31,901 cards (+59 over D1593's 18,979), 42,940 of 59,872 lines (+85).
+
+## D1607 — "~ attacks or blocks each combat if able"
+
+Iron Golem, Relentless Raptor.
+- **The printed combat statics** (D495): the sentence is both requirements, D495's "attacks each
+  combat if able" and D913's "blocks each combat if able", each of which only applies on its own side
+  of the turn.
+
+Compared before and after on the 3 legal cards that print it: 2 gained, none lost. Khârn the
+Betrayer's other lines stay unread.
+
+**Tests.** 3 engine tests:
+- The fixture reads whole.
+- On its own turn an empty attack is refused and an attack with it is accepted.
+- On the opponent's turn an empty block is refused and a block with it is accepted.
+
+**A fault injected by hand,** caught and restored: the block requirement dropped.
+
+The scripts, compile, pin, automation, playout and mana tests: 7914 of 7914 pass. Test typecheck clean.
+
+Coverage: measured once for D1607 to D1615, one commit, under the D1615 entry.
+
+## D1608 — "Creatures without flying can't attack" and its kin
+
+Moat and Magus of the Moat, Peacekeeper ("Creatures can't attack"), Bedlam ("Creatures can't
+block"), Light of Day ("Black creatures can't attack or block"), Razorjaw Oni ("Black creatures
+can't block").
+- **`everyonesKind`**: D1574's subjects (creatures, lands, artifacts, nonbasic lands, legendary
+  creatures, a basic land type, a colour, "with <keyword>"), lifted out so a second reader can use
+  them, with "without <keyword>", "you control" and "your opponents control" added.
+- **`ContinuousEffect.onlyWithoutKeyword`**: the mirror of D1126's `onlyWithKeyword`, under the same
+  guard.
+- **The combat bans** read on any of those creature subjects as D495's `cantAttack` and
+  `cantBlock`.
+
+Compared before and after on the 48 legal cards that print the ban or D1574's untap lock: 6 gained,
+none lost. Ensnaring Bridge's "power greater than the number of cards in your hand", Magistrate's
+Veto's two colours and the counter- and goad-filtered subjects stay unread.
+
+**Tests.** 3 engine tests:
+- The fixtures read whole.
+- Moat: the Bear may not attack and the Bird may, the Moat on the other side.
+- Black creatures can neither attack nor block; a green one blocks.
+
+**Faults injected by hand:** 2, both caught, each restored from a snapshot.
+- "Without" ignored, so every creature was covered.
+- "Attack or block" read as "attack" only.
+
+D1574's tests pass unchanged on the lifted reader.
+
+**A pin moved.** D495's table of refused subjects held "Creatures can't block.", refused because
+D495's reader would have put the ban on the card printing it. It now reads as Bedlam's static on
+every creature, which is the card. The row is gone, with a note where it stood.
+
+The scripts, compile, pin, automation, playout and mana tests: 7914 of 7914 pass. Test typecheck clean.
+
+Coverage: measured once for D1607 to D1615, one commit, under the D1615 entry.
+
+## D1609 — "~ gets +3/+3 as long as you control no untapped lands"
+
+Scoria Cat, Fen Stalker, Spur Grappler, Vintara Snapper.
+- **`staticCondition`**: D1188's `board-has` with `untapped`, at most zero untapped lands the
+  controller controls.
+
+Compared before and after on the 4 legal cards that print it: 4 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- A 3/1 beside an untapped Mountain, a 6/4 once it is tapped.
+
+**A fault injected by hand,** caught and restored: tapped lands counted as untapped.
+
+The scripts, compile, pin, automation, playout and mana tests: 7914 of 7914 pass. Test typecheck clean.
+
+Coverage: measured once for D1607 to D1615, one commit, under the D1615 entry.
+
+## D1610 — "Other black creatures get -1/-1", "Creatures without flying get -2/-0"
+
+Stronghold Taskmaster, Urborg Shambler, Celestial Crusader's white anthem, Gravitational Shift.
+- **The group static reader**: "other <colour> creatures get|have …" over every player's
+  creatures, with the source left out (scope `{ color, other, everyone }`), beside the existing
+  "black creatures get +1/+1".
+- **"Creatures without <keyword> get …"**: D1608's `onlyWithoutKeyword` on the same reader that
+  read "creatures with flying get …".
+
+Compared before and after on the 30 legal cards that print a colour or keyword anthem: 4 gained,
+none lost.
+
+**Tests.** 4 engine tests:
+- The fixtures read whole.
+- The Taskmaster shrinks the other black creatures on both sides, not itself or a green one.
+- Two Taskmasters shrink each other.
+- The Shift: a flyer at 3/1, a 3/3 without flying at 1/3, across the table.
+
+**Faults injected by hand,** caught and restored: the source not left out (2 tests), and
+"without" read as "with" (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 7914 of 7914 pass. Test typecheck clean.
+
+Coverage: measured once for D1607 to D1615, one commit, under the D1615 entry.
+
+## D1611 — "Its controller loses 2 life" and "destroy it" on an Aura's host event
+
+Contaminated Ground, Pooling Venom, Chronic Flooding, Relic Putrescence ("enchanted land / artifact
+becomes tapped"), Contaminated Bond and Sinister Possession ("attacks or blocks"), Parasitic
+Impetus, Binding Agony ("that creature's controller"), and Blight, Brink of Disaster and Spreading
+Algae ("When enchanted land becomes tapped, destroy it").
+- **The trigger body reader**: on an event whose `who` is the Aura's or Equipment's host, "its
+  controller", "enchanted creature's controller" and "that creature's / land's / artifact's /
+  permanent's controller" name the player who controls the host as the ability resolves, through
+  D537's referent swap.
+- **"Destroy it"** on the host's tap, whose event carries no subject: "it" is the host.
+
+Stated limits:
+- Only on events that leave the host on the battlefield (a tap, an attack, a block, damage). Fate
+  Foretold's "When enchanted creature dies, its controller draws a card" asks for the controller as
+  the creature last existed (CR 608.2h), which `lastKnown` does not record: refused, as D1069 refuses
+  the death.
+- Spiteful Shadows's "it deals that much damage to its controller" stays unread: the creature is the
+  source of that damage, and the reading would make the Aura the source.
+
+Compared before and after on the 2,132 legal cards that print "enchanted", "equipped" or
+"fortified": 11 gained, none lost.
+
+**Tests.** 5 engine tests, each with the Aura's controller and the host's controller different:
+- The fixtures read whole, and the death line is refused.
+- The opponent taps the enchanted Swamp for a spell and loses 2; the Aura's controller does not.
+- Blight: the land is destroyed once it is tapped.
+- The Bond: the opponent blocks with the enchanted creature and loses 3.
+- Agony: 1 damage to the creature, 1 to its controller.
+
+**Faults injected by hand,** caught and restored: the Aura's controller read as the host's (3
+tests), "destroy it" aimed at the Aura (1 test), and the death let through (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 7914 of 7914 pass. Test typecheck clean.
+
+Coverage: measured once for D1607 to D1615, one commit, under the D1615 entry.
+
+## D1612 — "All creatures attack each combat if able"
+
+Grand Melee (and its "All creatures block each combat if able"), Thantis, the Warweaver, Warmonger
+Hellkite, Angler Turtle ("Creatures your opponents control attack each combat if able").
+- **A group static reader**: "(all) <subject> attack|block each combat if able", on the subjects of
+  D1608's bans (`everyonesKind`), giving D1607's `mustAttack` or `mustBlock` (CR 508.1d, 509.1c).
+
+Compared before and after on the 166 legal cards that print "attack(s)/block(s) each combat if
+able": 4 gained for this decision, none lost.
+
+**Tests.** 4 engine tests:
+- The fixtures read whole.
+- The Melee: an untapped Bear must attack, whoever controls the Melee; without it, no attack is fine.
+- The Melee: the defender's Bear must block.
+- The Turtle binds its opponents' creatures and not its controller's.
+
+**Faults injected by hand,** caught and restored: "block" read as "attack" (1 test), and "your
+opponents" read as everyone (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 7914 of 7914 pass. Test typecheck clean.
+
+Coverage: measured once for D1607 to D1615, one commit, under the D1615 entry.
+
+## D1613 — "Put a -1/-1 counter on that creature" on the enchanted creature's controller's upkeep
+
+Unstable Mutation, Essence Flare.
+- **`eventRelativeEffect`**: on D618's "At the beginning of the upkeep of enchanted creature's
+  controller", "that creature / land / artifact / enchantment / permanent" is the host, and the
+  sentence is read as if it said "enchanted creature". The trigger names no other object.
+
+Stated limits: Venarian Gold's "remove a sleep counter from that creature", Slow Motion's "that
+player sacrifices that creature unless they pay {2}" and Erosion's "unless that player pays {1} or
+1 life" still have no reader for the rest of their sentence, and stay unread.
+
+Compared before and after on the 2,132 legal cards that print "enchanted", "equipped" or
+"fortified": 2 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- An Aura on the opponent's 3/3 with "+3/+3": a -1/-1 counter on the opponent's upkeep (a 5/5), not
+  on the Aura controller's next upkeep, and none on the Aura controller's own creature.
+
+**Faults injected by hand,** caught and restored: the sentence left as printed (2 tests), and
+"that creature" read as "each creature" (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 7914 of 7914 pass. Test typecheck clean.
+
+Coverage: measured once for D1607 to D1615, one commit, under the D1615 entry.
+
+## D1614 — "Enchanted creature can't block, and its activated abilities can't be activated"
+
+Demotion, Gelid Shackles.
+- **The attachment rider reader**: Arrest's rider (D943) with the block alone, giving `cantBlock`
+  and `cantActivate`. The creature may still attack.
+
+Compared before and after on the 2,132 legal cards that print "enchanted", "equipped" or
+"fortified": 2 gained, none lost.
+
+**Tests.** 3 engine tests:
+- The fixture reads whole.
+- The enchanted creature cannot activate its tap ability; the same creature without the Aura can.
+- The enchanted creature cannot block; its controller's other creature can.
+
+**Faults injected by hand,** caught and restored: the activation lock dropped (1 test), and the
+block ban dropped (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 7914 of 7914 pass. Test typecheck clean.
+
+Coverage: measured once for D1607 to D1615, one commit, under the D1615 entry.
+
+## D1615 — "When enchanted creature dies, return that card to its owner's hand"
+
+Demonic Vigor, Squee's Embrace.
+- **The self-bounce reader** (`picksItselfUp`): "that card" beside "it" and the card's name, only
+  where the trigger leaves the card in a graveyard. It is the card the death put there, as "that
+  card" already is for D1061's return to the battlefield. The comment at D1061 that left these two
+  cards to `eventRelativeEffect` is answered here.
+
+Compared before and after on the 16 legal cards that print "return that card to its owner's hand":
+2 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- An Aura on the opponent's creature, which is destroyed: the creature goes to its owner's hand, and
+  the Aura stays in its own graveyard.
+
+**A fault injected by hand,** caught and restored: the Aura returned instead of the creature.
+
+The scripts, compile, pin, automation, playout and mana tests: 7914 of 7914 pass. Test typecheck clean.
+
+Coverage: 19,076 of 31,901 cards (+38 over D1606's 19,038), 42,988 of 59,872 lines (+48).
