@@ -78522,3 +78522,116 @@ and the other creature left off the first ask (2 tests).
 The scripts, compile, pin, automation, playout and mana tests: 8029 of 8029 pass. Test typecheck clean.
 
 Coverage: 19,285 of 31,901 cards (+30 over D1653's 19,255), 43,247 of 59,872 lines (+35).
+
+## D1661 — Ruthless Technomancer: "with power X or less from your graveyard" and "X can't be 0"
+
+Ruthless Technomancer (the third staples list), Marath's three modes, Terra, Herald of Hope and
+Vesperlark ("with power N or less").
+- **The reanimation reader and `graveyardPhrase`**: "target creature card with power X or less /
+  N or less from your graveyard" beside D1577's "with mana value …", and `targetSpecFrom`'s power
+  bound (D625) takes a creature card in a graveyard as well as a creature, its power as a card there.
+- **"X can't be 0."** after an activated ability with an X to announce (an {X}, "Sacrifice X" or
+  "Remove X counters"): `AbilityDef.xAtLeastOne`. `activate` refuses an X of 0; the play carries
+  `LegalPlay.xMin` of 1; a "Sacrifice X" ability with nothing to sacrifice is not offered.
+- **The table (apps/web)**: the X buttons start at `xMin`, and the "Sacrifice X" confirm waits for
+  that many.
+
+Compared before and after on the 32 legal cards that print "with power … from" a graveyard or "X
+can't be 0": 4 gained, none lost.
+
+**Tests.** 4 engine tests and 1 table test:
+- The fixture reads whole, marked `xAtLeastOne` with its X sacrifice.
+- Offered with X from 1 to 2 (two artifacts).
+- X of 2 returns the Bear; the 3-power Ogre is refused; X of 0 is refused even for a 0-power Wall.
+- With nothing to sacrifice it is not offered.
+- The table holds the confirm with nothing chosen, and sends one sacrifice as X of 1.
+
+**Faults injected by hand,** caught and restored: X of 0 let through (1 test), no `xMin` on the
+play (1 test), offered with nothing to sacrifice (1 test), and the power bound dropped from the
+graveyard phrase (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 8041 of 8041 pass. Test typecheck clean. The web typecheck and lint are clean (existing warnings only), and the arena tests pass: 190 of 190.
+
+Coverage: measured once for D1661 to D1664, one commit, under the D1664 entry.
+
+## D1662 — "One or more target creatures become red until end of turn"
+
+Dwarven Song, Heaven's Gate, Sea Kings' Blessing, Sylvan Paradise, Touch of Darkness.
+- **`TARGET_QUANTIFIERS` and `targetSpecFrom`**: "one or more target …", any number of targets and
+  at least one (`min`), beside D1356's "any number of".
+- **`readEffect`**: "one or more / any number of target creatures become <colour> until end of
+  turn", each chosen creature's colour set (layer 5) until end of turn.
+
+Stated limit: the lace cycle's "target spell or permanent becomes red" (a spell's colour carried
+onto the permanent it becomes) stays unread.
+
+Compared before and after on the 9 legal cards that print "one or more target" or "target creatures
+become <colour>": 5 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- Both Bears, the caster's and the opponent's, are red until end of turn and green the next; cast
+  with no target, it is refused.
+
+**Faults injected by hand,** caught and restored: no least number of targets (1 test), and only the
+first target recoloured (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 8041 of 8041 pass. Test typecheck clean.
+
+Coverage: measured once for D1661 to D1664, one commit, under the D1664 entry.
+
+## D1663 — "Your opponents play with their hands revealed", and every player's top card
+
+Telepathy, Seer's Vision, Revelation, Wandering Eye; Field of Dreams and Wizened Snitches; and the
+same lines on Zur's Weirding, Enduring Renewal and Lantern of Insight, which keep another unread line.
+- **`CardScript.handsRevealed`** (`you`, `opponents`, `all`): `handRevealedFor` (legalActions) asks
+  every battlefield's statics, and the view's `canIdentify` shows a hand so covered to every viewer.
+  Only what a viewer may see changes.
+- **`CardScript.topsRevealed`**: "Players play with the top card of their libraries revealed",
+  every player's top card, through D649's `topRevealedFor`.
+
+Stated limit: Stromgald Spy's "for as long as ~ remains on the battlefield" stays unread.
+
+Compared before and after on the 10 legal cards that print it: 6 gained, none lost.
+
+The two fields join the mechanic-coverage exemptions (`scripts.test.ts`, "has a card behind every
+mechanic it declares"), with the runtime test that drives them named: no pool deck plays one.
+
+**Tests.** 3 engine tests:
+- The three fixtures read whole.
+- Without it the opponent's hand is hidden; Telepathy shows its controller the opponent's hand and
+  not the other way; Revelation shows both.
+- Field of Dreams shows each player's top card to the other; without it, nothing.
+
+**Faults injected by hand,** caught and restored: the hand not shown (1 test), "opponents" read as
+everyone (1 test), and the global top reveal dropped (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 8041 of 8041 pass. Test typecheck clean.
+
+Coverage: measured once for D1661 to D1664, one commit, under the D1664 entry.
+
+## D1664 — "You can't win the game and your opponents can't lose the game"
+
+Abyssal Persecutor.
+- **`CardScript.opponentsCantLose`**: while it is on its controller's battlefield, face up and with
+  its abilities, `cantLoseTheGame` answers yes for every opponent of that controller, so none is
+  eliminated by the rules (0 life, poison, an empty draw) or by an effect. Winning in this engine is
+  every opponent losing (D811), so "you can't win" is the same rule.
+
+Compared before and after on the 11 legal cards that print "can't lose the game" or "can't win the
+game": 1 gained, none lost.
+
+The field joins the mechanic-coverage exemptions, with the runtime test that drives it named: no
+pool deck plays one.
+
+**Tests.** 3 engine tests:
+- The fixture reads whole.
+- The opponent at 0 life stays in while the Persecutor is out, and is out of the game without it.
+- Its own controller at 0 life is out of the game: it protects only the opponents.
+
+**Faults injected by hand,** caught and restored: the opponents' rule dropped (1 test), and the
+controller covered too (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 8041 of 8041 pass. Test typecheck clean.
+
+Coverage: 19,301 of 31,901 cards (+16 over D1660's 19,285), 43,269 of 59,872 lines (+22).
