@@ -753,7 +753,7 @@ function neverAttacks(state: GameState, id: string): boolean {
   const inst = state.instances[id];
   if (inst === undefined) return false;
   const ch = characteristicsOf(state, inst);
-  return ch.keywords.has('defender') || ch.cantAttack;
+  return (ch.keywords.has('defender') && !ch.attacksDespiteDefender) || ch.cantAttack;
 }
 
 /** Whether blinking this permanent runs an arrival trigger of its own again. */

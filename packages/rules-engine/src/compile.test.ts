@@ -6265,8 +6265,9 @@ describe('compileCard, against the cards a person wrote by hand', () => {
 
     it.each([
       ['Target creature gains flying and soaring until end of turn.'],
-      // "Protection from red" was this row until D1205 read a colour's protection.
-      ['Target creature gains protection from creatures until end of turn.'],
+      // "Protection from red" was this row until D1205 read a colour's protection, and "from
+      // creatures" until D1649 read a quality's.
+      ['Target creature gains protection from Goblins until end of turn.'],
     ])('refuses %s, whose words this engine would ignore', (text) => {
       /*
         `isKeyword` is the gate: the engine's keyword list is what `characteristicsOf` consults, so a
@@ -17898,8 +17899,10 @@ describe('the Fabricate, Riot and Unleash keyword lines (D559)', () => {
   });
 
   it.each([
-    ['a counter the engine keeps under no agreed name', 'Zhur-Taa Goblin has indestructible as long as it has a shield counter on it.'],
-    ['a grant that is not a keyword', "As long as Zhur-Taa Goblin has a +1/+1 counter on it, it can attack as though it didn't have defender."],
+    // A shield counter was a row here, "a counter the engine keeps under no agreed name", until the
+    // engine kept it as 'shield' and D1647 read "has a <kind> counter on it" as a condition.
+    // The grant was "can attack as though it didn't have defender" until D1646 read it.
+    ['a grant that is not a keyword', 'As long as Zhur-Taa Goblin has a +1/+1 counter on it, it assigns combat damage equal to its toughness rather than its power.'],
     ['a condition about some other creature', 'As long as a creature has a -1/-1 counter on it, Zhur-Taa Goblin has vigilance and deathtouch.'],
     ['a mismatched counter', 'Zhur-Taa Goblin has trample as long as it has a +1/-1 counter on it.'],
   ])('leaves %s unread', (_what, line) => {

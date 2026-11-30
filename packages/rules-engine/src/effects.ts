@@ -3773,6 +3773,8 @@ export interface PumpOptions {
   readonly ignoresLandwalk?: string;
   /** See `ContinuousEffect.blocksAsShadow` (D1642). */
   readonly blocksAsShadow?: boolean;
+  /** See `ContinuousEffect.attacksDespiteDefender` (D1646). */
+  readonly attacksDespiteDefender?: boolean;
   /** See `ContinuousEffect.boastsTwice` (D1563). */
   readonly boastsTwice?: boolean;
   /** See `ContinuousEffect.cantBeRegenerated` (D1593). */
@@ -3796,6 +3798,8 @@ export interface PumpOptions {
   /** See `ContinuousEffect.cantAttackController` (D1537). */
   readonly cantAttackController?: boolean;
   /** See `ContinuousEffect.protectionFrom` — protection from a colour (CR 702.16). */
+  /** See `ContinuousEffect.protectionQualities` (D1645). */
+  readonly protectionQualities?: readonly string[];
   readonly protectionFrom?: readonly Color[];
   /** See `ContinuousEffect.protectionSparesSource` (D1189). */
   readonly protectionSparesSource?: true;
@@ -3935,6 +3939,7 @@ export function modsFrom(opts: PumpOptions): Omit<ContinuousEffect, 'id' | 'crea
     ...(opts.cantBeBlockedByGranted === undefined ? {} : { cantBeBlockedByGranted: opts.cantBeBlockedByGranted }),
     ...(opts.ignoresLandwalk === undefined ? {} : { ignoresLandwalk: opts.ignoresLandwalk }),
     ...(opts.blocksAsShadow ? { blocksAsShadow: true } : {}),
+    ...(opts.attacksDespiteDefender ? { attacksDespiteDefender: true } : {}),
     ...(opts.boastsTwice ? { boastsTwice: true } : {}),
     ...(opts.cantBeRegenerated ? { cantBeRegenerated: true } : {}),
     ...(opts.activateAsHaste ? { activateAsHaste: true } : {}),
@@ -3947,6 +3952,7 @@ export function modsFrom(opts: PumpOptions): Omit<ContinuousEffect, 'id' | 'crea
     ...(opts.mustAttackAnotherPlayer ? { mustAttackAnotherPlayer: true } : {}),
     ...(opts.cantAttackController ? { cantAttackController: true } : {}),
     ...(opts.protectionFrom ? { protectionFrom: opts.protectionFrom } : {}),
+    ...(opts.protectionQualities ? { protectionQualities: opts.protectionQualities } : {}),
     ...(opts.protectionSparesSource ? { protectionSparesSource: true as const } : {}),
     ...(opts.protectionFromChosen ? { protectionFromChosen: true as const } : {}),
     ...(opts.protectionOutsideIdentity ? { protectionOutsideIdentity: true as const } : {}),

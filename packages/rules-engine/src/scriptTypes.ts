@@ -5375,6 +5375,13 @@ export interface CardScript {
      * Eminence (D1262): "As long as ~ is in the command zone or on the battlefield, …" (The
      * Ur-Dragon). Asked of the permanent's controller's command zone as well as the battlefield.
      */
+    /**
+     * Where the spell is cast from (D1648): "Spells you cast from your graveyard cost {1} less"
+     * (Patrician Geist), "… from your graveyard or from exile" (Doc Aurlock), "… from anywhere other
+     * than your hand" (Fortune Teller's Talent). Asked of the card's zone as the cost is computed,
+     * before it moves to the stack; a cost asked of no card at all is not changed.
+     */
+    readonly castFrom?: 'not-hand' | readonly ('graveyard' | 'exile')[];
     readonly fromCommandZone?: true;
     /**
      * "Spells your opponents cast **that target ~**" (D1602, Boreal Elemental, Icefall Regent), and

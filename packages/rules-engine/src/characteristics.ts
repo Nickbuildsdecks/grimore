@@ -620,7 +620,7 @@ function printedPart(part: string): PrintedPart | null {
  * here can test — "non-Spirit creatures", "permanents with corruption counters on them" — and
  * refuses the line.
  */
-function protectionQuality(word: string): string | null {
+export function protectionQuality(word: string): string | null {
   if (word === 'everything' || word === 'multicolored' || word === 'monocolored') return word;
   if (word === 'snow') return 'super:snow';
   const CARD_TYPES: Readonly<Record<string, string>> = {
@@ -1986,6 +1986,11 @@ export interface ContinuousEffect {
   /** "~ can block creatures with shadow as though it had shadow" (D1642): Heartwood Dryad, Aetherflame Wall. */
   readonly blocksAsShadow?: boolean;
   /**
+   * "~ can attack as though it didn't have defender" (D1646): defender's ban on attacking (CR
+   * 702.3b) is lifted while this applies. The keyword stays, for whatever else reads it.
+   */
+  readonly attacksDespiteDefender?: boolean;
+  /**
    * "Can't be blocked" with nothing after it — the absolute kind of evasion, which this pool had
    * none of. Read off the attacker by `canBlock`, like `cantBeBlockedByWalls`.
    */
@@ -2068,6 +2073,12 @@ export interface ContinuousEffect {
    * every colour.
    */
   readonly protectionOutsideIdentity?: true;
+  /**
+   * Protection from qualities that are not colours, granted (D1645): "Enchanted creature has
+   * protection from creatures" (Holy Mantle, Spirit Mantle, Unquestioned Authority). The tags are
+   * `protectionQuality`'s, added to the printed ones in `Characteristics.protectionQualities`.
+   */
+  readonly protectionQualities?: readonly string[];
   /**
    * **Triggered abilities this effect hands the permanents in scope** (CR 113.6, 603.2) — the
    * indices of entries in the *source card's* `grantedTriggers`.
@@ -2807,6 +2818,8 @@ export interface Characteristics {
   readonly cantBeBlockedByWalls: boolean;
   /** See `ContinuousEffect.blocksAsShadow` (D1642): read from the blocker against shadow's rule. */
   readonly blocksAsShadow: boolean;
+  /** See `ContinuousEffect.attacksDespiteDefender` (D1646). */
+  readonly attacksDespiteDefender: boolean;
   /** "Can't be blocked" outright, read from the attacker when a block is offered. */
   readonly cantBeBlocked: boolean;
   /**
@@ -3356,7 +3369,11 @@ export type StaticCountable =
   | { readonly kind: 'instants-and-sorceries-in-graveyard' }
   | { readonly kind: 'artifacts-you-control' }
   | { readonly kind: 'counters-on-self'; readonly counter: string }
-  | { readonly kind: 'permanents-of-subtype'; readonly subtype: string; readonly token?: true }
+  | {
+      readonly kind: 'permanents-of-subtype'; readonly subtype: string; readonly token?: true;
+      /** Counted on the opponents' battlefields instead (D1653): "for each Swamp your opponents control". */
+      readonly whose?: 'opponents';
+    }
   /**
    * "For each token you control" (D1177). `token` on the two kinds beside it narrows them the same
    * way: "Officer token", "artifact token". Whether a permanent is a token is a fact about the
@@ -3398,7 +3415,7 @@ export type StaticCountable =
    * everybody's. Printed for the reason `artifacts-you-control` is (see `sizePerCount`). A count
    * that names "creature" is the `creatures` row instead (D1489).
    */
-  | { readonly kind: 'permanents-of-type'; readonly types: readonly string[]; readonly whose: 'you' | 'all'; readonly token?: true };
+  | { readonly kind: 'permanents-of-type'; readonly types: readonly string[]; readonly whose: 'you' | 'all' | 'opponents'; readonly token?: true };
 
 /**
  * A static counted size's count, answered without reading any permanent's live characteristics.
@@ -3497,7 +3514,10 @@ function staticCount(
     }
     case 'permanents-of-type': {
       let n = 0;
-      const seats = of.whose === 'you' ? [controller] : state.seats.map((seat) => seat.index);
+      // The opponents' (D1653): "for each land your opponents control", every opponent still in.
+      const seats = of.whose === 'you' ? [controller]
+        : of.whose === 'opponents' ? state.seats.filter((seat) => seat.index !== controller && !seat.eliminated).map((seat) => seat.index)
+          : state.seats.map((seat) => seat.index);
       for (const seat of seats) {
         for (const id of state.zones[zoneKey(seat, 'battlefield')] ?? []) {
           const inst = state.instances[id];
@@ -3512,11 +3532,15 @@ function staticCount(
     case 'permanents-of-subtype': {
       let n = 0;
       const wanted = of.subtype.toLowerCase();
-      for (const id of state.zones[zoneKey(controller, 'battlefield')] ?? []) {
-        const inst = state.instances[id];
-        if (inst === undefined) continue;
-        if (of.token === true && inst.isToken !== true) continue;
-        if (hasSubtype(parseTypeLine(state.cardDefs[inst.defKey]?.typeLine), wanted)) n += 1;
+      const seats = of.whose === 'opponents'
+        ? state.seats.filter((seat) => seat.index !== controller && !seat.eliminated).map((seat) => seat.index) : [controller];
+      for (const seat of seats) {
+        for (const id of state.zones[zoneKey(seat, 'battlefield')] ?? []) {
+          const inst = state.instances[id];
+          if (inst === undefined) continue;
+          if (of.token === true && inst.isToken !== true) continue;
+          if (hasSubtype(parseTypeLine(state.cardDefs[inst.defKey]?.typeLine), wanted)) n += 1;
+        }
       }
       return n;
     }
@@ -4008,6 +4032,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
   const cantBlockAttackers: string[] = [];
   let cantBeBlockedByWalls = false;
   let blocksAsShadow = false;
+  let attacksDespiteDefender = false;
   let cantBeBlocked = printedCombat.cantBeBlocked;
   /*
     Printed blocker restrictions, seeded here with the other printed characteristics and for the
@@ -4182,6 +4207,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
     }
     if (effect.cantBeBlockedByWalls) cantBeBlockedByWalls = true;
     if (effect.blocksAsShadow) blocksAsShadow = true;
+    if (effect.attacksDespiteDefender) attacksDespiteDefender = true;
     if (effect.cantBeBlocked) cantBeBlocked = true;
     if (effect.evadesWhileDefender !== undefined) evadesWhileDefender = [...evadesWhileDefender, ...effect.evadesWhileDefender];
     for (const subtype of effect.landwalk ?? []) {
@@ -4207,6 +4233,9 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
       protectionFrom ??= [];
       if (!protectionFrom.includes(colour)) protectionFrom.push(colour);
       if (effect.protectionSparesSource !== true && !unspared.includes(colour)) unspared.push(colour);
+    }
+    for (const quality of effect.protectionQualities ?? []) {
+      if (!protectionQualities.includes(quality)) protectionQualities = [...protectionQualities, quality];
     }
     if (effect.protectionSparesSource === true && ((effect.protectionFrom ?? []).length > 0 || chosenColour !== undefined || outside.length > 0)) spares.push(effect.source);
     // Layer 5 (CR 613.1d), which only has to be in effect order to be right: two effects that both
@@ -4246,7 +4275,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
   const toughness = switched ? summedPower : summedToughness;
 
   for (const k of cantHave) keywords.delete(k);
-  if (hasType(typeLine, 'creature') && keywords.has('defender')) cantAttack = true;
+  if (hasType(typeLine, 'creature') && keywords.has('defender') && !attacksDespiteDefender) cantAttack = true;
   if (keywords.has('decayed')) cantBlock = true;
   if (instance.suspected === true && instance.zone === 'battlefield') cantBlock = true;
 
@@ -4287,6 +4316,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
     activateAsHaste,
     cantBeBlockedByWalls,
     blocksAsShadow,
+    attacksDespiteDefender,
     cantBeBlocked,
     cantBeBlockedBy,
     blockableOnlyBy,

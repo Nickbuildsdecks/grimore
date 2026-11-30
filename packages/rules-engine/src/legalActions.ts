@@ -3888,6 +3888,12 @@ export function costChangeFor(
         if (mod.whose === 'controller' && !mine) continue;
         if (mod.whose === 'opponents' && mine) continue;
         if (!mod.applies(state, seat, def, id)) continue;
+        // "Spells you cast from your graveyard" (D1648): the card's zone, before it moves.
+        if (mod.castFrom !== undefined) {
+          const from = card === undefined ? undefined : state.instances[card]?.zone;
+          if (from === undefined) continue;
+          if (mod.castFrom === 'not-hand' ? from === 'hand' : !(mod.castFrom as readonly string[]).includes(from)) continue;
+        }
         // "That target ~" (D1602): only for a spell aimed, or that may be aimed, at what it names.
         if (mod.whenAimedAt !== undefined && !(aimedAt ?? []).some((target) => mod.whenAimedAt!(state, target, id))) continue;
         // "For each …" (D1253): counted now, so the cost follows the board.

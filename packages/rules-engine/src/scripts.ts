@@ -23,7 +23,7 @@ import {
   parseTypeLine, ringBearerOf, ringLevel, THE_RING,
   printedKeywords,
   type StaticCountable,
-  printedLandwalk, shortName, SELF_TYPE_WORDS, type Characteristics, type TypeLine,
+  printedLandwalk, protectionQuality, shortName, SELF_TYPE_WORDS, type Characteristics, type TypeLine,
 } from './characteristics.js';
 import { isFaceDownPermanent, zoneKey, type CardDef, type CardInstance } from './cards.js';
 import { listAt, withInstance, withZones } from './cardActions.js';
@@ -15518,6 +15518,7 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
         effect: (c) => pump(c.state, subject.ids(c), c.source, c.controller, {
           keywords: words.keywords,
           ...(words.protectionFrom.length === 0 ? {} : { protectionFrom: words.protectionFrom }),
+          ...(words.protectionQualities === undefined ? {} : { protectionQualities: words.protectionQualities }),
           ...(words.landwalk === undefined ? {} : { landwalk: words.landwalk }),
         }),
       };
@@ -17071,6 +17072,7 @@ function pumpAndGrant(
   return {
     ...bonus, keywords: grant.keywords,
     ...(grant.protectionFrom.length === 0 ? {} : { protectionFrom: grant.protectionFrom }),
+    ...(grant.protectionQualities === undefined ? {} : { protectionQualities: grant.protectionQualities }),
     ...(grant.landwalk === undefined ? {} : { landwalk: grant.landwalk }),
   };
 }
@@ -17094,6 +17096,8 @@ interface GrantedWords {
   readonly keywords: Keyword[];
   readonly protectionFrom: Color[];
   readonly landwalk?: readonly string[];
+  /** Protection from a quality that is not a colour (D1649): "gains protection from artifacts". */
+  readonly protectionQualities?: readonly string[];
 }
 
 /**
@@ -17121,6 +17125,14 @@ function grantedWithProtection(granted: string): GrantedWords | null {
     return others === null ? null : { ...others, landwalk: walks };
   }
   const text = granted.trim();
+  // "Protection from artifacts", "from creatures" (D1649): one quality, `protectionQuality`'s tag.
+  const qualified = /^(.*?),?\s*(?:and\s+)?protection from (artifacts|creatures|enchantments|instants|sorceries|planeswalkers|lands|everything|multicolored|monocolored)$/i.exec(text);
+  if (qualified !== null) {
+    const quality = protectionQuality(qualified[2]!.toLowerCase());
+    const head = qualified[1]!.trim();
+    const keywords = head === '' ? [] : grantedKeywordList(head);
+    return quality === null || keywords === null ? null : { keywords, protectionFrom: [], protectionQualities: [quality] };
+  }
   const prot = /^(.*?),?\s*(?:and\s+)?protection from (each colou?r|all colou?rs|(?:white|blue|black|red|green)(?:,? (?:and )?from (?:white|blue|black|red|green))*)$/i.exec(text);
   if (prot === null) {
     const keywords = grantedKeywordList(text);
@@ -19226,6 +19238,10 @@ function attachmentBonus(
   if (/^can't attack or block$/i.test(tail)) {
     return { bonus: { cantAttack: true, cantBlock: true }, harmful: true };
   }
+  // "Enchanted creature can't attack." (D1650): Cessation, Hobble, Kirtar's Desire, Weight of Conscience.
+  if (/^can't attack$/i.test(tail)) {
+    return { bonus: { cantAttack: true }, harmful: true };
+  }
   /*
     "Enchanted creature doesn't untap during its controller's untap step" (D589) — Apathy's and
     Claustrophobia's line, and "Equipped creature …" on an Equipment. Harmful, so the computer
@@ -19499,6 +19515,12 @@ export function attachmentRider(text: string): { bonus: PumpOptions; harmful: bo
   // "Has protection from each color that's not in your commander's color identity" (D849).
   if (/^has protection from each colou?r that's not in your commander's colou?r identity$/i.test(rider)) {
     return { bonus: { protectionOutsideIdentity: true }, harmful: false };
+  }
+  // "Has protection from creatures" (D1645): a quality, not a colour. See `ContinuousEffect.protectionQualities`.
+  const qualified = /^has protection from (artifacts|creatures|enchantments|instants|sorceries|planeswalkers|lands|everything|multicolored|monocolored)$/i.exec(rider);
+  if (qualified !== null) {
+    const quality = protectionQuality(qualified[1]!.toLowerCase());
+    if (quality !== null) return { bonus: { protectionQualities: [quality] }, harmful: false };
   }
   const shielded = /^has protection from (white|blue|black|red|green)(?:,? and from (white|blue|black|red|green))?$/i.exec(rider);
   if (shielded !== null) {
@@ -27883,6 +27905,27 @@ function targetSpecFrom(
           && (own === undefined || own(state, candidate, controller, source)),
       };
     }
+    /*
+      "Target creature or planeswalker that's green or white" (D1652): Noxious Grasp, Fry, Devout
+      Decree, Refute Destiny, Terminal Criticism. The permanent's colours now, as each target is
+      chosen and again as the spell resolves; a permanent only.
+    */
+    const hued = /^(.+?) that['’]s (white|blue|black|red|green)(?: or (white|blue|black|red|green))?$/i.exec(trimmed);
+    if (hued !== null) {
+      const inner = targetSpecFrom(hued[1]!, friendly, parsed);
+      if (inner === null || !pointsAtAPermanent(inner)) return null;
+      const wanted = [hued[2]!, hued[3]].filter((w): w is string => w !== undefined).map((w) => COLOUR_WORDS[w.toLowerCase()]!);
+      const own = inner.filter;
+      return {
+        ...inner, description: printed,
+        filter: (state, candidate, controller, source) => {
+          if (candidate.kind !== 'card') return false;
+          const target = state.instances[candidate.id];
+          if (target === undefined || !characteristicsOf(state, target).colors.some((c) => wanted.includes(c))) return false;
+          return own === undefined || own(state, candidate, controller, source);
+        },
+      };
+    }
     const smaller = /^(.+?) with power less than or equal to (?:this creature's|its|~'s|[A-Z][^,.]*?'s) power$/.exec(trimmed);
     if (smaller !== null) {
       const inner = targetSpecFrom(smaller[1]!, friendly, parsed);
@@ -29669,6 +29712,7 @@ function newBodyFrom(predicates: string): { readonly opts: PumpOptions; readonly
       opts = {
         ...opts, keywords: words.keywords,
         ...(words.protectionFrom.length === 0 ? {} : { protectionFrom: words.protectionFrom }),
+        ...(words.protectionQualities === undefined ? {} : { protectionQualities: words.protectionQualities }),
         ...(words.landwalk === undefined ? {} : { landwalk: words.landwalk }),
       };
     } else if (becomes !== null && opts.setCreatureTypes === undefined && opts.addSubtypes === undefined) {
@@ -32036,23 +32080,25 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     const grant = grantedWithProtection(granted[3]!);
     const words = grant === null ? null : grant.keywords;
     const shield = grant === null ? [] : grant.protectionFrom;
+    const qualities = grant?.protectionQualities ?? [];
     const aimed = targetSpecFrom(granted[1]!, true);
     // A creature only: "target land gains shroud" is not a creature's keyword. (A plural target prints "gain".)
     // Or a target printed as a **permanent**, for the keywords any permanent can have (D796): "Target
     // permanent you control gains hexproof and indestructible until end of turn" (Tamiyo's
     // Safekeeping). "Target land gains shroud" stays unread, as D1030 pins.
-    const anyPermanent = words !== null && shield.length === 0 && words.every((word) => word === 'hexproof' || word === 'indestructible' || word === 'shroud');
+    const anyPermanent = words !== null && shield.length === 0 && qualities.length === 0 && words.every((word) => word === 'hexproof' || word === 'indestructible' || word === 'shroud');
     const spec = aimed !== null && (aimed.kind === 'creature' || (aimed.kind === 'permanent' && anyPermanent && /\bpermanent\b/i.test(granted[1]!))) ? aimed : null;
     const becomes = granted[2] === undefined
       ? undefined
       : TOKEN_COLOURS[granted[2].toLowerCase()] ?? null;
     const colourOk = granted[2] === undefined || (becomes !== undefined && becomes !== null);
     if (words !== null && spec !== null && colourOk) {
-      const protective = shield.length > 0 || words.some((word) => word === 'hexproof' || word === 'shroud');
+      const protective = shield.length > 0 || qualities.length > 0 || words.some((word) => word === 'hexproof' || word === 'shroud');
       const forTheAttack = words.some((word) => word === 'infect' || word === 'haste');
       const lasting = granted[4] === undefined;
       const shielded = {
         ...(shield.length === 0 ? {} : { protectionFrom: shield }),
+        ...(qualities.length === 0 ? {} : { protectionQualities: qualities }),
         ...(grant?.landwalk === undefined ? {} : { landwalk: grant.landwalk }),
       };
       const options: PumpOptions = becomes === undefined || becomes === null
@@ -32803,6 +32849,33 @@ function readEffect(
       return {
         ...(spec === null ? {} : { targets: [{ ...spec, helpsInCombat: true }] }),
         effect: (c) => pump(c.state, spec === null ? [c.source] : cardTargets(c), c.source, c.controller, options),
+      };
+    }
+  }
+  /*
+    "~ can attack this turn as though it didn't have defender" (D1646): Mirror Wall, Returned
+    Phalanx, Skyclave Squid's landfall, Assault Formation's "target creature with defender". Until
+    end of turn (`ContinuousEffect.attacksDespiteDefender`).
+  */
+  const unwalled = new RegExp(`^(${TARGET_QUANTIFIER_PREFIX}?target [^.]+?|${selfRef(name)}|this creature) can attack this turn as though it didn['’]t have defender\\.?$`, 'i').exec(clause.trim());
+  /*
+    With a pump first: Walking Wall's "{3}: Walking Wall gets +3/-1 until end of turn and can attack
+    this turn as though it didn't have defender", Wall of Wonder, Mobile Fort, Nivix Cyclops.
+  */
+  const pumpedWall = new RegExp(`^(?:${selfRef(name)}|this creature) gets ([+-]\\d+)\\/([+-]\\d+) until end of turn and can attack this turn as though it didn['’]t have defender\\.?$`, 'i').exec(clause.trim());
+  if (pumpedWall !== null && name !== '') {
+    const bonus = sizeBonus(Number(pumpedWall[1]), Number(pumpedWall[2]));
+    if (bonus !== null) {
+      return { effect: (c) => pump(c.state, [c.source], c.source, c.controller, { ...bonus, attacksDespiteDefender: true }) };
+    }
+  }
+  if (unwalled !== null && name !== '') {
+    const aimed = /\btarget\b/i.test(unwalled[1]!);
+    const spec = aimed ? targetSpecFrom(unwalled[1]!, true) : null;
+    if (!aimed || (spec !== null && spec.kind === 'creature')) {
+      return {
+        ...(spec === null ? {} : { targets: [{ ...spec, helpsInCombat: true }] }),
+        effect: (c) => pump(c.state, spec === null ? [c.source] : cardTargets(c), c.source, c.controller, { attacksDespiteDefender: true }),
       };
     }
   }
@@ -41875,11 +41948,14 @@ function staticCountOf(thing: string, name: string): StaticCountable | null {
       ...(orTypes.length > 0 ? { orTypes } : {}),
     };
   }
-  const typed = /^((?:artifact|enchantment|land|planeswalker)(?: and\/or (?:artifact|enchantment|land|planeswalker))*)s? (you control|on the battlefield)$/i.exec(text);
+  const typed = /^((?:artifact|enchantment|land|planeswalker)(?: and\/or (?:artifact|enchantment|land|planeswalker))*)s? (you control|your opponents control|on the battlefield)$/i.exec(text);
   if (typed !== null) {
     const types = typed[1]!.toLowerCase().split(/ and\/or /);
-    return { kind: 'permanents-of-type', types, whose: /you control/i.test(typed[2]!) ? 'you' : 'all' };
+    return { kind: 'permanents-of-type', types, whose: /opponents/i.test(typed[2]!) ? 'opponents' : /you control/i.test(typed[2]!) ? 'you' : 'all' };
   }
+  // A basic land type on the opponents' side (D1653): Crusading Knight's "Swamp your opponents control".
+  const theirBasics = /^(Plains|Island|Swamp|Mountain|Forest)s? your opponents control$/.exec(text);
+  if (theirBasics !== null) return { kind: 'permanents-of-subtype', subtype: theirBasics[1]!, whose: 'opponents' };
   if (new RegExp(`^\\+1/\\+1 counters? on (?:${self}|it|this creature)$`, 'i').test(text)) {
     return { kind: 'counters-on-self', counter: '+1/+1' };
   }
@@ -42286,6 +42362,11 @@ function thresholdPredicate(predicate: string): PumpOptions | null {
       const colour = COLOUR_WORDS[becomes[1]!];
       if (colour === undefined) return null;
       out = { ...out, setColors: [colour] };
+      continue;
+    }
+    // "can attack as though it didn't have defender" (D1646): see `ContinuousEffect.attacksDespiteDefender`.
+    if (/^can attack as though it didn['’]t have defender$/.test(low)) {
+      out = { ...out, attacksDespiteDefender: true };
       continue;
     }
     /*
@@ -42740,6 +42821,9 @@ function staticCondition(printed: string, name: string): NonNullable<PumpOptions
     const atLeast = n(counted[1]!);
     if (atLeast !== null && atLeast > 0) return { kind: 'source-has-counter', counter: counted[2]!.toLowerCase(), atLeast };
   }
+  // "~ has a +1/+1 counter on it" (D1647): Scuttlegator, Skyclave Sentinel. One of that kind.
+  const single = new RegExp(`^(?:${self}|this (?:creature|enchantment|artifact|permanent)) has an? (\\+1/\\+1|-1/-1|[a-z]+) counter on it$`, 'i').exec(text);
+  if (single !== null) return { kind: 'source-has-counter', counter: single[1]!.toLowerCase(), atLeast: 1 };
   // "There are no cards in your graveyard" (D1425): not one.
   if (/^there are no cards in your graveyard$/i.test(text)) return { kind: 'not', of: { kind: 'controller-graveyard', atLeast: 1 } };
   // "Two or more creatures died this turn" (D1425), anyone's.
@@ -43057,6 +43141,33 @@ function costModifierFromLine(line: string, name: string): Partial<CardScript> |
   }
   // An ability word in front ("Locus of Slaanesh — …") is only a name (CR 207.2c).
   const printed = withoutAbilityWord(plain(line).trim()).replace(/\.$/, '');
+  /*
+    "Spells you cast from your graveyard cost {1} less to cast" (D1648): see `costModifiers.castFrom`.
+    And "As long as it's not your turn, spells you cast cost {1} less to cast" (Geyser Drake, Naiad
+    of Hidden Coves): asked of the turn as the cost is computed.
+  */
+  const fromZone = /^Spells you cast from (your graveyard|exile|your graveyard or from exile|anywhere other than your hand) cost \{(\d+)\} less to cast$/i.exec(printed);
+  if (fromZone !== null) {
+    const where = fromZone[1]!.toLowerCase();
+    const castFrom = where === 'anywhere other than your hand' ? 'not-hand' as const
+      : where === 'exile' ? ['exile' as const]
+        : where === 'your graveyard' ? ['graveyard' as const] : ['graveyard' as const, 'exile' as const];
+    return {
+      costModifiers: [{
+        whose: 'controller', applies: () => true, castFrom, generic: -Number(fromZone[2]),
+        description: `${name} — ${printed.charAt(0).toLowerCase()}${printed.slice(1)}`,
+      }],
+    };
+  }
+  const offTurn = /^As long as it['’]s not your turn, spells you cast cost \{(\d+)\} less to cast$/i.exec(printed);
+  if (offTurn !== null) {
+    return {
+      costModifiers: [{
+        whose: 'controller', applies: (state, caster) => state.activeSeat !== caster, generic: -Number(offTurn[1]),
+        description: `${name} — ${printed.charAt(0).toLowerCase()}${printed.slice(1)}`,
+      }],
+    };
+  }
   /*
     "Creature spells you cast of the chosen type cost {1} less to cast" (D784): Herald's Horn, Urza's
     Incubator's kin. The type is the one this permanent chose as it entered.
@@ -46627,7 +46738,45 @@ function lineScriptForWhole(line: string, name: string): Partial<CardScript> | n
     ?? godEternalFromLine(line, name)
     ?? triggerFromLine(line, name)
     ?? interveningIfFromLine(line, name)
-    ?? abilityFromLine(line, name);
+    ?? abilityFromLine(line, name)
+    ?? eitherTriggerFromLine(line, name);
+}
+
+/**
+ * Two events joined by "or" before one effect (D1651): the Staffs' "Whenever you cast a black spell
+ * or a Swamp you control enters, you gain 1 life", the Shrines' "At the beginning of your upkeep or
+ * whenever you cast a green spell, put a charge counter on ~". Read as two triggers, one for each
+ * event, when each half reads on its own as exactly one trigger and nothing else.
+ *
+ * Only for two **different** kinds of event, so one event can never set off both halves where the
+ * printed ability would trigger once (CR 603.2c): a cast and an entering, a step and a cast. Every
+ * "or" in the condition is tried in turn, so "a creature attacks you or a planeswalker you control"
+ * is not split (its second half is no trigger). Last of the readers, so no line that reads changes.
+ */
+function eitherTriggerFromLine(line: string, name: string): Partial<CardScript> | null {
+  const text = plain(line).trim();
+  const head = /^(At the beginning of|Whenever) ([^,]+), (.+)$/i.exec(text);
+  if (head === null || !/ or /i.test(head[2]!)) return null;
+  const lead = head[1]!;
+  const condition = head[2]!;
+  const effect = head[3]!;
+  const one = (printed: string): TriggerDef | null => {
+    const read = lineScriptFor(printed, name);
+    if (read === null || Object.keys(read).some((key) => key !== 'triggers')) return null;
+    const triggers = read.triggers ?? [];
+    return triggers.length === 1 && triggers[0]!.delayed !== true ? triggers[0]! : null;
+  };
+  for (let at = condition.indexOf(' or '); at >= 0; at = condition.indexOf(' or ', at + 1)) {
+    const left = condition.slice(0, at).trim();
+    const right = condition.slice(at + 4).trim();
+    const second = /^whenever /i.test(right) ? `Whenever ${right.slice(9)}, ${effect}`
+      : /^whenever$/i.test(lead) ? `Whenever ${right}, ${effect}` : null;
+    if (second === null) continue;
+    const a = one(`${lead} ${left}, ${effect}`);
+    const b = a === null ? null : one(second);
+    if (a !== null && b !== null && a.on.kind !== b.on.kind) return { triggers: [a, b] };
+  }
+  return null;
 }
 
 /** What the compiler made of an instant or sorcery: the script, and which lines it accounts for. */
