@@ -60867,3 +60867,192 @@ and every player's lands counted (1 test).
 The scripts, compile, pin, automation, playout and mana tests: 8013 of 8013 pass. Test typecheck clean.
 
 Coverage: 19,255 of 31,901 cards (+60 over D1644's 19,195), 43,212 of 59,872 lines (+77).
+
+## D1654 — "… loses life equal to the number of …", and mills and counters the same way
+
+Shaman of the Pack, Malakir Bloodwitch, Maga, Hagra Diabolist, Gempalm Polluter, Deny the Witch,
+Flesh Allergy, Black Widow, Throne of the God-Pharaoh, Ravenous Amulet, Emissary Green.
+- **The line normaliser**: "loses life equal to the number of …" (and "lose", after "have target
+  player") is written as "loses X life, where X is the number of …", the shape every count reader
+  already takes; "mills cards equal to the number of …" as "mills X cards, where X is …"; and "put a
+  number of +1/+1 counters on … equal to the number of …" as "put X +1/+1 counters on …, where X
+  is …". Not where the count is the player's own ("their graveyard", "they control"), which one X
+  cannot say for each of several players.
+
+Stated limits: Graveblade Marauder's "that player loses …" on a combat-damage trigger, Angrath's
+"cards in their graveyard", Deadly Tempest's "creatures they controlled", Lasyd Prowler's "you may
+mill" and an entering creature's X counters on itself stay unread.
+
+Compared before and after on the 123 legal cards that print one of the three: 11 gained, none
+lost.
+
+**Tests.** 3 engine tests:
+- The fixture reads whole, and a count of the losing player's own stays unread.
+- With two Elves out, the Shaman (an Elf itself) takes 3 life from the opponent and none from its
+  controller.
+- The counters and mill forms read whole; with two Elves out, the entering Elf has its opponent
+  mill 3.
+
+**Faults injected by hand,** caught and restored: the "their" exception dropped (1 test), the life
+normaliser not matching (2 tests), and the mill normaliser not matching (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 8029 of 8029 pass. Test typecheck clean.
+
+Coverage: measured once for D1654 to D1660, one commit, under the D1660 entry.
+
+## D1655 — "Vehicles you control have flying"
+
+Aeronaut Admiral; the same line on Mu Yanling, Fearless Swashbuckler and Balthier and Fran, which
+keep another unread line.
+- **`staticFromLine`**: "(Other) Vehicles you control have <keywords>" and "… get +N/+N and have
+  …", the predicate read as threshold's is (`thresholdPredicate`), over the controller's artifacts
+  with the Vehicle subtype (`onlySubtypes`). What it gives matters while the Vehicle is a creature,
+  which is when it is crewed.
+
+Stated limits: "have crew N" (Astor, Kotori), and "Mounts and Vehicles" or "Creatures and
+Vehicles" stay unread.
+
+Compared before and after on the 22 legal cards that print "Vehicles you control": 1 gained, none
+lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- The controller's Vehicle is 4/4 with flying; its artifact creature that is no Vehicle, and the
+  opponent's Vehicle, are not.
+
+**Faults injected by hand,** caught and restored: the Vehicle filter dropped (1 test), and every
+player's artifacts in scope (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 8029 of 8029 pass. Test typecheck clean.
+
+Coverage: measured once for D1654 to D1660, one commit, under the D1660 entry.
+
+## D1656 — "Enchanted creature gets +2/+2 and can't attack"
+
+Cagemail.
+- **`attachmentRider`**: D1650's "can't attack" moves into the rider list beside "can't block", so
+  a size before it reads too ("gets +N/+N and <rider>", D604's composition). Alone it reads as
+  before.
+
+Compared before and after on the 1 legal card that prints it: 1 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- The enchanted Bear is 4/4, may not attack and may still block.
+
+D1650's two tests pass with the rider in its new place.
+
+**A fault injected by hand,** caught and restored: the rider dropped (4 tests, D1650's and these).
+
+The scripts, compile, pin, automation, playout and mana tests: 8029 of 8029 pass. Test typecheck clean.
+
+Coverage: measured once for D1654 to D1660, one commit, under the D1660 entry.
+
+## D1657 — "Whenever a creature enters, ~ deals 2 damage to it"
+
+Aether Flash; Marauding Raptor's first sentence (its second, the Dinosaur rider, stays unread).
+- **`eventRelativeEffect`**: on an entering trigger that watches other creatures, "~ deals N damage
+  to it" and "… to that creature" are the creature that entered (`c.subject`), dealt the damage as
+  the trigger resolves if it is still on the battlefield.
+
+Compared before and after on the 3 legal cards that print damage to the entering creature or its
+controller: 1 gained, none lost.
+
+**Pins moved.** "Whenever a creature you control enters, ~ deals 1 damage to that creature" reads
+now, as the creature that entered, the meaning the pins' own notes give it: its row in
+`compile.test.ts` (the block-prologue gate) and its line in D1282's test (`scripts.test.ts`) are
+replaced by notes.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- A Bear entering dies of it; an Ox entering keeps 2 damage; the Flash itself is untouched.
+
+**Faults injected by hand,** caught and restored: the damage dealt to the source (1 test), and the
+amount read as 1 (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 8029 of 8029 pass. Test typecheck clean.
+
+Coverage: measured once for D1654 to D1660, one commit, under the D1660 entry.
+
+## D1658 — "Return target creature you control and target creature you don't control to their owners' hands"
+
+Churning Eddy, Aether Tradewinds, Peel from Reality, Rite of Undoing.
+- **`readEffect`**: "return <target> and <target> to their owners' hands", two specs read by
+  `targetSpecFrom`, each one permanent and not optional, as the two-target exchange (D1248) reads
+  them. Each one still a legal target is returned as the spell resolves (CR 608.2b); one gone does
+  not stop the other.
+
+Compared before and after on the 4 legal cards that print it: 4 gained, none lost.
+
+**Tests.** 3 engine tests:
+- The fixture reads whole.
+- Both Bears go to their owners' hands, and the targets in the wrong order (theirs first) are
+  refused.
+- With the opponent's Bear gone in response, the caster's still returns.
+
+**Faults injected by hand,** caught and restored: only the first target returned (1 test), and the
+specs swapped (2 tests). An equivalent fault: the effect's own battlefield check left out, which
+changes nothing, because a target that left the battlefield is already dropped before the effect
+runs.
+
+The scripts, compile, pin, automation, playout and mana tests: 8029 of 8029 pass. Test typecheck clean.
+
+Coverage: measured once for D1654 to D1660, one commit, under the D1660 entry.
+
+## D1659 — Donate: "Target player gains control of target permanent you control"
+
+Donate, Harmless Offering, Bazaar Trader; and "… gains control of it" on the card's own trigger:
+Sleeper Agent, Akroan Horse, Goblin Cadets.
+- **`readEffect`**: "target player / target opponent gains control of target <permanent> you
+  control", a player and a permanent target. The permanent moves to that player for good, if it is
+  still the caster's as the spell resolves; aimed at the caster, nothing changes.
+- **D1217's and D1532's readers** ("target opponent gains control of ~", "an opponent gains
+  control of ~") take "it" for the card itself as well.
+
+Stated limits: "enters under the control of an opponent of your choice" (Captive Audience, Abby,
+Pendant of Prosperity), "until end of turn", "up to one" and "any number of" stay unread.
+
+Compared before and after on the 74 legal cards that print "gains control of": 6 gained, none lost.
+
+**Tests.** 3 engine tests:
+- Both fixtures read whole.
+- Donate gives the caster's Bear to the opponent, and aiming it at the opponent's Bear is refused.
+- The Agent goes to its opponent as it enters.
+
+**Faults injected by hand,** caught and restored: "it" not read (2 tests), and the permanent not
+moved (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 8029 of 8029 pass. Test typecheck clean.
+
+Coverage: measured once for D1654 to D1660, one commit, under the D1660 entry.
+
+## D1660 — "Whenever ~ becomes blocked by a white creature, destroy that creature"
+
+Phyrexian Reaper, Phyrexian Slayer, Ogre Leadfoot ("an artifact creature"), Tel-Jilad Wolf, and
+Ghost Hounds ("blocks or becomes blocked by a white creature").
+- **The trigger reader**: "Whenever ~ (blocks or) becomes blocked by a <colour> creature" and "… an
+  artifact creature" read as the unfiltered line's triggers (D480, once per creature), with the
+  other creature's colour or type asked as an intervening condition (CR 603.4) on each: as it
+  triggers and again as it resolves.
+- **`automation`**: the first ask of a trigger's condition now carries the other creature of a
+  block (`blocked`), as the second ask, off the stack object, always has. Without it the condition
+  had no blocker to look at when the trigger fired, and the ability never triggered.
+
+Compared before and after on the 5 legal cards that print a filtered "becomes blocked by": 5 gained,
+none lost.
+
+**Pin moved.** "Whenever ~ becomes blocked by a green creature" was a row in `compile.test.ts`'s
+block-prologue refusals ("a colour filter on the other"); it reads now, and a note says so in its
+place.
+
+**Tests.** 3 engine tests:
+- The fixture reads whole.
+- A white blocker is destroyed; a green one is not.
+- The Hounds blocking a white attacker gain first strike; blocking a green one, they do not.
+
+**Faults injected by hand,** caught and restored: the other creature's colour not asked (2 tests),
+and the other creature left off the first ask (2 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 8029 of 8029 pass. Test typecheck clean.
+
+Coverage: 19,285 of 31,901 cards (+30 over D1653's 19,255), 43,247 of 59,872 lines (+35).
