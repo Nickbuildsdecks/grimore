@@ -67884,6 +67884,192 @@ describe('a choice of additional costs: "sacrifice a creature or pay {3}" (D1717
   });
 });
 
+describe('the mass steal in three sentences: "Gain control of all … Untap them. They gain haste" (D1718)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra,
+  });
+  const MUTINY = R('Test Mutiny', 'Sorcery', 'Gain control of all creatures target opponent controls until end of turn. Untap those creatures. They gain haste until end of turn.');
+  const TAKEOVER = R('Test Takeover', 'Sorcery', 'Gain control of all artifacts your opponents control until end of turn. Untap them. They gain haste until end of turn.');
+  const GOLEM = R('Test Golem', 'Artifact Creature — Golem', '', { power: '3', toughness: '3', colors: [] });
+  const ROWS = [MUTINY, TAKEOVER, GOLEM];
+  const deck = customDeck({ id: 'd1718', name: 'Mutiny', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Grizzly Bears', count: 6 }, { name: 'Mountain', count: 45 }], data: ROWS as never[] });
+  const table = (spell: string) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1718', 1: 'd1718' }, deckSpecs: { d1718: deck.deck },
+      hands: { 0: [spell] }, battlefield: { 0: ['Grizzly Bears'], 1: ['Grizzly Bears', 'Test Golem'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    for (const id of [...ids(s, 0, 'battlefield'), ...ids(s, 1, 'battlefield')]) s = { ...s, instances: { ...s.instances, [id]: { ...s.instances[id]!, tapped: true } } };
+    return s;
+  };
+  const cast = (s: GameState, spell: string, targets: Target[]) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets } as Action)), 20);
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [MUTINY, TAKEOVER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('every creature the target opponent controls: taken, untapped, hasty; it goes back at end of turn', () => {
+    const s0 = table('Test Mutiny');
+    const theirs = ids(s0, 1, 'battlefield');
+    const s = cast(s0, 'Test Mutiny', [{ kind: 'player', seat: 1 }]);
+    for (const id of theirs) {
+      expect([s.instances[id]!.zoneSeat, s.instances[id]!.tapped, characteristicsOf(s, s.instances[id]!).keywords.has('haste' as never)]).toEqual([0, false, true]);
+    }
+    // The caster's own creature is not the target opponent's: left as it was, tapped.
+    expect(s.instances[find(s0, 0, 'battlefield', 'Grizzly Bears')]!.tapped).toBe(true);
+    const back = nextTurn(s);
+    for (const id of theirs) expect(back.instances[id]!.zoneSeat).toBe(1);
+  });
+
+  it('"all artifacts your opponents control": the Golem only, not the Bears', () => {
+    const s0 = table('Test Takeover');
+    const golem = find(s0, 1, 'battlefield', 'Test Golem');
+    const bears = find(s0, 1, 'battlefield', 'Grizzly Bears');
+    const s = cast(s0, 'Test Takeover', []);
+    expect([s.instances[golem]!.zoneSeat, s.instances[golem]!.tapped, s.instances[bears]!.zoneSeat, s.instances[bears]!.tapped]).toEqual([0, false, 1, true]);
+  });
+});
+
+describe('a free cast out of a graveyard: "you may cast target instant or sorcery card … without paying its mana cost" (D1719)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra,
+  });
+  const DWELLER = R('Test Dweller', 'Creature — Goblin', 'When Test Dweller enters, you may cast target instant or sorcery card with mana value 3 or less from your graveyard without paying its mana cost. If that spell would be put into your graveyard, exile it instead.', { power: '2', toughness: '2' });
+  const HEIST = R('Test Heist', 'Sorcery', "You may cast target instant or sorcery card from an opponent's graveyard without paying its mana cost.");
+  const BOLT = R('Test Bolt', 'Instant', 'Test Bolt deals 3 damage to any target.', { mana_cost: '{2}{R}', cmc: 3 });
+  const BLAST = R('Test Blast', 'Instant', 'Test Blast deals 4 damage to any target.', { mana_cost: '{3}{R}', cmc: 4 });
+  const RAIDER = R('Test Raider', 'Creature — Goblin', "Whenever Test Raider deals combat damage to a player, you may cast target instant or sorcery card from that player's graveyard without paying its mana cost. If that spell would be put into a graveyard, exile it instead.", { power: '2', toughness: '2' });
+  const ROWS = [DWELLER, HEIST, BOLT, BLAST, RAIDER];
+  const deck = customDeck({ id: 'd1719', name: 'Yard', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  const table = (hand: string[], graveyard: Record<number, string[]>) => advanceTo(arena({
+    decks: { 0: 'd1719', 1: 'd1719' }, deckSpecs: { d1719: deck.deck },
+    hands: { 0: hand }, graveyard, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const enter = (s: GameState) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Dweller') } as Action)), 20);
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [DWELLER, HEIST, RAIDER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the card with mana value 3 is offered, cast for nothing, and exiled after; the 4 is not a legal target', () => {
+    const s0 = table(['Test Dweller'], { 0: ['Test Bolt', 'Test Blast'] });
+    const bolt = find(s0, 0, 'graveyard', 'Test Bolt');
+    let s = enter(s0);
+    expect(s.pendingOfferedCast?.card).toBe(bolt);
+    expect(s.pendingOfferedCast?.cost).toBeUndefined();
+    const before = life(s, 1);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: bolt, offered: true, targets: [{ kind: 'player', seat: 1 }] } as Action)), 20);
+    expect([life(s, 1), s.instances[bolt]!.zone]).toEqual([before - 3, 'exile']);
+    expect(s.instances[find(s0, 0, 'graveyard', 'Test Blast')]!.zone).toBe('graveyard');
+  });
+
+  it('declined, the card stays in the graveyard', () => {
+    const s0 = table(['Test Dweller'], { 0: ['Test Bolt'] });
+    const bolt = find(s0, 0, 'graveyard', 'Test Bolt');
+    const s = drain(apply(enter(s0), { type: 'auto:pass', by: 0 }), 20);
+    expect([s.pendingOfferedCast, s.instances[bolt]!.zone]).toEqual([null, 'graveyard']);
+  });
+
+  it("from an opponent's graveyard only, and without the exile clause the spell goes to its owner's graveyard", () => {
+    const s0 = table(['Test Heist'], { 0: ['Test Bolt'], 1: ['Test Blast'] });
+    expect(refusal(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Heist'), targets: [{ kind: 'card', id: find(s0, 0, 'graveyard', 'Test Bolt') }] } as Action)).not.toBeNull();
+    const blast = find(s0, 1, 'graveyard', 'Test Blast');
+    let s = drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Heist'), targets: [{ kind: 'card', id: blast }] } as Action)), 20);
+    expect(s.pendingOfferedCast?.card).toBe(blast);
+    const before = life(s, 1);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: blast, offered: true, targets: [{ kind: 'player', seat: 1 }] } as Action)), 20);
+    expect([life(s, 1), s.instances[blast]!.zone, s.instances[blast]!.zoneSeat]).toEqual([before - 4, 'graveyard', 1]);
+  });
+
+  it("\"that player's graveyard\" after combat damage: the player it hit, not the attacker's own", () => {
+    // Three players: the one not attacked has an instant in their graveyard too.
+    let s = advanceTo(arena({
+      seats: 3, format: 'pod', decks: { 0: 'd1719', 1: 'd1719', 2: 'd1719' }, deckSpecs: { d1719: deck.deck },
+      battlefield: { 0: ['Test Raider'] }, graveyard: { 0: ['Test Bolt'], 1: ['Test Blast'], 2: ['Test Bolt'] }, turn: 3, firstSeat: 0,
+    } as never), 'declare-attackers');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: find(s, 0, 'battlefield', 'Test Raider'), defender: 1 }] });
+    s = drain(advanceTo(advanceTo(s, 'declare-blockers'), 'combat-damage'), 30);
+    expect(s.pendingOfferedCast?.card).toBe(find(s, 1, 'graveyard', 'Test Blast'));
+  });
+});
+
+describe('three counts off the turn\'s tallies: life gained, cards discarded, spells opponents cast (D1720)', () => {
+  const R = (name: string, text: string) => ({ name, type_line: 'Sorcery', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' });
+  const HOLLOW = R('Test Hollow', "You gain 1 life for each card you've cycled or discarded this turn.");
+  const LICIA = R('Test Licia', 'Draw a card for each 1 life you gained this turn.');
+  const DISCOVERY = R('Test Discovery', 'You gain 1 life for each spell your opponents have cast this turn.');
+  const ROWS = [HOLLOW, LICIA, DISCOVERY];
+  const deck = customDeck({ id: 'd1720', name: 'Tallies', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 51 }], data: ROWS as never[] });
+  const table = (spell: string) => {
+    const s = advanceTo(arena({ decks: { 0: 'd1720', 1: 'd1720' }, deckSpecs: { d1720: deck.deck }, hands: { 0: [spell] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    // The caster's tallies and the opponent's differ, so a count of the wrong seat shows.
+    return {
+      ...s,
+      discardedThisTurn: { 0: 2, 1: 5 },
+      lifeGainedThisTurn: { 0: 3, 1: 7 },
+      spellsCastThisTurnBy: { 0: 4, 1: 2 },
+    } as GameState;
+  };
+  const cast = (s: GameState, spell: string) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell) } as Action)), 20);
+
+  it('reads all three whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it("the caster's own discards and life gained, and the opponents' spells", () => {
+    const hollow = table('Test Hollow');
+    expect(life(cast(hollow, 'Test Hollow'), 0) - life(hollow, 0)).toBe(2);
+    const licia = table('Test Licia');
+    expect(ids(cast(licia, 'Test Licia'), 0, 'hand').length - ids(licia, 0, 'hand').length).toBe(3 - 1);
+    // The caster's own cast of this spell is counted in their tally, not the opponents'.
+    const discovery = table('Test Discovery');
+    expect(life(cast(discovery, 'Test Discovery'), 0) - life(discovery, 0)).toBe(2);
+  });
+});
+
+describe('"for each time you\'ve cast your commander from the command zone this game", and the Commander storm spells (D1721)', () => {
+  const R = (name: string, text: string) => ({ name, type_line: 'Sorcery', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal' });
+  const INSIGHT = R('Test Insight', "You gain 1 life for each time you've cast your commander from the command zone this game.");
+  const STORM = R('Test Storm', "When you cast this spell, copy it for each time you've cast your commander from the command zone this game. You may choose new targets for the copies.\nYou gain 1 life.");
+  const INSIGNIA = { name: 'Test Insignia', type_line: 'Enchantment', oracle_text: "Creatures you control get +1/+1 for each time you've cast your commander from the command zone this game.", mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal' };
+  const ROWS = [INSIGHT, STORM, INSIGNIA];
+  const deck = customDeck({ id: 'd1721', name: 'Storm', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Grizzly Bears', count: 4 }, { name: 'Plains', count: 50 }], data: ROWS as never[] });
+  // `commanders` of seat 0's Bears made commanders, each with its own tax; `seatTax` the seat's.
+  const table = (spell: string, commanders: number[], seatTax: number) => {
+    const s = advanceTo(arena({ decks: { 0: 'd1721', 1: 'd1721' }, deckSpecs: { d1721: deck.deck }, hands: { 0: [spell] }, battlefield: { 0: ['Grizzly Bears', 'Grizzly Bears'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const bears = ids(s, 0, 'battlefield');
+    const instances = { ...s.instances };
+    commanders.forEach((tax, i) => { instances[bears[i]!] = { ...instances[bears[i]!]!, isCommander: true, commanderTax: tax }; });
+    return { ...s, instances, seats: s.seats.map((seat, i) => (i === 0 ? { ...seat, commanderTax: seatTax } : seat)) } as GameState;
+  };
+  const gained = (s: GameState, spell: string) => life(drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell) } as Action)), 30), 0) - life(s, 0);
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('one commander: the seat\'s tax over two; partners: each commander\'s own, summed', () => {
+    expect(gained(table('Test Insight', [0], 6), 'Test Insight')).toBe(3);
+    expect(gained(table('Test Insight', [2, 4], 0), 'Test Insight')).toBe(3);
+    expect(gained(table('Test Insight', [], 0), 'Test Insight')).toBe(0);
+  });
+
+  it('the static count: creatures you control get +1/+1 for each cast', () => {
+    const s0 = table('Test Insignia', [0], 4);
+    const s = drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Insignia') } as Action)), 30);
+    const bear = ids(s, 0, 'battlefield').find((id) => nameOf(s, id) === 'Grizzly Bears')!;
+    expect(characteristicsOf(s, s.instances[bear]!).power).toBe(4);
+  });
+
+  it('the storm spell is copied that many times, and alone when the commander was never cast', () => {
+    expect(gained(table('Test Storm', [0], 4), 'Test Storm')).toBe(3);
+    expect(gained(table('Test Storm', [0], 0), 'Test Storm')).toBe(1);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

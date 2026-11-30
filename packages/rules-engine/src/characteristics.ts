@@ -3456,6 +3456,8 @@ export type StaticCountable =
   | { readonly kind: 'player-counters'; readonly counter: string }
   /** "For each poison counter your opponents have" (D1636): Mycosynth Fiend, Vishgraz. */
   | { readonly kind: 'opponents-poison' }
+  /** "For each time you've cast your commander from the command zone this game" (D1721): `commanderCastsOf`. */
+  | { readonly kind: 'commander-casts' }
   /** "Where X is your life total" (D1568): Death's Shadow, The Last Ride. */
   | { readonly kind: 'your-life-total' }
   /**
@@ -3501,6 +3503,18 @@ export type StaticCountable =
  * type lines instead, so the chain is one deep and always ends.
  */
 let creatureCountDepth = 0;
+
+/**
+ * How many times `seat` has cast its commanders from the command zone this game (D1721), off the
+ * commander tax kept for them (CR 903.8): two for each cast, the seat's tax for one commander and
+ * each commander's own for partners (D640), summed.
+ */
+export function commanderCastsOf(state: GameState, seat: SeatIndex): number {
+  const mine = Object.values(state.instances).filter((inst) => inst.isCommander && inst.owner === seat);
+  return mine.length > 1
+    ? mine.reduce((sum, inst) => sum + (inst.commanderTax ?? 0) / 2, 0)
+    : (state.seats[seat]?.commanderTax ?? 0) / 2;
+}
 
 /** A permanent's type line through layer 4: its printed one, then the type-changing effects. */
 function layerFourTypeLine(state: GameState, instance: CardInstance): TypeLine {
@@ -3649,6 +3663,8 @@ function staticCount(
       return state.seats[controller]?.counters[of.counter] ?? 0;
     case 'opponents-poison':
       return state.seats.filter((seat) => seat.index !== controller && !seat.eliminated).reduce((n, seat) => n + seat.poison, 0);
+    case 'commander-casts':
+      return commanderCastsOf(state, controller);
     case 'your-life-total':
       return state.seats[controller]?.life ?? 0;
     case 'basic-land-types': {

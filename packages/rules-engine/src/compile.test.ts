@@ -10526,7 +10526,9 @@ describe("a spell's non-resolution lines (D487)", () => {
     ['This spell costs {W/U} more to cast for each target beyond the first.',
       "a cost per target the reader cannot say: dropping it makes the spell cheaper than printed"],
     ['When you cast this spell, any player may pay 5 life. If a player does, counter Flinging Thing.',
-      "Dash Hopes' drawback, which no shape separates from Empyrial Storm's copy"],
+      // (Empyrial Storm's "When you cast this spell, copy it for each …" reads since D1721: a copy is
+      // always the caster's gain. Every other cast trigger on a spell stays here.)
+      "Dash Hopes' drawback, which reading would turn into a strictly better spell"],
   ])('still refuses the whole card beside "%s": %s', (other) => {
     const read = spell(`${RESOLUTION}\n${other}`);
     expect(read.ok).toBe(true);

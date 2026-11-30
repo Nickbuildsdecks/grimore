@@ -2611,6 +2611,30 @@ export function suspendedCast(state: GameState, card: string): GameState {
   };
 }
 
+/**
+ * "You may cast target instant or sorcery card from your graveyard without paying its mana cost"
+ * (D1719): Goblin Dark-Dwellers, Torrential Gearhulk, Mission Briefing's kin, Arcane Heist from an
+ * opponent's graveyard. A cast during the resolution (CR 608.2g), offered to `seat` as cascade's is,
+ * with nothing paid; declined, the card stays where it is. With `yardExile` the spell is exiled as
+ * it leaves the stack.
+ */
+export function graveyardCastOffer(state: GameState, card: string, seat: SeatIndex, source: string, yardExile: boolean): GameState {
+  const inst = state.instances[card];
+  if (inst === undefined || inst.zone !== 'graveyard') return state;
+  const name = state.cardDefs[inst.defKey]?.name ?? 'it';
+  return {
+    ...state,
+    pendingOfferedCast: {
+      seat,
+      card,
+      prompt: `You may cast ${name} from the graveyard without paying its mana cost`,
+      stays: true,
+      ...(yardExile ? { yardExile: true as const } : {}),
+      source,
+    },
+  };
+}
+
 export function reboundOffer(state: GameState, card: string): GameState {
   const inst = state.instances[card];
   if (inst === undefined || inst.zone !== 'exile') return state;

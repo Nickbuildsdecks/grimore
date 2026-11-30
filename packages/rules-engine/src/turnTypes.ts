@@ -1906,6 +1906,11 @@ export interface AutomationState {
      * cannot be made at all, which is the same `settleOffer` path an unpayable madness cost uses.
      */
     readonly mandatory?: true;
+    /**
+     * "If that spell would be put into a graveyard, exile it instead" (D1719): the spell cast from
+     * this offer is exiled as it leaves the stack, as a flashback spell is (`StackObject.yardExile`).
+     */
+    readonly yardExile?: true;
     /** The spell or permanent whose keyword did this, for the table to point at. */
     readonly source: string;
   } | null;

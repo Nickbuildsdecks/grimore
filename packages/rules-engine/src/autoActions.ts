@@ -1531,6 +1531,8 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     ...(flashback ? { flashback: true as const } : {}),
     // Aftermath's "Then exile it" (D1296), Kess's mark.
     ...(aftermath ? { yardExile: true as const } : {}),
+    // And a cast offered with "if that spell would be put into a graveyard, exile it instead" (D1719).
+    ...(offered && state.pendingOfferedCast?.yardExile === true ? { yardExile: true as const } : {}),
     // A graveyard permission's riders (D1289): Kess's exile, Edgar's tapped arrival.
     ...(yardBy !== undefined && scriptForCard(state.cardDefs[state.instances[yardBy]?.defKey ?? ''])?.castsFromGraveyard?.exileAfter === true ? { yardExile: true as const } : {}),
     ...(yardBy !== undefined && scriptForCard(state.cardDefs[state.instances[yardBy]?.defKey ?? ''])?.castsFromGraveyard?.entersTapped === true ? { yardTapped: true as const } : {}),

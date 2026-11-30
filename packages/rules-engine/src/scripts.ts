@@ -18,7 +18,7 @@
  * unscripted and resolved by hand rather than approximated.
  */
 import {
-  blockerFilter, cardHasSubtype, characteristicsOf, conditionHolds, devotionTo, hasSubtype, hasType, isCounterMarker, isCreatureType, isDevoidLine, isKeyword, isPrintedAbilityLine,
+  blockerFilter, cardHasSubtype, commanderCastsOf, characteristicsOf, conditionHolds, devotionTo, hasSubtype, hasType, isCounterMarker, isCreatureType, isDevoidLine, isKeyword, isPrintedAbilityLine,
   isLegendary,
   parseTypeLine, ringBearerOf, ringLevel, THE_RING,
   printedKeywords,
@@ -47,7 +47,7 @@ import {
   copyAsToken,
   becomeMonarch, freezeNextUntap, loseUnspentMana, scheduleDelayed, scriptOfCard, loseTheGame, EVOKED, KICKED, KICKED_FIRST, KICKED_SECOND, UNEARTHED, EXILED_ON_LEAVING, RENOWNED, MONSTROUS,
   becomeCopyOf, wardAsks, staticEffect, manaValueOnStack, cascadeFrom, rippleFrom,
-  addEnergy, energyOf, spendEnergy, bottomPile, putOnBottomOfLibrary, wasDealtDamageThisTurn, reboundOffer, FADE, TIME, enterAttacking,
+  addEnergy, energyOf, spendEnergy, bottomPile, putOnBottomOfLibrary, wasDealtDamageThisTurn, reboundOffer, graveyardCastOffer, FADE, TIME, enterAttacking,
   transformPermanent, flipPermanent, recordExpiry, pairCreatures,
   type EffectContext, type PumpOptions,
 } from './effects.js';
@@ -14292,6 +14292,31 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
     };
   }
   /*
+    The mass steal in the three-sentence order (D1718): "Gain control of all creatures target
+    opponent controls until end of turn. Untap those creatures. They gain haste until end of turn."
+    (Mass Mutiny's kin, Call for Aid), "… all artifacts your opponents control … Untap them."
+    (Broadcast Takeover), "… all nonland permanents …" (Dihada's ultimate). Insurrection's play over
+    a printed scope (`massScope`), with "target player/opponent controls" aimed as the mass effects'
+    is (D1431). The list is taken once, before anything changes hands.
+  */
+  const massSteal = /^gain control of all (.+?) until end of turn, untap them, and they gain haste until end of turn$/i.exec(text);
+  if (massSteal !== null) {
+    const aimed = /\s+target (player|opponent) controls$/i.exec(massSteal[1]!);
+    const phrase = aimed === null ? massSteal[1]! : massSteal[1]!.slice(0, aimed.index);
+    const scope = aimed !== null && /\s+(?:you|your opponents|each opponent|you don't) control$/i.test(phrase) ? null : massScope(phrase);
+    if (scope !== null) {
+      const steal = (c: EffectContext, ids: readonly string[]) => ids.reduce((state, id) => stealUntilEndOfTurn(state, id, c.controller, c.source), c.state);
+      if (aimed === null) return { effect: (c) => steal(c, scope(c)) };
+      return {
+        targets: [aimed[1]!.toLowerCase() === 'opponent' ? TARGET_OPPONENT : TARGET_PLAYER],
+        effect: (c) => {
+          const seat = firstPlayerTarget(c);
+          return seat === null ? c.state : steal(c, scope(c).filter((id) => c.state.instances[id]?.zoneSeat === seat));
+        },
+      };
+    }
+  }
+  /*
     "Each creature deals 1 damage to its controller" (D667): Rakdos Charm's third mode, Pestilence's
     cousins. Every creature on the battlefield as the clause resolves, each the source of its own
     damage (so lifelink and infect on it count), to the player who controls it then.
@@ -24720,6 +24745,27 @@ function countOfThing(
     return (c) => votesFor(c, word);
   }
 
+  /*
+    Three tallies the turn already keeps (D1720): "for each 1 life you gained this turn" (Licia,
+    `lifeGainedThisTurn`), "for each card you've cycled or discarded this turn" (Hollow One,
+    `discardedThisTurn`, which a cycled card is in, cycling's cost being a discard, CR 702.29a), and
+    "for each spell your opponents have cast this turn" (Delightful Discovery, `spellsCastThisTurnBy`
+    summed over every other seat).
+  */
+  /*
+    "For each time you've cast your commander (a commander) from the command zone this game" (D1721,
+    the commander-tax cards: Commander's Insignia, Myth Unbound's kin, Opal Palace's cousins). Read
+    off the tax already kept (CR 903.8): two for each such cast, the seat's for one commander and
+    each commander's own for partners, summed.
+  */
+  if (/^times? you've cast (?:your|a) commander from the command zone this game$/i.test(text)) {
+    return (c) => commanderCastsOf(c.state, c.controller);
+  }
+  if (/^1 life you(?:'ve)? gained this turn$/i.test(text)) return (c) => c.state.lifeGainedThisTurn?.[String(c.controller)] ?? 0;
+  if (/^cards? you've (?:cycled or )?discarded this turn$/i.test(text)) return (c) => c.state.discardedThisTurn?.[String(c.controller)] ?? 0;
+  if (/^spells? your opponents have cast this turn$/i.test(text)) {
+    return (c) => Object.entries(c.state.spellsCastThisTurnBy).reduce((sum, [seat, n]) => (seat === String(c.controller) ? sum : sum + n), 0);
+  }
   /*
     "The number of colors among permanents you control" (D1199), "for each color among …": the
     colours of everything in the scope, each colour once (CR 105.2). Colorless is not a colour.
@@ -36438,6 +36484,8 @@ function clausesOf(line: string): readonly string[] {
     .replace(/(add [^.;]+)\.\s+Until end of combat, you don't lose this mana as steps and phases end/gi, '$1 and keep it until end of combat')
     // And Insurrection's (D676): "They" are the creatures the first sentence took.
     .replace(/(gain control of them until end of turn)\.\s+They gain haste until end of turn/gi, '$1\u0005')
+    // And the three-sentence order (D1718): "Gain control of all … until end of turn. Untap them. They gain haste …".
+    .replace(/(gain control of all [^.]+? until end of turn)\.\s+Untap (?:them|those (?:creatures|permanents|artifacts))\.\s+They gain haste until end of turn/gi, '$1, untap them\u0005')
     // Fabled Passage (D685): "that land" is the one the search found, so the untap goes with it.
     .replace(/(put it onto the battlefield tapped),\s+then shuffle\.\s+Then if you control (\w+) or more lands, untap that land/gi, '$1 and untap it if you control $2 or more lands, then shuffle')
     // Kiki-Jiki and Sneak Attack (D696): what the first sentence put onto the battlefield is what the
@@ -39458,6 +39506,75 @@ function insteadGroup(clauses: readonly string[], name: string, where: SubjectZo
 }
 
 /**
+ * **"Copy it for each <count>"** (D1721): the Commander storm spells' "When you cast this spell, copy
+ * it for each time you've cast your commander from the command zone this game. [You may choose new
+ * targets for the copies.]" (Empyrial Storm, Fury Storm, Skull Storm, Echo Storm, Genesis Storm,
+ * Hatut Zeraze Strike Force), and any count `countOfThing` reads. Storm's play (`storm`) with
+ * another number: the spell the trigger answers is copied that many times, counted as it resolves.
+ * The copies keep the original's targets, as storm's do here; being offered new ones is not.
+ */
+function copiesForEach(clauses: readonly string[], name: string): ReadEffect | null {
+  const trimmed = clauses.map((c) => c.trim().replace(/\.$/, ''));
+  if (trimmed.length < 1 || trimmed.length > 2) return null;
+  const each = /^copy (?:it|this spell) for each (.+)$/i.exec(trimmed[0]!);
+  if (each === null) return null;
+  if (trimmed.length === 2 && !/^you may choose new targets for the copies$/i.test(trimmed[1]!)) return null;
+  const count = countOfThing(each[1]!, name, 'singular');
+  if (count === null) return null;
+  return {
+    effect: (c) => {
+      const id = c.answering;
+      if (id === undefined || c.state.stackObjects[id]?.kind !== 'spell') return c.state;
+      let next = c.state;
+      for (let i = count(c); i > 0; i -= 1) next = copySpellOnStack(next, id, c.controller);
+      return next;
+    },
+  };
+}
+
+/**
+ * **A free cast out of a graveyard** (D1719): "You may cast target instant or sorcery card [with
+ * mana value 3 or less] from your graveyard (from an opponent's graveyard) without paying its mana
+ * cost. [If that spell would be put into a graveyard, exile it instead.]" The target is a card in
+ * that graveyard, through the parsed vocabulary; as the effect resolves the card is offered to the
+ * effect's controller (`graveyardCastOffer`), who may cast it then (CR 608.2g) or decline.
+ */
+function graveyardCastGroup(clauses: readonly string[], name: string): ReadEffect | null {
+  const trimmed = clauses.map((c) => c.trim().replace(/\.$/, ''));
+  if (trimmed.length < 1 || trimmed.length > 2) return null;
+  const cast = /^(?:you may )?cast (target .+? card(?: with mana value \d+ or less)?) from (your|an opponent's|that player's|defending player's) graveyard without paying its mana cost$/i.exec(trimmed[0]!);
+  if (cast === null) return null;
+  const exiles = trimmed.length === 2;
+  if (exiles && !/^if that (?:spell|card) would be put into (?:your|a|their|its owner's) graveyard, exile it instead$/i.test(trimmed[1]!)) return null;
+  const capped = / with mana value (\d+) or less$/i.exec(cast[1]!);
+  const phrase = capped === null ? cast[1]! : cast[1]!.slice(0, capped.index);
+  /*
+    "That player's graveyard" after a combat-damage trigger (Deluxe Dragster), which the trigger reader
+    has already rewritten to "defending player's" (D960): the player it hit, the defending player of
+    the source's attack.
+  */
+  const theirs = /^(?:that|defending) player's$/i.test(cast[2]!);
+  const read = targetSpecFrom(`${phrase} in ${theirs ? "an opponent's" : cast[2]!} graveyard`, false);
+  if (read === null || (read.count ?? 1) !== 1 || !read.kind.startsWith('graveyard-')) return null;
+  const cap = capped === null ? null : Number(capped[1]);
+  const spec: TargetSpec = cap === null && !theirs ? read : {
+    ...read,
+    description: `${read.description}${cap === null ? '' : ` with mana value ${cap} or less`}`,
+    filter: (state: GameState, candidate: Target, controller: SeatIndex, source?: string) => (read.filter === undefined || read.filter(state, candidate, controller, source))
+      && candidate.kind === 'card'
+      && (cap === null || (state.cardDefs[state.instances[candidate.id]?.defKey ?? '']?.cmc ?? 0) <= cap)
+      && (!theirs || defendersOf(state, controller, source).includes(state.instances[candidate.id]?.owner ?? -1)),
+  };
+  return {
+    targets: [spec],
+    effect: (c) => {
+      const target = c.targets[0];
+      return target === undefined || target.kind !== 'card' ? c.state : graveyardCastOffer(c.state, target.id, c.controller, c.source, exiles);
+    },
+  };
+}
+
+/**
  * **The extirpations** (D1714): "Exile target artifact. Search its controller's graveyard, hand, and
  * library for all cards with the same name as that artifact and exile them. Then that player
  * shuffles." Splinter, Scour, Sowing Salt, Crumble to Dust, Eradicate, Counterbore, Quash; and
@@ -39830,6 +39947,12 @@ function composeEffectsAsPrinted(
   // "A. If it's a Vampire, it (also) gains first strike …" (D1711): see `alsoGroup`.
   const also = alsoGroup(clauses, name, where);
   if (also !== null) return also;
+  // "When you cast this spell, copy it for each time you've cast your commander …" (D1721): see `copiesForEach`.
+  const copiesEach = copiesForEach(clauses, name);
+  if (copiesEach !== null) return copiesEach;
+  // "You may cast target instant or sorcery card from your graveyard without paying its mana cost" (D1719): see `graveyardCastGroup`.
+  const yardCast = graveyardCastGroup(clauses, name);
+  if (yardCast !== null) return yardCast;
   // "Exile target artifact. Search its controller's graveyard, hand, and library …" (D1714): see `extirpateGroup`.
   const extirpated = extirpateGroup(clauses, name, where);
   if (extirpated !== null) return extirpated;
@@ -42793,6 +42916,8 @@ function staticCountOf(thing: string, name: string): StaticCountable | null {
   if (/^experience counters? you have$/i.test(text)) return { kind: 'player-counters', counter: 'experience' };
   // "Poison counter your opponents have" (D1636): Mycosynth Fiend, Vishgraz.
   if (/^poison counters? your opponents have$/i.test(text)) return { kind: 'opponents-poison' };
+  // "Time you've cast your commander from the command zone this game" (D1721): Commander's Insignia.
+  if (/^times? you've cast (?:your|a) commander from the command zone this game$/i.test(text)) return { kind: 'commander-casts' };
   /*
     "~ gets +2/+2 for each Aura attached to it" (D3016, Kor Spiritdancer, Rabid Wombat), and
     "Equipment" or "Aura and Equipment": `attached-to-self`.
@@ -48931,6 +49056,18 @@ export function spellScriptFor(lines: readonly string[], name: string): SpellRea
     if (yardTrigger !== null && Object.keys(yardTrigger).length === 1 && (yardTrigger.triggers ?? []).length > 0
       && yardTrigger.triggers!.every((trigger) => trigger.inGraveyard === true)) {
       built['triggers'] = [...((built['triggers'] ?? []) as readonly unknown[]), ...yardTrigger.triggers!];
+      compiled.push(line);
+      continue;
+    }
+    /*
+      "When you cast this spell, copy it for each …" (D1721): Empyrial Storm and its cycle. The one
+      member of `notPartOfTheResolution`'s undecidable family whose shape does decide: copying the
+      spell is always the caster's gain, never a drawback, so the line is read as the cast trigger
+      it prints (`copiesForEach`) and the spell resolves without it.
+    */
+    const copyTrigger = /^When you cast this spell, copy it for each /i.test(plain(line).trim()) ? triggerFromLine(line, name) : null;
+    if (copyTrigger !== null && Object.keys(copyTrigger).length === 1 && (copyTrigger.triggers ?? []).length === 1) {
+      built['triggers'] = [...((built['triggers'] ?? []) as readonly unknown[]), ...copyTrigger.triggers!];
       compiled.push(line);
       continue;
     }
