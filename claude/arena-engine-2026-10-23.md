@@ -62766,3 +62766,86 @@ some (1 test), the spell count off by one (1 test), and "haven't cast" read with
 (1 test).
 
 Coverage: 19,681 of 31,901 cards (+47 over D1726's 19,634), 43,802 of 59,872 lines (+58).
+
+## D1730 — More static conditions: an empty hand, poison, life lost, snow and nonbasic, "at least N other"
+
+Guul Draz Specter, Viridian Betrayers, Skyshroud Elite, Woolly Mammoths, Ice-Fang Coatl, Svyelun of
+Sea and Sky, Blizzard Strix, Chief Warg's Company, Oketra the True.
+- **Three conditions** (`ContinuousEffect.while`): "an opponent has no cards in hand"
+  (`opponent-hand-empty`, any one opponent), "an opponent is poisoned" (`opponent-poisoned`), and
+  "you've lost life this turn" (`controller-lost-life`, off `lifeLostThisTurn`).
+- **The board condition** (`board-has`, D737) reads a printed supertype before the noun: "a snow
+  land", "a basic land" (`supertype`), and "a nonbasic land" (`nonbasic`).
+- **"At least N other"** (`boardCondition`): "you control at least three other snow permanents" is
+  "three or more other", and "N or more other X" counts others, as "another" does.
+
+Compared before and after on the same 1,489 cards as D1729: 9 gained, none lost.
+
+**Tests.** 6 engine tests:
+- The six fixtures read whole.
+- An opponent with no cards in hand gives the bonus; with one card, not.
+- A poisoned opponent gives infect, and life lost this turn gives flying; neither before.
+- An opponent's nonbasic land gives the bonus; a basic one does not.
+- "At least two other snow permanents" on a snow creature: one snow artifact is not enough, two are.
+- "At least two other Merfolk": itself and one other is not enough, itself and two others is.
+
+**Faults injected by hand,** caught and restored: one card in hand counted as empty (1 test),
+poison asked of every player at any count (1 test), the nonbasic check dropped (1 test), "other"
+dropped from the plain count (1 test) and from the supertype count (1 test), and life lost always
+true (1 test).
+
+**Pin moved.** D1405's Gravecrawler row for a condition still unread used "as long as an opponent is poisoned", which reads now; it uses "as long as you have exactly 7 life".
+## D1731 — "X mana of any one color" counted by any board measure, and three new counts
+
+Arbor Adherent, Baldur's Gate, Command Chair, White Lotus Tile, Sanctum of Fruitful Harvest, Basalt
+Ravager, Skemfar Shadowsage.
+- **The mana-line reader borrows the effect vocabulary's counts** (`manaCountHook.ts`). D1140 read
+  "Add X mana of any one color, where X is …" for a few counts of its own: the source's power, a
+  counter on it, "the number of <type> you control". Any other count now goes to the compiler's
+  `boardCount`, asked of the source and its controller alone. That covers "your life total", "the
+  greatest toughness among other creatures you control" and the rest of what effects already read.
+  A phrase that names a target, a cost paid, or anything "this way" is not borrowed: a mana
+  ability has none of them.
+  - `scripts.ts` imports `fromCardData.ts`, and the two sit on an import cycle. So the reader is
+    lent through a module that imports nothing, which `scripts.ts` fills as it loads.
+  - The description reads "Add X {G}, where X is <phrase>." rather than "for each".
+- **Three counts:**
+  - "The greatest mana value among commanders you control": on the battlefield only.
+  - "The greatest number of creatures you control that have a creature type in common": a changeling
+    counts toward every type. Also added to the announced-X readers for damage and life.
+  - "Other <Subtype> you control": permanents of that subtype, less the source. Before this, the
+    phrase reached `massScope`, which read it as creatures and so counted none of a land's subtype
+    (D521's mistake, in one more place).
+- **"Add X mana of any one color, where X is …" as an effect**, for a trigger or spell (Sanctum of
+  Fruitful Harvest): one colour asked as it resolves, then X of it.
+- **A line that could add mana is a mana ability** (CR 605.1a). Without a target, and outside a
+  loyalty ability, an activated line with an "add" sentence that no mana reader takes now stays
+  unread. Before this the clause vocabulary read it as an ability on the stack, so it resolved a
+  priority pass late and could never pay for a spell. That is why Empowered Autogenerator ("Put a
+  charge counter on ~. Add X mana …") and The Eternity Elevator are **not** counted as gained. No
+  card already read was lost to this guard: 2,931 cards print "add", and none of them changed.
+
+Compared before and after:
+- On the 1,331 cards that print "where X is" or "any one color": 7 gained, none lost.
+- On the 2,931 that print "add": 5 gained, none lost.
+
+**Tests.** 6 engine tests:
+- The five fixtures read whole, and the counter-first mana line is left unread.
+- The greatest toughness among *other* creatures: 2 from an Elf, not the Adherent's own 5.
+- Other Gates: 2 with three Gates out, after the {2} is paid.
+- A commander's mana value counts (3); a bigger creature that is not a commander does not.
+- Type in common: two Elves and a changeling make 3, with a Goblin out. The same count drains an
+  opponent for 3.
+- The Shrine trigger asks for one colour, then adds as many of it as there are Shrines (3).
+
+**Faults injected by hand,** caught and restored:
+- the borrowed counts switched off (5 tests);
+- the commander filter widened to any permanent (1 test);
+- type in common counting every creature (1 test);
+- the mana-ability guard dropped (1 test);
+- the trigger adding one mana instead of X (1 test);
+- "other" ignored in the subtype count (1 test).
+
+**Pin moved.** The compile row that keeps Accomplished Alchemist on the line-by-line path used Arbor Adherent's "greatest toughness among other creatures", which reads now; it uses Selvala's "X mana in any combination of colors", still unread.
+
+Coverage: 19,698 of 31,901 cards (+17 over D1729's 19,681), 43,823 of 59,872 lines (+21).
