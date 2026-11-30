@@ -59023,3 +59023,330 @@ Commander, 100 games): 100 finished, no throw, no stall, 55.5 turns a game.
 The scripts, compile, pin, automation, playout and mana tests: 7826 of 7826 pass. Test typecheck clean.
 
 Coverage: 18,915 of 31,901 cards (+32 over D1576's 18,883), 42,782 of 59,872 lines (+41).
+
+## D1581 — Depletion lands: "If there are no depletion counters on ~, sacrifice it"
+
+Hickory Woodlot, Peat Bog, Remote Farm, Sandstone Needle, Saprazzan Skerry: "{T}, Remove a
+depletion counter from ~: Add {G}{G}. If there are no depletion counters on ~, sacrifice it."
+- **The mana-ability reader** (D1311) takes this second sentence beside a cost that removes a
+  counter, with no mana in it. The counter comes off as the cost is paid, so the count is the one
+  after it. A cost that removes a counter is never offered to the auto-payer (D1417), so the player
+  presses it and the sacrifice always runs, which is why D1311's requirement of a mana cost does not
+  apply here.
+
+Compared before and after on the 5 legal cards: 5 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- Two counters: the first use makes {B}{B} and keeps the land, the second makes {B}{B} and
+  sacrifices it; the auto-payer never lists it.
+
+**Faults injected by hand:** 2, both caught, each restored from a snapshot.
+- The condition inverted.
+- The wrong kind of counter counted.
+
+The scripts, compile, pin, automation, playout and mana tests: 7857 of 7857 pass. Test typecheck clean.
+
+Coverage: measured once for D1581 to D1593, one commit, under the D1593 entry.
+
+## D1582 — "Target creature's owner puts it on the top or bottom of their library"
+
+Run Behind, Misleading Motes, Desynchronize, Trip Up, Vanish from Sight, Lost in Space, Unlucky
+Drop, Uncharted Voyage, Uneasy Partings, Revenge of the Drowned, Return to the Sewers, Guidance
+Failure, Diver Skaab's exploit trigger, Jailbreak Scheme's spree mode.
+- **`permanentToLibrary`**: the permanent goes to its owner's library, top or bottom. The question
+  goes to the target's controller, which is the owner unless control of it changed; Subtlety
+  (D1546) made the same choice for a spell.
+- "Choose target …. Its owner puts it …" is joined into one clause, as Subtlety's is. Aether
+  Gust's "target spell or permanent that's red or green" is a target phrase with no reader yet, and
+  stays unread.
+
+Compared before and after on the 32 legal cards that print "top or bottom of their library": 14
+gained, none lost.
+
+**Tests.** 3 engine tests:
+- The fixtures read whole.
+- The opponent's Bear, the owner choosing top: it is the top card of their library.
+- The owner choosing bottom, with a surveil after it: it is the bottom card.
+
+**Faults injected by hand:** 2, both caught, each restored from a snapshot.
+- Bottom read as top.
+- The reader removed.
+
+The scripts, compile, pin, automation, playout and mana tests: 7857 of 7857 pass. Test typecheck clean.
+
+Coverage: measured once for D1581 to D1593, one commit, under the D1593 entry.
+
+## D1583 — "~ is also a Cleric, Rogue, Warrior, and Wizard"
+
+Stonework Packbeast, Veteran Adventurer, and the "~ is a Zombie in addition to its other types"
+spelling.
+- **The reader** (beside D641's "~ is the chosen type in addition to its other types"): printed
+  creature types, each a real one, added to the permanent's own by a static on itself.
+- A stated limit: the rule makes this a characteristic-defining ability that works in every zone
+  (CR 604.3); here it is read on the battlefield, and nothing that reads a card in hand or in a
+  graveyard asks for these types yet.
+
+Compared before and after on the 51 legal cards that print either spelling: 2 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixtures read whole.
+- Packbeast keeps Beast and gains the four, and an "other Wizards" lord pumps it; the Zombie line
+  adds Zombie to a Human.
+
+**Faults injected by hand:** 2, both caught, each restored from a snapshot.
+- Only the first type added.
+- The "in addition to its other types" spelling refused.
+
+The scripts, compile, pin, automation, playout and mana tests: 7857 of 7857 pass. Test typecheck clean.
+
+Coverage: measured once for D1581 to D1593, one commit, under the D1593 entry.
+
+## D1584 — "~ can't be blocked as long as it's attacking alone"
+
+Dream Prowler, Yuan-Ti Malison, and Crowd of True Believers' "target creature you control that's
+attacking alone".
+- **`staticCondition`**: "it's attacking alone" is D605's `source-attacking` with `alone`: the only
+  creature attacking, as CR 506.5 defines "attacking alone", so a second attacker removed from
+  combat leaves it alone.
+- **`targetSpecFrom`** peels "… that's attacking alone" off a creature phrase, by the same test.
+
+Compared before and after on the 7 legal cards that print "attacking alone": 3 gained, none lost.
+The Aura's "enchanted creature … attacking alone" (Security Bypass, Gutter Skulker's back) and
+Viper, Cruel Conspirator's "your choice of deathtouch or lifelink" stay unread.
+
+**Tests.** 3 engine tests:
+- The fixtures read whole.
+- Attacking alone, a block on it is refused; attacking beside another creature, the same block is
+  accepted.
+- The lone attacker is a legal target of Crowd's ability and gets +1/+0; beside a second attacker it
+  is not.
+
+**Faults injected by hand:** 3, all caught, each restored from a snapshot.
+- "Alone" ignored, so any attack made it unblockable.
+- "Alone" never true.
+- The target qualifier's test removed.
+
+The scripts, compile, pin, automation, playout and mana tests: 7857 of 7857 pass. Test typecheck clean.
+
+Coverage: measured once for D1581 to D1593, one commit, under the D1593 entry.
+
+## D1585 — "~ has flying as long as it's enchanted"
+
+Fledgling Osprey, Skyrider Trainee, Metathran Elite ("can't be blocked as long as it's
+enchanted").
+- **`staticCondition`**: "it's enchanted" beside "~ is enchanted", the spelling "it's equipped"
+  already had; both are D605's Aura count on the source.
+
+Compared before and after on the 4 legal cards that print "as long as it's enchanted" or "… it's
+equipped": 3 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- No flying bare; flying, and +1/+1, once an Aura is cast on it.
+
+**A fault injected by hand,** caught and restored: "it's enchanted" removed (2 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 7857 of 7857 pass. Test typecheck clean.
+
+Coverage: measured once for D1581 to D1593, one commit, under the D1593 entry.
+
+## D1586 — "~ enters tapped and doesn't untap during your untap step"
+
+Grimgrin, Corpse-Born, Traxos, Scourge of Kroog, and Leviathan's first line. Two statics this
+compiler reads on separate lines, printed as one sentence.
+- **`enteringLocked`** (compile.ts) reads the sentence as its two lines, so the entry becomes the
+  script's `entersTapped`; **`rejoinedLocks`** reports the result as the one printed line, compiled
+  only when both halves are, so coverage counts it once.
+- **The printed combat statics** (characteristics.ts, D589) read the same sentence off the card at
+  play time: the "enters tapped" clause is passed over there and "doesn't untap during your untap
+  step" is read as before.
+
+Compared before and after on the 3 legal cards: 2 gained, none lost. Leviathan's "can't attack
+unless you sacrifice two Islands" stays unread.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole, and its compiled list is the one printed line.
+- Cast, it arrives tapped and stays tapped through its controller's next untap step.
+
+**Faults injected by hand:** 3, all caught, each restored from a snapshot.
+- The entry clause not passed over at play time.
+- The sentence not split.
+- The two halves reported as two compiled lines.
+
+The scripts, compile, pin, automation, playout and mana tests: 7857 of 7857 pass. Test typecheck clean.
+
+Coverage: measured once for D1581 to D1593, one commit, under the D1593 entry.
+
+## D1587 — "Choose target artifact or enchantment. Its owner shuffles it into their library."
+
+Deglamer, Unravel the Aether, Living Library's ability.
+- **`clausesOf`**: the two sentences joined into "target …'s owner shuffles it into their library",
+  the reading that already existed, as Subtlety's (D1546) and D1582's are.
+
+Compared before and after on the 16 legal cards that print "owner shuffles it into their library":
+3 gained, none lost. Riftsweeper's "face-up exiled card" target and the event-relative "its owner
+shuffles it" (Inferno Hellion, Weeping Angel) stay unread.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- The opponent's artifact goes into its owner's library, one card larger.
+
+**A fault injected by hand,** caught and restored: the joining removed (2 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 7857 of 7857 pass. Test typecheck clean.
+
+Coverage: measured once for D1581 to D1593, one commit, under the D1593 entry.
+
+## D1588 — "Put all creatures on the bottom of their owners' libraries"
+
+Terminus, Hallowed Burial, Harmonic Convergence's "on top of …", and the targeted plural "Put two
+target lands on top of their owners' libraries" (Plow Under, Rebuking Ceremony).
+- **The mass reader**: every permanent of a printed scope (D600's `massScope`), each into its
+  owner's library, the list built once before anything moves.
+- **The targeted reader** (D1082's) takes "their owners' libraries" beside "its owner's library".
+- A stated limit: several cards going into one library at once are its owner's to order
+  (CR 401.4); here they go in board order, or target order.
+
+Compared before and after on the 9 legal cards that print "… their owners' libraries": 5 gained,
+none lost. Gomazoa, Void Stalker and Vortex Elemental (the card itself and the creatures in combat
+with it, then a shuffle) stay unread.
+
+**Tests.** 3 engine tests:
+- The fixtures read whole.
+- Terminus: every creature on both sides at the bottom of its owner's library, lands untouched.
+- Plow Under: the two lands are the top two cards of their owner's library.
+
+**Faults injected by hand:** 2, both caught, each restored from a snapshot.
+- The bottom read as the top.
+- The plural refused.
+
+**An old pin moved.** The compile test's partly-read card was Terminus, whose tuck line this reads;
+the full suite found it whole. The pin is on Kalitas, Traitor of Ghet now, whose "Sacrifice another
+Vampire or Zombie" ability is still unread.
+
+The scripts, compile, pin, automation, playout and mana tests: 7857 of 7857 pass. Test typecheck clean.
+
+Coverage: measured once for D1581 to D1593, one commit, under the D1593 entry.
+
+## D1589 — "where X is the number of opponents you attacked this turn"
+
+Kurn, Son of Mogh, Korok, Liberated Rage, Militant Angel, Rite of Ascension's "for each opponent
+you attacked this turn", Fast Forward's cost reduction.
+- **`GameState.playersAttackedThisTurn`**: a new turn fact, the players each seat attacked, written
+  where attackers are declared and cleared in the cleanup step with the others. A planeswalker's
+  controller is the seat an attack on it is recorded against, so attacking a planeswalker counts
+  its controller as attacked.
+- **`boardCount`** reads "the number of opponents you attacked this turn" and **`forEachCount`**
+  "for each opponent you attacked this turn" from it.
+
+Compared before and after on the 63 legal cards that print "you attacked … this turn": 5 gained,
+none lost. Galvanizing Tenor's goad and Martok's "up to X target creatures" with this count, Own
+the Day's ability word on a cost, Rose's "for each opponent you attacked", the Beacon of Kahless's
+mana and Worf's exile stay unread.
+
+**Tests.** 2 engine tests, in a three-player pod:
+- The fixture reads whole.
+- Attacking both opponents draws two and loses two life, the record names both, and it is gone at
+  the next turn; attacking one opponent with both creatures draws one.
+
+**Faults injected by hand:** 3, all caught, each restored from a snapshot.
+- Only the first attack's defender recorded.
+- The record not cleared at end of turn.
+- The count fixed at 1.
+
+The scripts, compile, pin, automation, playout and mana tests: 7857 of 7857 pass. Test typecheck clean.
+
+Coverage: measured once for D1581 to D1593, one commit, under the D1593 entry.
+
+## D1590 — rulings across D1581 to D1589
+
+Two interactions of this stretch's readings, each played out. Both held; no engine change.
+- **A token put into a library ceases to exist** (CR 111.8): Terminus over a Soldier token leaves
+  the library as it was and the token gone.
+- **A stolen creature goes to its owner's library**: Run Behind on the opponent's Bear, taken by the
+  caster, puts it on top of the opponent's library. The question went to its controller, D1582's
+  stated limit.
+
+**Tests.** 3 engine tests: the fixtures read whole, and one for each.
+
+The scripts, compile, pin, automation, playout and mana tests: 7857 of 7857 pass. Test typecheck clean.
+
+Coverage: measured once for D1581 to D1593, one commit, under the D1593 entry.
+
+## D1591 — "~ gets +X/+X until end of turn, where X is its power"
+
+Chameleon Colossus, Yew Spirit, Feral Animist's "+X/+0", Electrostatic Pummeler.
+- **`readEffect`**: "its" in the tail is the card's own, read as "where X is ~'s power", the
+  spelling D1386 reads. X is counted as the ability resolves (CR 608.2h), so a second activation
+  stacked behind the first doubles the doubled power.
+
+Compared before and after on the 31 legal cards that print "+X/+X (or +X/+0) until end of turn,
+where X is … power": 4 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- A 4/2: one activation makes it 8/6, the next 16/14.
+
+**A fault injected by hand,** caught and restored: the toughness read instead of the power. The
+first fixture was a 4/4, on which the two are the same, and did not catch it; the test uses a 4/2.
+
+The scripts, compile, pin, automation, playout and mana tests: 7857 of 7857 pass. Test typecheck clean.
+
+Coverage: measured once for D1581 to D1593, one commit, under the D1593 entry.
+
+## D1592 — "~ can't be blocked this turn except by creatures with haste"
+
+Gingerbrute, Resilient Roadrunner, Tin Street Dodger ("creatures with defender"), Varchild's
+Crusader and Joven's Tools ("Walls"), Firefright Mage ("artifact creatures and/or red creatures"),
+Speed, Young Avenger, Run for Your Life.
+- **`ContinuousEffect.blockableOnlyByGranted`**: D498's printed list of who may block a creature,
+  given by an effect until end of turn, merged as D1559's `blocksOnlyGranted` is: a creature with a
+  list of its own keeps only the clauses both share. Stated.
+- **The reader** (`readEffect`): on the card itself or on a target creature, the clause after
+  "except by" read by the blocker vocabulary (`blockerFilter`).
+
+Compared before and after on the 14 legal cards that print "can't be blocked this turn except by":
+8 gained, none lost. A group ("Black creatures you control …", Dread Charge), "Spirits" alone
+(Departed Deckhand), and the grant inside a quoted ability stay unread.
+
+**Tests.** 3 engine tests:
+- The fixtures read whole.
+- Activated on itself: a creature without haste may not block it, one with haste may.
+- Aimed at another creature: a Goblin may not block it, a Wall may.
+
+**Faults injected by hand:** 2, both caught, each restored from a snapshot.
+- The granted list never merged into the blocking rule.
+- The pump not carrying it.
+
+The scripts, compile, pin, automation, playout and mana tests: 7857 of 7857 pass. Test typecheck clean.
+
+Coverage: measured once for D1581 to D1593, one commit, under the D1593 entry.
+
+## D1593 — "Target creature can't be regenerated this turn"
+
+Furnace Brood, Hurr Jackal, Orcish Healer, Gravebind, and the second sentence of Engulfing Flames,
+Rage of Purphoros and Lim-Dûl's Cohort's block trigger ("It/that creature can't be regenerated
+this turn").
+- **`ContinuousEffect.cantBeRegenerated`**, until end of turn: `spendRegeneration`, which a
+  destruction and lethal damage both go through, leaves the shield where it is and does nothing
+  (CR 701.15).
+- **The reader** (`targetedEffect`, beside D528's "can't be blocked this turn"): a target creature,
+  aimed across the table.
+
+Compared before and after on the 18 legal cards that print "can't be regenerated this turn": 7
+gained, none lost. "A creature dealt damage this way" (Incinerate, Jaya Ballard), Flamebreak's
+"creatures dealt damage this way", the exile replacement beside it (Carbonize, Disintegrate) and the
+Nimbus Knights' self-denial ability ("only your opponents may activate") stay unread.
+
+**Tests.** 2 engine tests:
+- The fixtures read whole.
+- A Troll with a regeneration shield survives a destroy spell; after the Brood's ability it does not.
+
+**Faults injected by hand:** 2, both caught, each restored from a snapshot.
+- The shield spent regardless.
+- The effect never reaching the creature's characteristics.
+
+The scripts, compile, pin, automation, playout and mana tests: 7857 of 7857 pass. Test typecheck clean.
+
+Coverage: 18,979 of 31,901 cards (+64 over D1580's 18,915), 42,855 of 59,872 lines (+73).
