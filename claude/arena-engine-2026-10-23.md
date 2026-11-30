@@ -58921,3 +58921,105 @@ Compared before and after on the 8 legal cards that print the sentence: 4 gained
 The scripts, compile, pin, automation, playout and mana tests: 7811 of 7811 pass. Test typecheck clean.
 
 Coverage: 18,883 of 31,901 cards (+31 over D1570's 18,852), 42,741 of 59,872 lines (+47).
+
+## D1577 — Targets bounded by X: "destroy target creature with power X or less"
+
+Gang Up, Killing Glare, Dominate, Disembowel, Repeal, Spell Blast, Spell Burst, Detonate, Molder,
+Plaguebearer, Gorilla Shaman, Deepfire Elemental, Hearth Kami, Entrancing Lyre, Minamo Sightbender,
+Ent-Draught Basin, Finale of Eternity, Stir the Grave, Postmortem Lunge, Profane Command, Dune
+Drifter's entry. The mana-value bound (D492) and the power bound (D625) took a number only.
+- **`TargetSpec.filterX`**: the bound as a function of X. `filter` stays the phrase without it, so
+  the play is offered before X is chosen (CR 601.2b comes before 601.2c).
+- **`boundToX`** folds it in with the X known: at the cast and the activation (through
+  `withAnnouncedX`), at resolution with the stack object's X (CR 608.2b, so a target pumped past X
+  in response is illegal), and for a trigger with the X its permanent was cast with (D985,
+  CR 107.3m), where it is put on the stack and when its targets are chosen.
+- "Mana value X" alone is exact; "power X" alone too (Ent-Draught Basin). The graveyard readers
+  (return to the battlefield, to hand, on top) accept X in their bound.
+- **The bot** takes only targets some X it can pay reaches, and sends the largest X they all fit:
+  everything for "X or less", the one value for an exact X.
+- A cycling trigger's X (Webstrike Elite) is the X paid to cycle, which cycling does not record, so
+  that line is refused rather than read with an X of 0.
+
+Compared before and after on the 78 legal cards that print it: 26 gained, none lost. "Where X is …"
+(Spellstutter Sprite, Go-Shintai of Hidden Cruelty and the reanimating attack triggers), "each with
+mana value X" (Dance of the Manse) and the modal Kozilek's Command stay unread.
+
+**Tests.** 9 engine tests:
+- The fixtures read whole, and the bound is a function of X.
+- "Power X or less": X of 1 refused at a 2/2, X of 2 destroys it.
+- Pumped past X in response: countered, the creature lives.
+- "Mana value X" exact, on a permanent and on a spell on the stack.
+- A graveyard card returned for an X of 2 and not 1.
+- An activated "{X}, {T}", and an X counted in removed counters.
+- An entering trigger: cast for 2 it returns a two-drop; cast for 1 it has no target.
+- The bot: skips the 4/4 its X cannot reach; for the exact bound it sends X of 2, not 3.
+
+**An old pin moved.** D492 kept "destroy target creature with mana value X or less" in its list of
+refused bounds, for X being chosen as the spell is cast; the full suite found it read. It is pinned
+now as read, with the bound a function of X.
+
+**Faults injected by hand:** 5, all caught, each restored from a snapshot.
+- The bound read with an X of 0.
+- The resolution check given a huge X.
+- Exact read as "or less".
+- The bot's fit check removed.
+- An entering trigger's bound read with 0 instead of the cast X.
+
+The scripts, compile, pin, automation, playout and mana tests: 7826 of 7826 pass. Test typecheck clean.
+
+Coverage: measured once for D1577 to D1580, one commit, under the D1580 entry.
+
+## D1578 — "… with mana value X or less, where X is the number of Faeries you control"
+
+Spellstutter Sprite, Go-Shintai of Hidden Cruelty, Julian Bashir and Guardian Scalelord's attack
+triggers ("this creature's power"), Celestine and Moseo's end-step returns ("the amount of life you
+gained this turn").
+- **`readEffect`**: a clause with a target bounded by X (D1577) and a ", where X is …" tail. The
+  body is read on its own; its bound is given the count as the board stands each time it is asked,
+  so it is the count as the target is chosen and again as it resolves (CR 608.2b), and the body's
+  own X is the same count.
+
+Compared before and after on the 78 legal cards of D1577's family: 6 more gained, none lost. "The
+number of players you attacked this combat" (Custodi Soulcaller), "modified creatures" (Unforgiving
+One) and "the amount of damage … dealt to that player" (Venerable Warsinger) are counts with no
+reader yet, and stay unread.
+
+**Tests.** 3 engine tests:
+- The fixtures read whole.
+- A Sprite flashed in beside one other Faerie counters a two-drop; alone, its trigger has no legal
+  target and is never put on the stack.
+- An attack trigger reading the attacker's power 2: the two-drop returns, the five-drop stays.
+
+**Faults injected by hand:** 2, both caught, each restored from a snapshot.
+- The count replaced by 99.
+- The count replaced by 0.
+
+The scripts, compile, pin, automation, playout and mana tests: 7826 of 7826 pass. Test typecheck clean.
+
+Coverage: measured once for D1577 to D1580, one commit, under the D1580 entry.
+
+## D1579 — rulings across D1577 and D1578
+
+Two interactions of the new bound, each played out. Both held; no engine change.
+- **A spell's X counts on the stack** (CR 202.3b): a "{X}{G}" spell cast for 2 has mana value 3
+  there, so Spell Blast for 1 cannot aim at it and Spell Blast for 3 counters it. The printed mana
+  value (1) is not the one asked.
+- **"Power X or less" with an X of 0** reaches a creature shrunk to -1 power, and not the same
+  creature before the shrink.
+
+**Tests.** 3 engine tests: the fixtures read whole, and one for each.
+
+The scripts, compile, pin, automation, playout and mana tests: 7826 of 7826 pass. Test typecheck clean.
+
+Coverage: measured once for D1577 to D1580, one commit, under the D1580 entry.
+
+## D1580 — checkpoint
+
+`claude/checkpoint-2026-11-30-d1580.md`: coverage from D1561 to D1580, the third staples list at
+348 of 355, what was found and fixed, the stated limits added, and sweep 130001 (59af422, four-player
+Commander, 100 games): 100 finished, no throw, no stall, 55.5 turns a game.
+
+The scripts, compile, pin, automation, playout and mana tests: 7826 of 7826 pass. Test typecheck clean.
+
+Coverage: 18,915 of 31,901 cards (+32 over D1576's 18,883), 42,782 of 59,872 lines (+41).
