@@ -1602,10 +1602,13 @@ export function canPayLife(state: GameState, seat: SeatIndex, amount: number): b
  * kind named is every source. A source the engine cannot see is not of any kind.
  */
 function sourceIsOfKind(
-  state: GameState, from: CardInstance | undefined, kind: ContinuousEffect['preventsDamageBy'],
+  state: GameState, from: CardInstance | undefined, kind: ContinuousEffect['preventsDamageBy'], controller?: SeatIndex,
 ): boolean {
   if (kind === undefined) return true;
   if (from === undefined) return false;
+  // D1678: an attacking source, and one an opponent of the effect's controller controls.
+  if (kind.attacking === true && !(state.combat?.attacks ?? []).some((a) => a.attacker === from.id)) return false;
+  if (kind.opponents === true && (controller === undefined || from.zoneSeat === controller)) return false;
   const ch = characteristicsOf(state, from);
   if (!kind.types.every((type) => hasType(ch.typeLine, type))) return false;
   if (kind.keyword !== undefined && !ch.keywords.has(kind.keyword as never)) return false;
@@ -1624,11 +1627,12 @@ function damagePrevented(state: GameState, target: Target, source: string | null
     if (effect.preventsCombatOnly === true && !combat) return false;
     if (effect.preventsNoncombatOnly === true && combat) return false;
     if (effect.preventsDamageToPlayers !== undefined && target.kind === 'player'
-      && (effect.preventsDamageToPlayers === 'all' || effect.controller === target.seat)) return true;
+      && (effect.preventsDamageToPlayers === 'all' || effect.controller === target.seat)
+      && sourceIsOfKind(state, from, effect.preventsDamageBy, effect.controller)) return true;
     if (effect.preventsDamageTo === true && target.kind === 'card') {
       const inst = state.instances[target.id];
       if (inst !== undefined && inst.zone === 'battlefield' && effectReaches(state, effect, inst)
-        && sourceIsOfKind(state, from, effect.preventsDamageBy)) return true;
+        && sourceIsOfKind(state, from, effect.preventsDamageBy, effect.controller)) return true;
     }
     if (effect.preventsDamageFrom === true && from !== undefined && from.zone === 'battlefield'
       && effectReaches(state, effect, from)) return true;
@@ -4488,11 +4492,14 @@ export function preventDamageThisTurn(
     readonly scope?: ContinuousEffect['scope']; readonly players?: 'controller' | 'all';
     /** "Until your next turn" (D1391), rather than this turn. */
     readonly untilYourNextTurn?: boolean;
+    /** "… by attacking creatures" (D1678): only damage from a source of this kind. */
+    readonly by?: ContinuousEffect['preventsDamageBy'];
   },
 ): GameState {
   return pushEffect(state, {
     source, controller,
     scope: opts.scope ?? { kind: 'cards', ids: [] },
+    ...(opts.by === undefined ? {} : { preventsDamageBy: opts.by }),
     ...(opts.scope === undefined ? {} : opts.direction === 'to' ? { preventsDamageTo: true as const } : { preventsDamageFrom: true as const }),
     ...(opts.players === undefined ? {} : { preventsDamageToPlayers: opts.players }),
     ...(opts.combatOnly ? { preventsCombatOnly: true as const } : {}),

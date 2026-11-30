@@ -73,7 +73,7 @@ import type { EffectFn, TokenCopyProfile } from './effects.js';
 import { isManaAbilityLine, keywordWithCost, tapOthersCost } from './fromCardData.js';
 import { costValue, parseManaCost, reducedCostText, timesCost } from './mana.js';
 import type { Color, ManaPool, ManaType } from './mana.js';
-import type { BlockerClause, CreatureKindWord, DefenderEvasion, Keyword } from './characteristics.js';
+import type { BlockerClause, ContinuousEffect, CreatureKindWord, DefenderEvasion, Keyword } from './characteristics.js';
 import type { GameState, SeatIndex } from './types.js';
 import { boundToX, describedBy, isLegalTarget, legalTargets, retarget } from './targeting.js';
 import { MAIN_STEPS, STEPS, targetKey, type ActivationTiming, type Step, type DecisionAnswer, type StackObject, type Target } from './turnTypes.js';
@@ -15221,6 +15221,31 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
           return ids.length === 0 ? c.state
             : preventDamageThisTurn(c.state, c.source, c.controller, { direction: 'by', combatOnly, scope: { kind: 'cards', ids }, untilYourNextTurn });
         },
+        spellFlags: { preventsDamage: true as const },
+      };
+    }
+  }
+  /*
+    "… to you this turn by attacking creatures" (D1678, Deep Wood, Heavy Fog), "by creatures with
+    flying" (Scarecrow), "by creatures" (Eerie Interference), "by sources your opponents control"
+    (Judgment of Alexander): only damage from a source of that kind (`preventsDamageBy`), to you and
+    to what the subject names.
+  */
+  const bySource = /^(prevent all (?:combat )?damage that would be dealt to you(?: and creatures you control)? this turn) by (attacking creatures|creatures|creatures with ([a-z ]+)|sources your opponents control)$/i.exec(text);
+  if (bySource !== null) {
+    const kind = bySource[2]!.toLowerCase();
+    const keyword = bySource[3]?.toLowerCase();
+    if (keyword === undefined || isKeyword(keyword)) {
+      const by: NonNullable<ContinuousEffect['preventsDamageBy']> = kind === 'sources your opponents control'
+        ? { types: [], opponents: true }
+        : { types: ['creature'], ...(kind === 'attacking creatures' ? { attacking: true as const } : {}), ...(keyword === undefined ? {} : { keyword }) };
+      const combatOnly = /^prevent all combat/i.test(bySource[1]!);
+      const alsoCreatures = / and creatures you control /i.test(bySource[1]!);
+      return {
+        effect: (c) => preventDamageThisTurn(c.state, c.source, c.controller, {
+          direction: 'to', combatOnly, players: 'controller', by,
+          ...(alsoCreatures ? { scope: { kind: 'controller-creatures' as const } } : {}),
+        }),
         spellFlags: { preventsDamage: true as const },
       };
     }
@@ -33377,17 +33402,23 @@ function readEffectCore(
   */
   // And a finality counter since D1276, whose rule (CR 122.1i) the engine now applies; D527 pinned the
   // refusal until then.
-  const withCounter = /^(return .+? to the battlefield(?: tapped)?(?: under your control)?) with an? (\+1\/\+1|-1\/-1|finality) counter on it$/i.exec(clause.trim().replace(/\.$/, ''));
-  if (withCounter !== null) {
+  /*
+    And "with an additional +1/+1 counter" / "with two additional +1/+1 counters" (D1676, Prison
+    Break, Evil Reawakened): "additional" says nothing more for a card arriving from a graveyard,
+    which has none on it to add to; the number is how many go on.
+  */
+  const withCounter = /^(return .+? to the battlefield(?: tapped)?(?: under your control)?) with (an?|two|three)(?: additional)? (\+1\/\+1|-1\/-1|finality) counters? on it$/i.exec(clause.trim().replace(/\.$/, ''));
+  if (withCounter !== null && (/^an?$/i.test(withCounter[2]!) === !/counters on it$/i.test(clause.trim().replace(/\.$/, '')))) {
     const inner = readEffect(withCounter[1]!, name, where);
     if (inner !== null && (inner.targets ?? []).length === 1 && inner.decisions === undefined && inner.beforeDecisions === undefined) {
-      const kind = withCounter[2]!.toLowerCase();
+      const kind = withCounter[3]!.toLowerCase();
+      const many = ({ a: 1, an: 1, two: 2, three: 3 } as Record<string, number>)[withCounter[2]!.toLowerCase()]!;
       return {
         ...inner,
         effect: (c) => {
           const next = inner.effect(c);
           const id = firstCardTarget(c);
-          return id !== null && next.instances[id]?.zone === 'battlefield' ? addCounters(next, id, kind, 1) : next;
+          return id !== null && next.instances[id]?.zone === 'battlefield' ? addCounters(next, id, kind, many) : next;
         },
       };
     }
@@ -37439,7 +37470,9 @@ function chosenDiscardPrefix(
   const third = clauses[2]?.trim() ?? '';
   const discards = chose !== null && /^that player discards that card$/i.test(third);
   const exiles = choseExiled !== null || (chose !== null && /^exile (?:that card|it)$/i.test(third));
-  if (revealed === null || !(discards || exiles)) return null;
+  // And into the library (D1675, Perish the Thought): "That player shuffles that card into their library".
+  const shuffles = chose !== null && /^that player shuffles (?:that card|it) into their library$/i.test(third);
+  if (revealed === null || !(discards || exiles || shuffles)) return null;
   const picked = (choseExiled ?? chose)!;
   const printed = picked[1]!.trim();
   const mvAt = picked[2] !== undefined ? 2 : picked[4] !== undefined ? 4 : null;
@@ -37462,7 +37495,7 @@ function chosenDiscardPrefix(
         who: 'controller',
         fromSeat: 'target-player',
         from: 'hand',
-        prompt: `Choose ${printed === '' ? 'a card' : `a ${printed} card`}${mv === null ? '' : ` with mana value ${mv.n} or ${mv.most ? 'less' : 'greater'}`} to ${exiles ? 'exile' : 'discard'}`,
+        prompt: `Choose ${printed === '' ? 'a card' : `a ${printed} card`}${mv === null ? '' : ` with mana value ${mv.n} or ${mv.most ? 'less' : 'greater'}`} to ${exiles ? 'exile' : shuffles ? 'shuffle into its owner\'s library' : 'discard'}`,
         min: 1,
         max: 1,
         filter: (state, id) => {
@@ -37476,7 +37509,12 @@ function chosenDiscardPrefix(
       // picked out of an opponent's hand lands in the opponent's graveyard, not in the caster's.
       effect: (c) => (exiles
         ? chosenCards(c).reduce((state, id) => exileCard(state, id), c.state)
-        : moveToGraveyard(c.state, chosenCards(c))),
+        : shuffles
+          ? chosenCards(c).reduce((state, id) => {
+            const owner = state.instances[id]?.owner;
+            return owner === undefined ? state : shuffleLibrary(putIntoLibraryFromTop(state, id, 1), owner);
+          }, c.state)
+          : moveToGraveyard(c.state, chosenCards(c))),
     },
     rest: clauses.slice(choseExiled !== null ? 2 : 3),
   };
@@ -38913,21 +38951,67 @@ function ifOtherwiseGroup(clauses: readonly string[], name: string, where: Subje
  * replacement effect ("if … would …, … instead"), which is a different family, nor a kicker, which
  * has its own readers. Refused when either half asks a question or both target differently.
  */
+/**
+ * A condition about the one card A targets (D1674): "If that creature has a +1/+1 counter on it"
+ * (Bring Low), "If that creature has toxic" (Hexgold Slash), "If it's an artifact creature"
+ * (Electrostatic Bolt), "If that permanent is green" (Burning Hands), "if that target is white
+ * and/or blue" (Lithomantic Barrage). Asked of the target as the spell resolves.
+ */
+function targetConditionFor(condition: string): ((state: GameState, id: string) => boolean) | null {
+  const m = /^(?:that (?:creature|permanent|target)|it)(?: is|'s| has) (.+)$/i.exec(condition.trim())
+    ?? /^(?:that (?:creature|permanent|target)|it) (has .+)$/i.exec(condition.trim());
+  if (m === null) return null;
+  const rest = m[1]!.replace(/^has /i, '').toLowerCase();
+  const verb = /^(?:that (?:creature|permanent|target)|it)('s| is)/i.test(condition.trim()) ? 'is' : 'has';
+  const live = (state: GameState, id: string) => {
+    const inst = state.instances[id];
+    return inst === undefined || inst.zone !== 'battlefield' ? null : characteristicsOf(state, inst);
+  };
+  if (verb === 'has') {
+    const counter = /^an? (\+1\/\+1|-1\/-1|[a-z]+) counter on it$/.exec(rest);
+    if (counter !== null) return (state, id) => (state.instances[id]?.counters[counter[1]!] ?? 0) > 0;
+    if (isKeyword(rest)) return (state, id) => live(state, id)?.keywords.has(rest as Keyword) ?? false;
+    return null;
+  }
+  const colours = rest.split(/ and\/or | or /).map((w) => COLOUR_WORDS[w.trim()]);
+  if (colours.length > 0 && colours.every((c) => c !== undefined)) {
+    return (state, id) => colours.some((c) => live(state, id)?.colors.includes(c!) ?? false);
+  }
+  const typed = /^an? (artifact|enchantment|land|legendary) creature$/.exec(rest) ?? /^an? (artifact|enchantment|land|creature|planeswalker)$/.exec(rest);
+  if (typed !== null) {
+    const word = typed[1]!;
+    return (state, id) => {
+      const ch = live(state, id);
+      if (ch === null) return false;
+      const ok = word === 'legendary' ? ch.typeLine.supertypes.some((t) => t.toLowerCase() === 'legendary') : hasType(ch.typeLine, word);
+      return ok && (/ creature$/.test(rest) ? ch.isCreature : true);
+    };
+  }
+  return null;
+}
+
 function insteadGroup(clauses: readonly string[], name: string, where: SubjectZone | null): ReadEffect | null {
   const trimmed = clauses.map((c) => c.trim().replace(/\.$/, ''));
   if (trimmed.length !== 2) return null;
   const masked = name.replace(/,/g, '\u0011');
-  const second = /^if ([^,]+), (.+) instead$/i.exec(trimmed[1]!.split(name).join(masked));
+  // And the condition after (D1674): "~ deals 4 damage instead if you control a Chandra planeswalker".
+  const second = /^if ([^,]+), (.+) instead$/i.exec(trimmed[1]!.split(name).join(masked))
+    ?? ((m) => (m === null ? null : [m[0], m[2]!, m[1]!] as unknown as RegExpExecArray))(/^(.+) instead if (.+)$/i.exec(trimmed[1]!.split(name).join(masked)));
   if (second === null) return null;
   const unmask = (t: string): string => t.split(masked).join(name);
   const condition = unmask(second[1]!);
   if (/\bwould\b|\bwas kicked\b/i.test(condition)) return null;
-  const holds = interveningConditionFor(condition, name);
+  const onTarget = targetConditionFor(condition);
+  const holds = interveningConditionFor(condition, name)
+    ?? (onTarget === null ? null : (c: EffectContext) => {
+      const target = cardTargets(c)[0];
+      return target !== undefined && onTarget(c.state, target);
+    });
   if (holds === null) return null;
   const printedA = trimmed[0]!;
   const printedB = unmask(second[2]!);
   const self = selfRef(name);
-  const moreDamage = new RegExp(`^(?:it|${self}) deals (\\d+) damage$`, 'i').exec(printedB);
+  const moreDamage = new RegExp(`^(?:it|${self}) deals (\\d+) damage(?: to (?:it|that (?:creature|permanent)))?$`, 'i').exec(printedB);
   const baseDamage = new RegExp(`^(${self} deals )(\\d+)( damage to .+)$`, 'i').exec(printedA);
   let textB: string | null = null;
   if (moreDamage !== null && baseDamage !== null) textB = `${baseDamage[1]!}${moreDamage[1]!}${baseDamage[3]!}`;
@@ -46765,16 +46849,28 @@ function lineScriptForWhole(line: string, name: string): Partial<CardScript> | n
   */
   // And "Tokens you control have …" (D873, Jaheira, Friend of the Forest): your permanents, tokens
   // only, of any type; and "Permanents you control have …".
-  const permanentGrant = /^(all artifacts|artifacts you control|all enchantments|other enchantments|tokens you control|permanents you control) have "([^"]+)"\.?$/i.exec(plain(line).trim());
+  /*
+    And "Other permanents you control have …" (D1677, A Realm Reborn), and an artifact type's
+    plural, "Foods you control have "{T}: Add {G}."" (Night of the Sweets' Revenge): the controller's
+    artifacts of that subtype, D1655's `onlySubtypes`.
+  */
+  const permanentGrant = /^(all artifacts|artifacts you control|all enchantments|other enchantments|tokens you control|permanents you control|other permanents you control|(?:foods|clues|treasures|vehicles|equipment|blood tokens|maps) you control) have "([^"]+)"\.?$/i.exec(plain(line).trim());
   if (permanentGrant !== null) {
     const scopes = {
       'all artifacts': 'all-artifacts', 'artifacts you control': 'artifacts-you-control',
       'all enchantments': 'all-enchantments', 'other enchantments': 'other-enchantments',
       'tokens you control': 'permanents-you-control', 'permanents you control': 'permanents-you-control',
+      'other permanents you control': 'other-permanents-you-control',
     } as const;
-    const which = permanentGrant[1]!.toLowerCase() as keyof typeof scopes;
+    const lower = permanentGrant[1]!.toLowerCase();
+    const artifactKind = /^(foods|clues|treasures|vehicles|equipment|blood tokens|maps) you control$/.exec(lower);
+    const which = (artifactKind === null ? lower : 'artifacts you control') as keyof typeof scopes;
     const scope = scopes[which];
-    const tokensOnly = which === 'tokens you control' ? { onlyTokens: true as const } : {};
+    const singular: Record<string, string> = { foods: 'Food', clues: 'Clue', treasures: 'Treasure', vehicles: 'Vehicle', equipment: 'Equipment', 'blood tokens': 'Blood', maps: 'Map' };
+    const tokensOnly = {
+      ...(lower === 'tokens you control' ? { onlyTokens: true as const } : {}),
+      ...(artifactKind === null ? {} : { onlySubtypes: [singular[artifactKind[1]!]!] }),
+    };
     const triggers = grantedTriggerFrom(permanentGrant[2]!, name);
     if (triggers !== null) {
       return { statics: [{ scope, effect: { grants: triggers.map((_t, i) => i), ...tokensOnly } }], grantedTriggers: triggers };

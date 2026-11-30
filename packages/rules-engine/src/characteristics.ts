@@ -2187,7 +2187,12 @@ export interface ContinuousEffect {
    * with first strike" (`keyword`), "by enchanted creatures" (`enchanted`: an Aura on it). Asked of
    * the source as it deals the damage.
    */
-  readonly preventsDamageBy?: { readonly types: readonly string[]; readonly keyword?: string; readonly enchanted?: true };
+  /*
+   * And (D1678) `attacking`, an attacking source ("by attacking creatures", Deep Wood), and
+   * `opponents`, a source an opponent of the effect's controller controls ("by sources your
+   * opponents control", Judgment of Alexander). Asked of damage to a player as well as a permanent.
+   */
+  readonly preventsDamageBy?: { readonly types: readonly string[]; readonly keyword?: string; readonly enchanted?: true; readonly attacking?: true; readonly opponents?: true };
   readonly preventsCombatOnly?: true;
   /** "Prevent all **noncombat** damage that would be dealt to …" (D752): the other half of the line. */
   readonly preventsNoncombatOnly?: true;

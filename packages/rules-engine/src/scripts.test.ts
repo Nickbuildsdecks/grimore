@@ -14253,10 +14253,15 @@ describe('an ability word\'s upgrade: "… instead if …" (D693)', () => {
     }
     const epicenter = compileCard(ROWS[3] as never);
     expect(epicenter.ok && epicenter.unread.length).toBe(2);
-    // An upgrade that reads but points elsewhere (none, here) is refused rather than given the
-    // first line's targets.
+    /*
+      An upgrade with no target of its own reads since D1674 ("B instead if …", `insteadGroup`): the
+      spell still targets as the first line says, and the upgrade replaces what it does. One that
+      aims at a different target is still refused rather than given the first line's.
+    */
     const rally = compileCard({ ...ROWS[2]!, name: 'Test Rally', oracle_text: 'Target creature gets +2/+2 until end of turn.\nMetalcraft — Creatures you control get +2/+2 until end of turn instead if you control three or more artifacts.' } as never);
-    expect(rally.ok && rally.unread.length).toBe(2);
+    expect(rally.ok && rally.unread.length).toBe(0);
+    const aimed = compileCard({ ...ROWS[2]!, name: 'Test Aimed', oracle_text: 'Target creature gets +2/+2 until end of turn.\nMetalcraft — Destroy target artifact instead if you control three or more artifacts.' } as never);
+    expect(aimed.ok && aimed.unread.length).toBe(2);
   });
 
   it('Threshold: three black mana, or five with seven cards in the graveyard', () => {
@@ -66264,6 +66269,165 @@ describe('a creature\'s own "can\'t be blocked this turn" buys nothing twice or 
       expect(asks(advanceTo(after, 'postcombat-main'), id, 0), `${name} after combat`).toBe(true);
       expect(asks(s, id, 1), `${name} for the other seat`).toBe(true);
     }
+  });
+});
+
+describe('"A. If that creature …, B instead", and "B instead if …" (D1674)', () => {
+  const I = (name: string, text: string) => ({ name, type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: text });
+  const DART = I('Test Dart', 'Test Dart deals 1 damage to target creature. If that creature is white or blue, Test Dart deals 4 damage to it instead.');
+  const LOW = I('Test Low', 'Test Low deals 3 damage to target creature. If that creature has a +1/+1 counter on it, Test Low deals 5 damage to it instead.');
+  const BOLT = I('Test Static', "Test Static deals 2 damage to target creature. If it's an artifact creature, Test Static deals 4 damage to it instead.");
+  const TRIUMPH = I('Test Triumph', 'Test Triumph deals 3 damage to target creature. Test Triumph deals 5 damage instead if you control a Wizard.');
+  const KNIGHT = { name: 'Test Knight', type_line: 'Creature — Human Knight', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: '1', toughness: '9', oracle_text: '' };
+  const TREANT = { name: 'Test Treant', type_line: 'Creature — Treefolk', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '1', toughness: '9', oracle_text: '' };
+  const GOLEM = { name: 'Test Golem', type_line: 'Artifact Creature — Golem', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', power: '1', toughness: '9', oracle_text: '' };
+  const ADEPT = { name: 'Test Adept', type_line: 'Creature — Human Wizard', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '1', toughness: '1', oracle_text: '' };
+  const SPELLS = [DART, LOW, BOLT, TRIUMPH];
+  const ROWS = [...SPELLS, KNIGHT, TREANT, GOLEM, ADEPT];
+  const deck = customDeck({ id: 'd1674', name: 'Instead', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Mountain', count: 44 }], data: ROWS as never[] });
+  const table = (spell: string, mine: string[], theirs: string[]): GameState => advanceTo(arena({ decks: { 0: 'd1674', 1: 'd1674' }, deckSpecs: { d1674: deck.deck }, hands: { 0: [spell] }, battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const zap = (s: GameState, spell: string, target: string): number => {
+    const id = find(s, 1, 'battlefield', target);
+    const after = drain(drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'card', id }] } as Action)), 20), 20);
+    return after.instances[id]!.damage;
+  };
+
+  it('reads all four whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of SPELLS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a colour of the target: 4 to the white Knight, 1 to the green Treant', () => {
+    expect(zap(table('Test Dart', [], ['Test Knight']), 'Test Dart', 'Test Knight')).toBe(4);
+    expect(zap(table('Test Dart', [], ['Test Treant']), 'Test Dart', 'Test Treant')).toBe(1);
+  });
+
+  it('a counter on the target, and its card type', () => {
+    const s = table('Test Low', [], ['Test Treant']);
+    const countered = addCounters(s, find(s, 1, 'battlefield', 'Test Treant'), '+1/+1', 1);
+    expect(zap(countered, 'Test Low', 'Test Treant')).toBe(5);
+    expect(zap(s, 'Test Low', 'Test Treant')).toBe(3);
+    expect(zap(table('Test Static', [], ['Test Golem']), 'Test Static', 'Test Golem')).toBe(4);
+    expect(zap(table('Test Static', [], ['Test Treant']), 'Test Static', 'Test Treant')).toBe(2);
+  });
+
+  it('"instead if" after: 5 with a Wizard of the caster\'s, 3 without', () => {
+    expect(zap(table('Test Triumph', ['Test Adept'], ['Test Treant']), 'Test Triumph', 'Test Treant')).toBe(5);
+    expect(zap(table('Test Triumph', [], ['Test Treant']), 'Test Triumph', 'Test Treant')).toBe(3);
+  });
+});
+
+describe('"That player shuffles that card into their library" (D1675)', () => {
+  const PERISH = { name: 'Test Perish', type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: 'Target opponent reveals their hand. You choose a card from it. That player shuffles that card into their library.' };
+  const BEAR = { name: 'Test Cub', type_line: 'Creature — Bear', mana_cost: '{1}{G}', cmc: 2, colors: ['G'], layout: 'normal', power: '2', toughness: '2', oracle_text: '' };
+  const ROWS = [PERISH, BEAR];
+  const deck = customDeck({ id: 'd1675', name: 'Perish', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 52 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(PERISH as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the chosen card leaves the opponent\'s hand for their library, not the graveyard', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1675', 1: 'd1675' }, deckSpecs: { d1675: deck.deck }, hands: { 0: ['Test Perish'], 1: ['Test Cub'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const cub = find(s, 1, 'hand', 'Test Cub');
+    const library = ids(s, 1, 'library').length;
+    s = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Perish'), targets: [{ kind: 'player', seat: 1 }] } as Action));
+    // One card in that hand: the choice answers itself.
+    s = drain(s, 20);
+    expect(s.instances[cub]!.zone).toBe('library');
+    expect(ids(s, 1, 'library').length).toBe(library + 1);
+    expect(ids(s, 1, 'graveyard')).not.toContain(cub);
+  });
+});
+
+describe('"Return … to the battlefield with two additional +1/+1 counters on it" (D1676)', () => {
+  const REAWAKEN = { name: 'Test Reawaken', type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: 'Return target creature card from your graveyard to the battlefield with two additional +1/+1 counters on it.' };
+  const BREAK = { name: 'Test Break', type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: 'Return target creature card from your graveyard to the battlefield with an additional +1/+1 counter on it.' };
+  const BEAR = { name: 'Test Cub', type_line: 'Creature — Bear', mana_cost: '{1}{G}', cmc: 2, colors: ['G'], layout: 'normal', power: '2', toughness: '2', oracle_text: '' };
+  const ROWS = [REAWAKEN, BREAK, BEAR];
+  const deck = customDeck({ id: 'd1676', name: 'Reawaken', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 48 }], data: ROWS as never[] });
+  const back = (spell: string): number => {
+    const s = advanceTo(arena({ decks: { 0: 'd1676', 1: 'd1676' }, deckSpecs: { d1676: deck.deck }, hands: { 0: [spell] }, graveyard: { 0: ['Test Cub'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const cub = find(s, 0, 'graveyard', 'Test Cub');
+    const after = drain(drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'card', id: cub }] } as Action)), 20), 20);
+    expect(after.instances[cub]!.zone).toBe('battlefield');
+    return after.instances[cub]!.counters['+1/+1'] ?? 0;
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [REAWAKEN, BREAK]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('two counters, and one', () => {
+    expect(back('Test Reawaken')).toBe(2);
+    expect(back('Test Break')).toBe(1);
+  });
+});
+
+describe('"Other permanents you control have …", "Foods you control have …" (D1677)', () => {
+  const REBORN = { name: 'Test Reborn', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: 'Other permanents you control have "{T}: Add one mana of any color."' };
+  const SWEETS = { name: 'Test Sweets', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: 'Foods you control have "{T}: Add {G}."' };
+  const SNACK = { name: 'Test Snack', type_line: 'Artifact — Food', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: '' };
+  const RELIC = { name: 'Test Relic', type_line: 'Artifact', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: '' };
+  const ROWS = [REBORN, SWEETS, SNACK, RELIC];
+  const deck = customDeck({ id: 'd1677', name: 'Grants', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Island', count: 52 }], data: ROWS as never[] });
+  const table = (mine: string[]): GameState => advanceTo(arena({ decks: { 0: 'd1677', 1: 'd1677' }, deckSpecs: { d1677: deck.deck }, battlefield: { 0: mine, 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const taps = (s: GameState, name: string) => manaSources(s, 0).some((src) => src.key === find(s, 0, 'battlefield', name));
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [REBORN, SWEETS]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('"other permanents": the Relic taps for mana, the enchantment itself does not', () => {
+    const s = table(['Test Reborn', 'Test Relic']);
+    expect(taps(s, 'Test Relic')).toBe(true);
+    expect(taps(s, 'Test Reborn')).toBe(false);
+    expect(taps(table(['Test Relic']), 'Test Relic')).toBe(false);
+  });
+
+  it('"Foods": the Food taps for {G}, a plain artifact does not', () => {
+    const s = table(['Test Sweets', 'Test Snack', 'Test Relic']);
+    expect(taps(s, 'Test Snack')).toBe(true);
+    expect(taps(s, 'Test Relic')).toBe(false);
+  });
+});
+
+describe('"Prevent all damage that would be dealt to you this turn by attacking creatures" (D1678)', () => {
+  const WOOD = { name: 'Test Wood', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: 'Prevent all damage that would be dealt to you this turn by attacking creatures.' };
+  const SCARE = { name: 'Test Scare', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: 'Prevent all damage that would be dealt to you this turn by creatures with flying.' };
+  const BEAR = { name: 'Test Cub', type_line: 'Creature — Bear', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2', oracle_text: '' };
+  const BIRD = { name: 'Test Bird', type_line: 'Creature — Bird', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: '3', toughness: '1', oracle_text: 'Flying' };
+  const ROWS = [WOOD, SCARE, BEAR, BIRD];
+  const deck = customDeck({ id: 'd1678', name: 'Fogs', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 52 }], data: ROWS as never[] });
+  // Seat 1 attacks seat 0 with everything it has; seat 0 casts the fog (if any) once attackers are declared.
+  const lifeAfter = (fog: string | null, attackers: string[]): number => {
+    let s = advanceTo(arena({ decks: { 0: 'd1678', 1: 'd1678' }, deckSpecs: { d1678: deck.deck }, hands: { 0: fog === null ? [] : [fog] }, battlefield: { 0: [], 1: attackers }, turn: 4, firstSeat: 1 }), 'declare-attackers');
+    expect(s.activeSeat).toBe(1);
+    s = apply(s, { type: 'auto:attack', by: 1, attackers: ids(s, 1, 'battlefield').map((attacker) => ({ attacker, defender: 0 })) } as Action);
+    if (fog !== null) {
+      // The attacker passes; the defender casts the fog, and it resolves before blockers.
+      if (s.priority === 1) s = apply(s, { type: 'auto:pass', by: 1 } as Action);
+      s = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', fog) } as Action));
+    }
+    s = advanceTo(drain(s, 20), 'end-combat');
+    return s.seats[0]!.life;
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [WOOD, SCARE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the attackers\' damage to its caster is prevented; without it, dealt', () => {
+    expect(lifeAfter(null, ['Test Cub'])).toBe(18);
+    expect(lifeAfter('Test Wood', ['Test Cub'])).toBe(20);
+  });
+
+  it('"by creatures with flying": the Bird is stopped, the Cub is not', () => {
+    expect(lifeAfter('Test Scare', ['Test Cub', 'Test Bird'])).toBe(18);
   });
 });
 
