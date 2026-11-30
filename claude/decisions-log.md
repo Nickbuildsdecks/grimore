@@ -74827,3 +74827,163 @@ and carries the Equipment, a 4/3 with its +2/+1.
 The scripts, compile, pin, automation, playout and mana tests: 7623 of 7623 pass. Test typecheck clean.
 
 Coverage: 18,665 of 31,901 cards (+36 over D1520's 18,629), 42,457 of 59,871 lines (+63).
+
+## D1526 — assist, read and not offered
+
+Assist (CR 702.132): "Another player can pay any amount of this spell's mana cost." Sixteen legal
+cards print it, eleven with no other unread line. It is a permission for the other players, never
+a duty of the caster, who may always pay the whole cost alone.
+
+The engine does not offer the help: there is no question to another player during a cast. So each
+assist spell is paid as if every other player declined, which they may. That is a stated limit,
+not a different card, and the line is read the way the deck-construction keywords are (D670): on
+the permanent path in `compile.ts`, and on the spell path beside devoid and changeling. If a table
+wants assist, it is a question added to the cast, and the cards need no change.
+
+Read whole now: Bloodborn Scoundrels, Bring Down, Charging Binox, Game Plan, Huddle Up, Lava-Field
+Overlord, Magma Hellion, Out of Bounds, Play of the Game, Skystreamer, Spellweaver Duo. Compared
+before and after on the 16 legal cards that print it: 11 gained, none lost.
+
+**Tests.** 2 engine tests: a creature and an instant with assist read whole; the creature is cast
+with its caster's four lands, and no land of the other player's is touched.
+
+**Faults injected by hand,** each caught and restored: the permanent reading dropped; the spell
+reading dropped.
+
+The scripts, compile, pin, automation, playout and mana tests: 7642 of 7642 pass. Test typecheck clean.
+
+Coverage: measured once for D1526 to D1530, one commit, under the D1530 entry.
+
+## D1527 — "return ~ from your graveyard to the battlefield attached to that creature"
+
+The Dragon Breath cycle (Dragon Breath, Dragon Fangs, Dragon Scales, Dragon Shadow, Dragon Wings):
+"When a creature with mana value 6 or greater enters, you may return ~ from your graveyard to the
+battlefield attached to that creature." The trigger already worked from the graveyard (D632), and
+"return ~ from your graveyard to the battlefield" read (D626). Attached to a named creature did not.
+
+`putAuraOntoBattlefieldAttached` puts an Aura card onto the battlefield attached to a given
+permanent, and installs what it grants, as D1430's mass return does for an engine-chosen host.
+Nothing happens if that permanent is gone, or the Aura could not legally enchant it (CR 303.4g),
+and the card stays in the graveyard. The graveyard return reader takes the "attached to that
+creature" ending, with the event's creature as the host.
+
+Read whole now: the five Dragon cards and Smoke Shroud ("Whenever a Ninja you control enters, …").
+Compared before and after on the 18 legal cards that print "from your graveyard to the battlefield
+attached to": 6 gained, none lost.
+
+**Tests.** 3 engine tests:
+- the Aura reads whole;
+- a mana value 6 creature entering brings it back attached, with the haste it grants;
+- a mana value 2 creature does not trigger it, and it stays in the graveyard.
+
+**Faults injected by hand,** each caught and restored: the grant not installed; the Aura not
+attached.
+
+The scripts, compile, pin, automation, playout and mana tests: 7642 of 7642 pass. Test typecheck clean.
+
+Coverage: measured once for D1526 to D1530, one commit, under the D1530 entry.
+
+## D1528 — "At the beginning of the end step, if no creatures are on the battlefield, sacrifice ~"
+
+Pestilence: "At the beginning of the end step, if no creatures are on the battlefield, sacrifice
+Pestilence." The whole-line reader for "At the beginning of the end step, sacrifice ~" (D364,
+D514) owns that shape, because the sacrifice and the bot's end-of-turn flag go together. It did not
+take an intervening if, and it keeps the generic readers away from a bare "sacrifice ~". So the
+line refused, and so did the same line with "each end step", which read.
+
+"The end step" is every player's end step, which is "each end step". The conditional form is now
+read as that line, by the trigger and intervening-if readers that already read it. The bot's
+`leavesAtEndOfTurn` is not set: whether the permanent leaves depends on the board.
+
+Read whole now: Call to the Grave, Glimmervoid, Mark of the Oni, Pestilence, Pyrohemia,
+Stenchskipper, Thran Quarry. Compared before and after on the 22 legal cards that print "At the
+beginning of the end step, if": 7 gained, none lost.
+
+**Tests.** 3 engine tests:
+- the line reads whole;
+- with no creatures at the end step the enchantment is sacrificed, and with a creature on either
+  side it stays;
+- it checks on the opponent's end step too.
+
+**Faults injected by hand,** each caught and restored:
+1. "the end step" read as "your end step";
+2. the condition dropped.
+
+The scripts, compile, pin, automation, playout and mana tests: 7642 of 7642 pass. Test typecheck clean.
+
+Coverage: measured once for D1526 to D1530, one commit, under the D1530 entry.
+
+## D1529 — rulings across D1521 to D1528, and changeling on a Kindred card in hand
+
+Four interactions played through. Three held. One found a gap, fixed here.
+
+- **Learning from an empty library** (CR 704.5b). Learn's rummage discards, then draws from an
+  empty library, and the player loses as the state-based actions are next checked.
+- **A manifested card turned face up** (CR 701.40b). A creature card manifested by manifest dread
+  can be turned face up for its mana cost ({1}{G} for a Bear), and a manifested land cannot.
+- **Pestilence kills the last creatures and then goes.** Its own damage clears the board, and at
+  the end step it finds no creature and is sacrificed.
+- **A Kindred changeling spell and a Goblin cost reduction. Fixed.** "Goblin spells you cast cost
+  {1} less" did not reduce a Kindred changeling instant. D1523 made the *live* type line every
+  creature type, but a spell's cost is asked of the card in hand, through `cardHasSubtype`. That
+  function counted changeling only on a creature card. It now counts it on a Kindred card too, the
+  only other kind of card that can have creature types (CR 205.3d), so the instant costs one Swamp.
+
+**Tests.** 4 engine tests, one for each.
+
+**A fault injected by hand,** caught and restored: `cardHasSubtype` back to creature cards only.
+
+The scripts, compile, pin, automation, playout and mana tests: 7642 of 7642 pass. Test typecheck clean.
+
+Coverage: measured once for D1526 to D1530, one commit, under the D1530 entry.
+
+## D1530 — "When you cast your next instant or sorcery spell this turn, copy that spell"
+
+Doublecast, Galvanic Iteration, Teach by Example, Dual Strike ("… with mana value 4 or less …"), the
+-2 of Chandra, the Firebrand and of Ral, Storm Conduit, and Twinferno's first mode.
+
+**The rule** (CR 603.7): a delayed triggered ability, made by the resolution, that triggers on its
+controller's next cast of the kind this turn. `DelayedTrigger.onNextCast` holds the kind and the
+cap.
+- Fired by `raise` on the cast, once, and then gone. The spell it saw goes to the ability as
+  `answering`. A copy is not cast (CR 707.10), so it does not fire the watch.
+- Only the controller's own spells, and only this turn: the watch is dropped at the next turn's
+  first step unfired. It never fires at its `step`, which is a placeholder, as a death watch's is.
+- A spell of another kind (a creature spell, or one over the cap) leaves the watch waiting.
+- The copy is the engine's own ability (`copy-spell`), a triggered ability on the stack above the
+  spell, which can be answered. It asks the same "point the copy somewhere else?" question as the
+  cast-trigger copiers (D755).
+
+A spell line beginning "When" was taken as a triggered ability of the card. "When you cast your
+next …" is now left to the resolution.
+
+**Not read:** Howl of the Horde's raid line ("copy that spell an additional time"); Najal's "you may
+pay {2}. If you do, when you cast …"; Storm King's Thunder's "X times"; Thunderclap Drake's count;
+Narset Transcendent's rebound grant.
+
+Read whole now: Doublecast, Dual Strike, Galvanic Iteration, Ral, Storm Conduit, Teach by Example,
+Twinferno. Compared before and after on the 243 legal cards that print "when you cast your next" or
+"you may choose new targets for the copy": 6 gained, none lost. Chandra, the Firebrand's -2 reads
+now, but its -6 does not.
+
+**Tests.** 7 engine tests:
+- The fixtures read whole.
+- The next instant is copied, once: 6 damage, then 3.
+- A creature spell does not use it up, and the copy is a triggered ability on the stack.
+- The opponent's spell is not copied, and the watch waits.
+- Gone at the next turn.
+- Still there in the end step, and an instant cast then is copied.
+- With mana value 4 or less: the 5 is not copied and the watch waits; the next is.
+
+**Faults injected by hand:** 7, all caught, each restored from a snapshot.
+- The watch not removed when it fires.
+- Any player's spell fires it.
+- Any kind of spell fires it.
+- The mana value cap ignored.
+- The watch kept past the turn.
+- The copy not made (4 tests).
+- The watch fired at its placeholder end step. Missed at first; the end-step test was added for it.
+
+The scripts, compile, pin, automation, playout and mana tests: 7642 of 7642 pass. Test typecheck clean.
+
+Coverage: 18,695 of 31,901 cards (+30 over D1525's 18,665), 42,496 of 59,871 lines (+39).
