@@ -3596,6 +3596,13 @@ export type CastLimit =
   /** "Players can't cast spells from graveyards [or libraries]" (D1241): Grafdigger's Cage, Kunoros. */
   | 'no-graveyard-casts' | 'no-library-casts';
 
+/** One option of a choice of additional costs (D1717): see `CardScript.additionalCost`'s `either`. */
+export type EitherCostOption =
+  | Extract<NonNullable<CardScript['additionalCost']>, { readonly sacrifice: unknown }>
+  | { readonly discard: true }
+  | { readonly life: number }
+  | { readonly mana: string };
+
 export interface CardScript {
   /** Matched case-insensitively against the card's printed name. */
   readonly name: string;
@@ -4619,6 +4626,13 @@ export interface CardScript {
      * exiled, offered only while `CardInstance.discardedTurn` is this turn.
      */
     readonly mayhem?: true;
+    /**
+     * Disturb (D1715, CR 702.146): "Disturb {4}{W}{W} (You may cast this card from your graveyard
+     * transformed for its disturb cost.)" Escape's shape with no cards exiled, cast as the card's
+     * back face (CR 702.146a), which is also what enters the battlefield. The back face prints
+     * "If ~ would be put into a graveyard from anywhere, exile it instead" itself.
+     */
+    readonly disturb?: true;
   };
   /**
    * Delve: each card you exile from your graveyard while casting this pays for {1} (CR 702.112).
@@ -5216,7 +5230,16 @@ export interface CardScript {
      * the engine chooses the cards with `graveyardCostPlan`, never the spell itself, and a spell
      * whose graveyard holds too few is not offered (CR 601.2h).
      */
-    | { readonly exileFromGraveyard: NonNullable<AbilityCost['exileFromGraveyard']> };
+    | { readonly exileFromGraveyard: NonNullable<AbilityCost['exileFromGraveyard']> }
+    /**
+     * A choice of additional costs (D1717, CR 601.2f): "As an additional cost to cast this spell,
+     * sacrifice a creature or pay {3}" (Bayou Groff), "discard a card or pay 3 life" (Bitter
+     * Triumph), "sacrifice a creature, discard a card, or pay 4 life" (Dusk Mangler). The caster
+     * picks one as the spell is cast: each option is offered as its own play, carrying
+     * `LegalPlay.costOption`, and the cast names it in `AutoCastAction.costOption`. Each option is
+     * one of the shapes above, or mana paid on top of the spell's cost.
+     */
+    | { readonly either: readonly EitherCostOption[] };
   /**
    * Which X to open on, for a spell whose best X is not its largest (D579).
    *

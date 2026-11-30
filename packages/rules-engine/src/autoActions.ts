@@ -214,7 +214,23 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
   }
   const face = action.half === undefined ? undefined : faces?.cards[action.half];
   const faceKey = face === undefined ? undefined : defKeyFor(face);
-  const def = face ?? printedDef;
+  const printedHere = face ?? printedDef;
+  /*
+    A choice of additional costs (D1717): the option named is the whole additional cost, and an
+    option paid in mana is added to the card's cost, as the offer priced it. Named when there is a
+    choice and only then.
+  */
+  const askedCost = scriptForCard(printedHere)?.additionalCost;
+  const either = askedCost !== undefined && 'either' in askedCost ? askedCost.either : undefined;
+  if (either === undefined ? action.costOption !== undefined
+    : action.costOption === undefined || !Number.isInteger(action.costOption) || either[action.costOption] === undefined) {
+    throw new EngineError('RULE_NOT_APPLICABLE', either === undefined
+      ? `${printedHere?.name ?? 'that spell'} has no choice of additional costs`
+      : `choose which of ${printedHere?.name ?? 'that spell'}'s additional costs to pay`);
+  }
+  const chosenCost = either?.[action.costOption!];
+  const optionMana = chosenCost !== undefined && 'mana' in chosenCost ? chosenCost.mana : '';
+  const def = printedHere === undefined || optionMana === '' ? printedHere : { ...printedHere, manaCost: `${printedHere.manaCost ?? ''}${optionMana}` };
   /*
     The instance as it will be *on the stack*, used for every characteristics question below.
 
@@ -223,11 +239,21 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     few dozen lines down, and the engine must not be able to see a half-cast card in between.
   */
   const casting: CardInstance = faceKey === undefined ? inst : { ...inst, castAs: faceKey };
-  const script = scriptForCard(def);
+  const printedScript = scriptForCard(printedHere);
+  const script: CardScript | undefined = chosenCost === undefined || printedScript === undefined ? printedScript
+    : 'mana' in chosenCost ? (({ additionalCost: _paidInMana, ...rest }) => rest)(printedScript)
+    : { ...printedScript, additionalCost: chosenCost };
   const flashback = action.flashback === true;
   const escape = action.escape === true;
   // Its escape (D1235): its own or an Underworld Breach's, read while it is still in the graveyard.
   const escaping = escape ? escapeOf(state, inst.id) : undefined;
+  // Disturb (D1715): cast transformed, so as the back face, and never as the front.
+  if (escaping?.disturb === true && (action.half !== 0 || faces?.kind !== 'transform')) {
+    throw new EngineError('RULE_NOT_APPLICABLE', `${printedDef?.name ?? 'that card'} is cast with disturb as its back face`);
+  }
+  if (!escape && action.half !== undefined && faces?.kind === 'transform') {
+    throw new EngineError('RULE_NOT_APPLICABLE', `${printedDef?.name ?? 'a transforming card'} is cast as its front face`);
+  }
   // Retrace (D599): from the graveyard, for the printed cost and a land card discarded.
   const retrace = action.retrace === true;
   // Under a permanent's permission (D1287): see `yardPermission`.
@@ -1421,7 +1447,7 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     like a misprint until the stack says where the other six mana went.
   */
   // Mayhem (D1480) is escape's machinery under its own name, and exiles nothing.
-  const escapedText = !escape ? '' : escaping?.mayhem === true ? ' (mayhem)' : ` (escaped, ${escaping?.exile ?? 0} cards)`;
+  const escapedText = !escape ? '' : escaping?.mayhem === true ? ' (mayhem)' : escaping?.disturb === true ? ' (disturbed)' : ` (escaped, ${escaping?.exile ?? 0} cards)`;
   const delveText = delved.length > 0 ? ` (delved ${delved.length})` : '';
   // And foretell, for the fourth time and the same reason: a spell coming out of exile for a
   // cheaper cost is a spell the player deciding whether to answer it should be able to read as one.

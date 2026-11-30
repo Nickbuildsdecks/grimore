@@ -466,6 +466,8 @@ function playAction(
     modal double-faced card is a land you *play* rather than a spell you cast (CR 712).
   */
   const withHalf = play.half === undefined ? {} : { half: play.half }
+  // And which of a choice of additional costs (D1717): sent without it, the cast is refused.
+  const withCostOption = play.costOption === undefined ? {} : { costOption: play.costOption }
   // A shock land's choice was made by choosing the row (D587): the paying row says so, and a
   // play without it enters tapped — the engine never pays life a client did not ask it to.
   const withLife = play.payLife === true ? { payLife: true } : {}
@@ -595,7 +597,7 @@ function playAction(
     return {
       type: "auto:cast", card: play.card,
       ...withModes, ...withX, ...withReplicate, ...withCostFlags, ...withYardBy, ...withSpliced,
-      ...withHalf, ...withDivision,
+      ...withHalf, ...withCostOption, ...withDivision,
       ...withSacrifice, ...withDiscarded, ...withTargets,
     }
   }

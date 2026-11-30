@@ -4650,9 +4650,18 @@ function replaceZoneChange(
       replaced.add(id);
       continue;
     }
+    /*
+      The card's own rules as the face it was (D1715): a disturbed Spirit is its front face again in
+      the graveyard, and its "exile it instead" is printed on the back. See `GameState.graveyardFaces`.
+    */
+    const wasFace = on === 'to-graveyard' || on === 'dies' ? next.graveyardFaces?.[id] : undefined;
+    const ownRules = [
+      ...(scriptOf(next, id)?.replaces ?? []),
+      ...(wasFace === undefined ? [] : scriptForCard(next.cardDefs[wasFace])?.replaces ?? []),
+    ];
     for (const source of candidates) {
       if (!source.own && next.instances[source.id]?.zone !== 'battlefield') continue;
-      for (const rule of scriptOf(next, source.id)?.replaces ?? []) {
+      for (const rule of source.own ? ownRules : scriptOf(next, source.id)?.replaces ?? []) {
         if (rule.on !== on) continue;
         const ctx = {
           state: next, subject: id, source: source.id, controller: source.controller,
@@ -5073,7 +5082,7 @@ function settle(state: GameState, before: GameState): GameState {
     next = {
       ...next,
       reflexive: [],
-      died: [], left: [], entered: [], dealtCombatDamage: [], drew: [], toGraveyard: [], exiled: [],
+      died: [], left: [], entered: [], dealtCombatDamage: [], drew: [], toGraveyard: [], exiled: [], graveyardFaces: undefined,
       copied: [], transformed: [], phased: [], detached: {}, damageDealt: [], cycled: [], sacrificed: [], countersPut: [], leftGraveyard: [],
       explored: [], classLevelsGained: [],
       // Drained here with the rest, and *after* the replacement passes above have read it: a
@@ -7560,6 +7569,14 @@ function resolveObject(
       const roomFaces = next.cardDefs[inst.defKey]?.faces;
       const castDoor = roomFaces?.kind === 'split' && inst.castAs !== undefined
         ? roomFaces.cards.findIndex((face) => defKeyFor(face) === inst.castAs) : -1;
+      /*
+        A transforming card cast as its back face (D1715, disturb) enters as that face (CR 712.14):
+        `defKey` points at it and `printedDefKey` keeps the card, as a transformed permanent's do,
+        so it is the front face again wherever it goes next.
+      */
+      if (roomFaces?.kind === 'transform' && inst.castAs !== undefined && roomFaces.cards.some((face) => defKeyFor(face) === inst.castAs)) {
+        next = withInstance(next, inst.id, { defKey: inst.castAs, printedDefKey: inst.defKey });
+      }
       next = relocate(next, requireInstance(next, inst.id), 'battlefield', object.controller, 'bottom');
       if (castDoor >= 0 && roomFaces!.cards.some((face) => /\bRoom\b/.test(face.typeLine))) {
         next = withInstance(next, inst.id, { doors: roomFaces!.cards.map((_face, i) => i === castDoor) });

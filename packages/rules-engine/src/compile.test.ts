@@ -4810,9 +4810,11 @@ describe('compileCard, against the cards a person wrote by hand', () => {
       // A capitalised word that is not a creature type is not read as one.
       ['sacrifice a Treasure'],
       ['sacrifice a Zzyzx'],
-      // A choice between two costs, and an optional one.
-      ['sacrifice a creature or pay {3}{B}'],
-      ['discard a card or pay 3 life'],
+      // A choice between two costs where one option is not a shape of its own, and an optional one.
+      // ("Sacrifice a creature or pay {3}{B}" and "discard a card or pay 3 life" read since D1717:
+      // a choice of costs, every option of which reads alone.)
+      ['sacrifice a creature or enchantment or pay {2}'],
+      ['blight 1 or pay {3}'],
       ['you may sacrifice an artifact'],
       // Nothing at all. ("Pay X life", D579's lifeX, reads since D753.)
       ['pay 0 life'],

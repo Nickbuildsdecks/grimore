@@ -67683,6 +67683,207 @@ describe('the extirpations: every card of that name from graveyard, hand and lib
   });
 });
 
+describe('disturb: cast from the graveyard transformed, and exiled on the way back (D1715)', () => {
+  const DFC = (name: string, cost: string, disturb: string, back: { name: string; type: string; text: string; pt?: [string, string] }) => ({
+    name, type_line: 'Creature — Human Peasant', oracle_text: `Disturb ${disturb} (You may cast this card from your graveyard transformed for its disturb cost.)`,
+    mana_cost: cost, cmc: 1, colors: ['W'], layout: 'transform', power: '1', toughness: '1',
+    card_faces: [
+      { name, type_line: 'Creature — Human Peasant', oracle_text: `Disturb ${disturb} (You may cast this card from your graveyard transformed for its disturb cost.)`, mana_cost: cost, colors: ['W'], power: '1', toughness: '1' },
+      { name: back.name, type_line: back.type, oracle_text: back.text, mana_cost: '', colors: ['W'], power: back.pt?.[0] ?? null, toughness: back.pt?.[1] ?? null },
+    ],
+  });
+  const BEGGAR = DFC('Test Beggar', '{W}', '{1}{W}', {
+    name: 'Test Soul', type: 'Creature — Spirit', pt: ['4', '4'],
+    text: 'Flying\nIf Test Soul would be put into a graveyard from anywhere, exile it instead.',
+  });
+  const INFANTRY = DFC('Test Infantry', '{W}', '{1}{W}', {
+    name: 'Test Armaments', type: 'Enchantment — Aura',
+    text: 'Enchant creature\nEnchanted creature gets +2/+2.\nIf Test Armaments would be put into a graveyard from anywhere, exile it instead.',
+  });
+  const MURDER = { name: 'Test Murder', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: 'Destroy target creature.' };
+  const ROWS = [BEGGAR, INFANTRY, MURDER];
+  const deck = customDeck({ id: 'd1715', name: 'Disturb', entries: [{ name: 'Test Beggar', count: 4 }, { name: 'Test Infantry', count: 4 }, { name: 'Test Murder', count: 4 }, { name: 'Grizzly Bears', count: 4 }, { name: 'Plains', count: 44 }], data: ROWS as never[] });
+  const table = (graveyard: string[], hand: string[] = []) => advanceTo(arena({
+    decks: { 0: 'd1715', 1: 'd1715' }, deckSpecs: { d1715: deck.deck },
+    hands: { 0: [...hand, 'Test Murder'] }, graveyard: { 0: graveyard },
+    battlefield: { 0: ['Plains', 'Plains', 'Grizzly Bears'] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const plays = (s: GameState, card: string) => legalActions(s, 0).plays.filter((p) => p.card === card && p.kind === 'cast');
+  const resolve = (s: GameState) => drain(passBoth(s), 20);
+  const murder = (s: GameState, target: string) => resolve(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Murder'), targets: [{ kind: 'card', id: target }] } as Action));
+
+  it('reads both whole, as transforming cards with disturb', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const row of [BEGGAR, INFANTRY]) {
+      const read = compileCard(row as never);
+      expect(read, row.name).toMatchObject({ ok: true, unread: [] });
+      expect(read.ok && read.def.faces?.kind, row.name).toBe('transform');
+    }
+  });
+
+  it('offered from the graveyard as the back face only; from the hand as the front only', () => {
+    const s = table(['Test Beggar'], ['Test Beggar']);
+    const yard = find(s, 0, 'graveyard', 'Test Beggar');
+    expect(plays(s, yard).map((p) => [p.half, p.escape])).toEqual([[0, true]]);
+    const hand = find(s, 0, 'hand', 'Test Beggar');
+    expect(plays(s, hand).map((p) => p.half ?? null)).toEqual([null]);
+    expect(refusal(s, { type: 'auto:cast', by: 0, card: yard, escape: true } as Action)).not.toBeNull();
+    expect(refusal(s, { type: 'auto:cast', by: 0, card: hand, half: 0 } as Action)).not.toBeNull();
+  });
+
+  it('enters as the back face, a 4/4 flier; destroyed, it is exiled and the front face again', () => {
+    let s = table(['Test Beggar']);
+    const card = find(s, 0, 'graveyard', 'Test Beggar');
+    s = resolve(apply(s, { type: 'auto:cast', by: 0, card, escape: true, half: 0, targets: [] } as Action));
+    const ch = characteristicsOf(s, s.instances[card]!);
+    expect([s.instances[card]!.zone, ch.name, ch.power, ch.keywords.has('flying' as never)]).toEqual(['battlefield', 'Test Soul', 4, true]);
+    s = murder(s, card);
+    expect(s.instances[card]!.zone).toBe('exile');
+    expect(nameOf(s, card)).toBe('Test Beggar');
+  });
+
+  it('the front face cast from the hand dies to the graveyard as usual', () => {
+    let s = table([], ['Test Beggar']);
+    const card = find(s, 0, 'hand', 'Test Beggar');
+    s = resolve(apply(s, { type: 'auto:cast', by: 0, card, targets: [] } as Action));
+    expect(nameOf(s, card)).toBe('Test Beggar');
+    s = murder(s, card);
+    expect(s.instances[card]!.zone).toBe('graveyard');
+  });
+
+  it('an Aura back face: it enchants the Bears, and is exiled when the Bears die', () => {
+    let s = table(['Test Infantry']);
+    const card = find(s, 0, 'graveyard', 'Test Infantry');
+    const bears = find(s, 0, 'battlefield', 'Grizzly Bears');
+    s = resolve(apply(s, { type: 'auto:cast', by: 0, card, escape: true, half: 0, targets: [{ kind: 'card', id: bears }] } as Action));
+    expect([s.instances[card]!.attachedTo, characteristicsOf(s, s.instances[bears]!).power]).toEqual([bears, 4]);
+    s = murder(s, bears);
+    expect(s.instances[card]!.zone).toBe('exile');
+  });
+
+  it('an Aura back face whose target is gone as it resolves: to the graveyard, so exiled instead', () => {
+    let s = table(['Test Infantry']);
+    const card = find(s, 0, 'graveyard', 'Test Infantry');
+    const bears = find(s, 0, 'battlefield', 'Grizzly Bears');
+    s = apply(s, { type: 'auto:cast', by: 0, card, escape: true, half: 0, targets: [{ kind: 'card', id: bears }] } as Action);
+    s = murder(s, bears);
+    expect([s.instances[bears]!.zone, s.instances[card]!.zone]).toEqual(['graveyard', 'exile']);
+  });
+});
+
+describe('"Each creature you control has ward {1}" and ward on artifacts and permanents (D1716)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', ...extra,
+  });
+  const CHAPLAIN = R('Test Chaplain', 'Creature — Spirit Cleric', 'Each creature you control has ward {1}.', { power: '1', toughness: '1' });
+  const GUARDIAN = R('Test Guardian', 'Artifact Creature — Golem', 'Other artifacts you control have ward {2}.', { power: '1', toughness: '1' });
+  const RELIC = R('Test Relic', 'Artifact', '');
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const DOOM = R('Test Doom', 'Instant', 'Destroy target creature.');
+  const SHATTER = R('Test Shatter', 'Instant', 'Destroy target artifact.');
+  const ROWS = [CHAPLAIN, GUARDIAN, RELIC, BEAR, DOOM, SHATTER];
+  const deck = customDeck({ id: 'd1716', name: 'Ward', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 42 }], data: ROWS as never[] });
+  const table = (mine: string[], spell: string) => advanceTo(arena({
+    decks: { 0: 'd1716', 1: 'd1716' }, deckSpecs: { d1716: deck.deck },
+    hands: { 1: [spell] }, battlefield: { 0: mine, 1: ['Forest', 'Forest'] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  // The opponent aims the spell; returns the state with ward's trigger resolved, if it triggered.
+  const aim = (s0: GameState, spell: string, target: string) => {
+    let s = apply(s0, { type: 'auto:pass', by: 0 });
+    s = apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', spell), targets: [{ kind: 'card', id: target }] });
+    return drain(passBoth(s));
+  };
+  const decline = (s: GameState) => drain(passBoth(drain(apply(s, { type: 'auto:pay', by: 1, pay: false }))));
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [CHAPLAIN, GUARDIAN]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('each creature its controller has asks {1}; declined, the removal is countered', () => {
+    const s0 = table(['Test Chaplain', 'Test Bear'], 'Test Doom');
+    const bear = find(s0, 0, 'battlefield', 'Test Bear');
+    const s = aim(s0, 'Test Doom', bear);
+    expect([s.pendingPayment?.seat, s.pendingPayment?.cost]).toEqual([1, '{1}']);
+    expect(decline(s).instances[bear]!.zone).toBe('battlefield');
+  });
+
+  it('another artifact asks {2}; the Guardian itself asks nothing and is destroyed', () => {
+    const s0 = table(['Test Guardian', 'Test Relic'], 'Test Shatter');
+    const relic = find(s0, 0, 'battlefield', 'Test Relic');
+    const s = aim(s0, 'Test Shatter', relic);
+    expect([s.pendingPayment?.seat, s.pendingPayment?.cost]).toEqual([1, '{2}']);
+    expect(decline(s).instances[relic]!.zone).toBe('battlefield');
+    const guardian = find(s0, 0, 'battlefield', 'Test Guardian');
+    const t = aim(s0, 'Test Shatter', guardian);
+    expect(t.pendingPayment ?? null).toBeNull();
+    expect(t.instances[guardian]!.zone).toBe('graveyard');
+  });
+});
+
+describe('a choice of additional costs: "sacrifice a creature or pay {3}" (D1717)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra,
+  });
+  const SHARDS = R('Test Shards', 'Sorcery', 'As an additional cost to cast this spell, sacrifice a creature or discard a card.\nDestroy target creature.');
+  const GROFF = R('Test Groff', 'Creature — Plant Hound', 'As an additional cost to cast this spell, sacrifice a creature or pay {3}.', { power: '5', toughness: '4' });
+  const TRIUMPH = R('Test Triumph', 'Instant', 'As an additional cost to cast this spell, discard a card or pay 3 life.\nDestroy target creature.');
+  const PLAIN = R('Test Plain', 'Sorcery', 'Draw a card.');
+  const ROWS = [SHARDS, GROFF, TRIUMPH, PLAIN];
+  const deck = customDeck({ id: 'd1717', name: 'Either', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Grizzly Bears', count: 6 }, { name: 'Swamp', count: 45 }], data: ROWS as never[] });
+  const table = (hand: string[], mine: string[], theirs: string[] = ['Grizzly Bears']) => advanceTo(arena({
+    decks: { 0: 'd1717', 1: 'd1717' }, deckSpecs: { d1717: deck.deck },
+    hands: { 0: hand }, battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const plays = (s: GameState, name: string) => legalActions(s, 0).plays.filter((p) => p.kind === 'cast' && p.card === find(s, 0, 'hand', name));
+  const cast = (s: GameState, name: string, extra: Record<string, unknown>) =>
+    drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), ...extra } as Action)), 20);
+  const tapped = (s: GameState) => ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Swamp' && s.instances[id]!.tapped).length;
+
+  it('reads all three whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('each option is a play of its own; a sacrifice or a discard, and the one chosen is paid', () => {
+    const s0 = table(['Test Shards', 'Swamp'], ['Grizzly Bears']);
+    const offered = plays(s0, 'Test Shards');
+    expect(offered.map((p) => [p.costOption, p.sacrificeOptions.length > 0, (p.discardOptions ?? []).length > 0])).toEqual([[0, true, false], [1, false, true]]);
+    const theirs = find(s0, 1, 'battlefield', 'Grizzly Bears');
+    const mine = find(s0, 0, 'battlefield', 'Grizzly Bears');
+    const swamp = find(s0, 0, 'hand', 'Swamp');
+    const discarded = cast(s0, 'Test Shards', { costOption: 1, discarded: swamp, targets: [{ kind: 'card', id: theirs }] });
+    expect([discarded.instances[swamp]!.zone, discarded.instances[mine]!.zone, discarded.instances[theirs]!.zone]).toEqual(['graveyard', 'battlefield', 'graveyard']);
+    const sacrificed = cast(s0, 'Test Shards', { costOption: 0, sacrifice: mine, targets: [{ kind: 'card', id: theirs }] });
+    expect([sacrificed.instances[swamp]!.zone, sacrificed.instances[mine]!.zone, sacrificed.instances[theirs]!.zone]).toEqual(['hand', 'graveyard', 'graveyard']);
+  });
+
+  it('the mana option is added to the cost: offered with three lands, not with two, and paid', () => {
+    const three = table(['Test Groff'], ['Swamp', 'Swamp', 'Swamp']);
+    expect(plays(three, 'Test Groff').map((p) => [p.costOption, p.manaCost])).toEqual([[1, '{0}{3}']]);
+    const s = cast(three, 'Test Groff', { costOption: 1 });
+    expect([s.instances[find(three, 0, 'hand', 'Test Groff')]!.zone, tapped(s)]).toEqual(['battlefield', 3]);
+    expect(plays(table(['Test Groff'], ['Swamp', 'Swamp']), 'Test Groff')).toEqual([]);
+  });
+
+  it('pay 3 life: the life is paid', () => {
+    const s0 = table(['Test Triumph'], []);
+    const theirs = find(s0, 1, 'battlefield', 'Grizzly Bears');
+    const before = life(s0, 0);
+    const s = cast(s0, 'Test Triumph', { costOption: 1, targets: [{ kind: 'card', id: theirs }] });
+    expect([life(s, 0), s.instances[theirs]!.zone]).toEqual([before - 3, 'graveyard']);
+  });
+
+  it('a cast must name its option, and only a card with a choice takes one', () => {
+    const s0 = table(['Test Triumph', 'Test Plain'], ['Swamp', 'Swamp']);
+    const theirs = find(s0, 1, 'battlefield', 'Grizzly Bears');
+    expect(refusal(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Triumph'), targets: [{ kind: 'card', id: theirs }] } as Action)).not.toBeNull();
+    expect(refusal(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Triumph'), costOption: 2, targets: [{ kind: 'card', id: theirs }] } as Action)).not.toBeNull();
+    expect(refusal(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Plain'), costOption: 0 } as Action)).not.toBeNull();
+    expect(refusal(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Plain') } as Action)).toBeNull();
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

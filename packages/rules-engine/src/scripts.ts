@@ -57,7 +57,7 @@ import type {
   CountersDecisionSpec, DecisionSpec, DecisionSpecOf, ModalDef, ModeDef, NumberDecisionSpec, TargetDecisionSpec,
   SpendRestriction, TargetSpec, TriggerDef,
 } from './scriptTypes.js';
-import { isCardsDecision, targetCount } from './scriptTypes.js';
+import { isCardsDecision, targetCount, type EitherCostOption } from './scriptTypes.js';
 // The compiler's shared `ReadEffect` stores an effect under one name for both the trigger path and
 // the spell path, so it needs the function type both fields have.
 import type { EffectFn, TokenCopyProfile } from './effects.js';
@@ -12603,7 +12603,7 @@ export function keywordScriptFor(line: string, name: string): Partial<CardScript
     }
   }
   const alternative =
-    /^(flashback|harmonize|mayhem|web-slinging|sneak|splice onto arcane|splice onto instant or sorcery|madness|miracle|foretell|spectacle|surge|prowl|freerunning|buyback|dash|ninjutsu|commander ninjutsu)\s+((?:\{[^}]*\})+)$/i
+    /^(flashback|harmonize|mayhem|disturb|web-slinging|sneak|splice onto arcane|splice onto instant or sorcery|madness|miracle|foretell|spectacle|surge|prowl|freerunning|buyback|dash|ninjutsu|commander ninjutsu)\s+((?:\{[^}]*\})+)$/i
       .exec(text);
   if (alternative !== null) {
     const mana = alternative[2]!;
@@ -12613,6 +12613,8 @@ export function keywordScriptFor(line: string, name: string): Partial<CardScript
       case 'harmonize': return { flashback: { cost: mana, harmonize: true } };
       // Escape for a card discarded this turn, with no cards exiled and the card not exiled after (D1480).
       case 'mayhem': return { escape: { cost: mana, exile: 0, mayhem: true } };
+      // Disturb (D1715, CR 702.146): escape's machinery again, cast as the back face. See `escape.disturb`.
+      case 'disturb': return { escape: { cost: mana, exile: 0, disturb: true } };
       // An alternative cost with a tapped creature returned to hand (D1481). See `altCost.returns`.
       case 'web-slinging': return { altCost: { mana, returns: { count: 1, kind: 'creature', tapped: true } } };
       // And sneak (D1482): an unblocked attacker returned, in the declare blockers step. See `altCost.sneak`.
@@ -44741,9 +44743,17 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
     Keywords any permanent can have, on the scopes of the same names.
   */
   // And enchantments, and "other" artifacts and enchantments (D819): Sterling Grove.
-  const permanentsHave = /^(other )?(permanents|artifacts|lands|enchantments) you control have ([a-z ,]+?)\.?$/i.exec(plain(line).trim());
+  const permanentsHave = /^(other )?(permanents|artifacts|lands|enchantments) you control have ([a-z ,]+?|(?:[a-z ,]+?,? and )?ward \{\d+\})\.?$/i.exec(plain(line).trim());
   if (permanentsHave !== null) {
-    const keywords = grantedKeywords(permanentsHave[3]!);
+    /*
+      And ward (D1716): "Other artifacts you control have ward {2}" (Bronze Guardian), "Permanents
+      you control have ward {2}" (Wondrous Crucible), at the end of a keyword list or alone. Ward is
+      a trigger (CR 702.21a), handed to each permanent in scope as a quoted ward is to creatures.
+    */
+    const warded = /^(?:(.+?),? and )?ward (\{\d+\})$/i.exec(permanentsHave[3]!);
+    const wardTriggers = warded === null ? null : grantedTriggerFrom(`Ward ${warded[2]}`, name, true);
+    if (warded !== null && wardTriggers === null) return null;
+    const keywords = warded === null ? grantedKeywords(permanentsHave[3]!) : warded[1] === undefined ? [] : grantedKeywords(warded[1]);
     const kind = permanentsHave[2]!.toLowerCase();
     const other = permanentsHave[1] !== undefined;
     // "Artifacts you control have hexproof" (D806, Padeem) and "Lands you control have
@@ -44752,8 +44762,11 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
       : kind === 'enchantments' ? (other ? 'other-enchantments-you-control' as const : 'enchantments-you-control' as const)
       : kind === 'artifacts' ? (other ? 'other-artifacts-you-control' as const : 'artifacts-you-control' as const)
       : other ? null : 'controller-lands' as const;
-    if (scope !== null && keywords !== null && keywords.length > 0 && keywords.every((word) => word === 'indestructible' || word === 'hexproof' || word === 'shroud')) {
-      return { statics: [{ scope, effect: { keywords } }] };
+    if (scope !== null && keywords !== null && (keywords.length > 0 || wardTriggers !== null) && keywords.every((word) => word === 'indestructible' || word === 'hexproof' || word === 'shroud')) {
+      return {
+        statics: [{ scope, effect: { ...(keywords.length > 0 ? { keywords } : {}), ...(wardTriggers === null ? {} : { grants: wardTriggers.map((_, i) => i) }) } }],
+        ...(wardTriggers === null ? {} : { grantedTriggers: wardTriggers }),
+      };
     }
   }
   /*
@@ -44926,7 +44939,17 @@ function singularCreatureType(word: string): string | null {
 const KIND_WORDS = 'white|blue|black|red|green|colorless|multicolored|monocolored|artifact|legendary|land|enchantment|untapped|tapped|nontoken|nonartifact|nonlegendary|snow|enchanted|equipped';
 
 function groupStaticFromLine(line: string, name: string): Partial<CardScript> | null {
-  const text = plain(line).trim().replace(/\.\s*$/, '');
+  /*
+    "Each creature you control has ward {1}" (D1716, Chaplain of Alms), "Each other creature you
+    control gets +1/+1 and has haste": the singular wording of the plural statics below, said the
+    plural way. Only with nothing between "control" and the verb: "Each creature you control with a
+    counter on it has …" is its own shape, read below.
+  */
+  const text = plain(line).trim().replace(/\.\s*$/, '').replace(
+    /^each (other )?creature you control (gets|has) (.+)$/i,
+    (_m, other: string | undefined, verb: string, rest: string) =>
+      `${other === undefined ? 'Creatures' : 'Other creatures'} you control ${verb.toLowerCase() === 'gets' ? 'get' : 'have'} ${rest.replace(/ and has /g, ' and have ').replace(/, has /g, ', have ')}`,
+  );
   /*
     "Creatures you control with +1/+1 counters on them can't be blocked" (D874, Herald of Secret
     Streams), "Each creature you control with a counter on it can't be blocked", and the plain
@@ -45473,6 +45496,28 @@ function additionalCostFromLine(line: string): Partial<CardScript> | null {
   const cost = /^As an additional cost to cast this spell, (.+)$/i
     .exec(plain(line).trim().replace(/\.\s*$/, ''))?.[1];
   if (cost === undefined) return null;
+  /*
+    A choice of costs (D1717): "sacrifice a creature or pay {3}", "discard a card or pay 3 life",
+    "sacrifice a creature, discard a card, or pay 4 life". Split before each verb, so "sacrifice an
+    artifact or creature" stays one option; each option is read as the whole cost would be, or as
+    mana. Every option must read, or the line does not.
+  */
+  const options = cost.split(/,? (?:or )?(?=(?:sacrifice|discard|pay) )/i);
+  if (options.length >= 2) {
+    const either: EitherCostOption[] = [];
+    for (const option of options) {
+      const mana = /^pay ((?:\{[0-9WUBRGC]+\})+)$/i.exec(option);
+      if (mana !== null) {
+        either.push({ mana: mana[1]!.toUpperCase() });
+        continue;
+      }
+      const read = additionalCostFromLine(`As an additional cost to cast this spell, ${option}.`)?.additionalCost;
+      if (read === undefined || !('sacrifice' in read || 'discard' in read || 'life' in read)) return null;
+      if ('sacrifice' in read && (read.sacrificeCount ?? 1) > 1) return null;
+      either.push(read);
+    }
+    return { additionalCost: { either } };
+  }
   // Counted (D1454): "sacrifice three creatures", Dread Return's flashback.
   const counted = /^sacrifice (two|three|four|five) creatures$/i.exec(cost);
   if (counted !== null) {
@@ -47618,6 +47663,23 @@ function lineScriptForWhole(line: string, name: string): Partial<CardScript> | n
           const card = ctx.state.instances[ctx.subject];
           return card === undefined ? ctx.state : shuffleLibrary(putOnTopOfLibrary(ctx.state, ctx.subject), card.owner);
         },
+      }],
+    };
+  }
+  /*
+    "If ~ would be put into a graveyard from anywhere, exile it instead" (D1715): the disturb back
+    faces (Generous Soul, Chapel Shieldgeist, Dennick, Pious Apparition), Spectral Binding's Aura,
+    and the cards that print it on one face. Its own replacement, asked from wherever it went, as
+    the tuck above is: a disturbed Spirit that dies, is countered or is discarded goes to exile.
+  */
+  const selfExile = new RegExp(`^if ${selfRef(name)} would be put into a graveyard from anywhere, exile (?:it|${selfRef(name)}) instead\\.?$`, 'i');
+  if (selfExile.test(plain(line).trim())) {
+    return {
+      replaces: [{
+        on: 'to-graveyard',
+        description: 'exiled instead',
+        applies: (ctx) => ctx.subject === ctx.source,
+        instead: (ctx) => exileCard(ctx.state, ctx.subject),
       }],
     };
   }

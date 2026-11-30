@@ -1150,6 +1150,14 @@ export interface AutomationState {
    */
   readonly toGraveyard: readonly string[];
   /**
+   * The face each card in `toGraveyard` **was** as it went, where that is not the face it is in the
+   * graveyard (D1715): a transformed or disturbed permanent, a spell cast as its back face, a copy.
+   * A card's own "If ~ would be put into a graveyard from anywhere, exile it instead" is printed on
+   * that face (a disturb card's back), and by the time the replacement is asked the card is its
+   * front again. Written by `relocate` beside `toGraveyard` and cleared with it.
+   */
+  readonly graveyardFaces?: Readonly<Record<string, string>>;
+  /**
    * Cards that have reached **exile** since the last settle, with the facts the move destroys.
    * Drained by `settle`.
    *
@@ -2307,6 +2315,12 @@ export interface AutoCastAction {
    * a cast that silently fell back to the printed face would resolve the wrong spell.
    */
   readonly half?: number;
+  /**
+   * Which of a choice of additional costs this cast pays (D1717): an index into the script's
+   * `additionalCost.either`, as `LegalPlay.costOption` offered it. Required when there is a
+   * choice, refused when there is none.
+   */
+  readonly costOption?: number;
 }
 /**
  * Exile a card from your hand face down for {2}, to be cast later (CR 702.143a).

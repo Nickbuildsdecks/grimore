@@ -315,6 +315,8 @@ export interface LegalPlay {
    * table had to change for it — a menu that already shows one card several times shows this.
    */
   readonly half?: number;
+  /** Which of a choice of additional costs this play pays (D1717): see `AutoCastAction.costOption`. */
+  readonly costOption?: number;
   /**
    * On a shock land's play: this row pays the life, and the land enters untapped (D587). The same
    * land is offered again without it, entering tapped. See `CardScript.payLifeToEnterUntapped`.
@@ -2322,6 +2324,11 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
     put the card there is the reason it is castable at all.
   */
   const castable = zones.flatMap((entry) => {
+    // Disturb (D1715, CR 702.146a): from the graveyard, the back face and only the back face.
+    if (entry.escape && escapeOf(state, entry.id)?.disturb === true) {
+      const own = state.cardDefs[state.instances[entry.id]?.defKey ?? '']?.faces;
+      return own?.kind === 'transform' && own.cards[0] !== undefined ? [{ ...entry, half: 0 as number | undefined }] : [];
+    }
     const faces = state.cardDefs[state.instances[entry.id]?.defKey ?? '']?.faces;
     if (faces === undefined || entry.fromAdventure) return [{ ...entry, half: undefined as number | undefined }];
     const halves = faces.cards.map((_face, index) => ({ ...entry, half: index as number | undefined }));
@@ -2329,6 +2336,12 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
     if (faces.kind === 'prepare') return [{ ...entry, half: undefined as number | undefined }];
     // Nor is a flip card's flipped half, or a transforming card's back (D982): only the card is cast.
     if (faces.kind === 'flip') return [{ ...entry, half: undefined as number | undefined }];
+    /*
+      And a transforming card's back face (D1715, CR 712.12): it has no mana cost and is never cast
+      from anywhere but by disturb, above. It fell through to the line below and was offered from
+      the hand, for nothing.
+    */
+    if (faces.kind === 'transform') return [{ ...entry, half: undefined as number | undefined }];
     /*
       And a fuse card's two halves together (D1295, CR 702.102a): only from the hand, and only as a
       plain cast from it. The whole card is the fused spell, with the whole's cost and types.
@@ -2348,7 +2361,20 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
       : [{ ...entry, half: undefined as number | undefined }, ...halves];
   });
 
-  for (const entry of castable) {
+  /*
+    A choice of additional costs (D1717): one entry per option, each a play of its own. The face is
+    the one being offered, so a split card's half asks its own question.
+  */
+  const withCostOptions = (entry: (typeof castable)[number]) => {
+    const card = state.instances[entry.id];
+    const whole = state.cardDefs[card?.defKey ?? ''];
+    const face = entry.half === undefined ? whole : whole?.faces?.cards[entry.half];
+    const asked = scriptForCard(face)?.additionalCost;
+    return asked !== undefined && 'either' in asked
+      ? asked.either.map((_option, costOption) => ({ ...entry, costOption }))
+      : [entry];
+  };
+  for (const entry of castable.flatMap(withCostOptions)) {
     const { id, fromCommand, flashback, escape, foretold, fromAdventure: adventure, impulse, offered, half } = entry;
     const tax = fromCommand ? commanderTaxFor(state, id) : 0;
     const yardBy = 'yardBy' in entry && typeof entry.yardBy === 'string' ? entry.yardBy : undefined;
@@ -2381,9 +2407,23 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
       message are all about the half rather than about the card it is printed on.
     */
     const faceDef = half === undefined ? undefined : state.cardDefs[inst.defKey]?.faces?.cards[half];
-    const def = faceDef ?? state.cardDefs[inst.defKey];
+    const printedHere = faceDef ?? state.cardDefs[inst.defKey];
     const ch = characteristicsOf(state, faceDef === undefined ? inst : { ...inst, castAs: defKeyFor(faceDef) });
-    const script = scriptForCard(def);
+    /*
+      The option of a choice of additional costs this play pays (D1717): the script carries that
+      option as its whole additional cost, so every check below asks about it alone; and an option
+      paid in mana is added to the card's cost here, so every row that prices the card pays it.
+    */
+    const costOption = 'costOption' in entry && typeof entry.costOption === 'number' ? entry.costOption : undefined;
+    const printedScript = scriptForCard(printedHere);
+    const askedCost = printedScript?.additionalCost;
+    const chosenCost = costOption !== undefined && askedCost !== undefined && 'either' in askedCost ? askedCost.either[costOption] : undefined;
+    const optionMana = chosenCost !== undefined && 'mana' in chosenCost ? chosenCost.mana : '';
+    const script: CardScript | undefined = chosenCost === undefined || printedScript === undefined ? printedScript
+      : 'mana' in chosenCost ? (({ additionalCost: _paidInMana, ...rest }) => rest)(printedScript)
+      : { ...printedScript, additionalCost: chosenCost };
+    const def = printedHere === undefined || optionMana === '' ? printedHere : { ...printedHere, manaCost: `${printedHere.manaCost ?? ''}${optionMana}` };
+    const costTag = costOption === undefined ? {} : { costOption };
     // A graveyard entry under Crucible of Worlds is a land drop or nothing (D648).
     if (landOnly && !ch.isLand) continue;
     /*
@@ -2416,7 +2456,7 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
       const faceDownCost = parseManaCost(MORPH_COST);
       if (canAfford(poolOf(state, seat), faceDownCost, sources)) {
         out.push({
-          kind: 'cast', card: id, name: ch.name, faceDown: true,
+          kind: 'cast', card: id, name: ch.name, ...costTag, faceDown: true,
           // Named for the player's own benefit: only they can see which card it is, and a menu of
           // three identical "Cast face down" rows would be unusable.
           description: `Cast ${ch.name} face down (${MORPH_COST}, a 2/2)`,
@@ -2828,7 +2868,7 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
       const altTargets = playableTargets(state, altSpecs, seat, id);
       if (!altTargets.ok) continue;
       out.push({
-        kind: 'cast', card: id, name: ch.name, [alternative.flag]: true,
+        kind: 'cast', card: id, name: ch.name, ...costTag, [alternative.flag]: true,
         description: `Cast ${ch.name} for its ${alternative.note}`
           + (chosenModes === null ? '' : ` — ${chosenModes.map((m) => m.description).join('; and ')}`),
         manaCost: alternative.cost,
@@ -2869,7 +2909,7 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
         : [];
       if (fodder.length > 0) {
         out.push({
-          kind: 'cast', card: id, name: ch.name, emerged: true,
+          kind: 'cast', card: id, name: ch.name, ...costTag, emerged: true,
           description: `Cast ${ch.name} for its emerge cost (${script.emerge.cost}, less the mana value of the creature you sacrifice)`,
           manaCost: script.emerge.cost,
           targetSpecs: specsFor(script), candidates: emergeTargets.candidates,
@@ -3158,7 +3198,7 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
           }
         }
         out.push({
-          kind: 'cast', card: id, name: ch.name,
+          kind: 'cast', card: id, name: ch.name, ...costTag,
           description: `${offered ? (costShown === '' ? 'Cast for free' : `Cast for ${costShown}`) : 'Cast'} ${ch.name}`
             + ` — ${chosen.map((m) => m.description).join('; and ')}`,
           manaCost: `${costShown}${spree}`, ...taxOn, ...changeOn, ...xOn, ...exilesOn,
@@ -3187,7 +3227,7 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
         );
         if (ok && withEntwine.unsupported === undefined && canAfford(poolOf(state, seat), entwinedCost, sources)) {
           out.push({
-            kind: 'cast', card: id, name: ch.name, kicked: true,
+            kind: 'cast', card: id, name: ch.name, ...costTag, kicked: true,
             description: `Cast ${ch.name} with ${entwine.description.toLowerCase()} — ${chosen.map((m) => m.description).join('; and ')}`,
             manaCost: `${def?.manaCost ?? ''}${entwine.cost}`, ...taxOn,
             modes: all, targetSpecs: specs, candidates,
@@ -3272,7 +3312,7 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
                 : `Cast ${ch.name}${convokeNote}${delved !== null && delved.exiled.length > 0
                   ? ` (delving ${delved.exiled.length})` : ''}`;
     out.push({
-      kind: 'cast', card: id, name: ch.name,
+      kind: 'cast', card: id, name: ch.name, ...costTag,
       description: fuse ? `Cast ${ch.name} fused, both halves, for ${costShown.replace(/ \/\/ /g, '')}`
         : aftermath ? `Cast ${ch.name} from your graveyard (aftermath ${costShown}, then exiled)` : castLabel,
       ...(fuse ? { fuse: true as const } : {}),
@@ -3292,7 +3332,7 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
     // Conspire (D926): the same cast again, with two creatures sharing a colour with it to tap.
     if (script?.conspire === true && !offered && conspireOptions(state, seat, id, ch.colors).length >= 2) {
       out.push({
-        kind: 'cast', card: id, name: ch.name, conspire: true,
+        kind: 'cast', card: id, name: ch.name, ...costTag, conspire: true,
         description: `${castLabel} with conspire (tapping two creatures that share a color with it, and copy it)`,
         manaCost: costShown, ...taxOn, ...changeOn, ...xOn, ...exilesOn,
         targetSpecs: specs, candidates,
@@ -3327,7 +3367,7 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
         const aimed = playableTargets(state, spliceSpecs, seat, id);
         if (!aimed.ok) continue;
         out.push({
-          kind: 'cast', card: id, name: ch.name, spliced: subset,
+          kind: 'cast', card: id, name: ch.name, ...costTag, spliced: subset,
           description: `${castLabel}, splicing ${subset.map((other) => state.cardDefs[state.instances[other]!.defKey]?.name ?? 'a card').join(' and ')} onto it`,
           manaCost: `${costShown}${extra}`, ...taxOn, ...changeOn, ...xOn, ...exilesOn,
           targetSpecs: spliceSpecs, candidates: aimed.candidates,
@@ -3344,7 +3384,7 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
       const fodder = casualtyOptions(state, seat, id, script.casualty);
       if (fodder.length > 0) {
         out.push({
-          kind: 'cast', card: id, name: ch.name, casualty: true,
+          kind: 'cast', card: id, name: ch.name, ...costTag, casualty: true,
           description: `${castLabel} with casualty ${script.casualty} (sacrifice a creature with power ${script.casualty} or greater, and copy it)`,
           manaCost: costShown, ...taxOn, ...changeOn, ...xOn, ...exilesOn,
           targetSpecs: specs, candidates,
@@ -3413,7 +3453,7 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
       }
       if (withKicker.unsupported === undefined && canAfford(poolOf(state, seat), kickedCost, sources)) {
         out.push({
-          kind: 'cast', card: id, name: ch.name, kicked: true,
+          kind: 'cast', card: id, name: ch.name, ...costTag, kicked: true,
           ...(kicking.with === undefined ? {} : { kickedWith: kicking.with }),
           ...(kicking.count === undefined ? {} : { kickCount: kicking.count }),
           description: `Cast ${ch.name} with ${kicking.words}`,
@@ -3466,7 +3506,7 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
       if (payable && withBuyback.unsupported === undefined
         && canAfford(poolOf(state, seat), boughtCost, sources)) {
         out.push({
-          kind: 'cast', card: id, name: ch.name, buyback: true,
+          kind: 'cast', card: id, name: ch.name, ...costTag, buyback: true,
           description: `Cast ${ch.name} with ${buyback.description.toLowerCase()}`,
           manaCost: `${def?.manaCost ?? ''}${buyback.cost}`, ...taxOn,
           ...(boughtCost.x ? { xMax: maxAffordableX(poolOf(state, seat), boughtCost, sources) } : {}),
@@ -3499,7 +3539,7 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
         );
         if (!canAfford(poolOf(state, seat), cost, sources)) break;
         out.push({
-          kind: 'cast', card: id, name: ch.name, replicate: times,
+          kind: 'cast', card: id, name: ch.name, ...costTag, replicate: times,
           // Squad pays the same way (D924), and buys token copies rather than spell copies.
           description: script?.squad !== undefined
             ? `Cast ${ch.name} with squad x${times} (${times} token cop${times === 1 ? 'y' : 'ies'})`

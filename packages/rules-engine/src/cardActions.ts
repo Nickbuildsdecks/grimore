@@ -319,6 +319,9 @@ export function relocate(
   }
   if (state.automated && inst.zone !== 'graveyard' && toZone === 'graveyard') {
     next = { ...next, toGraveyard: [...next.toGraveyard, inst.id] };
+    // And the face it was, if it is not the face it will be there (D1715): see `GameState.graveyardFaces`.
+    const face = inst.castAs ?? inst.defKey;
+    if (face !== (inst.printedDefKey ?? inst.defKey)) next = { ...next, graveyardFaces: { ...next.graveyardFaces, [inst.id]: face } };
     /*
       And descending (D612): a permanent **card** — not a token — put into its owner's graveyard,
       from anywhere. The printed card type is asked, which is what a card in a graveyard has: a

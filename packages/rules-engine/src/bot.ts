@@ -2721,6 +2721,8 @@ function candidateActions(
             // halves are separate plays on one card, and a cast sent without this is either the
             // wrong spell or — on a split card, which has no printed face of its own — refused.
             ...(play.half === undefined ? {} : { half: play.half }),
+            // And which of a choice of additional costs (D1717): sent without it, the cast is refused.
+            ...(play.costOption === undefined ? {} : { costOption: play.costOption }),
             ...(fodder === null ? {} : { sacrifice: fodder }),
             ...(pitched === undefined ? {} : { discarded: pitched }),
             /*
@@ -5237,6 +5239,8 @@ const playKey = (play: LegalPlay): string =>
   // are three plays, and a key that could not tell them apart would read "x2 is still on offer"
   // after the printed one had been cast.
   + `${play.replicate === undefined ? '' : `r${play.replicate}`}`
+  // And which additional cost (D1717): the sacrifice and the mana of a Bayou Groff are two plays.
+  + `${play.costOption === undefined ? '' : `o${play.costOption}`}`
   // The half, because two halves of one card are two different plays: without it the "did casting
   // that buy me anything" checks would read Ice as still on offer after Fire had been cast.
   + `|${play.half ?? ''}|${(play.modes ?? []).join(',')}`;
