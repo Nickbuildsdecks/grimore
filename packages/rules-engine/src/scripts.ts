@@ -19061,7 +19061,14 @@ function wardAsQuoted(predicate: string): string {
       in quotes is read by the keyword reader as the printed keyword's own trigger, which is D1360's
       "gains undying" on a target, here on a scope.
     */
-    /\b(has|have) (?:([a-z][a-z ,]*?),? and )?(undying|persist)$/i,
+    /*
+      And the other keywords that are a trigger and nothing else (D1667): "Other creatures you
+      control have melee" (Adriana), "have exalted", "have training", "afflict 1", "bushido 1",
+      "rampage 1", "battle cry" and the like. Each is read by the keyword reader as its own trigger,
+      so the quoted form hands every creature in scope its own instance (CR 702.121b and the
+      matching rules: each instance triggers).
+    */
+    /\b(has|have) (?:([a-z][a-z ,]*?),? and )?(undying|persist|melee|training|exalted|battle cry|mentor|evolve|extort|dethrone|provoke|ingest|(?:afflict|bushido|rampage|renown|annihilator|soulshift|afterlife) \d+)$/i,
     (_m, verb: string, list: string | undefined, word: string) => {
       const quoted = `"${word.charAt(0).toUpperCase()}${word.slice(1).toLowerCase()}"`;
       return list === undefined ? `${verb} ${quoted}` : `${verb} ${list} and ${verb} ${quoted}`;
@@ -19282,6 +19289,47 @@ function attachmentBonus(
     A rider the attachment prints on its own: "Enchanted creature can't block", "… attacks each
     combat if able", "… can't be blocked", "… loses all abilities" (D604). See `attachmentRider`.
   */
+  /*
+    Auras that animate their host (D1668): the Zendikons and Emergences, "Enchanted land is a 4/4
+    red Beast creature with trample. It's still a land", Living Terrain's "a 5/6 green Treefolk
+    creature that's still a land", and Ensoul Artifact's "Enchanted artifact is a creature with base
+    power and toughness 5/5 in addition to its other types" (Zoetic Glyph's Golem, Puppet Crafting's
+    Construct on any permanent). Layer 4 adds the creature type and its creature types (CR 613.1d,
+    the land's own types kept), layer 5 sets a printed colour, layer 6 the keywords and layer 7b the
+    base power and toughness.
+  */
+  const landAnimated = /^is an? (\d+)\/(\d+) ((?:(?:white|blue|black|red|green|colorless)(?:,? and | ))*)((?:[A-Z][A-Za-z'-]* )*)creature(?: with ([a-z ,]+?))?(?:\. It's still a land| that's still a land)$/.exec(tail);
+  if (landAnimated !== null && /^enchanted land\b/i.test(plain(line).trim())) {
+    const types = landAnimated[4]!.trim().split(' ').filter((w) => w !== '');
+    const words = landAnimated[3]!.toLowerCase().split(/,? and | /).filter((w) => w !== '');
+    const keywords = landAnimated[5] === undefined ? [] : grantedKeywords(landAnimated[5]);
+    if (types.every((t) => isCreatureType(t)) && keywords !== null) {
+      return {
+        bonus: {
+          addTypes: ['Creature'],
+          ...(types.length === 0 ? {} : { addSubtypes: types }),
+          ...(words.length === 0 ? {} : { setColors: words.filter((w) => w !== 'colorless').map((w) => COLOUR_WORDS[w]!) }),
+          ...(keywords.length === 0 ? {} : { keywords }),
+          setPower: Number(landAnimated[1]), setToughness: Number(landAnimated[2]),
+        },
+        harmful: false,
+      };
+    }
+  }
+  const ensouled = /^is an? ((?:[A-Z][A-Za-z'-]* )*)creature with base power and toughness (\d+)\/(\d+) in addition to its other types$/.exec(tail);
+  if (ensouled !== null && /^enchanted (?:artifact|permanent)\b/i.test(plain(line).trim())) {
+    const types = ensouled[1]!.trim().split(' ').filter((w) => w !== '');
+    if (types.every((t) => isCreatureType(t))) {
+      return {
+        bonus: {
+          addTypes: ['Creature'],
+          ...(types.length === 0 ? {} : { addSubtypes: types }),
+          setPower: Number(ensouled[2]), setToughness: Number(ensouled[3]),
+        },
+        harmful: false,
+      };
+    }
+  }
   /*
     "Enchanted creature loses all abilities and is a green Elk creature with base power and toughness
     3/3" (D856, Kenrith's Transformation, Frogify's kin): layers 4, 5, 6 and 7b on the host, the
@@ -20070,7 +20118,7 @@ export function attachmentScriptFor(
     */
     const attachTarget = new RegExp(
       `^When (?:${selfName}|this Equipment) ${ENTERS}, attach (?:it|this|${selfName})`
-      + ' to target (legendary )?creature you control(?:\\. (.+))?$',
+      + ' to target (legendary )?(creature|[A-Z][A-Za-z\'-]+) you control(?:\\. (.+))?$',
       'i',
     );
     const followUp = (rest: string | undefined): ReadEffect | null | undefined => {
@@ -20163,7 +20211,11 @@ export function attachmentScriptFor(
         };
       }
       const attached = attachTarget.exec(flat);
-      const after = attached === null ? null : followUp(attached[2]);
+      const after = attached === null ? null : followUp(attached[3]);
+      // "… to target Pirate you control" (D1665): Pirate's Cutlass, Dwarven Mattock. A creature type,
+      // singular as printed, asked of the creature as it is now.
+      const tribe = attached === null || attached[2]!.toLowerCase() === 'creature' ? null : attached[2]!;
+      if (tribe !== null && !isCreatureType(tribe)) continue;
       /*
         "…to target legendary creature you control" (D1087): Mithril Coat, Mjolnir. The same attach,
         offered only legendary creatures you control, read as they are now.
@@ -20176,8 +20228,12 @@ export function attachmentScriptFor(
             on: { kind: 'etb' as const },
             targets: [{
               kind: 'creature' as const,
-              description: legendary ? 'target legendary creature you control' : 'target creature you control',
-              filter: legendary
+              description: `target ${legendary ? 'legendary ' : ''}${tribe ?? 'creature'} you control`,
+              filter: tribe !== null
+                ? (state: GameState, candidate: Target, controller: SeatIndex) => creatureYouControl(state, candidate, controller)
+                  && candidate.kind === 'card' && state.instances[candidate.id] !== undefined
+                  && hasSubtype(characteristicsOf(state, state.instances[candidate.id]!).typeLine, tribe)
+                : legendary
                 ? (state: GameState, candidate: Target, controller: SeatIndex) => creatureYouControl(state, candidate, controller)
                   && candidate.kind === 'card' && state.instances[candidate.id] !== undefined
                   && characteristicsOf(state, state.instances[candidate.id]!).typeLine.supertypes.some((t) => t.toLowerCase() === 'legendary')
@@ -20189,7 +20245,7 @@ export function attachmentScriptFor(
               */
               friendly: true as const,
             }],
-            description: after === undefined ? `attach it to target ${legendary ? 'legendary ' : ''}creature you control` : flat.replace(/^When [^,]+, /i, ''),
+            description: after === undefined ? `attach it to target ${legendary ? 'legendary ' : ''}${tribe ?? 'creature'} you control` : flat.replace(/^When [^,]+, /i, ''),
             effect: (c: EffectContext) => {
               const host = firstCardTarget(c);
               if (host === null) return c.state;
@@ -23344,6 +23400,16 @@ const TRIGGER_SHAPES: readonly ({
     prologue: () => /^When (?:equipped|enchanted) creature dies, (.+)$/i,
     on: [{ kind: 'dies', who: 'attached' }],
   },
+  /*
+    And the animated host's (D1668): the Zendikons' "When enchanted land dies, return that card to
+    its owner's hand", and Tezzeret's Touch's "When enchanted artifact is put into a graveyard". The
+    engine raises `dies` for every permanent that reaches a graveyard from the battlefield, and the
+    row asks no card type of it, so the host is heard whether or not it is still a creature.
+  */
+  {
+    prologue: () => /^When enchanted (?:land dies|(?:land|artifact|permanent) is put into a graveyard(?: from the battlefield)?), (.+)$/i,
+    on: [{ kind: 'dies', who: 'attached' }],
+  },
   {
     prologue: () => /^Whenever (?:equipped|enchanted) creature dies, (.+)$/i,
     on: [{ kind: 'dies', who: 'attached' }],
@@ -24242,7 +24308,28 @@ function opponentsAttacked(state: GameState, seat: SeatIndex): number {
   return (state.playersAttackedThisTurn?.[String(seat)] ?? []).filter((other) => other !== seat).length;
 }
 
+/**
+ * The controller's creatures that share the card's name (D1666): "creature you control named ~",
+ * "other creature you control named ~", "other creature named ~ you control". Read off the
+ * battlefield by printed name, so a copy of the card counts and a token of another name does not.
+ */
+function namedSelfCount(phrase: string, name: string): ((state: GameState, controller: SeatIndex, source: string) => number) | null {
+  if (name === '') return null;
+  const m = new RegExp(`^(other )?creatures? (?:you control )?named (?:${selfRef(name)})(?: you control)?$`, 'i').exec(plain(phrase).trim().replace(/\.$/, ''));
+  if (m === null) return null;
+  const other = m[1] !== undefined;
+  return (state, controller, source) => listAt(state, zoneKey(controller, 'battlefield')).filter((id) => {
+    const inst = state.instances[id];
+    if (inst === undefined || (other && id === source)) return false;
+    const ch = characteristicsOf(state, inst);
+    return ch.isCreature && ch.name.toLowerCase() === name.toLowerCase();
+  }).length;
+}
+
 function forEachCount(phrase: string, name: string): ((c: EffectContext) => number) | null {
+  // "For each creature you control named ~" (D1666): see `namedSelfCount`.
+  const named = namedSelfCount(phrase, name);
+  if (named !== null) return (c) => named(c.state, c.controller, c.source);
   // "For each opponent you attacked this turn" (D1589): Fast Forward, Own the Day, Rite of Ascension.
   if (/^opponent you attacked this turn$/i.test(plain(phrase).trim().replace(/\.$/, ''))) {
     return (c) => opponentsAttacked(c.state, c.controller);
@@ -42012,6 +42099,9 @@ function staticCountOf(thing: string, name: string): StaticCountable | null {
     return { kind: 'instants-and-sorceries-in-graveyard' };
   }
   if (/^artifacts? you control$/i.test(text)) return { kind: 'artifacts-you-control' };
+  // "For each other creature you control named ~" (D1666): Timberpack Wolf, Seven Dwarves.
+  const namedSelf = new RegExp(`^(other )?creatures? (?:you control )?named (?:${self})(?: you control)?$`, 'i').exec(text);
+  if (namedSelf !== null && name !== '') return { kind: 'named-self', ...(namedSelf[1] === undefined ? {} : { other: true as const }) };
   // "Experience counter you have" (D1263): Kalemne.
   if (/^experience counters? you have$/i.test(text)) return { kind: 'player-counters', counter: 'experience' };
   // "Poison counter your opponents have" (D1636): Mycosynth Fiend, Vishgraz.
@@ -45220,6 +45310,17 @@ function interveningConditionFor(
     Hellraiser). An attack on your planeswalker is not an attack on you (CR 506.3).
   */
   const fact = printed.trim().replace(/\.$/, '');
+  /*
+    "If you control another creature named ~" (Faerie Miscreant), "if you control four or more
+    creatures named ~" (Biovisionary) (D1666): see `namedSelfCount`.
+  */
+  const namedHere = new RegExp(`^you control (another|\\w+ or more) creatures? named (?:${selfRef(name)})$`, 'i').exec(fact);
+  if (namedHere !== null && name !== '') {
+    const another = /^another$/i.test(namedHere[1]!);
+    const least = another ? 1 : countFrom(namedHere[1]!.replace(/ or more$/i, ''));
+    const count = namedSelfCount(`${another ? 'other ' : ''}creature you control named ${name}`, name);
+    if (least !== null && least > 0 && count !== null) return (c) => count(c.state, c.controller, c.source) >= least;
+  }
   /*
     "If you haven't cast a spell from your hand this turn" (D1385): Canyon Crab, Jem Lightfoote,
     Prairie Dog, Wrangler of the Damned, the Thunder Junction end steps. A spell cast from anywhere

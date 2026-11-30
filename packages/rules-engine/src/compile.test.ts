@@ -17761,7 +17761,8 @@ describe('the Mentor, Afterlife and Rampage keyword lines (D557)', () => {
     ['rampage with no count', 'Rampage'],
     ['a line that only starts with a keyword', 'Rampage 2 as long as it is attacking'],
     ['an afterlife line with a condition after it', 'Afterlife 2 if it was attacking'],
-    ['a grant, which is somebody else having it', 'Other creatures you control have mentor.'],
+    // Mentor granted reads since D1667 (a keyword that is a trigger, granted as that trigger).
+    ['a grant, which is somebody else having it', 'Other creatures you control have toxic 1.'],
   ])('leaves %s unread', (_what, line) => {
     // An invented number (D259), a dropped condition (D487) or a different card: each reported.
     const read = creature(line);

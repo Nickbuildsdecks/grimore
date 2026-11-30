@@ -3381,6 +3381,12 @@ export type StaticCountable =
    */
   | { readonly kind: 'tokens-you-control' }
   /**
+   * The controller's creatures with the source's own name (D1666): Timberpack Wolf's "for each other
+   * creature you control named ~". Read off the printed name and type line, as `permanents-of-type`
+   * is, so the count never asks a characteristic it is part of.
+   */
+  | { readonly kind: 'named-self'; readonly other?: true }
+  /**
    * "For each Aura attached to it" (D3016): permanents on any battlefield whose `attachedTo` is the
    * source and whose **printed** type line has one of `subtypes`, for the reason the rows around it
    * read printed lines.
@@ -3572,6 +3578,15 @@ function staticCount(
     case 'tokens-you-control':
       return (state.zones[zoneKey(controller, 'battlefield')] ?? [])
         .filter((id) => state.instances[id]?.isToken === true).length;
+    case 'named-self': {
+      const own = state.cardDefs[state.instances[source]?.defKey ?? '']?.name;
+      if (own === undefined) return 0;
+      return (state.zones[zoneKey(controller, 'battlefield')] ?? []).filter((id) => {
+        if (of.other === true && id === source) return false;
+        const def = state.cardDefs[state.instances[id]?.defKey ?? ''];
+        return def !== undefined && def.name === own && hasType(parseTypeLine(def.typeLine), 'creature');
+      }).length;
+    }
     case 'player-counters':
       return state.seats[controller]?.counters[of.counter] ?? 0;
     case 'opponents-poison':

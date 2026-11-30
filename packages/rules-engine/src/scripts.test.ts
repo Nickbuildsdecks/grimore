@@ -65974,6 +65974,153 @@ describe('"You can\'t win the game and your opponents can\'t lose the game" (D16
   });
 });
 
+describe('"When ~ enters, attach it to target Pirate you control" (D1665)', () => {
+  const CUTLASS = { name: 'Test Cutlass', type_line: 'Artifact — Equipment', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: 'When Test Cutlass enters, attach it to target Pirate you control.\nEquipped creature gets +1/+0.\nEquip {2}' };
+  const PIRATE = { name: 'Test Pirate', type_line: 'Creature — Human Pirate', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: '', power: '2', toughness: '2' };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: '', power: '2', toughness: '2' };
+  const ROWS = [CUTLASS, PIRATE, BEAR];
+  const deck = customDeck({ id: 'd1665', name: 'Cutlass', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 51 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(CUTLASS as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('attaches to the Pirate, never the Bear, which is not offered', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1665', 1: 'd1665' }, deckSpecs: { d1665: deck.deck }, hands: { 0: ['Test Cutlass'] }, battlefield: { 0: ['Test Bear', 'Test Pirate'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const cutlass = find(s, 0, 'hand', 'Test Cutlass');
+    const pirate = find(s, 0, 'battlefield', 'Test Pirate');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: cutlass } as Action)), 20);
+    s = drain(s, 20);
+    expect(s.instances[cutlass]!.attachedTo).toBe(pirate);
+    expect(characteristicsOf(s, s.instances[pirate]!).power).toBe(3);
+  });
+});
+
+describe('"creatures you control named ~" (D1666)', () => {
+  const WOLF = { name: 'Test Wolf', type_line: 'Creature — Wolf', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2', oracle_text: 'Test Wolf gets +1/+1 for each other creature you control named Test Wolf.' };
+  const CLERIC = { name: 'Test Cleric', type_line: 'Creature — Human Cleric', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: '2', toughness: '2', oracle_text: 'When Test Cleric enters, you gain 2 life for each creature you control named Test Cleric.' };
+  const FAERIE = { name: 'Test Faerie', type_line: 'Creature — Faerie', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '1', toughness: '1', oracle_text: 'Flying\nWhen Test Faerie enters, if you control another creature named Test Faerie, draw a card.' };
+  const ROWS = [WOLF, CLERIC, FAERIE];
+  const deck = customDeck({ id: 'd1666', name: 'Named', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  const table = (hand: string[], mine: string[]) => advanceTo(arena({ decks: { 0: 'd1666', 1: 'd1666' }, deckSpecs: { d1666: deck.deck }, hands: { 0: hand }, battlefield: { 0: mine, 1: ['Test Wolf'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const cast = (s: GameState, name: string) => drain(drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name) } as Action)), 20), 20);
+
+  it('reads all three whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('two Wolves of the controller\'s are 3/3 each; the opponent\'s Wolf and another creature do not count', () => {
+    const s = table([], ['Test Wolf', 'Test Wolf', 'Test Cleric']);
+    for (const id of ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Wolf')) {
+      expect(characteristicsOf(s, s.instances[id]!).power).toBe(3);
+    }
+    expect(characteristicsOf(s, s.instances[find(s, 1, 'battlefield', 'Test Wolf')]!).power).toBe(2);
+  });
+
+  it('the second Cleric gains 4 life, counting itself', () => {
+    const s = table(['Test Cleric'], ['Test Cleric']);
+    expect(cast(s, 'Test Cleric').seats[0]!.life).toBe(s.seats[0]!.life + 4);
+  });
+
+  it('the Faerie draws only beside another Faerie', () => {
+    const alone = table(['Test Faerie'], []);
+    expect(ids(cast(alone, 'Test Faerie'), 0, 'hand').length).toBe(ids(alone, 0, 'hand').length - 1);
+    const paired = table(['Test Faerie'], ['Test Faerie']);
+    expect(ids(cast(paired, 'Test Faerie'), 0, 'hand').length).toBe(ids(paired, 0, 'hand').length);
+  });
+});
+
+describe('keywords that are triggers, handed out by a lord (D1667)', () => {
+  const MELEE = { name: 'Test Captain', type_line: 'Legendary Creature — Human Knight', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', power: '2', toughness: '2', oracle_text: 'Other creatures you control have melee.' };
+  const EXALTED = { name: 'Test Archangel', type_line: 'Creature — Angel', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: '4', toughness: '3', oracle_text: 'Flying\nExalted\nOther creatures you control have exalted.' };
+  const BEAR = { name: 'Test Cub', type_line: 'Creature — Bear', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2', oracle_text: '' };
+  const ROWS = [MELEE, EXALTED, BEAR];
+  const deck = customDeck({ id: 'd1667', name: 'Lords', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  const table = (mine: string[]) => advanceTo(arena({ decks: { 0: 'd1667', 1: 'd1667' }, deckSpecs: { d1667: deck.deck }, battlefield: { 0: mine, 1: [] }, turn: 3, firstSeat: 0 }), 'declare-attackers');
+  const attack = (s: GameState, ids: string[]) => drain(drain(apply(s, { type: 'auto:attack', by: 0, attackers: ids.map((attacker) => ({ attacker, defender: 1 })) } as Action), 20), 20);
+
+  it('reads both lords whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [MELEE, EXALTED]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('melee: the Cub attacking gets +1/+1 for the one opponent; the Captain, attacking beside it, does not', () => {
+    const s = table(['Test Captain', 'Test Cub']);
+    const cub = find(s, 0, 'battlefield', 'Test Cub');
+    const captain = find(s, 0, 'battlefield', 'Test Captain');
+    const after = attack(s, [cub, captain]);
+    expect([power(after, cub), toughness(after, cub)]).toEqual([3, 3]);
+    expect(power(after, captain)).toBe(2);
+    // Without the Captain, a Cub has no melee.
+    const alone = table(['Test Cub']);
+    const lone = find(alone, 0, 'battlefield', 'Test Cub');
+    expect(power(attack(alone, [lone]), lone)).toBe(2);
+  });
+
+  it('exalted: a Cub attacking alone gets +1/+1 from each instance on the battlefield, its own among them', () => {
+    const s = table(['Test Archangel', 'Test Cub', 'Test Cub']);
+    const [cub, other] = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Cub');
+    const after = attack(s, [cub!]);
+    // The Archangel's printed exalted and the two Cubs' granted ones.
+    expect([power(after, cub!), toughness(after, cub!)]).toEqual([5, 5]);
+    expect(power(after, other!)).toBe(2);
+  });
+});
+
+describe('Auras that animate their host (D1668)', () => {
+  const ZENDIKON = { name: 'Test Zendikon', type_line: 'Enchantment — Aura', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: "Enchant land\nEnchanted land is a 4/2 red Beast creature with trample. It's still a land.\nWhen enchanted land dies, return that card to its owner's hand." };
+  const ENSOUL = { name: 'Test Ensoul', type_line: 'Enchantment — Aura', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: 'Enchant artifact\nEnchanted artifact is a creature with base power and toughness 5/5 in addition to its other types.' };
+  const TRINKET = { name: 'Test Trinket', type_line: 'Artifact', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: '' };
+  const SMASH = { name: 'Test Smash', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: 'Destroy target creature.' };
+  const ROWS = [ZENDIKON, ENSOUL, TRINKET, SMASH];
+  const deck = customDeck({ id: 'd1668', name: 'Animate', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 44 }], data: ROWS as never[] });
+  const table = (hand: string[], mine: string[]) => advanceTo(arena({ decks: { 0: 'd1668', 1: 'd1668' }, deckSpecs: { d1668: deck.deck }, hands: { 0: hand }, battlefield: { 0: mine, 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const cast = (s: GameState, name: string, target: string) => drain(drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), targets: [{ kind: 'card', id: target }] } as Action)), 20), 20);
+
+  it('reads both Auras whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [ZENDIKON, ENSOUL]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Zendikon makes a Forest a 4/2 red Beast creature with trample that is still a Forest', () => {
+    const s = table(['Test Zendikon'], ['Forest']);
+    const forest = find(s, 0, 'battlefield', 'Forest');
+    expect(characteristicsOf(s, s.instances[forest]!).isCreature).toBe(false);
+    const after = cast(s, 'Test Zendikon', forest);
+    const ch = characteristicsOf(after, after.instances[forest]!);
+    expect(ch.isCreature).toBe(true);
+    expect([ch.power, ch.toughness]).toEqual([4, 2]);
+    expect(ch.colors).toEqual(['R']);
+    expect(ch.keywords.has('trample')).toBe(true);
+    expect(hasSubtype(ch.typeLine, 'Beast')).toBe(true);
+    expect(hasSubtype(ch.typeLine, 'Forest')).toBe(true);
+    expect(ch.isLand).toBe(true);
+  });
+
+  it('the land destroyed as a creature goes back to its owner\'s hand', () => {
+    let s = table(['Test Zendikon', 'Test Smash'], ['Forest']);
+    const forest = find(s, 0, 'battlefield', 'Forest');
+    s = cast(s, 'Test Zendikon', forest);
+    s = cast(s, 'Test Smash', forest);
+    expect(ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Forest')).toEqual([]);
+    expect(ids(s, 0, 'hand').some((id) => nameOf(s, id) === 'Forest')).toBe(true);
+    expect(ids(s, 0, 'graveyard').some((id) => nameOf(s, id) === 'Forest')).toBe(false);
+  });
+
+  it('Ensoul makes a bare artifact a colourless 5/5 artifact creature', () => {
+    const s = table(['Test Ensoul'], ['Test Trinket']);
+    const trinket = find(s, 0, 'battlefield', 'Test Trinket');
+    const after = cast(s, 'Test Ensoul', trinket);
+    const ch = characteristicsOf(after, after.instances[trinket]!);
+    expect(ch.isCreature).toBe(true);
+    expect([ch.power, ch.toughness]).toEqual([5, 5]);
+    expect(hasType(ch.typeLine, 'artifact')).toBe(true);
+    expect(ch.colors).toEqual([]);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
