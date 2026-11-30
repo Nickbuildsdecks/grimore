@@ -66121,6 +66121,152 @@ describe('Auras that animate their host (D1668)', () => {
   });
 });
 
+describe('anybody\'s Forest tapped for mana: Vernal Bloom, Gauntlet of Might (D1669)', () => {
+  const BLOOM = { name: 'Test Bloom', type_line: 'Enchantment', mana_cost: '{3}{G}', cmc: 4, colors: ['G'], layout: 'normal', power: null, toughness: null, oracle_text: 'Whenever a Forest is tapped for mana, its controller adds an additional {G}.' };
+  const TIDE = { name: 'Test Tide', type_line: 'Enchantment', mana_cost: '{U}', cmc: 1, colors: ['U'], layout: 'normal', power: null, toughness: null, oracle_text: 'Whenever a player taps an Island for mana, that player adds an additional {U}.' };
+  const ROWS = [BLOOM, TIDE];
+  const deck = customDeck({ id: 'd1669', name: 'Blooms', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 28 }, { name: 'Island', count: 28 }], data: ROWS as never[] });
+  const table = (mine: string[], theirs: string[]): GameState => advanceTo(arena({ decks: { 0: 'd1669', 1: 'd1669' }, deckSpecs: { d1669: deck.deck }, battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const source = (s: GameState, seat: SeatIndex, name: string) => manaSources(s, seat).find((src) => src.key === find(s, seat, 'battlefield', name));
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('every player\'s Forest makes {G}{G}, and an Island only {U}', () => {
+    const s = table(['Forest', 'Island', 'Test Bloom'], ['Forest']);
+    expect(source(s, 0, 'Forest')!.produces).toEqual(['G', 'G']);
+    expect(source(s, 1, 'Forest')!.produces).toEqual(['G', 'G']);
+    expect(source(s, 0, 'Island')!.produces).toEqual(['U']);
+    const forest = find(s, 0, 'battlefield', 'Forest');
+    expect(poolOf(apply(s, { type: 'auto:activate', by: 0, card: forest, abilityIndex: 0 }), 0).G).toBe(2);
+  });
+
+  it('"a player taps an Island": the opponent\'s Islands too, and no Forest', () => {
+    const s = table(['Test Tide', 'Forest'], ['Island']);
+    expect(source(s, 1, 'Island')!.produces).toEqual(['U', 'U']);
+    expect(source(s, 0, 'Forest')!.produces).toEqual(['G']);
+  });
+});
+
+describe('"Delirium — This spell costs {2} less to cast if …" (D1670)', () => {
+  const ROOTS = { name: 'Test Roots', type_line: 'Instant', mana_cost: '{4}{B}{G}', cmc: 6, colors: ['B', 'G'], layout: 'normal', oracle_text: 'Delirium — This spell costs {2} less to cast if there are four or more card types among cards in your graveyard.\nDestroy target nonland permanent.' };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{1}{G}', cmc: 2, colors: ['G'], layout: 'normal', power: '2', toughness: '2', oracle_text: '' };
+  const RELIC = { name: 'Test Relic', type_line: 'Artifact', mana_cost: '{1}', cmc: 1, colors: [], layout: 'normal', oracle_text: '' };
+  const CHARM = { name: 'Test Charm', type_line: 'Enchantment', mana_cost: '{1}', cmc: 1, colors: [], layout: 'normal', oracle_text: '' };
+  const ROWS = [ROOTS, BEAR, RELIC, CHARM];
+  const deck = customDeck({ id: 'd1670', name: 'Delirium', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 44 }], data: ROWS as never[] });
+  const table = (graveyard: string[]): GameState => advanceTo(arena({ decks: { 0: 'd1670', 1: 'd1670' }, deckSpecs: { d1670: deck.deck }, hands: { 0: ['Test Roots'] }, graveyard: { 0: graveyard }, turn: 5, firstSeat: 0 }), 'precombat-main');
+  const change = (s: GameState): number => {
+    const id = find(s, 0, 'hand', 'Test Roots');
+    return costChangeFor(s, 0, s.cardDefs[s.instances[id]!.defKey], id).generic;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROOTS as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('four card types in the graveyard make it {2} less; three do not', () => {
+    expect(change(table(['Test Bear', 'Test Relic', 'Test Charm']))).toBe(0);
+    expect(change(table(['Test Bear', 'Test Relic', 'Test Charm', 'Forest']))).toBe(-2);
+  });
+});
+
+describe('"At the beginning of your end step, if you didn\'t attack with a creature this turn, sacrifice ~" (D1671)', () => {
+  const OBSESSION = { name: 'Test Obsession', type_line: 'Enchantment', mana_cost: '{U}', cmc: 1, colors: ['U'], layout: 'normal', oracle_text: "At the beginning of your end step, if you didn't attack with a creature this turn, sacrifice Test Obsession." };
+  const BEAR = { name: 'Test Cub', type_line: 'Creature — Bear', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2', oracle_text: '' };
+  const ROWS = [OBSESSION, BEAR];
+  const deck = customDeck({ id: 'd1671', name: 'Obsession', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 52 }], data: ROWS as never[] });
+  const table = (): GameState => advanceTo(arena({ decks: { 0: 'd1671', 1: 'd1671' }, deckSpecs: { d1671: deck.deck }, battlefield: { 0: ['Test Obsession', 'Test Cub'], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const kept = (s: GameState) => ids(s, 0, 'battlefield').some((id) => nameOf(s, id) === 'Test Obsession');
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(OBSESSION as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('no attack: sacrificed at its controller\'s end step', () => {
+    let s = advanceTo(table(), 'declare-attackers');
+    s = drain(apply(s, { type: 'auto:attack', by: 0, attackers: [] } as Action), 20);
+    expect(kept(drain(advanceTo(s, 'end'), 20))).toBe(false);
+  });
+
+  it('an attack keeps it, and the opponent\'s end step, with no attack by its controller, does not ask', () => {
+    let s = advanceTo(table(), 'declare-attackers');
+    s = drain(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: find(s, 0, 'battlefield', 'Test Cub'), defender: 1 }] } as Action), 20);
+    s = drain(advanceTo(s, 'end'), 20);
+    expect(kept(s)).toBe(true);
+    s = drain(advanceTo(nextTurn(s), 'end'), 20);
+    expect(s.activeSeat).toBe(1);
+    expect(kept(s)).toBe(true);
+  });
+});
+
+describe('"When you cast or cycle ~" (D1672)', () => {
+  const LURKER = { name: 'Test Lurker', type_line: 'Creature — Eldrazi', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', power: '3', toughness: '3', oracle_text: 'When you cast or cycle Test Lurker, create a 0/1 colorless Eldrazi Spawn creature token with "Sacrifice this creature: Add {C}."\nCycling {0}' };
+  const deck = customDeck({ id: 'd1672', name: 'Lurkers', entries: [{ name: LURKER.name, count: 4 }, { name: 'Island', count: 56 }], data: [LURKER] as never[] });
+  const table = (): GameState => advanceTo(arena({ decks: { 0: 'd1672', 1: 'd1672' }, deckSpecs: { d1672: deck.deck }, hands: { 0: ['Test Lurker'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const spawns = (s: GameState) => ids(s, 0, 'battlefield').filter((id) => /Spawn/.test(nameOf(s, id))).length;
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(LURKER as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('cast: a Spawn, and the Lurker resolves beside it', () => {
+    const s = table();
+    const after = drain(drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Lurker') } as Action)), 20), 20);
+    expect(spawns(after)).toBe(1);
+    expect(ids(after, 0, 'battlefield').some((id) => nameOf(after, id) === 'Test Lurker')).toBe(true);
+  });
+
+  it('cycled: a Spawn, and the Lurker in the graveyard', () => {
+    const s = table();
+    const card = find(s, 0, 'hand', 'Test Lurker');
+    const play = legalActions(s, 0).plays.find((p) => p.card === card && p.kind === 'activate');
+    expect(play).toBeDefined();
+    const after = drain(drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card, abilityIndex: play!.abilityIndex! } as Action)), 20), 20);
+    expect(spawns(after)).toBe(1);
+    expect(ids(after, 0, 'graveyard').some((id) => nameOf(after, id) === 'Test Lurker')).toBe(true);
+  });
+});
+
+describe('a creature\'s own "can\'t be blocked this turn" buys nothing twice or after combat (D1673)', () => {
+  const CRUSADER = { name: 'Test Crusader', type_line: 'Creature — Human Knight', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', power: '3', toughness: '2', oracle_text: '{0}: Test Crusader can\'t be blocked this turn except by Walls. Sacrifice Test Crusader at the beginning of the next end step.' };
+  const STOMPER = { name: 'Test Stomper', type_line: 'Creature — Dinosaur', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '5', toughness: '5', oracle_text: '{0}: Test Stomper can\'t be blocked by creatures with power 2 or less this turn.' };
+  const ROWS = [CRUSADER, STOMPER];
+  const deck = customDeck({ id: 'd1673', name: 'Evasion', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Mountain', count: 52 }], data: ROWS as never[] });
+  const table = (): GameState => advanceTo(arena({ decks: { 0: 'd1673', 1: 'd1673' }, deckSpecs: { d1673: deck.deck }, battlefield: { 0: ['Test Crusader', 'Test Stomper'], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const ability = (s: GameState, name: string) => (compileCard(ROWS.find((r) => r.name === name) as never) as unknown as { script: { abilities: readonly { buysNothingIf?: (state: GameState, source: string, controller: SeatIndex) => boolean }[] } }).script.abilities[0]!;
+  const press = (s: GameState, name: string) => drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', name), abilityIndex: 0 } as Action)), 20);
+
+  it('reads both whole, each with the hint', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) {
+      expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+      expect(typeof ability(table(), r.name).buysNothingIf, r.name).toBe('function');
+    }
+  });
+
+  it('worth it in the main phase before combat; not once it has the evasion, nor after combat, nor on the other turn', () => {
+    const s = table();
+    for (const name of ['Test Crusader', 'Test Stomper']) {
+      const id = find(s, 0, 'battlefield', name);
+      const asks = ability(s, name).buysNothingIf!;
+      expect(asks(s, id, 0), `${name} before`).toBe(false);
+      const pressed = press(s, name);
+      expect(pressed.step).toBe('precombat-main');
+      expect(asks(pressed, id, 0), `${name} pressed`).toBe(true);
+      let after = advanceTo(s, 'declare-attackers');
+      after = drain(apply(after, { type: 'auto:attack', by: 0, attackers: [] } as Action), 20);
+      expect(asks(advanceTo(after, 'postcombat-main'), id, 0), `${name} after combat`).toBe(true);
+      expect(asks(s, id, 1), `${name} for the other seat`).toBe(true);
+    }
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

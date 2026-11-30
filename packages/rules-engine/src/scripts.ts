@@ -73,7 +73,7 @@ import type { EffectFn, TokenCopyProfile } from './effects.js';
 import { isManaAbilityLine, keywordWithCost, tapOthersCost } from './fromCardData.js';
 import { costValue, parseManaCost, reducedCostText, timesCost } from './mana.js';
 import type { Color, ManaPool, ManaType } from './mana.js';
-import type { CreatureKindWord, DefenderEvasion, Keyword } from './characteristics.js';
+import type { BlockerClause, CreatureKindWord, DefenderEvasion, Keyword } from './characteristics.js';
 import type { GameState, SeatIndex } from './types.js';
 import { boundToX, describedBy, isLegalTarget, legalTargets, retarget } from './targeting.js';
 import { MAIN_STEPS, STEPS, targetKey, type ActivationTiming, type Step, type DecisionAnswer, type StackObject, type Target } from './turnTypes.js';
@@ -13168,7 +13168,8 @@ function spellStaticFromLine(line: string): Record<string, unknown> | null {
  * increase dropped is a card better than printed, and one read is a different family).
  */
 function selfCostChangeFromLine(line: string, name: string): Partial<CardScript> | null {
-  const text = plain(line).trim().replace(/\.$/, '');
+  // Under an ability word too (D1670): "Delirium — This spell costs {2} less to cast if …".
+  const text = withoutAbilityWord(plain(line).trim()).replace(/\.$/, '');
   const self = selfRef(name);
   /*
     The condition in front (D1202): "If you have 3 or less life, this spell costs {6} less to cast"
@@ -23083,6 +23084,12 @@ const TRIGGER_SHAPES: readonly ({
     prologue: (self) => new RegExp(`^When you cycle ${self} or it dies, (.+)$`, 'i'),
     on: [{ kind: 'cycles', self: true }, { kind: 'dies' }],
   },
+  // "When you cast or cycle ~" (D1672, Drownyard Lurker's Eldrazi Spawn): the cast from the stack
+  // (`self`, as "When you cast this spell") and the cycle from the hand, one trigger each.
+  {
+    prologue: (self) => new RegExp(`^When you cast or cycle ${self}, (.+)$`, 'i'),
+    on: [{ kind: 'spell-cast', self: true }, { kind: 'cycles', self: true }],
+  },
   /*
     **Sacrifice as an event** (D570), parsed rather than written out because the sentence has
     three independent slots and every combination of them is printed:
@@ -32951,6 +32958,29 @@ function sameNamed(state: GameState, target: string, controller: SeatIndex, scop
  * the target made optional is the one the words named. Any reader that already reads the "up to
  * one" form (the fights, suspect, goad, a card from a graveyard) answers first.
  */
+/**
+ * Whether pressing a creature's own "can't be blocked this turn except by …" / "can't be blocked by
+ * … this turn" buys nothing now (D1673): off its controller's turn, once blockers can no longer be
+ * declared this turn, or when the creature already has every clause the ability would give it.
+ * Varchild's Crusader's {0} ability, pressed a thousand times in one postcombat main phase (sweep
+ * seed 134099): each activation resolved, so the pending-copy rule never saw a repeat, and nothing
+ * else said the second press bought nothing. The player may still press it.
+ */
+function evasionBuysNothing(key: 'blockableOnlyBy' | 'cantBeBlockedBy', clauses: readonly BlockerClause[]) {
+  return (state: GameState, source: string, controller: SeatIndex): boolean => {
+    if (state.activeSeat !== controller) return true;
+    if (!['upkeep', 'draw', 'precombat-main', 'begin-combat', 'declare-attackers'].includes(state.step)) return true;
+    const inst = state.instances[source];
+    if (inst === undefined || inst.zone !== 'battlefield') return true;
+    const have = characteristicsOf(state, inst)[key];
+    if (have === null) return false;
+    const same = (a: BlockerClause, b: BlockerClause): boolean => JSON.stringify(a) === JSON.stringify(b);
+    return key === 'blockableOnlyBy'
+      ? have.length > 0 && have.every((one) => clauses.some((other) => same(one, other)))
+      : clauses.every((one) => have.some((other) => same(one, other)));
+  };
+}
+
 function readEffect(
   clause: string, name: string, where: SubjectZone | null,
 ): ReadEffect | null {
@@ -32982,6 +33012,7 @@ function readEffect(
       const options: PumpOptions = { blockableOnlyByGranted: clauses };
       return {
         ...(spec === null ? {} : { targets: [{ ...spec, helpsInCombat: true }] }),
+        ...(spec === null ? { abilityFlags: { buysNothingIf: evasionBuysNothing('blockableOnlyBy', clauses) } } : {}),
         effect: (c) => pump(c.state, spec === null ? [c.source] : cardTargets(c), c.source, c.controller, options),
       };
     }
@@ -33001,6 +33032,7 @@ function readEffect(
       const options: PumpOptions = { cantBeBlockedByGranted: clauses };
       return {
         ...(spec === null ? {} : { targets: [{ ...spec, helpsInCombat: true }] }),
+        ...(spec === null ? { abilityFlags: { buysNothingIf: evasionBuysNothing('cantBeBlockedBy', clauses) } } : {}),
         effect: (c) => pump(c.state, spec === null ? [c.source] : cardTargets(c), c.source, c.controller, options),
       };
     }
@@ -40106,6 +40138,13 @@ function composeEffectsAsPrinted(
       sweep (seed 61157), since nothing else said "only with an attack to make, and not twice".
     */
     ...(parts.some((part) => part.abilityFlags?.animates === true) ? { abilityFlags: { animates: true } } : {}),
+    /*
+      And the first clause's "buys nothing" (D1673), which is the ability's point: Varchild's
+      Crusader's "~ can't be blocked this turn except by Walls. Sacrifice ~ at the beginning of the
+      next end step" is the evasion, and the sacrifice its price.
+    */
+    ...(parts[0]?.abilityFlags?.buysNothingIf === undefined ? {}
+      : { abilityFlags: { ...(parts.some((part) => part.abilityFlags?.animates === true) ? { animates: true } : {}), buysNothingIf: parts[0].abilityFlags.buysNothingIf } }),
   };
 }
 
@@ -42456,11 +42495,19 @@ function sacrificeAtEndOfTurnFromLine(line: string, name: string): Partial<CardS
     end step", and that form reads with its condition, so the line is read as it. Not
     `leavesAtEndOfTurn`: whether it leaves depends on the board.
   */
-  const conditional = new RegExp(`^At the beginning of the end step, (if [^,]+, sacrifice (?:${self}|it))$`, 'i')
+  const conditional = new RegExp(`^At the beginning of (the|your) end step, (if [^,]+, sacrifice (?:${self}|it))$`, 'i')
     .exec(plain(line).trim().replace(/\.\s*$/, ''));
   if (conditional !== null) {
-    const each = `At the beginning of each end step, ${conditional[1]!}.`;
-    return triggerFromLine(each, name) ?? interveningIfFromLine(each, name);
+    const each = `At the beginning of each end step, ${conditional[2]!}.`;
+    const read = triggerFromLine(each, name) ?? interveningIfFromLine(each, name);
+    if (read === null || conditional[1]!.toLowerCase() === 'the') return read;
+    /*
+      "Your end step" (D1671, Curious Obsession and See Red: "if you didn't attack with a creature
+      this turn, sacrifice ~"): the same trigger on its controller's end step only.
+    */
+    const triggers = read.triggers ?? [];
+    if (triggers.length !== 1 || triggers[0]!.on.kind !== 'step') return null;
+    return { ...read, triggers: [{ ...triggers[0]!, on: { ...triggers[0]!.on, of: 'you' as const } }] };
   }
   const matched = new RegExp(
     `^At the beginning of (the|your) end step, sacrifice (?:${self}|it)$`, 'i',
@@ -46754,6 +46801,22 @@ function lineScriptForWhole(line: string, name: string): Partial<CardScript> | n
       : /^one mana/i.test(tapExtra[3]!) ? 'chosen' as const
       : [...tapExtra[3]!.matchAll(/\{([WUBRGC])\}/gi)].map((m) => m[1]!.toUpperCase() as ManaType);
     return { tapManaExtra: { watches, adds } };
+  }
+  /*
+    Anybody's land of a basic type (D1669): "Whenever a Forest is tapped for mana, its controller
+    adds an additional {G}" (Vernal Bloom, Gauntlet of Might's Mountains), and "Whenever a player
+    taps an Island for mana, that player adds an additional {U}". D1106's `anyone` watch with fixed
+    mana: it goes to whoever tapped the land.
+  */
+  const anyoneExtra = /^whenever (?:an? (plains|island|swamp|mountain|forest) is tapped for mana, its controller adds|a player taps an? (plains|island|swamp|mountain|forest) for mana, that player adds) an additional ((?:\{[WUBRGC]\})+)\.?$/i.exec(plain(line).trim());
+  if (anyoneExtra !== null) {
+    const kind = (anyoneExtra[1] ?? anyoneExtra[2])!.toLowerCase();
+    return {
+      tapManaExtra: {
+        watches: { anyone: { subtypes: [kind[0]!.toUpperCase() + kind.slice(1)] } },
+        adds: [...anyoneExtra[3]!.matchAll(/\{([WUBRGC])\}/gi)].map((m) => m[1]!.toUpperCase() as ManaType),
+      },
+    };
   }
   /*
     "Whenever a player taps a land for mana, that player adds one mana of any type that land
