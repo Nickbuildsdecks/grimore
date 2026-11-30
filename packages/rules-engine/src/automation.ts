@@ -1485,6 +1485,7 @@ export function endTurnCleanup(state: GameState): GameState {
     leftBattlefieldThisTurn: {},
     lifeGainedThisTurn: {},
     tokensCreatedThisTurn: {},
+    crimesThisTurn: undefined,
     enteredThisTurn: {},
     manaSpentOnSpellsThisTurn: {},
     counteredSpellsThisTurn: {},
@@ -3837,7 +3838,11 @@ export function raiseTargeted(state: GameState, objectId: string): GameState {
       ...(attachments.length === 0 ? {} : { attachments }),
     }, object.controller, target.id);
   }
-  return isCrime(next, object) ? raise(next, { kind: 'crime' }, object.controller) : next;
+  if (!isCrime(next, object)) return next;
+  // The turn's record (D1687), beside the event.
+  const key = String(object.controller);
+  next = { ...next, crimesThisTurn: { ...(next.crimesThisTurn ?? {}), [key]: (next.crimesThisTurn?.[key] ?? 0) + 1 } };
+  return raise(next, { kind: 'crime' }, object.controller);
 }
 
 /**

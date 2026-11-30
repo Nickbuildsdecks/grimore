@@ -2493,7 +2493,8 @@ export interface ContinuousEffect {
     // D1425: "as long as two or more creatures died this turn", off `creaturesDiedThisTurn`.
     | { readonly kind: 'creatures-died'; readonly atLeast: number }
     // D1406: "as long as you gained life this turn", off `lifeGainedThisTurn`.
-    | { readonly kind: 'controller-gained-life' }
+    | { readonly kind: 'controller-gained-life'; readonly atLeast?: number }
+    | { readonly kind: 'controller-committed-crime' }
     // D1424: "two or more nonland permanents entered the battlefield under your control this turn".
     | { readonly kind: 'controller-entered'; readonly what: 'land' | 'nonland' | 'creature' | 'artifact'; readonly atLeast: number }
     | { readonly kind: 'controller-monarch' }
@@ -3021,7 +3022,8 @@ function conditionMet(state: GameState, effect: ContinuousEffect): boolean {
     return most > 0 && (counts[cond.colour] ?? 0) === most;
   }
   if (cond.kind === 'controller-entered') return (state.enteredThisTurn?.[`${effect.controller}:${cond.what}`] ?? 0) >= cond.atLeast;
-  if (cond.kind === 'controller-gained-life') return (state.lifeGainedThisTurn?.[String(effect.controller)] ?? 0) > 0;
+  if (cond.kind === 'controller-gained-life') return (state.lifeGainedThisTurn?.[String(effect.controller)] ?? 0) >= (cond.atLeast ?? 1);
+  if (cond.kind === 'controller-committed-crime') return (state.crimesThisTurn?.[String(effect.controller)] ?? 0) > 0;
   if (cond.kind === 'controller-monarch') return state.monarch === effect.controller;
   if (cond.kind === 'controller-most-cards-in-hand') {
     const mine = (state.zones[zoneKey(effect.controller, 'hand')] ?? []).length;

@@ -39160,6 +39160,38 @@ function insteadGroup(clauses: readonly string[], name: string, where: SubjectZo
  * A branch's targets are the whole ability's, chosen as it is put on the stack; the losing branch
  * does nothing with them.
  */
+/**
+ * "Roll a d20. You create a number of Treasure tokens equal to the result." (D1684, CR 706): the
+ * Ancient Dragons, Bucknard's Everfull Purse's kin. The die is rolled as the effect resolves, and the
+ * next sentence runs with X set to the result: "a number of … equal to the result" is "X …", "draw
+ * cards equal to the result" is "draw X cards", "damage equal to the result" is "X damage". Refused
+ * when that sentence asks a question or anything else follows.
+ */
+function dieResultGroup(clauses: readonly string[], name: string, where: SubjectZone | null): ReadEffect | null {
+  const trimmed = clauses.map((c) => c.trim().replace(/\.$/, ''));
+  if (trimmed.length !== 2) return null;
+  const die = /^roll a d(\d+)$/i.exec(trimmed[0]!);
+  if (die === null || !/\bthe result\b/i.test(trimmed[1]!)) return null;
+  const sides = Number(die[1]);
+  const rewritten = trimmed[1]!
+    .replace(/\ba number of (.+?) equal to the result\b/i, 'X $1')
+    .replace(/\bdraw cards equal to the result\b/i, 'draw X cards')
+    .replace(/\bdeals damage equal to the result to (.+)$/i, 'deals X damage to $1')
+    .replace(/\bgain life equal to the result\b/i, 'gain X life')
+    .replace(/\bloses life equal to the result\b/i, 'loses X life');
+  if (/\bthe result\b/i.test(rewritten)) return null;
+  // The result is the X (D1684): read as an X something pays, and never as an announced one.
+  const then = xAnnounced > 0 ? null : withXPayable(true, () => composeEffects([rewritten], name, where));
+  if (then === null || (then.decisions ?? []).length > 0 || then.beforeDecisions !== undefined || then.reflexive !== undefined) return null;
+  return {
+    ...((then.targets ?? []).length > 0 ? { targets: then.targets } : {}),
+    effect: (c) => {
+      const roll = rollDie(c.state, c.controller, sides);
+      return then.effect({ ...c, state: roll.state, x: roll.result });
+    },
+  };
+}
+
 function coinFlipGroup(clauses: readonly string[], name: string, where: SubjectZone | null): ReadEffect | null {
   const trimmed = clauses.map((c) => c.trim().replace(/\.$/, ''));
   if (trimmed.length < 2 || trimmed.length > 3 || !/^flip a coin$/i.test(trimmed[0]!)) return null;
@@ -39364,6 +39396,9 @@ function composeEffectsAsPrinted(
   // And Twincast's two sentences (D755): see `copyTargetSpell`.
   const copied = copyTargetSpell(clauses);
   if (copied !== null) return copied;
+  // "Roll a d20. You create a number of Treasure tokens equal to the result." (D1684): see `dieResultGroup`.
+  const rolled = dieResultGroup(clauses, name, where);
+  if (rolled !== null) return rolled;
   // "Flip a coin. If you win the flip, …" (D1152): see `coinFlipGroup`.
   const flipped = coinFlipGroup(clauses, name, where);
   if (flipped !== null) return flipped;
@@ -43249,6 +43284,14 @@ function staticCondition(printed: string, name: string): NonNullable<PumpOptions
   if (/^you're the monarch$/i.test(text)) return { kind: 'controller-monarch' };
   // D1406: off `lifeGainedThisTurn`, as the trigger's "if you gained life this turn" is.
   if (/^you(?:'ve)? gained life this turn$/i.test(text)) return { kind: 'controller-gained-life' };
+  // "As long as you've committed a crime this turn" (D1687, Slickshot Vault-Buster).
+  if (/^you(?:'ve| have) committed a crime this turn$/i.test(text)) return { kind: 'controller-committed-crime' };
+  // And an amount (D1685): "as long as you've gained 3 or more life this turn".
+  const gainedAtLeast = /^you(?:'ve)? gained (\w+) or more life this turn$/i.exec(text);
+  if (gainedAtLeast !== null) {
+    const least = n(gainedAtLeast[1]!);
+    if (least !== null && least > 0) return { kind: 'controller-gained-life', atLeast: least };
+  }
   if (/^you have more cards in hand than each opponent$/i.test(text)) return { kind: 'controller-most-cards-in-hand' };
   if (new RegExp(`^${self} entered (?:the battlefield )?this turn$`, 'i').test(text)) return { kind: 'source-entered-this-turn' };
   const creatureCards = /^there are (\S+) or more creature cards in your graveyard$/i.exec(text);
@@ -45952,6 +45995,23 @@ function interveningConditionRows(
       return cast - (castItself ? 1 : 0) >= 1;
     };
   }
+  /*
+    And of a kind (D1686): "if you've cast another instant or sorcery spell this turn" (Mage Duel's
+    cost, Burrog Barrage, Hotheaded Giant), off D678's `instant-or-sorcery` tally. "Another" leaves
+    out this spell's own casting when it is the one resolving; a cost reduction is asked before it
+    is cast, when the tally does not hold it yet.
+  */
+  if (/^you(?:'ve| have) cast another instant or sorcery spell this turn$/i.test(text)) {
+    return (c) => {
+      const cast = c.state.spellsCastThisTurnByKind?.[`${c.controller}:instant-or-sorcery`] ?? 0;
+      const resolvingItself = c.resolving?.kind === 'spell' && c.resolving.source === c.source;
+      return cast - (resolvingItself ? 1 : 0) >= 1;
+    };
+  }
+  // "If you've committed a crime this turn" (D1687): see `GameState.crimesThisTurn`.
+  if (/^you(?:'ve| have) committed a crime this turn$/i.test(text)) {
+    return (c) => (c.state.crimesThisTurn?.[String(c.controller)] ?? 0) > 0;
+  }
   // "If an opponent cast two or more spells this turn" (D747): any one opponent's tally.
   const opponentCast = /^an opponent (?:has )?cast (a|two or more|three or more) spells? this turn$/i.exec(text);
   if (opponentCast !== null) {
@@ -45965,8 +46025,14 @@ function interveningConditionRows(
     const atLeast = WORD_NUMBERS[drew[1]!.toLowerCase()]!;
     return (c) => (c.state.cardsDrawnThisTurn[String(c.controller)] ?? 0) >= atLeast;
   }
-  if (/^you gained life this turn$/i.test(text)) {
+  if (/^you(?:'ve)? gained life this turn$/i.test(text)) {
     return (c) => turnFacts.lifeGained(c.state, c.controller) > 0;
+  }
+  // "If you've gained 3 or more life this turn" (D1685): an amount, off the same record.
+  const gainedAtLeast = /^you(?:'ve)? gained (\w+) or more life this turn$/i.exec(text);
+  if (gainedAtLeast !== null) {
+    const least = number(gainedAtLeast[1]!);
+    if (least !== undefined) return (c) => turnFacts.lifeGained(c.state, c.controller) >= least;
   }
   /*
     Life lost this turn (D763), off `lifeLostThisTurn`: "if you lost life this turn", "if you gained

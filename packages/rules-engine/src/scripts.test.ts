@@ -66625,6 +66625,124 @@ describe('"Any player may activate this ability" (D1683)', () => {
   });
 });
 
+describe('"Roll a d20. You create a number of Treasure tokens equal to the result." (D1684)', () => {
+  const PURSE = { name: 'Test Purse', type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: 'Roll a d6. You create a number of Treasure tokens equal to the result.' };
+  const STUDY = { name: 'Test Study', type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: 'Roll a d4. Draw cards equal to the result.' };
+  const ROWS = [PURSE, STUDY];
+  const deck = customDeck({ id: 'd1684', name: 'Dice', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Mountain', count: 52 }], data: ROWS as never[] });
+  const cast = (spell: string, seed = 0) => {
+    const base = advanceTo(arena({ decks: { 0: 'd1684', 1: 'd1684' }, deckSpecs: { d1684: deck.deck }, hands: { 0: [spell] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const s = { ...base, rngSeed: base.rngSeed + seed };
+    return { before: s, after: drain(drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell) } as Action)), 20), 20) };
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('as many Treasures as the die showed, over several rolls', () => {
+    const results: number[] = [];
+    for (let seed = 0; seed < 6; seed++) {
+      const { after } = cast('Test Purse', seed);
+      const roll = after.dieRolls?.at(-1);
+      expect(roll).toMatchObject({ seat: 0, sides: 6 });
+      expect(ids(after, 0, 'battlefield').filter((id) => nameOf(after, id) === 'Treasure').length).toBe(roll!.result);
+      results.push(roll!.result);
+    }
+    // The rolls differ, so a fixed number of Treasures could not pass.
+    expect(new Set(results).size).toBeGreaterThan(1);
+  });
+
+  it('as many cards as the die showed', () => {
+    const { before, after } = cast('Test Study');
+    const roll = after.dieRolls?.at(-1);
+    expect(roll).toMatchObject({ seat: 0, sides: 4 });
+    // The spell left the hand; the die's result came in.
+    expect(ids(after, 0, 'hand').length).toBe(ids(before, 0, 'hand').length - 1 + roll!.result);
+  });
+});
+
+describe('"if you\'ve gained 3 or more life this turn" (D1685)', () => {
+  const INDULGE = { name: 'Test Indulge', type_line: 'Sorcery', mana_cost: '{4}{B}', cmc: 5, colors: ['B'], layout: 'normal', oracle_text: "This spell costs {3} less to cast if you've gained 3 or more life this turn.\nReturn up to two target creature cards from your graveyard to your hand." };
+  const deck = customDeck({ id: 'd1685', name: 'Indulge', entries: [{ name: INDULGE.name, count: 4 }, { name: 'Swamp', count: 56 }], data: [INDULGE] as never[] });
+  const change = (gained: number): number => {
+    let s = advanceTo(arena({ decks: { 0: 'd1685', 1: 'd1685' }, deckSpecs: { d1685: deck.deck }, hands: { 0: ['Test Indulge'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    if (gained > 0) s = gainLife(s, 0, gained);
+    const id = find(s, 0, 'hand', 'Test Indulge');
+    return costChangeFor(s, 0, s.cardDefs[s.instances[id]!.defKey], id).generic;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(INDULGE as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('{3} less after 3 life gained this turn; nothing after 2', () => {
+    expect(change(3)).toBe(-3);
+    expect(change(2)).toBe(0);
+    expect(change(0)).toBe(0);
+  });
+});
+
+describe('"if you\'ve cast another instant or sorcery spell this turn" (D1686)', () => {
+  const DUEL = { name: 'Test Duel', type_line: 'Instant', mana_cost: '{2}{G}', cmc: 3, colors: ['G'], layout: 'normal', oracle_text: "This spell costs {2} less to cast if you've cast another instant or sorcery spell this turn.\nTarget creature you control gets +1/+1 until end of turn." };
+  const STUDY = { name: 'Test Study', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: "Draw a card if you've cast another instant or sorcery spell this turn." };
+  const SPARK = { name: 'Test Spark', type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: 'You gain 1 life.' };
+  const ROWS = [DUEL, STUDY, SPARK];
+  const deck = customDeck({ id: 'd1686', name: 'Another', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  const table = (hand: string[]): GameState => advanceTo(arena({ decks: { 0: 'd1686', 1: 'd1686' }, deckSpecs: { d1686: deck.deck }, hands: { 0: hand }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const cast = (s: GameState, name: string) => drain(drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name) } as Action)), 20), 20);
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [DUEL, STUDY]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the cost: unchanged first, {2} less after a sorcery', () => {
+    const s = table(['Test Duel', 'Test Spark']);
+    const change = (t: GameState) => { const id = find(t, 0, 'hand', 'Test Duel'); return costChangeFor(t, 0, t.cardDefs[t.instances[id]!.defKey], id).generic; };
+    expect(change(s)).toBe(0);
+    expect(change(cast(s, 'Test Spark'))).toBe(-2);
+  });
+
+  it('the resolving spell does not count itself: alone it draws nothing, after a sorcery it draws', () => {
+    const alone = table(['Test Study']);
+    expect(ids(cast(alone, 'Test Study'), 0, 'hand').length).toBe(ids(alone, 0, 'hand').length - 1);
+    const second = cast(table(['Test Study', 'Test Spark']), 'Test Spark');
+    expect(ids(cast(second, 'Test Study'), 0, 'hand').length).toBe(ids(second, 0, 'hand').length);
+  });
+});
+
+describe('"if you\'ve committed a crime this turn" (D1687)', () => {
+  const SEIZE = { name: 'Test Seize', type_line: 'Instant', mana_cost: '{2}{U}', cmc: 3, colors: ['U'], layout: 'normal', oracle_text: "This spell costs {1} less to cast if you've committed a crime this turn.\nDraw two cards." };
+  const BUSTER = { name: 'Test Buster', type_line: 'Creature — Human Rogue', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: '1', toughness: '3', oracle_text: "Test Buster gets +2/+0 as long as you've committed a crime this turn." };
+  const ZAP = { name: 'Test Zap', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: 'Test Zap deals 1 damage to any target.' };
+  const ROWS = [SEIZE, BUSTER, ZAP];
+  const deck = customDeck({ id: 'd1687', name: 'Crime', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 48 }], data: ROWS as never[] });
+  const table = (): GameState => advanceTo(arena({ decks: { 0: 'd1687', 1: 'd1687' }, deckSpecs: { d1687: deck.deck }, hands: { 0: ['Test Seize', 'Test Zap', 'Test Zap'] }, battlefield: { 0: ['Test Buster'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const zap = (s: GameState, at: Target) => drain(drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Zap'), targets: [at] } as Action)), 20), 20);
+  const change = (s: GameState) => { const id = find(s, 0, 'hand', 'Test Seize'); return costChangeFor(s, 0, s.cardDefs[s.instances[id]!.defKey], id).generic; };
+  const power = (s: GameState) => characteristicsOf(s, s.instances[find(s, 0, 'battlefield', 'Test Buster')]!).power;
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [SEIZE, BUSTER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('no crime yet; damage aimed at the caster\'s own creature is none; aimed at the opponent, it is', () => {
+    let s = table();
+    expect([change(s), power(s)]).toEqual([0, 1]);
+    s = zap(s, { kind: 'card', id: find(s, 0, 'battlefield', 'Test Buster') });
+    expect([change(s), power(s)]).toEqual([0, 1]);
+    s = zap(s, { kind: 'player', seat: 1 });
+    expect(s.crimesThisTurn?.['0']).toBe(1);
+    expect([change(s), power(s)]).toEqual([-1, 3]);
+    // The next turn it is forgotten.
+    expect(nextTurn(s).crimesThisTurn?.['0'] ?? 0).toBe(0);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
