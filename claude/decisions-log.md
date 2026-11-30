@@ -79515,3 +79515,81 @@ first and the last survived the first set of tests; the planeswalker and token t
 them.
 
 Coverage: 19,476 of 31,901 cards (+34 over D1693's 19,442), 43,487 of 59,872 lines (+43).
+
+## D1701 — "If a card left your graveyard this turn"
+
+Primary Research, Relic Retriever, Gau, Feral Youth, Living History, Essence Anchor.
+- **`GameState.graveyardLeftThisTurn`**: the seats whose graveyard a card left this turn, to anywhere.
+  Recorded where `relocate` already notes a card leaving a graveyard (D634's `leftGraveyard`, which
+  is emptied each pass), and cleared with the rest of the turn's facts.
+- **The condition** "a card left your graveyard this turn" (`interveningConditionFor`): the
+  controller's own graveyard. It serves the end-step triggers, Living History's attack trigger and
+  Essence Anchor's activation restriction alike.
+
+Compared before and after on the 8 legal cards that print "left your graveyard this turn": 5 gained,
+none lost.
+
+**Tests.** 3 engine tests:
+- The fixture reads whole.
+- No card left: no life at the end step; a card exiled from its controller's graveyard: 2 life; the
+  next turn the record is gone.
+- A card leaving the opponent's graveyard does not count.
+
+**Faults injected by hand,** caught and restored: any graveyard counted (1 test), the record not
+cleared (1 test), and the record never kept (1 test).
+
+## D1702 — "If you discarded a card this turn"
+
+Mysterio's Mirage, Ragged Recluse, Gilt-Blade Prowler, Recalibrate.
+- **`GameState.discardedThisTurn`**: cards each seat discarded this turn, counted where the discards
+  are announced (D993's batch, one count per owner), cleared each turn.
+- **The condition** "you discarded a card this turn" / "you've discarded one or more cards this
+  turn" (`interveningConditionFor`): the controller's own discards.
+
+Compared before and after on the 9 legal cards that print "discarded a card this turn": 4 gained,
+none lost.
+
+**Tests.** 2 engine tests:
+- Both fixtures read whole.
+- Its controller's discard gives the life at the end step; no discard, or only the opponent's, does
+  not; the next turn the record is gone.
+
+**Faults injected by hand,** caught and restored: any player's discard counted (1 test), the record
+not cleared (1 test), and the record never kept (1 test).
+
+## D1703 — "If you put a counter on a creature this turn"
+
+Lasting Tarfire, Lord Jyscal Guado.
+- **`GameState.counteredCreatureThisTurn`**: the seats that put a counter on a creature this turn,
+  recorded as `counters-put` is raised with who put them (D1300), whoever controls the creature;
+  cleared each turn. The counters are the ones that event announces (+1/+1, -1/-1 and loyalty,
+  D633), which is a limitation for a card that puts some other kind on a creature.
+- **The condition** "you put a counter on a creature this turn" (`interveningConditionFor`).
+
+Compared before and after on the 3 legal cards that print it: 2 gained, none lost.
+
+**Tests.** 2 engine tests:
+- Both fixtures read whole.
+- A counter its controller put on the opponent's creature counts; one the opponent put does not; the
+  next turn the record is gone.
+
+**Faults injected by hand,** caught and restored: the creature's controller taken for who put it (1
+test), the record not cleared (1 test), and any player's counter counted (1 test).
+
+## D1704 — "If a planeswalker entered the battlefield under your control this turn"
+
+Oath of Chandra, Oath of Liliana.
+- **D1424's record of arrivals** (`GameState.enteredThisTurn`) also counts planeswalkers and
+  enchantments, and its condition reads "a planeswalker / an enchantment entered the battlefield
+  under your control this turn" and "you had a planeswalker enter …".
+
+Compared before and after on the 63 legal cards that print "entered (the battlefield) under your
+control this turn": 2 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- A planeswalker arriving gives the life at the end step; a creature does not.
+
+**A fault injected by hand,** caught and restored: planeswalkers not counted (1 test).
+
+Coverage: 19,489 of 31,901 cards (+13 over D1700's 19,476), 43,500 of 59,872 lines (+13).
