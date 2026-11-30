@@ -49,6 +49,7 @@ import {
 import {
   cardNameDecision, championTriggers, classLevelAbility, embalm, enterChoiceDecision, epithetAliasOf, eternalize, isKeywordDeclaration, levelUpAbility, lineScriptFor, withEpithetAlias, withXPayable,
   manaSpentScryTrigger, modalTriggerFor, modalAbilityFor, dieTableFor, spellScriptFor, stationAbility, wholeCardShapeFor, type ChoiceAim,
+  attachmentRider,
 } from './scripts.js';
 import type { AbilityDef, CardScript, TriggerDef } from './scriptTypes.js';
 import { CHOSEN_COLOR, CHOSEN_TYPE, KICKED, copyAsToken, pump } from './effects.js';
@@ -1484,10 +1485,16 @@ function compileSingle(row: CardDataRow): Compilation {
       const keywordsOf: string[] = [];
       const grantedTriggers: TriggerDef[] = [];
       const grantedAbilities: NonNullable<CardScript['grantedAbilities']>[number][] = [];
+      // And a static about "this creature" (D1603): Streetwise Negotiator's "assigns combat damage
+      // equal to its toughness rather than its power", in the Aura and Equipment rider vocabulary.
+      let riders: Parameters<typeof pump>[4] = {};
       let readable = following.length > 0;
       for (const rest of following) {
         const words = printedKeywords(rest);
         if (words.length > 0) { keywordsOf.push(...words); continue; }
+        const aboutSelf = new RegExp(`^(?:this creature|${def.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}) (.+)$`, 'i').exec(rest.replace(/\([^)]*\)/g, '').trim());
+        const rider = aboutSelf === null ? null : attachmentRider(aboutSelf[1]!);
+        if (rider !== null && !rider.harmful) { riders = { ...riders, ...rider.bonus }; continue; }
         const read = lineScriptFor(rest, def.name);
         const keys = read === null ? [] : Object.keys(read);
         if (read?.triggers?.length === 1 && keys.length === 1) { grantedTriggers.push(read.triggers[0]!); continue; }
@@ -1514,6 +1521,7 @@ function compileSingle(row: CardDataRow): Compilation {
               || after.instances[target.id]?.zone !== 'battlefield'
               ? after
               : pump(after, [target.id], c.source, c.controller, {
+                ...riders,
                 ...(keywords.length > 0 ? { keywords } : {}),
                 ...(grants.length > 0 ? { grants } : {}),
                 ...(grantsAbilities.length > 0 ? { grantsAbilities } : {}),

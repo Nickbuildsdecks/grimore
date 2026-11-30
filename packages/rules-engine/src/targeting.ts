@@ -96,9 +96,20 @@ export function usePlayerShield(read: (state: GameState, seat: SeatIndex) => 'he
   playerShield = read;
 }
 
+/**
+ * Whether a permanent or a spell is one a target phrase **describes**, for an effect that names it
+ * with "each" instead (D1596, overload's rewrite, CR 702.96b): the kind and the filter, and none of
+ * the restrictions on targeting — hexproof, shroud and protection stop a "target", not an "each".
+ */
+export function describedBy(
+  state: GameState, spec: TargetSpec, candidate: Target, controller: SeatIndex, source?: string,
+): boolean {
+  return satisfies(state, spec, candidate, controller, source, true, true);
+}
+
 function satisfies(
   state: GameState, spec: TargetSpec, candidate: Target, controller: SeatIndex,
-  source: string | undefined, forAttachment: boolean,
+  source: string | undefined, forAttachment: boolean, each = false,
 ): boolean {
   if (candidate.kind === 'player') {
     if (spec.kind !== 'player' && spec.kind !== 'any'
@@ -198,7 +209,7 @@ function satisfies(
   // "This effect doesn't remove ~" (D1189): an attachment is asked only against the protection
   // that does not spare it.
   const spared = forAttachment && source !== undefined && (ch.protectionSpares ?? []).includes(source);
-  if (protectionApplies(state, spared ? ch.protectionUnspared ?? [] : ch.protectionFrom, source ?? null, ch.protectionQualities)) return false;
+  if (!each && protectionApplies(state, spared ? ch.protectionUnspared ?? [] : ch.protectionFrom, source ?? null, ch.protectionQualities)) return false;
   return spec.filter ? spec.filter(state, candidate, controller, source) : true;
 }
 

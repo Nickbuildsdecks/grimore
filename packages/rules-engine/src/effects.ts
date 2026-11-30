@@ -4812,6 +4812,43 @@ export function madnessOffer(state: GameState, card: string, cost: string): Game
  * cascade is not simply a free spell. Running out of library is a legal outcome — the whole pile
  * goes back to the bottom and the cascade did nothing.
  */
+/**
+ * Ripple N (D1600, CR 702.60a): "When you cast this spell, you may reveal the top N cards of your
+ * library. If you do, you may cast spells with the same name as this spell from among cards revealed
+ * this way without paying their mana costs. Then put all revealed cards not cast this way on the
+ * bottom of your library in any order."
+ *
+ * Cascade's offer, with two stated differences: the revealed cards are set aside in exile while the
+ * question is asked rather than left on top, and only the **first** card with the same name is
+ * offered — a second copy among the N goes to the bottom with the rest, as cascade's pile does. The
+ * cast is a cast, so the copy's own ripple triggers in turn. Revealing is always done, which only
+ * ever helps the caster here.
+ */
+export function rippleFrom(ctx: EffectContext, count: number): GameState {
+  const { controller } = ctx;
+  const inst = ctx.state.instances[ctx.source];
+  const name = inst === undefined ? undefined : ctx.state.cardDefs[inst.defKey]?.name;
+  if (name === undefined) return ctx.state;
+  let next = ctx.state;
+  const revealed = listAt(next, zoneKey(controller, 'library')).slice(0, count);
+  for (const id of revealed) {
+    const card = next.instances[id];
+    if (card !== undefined) next = relocate(next, card, 'exile', card.owner, 'bottom');
+  }
+  const hit = revealed.find((id) => next.cardDefs[next.instances[id]?.defKey ?? '']?.name === name);
+  if (hit === undefined) return bottomPile(next, revealed);
+  return {
+    ...next,
+    pendingOfferedCast: {
+      seat: controller,
+      card: hit,
+      prompt: `${name} ripples into another ${name}: you may cast it without paying its mana cost`,
+      bottom: revealed.filter((id) => id !== hit),
+      source: ctx.source,
+    },
+  };
+}
+
 export function cascadeFrom(ctx: EffectContext, discover?: number): GameState {
   const { controller } = ctx;
   const inst = ctx.state.instances[ctx.source];

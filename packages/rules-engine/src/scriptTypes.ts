@@ -3913,6 +3913,13 @@ export interface CardScript {
   readonly castLimits?: readonly CastLimit[];
   readonly opponentsEnterTapped?: readonly ('artifact' | 'creature' | 'land' | 'nonbasic-land')[];
   /**
+   * "Lands you control enter untapped" (D1604, Spelunking, Horizon Explorer, Warp Speed), and "Gates
+   * you control enter untapped" (Gond Gate): `land`, or a land subtype. Applied last among the
+   * replacements on an arrival, as its controller would order them (CR 616.1), so it wins over the
+   * land's own "enters tapped" and over an opponent's "enter tapped".
+   */
+  readonly ownEnterUntapped?: readonly string[];
+  /**
    * "You may play lands from your graveyard" (D648) — Crucible of Worlds, Ramunap Excavator. Read
    * live by `landZonesFor`: the land plays offered, and `playLand`, include the controller's
    * graveyard while one is on their battlefield with its abilities.
@@ -5344,6 +5351,13 @@ export interface CardScript {
      * Ur-Dragon). Asked of the permanent's controller's command zone as well as the battlefield.
      */
     readonly fromCommandZone?: true;
+    /**
+     * "Spells your opponents cast **that target ~**" (D1602, Boreal Elemental, Icefall Regent), and
+     * "… that target a creature or planeswalker you control" (Kasmina): asked of each target the
+     * spell is aimed at, or of every candidate while it is only offered (`costChangeFor`'s
+     * `aimedAt`); the change applies when one passes, and never to a spell aimed at nothing.
+     */
+    readonly whenAimedAt?: (state: GameState, target: Target, source: string) => boolean;
     /** Shown on the play when the cost changed: "costs {1} less". */
     readonly description: string;
   }[];

@@ -168,6 +168,18 @@ function entersTappedByOpponents(state: GameState, arrival: NonNullable<GameStat
     }));
 }
 
+/** Whether its controller's "<lands> you control enter untapped" covers an arrival (D1604). */
+function entersUntappedByOwn(state: GameState, arrival: NonNullable<GameState['instances'][string]>): boolean {
+  const ch = characteristicsOf(state, arrival);
+  if (!ch.isLand) return false;
+  return listAt(state, zoneKey(arrival.zoneSeat, 'battlefield')).some((id) => {
+    const inst = state.instances[id];
+    if (inst === undefined || isFaceDownPermanent(inst) || allAbilitiesLost(state, inst)) return false;
+    return (scriptForCard(state.cardDefs[inst.defKey])?.ownEnterUntapped ?? [])
+      .some((kind) => kind === 'land' || ch.typeLine.subtypes.some((s) => s.toLowerCase() === kind.toLowerCase()));
+  });
+}
+
 export function maxHandSize(state: GameState, seat: SeatIndex): number {
   // And an emblem that says so (D734), from the command zone.
   for (const id of [...listAt(state, zoneKey(seat, 'battlefield')), ...emblemsOf(state, seat)]) {
@@ -5526,6 +5538,14 @@ function settle(state: GameState, before: GameState): GameState {
         }
       }
       /*
+        "Lands you control enter untapped" (D1604, `CardScript.ownEnterUntapped`): last, as the
+        arriving land's controller orders the replacements (CR 616.1), so it wins over the land's
+        own "enters tapped", a shock land's unpaid life and an opponent's "enter tapped".
+      */
+      if (next.instances[id]?.tapped === true && entersUntappedByOwn(next, next.instances[id]!)) {
+        next = withInstance(next, id, { tapped: false });
+      }
+      /*
         And its own static abilities, here rather than where the spell resolved.
 
         This used to live in the resolution of a permanent *spell*, which meant a permanent that
@@ -7207,7 +7227,29 @@ function completeResolution(
 ): { state: GameState; message: string } {
   const done = resolveObject({ ...state, countersBy: object.controller }, object, answers);
   const { countersBy: _put, ...rest } = done.state;
+  // "End the turn" (D1597): carried out now that the resolution that asked for it is over.
+  if (rest.endingTurn === true) return { state: endTheTurn(rest, object), message: `${done.message}; the turn ends` };
   return { ...done, state: rest };
+}
+
+/**
+ * Ending the turn (D1597, CR 723.1): every spell and ability on the stack is exiled, the resolving
+ * spell included (a), creatures are removed from combat (c), and the game skips straight to the
+ * cleanup step (d), whose turn-based actions happen as always: a discard to hand size, damage wearing
+ * off, "until end of turn" ending. Nothing that would have happened in the skipped steps does: an
+ * "at the beginning of the end step" ability does not trigger.
+ */
+function endTheTurn(state: GameState, resolved: StackObject): GameState {
+  const { endingTurn: _ending, ...rest } = state;
+  let next: GameState = rest;
+  // The spell that ended it, which has just left the stack for a graveyard.
+  if (resolved.kind === 'spell' && next.instances[resolved.id]?.zone === 'graveyard') next = exileCard(next, resolved.id);
+  for (const id of next.stackOrder) {
+    const object = next.stackObjects[id];
+    if (object?.kind === 'spell' && next.instances[id]?.zone === 'stack') next = exileCard(next, id);
+  }
+  next = { ...next, stackOrder: [], stackObjects: {}, combat: EMPTY_COMBAT, pendingDecision: null, pendingChoice: null };
+  return advanceStep({ ...next, step: 'end', passed: [] });
 }
 
 function resolveObject(

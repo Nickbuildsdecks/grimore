@@ -46,7 +46,7 @@ import {
   exileUntilLeaves, returnExiledBy, preventCombatDamage, preventDamage, preventNextDamageFrom, preventDamageThisTurn, preventDamageToSide,
   copyAsToken,
   becomeMonarch, freezeNextUntap, loseUnspentMana, scheduleDelayed, scriptOfCard, loseTheGame, EVOKED, KICKED, KICKED_FIRST, KICKED_SECOND, UNEARTHED, EXILED_ON_LEAVING, RENOWNED, MONSTROUS,
-  becomeCopyOf, wardAsks, staticEffect, manaValueOnStack, cascadeFrom,
+  becomeCopyOf, wardAsks, staticEffect, manaValueOnStack, cascadeFrom, rippleFrom,
   addEnergy, energyOf, spendEnergy, bottomPile, putOnBottomOfLibrary, wasDealtDamageThisTurn, reboundOffer, FADE, TIME, enterAttacking,
   transformPermanent, flipPermanent, recordExpiry, pairCreatures,
   type EffectContext, type PumpOptions,
@@ -75,7 +75,7 @@ import { costValue, parseManaCost, reducedCostText, timesCost } from './mana.js'
 import type { Color, ManaPool, ManaType } from './mana.js';
 import type { CreatureKindWord, DefenderEvasion, Keyword } from './characteristics.js';
 import type { GameState, SeatIndex } from './types.js';
-import { boundToX, isLegalTarget, legalTargets, retarget } from './targeting.js';
+import { boundToX, describedBy, isLegalTarget, legalTargets, retarget } from './targeting.js';
 import { MAIN_STEPS, STEPS, targetKey, type ActivationTiming, type Step, type DecisionAnswer, type StackObject, type Target } from './turnTypes.js';
 
 /**
@@ -3899,6 +3899,33 @@ const BLOODBRAID_ELF: CardScript = {
  * storm count. They go on above the original and resolve first, which is the order a player sees:
  * the copies, then the spell.
  */
+/**
+ * Demonstrate (D1601, CR 702.144a): "When you cast this spell, you may copy it. If you do, choose an
+ * opponent to also copy it. Players may choose new targets for their copies." The caster's copy is
+ * made first and the opponent's after it, so the opponent's resolves first. Stated: the opponent
+ * is the next one in turn order rather than a choice, and both copies keep the original's targets,
+ * which is always a legal answer (CR 707.10c). The bot demonstrates only with two or more
+ * opponents, where the copy it gives away is one of several.
+ */
+const DEMONSTRATE = 'Copy it';
+function demonstrate(): TriggerDef {
+  return {
+    on: { kind: 'spell-cast', self: true },
+    description: 'Demonstrate — you may copy this spell, and an opponent copies it too',
+    decisions: [{
+      who: 'controller', prompt: 'Demonstrate: copy this spell? An opponent copies it too.', options: [DEMONSTRATE, "Don't"],
+      best: (state, chooser) => (opponentsOf(state, chooser).length >= 2 ? DEMONSTRATE : "Don't"),
+    }],
+    effect: (c) => {
+      const id = c.answering;
+      if (id === undefined || chosenOption(c, 0) !== DEMONSTRATE) return c.state;
+      const opponent = opponentsOf(c.state, c.controller)[0];
+      const mine = copySpellOnStack(c.state, id, c.controller);
+      return opponent === undefined ? mine : copySpellOnStack(mine, id, opponent);
+    },
+  };
+}
+
 function storm(): TriggerDef {
   return {
     on: { kind: 'spell-cast', self: true },
@@ -12167,9 +12194,16 @@ export function keywordScriptFor(line: string, name: string): Partial<CardScript
 
   // ── The keywords whose line is the whole instruction ──────────────────────────────────────────
   if (word === 'cascade') return { triggers: [cascade()] };
+  // Ripple N (D1600): see `rippleFrom`.
+  const rippleN = /^ripple (\d+)$/i.exec(text);
+  if (rippleN !== null) {
+    const n = Number(rippleN[1]);
+    return { triggers: [{ on: { kind: 'spell-cast', self: true }, description: `Ripple ${n}`, effect: (c) => rippleFrom(c, n) }] };
+  }
   // Jump-start (D908): see `CardScript.flashback.discard`.
   if (word === 'jump-start') return { flashback: { cost: '', ownManaCost: true, discard: true } };
   if (word === 'storm') return { triggers: [storm()] };
+  if (word === 'demonstrate') return { triggers: [demonstrate()] };
   if (word === 'extort') return { triggers: [extort()] };
   if (word === 'undying') return { triggers: comesBackWithACounter('undying') };
   if (word === 'persist') return { triggers: comesBackWithACounter('persist') };
@@ -17202,6 +17236,17 @@ function selfEffect(
   if (new RegExp(`^untap ${self}$`, 'i').test(text) || (where === 'battlefield' && /^untap it$/i.test(text))) {
     return { abilityFlags: { untapsOnly: true }, effect: (c) => tap(c.state, c.source, false) };
   }
+  /*
+    And "Tap ~" (D1595): Dream Trawler's and the Prognostic Sphinx's "Discard a card: ~ gains hexproof
+    until end of turn. Tap it.", the indestructible cycle ("Tap it."), Drudge Sentinel's "Tap ~. It
+    gains indestructible …", Deep Spawn's "Tap Deep Spawn". The price of the protection, paid as the
+    ability resolves; "it" naming a target is read before this, by the referent readers.
+  */
+  // "End the turn" (D1597): Time Stop, Discontinuity, Sundial of the Infinite. See `endTheTurn` (automation.ts).
+  if (/^end the turn$/i.test(text.replace(/\.$/, ''))) return { effect: (c) => ({ ...c.state, endingTurn: true }) };
+  if (new RegExp(`^tap ${self}$`, 'i').test(text) || (where === 'battlefield' && /^tap it$/i.test(text))) {
+    return { effect: (c) => tap(c.state, c.source, true) };
+  }
 
   /*
     "Destroy ~" (D1558): Experimental Frenzy's and Detention Vortex's activated ability, Ice Cage's
@@ -18583,6 +18628,24 @@ function selfEffect(
         */
         ...(named === undefined ? {} : { abilityFlags: { selfShrink: { grants: [word as Keyword] } } }),
       };
+      }
+    /*
+      Two or more at once (D1605): "Stonehorn Chanter gains vigilance and lifelink until end of
+      turn", Sunmane Pegasus's "flying, first strike and …", read by `grantedKeywords` as an
+      Equipment's list is, and the same as one keyword otherwise.
+    */
+    const several = isKeyword(word) ? null : grantedKeywords(word);
+    if (several !== null && several.length >= 2) {
+      const named = gained[1];
+      const lasting = gained[3] === undefined;
+      return {
+        effect: (c) => {
+          const id = named === undefined ? firstCardTarget(c) ?? itMeans(named, c) : itMeans(named, c);
+          return pump(c.state, [id], lasting ? id : c.source, c.controller,
+            { keywords: [...several], ...(lasting ? { duration: 'permanent' as const } : {}) });
+        },
+        ...(named === undefined ? {} : { abilityFlags: { selfShrink: { grants: [...several] } } }),
+      };
     }
   }
 
@@ -19325,7 +19388,7 @@ function attachmentBonus(
  * not untap or loses its abilities is one an Aura of this is cast on *somebody else's* creature for.
  * "Can't be blocked", landwalk and "every creature type" are for your own.
  */
-function attachmentRider(text: string): { bonus: PumpOptions; harmful: boolean } | null {
+export function attachmentRider(text: string): { bonus: PumpOptions; harmful: boolean } | null {
   const rider = text.trim().replace(/\.$/, '');
   if (/^can't block$/i.test(rider)) return { bonus: { cantBlock: true }, harmful: true };
   if (/^attacks each combat if able$/i.test(rider)) return { bonus: { mustAttack: true }, harmful: true };
@@ -39912,6 +39975,31 @@ function graveyardPhrase(head: string, whose: string): string {
     : `${bound[1]!} in ${whose} graveyard with mana value ${bound[2]!}${bound[3] ?? ''}`;
 }
 
+/**
+ * Overload's "each" read as the targeted effect done to each object the target phrase describes
+ * (D1596), where the rewritten sentence has no reader of its own: Teleportal, Scale Up, Dragonshift,
+ * Bail Out, Counterflux. One target spec, exactly one, on the battlefield or the stack, and no
+ * question; the list is taken once as the spell resolves, and each object still on it is handed to
+ * the effect as its one target, in turn. Hexproof, shroud and protection do not stop an "each"
+ * (`describedBy`).
+ */
+function eachOfTheTarget(read: ReadEffect): EffectFn | null {
+  const specs = read.targets ?? [];
+  if (specs.length !== 1 || read.decisions !== undefined || read.beforeDecisions !== undefined) return null;
+  const spec = specs[0]!;
+  if ((spec.count ?? 1) !== 1 || spec.optional === true || spec.countFromX !== undefined || spec.filterX !== undefined) return null;
+  const onStack = spec.kind === 'spell';
+  if (!onStack && !pointsAtAPermanent(spec)) return null;
+  return (c) => {
+    const pool = onStack
+      ? c.state.stackOrder.filter((id) => id !== c.source && c.state.stackObjects[id]?.kind === 'spell')
+      : Object.values(c.state.instances).filter((inst) => inst.zone === 'battlefield').map((inst) => inst.id);
+    const each = pool.filter((id) => describedBy(c.state, spec, { kind: 'card', id }, c.controller, c.source));
+    return each.reduce((state, id) => (describedBy(state, spec, { kind: 'card', id }, c.controller, c.source)
+      ? read.effect({ ...c, state, targets: [{ kind: 'card', id }] }) : state), c.state);
+  };
+}
+
 /** "second" to "fifth", as a depth from the top of a library (D1490). */
 const FROM_THE_TOP = '(second|third|fourth|fifth)';
 function depthFromTop(word: string): number {
@@ -42365,6 +42453,8 @@ function staticCondition(printed: string, name: string): NonNullable<PumpOptions
     const atMost = n(theirLife[1]!);
     if (atMost !== null) return { kind: 'opponent-life-at-most', atMost };
   }
+  // "Your life total is less than or equal to half your starting life total" (D1598): Bane, Bhaal, Myrkul.
+  if (/^your life total is less than or equal to half your starting life total$/i.test(text)) return { kind: 'controller-life-half-starting' };
   const life = /^you have (\S+) or more life$/i.exec(text);
   if (life !== null) {
     const atLeast = n(life[1]!);
@@ -42463,6 +42553,30 @@ function spellKindTest(words: string): ((card: CardDef) => boolean) | null {
  * nobody named (everyone), and only generic mana moves, so a coloured change ("cost {B} more") and
  * a counted one ("for each …") stay unread.
  */
+/**
+ * "Spells your opponents cast that target ~ cost {2} more to cast" (D1602): Boreal Elemental,
+ * Icefall Regent, Charix, Elderwood Scion, Accursed Witch's "{1} less"; and "… that target a
+ * creature or planeswalker you control" (Kasmina), "… a Merfolk you control" (Kopala), read as a
+ * target phrase of the permanent's controller. See `costModifiers.whenAimedAt`.
+ */
+function targetTaxFromLine(line: string, name: string): Partial<CardScript> | null {
+  const m = new RegExp(`^Spells your opponents cast that target (${selfRef(name)}|an? .+? you control) cost \\{(\\d+)\\} (more|less) to cast\\.?$`, 'i')
+    .exec(withoutAbilityWord(plain(line).trim()));
+  if (m === null) return null;
+  const amount = Number(m[2]) * (m[3]!.toLowerCase() === 'more' ? 1 : -1);
+  const self = !/ you control$/i.test(m[1]!);
+  const spec = self ? null : targetSpecFrom(`target ${m[1]!.replace(/^an? /i, '')}`, false);
+  if (!self && (spec === null || !pointsAtAPermanent(spec))) return null;
+  return {
+    costModifiers: [{
+      whose: 'opponents', generic: amount, applies: () => true,
+      description: `costs {${Math.abs(amount)}} ${amount > 0 ? 'more' : 'less'} for its target`,
+      whenAimedAt: (state, target, source) => target.kind === 'card' && (spec === null ? target.id === source
+        : describedBy(state, spec, target, state.instances[source]?.zoneSeat ?? 0, source)),
+    }],
+  };
+}
+
 /** "~ can't attack or block alone" (D1128): see `CardScript.cantAlone`. */
 function cantAloneFromLine(line: string, name: string): Partial<CardScript> | null {
   const m = new RegExp(`^(?:${selfRef(name)}|this creature) can't (attack or block|attack|block) alone\\.?$`, 'i').exec(plain(line).trim());
@@ -43194,6 +43308,12 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
     const kinds = words.map((w) => KINDS[w]);
     if (words.length > 0 && kinds.every((k) => k !== undefined)) return { opponentsEnterTapped: kinds as ('artifact' | 'creature' | 'land' | 'nonbasic-land')[] };
   }
+  // "Lands you control enter untapped" (D1604): see `CardScript.ownEnterUntapped`.
+  const untappedOwn = /^(lands|[A-Z][a-z]+s) you control enter(?: the battlefield)? untapped\.?$/.exec(plain(line).trim());
+  if (untappedOwn !== null) {
+    const kind = untappedOwn[1]!.toLowerCase() === 'lands' ? 'land' : untappedOwn[1]!.slice(0, -1);
+    return { ownEnterUntapped: [kind] };
+  }
   // "You may play lands from your graveyard." (D648): Crucible of Worlds, Ramunap Excavator.
   if (/^you may play lands from your graveyard\.?$/i.test(plain(line).trim())) return { landsFromGraveyard: true };
   // The top of the library (D649): Courser of Kruphix, Oracle of Mul Daya.
@@ -43304,14 +43424,15 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
     "[Other] creatures you control can't be blocked": `cantBeBlocked` on the group, with the counter
     filter where printed.
   */
-  const unblockable = /^(other )?(?:creatures you control|each creature you control)(?: with (?:an? )?(\+1\/\+1 )?counters? on (?:it|them))? can't be blocked$/i.exec(text);
+  // And "… can't be blocked by more than one creature" (D1594, Familiar Ground): D937's `blockedByOne` on the group.
+  const unblockable = /^(other )?(?:creatures you control|each creature you control)(?: with (?:an? )?(\+1\/\+1 )?counters? on (?:it|them))? can't be blocked( by more than one creature)?$/i.exec(text);
   if (unblockable !== null) {
     const countered = /with (?:an? )?(?:\+1\/\+1 )?counters? on/i.test(text);
     return {
       statics: [{
         scope: unblockable[1] === undefined ? 'controller-creatures' : 'other-controller-creatures',
         effect: {
-          cantBeBlocked: true,
+          ...(unblockable[3] === undefined ? { cantBeBlocked: true } : { blockedByOne: true }),
           ...(countered ? { onlyWithCounter: unblockable[2] === undefined ? '*' : '+1/+1' } : {}),
         },
       }],
@@ -46032,6 +46153,7 @@ function lineScriptForWhole(line: string, name: string): Partial<CardScript> | n
     ?? costModifierFromLine(line, name)
     ?? equipCostFromLine(line, name)
     ?? cantAloneFromLine(line, name)
+    ?? targetTaxFromLine(line, name)
     ?? groupStaticFromLine(line, name)
     ?? conditionalStaticFromLine(line, name)
     ?? defenderEvasionFromLine(line, name)
@@ -47361,8 +47483,10 @@ export function spellScriptFor(lines: readonly string[], name: string): SpellRea
   if (overload !== null) {
     const rewritten = toRead.map((line) => line.replace(/\btarget\b/g, 'each').replace(/\bTarget\b/g, 'Each'));
     const swept = withSacrificeInCost(paidBySacrifice, () => readResolution(rewritten, name));
-    if (swept !== null && (swept.targets ?? []).length === 0 && swept.appliesNothing !== true) {
-      built['overload'] = { cost: overload.cost, onResolve: swept.effect };
+    const sweep = swept !== null && (swept.targets ?? []).length === 0 && swept.appliesNothing !== true
+      ? swept.effect : eachOfTheTarget(read);
+    if (sweep !== null) {
+      built['overload'] = { cost: overload.cost, onResolve: sweep };
       // Read after all: out of `declared`, where every path put it, and into `compiled`.
       declared.splice(declared.indexOf(overload.line), 1);
       compiled.push(overload.line);

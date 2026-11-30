@@ -1658,6 +1658,11 @@ export interface AutomationState {
    * other turn facts.
    */
   readonly playersAttackedThisTurn?: Readonly<Record<string, readonly SeatIndex[]>>;
+  /**
+   * "End the turn" (D1597, CR 723.1): set by the effect, and carried out once the resolution that
+   * set it is complete (`endTheTurn` in automation.ts). Never present between actions.
+   */
+  readonly endingTurn?: true;
   /** How many combat phases have begun this turn (D885), for "if it's the first combat phase of the turn". */
   readonly combatsThisTurn?: number;
   /**

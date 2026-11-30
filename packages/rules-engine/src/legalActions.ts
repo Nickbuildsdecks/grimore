@@ -3864,6 +3864,8 @@ export function costChangeFor(
         if (mod.whose === 'controller' && !mine) continue;
         if (mod.whose === 'opponents' && mine) continue;
         if (!mod.applies(state, seat, def, id)) continue;
+        // "That target ~" (D1602): only for a spell aimed, or that may be aimed, at what it names.
+        if (mod.whenAimedAt !== undefined && !(aimedAt ?? []).some((target) => mod.whenAimedAt!(state, target, id))) continue;
         // "For each …" (D1253): counted now, so the cost follows the board.
         const times = mod.per === undefined ? 1 : Math.max(0, mod.per(state, seat, id));
         if (times === 0) continue;
