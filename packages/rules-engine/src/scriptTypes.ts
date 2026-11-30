@@ -2183,7 +2183,9 @@ export interface CardsDecisionSpec {
      * put attacking by the ability's own effect, which knows whom the attack trigger's creature is
      * attacking (`EffectContext.attacked`).
      */
-    | 'battlefield-attacking';
+    | 'battlefield-attacking'
+    /** Manifested (D1524): face down as a 2/2, "manifest dread" (CR 701.62). See `manifestCard`. */
+    | 'manifest';
   /**
    * For `library-top`: where the cards that were looked at and **not** picked go (D584).
    *

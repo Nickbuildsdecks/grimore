@@ -489,6 +489,12 @@ export interface StackObject {
    * number it last had (CR 608.2h). Absent when the cost did not sacrifice the source.
    */
   readonly sourceCounters?: Readonly<Record<string, number>>;
+  /**
+   * The permanent its source was attached to as a cost moved the source away (D1521): "Sacrifice
+   * Carapace: Regenerate enchanted creature" means the creature it enchanted as it was sacrificed
+   * (CR 608.2h). Absent when the cost did not move the source, or it was attached to nothing.
+   */
+  readonly hostWas?: string;
   /** The power tapped to pay for this ability (D637). See `EffectContext.tappedPower`. */
   readonly tappedPower?: number;
   /**

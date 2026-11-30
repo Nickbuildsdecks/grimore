@@ -45,7 +45,7 @@ import {
   counterSpell, destroy,
   recordExpiry,
   draw,
-  canPayLife, lifeLocked, drawLater, energyOf, opponentsOf, exileCard, loseLife, mill, moveToGraveyard, moveToHand, sacrifice, spendEnergy,
+  canPayLife, lifeLocked, drawLater, energyOf, opponentsOf, exileCard, loseLife, mill, manifestCard, moveToGraveyard, moveToHand, sacrifice, spendEnergy,
   suspendedCast,
   madnessOffer, miracleOffer,
   bounceToHand, gainControl, controlTermsHold, loseTheGame, modsFrom, poolOf, pump, removeEffectsFrom, scheduleDelayed, setPool, spellLeavesStack,
@@ -3832,6 +3832,8 @@ interface TriggerAbout {
   readonly sacrificed?: SacrificedStats;
   /** Its source's counters as it was sacrificed for it (D1452). See `StackObject.sourceCounters`. */
   readonly sourceCounters?: Readonly<Record<string, number>>;
+  /** Its source's host as a cost moved the source away (D1521). See `StackObject.hostWas`. */
+  readonly hostWas?: string;
   /** The power tapped to pay for it (D637). See `StackObject.tappedPower`. */
   readonly tappedPower?: number;
   /** The X announced as it was activated (D789). See `AutoActivateAction.x`. */
@@ -3929,6 +3931,7 @@ function pushAbility(
     ...(about.enteringAttack === undefined ? {} : { enteringAttack: about.enteringAttack }),
     ...(about.sacrificed === undefined ? {} : { sacrificedStats: about.sacrificed }),
     ...(about.sourceCounters === undefined ? {} : { sourceCounters: about.sourceCounters }),
+    ...(about.hostWas === undefined ? {} : { hostWas: about.hostWas }),
     ...(about.tappedPower === undefined ? {} : { tappedPower: about.tappedPower }),
     ...(about.x === undefined ? {} : { x: about.x }),
     ...(about.eventAmount === undefined ? {} : { eventAmount: about.eventAmount }),
@@ -6132,6 +6135,7 @@ function askingContext(state: GameState, object: StackObject, answers: readonly 
     answering: object.answering,
     actor: object.actor, subjectCounters: object.subjectCounters, sacrificed: object.sacrificedStats,
     ...(object.sourceCounters === undefined ? {} : { sourceCounters: object.sourceCounters }),
+    ...(object.hostWas === undefined ? {} : { hostWas: object.hostWas }),
     ...(object.eventAmount === undefined ? {} : { eventAmount: object.eventAmount }),
     ...(object.subjectStats === undefined ? {} : { subjectStats: object.subjectStats }),
     ...(object.tappedPower === undefined ? {} : { tappedPower: object.tappedPower }),
@@ -6780,6 +6784,9 @@ function applyLibraryTop(
   } else if (picked.length > 0 && (spec?.chosenGoTo === 'battlefield' || spec?.chosenGoTo === 'battlefield-tapped')) {
     // "Put … from among them onto the battlefield (tapped)" (D973), under the chooser's control.
     for (const id of picked) next = putOntoBattlefield(next, id, seat, { tapped: spec.chosenGoTo === 'battlefield-tapped' });
+  } else if (picked.length > 0 && spec?.chosenGoTo === 'manifest') {
+    // Manifest dread (D1524, CR 701.62): the chosen card face down as a 2/2.
+    for (const id of picked) next = manifestCard(next, seat, id);
   } else if (picked.length > 0 && spec?.chosenGoTo === 'battlefield-attacking') {
     // Left on top for the effect (D1518): it knows whom to attack. See `CardsDecisionSpec.chosenGoTo`.
   } else if (picked.length > 0 && spec?.chosenGoTo === 'top') {
@@ -7260,6 +7267,8 @@ function resolveObject(
     sacrificed: object.sacrificedStats,
     // And its source's counters, when the source itself was the sacrifice (D1452).
     ...(object.sourceCounters === undefined ? {} : { sourceCounters: object.sourceCounters }),
+    // And its source's host, when a cost moved the source away (D1521).
+    ...(object.hostWas === undefined ? {} : { hostWas: object.hostWas }),
     // And the power tapped to pay for it, for a station (D637).
     ...(object.tappedPower === undefined ? {} : { tappedPower: object.tappedPower }),
     // And the face its source showed when it was put on the stack, for CR 701.28f (D592).

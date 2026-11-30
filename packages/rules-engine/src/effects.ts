@@ -186,6 +186,8 @@ export interface EffectContext {
   readonly sacrificed?: SacrificedStats;
   /** Its source's counters as the source was sacrificed for it (D1452). See `StackObject.sourceCounters`. */
   readonly sourceCounters?: Readonly<Record<string, number>>;
+  /** Its source's host as a cost moved the source away (D1521). See `StackObject.hostWas`. */
+  readonly hostWas?: string;
   /**
    * The card types of each permanent the clause before this one destroyed (D682), as they were on
    * the battlefield: Bane of Progress's "Put a +1/+1 counter on ~ for each permanent destroyed this
@@ -4030,7 +4032,15 @@ export function incubate(state: GameState, seat: SeatIndex, n: number): GameStat
  */
 export function manifestTop(state: GameState, seat: SeatIndex): GameState {
   const top = listAt(state, zoneKey(seat, 'library'))[0];
-  const inst = top === undefined ? undefined : state.instances[top];
+  return top === undefined ? state : manifestCard(state, seat, top);
+}
+
+/**
+ * Manifests one particular card (D1524): face down onto the battlefield as a 2/2 under `seat`'s
+ * control, as `manifestTop` does with the top one. Manifest dread chooses which of two.
+ */
+export function manifestCard(state: GameState, seat: SeatIndex, id: string): GameState {
+  const inst = state.instances[id];
   if (inst === undefined) return state;
   let next = withInstance(state, inst.id, { faceDown: true });
   next = relocate(next, next.instances[inst.id]!, 'battlefield', seat, 'bottom');

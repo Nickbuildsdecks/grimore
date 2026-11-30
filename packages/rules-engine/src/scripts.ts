@@ -17689,7 +17689,7 @@ function selfEffect(
     const host = suspectsSelf[2] !== undefined;
     return {
       effect: (c) => {
-        const id = host ? c.state.instances[c.source]?.attachedTo ?? undefined : c.source;
+        const id = host ? hostOf(c) ?? undefined : c.source;
         return id !== undefined && c.state.instances[id]?.zone === 'battlefield'
           ? withInstance(c.state, id, { suspected: true }) : c.state;
       },
@@ -17939,6 +17939,24 @@ function selfEffect(
   if (manifested !== null) {
     const n = { card: 1, 'two cards': 2, 'three cards': 3 }[manifested[1]!.toLowerCase() as 'card' | 'two cards' | 'three cards'];
     return { effect: (c) => Array.from({ length: n }).reduce<GameState>((st) => manifestTop(st, c.controller), c.state) };
+  }
+
+  /*
+    Manifest dread (D1524, CR 701.62): "Look at the top two cards of your library. Put one onto the
+    battlefield face down as a 2/2 creature and the other into your graveyard." One question, as a
+    look at the top two: the pick is manifested (`chosenGoTo: 'manifest'`), the other is milled. With
+    one card left it is that one, and with none nothing happens.
+  */
+  if (/^manifest dread$/i.test(text)) {
+    return {
+      decisions: [{
+        who: 'controller', from: 'library-top', look: 2, min: 1, max: 1,
+        prompt: 'Manifest dread: choose the card to manifest; the other goes to your graveyard',
+        chosenGoTo: 'manifest', restGoTo: 'graveyard',
+      }],
+      effect: (c) => c.state,
+      appliesNothing: true,
+    };
   }
 
   // Amass (D1150, CR 701.47a): see `amass`. "Amass Orcs 2", "amass Zombies 3", and the older "Amass 2".
@@ -18237,13 +18255,14 @@ function selfEffect(
   const hosted = /^(?:enchanted|equipped) creature (gets ([+-]\d+)\/([+-]\d+)(?: and gains ([a-z][a-z', ]*?))?|gains ([a-z][a-z', ]*?)) until end of turn$/i.exec(text)
     ?? /^regenerate (?:enchanted|equipped) creature$/i.exec(text);
   if (hosted !== null) {
-    const hostOf = (c: Parameters<EffectFn>[0]): string | undefined => {
-      const host = c.state.instances[c.source]?.attachedTo ?? undefined;
+    // The host on the battlefield, or (D1521) the one a cost moved the source away from: see `hostOf`.
+    const liveHost = (c: Parameters<EffectFn>[0]): string | undefined => {
+      const host = c.state.instances[c.source]?.attachedTo ?? c.hostWas;
       return host !== undefined && c.state.instances[host]?.zone === 'battlefield' ? host : undefined;
     };
     if (hosted[1] === undefined) {
       return {
-        effect: (c) => { const host = hostOf(c); return host === undefined ? c.state : regenerate(c.state, host); },
+        effect: (c) => { const host = liveHost(c); return host === undefined ? c.state : regenerate(c.state, host); },
         /*
           A second shield on a creature that already has one buys nothing the bot can see coming,
           and a {0} cost made it press the button for ever (D639: Blessing of Leeches, sweep seed
@@ -18265,7 +18284,7 @@ function selfEffect(
     if (bonus !== null) {
       return {
         effect: (c) => {
-          const host = hostOf(c);
+          const host = liveHost(c);
           return host === undefined ? c.state : pump(c.state, [host], c.source, c.controller, bonus);
         },
       };
@@ -18284,7 +18303,7 @@ function selfEffect(
     return {
       effect: (c) => {
         // A host that leaves the battlefield detaches its Auras, so an `attachedTo` is always there.
-        const host = c.state.instances[c.source]?.attachedTo ?? undefined;
+        const host = hostOf(c) ?? undefined;
         return host === undefined ? c.state : tap(c.state, host, !untaps);
       },
     };
@@ -18301,7 +18320,7 @@ function selfEffect(
     const verb = (hostGone[1] ?? hostGone[2])!.toLowerCase();
     return {
       effect: (c) => {
-        const host = c.state.instances[c.source]?.attachedTo ?? undefined;
+        const host = hostOf(c) ?? undefined;
         if (host === undefined || c.state.instances[host]?.zone !== 'battlefield') return c.state;
         return verb === 'destroy' ? destroy(c.state, host) : verb === 'exile' ? exileCard(c.state, host) : bounceToHand(c.state, host);
       },
@@ -19726,6 +19745,31 @@ export function attachmentScriptFor(
               decisions: [{ who: 'controller' as const, prompt: `Pay ${price} to create the token and attach this to it?`, options: [pay, 'No'], payIfChosen: { option: pay, cost: price! }, best: () => pay }],
             }),
             effect: make,
+          },
+        };
+      }
+      /*
+        "When ~ enters, manifest dread, then attach ~ to that creature" (D1525): Conductive Machete,
+        Cursed Windbreaker, Dissection Tools, Killer's Mask. Manifest dread's question (D1524), and
+        the Equipment attached to the card manifested, which is the pick.
+      */
+      if (new RegExp(`^When (?:${selfName}|this Equipment) ${ENTERS}, manifest dread, then attach (?:it|this Equipment|${selfName}) to that creature$`, 'i').test(flat)) {
+        return {
+          line,
+          trigger: {
+            on: { kind: 'etb' as const },
+            description: flat,
+            decisions: [{
+              who: 'controller' as const, from: 'library-top' as const, look: 2, min: 1, max: 1,
+              prompt: 'Manifest dread: choose the card to manifest; the other goes to your graveyard',
+              chosenGoTo: 'manifest' as const, restGoTo: 'graveyard' as const,
+            }],
+            effect: (c: EffectContext) => {
+              const host = chosenCards(c)[0];
+              const inst = c.state.instances[c.source];
+              if (host === undefined || c.state.instances[host]?.zone !== 'battlefield' || inst === undefined || inst.zone !== 'battlefield') return c.state;
+              return equipTo(c.state, c.source, host, c.controller, equipBonus);
+            },
           },
         };
       }
@@ -25303,7 +25347,7 @@ function eventRelativeEffect(
     return {
       effect: (c) => {
         // "Enchanted creature becomes tapped" carries no subject: the creature is the Aura's host.
-        const about = c.subject ?? c.state.instances[c.source]?.attachedTo;
+        const about = c.subject ?? hostOf(c);
         const seat = about === undefined || about === null ? undefined : c.state.instances[about]?.zoneSeat;
         return seat === undefined ? c.state : dealDamage(c.state, { kind: 'player', seat }, amount, {
           controller: c.controller, source: c.source,
@@ -29217,7 +29261,7 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
           */
           const answered = c.answering === undefined ? undefined : c.state.stackObjects[c.answering]?.source;
           // An Equipment or Aura on nothing copies nothing.
-          const id = host ? c.state.instances[c.source]?.attachedTo ?? undefined
+          const id = host ? hostOf(c) ?? undefined
             : pronoun ? c.subject ?? answered ?? c.source : c.source;
           if (id === undefined) return c.state;
           const inst = c.state.instances[id];
@@ -31253,7 +31297,7 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
           const type = chosenOption(c);
           const id = spec !== null ? firstCardTarget(c)
             : /^it$/i.test(who) ? itMeans(undefined, c)
-              : /^enchanted creature$/i.test(who) ? c.state.instances[c.source]?.attachedTo ?? null
+              : /^enchanted creature$/i.test(who) ? hostOf(c) ?? null
                 : c.source;
           if (type === null || id === null || c.state.instances[id]?.zone !== 'battlefield') return c.state;
           return pump(c.state, [id], c.source, c.controller, { setCreatureTypes: [type] });
@@ -31586,7 +31630,7 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     if (many !== null && many > 0) {
       return {
         effect: (c) => {
-          const host = c.state.instances[c.source]?.attachedTo;
+          const host = hostOf(c);
           return host === null || host === undefined ? c.state : addCounters(c.state, host, kind, many);
         },
       };
@@ -32154,7 +32198,7 @@ function readEffectCore(
     const single = body?.targets?.length === 1 && (body.targets[0]!.count ?? 1) === 1;
     if (body !== null && body.decisions === undefined && (single || (onHost && body.targets === undefined))) {
       const isColour = (c: EffectContext): boolean => {
-        const id = single ? firstCardTarget(c) : (c.state.instances[c.source]?.attachedTo ?? null);
+        const id = single ? firstCardTarget(c) : (hostOf(c) ?? null);
         const it = id === null ? undefined : c.state.instances[id];
         return it !== undefined && (characteristicsOf(c.state, it).colors as readonly string[]).includes(letter);
       };
@@ -33885,7 +33929,7 @@ function readEffectCore(
   if (/^(?:enchanted|equipped) creature phases out$/i.test(clause.trim())) {
     return {
       effect: (c) => {
-        const host = c.state.instances[c.source]?.attachedTo;
+        const host = hostOf(c);
         return host === null || host === undefined ? c.state : phaseOut(c.state, [host]);
       },
     };
@@ -34280,6 +34324,15 @@ function yardCastGrant(clause: string): ReadEffect | null {
 }
 
 /**
+ * The permanent the source is attached to (D1521), or, when a cost moved the source away, the one it
+ * was attached to then (`EffectContext.hostWas`, CR 608.2h): "Sacrifice Carapace: Regenerate
+ * enchanted creature".
+ */
+function hostOf(c: EffectContext): string | undefined {
+  return c.state.instances[c.source]?.attachedTo ?? c.hostWas;
+}
+
+/**
  * The colour word a bot names for "one mana of any color": the colour its hand's mana costs print
  * most, or none (the first option) when the hand prints no coloured symbol.
  */
@@ -34594,6 +34647,13 @@ function clausesOf(line: string): readonly string[] {
         const rest = [...middle.split(/,\s*/).filter((kind) => kind.trim() !== ''), last];
         return [`put ${first} on ${on}`, ...rest.map((kind) => `Put ${kind.trim()} on ${again}`)].join('. ');
       })
+    /*
+      Learn (D1522, CR 701.48): "You may reveal a Lesson card you own from outside the game and put
+      it into your hand, or discard a card to draw a card." The engine has no cards outside the game
+      (no sideboard), so the Lesson half has nothing to offer and the other half is what is left:
+      the rummage, which is a legal way to learn.
+    */
+    .replace(/(^|\.\s+|,\s+|:\s+)learn(?=\.|$)/gi, (_m, lead: string) => `${lead}${/^[.:]/.test(lead) || lead === '' ? 'You' : 'you'} may discard a card. If you do, draw a card`)
     // Silas Renn and Emry (D1512): "choose target … card in your graveyard. You may cast that card this turn" is one grant.
     .replace(/\bchoose (target [^.;]+? card in your graveyard)\.\s+You may cast (?:that card|it) this turn(?=\.|$)/gi, 'you may cast $1 this turn')
     // Godo, Bandit Warlord (D1511): "untap it and all Samurai you control" is two untaps, the event's creature and a team.
@@ -40080,12 +40140,10 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     "Sacrifice Carapace: Regenerate enchanted creature" (D625). The host is read off the source's
     `attachedTo` when the ability resolves, and a cost that moved the source away has cleared it by
     then, so the ability would do nothing. The rules answer with last known information (CR 608.2h):
-    the creature it was attached to as it left. The engine keeps none, so the line stays unread
-    rather than reading as an ability that does nothing. 4 legal cards: Briar Shield, Carapace,
+    the creature it was attached to as it left. Unread until D1521, which records that host as the
+    cost moves the source (`StackObject.hostWas`), read back by `hostOf`. Briar Shield, Carapace,
     Stamina, Thrull Retainer.
   */
-  if ((cost.sacrificeSelf === true || cost.exileSelf === true || cost.returnSelf === true)
-    && /\b(?:enchanted|equipped) creature\b/i.test(clause)) return null;
   return {
     abilities: [{
       ...timing,
@@ -46080,6 +46138,11 @@ export function spellScriptFor(lines: readonly string[], name: string): SpellRea
         only member of that family a spell can print.
       */
       if (isDevoidLine(line)) { compiled.push(line); continue; }
+      /*
+        And changeling on a Kindred spell (D1523), for devoid's reason: \`withChangeling\` reads it off
+        the \`CardDef\` and makes the spell every creature type, so it is read rather than unread.
+      */
+      if (/^changeling\.?$/i.test(plain(line).trim())) { compiled.push(line); continue; }
       // Entwine stays with the bullets it is an option on (D675): `modalScriptFor` reads it there.
       if (/^entwine\s+\{/i.test(line.trim()) && /^choose /i.test(plain(lines[0] ?? '').trim())) {
         resolution.push(line);

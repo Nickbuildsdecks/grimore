@@ -60216,6 +60216,231 @@ describe('"During your turn, equipped creature gets +2/+0 and has first strike" 
   });
 });
 
+describe('"Sacrifice Carapace: Regenerate enchanted creature": the host as the cost moved the source (D1521)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const CARAPACE = row('Test Carapace', 'Enchantment — Aura', 'Enchant creature\nEnchanted creature gets +0/+2.\nSacrifice Test Carapace: Regenerate enchanted creature.', { colors: ['G'] });
+  const GEAR = row('Test Gear', 'Artifact — Equipment', 'Sacrifice Test Gear: Equipped creature gets +3/+3 until end of turn.\nEquip {0}');
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const SLAY = row('Test Slay', 'Instant', 'Destroy target creature.', { colors: ['B'] });
+  const BLESS = row('Test Bless', 'Enchantment — Aura', 'Enchant creature\nSacrifice Test Bless: Put two +1/+1 counters on enchanted creature.', { colors: ['W'] });
+  const ROWS = [CARAPACE, GEAR, BEAR, SLAY, BLESS];
+  const deck = customDeck({ id: 'd1521', name: 'Host', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  const board = (hand: readonly string[], mine: readonly string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1521', 1: 'd1521' }, deckSpecs: { d1521: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: [...mine], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [CARAPACE, GEAR, BLESS]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('counters on the creature the Aura enchanted as it was sacrificed', () => {
+    let s = board(['Test Bless'], ['Test Bear']);
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bless'), targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Bless'), abilityIndex: 0 } as Action)), 20);
+    expect(s.instances[bear]!.counters['+1/+1']).toBe(2);
+  });
+
+  it('the Carapace sacrificed shields the Bear it enchanted, and the Bear survives a destroy', () => {
+    let s = board(['Test Carapace', 'Test Slay'], ['Test Bear']);
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Carapace'), targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    const carapace = find(s, 0, 'battlefield', 'Test Carapace');
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: carapace, abilityIndex: 0 } as Action)), 20);
+    expect(s.instances[carapace]!.zone).toBe('graveyard');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Slay'), targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    expect(s.instances[bear]!.zone).toBe('battlefield');
+    expect(s.instances[bear]!.tapped).toBe(true);
+  });
+
+  it('the Gear sacrificed pumps the creature it was on', () => {
+    let s = board([], ['Test Gear', 'Test Bear']);
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    const gear = find(s, 0, 'battlefield', 'Test Gear');
+    const rows = (compileCard(GEAR as never) as { script?: { abilities?: readonly { readonly description: string }[] } }).script?.abilities ?? [];
+    const equip = rows.findIndex((a) => /^Equip/.test(a.description));
+    const sac = rows.findIndex((a) => /^Sacrifice/.test(a.description));
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: gear, abilityIndex: equip, targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    expect(s.instances[gear]!.attachedTo).toBe(bear);
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: gear, abilityIndex: sac } as Action)), 20);
+    expect(s.instances[gear]!.zone).toBe('graveyard');
+    expect(characteristicsOf(s, s.instances[bear]!).power).toBe(5);
+  });
+});
+
+describe('learn, as the rummage it can be (D1522)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: text, ...extra });
+  const QUIZ = row('Test Quiz', 'Sorcery', 'Draw a card.\nLearn. (You may reveal a Lesson card you own from outside the game and put it into your hand, or discard a card to draw a card.)');
+  const PROF = row('Test Professor', 'Creature — Treefolk Druid', 'When Test Professor enters, learn. (You may reveal a Lesson card you own from outside the game and put it into your hand, or discard a card to draw a card.)', { colors: ['G'], power: '2', toughness: '2' });
+  const ARCH = row('Test Arch', 'Creature — Plant Wall', 'Defender\n{2}, Sacrifice Test Arch: Learn. (You may reveal a Lesson card you own from outside the game and put it into your hand, or discard a card to draw a card.)', { colors: ['G'], power: '0', toughness: '4' });
+  const ROWS = [QUIZ, PROF, ARCH];
+  const deck = customDeck({ id: 'd1522', name: 'Learn', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 51 }], data: ROWS as never[] });
+  const board = (hand: readonly string[], mine: readonly string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd1522', 1: 'd1522' }, deckSpecs: { d1522: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: [...mine, 'Island', 'Island'], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  /** Through the resolution, discarding the first Island offered when `discard`, else nothing. */
+  const through = (s0: GameState, discard: boolean): GameState => {
+    let s = s0;
+    for (let i = 0; i < 12; i++) {
+      if (s.pendingDecision != null) {
+        const island = (s.pendingDecision.candidates ?? []).find((id) => nameOf(s, id) === 'Island');
+        const yes = (s.pendingDecision.options ?? []).find((o) => /^yes|discard/i.test(o));
+        s = apply(s, { type: 'auto:decide', by: 0, cards: discard && island !== undefined ? [island] : [], ...(yes !== undefined ? { option: discard ? yes : (s.pendingDecision.options ?? []).find((o) => o !== yes) } : {}) } as Action);
+        continue;
+      }
+      if (s.stackOrder.length === 0) break;
+      s = passBoth(s);
+    }
+    return s;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a spell: draw, then discard an Island to draw another', () => {
+    const s0 = board(['Test Quiz', 'Island']);
+    const hand = ids(s0, 0, 'hand').length;
+    const yard = ids(s0, 0, 'graveyard').length;
+    const s = through(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Quiz') } as Action), true);
+    // The Quiz gone, one drawn, one discarded, one drawn.
+    expect(ids(s, 0, 'hand').length).toBe(hand - 1 + 1 - 1 + 1);
+    expect(ids(s, 0, 'graveyard').filter((id) => nameOf(s, id) === 'Island').length).toBe(1);
+    expect(ids(s, 0, 'graveyard').length).toBe(yard + 2);
+  });
+
+  it('a trigger, declined: nothing discarded and nothing more drawn', () => {
+    const s0 = board(['Test Professor', 'Island']);
+    const hand = ids(s0, 0, 'hand').length;
+    const s = through(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Professor') } as Action), false);
+    expect(ids(s, 0, 'hand').length).toBe(hand - 1);
+  });
+
+  it('an ability: the Arch sacrificed, an Island discarded, a card drawn', () => {
+    const s0 = board(['Island'], ['Test Arch']);
+    const hand = ids(s0, 0, 'hand').length;
+    const s = through(apply(s0, { type: 'auto:activate', by: 0, card: find(s0, 0, 'battlefield', 'Test Arch'), abilityIndex: 0 } as Action), true);
+    expect(ids(s, 0, 'battlefield').some((id) => nameOf(s, id) === 'Test Arch')).toBe(false);
+    expect(ids(s, 0, 'hand').length).toBe(hand);
+    expect(ids(s, 0, 'graveyard').filter((id) => nameOf(s, id) === 'Island').length).toBe(1);
+  });
+});
+
+describe('changeling on a Kindred spell (D1523)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: text, ...extra });
+  const SWAP = row('Test Swap', 'Kindred Instant — Shapeshifter', 'Changeling (This card is every creature type.)\nYou gain 2 life.');
+  const PLAIN = row('Test Plain', 'Instant', 'You gain 2 life.');
+  const WATCH = row('Test Watch', 'Creature — Goblin', 'Whenever you cast a Goblin spell, draw a card.', { colors: ['R'], power: '1', toughness: '1' });
+  const ROWS = [SWAP, PLAIN, WATCH];
+  const deck = customDeck({ id: 'd1523', name: 'Kindred', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 51 }], data: ROWS as never[] });
+  const board = (): GameState => advanceTo(arena({
+    decks: { 0: 'd1523', 1: 'd1523' }, deckSpecs: { d1523: deck.deck }, hands: { 0: ['Test Swap', 'Test Plain'] },
+    battlefield: { 0: ['Test Watch'], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const cast = (s: GameState, name: string) => {
+    let next = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name) } as Action)), 20);
+    for (let i = 0; i < 4 && next.stackOrder.length > 0; i++) next = drain(passBoth(next), 20);
+    return next;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(SWAP as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the changeling spell is a Goblin spell: the Watch draws; a plain instant is not', () => {
+    const s = board();
+    const hand = ids(s, 0, 'hand').length;
+    expect(ids(cast(s, 'Test Swap'), 0, 'hand').length).toBe(hand - 1 + 1);
+    expect(ids(cast(s, 'Test Plain'), 0, 'hand').length).toBe(hand - 1);
+  });
+});
+
+describe('manifest dread (D1524)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: text, ...extra });
+  const DREAD = row('Test Dread', 'Sorcery', 'Manifest dread. (Look at the top two cards of your library. Put one onto the battlefield face down as a 2/2 creature and the other into your graveyard. Turn it face up any time for its mana cost if it\'s a creature card.)');
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { power: '3', toughness: '3' });
+  const ROWS = [DREAD, BEAR];
+  const deck = customDeck({ id: 'd1524', name: 'Dread', entries: [{ name: 'Test Dread', count: 4 }, { name: 'Test Bear', count: 4 }, { name: 'Forest', count: 52 }], data: ROWS as never[] });
+  /** The Dread in hand, the library topped with `top` (and cut to it when `only`). */
+  const board = (top: readonly string[], only = false): GameState => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd1524', 1: 'd1524' }, deckSpecs: { d1524: deck.deck }, hands: { 0: ['Test Dread'] },
+      battlefield: { 0: [], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const key = zoneKey(0 as SeatIndex, 'library');
+    const library = [...(s.zones[key] ?? [])];
+    const picked: string[] = [];
+    for (const name of top) {
+      const at = library.findIndex((id) => nameOf(s, id) === name && !picked.includes(id));
+      picked.push(library.splice(at, 1)[0]!);
+    }
+    return { ...s, zones: { ...s.zones, [key]: only ? picked : [...picked, ...library] } };
+  };
+  const cast = (s: GameState): GameState => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Dread') } as Action)), 20);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(DREAD as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the top two: the Bear chosen is a face-down 2/2, the Forest goes to the graveyard', () => {
+    let s = cast(board(['Forest', 'Test Bear']));
+    expect(s.pendingDecision?.candidates).toHaveLength(2);
+    const bear = s.pendingDecision!.candidates!.find((id) => nameOf(s, id) === 'Test Bear')!;
+    const forest = s.pendingDecision!.candidates!.find((id) => id !== bear)!;
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [bear] } as Action), 20);
+    expect(s.instances[bear]!.zone).toBe('battlefield');
+    expect(s.instances[bear]!.faceDown).toBe(true);
+    expect([characteristicsOf(s, s.instances[bear]!).power, characteristicsOf(s, s.instances[bear]!).toughness]).toEqual([2, 2]);
+    expect(s.instances[forest]!.zone).toBe('graveyard');
+  });
+
+  it('one card left: that one is manifested, and nothing goes to the graveyard', () => {
+    const before = board(['Test Bear'], true);
+    const bear = ids(before, 0, 'library')[0]!;
+    let s = cast(before);
+    // The only answer there is, so the engine may give it.
+    if (s.pendingDecision != null) s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [bear] } as Action), 20);
+    expect([s.instances[bear]!.zone, s.instances[bear]!.faceDown]).toEqual(['battlefield', true]);
+    expect(ids(s, 0, 'graveyard').filter((id) => nameOf(s, id) !== 'Test Dread')).toHaveLength(0);
+  });
+});
+
+describe('"manifest dread, then attach ~ to that creature" (D1525)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const MACHETE = row('Test Machete', 'Artifact — Equipment', 'When Test Machete enters, manifest dread, then attach Test Machete to that creature.\nEquipped creature gets +2/+1.\nEquip {2}');
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '3', toughness: '3' });
+  const ROWS = [MACHETE, BEAR];
+  const deck = customDeck({ id: 'd1525', name: 'Machete', entries: [{ name: 'Test Machete', count: 4 }, { name: 'Test Bear', count: 4 }, { name: 'Forest', count: 52 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(MACHETE as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the card manifested carries the Machete: a face-down 4/3', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1525', 1: 'd1525' }, deckSpecs: { d1525: deck.deck }, hands: { 0: ['Test Machete'] },
+      battlefield: { 0: [], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const machete = find(s, 0, 'hand', 'Test Machete');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: machete } as Action)), 20);
+    for (let i = 0; i < 4 && s.pendingDecision == null && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    const pick = s.pendingDecision!.candidates![0]!;
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [pick] } as Action), 20);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(s.instances[pick]!.faceDown).toBe(true);
+    expect(s.instances[machete]!.attachedTo).toBe(pick);
+    const ch = characteristicsOf(s, s.instances[pick]!);
+    expect([ch.power, ch.toughness]).toEqual([4, 3]);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
@@ -96883,10 +97108,10 @@ describe('an Aura or Equipment ability aimed at its own creature (D624)', () => 
     }
   });
 
-  it('stays unread when the cost sacrifices the Aura, which would leave it no creature (D625)', () => {
-    // CR 608.2h's last known information is not kept, so the honest reading is none.
+  it('reads when the cost sacrifices the Aura, its host recorded as the cost is paid (D625, since D1521)', () => {
+    // CR 608.2h: the creature it enchanted as it left, kept on the stack object (`hostWas`).
     const gone = compileCard(aura('Test Carapace', 'Sacrifice Test Carapace: Regenerate enchanted creature.') as never);
-    expect(gone.ok && gone.unread).toHaveLength(1);
+    expect(gone.ok && gone.unread).toEqual([]);
     const kept = compileCard(aura('Test Carapace', '{G}: Regenerate enchanted creature.') as never);
     expect(kept.ok && kept.unread).toEqual([]);
   });

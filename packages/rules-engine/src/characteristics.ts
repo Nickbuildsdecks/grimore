@@ -3582,7 +3582,8 @@ function silenced(state: GameState, source: string | undefined): boolean {
 function withChangeling(
   state: GameState, instance: CardInstance, line: TypeLine, def: CardDef | undefined,
 ): TypeLine {
-  if (!hasType(line, 'creature')) return line;
+  // And a Kindred card (D1523): Blades of Velis Vel is a Goblin spell to "whenever you cast a Goblin spell".
+  if (!hasType(line, 'creature') && !hasType(line, 'kindred') && !hasType(line, 'tribal')) return line;
   if (!printedKeywords(def?.oracleText).includes('changeling')) return line;
   const frogged = (state.effects ?? []).some(
     (effect) => effect.losesAllAbilities === true
