@@ -76816,3 +76816,309 @@ Nimbus Knights' self-denial ability ("only your opponents may activate") stay un
 The scripts, compile, pin, automation, playout and mana tests: 7857 of 7857 pass. Test typecheck clean.
 
 Coverage: 18,979 of 31,901 cards (+64 over D1580's 18,915), 42,855 of 59,872 lines (+73).
+
+## D1594 — "Each creature you control can't be blocked by more than one creature"
+
+Familiar Ground, Michelangelo, Mutant BFF, Yuan Shao, the Indecisive, and Battlefront Krushok's
+"each creature you control with a +1/+1 counter on it …".
+- **The group static** (D874's "creatures you control can't be blocked") takes "by more than one
+  creature", D937's `blockedByOne` on the group.
+
+Compared before and after on the 6 legal cards that print it: 4 gained, none lost. Challenger
+Troll's "with power 4 or greater" stays unread.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- Two blockers on one attacker are refused and one is accepted; the opponent's creatures are not
+  covered.
+
+**A fault injected by hand,** caught and restored: the clause read as "can't be blocked" (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 7887 of 7887 pass. Test typecheck clean.
+
+Coverage: measured once for D1594 to D1606, one commit, under the D1606 entry.
+
+## D1595 — "Tap ~", and "… gains hexproof until end of turn. Tap it."
+
+Dream Trawler, Prognostic Sphinx, the indestructible cycle and its cousins (Iron-Shield Elf,
+Necromancer's Familiar, Immersturm Predator, Unrooted Ancestor, Prosperity Tycoon, Tyvar, the
+Pummeler, Vanguard of the Rose, Icehide Troll, Wicked Wolf), Drudge Sentinel and Seasoned
+Hallowblade ("Tap ~. It gains indestructible …"), and the self-tapping triggers (Ogre Recluse,
+Fleshmad Steed, Tiger-Seal's upkeep, Cement Shoes's granted end step).
+- **`selfEffect`**: "tap ~" and, on a permanent's own ability, "tap it", beside D505's "untap ~".
+  An "it" naming a target is read before this, by the referent readers.
+
+Compared before and after on the 41 legal cards that print the sentence: 17 gained, none lost.
+
+The bot was checked by hand: with a discard cost it does not spend a card on the ability in its own
+main phase. With a free cost it would, once per resolution; no legal card gained here has one.
+
+**Tests.** 3 engine tests:
+- The fixtures read whole.
+- The activated ability: hexproof, and the creature tapped.
+- The trigger: a spell cast taps the Recluse.
+
+**A fault injected by hand,** caught and restored: the tap read as an untap (2 tests).
+
+**A pin moved.** D533's refusal of a pronoun that points forward used "Whenever ~ attacks, tap it.
+Tap target creature." That line now reads, as the attacker tapping itself, which is the card's
+meaning. The pin uses "destroy it" instead, which has no self-reading on a trigger.
+
+The scripts, compile, pin, automation, playout and mana tests: 7887 of 7887 pass. Test typecheck clean.
+
+Coverage: measured once for D1594 to D1606, one commit, under the D1606 entry.
+
+## D1596 — Overload as the targeted effect done to each object described
+
+Teleportal, Scale Up, Dragonshift, Bail Out, Counterflux. D600 reads overload by rewriting "target"
+as "each" (CR 702.96b) and reading the result; these five read with a target and not with "each".
+- **`eachOfTheTarget`**: where the rewrite has no reader, the overloaded spell does the targeted
+  effect to each object the target phrase describes, one at a time, the list taken once as it
+  resolves. Only for one target spec, exactly one, on the battlefield or the stack, with no
+  question.
+- **`describedBy`** (targeting.ts): the kind and the filter of a target phrase, without hexproof,
+  shroud or protection, which stop a "target" and not an "each".
+
+Compared before and after on the 28 legal cards with overload: 5 gained, none lost. Those whose
+body is itself unread (Break the Ice, Chemister's Trick, Fangs of Kalonia, March of Progress,
+Mizzix's Mastery, Rise and Shine, Spectacular Showdown, Winds of Abandon) stay unread.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- Overloaded Teleportal: each creature you control gets +1/+0 and can't be blocked, one with shroud
+  included; the opponent's does not.
+
+**Faults injected by hand:** 3, all caught, each restored from a snapshot.
+- The targeting restrictions applied to "each". The first fixture's creature had hexproof, which
+  its own controller may target anyway, and did not catch this; it has shroud now.
+- The fallback removed.
+- Only the first object described handed to the effect.
+
+The scripts, compile, pin, automation, playout and mana tests: 7887 of 7887 pass. Test typecheck clean.
+
+Coverage: measured once for D1594 to D1606, one commit, under the D1606 entry.
+
+## D1597 — "End the turn"
+
+Time Stop, Sundial of the Infinite, Ultima ("Destroy all artifacts and creatures. End the turn."),
+Day's Undoing ("If it's your turn, end the turn").
+- **The reader** sets `GameState.endingTurn`, and **`endTheTurn`** (automation.ts) carries it out
+  where every resolution completes (CR 723.1): each spell and ability on the stack is exiled, the
+  resolving spell with them; creatures are removed from combat; and the game goes straight to the
+  cleanup step, whose turn-based actions happen as always, the discard to hand size included.
+  Nothing in the skipped steps happens: an "at the beginning of the end step" ability does not
+  trigger.
+
+Compared before and after on the 9 cards that print "end the turn": 4 gained, none lost.
+Discontinuity's and Hurkyl's Final Meditation's cost lines, Glorious End's "you lose the game" and
+Obeka's "may end the turn" stay unread.
+
+**Tests.** 4 engine tests:
+- The fixtures read whole.
+- Cast over a spell of its own: the spell beneath is exiled unresolved, the Time Stop is exiled, and
+  the next player's turn begins.
+- The cleanup step still asks for the discard to hand size.
+- Activated in combat: the attacker deals no damage and combat is empty in the cleanup step.
+
+**Faults injected by hand:** 3, all caught, each restored from a snapshot.
+- The spells on the stack left there.
+- Combat left as it was. The first test checked combat after the turn had changed, which clears it
+  anyway, and did not catch this; it stops in the cleanup step now.
+- The resolving spell left in the graveyard.
+
+The scripts, compile, pin, automation, playout and mana tests: 7887 of 7887 pass. Test typecheck clean.
+
+Coverage: measured once for D1594 to D1606, one commit, under the D1606 entry.
+
+## D1598 — "As long as your life total is less than or equal to half your starting life total"
+
+Bhaal, Lord of Murder, and the same line on Bane, Lord of Darkness and Myrkul, Lord of Bones (whose
+second lines are still unread).
+- **`staticCondition`**: `controller-life-half-starting`, the controller's life at most half the
+  format's starting life total (20 in a two-player game, 40 in Commander).
+
+Compared before and after on the 5 legal cards that print "half your starting life total": 1
+gained, none lost. Cecil's transform and the Endstone's "your life total becomes half …" stay
+unread.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- Indestructible at exactly half the starting life total, and not one point above it.
+
+**A fault injected by hand,** caught and restored: "less than or equal to" read as "less than".
+
+The scripts, compile, pin, automation, playout and mana tests: 7887 of 7887 pass. Test typecheck clean.
+
+Coverage: measured once for D1594 to D1606, one commit, under the D1606 entry.
+
+## D1599 — rulings across D1594 to D1598
+
+Two interactions of D1597's turn ending, each played out. Both held; no engine change.
+- **"Until end of turn" still ends**: the cleanup step a turn is ended into removes it as always
+  (CR 723.1d, CR 514.2). A Bear given +3/+3 is a 2/2 again once the next turn begins.
+- **An activated ability beneath it is removed unresolved** (CR 723.1a): "{0}: You gain 1 life"
+  activated, Time Stop cast over it, and no life is gained.
+
+**Tests.** 3 engine tests: the fixtures read whole, and one for each.
+
+The scripts, compile, pin, automation, playout and mana tests: 7887 of 7887 pass. Test typecheck clean.
+
+Coverage: measured once for D1594 to D1606, one commit, under the D1606 entry.
+
+## D1600 — Ripple N
+
+Surging Aether, Surging Dementia, Surging Flame, Surging Might, Surging Sentinels.
+- **`rippleFrom`** (effects.ts), on a "when you cast this spell" trigger as cascade's is: the top N
+  cards are revealed, the first with the same name is offered to cast without paying its mana cost
+  (cascade's `pendingOfferedCast`), and the rest go to the bottom. The cast is a cast, so the copy's
+  own ripple triggers in turn.
+- Two stated differences: the revealed cards are set aside in exile while the question is asked,
+  rather than left on top of the library; and only the first copy among them is offered, a second
+  going to the bottom with the rest.
+
+Compared before and after on the 5 legal cards with ripple: 5 gained, none lost.
+
+**Tests.** 3 engine tests:
+- The fixture reads whole.
+- A second copy among the top four is offered; cast, both resolve, and the card above it goes to
+  the bottom.
+- Declined (a pass), the copy goes to the bottom with the rest.
+
+**Faults injected by hand:** 2, both caught, each restored from a snapshot.
+- The first card revealed offered, whatever its name.
+- Only one card revealed.
+
+The scripts, compile, pin, automation, playout and mana tests: 7887 of 7887 pass. Test typecheck clean.
+
+Coverage: measured once for D1594 to D1606, one commit, under the D1606 entry.
+
+## D1601 — Demonstrate
+
+Excavation Technique, Healing Technique, Incarnation Technique, Replication Technique.
+- **A "when you cast this spell" trigger** (as storm's and cascade's are): the caster may copy the
+  spell, and if they do, an opponent copies it too (CR 702.144a), the opponent's copy made second
+  and so resolving first.
+- Stated: the opponent is the next one in turn order rather than chosen, and both copies keep the
+  original's targets (always a legal answer, CR 707.10c). The bot demonstrates only with two or more
+  opponents.
+
+Compared before and after on the 6 legal cards with demonstrate: 4 gained, none lost. Creative
+Technique's and Transforming Flourish's bodies stay unread.
+
+**Tests.** 3 engine tests:
+- The fixture reads whole.
+- Demonstrated: the caster gains the life twice, the opponent once.
+- Declined: once, for the caster only.
+
+**Faults injected by hand:** 2, both caught, each restored from a snapshot.
+- No copy for the opponent.
+- No copy for the caster.
+
+The scripts, compile, pin, automation, playout and mana tests: 7887 of 7887 pass. Test typecheck clean.
+
+Coverage: measured once for D1594 to D1606, one commit, under the D1606 entry.
+
+## D1602 — "Spells your opponents cast that target ~ cost {2} more to cast"
+
+Boreal Elemental, Icefall Regent, Sphinx of New Prahv, Syr Elenora, and Kasmina's "… that target a
+creature or planeswalker you control".
+- **`costModifiers.whenAimedAt`**: a cost change that applies only to a spell aimed at what it
+  names, asked by `costChangeFor` of the targets chosen, or of every candidate while the spell is
+  only offered (D611's `aimedAt`), so the offer shows the tax and the cast pays it only when aimed
+  there.
+- **The reader**: the card itself, or "a/an <phrase> you control" read as a target phrase of the
+  permanent's controller. "{N} less" (Accursed Witch) is the same with the sign turned.
+
+Compared before and after on the 15 legal cards that print it: 5 gained, none lost. Terror of the
+Peaks's "an additional 3 life", the granted quoted forms (Callaphe, Jubilant Skybonder), Esior's
+"one or more commanders" and Monastery Siege's "you or a permanent" stay unread.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- With no mana, removal aimed at it is refused and aimed at another creature is accepted; with two
+  Islands it is cast at it, and both are tapped.
+
+**Faults injected by hand:** 2, both caught, each restored from a snapshot.
+- The tax applied whatever the target.
+- The tax applied to every target but the card.
+
+The scripts, compile, pin, automation, playout and mana tests: 7887 of 7887 pass. Test typecheck clean.
+
+Coverage: measured once for D1594 to D1606, one commit, under the D1606 entry.
+
+## D1603 — Backup handing over a static about "this creature"
+
+Streetwise Negotiator: "Backup 1. This creature assigns combat damage equal to its toughness rather
+than its power."
+- **Backup's reader** (D671, D927) takes a following line about "this creature" (or the card by
+  name) when the Aura and Equipment rider vocabulary (`attachmentRider`) reads the rest of it as a
+  benefit: it rides the same until-end-of-turn pump as the keywords.
+
+Compared before and after on the 26 legal cards with backup: 1 gained, none lost. Chomping Kavu's
+"can't be blocked by creatures with power 2 or less" has no rider reader yet.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- The Wall backed up gets the counter and assigns combat damage by its toughness.
+
+**A fault injected by hand,** caught and restored: the rider left off the pump.
+
+The scripts, compile, pin, automation, playout and mana tests: 7887 of 7887 pass. Test typecheck clean.
+
+Coverage: measured once for D1594 to D1606, one commit, under the D1606 entry.
+
+## D1604 — "Lands you control enter untapped"
+
+Horizon Explorer, and the same line on Spelunking, Warp Speed, Vigorous Farming and the Wandering
+Minstrel, and Gond Gate's "Gates you control enter untapped" (each with other lines still unread).
+- **`CardScript.ownEnterUntapped`**: lands, or one land subtype, the permanent's controller controls.
+  Applied last among the replacements on an arrival (CR 616.1, its controller orders them), so it
+  wins over the land's own "enters tapped", a shock land's unpaid life and an opponent's "enter
+  tapped".
+
+Compared before and after on the 6 legal cards that print "… you control enter untapped": 1 gained,
+none lost.
+
+No starter deck has a card with it, so the field is listed beside `opponentsEnterTapped` among the
+mechanics the deck-coverage test does not require a card for.
+
+**Tests.** 2 engine tests:
+- The fixtures read whole.
+- A land that enters tapped enters untapped beside it, and tapped without it.
+
+**A fault injected by hand,** caught and restored: the untap removed.
+
+The scripts, compile, pin, automation, playout and mana tests: 7887 of 7887 pass. Test typecheck clean.
+
+Coverage: measured once for D1594 to D1606, one commit, under the D1606 entry.
+
+## D1605 — "~ gains vigilance and lifelink until end of turn"
+
+Stonehorn Chanter, Sunmane Pegasus, Pitiless Pontiff, Scornful Aether-Lich. A grant of one keyword
+to the card itself read; two or more in one sentence did not.
+- **`selfEffect`**: a list of keywords, read by `grantedKeywords` as an Equipment's is, granted the
+  same way one is, with the bot told what it grants (`selfShrink`, D1231) so a second activation is
+  not made for nothing.
+
+Compared before and after on the 4 legal cards that print it: 4 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- Activated: both keywords, and both gone at the next turn.
+
+**A fault injected by hand,** caught and restored: only the first keyword granted.
+
+The scripts, compile, pin, automation, playout and mana tests: 7887 of 7887 pass. Test typecheck clean.
+
+Coverage: measured once for D1594 to D1606, one commit, under the D1606 entry.
+
+## D1606 — checkpoint
+
+`claude/checkpoint-2026-11-30-d1606.md`: coverage from D1577 to D1606, the third staples list at 348
+of 355, what was found and fixed (a test edit that matched twice, three faults a first test missed,
+two old pins moved), the stated limits added, and sweep 131001 (94e2528, four-player Commander)
+still running.
+
+The scripts, compile, pin, automation, playout and mana tests: 7887 of 7887 pass. Test typecheck clean.
+
+Coverage: 19,038 of 31,901 cards (+59 over D1593's 18,979), 42,940 of 59,872 lines (+85).
