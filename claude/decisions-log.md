@@ -79925,3 +79925,123 @@ dropped from the plays (2 tests), the mana left off the offer (1 test), the mana
 the cast (2 tests).
 
 Coverage: 19,594 of 31,901 cards (+34 over D1714's 19,560), 43,689 of 59,872 lines (+82).
+
+## D1718 — The mass steal in three sentences: "Gain control of all … Untap them. They gain haste"
+
+Broadcast Takeover, Mob Rule, Rowan, Fearless Sparkmage.
+- **"Gain control of all <scope> until end of turn. Untap them (those creatures). They gain haste
+  until end of turn."** joined into one clause, as Insurrection's two sentences are (D676), and read
+  as Insurrection's play over a printed scope (`massScope`): "all creatures", "all artifacts your
+  opponents control", "all creatures with power 4 or greater", "all nonland permanents". With
+  "target player/opponent controls" the player is aimed and only that player's permanents are
+  taken, as D1431's mass effects aim. The list is taken once, before anything changes hands; each
+  goes back at end of turn (`stealUntilEndOfTurn`).
+
+Compared before and after on the 43 legal cards that print "gain control of all" or "Untap those
+creatures": 3 gained, none lost. Most of the rest add a sentence of their own (Call for Aid's attack
+ban, Domineering Will's block requirement, Harness by Force's "any number of target creatures").
+
+**Tests.** 3 engine tests:
+- The two fixtures read whole.
+- "All creatures target opponent controls": both of the opponent's creatures change hands untapped
+  and with haste, the caster's own tapped creature is left alone, and both go back next turn.
+- "All artifacts your opponents control": the artifact creature is taken, the Bears are not.
+
+**Faults injected by hand,** caught and restored: the target player's filter dropped (1 test), and
+the first permanent in scope skipped (2 tests).
+
+## D1719 — A free cast out of a graveyard
+
+Arcane Heist, Memory Plunder, Efreet Flamepainter, Deluxe Dragster, Seifer Almasy, The Dawning
+Archaic, Victor Timely.
+- **"You may cast target instant or sorcery card [with mana value N or less] from your graveyard
+  (from an opponent's graveyard) without paying its mana cost. [If that spell would be put into a
+  graveyard, exile it instead.]"** (`graveyardCastGroup`): the target is a card in that graveyard,
+  through the parsed graveyard vocabulary (`graveyardCardPhrase`), with the mana value cap added to it. As the
+  effect resolves the card is offered to the effect's controller (`graveyardCastOffer`), who may
+  cast it then for nothing (CR 608.2g), as cascade's offer is; declined, it stays where it is.
+- **The exile clause** rides on the offer (`pendingOfferedCast.yardExile`) and marks the spell
+  cast from it (`StackObject.yardExile`, D1289), so it is exiled as it leaves the stack, resolved
+  or countered. Without the clause the spell goes to its owner's graveyard as usual.
+- **"That player's graveyard" after a combat-damage trigger**, which the trigger reader already
+  rewrites to "defending player's" (D960): a card in the graveyard of the player the source's
+  attack is aimed at (`defendersOf`), not any opponent's.
+
+Compared before and after on the 28 legal cards that print "graveyard without paying its mana
+cost": 7 gained, none lost. Most of the rest need a mana value tied to the source's power, a
+second sentence of their own, or a card kind the graveyard vocabulary does not have (Goblin
+Dark-Dwellers and Torrential Gearhulk wait on other lines).
+
+**Tests.** 5 engine tests:
+- The three fixtures read whole.
+- The ETB creature: the 3-mana instant is offered (the 4-mana one is not a legal target), cast for
+  nothing, deals its damage, and is exiled after.
+- Declined, the card stays in the graveyard.
+- "From an opponent's graveyard": the caster's own card is refused as the target; the opponent's is
+  cast and, with no exile clause, goes back to its owner's graveyard.
+- "That player's graveyard" in a three-player game: of the two opponents' instants, only the
+  attacked player's is offered.
+
+**Faults injected by hand,** caught and restored: the exile not applied to the spell (1 test), the
+mana value cap dropped (1 test), the graveyard owner widened to any (1 test), the declined card
+not left where it was (1 test), and the attacked player's filter dropped (1 test).
+
+## D1720 — Three counts off the turn's tallies
+
+Hollow One, Licia, Delightful Discovery, Change of Fortune, Dihada's Ploy, Green Goblin, Misty
+Knight, Astonishing Spider-Man.
+- **`countOfThing`** reads three counts the turn already keeps:
+  - "for each 1 life you gained this turn": `lifeGainedThisTurn` for the controller (D1198's tally);
+  - "for each card you've (cycled or) discarded this turn": `discardedThisTurn` for the controller
+    (D1702). A cycled card is in it already, cycling's cost being a discard (CR 702.29a), so a card
+    cycled is counted once, as Hollow One's ruling has it;
+  - "for each spell your opponents have cast this turn": `spellsCastThisTurnBy` summed over every
+    seat but the controller's.
+
+Compared before and after on the 44 legal cards that print one of these counts: 8 gained, none
+lost.
+
+**Tests.** 2 engine tests:
+- The fixtures read whole.
+- With the caster's and the opponent's tallies set apart (discards 2 and 5, life 3 and 7, spells 4
+  and 2), each spell counts the caster's discards and life and the opponent's spells.
+
+**Faults injected by hand,** caught and restored: each count read off the other seat (1 test each),
+and the opponents' spells summed with the caster's own (1 test).
+
+## D1721 — Casts of your commander this game, and the Commander storm spells
+
+Empyrial Storm, Fury Storm, Echo Storm, Hatut Zeraze Strike Force, Commander's Insignia, Font of
+Magic, Jirina Kudro, Vanguard of the Restless.
+- **"For each time you've cast your commander (a commander) from the command zone this game"**,
+  read off the commander tax already kept (CR 903.8): two for each such cast, the seat's tax for one
+  commander and each commander's own for partners (D640), summed (`commanderCastsOf`). Read by
+  `countOfThing` as an effect resolves and by the static counts (`staticCountOf`, kind
+  `commander-casts`), so "Creatures you control get +1/+1 for each time …" is a live size.
+- **"Copy it for each <count>"** (`copiesForEach`): storm's play (`storm`) with any count
+  `countOfThing` reads; the spell the trigger answers is copied that many times, counted as the
+  trigger resolves. "You may choose new targets for the copies" is accepted; the copies keep the
+  original's targets, as storm's do here.
+- **On an instant or sorcery**, "When you cast this spell, copy it for each …" is read as the cast
+  trigger it prints. It is the one shape of `notPartOfTheResolution`'s undecidable family (D487)
+  that decides: copying the spell is always the caster's gain, so reading it cannot make the card
+  better than printed, which is the property that family is refused to keep (Dash Hopes's "When you
+  cast this spell, any player may pay 5 life" stays refused).
+
+Compared before and after on the 21 legal cards that print "from the command zone this game": 8
+gained, none lost. Skull Storm and Genesis Storm wait on their other lines.
+
+**Tests.** 4 engine tests:
+- The fixtures read whole.
+- One commander with tax 6 counts 3; partners with taxes 2 and 4 count 3; no commander counts 0.
+- The team static: with a tax of 4, the Bears are 4/4.
+- The storm sorcery with a tax of 4 resolves three times (two copies and itself); with none, once.
+
+**A pin reworded** (D487's, in compile.test): Dash Hopes's row still refuses, and its reason no
+longer says no shape separates it from Empyrial Storm; a note records that "copy it for each" reads.
+
+**Faults injected by hand,** caught and restored: partners' casts taken as the larger instead of
+the sum (1 test), the tax not halved (3 tests), one copy too few (1 test), and the static count
+read as nothing (1 test).
+
+Coverage: 19,619 of 31,901 cards (+25 over D1717's 19,594), 43,725 of 59,872 lines (+36).
