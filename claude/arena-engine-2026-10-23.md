@@ -58349,3 +58349,142 @@ Three interactions of this stretch's readings, each played out. All held; no eng
 The scripts, compile, pin, automation, playout and mana tests: 7744 of 7744 pass. Test typecheck clean.
 
 Coverage: 18,775 of 31,901 cards (+15 over D1550's 18,760), 42,588 of 59,871 lines (+16).
+
+## D1556 — "Incubate X, where X is …"
+
+Incubate with a counted X. D1155 read incubate with a printed number.
+- **A count** (`readEffectCore`): "incubate X, where X is …" takes any count "where X is" already
+  reads, as the effect resolves. Blight Titan's "the number of creature cards in your graveyard",
+  Chrome Host Seedshark's "that spell's mana value" (D1171's measure of the spell a cast trigger
+  answers).
+- **"Its power" on a death** (`eventRelativeEffect`): Bloated Processor, Furnace Gremlin. The
+  creature as it last was on the battlefield, from the snapshot the trigger carries.
+- **X of 0** is still an Incubator, with no counters (CR 701.53a).
+
+Compared before and after on the 7 legal cards that print it: 4 gained, none lost. Brimaz has
+another line unread; Glistening Dawn's "incubate X twice" and Sunfall's "the number of creatures
+exiled this way" are other shapes.
+
+**Tests.** 4 engine tests:
+- The fixtures read whole.
+- A 3-power creature dies: an Incubator with three counters.
+- A cast trigger: a mana value 3 instant makes an Incubator with three counters.
+- The lands you control as the spell resolves: two counters for two lands, and an Incubator with
+  none for none.
+
+**Faults injected by hand:** 3, all caught, each restored from a snapshot.
+- The death's X taken as 1.
+- The counted X taken as 1 (2 tests).
+- Toughness read instead of power.
+
+The scripts, compile, pin, automation, playout and mana tests: 7760 of 7760 pass. Test typecheck clean.
+
+Coverage: measured once for D1556 to D1560, one commit, under the D1560 entry.
+
+## D1557 — Encrust: "doesn't untap during its controller's untap step and its activated abilities can't be activated"
+
+An Aura rider of two halves the engine already had: the untap lock (D604) and Arrest's activation
+lock (D943). Read as one printed list, as Arrest's is. "Enchant artifact or creature" means the
+permanent may be an artifact; both halves apply to any permanent.
+
+Compared before and after on the 3 legal cards that print it: 3 gained (Encrust, Hold for
+Questioning, Stuck in Summoner's Sanctum), none lost.
+
+**Tests.** 2 engine tests:
+- The fixtures read whole.
+- On an opponent's tapped artifact: it stays tapped through their untap step while their other one
+  untaps, and its ability cannot be activated (not offered, and refused).
+
+**Faults injected by hand:** 2, both caught, each restored from a snapshot.
+- The untap half dropped.
+- The activation half dropped.
+
+The scripts, compile, pin, automation, playout and mana tests: 7760 of 7760 pass. Test typecheck clean.
+
+Coverage: measured once for D1556 to D1560, one commit, under the D1560 entry.
+
+## D1558 — "Destroy ~", and "destroy that creature and ~"
+
+A permanent destroying itself was not read anywhere: 37 legal cards print it.
+- **"Destroy ~"** (`selfEffect`): the card itself, as any destroy (indestructible and regeneration
+  apply). Experimental Frenzy's and Detention Vortex's activated ability, Ice Cage's trigger, Fasting.
+  This function's docblock leaves "sacrifice ~" unread because at end of turn it needs a flag the
+  clause cannot see (Ball Lightning). "Destroy ~" is not that exit: no legal card prints it
+  unconditionally at an end step.
+- **"Destroy that creature and ~"** (`readEffect`): Alaborn Zealot and Loyal Sentry's block
+  trigger. The other one, then the card, in one resolution.
+
+Read whole now: Alaborn Zealot, Loyal Sentry, Ice Cage. Compared before and after on every legal card
+that prints "destroy" (1,992): 3 gained, none lost. Most of the rest have another line unread
+(Experimental Frenzy's "You can't play lands or cast spells from your hand", Detention Vortex's
+"Only your opponents may activate this ability").
+
+**Tests.** 3 engine tests:
+- The fixtures read whole.
+- Blocks: the attacker and the Zealot are both destroyed before damage; the defender loses no life.
+- An activated "destroy ~" destroys it; an indestructible one stays.
+
+**Faults injected by hand:** 3, all caught, each restored from a snapshot.
+- The Zealot not destroyed.
+- The blocked creature not destroyed.
+- The self-destroy as a move to the graveyard, past indestructible.
+
+The scripts, compile, pin, automation, playout and mana tests: 7760 of 7760 pass. Test typecheck clean.
+
+Coverage: measured once for D1556 to D1560, one commit, under the D1560 entry.
+
+## D1559 — A second plain line on an Aura or Equipment, and "can block only creatures with flying" granted
+
+Air Bladder prints "Enchanted creature has flying." and then "Enchanted creature can block only
+creatures with flying." The attachment reader took only the first plain "Enchanted creature …"
+line, so every further one stayed unread however simple.
+- **Further lines** (`attachmentScriptFor`): each further plain line that reads alone joins as
+  another part of the same bonus (`alsoParts`, which D814 added for the host-conditional lines). The
+  bonus is harmful if any part is. A line that grants an ability is carried only when the first
+  grants none; two such lines leave the second unread.
+- **"Can block only …" granted** (`ContinuousEffect.blocksOnlyGranted`): the printed allow list
+  (D500), given by an effect. Not harmful: both legal printings pair it with flying, on your own
+  creature, and the bot aims Auras by this flag.
+
+Compared before and after on every legal Aura and Equipment (1,886): 18 gained over D1557 to
+D1559, none lost. This entry's: Air Bladder, Stratus Walk, Compulsory Rest, Gauntlets of Light,
+General's Kabuto, Ghostly Possession, Heavy Arbalest, Immobilizing Ink, Pillory of the Sleepless,
+Ringing Strike Mastery, Singing Bell Strike, Sinking Feeling, Temporal Isolation, Utopia Vow.
+
+**Stated limit.** A creature with an allow list of its own keeps only the clauses both lists share,
+which is stricter than the rule ("every list must be answered") where they differ. No legal card
+reaches it.
+
+**Tests.** 3 engine tests:
+- The fixtures read whole.
+- Both lines apply: the Aura's creature has flying, may block the flier, and may not block the Bear.
+- A second line granting an ability: the first line's +1/+1 and the second's untap ability both.
+
+**Faults injected by hand:** 4, all caught, each restored from a snapshot.
+- The granted list ignored by the layer system.
+- The further lines dropped from the bonus.
+- The carried ability dropped.
+- The pump option not passed to the effect.
+
+The scripts, compile, pin, automation, playout and mana tests: 7760 of 7760 pass. Test typecheck clean.
+
+Coverage: measured once for D1556 to D1560, one commit, under the D1560 entry.
+
+## D1560 — rulings across D1556 to D1559
+
+Three interactions of this stretch's readings, each played out. All held; no engine change.
+- **Incubate X after a pump** (CR 608.2h): a 3-power creature given +2/+0 and then killed makes an
+  Incubator with five counters, its power as it last was on the battlefield.
+- **Encrust's lock includes a mana ability:** "its activated abilities can't be activated" is
+  Arrest's lock, mana abilities with it (CR 605.1a).
+- **Alaborn Zealot against an indestructible attacker:** the Zealot is destroyed and the attacker is
+  not.
+
+**Tests.** 4 engine tests: the fixtures read whole, and one for each.
+
+**A fault injected by hand,** caught and restored: the death's X read from the printed power instead
+of the power as it last was.
+
+The scripts, compile, pin, automation, playout and mana tests: 7760 of 7760 pass. Test typecheck clean.
+
+Coverage: 18,799 of 31,901 cards (+24 over D1555's 18,775), 42,617 of 59,872 lines (+29).
