@@ -23719,6 +23719,14 @@ function withSpellResolution<T>(read: () => T): T {
   }
 }
 
+/**
+ * "Draw a card for each tapped creature target opponent controls" (D1552): the count's own target.
+ * On only while `readEffect` reads a clause it will give that player target, so the count never
+ * reads it anywhere else (a static, a cost) where nothing would choose the player and it would be a
+ * silent zero.
+ */
+let targetPlayerCount = false;
+
 function withSacrificeInCost<T>(on: boolean, read: () => T): T {
   const before = sacrificeInCost;
   sacrificeInCost = on;
@@ -23977,6 +23985,20 @@ function forEachCount(phrase: string, name: string): ((c: EffectContext) => numb
       const types = parseTypeLine(c.state.cardDefs[inst.defKey]?.typeLine);
       return !hasType(types, 'creature') && !hasType(types, 'land');
     }).length;
+  }
+  /*
+    "… for each tapped creature target opponent controls" (D1552): the "you control" count, asked of
+    the targeted player. Only inside `readEffect`'s wrapper, which declares the target.
+  */
+  const theirs = /^(.+?) target (?:opponent|player) controls$/i.exec(each);
+  if (theirs !== null) {
+    if (!targetPlayerCount) return null;
+    const mine = countOfThing(`${theirs[1]!} you control`, name, 'singular');
+    if (mine === null) return null;
+    return (c) => {
+      const seat = firstPlayerTarget(c);
+      return seat === null ? 0 : mine({ ...c, controller: seat });
+    };
   }
   return countOfThing(plain(phrase).trim().replace(/\.$/, ''), name, 'singular');
 }
@@ -32245,6 +32267,35 @@ function readEffect(
   const read = readEffectCore(clause, name, where);
   if (read !== null) return read;
   /*
+    "Draw a card for each tapped creature target opponent controls" (D1552): Borrowing 100,000
+    Arrows, Theft of Dreams, Tamiyo's -2, Divine Congregation. The count's player is the clause's
+    one target; read with the count switched on, and the target added.
+  */
+  /*
+    The wheel as one clause (D1553): "that player discards all the cards in their hand, then draws
+    that many cards" reaches here whole from a trigger's referent swap (Barbed Shocker, Shocker,
+    Robber Fly's "defending player"), where the two-sentence reader would see it split. A damage
+    trigger has already marked "that many" as its damage (`\u000e`, D903); here it is the cards
+    discarded, which the wheel's own sentence says, so the mark is taken back.
+  */
+  const wheel = /^(.+? discards? (?:all the cards in (?:their|your) hand|their hand|your hand)), then (draws? (?:that|\u000e) many cards(?: (?:plus|minus) one)?)\.?$/i.exec(clause.trim());
+  if (wheel !== null) {
+    const whole = discardHandThenThatMany([wheel[1]!, wheel[2]!.replace('\u000e', 'that')]);
+    if (whole !== null) return whole;
+  }
+  const countedTarget = /^(.+ for each .+? )target (opponent|player) controls$/i.exec(clause.trim().replace(/\.$/, ''));
+  if (countedTarget !== null && !targetPlayerCount && !/\btarget\b/i.test(countedTarget[1]!)) {
+    const inner = (() => {
+      targetPlayerCount = true;
+      try { return readEffect(clause, name, where); } finally { targetPlayerCount = false; }
+    })();
+    const who = countedTarget[2]!.toLowerCase();
+    const spec = who === 'player' ? { kind: 'player' as const } : parsedTargetPhrase('target opponent');
+    if (inner !== null && spec !== null && inner.targets === undefined) {
+      return { ...inner, targets: [{ ...spec, description: `target ${who}` }] };
+    }
+  }
+  /*
     "Draw an additional card", "that player draws two additional cards" (D1485): Howling Mine, Rites
     of Flourishing, Dictate of Kruphix, Font of Mythos. "Additional" says the draw is on top of the
     draw step's own, which it is by being a separate draw; the effect is the same draw, so the
@@ -36568,6 +36619,70 @@ function exiledKindRider(
   };
 }
 
+/**
+ * "Return target nonland permanent to its owner's hand. If you controlled that permanent, draw a
+ * card." (D1551): Boomerang Basics, Geistwave, Kellan's attack trigger ("destroy up to one target
+ * artifact"). The first sentence, then the rest only if the caster controlled the target **as the
+ * sentence began**: after a bounce or a destroy it is in a hand or a graveyard and controlled by
+ * nobody, so the question is asked of it before. A target gone before resolution (or "up to one"
+ * with none chosen) leaves the rest undone; an indestructible target that stays still counts, since
+ * the condition is about who controlled it, not whether it left.
+ */
+function controlledTargetRider(
+  clauses: readonly string[], name: string, where: SubjectZone | null,
+): ReadEffect | null {
+  if (clauses.length !== 2) return null;
+  const rider = /^if you controlled that (permanent|creature|artifact|enchantment|land), (.+)$/i
+    .exec(plain(clauses[1]!).trim().replace(/\.\s*$/, ''));
+  if (rider === null) return null;
+  const head = plain(clauses[0]!).trim().replace(/\.\s*$/, '');
+  if (!/^(?:return|destroy|exile) (?:up to one )?(?:other )?target /i.test(head)) return null;
+  const first = readEffect(head, name, where);
+  const then = composeEffects(clausesOf(rider[2]!), name, where);
+  if (first === null || then === null || first.targets === undefined || first.targets.length !== 1
+    || first.decisions !== undefined || first.beforeDecisions !== undefined
+    || then.decisions !== undefined || then.targets !== undefined || then.beforeDecisions !== undefined) return null;
+  return {
+    targets: first.targets,
+    effect: (c) => {
+      const id = firstCardTarget(c);
+      const was = id === null ? undefined : c.state.instances[id];
+      const yours = was?.zone === 'battlefield' && was.zoneSeat === c.controller;
+      const after = first.effect(c);
+      return yours ? then.effect({ ...c, state: after }) : after;
+    },
+  };
+}
+
+/**
+ * "~ deals 5 damage to target creature. Destroy all Equipment attached to that creature." (D1554):
+ * Blastfire Bolt, Turn to Slag, Fires of Mount Doom's entry. The first sentence, then each Equipment
+ * attached to the target as the second begins. Lethal damage is not noticed until the spell has
+ * resolved (CR 704.3), so a creature the damage will kill still has its Equipment here, and they go
+ * with it. A target gone before resolution leaves the second sentence nothing to find.
+ */
+function equipmentOfTargetRider(
+  clauses: readonly string[], name: string, where: SubjectZone | null,
+): ReadEffect | null {
+  if (clauses.length !== 2) return null;
+  if (!/^destroy all equipment attached to (?:that creature|it)$/i.test(plain(clauses[1]!).trim().replace(/\.\s*$/, ''))) return null;
+  const first = readEffect(plain(clauses[0]!).trim().replace(/\.\s*$/, ''), name, where);
+  if (first === null || first.targets === undefined || first.targets.length !== 1
+    || first.decisions !== undefined || first.beforeDecisions !== undefined) return null;
+  return {
+    targets: first.targets,
+    effect: (c) => {
+      const id = firstCardTarget(c);
+      let next = first.effect(c);
+      if (id === null || next.instances[id]?.zone !== 'battlefield') return next;
+      const gear = Object.values(next.instances).filter((inst) => inst.zone === 'battlefield' && inst.attachedTo === id
+        && characteristicsOf(next, inst).typeLine.subtypes.includes('Equipment')).map((inst) => inst.id);
+      for (const one of gear) next = destroy(next, one);
+      return next;
+    },
+  };
+}
+
 function noRegenerationRider(
   clauses: readonly string[], name: string, where: SubjectZone | null,
 ): ReadEffect | null {
@@ -38068,6 +38183,12 @@ function composeEffectsAsPrinted(
   // refuse: nothing reads "It can't be regenerated" as a clause, and nothing should.
   const rider = noRegenerationRider(clauses, name, where);
   if (rider !== null) return rider;
+  // Blastfire Bolt (D1554): see `equipmentOfTargetRider`.
+  const gearRider = equipmentOfTargetRider(clauses, name, where);
+  if (gearRider !== null) return gearRider;
+  // Boomerang Basics (D1551): see `controlledTargetRider`.
+  const controlledRider = controlledTargetRider(clauses, name, where);
+  if (controlledRider !== null) return controlledRider;
   // Scavenging Ooze (D799): see `exiledKindRider`.
   const exiledKind = exiledKindRider(clauses, name, where);
   if (exiledKind !== null) return exiledKind;
