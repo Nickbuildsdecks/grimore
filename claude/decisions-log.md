@@ -79716,3 +79716,51 @@ controller's own creature is not.
 **A fault injected by hand,** caught and restored: any player's creature allowed (1 test).
 
 Coverage: 19,527 of 31,901 cards (+24 over D1707's 19,503), 43,555 of 59,872 lines (+38).
+
+## D1711 — "A. If it's a Vampire, it gains first strike" on the same target
+
+Vampire's Zeal, Flare of Faith, Built to Last, Built to Smash, Blessing of Belzenlok, Revelation of
+Power, Eye Gouge, Holy Justiciar, Inquisitor's Snare, Elder Cathar, Gimli's Fury and five more.
+- **`alsoGroup`**: "A. If <condition about A's target>, B." A always, and B as well when the
+  condition holds of A's one target as the spell resolves; B's pronoun ("it", "that creature") is
+  read as A's target phrase, as D1204 does for "instead", and "also" is dropped. Refused when
+  either half asks a question, or when B would aim anywhere A does not.
+- **`targetConditionFor`** (D1674) also reads "it's a Vampire" (a creature type), "it's legendary",
+  and "it has a counter on it" (any kind, the engine's own markers excepted, `isCounterMarker`).
+  Elder Cathar's "If that creature is a Human, put two counters on it instead" reads through
+  D1674's "instead" with the new creature-type condition.
+
+Compared before and after on the 257 legal cards that print ". If it's / it is / it has / that
+creature is …": 16 gained, none lost.
+
+**Tests.** 4 engine tests:
+- The three fixtures read whole.
+- The Vampire gets +1/+1 and first strike; the Bears only +1/+1.
+- "If it has a counter on it": flying only for the creature with a counter.
+- "If it's a Cyclops, destroy it": the Cyclops dies, the Bears only shrinks.
+
+**Faults injected by hand,** caught and restored: B run whatever the condition (3 tests), every
+creature counted as of the type (2 tests), and every creature counted as having a counter (1 test).
+
+## D1712 — "When this Class becomes level N"
+
+Wizard Class, Cleric Class, Warlock Class, Caretaker's Talent, Stormchaser's Talent.
+- **A trigger event `class-level`** (CR 716.2a): a Class gained that level; its own permanent only,
+  at that level only. A Class's "{cost}: Level N" (D638) now queues the gain on the state
+  (`GameState.classLevelsGained`), and `settle` announces it, as it announces counters put (D633).
+- **The trigger row** "When this Class becomes level N, …". Under D638's level headers the trigger
+  is already scoped to its level; the event says when it fires.
+
+Compared before and after on the 35 legal cards that print ": Level N": 5 gained, none lost. Most of
+the rest wait on one other line each (Druid Class's animated land, Ranger Class's top-of-library
+casting, the Talents' other levels).
+
+**Tests.** 2 engine tests (and the mechanic-coverage list names the new event):
+- The fixture reads whole.
+- Level 3 is not offered from level 1; gaining level 2 fires its trigger once, level 3 its own, and
+  the queue is empty afterwards.
+
+**Faults injected by hand,** caught and restored: any level's trigger firing on any level gained (1
+test), and the queue not cleared, so a gain announced twice (1 test).
+
+Coverage: 19,548 of 31,901 cards (+21 over D1710's 19,527), 43,593 of 59,872 lines (+38).
