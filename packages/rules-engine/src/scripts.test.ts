@@ -8209,6 +8209,9 @@ describe('deck coverage', () => {
       'script handsRevealed', 'script topsRevealed',
       // D1664: Abyssal Persecutor; driven by "the opponent at 0 life stays in". No pool deck plays one.
       'script opponentsCantLose',
+      // D1692: Heart of Yavimaya, Lotus Vale, Sheltered Valley and their cousins (seven read whole);
+      // driven by "a Forest is sacrificed and the land arrives". No pool deck plays one.
+      'script entersBySacrificing',
     ]);
 
     const declared = [
@@ -66876,6 +66879,149 @@ describe('the bot stops pressing a free ability after four uses in a turn (D1691
     expect(freeActivationSpent(thrice, { ...press, card: find(thrice, 0, 'battlefield', 'Test Spinner') } as Action)).toBe(false);
     // And the record is the turn's: the next turn it is fresh.
     expect(freeActivationSpent(nextTurn(nextTurn(s)), press)).toBe(false);
+  });
+});
+
+describe('lands that sacrifice lands as they would enter (D1692)', () => {
+  const HEART = { name: 'Test Heart', type_line: 'Land', mana_cost: '', cmc: 0, colors: [], layout: 'normal', oracle_text: "If Test Heart would enter, sacrifice a Forest instead. If you do, put Test Heart onto the battlefield. If you don't, put it into its owner's graveyard.\n{T}: Add {G}." };
+  const DIG = { name: 'Test Dig', type_line: 'Land', mana_cost: '', cmc: 0, colors: [], layout: 'normal', oracle_text: "If Test Dig would enter, sacrifice an untapped Island instead. If you do, put Test Dig onto the battlefield. If you don't, put it into its owner's graveyard.\n{T}: Add {C}{U}." };
+  const VALE = { name: 'Test Vale', type_line: 'Land', mana_cost: '', cmc: 0, colors: [], layout: 'normal', oracle_text: "If Test Vale would enter, sacrifice two untapped lands instead. If you do, put Test Vale onto the battlefield. If you don't, put it into its owner's graveyard.\n{T}: Add three mana of any one color." };
+  const VALLEY = { name: 'Test Valley', type_line: 'Land', mana_cost: '', cmc: 0, colors: [], layout: 'normal', oracle_text: 'If Test Valley would enter, instead sacrifice each other permanent named Test Valley you control, then put Test Valley onto the battlefield.\n{T}: Add {C}.' };
+  const ROWS = [HEART, DIG, VALE, VALLEY];
+  const deck = customDeck({ id: 'd1692', name: 'Entry', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 22 }, { name: 'Island', count: 22 }], data: ROWS as never[] });
+  const table = (hand: readonly string[], mine: readonly string[]): GameState => advanceTo(arena({ decks: { 0: 'd1692', 1: 'd1692' }, deckSpecs: { d1692: deck.deck }, hands: { 0: [...hand] }, battlefield: { 0: [...mine] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const tap = (s: GameState, id: string): GameState => ({ ...s, instances: { ...s.instances, [id]: { ...s.instances[id]!, tapped: true } } });
+  const rows = (s: GameState, name: string) => legalActions(s, 0).plays.filter((p) => p.kind === 'land' && p.card === find(s, 0, 'hand', name));
+  const named = (s: GameState, zone: 'battlefield' | 'graveyard') => ids(s, 0, zone).map((id) => s.cardDefs[s.instances[id]!.defKey]!.name).sort();
+
+  it('reads all four whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a Forest is sacrificed and the land arrives; one row for each kind of Forest, none for an Island', () => {
+    let s = table(['Test Heart'], ['Forest', 'Forest', 'Forest', 'Island']);
+    const forests = ids(s, 0, 'battlefield').filter((id) => s.cardDefs[s.instances[id]!.defKey]!.name === 'Forest');
+    s = tap(s, forests[0]!);
+    const offered = rows(s, 'Test Heart');
+    expect(offered.map((p) => p.description).sort()).toEqual(['Play Test Heart, sacrificing Forest', 'Play Test Heart, sacrificing Forest (tapped)']);
+    const tappedRow = offered.find((p) => p.choose === forests[0])!;
+    s = apply(s, { type: 'auto:playLand', by: 0, card: tappedRow.card, choose: tappedRow.choose } as Action);
+    expect(named(s, 'battlefield')).toEqual(['Forest', 'Forest', 'Island', 'Test Heart']);
+    expect(named(s, 'graveyard')).toEqual(['Forest']);
+    expect(s.instances[forests[0]!]!.zone).toBe('graveyard');
+    expect(s.landsPlayed['0']).toBe(1);
+  });
+
+  it('with no Forest it is still played, and goes to the graveyard; the bot keeps it instead', () => {
+    let s = table(['Test Heart'], ['Island']);
+    const offered = rows(s, 'Test Heart');
+    expect(offered.map((p) => p.description)).toEqual(['Play Test Heart (nothing to sacrifice: it goes to the graveyard)']);
+    // The draw may have brought a Forest or an Island, which it plays instead; never the Heart.
+    expect((botAction(s, 0) as { card?: string }).card).not.toBe(offered[0]!.card);
+    s = apply(s, { type: 'auto:playLand', by: 0, card: offered[0]!.card } as Action);
+    expect(named(s, 'battlefield')).toEqual(['Island']);
+    expect(named(s, 'graveyard')).toEqual(['Test Heart']);
+    expect(s.landsPlayed['0']).toBe(1);
+  });
+
+  it('"an untapped Island": a tapped Island is neither offered nor taken', () => {
+    let s = table(['Test Dig'], ['Island', 'Island']);
+    const islands = ids(s, 0, 'battlefield');
+    s = tap(s, islands[0]!);
+    expect(rows(s, 'Test Dig').map((p) => p.choose)).toEqual([islands[1]]);
+    expect(() => apply(s, { type: 'auto:playLand', by: 0, card: find(s, 0, 'hand', 'Test Dig'), choose: islands[0] } as Action)).toThrow(/cannot sacrifice/);
+    s = tap(s, islands[1]!);
+    expect(rows(s, 'Test Dig').map((p) => p.choose)).toEqual([undefined]);
+  });
+
+  it('"two untapped lands": two are taken, never one; the bot plays it only when no other land is in hand', () => {
+    let s = table(['Test Vale', 'Forest'], ['Forest', 'Island', 'Island']);
+    const offered = rows(s, 'Test Vale');
+    expect(offered.map((p) => p.description).sort()).toEqual(['Play Test Vale, sacrificing Forest and Island', 'Play Test Vale, sacrificing Island and Island']);
+    const first = botAction(s, 0) as { type: string; card: string };
+    expect(first.type).toBe('auto:playLand');
+    expect(s.instances[first.card]!.zone).toBe('hand');
+    expect(s.cardDefs[s.instances[first.card]!.defKey]!.name).toBe('Forest');
+    const one = ids(s, 0, 'battlefield')[0]!;
+    expect(() => apply(s, { type: 'auto:playLand', by: 0, card: find(s, 0, 'hand', 'Test Vale'), choose: one } as Action)).toThrow(/cannot sacrifice/);
+    s = apply(s, { type: 'auto:playLand', by: 0, card: offered[0]!.card, choose: offered[0]!.choose } as Action);
+    expect(ids(s, 0, 'battlefield')).toHaveLength(2);
+    expect(named(s, 'graveyard')).toHaveLength(2);
+  });
+
+  it('Sheltered Valley: the other one is sacrificed, and the new one stays', () => {
+    let s = table(['Test Valley'], ['Test Valley', 'Forest']);
+    const old = find(s, 0, 'battlefield', 'Test Valley');
+    s = apply(s, { type: 'auto:playLand', by: 0, card: find(s, 0, 'hand', 'Test Valley') } as Action);
+    expect(s.instances[old]!.zone).toBe('graveyard');
+    expect(named(s, 'battlefield')).toEqual(['Forest', 'Test Valley']);
+  });
+});
+
+describe('"each opponent sacrifices a permanent unless they pay {3}" (D1693)', () => {
+  const BRIGAND = { name: 'Test Brigand', type_line: 'Creature — Human Pirate', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '4', toughness: '2', oracle_text: 'When Test Brigand enters, each opponent sacrifices a permanent unless they pay {3}.' };
+  const ENFORCER = { name: 'Test Enforcer', type_line: 'Creature — Human Wizard', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: '2', toughness: '1', oracle_text: 'Whenever an opponent casts a spell, that player sacrifices a permanent unless they pay {1}.' };
+  const SNACK = { name: 'Test Snack', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: 'You gain 1 life.' };
+  const ROWS = [BRIGAND, ENFORCER, SNACK];
+  const deck = customDeck({ id: 'd1693', name: 'Tithe', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Grizzly Bears', count: 4 }, { name: 'Mountain', count: 44 }], data: ROWS as never[] });
+  const tapped = (s: GameState, seat: SeatIndex) => ids(s, seat, 'battlefield').filter((id) => s.instances[id]!.tapped === true).length;
+  const has = (s: GameState, seat: SeatIndex, name: string) => ids(s, seat, 'battlefield').some((id) => s.cardDefs[s.instances[id]!.defKey]!.name === name);
+  const answer = (s: GameState, choose: (seat: SeatIndex, options: readonly string[]) => string): GameState => {
+    let next = s;
+    for (let i = 0; i < 12 && next.pendingDecision !== null; i++) {
+      const pending = next.pendingDecision;
+      next = pending.options !== undefined
+        ? apply(next, { type: 'auto:decide', by: pending.seat, cards: [], option: choose(pending.seat, pending.options) } as Action)
+        : apply(next, { type: 'auto:decide', by: pending.seat, cards: [pending.candidates.find((id) => next.cardDefs[next.instances[id]!.defKey]!.name === 'Grizzly Bears') ?? pending.candidates[0]!] } as Action);
+      next = drain(next, 20);
+    }
+    return next;
+  };
+  const pod = (): GameState => advanceTo(arena({
+    format: 'pod', seats: 3, decks: { 0: 'd1693', 1: 'd1693', 2: 'd1693' }, deckSpecs: { d1693: deck.deck },
+    hands: { 0: ['Test Brigand'] },
+    battlefield: { 1: ['Mountain', 'Mountain', 'Mountain', 'Grizzly Bears'], 2: ['Mountain', 'Mountain', 'Mountain', 'Grizzly Bears'] },
+    turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const cast = (s: GameState) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Brigand') } as Action)), 20);
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [BRIGAND, ENFORCER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('every opponent who pays is charged, and keeps everything', () => {
+    let s = cast(pod());
+    expect(s.pendingDecision?.options).toEqual(["Don't pay", 'Pay {3}']);
+    s = answer(s, (_seat, options) => options[1]!);
+    expect([tapped(s, 1), tapped(s, 2)]).toEqual([3, 3]);
+    expect([has(s, 1, 'Grizzly Bears'), has(s, 2, 'Grizzly Bears')]).toEqual([true, true]);
+  });
+
+  it('one who does not pay sacrifices the permanent they choose; the other pays', () => {
+    let s = cast(pod());
+    s = answer(s, (seat, options) => (seat === 1 ? options[1]! : options[0]!));
+    expect([tapped(s, 1), tapped(s, 2)]).toEqual([3, 0]);
+    expect([has(s, 1, 'Grizzly Bears'), has(s, 2, 'Grizzly Bears')]).toEqual([true, false]);
+    expect(ids(s, 2, 'battlefield')).toHaveLength(3);
+  });
+
+  it('the table pays when it can afford it', () => {
+    const s = cast(pod());
+    expect(preferredOption(s)).toBe('Pay {3}');
+  });
+
+  it("Spelltithe: a player who cannot pay {1} is not asked, and sacrifices", () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1693', 1: 'd1693' }, deckSpecs: { d1693: deck.deck },
+      hands: { 0: ['Test Snack'] }, battlefield: { 0: ['Grizzly Bears'], 1: ['Test Enforcer'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Snack') } as Action);
+    s = drain(passBoth(s), 20);
+    expect(s.pendingDecision?.options).toBeUndefined();
+    s = answer(s, (_seat, options) => options[0]!);
+    expect(has(s, 0, 'Grizzly Bears')).toBe(false);
   });
 });
 

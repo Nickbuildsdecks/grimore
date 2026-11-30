@@ -4890,6 +4890,21 @@ export interface CardScript {
    */
   readonly entersByDiscarding?: 'land';
   /**
+   * "If Heart of Yavimaya would enter, sacrifice a Forest instead. If you do, put Heart of Yavimaya
+   * onto the battlefield. If you don't, put it into its owner's graveyard." (D1692): the Ice Age
+   * lands, Soldevi Excavations' "an untapped Island", Lotus Vale's "two untapped lands". `count`
+   * lands the player controls, of `subtype` when one is printed (any land otherwise), untapped when
+   * `untapped`. A land played is offered once for each different set it may sacrifice
+   * (`entrySacrificeSets`), sent as `AutoPlayLandAction.choose`; with none to sacrifice it is still
+   * played, and goes to its owner's graveyard. Sheltered Valley's "instead sacrifice each other
+   * permanent named Sheltered Valley you control" is `sameName`, which asks nothing. Only a land
+   * played is replaced, as only a cast Mox Diamond is asked (D714): put onto the battlefield by an
+   * effect, it arrives without sacrificing.
+   */
+  readonly entersBySacrificing?:
+    | { readonly count: number; readonly subtype?: string; readonly untapped: boolean }
+    | { readonly sameName: true };
+  /**
    * Devour N and Amplify N (D907): "As this enters, you may sacrifice any number of creatures. It
    * enters with N times that many +1/+1 counters" (CR 702.82a), and "As this enters, put N +1/+1
    * counters on it for each card you reveal that shares a creature type with it" (CR 702.38a). The

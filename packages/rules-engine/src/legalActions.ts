@@ -323,6 +323,7 @@ export interface LegalPlay {
   /**
    * On a land that chooses a colour as it enters (D642): this row's colour. The land is offered
    * once per colour it may choose, the way a shock land is offered twice. See `AutoPlayLandAction.choose`.
+   * On a land that sacrifices lands as it enters (D1692), the ids of the lands this row sacrifices.
    */
   readonly choose?: string;
   /**
@@ -1019,6 +1020,47 @@ function staticsOf(state: GameState, seat: SeatIndex): readonly CardScript[] {
  */
 export function flashGranted(state: GameState, seat: SeatIndex, spell: Parameters<NonNullable<CardScript['flashFor']>>[0]): boolean {
   return staticsOf(state, seat).some((script) => script.flashFor?.(spell) === true);
+}
+
+/** Whether `id` is one of the lands `land` may sacrifice as it enters (D1692). See `entrySacrificeSets`. */
+export function entrySacrificeFits(
+  state: GameState, seat: SeatIndex, land: string,
+  spec: { readonly subtype?: string; readonly untapped: boolean }, id: string,
+): boolean {
+  const inst = state.instances[id];
+  if (inst === undefined || id === land || inst.zone !== 'battlefield' || inst.zoneSeat !== seat) return false;
+  if (spec.untapped && inst.tapped === true) return false;
+  const line = characteristicsOf(state, inst).typeLine;
+  return hasType(line, 'land') && (spec.subtype === undefined || hasSubtype(line, spec.subtype.toLowerCase()));
+}
+
+/**
+ * The lands a land that "would enter, sacrifice a Forest instead" may sacrifice as it is played
+ * (D1692, `CardScript.entersBySacrificing`): each different set of `count` lands this seat controls,
+ * of the printed subtype and untapped when the card says so, never the land itself. Two Forests
+ * of the same name, both tapped or both untapped, are one set: which of them goes changes nothing
+ * the card asks. Empty when the land has nothing to sacrifice, and it goes to the graveyard.
+ */
+export function entrySacrificeSets(
+  state: GameState, seat: SeatIndex, land: string,
+  spec: { readonly count: number; readonly subtype?: string; readonly untapped: boolean },
+): readonly (readonly string[])[] {
+  const fits = listAt(state, zoneKey(seat, 'battlefield')).filter((id) => entrySacrificeFits(state, seat, land, spec, id));
+  const kindOf = (id: string) => {
+    const inst = state.instances[id]!;
+    return `${characteristicsOf(state, inst).name}|${inst.tapped === true ? 't' : 'u'}`;
+  };
+  const sets = new Map<string, readonly string[]>();
+  const pick = (from: number, chosen: readonly string[]) => {
+    if (chosen.length === spec.count) {
+      const key = chosen.map(kindOf).sort().join('+');
+      if (!sets.has(key)) sets.set(key, chosen);
+      return;
+    }
+    for (let i = from; i < fits.length; i += 1) pick(i + 1, [...chosen, fits[i]!]);
+  };
+  if (spec.count > 0 && fits.length <= 40) pick(0, []);
+  return [...sets.values()];
 }
 
 /**
@@ -2433,7 +2475,23 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
         const colourChoice = landScript?.entersChoice === 'color' || landScript?.entersChoice === 'creature-type'
           ? landScript.decisions?.flatMap((d) => (typeof d === 'function' ? [] : [d])).find(isChoiceDecision)
           : undefined;
-        if (colourChoice !== undefined) {
+        const entry = landScript?.entersBySacrificing;
+        if (entry !== undefined && 'count' in entry) {
+          /*
+            "Sacrifice a Forest instead" (D1692): one row for each different set it may sacrifice,
+            named on the row, the way a colour is. With none, the land is still played, and the row
+            says where it goes.
+          */
+          const sets = entrySacrificeSets(state, seat, id, entry);
+          const nameOf = (land: string) => {
+            const inst = state.instances[land]!;
+            return `${characteristicsOf(state, inst).name}${inst.tapped === true ? ' (tapped)' : ''}`;
+          };
+          for (const set of sets) {
+            out.push({ ...base, description: `${named}, sacrificing ${set.map(nameOf).join(' and ')}${tappedNote}`, choose: set.join(',') });
+          }
+          if (sets.length === 0) out.push({ ...base, description: `${named} (nothing to sacrifice: it goes to the graveyard)` });
+        } else if (colourChoice !== undefined) {
           for (const word of colourChoice.optionsFor?.(state, seat) ?? colourChoice.options) {
             out.push({ ...base, description: `${named}, choosing ${word}${tappedNote}`, choose: word });
           }

@@ -366,6 +366,12 @@ function punisherEffect(
       effect: (c) => (chosenOption(c, 0) === TAX_NOT_PAID ? inner.effect({ ...c, decisions: c.decisions.slice(1) }) : c.state),
     };
   }
+  // Spelltithe Enforcer's "that player sacrifices a permanent unless they pay {1}" (D1693).
+  const sacUnless = /^that player sacrifices (an? .+?) unless (?:they|that player) pays? ((?:\{\d+\})+)\.?$/i.exec(clause.trim());
+  if (sacUnless !== null) {
+    const kinds = sacrificeKinds(sacUnless[1]!);
+    return kinds === null ? null : sacrificeUnlessPaid('acting-player', kinds, sacUnless[1]!, sacUnless[2]!);
+  }
   const tithe = /^that player may pay ((?:\{[^}]+\})+)\.\s*If (?:the|that) player doesn't, (?:you )?(.+)$/i.exec(clause.trim());
   const text = tithe === null ? clause.trim() : `${tithe[2]!.replace(/\.$/, '')} unless that player pays ${tithe[1]!}`;
   const matched = /^(.+?) unless that player pays ((?:\{[^}]+\})+)\.?$/i.exec(text);
@@ -34369,6 +34375,16 @@ function readEffectCore(
     const kinds = once[4] === undefined ? 'discard' : sacrificeKinds(once[4]);
     if (life !== null && life > 0 && kinds !== null) return punisherOnce(once[1]!.toLowerCase(), life, kinds, once[4], once[5] !== undefined);
   }
+  // Rishadan Brigand's "each opponent sacrifices a permanent unless they pay {3}" (D1693).
+  const sacUnless = /^(each player|each opponent|target player|target opponent) sacrifices (an? .+?) unless (?:they|that player) pays? ((?:\{\d+\})+)$/i.exec(clause.trim().replace(/\.$/, ''));
+  if (sacUnless !== null) {
+    const kinds = sacrificeKinds(sacUnless[2]!);
+    const who = sacUnless[1]!.toLowerCase();
+    if (kinds !== null) {
+      const read = sacrificeUnlessPaid(who === 'each player' ? 'each-player' : who === 'each opponent' ? 'each-opponent' : 'target-player', kinds, sacUnless[2]!, sacUnless[3]!);
+      return who === 'target opponent' ? { ...read, targets: [TARGET_OPPONENT] } : read;
+    }
+  }
   // Torment of Hailfire and Perforating Artist (D730): see `punisherRounds`.
   const punish = /^(repeat the following process X times: )?each opponent loses (\d+) life unless that player sacrifices a nonland permanent(?: of their choice)? or discards a card$/i.exec(clause.trim());
   if (punish !== null) return punisherRounds(punish[1] !== undefined, Number(punish[2]!));
@@ -36628,6 +36644,65 @@ function sacrificeKinds(words: string): ((state: GameState, id: string) => boole
  * D730's), so that question is empty for everyone else. The bot loses the life while it has more
  * than 9, otherwise gives up its cheapest card or permanent.
  */
+/**
+ * **"Each opponent sacrifices a permanent unless they pay {3}"** (D1693): Rishadan Brigand, Cutpurse
+ * and Footpad as they enter, and on a player's spell Spelltithe Enforcer's and Aether Barrier's
+ * "that player sacrifices a permanent unless they pay {1}". Each player asked chooses to pay or
+ * not (`payIfChosen`, paid before the effect runs); one who does not then chooses what to
+ * sacrifice, of the kinds printed (`sacrificeKinds`). A player with nothing of the kind is not
+ * asked to pay: there is nothing for the money to save. The table's answer for a player who can
+ * afford it is to pay.
+ */
+function sacrificeUnlessPaid(
+  asked: 'each-player' | 'each-opponent' | 'target-player' | 'acting-player', fits: (state: GameState, id: string) => boolean, printed: string, cost: string,
+): ReadEffect {
+  const pay = `Pay ${cost}`;
+  const words = printed.trim().replace(/\.$/, '');
+  const mine = (state: GameState, id: string, chooser: SeatIndex) => state.instances[id]?.zone === 'battlefield'
+    && state.instances[id]?.zoneSeat === chooser && fits(state, id);
+  const has = (state: GameState, chooser: SeatIndex) => listAt(state, zoneKey(chooser, 'battlefield')).some((id) => mine(state, id, chooser));
+  const worth = (state: GameState, id: string) => costValue(parseManaCost(state.cardDefs[state.instances[id]?.defKey ?? '']?.manaCost));
+  return {
+    ...(asked === 'target-player' ? { targets: [TARGET_PLAYER] } : {}),
+    decisions: [
+      {
+        who: asked, prompt: `${pay}, or sacrifice ${words}?`, options: [TAX_NOT_PAID, pay],
+        optionsFor: (state, chooser) => (has(state, chooser) ? [TAX_NOT_PAID, pay] : [TAX_NOT_PAID]),
+        payIfChosen: { option: pay, cost },
+        best: (state, chooser) => (has(state, chooser) ? pay : TAX_NOT_PAID),
+      } as ChoiceDecisionSpec,
+      {
+        who: asked, from: 'battlefield', prompt: `Sacrifice ${words}`, min: 1, max: 1,
+        onReach: (state, _controller, _source, answers) => {
+          const chose: Record<string, string> = {};
+          for (const a of answers) if (a.option !== undefined) chose[String(a.seat)] = a.option;
+          return { ...state, punisher: { opponents: 0, applied: 0, chose } };
+        },
+        filter: (state, id, chooser) => state.punisher?.chose[String(chooser)] === TAX_NOT_PAID && mine(state, id, chooser),
+        pick: (state, _chooser, candidates) => {
+          const best = [...candidates].sort((a, b) => worth(state, a) - worth(state, b))[0];
+          return best === undefined ? [] : [best];
+        },
+      },
+    ],
+    effect: (c) => {
+      const chose = new Map<SeatIndex, string>();
+      const cards = new Map<SeatIndex, readonly string[]>();
+      for (const a of c.decisions) {
+        if (a.option !== undefined) chose.set(a.seat, a.option);
+        else if (a.ids.length > 0) cards.set(a.seat, [...(cards.get(a.seat) ?? []), ...a.ids]);
+      }
+      let next = c.state;
+      for (const [seat, option] of chose) {
+        if (option !== TAX_NOT_PAID) continue;
+        const picked = (cards.get(seat) ?? []).filter((id) => mine(next, id, seat));
+        if (picked.length > 0) next = sacrifice(next, picked);
+      }
+      return { ...next, punisher: undefined };
+    },
+  };
+}
+
 function punisherOnce(
   who: string, life: number, alt: 'discard' | ((state: GameState, id: string) => boolean), printed?: string,
   orDiscard = false,
@@ -44267,6 +44342,26 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
         filter: (state, id) => hasType(parseTypeLine(state.cardDefs[state.instances[id]?.defKey ?? '']?.typeLine), 'land'),
       }],
     };
+  }
+  /*
+    "If Heart of Yavimaya would enter, sacrifice a Forest instead. If you do, put Heart of Yavimaya
+    onto the battlefield. If you don't, put it into its owner's graveyard." (D1692): see
+    `CardScript.entersBySacrificing`. Every card printing it is a land, and only a land played is
+    replaced.
+  */
+  const sacrificing = /^If (.+?) would enter(?: the battlefield)?, sacrifice (an?|two) (untapped )?([A-Z][a-z]+|lands?) instead\. If you do, put (.+?) onto the battlefield\. If you don't, put it into its owner's graveyard\.?$/.exec(plain(line).trim());
+  if (sacrificing !== null && sacrificing[1] === sacrificing[5]) {
+    const count = sacrificing[2]!.toLowerCase() === 'two' ? 2 : 1;
+    const word = sacrificing[4]!;
+    const anyLand = /^lands?$/i.test(word);
+    // "two untapped lands", "a Forest", "an untapped Island": never two of a subtype, which no card prints.
+    if ((count === 2) === /^lands$/.test(word)) {
+      return { entersBySacrificing: { count, untapped: sacrificing[3] !== undefined, ...(anyLand ? {} : { subtype: word }) } };
+    }
+  }
+  const valley = /^If (.+?) would enter(?: the battlefield)?, instead sacrifice each other permanent named (.+?) you control, then put (.+?) onto the battlefield\.?$/i.exec(plain(line).trim());
+  if (valley !== null && valley[1] === valley[2] && valley[2] === valley[3]) {
+    return { entersBySacrificing: { sameName: true } };
   }
   // Rhythm of the Wild (D711): see `CardScript.grantsRiot`.
   if (/^nontoken creatures you control have riot\.?$/i.test(plain(line).trim())) return { grantsRiot: true };

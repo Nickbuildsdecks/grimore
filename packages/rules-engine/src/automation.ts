@@ -7312,12 +7312,21 @@ function resolveObject(
   // Worked out with the answers given (D1351): Flash's price is the creature it put in.
   const priced = decisionSpecsFor(next, object, answers)
     .flatMap((spec) => (isChoiceDecision(spec) && spec.payIfChosen !== undefined
-      ? [spec.payIfChosen]
+      ? [{ price: spec.payIfChosen, everyone: spec.who === 'each-opponent' || spec.who === 'each-player' || spec.who === 'each-player-from-you' }]
       : []));
   let paidAnswers = answers;
-  for (const price of priced) {
-    const chosen = paidAnswers.findIndex((answer) => answer.option === price.option);
-    if (chosen < 0) continue;
+  /*
+    Every seat that chose the price pays it (D1693): a question asked of each opponent is one answer
+    per seat, and before this only the first of them was charged. An answer is charged once, so two
+    questions printing the same word are each paid by their own answer.
+  */
+  const charged = new Set<number>();
+  const owed: { readonly price: (typeof priced)[number]['price']; readonly at: number }[] = [];
+  for (const { price, everyone } of priced) {
+    const each = paidAnswers.flatMap((answer, at) => (answer.option === price.option && !charged.has(at) ? [at] : []));
+    for (const at of everyone ? each : each.slice(0, 1)) { charged.add(at); owed.push({ price, at }); }
+  }
+  for (const { price, at: chosen } of owed) {
     const seat = paidAnswers[chosen]!.seat;
     if (!canPayForAnswer(next, seat, price)) {
       // Not payable after all, so the answer was never available: it reads as the first option,

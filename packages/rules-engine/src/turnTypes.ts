@@ -2093,6 +2093,10 @@ export interface AutoPlayLandAction {
    * A land that chooses a colour or a creature type as it enters (D642, D644) — the Thriving lands,
    * Unclaimed Territory: the word, one of the land's own options. Refused when it is not one; absent means the engine
    * answers with the land's own pick, which is what any other way onto the battlefield gets.
+   *
+   * On a land that sacrifices lands as it would enter (D1692, `CardScript.entersBySacrificing`):
+   * the ids of the lands sacrificed, joined by commas, one of `entrySacrificeSets`. Refused when they
+   * are not lands it may sacrifice; absent, the engine sacrifices the first set it would offer.
    */
   readonly choose?: string;
 }

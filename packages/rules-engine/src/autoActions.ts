@@ -55,7 +55,7 @@ import { AWAKEN_LAND, FORETELL_COST, MORPH_COST, isChoiceDecision, modeExtraCost
 import { BESTOW_TARGET, checkDivision, hasAnyLegalTargets, legalTargets, targetSeqsFor, withAnnouncedX } from './targeting.js';
 import { markPactsBroken, pactLine, pactsBrokenBy } from './pacts.js';
 import {
-  abilityManaText, abilityProhibition, turnUpCostOf, attackTaxFor, attackTaxCostFor, tapManaAnyExtras, tapManaEchoes, tapManaExtras, tapManaMultiplier, bouncePlan, castProhibition, escapeOf, flashGranted, costChangeFor, crewPlan, delvePlan, harmonizePlan, graveyardCostPlan, controlsACommander, spectacleRefusal, usesLeftThisTurn, pitchOptions, altCostOpen, landCostPlan, flashbackCostOf, abilityLifeCost, graveyardFodder, landDropsFor, landsFromGraveyardFor, landsFromTopFor, spellsFromTopFor, legalActions, manaSources, tapCostPlan, tapToPayPlan,
+  abilityManaText, abilityProhibition, turnUpCostOf, attackTaxFor, attackTaxCostFor, tapManaAnyExtras, tapManaEchoes, tapManaExtras, tapManaMultiplier, bouncePlan, castProhibition, escapeOf, flashGranted, costChangeFor, crewPlan, delvePlan, harmonizePlan, graveyardCostPlan, controlsACommander, spectacleRefusal, usesLeftThisTurn, pitchOptions, altCostOpen, landCostPlan, flashbackCostOf, abilityLifeCost, entrySacrificeFits, entrySacrificeSets, graveyardFodder, landDropsFor, landsFromGraveyardFor, landsFromTopFor, spellsFromTopFor, legalActions, manaSources, tapCostPlan, tapToPayPlan,
   aftermathHalf, withCostChange, yardPermission, yardSlotFor, type TapToPayRule,
 } from './legalActions.js';
 import {
@@ -2113,7 +2113,26 @@ function playLand(
     the land's mana and statics in from it — and answers for a land played without one.
   */
   const landScript = scriptForCard(state.cardDefs[faceKey ?? inst.defKey]);
-  if (action.choose !== undefined) {
+  /*
+    "Sacrifice a Forest instead" (D1692, `CardScript.entersBySacrificing`): the lands named by the
+    row, checked against the sets it may sacrifice before anything moves; with none to sacrifice the
+    land is played all the same and goes to its owner's graveyard. Sheltered Valley's "each other
+    permanent named Sheltered Valley you control" asks nothing.
+  */
+  const entry = landScript?.entersBySacrificing;
+  let entrySacrifice: readonly string[] | undefined;
+  if (entry !== undefined && 'count' in entry) {
+    const sets = entrySacrificeSets(state, action.by, inst.id, entry);
+    if (action.choose !== undefined) {
+      const named = action.choose.split(',');
+      const fits = named.length === entry.count && new Set(named).size === named.length
+        && named.every((id) => entrySacrificeFits(state, action.by, inst.id, entry, id));
+      if (!fits) throw new EngineError('RULE_NOT_APPLICABLE', `${ch.name} cannot sacrifice those as it enters`);
+      entrySacrifice = named;
+    } else {
+      entrySacrifice = sets[0];
+    }
+  } else if (action.choose !== undefined) {
     const spec = landScript?.entersChoice === 'color' || landScript?.entersChoice === 'creature-type'
       ? landScript.decisions?.flatMap((d) => (typeof d === 'function' ? [] : [d])).find(isChoiceDecision)
       : undefined;
@@ -2121,8 +2140,19 @@ function playLand(
       throw new EngineError('RULE_NOT_APPLICABLE', `${ch.name} cannot choose ${action.choose}`);
     }
   }
-  let next = relocate(state, inst, 'battlefield', action.by, 'bottom');
-  if (action.choose !== undefined) {
+  let next = state;
+  if (entry !== undefined && 'sameName' in entry) {
+    const others = listAt(next, zoneKey(action.by, 'battlefield'))
+      .filter((id) => id !== inst.id && characteristicsOf(next, next.instances[id]!).name === ch.name);
+    if (others.length > 0) next = sacrifice(next, others);
+  } else if (entry !== undefined && entrySacrifice !== undefined) {
+    next = sacrifice(next, entrySacrifice);
+  }
+  const toYard = entry !== undefined && 'count' in entry && entrySacrifice === undefined;
+  next = toYard
+    ? relocate(next, requireInstance(next, inst.id), 'graveyard', inst.owner, 'bottom')
+    : relocate(next, requireInstance(next, inst.id), 'battlefield', action.by, 'bottom');
+  if (action.choose !== undefined && entry === undefined) {
     const letter = ({ white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' } as const)[action.choose as 'white'];
     next = withInstance(next, inst.id, {
       chosen: landScript?.entersChoice === 'creature-type' ? { type: action.choose } : { color: letter },
@@ -2171,7 +2201,9 @@ function playLand(
     state: next,
     message: shockPrice > 0
       ? `${seatName(state, action.by)} pays ${shockPrice} life and plays ${ch.name} untapped`
-      : `${seatName(state, action.by)} plays ${ch.name}${next.instances[inst.id]?.tapped === true ? ' tapped' : ''}`,
+      : toYard
+        ? `${seatName(state, action.by)} plays ${ch.name}, which has nothing to sacrifice and goes to the graveyard`
+        : `${seatName(state, action.by)} plays ${ch.name}${next.instances[inst.id]?.tapped === true ? ' tapped' : ''}`,
     data: { card: inst.id, name: ch.name, ...(shockPrice > 0 ? { lifePaid: shockPrice } : {}) },
   };
 }

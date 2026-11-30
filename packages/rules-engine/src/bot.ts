@@ -5560,7 +5560,20 @@ export function botAction(state: GameState, seat: SeatIndex, opts: BotOptions = 
     Between two lands it plays the one that is ready now: a land that enters tapped is better
     played on a turn whose mana was not going to be spent anyway.
   */
-  const lands = actions.plays.filter((p) => p.kind === 'land');
+  /*
+    A land that sacrifices lands as it would enter (D1692): never played with nothing to sacrifice,
+    which throws the card and the land drop away, and played after any other land, since it trades
+    a land for itself. Of its rows, one sacrificing a tapped land first: that land's mana is spent.
+  */
+  const entrySacrifice = (p: LegalPlay): boolean => {
+    const entry = scriptForCard(state.cardDefs[state.instances[p.card]?.defKey ?? ''])?.entersBySacrificing;
+    return entry !== undefined && 'count' in entry;
+  };
+  const allLands = actions.plays.filter((p) => p.kind === 'land' && !(entrySacrifice(p) && p.choose === undefined));
+  const sacrificesTapped = (p: LegalPlay) => (p.choose ?? '').split(',').every((id) => state.instances[id]?.tapped === true);
+  const plainLands = allLands.filter((p) => !entrySacrifice(p));
+  const lands = plainLands.length > 0 ? plainLands
+    : [...allLands.filter(sacrificesTapped), ...allLands.filter((p) => !sacrificesTapped(p))];
   if (lands.length > 0) {
     /*
       Between two lands it plays the one that is ready now, and that is the only tie-break here.
