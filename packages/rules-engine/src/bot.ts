@@ -402,10 +402,19 @@ const foesOf = (state: GameState, seat: SeatIndex): SeatIndex[] =>
  * the damage *you* were about to deal. Those are aimed the other way round — see `friendlyRank`.
  */
 function chooseTargets(
-  state: GameState, seat: SeatIndex, play: LegalPlay, opts: BotOptions = {}, xTaken?: { count: number },
+  state: GameState, seat: SeatIndex, play: LegalPlay, opts: BotOptions = {}, xTaken?: { count: number; fits?: number[] },
 ): Target[] | null {
   const chosen: Target[] = [];
   const used = new Set<string>();
+  /*
+    The X values every target taken so far is legal under (D1577), for a spec bounded by X: "destroy
+    target creature with power X or less", "counter target spell with mana value X". The engine
+    re-checks the bound with the X sent, so a target no X it can pay for reaches is not taken, and
+    the X sent is one of these (see `xSent`).
+  */
+  const budget = play.xDefault ?? play.xMax ?? 0;
+  let fits = play.targetSpecs.some((spec) => spec.filterX !== undefined)
+    ? Array.from({ length: budget + 1 }, (_, n) => n) : null;
   const foes = foesOf(state, seat);
   for (let i = 0; i < play.targetSpecs.length; i++) {
     const spec = play.targetSpecs[i]!;
@@ -436,7 +445,8 @@ function chooseTargets(
         (t) => !used.has(targetKey(t))
           && (anchorOwner === undefined || (t.kind === 'card' && state.instances[t.id]?.owner === anchorOwner))
           && cmcOf(t) <= room
-          && (takenControllers === null || (t.kind === 'card' && !takenControllers.has(state.instances[t.id]?.zoneSeat))),
+          && (takenControllers === null || (t.kind === 'card' && !takenControllers.has(state.instances[t.id]?.zoneSeat)))
+          && (spec.filterX === undefined || fits === null || fits.some((x) => spec.filterX!(state, t, seat, play.card, x))),
       );
       const base = spec.friendly === true
         ? (t: Target): number => friendlyRank(state, t, foes)
@@ -485,9 +495,11 @@ function chooseTargets(
       }
       used.add(targetKey(pick));
       chosen.push(pick);
+      if (spec.filterX !== undefined && fits !== null) fits = fits.filter((x) => spec.filterX!(state, pick, seat, play.card, x));
     }
     if (spec.countFromX !== undefined && xTaken !== undefined) xTaken.count = chosen.length - firstHere;
   }
+  if (fits !== null && xTaken !== undefined) xTaken.fits = fits;
   return chosen;
 }
 
@@ -2274,6 +2286,8 @@ interface Aiming {
   readonly division?: readonly number[];
   /** How many targets the X spec took (D1566), which is the X an exact "X target creatures" is cast with. */
   readonly xTargets?: number;
+  /** The X values its targets are all legal under, for a target bounded by X (D1577). */
+  readonly xFits?: readonly number[];
 }
 
 /**
@@ -2282,7 +2296,11 @@ interface Aiming {
  */
 function xSent(play: LegalPlay, aim: Aiming, x: number): number {
   const exact = play.targetSpecs.some((spec) => spec.countFromX === 'exact');
-  return exact && aim.xTargets !== undefined ? Math.min(x, aim.xTargets) : x;
+  const counted = exact && aim.xTargets !== undefined ? Math.min(x, aim.xTargets) : x;
+  // And the largest X its bounded targets are legal under (D1577): all of it for "power X or less",
+  // the one value for "mana value X".
+  const fitting = (aim.xFits ?? []).filter((n) => n <= counted);
+  return aim.xFits === undefined || fitting.length === 0 ? counted : Math.max(...fitting);
 }
 
 /**
@@ -2315,10 +2333,13 @@ function aimings(
     const amount = spec.dividedX === true ? play.xDefault ?? play.xMax ?? 0 : spec.divided;
     return amount > 0 ? dividedAimings(state, seat, spec, play.candidates[0] ?? [], amount) : [];
   }
-  const xTaken = { count: 0 };
+  const xTaken: { count: number; fits?: number[] } = { count: 0 };
   const first = chooseTargets(state, seat, play, opts, xTaken);
   if (first === null) return [];
-  const counted = play.targetSpecs.some((one) => one.countFromX !== undefined) ? { xTargets: xTaken.count } : {};
+  const counted = {
+    ...(play.targetSpecs.some((one) => one.countFromX !== undefined) ? { xTargets: xTaken.count } : {}),
+    ...(xTaken.fits === undefined ? {} : { xFits: xTaken.fits }),
+  };
   if (first.length === 0) return [{ targets: [], ...counted }];
   if (Object.keys(counted).length > 0) return [{ targets: first, ...counted }];
   const foes = foesOf(state, seat);

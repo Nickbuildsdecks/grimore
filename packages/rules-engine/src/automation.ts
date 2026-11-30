@@ -73,7 +73,7 @@ import {
   targetCount,
 } from './scriptTypes.js';
 import {
-  BESTOW_TARGET, checkTargets, hasAnyLegalTargets, isLegalAttachment, legalTargets, liveTargets,
+  BESTOW_TARGET, boundToX, checkTargets, hasAnyLegalTargets, isLegalAttachment, legalTargets, liveTargets,
   stillHasLegalTarget, stillTheObject, targetSeqsFor,
 } from './targeting.js';
 import {
@@ -2750,9 +2750,11 @@ function fireTrigger(
       grantedBy,
     );
   }
-  // A trigger that needs targets and has none legal is never put on the stack (CR 603.3c).
-  if (!hasAnyLegalTargets(next, specs, inst.zoneSeat, holder)) return next;
-  const auto = obviousTargets(next, specs, inst.zoneSeat, holder);
+  // A trigger that needs targets and has none legal is never put on the stack (CR 603.3c). A bound
+  // on X is read with the X its permanent was cast with (D1577), as at resolution.
+  const aimed = boundToX(specs, next.instances[holder]?.castX ?? 0);
+  if (!hasAnyLegalTargets(next, aimed, inst.zoneSeat, holder)) return next;
+  const auto = obviousTargets(next, aimed, inst.zoneSeat, holder);
   next = pushAbility(
     next, holder, inst.zoneSeat, abilityIndex, auto ?? [], 'triggered', trigger.description, about,
     grantedBy,
@@ -7059,9 +7061,11 @@ export function targetSpecsFor(
   state: GameState, script: CardScript | undefined, object: StackObject,
 ): readonly TargetSpec[] {
   const own = ownTargetSpecs(state, script, object);
-  // And what was spliced onto it (D1483), after its own.
-  return object.spliced === undefined ? own
-    : [...own, ...splicedScripts(state, object).flatMap((s, n) => (s.targets ?? []).map((spec) => ({ ...spec, modeInstance: 100 + n })))];
+  // And what was spliced onto it (D1483), after its own; and a bound on X read with the X it was
+  // cast with (D1577).
+  return boundToX(object.spliced === undefined ? own
+    : [...own, ...splicedScripts(state, object).flatMap((s, n) => (s.targets ?? []).map((spec) => ({ ...spec, modeInstance: 100 + n })))],
+  object.x ?? triggerX(state, object));
 }
 
 /** A stack object's own target specs, without anything spliced onto it. */
@@ -8007,7 +8011,8 @@ function aimModalTrigger(state: GameState, stackId: string, mode: number | reado
   const description = chosen.length === 0 ? 'Choose no mode' : chosen.map((m) => m.description).join(' + ');
   // The chosen mode is public from here (CR 700.2b), so the stack says it.
   let next: GameState = { ...state, stackObjects: { ...state.stackObjects, [stackId]: { ...object, modes: set, description } } };
-  const specs = chosen.length === 1 ? chosen[0]!.targets ?? [] : modeTargetSpecs(chosen);
+  const specs = boundToX(chosen.length === 1 ? chosen[0]!.targets ?? [] : modeTargetSpecs(chosen),
+    object.x ?? next.instances[object.source]?.castX ?? 0);
   if (specs.length === 0) return next;
   const auto = obviousTargets(next, specs, object.controller, object.source);
   if (auto !== null) {

@@ -58976,7 +58976,7 @@ describe('"Cast this spell only …", a card\'s own limit on casting (D1497)', (
   const VAMP = row('Test Vamp', 'Creature — Vampire', '', { colors: ['B'], power: '1', toughness: '1' });
   const ROWS = [PANIC, AMBUSH, RETAINER, FESTIVAL, PACT, OPT, BEAR, VAMP];
   const deck = customDeck({ id: 'd1497', name: 'Cast only', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Island', count: 44 }], data: ROWS as never[] });
-  const table = (hands: { 0?: string[]; 1?: string[] }, mine: string[] = [], theirs: string[] = []): GameState => arena({
+  const table = (hands: Record<number, string[]>, mine: string[] = [], theirs: string[] = []): GameState => arena({
     decks: { 0: 'd1497', 1: 'd1497' }, deckSpecs: { d1497: deck.deck }, hands: { 0: hands[0] ?? [], 1: hands[1] ?? [] },
     battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0,
   });
@@ -62989,6 +62989,242 @@ describe('Brainstorm on a trigger: "When ~ enters, draw three cards, then put tw
     s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [first, second] } as Action), 20);
     expect(ids(s, 0, 'library').slice(0, 2)).toEqual([first, second]);
     expect(s.instances[top3[1]!]!.zone).toBe('hand');
+  });
+});
+
+describe('targets bounded by X: "with power X or less", "with mana value X" (D1577)', () => {
+  const row = (name: string, type: string, cost: string, cmc: number, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: cost, cmc, colors: ['B'], layout: 'normal', oracle_text: text, ...extra });
+  const GANG = row('Test Gang', 'Instant', '{X}{B}', 1, 'Destroy target creature with power X or less.');
+  const PURGE = row('Test Purge', 'Sorcery', '{X}{B}', 1, 'Destroy target creature with mana value X.');
+  const BLAST = row('Test Blast', 'Instant', '{X}{B}', 1, 'Counter target spell with mana value X.');
+  const STIR = row('Test Stir', 'Sorcery', '{X}{B}', 1, 'Return target creature card with mana value X or less from your graveyard to the battlefield.');
+  const LYRE = row('Test Lyre', 'Artifact', '{0}', 0, '{X}, {T}: Tap target creature with power X or less.', { colors: [] });
+  const DRIFTER = row('Test Drifter', 'Artifact Creature — Construct', '{X}{B}', 1, 'When this creature enters, return target creature card with mana value X or less from your graveyard to the battlefield.', { power: '1', toughness: '1' });
+  const BAKU = row('Test Baku', 'Creature — Spirit', '{0}', 0, '{1}, {T}, Remove X ki counters from Test Baku: Return target creature with mana value X or less to its owner\'s hand.', { power: '1', toughness: '1' });
+  const GROWTH = row('Test Growth', 'Instant', '{0}', 0, 'Target creature gets +3/+3 until end of turn.', { colors: ['G'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '{1}{G}', 2, '', { colors: ['G'], power: '2', toughness: '2' });
+  const GIANT = row('Test Giant', 'Creature — Giant', '{4}{G}', 5, '', { colors: ['G'], power: '4', toughness: '4' });
+  const ROWS = [GANG, PURGE, BLAST, STIR, LYRE, DRIFTER, BAKU, GROWTH, BEAR, GIANT];
+  const deck = customDeck({ id: 'd1577', name: 'X bounds', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 24 }, { name: 'Forest', count: 6 }], data: ROWS as never[] });
+  const table = (hands: Record<number, string[]>, mine: string[], theirs: string[]) => advanceTo(arena({
+    decks: { 0: 'd1577', 1: 'd1577' }, deckSpecs: { d1577: deck.deck }, hands,
+    battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const card = (id: string): Target => ({ kind: 'card', id });
+  const cast = (s: GameState, name: string, x: number, targets: Target[]) => ({ type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), x, targets }) as Action;
+  const toYard = (s: GameState, name: string) => apply(s, { type: 'card:move', by: 0, card: find(s, 0, 'library', name), toZone: 'graveyard' } as Action);
+
+  it('reads whole, and the bound is read off X', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const read = compileCard(GANG as never);
+    expect(read.ok && typeof read.script?.targets?.[0]?.filterX).toBe('function');
+  });
+
+  it('"power X or less": an X of 1 cannot aim at a 2/2, an X of 2 destroys it', () => {
+    const s = table({ 0: ['Test Gang'] }, ['Swamp', 'Swamp', 'Swamp'], ['Test Bear']);
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    expect(refusal(s, cast(s, 'Test Gang', 1, [card(bear)]))).not.toBeNull();
+    const done = drain(passBoth(apply(s, cast(s, 'Test Gang', 2, [card(bear)]))), 20);
+    expect(done.instances[bear]!.zone).toBe('graveyard');
+  });
+
+  it('pumped past X in response, the target is illegal and the spell is countered (CR 608.2b)', () => {
+    let s = table({ 0: ['Test Gang'], 1: ['Test Growth'] }, ['Swamp', 'Swamp', 'Swamp'], ['Test Bear']);
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    s = apply(s, cast(s, 'Test Gang', 2, [card(bear)]));
+    s = apply(s, { type: 'auto:pass', by: 0 });
+    s = apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Growth'), targets: [card(bear)] } as Action);
+    s = drain(passBoth(s), 20);
+    expect(s.instances[bear]!.zone).toBe('battlefield');
+    expect(namesIn(s, 0, 'graveyard')).toContain('Test Gang');
+  });
+
+  it('"mana value X" is exact, for a permanent and for a spell on the stack', () => {
+    let s = table({ 0: ['Test Purge'] }, ['Swamp', 'Swamp', 'Swamp', 'Swamp'], ['Test Bear']);
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    expect(refusal(s, cast(s, 'Test Purge', 3, [card(bear)]))).not.toBeNull();
+    s = drain(passBoth(apply(s, cast(s, 'Test Purge', 2, [card(bear)]))), 20);
+    expect(s.instances[bear]!.zone).toBe('graveyard');
+
+    let t = table({ 0: ['Test Bear'], 1: ['Test Blast'] }, ['Forest', 'Forest'], ['Swamp', 'Swamp', 'Swamp', 'Swamp']);
+    t = apply(t, { type: 'auto:cast', by: 0, card: find(t, 0, 'hand', 'Test Bear') } as Action);
+    const spell = ids(t, 0, 'stack')[0]!;
+    t = apply(t, { type: 'auto:pass', by: 0 });
+    const blast = (x: number) => ({ type: 'auto:cast', by: 1, card: find(t, 1, 'hand', 'Test Blast'), x, targets: [card(spell)] }) as Action;
+    expect(refusal(t, blast(1))).not.toBeNull();
+    t = drain(passBoth(apply(t, blast(2))), 20);
+    expect(t.instances[spell]!.zone).toBe('graveyard');
+  });
+
+  it('a graveyard card: "mana value X or less" returns the Bear for an X of 2, not 1', () => {
+    let s = table({ 0: ['Test Stir'] }, ['Swamp', 'Swamp', 'Swamp'], []);
+    s = toYard(s, 'Test Bear');
+    const bear = find(s, 0, 'graveyard', 'Test Bear');
+    expect(refusal(s, cast(s, 'Test Stir', 1, [card(bear)]))).not.toBeNull();
+    s = drain(passBoth(apply(s, cast(s, 'Test Stir', 2, [card(bear)]))), 20);
+    expect(s.instances[bear]!.zone).toBe('battlefield');
+  });
+
+  it('an activated "{X}, {T}": the X paid is the bound', () => {
+    const s = table({}, ['Test Lyre', 'Swamp', 'Swamp'], ['Test Bear']);
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    const lyre = find(s, 0, 'battlefield', 'Test Lyre');
+    const activate = (x: number) => ({ type: 'auto:activate', by: 0, card: lyre, abilityIndex: 0, x, targets: [card(bear)] }) as Action;
+    expect(refusal(s, activate(1))).not.toBeNull();
+    const done = drain(passBoth(apply(s, activate(2))), 20);
+    expect(done.instances[bear]!.tapped).toBe(true);
+  });
+
+  it('an X counted in removed counters is the bound too', () => {
+    let s = table({}, ['Test Baku', 'Swamp', 'Swamp'], ['Test Bear']);
+    const baku = find(s, 0, 'battlefield', 'Test Baku');
+    s = { ...s, instances: { ...s.instances, [baku]: { ...s.instances[baku]!, counters: { ki: 2 }, summoningSick: false } as never } };
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    const activate = (x: number) => ({ type: 'auto:activate', by: 0, card: baku, abilityIndex: 0, x, targets: [card(bear)] }) as Action;
+    expect(refusal(s, activate(1))).not.toBeNull();
+    const done = drain(passBoth(apply(s, activate(2))), 20);
+    expect(done.instances[bear]!.zone).toBe('hand');
+  });
+
+  it('an entering trigger reads the X its permanent was cast with (CR 107.3m)', () => {
+    let s = table({ 0: ['Test Drifter'] }, ['Swamp', 'Swamp', 'Swamp'], []);
+    s = toYard(s, 'Test Bear');
+    const bear = find(s, 0, 'graveyard', 'Test Bear');
+    s = drain(passBoth(apply(s, cast(s, 'Test Drifter', 2, []))), 20);
+    expect(s.instances[bear]!.zone).toBe('battlefield');
+
+    let low = table({ 0: ['Test Drifter'] }, ['Swamp', 'Swamp', 'Swamp'], []);
+    low = toYard(low, 'Test Bear');
+    const other = find(low, 0, 'graveyard', 'Test Bear');
+    low = drain(passBoth(apply(low, cast(low, 'Test Drifter', 1, []))), 20);
+    expect(low.instances[other]!.zone).toBe('graveyard');
+    expect(low.pendingChoice).toBeNull();
+  });
+
+  it('the bot aims only where its X reaches, and sends the X that fits', () => {
+    const only = (s: GameState, name: string) => {
+      const hand = zoneKey(0 as SeatIndex, 'hand');
+      return { ...s, zones: { ...s.zones, [hand]: [find(s, 0, 'hand', name)] } };
+    };
+    // Mana for an X of 3: the 4/4 is out of reach of "power X or less".
+    const s = only(table({ 0: ['Test Gang'] }, ['Swamp', 'Swamp', 'Swamp', 'Swamp'], ['Test Bear', 'Test Giant']), 'Test Gang');
+    const action = botAction(s, 0) as unknown as { type: string; x?: number; targets?: Target[] };
+    expect(action).toMatchObject({ type: 'auto:cast', targets: [card(find(s, 1, 'battlefield', 'Test Bear'))] });
+    expect(action.x).toBeGreaterThanOrEqual(2);
+    expect(refusal(s, action as unknown as Action)).toBeNull();
+    // "Mana value X" is exact: X is the Bear's 2, not all 3.
+    const t = only(table({ 0: ['Test Purge'] }, ['Swamp', 'Swamp', 'Swamp', 'Swamp'], ['Test Bear', 'Test Giant']), 'Test Purge');
+    const exact = botAction(t, 0) as unknown as { type: string; x?: number; targets?: Target[] };
+    expect(exact).toMatchObject({ type: 'auto:cast', x: 2, targets: [card(find(t, 1, 'battlefield', 'Test Bear'))] });
+    const done = drain(passBoth(apply(t, exact as unknown as Action)), 20);
+    expect(done.instances[find(t, 1, 'battlefield', 'Test Bear')]!.zone).toBe('graveyard');
+  });
+});
+
+describe('a target bounded by "X …, where X is <a count>" (D1578)', () => {
+  const row = (name: string, type: string, cost: string, cmc: number, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: cost, cmc, colors: ['U'], layout: 'normal', oracle_text: text, ...extra });
+  const SPRITE = row('Test Sprite', 'Creature — Faerie', '{0}', 0, 'Flash\nWhen this creature enters, counter target spell with mana value X or less, where X is the number of Faeries you control.', { power: '1', toughness: '1' });
+  const FAERIE = row('Test Faerie', 'Creature — Faerie', '{0}', 0, '', { power: '1', toughness: '1' });
+  const DOCTOR = row('Test Doctor', 'Creature — Human', '{0}', 0, "Whenever this creature attacks, return target creature card with mana value X or less from your graveyard to the battlefield, where X is this creature's power.", { colors: ['W'], power: '2', toughness: '2' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '{1}{G}', 2, '', { colors: ['G'], power: '2', toughness: '2' });
+  const GIANT = row('Test Giant', 'Creature — Giant', '{4}{G}', 5, '', { colors: ['G'], power: '4', toughness: '4' });
+  const ROWS = [SPRITE, FAERIE, DOCTOR, BEAR, GIANT];
+  const deck = customDeck({ id: 'd1578', name: 'Where X', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 45 }], data: ROWS as never[] });
+  const table = (hands: Record<number, string[]>, mine: string[], theirs: string[]) => advanceTo(arena({
+    decks: { 0: 'd1578', 1: 'd1578' }, deckSpecs: { d1578: deck.deck }, hands,
+    battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const card = (id: string): Target => ({ kind: 'card', id });
+  // The opponent casts a Bear, and the Sprite is flashed in answer to it.
+  const answered = (theirs: string[]) => {
+    let s = table({ 0: ['Test Bear'], 1: ['Test Sprite'] }, ['Forest', 'Forest'], theirs);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bear') } as Action);
+    const bear = ids(s, 0, 'stack')[0]!;
+    s = apply(s, { type: 'auto:pass', by: 0 });
+    s = apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Sprite') } as Action);
+    return { s, bear };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('two Faeries counter a two-drop; one Faerie cannot reach it', () => {
+    const first = answered(['Test Faerie']);
+    const bear = first.bear;
+    let s = first.s;
+    s = drain(passBoth(s), 30);
+    if (s.pendingChoice !== null) s = drain(passBoth(apply(s, { type: 'auto:choose', by: 1, targets: [card(bear)] } as Action)), 30);
+    expect(s.instances[bear]!.zone).toBe('graveyard');
+
+    // Alone it is one Faerie: the trigger has no legal target and is never put on the stack.
+    const alone = answered([]);
+    const t = drain(passBoth(alone.s), 30);
+    expect(t.pendingChoice).toBeNull();
+    expect(t.instances[alone.bear]!.zone).toBe('battlefield');
+  });
+
+  it('an attack trigger reads the attacker\'s power: the two-drop returns, the five-drop does not', () => {
+    let s = table({}, ['Test Doctor', 'Forest'], []);
+    for (const name of ['Test Bear', 'Test Giant']) s = apply(s, { type: 'card:move', by: 0, card: find(s, 0, 'library', name), toZone: 'graveyard' } as Action);
+    const bear = find(s, 0, 'graveyard', 'Test Bear');
+    const giant = find(s, 0, 'graveyard', 'Test Giant');
+    const doctor = find(s, 0, 'battlefield', 'Test Doctor');
+    s = { ...s, instances: { ...s.instances, [doctor]: { ...s.instances[doctor]!, summoningSick: false } as never } };
+    s = advanceTo(s, 'declare-attackers');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: doctor, defender: 1 }] } as Action);
+    // The Bear is the one legal target, so it is aimed without asking.
+    s = drain(passBoth(s), 30);
+    expect(s.instances[bear]!.zone).toBe('battlefield');
+    expect(s.instances[giant]!.zone).toBe('graveyard');
+  });
+});
+
+describe('rulings across D1577 and D1578 (D1579)', () => {
+  const row = (name: string, type: string, cost: string, cmc: number, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: cost, cmc, colors: ['B'], layout: 'normal', oracle_text: text, ...extra });
+  const BLAST = row('Test Blast', 'Instant', '{X}{B}', 1, 'Counter target spell with mana value X.');
+  const GANG = row('Test Gang', 'Instant', '{X}{B}', 1, 'Destroy target creature with power X or less.');
+  const SURGE = row('Test Surge', 'Sorcery', '{X}{G}', 1, 'You gain X life.', { colors: ['G'] });
+  const WITHER = row('Test Wither', 'Instant', '{0}', 0, 'Target creature gets -3/-0 until end of turn.');
+  const BEAR = row('Test Bear', 'Creature — Bear', '{1}{G}', 2, '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [BLAST, GANG, SURGE, WITHER, BEAR];
+  const deck = customDeck({ id: 'd1579', name: 'X rulings', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 20 }, { name: 'Forest', count: 20 }], data: ROWS as never[] });
+  const table = (hands: Record<number, string[]>, mine: string[], theirs: string[]) => advanceTo(arena({
+    decks: { 0: 'd1579', 1: 'd1579' }, deckSpecs: { d1579: deck.deck }, hands,
+    battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const card = (id: string): Target => ({ kind: 'card', id });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a spell cast with X has that X in its mana value on the stack (CR 202.3b): X of 3 counters an X-of-2 spell costing {X}{G}', () => {
+    let s = table({ 0: ['Test Surge'], 1: ['Test Blast', 'Test Blast'] }, ['Forest', 'Forest', 'Forest'], ['Swamp', 'Swamp', 'Swamp', 'Swamp']);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Surge'), x: 2 } as Action);
+    const surge = ids(s, 0, 'stack')[0]!;
+    s = apply(s, { type: 'auto:pass', by: 0 });
+    const blast = (x: number) => ({ type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Blast'), x, targets: [card(surge)] }) as Action;
+    // Its printed mana value is 1; on the stack it is 3.
+    expect(refusal(s, blast(1))).not.toBeNull();
+    const life = s.seats[0]!.life;
+    s = drain(passBoth(apply(s, blast(3))), 20);
+    expect(s.instances[surge]!.zone).toBe('graveyard');
+    expect(s.seats[0]!.life).toBe(life);
+  });
+
+  it('"power X or less" reaches a creature shrunk below zero with an X of 0', () => {
+    let s = table({ 0: ['Test Wither', 'Test Gang'] }, ['Swamp'], ['Test Bear']);
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    const gang = { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Gang'), x: 0, targets: [card(bear)] } as Action;
+    expect(refusal(s, gang)).not.toBeNull();
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Wither'), targets: [card(bear)] } as Action)), 20);
+    expect(power(s, bear)).toBe(-1);
+    s = drain(passBoth(apply(s, gang)), 20);
+    expect(s.instances[bear]!.zone).toBe('graveyard');
   });
 });
 

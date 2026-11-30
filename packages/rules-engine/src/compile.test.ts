@@ -10974,6 +10974,12 @@ describe('a mana-value clause on a target phrase (D492)', () => {
       .toBe('permanent');
   });
 
+  it('reads a mana-value bound of X (D1577), as a bound on the announced X', () => {
+    const spec = scriptOf('Destroy target creature with mana value X or less.')?.targets?.[0];
+    expect(spec?.kind).toBe('creature');
+    expect(typeof spec?.filterX).toBe('function');
+  });
+
   it('still sets the bot hint on a removal whose phrase carries a clause', () => {
     // `removesACreature` keeps a card from being cast with nothing to point at (#89). The clause
     // must not cost a card its hint, and the kind is what carries it through the peel.
@@ -10987,7 +10993,11 @@ describe('a mana-value clause on a target phrase (D492)', () => {
     /*
       Refused for where the **bound** comes from, which is the rule D489 and D491 both needed.
     */
-    ['Destroy target creature with mana value X or less.', 'X is chosen as this is cast'],
+    /*
+      "Destroy target creature with mana value X or less" was refused here until D1577, for X being
+      chosen as the spell is cast. It is read now, as `TargetSpec.filterX`, folded in once X is
+      known; the reading test is "a mana-value bound of X (D1577)" below.
+    */
     ['Destroy target creature with mana value equal to the number of lands you control.',
       'a bound that is a fact about the board'],
     /*

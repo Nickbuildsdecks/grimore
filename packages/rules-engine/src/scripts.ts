@@ -75,7 +75,7 @@ import { costValue, parseManaCost, reducedCostText, timesCost } from './mana.js'
 import type { Color, ManaPool, ManaType } from './mana.js';
 import type { CreatureKindWord, DefenderEvasion, Keyword } from './characteristics.js';
 import type { GameState, SeatIndex } from './types.js';
-import { isLegalTarget, legalTargets, retarget } from './targeting.js';
+import { boundToX, isLegalTarget, legalTargets, retarget } from './targeting.js';
 import { MAIN_STEPS, STEPS, targetKey, type ActivationTiming, type Step, type DecisionAnswer, type StackObject, type Target } from './turnTypes.js';
 
 /**
@@ -7422,6 +7422,15 @@ export function abilityTargetSpecs(
    * installs and so needs no import from there.
    */
   resolve: (def: CardDef | undefined) => CardScript | undefined = (def) => scriptFor(def?.name),
+): readonly TargetSpec[] {
+  // A bound on X read with the ability's X (D1577): an activated ability's announced one, and a
+  // trigger's the X its permanent was cast with (D985, CR 107.3m).
+  const x = object.x ?? (object.kind === 'triggered' ? state.instances[object.source]?.castX ?? 0 : 0);
+  return boundToX(printedAbilityTargetSpecs(state, object, resolve), x);
+}
+
+function printedAbilityTargetSpecs(
+  state: GameState, object: StackObject, resolve: (def: CardDef | undefined) => CardScript | undefined,
 ): readonly TargetSpec[] {
   if (object.abilityIndex === undefined) return [];
   if (object.grantedBy !== undefined) {
@@ -26879,6 +26888,9 @@ function triggerFromLine(line: string, name: string): Partial<CardScript> | null
     */
     const on = 'from' in shape ? shape.from(matched, self) : shape.on;
     if (on === null || on.length === 0) continue;
+    // A bound on X in a cycling trigger (Webstrike Elite, D1577) is the X paid to cycle, which
+    // cycling does not record: read with an X of 0 it would be a different card.
+    if (on.some((k) => k.kind === 'cycles') && /\bwith (?:power|toughness|mana value) X\b/.test(text)) return null;
     /*
       A once-a-turn restriction on a shape that emits **several** events refuses the whole line.
 
@@ -27733,16 +27745,21 @@ function targetSpecFrom(
     value it does not have.
   */
   // An exact value too (D655): Mental Misstep's "target spell with mana value 1".
-  const clause = /^(.*?) with mana value (\d+)(?: or (less|greater))?$/i.exec(printed);
+  // And X (D1577): "destroy target creature with mana value X", "counter target spell with mana
+  // value X", read as `TargetSpec.filterX` with the announced X.
+  const clause = /^(.*?) with mana value (\d+|X)(?: or (less|greater))?$/.exec(printed)
+    ?? /^(.*?) with mana value (\d+)(?: or (less|greater))?$/i.exec(printed);
   if (clause !== null) {
     const inner = targetSpecFrom(clause[1]!.trim(), friendly, parsed);
     if (inner === null) return null;
-    const bound = Number(clause[2]!);
+    const ofX = clause[2] === 'X';
     const exact = clause[3] === undefined;
     const atMost = clause[3]?.toLowerCase() === 'less';
     const onTheStack = inner.kind === 'spell' || inner.kind === 'ability'
       || inner.kind === 'spell-or-ability';
-    const withinBound: NonNullable<TargetSpec['filter']> = (state, candidate, controller, source) => {
+    const within = (
+      state: GameState, candidate: Target, controller: SeatIndex, source: string | undefined, bound: number,
+    ): boolean => {
       if (candidate.kind !== 'card') return false;
       let value: number;
       if (onTheStack) {
@@ -27758,7 +27775,9 @@ function targetSpecFrom(
       // them. `source` is threaded through because `another` reads it.
       return inner.filter === undefined || inner.filter(state, candidate, controller, source);
     };
-    return { ...inner, description: printed, filter: withinBound };
+    if (ofX) return { ...inner, description: printed, filterX: within };
+    const bound = Number(clause[2]!);
+    return { ...inner, description: printed, filter: (state, candidate, controller, source) => within(state, candidate, controller, source, bound) };
   }
 
   /*
@@ -27779,24 +27798,30 @@ function targetSpecFrom(
     the printed shape; "with power or toughness N or less" is an or across two bounds and stays
     unread.
   */
-  const sized = /^(.*?) with (power|toughness) (\d+) or (less|greater)( an opponent controls| you control| you don't control)?$/i
+  // And X (D1577): "destroy target creature with power X or less", and "with power X" exactly.
+  const sized = /^(.*?) with (power|toughness) (\d+|X)(?: or (less|greater))?( an opponent controls| you control| you don't control)?$/i
     .exec(printed);
-  if (sized !== null && parsed) {
+  if (sized !== null && parsed && (sized[4] !== undefined || sized[3] === 'X')) {
     const inner = targetSpecFrom(`${sized[1]!.trim()}${sized[5] ?? ''}`, friendly, parsed);
     if (inner === null || inner.kind !== 'creature') return null;
     const toughness = sized[2]!.toLowerCase() === 'toughness';
-    const bound = Number(sized[3]!);
-    const atMost = sized[4]!.toLowerCase() === 'less';
-    const withinBound: NonNullable<TargetSpec['filter']> = (state, candidate, controller, source) => {
+    const ofX = sized[3] === 'X';
+    const exact = sized[4] === undefined;
+    const atMost = sized[4]?.toLowerCase() === 'less';
+    const within = (
+      state: GameState, candidate: Target, controller: SeatIndex, source: string | undefined, bound: number,
+    ): boolean => {
       if (candidate.kind !== 'card') return false;
       const inst = state.instances[candidate.id];
       if (inst === undefined) return false;
       const live = characteristicsOf(state, inst);
       const value = toughness ? live.toughness : live.power;
-      if (!(atMost ? value <= bound : value >= bound)) return false;
+      if (!(exact ? value === bound : atMost ? value <= bound : value >= bound)) return false;
       return inner.filter === undefined || inner.filter(state, candidate, controller, source);
     };
-    return { ...inner, description: printed, filter: withinBound };
+    if (ofX) return { ...inner, description: printed, filterX: within };
+    const bound = Number(sized[3]!);
+    return { ...inner, description: printed, filter: (state, candidate, controller, source) => within(state, candidate, controller, source, bound) };
   }
 
   /*
@@ -30775,7 +30800,7 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     targets as the return below, a different destination: the owner's library, on top (CR 401.4).
   */
   const toTop = new RegExp(
-    `^put (${TARGET_QUANTIFIER_PREFIX}target .*?cards?(?: with mana value \\d+ or (?:less|greater))?) from (your|a) graveyard on top of (?:your|its owner's) library$`,
+    `^put (${TARGET_QUANTIFIER_PREFIX}target .*?cards?(?: with mana value (?:\\d+ or (?:less|greater)|X(?: or (?:less|greater))?))?) from (your|a) graveyard on top of (?:your|its owner's) library$`,
     'i',
   ).exec(text);
   // And from any graveyard to its owner's library (D845, Noxious Revival): "a graveyard … its owner's".
@@ -30790,7 +30815,7 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     }
   }
   const raised = new RegExp(
-    `^return (${TARGET_QUANTIFIER_PREFIX}target .*?cards?(?: with mana value \\d+ or (?:less|greater))?) from your graveyard to your hand$`,
+    `^return (${TARGET_QUANTIFIER_PREFIX}target .*?cards?(?: with mana value (?:\\d+ or (?:less|greater)|X(?: or (?:less|greater))?))?) from your graveyard to your hand$`,
     'i',
   ).exec(text);
   if (raised !== null) {
@@ -30848,7 +30873,7 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
   // And "put … onto the battlefield under your control" (D676): Reanimate, Animate Dead's effect.
   // And "… under its owner's control" (D1507): Kenrith, the Returned King's black ability, from any graveyard.
   const reanimated =
-    /^(?:return|put) target (.*?)card( with mana value \d+ or (?:less|greater))? from (your|a|an opponent's) graveyard (?:to|onto) the battlefield(?: under (your|its owner's) control)?( tapped)?$/i
+    /^(?:return|put) target (.*?)card( with mana value (?:\d+ or (?:less|greater)|X(?: or (?:less|greater))?))? from (your|a|an opponent's) graveyard (?:to|onto) the battlefield(?: under (your|its owner's) control)?( tapped)?$/i
       .exec(text);
   if (reanimated !== null) {
     const spec = targetSpecFrom(
@@ -32428,6 +32453,34 @@ function readEffect(
 ): ReadEffect | null {
   const read = readEffectCore(clause, name, where);
   if (read !== null) return read;
+  /*
+    A target bounded by an X the line defines (D1578): "counter target spell with mana value X or
+    less, where X is the number of Faeries you control" (Spellstutter Sprite), "return target
+    creature card with mana value X or less from your graveyard to the battlefield, where X is this
+    creature's power". The body is read on its own, its bound (D1577's `filterX`) is given the count
+    as the board stands each time it is asked, as the target is chosen and again as it resolves
+    (CR 608.2b), and the body's own X is the same count.
+  */
+  const boundTail = /^(.*\btarget\b.*\bwith (?:power|toughness|mana value) X\b.*?),\s*where X is (.+?)\.?$/i.exec(clause.trim());
+  if (boundTail !== null) {
+    const body = readEffect(boundTail[1]!, name, where);
+    const counted = whereXCount(boundTail[2]!, name) ?? boardCount(boundTail[2]!, name);
+    if (body !== null && counted !== null && (body.targets ?? []).some((spec) => spec.filterX !== undefined)) {
+      const ask = (state: GameState, controller: SeatIndex, source: string | undefined): number => counted({
+        state, controller, source: source ?? '', targets: [], x: 0, decisions: [], kicked: false,
+      });
+      return {
+        ...body,
+        targets: (body.targets ?? []).map((spec) => {
+          const bound = spec.filterX;
+          if (bound === undefined) return spec;
+          const { filterX: _bound, ...rest } = spec;
+          return { ...rest, filter: (state, candidate, controller, source) => bound(state, candidate, controller, source, ask(state, controller, source)) };
+        }),
+        effect: (c) => body.effect({ ...c, x: counted(c) }),
+      };
+    }
+  }
   /*
     "Draw a card for each tapped creature target opponent controls" (D1552): Borrowing 100,000
     Arrows, Theft of Dreams, Tamiyo's -2, Divine Congregation. The count's player is the clause's
@@ -39726,10 +39779,11 @@ function activationRestriction(
  * to the end is all it takes; the bound itself is D492's, read off the printed mana cost.
  */
 function graveyardPhrase(head: string, whose: string): string {
-  const bound = /^(.*?) with mana value (\d+) or (less|greater)$/i.exec(head.trim());
-  return bound === null
+  // And X (D1577), or X exactly: "with mana value X".
+  const bound = /^(.*?) with mana value (\d+|X)( or (?:less|greater))?$/.exec(head.trim());
+  return bound === null || (bound[3] === undefined && bound[2] !== 'X')
     ? `${head.trim()} in ${whose} graveyard`
-    : `${bound[1]!} in ${whose} graveyard with mana value ${bound[2]!} or ${bound[3]!}`;
+    : `${bound[1]!} in ${whose} graveyard with mana value ${bound[2]!}${bound[3] ?? ''}`;
 }
 
 /** "second" to "fifth", as a depth from the top of a library (D1490). */

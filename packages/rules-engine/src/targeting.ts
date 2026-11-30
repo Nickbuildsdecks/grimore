@@ -281,11 +281,25 @@ export interface TargetCheck {
  * most X, and an X of 0 drops it. See `TargetSpec.countFromX`.
  */
 export function withAnnouncedX(specs: readonly TargetSpec[], x: number): TargetSpec[] {
-  return specs.flatMap((spec) => {
+  return boundToX(specs, x).flatMap((spec) => {
     if (spec.countFromX === undefined) return [spec];
     if (x <= 0) return [];
     const { optional: _optional, ...rest } = spec;
     return spec.countFromX === 'exact' ? [{ ...rest, count: x }] : [{ ...rest, count: x, optional: true }];
+  });
+}
+
+/**
+ * The specs with a bound on X folded in (D1577): see `TargetSpec.filterX`. Only the bound, not the
+ * count, so the resolution's fizzle check can use it on the specs as they were cast.
+ */
+export function boundToX(specs: readonly TargetSpec[], x: number): readonly TargetSpec[] {
+  if (!specs.some((spec) => spec.filterX !== undefined)) return specs;
+  return specs.map((spec) => {
+    const bound = spec.filterX;
+    if (bound === undefined) return spec;
+    const { filterX: _bound, ...rest } = spec;
+    return { ...rest, filter: (state, candidate, controller, source) => bound(state, candidate, controller, source, x) };
   });
 }
 

@@ -110,6 +110,16 @@ export interface TargetSpec {
     state: GameState, candidate: Target, controller: SeatIndex, source?: string,
   ) => boolean;
   /**
+   * A bound read off the announced X (D1577): "destroy target creature with power X or less",
+   * "counter target spell with mana value X". `filter` is the phrase without the bound, which is
+   * what decides whether the play is offered at all, since X is not chosen yet; `withAnnouncedX`
+   * folds this in once it is (CR 601.2b before 601.2c), at the cast and again at resolution
+   * (CR 608.2b), so a target pumped past X in response is no longer legal.
+   */
+  readonly filterX?: (
+    state: GameState, candidate: Target, controller: SeatIndex, source: string | undefined, x: number,
+  ) => boolean;
+  /**
    * "Up to two target cards **from a single graveyard**" (D1216): every target this spec takes has
    * the same owner, so they come from one graveyard. Checked across the chosen targets in
    * `checkTargets`, which is the only place that sees them together; the bot picks the rest from
