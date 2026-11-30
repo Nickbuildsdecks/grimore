@@ -27355,6 +27355,16 @@ function triggerFromLine(line: string, name: string): Partial<CardScript> | null
   if (hitTarget !== null) {
     return triggerFromLine(`${hitTarget[1]!}${hitTarget[2]!.replace(/\bthat player controls\b/gi, 'defending player controls')}`, name);
   }
+  /*
+    And on a step of each player's or each opponent's (D1710): The Abyss's "destroy target nonartifact
+    creature that player controls", "tap target creature that player controls". The player whose
+    step it is is the active player, so the phrase is read as "the active player controls".
+  */
+  const stepTarget = /^(At the beginning of (?:each player's|each opponent's) (?:upkeep|draw step|end step), )(.*\btarget [^,.]*\bthat player controls\b.*)$/i
+    .exec(withoutAbilityWord(plain(line).trim()));
+  if (stepTarget !== null) {
+    return triggerFromLine(`${stepTarget[1]!}${stepTarget[2]!.replace(/\bthat player controls\b/gi, 'the active player controls')}`, name);
+  }
   // And "from that player's graveyard" (D1635): Ink-Eyes, Scion of Darkness, Skullsnatcher.
   const hitGrave = new RegExp(`^(Whenever (?:${selfRef(name)}) deals combat damage to (?:a player|an opponent), )(.*\\btarget [^,.]*\\bfrom that player's graveyard\\b.*)$`, 'i')
     .exec(withoutAbilityWord(plain(line).trim()));
@@ -27816,6 +27826,9 @@ const permanentFilter = (
      * **with a +1/+1 counter on it**" (\`any\` for "with a counter on it").
      */
     readonly nontoken?: true;
+    /** And their two opposites (D1709): "target **token**", "target creature **token**", and "target **enchanted** creature". */
+    readonly token?: true;
+    readonly enchanted?: true;
     readonly notSubtypes?: readonly string[];
     readonly monocolored?: true;
     readonly faceDown?: true;
@@ -27873,6 +27886,10 @@ const permanentFilter = (
     && !state.combat.attacks.some((a) => a.blockers.includes(candidate.id))) return false;
   // D1011's qualifiers. See their declaration.
   if (opts.nontoken === true && inst.isToken === true) return false;
+  if (opts.token === true && inst.isToken !== true) return false;
+  // An Aura attached to it (D1709), whoever controls the Aura.
+  if (opts.enchanted === true && !Object.values(state.instances).some((other) => other.attachedTo === candidate.id
+    && other.zone === 'battlefield' && hasSubtype(parseTypeLine(state.cardDefs[other.defKey]?.typeLine), 'aura'))) return false;
   if (opts.notSubtypes !== undefined && opts.notSubtypes.some((sub) => hasSubtype(live.typeLine, sub))) return false;
   if (opts.monocolored === true && live.colors.length !== 1) return false;
   if (opts.faceDown === true && inst.faceDown !== true) return false;
@@ -28975,6 +28992,19 @@ function parsedTargetPhrase(printed: string): Omit<TargetSpec, 'description'> | 
     handed the source, and the source is the attacker (D913's provoke reads it the same way). Read
     as the phrase without the suffix, narrowed to permanents the defending player controls.
   */
+  // And "… the active player controls" (D1710): the player whose step a step trigger is on.
+  const active = /\s+the active player controls$/i.exec(printed.trim());
+  if (active !== null) {
+    const inner = parsedTargetPhrase(printed.trim().slice(0, active.index));
+    if (inner === null || !pointsAtAPermanent({ ...inner, description: '' })) return null;
+    const own = inner.filter;
+    return {
+      ...inner,
+      filter: (state, candidate, controller, source) => candidate.kind === 'card'
+        && state.instances[candidate.id]?.zoneSeat === state.activeSeat
+        && (own === undefined || own(state, candidate, controller, source)),
+    };
+  }
   const defending = /\s+defending player controls$/i.exec(printed.trim());
   if (defending !== null) {
     const inner = parsedTargetPhrase(printed.trim().slice(0, defending.index));
@@ -29110,7 +29140,16 @@ function parsedTargetPhrase(printed: string): Omit<TargetSpec, 'description'> | 
 
   // What is left is a run of qualifiers and then the noun, singular or plural.
   const words = body.split(/\s+/).filter((word) => word !== '');
-  const printedNoun = words.pop() ?? '';
+  let printedNoun = words.pop() ?? '';
+  /*
+    "Target token", "target creature token" (D1709): the noun is the word before "token", a
+    permanent when there is none, and the candidate must be a token.
+  */
+  let token: true | undefined;
+  if (/^tokens?$/i.test(printedNoun)) {
+    token = true;
+    printedNoun = words.length > 0 && TARGET_NOUNS[words[words.length - 1]!.toLowerCase()] !== undefined ? words.pop()! : 'permanent';
+  }
   const noun = TARGET_NOUNS[printedNoun.toLowerCase().replace(/s$/, '')];
   /*
     A **subtype** in the noun position: "target Equipment", "another target Soldier you control",
@@ -29160,6 +29199,7 @@ function parsedTargetPhrase(printed: string): Omit<TargetSpec, 'description'> | 
   let legendary: boolean | undefined;
   let basic: boolean | undefined;
   let nontoken: true | undefined;
+  let enchanted: true | undefined;
   let monocolored: true | undefined;
   let faceDown: true | undefined;
   let nonattacking: true | undefined;
@@ -29186,6 +29226,7 @@ function parsedTargetPhrase(printed: string): Omit<TargetSpec, 'description'> | 
     if (word === 'nonbasic') { basic = false; continue; }
     // D1011: nontoken, monocolored, face-down, nonattacking, and "non-<Subtype>" (a real subtype only).
     if (word === 'nontoken') { nontoken = true; continue; }
+    if (word === 'enchanted') { enchanted = true; continue; }
     if (word === 'monocolored') { monocolored = true; continue; }
     if (word === 'face-down') { faceDown = true; continue; }
     if (word === 'nonattacking') { nonattacking = true; continue; }
@@ -29220,6 +29261,8 @@ function parsedTargetPhrase(printed: string): Omit<TargetSpec, 'description'> | 
     ...(withoutKeyword === undefined ? {} : { withoutKeyword }),
     ...(subtype === undefined ? {} : { anyOf: [subtype] }),
     ...(nontoken === undefined ? {} : { nontoken }),
+    ...(token === undefined ? {} : { token }),
+    ...(enchanted === undefined ? {} : { enchanted }),
     ...(monocolored === undefined ? {} : { monocolored }),
     ...(faceDown === undefined ? {} : { faceDown }),
     ...(nonattacking === undefined ? {} : { nonattacking }),
@@ -37671,6 +37714,17 @@ function digGroup(
  * Lay Bare the Heart) are each excluded — a card type, or the legendary supertype.
  */
 function handCardTypeTest(printed: string): ((line: TypeLine, def?: CardDef) => boolean) | null {
+  /*
+    And two more words (D1708): Encroach's "a nonbasic land card", and Psychic Spear's "a Spirit or
+    Arcane card", a subtype list (a creature type or Arcane, any one of them).
+  */
+  if (/^nonbasic land$/i.test(printed.trim())) {
+    return (line: TypeLine) => hasType(line, 'land') && !line.supertypes.some((t) => t.toLowerCase() === 'basic');
+  }
+  const subtypes = /^[A-Z][a-z]+(?: or [A-Z][a-z]+)+$/.test(printed.trim()) ? printed.trim().split(' or ') : null;
+  if (subtypes !== null && subtypes.every((word) => word === 'Arcane' || isCreatureType(word))) {
+    return (line: TypeLine) => subtypes.some((word) => hasSubtype(line, word.toLowerCase()));
+  }
   const nons = /^(non[a-z]+)(?:,\s*non[a-z]+)+$/i.test(printed)
     ? printed.split(/,\s*/).map((word) => word.slice(3).toLowerCase())
     : null;

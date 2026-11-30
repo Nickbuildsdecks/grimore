@@ -67455,6 +67455,99 @@ describe('Opus: "if five or more mana was spent to cast that spell" (D1707)', ()
   });
 });
 
+describe('chosen discard: "a nonbasic land card", "a Spirit or Arcane card" (D1708)', () => {
+  const SPEAR = { name: 'Test Spear', type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: 'Target player reveals their hand. You choose a Spirit or Arcane card from it. That player discards that card.' };
+  const ENCROACH = { name: 'Test Encroach', type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: 'Target player reveals their hand. You choose a nonbasic land card from it. That player discards that card.' };
+  const SPIRIT = { name: 'Test Spirit', type_line: 'Creature — Spirit', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: '1', toughness: '1', oracle_text: '' };
+  const ARCANE = { name: 'Test Arcane', type_line: 'Instant — Arcane', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: 'Draw a card.' };
+  const GATE = { name: 'Test Gate', type_line: 'Land — Gate', mana_cost: '', cmc: 0, colors: [], layout: 'normal', oracle_text: '{T}: Add {C}.' };
+  const ROWS = [SPEAR, ENCROACH, SPIRIT, ARCANE, GATE];
+  const deck = customDeck({ id: 'd1708', name: 'Spear', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Grizzly Bears', count: 4 }, { name: 'Forest', count: 46 }], data: ROWS as never[] });
+  const cast = (spell: string) => {
+    const s = advanceTo(arena({ decks: { 0: 'd1708', 1: 'd1708' }, deckSpecs: { d1708: deck.deck }, hands: { 0: [spell], 1: ['Test Spirit', 'Test Arcane', 'Grizzly Bears', 'Forest', 'Test Gate'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    return drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'player', seat: 1 }] } as Action)), 20);
+  };
+  const candidates = (spell: string) => { const s = cast(spell); return (s.pendingDecision?.candidates ?? []).map((id) => nameOf(s, id)).sort(); };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [SPEAR, ENCROACH]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Spirit and the Arcane spell, not the Bears; the Gate, not the Forest', () => {
+    expect(candidates('Test Spear')).toEqual(['Test Arcane', 'Test Spirit']);
+    // One card fits, so the engine takes it without asking.
+    const s = cast('Test Encroach');
+    expect(ids(s, 1, 'graveyard').map((id) => nameOf(s, id))).toEqual(['Test Gate']);
+  });
+});
+
+describe('"target token", "target creature token", "target enchanted creature" (D1709)', () => {
+  const HUNTER = { name: 'Test Hunter', type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: 'Destroy target creature token.' };
+  const OVERDARK = { name: 'Test Overdark', type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: 'Destroy target enchanted creature.' };
+  const MIRROR = { name: 'Test Mirror', type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: "Create a token that's a copy of target token you control." };
+  const AURA = { name: 'Test Aura', type_line: 'Enchantment — Aura', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: 'Enchant creature\nEnchanted creature gets +1/+1.' };
+  const ROWS = [HUNTER, OVERDARK, MIRROR, AURA];
+  const deck = customDeck({ id: 'd1709', name: 'Tokens', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Grizzly Bears', count: 6 }, { name: 'Forest', count: 46 }], data: ROWS as never[] });
+  const table = (spell: string): { s: GameState; plain: string; other: string } => {
+    let s = advanceTo(arena({ decks: { 0: 'd1709', 1: 'd1709' }, deckSpecs: { d1709: deck.deck }, hands: { 0: [spell, 'Test Aura'] }, battlefield: { 0: ['Grizzly Bears', 'Grizzly Bears'], 1: ['Grizzly Bears', 'Grizzly Bears'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const seat = spell === 'Test Mirror' ? 0 : 1;
+    const [plain, other] = ids(s, seat, 'battlefield').filter((id) => nameOf(s, id) === 'Grizzly Bears');
+    // The second Bears is a token (Hunter, Mirror) or wears the Aura (Overdark).
+    if (spell === 'Test Overdark') {
+      s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Aura'), targets: [{ kind: 'card', id: other! }] } as Action)), 20);
+    } else {
+      s = { ...s, instances: { ...s.instances, [other!]: { ...s.instances[other!]!, isToken: true } } };
+    }
+    return { s, plain: plain!, other: other! };
+  };
+  const cast = (s: GameState, spell: string, target: string) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'card', id: target }] } as Action)), 20);
+
+  it('reads all three whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [HUNTER, OVERDARK, MIRROR]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a creature token, not a card', () => {
+    const { s, plain, other } = table('Test Hunter');
+    expect(() => cast(s, 'Test Hunter', plain)).toThrow();
+    expect(cast(s, 'Test Hunter', other).instances[other]?.zone ?? 'gone').not.toBe('battlefield');
+  });
+
+  it('an enchanted creature, not a bare one', () => {
+    const { s, plain, other } = table('Test Overdark');
+    expect(() => cast(s, 'Test Overdark', plain)).toThrow();
+    expect(cast(s, 'Test Overdark', other).instances[other]!.zone).toBe('graveyard');
+  });
+
+  it('a copy of a token its caster controls', () => {
+    const { s, plain, other } = table('Test Mirror');
+    expect(() => cast(s, 'Test Mirror', plain)).toThrow();
+    const after = cast(s, 'Test Mirror', other);
+    expect(ids(after, 0, 'battlefield').filter((id) => nameOf(after, id) === 'Grizzly Bears')).toHaveLength(3);
+  });
+});
+
+describe('"target creature that player controls" on each opponent\'s upkeep (D1710)', () => {
+  const COLLECTOR = { name: 'Test Collector', type_line: 'Creature — Human Rogue', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', power: '1', toughness: '1', oracle_text: "At the beginning of each opponent's upkeep, tap target creature that player controls." };
+  const deck = customDeck({ id: 'd1710', name: 'Upkeep', entries: [{ name: 'Test Collector', count: 4 }, { name: 'Grizzly Bears', count: 6 }, { name: 'Swamp', count: 50 }], data: [COLLECTOR] as never[] });
+
+  it('reads whole, and only the active opponent\'s creature may be chosen', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(COLLECTOR as never)).toMatchObject({ ok: true, unread: [] });
+    let s = advanceTo(arena({ decks: { 0: 'd1710', 1: 'd1710' }, deckSpecs: { d1710: deck.deck }, battlefield: { 0: ['Test Collector', 'Grizzly Bears'], 1: ['Grizzly Bears'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const mine = find(s, 0, 'battlefield', 'Grizzly Bears');
+    const theirs = find(s, 1, 'battlefield', 'Grizzly Bears');
+    s = advanceTo(nextTurn(s), 'upkeep');
+    expect(s.activeSeat).toBe(1);
+    // One legal target, the active player's creature, so the engine aims it without asking.
+    expect(s.pendingChoice).toBeNull();
+    s = drain(passBoth(s), 20);
+    expect(s.instances[theirs]!.tapped).toBe(true);
+    expect(s.instances[mine]!.tapped).toBe(false);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
@@ -102850,11 +102943,15 @@ describe('a spell that costs less for what it targets (D611)', () => {
     }
     for (const text of [
       'This spell costs {1} less to cast if it targets an attacking or tapped creature.\nDestroy target creature.',
-      'This spell costs {3} less to cast if it targets a creature token.\nDestroy target creature.',
+      // "A creature token" was this row's second phrase until D1709 read "token" as a target noun (below).
+      'This spell costs {3} less to cast if it targets a creature whose controller has eight or more cards in their graveyard.\nDestroy target creature.',
     ]) {
       const read = compileCard(spell('Test Refused', text) as never);
       expect(read.ok && read.unread.length).toBe(1);
     }
+    const token = compileCard(spell('Test Token', 'This spell costs {3} less to cast if it targets a creature token.\nDestroy target creature.') as never);
+    expect(token.ok && token.unread).toEqual([]);
+    expect(token.ok && token.script?.selfCostChange?.targets).toBeDefined();
   });
 
   it('the cost is the chosen target\'s: {3} less at a tapped creature, full price at an untapped one', () => {
