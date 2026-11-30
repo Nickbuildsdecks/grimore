@@ -92,7 +92,7 @@ import { scriptForCard, unreadLines } from './derive.js';
 import type { Action, GameState, SeatIndex } from './types.js';
 import type { StackObject, Step, Target } from './turnTypes.js';
 import { relocate } from './cardActions.js';
-import { playOut } from './bot.js';
+import { freeActivationSpent, playOut } from './bot.js';
 import { legalDefenders, meetBlockRequirements } from './combat.js';
 
 const BASICS = new Set(['Mountain', 'Forest', 'Plains', 'Island', 'Swamp']);
@@ -66827,6 +66827,55 @@ describe('quoted triggers granted until end of turn: to several targets, and bef
     expect(ids(s, 0, 'hand').length).toBe(hand - 1 + 1);
     s = cast(s, 'Test Smash', [{ kind: 'card', id: cub }]);
     expect(s.instances[cub]!.zone).toBe('hand');
+  });
+});
+
+describe('a creature\'s own "can attack this turn as though it didn\'t have defender" buys nothing twice (D1691)', () => {
+  const MAZE = { name: 'Test Maze', type_line: 'Creature — Wall', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '4', toughness: '2', oracle_text: "Defender\n{0}: Test Maze can attack this turn as though it didn't have defender. Exile it at the beginning of the next end step." };
+  const deck = customDeck({ id: 'd1691', name: 'Maze', entries: [{ name: MAZE.name, count: 4 }, { name: 'Island', count: 56 }], data: [MAZE] as never[] });
+  const table = (): GameState => advanceTo(arena({ decks: { 0: 'd1691', 1: 'd1691' }, deckSpecs: { d1691: deck.deck }, battlefield: { 0: ['Test Maze'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const ability = () => (compileCard(MAZE as never) as unknown as { script: { abilities: readonly { buysNothingIf?: (state: GameState, source: string, controller: SeatIndex) => boolean }[] } }).script.abilities[0]!;
+
+  it('reads whole, with the hint', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(MAZE as never)).toMatchObject({ ok: true, unread: [] });
+    expect(typeof ability().buysNothingIf).toBe('function');
+  });
+
+  it('worth it before combat; not once pressed, after combat, or on the other seat\'s behalf', () => {
+    const s = table();
+    const id = find(s, 0, 'battlefield', 'Test Maze');
+    const asks = ability().buysNothingIf!;
+    expect(asks(s, id, 0)).toBe(false);
+    const pressed = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: id, abilityIndex: 0 } as Action)), 20);
+    expect(pressed.step).toBe('precombat-main');
+    expect(asks(pressed, id, 0)).toBe(true);
+    // Unpressed it cannot attack, so the declaration is skipped on the way.
+    expect(asks(advanceTo(s, 'postcombat-main'), id, 0)).toBe(true);
+    expect(asks(s, id, 1)).toBe(true);
+  });
+});
+
+describe('the bot stops pressing a free ability after four uses in a turn (D1691)', () => {
+  const SPINNER = { name: 'Test Spinner', type_line: 'Creature — Construct', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', power: '1', toughness: '1', oracle_text: '{0}: Test Spinner gets +1/+0 until end of turn.' };
+  const deck = customDeck({ id: 'd1691b', name: 'Spinner', entries: [{ name: SPINNER.name, count: 4 }, { name: 'Island', count: 56 }], data: [SPINNER] as never[] });
+
+  it('four presses are recorded; the fifth is still offered to the player, and the bot\'s rule drops it', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1691b', 1: 'd1691b' }, deckSpecs: { d1691b: deck.deck }, battlefield: { 0: ['Test Spinner'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const id = find(s, 0, 'battlefield', 'Test Spinner');
+    for (let i = 0; i < 4; i++) s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: id, abilityIndex: 0 } as Action)), 20);
+    expect(power(s, id)).toBe(5);
+    expect(s.instances[id]!.abilityUseCount?.['0'] ?? s.instances[id]!.abilityUseCount?.[Object.keys(s.instances[id]!.abilityUseCount ?? {})[0]!]).toBe(4);
+    expect(legalActions(s, 0).plays.some((p) => p.kind === 'activate' && p.card === id)).toBe(true);
+    // The rule itself: three presses this turn leave it, four drop it.
+    const press = { type: 'auto:activate', by: 0, card: id, abilityIndex: 0 } as Action;
+    expect(freeActivationSpent(s, press)).toBe(true);
+    const three = drain(passBoth(apply(advanceTo(arena({ decks: { 0: 'd1691b', 1: 'd1691b' }, deckSpecs: { d1691b: deck.deck }, battlefield: { 0: ['Test Spinner'] }, turn: 3, firstSeat: 0 }), 'precombat-main'), press)), 20);
+    const twice = drain(passBoth(apply(three, { ...press, card: find(three, 0, 'battlefield', 'Test Spinner') } as Action)), 20);
+    const thrice = drain(passBoth(apply(twice, { ...press, card: find(twice, 0, 'battlefield', 'Test Spinner') } as Action)), 20);
+    expect(freeActivationSpent(thrice, { ...press, card: find(thrice, 0, 'battlefield', 'Test Spinner') } as Action)).toBe(false);
+    // And the record is the turn's: the next turn it is fresh.
+    expect(freeActivationSpent(nextTurn(nextTurn(s)), press)).toBe(false);
   });
 });
 

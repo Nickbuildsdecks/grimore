@@ -33161,6 +33161,21 @@ function readEffect(
     if (!aimed || (spec !== null && spec.kind === 'creature')) {
       return {
         ...(spec === null ? {} : { targets: [{ ...spec, helpsInCombat: true }] }),
+        /*
+          Its own (D1691): nothing bought off its controller's turn, once attackers can no longer
+          be declared, or once it may already attack. Dark Maze's {0} ability, pressed a thousand
+          times in a precombat main phase (sweep seed 135057), D1673's evasion stall again.
+        */
+        ...(spec === null ? {
+          abilityFlags: {
+            buysNothingIf: (state: GameState, source: string, controller: SeatIndex) => {
+              if (state.activeSeat !== controller) return true;
+              if (!['upkeep', 'draw', 'precombat-main', 'begin-combat'].includes(state.step)) return true;
+              const inst = state.instances[source];
+              return inst === undefined || inst.zone !== 'battlefield' || characteristicsOf(state, inst).attacksDespiteDefender;
+            },
+          },
+        } : {}),
         effect: (c) => pump(c.state, spec === null ? [c.source] : cardTargets(c), c.source, c.controller, { attacksDespiteDefender: true }),
       };
     }

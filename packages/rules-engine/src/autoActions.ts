@@ -2654,13 +2654,20 @@ function activate(
     stack has still been used this turn (CR 602.5f). The turn number *is* the reset — see
     `CardInstance.abilityUsedTurn`.
   */
-  if (ability.onceEachTurn === true || ability.timesEachTurn !== undefined) {
+  /*
+    And a free ability's uses this turn (D1691), so the bot can stop pressing one that keeps buying
+    nothing it can see: no tap and no mana. The record changes no legality, since an unlimited
+    ability has no limit to count against (`usesLeftThisTurn`).
+  */
+  const free = ability.cost.tap !== true && ability.cost.sacrificeSelf !== true && ability.cost.exileSelf !== true
+    && ability.cost.discardSelf !== true && /^(?:\{0\})?$/.test((ability.cost.mana ?? '').trim());
+  if (ability.onceEachTurn === true || ability.timesEachTurn !== undefined || free) {
     const now = requireInstance(next, inst.id);
     const before = now.abilityUsedTurn?.[useKey] === state.turn ? now.abilityUseCount?.[useKey] ?? 1 : 0;
     next = withInstance(next, inst.id, {
       abilityUsedTurn: { ...now.abilityUsedTurn, [useKey]: state.turn },
       // The count beside it (D943), for "no more than twice each turn", and for a boast Birgi lets twice (D1563).
-      ...(ability.timesEachTurn === undefined && ability.boast !== true ? {} : { abilityUseCount: { ...now.abilityUseCount, [useKey]: before + 1 } }),
+      ...(ability.timesEachTurn === undefined && ability.boast !== true && !free ? {} : { abilityUseCount: { ...now.abilityUseCount, [useKey]: before + 1 } }),
     });
   }
   // And "only once" (D1133): spent as it is activated, against this object.

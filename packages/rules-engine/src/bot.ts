@@ -20,7 +20,7 @@ import { attackTaxCostFor, attackTaxFor, crewPlan, legalActions, manaSources, ty
 import { zoneKey, type CardDef, type CardInstance } from './cards.js';
 import { listAt } from './cardActions.js';
 import {
-  bottomOwed, grantedAbilityFor, hasAnyLegalTargets, modesOf, pendingDeclaration, pendingRetarget,
+  abilityUseKey, bottomOwed, grantedAbilityFor, hasAnyLegalTargets, modesOf, pendingDeclaration, pendingRetarget,
   preferredAmount,
   preferredCards, preferredOption, stillDeciding,
 } from './automation.js';
@@ -4465,6 +4465,23 @@ function sameActivation(
   return left === right;
 }
 
+/**
+ * Whether this free activation has been pressed four times already this turn (D1691): the backstop
+ * under D1673's and D1691's per-ability hints. Sweeps 134001 and 135001 each stopped on a {0}
+ * ability pressed a thousand times in one step (Varchild's Crusader, Dark Maze), each resolving, so
+ * no pending copy was ever on the stack to refuse. A free pump, a free evasion or a free toggle is
+ * worth a few presses at most; past four the search is spinning. The player may still press it.
+ */
+export function freeActivationSpent(state: GameState, action: Action): boolean {
+  if (action.type !== 'auto:activate') return false;
+  const index = action.abilityIndex ?? 0;
+  const ability = abilityBehind(state, action.card, index, action.grantedBy);
+  if (ability === undefined || !costIsNothing(ability.cost)) return false;
+  const inst = state.instances[action.card];
+  const key = abilityUseKey(index, action.grantedBy);
+  return inst !== undefined && inst.abilityUsedTurn?.[key] === state.turn && (inst.abilityUseCount?.[key] ?? 0) >= 4;
+}
+
 function freeActivationAlreadyPending(state: GameState, action: Action): boolean {
   if (action.type !== 'auto:activate') return false;
   const index = action.abilityIndex ?? 0;
@@ -5858,6 +5875,11 @@ export function botAction(state: GameState, seat: SeatIndex, opts: BotOptions = 
       seeds that found it and for why only a cost of nothing can spin.
     */
     if (filtersOn && freeActivationAlreadyPending(state, option.action)) {
+      dropped += 1;
+      continue;
+    }
+    // And one pressed four times already this turn (D1691): see `freeActivationSpent`.
+    if (filtersOn && freeActivationSpent(state, option.action)) {
       dropped += 1;
       continue;
     }
