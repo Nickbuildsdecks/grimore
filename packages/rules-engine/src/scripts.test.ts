@@ -84,7 +84,7 @@ const customDeck = (input: Parameters<typeof eagerDeck>[0]): ReturnType<typeof e
 import { draw as drawCards } from './effects.js';
 import { REGENERATION, cantLoseTheGame, emblemsOf, temptWithRing, becomeCopyOf, bounceToHand, copySpellOnStack, createToken, exileCard, dealDamage, equipTo, gainLife, grantExtraTurns, lifeLocked, loseLife, moveToHand, poolOf, preparedCopyOf, putOnTopOfLibrary, sacrifice, spellLeavesStack, flipPermanent, untapPermanent } from './effects.js';
 import { hasAnyLegalTargets, modeCombinations, preferredOption, settle as engineSettle } from './automation.js';
-import { attackTaxCostFor, attackTaxFor, costChangeFor, tapManaEchoes, tapManaExtras } from './legalActions.js';
+import { attackTaxCostFor, attackTaxFor, costChangeFor, turnUpCostOf, tapManaEchoes, tapManaExtras } from './legalActions.js';
 import { canAfford, reducedCostText, solveTap } from './mana.js';
 import { ringBearerOf, ringLevel, colourIdentity, commanderIdentity, grantedAbilitiesOn, grantedTriggersOn, hasSubtype, playerProtected } from './characteristics.js';
 import { opponentLandColours, ownLandTypes, legendaryColours } from './fromCardData.js';
@@ -60438,6 +60438,285 @@ describe('"manifest dread, then attach ~ to that creature" (D1525)', () => {
     expect(s.instances[machete]!.attachedTo).toBe(pick);
     const ch = characteristicsOf(s, s.instances[pick]!);
     expect([ch.power, ch.toughness]).toEqual([4, 3]);
+  });
+});
+
+describe('assist, read and not offered (D1526)', () => {
+  const OVERLORD = { name: 'Test Overlord', type_line: 'Creature — Elemental', mana_cost: '{3}{R}', cmc: 4, colors: ['R'], layout: 'normal', power: '4', toughness: '4', oracle_text: "Assist (Another player can pay any amount of this spell's mana cost.)\nTrample" };
+  const HUDDLE = { name: 'Test Huddle', type_line: 'Instant', mana_cost: '{2}{U}', cmc: 3, colors: ['U'], layout: 'normal', oracle_text: "Assist (Another player can pay any amount of this spell's mana cost.)\nDraw a card." };
+  const deck = customDeck({ id: 'd1526', name: 'Assist', entries: [{ name: 'Test Overlord', count: 3 }, { name: 'Test Huddle', count: 3 }, { name: 'Mountain', count: 27 }, { name: 'Island', count: 27 }], data: [OVERLORD, HUDDLE] as never[] });
+
+  it('reads whole, on a creature and on an instant', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [OVERLORD, HUDDLE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the caster pays it all: four lands tapped, and the creature arrives', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1526', 1: 'd1526' }, deckSpecs: { d1526: deck.deck }, hands: { 0: ['Test Overlord'] },
+      battlefield: { 0: ['Mountain', 'Mountain', 'Mountain', 'Mountain'], 1: ['Island', 'Island', 'Island', 'Island'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const card = find(s, 0, 'hand', 'Test Overlord');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card } as Action)), 20);
+    expect(s.instances[card]!.zone).toBe('battlefield');
+    expect(ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Mountain' && s.instances[id]!.tapped)).toHaveLength(4);
+    expect(ids(s, 1, 'battlefield').filter((id) => s.instances[id]!.tapped)).toHaveLength(0);
+  });
+});
+
+describe('"return ~ from your graveyard to the battlefield attached to that creature" (D1527)', () => {
+  const row = (name: string, type: string, cost: string, cmc: number, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: cost, cmc, colors: ['R'], layout: 'normal', oracle_text: text, ...extra });
+  const BREATH = row('Test Breath', 'Enchantment — Aura', '{1}{R}', 2, 'Enchant creature\nEnchanted creature has haste.\nWhen a creature with mana value 6 or greater enters, you may return Test Breath from your graveyard to the battlefield attached to that creature.');
+  const DRAGON = row('Test Dragon', 'Creature — Dragon', '{0}', 6, '', { power: '6', toughness: '6' });
+  const PUP = row('Test Pup', 'Creature — Dog', '{0}', 2, '', { power: '2', toughness: '2' });
+  const ROWS = [BREATH, DRAGON, PUP];
+  const deck = customDeck({ id: 'd1527', name: 'Breath', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 51 }], data: ROWS as never[] });
+  const board = (hand: readonly string[]): { s: GameState; breath: string } => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1527', 1: 'd1527' }, deckSpecs: { d1527: deck.deck }, hands: { 0: ['Test Breath', ...hand] },
+      battlefield: { 0: [], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const breath = find(s, 0, 'hand', 'Test Breath');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', hand[0]!) } as Action);
+    // The Breath goes to the graveyard while the creature spell is on the stack, as if discarded.
+    s = apply(s, { type: 'card:move', by: 0, card: breath, toZone: 'graveyard' } as Action);
+    return { s, breath };
+  };
+  const resolve = (s0: GameState, yes: boolean): GameState => {
+    let s = s0;
+    for (let i = 0; i < 12; i++) {
+      if (s.pendingDecision != null) {
+        const opts = s.pendingDecision.options ?? [];
+        const pick = opts.find((o) => (yes ? /^yes|return/i : /^no/i).test(o)) ?? opts[0];
+        s = apply(s, { type: 'auto:decide', by: 0, cards: [], ...(pick === undefined ? {} : { option: pick }) } as Action);
+        continue;
+      }
+      if (s.stackOrder.length === 0) break;
+      s = passBoth(s);
+    }
+    return s;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(BREATH as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a mana value 6 creature enters: the Breath comes back on it, and it has haste', () => {
+    const { s: s0, breath } = board(['Test Dragon']);
+    const s = resolve(s0, true);
+    const dragon = find(s, 0, 'battlefield', 'Test Dragon');
+    expect(s.instances[breath]!.zone).toBe('battlefield');
+    expect(s.instances[breath]!.attachedTo).toBe(dragon);
+    expect(characteristicsOf(s, s.instances[dragon]!).keywords.has('haste')).toBe(true);
+  });
+
+  it('a mana value 2 creature: no trigger, the Breath stays in the graveyard', () => {
+    const { s: s0, breath } = board(['Test Pup']);
+    const s = resolve(s0, true);
+    expect(s.instances[breath]!.zone).toBe('graveyard');
+  });
+});
+
+describe('"At the beginning of the end step, if no creatures are on the battlefield, sacrifice ~" (D1528)', () => {
+  const PEST = { name: 'Test Pest', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: 'At the beginning of the end step, if no creatures are on the battlefield, sacrifice Test Pest.' };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2', oracle_text: '' };
+  const deck = customDeck({ id: 'd1528', name: 'Pest', entries: [{ name: 'Test Pest', count: 3 }, { name: 'Test Bear', count: 3 }, { name: 'Swamp', count: 54 }], data: [PEST, BEAR] as never[] });
+  const board = (theirs: readonly string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1528', 1: 'd1528' }, deckSpecs: { d1528: deck.deck },
+    battlefield: { 0: ['Test Pest'], 1: [...theirs] }, turn: 3, firstSeat: 0,
+  }), 'postcombat-main');
+  const throughEnd = (s0: GameState): GameState => {
+    let s = advanceTo(s0, 'end');
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    return s;
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(PEST as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('no creatures at the end step: sacrificed; a creature anywhere: it stays', () => {
+    const gone = throughEnd(board([]));
+    expect(gone.instances[find(board([]), 0, 'battlefield', 'Test Pest')]!.zone).toBe('graveyard');
+    const kept = throughEnd(board(['Test Bear']));
+    expect(ids(kept, 0, 'battlefield').some((id) => nameOf(kept, id) === 'Test Pest')).toBe(true);
+  });
+
+  it("every player's end step: on the opponent's turn too", () => {
+    const s0 = board(['Test Bear']);
+    const pest = find(s0, 0, 'battlefield', 'Test Pest');
+    let s = throughEnd(s0);
+    // The Bear leaves on the opponent's turn; their end step finds no creature.
+    s = advanceTo(nextTurn(s), 'precombat-main');
+    s = apply(s, { type: 'card:move', by: 1, card: find(s, 1, 'battlefield', 'Test Bear'), toZone: 'graveyard' } as Action);
+    s = throughEnd(s);
+    expect(s.activeSeat).toBe(1);
+    expect(s.instances[pest]!.zone).toBe('graveyard');
+  });
+});
+
+describe('rulings across D1521 to D1528 (D1529)', () => {
+  const row = (name: string, type: string, cost: string, cmc: number, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: cost, cmc, colors: ['B'], layout: 'normal', oracle_text: text, ...extra });
+  const QUIZ = row('Test Quiz', 'Sorcery', '{0}', 0, 'Learn.');
+  const DREAD = row('Test Dread', 'Sorcery', '{0}', 0, 'Manifest dread.');
+  const BEAR = row('Test Bear', 'Creature — Bear', '{1}{G}', 2, '', { colors: ['G'], power: '2', toughness: '2' });
+  const PEST = row('Test Pest', 'Enchantment', '{0}', 0, '{B}: Test Pest deals 1 damage to each creature and each player.\nAt the beginning of the end step, if no creatures are on the battlefield, sacrifice Test Pest.');
+  const SWAP = row('Test Swap', 'Kindred Instant — Shapeshifter', '{1}{B}', 2, 'Changeling\nYou gain 1 life.');
+  const WARCHIEF = row('Test Warchief', 'Creature — Goblin', '{0}', 0, 'Goblin spells you cast cost {1} less to cast.', { colors: ['R'], power: '1', toughness: '1' });
+  const ROWS = [QUIZ, DREAD, BEAR, PEST, SWAP, WARCHIEF];
+  const deck = customDeck({ id: 'd1529', name: 'Rulings', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Swamp', count: 24 }, { name: 'Forest', count: 24 }], data: ROWS as never[] });
+  const table = (hand: readonly string[], mine: readonly string[], library?: readonly string[]): GameState => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd1529', 1: 'd1529' }, deckSpecs: { d1529: deck.deck }, hands: { 0: [...hand] },
+      battlefield: { 0: [...mine], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    if (library === undefined) return s;
+    const key = zoneKey(0 as SeatIndex, 'library');
+    const all = [...(s.zones[key] ?? [])];
+    const top = library.map((name) => all.splice(all.findIndex((id) => nameOf(s, id) === name), 1)[0]!);
+    return { ...s, zones: { ...s.zones, [key]: top } };
+  };
+  const answer = (s0: GameState, pick: (s: GameState) => readonly string[]): GameState => {
+    let s = s0;
+    for (let i = 0; i < 10; i++) {
+      if (s.pendingDecision != null) {
+        const opts = s.pendingDecision.options ?? [];
+        const yes = opts.find((o) => /^yes|discard/i.test(o));
+        s = apply(s, { type: 'auto:decide', by: 0, cards: pick(s), ...(yes === undefined ? {} : { option: yes }) } as Action);
+        continue;
+      }
+      if (s.stackOrder.length === 0) break;
+      s = passBoth(s);
+    }
+    return s;
+  };
+
+  it('learning from an empty library: the discard, then a draw from nothing, and the player loses (CR 704.5b)', () => {
+    let s = table(['Test Quiz', 'Swamp'], [], []);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Quiz') } as Action);
+    s = answer(s, (t) => (t.pendingDecision?.candidates ?? []).filter((id) => nameOf(t, id) === 'Swamp').slice(0, 1));
+    s = drain(s, 20);
+    expect(s.seats[0]!.eliminated).toBe(true);
+  });
+
+  it('a manifested creature card can be turned face up for its mana cost; a manifested land cannot (CR 701.40b)', () => {
+    const run = (top: string): { s: GameState; id: string } => {
+      let s = table(['Test Dread'], [], [top, 'Swamp']);
+      const id = ids(s, 0, 'library')[0]!;
+      s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Dread') } as Action);
+      s = answer(s, () => [id]);
+      return { s, id };
+    };
+    const bear = run('Test Bear');
+    expect(bear.s.instances[bear.id]!.faceDown).toBe(true);
+    expect(turnUpCostOf(bear.s, bear.s.instances[bear.id]!)?.cost.mana).toBe('{1}{G}');
+    const forest = run('Forest');
+    expect(forest.s.instances[forest.id]!.faceDown).toBe(true);
+    expect(turnUpCostOf(forest.s, forest.s.instances[forest.id]!)).toBeNull();
+  });
+
+  it('Pestilence kills the last creatures with its own damage, then goes at the end step', () => {
+    let s = table([], ['Test Pest', 'Test Bear', 'Swamp', 'Swamp']);
+    const pest = find(s, 0, 'battlefield', 'Test Pest');
+    for (let i = 0; i < 2; i++) s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: pest, abilityIndex: 0 } as Action)), 20);
+    expect(ids(s, 0, 'battlefield').some((id) => nameOf(s, id) === 'Test Bear')).toBe(false);
+    s = advanceTo(s, 'end');
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(s.instances[pest]!.zone).toBe('graveyard');
+  });
+
+  it('a Kindred changeling spell is a Goblin spell to a Goblin cost reduction: {1}{B} for one Swamp', () => {
+    const s = table(['Test Swap'], ['Test Warchief', 'Swamp']);
+    expect(legalActions(s, 0).plays.some((p) => nameOf(s, p.card) === 'Test Swap')).toBe(true);
+  });
+});
+
+describe('"When you cast your next instant or sorcery spell this turn, copy that spell" (D1530)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: text, ...extra });
+  const DOUBLE = row('Test Double', 'Sorcery', 'When you cast your next instant or sorcery spell this turn, copy that spell. You may choose new targets for the copy.');
+  const DUAL = row('Test Dual', 'Sorcery', 'When you cast your next instant or sorcery spell with mana value 4 or less this turn, copy that spell. You may choose new targets for the copy.');
+  const BOLT = row('Test Bolt', 'Instant', 'Test Bolt deals 3 damage to any target.');
+  const BIG = row('Test Big', 'Sorcery', 'Test Big deals 3 damage to any target.', { mana_cost: '{5}', cmc: 5 });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [DOUBLE, DUAL, BOLT, BIG, BEAR];
+  const deck = customDeck({ id: 'd1530', name: 'Doublecast', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 45 }], data: ROWS as never[] });
+  const table = (hand: string[], opponent: string[] = [], lands = 0) => advanceTo(arena({
+    decks: { 0: 'd1530', 1: 'd1530' }, deckSpecs: { d1530: deck.deck }, hands: { 0: hand, 1: opponent },
+    battlefield: { 0: Array.from({ length: lands }, () => 'Mountain'), 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const cast = (s: GameState, seat: 0 | 1, name: string, targets: Target[] = []) =>
+    apply(s, { type: 'auto:cast', by: seat, card: find(s, seat, 'hand', name), ...(targets.length === 0 ? {} : { targets }) } as Action);
+  /** Resolves everything, declining each "point the copy somewhere else?" on the way. */
+  const settle = (s: GameState): GameState => {
+    let next = drain(passBoth(s));
+    for (let i = 0; i < 12 && (next.pendingDecision !== null || next.stackOrder.length > 0); i += 1) {
+      next = next.pendingDecision !== null
+        ? drain(apply(next, { type: 'auto:decide', by: next.pendingDecision.seat, cards: [] } as Action))
+        : drain(passBoth(next));
+    }
+    return next;
+  };
+  const AT_THEM: Target[] = [{ kind: 'player', seat: 1 }];
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the next instant is copied, once: 6 damage, then 3', () => {
+    let s = settle(cast(table(['Test Double', 'Test Bolt', 'Test Bolt']), 0, 'Test Double'));
+    const life = s.seats[1]!.life;
+    s = settle(cast(s, 0, 'Test Bolt', AT_THEM));
+    expect(s.seats[1]!.life).toBe(life - 6);
+    s = settle(cast(s, 0, 'Test Bolt', AT_THEM));
+    expect(s.seats[1]!.life).toBe(life - 9);
+  });
+
+  it('a creature spell does not use it up, and the copy is a triggered ability on the stack', () => {
+    let s = settle(cast(table(['Test Double', 'Test Bear', 'Test Bolt']), 0, 'Test Double'));
+    s = settle(cast(s, 0, 'Test Bear'));
+    expect(s.delayed.filter((d) => d.onNextCast !== undefined)).toHaveLength(1);
+    const life = s.seats[1]!.life;
+    s = cast(s, 0, 'Test Bolt', AT_THEM);
+    expect(s.stackOrder).toHaveLength(2);
+    expect(s.stackObjects[s.stackOrder[1]!]!.kind).toBe('triggered');
+    s = settle(s);
+    expect(s.seats[1]!.life).toBe(life - 6);
+  });
+
+  it("the opponent's spell is not mine to copy", () => {
+    let s = settle(cast(table(['Test Double', 'Test Bolt'], ['Test Bolt']), 0, 'Test Double'));
+    const mine = s.seats[0]!.life;
+    s = apply(s, { type: 'auto:pass', by: 0 } as Action);
+    s = settle(cast(s, 1, 'Test Bolt', [{ kind: 'player', seat: 0 }]));
+    expect(s.seats[0]!.life).toBe(mine - 3);
+    expect(s.delayed.filter((d) => d.onNextCast !== undefined)).toHaveLength(1);
+  });
+
+  it('this turn only: gone at the next turn', () => {
+    let s = settle(cast(table(['Test Double']), 0, 'Test Double'));
+    expect(s.delayed.filter((d) => d.onNextCast !== undefined)).toHaveLength(1);
+    s = nextTurn(s);
+    expect(s.delayed.filter((d) => d.onNextCast !== undefined)).toHaveLength(0);
+  });
+
+  it('not at its placeholder step: still there in the end step, and an instant cast then is copied', () => {
+    let s = settle(cast(table(['Test Double', 'Test Bolt']), 0, 'Test Double'));
+    s = advanceTo(s, 'end');
+    expect(s.step).toBe('end');
+    const life = s.seats[1]!.life;
+    s = settle(cast(s, 0, 'Test Bolt', AT_THEM));
+    expect(s.seats[1]!.life).toBe(life - 6);
+  });
+
+  it('with mana value 4 or less: the 5 is not copied and the watch waits; the 0 is', () => {
+    let s = settle(cast(table(['Test Dual', 'Test Big', 'Test Bolt'], [], 5), 0, 'Test Dual'));
+    const life = s.seats[1]!.life;
+    s = settle(cast(s, 0, 'Test Big', AT_THEM));
+    expect(s.seats[1]!.life).toBe(life - 3);
+    s = settle(cast(s, 0, 'Test Bolt', AT_THEM));
+    expect(s.seats[1]!.life).toBe(life - 9);
   });
 });
 

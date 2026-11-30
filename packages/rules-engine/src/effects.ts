@@ -2662,7 +2662,8 @@ export function scheduleDelayed(
     readonly of: 'you' | 'any';
     readonly subject?: string;
     readonly description: string;
-    readonly builtin?: 'sacrifice' | 'exile' | 'to-hand' | 'destroy' | 'return-to-owner' | 'return-to-you' | 'draw' | 'remove-plus-one' | 'return-tapped' | 'lose' | 'return-to-hand';
+    readonly builtin?: 'sacrifice' | 'exile' | 'to-hand' | 'destroy' | 'return-to-owner' | 'return-to-you' | 'draw' | 'remove-plus-one' | 'return-tapped' | 'lose' | 'return-to-hand' | 'copy-spell';
+    readonly onNextCast?: { readonly instantOrSorcery?: true; readonly maxManaValue?: number };
     readonly onDeath?: true;
     readonly lasting?: true;
     readonly orExiled?: true;
@@ -3327,6 +3328,23 @@ export function putAuraOntoBattlefield(state: GameState, auraId: string, control
   let next = relocate(state, card, 'battlefield', controller, 'bottom');
   next = withInstance(next, auraId, { attachedTo: host });
   return installAuraEffect(next, auraId, controller, host, aura);
+}
+
+/**
+ * An Aura card put onto the battlefield attached to a named permanent (D1527): "return Dragon
+ * Breath from your graveyard to the battlefield attached to that creature". Nothing happens when
+ * that permanent is gone or the Aura could not legally enchant it (CR 303.4g), and the card stays
+ * where it was.
+ */
+export function putAuraOntoBattlefieldAttached(state: GameState, auraId: string, controller: SeatIndex, hostId: string): GameState {
+  const card = state.instances[auraId];
+  const host = state.instances[hostId];
+  if (card === undefined || host === undefined || host.zone !== 'battlefield') return state;
+  const aura = scriptOfCard(state.cardDefs[card.defKey])?.aura;
+  if (aura === undefined || aura.reanimates === true || !isLegalAttachment(state, aura.target, hostId, controller, auraId)) return state;
+  let next = relocate(state, card, 'battlefield', controller, 'bottom');
+  next = withInstance(next, auraId, { attachedTo: hostId });
+  return installAuraEffect(next, auraId, controller, hostId, aura);
 }
 
 /** What an Aura grants, installed on its host (D1418, D1430): `addAuraEffect`'s twin for an Aura that was never cast. */

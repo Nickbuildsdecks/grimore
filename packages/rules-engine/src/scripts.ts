@@ -34,7 +34,7 @@ import {
   addCounters, addToPool, addTokens, grantExtraTurns, battlefield, copyCardInExile, bounceToHand, cardTargets, chosenCard, MARKERS,
   chosenCards,
   counterSpell, returnSpellToHand, putOnTopOfLibrary, putIntoLibraryFromTop,
-  counterUnlessPaid, createToken, createAttachedToken, earthbend, putAuraOntoBattlefield,
+  counterUnlessPaid, createToken, createAttachedToken, earthbend, putAuraOntoBattlefield, putAuraOntoBattlefieldAttached,
   IMPENDED, REGENERATION, dealDamage, destroy, discardAtRandom, draw, sacrifice, drawLater, exileCard, exileTopToPlay, firstCardTarget, stealWhile,
   firstPlayerTarget,
   chosenOption, CHOSEN_COLOR, CHOSEN_NAME, CHOSEN_TYPE, shuffleLibrary, ENTERS_COUNTER_OPTION, turnFacts, firstAbilityTarget, dividedAmong, copyAbilityOnStack, copySpellOnStack,
@@ -8513,6 +8513,12 @@ const NEW_TARGETS_FOR_THE_COPY: TargetDecisionSpec = {
   optional: true,
 };
 
+/** The same question about the spell a trigger answers (D755, D1530): the cast it saw, not its own targets. */
+export const NEW_TARGETS_FOR_THE_ANSWERED_COPY: TargetDecisionSpec = {
+  ...NEW_TARGETS_FOR_THE_COPY,
+  retargets: (_state, object) => (object as { answering?: string }).answering,
+};
+
 const yourTriggeredAbility = (state: GameState, candidate: Target, controller: SeatIndex): boolean => {
   if (candidate.kind !== 'ability') return false;
   const object = state.stackObjects[candidate.id];
@@ -13002,6 +13008,8 @@ function notPartOfTheResolution(line: string): string | null {
   if (/costs \{[^}]*\} less to cast/i.test(text)) return 'cost-modification';
   // "When you cast this spell" is the family whose shape does not decide. See the docblock.
   if (/^When you cast this spell/i.test(text)) return null;
+  // A delayed trigger the resolution makes (D1530): "When you cast your next instant or sorcery spell this turn, …".
+  if (/^When you cast your next /i.test(text)) return null;
   if (/^When(ever)? /i.test(text)) return 'triggered-ability';
   /*
     An activated ability: a cost, then a colon. The cost may be mana, or a word ("Discard this
@@ -34296,6 +34304,7 @@ function readEffectCore(
     // Counters taken off as an effect (D1302).
     ?? removeCountersEffect(clause, name)
     ?? yardCastGrant(clause)
+    ?? nextCastCopy(clause)
     // Last, and the docblock on `conjoinedEffect` is about why: a conjunction any reader above
     // understands as one clause must keep that reading.
     ?? conjoinedEffect(clause, name, where)
@@ -34304,6 +34313,32 @@ function readEffectCore(
     ?? anotherPlayersMay(clause, name, where)
     ?? xAsPaid(clause, name, where)
     ?? null;
+}
+
+/**
+ * "When you cast your next instant or sorcery spell this turn, copy that spell. You may choose new
+ * targets for the copy." (D1530): Doublecast, Galvanic Iteration, Teach by Example, Howl of the Horde,
+ * Chandra the Firebrand's and Ral, Storm Conduit's -2, and Dual Strike's "with mana value 4 or less".
+ * A next-cast watch for the rest of the turn (`DelayedTrigger.onNextCast`); the copy is the engine's
+ * own `copy-spell`, a triggered ability that can itself be answered.
+ */
+function nextCastCopy(clause: string): ReadEffect | null {
+  const read = /^when you cast your next instant or sorcery spell(?: with mana value (\d+) or less)? this turn, copy (?:that spell|it)\u0019$/i
+    .exec(clause.trim().replace(/\.$/, ''));
+  if (read === null) return null;
+  const cap = read[1] === undefined ? undefined : Number(read[1]);
+  return {
+    effect: (c) => scheduleDelayed(c.state, {
+      source: c.source,
+      controller: c.controller,
+      abilityIndex: -1,
+      step: 'end',
+      of: 'any',
+      onNextCast: { instantOrSorcery: true, ...(cap === undefined ? {} : { maxManaValue: cap }) },
+      builtin: 'copy-spell',
+      description: 'copy that spell; you may choose new targets for the copy',
+    }),
+  };
 }
 
 /**
@@ -34654,6 +34689,8 @@ function clausesOf(line: string): readonly string[] {
       the rummage, which is a legal way to learn.
     */
     .replace(/(^|\.\s+|,\s+|:\s+)learn(?=\.|$)/gi, (_m, lead: string) => `${lead}${/^[.:]/.test(lead) || lead === '' ? 'You' : 'you'} may discard a card. If you do, draw a card`)
+    // Doublecast and its kin (D1530): the copy and its retarget are one clause. See `nextCastCopy`.
+    .replace(/(when you cast your next instant or sorcery spell(?: with mana value \d+ or less)? this turn, copy (?:that spell|it))\.\s+You may choose new targets for the copy(?=\.|$)/gi, '$1\u0019')
     // Silas Renn and Emry (D1512): "choose target … card in your graveyard. You may cast that card this turn" is one grant.
     .replace(/\bchoose (target [^.;]+? card in your graveyard)\.\s+You may cast (?:that card|it) this turn(?=\.|$)/gi, 'you may cast $1 this turn')
     // Godo, Bandit Warlord (D1511): "untap it and all Samurai you control" is two untaps, the event's creature and a team.
@@ -39083,6 +39120,16 @@ function graveyardSelfReturn(clause: string, name: string): ReadEffect | null {
         ? putIntoLibraryFromTop(c.state, c.source, depth) : c.state),
     };
   }
+  /*
+    "… return Dragon Breath from your graveyard to the battlefield attached to that creature"
+    (D1527): the Dragon Breath cycle. The creature the event was about, if the Aura may enchant it.
+  */
+  if (new RegExp(`^return (?:${selfRef(name)}|this card) from your graveyard to the battlefield attached to that creature$`, 'i').test(plain(clause).trim())) {
+    return {
+      effect: (c) => (c.state.instances[c.source]?.zone !== 'graveyard' || c.subject === undefined ? c.state
+        : putAuraOntoBattlefieldAttached(c.state, c.source, c.controller, c.subject)),
+    };
+  }
   const matched = new RegExp(
     `^return (?:${selfRef(name)}|this card) from your graveyard to (your hand|the battlefield)( tapped)?`
     // And a counter it comes back with (D1276): "… with a finality counter on it" (Grim Repriser).
@@ -40825,6 +40872,18 @@ function sacrificeAtEndOfTurnFromLine(line: string, name: string): Partial<CardS
     either way, because it answers "will this creature still be here at end of turn" for the seat
     that is about to attack with it, which is its controller.
   */
+  /*
+    And with an intervening if (D1528): "At the beginning of the end step, if no creatures are on
+    the battlefield, sacrifice Call to the Grave". "The end step" is every player's, which is "each
+    end step", and that form reads with its condition, so the line is read as it. Not
+    `leavesAtEndOfTurn`: whether it leaves depends on the board.
+  */
+  const conditional = new RegExp(`^At the beginning of the end step, (if [^,]+, sacrifice (?:${self}|it))$`, 'i')
+    .exec(plain(line).trim().replace(/\.\s*$/, ''));
+  if (conditional !== null) {
+    const each = `At the beginning of each end step, ${conditional[1]!}.`;
+    return triggerFromLine(each, name) ?? interveningIfFromLine(each, name);
+  }
   const matched = new RegExp(
     `^At the beginning of (the|your) end step, sacrifice (?:${self}|it)$`, 'i',
   ).exec(plain(line).trim().replace(/\.\s*$/, ''));
@@ -46143,6 +46202,8 @@ export function spellScriptFor(lines: readonly string[], name: string): SpellRea
         the \`CardDef\` and makes the spell every creature type, so it is read rather than unread.
       */
       if (/^changeling\.?$/i.test(plain(line).trim())) { compiled.push(line); continue; }
+      // And assist on a spell (D1526): see the permanent's reading in `compile.ts`. Not offered.
+      if (/^assist$/i.test(plain(line).trim())) { compiled.push(line); continue; }
       // Entwine stays with the bullets it is an option on (D675): `modalScriptFor` reads it there.
       if (/^entwine\s+\{/i.test(line.trim()) && /^choose /i.test(plain(lines[0] ?? '').trim())) {
         resolution.push(line);

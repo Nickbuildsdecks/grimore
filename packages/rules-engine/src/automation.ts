@@ -48,7 +48,7 @@ import {
   canPayLife, lifeLocked, drawLater, energyOf, opponentsOf, exileCard, loseLife, mill, manifestCard, moveToGraveyard, moveToHand, sacrifice, spendEnergy,
   suspendedCast,
   madnessOffer, miracleOffer,
-  bounceToHand, gainControl, controlTermsHold, loseTheGame, modsFrom, poolOf, pump, removeEffectsFrom, scheduleDelayed, setPool, spellLeavesStack,
+  bounceToHand, gainControl, controlTermsHold, loseTheGame, modsFrom, poolOf, pump, removeEffectsFrom, scheduleDelayed, copySpellOnStack, setPool, spellLeavesStack,
   spendRegeneration, spendUmbraArmor, untapAll, phaseIn, phaseOut, emblemsOf, putOnTopOfLibrary, shuffleLibrary,
   type EffectContext, type EffectFn, type PumpOptions, damageSourceRef, damagedThisTurn,
   chosenOption, CHOSEN_COLOR, CHOSEN_NAME, CHOSEN_TYPE, ENTERS_COUNTER_OPTION, dayNightAfter, establishDayNight, matchDayNight,
@@ -62,7 +62,7 @@ import { reducedCostText,
   phyrexianPayment, snowAsColours,
 } from './mana.js';
 import { actionSeed, mulberry32, replaceSeat, seatName, shuffled } from './internal.js';
-import { DISGUISE_GRANT, DISGUISED_FACE_DOWN, RIOT, scriptFor, soleTargetSpecOf } from './scripts.js';
+import { DISGUISE_GRANT, DISGUISED_FACE_DOWN, NEW_TARGETS_FOR_THE_ANSWERED_COPY, RIOT, scriptFor, soleTargetSpecOf } from './scripts.js';
 import { scriptForCard } from './derive.js';
 import type {
   AbilityCost, AbilityDef, BoardSubjectFilter, CardScript, CardsDecisionSpec, ConditionFn, CountersDecisionSpec,
@@ -568,10 +568,11 @@ function fireDelayed(from: GameState, step: Step): GameState {
   if (from.delayed.length === 0) return from;
   // A death watch (D1222) lasts the turn it was made in, and is dropped on the next turn's first step.
   // Not a lasting one (D1420): earthbend's watch is for the rest of the game.
-  const stale = from.delayed.filter((entry) => entry.onDeath === true && entry.lasting !== true && entry.createdTurn !== from.turn);
+  const stale = from.delayed.filter((entry) => (entry.onDeath === true || entry.onNextCast !== undefined)
+    && entry.lasting !== true && entry.createdTurn !== from.turn);
   const state = stale.length === 0 ? from : { ...from, delayed: from.delayed.filter((entry) => !stale.includes(entry)) };
   const due = state.delayed.filter((entry) => {
-    if (entry.onDeath === true) return false;
+    if (entry.onDeath === true || entry.onNextCast !== undefined) return false;
     if (entry.step !== step) return false;
     if (entry.of === 'you' && state.activeSeat !== entry.controller) return false;
     return !(entry.createdTurn === state.turn && entry.createdStep === step);
@@ -2854,6 +2855,32 @@ function fireDeathWatches(state: GameState, id: string, exiled = false): GameSta
 }
 
 /**
+ * "When you cast your next instant or sorcery spell this turn, …" (D1530): each next-cast watch of
+ * the caster's, made this turn, that the spell fits, fired once about it and gone. A copy is not
+ * cast (CR 707.10), and its event says so with `how`.
+ */
+function fireNextCastWatches(state: GameState, event: Extract<TriggerEvent, { kind: 'spell-cast' }>, caster: SeatIndex): GameState {
+  if ((event as { how?: string }).how !== undefined || event.object === undefined) return state;
+  const types = event.types ?? [];
+  const due = state.delayed.filter((entry) => {
+    const watch = entry.onNextCast;
+    if (watch === undefined || entry.controller !== caster || entry.createdTurn !== state.turn) return false;
+    if (watch.instantOrSorcery === true && !types.includes('instant') && !types.includes('sorcery')) return false;
+    return watch.maxManaValue === undefined || (event.manaValue ?? 0) <= watch.maxManaValue;
+  });
+  if (due.length === 0) return state;
+  let next: GameState = { ...state, delayed: state.delayed.filter((entry) => !due.includes(entry)) };
+  for (const entry of due) {
+    next = pushAbility(next, entry.source, entry.controller, entry.abilityIndex, [], 'triggered', entry.description, { answering: event.object });
+    if (entry.builtin !== undefined) {
+      const top = next.stackOrder[next.stackOrder.length - 1]!;
+      next = { ...next, stackObjects: { ...next.stackObjects, [top]: { ...next.stackObjects[top]!, builtin: entry.builtin } } };
+    }
+  }
+  return next;
+}
+
+/**
  * What Torpor Orb and Hushbringer silence (D1227): the kinds whose entry fires no ability, and whether
  * a creature's death fires none, over every live permanent that says so. `null` when nothing does,
  * which is nearly always, so `raise` pays one board walk and no characteristics for it.
@@ -2963,6 +2990,9 @@ function raise(
   let next = event.kind === 'dies' && subject !== undefined ? fireDeathWatches(state, subject)
     : event.kind === 'to-exile' && subject !== undefined && (event as Extract<TriggerEvent, { kind: 'to-exile' }>).cameFrom === 'battlefield'
       ? fireDeathWatches(state, subject, true) : state;
+  if (event.kind === 'spell-cast' && actor !== undefined && next.delayed.some((entry) => entry.onNextCast !== undefined)) {
+    next = fireNextCastWatches(next, event, actor);
+  }
   if (subject !== undefined
     && (event.kind === 'etb' || event.kind === 'dies' || event.kind === 'attacks'
       || event.kind === 'blocks' || event.kind === 'becomes-blocked'
@@ -7767,7 +7797,20 @@ function resolveObject(
  * if that object is still on the battlefield; one that left, or became a new object (CR 400.7),
  * has no subject and nothing happens.
  */
-const BUILTIN_DELAYED: Readonly<Record<'sacrifice' | 'exile' | 'to-hand' | 'destroy' | 'return-to-owner' | 'return-to-you' | 'draw' | 'remove-plus-one' | 'return-tapped' | 'lose' | 'return-to-hand', Resolvable>> = {
+const BUILTIN_DELAYED: Readonly<Record<'sacrifice' | 'exile' | 'to-hand' | 'destroy' | 'return-to-owner' | 'return-to-you' | 'draw' | 'remove-plus-one' | 'return-tapped' | 'lose' | 'return-to-hand' | 'copy-spell', Resolvable>> = {
+  /*
+    "… copy that spell. You may choose new targets for the copy" (D1530), fired by a next-cast watch
+    (`DelayedTrigger.onNextCast`) about the spell it saw, `answering`. A spell gone from the stack by
+    now has nothing to copy.
+  */
+  'copy-spell': {
+    decisions: [NEW_TARGETS_FOR_THE_ANSWERED_COPY],
+    effect: (c) => {
+      const id = c.answering;
+      if (id === undefined || c.state.stackObjects[id]?.kind !== 'spell') return c.state;
+      return copySpellOnStack(c.state, id, c.controller, c.decisions[0]?.target);
+    },
+  },
   /*
     "Return it to its owner's hand at end of combat" (Phantom Whelp) and "… at the beginning of the
     next end step" (The Locust God, Liesa), D1494: from the battlefield or a graveyard, the object

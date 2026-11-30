@@ -3678,7 +3678,8 @@ function levelBandOf(def: CardDef | undefined, instance: CardInstance): LevelBan
 export function cardHasSubtype(def: CardDef | undefined, subtype: string): boolean {
   const line = parseTypeLine(def?.typeLine);
   if (hasSubtype(line, subtype)) return true;
-  return hasType(line, 'creature')
+  // A creature card, or a Kindred one (D1529, CR 205.3d): the only cards that can have creature types.
+  return (hasType(line, 'creature') || hasType(line, 'kindred') || hasType(line, 'tribal'))
     && printedKeywords(def?.oracleText).includes('changeling')
     && isCreatureType(subtype);
 }

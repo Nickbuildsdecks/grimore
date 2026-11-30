@@ -1340,6 +1340,16 @@ function compileSingle(row: CardDataRow): Compilation {
       continue;
     }
     /*
+      Assist (D1526, CR 702.132): "Another player can pay any amount of this spell's mana cost." A
+      permission for the other players, never a duty of the caster, who may always pay all of it.
+      The engine does not offer the help, so the spell is paid as if every other player declined,
+      which they may. A stated limit, not a different card: the line is compiled and emits nothing.
+    */
+    if (/^assist$/i.test(line.replace(/\([^)]*\)/g, '').trim())) {
+      compiled.push(line);
+      continue;
+    }
+    /*
       "Partner with <name>" (D1091, CR 702.124j): the deck half is `partnersLegally`'s, and the game
       half is the reminder text's enter trigger — "When this creature enters, target player may
       search their library for a card named <name>, reveal it, put it into their hand, then
