@@ -1418,7 +1418,7 @@ const BLOCKER_SUBTYPES: readonly string[] = ['Wall', 'Walls', 'Wizard', 'Wizards
  * and "three or more creatures" are all real printings and all a different rule, and reading any of
  * them as one of these would be a creature that blocks when it may not (D362).
  */
-function blockerFilter(phrase: string): readonly BlockerClause[] | null {
+export function blockerFilter(phrase: string): readonly BlockerClause[] | null {
   /*
     **The whole phrase first, and that is not an optimisation.** Splitting on "or" before trying the
     phrase whole turned "creatures with power 3 or greater" into "creatures with power 3" and
@@ -1927,6 +1927,13 @@ export interface ContinuousEffect {
    * permission (CR 509.1b).
    */
   readonly extraBlocks?: number;
+  /**
+   * "Enchanted creature can block only creatures with flying", granted (D1559): Air Bladder, Stratus
+   * Walk. The printed allow list (`blocksOnly`, D500) given by an effect. A creature with a list of
+   * its own keeps only the clauses both share: stricter than "every list must be answered" where
+   * the two differ, and the same where they agree. Stated.
+   */
+  readonly blocksOnlyGranted?: readonly BlockerClause[];
   /** "Its activated abilities can't be activated" (D943): Arrest, mana abilities included. */
   readonly cantActivate?: boolean;
   /** "… unless they're mana abilities" (D944): Faith's Fetters, which leaves the mana abilities. */
@@ -4047,6 +4054,11 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
     if (effect.assignsByToughness) assignsByToughness = true;
     if (effect.assignsByToughnessIfGreater) byToughnessIfGreater = true;
     if (effect.extraBlocks !== undefined) extraBlocks += effect.extraBlocks;
+    if (effect.blocksOnlyGranted !== undefined) {
+      const granted = effect.blocksOnlyGranted;
+      const same = (a: BlockerClause, b: BlockerClause): boolean => JSON.stringify(a) === JSON.stringify(b);
+      blocksOnly = blocksOnly === null ? granted : blocksOnly.filter((one) => granted.some((other) => same(one, other)));
+    }
     if (effect.cantActivate) cantActivate = true;
     if (effect.cantActivateNonMana) cantActivateNonMana = true;
     if (effect.cantBlockAttacker !== undefined && !cantBlockAttackers.includes(effect.cantBlockAttacker)) {

@@ -18,7 +18,7 @@
  * unscripted and resolved by hand rather than approximated.
  */
 import {
-  cardHasSubtype, characteristicsOf, conditionHolds, devotionTo, hasSubtype, hasType, isCreatureType, isDevoidLine, isKeyword, isPrintedAbilityLine,
+  blockerFilter, cardHasSubtype, characteristicsOf, conditionHolds, devotionTo, hasSubtype, hasType, isCreatureType, isDevoidLine, isKeyword, isPrintedAbilityLine,
   isLegendary,
   parseTypeLine, ringBearerOf, ringLevel, THE_RING,
   printedKeywords,
@@ -17166,6 +17166,16 @@ function selfEffect(
   }
 
   /*
+    "Destroy ~" (D1558): Experimental Frenzy's and Detention Vortex's activated ability, Ice Cage's
+    trigger, Fasting's counted upkeep. Unlike "sacrifice ~" (see this function's docblock) it is not
+    the end-of-turn exit a creature is held back for: no legal card prints it unconditionally at an
+    end step. Indestructible and regeneration apply, as to any destroy.
+  */
+  if (new RegExp(`^destroy (?:${self})$`, 'i').test(text.replace(/\.$/, ''))) {
+    return { effect: (c) => destroy(c.state, c.source) };
+  }
+
+  /*
     A Role on the card itself, or on the permanent its trigger is about (D1419): "When Cursed
     Courtier enters, create a Cursed Role token attached to it", Unassuming Sage's "If you do, …
     attached to it". An "it" that names an earlier target is read before this, by the referent swap
@@ -17983,6 +17993,15 @@ function selfEffect(
     const WORDS: Readonly<Record<string, number>> = { one: 1, two: 2, three: 3, four: 4, five: 5 };
     const n = WORDS[incubated[1]!.toLowerCase()] ?? Number(incubated[1]);
     return { effect: (c) => incubate(c.state, c.controller, n) };
+  }
+  /*
+    "Incubate X, where X is the number of …" (D1556): the count any "where X is" reads, as the
+    effect resolves. X of 0 is still an Incubator, with no counters (CR 701.53a).
+  */
+  const incubatedX = /^incubate X, where X is (.+)$/i.exec(text);
+  if (incubatedX !== null) {
+    const count = whereXCount(incubatedX[1]!, name);
+    if (count !== null) return { effect: (c) => incubate(c.state, c.controller, Math.max(0, count(c))) };
   }
 
   /*
@@ -19266,6 +19285,15 @@ function attachmentRider(text: string): { bonus: PumpOptions; harmful: boolean }
   if (/^can't attack you or (?:a )?planeswalkers? you control$/i.test(rider)) return { bonus: { cantAttackController: true }, harmful: false };
   // Echo Circlet, Vanguard's Shield, Iona's Blessing (D1534): see `ContinuousEffect.extraBlocks`.
   if (/^can block an additional creature each combat$/i.test(rider)) return { bonus: { extraBlocks: 1 }, harmful: false };
+  /*
+    Air Bladder, Stratus Walk (D1559): see `ContinuousEffect.blocksOnlyGranted`. Not harmful: both
+    legal printings pair it with flying, an Aura for your own creature, and the bot aims by this.
+  */
+  const blocksOnly = /^can block only (.+)$/i.exec(rider);
+  if (blocksOnly !== null) {
+    const clauses = blockerFilter(blocksOnly[1]!.toLowerCase());
+    if (clauses !== null) return { bonus: { blocksOnlyGranted: clauses }, harmful: false };
+  }
   // D1503: Treefolk Umbra, Gauntlets of Light's "… and assigns combat damage equal to its toughness rather than its power".
   if (/^assigns combat damage equal to its toughness rather than its power$/i.test(rider)) return { bonus: { assignsByToughness: true }, harmful: false };
   // D1491: and three or more, "Enchanted creature can't be blocked except by three or more creatures".
@@ -19287,6 +19315,10 @@ function attachmentRider(text: string): { bonus: PumpOptions; harmful: boolean }
   }
   if (/^doesn't untap during its controller's untap step$/i.test(rider)) {
     return { bonus: { doesntUntap: true }, harmful: true };
+  }
+  // Encrust, Hold for Questioning (D1557): the untap and Arrest's activation lock, one printed list.
+  if (/^doesn't untap during its controller's untap step,? and its activated abilities can't be activated$/i.test(rider)) {
+    return { bonus: { doesntUntap: true, cantActivate: true }, harmful: true };
   }
   const loses = /^loses ([a-z ]+)$/i.exec(rider);
   if (loses !== null) {
@@ -19465,14 +19497,41 @@ export function attachmentScriptFor(
   const hostParts = staticLine !== undefined && plainRead === null
     ? { parts: [], lines: [] }
     : hostConditionalParts(lines, isAura ? 'enchanted' : 'equipped', def.name);
-  const read = hostParts.parts.length === 0
+  /*
+    And a second plain line (D1559): "Enchanted creature has flying." then "Enchanted creature can
+    block only creatures with flying." (Air Bladder, Stratus Walk), Cement Shoes's two. Only the
+    first plain line was read, so the rest stayed unread however simple. Each further line that
+    reads alone joins as another part of the same bonus, and the bonus is harmful if any part is.
+    An ability granted by a further line is carried only when the first line grants none.
+  */
+  const extra: { line: string; read: NonNullable<ReturnType<typeof attachmentBonus>> }[] = [];
+  if (plainRead !== null && staticLine !== undefined) {
+    for (const line of lines) {
+      if (line === staticLine || hostParts.lines.includes(line)) continue;
+      const text = withoutAbilityWord(plain(line)).trim();
+      if (!subject.test(text) || controllerConditional(line, isAura ? 'enchanted' : 'equipped', def.name) !== null) continue;
+      const more = attachmentBonus(text, def.name);
+      if (more === null) continue;
+      const granting = more.grantedTriggers !== undefined || more.grantedAbilities !== undefined;
+      const granted = plainRead.grantedTriggers !== undefined || plainRead.grantedAbilities !== undefined
+        || extra.some((one) => one.read.grantedTriggers !== undefined || one.read.grantedAbilities !== undefined);
+      if (granting && granted) continue;
+      extra.push({ line, read: more });
+    }
+  }
+  const carried = extra.find((one) => one.read.grantedTriggers !== undefined || one.read.grantedAbilities !== undefined)?.read;
+  const parts = [...hostParts.parts, ...extra.map((one) => one.read.bonus)];
+  const read = parts.length === 0
     ? plainRead
     : {
       ...(plainRead ?? { harmful: false }),
-      bonus: { ...(plainRead?.bonus ?? {}), alsoParts: hostParts.parts },
+      ...(carried?.grantedTriggers === undefined ? {} : { grantedTriggers: carried.grantedTriggers }),
+      ...(carried?.grantedAbilities === undefined ? {} : { grantedAbilities: carried.grantedAbilities }),
+      harmful: (plainRead?.harmful ?? false) || extra.some((one) => one.read.harmful),
+      bonus: { ...(plainRead?.bonus ?? {}), alsoParts: parts },
     };
-  /** The bonus lines read: the plain one, if any, and the conditional ones. */
-  const bonusLines = read === null ? [] : [...(staticLine === undefined ? [] : [staticLine]), ...hostParts.lines];
+  /** The bonus lines read: the plain one, if any, the conditional ones, and the further plain ones. */
+  const bonusLines = read === null ? [] : [...(staticLine === undefined ? [] : [staticLine]), ...hostParts.lines, ...extra.map((one) => one.line)];
   /*
     A second bonus line, "Enchanted creature's controller may have it assign its combat damage as
     though it weren't blocked" (Indomitable Might, D772), beside "gets +3/+3": only the first bonus
@@ -25413,6 +25472,19 @@ function eventRelativeEffect(
       tapped Treasure tokens equal to its power". The token is read by `tokenEffect` with the count
       handed to it.
     */
+    // "When ~ dies, incubate X, where X is its power" (D1556): Bloated Processor, Furnace Gremlin.
+    const incubatedMeasure = new RegExp(`^incubate X, where X is (?:its|that creature's|${selfRef(name)}'s) (power|toughness)$`, 'i').exec(text);
+    if (incubatedMeasure !== null) {
+      const which = incubatedMeasure[1]!.toLowerCase() as 'power' | 'toughness';
+      return {
+        effect: (c) => {
+          const inst = c.subject === undefined ? undefined : c.state.instances[c.subject];
+          const n = inst !== undefined && inst.zone === 'battlefield'
+            ? characteristicsOf(c.state, inst)[which] : c.subjectStats?.[which] ?? 0;
+          return incubate(c.state, c.controller, Math.max(0, n));
+        },
+      };
+    }
     const measuredTokens = new RegExp(
       `^create (?:a number of|X) (.+? tokens?(?: with [^,]+?)?)(?: ${MEASURE}|, where X is (?:its|that creature's|${selfRef(name)}'s) (power|toughness))$`, 'i',
     ).exec(text);
@@ -32282,6 +32354,17 @@ function readEffect(
   if (wheel !== null) {
     const whole = discardHandThenThatMany([wheel[1]!, wheel[2]!.replace('\u000e', 'that')]);
     if (whole !== null) return whole;
+  }
+  /*
+    "Destroy that creature and ~" (D1558): Alaborn Zealot and Loyal Sentry's block trigger, read as
+    the destroy of the other one and then of the card, in one resolution.
+  */
+  const andSelf = new RegExp(`^destroy (.+?) and (?:${selfRef(name)})$`, 'i').exec(clause.trim().replace(/\.$/, ''));
+  if (andSelf !== null && !/\band\b/i.test(andSelf[1]!)) {
+    const other = readEffect(`destroy ${andSelf[1]!}`, name, where);
+    if (other !== null && other.decisions === undefined && other.beforeDecisions === undefined && other.immediate === undefined) {
+      return { ...other, effect: (c) => destroy(other.effect(c), c.source) };
+    }
   }
   const countedTarget = /^(.+ for each .+? )target (opponent|player) controls$/i.exec(clause.trim().replace(/\.$/, ''));
   if (countedTarget !== null && !targetPlayerCount && !/\btarget\b/i.test(countedTarget[1]!)) {

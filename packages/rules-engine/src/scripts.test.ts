@@ -62124,6 +62124,235 @@ describe('rulings across D1551 to D1554', () => {
   });
 });
 
+describe('"Incubate X, where X is …" (D1556)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: text, ...extra });
+  const GREMLIN = row('Test Gremlin', 'Creature — Phyrexian Gremlin', 'When Test Gremlin dies, incubate X, where X is its power.', { power: '3', toughness: '1' });
+  const SHARK = row('Test Shark', 'Creature — Phyrexian Shark', 'Whenever you cast a noncreature spell, incubate X, where X is that spell\'s mana value.', { colors: ['U'], power: '1', toughness: '1' });
+  const DAWN = row('Test Dawn', 'Sorcery', 'Incubate X, where X is the number of lands you control.', { colors: ['W'] });
+  const BOLT = row('Test Bolt', 'Instant', 'Test Bolt deals 3 damage to any target.', { mana_cost: '{2}{R}', cmc: 3 });
+  const ROWS = [GREMLIN, SHARK, DAWN, BOLT];
+  const deck = customDeck({ id: 'd1556', name: 'Incubate', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  const table = (hand: string[], mine: string[]) => advanceTo(arena({
+    decks: { 0: 'd1556', 1: 'd1556' }, deckSpecs: { d1556: deck.deck }, hands: { 0: hand },
+    battlefield: { 0: mine, 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const incubators = (s: GameState) => ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Incubator');
+  const counters = (s: GameState, id: string) => s.instances[id]!.counters['+1/+1'] ?? 0;
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('dies: an Incubator with counters equal to its power as it last was', () => {
+    let s = table(['Test Bolt'], ['Test Gremlin', 'Mountain', 'Mountain', 'Mountain']);
+    const gremlin = find(s, 0, 'battlefield', 'Test Gremlin');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bolt'), targets: [{ kind: 'card', id: gremlin }] } as Action);
+    s = drain(passBoth(s), 20);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(s.instances[gremlin]!.zone).toBe('graveyard');
+    const made = incubators(s);
+    expect(made).toHaveLength(1);
+    expect(counters(s, made[0]!)).toBe(3);
+  });
+
+  it("a cast trigger: that spell's mana value", () => {
+    let s = table(['Test Bolt'], ['Test Shark', 'Mountain', 'Mountain', 'Mountain']);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bolt'), targets: [{ kind: 'player', seat: 1 }] } as Action);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    const made = incubators(s);
+    expect(made).toHaveLength(1);
+    expect(counters(s, made[0]!)).toBe(3);
+  });
+
+  it('a count as it resolves: the lands you control; none is an Incubator with no counters', () => {
+    let s = table(['Test Dawn', 'Test Dawn'], ['Mountain', 'Mountain']);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Dawn') } as Action);
+    s = drain(passBoth(s), 20);
+    expect(counters(s, incubators(s)[0]!)).toBe(2);
+    const empty = table(['Test Dawn'], []);
+    let t = apply(empty, { type: 'auto:cast', by: 0, card: find(empty, 0, 'hand', 'Test Dawn') } as Action);
+    t = drain(passBoth(t), 20);
+    expect(incubators(t)).toHaveLength(1);
+    expect(counters(t, incubators(t)[0]!)).toBe(0);
+  });
+});
+
+describe('"Doesn\'t untap during its controller\'s untap step and its activated abilities can\'t be activated" (D1557)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: text, ...extra });
+  const ENCRUST = row('Test Encrust', 'Enchantment — Aura', "Enchant artifact or creature\nEnchanted permanent doesn't untap during its controller's untap step and its activated abilities can't be activated.");
+  const ROCK = row('Test Rock', 'Artifact', '{T}: You gain 1 life.', { colors: [] });
+  const ROWS = [ENCRUST, ROCK];
+  const deck = customDeck({ id: 'd1557', name: 'Encrust', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 54 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it("on an opponent's tapped artifact: it stays tapped through their untap step, and its ability can't be activated", () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1557', 1: 'd1557' }, deckSpecs: { d1557: deck.deck }, hands: { 0: ['Test Encrust'] },
+      battlefield: { 0: [], 1: ['Test Rock', 'Test Rock'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const [rock, other] = ids(s, 1, 'battlefield').filter((id) => nameOf(s, id) === 'Test Rock') as [string, string];
+    s = { ...s, instances: { ...s.instances, [rock]: { ...s.instances[rock]!, tapped: true }, [other]: { ...s.instances[other]!, tapped: true } } };
+    s = drain(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Encrust'), targets: [{ kind: 'card', id: rock }] } as Action), 30);
+    s = drain(passBoth(s), 20);
+    expect(ids(s, 0, 'battlefield').some((id) => s.instances[id]!.attachedTo === rock)).toBe(true);
+    s = advanceTo(nextTurn(s), 'precombat-main');
+    expect(s.activeSeat).toBe(1);
+    expect(s.instances[rock]!.tapped).toBe(true);
+    expect(s.instances[other]!.tapped).toBe(false);
+    const untapped = { ...s, instances: { ...s.instances, [rock]: { ...s.instances[rock]!, tapped: false } } };
+    expect(legalActions(untapped, 1).plays.some((p) => p.kind === 'activate' && p.card === rock)).toBe(false);
+    expect(refusal(untapped, { type: 'auto:activate', by: 1, card: rock, abilityIndex: 0 } as Action)).toMatch(/can't be activated/);
+    expect(legalActions(untapped, 1).plays.some((p) => p.kind === 'activate' && p.card === other)).toBe(true);
+  });
+});
+
+describe('"Destroy ~", and "destroy that creature and ~" (D1558)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: text, ...extra });
+  const ZEALOT = row('Test Zealot', 'Creature — Human Soldier', 'When Test Zealot blocks a creature, destroy that creature and Test Zealot.', { power: '1', toughness: '1' });
+  const FRENZY = row('Test Frenzy', 'Enchantment', '{1}: Destroy Test Frenzy.', { colors: ['R'] });
+  const ICON = row('Test Icon', 'Artifact', 'Indestructible\n{0}: Destroy Test Icon.', { colors: [] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '4', toughness: '4' });
+  const ROWS = [ZEALOT, FRENZY, ICON, BEAR];
+  const deck = customDeck({ id: 'd1558', name: 'Self-destroy', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 48 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('blocks: the attacker and the Zealot are both destroyed, before damage', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1558', 1: 'd1558' }, deckSpecs: { d1558: deck.deck },
+      battlefield: { 0: ['Test Bear'], 1: ['Test Zealot'] }, turn: 3, firstSeat: 0,
+    }), 'declare-attackers');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    const zealot = find(s, 1, 'battlefield', 'Test Zealot');
+    s = passBoth(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: bear, defender: 1 }] } as Action));
+    s = apply(s, { type: 'auto:block', by: 1, blocks: [{ blocker: zealot, attacker: bear }] } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(s.instances[bear]!.zone).toBe('graveyard');
+    expect(s.instances[zealot]!.zone).toBe('graveyard');
+    expect(s.seats[1]!.life).toBe(20);
+  });
+
+  it('an activated "destroy ~" destroys it; an indestructible one stays', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1558', 1: 'd1558' }, deckSpecs: { d1558: deck.deck },
+      battlefield: { 0: ['Test Frenzy', 'Test Icon', 'Plains'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const frenzy = find(s, 0, 'battlefield', 'Test Frenzy');
+    const icon = find(s, 0, 'battlefield', 'Test Icon');
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: frenzy, abilityIndex: 0 } as Action)), 20);
+    expect(s.instances[frenzy]!.zone).toBe('graveyard');
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: icon, abilityIndex: 0 } as Action)), 20);
+    expect(s.instances[icon]!.zone).toBe('battlefield');
+  });
+});
+
+describe('a second plain line on an Aura, and "can block only creatures with flying" granted (D1559)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: text, ...extra });
+  const BLADDER = row('Test Bladder', 'Enchantment — Aura', 'Enchant creature\nEnchanted creature has flying.\nEnchanted creature can block only creatures with flying.');
+  const KNACK = row('Test Knack', 'Enchantment — Aura', 'Enchant creature\nEnchanted creature gets +1/+1.\nEnchanted creature has "{0}: Untap this creature."', { colors: ['W'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const BIRD = row('Test Bird', 'Creature — Bird', 'Flying', { colors: ['W'], power: '1', toughness: '1' });
+  const ROWS = [BLADDER, KNACK, BEAR, BIRD];
+  const deck = customDeck({ id: 'd1559', name: 'Two lines', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 48 }], data: ROWS as never[] });
+  /** Seat 1's Bear wears `aura`, cast by seat 1 on its own turn; then seat 0 attacks with `attacker`. */
+  const enchanted = (aura: string) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1559', 1: 'd1559' }, deckSpecs: { d1559: deck.deck }, hands: { 1: [aura] },
+      battlefield: { 0: ['Test Bear', 'Test Bird'], 1: ['Test Bear'] }, turn: 3, firstSeat: 1,
+    }), 'precombat-main');
+    const mine = find(s, 1, 'battlefield', 'Test Bear');
+    s = drain(apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', aura), targets: [{ kind: 'card', id: mine }] } as Action), 30);
+    s = drain(passBoth(s), 20);
+    return { s, mine };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('both lines apply: flying, and it may block the flier but not the Bear', () => {
+    let { s, mine } = enchanted('Test Bladder');
+    expect(characteristicsOf(s, s.instances[mine]!).keywords.has('flying')).toBe(true);
+    s = advanceTo(nextTurn(s), 'declare-attackers');
+    expect(s.activeSeat).toBe(0);
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    const bird = find(s, 0, 'battlefield', 'Test Bird');
+    s = passBoth(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: bear, defender: 1 }, { attacker: bird, defender: 1 }] } as Action));
+    expect(refusal(s, { type: 'auto:block', by: 1, blocks: [{ blocker: mine, attacker: bear }] } as Action)).not.toBeNull();
+    const blocked = apply(s, { type: 'auto:block', by: 1, blocks: [{ blocker: mine, attacker: bird }] } as Action);
+    expect(blocked.combat.attacks.find((a) => a.attacker === bird)?.blockers).toContain(mine);
+  });
+
+  it('a second line granting an ability: the size and the ability both', () => {
+    const { s, mine } = enchanted('Test Knack');
+    const ch = characteristicsOf(s, s.instances[mine]!);
+    expect([ch.power, ch.toughness]).toEqual([3, 3]);
+    const tapped = { ...s, instances: { ...s.instances, [mine]: { ...s.instances[mine]!, tapped: true } } };
+    expect(legalActions(tapped, 1).plays.some((p) => p.kind === 'activate' && p.card === mine)).toBe(true);
+  });
+});
+
+describe('rulings across D1556 to D1559', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: text, ...extra });
+  const GREMLIN = row('Test Gremlin', 'Creature — Phyrexian Gremlin', 'When Test Gremlin dies, incubate X, where X is its power.', { power: '3', toughness: '1' });
+  const GROWTH = row('Test Growth', 'Instant', 'Target creature gets +2/+0 until end of turn.', { colors: ['G'] });
+  const BOLT = row('Test Bolt', 'Instant', 'Test Bolt deals 3 damage to any target.');
+  const ENCRUST = row('Test Encrust', 'Enchantment — Aura', "Enchant artifact or creature\nEnchanted permanent doesn't untap during its controller's untap step and its activated abilities can't be activated.", { colors: ['U'] });
+  const ELF = row('Test Elf', 'Creature — Elf Druid', '{T}: Add {G}.', { colors: ['G'], power: '1', toughness: '1' });
+  const ZEALOT = row('Test Zealot', 'Creature — Human Soldier', 'When Test Zealot blocks a creature, destroy that creature and Test Zealot.', { colors: ['W'], power: '1', toughness: '1' });
+  const GOLEM = row('Test Golem', 'Artifact Creature — Golem', 'Indestructible', { colors: [], power: '3', toughness: '3' });
+  const ROWS = [GREMLIN, GROWTH, BOLT, ENCRUST, ELF, ZEALOT, GOLEM];
+  const deck = customDeck({ id: 'd1560', name: 'Rulings', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 39 }], data: ROWS as never[] });
+  const table = (hands: Record<number, string[]>, mine: string[], theirs: string[], step: Step = 'precombat-main') => advanceTo(arena({
+    decks: { 0: 'd1560', 1: 'd1560' }, deckSpecs: { d1560: deck.deck }, hands,
+    battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0,
+  }), step);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('pumped to 5 power and then killed: the Incubator gets five counters, its power as it last was', () => {
+    let s = table({ 0: ['Test Growth', 'Test Bolt'] }, ['Test Gremlin'], []);
+    const gremlin = find(s, 0, 'battlefield', 'Test Gremlin');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Growth'), targets: [{ kind: 'card', id: gremlin }] } as Action)), 20);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bolt'), targets: [{ kind: 'card', id: gremlin }] } as Action);
+    for (let i = 0; i < 4 && (s.stackOrder.length > 0 || s.instances[gremlin]!.zone === 'battlefield'); i++) s = drain(passBoth(s), 20);
+    const made = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Incubator');
+    expect(made).toHaveLength(1);
+    expect(s.instances[made[0]!]!.counters['+1/+1']).toBe(5);
+  });
+
+  it("Encrust's lock includes a mana ability", () => {
+    let s = table({ 0: ['Test Encrust'] }, [], ['Test Elf']);
+    const elf = find(s, 1, 'battlefield', 'Test Elf');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Encrust'), targets: [{ kind: 'card', id: elf }] } as Action)), 20);
+    const turn = { ...s, activeSeat: 1 as SeatIndex, priority: 1 as SeatIndex };
+    expect(refusal(turn, { type: 'auto:activate', by: 1, card: elf, abilityIndex: 0 } as Action)).toMatch(/can't be activated/);
+  });
+
+  it('the Zealot blocks an indestructible attacker: the Zealot is destroyed, the attacker is not', () => {
+    let s = table({}, ['Test Golem'], ['Test Zealot'], 'declare-attackers');
+    const golem = find(s, 0, 'battlefield', 'Test Golem');
+    const zealot = find(s, 1, 'battlefield', 'Test Zealot');
+    s = passBoth(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: golem, defender: 1 }] } as Action));
+    s = apply(s, { type: 'auto:block', by: 1, blocks: [{ blocker: zealot, attacker: golem }] } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(s.instances[zealot]!.zone).toBe('graveyard');
+    expect(s.instances[golem]!.zone).toBe('battlefield');
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

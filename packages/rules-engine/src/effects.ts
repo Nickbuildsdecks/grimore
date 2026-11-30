@@ -16,7 +16,7 @@
 import type { CardScript } from './scriptTypes.js';
 import {
   allAbilitiesLost, characteristicsOf, THE_RING, countersAfterReplacement, countersByPlayer, countersPrevented, playerCountersPrevented, effectReaches, type CreatureKindWord, hasType, parseTypeLine, playerProtected, printedColors, protectedFrom, tokenMultiplier, treasureBonus, registerCounterMarkers, type ContinuousEffect,
-  type EffectDuration, type Keyword,
+  type BlockerClause, type EffectDuration, type Keyword,
 } from './characteristics.js';
 import { defKeyFor, facesOf, zoneKey, type CardDef, type CardInstance } from './cards.js';
 import {
@@ -3761,6 +3761,8 @@ export interface PumpOptions {
   readonly assignsByToughnessIfGreater?: boolean;
   /** See `ContinuousEffect.extraBlocks` (D1534). */
   readonly extraBlocks?: number;
+  /** See `ContinuousEffect.blocksOnlyGranted` (D1559). */
+  readonly blocksOnlyGranted?: readonly BlockerClause[];
   /** See `ContinuousEffect.cantActivate` (D943). */
   readonly cantActivate?: boolean;
   /** See `ContinuousEffect.cantActivateNonMana` (D944). */
@@ -3910,6 +3912,7 @@ export function modsFrom(opts: PumpOptions): Omit<ContinuousEffect, 'id' | 'crea
     ...(opts.assignsByToughness ? { assignsByToughness: true } : {}),
     ...(opts.assignsByToughnessIfGreater ? { assignsByToughnessIfGreater: true } : {}),
     ...(opts.extraBlocks === undefined ? {} : { extraBlocks: opts.extraBlocks }),
+    ...(opts.blocksOnlyGranted === undefined ? {} : { blocksOnlyGranted: opts.blocksOnlyGranted }),
     ...(opts.cantActivate ? { cantActivate: true } : {}),
     ...(opts.cantActivateNonMana ? { cantActivateNonMana: true } : {}),
     ...(opts.cantBeBlockedByWalls ? { cantBeBlockedByWalls: true } : {}),
