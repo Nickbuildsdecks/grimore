@@ -52705,7 +52705,8 @@ describe('a card that may be cast from its own graveyard: Gravecrawler (D1405)',
   it('reads whole', () => {
     expect(deck.unknown).toEqual([]);
     for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
-    const unknown = compileCard({ ...GHOUL, oracle_text: 'You may cast this card from your graveyard as long as an opponent is poisoned.' } as never);
+    // "As long as an opponent is poisoned" reads since D1730; an exact life total is still not a condition.
+    const unknown = compileCard({ ...GHOUL, oracle_text: 'You may cast this card from your graveyard as long as you have exactly 7 life.' } as never);
     expect(unknown.ok && unknown.unread.length).toBe(1);
   });
 
@@ -68321,6 +68322,121 @@ describe('static conditions joined by "or" and "and", and spells cast this turn 
       return ch({ ...s, seats: s.seats.map((seat, i) => ({ ...seat, life: i === 0 ? mine : theirs })) } as GameState, 'Test Baron').power;
     };
     expect([at(30, 10), at(29, 10), at(30, 11)]).toEqual([8, 2, 2]);
+  });
+});
+
+describe('more static conditions: an empty hand, poison, life lost, snow and nonbasic, "at least N other" (D1730)', () => {
+  const C = (name: string, text: string, type = 'Creature — Snake') => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2' });
+  const SPECTER = C('Test Specter', 'Test Specter gets +3/+3 as long as an opponent has no cards in hand.');
+  const BETRAYER = C('Test Betrayer', 'Test Betrayer has infect as long as an opponent is poisoned.');
+  const CHANNELER = C('Test Channeler', "As long as you've lost life this turn, Test Channeler has flying.");
+  const ELITE = C('Test Elite', 'Test Elite gets +1/+2 as long as an opponent controls a nonbasic land.');
+  // Snow itself, so "other" is what keeps one snow artifact from being enough.
+  const COATL = C('Test Coatl', 'Test Coatl has deathtouch as long as you control at least two other snow permanents.', 'Snow Creature — Snake');
+  const SVY = C('Test Svy', 'Test Svy has indestructible as long as you control at least two other Merfolk.', 'Creature — Merfolk');
+  const ICE = { name: 'Test Snowpack', type_line: 'Snow Artifact', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal' };
+  const VALE = { name: 'Test Vale', type_line: 'Land', oracle_text: '{T}: Add {C}.', mana_cost: '', cmc: 0, colors: [], layout: 'normal' };
+  const ROWS = [SPECTER, BETRAYER, CHANNELER, ELITE, COATL, SVY, ICE, VALE];
+  const deck = customDeck({ id: 'd1730', name: 'Conditions', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 39 }], data: ROWS as never[] });
+  const table = (mine: string[], theirs: string[] = []) => advanceTo(arena({ decks: { 0: 'd1730', 1: 'd1730' }, deckSpecs: { d1730: deck.deck }, hands: { 1: ['Forest'] }, battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const ch = (s: GameState, name: string) => characteristicsOf(s, s.instances[find(s, 0, 'battlefield', name)]!);
+  const has = (s: GameState, name: string, k: string) => ch(s, name).keywords.has(k as never);
+
+  it('reads all five whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [SPECTER, BETRAYER, CHANNELER, ELITE, COATL]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('an opponent with no cards in hand, and with one', () => {
+    const s = table(['Test Specter']);
+    expect(ch(s, 'Test Specter').power).toBe(2);
+    const empty = { ...s, zones: { ...s.zones, [zoneKey(1, 'hand')]: [] } } as GameState;
+    expect(ch(empty, 'Test Specter').power).toBe(5);
+  });
+
+  it('a poisoned opponent, and life lost this turn', () => {
+    const s = table(['Test Betrayer', 'Test Channeler']);
+    expect([has(s, 'Test Betrayer', 'infect'), has(s, 'Test Channeler', 'flying')]).toEqual([false, false]);
+    const t = { ...s, seats: s.seats.map((seat, i) => (i === 1 ? { ...seat, poison: 1 } : seat)), lifeLostThisTurn: { 0: 2 } } as GameState;
+    expect([has(t, 'Test Betrayer', 'infect'), has(t, 'Test Channeler', 'flying')]).toEqual([true, true]);
+  });
+
+  it('a nonbasic land on the other side; a basic one is not', () => {
+    expect(ch(table(['Test Elite'], ['Forest']), 'Test Elite').toughness).toBe(2);
+    expect(ch(table(['Test Elite'], ['Test Vale']), 'Test Elite').toughness).toBe(4);
+  });
+
+  it('"at least two other snow permanents": two snow artifacts, not one', () => {
+    expect(has(table(['Test Coatl', 'Test Snowpack']), 'Test Coatl', 'deathtouch')).toBe(false);
+    expect(has(table(['Test Coatl', 'Test Snowpack', 'Test Snowpack']), 'Test Coatl', 'deathtouch')).toBe(true);
+  });
+
+  it('"at least two other Merfolk": itself and one other is not enough', () => {
+    expect(has(table(['Test Svy', 'Test Svy']), 'Test Svy', 'indestructible')).toBe(false);
+    expect(has(table(['Test Svy', 'Test Svy', 'Test Svy']), 'Test Svy', 'indestructible')).toBe(true);
+  });
+});
+
+describe('X mana of any one color counted by any board measure, and the type-in-common count (D1731)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const ADHERENT = C('Test Adherent', 'Creature — Elf Druid', '{T}: Add X mana of any one color, where X is the greatest toughness among other creatures you control.', { power: '1', toughness: '5' });
+  const GATE = C('Test Gate', 'Land — Gate', '{2}, {T}: Add X mana of any one color, where X is the number of other Gates you control.');
+  const CHAIR = C('Test Chair', 'Artifact', '{T}: Add X mana of any one color, where X is the greatest mana value among commanders you control.');
+  const TILE = C('Test Tile', 'Artifact', '{T}: Add X mana of any one color, where X is the greatest number of creatures you control that have a creature type in common.');
+  const SANCTUM = C('Test Sanctum', 'Legendary Enchantment — Shrine', 'At the beginning of your first main phase, add X mana of any one color, where X is the number of Shrines you control.');
+  const SHRINE = C('Test Shrine', 'Enchantment — Shrine', '');
+  const DRAIN = C('Test Drain', 'Sorcery', 'Each opponent loses X life, where X is the greatest number of creatures you control that have a creature type in common.');
+  // A mana ability that puts a counter on first would be read by the clause vocabulary as one on the stack.
+  const GEN = C('Test Gen', 'Artifact', '{T}: Put a charge counter on Test Gen. Add X mana of any one color, where X is the number of charge counters on Test Gen.');
+  const ELF = C('Test Elf', 'Creature — Elf', '', { power: '1', toughness: '2' });
+  const GOBLIN = C('Test Goblin', 'Creature — Goblin', '', { power: '1', toughness: '1' });
+  const SHIFTER = C('Test Shifter', 'Creature — Shapeshifter', 'Changeling', { power: '1', toughness: '1' });
+  const BIG = C('Test Big', 'Creature — Beast', '', { power: '5', toughness: '5', mana_cost: '{5}', cmc: 5 });
+  const LEADER = C('Test Leader', 'Legendary Creature — Human', '', { power: '2', toughness: '2', mana_cost: '{3}', cmc: 3 });
+  const ROWS = [ADHERENT, GATE, CHAIR, TILE, SANCTUM, SHRINE, DRAIN, GEN, ELF, GOBLIN, SHIFTER, BIG, LEADER];
+  const deck = customDeck({ id: 'd1731', name: 'X of one', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 21 }], data: ROWS as never[] });
+  const table = (mine: string[], hand: string[] = []) => advanceTo(arena({ decks: { 0: 'd1731', 1: 'd1731' }, deckSpecs: { d1731: deck.deck }, hands: { 0: hand }, battlefield: { 0: mine }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const total = (s: GameState) => Object.values(poolOf(s, 0) as Record<string, number>).reduce((a, b) => a + b, 0);
+  // Abilities 0-4 are the five colours, white to green.
+  const tap = (s: GameState, name: string, colour = 0) => apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', name), abilityIndex: colour } as Action);
+
+  it('reads the five whole, and leaves the counter-first one unread', () => {
+    expect(deck.unknown.filter((n: string) => n !== 'Test Gen')).toEqual([]);
+    for (const r of [ADHERENT, GATE, CHAIR, TILE, SANCTUM, DRAIN]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    expect(compileCard(GEN as never)).toMatchObject({ ok: true, unread: [{ line: GEN.oracle_text }] });
+  });
+
+  it('"the greatest toughness among other creatures you control": not its own', () => {
+    const s = tap(table(['Test Adherent', 'Test Elf']), 'Test Adherent', 4);
+    expect([(poolOf(s, 0) as Record<string, number>)['G'], total(s)]).toEqual([2, 2]);
+  });
+
+  it('"the number of other Gates you control", after its {2}', () => {
+    const s = tap(table(['Test Gate', 'Test Gate', 'Test Gate', 'Forest', 'Forest']), 'Test Gate', 2);
+    expect([(poolOf(s, 0) as Record<string, number>)['B'], total(s)]).toEqual([2, 2]);
+  });
+
+  it('"the greatest mana value among commanders you control": a commander, not a bigger creature', () => {
+    let s = table(['Test Chair', 'Test Leader', 'Test Big']);
+    const leader = find(s, 0, 'battlefield', 'Test Leader');
+    s = { ...s, instances: { ...s.instances, [leader]: { ...s.instances[leader]!, isCommander: true } } };
+    expect(total(tap(s, 'Test Chair'))).toBe(3);
+  });
+
+  it('"a creature type in common": two Elves and a changeling, not the Goblin', () => {
+    expect(total(tap(table(['Test Tile', 'Test Elf', 'Test Elf', 'Test Goblin', 'Test Shifter']), 'Test Tile'))).toBe(3);
+    let s = table(['Test Elf', 'Test Elf', 'Test Goblin', 'Test Shifter', 'Forest'], ['Test Drain']);
+    const life = s.seats[1]!.life;
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Drain') } as Action)), 30);
+    expect(life - s.seats[1]!.life).toBe(3);
+  });
+
+  it('the Shrine trigger adds one colour, as many as the Shrines', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1731', 1: 'd1731' }, deckSpecs: { d1731: deck.deck }, battlefield: { 0: ['Test Sanctum', 'Test Shrine', 'Test Shrine'] }, turn: 3, firstSeat: 0 }), 'draw');
+    s = passBoth(advanceTo(s, 'precombat-main'));
+    expect(s.pendingDecision?.options).toEqual(['White', 'Blue', 'Black', 'Red', 'Green']);
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [], option: 'Red' } as Action), 10);
+    expect([(poolOf(s, 0) as Record<string, number>)['R'], total(s)]).toEqual([3, 3]);
   });
 });
 

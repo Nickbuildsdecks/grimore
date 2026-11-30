@@ -71,6 +71,7 @@ import type { EffectFn, TokenCopyProfile } from './effects.js';
   types, and none of them is this file.
 */
 import { isManaAbilityLine, keywordWithCost, tapOthersCost } from './fromCardData.js';
+import { manaCountHook } from './manaCountHook.js';
 import { costValue, parseManaCost, reducedCostText, timesCost } from './mana.js';
 import type { Color, ManaPool, ManaType } from './mana.js';
 import type { BlockerClause, ContinuousEffect, CreatureKindWord, DefenderEvasion, Keyword } from './characteristics.js';
@@ -13834,7 +13835,7 @@ function countTailOf(text: string, name: string): {
     return base === null ? null : { body: less[1]!.trim(), counted: (c) => Math.max(0, base(c) - off), grammar: 'announced' as const };
   }
 
-  const announced = new RegExp(`^(.*?),\\s*where X is ((?:\\w+ plus |twice )?the number of .+|your devotion to .+|your life total|the greatest mana value of a commander you own .+|the amount of life you gained this turn|the (?:greatest|highest) (?:power|toughness|mana value) among .+|the total (?:power|toughness) of .+|(?:its|that (?:creature|permanent|card)'s) mana value|(?:its|that creature's) (?:power|toughness)|${SACRIFICED_MEASURE}|(?:${selfRef(name)})'s (?:power|toughness))$`, 'i').exec(flat);
+  const announced = new RegExp(`^(.*?),\\s*where X is ((?:\\w+ plus |twice )?the number of .+|your devotion to .+|your life total|the greatest mana value of a commander you own .+|the amount of life you gained this turn|the (?:greatest|highest) (?:power|toughness|mana value) among .+|the greatest number of creatures you control that have a creature type in common|the total (?:power|toughness) of .+|(?:its|that (?:creature|permanent|card)'s) mana value|(?:its|that creature's) (?:power|toughness)|${SACRIFICED_MEASURE}|(?:${selfRef(name)})'s (?:power|toughness))$`, 'i').exec(flat);
   if (announced !== null) {
     const counted = boardCount(announced[2]!, name);
     return counted === null
@@ -14022,6 +14023,23 @@ function countScaledEffect(clause: string, name: string): ReadEffect | null {
     And the announced spelling of one symbol (D1348): "Add X {C}, where X is the number of …",
     "add an amount of {C} equal to the number of …" (Mana Echoes). X of that one symbol.
   */
+  /*
+    And "add X mana of any one color, where X is …" as an effect (D1731): Sanctum of Fruitful
+    Harvest's main-phase trigger. One colour asked as it resolves, as D1466's "two mana of any one
+    color" is, then X of it.
+  */
+  if (announced && /^add X mana of any one colou?r$/i.test(body)) {
+    const words: Readonly<Record<string, ManaType>> = { White: 'W', Blue: 'U', Black: 'B', Red: 'R', Green: 'G' };
+    return {
+      decisions: [{ who: 'controller', prompt: 'Add X mana of which color?', options: Object.keys(words), best: colourByHandPips }],
+      effect: (c) => {
+        const n = counted(c);
+        const colour = words[chosenOption(c) ?? ''];
+        return n <= 0 || colour === undefined ? c.state : addToPool(c.state, c.controller, colour as Parameters<typeof addToPool>[2], n);
+      },
+      spellFlags: { makesMana: true },
+    };
+  }
   const xMana = /^add X (\{[WUBRGC]\})$/i.exec(body);
   if (xMana !== null && announced) {
     const symbol = xMana[1]!.slice(1, -1).toUpperCase() as Parameters<typeof addToPool>[2];
@@ -24019,6 +24037,16 @@ const TOKEN_COLOURS: Readonly<Record<string, Color | null>> = {
  * unread line is flagged for a human (D362). Refusing them is the D259 answer: no reading rather
  * than a guessed one.
  */
+/*
+  The board counts lent to the mana-line reader (D1731): a mana ability resolves with no target, no X
+  and no answers, so the count is asked of the source and its controller alone.
+*/
+manaCountHook.reader = (phrase, name) => {
+  const counted = boardCount(phrase, name);
+  if (counted === null) return null;
+  return (state, source, controller) => Math.max(0, counted({ state, source, controller, targets: [], x: 0, decisions: [], kicked: false }));
+};
+
 function boardCount(phrase: string, name: string): ((c: EffectContext) => number) | null {
   // "The number of opponents you attacked this turn" (D1589): battlefront, Kurn, Militant Angel.
   if (/^the number of opponents you attacked this turn$/i.test(plain(phrase).trim().replace(/\.$/, ''))) {
@@ -24178,7 +24206,34 @@ function moreMeasures(text: string): ((c: EffectContext) => number) | null {
       .filter((inst) => inst.isCommander === true && inst.owner === c.controller && (inst.zone === 'battlefield' || inst.zone === 'command'))
       .map((inst) => c.state.cardDefs[inst.defKey]?.cmc ?? 0));
   }
+  // "The greatest mana value among commanders you control" (D1731, Command Chair): on the battlefield only.
+  if (/^the greatest mana value among commanders you control$/i.test(text)) {
+    return (c) => Math.max(0, ...creaturesAndOthersOn(c.state, c.controller)
+      .filter((inst) => inst.isCommander === true)
+      .map((inst) => c.state.cardDefs[inst.defKey]?.cmc ?? 0));
+  }
+  /*
+    "The greatest number of creatures you control that have a creature type in common" (D1731):
+    White Lotus Tile, Basalt Ravager, Skemfar Shadowsage. Each creature type printed among them is
+    counted, a changeling counting toward every one (CR 702.73a); with only changelings, all of them.
+  */
+  if (/^the greatest number of creatures you control that have a creature type in common$/i.test(text)) {
+    return (c) => {
+      const lines = creaturesControlledBy(c.state, c.controller)
+        .map((id) => characteristicsOf(c.state, c.state.instances[id]!).typeLine);
+      const kinds = new Set(lines.flatMap((line) => line.subtypes.filter((sub) => isCreatureType(sub))));
+      kinds.add('Shapeshifter');
+      let best = 0;
+      for (const kind of kinds) best = Math.max(best, lines.filter((line) => hasSubtype(line, kind)).length);
+      return best;
+    };
+  }
   return null;
+}
+
+/** Every permanent a seat controls on the battlefield, as instances. */
+function creaturesAndOthersOn(state: GameState, seat: SeatIndex) {
+  return listAt(state, zoneKey(seat, 'battlefield')).map((id) => state.instances[id]).filter((inst) => inst !== undefined);
 }
 
 /**
@@ -25095,6 +25150,20 @@ function countOfThing(
       if (snapshot !== undefined) return snapshot;
       return c.state.instances[c.source]?.counters['+1/+1'] ?? 0;
     };
+  }
+  /*
+    "Other Gates you control" (D1731, Baldur's Gate): the permanents of that subtype, as the row below
+    counts them, less the source itself. Before D1731 the phrase reached `massScope`, which read it
+    as creatures and counted none of a land's subtype.
+  */
+  const otherTribe = /^other ([A-Z][A-Za-z'-]*) you control$/.exec(text);
+  if (otherTribe !== null) {
+    const subtype = subtypeFromTribalPhrase(otherTribe[1]!, number);
+    if (subtype === null) return null;
+    return (c) => listAt(c.state, zoneKey(c.controller, 'battlefield')).filter((id) => {
+      const inst = c.state.instances[id];
+      return id !== c.source && inst !== undefined && hasSubtype(characteristicsOf(c.state, inst).typeLine, subtype.toLowerCase());
+    }).length;
   }
   const tribe = /^([A-Z][A-Za-z'-]*) you control$/.exec(text);
   if (tribe !== null) {
@@ -30016,7 +30085,7 @@ function countedDamageFrom(
   const flat = clause.trim().replace(/\.\s*$/, '');
 
   const announced = new RegExp(
-    `^(?:${self}|it) deals X damage to (.+?),\\s*where X is ((?:\\w+ plus |twice )?the number of .+|your devotion to .+|the amount of life you gained this turn|the (?:greatest|highest) (?:power|toughness|mana value) among .+|the total (?:power|toughness) of .+|(?:its|that (?:creature|permanent|card)'s) mana value|(?:its|that creature's) (?:power|toughness)|${SACRIFICED_MEASURE})$`, 'i',
+    `^(?:${self}|it) deals X damage to (.+?),\\s*where X is ((?:\\w+ plus |twice )?the number of .+|your devotion to .+|your life total|the greatest number of creatures you control that have a creature type in common|the amount of life you gained this turn|the (?:greatest|highest) (?:power|toughness|mana value) among .+|the total (?:power|toughness) of .+|(?:its|that (?:creature|permanent|card)'s) mana value|(?:its|that creature's) (?:power|toughness)|${SACRIFICED_MEASURE})$`, 'i',
   ).exec(flat);
   if (announced !== null) {
     const amount = boardCount(announced[2]!, name);
@@ -42586,6 +42655,14 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
       };
     }
   }
+  /*
+    **Any other ability that could add mana is a mana ability too** (D1731, CR 605.1a), and the clause
+    vocabulary below would make it one that uses the stack: "{T}: Put a charge counter on ~. Add X
+    mana of any one color, where X is …" (Empowered Autogenerator) resolved a turn of priority late,
+    and was never there to pay for a spell. Without a target and outside a loyalty ability, a line
+    with an "add" sentence that no mana reader above has taken stays unread.
+  */
+  if (cost.loyalty === undefined && /(?:^|[.,]\s+(?:then\s+)?)add\b/i.test(manaClause) && !/\btarget\b/i.test(manaClause)) return null;
 
   /*
     The animation shape before the clause vocabulary, for the reason in `animateSelf`'s docblock: its
@@ -43865,14 +43942,29 @@ function boardCondition(text: string): NonNullable<PumpOptions['while']> | null 
   return boardConditionOne(text);
 }
 
-function boardConditionOne(text: string): NonNullable<PumpOptions['while']> | null {
+function boardConditionOne(printed: string): NonNullable<PumpOptions['while']> | null {
+  /*
+    D1730: "at least three other snow permanents" (Ice-Fang Coatl) is "three or more other …", and
+    "N or more other X" is another's count; a snow, basic or nonbasic word before the noun is the
+    printed supertype (Woolly Mammoths' "a snow land", Skyshroud Elite's "a nonbasic land").
+  */
+  const atLeastOther = /^(you control) (?:at least )?(\S+) (?:or more )?other (.+)$/i.exec(printed);
+  const text = (atLeastOther === null ? printed : `${atLeastOther[1]} ${atLeastOther[2]} or more ${atLeastOther[3]}`)
+    .replace(/^(you control|an opponent controls) at least (\S+) /i, '$1 $2 or more ');
+  const superWord = /^(you control|an opponent controls) (another|an?|\S+ or more) (snow|basic|nonbasic) (.+)$/i.exec(text);
+  if (superWord !== null) {
+    const rest = boardConditionOne(`${superWord[1]} ${superWord[2]} ${superWord[4]}`);
+    if (rest === null || rest.kind !== 'board-has') return null;
+    const word = superWord[3]!.toLowerCase();
+    return { ...rest, ...(word === 'nonbasic' ? { nonbasic: true as const } : { supertype: word }), ...(atLeastOther === null ? {} : { other: true as const }) };
+  }
   // "Nontoken" on either side of the colour: "a nontoken white permanent", "a white nontoken creature".
   // A second colour (D1406): "a red or white permanent", either one.
   const m = /^(you control|an opponent controls) (another|an?|(\S+) or more) (nontoken )?(?:(white|blue|black|red|green)(?: or (white|blue|black|red|green))? )?(nontoken )?(.+?)$/i.exec(text);
   if (m === null) return null;
   const nontoken = m[4] !== undefined || m[7] !== undefined;
   const whose = /^you/i.test(m[1]!) ? 'you' as const : 'an-opponent' as const;
-  const other = /^another$/i.test(m[2]!);
+  const other = /^another$/i.test(m[2]!) || atLeastOther !== null;
   if (other && whose !== 'you') return null;
   const atLeast = m[3] === undefined ? 1 : countFrom(m[3]);
   if (atLeast === null || atLeast < 1) return null;
@@ -43945,6 +44037,10 @@ function staticCondition(printed: string, name: string): NonNullable<PumpOptions
     return { kind: 'controller-cast', atLeast, ...(key === undefined ? {} : { key }) };
   }
   if (/^you haven't cast a spell this turn$/i.test(text)) return { kind: 'not', of: { kind: 'controller-cast', atLeast: 1 } };
+  // D1730: an opponent with no cards in hand, a poisoned opponent, life you lost this turn.
+  if (/^an opponent has no cards in hand$/i.test(text)) return { kind: 'opponent-hand-empty' };
+  if (/^an opponent is poisoned$/i.test(text)) return { kind: 'opponent-poisoned' };
+  if (/^you(?:'ve| have) lost life this turn$/i.test(text)) return { kind: 'controller-lost-life' };
 
   // "As long as you have the city's blessing" (D762).
   if (/^you have the city's blessing$/i.test(text)) return { kind: 'controller-citys-blessing' };

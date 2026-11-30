@@ -92,6 +92,7 @@ import { dealDamage, drawLater, freezeNextUntap, gainLife, opponentsOf } from '.
 import { scriptForCard } from './derive.js';
 import type { AbilityDef, CardScript, SpendRestriction } from './scriptTypes.js';
 import { spendBan, spendRestriction } from './spending.js';
+import { manaCountHook } from './manaCountHook.js';
 import type { Color, ManaType } from './mana.js';
 
 /**
@@ -368,13 +369,13 @@ interface ManaLine {
    * equal to your devotion to that color" is five runs of one symbol, each made as many times as
    * the devotion to its own colour.
    */
-  readonly perRun?: readonly { readonly count: NonNullable<AbilityDef['producesTimes']>; readonly phrase: string }[];
+  readonly perRun?: readonly ManaPer[];
   readonly produces: readonly ManaType[];
   /**
    * "Add {G} **for each creature you control**" (D662): how many times `produces` is made, and the
    * printed phrase for the description. See `AbilityDef.producesTimes`.
    */
-  readonly per?: { readonly count: NonNullable<AbilityDef['producesTimes']>; readonly phrase: string };
+  readonly per?: ManaPer;
   /** What the ability costs, parsed from the text before the colon. */
   readonly cost: ManaAbilityCost;
   /**
@@ -1123,6 +1124,16 @@ const staysDown = (freezes?: boolean): string =>
   freezes === true ? " It doesn't untap during your next untap step." : '';
 
 /**
+ * A count on a mana line (D662, D1140): how many times the run is made, and the phrase the
+ * description prints, after "for each" or, with `where` (D1731), as "Add X {c}, where X is <phrase>".
+ */
+export interface ManaPer {
+  readonly count: NonNullable<AbilityDef['producesTimes']>;
+  readonly phrase: string;
+  readonly where?: true;
+}
+
+/**
  * What a counted mana line counts (D662), as `AbilityDef.producesTimes`, or `null` for a phrase this
  * does not read. Permanents on the battlefield by card type or capitalised subtype ("creature you
  * control", "Elf you control", "Swamp you control", "Locus on the battlefield"), and a kind of
@@ -1184,10 +1195,26 @@ function manaCount(phrase: string, name: string): NonNullable<AbilityDef['produc
  * of counter on it, "the number of" anything `manaCount` reads (plural, so singularised first),
  * creature cards in your graveyard, and the life you gained this turn.
  */
-function xManaCount(
-  phrase: string,
-  name: string,
-): { readonly count: NonNullable<AbilityDef['producesTimes']>; readonly phrase: string } | null {
+function xManaCount(phrase: string, name: string): ManaPer | null {
+  const own = xManaCountOwn(phrase, name);
+  if (own !== null) return own;
+  /*
+    Any other count the effect vocabulary reads (D1731): "your life total", "the greatest power
+    among creatures you control", "the number of other Gates you control", "the greatest mana value
+    among commanders you control". Borrowed from the compiler's board counts through
+    `manaCountHook`, and only a count of the board as it is: a phrase that names a target, a
+    cost paid or anything "this way" has nothing to read on a mana ability, which has neither.
+  */
+  const borrowed = manaCountHook.reader;
+  if (borrowed === null || /\b(?:that(?! have\b)|those|target|targeted|sacrificed|exiled|discarded|revealed|chosen|this way|it|its|X)\b/i.test(phrase)) return null;
+  const count = borrowed(phrase, name);
+  return count === null ? null : { count, phrase, where: true };
+}
+
+/**
+ * The counted mana phrase this module reads itself (D1140): see `xManaCount`.
+ */
+function xManaCountOwn(phrase: string, name: string): ManaPer | null {
   const escape = (t: string): string => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const short = shortName(name);
   const self = `(?:${escape(name)}|${short === null ? '' : `${escape(short)}|`}this (?:artifact|creature|land|enchantment|permanent))`;
@@ -1240,7 +1267,7 @@ function sumAbility(line: ManaLine): AbilityDef {
   return {
     cost: line.cost,
     description: line.per !== undefined
-      ? `${line.printed}: Add {${line.produces[0]}} for each ${line.per.phrase}.${hurtsYou(line.damage)}${gainsLife(line.gains)}${spentOn(line.spendOnly)}`
+      ? `${line.printed}: Add ${line.per.where === true ? `X {${line.produces[0]}}, where X is` : `{${line.produces[0]}} for each`} ${line.per.phrase}.${hurtsYou(line.damage)}${gainsLife(line.gains)}${spentOn(line.spendOnly)}`
       : `${line.printed}: Add ${line.produces.map((t) => `{${t}}`).join('')}.${hurtsYou(line.damage)}${gainsLife(line.gains)}${spentOn(line.spendOnly)}`,
     produces: [...line.produces],
     ...(line.per === undefined ? {} : { producesTimes: line.per.count }),

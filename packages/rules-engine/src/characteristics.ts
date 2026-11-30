@@ -2584,6 +2584,12 @@ export interface ContinuousEffect {
     | { readonly kind: 'controller-life-half-starting' }
     /** "As long as an opponent has 10 or less life" (D807): Bloodghast, Blood Baron of Vizkopa. */
     | { readonly kind: 'opponent-life-at-most'; readonly atMost: number }
+    /** "An opponent has no cards in hand" (D1730, Guul Draz Specter): any one opponent. */
+    | { readonly kind: 'opponent-hand-empty' }
+    /** "An opponent is poisoned" (D1730, Viridian Betrayers): any opponent with a poison counter. */
+    | { readonly kind: 'opponent-poisoned' }
+    /** "You've lost life this turn" (D1730, Essence Channeler): `lifeLostThisTurn`. */
+    | { readonly kind: 'controller-lost-life' }
     /**
      * "As long as your devotion to red is less than five" (D657): mana symbols of these colours in
      * the **printed** mana costs of the controller's permanents (CR 700.5), which is what makes it
@@ -2620,6 +2626,10 @@ export interface ContinuousEffect {
         readonly multicolored?: true;
         /** "You control no untapped lands" (D1609, Scoria Cat): untapped ones only. */
         readonly untapped?: true;
+        /** "A snow land", "a basic land" (D1730): the printed supertype. */
+        readonly supertype?: string;
+        /** "A nonbasic land" (D1730): without the basic supertype. */
+        readonly nonbasic?: true;
         readonly atLeast: number;
         /** "Exactly one creature" (D1188). */
         readonly atMost?: number;
@@ -3167,6 +3177,14 @@ function conditionMet(state: GameState, effect: ContinuousEffect): boolean {
   if (cond.kind === 'turn') {
     return (state.activeSeat === effect.controller) === cond.yours;
   }
+  if (cond.kind === 'opponent-hand-empty') {
+    return state.seats.some((seat) => seat.index !== effect.controller && !seat.eliminated
+      && (state.zones[zoneKey(seat.index, 'hand')] ?? []).length === 0);
+  }
+  if (cond.kind === 'opponent-poisoned') {
+    return state.seats.some((seat) => seat.index !== effect.controller && !seat.eliminated && seat.poison > 0);
+  }
+  if (cond.kind === 'controller-lost-life') return (state.lifeLostThisTurn[String(effect.controller)] ?? 0) > 0;
   if (cond.kind === 'board-has') {
     const counts = (seat: SeatIndex): number => {
       let n = 0;
@@ -3182,6 +3200,10 @@ function conditionMet(state: GameState, effect: ContinuousEffect): boolean {
         const line = parseTypeLine(def?.typeLine);
         if (!(cond.types ?? []).every((type) => hasType(line, type))) continue;
         if (cond.subtype !== undefined && !hasSubtype(line, cond.subtype)) continue;
+        // D1730: snow, basic, nonbasic.
+        const supertypes = line.supertypes.map((t) => t.toLowerCase());
+        if (cond.supertype !== undefined && !supertypes.includes(cond.supertype)) continue;
+        if (cond.nonbasic === true && supertypes.includes('basic')) continue;
         if (cond.colours !== undefined && !cond.colours.some((c) => (def?.colors ?? []).includes(c))) continue;
         n += 1;
       }
