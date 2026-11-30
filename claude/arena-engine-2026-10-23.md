@@ -58203,3 +58203,149 @@ spell's "can't be countered" stops.
 The scripts, compile, pin, automation, playout and mana tests: 7726 of 7726 pass. Test typecheck clean.
 
 Coverage: 18,760 of 31,901 cards (+4 over D1545's 18,756), 42,572 of 59,871 lines (+6).
+
+## D1551 — "If you controlled that permanent, draw a card"
+
+"Return target nonland permanent to its owner's hand. If you controlled that permanent, draw a
+card." (Boomerang Basics, Geistwave), and Kellan's attack trigger, "destroy up to one target
+artifact. If you controlled that permanent, draw a card."
+- **The reader** (`controlledTargetRider`): two sentences. The first is a return, destroy or exile
+  with one target. The second begins "If you controlled that permanent" (or creature, artifact,
+  enchantment, land), and what follows runs only when it holds.
+- **When it is asked:** before the first sentence runs. After a bounce or a destroy the card is in a
+  hand or a graveyard and nobody controls it, so the question is about the permanent as it was.
+- **An indestructible target** that stays on the battlefield still counts: the condition is about
+  who controlled it, not about whether it left.
+- A target gone before resolution, or "up to one" with none chosen, leaves the rest undone.
+
+Read whole now: Boomerang Basics, Geistwave, Kellan, Inquisitive Prodigy. Compared before and after
+on the 5 legal cards that print the phrase: 3 gained, none lost. Gleeful Demolition's text in the
+card data has a misprint ("creature three … tokens") and stays unread. Azog has a third sentence
+between the two and stays unread.
+
+**Tests.** 4 engine tests:
+- The fixtures read whole.
+- Your own permanent goes back to your hand, and you draw.
+- An opponent's permanent goes back to their hand, and nobody draws.
+- An indestructible artifact you control that stays on the battlefield still counts: you draw two.
+
+**Faults injected by hand:** 3, all caught, each restored from a snapshot.
+- The controller not checked.
+- The controller checked after the first sentence instead of before.
+- The draw only when the permanent left.
+
+The scripts, compile, pin, automation, playout and mana tests: 7744 of 7744 pass. Test typecheck clean.
+
+Coverage: measured once for D1551 to D1555, one commit, under the D1555 entry.
+
+## D1552 — "Draw a card for each tapped creature target opponent controls"
+
+A count whose player is the clause's own target: Borrowing 100,000 Arrows, Theft of Dreams, Scroll
+of Isildur's third chapter, Divine Congregation ("for each creature target player controls"),
+Starlight, Renewing Dawn, Sting's hone counters.
+- **The count** (`forEachCount`): "… target opponent controls" and "… target player controls" are
+  the "you control" count, asked of the targeted player.
+- **The target** (`readEffect`): a clause that ends that way and has no other target is read with
+  the count switched on, and the player target added. "Target player" may be the caster.
+- **Only there.** The count is off everywhere else, so a static or a cost that printed it, where
+  nothing would choose the player, stays unread rather than a silent zero.
+
+Compared before and after on the 18 legal cards that print the shape: 7 gained, none lost.
+Tamiyo, the Moon Sage still has her emblem line unread. Gideon, Kithkin Zealot and Honorable Scout
+count things the count reader does not have ("black and/or red").
+
+**Tests.** 4 engine tests:
+- The fixtures read whole, and the spell's target is "target opponent".
+- The targeted opponent's tapped creatures are counted, and only theirs.
+- "Target player" may be yourself: your own creatures counted, the life yours.
+- A static "gets +1/+1 for each creature target opponent controls" stays unread.
+
+**Faults injected by hand:** 4, all caught, each restored from a snapshot.
+- The caster's creatures counted instead of the target's.
+- The target not added (3 tests).
+- The count on outside the wrapper (3 tests).
+- "Target player" read as "target opponent".
+
+The first count test tapped every creature on both sides, so the caster's count equalled the
+opponent's; the first fault went uncaught until the test was changed to tap one of the caster's two.
+
+The scripts, compile, pin, automation, playout and mana tests: 7744 of 7744 pass. Test typecheck clean.
+
+Coverage: measured once for D1551 to D1555, one commit, under the D1555 entry.
+
+## D1553 — The wheel on a trigger: "that player discards all the cards in their hand, then draws that many cards"
+
+Barbed Shocker and Shocker ("Whenever ~ deals damage to a player, that player …") and Robber Fly
+("Whenever ~ becomes blocked, defending player …"). D1488 read the wheel as two sentences, on a
+spell. A trigger's "that player" or "defending player" is swapped for a target and the clause read
+whole, so the wheel never saw its two halves.
+- **`readEffect`** now splits the one clause at ", then" and hands both halves to D1488's reader.
+- **"That many" on a damage trigger.** A damage trigger marks "that many" as the damage dealt
+  before the clause is read (D903). In the wheel's own sentence "that many" is the cards discarded,
+  so the mark is taken back there. A 1-power Shocker makes a player with three cards draw three.
+
+Compared before and after on the 15 legal cards that print the wheel: 3 gained, none lost.
+
+**Tests.** 3 engine tests at a real table:
+- The fixtures read whole.
+- Dealt 1 damage, the hit player discards all three cards in hand and draws three, not one.
+- Blocked: the defending player wheels as the block is declared.
+
+**Faults injected by hand:** 3, all caught, each restored from a snapshot.
+- The damage mark left in place (2 tests).
+- The count taken as one card (2 tests).
+- The caster wheeled instead of the hit player (2 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 7744 of 7744 pass. Test typecheck clean.
+
+Coverage: measured once for D1551 to D1555, one commit, under the D1555 entry.
+
+## D1554 — "Destroy all Equipment attached to that creature"
+
+"~ deals 5 damage to target creature. Destroy all Equipment attached to that creature." Blastfire
+Bolt and Turn to Slag; Fires of Mount Doom prints it on its entry trigger.
+- **The reader** (`equipmentOfTargetRider`): the first sentence with one target, then each
+  Equipment attached to that target as the second sentence begins.
+- **A creature the damage will kill** still has its Equipment at that point: lethal damage is not
+  noticed until the spell has resolved (CR 704.3). So the Equipment is destroyed too, not left
+  behind to be moved to the next creature.
+- Only Equipment: an Aura on the same creature stays.
+- A target gone before resolution leaves the second sentence nothing to find.
+
+Read whole now: Blastfire Bolt, Turn to Slag. Compared before and after on the 5 legal cards that
+print the sentence: 2 gained, none lost. Fires of Mount Doom has its other ability unread. Awaken
+the Sleeper ("If it's equipped, you may …") and Corrosive Ooze ("at end of combat") are other
+shapes.
+
+**Tests.** 3 engine tests:
+- The fixtures read whole.
+- A creature the damage kills: its Equipment is destroyed with it.
+- A creature that survives loses its Equipment and keeps its Aura; Equipment on another creature
+  stays.
+
+**Faults injected by hand:** 3, all caught, each restored from a snapshot.
+- Every attachment destroyed, the Aura too.
+- Equipment attached to any creature destroyed.
+- Nothing destroyed when the damage is lethal.
+
+The first test put the Aura on the battlefield at setup, where it had no creature to enchant and
+never arrived. The test now casts it on the creature first.
+
+The scripts, compile, pin, automation, playout and mana tests: 7744 of 7744 pass. Test typecheck clean.
+
+Coverage: measured once for D1551 to D1555, one commit, under the D1555 entry.
+
+## D1555 — rulings across D1551 to D1554
+
+Three interactions of this stretch's readings, each played out. All held; no engine change.
+- **Boomerang Basics on a permanent you control but an opponent owns:** it goes to its owner's
+  hand, and you still draw. The condition is who controlled it, not who owns it.
+- **The wheel against an empty hand:** the hit player discards nothing and draws nothing.
+- **Indestructible Equipment and Blastfire Bolt:** the Equipment is not destroyed; when its creature
+  dies it stays on the battlefield, unattached (CR 301.5c).
+
+**Tests.** 4 engine tests: the fixtures read whole, and one for each.
+
+The scripts, compile, pin, automation, playout and mana tests: 7744 of 7744 pass. Test typecheck clean.
+
+Coverage: 18,775 of 31,901 cards (+15 over D1550's 18,760), 42,588 of 59,871 lines (+16).
