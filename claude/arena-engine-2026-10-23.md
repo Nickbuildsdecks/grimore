@@ -61781,3 +61781,41 @@ and the grant dropped before the following line (1 test).
 The scripts, compile, pin, automation, playout and mana tests: 8,115 of 8,115 pass. Test typecheck clean.
 
 Coverage: 19,430 of 31,901 cards (+11 over D1687's 19,419), 43,431 of 59,872 lines (+13).
+
+## D1691 — Sweep 135001's stall: Dark Maze pressed a thousand times, and a backstop for free abilities
+
+Sweep 135001 (four-player Commander, build f0188ca) finished 99 of 100 games, 57.8 turns a game. Seed
+135057 stopped in a precombat main phase on turn 46: 1,000 activations of Dark Maze's "{0}: ~ can
+attack this turn as though it didn't have defender. Exile it at the beginning of the next end step."
+The same class as D1673's stall, on another free ability.
+- **`buysNothingIf`** on a creature's own "can attack this turn as though it didn't have defender"
+  (D1646): nothing bought off its controller's turn, once attackers can no longer be declared, or once
+  it may already attack. Carried through the clause composition as D1673's evasion hint is.
+- **A backstop in the bot** (`freeActivationSpent`): a free ability (no mana, no tap, no sacrifice,
+  exile or discard of itself) already pressed four times this turn on the same permanent is dropped
+  from the bot's search. `activate` now records the turn's uses of such an ability
+  (`abilityUseCount`, beside the once-each-turn record); that changes no legality, since an
+  unlimited ability has no limit to count against. The player may still press it.
+
+The seed now finishes, in 48 turns.
+
+**Tests.** 3 engine tests:
+- Dark Maze's wording reads whole, with the hint.
+- Before combat in its own main phase it is worth pressing; once pressed, after combat, and for the
+  other seat, it is not.
+- Four presses of a free pump are recorded and the fifth is still offered to the player; the bot's
+  rule drops it at four uses, not at three, and the next turn the record is fresh.
+
+**Faults injected by hand,** caught and restored: the "may already attack" check dropped (1 test),
+the step not asked (1 test), the backstop always off (1 test), and free uses not recorded (1 test).
+
+**A mistake of mine, caught before it reached main**: a fault script renamed with `sed` without the
+`g` flag restored an older backup of scripts.ts over the worktree's bot.ts. Found when the bot's
+own functions went missing; bot.ts was restored from main (identical before this decision) and the
+change re-applied, and every worktree file was compared with main to confirm nothing else was hit.
+
+The scripts, compile, pin, automation, playout and mana tests: 8,118 of 8,118 pass. Test typecheck clean.
+
+Checkpoint: `claude/checkpoint-2026-11-30-d1691.md`.
+
+Coverage: 19,430 of 31,901 cards (+0 over D1690's 19,430), 43,431 of 59,872 lines (+0).
