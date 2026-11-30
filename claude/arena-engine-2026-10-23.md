@@ -59885,3 +59885,281 @@ Compared before and after on the 16 legal cards that print "return that card to 
 The scripts, compile, pin, automation, playout and mana tests: 7914 of 7914 pass. Test typecheck clean.
 
 Coverage: 19,076 of 31,901 cards (+38 over D1606's 19,038), 42,988 of 59,872 lines (+48).
+
+## D1616 — "Distribute two -1/-1 counters among one or two target creatures"
+
+Splendid Agony, Contagion (-2/-1 counters).
+- **D1416's divided counters** take any power/toughness counter, not only +1/+1. A counter with a
+  minus in it is not the caster's to help: the target is not marked friendly, so the bot aims it at
+  its opponents' creatures.
+
+Stated limits: Shambling Swarm's second sentence (the counters removed at the next end step) and
+Orcish Catapult's random distribution stay unread.
+
+Compared before and after on the 42 legal cards that print "distribute … counters": 2 gained, none
+lost.
+
+**Tests.** 3 engine tests:
+- The fixture reads whole, as a divided target that is not friendly.
+- One counter on each of two 2/2s makes two 1/1s; both on one kills it.
+- The bot aims it only at its opponent's creatures, with a creature of its own on the board.
+
+**Faults injected by hand,** caught and restored: the counter read as friendly (2 tests), and the
+counter put as +1/+1 (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 7945 of 7945 pass. Test typecheck clean.
+
+Coverage: measured once for D1616 to D1626, one commit, under the D1626 entry.
+
+## D1617 — "Whenever ~ becomes the target of a spell or ability, counter that spell or ability"
+
+Glyph Keeper, Jetting Glasskite, Shimmering Glasskite ("… for the first time each turn"), Kira,
+Great Glass-Spinner (granted to each creature its controller controls), Frost Titan ("… unless its
+controller pays {2}"), Reality Smasher ("… unless its controller discards a card").
+- **`eventRelativeEffect`**: on the permanent's own targeted trigger, "counter that spell or
+  ability" counters the object that targeted it (`c.answering`, as ward has it). With "unless its
+  controller pays {N}" or "discards a card", the question is ward's (`wardAsks`). The once-a-turn
+  limit was already read by `triggerRestriction`.
+
+Stated limit: the payment prompt and log name the card's "ward", as they do for the keyword; the
+card's own words are on the stack description.
+
+Compared before and after on the 207 legal cards that print "becomes the target of": 6 gained,
+none lost.
+
+**Tests.** 5 engine tests:
+- The fixtures read whole.
+- The Keeper counters the first Shock aimed at it in a turn; the second resolves and kills it.
+- Kira: a Shock aimed at its controller's other creature is countered.
+- The Titan: the Shock's controller is asked for {2}; unpaid, no damage; paid, 2 damage.
+- The Titan's trigger is for an opponent's spell or ability only.
+
+**Faults injected by hand,** caught and restored: the counter dropped (2 tests), and the payment
+skipped so the spell is always countered (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 7945 of 7945 pass. Test typecheck clean.
+
+Coverage: measured once for D1616 to D1626, one commit, under the D1626 entry.
+
+## D1618 — Power-up
+
+24 cards: Brave Brawler, Aerial Doombot, Captain Marvel, Earth's Protector, Human Torch, Johnny
+Storm, Shang-Chi, Martial Mentor, Ultron Drone, Unliving Legionnaire and the rest whose effect
+already reads.
+- **`abilityFromLine`**: "Power-up — <cost>: <effect>" is an activated ability with exhaust's
+  `onceEver` (D1133), and `AbilityDef.powerUp`. The label is on the keyword list, so it is never
+  taken off as an ability word and the remainder read without its limit.
+- **`abilityManaText`**: while the permanent's `enteredTurn` is this turn, its printed mana cost
+  comes off the ability's (`reducedByManaCost`, mana.ts): each coloured symbol off a matching one,
+  or off a hybrid symbol of its colour, a hybrid one off either colour, and whatever has no match
+  off the generic part (CR 118.7d). X counts as zero.
+
+Stated limits: Hulk's "Power-up abilities of other creatures you control cost {3} less", Wonder Man's
+"an additional time" and Kang's "power-up abilities can't be activated" stay unread. The cost that
+comes off is the card's printed mana cost, not a copy's.
+
+Compared before and after on the 37 legal cards that print a power-up ability: 24 gained, none lost.
+
+**Tests.** 5 engine tests:
+- The fixture reads whole, once only and with the reduction.
+- The turn it entered, {4}{W} less {1}{W} is {3}: three Plains pay it and put two counters on; two
+  do not.
+- A later turn it is {4}{W}: four Plains do not pay it, five do.
+- Only once, with ten Plains.
+- The reduction: {4}{W} less {1}{W}, a hybrid cost, generic only, coloured symbols the generic
+  cannot pay, more than the cost, and a hybrid symbol of the creature's cost.
+
+**Faults injected by hand,** caught and restored: the reduction on every turn (1 test), the
+once-only limit dropped (2 tests), and a hybrid symbol not matched to a single colour (1 test, after
+the reduction test was given that case; the first draft missed it).
+
+The scripts, compile, pin, automation, playout and mana tests: 7945 of 7945 pass. Test typecheck clean.
+
+Coverage: measured once for D1616 to D1626, one commit, under the D1626 entry.
+
+## D1619 — "~ can't be blocked by creatures with power 2 or less this turn"
+
+Cavern Stomper, Verdant Outrider, Ghirapur Guide ("target creature you control …"), Tower of
+Coireall ("… by Walls this turn"), Harvesttide Sentry, Bright-Palm, Soul Awakener.
+- **`ContinuousEffect.cantBeBlockedByGranted`** (characteristics; `PumpOptions` and the pump
+  spread in effects): D498's printed ban on who may block a creature, given until end of turn and
+  added to the creature's own list.
+- **`readEffect`**: "(~ | target …) can't be blocked by <kind> this turn", the kind read by D498's
+  blocker vocabulary, beside D1592's "… this turn except by …".
+
+Compared before and after on the 15 legal cards that print "can't be blocked by … this turn": 6
+gained, none lost.
+
+**Tests.** 3 engine tests:
+- The fixture reads whole.
+- Activated, then attacking: a 2/2 may not block it, a 3/3 may.
+- Not activated: the 2/2 may block it.
+
+**Faults injected by hand,** caught and restored: the granted ban not merged (1 test), and dropped
+from the pump (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 7945 of 7945 pass. Test typecheck clean.
+
+Coverage: measured once for D1616 to D1626, one commit, under the D1626 entry.
+
+## D1620 — "If you didn't attack with a creature this turn, sacrifice ~": tried and withdrawn
+
+Curious Obsession, See Red. Not read, and no code from this attempt is kept.
+
+What was found: the condition already reads (D763), and so does the same sacrifice on "your
+upkeep" and on "each end step" (D1528). The pair "At the beginning of **your** end step, if …,
+sacrifice ~" is refused somewhere between `sacrificeAtEndOfTurnFromLine` and the generic trigger
+path; widening D1528's reader to "your end step" did not change the result, so the refusal is
+elsewhere and was not located. A first draft also added the condition a second time; it was a
+duplicate of D763's and was removed.
+
+Left for a later pass: find what refuses "your end step, if …, sacrifice ~" (the plain "your end
+step, sacrifice ~" is read by `sacrificeAtEndOfTurnFromLine` with `leavesAtEndOfTurn`, and the
+conditional one must not carry that flag).
+
+The scripts, compile, pin, automation, playout and mana tests: 7945 of 7945 pass. Test typecheck clean.
+
+Coverage: measured once for D1616 to D1626, one commit, under the D1626 entry.
+
+## D1621 — "Enchanted creature has base power and toughness 0/2"
+
+Illusory Wrappings, Reduce in Stature, Almost Perfect (9/4, with "and has indestructible"),
+Hulkbuster Armor, Super State.
+- **`attachmentRider`**: "has base power and toughness N/N" sets the host's base in layer 7b while
+  attached (`setPower`, `setToughness`), so a pump or a counter still applies on top. Harmful when it
+  leaves a power of 1 or less, which marks the Aura as removal for the bot.
+
+Compared before and after on the 14 legal cards that print "enchanted / equipped creature has base
+power and toughness": 5 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole and is marked as removal; the bot aims it at its opponent's 5/5, not its
+  own.
+- A 5/5 is a 0/2 while enchanted; with a +1/+1 counter and a +3/+3 it is a 4/6.
+
+**Faults injected by hand,** caught and restored: the rider not harmful (1 test, after the test was
+given the removal check; the bot's own choice did not catch it), and the base read as a pump (2
+tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 7945 of 7945 pass. Test typecheck clean.
+
+Coverage: measured once for D1616 to D1626, one commit, under the D1626 entry.
+
+## D1622 — "Sacrifice X creatures" as a cost
+
+Krav, the Unredeemed, Grim Hireling, Copper-Leaf Angel, and Chatterfang's "{B}, Sacrifice X
+Squirrels: Target creature gets +X/-X" (Chatterfang still has its token replacement unread).
+- **`AbilityCost.sacrificeX`**: D732's counted sacrifice with the count the X announced with the
+  activation. The cost parser reads "Sacrifice X <kind>" with the counted kinds; the X is the
+  ability's X (`paysX` and `xPayable`), so "draw X cards" reads it. Zero is a legal X.
+- **Paying it** (`autoActions`): exactly X different permanents of the kind, sent as `sacrifices`.
+- **Offering it** (`legalActions`): with any number of fodder, `xMax` the number there is, and
+  `sacrificeX` on the play. Not as a mana source for the auto-payer (Springjack Pasture's Goats are
+  the player's to choose).
+- **The client** (apps/web): a "Sacrifice X" play collects any number of taps, one tap taking one
+  back, and a Confirm button sends them with X as their count.
+- **The bot** leaves these to a person, as it does a counted sacrifice.
+
+Stated limits: Ruthless Technomancer stays unread for its target ("creature card with power X or
+less" in a graveyard has no reader). Springjack Pasture's "Add X mana of any one color", Lonis and
+the flashback cost of Firecat Blitz stay unread for their own reasons.
+
+Compared before and after on the 14 legal cards that print "Sacrifice X": 3 gained, none lost.
+
+**Tests.** 5 engine tests and 1 client test:
+- The fixture reads whole, with `sacrificeX` on the cost.
+- Offered with `xMax` 3 over three creatures.
+- An X of 2 sacrifices two creatures, gains 2 life and draws 2.
+- One creature for an X of 2 is refused, and a land is refused; an X of 0 with none is accepted.
+- The bot does not activate it.
+- Client: taps collect and take back; Confirm sends the sacrifices with their count as X; none is X 0.
+
+**Faults injected by hand:** the count read from the printed cost rather than X (2 tests) and the X
+not the ability's (4 tests), caught and restored. The bot's guard removed was **not** caught: in
+the fixture the bot does not choose the activation either way. The guard stays, because without it
+a bot activation of this kind would be sent without its sacrifices and refused.
+
+**A pin moved.** D732's test held "Sacrifice X creatures: Draw a card." as a count with no number. It
+reads now, with X the count, which is the card. The row uses "Sacrifice any number of creatures"
+instead, which still has no reader.
+
+The client's typecheck, lint and arena tests: clean, 189 of 189.
+
+The scripts, compile, pin, automation, playout and mana tests: 7945 of 7945 pass. Test typecheck clean.
+
+Coverage: measured once for D1616 to D1626, one commit, under the D1626 entry.
+
+## D1623 — "Enchanted creature loses all abilities and has base power and toughness 1/1"
+
+Kasmina's Transmutation, Utter Insignificance.
+- **`attachmentRider`**: the two predicates joined, `losesAllAbilities` with D1621's base, and
+  harmful. The until-end-of-turn spells of the same words (Humble, Ovinize) already read through
+  `newBodyFrom`.
+
+Compared before and after on the 2,132 legal cards that print "enchanted", "equipped" or
+"fortified": 2 gained over D1621, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole, marked as removal.
+- A 4/4 flier is a 1/1 without flying while enchanted.
+
+**A fault injected by hand,** caught and restored: the abilities kept (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 7945 of 7945 pass. Test typecheck clean.
+
+Coverage: measured once for D1616 to D1626, one commit, under the D1626 entry.
+
+## D1624 — "Destroy target creature. Its owner gains 4 life."
+
+Path of Peace, Misfortune's Gain, Funeral Pyre ("Exile target card from a graveyard. Its owner
+creates a 1/1 white Spirit …"), Pharika, God of Affliction.
+- **`REFERENT_PRONOUNS`**: "its owner", with a new supply, `owner`: the owner of the object the
+  earlier clause pointed at, read as the clause resolves (an owner does not change with the zone).
+  Offered after any object target, not after a player. A clause with a question in it is refused:
+  `decisionPlan` has no way to ask the owner, and the question would be asked of nobody.
+
+Compared before and after on the 1,451 legal cards that print "its owner": 4 gained, none lost.
+
+**Tests.** 4 engine tests:
+- The fixtures read whole.
+- The destroyed creature's owner gains 4; the caster does not.
+- A stolen creature: its owner gains the life, not its controller (the caster here).
+- A card exiled from the opponent's graveyard: the opponent gets the Spirit.
+
+**Faults injected by hand:** the life given to the caster, caught (3 tests) and restored. The owner
+read as the card's seat was not caught, and is not a fault on these cards: by the time the clause
+resolves the destroyed or exiled card is in a zone of its owner's, so the two are the same seat.
+
+The scripts, compile, pin, automation, playout and mana tests: 7945 of 7945 pass. Test typecheck clean.
+
+Coverage: measured once for D1616 to D1626, one commit, under the D1626 entry.
+
+## D1625 — "Untap up to two target creatures. They each get +2/+2 until end of turn."
+
+Join Forces, Fancy Footwork, Synchronized Strike, Hope and Glory ("Each of them gets").
+- **A normaliser**: after a clause aiming at target creatures, "They each get" and "Each of them
+  gets" become "They get", which D1223's plural referent reads: the pump done to every creature the
+  earlier clause chose.
+
+Compared before and after on the 4 legal cards that print it: 4 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- Two tapped Bears targeted: both untap and are 4/4; a third Bear stays tapped and 2/2.
+
+**A fault injected by hand,** caught and restored: the plural read as "It gets" (2 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 7945 of 7945 pass. Test typecheck clean.
+
+Coverage: measured once for D1616 to D1626, one commit, under the D1626 entry.
+
+## D1626 — checkpoint
+
+`claude/checkpoint-2026-11-30-d1626.md`: coverage from D1594 to D1626, the third staples list at 348
+of 355, what was found and fixed (two old pins moved, three faults a first test missed, two faults
+stated rather than caught), the stated limits added, sweep 131001 stopped unfinished and sweep
+132001 (c4ef183, four-player Commander) running.
+
+The scripts, compile, pin, automation, playout and mana tests: 7945 of 7945 pass. Test typecheck clean.
+
+Coverage: 19,133 of 31,901 cards (+57 over D1615's 19,076), 43,056 of 59,872 lines (+68).
