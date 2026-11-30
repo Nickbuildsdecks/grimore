@@ -61505,3 +61505,134 @@ The scripts, compile, pin, automation, playout and mana tests: 8,081 of 8,081 pa
 Checkpoint: `claude/checkpoint-2026-11-30-d1678.md`.
 
 Coverage: 19,370 of 31,901 cards (+21 over D1673's 19,349), 43,356 of 59,872 lines (+24).
+
+## D1679 — "Put one into your hand and the other into your graveyard"
+
+Jarad's Orders, Fork in the Road, Final Parting, Faerie Snoop.
+- **D647's split search** (Cultivate) takes "put one into your hand and the other into your
+  graveyard" beside "one onto the battlefield tapped and the other into your hand", and "two" as
+  well as "up to two". The first card chosen goes to the hand, the second to the graveyard; the
+  prompt says so.
+- **A line normaliser** joins the three-sentence printing ("Search your library for up to two
+  creature cards and reveal them. Put one into your hand and the other into your graveyard. Then
+  shuffle.") into Cultivate's one sentence, and reads "Put one into your hand" after a look at the
+  top two cards as "Put one of them into your hand", the form that already read.
+
+Compared before and after on the 17 legal cards that print "Put one (of them) into your hand and the
+other into your graveyard": 4 gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- The first creature card chosen goes to the hand and the second to the graveyard.
+
+**Faults injected by hand,** caught and restored: the two destinations swapped (1 test), and the
+joining normaliser not applied (2 tests).
+
+## D1680 — "Return all instant and sorcery cards from your graveyard to your hand", and from all graveyards
+
+Metallurgic Summonings, Lychguard, Infernal Caretaker; and the same line on Wisdom of Ages and
+Gallifrey Stands, which keep another unread line.
+- **A mass return to the hand** beside D804's: of any kind a card's type line can say (instant,
+  sorcery, any card type, "legendary creature", a creature type such as "Doctor" or "Zombie", and
+  two or more of them joined by "and"), from your graveyard to your hand or from all graveyards to
+  their owners' hands. Each card goes to its owner's hand.
+
+Compared before and after on the 38 legal cards that print "return all … cards from": 3 gained,
+none lost.
+
+**Tests.** 3 engine tests:
+- Both fixtures read whole.
+- Instants and sorceries come back to the hand; a creature card stays in the graveyard.
+- Every Zombie card in both graveyards goes to its owner's hand; a Bear card stays.
+
+**Faults injected by hand,** caught and restored: only the caster's graveyard searched (1 test), and
+the kind not asked (2 tests).
+
+## D1681 — "You skip your next turn", "Target player skips their next turn"
+
+Meditate, Chronatog, Chronatog Totem, Eater of Days, Unstable Hulk, Waterspout Elemental, Wormfang
+Manta; and the same sentence on Chronosavant, Lethal Vapors and Magosi, which keep another unread
+line.
+- **`GameState.skippedTurns`** (CR 500.11): one entry per turn a player is to skip. When the regular
+  turn order reaches that player, the entry is spent and the turn passes to the next player in
+  order; at most one round of the table, so a table where every player owes a skip still moves.
+  Extra turns (D1132) are taken first and are not skipped by it.
+- **`skipTurns`** and its reader: "(You) skip your next turn", "Target player / target opponent /
+  each opponent skips their next turn", and "next two (three) turns".
+
+Stated limit: skipping an untap step, a draw step or a combat phase (Shisato, Fatigue, Stonehorn
+Dignitary and others) stays unread.
+
+Compared before and after on the 22 legal cards that print "skip(s) … next": 7 gained, none lost.
+
+**Tests.** 3 engine tests:
+- Both fixtures read whole.
+- After "You skip your next turn" the opponent takes two turns in a row, the record empties, and
+  the order then resumes.
+- "Target player skips their next turn": the caster takes two in a row.
+
+**Faults injected by hand,** caught and restored: the skip never spent (2 tests), and the target's
+skip given to the caster (1 test).
+
+## D1682 — "skips their next untap step / draw step / combat phase"
+
+Fatigue, Shisato, Whispering Hunter, Blinding Angel, Brine Elemental, Stonehorn Dignitary,
+Revenant Patriarch, Moment of Silence, Avizoa, Ivory Gargoyle, Molten Firebird.
+- **`GameState.skippedSteps`** (CR 500.11): one entry per step or phase a player is to skip. Where
+  the next step is chosen, beside D719's "skip your draw step", the active player's untap step, draw
+  step or combat phase (from beginning of combat) is passed over and the entry spent. A skipped
+  combat phase goes straight to the second main phase. Another player's turn never spends it.
+- **`skipStep`** and its reader: "(You) skip your next …", "Target player / target opponent / each
+  opponent skips their next …" (and "… this turn"). "That player" after combat damage reads through
+  the referent the trigger already supplies (Shisato, Blinding Angel).
+
+Compared before and after on the 22 legal cards that print "skip(s) … next": 10 more gained (with
+D1681's 7, 17), none lost.
+
+**Tests.** 4 engine tests:
+- The three fixtures read whole.
+- A skipped draw step: the opponent's hand is the same size when its main phase begins, and the
+  record is empty.
+- Shisato's wording, through a real attack: the damaged player's tapped land stays tapped through
+  its next untap step, and untaps the turn after.
+- A skipped combat phase is not spent by the caster's own combat, and is spent on the opponent's
+  turn.
+
+**Faults injected by hand,** caught and restored: a skip spent on any player's turn (1 test, after
+the caster's own combat was added to the test: the first version missed it), and the skipped step
+taken anyway (2 tests).
+
+## D1683 — "Any player may activate this ability"
+
+Squallmonger, Warmonger, Ifh-Bíff Efreet, Saproling Cluster, Scandalmonger, Sailmonger, Feral Hydra,
+Fan Favorite, Flailing Manticore, Flailing Ogre, Flailing Soldier, Quicksilver Wall, Oona's Prowler,
+Samite Sanctuary, Excavation, Task Mage Assembly.
+- **`AbilityDef.anyPlayer`** (CR 602.1): read off "Any player may activate this ability." (and "… but
+  only as a sorcery", Task Mage Assembly), its own sentence, before or after any other restriction.
+- **`legalActions`** walks every other player's battlefield as well, for permanents with such an
+  ability, and offers only those abilities from there (no granted ability, no mana ability).
+- **`activate`** accepts it from another player's battlefield. The player who activates it pays the
+  cost and controls the ability, so "you" in it is that player (the stack object's controller is
+  the activating seat, as it always was); the permanent stays its controller's.
+
+Stated limits: Mana Cache's "but only during their turn before the end step", Lethal Vapors,
+Glittering Lion's "loses" ability and the others with a second unread line stay unread.
+
+Compared before and after on the 40 legal cards that print it: 16 gained, none lost.
+
+**Tests.** 5 engine tests:
+- Both fixtures read whole.
+- The opponent's permanent offers its ability to this seat; one without the words does not, and
+  activating it is refused; on a permanent with both, only the one any player may activate.
+- The activating player pays (their land taps) and is "you": the Saproling is theirs, and the
+  permanent stays the opponent's.
+- A damage ability works whoever presses it.
+- Bots play a whole game with these permanents on both sides of the table, and it ends.
+
+**Faults injected by hand,** caught and restored: the "any player" check dropped from the offer (1
+test, after a permanent with both kinds was added: the first version missed it), the action
+refusing another player's permanent (2 tests), and other players' battlefields not walked (3 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 8,098 of 8,098 pass. Test typecheck clean.
+
+Coverage: 19,410 of 31,901 cards (+40 over D1678's 19,370), 43,408 of 59,872 lines (+52).
