@@ -13254,7 +13254,8 @@ function selfCostChangeFromLine(line: string, name: string): Partial<CardScript>
     } };
   }
   // "It" here is the spell, except in "a creature with a counter on it" (D1077), which is the creature.
-  const aboutTheSpell = rest.replace(/\bwith an? (?:\+1\/\+1 )?counter on it\b/gi, '');
+  // Nor "it's night" (D1705, Moonrager's Slash), which is the game's.
+  const aboutTheSpell = rest.replace(/\bwith an? (?:\+1\/\+1 )?counter on it\b/gi, '').replace(/^it's (?:day|night)$/i, '');
   if (/\b(?:it|this spell|this creature)\b/i.test(aboutTheSpell) || new RegExp(`\\b${self}\\b`, 'i').test(rest)) return null;
   // "During your turn" and "during your end step" (D1383): Mental Modulation, Closing Statement.
   if (how.toLowerCase() === 'during') {
@@ -45924,6 +45925,13 @@ function interveningConditionFor(
     const spent = spellMeasure('the amount of mana spent to cast that spell')!;
     return (c) => spent(c) === 0;
   }
+  // And "if five or more mana was spent to cast that spell" (D1707): Opus, the same measure.
+  const spentAtLeast = /^(\w+) or more mana was spent to cast (?:it|that spell)$/i.exec(printed.trim());
+  if (spentAtLeast !== null) {
+    const least = countFrom(spentAtLeast[1]!);
+    const spent = spellMeasure('the amount of mana spent to cast that spell');
+    if (least !== null && least > 0 && spent !== null) return (c) => spent(c) >= least;
+  }
   // "At least N" is "N or more" (D892, Valakut's "if you control at least five other Mountains").
   // Not "at least four more creatures than you" (Avatar of Might), a comparison of its own.
   const atLeast = /^(.*?)\bat least (\w+) (?!more\b)(.+)$/i.exec(printed.trim());
@@ -46267,6 +46275,19 @@ function interveningConditionRows(
     const kind = sacrificedThis[1]!.toLowerCase();
     return (c) => (c.state.sacrificedThisTurn?.[kind === 'permanent' ? String(c.controller) : `${c.controller}:${kind}`] ?? 0) > 0;
   }
+  /*
+    "If that land is a Forest" (D1706): Oran-Rief Hydra's, Akoum Hellkite's and Koth's landfall,
+    about the land that entered, the trigger's subject (`c.subject`), read off its live type line.
+    A basic land type or another land subtype (Gate, Cave, Desert).
+  */
+  const thatLand = /^that land is an? ([A-Z][a-z]+)$/.exec(text);
+  if (thatLand !== null) {
+    const subtype = thatLand[1]!.toLowerCase();
+    return (c) => {
+      const inst = c.subject === undefined ? undefined : c.state.instances[c.subject];
+      return inst !== undefined && hasSubtype(characteristicsOf(c.state, inst).typeLine, subtype);
+    };
+  }
   // "If you put a counter on a creature this turn" (D1703): see `GameState.counteredCreatureThisTurn`.
   if (/^you(?:'ve)? put (?:a|one or more) (?:\+1\/\+1 )?counters? on a creature this turn$/i.test(text)) {
     return (c) => (c.state.counteredCreatureThisTurn ?? []).includes(c.controller);
@@ -46276,7 +46297,8 @@ function interveningConditionRows(
     return (c) => (c.state.discardedThisTurn?.[String(c.controller)] ?? 0) > 0;
   }
   // "If a card left your graveyard this turn" (D1701): see `GameState.graveyardLeftThisTurn`.
-  if (/^a card left your graveyard this turn$/i.test(text)) {
+  // And "one or more cards left your graveyard this turn" (D1705, a cost reduction's spelling).
+  if (/^(?:a card|one or more cards) left your graveyard this turn$/i.test(text)) {
     return (c) => (c.state.graveyardLeftThisTurn ?? []).includes(c.controller);
   }
   // "If you've committed a crime this turn" (D1687): see `GameState.crimesThisTurn`.

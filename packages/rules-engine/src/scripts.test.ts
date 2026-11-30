@@ -67383,6 +67383,78 @@ describe('"if a planeswalker entered the battlefield under your control this tur
   });
 });
 
+describe('cost reductions "if it\'s night" and "if one or more cards left your graveyard this turn" (D1705)', () => {
+  const SLASH = { name: 'Test Slash', type_line: 'Instant', mana_cost: '{2}{R}', cmc: 3, colors: ['R'], layout: 'normal', oracle_text: "This spell costs {2} less to cast if it's night.\nDraw a card." };
+  const WILT = { name: 'Test Wilt', type_line: 'Instant', mana_cost: '{2}{W}', cmc: 3, colors: ['W'], layout: 'normal', oracle_text: 'This spell costs {2} less to cast if one or more cards left your graveyard this turn.\nDraw a card.' };
+  const ROWS = [SLASH, WILT];
+  const deck = customDeck({ id: 'd1705', name: 'Cheaper', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Grizzly Bears', count: 4 }, { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  const table = (): GameState => advanceTo(arena({ decks: { 0: 'd1705', 1: 'd1705' }, deckSpecs: { d1705: deck.deck }, hands: { 0: ['Test Slash', 'Test Wilt'] }, graveyard: { 0: ['Grizzly Bears'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const change = (s: GameState, name: string) => { const id = find(s, 0, 'hand', name); return costChangeFor(s, 0, s.cardDefs[s.instances[id]!.defKey], id).generic; };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it("{2} less at night, not by day nor before either", () => {
+    const s = table();
+    expect(change(s, 'Test Slash')).toBe(0);
+    expect(change({ ...s, dayNight: 'day' }, 'Test Slash')).toBe(0);
+    expect(change({ ...s, dayNight: 'night' }, 'Test Slash')).toBe(-2);
+  });
+
+  it('{2} less once a card has left its caster\'s graveyard', () => {
+    let s = table();
+    expect(change(s, 'Test Wilt')).toBe(0);
+    s = apply(s, { type: 'card:move', by: 0, card: find(s, 0, 'graveyard', 'Grizzly Bears'), toZone: 'exile' } as Action);
+    expect(change(s, 'Test Wilt')).toBe(-2);
+  });
+});
+
+describe('"if that land is a Forest" on landfall (D1706)', () => {
+  const HYDRA = { name: 'Test Hydra', type_line: 'Creature — Hydra', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '1', toughness: '1', oracle_text: 'Landfall — Whenever a land you control enters, put a +1/+1 counter on Test Hydra. If that land is a Forest, put two +1/+1 counters on Test Hydra instead.' };
+  const deck = customDeck({ id: 'd1706', name: 'Landfall', entries: [{ name: 'Test Hydra', count: 4 }, { name: 'Forest', count: 28 }, { name: 'Mountain', count: 28 }], data: [HYDRA] as never[] });
+  const table = (land: string): GameState => advanceTo(arena({ decks: { 0: 'd1706', 1: 'd1706' }, deckSpecs: { d1706: deck.deck }, battlefield: { 0: ['Test Hydra'] }, hands: { 0: [land] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const play = (land: string) => {
+    const s = table(land);
+    const next = drain(passBoth(apply(s, { type: 'auto:playLand', by: 0, card: find(s, 0, 'hand', land) } as Action)), 20);
+    return next.instances[find(next, 0, 'battlefield', 'Test Hydra')]!.counters['+1/+1'] ?? 0;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(HYDRA as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a Forest: two counters; a Mountain: one', () => {
+    expect(play('Forest')).toBe(2);
+    expect(play('Mountain')).toBe(1);
+  });
+});
+
+describe('Opus: "if five or more mana was spent to cast that spell" (D1707)', () => {
+  const TACKLE = { name: 'Test Tackle', type_line: 'Creature — Human', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', power: '1', toughness: '1', oracle_text: 'Opus — Whenever you cast an instant or sorcery spell, put a +1/+1 counter on this creature. If five or more mana was spent to cast that spell, put two +1/+1 counters on this creature instead.' };
+  const SMALL = { name: 'Test Small', type_line: 'Instant', mana_cost: '{R}', cmc: 1, colors: ['R'], layout: 'normal', oracle_text: 'You gain 1 life.' };
+  const BIG = { name: 'Test Big', type_line: 'Instant', mana_cost: '{4}{R}', cmc: 5, colors: ['R'], layout: 'normal', oracle_text: 'You gain 1 life.' };
+  const ROWS = [TACKLE, SMALL, BIG];
+  const deck = customDeck({ id: 'd1707', name: 'Opus', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  const counters = (spell: string) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1707', 1: 'd1707' }, deckSpecs: { d1707: deck.deck }, battlefield: { 0: ['Test Tackle', 'Mountain', 'Mountain', 'Mountain', 'Mountain', 'Mountain'] }, hands: { 0: [spell] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell) } as Action)), 20);
+    return s.instances[find(s, 0, 'battlefield', 'Test Tackle')]!.counters['+1/+1'] ?? 0;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(TACKLE as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('one mana: one counter; five: two', () => {
+    expect(counters('Test Small')).toBe(1);
+    expect(counters('Test Big')).toBe(2);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
