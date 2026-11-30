@@ -57693,3 +57693,185 @@ Three interactions of this stretch's readings, each played out. All held; no eng
 The scripts, compile, pin, automation, playout and mana tests: 7664 of 7664 pass. Test typecheck clean.
 
 Coverage: 18,712 of 31,901 cards (+17 over D1530's 18,695), 42,514 of 59,871 lines (+18).
+
+## D1536 — an attachment's three predicates in a list, and "is a Demon in addition to its other types"
+
+Auras and Equipment that print three things in one list: "Enchanted creature gets +2/+2, has
+flying, and is a Demon in addition to its other types". Each of the pairs read already ("gets … and
+has …", "gets … and <rider>"); the list of three did not.
+
+**The list.** Read as "gets … and has …" and the last predicate on its own, each by the same reader,
+and joined. If either half does not read, nothing is read. The keywords of both halves are merged;
+no readable last predicate brings keywords today, so that merge is a guard (a fault in it was not
+caught, below).
+
+**The creature type.** "Is a Demon in addition to its other types" is new on its own: a creature
+type added in layer 4 (CR 613.1d), and "legendary" with it ("is a legendary Soldier"). Only words
+that are creature types: "a white Angel in addition to its other colors and types" stays unread.
+
+**Goaded after a list.** "Gets +1/+1, has deathtouch, and is goaded" reads its head as the size and
+the keyword, then the goad (D736).
+
+**Not read:** "can't attack you or planeswalkers you control" as the last predicate (no reader for
+it alone), a colour in the added type, and "has haste, can't attack you …, and …", a list of four.
+
+Read whole now: Angelic Destiny, Arachnoform, Call to Serve, Dub, Infectious Bloodlust, Inner
+Demon, Iona's Blessing, Monk's Fist, Raven Wings, Rope, Spider-Suit, Tall as a Beanstalk, Warrior's
+Sword. Compared before and after on the 25 legal cards that print the three-part list and the 289
+that print "in addition to its other types" or "is goaded": 13 gained, none lost.
+
+**Tests.** 5 engine tests, each an Aura cast on a 2/2 Bear:
+- The fixtures read whole.
+- The size, the keyword and the creature type: a 4/4 flying Bear Demon.
+- Two keywords before the last, and "legendary" with the type.
+- A rider last: an extra block (D1534); "attacks each combat if able" with haste.
+- Goaded after a list: the size, deathtouch, and it must attack.
+
+**Faults injected by hand:** 5; 4 caught, each restored from a snapshot.
+- "Legendary" dropped.
+- The type not added (2 tests).
+- The first half dropped from the join (2 tests).
+- Goaded's head read without the list (2 tests).
+- Not caught: the keyword merge dropped. No readable last predicate has keywords of its own, so
+  the spread already keeps the first half's. Stated.
+
+The scripts, compile, pin, automation, playout and mana tests: 7685 of 7685 pass. Test typecheck clean.
+
+Coverage: measured once for D1536 to D1540, one commit, under the D1540 entry.
+
+## D1537 — "Can't attack you or planeswalkers you control"
+
+The Vow cycle (Vow of Duty, Flight, Lightning, Malice, Torment, Wildness): an Aura a player puts on
+somebody else's creature, which grows it and keeps it off them. And the table-wide form, "Creatures
+with flying can't attack you or planeswalkers you control" (Sandwurm Convergence), "Inklings can't
+…".
+
+**The rule.** `ContinuousEffect.cantAttackController`: the creature can't attack the effect's
+controller, nor their planeswalkers. The seats are collected on the creature as
+`Characteristics.cantAttackSeats`, as goad's are (`goadedBy`), and `attackAimIssue` refuses an
+attack aimed at one. An attack on a planeswalker is aimed at its controller's seat, so the one check
+covers both. The creature may still attack anybody else, so in a pod it is free to go elsewhere.
+The bot asks the same question when it plans an attack.
+
+The Vows' three-part list reads through D1536.
+
+**Not read:** "As long as ~ is untapped, creatures can't attack you …" (Archangel of Tithes),
+"until your next turn, creatures can't attack you …" (Forbidding Spirit, Sivitri), Assault Suit's
+four-part list, and the filters on a counter or on an Aura you control.
+
+Read whole now: Sandwurm Convergence and the six Vows. Compared before and after on the 25 legal
+cards that print "can't attack you or planeswalkers you control": 7 gained, none lost.
+
+**Tests.** 4 engine tests:
+- The fixtures read whole.
+- The Vow on the opponent's Bear: a 4/4, and its attack at me is refused.
+- In a pod: refused at me, allowed at the third player.
+- Creatures with flying, and only those: the Bird is refused, the Bear is not.
+
+**Faults injected by hand:** 5, all caught, each restored from a snapshot.
+- The aim check removed (3 tests).
+- The wrong seat recorded (3 tests).
+- The Aura's rider granting nothing (2 tests).
+- The flying filter dropped.
+- The pump not carrying the field (3 tests).
+
+The scripts, compile, pin, automation, playout and mana tests: 7685 of 7685 pass. Test typecheck clean.
+
+Coverage: measured once for D1536 to D1540, one commit, under the D1540 entry.
+
+## D1538 — Cloudstone Curio: "a nonartifact permanent enters", and "shares a permanent type with it"
+
+A staple of the third list, and a combo piece. Two readings:
+- **The trigger:** "Whenever a nonartifact permanent you control enters" (and "a nonland /
+  noncreature / nonenchantment permanent"). `notType` on the enters event, asked of the live type
+  line the event carries. A missing type line refuses.
+- **The effect:** "you may return another permanent you control that shares a permanent type with
+  it to its owner's hand". "It" is the permanent that entered; a candidate must have one of its
+  permanent types (CR 110.4). With this phrase "another" means other than that permanent, not
+  other than the Curio: by the card's ruling, the permanent that caused the trigger can't be the one
+  returned.
+
+With one legal choice left the engine picks it, as every chosen bounce does.
+
+Read whole now: Cloudstone Curio. Compared before and after on the 9 legal cards that print a
+"non… permanent you control enters" trigger or "shares a … type with it": 1 gained, none lost.
+
+**Tests.** 4 engine tests, with the Curio, two Walls and an artifact on the battlefield:
+- The fixtures read whole.
+- A creature enters: a Wall may go back, the artifact may not.
+- The creature that entered is not offered.
+- An artifact enters: nothing triggers.
+
+**Faults injected by hand:** 3, all caught, each restored from a snapshot.
+- The "nonartifact" filter dropped.
+- Any permanent shares a type.
+- "Another" read as other than the Curio.
+
+The scripts, compile, pin, automation, playout and mana tests: 7685 of 7685 pass. Test typecheck clean.
+
+Coverage: measured once for D1536 to D1540, one commit, under the D1540 entry.
+
+## D1539 — "Whenever ~ becomes blocked, defending player …", and afflict once
+
+**Found and fixed: afflict could lose its life twice.** Afflict N (D905) listened to the per-blocker
+event, `becomes-blocked`, which is raised once for each creature blocking. "Whenever this creature
+becomes blocked" triggers once however many block it (CR 702.130a, CR 509.3c), so a creature with
+afflict 2 blocked by two creatures made the defending player lose 4. It now listens to the batched
+event, `blocked-creature` (D482), which the plain "becomes blocked" line already read as.
+
+**The reading.** "Whenever ~ becomes blocked, defending player discards a card" (Alley Grifters,
+Slate Street Ruffian, Corrupt Official's "at random"), "… mills three cards" (Flint Golem), "…
+loses 4 life" (Vedalken Ghoul). The block events now carry the attack's `attacked`, as the attack
+events do, so "defending player" is read the way D963 reads it after an attack, and the question
+goes to that player.
+
+**Not read:** "that creature's controller" after "becomes blocked by a creature" (Gloom Sower,
+Nessian Boar, Vicious Battlerager), and Robber Fly's "discards all the cards in their hand, then
+draws that many cards".
+
+Read whole now: Alley Grifters, Corrupt Official, Flint Golem, Slate Street Ruffian, Vedalken
+Ghoul. Compared before and after on the 240 legal cards that print "becomes blocked" or afflict: 5
+gained, none lost.
+
+**Tests.** 4 engine tests, the attack at seat 1 and its block:
+- The fixtures read whole.
+- Blocked: the defending player discards a card.
+- Blocked by two: still one discard; and the Golem mills three.
+- Afflict 2 blocked by two Walls: the defending player loses 2, not 4.
+
+**Faults injected by hand:** 4, all caught, each restored from a snapshot.
+- Afflict back on the per-blocker event.
+- The block events not read as attack events (3 tests).
+- The stack object not told the attack (2 tests).
+- The batched event raised without the attack (2 tests).
+
+The per-blocker event carries the attack too. No card read here reads it there; the line "becomes
+blocked by a creature, defending player …" is not printed.
+
+The scripts, compile, pin, automation, playout and mana tests: 7685 of 7685 pass. Test typecheck clean.
+
+Coverage: measured once for D1536 to D1540, one commit, under the D1540 entry.
+
+## D1540 — rulings across D1536 to D1539, and goad beside a Vow
+
+Three interactions of this stretch's readings, each played out.
+
+**Found and fixed: goad and "can't attack you" together** (CR 508.1d). In a pod, seat 1's Bear goaded
+by seat 0 and wearing seat 2's Vow could attack nobody: goad refused seat 0, because seat 2 was
+"somebody else", and the Vow refused seat 2. A requirement is obeyed only as far as the
+restrictions allow, so the Bear may attack the goader. Goad's check for somebody else now counts
+only players the creature may legally attack.
+
+And two that held:
+- **An artifact creature is an artifact:** under Cloudstone Curio ("a nonartifact permanent")
+  nothing triggers.
+- **The Aura destroyed** (CR 613): the creature is no longer a Demon, and its size and flying go
+  with it.
+
+**Tests.** 4 engine tests: the fixtures read whole, and one for each.
+
+**A fault injected by hand,** caught and restored: goad's check counting the barred player again.
+
+The scripts, compile, pin, automation, playout and mana tests: 7685 of 7685 pass. Test typecheck clean.
+
+Coverage: 18,738 of 31,901 cards (+26 over D1535's 18,712), 42,548 of 59,871 lines (+34).
