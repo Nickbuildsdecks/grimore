@@ -2051,6 +2051,12 @@ export interface CardsDecisionSpec {
    */
   readonly distinctNames?: true;
   /**
+   * One card **for each card type** (D1549, Atraxa, Grand Unifier): the cards chosen can each be
+   * given a different card type it has, so an artifact creature stands for either. Checked when the
+   * answer is given, as a matching of cards to types.
+   */
+  readonly distinctTypes?: true;
+  /**
    * The cards chosen must have a **total mana value** of at most this (D1352): Protean Hulk's "any
    * number of creature cards with total mana value 6 or less". Checked as the answer is given.
    */

@@ -15,7 +15,7 @@
  */
 import type { CardScript } from './scriptTypes.js';
 import {
-  allAbilitiesLost, characteristicsOf, THE_RING, countersAfterReplacement, countersPrevented, playerCountersPrevented, effectReaches, type CreatureKindWord, hasType, parseTypeLine, playerProtected, printedColors, protectedFrom, tokenMultiplier, treasureBonus, registerCounterMarkers, type ContinuousEffect,
+  allAbilitiesLost, characteristicsOf, THE_RING, countersAfterReplacement, countersByPlayer, countersPrevented, playerCountersPrevented, effectReaches, type CreatureKindWord, hasType, parseTypeLine, playerProtected, printedColors, protectedFrom, tokenMultiplier, treasureBonus, registerCounterMarkers, type ContinuousEffect,
   type EffectDuration, type Keyword,
 } from './characteristics.js';
 import { defKeyFor, facesOf, zoneKey, type CardDef, type CardInstance } from './cards.js';
@@ -883,7 +883,9 @@ export function givePoison(state: GameState, seat: SeatIndex, amount: number): G
   const player = state.seats[seat];
   if (player === undefined) return state;
   if (amount > 0 && playerCountersPrevented(state, seat, 'poison')) return state;
-  return replaceSeat(state, seat, { poison: clampValue(player.poison + amount) });
+  // Vorinclex (D1548): counters put on a player too.
+  const given = amount > 0 ? countersByPlayer(state, amount) : amount;
+  return replaceSeat(state, seat, { poison: clampValue(player.poison + given) });
 }
 
 export function gainLife(state: GameState, seat: SeatIndex, gained0: number): GameState {
@@ -970,7 +972,7 @@ export function addEnergy(state: GameState, seat: SeatIndex, amount: number): Ga
   if (amount > 0 && playerCountersPrevented(state, seat, ENERGY)) return state;
   const s = state.seats[seat];
   if (s === undefined) return state;
-  const next = Math.max(0, clampValue((s.counters[ENERGY] ?? 0) + amount));
+  const next = Math.max(0, clampValue((s.counters[ENERGY] ?? 0) + (amount > 0 ? countersByPlayer(state, amount) : amount)));
   const counters: Record<string, number> = { ...s.counters };
   if (next === 0) delete counters[ENERGY];
   else counters[ENERGY] = next;
@@ -986,7 +988,7 @@ export function addSeatCounters(state: GameState, seat: SeatIndex, kind: string,
   if (amount > 0 && playerCountersPrevented(state, seat, kind)) return state;
   const s = state.seats[seat];
   if (s === undefined) return state;
-  const next = Math.max(0, clampValue((s.counters[kind] ?? 0) + amount));
+  const next = Math.max(0, clampValue((s.counters[kind] ?? 0) + (amount > 0 ? countersByPlayer(state, amount) : amount)));
   const counters: Record<string, number> = { ...s.counters };
   if (next === 0) delete counters[kind];
   else counters[kind] = next;
@@ -1967,6 +1969,25 @@ export function returnSpellToHand(state: GameState, id: string): GameState {
   if (inst === undefined) return next;
   const exiled = object.flashback === true || object.yardExile === true;
   return relocate(next, inst, exiled ? 'exile' : 'hand', inst.owner, 'bottom');
+}
+
+/**
+ * "Its owner puts it on the top or bottom of their library" (D1546, Subtlety): a spell leaves the
+ * stack for its owner's library, on top or at the bottom. Not a counter, as `returnSpellToHand`
+ * is not: "can't be countered" does not stop it, and nothing that watches for a counter sees one.
+ * A copy has no card and simply ceases to exist; a spell that would be exiled as it leaves
+ * (flashback) is exiled instead (CR 702.34a).
+ */
+export function putSpellIntoLibrary(state: GameState, id: string, where: 'top' | 'bottom'): GameState {
+  const object = state.stackObjects[id];
+  if (object === undefined || object.kind !== 'spell') return state;
+  const objects = { ...state.stackObjects };
+  delete objects[id];
+  const next: GameState = { ...state, stackObjects: objects, stackOrder: state.stackOrder.filter((o) => o !== id) };
+  const inst = next.instances[id];
+  if (inst === undefined) return next;
+  if (object.flashback === true || object.yardExile === true) return relocate(next, inst, 'exile', inst.owner, 'bottom');
+  return relocate(next, inst, 'library', inst.owner, where);
 }
 
 /**

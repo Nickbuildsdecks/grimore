@@ -1854,6 +1854,8 @@ export interface AutomationState {
     readonly max: number;
     /** The cards chosen must have different names (D1340). See `CardsDecisionSpec.distinctNames`. */
     readonly distinctNames?: true;
+    /** One card for each card type (D1549). See `CardsDecisionSpec.distinctTypes`. */
+    readonly distinctTypes?: true;
     /** The cards chosen must total this mana value or less (D1352). See `CardsDecisionSpec.totalManaValueAtMost`. */
     readonly totalManaValueAtMost?: number;
     /**
@@ -1961,7 +1963,9 @@ export type DecisionZone =
   // A damage source (D1326, "a source of your choice"): every battlefield, then the spells on the stack.
   | 'source'
   // The cards a resolution has revealed to the table (D728, `AutomationState.revealed`).
-  | 'revealed';
+  | 'revealed'
+  // Every player's exile, in seat order (D1547): Dauthi Voidwalker's "choose an exiled card an opponent owns".
+  | 'any-exile';
 
 /** One answered decision, in the order the card asked. */
 export interface DecisionAnswer {

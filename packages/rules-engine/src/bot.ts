@@ -294,7 +294,8 @@ function decideCards(
       .sort((a, b) => creatureValue(state, b) - creatureValue(state, a))
       .slice(0, Math.max(ask.min, Math.min(1, ask.max)));
   }
-  const gaining = ask.from === 'library' || ask.from === 'graveyard';
+  // An exiled card to play (D1547) is a gain too: the best one.
+  const gaining = ask.from === 'library' || ask.from === 'graveyard' || ask.from === 'any-exile';
   const ranked = [...ask.candidates].sort((a, b) => cardWorth(state, b) - cardWorth(state, a));
   const take = gaining ? ask.max : ask.min;
   const order = gaining ? ranked : ranked.reverse();

@@ -61590,6 +61590,281 @@ describe('rulings across D1541 to D1544', () => {
   });
 });
 
+describe('Subtlety: "its owner puts it on the top or bottom of their library" (D1546)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: text, ...extra });
+  const SUBTLETY = row('Test Subtlety', 'Creature — Elemental Incarnation', 'Flash\nFlying\nWhen Test Subtlety enters, choose up to one target creature spell or planeswalker spell. Its owner puts it on the top or bottom of their library.', { power: '3', toughness: '3' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const BOLT = row('Test Bolt', 'Instant', 'Test Bolt deals 3 damage to any target.', { colors: ['R'] });
+  const ROWS = [SUBTLETY, BEAR, BOLT];
+  const deck = customDeck({ id: 'd1546', name: 'Subtlety', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 51 }], data: ROWS as never[] });
+  /** Seat 1 casts `spell`; seat 0 answers with Subtlety, aimed at it; the trigger goes on the stack. */
+  const answered = (spell: string, targets: Target[] = []) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1546', 1: 'd1546' }, deckSpecs: { d1546: deck.deck }, hands: { 0: ['Test Subtlety'], 1: [spell] },
+      battlefield: { 0: [], 1: [] }, turn: 3, firstSeat: 1,
+    }), 'precombat-main');
+    s = apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', spell), ...(targets.length === 0 ? {} : { targets }) } as Action);
+    const cast = s.stackOrder[0]!;
+    s = apply(s, { type: 'auto:pass', by: 1 } as Action);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Subtlety') } as Action);
+    s = drain(passBoth(s), 20);
+    if (s.pendingChoice !== null) s = drain(apply(s, { type: 'auto:choose', by: 0, targets: [{ kind: 'card', id: cast }] } as Action), 20);
+    return { s, cast };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the creature spell leaves the stack for its owner\'s library, on top, as its owner chose', () => {
+    let { s, cast } = answered('Test Bear');
+    for (let i = 0; i < 4 && s.pendingDecision === null && s.stackOrder.length > 1; i++) s = drain(passBoth(s), 20);
+    expect(s.pendingDecision?.seat).toBe(1);
+    s = drain(apply(s, { type: 'auto:decide', by: 1, cards: [], option: 'Top of the library' } as Action), 20);
+    expect(s.instances[cast]!.zone).toBe('library');
+    expect(ids(s, 1, 'library')[0]).toBe(cast);
+    expect(s.stackOrder).not.toContain(cast);
+  });
+
+  it('or the bottom', () => {
+    let { s, cast } = answered('Test Bear');
+    for (let i = 0; i < 4 && s.pendingDecision === null && s.stackOrder.length > 1; i++) s = drain(passBoth(s), 20);
+    s = drain(apply(s, { type: 'auto:decide', by: 1, cards: [], option: 'Bottom of the library' } as Action), 20);
+    const library = ids(s, 1, 'library');
+    expect(library[library.length - 1]).toBe(cast);
+  });
+
+  it('an instant is not a creature or planeswalker spell: it resolves', () => {
+    let { s } = answered('Test Bolt', [{ kind: 'player', seat: 0 }]);
+    for (let i = 0; i < 6 && (s.stackOrder.length > 0 || s.pendingDecision !== null); i++) {
+      s = s.pendingDecision !== null ? drain(apply(s, { type: 'auto:decide', by: s.pendingDecision.seat, cards: [] } as Action), 20) : drain(passBoth(s), 20);
+    }
+    expect(s.seats[0]!.life).toBe(17);
+  });
+});
+
+describe('Dauthi Voidwalker: "instead exile it with a void counter on it", and playing one (D1547)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: text, ...extra });
+  const DAUTHI = row('Test Dauthi', 'Creature — Shade', "Shadow\nIf a card would be put into an opponent's graveyard from anywhere, instead exile it with a void counter on it.\n{T}, Sacrifice Test Dauthi: Choose an exiled card an opponent owns with a void counter on it. You may play it this turn without paying its mana cost.", { power: '3', toughness: '2' });
+  const BOLT = row('Test Bolt', 'Instant', 'Test Bolt deals 3 damage to any target.', { colors: ['R'], mana_cost: '{R}', cmc: 1 });
+  const ROWS = [DAUTHI, BOLT];
+  const deck = customDeck({ id: 'd1547', name: 'Void', entries: [{ name: 'Test Dauthi', count: 3 }, { name: 'Test Bolt', count: 3 }, { name: 'Mountain', count: 54 }], data: ROWS as never[] });
+  /** The opponent's Bolt at me, resolved, on their turn; then my turn. */
+  const boltExiled = () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1547', 1: 'd1547' }, deckSpecs: { d1547: deck.deck }, hands: { 1: ['Test Bolt'] },
+      battlefield: { 0: ['Test Dauthi'], 1: ['Mountain'] }, turn: 3, firstSeat: 1,
+    }), 'precombat-main');
+    const bolt = find(s, 1, 'hand', 'Test Bolt');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 1, card: bolt, targets: [{ kind: 'player', seat: 0 }] } as Action)), 20);
+    return { s, bolt };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it("the opponent's resolved spell is exiled with a void counter, not put into their graveyard", () => {
+    const { s, bolt } = boltExiled();
+    expect(s.instances[bolt]!.zone).toBe('exile');
+    expect(s.instances[bolt]!.counters['void']).toBe(1);
+  });
+
+  it('sacrificed: the exiled Bolt is chosen, and cast for nothing at its owner', () => {
+    let { s, bolt } = boltExiled();
+    s = advanceTo(nextTurn(s), 'precombat-main');
+    expect(s.activeSeat).toBe(0);
+    const dauthi = find(s, 0, 'battlefield', 'Test Dauthi');
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: dauthi, abilityIndex: 0 } as Action)), 20);
+    if (s.pendingDecision !== null) s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [bolt] } as Action), 20);
+    expect(s.instances[bolt]!.playFromExile).toMatchObject({ by: 0, free: true });
+    const life = s.seats[1]!.life;
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: bolt, targets: [{ kind: 'player', seat: 1 }] } as Action)), 20);
+    expect(s.seats[1]!.life).toBe(life - 3);
+  });
+
+  it('an exiled card without a void counter is not offered', () => {
+    let { s, bolt } = boltExiled();
+    s = { ...s, instances: { ...s.instances, [bolt]: { ...s.instances[bolt]!, counters: {} } } };
+    s = advanceTo(nextTurn(s), 'precombat-main');
+    const dauthi = find(s, 0, 'battlefield', 'Test Dauthi');
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: dauthi, abilityIndex: 0 } as Action)), 20);
+    if (s.pendingDecision !== null) expect(refusal(s, { type: 'auto:decide', by: 0, cards: [bolt] } as Action)).not.toBeNull();
+    expect(s.instances[bolt]!.playFromExile).toBeUndefined();
+  });
+
+  it('my own card is not an opponent\'s: it goes to my graveyard', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1547', 1: 'd1547' }, deckSpecs: { d1547: deck.deck }, hands: { 0: ['Test Bolt'] },
+      battlefield: { 0: ['Test Dauthi', 'Mountain'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const bolt = find(s, 0, 'hand', 'Test Bolt');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: bolt, targets: [{ kind: 'player', seat: 1 }] } as Action)), 20);
+    expect(s.instances[bolt]!.zone).toBe('graveyard');
+  });
+});
+
+describe('Vorinclex: counters doubled when you put them, halved when an opponent does (D1548)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: text, ...extra });
+  const VORINCLEX = row('Test Vorinclex', 'Legendary Creature — Phyrexian Praetor', 'Trample, haste\nIf you would put one or more counters on a permanent or player, put twice that many of each of those kinds of counters on that permanent or player instead.\nIf an opponent would put one or more counters on a permanent or player, they put half that many of each of those kinds of counters on that permanent or player instead, rounded down.', { power: '6', toughness: '6' });
+  const GROW = row('Test Grow', 'Instant', 'Put two +1/+1 counters on target creature.');
+  const SPARK = row('Test Spark', 'Sorcery', 'You get {E}{E} (two energy counters).', { colors: ['R'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [VORINCLEX, GROW, SPARK, BEAR];
+  const deck = customDeck({ id: 'd1548', name: 'Vorinclex', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  const table = (seat: 0 | 1, hand: string[]) => advanceTo(arena({
+    decks: { 0: 'd1548', 1: 'd1548' }, deckSpecs: { d1548: deck.deck }, hands: { [seat]: hand },
+    battlefield: { 0: ['Test Vorinclex', 'Test Bear'], 1: ['Test Bear'] }, turn: 3, firstSeat: seat,
+  }), 'precombat-main');
+  const grow = (seat: 0 | 1) => {
+    const s = table(seat, ['Test Grow']);
+    const bear = find(s, seat, 'battlefield', 'Test Bear');
+    const after = drain(passBoth(apply(s, { type: 'auto:cast', by: seat, card: find(s, seat, 'hand', 'Test Grow'), targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    return after.instances[bear]!.counters['+1/+1'] ?? 0;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('my two counters are four', () => {
+    expect(grow(0)).toBe(4);
+  });
+
+  it("the opponent's two are one", () => {
+    expect(grow(1)).toBe(1);
+  });
+
+  it('on a player too: my two energy are four', () => {
+    const s = table(0, ['Test Spark']);
+    const after = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Spark') } as Action)), 20);
+    expect(after.seats[0]!.counters['energy']).toBe(4);
+  });
+});
+
+describe('Atraxa: "for each card type, you may put a card of that type … into your hand" (D1549)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: text, ...extra });
+  const ATRAXA = row('Test Atraxa', 'Legendary Creature — Phyrexian Angel', 'Flying\nWhen Test Atraxa enters, reveal the top ten cards of your library. For each card type, you may put a card of that type from among the revealed cards into your hand. Put the rest on the bottom of your library in a random order.', { power: '7', toughness: '7' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const GOLEM = row('Test Golem', 'Artifact Creature — Golem', '', { colors: [], power: '3', toughness: '3' });
+  const RELIC = row('Test Relic', 'Artifact', '', { colors: [] });
+  const BOLT = row('Test Bolt', 'Instant', 'Test Bolt deals 3 damage to any target.', { colors: ['R'] });
+  const ROWS = [ATRAXA, BEAR, GOLEM, RELIC, BOLT];
+  const deck = customDeck({ id: 'd1549', name: 'Atraxa', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 45 }], data: ROWS as never[] });
+  const TOP = ['Test Bear', 'Test Bear', 'Test Golem', 'Test Relic', 'Test Bolt', 'Forest', 'Forest', 'Forest', 'Forest', 'Forest'];
+  const asked = () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1549', 1: 'd1549' }, deckSpecs: { d1549: deck.deck }, hands: { 0: ['Test Atraxa'] },
+      battlefield: { 0: [], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const key = zoneKey(0 as SeatIndex, 'library');
+    const library = [...(s.zones[key] ?? [])];
+    const picked: string[] = [];
+    for (const name of TOP) {
+      const at = library.findIndex((id) => nameOf(s, id) === name && !picked.includes(id));
+      picked.push(library.splice(at, 1)[0]!);
+    }
+    s = { ...s, zones: { ...s.zones, [key]: [...picked, ...library] } };
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Atraxa') } as Action)), 20);
+    for (let i = 0; i < 4 && s.pendingDecision === null && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    return { s, top: picked };
+  };
+  const named = (top: readonly string[], s: GameState, name: string) => top.filter((id) => nameOf(s, id) === name);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('one of each type: a creature, the artifact creature as the artifact, an instant and a land', () => {
+    const { s, top } = asked();
+    expect(s.pendingDecision).not.toBeNull();
+    const pick = [named(top, s, 'Test Bear')[0]!, named(top, s, 'Test Golem')[0]!, named(top, s, 'Test Bolt')[0]!, named(top, s, 'Forest')[0]!];
+    const after = drain(apply(s, { type: 'auto:decide', by: 0, cards: pick } as Action), 20);
+    expect(pick.map((id) => after.instances[id]!.zone)).toEqual(['hand', 'hand', 'hand', 'hand']);
+    expect(after.instances[named(top, s, 'Test Relic')[0]!]!.zone).toBe('library');
+  });
+
+  it('the artifact creature first and the artifact after: the creature type is found for it', () => {
+    const { s, top } = asked();
+    const pick = [named(top, s, 'Test Golem')[0]!, named(top, s, 'Test Relic')[0]!, named(top, s, 'Test Bolt')[0]!];
+    expect(refusal(s, { type: 'auto:decide', by: 0, cards: pick } as Action)).toBeNull();
+  });
+
+  it('two creatures are refused, and so are a creature, an artifact creature and an artifact', () => {
+    const { s, top } = asked();
+    const bears = named(top, s, 'Test Bear');
+    expect(refusal(s, { type: 'auto:decide', by: 0, cards: bears } as Action)).not.toBeNull();
+    const three = [bears[0]!, named(top, s, 'Test Golem')[0]!, named(top, s, 'Test Relic')[0]!];
+    expect(refusal(s, { type: 'auto:decide', by: 0, cards: three } as Action)).not.toBeNull();
+  });
+
+  it('the rest go to the bottom: none of the ten is on top', () => {
+    const { s, top } = asked();
+    const after = drain(apply(s, { type: 'auto:decide', by: 0, cards: [named(top, s, 'Test Bolt')[0]!] } as Action), 20);
+    const library = ids(after, 0, 'library');
+    expect(top.includes(library[0]!)).toBe(false);
+    expect(library.slice(-9).every((id) => top.includes(id))).toBe(true);
+  });
+});
+
+describe('rulings across D1546 to D1549', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: text, ...extra });
+  const VORINCLEX = row('Test Vorinclex', 'Legendary Creature — Phyrexian Praetor', 'If you would put one or more counters on a permanent or player, put twice that many of each of those kinds of counters on that permanent or player instead.\nIf an opponent would put one or more counters on a permanent or player, they put half that many of each of those kinds of counters on that permanent or player instead, rounded down.', { power: '6', toughness: '6' });
+  const SEASON = row('Test Season', 'Enchantment', 'If an effect would create one or more tokens under your control, it creates twice that many of those tokens instead.\nIf an effect would put one or more counters on a permanent you control, it puts twice that many of those counters on that permanent instead.');
+  const GROW = row('Test Grow', 'Instant', 'Put two +1/+1 counters on target creature.');
+  const DAUTHI = row('Test Dauthi', 'Creature — Shade', "Shadow\nIf a card would be put into an opponent's graveyard from anywhere, instead exile it with a void counter on it.", { colors: ['B'], power: '3', toughness: '2' });
+  const MURDER = row('Test Murder', 'Instant', 'Destroy target creature.', { colors: ['B'] });
+  const SUBTLETY = row('Test Subtlety', 'Creature — Elemental Incarnation', 'Flash\nWhen Test Subtlety enters, choose up to one target creature spell or planeswalker spell. Its owner puts it on the top or bottom of their library.', { colors: ['U'], power: '3', toughness: '3' });
+  const STUBBORN = row('Test Stubborn', 'Creature — Beast', "This spell can't be countered.", { power: '5', toughness: '5' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [VORINCLEX, SEASON, GROW, DAUTHI, MURDER, SUBTLETY, STUBBORN, BEAR];
+  const deck = customDeck({ id: 'd1550', name: 'Rulings', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 44 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Vorinclex and Doubling Season together: my two counters are eight (CR 616.1)', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1550', 1: 'd1550' }, deckSpecs: { d1550: deck.deck }, hands: { 0: ['Test Grow'] },
+      battlefield: { 0: ['Test Vorinclex', 'Test Season', 'Test Bear'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Grow'), targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    expect(s.instances[bear]!.counters['+1/+1']).toBe(8);
+  });
+
+  it("Dauthi: the opponent's creature that dies is exiled with a void counter, not put into a graveyard", () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1550', 1: 'd1550' }, deckSpecs: { d1550: deck.deck }, hands: { 0: ['Test Murder'] },
+      battlefield: { 0: ['Test Dauthi'], 1: ['Test Bear'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Murder'), targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    expect([s.instances[bear]!.zone, s.instances[bear]!.counters['void']]).toEqual(['exile', 1]);
+  });
+
+  it('Subtlety on a creature spell that "can\'t be countered": it still goes to the library, as it is not countered', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1550', 1: 'd1550' }, deckSpecs: { d1550: deck.deck }, hands: { 0: ['Test Subtlety'], 1: ['Test Stubborn'] },
+      battlefield: { 0: [], 1: [] }, turn: 3, firstSeat: 1,
+    }), 'precombat-main');
+    s = apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Stubborn') } as Action);
+    const spell = s.stackOrder[0]!;
+    s = apply(s, { type: 'auto:pass', by: 1 } as Action);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Subtlety') } as Action)), 20);
+    if (s.pendingChoice !== null) s = drain(apply(s, { type: 'auto:choose', by: 0, targets: [{ kind: 'card', id: spell }] } as Action), 20);
+    for (let i = 0; i < 4 && s.pendingDecision === null && s.stackOrder.length > 1; i++) s = drain(passBoth(s), 20);
+    s = drain(apply(s, { type: 'auto:decide', by: 1, cards: [], option: 'Top of the library' } as Action), 20);
+    expect(s.instances[spell]!.zone).toBe('library');
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

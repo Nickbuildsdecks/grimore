@@ -3370,6 +3370,31 @@ function declareAttackers(state: GameState, action: AutoAttackAction): Outcome {
   };
 }
 
+
+/**
+ * Whether these cards can each be given a different card type that it has (D1549): Atraxa's "for
+ * each card type, … a card of that type". A small bipartite matching, cards to types, by augmenting
+ * paths; an artifact creature stands for either of its types.
+ */
+function typesMatchEach(state: GameState, cards: readonly string[]): boolean {
+  const TYPES = ['artifact', 'battle', 'creature', 'enchantment', 'instant', 'kindred', 'land', 'planeswalker', 'sorcery'];
+  const typesOf = cards.map((id) => {
+    const line = parseTypeLine(state.cardDefs[state.instances[id]?.defKey ?? '']?.typeLine);
+    return TYPES.filter((t) => hasType(line, t));
+  });
+  const holder = new Map<string, number>();
+  const place = (card: number, seen: Set<string>): boolean => {
+    for (const type of typesOf[card]!) {
+      if (seen.has(type)) continue;
+      seen.add(type);
+      const other = holder.get(type);
+      if (other === undefined || place(other, seen)) { holder.set(type, card); return true; }
+    }
+    return false;
+  };
+  return typesOf.every((_types, card) => place(card, new Set()));
+}
+
 /**
  * What an attack is aimed at, as the block events carry it (D1539): "Whenever ~ becomes blocked,
  * defending player discards a card" reads the seat off it, as an attack trigger reads its own.
@@ -4097,6 +4122,10 @@ function decide(
   if (pending.distinctNames === true) {
     const names = chosen.map((id) => state.cardDefs[requireInstance(state, id).defKey]?.name ?? id);
     if (new Set(names).size !== names.length) throw new EngineError('RULE_NOT_APPLICABLE', 'the cards chosen must have different names');
+  }
+  // "For each card type, … a card of that type" (D1549): each card given a type of its own, a matching.
+  if (pending.distinctTypes === true && !typesMatchEach(state, chosen)) {
+    throw new EngineError('RULE_NOT_APPLICABLE', 'each card chosen must stand for a different card type');
   }
   // "With total mana value 6 or less" (D1352): Protean Hulk's search.
   if (pending.totalManaValueAtMost !== undefined) {

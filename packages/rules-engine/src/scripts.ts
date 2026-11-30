@@ -33,7 +33,7 @@ import {
   SQUADDED,
   addCounters, addToPool, addTokens, grantExtraTurns, battlefield, copyCardInExile, bounceToHand, cardTargets, chosenCard, MARKERS,
   chosenCards,
-  counterSpell, returnSpellToHand, putOnTopOfLibrary, putIntoLibraryFromTop,
+  counterSpell, returnSpellToHand, putSpellIntoLibrary, putOnTopOfLibrary, putIntoLibraryFromTop,
   counterUnlessPaid, createToken, createAttachedToken, earthbend, putAuraOntoBattlefield, putAuraOntoBattlefieldAttached,
   IMPENDED, REGENERATION, dealDamage, destroy, discardAtRandom, draw, sacrifice, drawLater, exileCard, exileTopToPlay, firstCardTarget, stealWhile,
   firstPlayerTarget,
@@ -27990,8 +27990,9 @@ function spellTargetPhrase(printed: string): Omit<TargetSpec, 'description'> | n
     targets you", "… a permanent you control", "… a creature [you control]", read off the spell's own
     targets. Either needs the spell's stack object; a card on the stack has exactly one.
   */
+  // "Target creature spell or planeswalker spell" (D1546, Subtlety) is "target creature or planeswalker spell".
   const full = /^target\s+(?:(.+?)\s+)?spell(?:\s+(you control|an opponent controls|you don't control))?(?:\s+that targets (you|a permanent you control|a creature|a creature you control))?$/i
-    .exec(printed.trim());
+    .exec(printed.trim().replace(/^target ([a-z]+) spell or ([a-z]+) spell\b/i, 'target $1 or $2 spell'));
   if (full === null) return null;
   const whose = full[2]?.toLowerCase();
   const aimed = full[3]?.toLowerCase();
@@ -34512,6 +34513,9 @@ function readEffectCore(
     ?? yardCastGrant(clause)
     ?? nextCastCopy(clause)
     ?? artifactAnimation(clause)
+    ?? spellToLibrary(clause)
+    ?? voidPlay(clause)
+    ?? eachTypeLook(clause)
     // Last, and the docblock on `conjoinedEffect` is about why: a conjunction any reader above
     // understands as one clause must keep that reading.
     ?? conjoinedEffect(clause, name, where)
@@ -34521,6 +34525,84 @@ function readEffectCore(
     ?? anotherPlayersSearch(clause, name, where)
     ?? xAsPaid(clause, name, where)
     ?? null;
+}
+
+/**
+ * "Reveal the top ten cards of your library. For each card type, you may put a card of that type
+ * from among the revealed cards into your hand. Put the rest on the bottom of your library in a
+ * random order." (D1549, Atraxa, Grand Unifier), joined by `clausesOf`. One look at the top cards:
+ * any number picked, so long as each can stand for a different card type (`distinctTypes`), to the
+ * hand and revealed; the rest to the bottom in a random order.
+ */
+function eachTypeLook(clause: string): ReadEffect | null {
+  const read = /^(reveal|look at) the top (\w+) cards of your library and put a card of each card type from among them into your hand and the rest on the bottom of your library in a random order$/i
+    .exec(clause.trim().replace(/\.$/, ''));
+  if (read === null) return null;
+  const n = /^\d+$/.test(read[2]!) ? Number(read[2]) : WORD_NUMBERS[read[2]!.toLowerCase()];
+  if (n === undefined || n <= 0) return null;
+  return {
+    decisions: [{
+      who: 'controller', from: 'library-top', look: n, min: 0, max: n,
+      prompt: 'For each card type, you may put a card of that type into your hand',
+      chosenGoTo: 'hand', restGoTo: 'bottom-random', distinctTypes: true,
+      ...(read[1]!.toLowerCase() === 'reveal' ? { revealPicked: true as const } : {}),
+    }],
+    effect: (c) => c.state,
+    appliesNothing: true,
+  };
+}
+
+/**
+ * "Choose an exiled card an opponent owns with a void counter on it. You may play it this turn
+ * without paying its mana cost." (D1547, Dauthi Voidwalker), joined by `clausesOf`. Not a target:
+ * the card is chosen from every exile (`any-exile`) as the ability resolves, and is told it may be
+ * played by the ability's controller this turn for nothing (`playFromExile`, D1344's `free`).
+ */
+function voidPlay(clause: string): ReadEffect | null {
+  const read = /^you may play an exiled card an opponent owns with an? ([a-z]+) counter on it this turn without paying its mana cost$/i.exec(clause.trim().replace(/\.$/, ''));
+  if (read === null) return null;
+  const counter = read[1]!.toLowerCase();
+  return {
+    decisions: [{
+      who: 'controller', from: 'any-exile', min: 1, max: 1,
+      prompt: `Choose an exiled card an opponent owns with a ${counter} counter on it`,
+      filter: (state: GameState, id: string, chooser: SeatIndex) => {
+        const inst = state.instances[id];
+        return inst !== undefined && inst.zone === 'exile' && inst.owner !== chooser && (inst.counters[counter] ?? 0) > 0;
+      },
+    }],
+    effect: (c) => {
+      const id = chosenCards(c)[0];
+      const inst = id === undefined ? undefined : c.state.instances[id];
+      if (inst === undefined || inst.zone !== 'exile') return c.state;
+      return withInstance(c.state, inst.id, { playFromExile: { by: c.controller, grantedTurn: c.state.turn, through: 'this-turn', free: true } });
+    },
+  };
+}
+
+/**
+ * "Choose up to one target creature spell or planeswalker spell. Its owner puts it on the top or
+ * bottom of their library." (D1546, Subtlety), which `clausesOf` joins into one clause. The spell
+ * leaves the stack, not countered (`putSpellIntoLibrary`), and the owner chooses top or bottom: the
+ * question goes to the spell's controller, who owns it unless control of it changed.
+ */
+function spellToLibrary(clause: string): ReadEffect | null {
+  const read = /^put (up to one )?(target .+? spell) on the top or bottom of its owner's library$/i.exec(clause.trim().replace(/\.$/, ''));
+  if (read === null) return null;
+  const phrase = spellTargetPhrase(read[2]!);
+  if (phrase === null) return null;
+  const spec: TargetSpec = { ...phrase, description: `${read[1] ?? ''}${read[2]!}`, ...(read[1] === undefined ? {} : { optional: true }) } as TargetSpec;
+  const TOP = 'Top of the library';
+  return {
+    targets: [spec],
+    // The spell's controller, and nobody when "up to one" chose none (a referent would fall back to the trigger's subject).
+    decisions: [{ who: 'target-or-its-controller', prompt: 'Put the spell on the top or the bottom of your library?', options: [TOP, 'Bottom of the library'] }],
+    effect: (c) => {
+      const id = firstCardTarget(c);
+      if (id === null || c.state.stackObjects[id]?.kind !== 'spell') return c.state;
+      return putSpellIntoLibrary(c.state, id, chosenOption(c, 0) === TOP ? 'top' : 'bottom');
+    },
+  };
 }
 
 /**
@@ -34928,6 +35010,12 @@ function clausesOf(line: string): readonly string[] {
     */
     .replace(/\b((?:target|each) (?:player|opponent) searches their library for )([^.]+)/gi, (_m, head: string, rest: string) =>
       `${head}${rest.replace(/\bputs\b/gi, 'put').replace(/\bshuffles\b/gi, 'shuffle').replace(/\breveals\b/gi, 'reveal')}`)
+    // Atraxa, Grand Unifier (D1549): the reveal, the picks and the rest are one clause. See `eachTypeLook`.
+    .replace(/\b(reveal|look at) the top (\w+) cards of your library\.\s+For each card type, you may put a card of that type from among the revealed cards into your hand\.\s+Put the rest on the bottom of your library in a random order(?=\.|$)/gi, '$1 the top $2 cards of your library and put a card of each card type from among them into your hand and the rest on the bottom of your library in a random order')
+    // Dauthi Voidwalker (D1547): the exiled card chosen and the permission for it are one clause. See `voidPlay`.
+    .replace(/\bchoose an exiled card an opponent owns with an? ([a-z]+) counter on it\.\s+You may play it this turn without paying its mana cost(?=\.|$)/gi, 'you may play an exiled card an opponent owns with a $1 counter on it this turn without paying its mana cost')
+    // Subtlety (D1546): the target and where its owner puts it are one clause. See `spellToLibrary`.
+    .replace(/\bchoose (up to one )?(target [^.]+? spell)\.\s+Its owner puts it on the top or bottom of their library(?=\.|$)/gi, 'put $1$2 on the top or bottom of its owner\'s library')
     // Doublecast and its kin (D1530): the copy and its retarget are one clause. See `nextCastCopy`.
     .replace(/(when you cast your next instant or sorcery spell(?: with mana value \d+ or less)? this turn, copy (?:that spell|it))\.\s+You may choose new targets for the copy(?=\.|$)/gi, '$1\u0019')
     // Silas Renn and Emry (D1512): "choose target … card in your graveyard. You may cast that card this turn" is one grant.
@@ -45246,7 +45334,8 @@ function lineScriptForWhole(line: string, name: string): Partial<CardScript> | n
     opponent's graveyard, so it is exiled. "Or token" is what makes a token exiled rather than
     dying, and nothing else does — see `replaces[].tokens`.
   */
-  const graveyardExile = /^if (a card(?: or token)?|an instant or sorcery card) would be put into (a|your|an opponent's) graveyard from anywhere, exile (?:it|that card) instead\.?$/i.exec(plain(line).trim());
+  // And "instead exile it with a void counter on it" (D1547, Dauthi Voidwalker): the exile, and the counter on the card exiled.
+  const graveyardExile = /^if (a card(?: or token)?|an instant or sorcery card) would be put into (a|your|an opponent's) graveyard from anywhere, (?:exile (?:it|that card) instead|instead exile it with an? ([a-z]+) counter on it)\.?$/i.exec(plain(line).trim());
   if (graveyardExile !== null) {
     const what = graveyardExile[1]!.toLowerCase();
     const whose = graveyardExile[2]!.toLowerCase();
@@ -45264,7 +45353,11 @@ function lineScriptForWhole(line: string, name: string): Partial<CardScript> | n
           const types = characteristicsOf(ctx.state, card).typeLine.types;
           return types.includes('Instant') || types.includes('Sorcery');
         },
-        instead: (ctx) => exileCard(ctx.state, ctx.subject),
+        instead: (ctx) => {
+          const exiled = exileCard(ctx.state, ctx.subject);
+          const counter = graveyardExile[3]?.toLowerCase();
+          return counter === undefined || exiled.instances[ctx.subject]?.zone !== 'exile' ? exiled : addCounters(exiled, ctx.subject, counter, 1);
+        },
         ...(what.includes('or token') ? { tokens: true } : {}),
       }],
     };

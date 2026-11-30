@@ -408,6 +408,8 @@ export function ArenaBar({ view, mode, dispatch, onAct }: ArenaBarProps) {
                 // D1326: a permanent on any battlefield, or a spell on the stack.
                 : mode.ask.from === "source" ? "tap a permanent, or a spell on the stack"
                 : mode.ask.from === "any-battlefield" ? "tap a permanent on the battlefield"
+                // D1547: an exiled card, in an opponent's exile pile.
+                : mode.ask.from === "any-exile" ? "tap an exiled card"
                   : `tap a card in your ${mode.ask.from ?? "hand"}`}
           </span>
           )}

@@ -533,6 +533,12 @@ type PrintedPart =
       readonly op: 'double' | 'plus-one';
     }
   /**
+   * Vorinclex, Monstrous Raider (D1548): "If you would put one or more counters on a permanent or
+   * player, put twice that many …", and "If an opponent would put …, they put half that many …,
+   * rounded down." Keyed on who puts the counters (`GameState.countersBy`), on any permanent or player.
+   */
+  | { readonly kind: 'counters-by'; readonly who: 'you' | 'opponent'; readonly op: 'double' | 'half' }
+  /**
    * "Creatures you control can't have -1/-1 counters put on them" (Melira), "Creatures your
    * opponents control can't have +1/+1 counters put on them" (Blightbeetle), "~ can't have
    * counters put on it" (Tatterkite), and Solemnity's "Counters can't be put on artifacts,
@@ -970,6 +976,13 @@ export function playerCountersPrevented(state: GameState, seat: SeatIndex, key: 
 /** One printed counter replacement (D652), or null. See the `counter-replacement` part. */
 function counterReplacementLine(line: string, name?: string): PrintedPart | null {
   const text = line.trim().replace(/\.$/, '');
+  // Vorinclex (D1548): see the `counters-by` part.
+  if (/^If you would put one or more counters on a permanent or player, put twice that many of each of those kinds of counters on that permanent or player instead$/i.test(text)) {
+    return { kind: 'counters-by', who: 'you', op: 'double' };
+  }
+  if (/^If an opponent would put one or more counters on a permanent or player, they put half that many of each of those kinds of counters on that permanent or player instead, rounded down$/i.test(text)) {
+    return { kind: 'counters-by', who: 'opponent', op: 'half' };
+  }
   if (/^If an effect would put one or more counters on a permanent you control, it puts twice that many of those counters on that permanent instead$/i.test(text)) {
     return { kind: 'counter-replacement', counter: null, what: ['permanent'], anyone: false, op: 'double' };
   }
@@ -1035,7 +1048,33 @@ export function countersAfterReplacement(
       }
     }
   }
-  return (amount + plus) * times;
+  return countersByPlayer(state, (amount + plus) * times);
+}
+
+/**
+ * Vorinclex's two lines (D1548), on what the other replacements left: doubled for each one whose
+ * controller is putting the counters, halved (rounded down) for each one whose controller's opponent
+ * is. Who puts them is `GameState.countersBy`, set while a resolution runs; with nobody named (a
+ * cost, a turn-based action) nothing changes. On a permanent or a player alike.
+ */
+export function countersByPlayer(state: GameState, amount: number): number {
+  const by = state.countersBy;
+  if (amount <= 0 || by === undefined) return amount;
+  let result = amount;
+  for (const seat of state.seats ?? []) {
+    for (const id of state.zones?.[zoneKey(seat.index, 'battlefield')] ?? []) {
+      const inst = state.instances[id];
+      if (inst === undefined || isFaceDownPermanent(inst) || allAbilitiesLost(state, inst)) continue;
+      const def = state.cardDefs[inst.defKey];
+      for (const part of printedParts(def?.oracleText, def?.name)) {
+        if (part.kind !== 'counters-by') continue;
+        const yours = by === inst.zoneSeat;
+        if (part.who === 'you' && yours) result *= 2;
+        if (part.who === 'opponent' && !yours) result = Math.floor(result / 2);
+      }
+    }
+  }
+  return result;
 }
 
 export function isPrintedAbilityLine(line: string, name?: string): boolean {
