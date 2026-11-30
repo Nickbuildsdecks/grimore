@@ -18,7 +18,7 @@
  * unscripted and resolved by hand rather than approximated.
  */
 import {
-  blockerFilter, cardHasSubtype, characteristicsOf, conditionHolds, devotionTo, hasSubtype, hasType, isCreatureType, isDevoidLine, isKeyword, isPrintedAbilityLine,
+  blockerFilter, cardHasSubtype, characteristicsOf, conditionHolds, devotionTo, hasSubtype, hasType, isCounterMarker, isCreatureType, isDevoidLine, isKeyword, isPrintedAbilityLine,
   isLegendary,
   parseTypeLine, ringBearerOf, ringLevel, THE_RING,
   printedKeywords,
@@ -10359,8 +10359,9 @@ export function classLevelAbility(cost: string, level: number): AbilityDef {
     sorcerySpeed: true,
     description: `${cost}: Level ${level}`,
     activateOnlyIf: (state, source) => (state.instances[source]?.classLevel ?? 1) === level - 1,
+    // And announced (D1712), for "When this Class becomes level N".
     effect: (c) => (c.state.instances[c.source]?.zone === 'battlefield'
-      ? withInstance(c.state, c.source, { classLevel: level })
+      ? { ...withInstance(c.state, c.source, { classLevel: level }), classLevelsGained: [...(c.state.classLevelsGained ?? []), { card: c.source, level }] }
       : c.state),
   };
 }
@@ -21938,6 +21939,11 @@ const TRIGGER_SHAPES: readonly ({
   {
     prologue: (self) => new RegExp(`^When ${self} is turned face up, (.+)$`, 'i'),
     on: [{ kind: 'turned-face-up' }],
+  },
+  // "When this Class becomes level 2" (D1712): its own level, see `classLevelAbility`.
+  {
+    prologue: (self) => new RegExp(`^When (?:this Class|${self}) becomes level (?<level>\\d+), (?<clause>.+)$`, 'i'),
+    from: (m: RegExpExecArray) => [{ kind: 'class-level' as const, level: Number(m.groups!.level) }],
   },
   // A Room's door (D1298): the door is set by the Room's merge in `compileSplit`.
   {
@@ -39346,6 +39352,10 @@ function targetConditionFor(condition: string): ((state: GameState, id: string) 
     return inst === undefined || inst.zone !== 'battlefield' ? null : characteristicsOf(state, inst);
   };
   if (verb === 'has') {
+    // "A counter on it", of any kind (D1711): the engine's own markers are not counters.
+    if (rest === 'a counter on it') {
+      return (state, id) => Object.entries(state.instances[id]?.counters ?? {}).some(([kind, n]) => (n ?? 0) > 0 && !isCounterMarker(kind));
+    }
     const counter = /^an? (\+1\/\+1|-1\/-1|[a-z]+) counter on it$/.exec(rest);
     if (counter !== null) return (state, id) => (state.instances[id]?.counters[counter[1]!] ?? 0) > 0;
     if (isKeyword(rest)) return (state, id) => live(state, id)?.keywords.has(rest as Keyword) ?? false;
@@ -39354,6 +39364,12 @@ function targetConditionFor(condition: string): ((state: GameState, id: string) 
   const colours = rest.split(/ and\/or | or /).map((w) => COLOUR_WORDS[w.trim()]);
   if (colours.length > 0 && colours.every((c) => c !== undefined)) {
     return (state, id) => colours.some((c) => live(state, id)?.colors.includes(c!) ?? false);
+  }
+  // "Legendary" alone and a creature type (D1711): "if it's legendary", "if it's a Vampire".
+  if (rest === 'legendary') return (state, id) => live(state, id)?.typeLine.supertypes.some((t) => t.toLowerCase() === 'legendary') ?? false;
+  const tribe = /^an? ([a-z]+)$/.exec(rest);
+  if (tribe !== null && isCreatureType(tribe[1]!.charAt(0).toUpperCase() + tribe[1]!.slice(1))) {
+    return (state, id) => { const ch = live(state, id); return ch !== null && hasSubtype(ch.typeLine, tribe[1]!); };
   }
   const typed = /^an? (artifact|enchantment|land|legendary) creature$/.exec(rest) ?? /^an? (artifact|enchantment|land|creature|planeswalker)$/.exec(rest);
   if (typed !== null) {
@@ -39423,6 +39439,44 @@ function insteadGroup(clauses: readonly string[], name: string, where: SubjectZo
     ...(yes.immediate === undefined && no.immediate === undefined ? {} : {
       immediate: (c: EffectContext) => { const half = holds(c) ? yes : no; return (half.immediate ?? half.effect)(c); },
     }),
+  };
+}
+
+/**
+ * "A. If <condition about A's target>, B." (D1711): "Target creature gets +2/+2 until end of turn.
+ * If it's a Vampire, it gains first strike until end of turn" (Vampire's Bite's kin), "If it's
+ * legendary, it also gains trample", "If it has a counter on it, it also gains flying and lifelink".
+ * A always; B as well when the condition holds of A's one target as the spell resolves, B's pronoun
+ * read as A's target phrase (D1204's substitution) and "also" dropped. Not "instead", which is
+ * `insteadGroup`'s. Refused when either half asks a question, or B aims anywhere A does not.
+ */
+function alsoGroup(clauses: readonly string[], name: string, where: SubjectZone | null): ReadEffect | null {
+  const trimmed = clauses.map((c) => c.trim().replace(/\.$/, ''));
+  if (trimmed.length !== 2) return null;
+  const second = /^if ([^,]+), (.+)$/i.exec(trimmed[1]!);
+  if (second === null || /\binstead\b/i.test(second[2]!)) return null;
+  const onTarget = targetConditionFor(second[1]!);
+  if (onTarget === null) return null;
+  const printedA = trimmed[0]!;
+  const printedB = second[2]!.replace(/\b(it|that creature) also\b/i, '$1');
+  const aimed = [...printedA.matchAll(/\btarget [a-z' ]*?(?:creature|permanent)(?: you control| an opponent controls| you don't control)?\b/gi)];
+  const pronouns = [...printedB.matchAll(/\b(?:it|that creature)\b/gi)];
+  if (aimed.length !== 1 || pronouns.length !== 1 || /\b(?:its|those|they|them)\b/i.test(printedB)) return null;
+  const at = pronouns[0]!.index;
+  const textB = `${printedB.slice(0, at)}${aimed[0]![0]}${printedB.slice(at + pronouns[0]![0].length)}`;
+  const a = composeEffects([printedA], name, where);
+  const b = composeEffects([textB], name, where);
+  if (a === null || b === null) return null;
+  if ([a, b].some((p) => (p.decisions ?? []).length > 0 || p.reflexive !== undefined || p.beforeDecisions !== undefined || p.immediate !== undefined)) return null;
+  const shape = (p: ReadEffect): string => JSON.stringify(p.targets ?? []);
+  if ((a.targets ?? []).length !== 1 || shape(a) !== shape(b)) return null;
+  return {
+    targets: a.targets,
+    effect: (c) => {
+      const next = a.effect(c);
+      const target = cardTargets(c)[0];
+      return target !== undefined && onTarget(next, target) ? b.effect({ ...c, state: next }) : next;
+    },
   };
 }
 
@@ -39700,6 +39754,9 @@ function composeEffectsAsPrinted(
   // "A. If …, B instead." (D1203): see `insteadGroup`.
   const replaced = insteadGroup(clauses, name, where);
   if (replaced !== null) return replaced;
+  // "A. If it's a Vampire, it (also) gains first strike …" (D1711): see `alsoGroup`.
+  const also = alsoGroup(clauses, name, where);
+  if (also !== null) return also;
   // "You get an experience counter" (D1263): see `addSeatCounters`.
   const experienced = clauses.length === 1 ? /^you get (an?|one|two|three) experience counters?\.?$/i.exec(clauses[0]!.trim()) : null;
   if (experienced !== null) {

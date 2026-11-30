@@ -1041,6 +1041,11 @@ export type TriggerEvent =
    */
   | { readonly kind: 'room-fully-unlocked' }
   /**
+   * "When this Class becomes level 2" (D1712, CR 716.2a): the Class gained that level, its own
+   * permanent only. Raised by `settle` from `GameState.classLevelsGained`.
+   */
+  | { readonly kind: 'class-level'; readonly level?: number }
+  /**
    * "When this creature transforms into ~" — a transforming double-faced card's own trigger
    * (CR 701.28, CR 603.2).
    *

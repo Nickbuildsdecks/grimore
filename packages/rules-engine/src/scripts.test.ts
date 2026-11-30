@@ -8212,6 +8212,9 @@ describe('deck coverage', () => {
       // D1692: Heart of Yavimaya, Lotus Vale, Sheltered Valley and their cousins (seven read whole);
       // driven by "a Forest is sacrificed and the land arrives". No pool deck plays one.
       'script entersBySacrificing',
+      // D1712: "When this Class becomes level N" (Wizard Class, Cleric Class, Warlock Class read whole);
+      // driven by "each level gained fires its own trigger". No pool deck plays one.
+      'trigger class-level',
     ]);
 
     const declared = [
@@ -67545,6 +67548,73 @@ describe('"target creature that player controls" on each opponent\'s upkeep (D17
     s = drain(passBoth(s), 20);
     expect(s.instances[theirs]!.tapped).toBe(true);
     expect(s.instances[mine]!.tapped).toBe(false);
+  });
+});
+
+describe('"A. If it\'s a Vampire, it gains first strike" on the same target (D1711)', () => {
+  const ZEAL = { name: 'Test Zeal', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: "Target creature gets +1/+1 until end of turn. If it's a Vampire, it gains first strike until end of turn." };
+  const BLESS = { name: 'Test Bless', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: 'Target creature gets +1/+1 until end of turn. If it has a counter on it, it also gains flying until end of turn.' };
+  const GOUGE = { name: 'Test Gouge', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: "Target creature gets -1/-1 until end of turn. If it's a Cyclops, destroy it." };
+  const VAMPIRE = { name: 'Test Vampire', type_line: 'Creature — Vampire', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', power: '2', toughness: '2', oracle_text: '' };
+  const CYCLOPS = { name: 'Test Cyclops', type_line: 'Creature — Cyclops', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', power: '5', toughness: '5', oracle_text: '' };
+  const ROWS = [ZEAL, BLESS, GOUGE, VAMPIRE, CYCLOPS];
+  const deck = customDeck({ id: 'd1711', name: 'Also', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Grizzly Bears', count: 4 }, { name: 'Plains', count: 46 }], data: ROWS as never[] });
+  const cast = (spell: string, target: string, counter = false) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1711', 1: 'd1711' }, deckSpecs: { d1711: deck.deck }, hands: { 0: [spell] }, battlefield: { 0: ['Test Vampire', 'Grizzly Bears', 'Test Cyclops'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const id = find(s, 0, 'battlefield', target);
+    if (counter) s = addCounters(s, id, '+1/+1', 1);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'card', id }] } as Action)), 20);
+    return { s, id };
+  };
+  const has = (s: GameState, id: string, k: string) => characteristicsOf(s, s.instances[id]!).keywords.has(k as never);
+
+  it('reads all three whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [ZEAL, BLESS, GOUGE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Vampire gets +1/+1 and first strike; the Bears only +1/+1', () => {
+    const v = cast('Test Zeal', 'Test Vampire');
+    expect([characteristicsOf(v.s, v.s.instances[v.id]!).power, has(v.s, v.id, 'first strike')]).toEqual([3, true]);
+    const b = cast('Test Zeal', 'Grizzly Bears');
+    expect([characteristicsOf(b.s, b.s.instances[b.id]!).power, has(b.s, b.id, 'first strike')]).toEqual([3, false]);
+  });
+
+  it('"if it has a counter on it": flying only with a counter', () => {
+    const yes = cast('Test Bless', 'Grizzly Bears', true);
+    expect(has(yes.s, yes.id, 'flying')).toBe(true);
+    const no = cast('Test Bless', 'Grizzly Bears');
+    expect(has(no.s, no.id, 'flying')).toBe(false);
+  });
+
+  it('"If it\'s a Cyclops, destroy it": the Cyclops dies, the Bears only shrinks', () => {
+    const c = cast('Test Gouge', 'Test Cyclops');
+    expect(ids(c.s, 0, 'graveyard').map((id) => nameOf(c.s, id))).toContain('Test Cyclops');
+    const b = cast('Test Gouge', 'Grizzly Bears');
+    expect(b.s.instances[b.id]!.zone).toBe('battlefield');
+  });
+});
+
+describe('"When this Class becomes level N" (D1712)', () => {
+  const CLASS = { name: 'Test Class', type_line: 'Enchantment — Class', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: '(Gain the next level as a sorcery to add its ability.)\nYou have no maximum hand size.\n{0}: Level 2\nWhen this Class becomes level 2, you gain 2 life.\n{0}: Level 3\nWhen this Class becomes level 3, you gain 5 life.' };
+  const deck = customDeck({ id: 'd1712', name: 'Class', entries: [{ name: 'Test Class', count: 4 }, { name: 'Island', count: 56 }], data: [CLASS] as never[] });
+  const level = (s: GameState, index: number) => drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Class'), abilityIndex: index } as Action)), 20);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(CLASS as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('each level gained fires its own trigger, once, and not the other', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1712', 1: 'd1712' }, deckSpecs: { d1712: deck.deck }, battlefield: { 0: ['Test Class'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    // Level 3 is not offered from level 1 (CR 716.2a).
+    expect(() => level(s, 1)).toThrow();
+    s = level(s, 0);
+    expect(life(s, 0)).toBe(22);
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Class')]!.classLevel).toBe(2);
+    s = level(s, 1);
+    expect(life(s, 0)).toBe(27);
+    expect(s.classLevelsGained ?? []).toEqual([]);
   });
 });
 

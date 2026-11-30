@@ -2290,6 +2290,9 @@ function triggerMatches(
       }
       return isSubject;
     }
+    // "When this Class becomes level 2" (D1712): its own, at that level.
+    case 'class-level':
+      return isSubject && (want as Extract<TriggerEvent, { kind: 'class-level' }>).level === (event as Extract<TriggerEvent, { kind: 'class-level' }>).level;
     // "Whenever you fully unlock a Room" (D1299): yours, which is whoever unlocked it.
     case 'room-fully-unlocked':
       return actorSeat === sourceSeat;
@@ -4952,7 +4955,7 @@ function settle(state: GameState, before: GameState): GameState {
       || next.toGraveyard.length > 0 || (next.exiled ?? []).length > 0
       || (next.damageDealt ?? []).length > 0 || (next.cycled ?? []).length > 0
       || (next.sacrificed ?? []).length > 0 || (next.countersPut ?? []).length > 0
-      || (next.explored ?? []).length > 0
+      || (next.explored ?? []).length > 0 || (next.classLevelsGained ?? []).length > 0
       || (next.leftGraveyard ?? []).length > 0
       /*
         And the two lists drained below that were missing from this guard until D592: a transform
@@ -5016,6 +5019,8 @@ function settle(state: GameState, before: GameState): GameState {
     const cycledNow = next.cycled ?? [];
     // And the counters put on permanents (D633).
     const countered = next.countersPut ?? [];
+    // And the Classes that gained a level (D1712).
+    const levelled = next.classLevelsGained ?? [];
     // And the creatures that explored (D1119).
     const explorers = next.explored ?? [];
     // And the cards that left a graveyard (D634).
@@ -5070,7 +5075,7 @@ function settle(state: GameState, before: GameState): GameState {
       reflexive: [],
       died: [], left: [], entered: [], dealtCombatDamage: [], drew: [], toGraveyard: [], exiled: [],
       copied: [], transformed: [], phased: [], detached: {}, damageDealt: [], cycled: [], sacrificed: [], countersPut: [], leftGraveyard: [],
-      explored: [],
+      explored: [], classLevelsGained: [],
       // Drained here with the rest, and *after* the replacement passes above have read it: a
       // discard is a fact about a move that has already happened, and madness is the one thing
       // that asks about it.
@@ -5379,6 +5384,11 @@ function settle(state: GameState, before: GameState): GameState {
       const inst = next.instances[card] ?? next.vanished[card];
       if (inst === undefined) continue;
       next = raise(next, { kind: 'explores', subjectSeat: inst.zoneSeat }, inst.zoneSeat, card);
+    }
+    for (const { card, level } of levelled) {
+      const inst = next.instances[card];
+      if (inst === undefined || inst.zone !== 'battlefield') continue;
+      next = raise(next, { kind: 'class-level', level }, inst.zoneSeat, card);
     }
     for (const { card, counter, by, amount } of countered) {
       const inst = next.instances[card];

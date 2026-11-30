@@ -880,6 +880,8 @@ export function treasureBonus(state: GameState, seat: SeatIndex): number {
  */
 let COUNTER_MARKERS: ReadonlySet<string> = new Set();
 export function registerCounterMarkers(markers: ReadonlySet<string>): void { COUNTER_MARKERS = markers; }
+/** Whether a counter kind is one of the engine's own markers rather than a counter (D1711). */
+export function isCounterMarker(kind: string): boolean { return COUNTER_MARKERS.has(kind); }
 
 export function tokenMultiplier(state: GameState, seat: SeatIndex): number {
   let times = 1;

@@ -1737,6 +1737,11 @@ export interface AutomationState {
    */
   readonly counteredCreatureThisTurn?: readonly SeatIndex[];
   /**
+   * Classes that gained a level and have not been announced (D1712): written by a Class's "{cost}:
+   * Level N" as it resolves, drained by `settle` into `class-level`. Optional, so an older save loads.
+   */
+  readonly classLevelsGained?: readonly { readonly card: string; readonly level: number }[];
+  /**
    * What entered the battlefield under each seat's control this turn, by kind (D1424): "as long as
    * two or more nonland permanents entered the battlefield under your control this turn", "if you
    * had a land enter …", "if an artifact entered …". Counted as each arrival is settled, by its
