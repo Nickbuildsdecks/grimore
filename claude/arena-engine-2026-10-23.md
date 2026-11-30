@@ -61819,3 +61819,71 @@ The scripts, compile, pin, automation, playout and mana tests: 8,118 of 8,118 pa
 Checkpoint: `claude/checkpoint-2026-11-30-d1691.md`.
 
 Coverage: 19,430 of 31,901 cards (+0 over D1690's 19,430), 43,431 of 59,872 lines (+0).
+
+## D1692 — Lands that sacrifice lands as they would enter: Heart of Yavimaya and its cousins
+
+Heart of Yavimaya, Lake of the Dead, Kjeldoran Outpost, Soldevi Excavations, Balduvian Trading Post,
+Lotus Vale, Scorched Ruins; and Sheltered Valley's replacement.
+- **`CardScript.entersBySacrificing`**: "If ~ would enter, sacrifice a Forest / an untapped Island /
+  two untapped lands instead. If you do, put ~ onto the battlefield. If you don't, put it into its
+  owner's graveyard." The count, the subtype when one is printed, and whether the lands must be
+  untapped. Sheltered Valley's "instead sacrifice each other permanent named ~ you control, then put
+  ~ onto the battlefield" is the `sameName` form, which asks nothing.
+- **Playing such a land**: it is offered once for each different set of lands it may sacrifice
+  (`entrySacrificeSets`; two Forests of the same name, both tapped or both untapped, are one set),
+  and the row names them ("Play Heart of Yavimaya, sacrificing Forest (tapped)"). The set rides on
+  the land play's existing `choose` field as ids, so the client needed no change. The engine checks
+  the set before anything moves. With nothing to sacrifice the land is still played (the land drop
+  is spent) and goes to its owner's graveyard; its row says so.
+- **The bot** never plays one with nothing to sacrifice, plays any other land first, and sacrifices
+  a tapped land before an untapped one.
+- **A limitation, as Mox Diamond's (D714)**: only a land played is replaced. Put onto the
+  battlefield by an effect, it arrives without sacrificing.
+
+Compared before and after on the 8 legal cards that print the replacement: 7 gained, none lost.
+Sheltered Valley's replacement reads; its upkeep line does not yet.
+
+**Tests.** 6 engine tests:
+- All four fixtures read whole.
+- A tapped Forest is sacrificed and the land arrives; two rows for two kinds of Forest, none for an
+  Island.
+- With no Forest the land goes to the graveyard and the drop is spent; the bot keeps it in hand.
+- A tapped Island is neither offered nor accepted for "an untapped Island".
+- "Two untapped lands" takes two and refuses one; the bot plays a Forest from hand first.
+- The second Sheltered Valley sacrifices the first.
+
+**Faults injected by hand,** caught and restored: "untapped" ignored (1 test), the land never sent
+to the graveyard (1 test), identical sets not merged (2 tests), the bot's preference for other
+lands dropped (1 test), Sheltered Valley's sacrifice dropped (1 test), and the count not checked
+(1 test).
+
+## D1693 — "Each opponent sacrifices a permanent unless they pay {3}", and every payer charged
+
+Rishadan Brigand, Rishadan Cutpurse, Rishadan Footpad; Spelltithe Enforcer, Aether Barrier.
+- **`sacrificeUnlessPaid`**: each player asked chooses to pay or not; one who does not then chooses
+  what to sacrifice, of the kinds printed (`sacrificeKinds`, as D1162 reads them). A player with
+  nothing of that kind is not asked to pay, since paying would save nothing. A player who can
+  afford it is offered "Pay {3}"; the table's own answer is to pay.
+- **Readers**: "each opponent / each player / target player / target opponent sacrifices a
+  permanent unless they pay {N}" as an effect, and "that player sacrifices a permanent unless they
+  pay {N}" on a trigger whose event is a player's action (the player who cast the spell).
+- **A fix in paying for an answer** (`payIfChosen`, D451's extort shape): a question asked of every
+  opponent gets one answer per seat, and only the first seat that chose to pay was charged. Every
+  seat that chose to pay is now charged, and an answer is charged once. No card read before this
+  asked a priced question of every opponent, so nothing earlier played differently.
+
+Compared before and after on the 131 legal cards that print "unless they pay" or "unless that player
+pays": 5 gained, none lost.
+
+**Tests.** 5 engine tests:
+- Both fixtures read whole.
+- At a three-player table, both opponents pay {3}: both are charged, and both keep everything.
+- One pays and the other does not: the second sacrifices the permanent they chose.
+- The table's answer is to pay when it can.
+- Spelltithe: a player with no mana is not asked to pay, and sacrifices.
+
+**Faults injected by hand,** caught and restored: only the first payer charged (1 test), payers
+sacrificing anyway (2 tests), the table's answer never to pay (1 test), and the sacrifice dropped (2
+tests).
+
+Coverage: 19,442 of 31,901 cards (+12 over D1691's 19,430), 43,444 of 59,872 lines (+13).
