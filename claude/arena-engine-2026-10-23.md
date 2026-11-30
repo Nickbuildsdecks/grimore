@@ -62127,3 +62127,58 @@ control this turn": 2 gained, none lost.
 **A fault injected by hand,** caught and restored: planeswalkers not counted (1 test).
 
 Coverage: 19,489 of 31,901 cards (+13 over D1700's 19,476), 43,500 of 59,872 lines (+13).
+
+## D1705 — Cost reductions "if it's night" and "if one or more cards left your graveyard this turn"
+
+Moonrager's Slash, Wilt in the Heat.
+- **`selfCostChangeFromLine`** refused any condition with the word "it", which there means the
+  spell; "it's night" and "it's day" are the game's (D1688's condition), and are now let through.
+- **D1701's condition** also reads "one or more cards left your graveyard this turn", the cost
+  reduction's spelling.
+
+Compared before and after on the 2 legal cards that print these reductions: 2 gained, none lost.
+
+**Tests.** 3 engine tests:
+- Both fixtures read whole.
+- {2} less at night; not by day, nor before it has been either.
+- {2} less once a card has left its caster's graveyard.
+
+**A fault injected by hand,** caught and restored: "it's night" refused again (2 tests: the read and
+the reduction).
+
+## D1706 — Landfall "If that land is a Forest, … instead"
+
+Oran-Rief Hydra, Akoum Hellkite.
+- **The condition** "that land is a Forest / a Mountain / a Gate …" (`interveningConditionFor`):
+  about the land that entered, the trigger's subject, read off its live type line. With D1674's
+  "If C, B instead" it reads the two landfall cards whole.
+
+Compared before and after on the 6 legal cards that print "if that land is a …": 2 gained, none
+lost. The other four wait on their bodies (Koth's mana, the Plains return, the Island's "doesn't
+untap", the Swamp's team pump).
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- A Forest played gives two counters; a Mountain one.
+
+**A fault injected by hand,** caught and restored: any land counted as a Forest (1 test).
+
+## D1707 — Opus: "If five or more mana was spent to cast that spell"
+
+Tackle Artist, Thunderdrum Soloist, Spectacular Skywhale, Deluge Virtuoso, Exhibition Tidecaller,
+Muse Seeker.
+- **The condition** "N or more mana was spent to cast that spell / it" (`interveningConditionFor`):
+  the cast spell's mana spent, by the same measure D893's "if no mana was spent to cast it" reads
+  (D1171). With D1674's "If C, B instead" it reads most of the Opus cycle whole, and Muse Seeker's
+  "discard a card unless five or more mana was spent".
+
+Compared before and after on the 13 legal cards that print "or more mana was spent to cast": 6
+gained, none lost.
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- An instant cast for one mana gives one counter; one cast for five gives two.
+
+**A fault injected by hand,** caught and restored: "five or more" read as more than five (1 test).
+
+Coverage: 19,503 of 31,901 cards (+14 over D1704's 19,489), 43,517 of 59,872 lines (+17).
