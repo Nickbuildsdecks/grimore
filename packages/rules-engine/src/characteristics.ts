@@ -1283,6 +1283,8 @@ export type BlockerClause =
   | { readonly kind: 'colour'; readonly colour: Color }
   | { readonly kind: 'type'; readonly type: string }
   | { readonly kind: 'subtype'; readonly subtype: string }
+  /** "Legendary creatures" (D1696): The Balrog, Durin's Bane, Hexmark Destroyer. */
+  | { readonly kind: 'supertype'; readonly supertype: string }
   | { readonly kind: 'keyword'; readonly keyword: Keyword }
   /*
     ── The two **relational** clauses (D551) ──────────────────────────────────────────────────────
@@ -1329,6 +1331,7 @@ export function clauseMatches(
     case 'colour': return creature.colors.includes(clause.colour);
     case 'type': return hasType(creature.typeLine, clause.type);
     case 'subtype': return hasSubtype(creature.typeLine, clause.subtype);
+    case 'supertype': return creature.typeLine.supertypes.some((one) => one.toLowerCase() === clause.supertype);
     case 'keyword': return creature.keywords.has(clause.keyword);
     /*
       Colourless shares a colour with nothing — not even with another colourless creature — because
@@ -1456,7 +1459,8 @@ export function blockerFilter(phrase: string): readonly BlockerClause[] | null {
       return words.map((word) => ({ kind: 'keyword', keyword: word as Keyword } as const));
     }
   }
-  const parts = phrase.trim().split(/\s*,?\s*and\/or\s+|\s*,\s*or\s+|\s+or\s+|\s*,\s*/)
+  // And "A, B, and C" (D1696): Serpent of Yawning Depths' four types.
+  const parts = phrase.trim().split(/\s*,?\s*and\/or\s+|\s*,\s*or\s+|\s*,\s*and\s+|\s+or\s+|\s*,\s*/)
     .map((part) => part.trim()).filter((part) => part !== '');
   if (parts.length === 0) return null;
   const clauses: BlockerClause[] = [];
@@ -1486,6 +1490,8 @@ function oneBlockerClause(part: string): BlockerClause | null {
     const word = keyword[1]!.trim();
     return isKeyword(word) ? { kind: 'keyword', keyword: word } : null;
   }
+  // "Legendary creatures" (D1696): a supertype, before the colour words below refuse it.
+  if (/^(legendary|snow) creatures?$/.test(lower)) return { kind: 'supertype', supertype: lower.split(' ')[0]! };
   const colour = /^([a-z]+) creatures?$/.exec(lower);
   if (colour !== null) {
     const found = COLOUR_WORDS[colour[1]!];
@@ -1496,6 +1502,18 @@ function oneBlockerClause(part: string): BlockerClause | null {
   const subtype = BLOCKER_SUBTYPES.find((type) => type.toLowerCase() === lower);
   if (subtype !== undefined) {
     return { kind: 'subtype', subtype: subtype.replace(/s$/, '') };
+  }
+  /*
+    Any creature type in the plural (D1696): Deathcult Rogue's "Rogues", Shifting Sliver's "Slivers",
+    Serpent of Yawning Depths' "Krakens, Leviathans, Octopuses, and Serpents"; and Deluxe Dragster's
+    "Vehicles", which a creature may be. Every caller hands the phrase over in lower case, so the
+    word is checked against the creature types rather than by its capital.
+  */
+  if (/^[a-z'-]+$/.test(lower)) {
+    if (lower === 'vehicles') return { kind: 'subtype', subtype: 'Vehicle' };
+    const singulars = [lower.replace(/s$/, ''), lower.replace(/es$/, ''), lower.replace(/ves$/, 'f'), lower.replace(/ves$/, 'fe')];
+    const known = CREATURE_TYPES.find((type) => singulars.includes(type.toLowerCase()));
+    if (known !== undefined && lower !== known.toLowerCase()) return { kind: 'subtype', subtype: known };
   }
   return null;
 }
@@ -2144,6 +2162,13 @@ export interface ContinuousEffect {
    * Zombie Skeleton gets the bonus once.
    */
   readonly notSubtypes?: readonly string[];
+  /**
+   * **The host filters inverted** (D1699): Gift of Fangs' "Enchanted creature gets +2/+2 as long as
+   * it's a Vampire. Otherwise, it gets -2/-2." The second part carries the first part's filters
+   * (`onlyAttacking`, `onlyKind`, `onlySubtypes`, `onlyColours`) and this flag, and reaches a
+   * creature exactly when they do not all hold, so the two parts never apply together.
+   */
+  readonly otherwise?: true;
   /**
    * **Activated abilities this effect hands the permanents in scope** (CR 113.6) — the indices of
    * entries in the *source card's* `grantedAbilities`.
@@ -3220,6 +3245,24 @@ function isEveryKind(
   });
 }
 
+/**
+ * Whether a permanent is every one of these kinds and answers to one of these clauses (D1700): the
+ * attacker filter of "whenever one or more <kind> you control attack". Live characteristics. A
+ * relational clause (shares a colour, power against another) has no other creature to ask, so it
+ * is never met.
+ */
+export function permanentFits(
+  state: GameState, id: string, kinds: readonly CreatureKindWord[] | undefined, clauses: readonly BlockerClause[] | undefined,
+): boolean {
+  const instance = state.instances[id];
+  if (instance === undefined || instance.zone !== 'battlefield') return false;
+  const ch = characteristicsOf(state, instance);
+  const creature = hasType(ch.typeLine, 'creature');
+  if (kinds !== undefined && !isEveryKind(state, instance, creature, ch.typeLine, kinds)) return false;
+  if (clauses === undefined) return true;
+  return clauses.some((clause) => clause.kind !== 'shares-a-colour' && clause.kind !== 'power-vs' && clauseMatches(clause, ch, ch));
+}
+
 /** The creatures whose keywords are being read for a keyword-filtered static (D1126). */
 const keywordFilterGuard = new Set<string>();
 
@@ -3233,7 +3276,6 @@ function effectApplies(
   // A static from a phased-out permanent is off while it is out, and back when it phases in (D733).
   if (effect.duration === 'permanent' && state.instances[effect.source]?.zone === 'phased') return false;
   // And the per-creature filters a group static can carry (D941): attacking, or with a counter.
-  if (effect.onlyAttacking === true && !state.combat.attacks.some(({ attacker }) => attacker === instance.id)) return false;
   if (effect.onlyNontoken === true && instance.isToken === true) return false;
   if (effect.onlyTokens === true && instance.isToken !== true) return false;
   if (effect.onlyWithCounter !== undefined && (effect.onlyWithCounter === '*'
@@ -3261,13 +3303,20 @@ function effectApplies(
       keywordFilterGuard.delete(instance.id);
     }
   }
-  if (effect.onlyKind !== undefined && !isEveryKind(state, instance, creature, typeLine, effect.onlyKind)) return false;
-  if (effect.onlySubtypes !== undefined && !effect.onlySubtypes.some((t) => hasSubtype(typeLine, t))) return false;
   if (effect.notSubtypes !== undefined && effect.notSubtypes.some((t) => hasSubtype(typeLine, t))) return false;
-  if (effect.onlyColours !== undefined) {
-    const colours = layerFiveColours(state, instance, creature, typeLine);
-    if (!effect.onlyColours.some((c) => colours.includes(c))) return false;
-  }
+  // What the host is (D814): attacking, of a kind, a subtype, a colour; all of them, or with
+  // `otherwise` (D1699) not all of them.
+  const hostFits = (): boolean => {
+    if (effect.onlyAttacking === true && !state.combat.attacks.some(({ attacker }) => attacker === instance.id)) return false;
+    if (effect.onlyKind !== undefined && !isEveryKind(state, instance, creature, typeLine, effect.onlyKind)) return false;
+    if (effect.onlySubtypes !== undefined && !effect.onlySubtypes.some((t) => hasSubtype(typeLine, t))) return false;
+    if (effect.onlyColours !== undefined) {
+      const colours = layerFiveColours(state, instance, creature, typeLine);
+      if (!effect.onlyColours.some((c) => colours.includes(c))) return false;
+    }
+    return true;
+  };
+  if (hostFits() === (effect.otherwise === true)) return false;
   switch (effect.scope.kind) {
     case 'cards':
       return effect.scope.ids.includes(instance.id);

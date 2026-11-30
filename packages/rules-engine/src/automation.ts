@@ -23,7 +23,7 @@
  */
 import {
   allAbilitiesLost, characteristicsOf, countersAfterReplacement, countersPrevented, ringBearerOf, ringLevel, expireEffects, grantedTriggersOn, hasSubtype, hasType,
-  isLegendary, parseTypeLine,
+  isLegendary, parseTypeLine, permanentFits,
   type ContinuousEffect, type GrantedTriggerRef,
 } from './characteristics.js';
 import {
@@ -1557,6 +1557,8 @@ function boardWatched(state: GameState, kind: 'becomes-tapped' | 'becomes-untapp
 function triggerMatches(
   event: TriggerEvent, want: TriggerEvent, sourceSeat: SeatIndex, actorSeat: SeatIndex | undefined,
   isSubject = true, isAttachedSubject = false,
+  /** The board, for a filter on the permanents an event names (D1700). */
+  state?: GameState,
 ): boolean {
   if (event.kind !== want.kind) return false;
   switch (want.kind) {
@@ -1827,6 +1829,13 @@ function triggerMatches(
         const declared = event as Extract<TriggerEvent, { kind: 'attack-declared' }>;
         const reached = want.at === 'you' ? declared.playersAttacked : declared.seatsAttacked;
         if (!(reached ?? []).includes(sourceSeat)) return false;
+      }
+      // "One or more legendary creatures you control attack (a player)" (D1700): one attacker that fits.
+      if (want.withAttacker !== undefined) {
+        const declared = event as Extract<TriggerEvent, { kind: 'attack-declared' }>;
+        const filter = want.withAttacker;
+        if (state === undefined || !(declared.attackerIds ?? []).some((id, i) => (filter.atAPlayer !== true || declared.attackerAtPlayer?.[i] === true)
+          && permanentFits(state, id, filter.kinds, filter.clauses))) return false;
       }
       // "You attack a player" (D1118): a player, not only planeswalkers.
       if (want.atAPlayer === true
@@ -2374,6 +2383,16 @@ function answeringFor(event: TriggerEvent): string | undefined {
  *
  * Returns the state unchanged when the trigger did not fire, which is most calls.
  */
+/** How many of a declaration's attackers fit a `withAttacker` filter (D1700). */
+function attackersFitting(
+  state: GameState, event: TriggerEvent,
+  filter: NonNullable<Extract<TriggerEvent, { kind: 'attack-declared' }>['withAttacker']>,
+): number {
+  if (event.kind !== 'attack-declared') return 0;
+  return (event.attackerIds ?? []).filter((id, i) => (filter.atAPlayer !== true || event.attackerAtPlayer?.[i] === true)
+    && permanentFits(state, id, filter.kinds, filter.clauses)).length;
+}
+
 /** How many of a declaration's attackers had this creature type (D1261). */
 function attackersOfType(event: TriggerEvent, subtype: string): number {
   if (event.kind !== 'attack-declared') return 0;
@@ -2544,7 +2563,7 @@ function fireTrigger(
   }
   if (!triggerMatches(
     event, trigger.on, inst.zoneSeat, actor, holder === subject,
-    wasAttached ?? (attachedHost !== null && attachedHost === subject),
+    wasAttached ?? (attachedHost !== null && attachedHost === subject), next,
   )) return next;
   /*
     The intervening-if clause, asked the first of its two times (CR 603.4).
@@ -2672,7 +2691,10 @@ function fireTrigger(
       ? { eventAmount: event.amount } : {}),
     // And for a declaration, how many attacked of the kind the trigger names (D1261): "draw that many cards".
     ...(event.kind === 'attack-declared' && trigger.on.kind === 'attack-declared'
-      ? { eventAmount: trigger.on.withSubtype === undefined ? event.attackers ?? 0 : attackersOfType(event, trigger.on.withSubtype) } : {}),
+      ? { eventAmount: trigger.on.withSubtype !== undefined ? attackersOfType(event, trigger.on.withSubtype)
+        // And of the kind `withAttacker` names (D1700): Amazing Alliance's "that much" is its legendary attackers.
+        : trigger.on.withAttacker !== undefined ? attackersFitting(next, event, trigger.on.withAttacker)
+          : event.attackers ?? 0 } : {}),
     // And a batch of discards, how many cards (D1271): Marauding Mako's "that many +1/+1 counters".
     ...(event.kind === 'discards' && event.batch === true && trigger.on.kind === 'discards' && trigger.on.batch === true
       && event.amount !== undefined

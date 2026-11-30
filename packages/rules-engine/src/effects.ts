@@ -3889,6 +3889,8 @@ export interface PumpOptions {
   readonly onlyColours?: readonly Color[];
   /** See `ContinuousEffect.notSubtypes` (D828). */
   readonly notSubtypes?: readonly string[];
+  /** See `ContinuousEffect.otherwise` (D1699). */
+  readonly otherwise?: true;
   /**
    * Further effects from the same source on the same scope, each with its own filters (D814): an
    * attachment's "As long as enchanted creature is red, it gets +1/+1" beside its plain bonus.
@@ -3998,6 +4000,7 @@ export function modsFrom(opts: PumpOptions): Omit<ContinuousEffect, 'id' | 'crea
     ...(opts.onlySubtypes !== undefined && opts.onlySubtypes.length > 0 ? { onlySubtypes: [...opts.onlySubtypes] } : {}),
     ...(opts.onlyColours !== undefined && opts.onlyColours.length > 0 ? { onlyColours: [...opts.onlyColours] } : {}),
     ...(opts.notSubtypes !== undefined && opts.notSubtypes.length > 0 ? { notSubtypes: [...opts.notSubtypes] } : {}),
+    ...(opts.otherwise === true ? { otherwise: true as const } : {}),
   };
 }
 

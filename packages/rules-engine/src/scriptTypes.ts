@@ -15,7 +15,7 @@
  * something you did not expect".
  */
 import type { CardDef, ZoneId } from './cards.js';
-import type { Keyword, TypeLine } from './characteristics.js';
+import type { BlockerClause, CreatureKindWord, Keyword, TypeLine } from './characteristics.js';
 import type { EffectContext, EffectFn, PumpOptions } from './effects.js';
 import type { Color, ManaType } from './mana.js';
 import type { GameState, SeatIndex } from './types.js';
@@ -628,6 +628,20 @@ export type TriggerEvent =
       /** And its opposite (D1541): "you attack with one or more non-Gnome creatures" — an attacker not of it. */
       readonly withoutSubtype?: string;
       readonly attackerSubtypes?: readonly (readonly string[])[];
+      /**
+       * "Whenever one or more legendary creatures / artifact creatures / nontoken Vampires / creatures
+       * with power 4 or greater you control attack (a player)" (D1700), on the **watched** event: at
+       * least one attacker of every `kinds` word and, with `clauses`, answering to one of them (D498's
+       * blocker words), aimed at a player when `atAPlayer`. Read off `attackerIds` and
+       * `attackerAtPlayer`, which the raised event carries in declaration order.
+       */
+      readonly withAttacker?: {
+        readonly kinds?: readonly CreatureKindWord[];
+        readonly clauses?: readonly BlockerClause[];
+        readonly atAPlayer?: true;
+      };
+      readonly attackerIds?: readonly string[];
+      readonly attackerAtPlayer?: readonly boolean[];
       /** Set by the engine (D996): the seats attacked as players, and the seats attacked at all. */
       readonly playersAttacked?: readonly SeatIndex[];
       readonly seatsAttacked?: readonly SeatIndex[];

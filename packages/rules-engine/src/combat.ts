@@ -240,6 +240,7 @@ function blockerClauseText(clause: BlockerClause): string {
     case 'colour': return `${COLOUR_NAMES[clause.colour] ?? clause.colour} creatures`;
     case 'type': return `${clause.type} creatures`;
     case 'subtype': return `${clause.subtype}s`;
+    case 'supertype': return `${clause.supertype} creatures`;
     case 'keyword': return `creatures with ${clause.keyword}`;
     // The two relational clauses (D551). Worded from the attacker's side, because that is the
     // creature every message naming them is about: "it" is the one that prints the restriction.

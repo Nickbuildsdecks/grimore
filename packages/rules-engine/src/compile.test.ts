@@ -11633,7 +11633,13 @@ describe('printed restrictions on who may block (D498)', () => {
       keyword about blocking. The eighth stale refusal row in this series.
     */
     ['a keyword the engine lacks', "Probe Beast can't be blocked by creatures with banding."],
-    ['a subtype outside the list', "Probe Beast can't be blocked by Goblins."],
+    /*
+      "Goblins" was this row's example until D1696 read any creature type in the plural, checked
+      against the creature types on the type line: "can't be blocked by Goblins" is now a subtype
+      clause (asserted below). The row keeps its point with a noun that is no creature type. The
+      tenth stale refusal row in this series.
+    */
+    ['a noun that is no creature type', "Probe Beast can't be blocked by tokens."],
     /*
       And for the **subject**, which is the whole-line rule again: "Enchanted creature" is an Aura
       granting the restriction to its host, and handing it to the Aura would be the D495 mistake.
@@ -11642,6 +11648,11 @@ describe('printed restrictions on who may block (D498)', () => {
     ['Equipment granting it', "Equipped creature can't be blocked by red creatures."],
   ])('reads nothing from %s', (_why, text) => {
     expect(read(text as string)).toEqual({ ban: [], only: null });
+  });
+
+  it('reads any creature type in the plural (D1696)', () => {
+    expect(read("Probe Beast can't be blocked by Goblins.")).toEqual({ ban: [{ kind: 'subtype', subtype: 'Goblin' }], only: null });
+    expect(read("Probe Beast can't be blocked except by legendary creatures.")).toEqual({ ban: [], only: [{ kind: 'supertype', supertype: 'legendary' }] });
   });
 
   it('refuses a card that prints both a ban and an allow list rather than merging them', () => {
@@ -11828,7 +11839,8 @@ describe('printed restrictions on what this creature may block (D500)', () => {
       "Warriors" is Boldwyr Intimidator's line with its subject swapped: a creature type outside
       the short list, and reading it would be a guess about what a Warrior is.
     */
-    ['a creature type outside the list', "Probe Beast can't block Warriors."],
+    // "Warriors" went the same way as D498's "Goblins" (D1696). The eleventh.
+    ['a noun that is no creature type', "Probe Beast can't block tokens."],
     // Shadow was here too, and went the same way as D498's row above (D501). The ninth.
     ['a keyword the engine lacks', "Probe Beast can't block creatures with banding."],
     ['a relative power', "Probe Beast can't block creatures with power less than its power."],
@@ -18688,8 +18700,8 @@ describe('the dig: what the reader takes and what it leaves (D584)', () => {
       'Look at the top two cards of your library. Put two of them into your hand and the rest into your graveyard.'],
     ['the rest going somewhere this does not read',
       'Look at the top three cards of your library. Put one of them into your hand and the rest into exile.'],
-    ['the rest on top, which is an order to choose',
-      'Look at the top three cards of your library. Put one of them into your hand and the rest on top of your library in any order.'],
+    // "The rest on top, which is an order to choose" was a row here until D1698 asked that order as
+    // its own question (Ponder's, D651) after the pick: see "digs: the rest on top in any order".
     ['a free cast from among them',
       'Look at the top five cards of your library. You may cast a spell from among them without paying its mana cost. Put the rest on the bottom of your library in a random order.'],
     ['another player\'s library',

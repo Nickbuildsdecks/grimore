@@ -19724,6 +19724,28 @@ function controllerConditional(
   return condition === null ? null : { rest: after !== null ? after[1]! : before![2]!, condition };
 }
 
+/** "Enchanted creature gets +2/+2 as long as it's a Vampire. Otherwise, it gets -2/-2." (D1699), split. */
+function eitherHostLine(line: string, host: 'enchanted' | 'equipped'): RegExpExecArray | null {
+  return new RegExp(`^${host} creature (gets [+-]\\d+/[+-]\\d+) as long as it's (.+?)\\. Otherwise, it (gets [+-]\\d+/[+-]\\d+)\\.?$`, 'i')
+    .exec(plain(line).trim());
+}
+
+/**
+ * What "as long as enchanted creature is …" / "as long as it's …" asks of the host (D814), as pump
+ * filters: legendary, tapped, untapped or an enchantment (D1699) through `onlyKind`, attacking, a
+ * colour, or "a Human" / "a Human or an Angel". Null for anything else.
+ */
+function hostFilter(what: string): PumpOptions | null {
+  if (what === 'legendary' || what === 'tapped' || what === 'untapped') return { onlyKind: [what] };
+  if (what === 'an enchantment' || what === 'an artifact') return { onlyKind: [what.split(' ')[1] as 'enchantment' | 'artifact'] };
+  if (what === 'attacking') return { onlyAttacking: true };
+  if (COLOUR_WORDS[what] !== undefined) return { onlyColours: [COLOUR_WORDS[what]!] };
+  const kinds = /^an? ([a-z]+)(?: or an? ([a-z]+))?$/.exec(what);
+  const types = kinds === null ? [] : [kinds[1]!, kinds[2]].filter((t): t is string => t !== undefined)
+    .map((t) => t.charAt(0).toUpperCase() + t.slice(1));
+  return types.length > 0 && types.every((t) => isCreatureType(t)) ? { onlySubtypes: types } : null;
+}
+
 function hostConditionalParts(
   lines: readonly string[], host: 'enchanted' | 'equipped', name: string,
 ): { parts: PumpOptions[]; lines: string[] } {
@@ -19744,23 +19766,29 @@ function hostConditionalParts(
       enchant any permanent, and helps it only while it is a creature. A keyword on an artifact
       that is not a creature (indestructible, hexproof) would matter, so the filter is real.
     */
+    /*
+      "Enchanted creature gets +2/+2 as long as it's a Vampire. Otherwise, it gets -2/-2." (D1699):
+      Gift of Fangs, Clutch of Undeath, Nyx Infusion, Serra's Boon, Phyrexian Boon, Sea Legs,
+      Tahngarth's Rage. Two parts with one filter, the second inverted (`otherwise`). Sizes only.
+    */
+    const either = eitherHostLine(line, host);
+    if (either !== null) {
+      const filter = hostFilter(either[2]!.toLowerCase());
+      const yes = attachmentBonus(`${host} creature ${either[1]!}`, name);
+      const no = attachmentBonus(`${host} creature ${either[3]!}`, name);
+      if (filter !== null && yes !== null && no !== null && !yes.harmful) {
+        parts.push({ ...yes.bonus, ...filter }, { ...no.bonus, ...filter, otherwise: true });
+        claimed.push(line);
+      }
+      continue;
+    }
     const permanent = host === 'enchanted'
       ? /^as long as enchanted permanent is a creature, it (.+?)\.?$/i.exec(plain(line).trim()) : null;
     const m = permanent !== null ? [line, 'a creature', permanent[1]!] as const
       : new RegExp(`^as long as ${host} creature is (.+?), it (.+?)\\.?$`, 'i').exec(plain(line).trim());
     if (m === null) continue;
     const what = m[1]!.toLowerCase();
-    let filter: PumpOptions | null = null;
-    if (permanent !== null) filter = { onlyKind: ['creature'] };
-    else if (what === 'legendary' || what === 'tapped' || what === 'untapped') filter = { onlyKind: [what] };
-    else if (what === 'attacking') filter = { onlyAttacking: true };
-    else if (COLOUR_WORDS[what] !== undefined) filter = { onlyColours: [COLOUR_WORDS[what]!] };
-    else {
-      const kinds = /^an? ([a-z]+)(?: or an? ([a-z]+))?$/.exec(what);
-      const types = kinds === null ? [] : [kinds[1]!, kinds[2]].filter((t): t is string => t !== undefined)
-        .map((t) => t.charAt(0).toUpperCase() + t.slice(1));
-      if (types.length > 0 && types.every((t) => isCreatureType(t))) filter = { onlySubtypes: types };
-    }
+    const filter: PumpOptions | null = permanent !== null ? { onlyKind: ['creature'] } : hostFilter(what);
     if (filter === null) continue;
     const read = attachmentBonus(`${host} creature ${m[2]!.replace(/^gets an additional /i, 'gets ')}`, name);
     if (read === null || read.harmful || read.grantedTriggers !== undefined || read.grantedAbilities !== undefined) continue;
@@ -19790,7 +19818,9 @@ export function attachmentScriptFor(
   // Under an ability word too (D1168): "Domain — Enchanted creature gets +1/+1 for each …".
   // Not a line whose condition is its controller's (D1407): `hostConditionalParts` reads those.
   const staticLine = lines.find((line) => subject.test(withoutAbilityWord(plain(line)).trim())
-    && controllerConditional(line, isAura ? 'enchanted' : 'equipped', def.name) === null);
+    && controllerConditional(line, isAura ? 'enchanted' : 'equipped', def.name) === null
+    // Nor one that is two parts with one filter (D1699): `hostConditionalParts` reads it.
+    && eitherHostLine(line, isAura ? 'enchanted' : 'equipped') === null);
   const plainRead = staticLine === undefined ? null : attachmentBonus(withoutAbilityWord(plain(staticLine)), def.name);
   /*
     And the host-conditional lines (D814), as further parts of the same bonus. Not beside a plain
@@ -21687,6 +21717,27 @@ function castTrigger(matched: RegExpExecArray, self: string): readonly CastEvent
  * tried before the plain one — which the regexes already enforce, since the plain one requires a
  * comma straight after "battlefield".
  */
+/**
+ * The attackers "one or more … you control attack" names (D1700): "tokens", "nontoken Vampires",
+ * "legendary / artifact creatures", "creatures" (only with "a player"), or D498's blocker words
+ * ("creatures with power 4 or greater", "Goblins and/or Orcs", "green creatures"). Null otherwise:
+ * "modified creatures", "suspected creatures", "creatures with counters on them" stay unread.
+ */
+function attackerFilterFrom(phrase: string): { kinds?: CreatureKindWord[]; clauses?: readonly BlockerClause[] } | null {
+  const text = phrase.trim().toLowerCase();
+  if (text === 'tokens') return { kinds: ['token'] };
+  if (text === 'creatures') return { kinds: ['creature'] };
+  const kind = /^(legendary|artifact|nontoken|snow|colorless|multicolored) creatures$/.exec(text);
+  if (kind !== null) return { kinds: [kind[1] as CreatureKindWord] };
+  const nontoken = /^nontoken (.+)$/.exec(text);
+  if (nontoken !== null) {
+    const rest = attackerFilterFrom(nontoken[1]!);
+    return rest === null || rest.kinds !== undefined ? null : { kinds: ['nontoken'], ...rest };
+  }
+  const clauses = blockerFilter(text);
+  return clauses === null || clauses.some((one) => one.kind === 'shares-a-colour' || one.kind === 'power-vs') ? null : { clauses };
+}
+
 const TRIGGER_SHAPES: readonly ({
   readonly prologue: (self: string) => RegExp;
 } & (
@@ -21848,6 +21899,24 @@ const TRIGGER_SHAPES: readonly ({
   {
     prologue: (self) => new RegExp(`^When ${self} ${ENTERS}, (.+)$`, 'i'),
     on: [{ kind: 'etb', who: 'self' }],
+  },
+  /*
+    "When ~ enters and at the beginning of your upkeep, …" (D1694): Unshakable Tail, Obsessive
+    Pursuit, Old Rutstein's "enters or at the beginning of your upkeep", Crack in Time's "… your first
+    main phase", Quantum Entanglement's "… your end step". One trigger on two events, as "When you
+    cycle ~ or it dies" is.
+  */
+  {
+    prologue: (self) => new RegExp(`^When ${self} enters (?:and|or) at the beginning of your upkeep, (.+)$`, 'i'),
+    on: [{ kind: 'etb', who: 'self' }, { kind: 'step', step: 'upkeep', of: 'you' }],
+  },
+  {
+    prologue: (self) => new RegExp(`^When ${self} enters (?:and|or) at the beginning of your (?:first|precombat) main phase, (.+)$`, 'i'),
+    on: [{ kind: 'etb', who: 'self' }, { kind: 'step', step: 'precombat-main', of: 'you' }],
+  },
+  {
+    prologue: (self) => new RegExp(`^When ${self} enters (?:and|or) at the beginning of your end step, (.+)$`, 'i'),
+    on: [{ kind: 'etb', who: 'self' }, { kind: 'step', step: 'end', of: 'you' }],
   },
   // Mystic Sanctuary and its cycle (D679): "When ~ enters untapped, …" — a fact about the arrival.
   {
@@ -23407,6 +23476,21 @@ const TRIGGER_SHAPES: readonly ({
       return single === undefined ? [] : [{ kind: 'attack-declared' as const, by: 'you' as const, withSubtype: single }];
     },
   },
+  /*
+    "Whenever one or more legendary creatures / artifact creatures / nontoken Vampires / tokens you
+    control attack", "Whenever you attack with one or more creatures with power 4 or greater / Goblins
+    and/or Orcs", and either with "… attack a player" (D1700): the declaration, with one attacker of
+    that kind (`withAttacker`), aimed at a player where printed. After the plain-tribe rows above,
+    which read a bare creature type as they always have.
+  */
+  {
+    prologue: () => /^Whenever (?:one or more (?<a>.+?) you control attack|you attack with one or more (?<b>.+?))(?<player> a player)?, (?<clause>.+)$/,
+    from: (m: RegExpExecArray) => {
+      const filter = attackerFilterFrom(m.groups?.a ?? m.groups?.b ?? '');
+      if (filter === null || (filter.kinds?.length === 1 && filter.kinds[0] === 'creature' && m.groups?.player === undefined)) return [];
+      return [{ kind: 'attack-declared' as const, by: 'you' as const, withAttacker: { ...filter, ...(m.groups?.player === undefined ? {} : { atAPlayer: true as const }) } }];
+    },
+  },
   // And "with one or more non-Gnome creatures" (D1541, Anim Pakal): an attacker not of the type.
   {
     prologue: () => /^Whenever you attack with one or more non-(?<tribe>[A-Z][a-z]+) creatures, (?<clause>.+)$/,
@@ -24656,6 +24740,24 @@ function countOfThing(
       : c.state.spellsCastThisTurnByKind?.[`${c.controller}:${kind}`] ?? 0);
   }
   if (/^(?:the number of )?spells? cast this turn$/i.test(text)) return (c) => c.state.spellsCastThisTurn;
+  /*
+    "For each permanent you've sacrificed this turn", "the number of creatures you've sacrificed this
+    turn" (D1695): Obsessive Pursuit, Carnival Elephant Meteor's cousins. The turn's record of
+    sacrifices (D1689, `GameState.sacrificedThisTurn`), by kind as the permanent was when it left.
+  */
+  const sacrificed = /^(?:the number of )?(permanents?|artifacts?|creatures?|enchantments?|lands?) (?:you've|you have) sacrificed this turn$/i.exec(text);
+  if (sacrificed !== null) {
+    const kind = sacrificed[1]!.toLowerCase().replace(/s$/, '');
+    return (c) => c.state.sacrificedThisTurn?.[kind === 'permanent' ? String(c.controller) : `${c.controller}:${kind}`] ?? 0;
+  }
+  // "For each permanent sacrificed this turn" (The Balrog, Durin's Bane): every player's.
+  const anyone = /^(?:the number of )?(permanents?|artifacts?|creatures?|enchantments?|lands?) sacrificed this turn$/i.exec(text);
+  if (anyone !== null) {
+    const kind = anyone[1]!.toLowerCase().replace(/s$/, '');
+    return (c) => Object.entries(c.state.sacrificedThisTurn ?? {})
+      .filter(([key]) => (kind === 'permanent' ? !key.includes(':') : key.endsWith(`:${kind}`)))
+      .reduce((n, [, count]) => n + count, 0);
+  }
   /*
     "For each opponent", "for each opponent you have", "the number of opponents you have" (D1165):
     the seats still in the game other than the controller's, counted as the effect resolves.
@@ -30937,14 +31039,16 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
       };
     }
   }
+  // And "equal to twice its power" (D1697): Animist's Might, Polliwallop, Punishing Punch, Thing Swing.
   const bite = new RegExp(
-    `^(${TARGET_QUANTIFIER_PREFIX}target .+?) deals damage equal to its power to `
+    `^(${TARGET_QUANTIFIER_PREFIX}target .+?) deals damage equal to (twice )?its power to `
     + `(${TARGET_QUANTIFIER_PREFIX}target .+?|any target)$`,
     'i',
   ).exec(text);
   if (bite !== null) {
+    const times = bite[2] === undefined ? 1 : 2;
     const biter = targetSpecFrom(bite[1]!, /\byou control\b/i.test(bite[1]!));
-    const bitten = targetSpecFrom(bite[2]!, false);
+    const bitten = targetSpecFrom(bite[3]!, false);
     /*
       And at "any target" or "target player" (D848): the second target is whatever was chosen, a
       player as well as a permanent, damaged the same way.
@@ -30961,7 +31065,7 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
           if (second.kind !== 'card' && second.kind !== 'player') return c.state;
           const inst = c.state.instances[first.id];
           if (inst === undefined) return c.state;
-          const power = characteristicsOf(c.state, inst).power;
+          const power = characteristicsOf(c.state, inst).power * times;
           return power > 0
             ? dealDamage(c.state, second, power, { controller: c.controller, source: first.id })
             : c.state;
@@ -37388,6 +37492,29 @@ function digGroup(
   // sentence it plainly is.
   const takes = /^put ([a-z]+) of (?:them|those cards) into your hand and (?:the )?(?:rest|other) (.+)$/i
     .exec(second);
+  /*
+    "Put one of them into your hand and the rest on top of your library in any order" (D1698,
+    Diabolic Vision): two questions, the pick and then the order of the rest, which is Ponder's
+    (`chosenGoTo: 'top'`, D651): every card left is picked, the first picked on top.
+  */
+  if (takes !== null && /^on top of your library in any order$/i.test(takes[2]!.trim())) {
+    const count = WORD_NUMBERS[takes[1]!.toLowerCase()];
+    if (count === undefined || count < 1 || count >= look) return null;
+    const left = look - count;
+    return {
+      read: {
+        decisions: [
+          { who: 'controller', from: 'library-top', look, chosenGoTo: 'hand', min: count, max: count,
+            prompt: `${name}: choose ${count === 1 ? 'a card' : `${count} cards`} to put into your hand` } as CardsDecisionSpec,
+          { who: 'controller', from: 'library-top', look: left, chosenGoTo: 'top', min: left, max: left,
+            prompt: `${name}: put the rest back on top in any order (the first chosen ends on top)` } as CardsDecisionSpec,
+        ],
+        effect: (c: EffectContext) => c.state,
+        appliesNothing: true as const,
+      },
+      consumed: 2,
+    };
+  }
   if (takes !== null) {
     const count = WORD_NUMBERS[takes[1]!.toLowerCase()];
     const restGoTo = digRest(takes[2]!);
@@ -37470,14 +37597,16 @@ function digGroup(
       filter: fits,
     }, 3);
   }
-  const severalShown = /^you may reveal up to (two|three) (.+?) cards from among them and put (?:them|the revealed cards) into your hand$/i.exec(second);
+  // And "any number of" (D1698): Lead the Stampede, Forging the Anchor, every card that fits.
+  const severalShown = /^you may reveal (?:up to (two|three)|(any number of)) (.+?) cards from among them and put (?:them|the revealed cards) into your hand$/i.exec(second);
   if (severalShown !== null && theRest !== null) {
-    const most = WORD_NUMBERS[severalShown[1]!.toLowerCase()];
-    const fits = kindTest(severalShown[2]!, undefined);
+    const many = severalShown[2] !== undefined;
+    const most = many ? look : WORD_NUMBERS[severalShown[1]!.toLowerCase()];
+    const fits = kindTest(severalShown[3]!, undefined);
     const restGoTo = digRest(theRest[1]!);
-    if (most === undefined || most >= look || fits === null || restGoTo === null) return null;
+    if (most === undefined || (!many && most >= look) || fits === null || restGoTo === null) return null;
     return asks({
-      prompt: `${name}: you may reveal up to ${severalShown[1]!} ${severalShown[2]!} cards and put them into your hand`,
+      prompt: `${name}: you may reveal ${many ? 'any number of' : `up to ${severalShown[1]!}`} ${severalShown[3]!} cards and put them into your hand`,
       min: 0, max: most, restGoTo, revealPicked: true, filter: fits,
     }, 3);
   }
