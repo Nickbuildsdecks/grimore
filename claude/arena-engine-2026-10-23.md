@@ -61636,3 +61636,86 @@ refusing another player's permanent (2 tests), and other players' battlefields n
 The scripts, compile, pin, automation, playout and mana tests: 8,098 of 8,098 pass. Test typecheck clean.
 
 Coverage: 19,410 of 31,901 cards (+40 over D1678's 19,370), 43,408 of 59,872 lines (+52).
+
+## D1684 — "Roll a d20. You create a number of Treasure tokens equal to the result."
+
+Ancient Copper Dragon, Ancient Gold Dragon; and the same sentence pair on Ancient Silver Dragon,
+which keeps another unread line.
+- **`dieResultGroup`**: "Roll a dN." and then one sentence about "the result", rolled as the effect
+  resolves (D1154's `rollDie`, recorded in `dieRolls`) and the sentence run with X set to the result:
+  "a number of … equal to the result" is "X …", "draw cards equal to the result" is "draw X cards",
+  "deals damage equal to the result to …", "gain / loses life equal to the result". The sentence
+  is read with an X something pays (`withXPayable`), never an announced one. Refused when it asks a
+  question or anything else follows.
+
+Compared before and after on the 55 legal cards that print "roll a dN": 2 gained, none lost.
+
+**Tests.** 3 engine tests:
+- Both fixtures read whole.
+- As many Treasures as the d6 showed, over six games with different seeds, whose results differ.
+- As many cards drawn as the d4 showed.
+
+**A fault injected by hand,** caught and restored: the result ignored (X always 1) (1 test, after
+the seeds were varied: with one seed the die showed 1 and the first version missed it).
+
+## D1685 — "if you've gained 3 or more life this turn"
+
+Sanguine Indulgence.
+- **`interveningConditionFor`**: "you('ve) gained N or more life this turn", off
+  `lifeGainedThisTurn` (D564's record), and "you've gained life this turn" with the contraction.
+- **`staticCondition`**: the same amount on the `controller-gained-life` condition (`atLeast`), for
+  "as long as you've gained N or more life this turn".
+
+Compared before and after on the 56 legal cards that print "gained (N or more) life this turn": 1
+gained, none lost (most already read through other readers).
+
+**Tests.** 2 engine tests:
+- The fixture reads whole.
+- The cost is {3} less after 3 life gained this turn, and unchanged after 2 or none.
+
+**A fault injected by hand,** caught and restored: the amount not asked (1 test).
+
+## D1686 — "if you've cast another instant or sorcery spell this turn"
+
+Mage Duel, Burrog Barrage.
+- **`interveningConditionFor`**: "you('ve) cast another instant or sorcery spell this turn", off
+  D678's `instant-or-sorcery` tally. "Another" leaves out this spell's own casting when it is the
+  spell resolving; a cost reduction is asked before the spell is cast, when the tally does not hold
+  it yet (D747's reasoning for "another spell").
+
+Stated limit: "another blue / red spell" (a colour of spell cast this turn, Dream Thief and others)
+stays unread: the tally does not keep colours.
+
+Compared before and after on the 27 legal cards that print "cast another … spell this turn": 2
+gained, none lost.
+
+**Tests.** 3 engine tests:
+- Both fixtures read whole.
+- The cost is unchanged first and {2} less after a sorcery was cast.
+- The resolving spell does not count itself: cast alone it draws nothing; after a sorcery it draws.
+
+**A fault injected by hand,** caught and restored: the spell counting itself (1 test).
+
+## D1687 — "if you've committed a crime this turn"
+
+Seize the Secrets, Slickshot Vault-Buster, Omenport Vigilante, Servant of the Stinger.
+- **`GameState.crimesThisTurn`** (CR 700.13): crimes per seat this turn, counted where D997's crime
+  event is raised (a spell or ability of that seat's targeting an opponent, an opponent's permanent
+  or card, as the engine already decides), and cleared with the rest of the turn's facts.
+- **The condition** "you('ve) committed a crime this turn" for triggers, spells and costs
+  (`interveningConditionFor`), and the static `controller-committed-crime` for "as long as …".
+
+Compared before and after on the 31 legal cards that print "crime": 4 gained, none lost.
+
+**Tests.** 2 engine tests:
+- Both fixtures read whole.
+- No crime yet: the cost and size are as printed; damage aimed at the caster's own creature is no
+  crime; damage aimed at the opponent is, and the spell costs {1} less and the creature is 3/3; the
+  next turn the record is gone.
+
+**Faults injected by hand,** caught and restored: the crime not recorded (1 test), the record not
+cleared at the turn's end (1 test), and the static always on (1 test).
+
+The scripts, compile, pin, automation, playout and mana tests: 8,108 of 8,108 pass. Test typecheck clean.
+
+Coverage: 19,419 of 31,901 cards (+9 over D1683's 19,410), 43,418 of 59,872 lines (+10).
