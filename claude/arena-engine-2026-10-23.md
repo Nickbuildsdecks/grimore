@@ -57197,3 +57197,167 @@ lines that still refuse.
 The scripts, compile, pin, automation, playout and mana tests: 7608 of 7608 pass. Test typecheck clean.
 
 Coverage: 18,629 of 31,901 cards (+14 over D1515's 18,615), 42,394 of 59,871 lines (+25).
+
+## D1521 — "Sacrifice Carapace: Regenerate enchanted creature": the host as the cost moved the source
+
+Carapace: "Sacrifice Carapace: Regenerate enchanted creature." D625 left such lines unread. The
+host is read off the source's `attachedTo` as the ability resolves, and the cost had already moved
+the source away, so the ability would have done nothing. The rules use last known information: the
+creature it was attached to as it left (CR 608.2h). D1440 added last known information, but it is
+cleared at each settle, before the ability resolves.
+
+So the activation now records the host on the stack object as the cost is paid
+(`StackObject.hostWas`), when the cost sacrifices, exiles or returns the source, as D1452 records
+its counters. It is carried into the effect, and every reader of "enchanted / equipped creature"
+asks `hostOf`: the source's host if it is still attached, else the recorded one. D625's refusal is
+removed.
+
+Read whole now: Carapace, Krasis Incubation, Stamina, Thrull Retainer. Compared before and after on
+the 10 legal cards whose self-moving cost names its creature: 4 gained, none lost, and the unread
+lines go from 12 to 8.
+
+**Pin moved.** D625's test pinned this line as unread. It is pinned now as read since D1521.
+
+**Tests.** 4 engine tests:
+- the three fixtures read whole;
+- the Carapace sacrificed shields the Bear it enchanted, which survives a destroy, tapped;
+- the Gear sacrificed gives +3/+3 to the creature it was on;
+- an Aura sacrificed puts two +1/+1 counters on its creature.
+
+**Faults injected by hand,** each caught and restored:
+1. the host not recorded at activation;
+2. the host not carried into the resolving effect;
+3. the attached-bonus reader not falling back to it;
+4. `hostOf` not falling back to it.
+
+Two found while testing:
+- A second place that builds the resolving context did not carry the new field. The first test
+  found it, as the Bear died.
+- One reader already had a local function named `hostOf`. The rename turned it into one that
+  called itself; it is `liveHost` now.
+
+The fourth fault was missed at first, because both effects tested went through that reader. The
+counters test goes through `hostOf`.
+
+The scripts, compile, pin, automation, playout and mana tests: 7623 of 7623 pass. Test typecheck clean.
+
+Coverage: measured once for D1521 to D1525, one commit, under the D1525 entry.
+
+## D1522 — learn, as the rummage it can be
+
+Learn (CR 701.48): "You may reveal a Lesson card you own from outside the game and put it into
+your hand, or discard a card to draw a card." Sixteen legal cards print it as a spell's line, a
+trigger ("When Gnarled Professor enters, learn") or an ability's effect ("{2}, Sacrifice Overgrown
+Arch: Learn"). None of them read.
+
+The engine has no cards outside the game, since no deck format here carries a sideboard. So the
+Lesson half has nothing to offer, and the other half is what is left: "you may discard a card. If
+you do, draw a card", which reads already. `clausesOf` rewrites "learn" to it, wherever the word
+stands as its own clause. It is a legal way to learn, and the only one the table can offer. When a
+sideboard exists, the Lesson half joins it. That is a stated limit, not a stand-in for a service.
+
+Read whole now: Arcane Subtraction, Cram Session, Dream Strix, Enthusiastic Study, Eyetwitch,
+Gnarled Professor, Guiding Voice, Hunt for Specimens, Igneous Inspiration, Overgrown Arch, Poet's
+Quill, Pop Quiz, Professor of Symbology, Rise of Extus, Sparring Regimen, Study Break. Compared
+before and after on the 23 legal cards that print "learn": 16 gained, none lost.
+
+**Tests.** 4 engine tests:
+- a spell, a trigger and an ability that learn all read whole;
+- the spell draws, then an Island is discarded for one more card;
+- the trigger, declined, discards and draws nothing;
+- the ability sacrifices its source, and an Island is discarded for a card.
+
+**Faults injected by hand,** each caught and restored:
+1. the rewrite not made;
+2. the rewrite drawing without the discard.
+
+The scripts, compile, pin, automation, playout and mana tests: 7623 of 7623 pass. Test typecheck clean.
+
+Coverage: measured once for D1521 to D1525, one commit, under the D1525 entry.
+
+## D1523 — changeling on a Kindred spell
+
+Crib Swap: "Changeling (This card is every creature type.) Exile target creature. Its controller
+creates a 1/1 colorless Shapeshifter creature token with changeling." D506 made a changeling
+creature every creature type, through `withChangeling`, but only for a creature: the note said the
+engine never asks a noncreature object about creature types. A Kindred spell is asked, by
+"whenever you cast a Goblin spell" or "Goblin spells you cast cost {1} less". And the spell
+compiler had no reading for the keyword line, so the card was unread.
+
+`withChangeling` now covers Kindred objects too, so a Kindred changeling spell is every creature
+type on the stack. The spell compiler reads the "Changeling" line as it reads devoid (D516): as a
+fact the card data already carries, not a part of the resolution.
+
+Read whole now: Crib Swap, Formless Genesis. Compared before and after on the 8 legal non-creature
+cards that print changeling: 2 gained, none lost. Nameless Inversion's "loses all creature types"
+and the Velis Vel cycle's other lines still refuse.
+
+**Tests.** 2 engine tests: a Kindred changeling instant reads whole; cast, it is a Goblin spell to
+"Whenever you cast a Goblin spell, draw a card", and a plain instant is not.
+
+**Faults injected by hand,** each caught and restored:
+1. `withChangeling` back to creatures only;
+2. the Changeling line not read by the spell compiler.
+
+The scripts, compile, pin, automation, playout and mana tests: 7623 of 7623 pass. Test typecheck clean.
+
+Coverage: measured once for D1521 to D1525, one commit, under the D1525 entry.
+
+## D1524 — manifest dread
+
+Manifest dread (CR 701.62): "Look at the top two cards of your library. Put one onto the
+battlefield face down as a 2/2 creature and the other into your graveyard." 34 legal cards print
+it, and none read. Manifest itself has read since D1153, but only for the top card.
+
+`manifestCard` manifests a particular card, and `manifestTop` is now that applied to the top one.
+"Manifest dread" is read as one question, a look at the top two: the pick is manifested (a new
+`chosenGoTo: 'manifest'`), and the other goes to the graveyard (`restGoTo: 'graveyard'`). With one
+card left, that card is manifested and nothing is milled. With none, nothing happens.
+
+Read whole now: Bashful Beastie, Break Down the Door, Defiant Survivor, Disturbing Mirth, Innocuous
+Rat, Manifest Dread, Ticket Booth, Twist Reality, Under the Skin, Unnerving Grasp, Unsettling Twins.
+Compared before and after on the 74 legal cards that print "manifest": 11 gained, none lost. Most
+of the other 23 manifest-dread cards go on to name the manifested creature ("then attach this
+Equipment to that creature", "put a +1/+1 counter on it"), which a later reading can join.
+
+**Tests.** 3 engine tests:
+- the sorcery reads whole;
+- of a Forest and a Bear on top, the Bear chosen is a face-down 2/2, and the Forest goes to the
+  graveyard;
+- with one card left, it is manifested and nothing goes to the graveyard.
+
+**Faults injected by hand,** each caught and restored:
+1. the pick put onto the battlefield face up instead of manifested;
+2. the other card put on the bottom instead of into the graveyard;
+3. one card looked at instead of two.
+
+The scripts, compile, pin, automation, playout and mana tests: 7623 of 7623 pass. Test typecheck clean.
+
+Coverage: measured once for D1521 to D1525, one commit, under the D1525 entry.
+
+## D1525 — "manifest dread, then attach ~ to that creature"
+
+Conductive Machete, Cursed Windbreaker, Dissection Tools and Killer's Mask: "When ~ enters,
+manifest dread, then attach ~ to that creature." The Equipment arrival reader (D972, D1376) owns
+an Equipment's enters line, because it has the whole card and with it the equip bonus. It read
+"create a token, then attach ~ to it", but not this.
+
+It reads it now. Manifest dread's question (D1524), then the Equipment attached to the card
+manifested, which is the pick, with its own bonus, as equip moves it. A first attempt read the
+line as an ordinary effect and never saw it, because the arrival reader claims the line first.
+That attempt is removed.
+
+Read whole now: Conductive Machete, Cursed Windbreaker, Killer's Mask. Dissection Tools' "Equipped
+creature has +2/+2 and has deathtouch and lifelink" still refuses. Compared before and after with
+D1524 on the 74 legal cards that print "manifest": 14 gained between them, none lost.
+
+**Tests.** 2 engine tests: the Equipment reads whole; cast, the card chosen is manifested face down
+and carries the Equipment, a 4/3 with its +2/+1.
+
+**Faults injected by hand,** each caught and restored:
+1. the Equipment not attached;
+2. the pick put onto the battlefield face up instead of manifested.
+
+The scripts, compile, pin, automation, playout and mana tests: 7623 of 7623 pass. Test typecheck clean.
+
+Coverage: 18,665 of 31,901 cards (+36 over D1520's 18,629), 42,457 of 59,871 lines (+63).
