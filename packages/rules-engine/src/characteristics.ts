@@ -2521,7 +2521,7 @@ export interface ContinuousEffect {
     | { readonly kind: 'controller-gained-life'; readonly atLeast?: number }
     | { readonly kind: 'controller-committed-crime' }
     // D1424: "two or more nonland permanents entered the battlefield under your control this turn".
-    | { readonly kind: 'controller-entered'; readonly what: 'land' | 'nonland' | 'creature' | 'artifact'; readonly atLeast: number }
+    | { readonly kind: 'controller-entered'; readonly what: 'land' | 'nonland' | 'creature' | 'artifact' | 'planeswalker' | 'enchantment'; readonly atLeast: number }
     | { readonly kind: 'controller-monarch' }
     | { readonly kind: 'controller-most-cards-in-hand' }
     | { readonly kind: 'source-entered-this-turn' }

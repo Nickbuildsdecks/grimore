@@ -1720,6 +1720,23 @@ export interface AutomationState {
    */
   readonly sacrificedThisTurn?: Readonly<Record<string, number>>;
   /**
+   * Seats whose graveyard a card left this turn (D1701), for "if a card left your graveyard this turn"
+   * (Primary Research, Relic Retriever, Gau). Recorded where `relocate` notes the card leaving
+   * (`leftGraveyard`, D634), to anywhere; cleared each turn.
+   */
+  readonly graveyardLeftThisTurn?: readonly SeatIndex[];
+  /**
+   * Cards each seat discarded this turn (D1702), for "if you discarded a card this turn" (Mysterio's
+   * Mirage). Counted where the discards are announced; cleared each turn.
+   */
+  readonly discardedThisTurn?: Readonly<Record<string, number>>;
+  /**
+   * Seats that put a counter on a creature this turn (D1703), for "if you put a counter on a
+   * creature this turn" (Lasting Tarfire, Lord Jyscal Guado). Recorded as `counters-put` is raised,
+   * so the counters are the ones that event announces: +1/+1, -1/-1 and loyalty (D633).
+   */
+  readonly counteredCreatureThisTurn?: readonly SeatIndex[];
+  /**
    * What entered the battlefield under each seat's control this turn, by kind (D1424): "as long as
    * two or more nonland permanents entered the battlefield under your control this turn", "if you
    * had a land enter …", "if an artifact entered …". Counted as each arrival is settled, by its

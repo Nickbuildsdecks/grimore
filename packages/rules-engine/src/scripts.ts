@@ -43491,11 +43491,12 @@ function staticCondition(printed: string, name: string): NonNullable<PumpOptions
     What entered under your control this turn (D1424): "two or more nonland permanents entered the
     battlefield under your control this turn", "an artifact entered …", "you had a land enter …".
   */
-  const entered = /^(?:(an?|\w+ or more) (nonland permanents?|lands?|creatures?|artifacts?) entered|you had (an?) (land|creature|artifact|nonland permanent) enter) (?:the battlefield )?under your control this turn$/i.exec(text);
+  // And planeswalkers and enchantments (D1704).
+  const entered = /^(?:(an?|\w+ or more) (nonland permanents?|lands?|creatures?|artifacts?|planeswalkers?|enchantments?) entered|you had (an?) (land|creature|artifact|planeswalker|enchantment|nonland permanent) enter) (?:the battlefield )?under your control this turn$/i.exec(text);
   if (entered !== null) {
     const least = n((entered[1] ?? entered[3]!).replace(/ or more$/i, ''));
     const word = (entered[2] ?? entered[4]!).toLowerCase().replace(/s$/, '');
-    const what = word === 'nonland permanent' ? 'nonland' : word as 'land' | 'creature' | 'artifact';
+    const what = word === 'nonland permanent' ? 'nonland' : word as 'land' | 'creature' | 'artifact' | 'planeswalker' | 'enchantment';
     if (least !== null && least > 0) return { kind: 'controller-entered', what, atLeast: least };
   }
   // "As long as black is the most common color among all permanents or is tied for most common" (D1424).
@@ -46265,6 +46266,18 @@ function interveningConditionRows(
   if (sacrificedThis !== null) {
     const kind = sacrificedThis[1]!.toLowerCase();
     return (c) => (c.state.sacrificedThisTurn?.[kind === 'permanent' ? String(c.controller) : `${c.controller}:${kind}`] ?? 0) > 0;
+  }
+  // "If you put a counter on a creature this turn" (D1703): see `GameState.counteredCreatureThisTurn`.
+  if (/^you(?:'ve)? put (?:a|one or more) (?:\+1\/\+1 )?counters? on a creature this turn$/i.test(text)) {
+    return (c) => (c.state.counteredCreatureThisTurn ?? []).includes(c.controller);
+  }
+  // "If you discarded a card this turn" (D1702): see `GameState.discardedThisTurn`.
+  if (/^you(?:'ve| have)? discarded (?:a|one or more) cards? this turn$/i.test(text)) {
+    return (c) => (c.state.discardedThisTurn?.[String(c.controller)] ?? 0) > 0;
+  }
+  // "If a card left your graveyard this turn" (D1701): see `GameState.graveyardLeftThisTurn`.
+  if (/^a card left your graveyard this turn$/i.test(text)) {
+    return (c) => (c.state.graveyardLeftThisTurn ?? []).includes(c.controller);
   }
   // "If you've committed a crime this turn" (D1687): see `GameState.crimesThisTurn`.
   if (/^you(?:'ve| have) committed a crime this turn$/i.test(text)) {

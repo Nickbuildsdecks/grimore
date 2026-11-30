@@ -312,6 +312,9 @@ export function relocate(
     next = {
       ...next,
       leftGraveyard: [...(next.leftGraveyard ?? []), { seat: inst.zoneSeat, creature: /\bcreature\b/.test(front) }],
+      // And for the rest of the turn (D1701).
+      ...((next.graveyardLeftThisTurn ?? []).includes(inst.zoneSeat) ? {}
+        : { graveyardLeftThisTurn: [...(next.graveyardLeftThisTurn ?? []), inst.zoneSeat] }),
     };
   }
   if (state.automated && inst.zone !== 'graveyard' && toZone === 'graveyard') {

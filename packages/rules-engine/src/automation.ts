@@ -1487,6 +1487,9 @@ export function endTurnCleanup(state: GameState): GameState {
     tokensCreatedThisTurn: {},
     crimesThisTurn: undefined,
     sacrificedThisTurn: undefined,
+    graveyardLeftThisTurn: undefined,
+    discardedThisTurn: undefined,
+    counteredCreatureThisTurn: undefined,
     enteredThisTurn: {},
     manaSpentOnSpellsThisTurn: {},
     counteredSpellsThisTurn: {},
@@ -5338,6 +5341,12 @@ function settle(state: GameState, before: GameState): GameState {
       if (owner !== undefined) discardedBy.set(owner, (discardedBy.get(owner) ?? 0) + 1);
     }
     for (const [owner, amount] of discardedBy) next = raise(next, { kind: 'discards', batch: true, amount }, owner);
+    // And for the rest of the turn (D1702): "if you discarded a card this turn".
+    if (discardedBy.size > 0) {
+      const tally = { ...(next.discardedThisTurn ?? {}) };
+      for (const [owner, amount] of discardedBy) tally[String(owner)] = (tally[String(owner)] ?? 0) + amount;
+      next = { ...next, discardedThisTurn: tally };
+    }
     for (const { card, seat } of cycledNow) next = raise(next, { kind: 'cycles' }, seat, card);
     /*
       Cards put into a graveyard from a library (D1508): one event per owner, with how many and the
@@ -5382,6 +5391,11 @@ function settle(state: GameState, before: GameState): GameState {
         subjectIsPlaneswalker: hasType(ch.typeLine, 'planeswalker'),
         ...(amount === undefined ? {} : { amount }),
       }, by ?? inst.zoneSeat, card);
+      // And for the rest of the turn (D1703): "if you put a counter on a creature this turn".
+      const putter = by ?? inst.zoneSeat;
+      if (ch.isCreature && !(next.counteredCreatureThisTurn ?? []).includes(putter)) {
+        next = { ...next, counteredCreatureThisTurn: [...(next.counteredCreatureThisTurn ?? []), putter] };
+      }
     }
     /*
       And sacrifices (D570), before the deaths below: the sacrifice is the act and the death is
@@ -5546,6 +5560,9 @@ function settle(state: GameState, before: GameState): GameState {
           ...(hasType(ch.typeLine, 'land') ? ['land'] : ['nonland']),
           ...(ch.isCreature ? ['creature'] : []),
           ...(hasType(ch.typeLine, 'artifact') ? ['artifact'] : []),
+          // And planeswalkers and enchantments (D1704): "if a planeswalker entered the battlefield under your control this turn".
+          ...(hasType(ch.typeLine, 'planeswalker') ? ['planeswalker'] : []),
+          ...(hasType(ch.typeLine, 'enchantment') ? ['enchantment'] : []),
         ];
         const tally = { ...(next.enteredThisTurn ?? {}) };
         for (const kind of kinds) tally[`${arrival.zoneSeat}:${kind}`] = (tally[`${arrival.zoneSeat}:${kind}`] ?? 0) + 1;

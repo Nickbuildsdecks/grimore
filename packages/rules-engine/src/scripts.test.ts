@@ -67281,6 +67281,108 @@ describe('"whenever one or more <kind> you control attack (a player)" (D1700)', 
   });
 });
 
+describe('"if a card left your graveyard this turn" (D1701)', () => {
+  const RESEARCH = { name: 'Test Research', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: 'At the beginning of your end step, if a card left your graveyard this turn, you gain 2 life.' };
+  const deck = customDeck({ id: 'd1701', name: 'Left', entries: [{ name: 'Test Research', count: 4 }, { name: 'Grizzly Bears', count: 4 }, { name: 'Swamp', count: 52 }], data: [RESEARCH] as never[] });
+  const table = (): GameState => advanceTo(arena({ decks: { 0: 'd1701', 1: 'd1701' }, deckSpecs: { d1701: deck.deck }, battlefield: { 0: ['Test Research'] }, graveyard: { 0: ['Grizzly Bears'], 1: ['Grizzly Bears'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const endStep = (s: GameState) => drain(passBoth(advanceTo(s, 'end')), 20);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(RESEARCH as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('nothing left: no life; a card exiled from its controller\'s graveyard: 2 life; the record is gone next turn', () => {
+    expect(life(endStep(table()), 0)).toBe(20);
+    let s = table();
+    s = apply(s, { type: 'card:move', by: 0, card: find(s, 0, 'graveyard', 'Grizzly Bears'), toZone: 'exile' } as Action);
+    expect(s.graveyardLeftThisTurn).toEqual([0]);
+    expect(life(endStep(s), 0)).toBe(22);
+    expect(nextTurn(s).graveyardLeftThisTurn).toBeUndefined();
+  });
+
+  it("the opponent's graveyard does not count", () => {
+    let s = table();
+    s = apply(s, { type: 'card:move', by: 0, card: find(s, 1, 'graveyard', 'Grizzly Bears'), toZone: 'exile' } as Action);
+    expect(life(endStep(s), 0)).toBe(20);
+  });
+});
+
+describe('"if you discarded a card this turn" (D1702)', () => {
+  const MIRAGE = { name: 'Test Mirage', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: 'At the beginning of your end step, if you discarded a card this turn, you gain 3 life.' };
+  const BIN = { name: 'Test Bin', type_line: 'Artifact', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: 'Discard a card: Draw a card.' };
+  const ROWS = [MIRAGE, BIN];
+  const deck = customDeck({ id: 'd1702', name: 'Discarded', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 52 }], data: ROWS as never[] });
+  const table = (): GameState => advanceTo(arena({ decks: { 0: 'd1702', 1: 'd1702' }, deckSpecs: { d1702: deck.deck }, battlefield: { 0: ['Test Mirage', 'Test Bin'], 1: ['Test Bin'] }, hands: { 0: ['Island'], 1: ['Island'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const bin = (s: GameState, seat: SeatIndex) => {
+    let next = apply({ ...s, priority: seat }, { type: 'auto:activate', by: seat, card: find(s, seat, 'battlefield', 'Test Bin'), abilityIndex: 0, discarded: find(s, seat, 'hand', 'Island') } as Action);
+    next = drain(passBoth(next), 20);
+    return next;
+  };
+  const endStep = (s: GameState) => drain(passBoth(advanceTo({ ...s, priority: 0 }, 'end')), 20);
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a discard of its controller gives the life; none, or only the opponent\'s, does not; next turn it is gone', () => {
+    expect(life(endStep(table()), 0)).toBe(20);
+    expect(life(endStep(bin(table(), 1)), 0)).toBe(20);
+    const s = bin(table(), 0);
+    expect(s.discardedThisTurn?.['0']).toBe(1);
+    expect(life(endStep(s), 0)).toBe(23);
+    expect(nextTurn(s).discardedThisTurn).toBeUndefined();
+  });
+});
+
+describe('"if you put a counter on a creature this turn" (D1703)', () => {
+  const TARFIRE = { name: 'Test Tarfire', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: 'At the beginning of each end step, if you put a counter on a creature this turn, you gain 2 life.' };
+  const ROD = { name: 'Test Rod', type_line: 'Artifact', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: '{T}: Put a +1/+1 counter on target creature.' };
+  const ROWS = [TARFIRE, ROD];
+  const deck = customDeck({ id: 'd1703', name: 'Countered', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Grizzly Bears', count: 4 }, { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  const table = (): GameState => advanceTo(arena({ decks: { 0: 'd1703', 1: 'd1703' }, deckSpecs: { d1703: deck.deck }, battlefield: { 0: ['Test Tarfire', 'Test Rod'], 1: ['Test Rod', 'Grizzly Bears'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const rod = (s: GameState, seat: SeatIndex) => drain(passBoth(apply({ ...s, priority: seat }, { type: 'auto:activate', by: seat, card: find(s, seat, 'battlefield', 'Test Rod'), abilityIndex: 0, targets: [{ kind: 'card', id: find(s, 1, 'battlefield', 'Grizzly Bears') }] } as Action)), 20);
+  const endStep = (s: GameState) => drain(passBoth(advanceTo({ ...s, priority: 0 }, 'end')), 20);
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a counter its controller put, even on an opponent\'s creature; not the opponent\'s; gone next turn', () => {
+    expect(life(endStep(table()), 0)).toBe(20);
+    expect(life(endStep(rod(table(), 1)), 0)).toBe(20);
+    const s = rod(table(), 0);
+    expect(s.counteredCreatureThisTurn).toEqual([0]);
+    expect(life(endStep(s), 0)).toBe(22);
+    expect(nextTurn(s).counteredCreatureThisTurn).toBeUndefined();
+  });
+});
+
+describe('"if a planeswalker entered the battlefield under your control this turn" (D1704)', () => {
+  const OATH = { name: 'Test Oath', type_line: 'Legendary Enchantment', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: 'At the beginning of each end step, if a planeswalker entered the battlefield under your control this turn, you gain 2 life.' };
+  const WALKER = { name: 'Test Walker', type_line: 'Legendary Planeswalker — Test', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', loyalty: '3', oracle_text: '+1: You gain 1 life.' };
+  const PUP = { name: 'Test Pup', type_line: 'Creature — Dog', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', power: '1', toughness: '1', oracle_text: '' };
+  const ROWS = [OATH, WALKER, PUP];
+  const deck = customDeck({ id: 'd1704', name: 'Oath', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  const table = (): GameState => advanceTo(arena({ decks: { 0: 'd1704', 1: 'd1704' }, deckSpecs: { d1704: deck.deck }, battlefield: { 0: ['Test Oath'] }, hands: { 0: ['Test Walker', 'Test Pup'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const cast = (s: GameState, name: string) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name) } as Action)), 20);
+  const endStep = (s: GameState) => drain(passBoth(advanceTo(s, 'end')), 20);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(OATH as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a planeswalker arriving gives the life; a creature does not', () => {
+    const walked = cast(table(), 'Test Walker');
+    expect(walked.enteredThisTurn?.['0:planeswalker']).toBe(1);
+    expect(life(endStep(walked), 0)).toBe(22);
+    expect(life(endStep(cast(table(), 'Test Pup')), 0)).toBe(20);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
