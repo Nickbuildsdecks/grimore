@@ -62775,6 +62775,223 @@ describe('rulings across D1566 to D1569', () => {
   });
 });
 
+describe('"Target player draws a card, then discards a card" (D1571)', () => {
+  const LOOTER = { name: 'Test Looter', type_line: 'Creature — Cephalid Wizard', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '2', toughness: '1', oracle_text: '{T}: Target player draws a card, then discards a card.' };
+  const deck = customDeck({ id: 'd1571', name: 'Looter', entries: [{ name: 'Test Looter', count: 4 }, { name: 'Island', count: 56 }], data: [LOOTER] as never[] });
+  const loot = (seat: SeatIndex) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1571', 1: 'd1571' }, deckSpecs: { d1571: deck.deck }, hands: { 0: ['Island'], 1: ['Island', 'Island'] },
+      battlefield: { 0: ['Test Looter'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const before = { hand0: ids(s, 0, 'hand').length, hand1: ids(s, 1, 'hand').length, lib0: ids(s, 0, 'library').length, lib1: ids(s, 1, 'library').length };
+    s = apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Looter'), abilityIndex: 0, targets: [{ kind: 'player', seat }] } as Action);
+    for (let i = 0; i < 6 && (s.stackOrder.length > 0 || s.pendingDecision !== null); i++) {
+      s = s.pendingDecision !== null
+        ? drain(apply(s, { type: 'auto:decide', by: s.pendingDecision.seat, cards: ids(s, s.pendingDecision.seat, 'hand').slice(0, 1) } as Action), 20)
+        : drain(passBoth(s), 20);
+    }
+    return { s, before };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(LOOTER as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('aimed at the opponent: they draw and they discard; the controller does neither', () => {
+    const { s, before } = loot(1);
+    expect(ids(s, 1, 'library').length).toBe(before.lib1 - 1);
+    expect(ids(s, 1, 'hand').length).toBe(before.hand1);
+    expect(ids(s, 1, 'graveyard')).toHaveLength(1);
+    expect(ids(s, 0, 'hand').length).toBe(before.hand0);
+  });
+
+  it('aimed at yourself: your own loot', () => {
+    const { s, before } = loot(0);
+    expect(ids(s, 0, 'library').length).toBe(before.lib0 - 1);
+    expect(ids(s, 0, 'graveyard')).toHaveLength(1);
+  });
+});
+
+describe('"{U}: ~ gains islandwalk until end of turn" (D1572)', () => {
+  const MERROW = { name: 'Test Merrow', type_line: 'Creature — Merfolk Rogue', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '2', toughness: '1', oracle_text: '{U}: Test Merrow gains islandwalk until end of turn.' };
+  const WALL = { name: 'Test Wall', type_line: 'Creature — Wall', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: '0', toughness: '4', oracle_text: 'Defender' };
+  const deck = customDeck({ id: 'd1572', name: 'Merrow', entries: [{ name: 'Test Merrow', count: 3 }, { name: 'Test Wall', count: 3 }, { name: 'Island', count: 54 }], data: [MERROW, WALL] as never[] });
+  const table = () => advanceTo(arena({
+    decks: { 0: 'd1572', 1: 'd1572' }, deckSpecs: { d1572: deck.deck },
+    battlefield: { 0: ['Test Merrow', 'Island', 'Island'], 1: ['Test Wall', 'Island'] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(MERROW as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('activated: islandwalk, so an opponent with an Island cannot block it', () => {
+    let s = table();
+    const merrow = find(s, 0, 'battlefield', 'Test Merrow');
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: merrow, abilityIndex: 0 } as Action)), 20);
+    expect(characteristicsOf(s, s.instances[merrow]!).landwalk).toContain('Island');
+    s = advanceTo(s, 'declare-attackers');
+    s = passBoth(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: merrow, defender: 1 }] } as Action));
+    const wall = find(s, 1, 'battlefield', 'Test Wall');
+    expect(refusal(s, { type: 'auto:block', by: 1, blocks: [{ blocker: wall, attacker: merrow }] } as Action)).not.toBeNull();
+  });
+
+  it('the bot does not activate it again, while one is waiting or once it has islandwalk (D1231)', () => {
+    let s = table();
+    const merrow = find(s, 0, 'battlefield', 'Test Merrow');
+    const again = (t: GameState) => { const next = botAction(t, 0); return next?.type === 'auto:activate' && (next as { card?: string }).card === merrow; };
+    s = apply(s, { type: 'auto:activate', by: 0, card: merrow, abilityIndex: 0 } as Action);
+    expect(s.stackOrder).toHaveLength(1);
+    expect(again(s)).toBe(false);
+    s = drain(passBoth(s), 20);
+    expect(again(s)).toBe(false);
+  });
+});
+
+describe('"Target player mills half their library, rounded down" (D1573)', () => {
+  const row = (name: string, text: string) => ({ name, type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: text });
+  const TRAUMA = row('Test Trauma', 'Target player mills half their library, rounded down.');
+  const TECHNIQUE = row('Test Technique', 'Target opponent mills half their library, rounded up.');
+  const ROWS = [TRAUMA, TECHNIQUE];
+  const deck = customDeck({ id: 'd1573', name: 'Half', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 54 }], data: ROWS as never[] });
+  const cast = (spell: string, keep: number) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1573', 1: 'd1573' }, deckSpecs: { d1573: deck.deck }, hands: { 0: [spell] }, battlefield: { 0: [], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const key = zoneKey(1 as SeatIndex, 'library');
+    s = { ...s, zones: { ...s.zones, [key]: (s.zones[key] ?? []).slice(0, keep) } };
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'player', seat: 1 }] } as Action)), 20);
+    return s;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a library of 9: rounded down mills 4, rounded up mills 5', () => {
+    expect(ids(cast('Test Trauma', 9), 1, 'graveyard')).toHaveLength(4);
+    expect(ids(cast('Test Technique', 9), 1, 'graveyard')).toHaveLength(5);
+  });
+});
+
+describe('"Islands don\'t untap during their controllers\' untap steps" (D1574)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: text, ...extra });
+  const CHOKE = row('Test Choke', 'Enchantment', "Islands don't untap during their controllers' untap steps.");
+  const BASICS = row('Test Basics', 'Enchantment', "Nonbasic lands don't untap during their controllers' untap steps.", { colors: ['U'] });
+  const BLIZZARD = row('Test Blizzard', 'Enchantment', "Creatures with flying don't untap during their controllers' untap steps.");
+  const DUAL = row('Test Dual', 'Land', '{T}: Add {G} or {U}.', { colors: [] });
+  const BIRD = row('Test Bird', 'Creature — Bird', 'Flying', { colors: ['W'], power: '1', toughness: '1' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [CHOKE, BASICS, BLIZZARD, DUAL, BIRD, BEAR];
+  const deck = customDeck({ id: 'd1574', name: 'Untap lock', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 38 }, { name: 'Island', count: 4 }], data: ROWS as never[] });
+  /** Seat 0 has `lock`; seat 1's `theirs` are all tapped; seat 1's untap step runs. */
+  const afterUntap = (lock: string, theirs: string[]) => {
+    let s = arena({ decks: { 0: 'd1574', 1: 'd1574' }, deckSpecs: { d1574: deck.deck }, battlefield: { 0: [lock], 1: theirs }, turn: 3, firstSeat: 0 });
+    s = advanceTo(s, 'precombat-main');
+    const mine = ids(s, 1, 'battlefield');
+    s = { ...s, instances: { ...s.instances, ...Object.fromEntries(mine.map((id) => [id, { ...s.instances[id]!, tapped: true }])) } };
+    s = advanceTo(nextTurn(s), 'precombat-main');
+    expect(s.activeSeat).toBe(1);
+    return (name: string) => mine.filter((id) => nameOf(s, id) === name).map((id) => s.instances[id]!.tapped);
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Choke: the opponent\'s Island stays tapped, their Forest untaps', () => {
+    const tapped = afterUntap('Test Choke', ['Island', 'Forest']);
+    expect(tapped('Island')).toEqual([true]);
+    expect(tapped('Forest')).toEqual([false]);
+  });
+
+  it('nonbasic lands stay tapped, basic ones untap', () => {
+    const tapped = afterUntap('Test Basics', ['Test Dual', 'Forest']);
+    expect(tapped('Test Dual')).toEqual([true]);
+    expect(tapped('Forest')).toEqual([false]);
+  });
+
+  it('creatures with flying stay tapped, the others untap', () => {
+    const tapped = afterUntap('Test Blizzard', ['Test Bird', 'Test Bear']);
+    expect(tapped('Test Bird')).toEqual([true]);
+    expect(tapped('Test Bear')).toEqual([false]);
+  });
+});
+
+describe('rulings across D1571 to D1574', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: text, ...extra });
+  const CHOKE = row('Test Choke', 'Enchantment', "Islands don't untap during their controllers' untap steps.", { colors: ['G'] });
+  const BASICS = row('Test Basics', 'Enchantment', "Nonbasic lands don't untap during their controllers' untap steps.");
+  const UNTAP = row('Test Untap', 'Instant', 'Untap target land.');
+  const DUAL = row('Test Dual', 'Land', '{T}: Add {G} or {U}.', { colors: [] });
+  const TRAUMA = row('Test Trauma', 'Sorcery', 'Target player mills half their library, rounded down.');
+  const TECHNIQUE = row('Test Technique', 'Sorcery', 'Target opponent mills half their library, rounded up.');
+  const ROWS = [CHOKE, BASICS, UNTAP, DUAL, TRAUMA, TECHNIQUE];
+  const deck = customDeck({ id: 'd1575', name: 'Rulings', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 42 }], data: ROWS as never[] });
+  const table = (hand: string[], mine: string[], theirs: string[]) => advanceTo(arena({
+    decks: { 0: 'd1575', 1: 'd1575' }, deckSpecs: { d1575: deck.deck }, hands: { 0: hand },
+    battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Choke stops the untap step only: an untap spell still untaps an Island', () => {
+    let s = table(['Test Untap'], ['Test Choke', 'Island'], []);
+    const island = find(s, 0, 'battlefield', 'Island');
+    s = { ...s, instances: { ...s.instances, [island]: { ...s.instances[island]!, tapped: true } } };
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Untap'), targets: [{ kind: 'card', id: island }] } as Action)), 20);
+    expect(s.instances[island]!.tapped).toBe(false);
+  });
+
+  it("Back to Basics locks its own controller's nonbasic land too", () => {
+    let s = table([], ['Test Basics', 'Test Dual'], []);
+    const dual = find(s, 0, 'battlefield', 'Test Dual');
+    s = { ...s, instances: { ...s.instances, [dual]: { ...s.instances[dual]!, tapped: true } } };
+    s = advanceTo(nextTurn(nextTurn(s)), 'precombat-main');
+    expect(s.activeSeat).toBe(0);
+    expect(s.instances[dual]!.tapped).toBe(true);
+  });
+
+  it('a library of one: rounded down mills nothing, rounded up mills it', () => {
+    const one = (spell: string) => {
+      let s = table([spell], [], []);
+      const key = zoneKey(1 as SeatIndex, 'library');
+      s = { ...s, zones: { ...s.zones, [key]: (s.zones[key] ?? []).slice(0, 1) } };
+      return drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'player', seat: 1 }] } as Action)), 20);
+    };
+    expect(ids(one('Test Trauma'), 1, 'graveyard')).toHaveLength(0);
+    expect(ids(one('Test Technique'), 1, 'graveyard')).toHaveLength(1);
+  });
+});
+
+describe('Brainstorm on a trigger: "When ~ enters, draw three cards, then put two cards from your hand on top" (D1576)', () => {
+  const GALES = { name: 'Test Gales', type_line: 'Creature — Elemental Knight', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '5', toughness: '5', oracle_text: 'When Test Gales enters, draw three cards, then put two cards from your hand on top of your library in any order.' };
+  const deck = customDeck({ id: 'd1576', name: 'Gales', entries: [{ name: 'Test Gales', count: 4 }, { name: 'Island', count: 56 }], data: [GALES] as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(GALES as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('draws three first, then two chosen go on top, the first picked on top', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1576', 1: 'd1576' }, deckSpecs: { d1576: deck.deck }, hands: { 0: ['Test Gales'] }, battlefield: { 0: [], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const top3 = ids(s, 0, 'library').slice(0, 3);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Gales') } as Action)), 20);
+    for (let i = 0; i < 4 && s.pendingDecision === null && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(s.pendingDecision?.min).toBe(2);
+    for (const id of top3) expect(s.instances[id]!.zone).toBe('hand');
+    const [first, second] = [top3[2]!, top3[0]!];
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [first, second] } as Action), 20);
+    expect(ids(s, 0, 'library').slice(0, 2)).toEqual([first, second]);
+    expect(s.instances[top3[1]!]!.zone).toBe('hand');
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

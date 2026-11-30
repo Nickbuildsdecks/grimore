@@ -3366,7 +3366,7 @@ export interface AbilityDef {
    * is somebody else's creature and `TargetSpec` carries that; a shrink that also drains a life is a
    * real play.
    */
-  readonly selfShrink?: { readonly grants: readonly Keyword[] };
+  readonly selfShrink?: { readonly grants: readonly Keyword[]; readonly landwalk?: readonly string[] };
 }
 
 /** An Aura: what it may enchant, and what it does to the thing it is attached to. */

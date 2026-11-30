@@ -11462,12 +11462,26 @@ describe('a mana ability that deals you damage (D497)', () => {
       The break run insisted this test exist: removing the per-line mana reader left every other row
       in this block green, because they are all single-line cards that `cardFromData` reads whole.
     */
-    const read = compileCard({
+    /*
+      D1571 read Cephalid Coliseum's own threshold line ("Target player draws three cards, then
+      discards three cards"), so the card reads whole now, pinned as read below; the land with an
+      unread second ability is a probe whose second line still refuses.
+    */
+    const coliseum = compileCard({
       name: 'Cephalid Coliseum', type_line: 'Land', mana_cost: '', cmc: 0, colors: [],
       layout: 'normal',
       oracle_text: '{T}: Add {U}. Cephalid Coliseum deals 1 damage to you.\n'
         + 'Threshold — {U}, {T}, Sacrifice Cephalid Coliseum: Target player draws three cards, then'
         + ' discards three cards. Activate only if there are seven or more cards in your graveyard.',
+    });
+    expect(coliseum).toMatchObject({ ok: true, unread: [] });
+    const read = compileCard({
+      name: 'Probe Coliseum', type_line: 'Land', mana_cost: '', cmc: 0, colors: [],
+      layout: 'normal',
+      oracle_text: '{T}: Add {U}. Probe Coliseum deals 1 damage to you.\n'
+        + 'Threshold — {U}, {T}, Sacrifice Probe Coliseum: Change the text of target spell or permanent by'
+        + ' replacing all instances of one color word with another. Activate only if there are seven or'
+        + ' more cards in your graveyard.',
     });
     expect(read.ok).toBe(true);
     if (!read.ok) return;

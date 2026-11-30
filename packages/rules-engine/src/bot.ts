@@ -4354,7 +4354,9 @@ function shrinksItselfForNothing(state: GameState, action: Action): boolean {
     (id) => sameActivation(state.stackObjects[id], action.card, index, action.grantedBy),
   )) return true;
   const ch = characteristicsOf(state, inst);
-  return shrink.grants.every((word) => ch.keywords.has(word));
+  // And landwalk (D1572), which is not a keyword: "{U}: ~ gains islandwalk until end of turn".
+  return shrink.grants.every((word) => ch.keywords.has(word))
+    && (shrink.landwalk ?? []).every((land) => (ch.landwalk ?? []).includes(land));
 }
 
 /**

@@ -18505,6 +18505,23 @@ function selfEffect(
   ).exec(text);
   if (gained !== null) {
     const word = gained[2]!.trim().toLowerCase();
+    /*
+      Landwalk granted to itself (D1572): "{U}: Deeptread Merrow gains islandwalk until end of turn",
+      Enslaved Scout's mountainwalk. Not a keyword but its own field (`PumpOptions.landwalk`, D1475).
+      Until end of turn only, and the bot told what it grants as for a keyword (D1231).
+    */
+    const walk = /^(plains|island|swamp|mountain|forest)walk$/.exec(word);
+    if (walk !== null && gained[3] !== undefined) {
+      const named = gained[1];
+      const land = walk[1]![0]!.toUpperCase() + walk[1]!.slice(1);
+      return {
+        effect: (c) => {
+          const id = named === undefined ? firstCardTarget(c) ?? itMeans(named, c) : itMeans(named, c);
+          return pump(c.state, [id], c.source, c.controller, { landwalk: [land] });
+        },
+        ...(named === undefined ? {} : { abilityFlags: { selfShrink: { grants: [], landwalk: [land] } } }),
+      };
+    }
     if (isKeyword(word)) {
       const named = gained[1];
       const lasting = gained[3] === undefined;
@@ -30543,6 +30560,39 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
       };
     }
   }
+  /*
+    "Target player mills half their library, rounded down" (D1573): Traumatize, Cut Your Losses,
+    Fleet Swallower's and Terisian Mindbreaker's "rounded up" (through "defending player", swapped
+    for the target), and "each opponent mills half …". Half of the library as the effect resolves.
+  */
+  const halfMilled = /^(target player|target opponent|each opponent|each player) mills half their library, rounded (down|up)$/i.exec(text);
+  if (halfMilled !== null) {
+    const who = halfMilled[1]!.toLowerCase();
+    const up = halfMilled[2]!.toLowerCase() === 'up';
+    const half = (state: GameState, seat: SeatIndex): GameState => {
+      const size = listAt(state, zoneKey(seat, 'library')).length;
+      const n = up ? Math.ceil(size / 2) : Math.floor(size / 2);
+      return n > 0 ? mill(state, seat, n) : state;
+    };
+    if (who.startsWith('each')) {
+      const everyone = who === 'each player';
+      return {
+        effect: (c) => c.state.seats
+          .filter((seat) => !seat.eliminated && (everyone || seat.index !== c.controller))
+          .reduce((state, seat) => half(state, seat.index), c.state),
+      };
+    }
+    const spec = targetSpecFrom(halfMilled[1]!, false);
+    if (spec !== null) {
+      return {
+        targets: [spec],
+        effect: (c) => {
+          const seat = firstPlayerTarget(c);
+          return seat === null ? c.state : half(c.state, seat);
+        },
+      };
+    }
+  }
   const milled = /^(target player|target opponent) mills ([\w]+) cards?$/i.exec(text);
   if (milled !== null) {
     const n = countFrom(milled[2]!);
@@ -35233,6 +35283,9 @@ function clausesOf(line: string): readonly string[] {
       everyone draws, then everyone discards, each choosing their own. "… at random" stays unread.
     */
     .replace(/\beach player draws (a card|two cards|three cards), then discards (a card|two cards|three cards)(?= *$|\.)/gi, 'each player draws $1. Each player discards $2')
+    // And a target's (D1571): "Target player draws a card, then discards a card" (Cephalid Looter,
+    // Dack Fayden, Lumengrid Augur). The discard is that player's, read as the referent sentence.
+    .replace(/\btarget (player|opponent) draws (a card|two cards|three cards), then discards (a card|two cards|three cards)(?= *$|\.)/gi, 'target $1 draws $2. That player discards $3')
     // "Destroy all creatures you don't control and all planeswalkers you don't control" (D827, In
     // Garruk's Wake): the one controller clause said once, as "all creatures and planeswalkers …".
     .replace(/\b(destroy|exile) all ([a-z ]+?) (you don't control|your opponents control|you control) and all ([a-z ]+?) \3\b/gi, '$1 all $2 and $4 $3')
@@ -38429,6 +38482,15 @@ function composeEffectsAsPrinted(
   const discardedAny = discardAnyThenThatMany(clauses, name, where);
   if (discardedAny !== null) return discardedAny;
   // "Discard all the cards in your hand, then draw that many cards" (D1488): see `discardHandThenThatMany`.
+  /*
+    Brainstorm's sentence on a trigger (D1576): Cavalier of Gales's "When ~ enters, draw three cards,
+    then put two cards from your hand on top of your library in any order". `clausesOf` cut it at
+    ", then"; the whole-card reader (D651) reads it back whole, the draw before the question.
+  */
+  if (clauses.length === 2 && /^put (\w+) cards? from your hand on top of your library in any order\.?$/i.test(plain(clauses[1]!).trim())) {
+    const storm = lootResolution([`${plain(clauses[0]!).trim().replace(/\.$/, '')}, then ${plain(clauses[1]!).trim()}`], name);
+    if (storm !== null) return storm;
+  }
   const wheeled = discardHandThenThatMany(clauses);
   if (wheeled !== null) return wheeled;
   // Demonic Consultation (D1247): see `consultation`.
@@ -42678,6 +42740,33 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
         effect: { addTypes: ['Creature'], notSubtypes: ['Aura'], ptFromManaValue: true },
       }],
     };
+  }
+  /*
+    "Islands don't untap during their controllers' untap steps" (D1574): Choke, Meekstone's cousins
+    Intruder Alarm and Dream Tides ("Creatures"), Hokori and Rising Waters ("Lands"), Back to Basics
+    ("Nonbasic lands"), Blizzard and Energy Storm ("Creatures with flying"), the colour Curses,
+    Arena of the Ancients ("Legendary creatures"). The untap lock (D604) as a static on everyone's
+    permanents of that kind. A power filter ("with power 3 or greater") and "permanents" stay unread.
+  */
+  const untapLock = /^(.+?) don't untap during their controllers' untap steps\.?$/i.exec(plain(line).trim());
+  if (untapLock !== null) {
+    const who = untapLock[1]!.trim();
+    const lower = who.toLowerCase();
+    const LAND_TYPES: Readonly<Record<string, string>> = { islands: 'Island', forests: 'Forest', mountains: 'Mountain', plains: 'Plains', swamps: 'Swamp' };
+    const colour = /^(white|blue|black|red|green) creatures$/i.exec(who);
+    const withKeyword = /^creatures with ([a-z]+)$/i.exec(who);
+    const lock = (scope: NonNullable<CardScript['statics']>[number]['scope'], filter: PumpOptions = {}): Partial<CardScript> => (
+      { statics: [{ scope, effect: { doesntUntap: true, ...filter } }] });
+    if (lower === 'creatures') return lock('all-creatures');
+    if (lower === 'lands') return lock('all-lands');
+    if (lower === 'artifacts') return lock('all-artifacts');
+    if (lower === 'nonbasic lands') return lock('nonbasic-lands');
+    if (lower === 'legendary creatures') return lock('all-creatures', { onlyKind: ['legendary'] });
+    if (LAND_TYPES[lower] !== undefined) return lock('all-lands', { onlySubtypes: [LAND_TYPES[lower]!] });
+    if (colour !== null) return lock({ color: SPELL_COLOUR_WORDS[colour[1]!.toLowerCase()]!, everyone: true });
+    if (withKeyword !== null && isKeyword(withKeyword[1]!.toLowerCase())) {
+      return lock('all-creatures', { onlyWithKeyword: withKeyword[1]!.toLowerCase() as Keyword });
+    }
   }
   // Shang-Chi, Thousand-Year Elixir, Tyvar, Dynaheir (D1564): see `ContinuousEffect.activateAsHaste`.
   const asHaste = /^you may activate abilities of (other )?creatures you control as though those creatures had haste\.?$/i.exec(plain(line).trim());
