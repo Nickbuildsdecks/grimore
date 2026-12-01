@@ -70891,6 +70891,43 @@ describe('Hallowed Moonlight: creatures that were not cast are exiled instead, t
   });
 });
 
+describe('Infernal Tutor: a card with the same name as one in hand, or any card when hellbent (D1794)', () => {
+  const ROWS = [
+    { name: 'Test Tutor', type_line: 'Sorcery', oracle_text: 'Reveal a card from your hand. Search your library for a card with the same name as that card, reveal it, put it into your hand, then shuffle.\nHellbent — If you have no cards in hand, instead search your library for a card, put it into your hand, then shuffle.', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' },
+    { name: 'Test Bolt', type_line: 'Instant', oracle_text: 'Test Bolt deals 3 damage to any target.', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal' },
+    { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2' },
+  ];
+  const deck = customDeck({ id: 'd1794', name: 'Tutor', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 48 }], data: ROWS as never[] });
+  const resolve = (hand: string[]) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1794', 1: 'd1794' }, deckSpecs: { d1794: deck.deck }, hands: { 0: hand }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    // The draw step's card would break the hellbent case; it goes to the bottom of the library.
+    for (const id of ids(s, 0, 'hand')) if (!hand.includes(nameOf(s, id))) s = apply(s, { type: 'card:move', by: 0, card: id, toZone: 'library', position: 'bottom' } as Action);
+    return drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Tutor'), targets: [] } as Action)), 30);
+  };
+  const offered = (s: GameState) => new Set((s.pendingDecision?.candidates ?? []).map((id) => nameOf(s, id)));
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('with a Bolt in hand, only Bolts are offered, and the one chosen comes to hand', () => {
+    let s = resolve(['Test Tutor', 'Test Bolt']);
+    expect([...offered(s)]).toEqual(['Test Bolt']);
+    const pick = s.pendingDecision!.candidates[0]!;
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [pick] } as Action), 30);
+    expect(s.instances[pick]!.zone).toBe('hand');
+  });
+
+  it('hellbent: with an empty hand, any card is offered', () => {
+    const s = resolve(['Test Tutor']);
+    expect(offered(s).has('Test Bear')).toBe(true);
+    expect(offered(s).has('Swamp')).toBe(true);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

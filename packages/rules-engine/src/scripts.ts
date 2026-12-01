@@ -21192,6 +21192,44 @@ function kickerPermanentShapeFor(def: CardDef, lines: readonly string[]): WholeC
  * for a misreading. So the pair is claimed together here, and a card with only the first line is
  * left to the per-line reader as before.
  */
+/**
+ * Infernal Tutor (D1794): "Reveal a card from your hand. Search your library for a card with the
+ * same name as that card, reveal it, put it into your hand, then shuffle." and "Hellbent — If you
+ * have no cards in hand, instead search your library for a card, put it into your hand, then
+ * shuffle." Two lines and one search, so read together.
+ *
+ * One question, not two. A later question cannot see an earlier answer, and none is needed: the
+ * library cards offered are those whose name some card in the hand has, which is every card the
+ * revealed card could have found. With the hand empty as it resolves (hellbent), every card.
+ * The reveal itself is not shown.
+ */
+function sameNameTutorShapeFor(name: string, lines: readonly string[]): WholeCardReading | null {
+  const first = lines.find((line) => /^reveal a card from your hand\. search your library for a card with the same name as that card, reveal it, put it into your hand, then shuffle\.?$/i.test(plain(line).trim()));
+  const second = lines.find((line) => /^hellbent\s*[—-]\s*if you have no cards in hand, instead search your library for a card, put it into your hand, then shuffle\.?$/i.test(plain(line).trim()));
+  if (first === undefined || second === undefined) return null;
+  const base = spellScriptFor(['Search your library for a card, put it into your hand, then shuffle.'], name);
+  const search = base.script?.decisions?.[0];
+  if (base.script === null || base.unread.length > 0 || base.script.decisions?.length !== 1
+    || search === undefined || typeof search === 'function' || search.from !== 'library') return null;
+  const nameOf = (state: GameState, id: string): string | undefined => state.cardDefs[state.instances[id]?.defKey ?? '']?.name;
+  return {
+    fragment: {
+      ...base.script,
+      decisions: [{
+        ...search,
+        prompt: 'Search your library for a card with the same name as a card in your hand (any card if your hand is empty)',
+        filter: (state: GameState, id: string, chooser: SeatIndex) => {
+          const hand = listAt(state, zoneKey(chooser, 'hand'));
+          if (hand.length === 0) return true;
+          const name = nameOf(state, id);
+          return name !== undefined && hand.some((held) => nameOf(state, held) === name);
+        },
+      }],
+    },
+    claimed: [first, second],
+  };
+}
+
 function escapeShapeFor(def: CardDef, lines: readonly string[]): WholeCardReading | null {
   const self = selfRef(def.name);
   const with_ = new RegExp(`^${self} escapes with (an?|[\\w]+) \\+1/\\+1 counters? on it\\.?$`, 'i');
@@ -50093,6 +50131,9 @@ export function spellScriptFor(lines: readonly string[], name: string): SpellRea
   // And the optional "you may collect evidence N" (D1159), the same way.
   const evidenced = evidenceKickerSpellFor(lines, name);
   if (evidenced !== null) return evidenced;
+  // Infernal Tutor's two lines, one search (D1794): see `sameNameTutorShapeFor`.
+  const sameName = lines.length === 2 ? sameNameTutorShapeFor(name, lines) : null;
+  if (sameName !== null) return { script: sameName.fragment, compiled: sameName.claimed, unread: [] };
   /*
     The kicker pair, before anything else, because the keyword loop below would split it: the
     declaration would land in `declared` as an unimplemented keyword and the resolution line would
