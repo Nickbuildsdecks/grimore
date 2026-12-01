@@ -64888,3 +64888,35 @@ opponent's library": 7 gained, none lost.
 - the card type ignored (1 test).
 
 Coverage: 19,949 of 31,902 cards (+7 over D1797's 19,942), 44,179 of 59,874 lines (+8).
+
+## D1799 — Praetor's Grasp: exiled face down, for its caster to look at and play
+
+Praetor's Grasp.
+- **"Search target opponent's library for a card and exile it face down. Then that player
+  shuffles. You may look at and play that card for as long as it remains exiled."** This is D1798's
+  `targetLibrarySearchPrefix`, with a third sentence.
+  - The card goes to its owner's exile face down.
+  - It carries D1163's `playFromExile` with `through: 'while-exiled'` for the caster. The caster
+    may play it while it stays there, for its mana cost, at its normal timing. A permanent enters
+    under the caster's control.
+  - Face down is taken only with that permission sentence after it, and the sentence only with
+    face down before it, so neither is read alone.
+- **Who sees it** (`view.ts`): a face-down card in exile that someone may play is visible to that
+  player and to nobody else, its owner included (CR 406.3). The general rule shows a face-down
+  card to the side it sits with, which here would be the wrong player.
+
+Compared before and after on the 20 cards that print gravestorm or "search target player's /
+opponent's library": 1 gained, none lost (Praetor's Grasp).
+
+**Tests.** 3 engine tests:
+- It reads whole.
+- The chosen card is in its owner's exile, face down. Its caster's view names it; its owner's view
+  does not.
+- Its caster is offered it from exile, casts it, and it enters under the caster's control.
+
+**Faults injected by hand,** caught and restored:
+- the visibility rule switched off (1 test);
+- no play permission (2 tests);
+- exiled face up (1 test).
+
+Coverage: 19,950 of 31,902 cards (+1 over D1798's 19,949), 44,180 of 59,874 lines (+1).
