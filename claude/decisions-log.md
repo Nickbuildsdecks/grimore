@@ -81642,3 +81642,33 @@ Compared before and after on the 150 cards that print "would draw a card", "didn
 - the keyword filter not asked (1 test), and not carried onto the trigger (1 test).
 
 Coverage: 19,888 of 31,902 cards (+2 over D1775's 19,886), 44,077 of 59,874 lines (+2).
+
+## D1778 — Ashiok, Dream Render's search lock
+
+Ashiok, Dream Render.
+- **"Spells and abilities your opponents control can't cause their controller to search their
+  library."** This is D1232's `searchLimit` with `who: 'opponents-own'`. An opponent of its
+  controller who searches their own library, for a spell or ability that opponent controls, finds
+  nothing.
+- **Narrower than Stranglehold.** A search another player's effect makes them do is not stopped:
+  Path to Exile, Ghost Quarter. Nor is a search of another player's library. `searchLimitFor` now
+  takes the controller of the spell or ability doing the search, and the candidates it rules out
+  are the cards in the searcher's own library.
+- Its controller's own searches are untouched, as are Stranglehold's.
+
+Compared before and after on the 79 cards that print a library search with "can't" or
+"instead": 1 gained, none lost.
+
+**Tests.** 3 engine tests:
+- It reads whole.
+- An opponent's basic-land search finds a Forest with no Ashiok out and nothing under an
+  opponent's Ashiok. Under its own controller's Ashiok, it still finds one.
+- The Ashiok player's Path to Exile on the opponent's creature: the land that Path's search gives
+  them still arrives.
+
+**Faults injected by hand,** caught and restored:
+- every search stopped, whoever's effect it is (1 test);
+- the limit worked out but never asked (1 test);
+- its controller's own search stopped too (1 test).
+
+Coverage: 19,889 of 31,902 cards (+1 over D1777's 19,888), 44,078 of 59,874 lines (+1).
