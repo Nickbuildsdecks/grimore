@@ -11,7 +11,7 @@
  * state on screen that the opponent has not finished moving in.
  *
  * Run it yourself (the launcher starts both servers):
- *   PLAY_HOST=127.0.0.1 node scripts/play.mjs &
+ *   VITE_COMPUTER_OPPONENTS=1 PLAY_HOST=127.0.0.1 node scripts/play.mjs &   # the flag shows the solo lobby (PlayTable.tsx)
  *   node scripts/e2e-solo.mjs
  */
 import path from 'node:path';

@@ -102,7 +102,11 @@ While you are in that file, the two VM runbook items that are wrong right now:
 
 ```bash
 TCGPLAYER_AFFILIATE_ID=xJoE0d                  # defaults to 'grimore' otherwise
+ADMIN_GOOGLE_EMAILS=you@example.com,other@example.com   # exact addresses
 ```
+
+`ADMIN_GOOGLE_EMAILS` has **no default** in either server any more. Without it, no Google sign-in
+reaches the admin account.
 
 ### Step 1 — deploy the code  `LOCAL`
 
@@ -182,6 +186,24 @@ docker exec grimore-postgres psql -U grimore_user -d grimore_db \
 Expect `disabled:guest-mode-r` or no row at all. If you already ran that UPDATE by hand, `0012` was a
 no-op.
 
+### Step 7 — start the Play Realm table server  `VM`
+
+The site's **Play Realm** button and the 4-player option in the play-mode picker go to
+`/react/play`, the rules-engine table. That page is served by the legacy app, but the game itself runs
+in `apps/realtime`, which sits behind the `v2` compose profile, and neither `deploy-gcp.ps1` nor the
+steps above start it. Without it the lobby loads and **Create table** times out ("the table did not
+answer"), because Caddy's `/socket.io/*` route has nothing behind it.
+
+```bash
+cd ~/grimore
+docker compose --profile v2 up -d realtime
+docker logs --tail=20 grimore-realtime     # expect it to be listening
+```
+
+It reads `scryfall_cards` (read only) to resolve pasted decklists, needs no migration, and does not
+touch `apps/api`. A redeploy with `deploy-gcp.ps1` does not stop it, but it does not rebuild it
+either: rerun this command after a deploy that changes `apps/realtime` or `packages/rules-engine`.
+
 ---
 
 ## Rollback, per step
@@ -191,6 +213,7 @@ no-op.
 | Step 1 (deploy) | Redeploy the previous commit. The database is untouched. |
 | Step 3 (migrate) | `docker compose stop api`, then restore the Step 2 dump. The legacy app runs fine on either schema — both directions were tested. |
 | Step 5 (mail) | Unset `SMTP_URL`. Recovery returns to 503 rather than failing halfway. |
+| Step 7 (table server) | `docker compose stop realtime`. The Play Realm lobby loads but cannot open a table; the rest of the site is unaffected. |
 
 Routing traffic to `apps/api` is **not** part of this cutover. That is a separate Caddy change, one
 prefix at a time, and reversible by pointing the prefix back at `app`. Nothing in this runbook sends a

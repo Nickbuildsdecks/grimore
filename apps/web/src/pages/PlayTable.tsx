@@ -60,6 +60,16 @@ import { useTableFeed } from "@/lib/useTableFeed"
 import { isBarePass } from "@/lib/feed"
 
 const NAME_KEY = "grimore.table.name"
+/**
+ * Whether the lobby offers tables against the computer ("Play on your own" and the solo pod).
+ *
+ * Off unless the build sets `VITE_COMPUTER_OPPONENTS=1`. Computer opponents are out of scope for
+ * 1.0, and playtesters should judge the human tables, not a bot nobody is tuning. The server still
+ * plays bot seats, so the browser suites that drive these buttons (`e2e-solo`, `check-in-flight`,
+ * `table-fold`, the deck peek in `e2e-table`) run with `VITE_COMPUTER_OPPONENTS=1 node
+ * scripts/play.mjs`.
+ */
+const SHOW_COMPUTER_OPPONENTS = import.meta.env.VITE_COMPUTER_OPPONENTS === "1"
 const FORMATS = [
   { id: "modern", label: "1v1 — 20 life", hint: "Two players, 60-card decks, no command zone.", seats: 2 },
   { id: "commander", label: "Commander — 40 life", hint: "Command zone and 21 commander damage. Up to four seats.", seats: 4 },
@@ -249,6 +259,7 @@ function Lobby({ table, name, setName }: { table: UseTable; name: string; setNam
 
       <OpenTables table={table} name={name} />
 
+      {SHOW_COMPUTER_OPPONENTS ? (
       <section className="flex flex-col gap-3 rounded-lg border border-white/10 p-4">
         <h2 className="text-sm font-semibold text-[var(--g-text-high)]">Play on your own</h2>
         <p className="text-xs text-[var(--g-text-muted)]">
@@ -305,6 +316,7 @@ function Lobby({ table, name, setName }: { table: UseTable; name: string; setNam
           </button>
         </div>
       </section>
+      ) : null}
 
       <section className="flex flex-col gap-3 rounded-lg border border-white/10 p-4">
         <h2 className="text-sm font-semibold text-[var(--g-text-high)]">Join a table</h2>

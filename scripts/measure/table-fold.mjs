@@ -1,7 +1,7 @@
 /**
  * How much of a real table fits on one screen, **mid-game**, measured in the DOM.
  *
- *   node scripts/play.mjs            # in another shell: this one drives a real browser
+ *   VITE_COMPUTER_OPPONENTS=1 node scripts/play.mjs   # in another shell; the flag shows the solo lobby
  *   node scripts/measure/table-fold.mjs
  *
  * Written because every reading that had ever answered this question was taken **post-game**

@@ -23,6 +23,11 @@ printed on day one.
 You can also start a tabletop game and hand it to the engine later, with the **Rules engine**
 button in the control bar.
 
+**Hidden for 1.0:** the *Play on your own* section and *Solo pod* below are off unless the web build
+sets `VITE_COMPUTER_OPPONENTS=1` (`VITE_COMPUTER_OPPONENTS=1 node scripts/play.mjs` at home). Computer
+opponents are out of scope for 1.0 and playtesters see only human tables. The server still plays bot
+seats, so the browser suites that use them need the flag.
+
 **You can play on your own.** The lobby has a *Play on your own* section: one seat for you, one the
 server plays. No code to share and nobody to wait for. The opponent mulligans, plays lands, casts
 spells, attacks and blocks, and before each play it tries every option it has and keeps the one

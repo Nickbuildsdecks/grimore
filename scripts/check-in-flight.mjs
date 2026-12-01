@@ -32,7 +32,7 @@
  * make the round trip itself slow — which is also the commonest real cause, a bad connection.
  *
  * Run it yourself (one server, both arms, no restart needed):
- *   PLAY_HOST=127.0.0.1 node scripts/play.mjs &
+ *   VITE_COMPUTER_OPPONENTS=1 PLAY_HOST=127.0.0.1 node scripts/play.mjs &   # the flag shows the solo lobby (PlayTable.tsx)
  *   ARM=slow  node scripts/check-in-flight.mjs
  *   ARM=quick node scripts/check-in-flight.mjs
  */

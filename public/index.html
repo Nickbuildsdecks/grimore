@@ -61,7 +61,7 @@
           <svg viewBox="0 0 24 24"><path d="M3 3h8v8H3zm0 10h8v8H3zM13 3h8v8h-8zm0 10h8v8h-8z"/></svg>
           <span>Collections</span>
         </button>
-        <button class="nav-btn" id="nav-btn-sandbox" aria-label="Grimore Play Realm" title="Grimore Play Realm — playtest sandbox" onclick="window.location.href='/sandbox.html'">
+        <button class="nav-btn" id="nav-btn-sandbox" aria-label="Grimore Play Realm" title="Grimore Play Realm" onclick="window.location.href='/react/play'">
           <svg viewBox="0 0 24 24"><path d="M21 6H3c-1.1 0-2 .9-2 2v8c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm-10 7H8v3H6v-3H3v-2h3V8h2v3h3v2zm4.5 2c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm3-3c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5z"/></svg>
           <span>Play</span>
         </button>
@@ -2602,7 +2602,9 @@
       
       <div style="display: flex; flex-direction: column; gap: 0.35rem;">
         <button type="button" id="sandbox-mode-goldfish" class="btn btn-gold btn-sm" style="width: 100%; font-size: 0.68rem; padding: 2px 4px;" onclick="window.setSandboxMode('goldfish')">Goldfish Solo</button>
+        <!-- Computer opponents are out of scope for 1.0 and hidden from playtesters:
         <button type="button" id="sandbox-mode-ai" class="btn btn-secondary btn-sm" style="width: 100%; font-size: 0.68rem; padding: 2px 4px;" onclick="window.setSandboxMode('ai')">⚔️ AI Opponent</button>
+        -->
       </div>
 
       <div style="border-top: 1px solid rgba(255,255,255,0.05); padding-top: 0.4rem; display: flex; flex-direction: column; gap: 0.35rem;">
@@ -2683,10 +2685,13 @@
           <span>🏆 4-Player Commander Pod</span>
           <span style="font-size: 0.72rem; font-weight: 600; opacity: 0.85;">vs 3 Opponents</span>
         </button>
+        <!-- Computer opponents are out of scope for 1.0 and hidden from playtesters. The legacy
+             "1v1 AI Battle vs Grim AI" option lived here; selectSandboxPlayMode('ai') still exists.
         <button type="button" class="btn btn-secondary" style="padding: 0.85rem; font-weight: 700; font-size: 0.9rem; display: flex; align-items: center; justify-content: space-between;" onclick="window.selectSandboxPlayMode('ai')">
           <span>1v1 AI Battle</span>
           <span style="font-size: 0.72rem; font-weight: 600; color: #ef4444;">vs Grim AI</span>
         </button>
+        -->
         <button type="button" class="btn btn-secondary" style="padding: 0.85rem; font-weight: 700; font-size: 0.9rem; display: flex; align-items: center; justify-content: space-between;" onclick="window.selectSandboxPlayMode('goldfish')">
           <span>🎯 Solo Goldfish Sandbox</span>
           <span style="font-size: 0.72rem; font-weight: 600; color: #38bdf8;">Freeform Testing</span>
@@ -2696,7 +2701,7 @@
   </div>
 
   <script src="a2ui.js"></script>
-  <script src="app.js?v=101"></script>
+  <script src="app.js?v=102"></script>
 </body>
 </html>
 

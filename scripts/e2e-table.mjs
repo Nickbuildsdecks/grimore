@@ -12,7 +12,7 @@
  * because the server never sent one.
  *
  * Run it yourself, the same way as its three siblings:
- *   PLAY_HOST=127.0.0.1 node scripts/play.mjs &
+ *   VITE_COMPUTER_OPPONENTS=1 PLAY_HOST=127.0.0.1 node scripts/play.mjs &   # the flag shows the solo lobby (PlayTable.tsx)
  *   node scripts/e2e-table.mjs
  *
  * **Use the launcher.** These instructions used to spell the servers out by hand and were missing

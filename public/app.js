@@ -10496,7 +10496,9 @@ function initGoogleSignInButtons() {
     if (modal) modal.style.display = 'none';
 
     if (mode === '4p') {
-      window.location.href = '/sandbox.html';
+      // The rules-engine table (apps/web + apps/realtime) resolves cards automatically; the legacy
+      // /sandbox.html does not. It needs the realtime service up (compose profile v2).
+      window.location.href = '/react/play';
     } else if (mode === 'ai') {
       const aiPanel = document.getElementById('sandbox-ai-panel');
       if (aiPanel) aiPanel.style.display = 'flex';
