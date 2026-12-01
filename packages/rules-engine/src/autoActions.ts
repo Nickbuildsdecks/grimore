@@ -737,7 +737,9 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
       throw new EngineError('RULE_NOT_APPLICABLE', 'you do not control a commander');
     }
     if (altCast && script?.altCost !== undefined && !altCostOpen(state, action.by, script.altCost)) {
-      throw new EngineError('RULE_NOT_APPLICABLE', script.altCost.ifControl === undefined
+      throw new EngineError('RULE_NOT_APPLICABLE', script.altCost.ifOpponentCast !== undefined
+        ? `no opponent has cast ${script.altCost.ifOpponentCast} or more spells this turn`
+        : script.altCost.ifControl === undefined
         ? `you do not have the life to pay ${characteristics.name}'s alternative cost`
         : `you need to control a ${script.altCost.ifControl} to pay ${characteristics.name}'s alternative cost`);
     }

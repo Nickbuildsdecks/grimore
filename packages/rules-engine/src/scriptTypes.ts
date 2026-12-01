@@ -4954,6 +4954,8 @@ export interface CardScript {
    */
   readonly altCost?: {
     readonly mana?: string; readonly life?: number; readonly ifControl?: string;
+    /** "If an opponent cast three or more spells this turn" (D1792, Mindbreak Trap): that many by one opponent. */
+    readonly ifOpponentCast?: number;
     /**
      * Lands of a basic type returned to their owner's hand, or sacrificed, instead of the mana
      * (D1252): Daze and Gush return Islands, Fireblast sacrifices two Mountains. Which lands is the

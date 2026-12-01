@@ -33,7 +33,7 @@ import {
   SQUADDED,
   addCounters, addToPool, addTokens, grantExtraTurns, skipTurns, skipStep, battlefield, copyCardInExile, bounceToHand, cardTargets, chosenCard, MARKERS,
   chosenCards,
-  counterSpell, returnSpellToHand, putSpellIntoLibrary, putOnTopOfLibrary, putIntoLibraryFromTop,
+  counterSpell, returnSpellToHand, exileSpell, putSpellIntoLibrary, putOnTopOfLibrary, putIntoLibraryFromTop,
   counterUnlessPaid, createToken, createAttachedToken, earthbend, putAuraOntoBattlefield, putAuraOntoBattlefieldAttached,
   IMPENDED, REGENERATION, dealDamage, destroy, discardAtRandom, draw, sacrifice, drawLater, exileCard, exileTopToPlay, firstCardTarget, stealWhile,
   firstPlayerTarget,
@@ -31067,6 +31067,21 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
       }, c.state),
     };
   }
+  /*
+    "Exile target spell", "Exile any number of target spells" (D1792, Mindbreak Trap): see
+    `exileSpell`. Any number is optional down to none, as the words say; the bot takes one, as
+    for Fireball, so it never sweeps its own spells off the stack with an opponent's.
+  */
+  const spellExiled = /^exile (any number of )?target spells?( you don['’]t control| an opponent controls)?$/i.exec(text);
+  if (spellExiled !== null && (spellExiled[1] === undefined) === !/spells(?: you|$| an)/i.test(text)) {
+    const spec = targetSpecFrom(`target spell${spellExiled[2] ?? ''}`, false);
+    if (spec !== null && spec.kind === 'spell') {
+      return {
+        targets: [spellExiled[1] === undefined ? spec : { ...spec, count: ANY_NUMBER_OF_TARGETS, optional: true, botTakes: 1, description: `any number of ${spec.description}s` }],
+        effect: (c) => c.targets.reduce((state, object) => (object.kind === 'player' ? state : exileSpell(state, object.id)), c.state),
+      };
+    }
+  }
   // "Return target spell you don't control to its owner's hand" (D1337): see `returnSpellToHand`.
   const spellBack = /^return (target spell(?: you don['’]t control| an opponent controls)?) to its owner['’]s hand$/i.exec(text);
   if (spellBack !== null) {
@@ -46504,8 +46519,12 @@ function altCostFromLine(line: string): Partial<CardScript> | null {
     const subtype = word === 'plain' ? 'Plains' : word.charAt(0).toUpperCase() + word.slice(1);
     return { altCost: { lands: { how, count, subtype } } };
   }
+  // "If an opponent cast three or more spells this turn, …" (D1792, Mindbreak Trap): `altCost.ifOpponentCast`.
+  const castLead = /^if an opponent cast (\w+) or more spells this turn, (you may pay .+)$/i.exec(plain(line).trim().replace(/\.\s*$/, ''));
+  const castCount = castLead === null ? undefined : countFrom(castLead[1]!);
+  if (castLead !== null && (castCount === null || castCount === undefined)) return null;
   const read = /^(?:if you control an? (plains|island|swamp|mountain|forest), )?you may pay (?:(\w+) life|((?:\{[^}]+\})+)) rather than pay this spell's mana cost$/i
-    .exec(plain(line).trim().replace(/\.\s*$/, ''));
+    .exec(castLead !== null ? castLead[2]! : plain(line).trim().replace(/\.\s*$/, ''));
   if (read === null) return null;
   const life = read[2] === undefined ? undefined : WORD_NUMBERS[read[2].toLowerCase()] ?? (/^\d+$/.test(read[2]) ? Number(read[2]) : undefined);
   if (read[2] !== undefined && life === undefined) return null;
@@ -46515,6 +46534,7 @@ function altCostFromLine(line: string): Partial<CardScript> | null {
       ...(read[3] === undefined ? {} : { mana: read[3] }),
       ...(life === undefined ? {} : { life }),
       ...(type === undefined ? {} : { ifControl: type }),
+      ...(castCount === undefined || castCount === null ? {} : { ifOpponentCast: castCount }),
     },
   };
 }

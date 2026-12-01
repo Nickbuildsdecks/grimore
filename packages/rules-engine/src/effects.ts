@@ -2009,6 +2009,21 @@ export function returnSpellToHand(state: GameState, id: string): GameState {
 }
 
 /**
+ * "Exile target spell" (D1792, Mindbreak Trap): a spell leaves the stack for exile. Not a counter,
+ * as `returnSpellToHand` is not, so "can't be countered" does not stop it. A copy has no card and
+ * ceases to exist.
+ */
+export function exileSpell(state: GameState, id: string): GameState {
+  const object = state.stackObjects[id];
+  if (object === undefined || object.kind !== 'spell') return state;
+  const objects = { ...state.stackObjects };
+  delete objects[id];
+  const next: GameState = { ...state, stackObjects: objects, stackOrder: state.stackOrder.filter((o) => o !== id) };
+  const inst = next.instances[id];
+  return inst === undefined ? next : relocate(next, inst, 'exile', inst.owner, 'bottom');
+}
+
+/**
  * "Its owner puts it on the top or bottom of their library" (D1546, Subtlety): a spell leaves the
  * stack for its owner's library, on top or at the bottom. Not a counter, as `returnSpellToHand`
  * is not: "can't be countered" does not stop it, and nothing that watches for a counter sees one.

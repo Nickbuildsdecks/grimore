@@ -816,9 +816,13 @@ export function altCostOpen(
   state: GameState, seat: SeatIndex,
   alt: {
     readonly life?: number; readonly ifControl?: string; readonly lands?: { readonly count: number; readonly subtype: string; readonly basic?: true };
+    readonly ifOpponentCast?: number;
     readonly returns?: NonNullable<AbilityCost['returnToHand']>; readonly sneak?: true;
   },
 ): boolean {
+  // "If an opponent cast three or more spells this turn" (D1792): any one opponent's tally.
+  if (alt.ifOpponentCast !== undefined && !state.seats.some((other) => other.index !== seat
+    && (state.spellsCastThisTurnBy[String(other.index)] ?? 0) >= alt.ifOpponentCast!)) return false;
   // Sneak (D1482): the caster's own declare blockers step only.
   if (alt.sneak === true && (state.step !== 'declare-blockers' || state.activeSeat !== seat)) return false;
   if (alt.lands !== undefined && landCostPlan(state, seat, alt.lands) === null) return false;

@@ -70799,6 +70799,45 @@ describe('hexproof from a quality (D1791, CR 702.11d)', () => {
   });
 });
 
+describe('Mindbreak Trap: free after three spells, and spells exiled from the stack (D1792)', () => {
+  const ROWS = [
+    { name: 'Test Trap', type_line: 'Instant — Trap', oracle_text: 'If an opponent cast three or more spells this turn, you may pay {0} rather than pay this spell\'s mana cost.\nExile any number of target spells.', mana_cost: '{2}{U}{U}', cmc: 4, colors: ['U'], layout: 'normal' },
+    { name: 'Test Bolt', type_line: 'Instant', oracle_text: 'This spell can\'t be countered.\nTest Bolt deals 3 damage to any target.', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal' },
+  ];
+  const deck = customDeck({ id: 'd1792', name: 'Trap', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 52 }], data: ROWS as never[] });
+  const table = (cast: number) => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd1792', 1: 'd1792' }, deckSpecs: { d1792: deck.deck }, hands: { 0: ['Test Trap', 'Test Bolt'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    return { ...s, spellsCastThisTurnBy: { ...s.spellsCastThisTurnBy, '1': cast } } as GameState;
+  };
+  const trap = (s: GameState, targets: Target[]) => ({ type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Trap'), altCast: true, targets } as Action);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('free only once an opponent has cast three spells this turn', () => {
+    expect(refusal(table(2), trap(table(2), []))).toMatch(/three|3/);
+    expect(refusal(table(3), trap(table(3), []))).toBeNull();
+    // Its caster's own three spells are not an opponent's.
+    const own = { ...table(0), spellsCastThisTurnBy: { '0': 3, '1': 0 } } as GameState;
+    expect(refusal(own, trap(own, []))).not.toBeNull();
+  });
+
+  it('exiles a spell that can\'t be countered, which never resolves', () => {
+    let s = table(3);
+    const bolt = find(s, 0, 'hand', 'Test Bolt');
+    const life = s.seats[1]!.life;
+    s = apply(s, { type: 'auto:cast', by: 0, card: bolt, targets: [{ kind: 'player', seat: 1 }] } as Action);
+    expect(s.stackOrder).toContain(bolt);
+    s = drain(passBoth(apply(s, trap(s, [{ kind: 'card', id: bolt }]))), 30);
+    expect(s.instances[bolt]!.zone).toBe('exile');
+    expect(s.seats[1]!.life).toBe(life);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
