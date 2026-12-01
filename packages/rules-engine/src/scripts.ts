@@ -21840,6 +21840,10 @@ function castBound(printed: string, self: string): Partial<CastEvent> | null {
   // D1452: "with mana value equal to the number of charge counters on ~" (Chalice of the Void).
   const counted = new RegExp(`^with mana value equal to the number of (\\w+) counters on (?:${self}|it)$`, 'i').exec(text);
   if (counted !== null) return { manaValueEqualsCounters: counted[1]!.toLowerCase() };
+  // D1769: "with mana value equal to the chosen number" (Nyota Uhura).
+  if (/^with mana value equal to the chosen number$/i.test(text)) return { manaValueEqualsChosen: true };
+  // D1770: "with mana value, power, or toughness equal to the chosen number" (Talion).
+  if (/^with mana value, power, or toughness equal to the chosen number$/i.test(text)) return { manaValueEqualsChosen: 'or-power-toughness' };
   // D988: "that's both red and white".
   const both = /^that's both (white|blue|black|red|green) and (white|blue|black|red|green)$/i.exec(text);
   if (both !== null) {
@@ -22773,7 +22777,7 @@ const TRIGGER_SHAPES: readonly ({
       // "spell" that ends the prologue is never swallowed into the descriptor.
       // And heroic's "that targets ~" whole (D1754), whose name may print a comma: "Brigone, Soldier of Meletis".
       + "(?<copy> or (?:copy|copies))? (?:(?<another>another) |an? )(?<what>(?:[A-Za-z'-]+, )+or [A-Za-z'-]+ |[^,]*?)spell"
-      + `(?<tail> that targets (?:${self})|[^,]*), (?<clause>.+)$`,
+      + `(?<tail> that targets (?:${self})| with mana value, power, or toughness equal to the chosen number|[^,]*), (?<clause>.+)$`,
       'i',
     ),
     from: castTrigger,

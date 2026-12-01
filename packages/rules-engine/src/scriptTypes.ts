@@ -1446,8 +1446,21 @@ export type TriggerEvent =
        * permanent then. Zero counters matches mana value 0.
        */
       readonly manaValueEqualsCounters?: string;
+      /**
+       * "…with mana value equal to the chosen number" (D1769, Nyota Uhura): the number the watching
+       * permanent chose as it entered (D1766). A permanent that chose none matches nothing.
+       * `or-power-toughness` is Talion's "…with mana value, power, or toughness equal to the chosen
+       * number" (D1770): any of the three, power and toughness only for a spell that has them.
+       */
+      readonly manaValueEqualsChosen?: true | 'or-power-toughness';
       /** Set by the engine when it raises the event: the spell's mana value as cast. */
       readonly manaValue?: number;
+      /**
+       * Set by the engine (D1770): the spell's power and toughness as cast, for a spell that has
+       * them (a creature spell, a Vehicle). Absent for one that has none.
+       */
+      readonly power?: number;
+      readonly toughness?: number;
       /**
        * Set by the engine: the spell on the stack, so a trigger can read it or answer it.
        *

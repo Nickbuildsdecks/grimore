@@ -1680,6 +1680,9 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     */
     colors: characteristics.colors,
     manaValue: (next.cardDefs[inst.defKey]?.cmc ?? 0) + (object.x ?? 0),
+    // And its power and toughness (D1770), for a spell that has them.
+    ...(next.cardDefs[inst.castAs ?? inst.defKey]?.power === undefined ? {}
+      : { power: characteristics.power, toughness: characteristics.toughness }),
     subtypes: characteristics.typeLine.subtypes,
     // For "a historic spell" (D606): legendary is a supertype.
     supertypes: characteristics.typeLine.supertypes,

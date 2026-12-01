@@ -2563,6 +2563,16 @@ function fireTrigger(
     const value = event.kind === 'spell-cast' ? event.manaValue : undefined;
     if (value === undefined || value !== (inst.counters[trigger.on.manaValueEqualsCounters] ?? 0)) return next;
   }
+  // Nyota Uhura (D1769): the spell's mana value against the number this permanent chose.
+  // And Talion (D1770): or its power, or its toughness, for a spell that has them.
+  if (trigger.on.kind === 'spell-cast' && trigger.on.manaValueEqualsChosen !== undefined) {
+    const chosen = inst.chosen?.number;
+    const cast = event.kind === 'spell-cast' ? event : undefined;
+    const values = cast === undefined ? []
+      : trigger.on.manaValueEqualsChosen === true ? [cast.manaValue]
+      : [cast.manaValue, cast.power, cast.toughness];
+    if (chosen === undefined || !values.includes(chosen)) return next;
+  }
   // Increment (D1019): more mana spent on the spell than this creature's power or its toughness.
   if (trigger.on.kind === 'spell-cast' && trigger.on.manaSpentOverSelf === true) {
     const spent = event.kind === 'spell-cast' ? event.manaSpent ?? 0 : 0;

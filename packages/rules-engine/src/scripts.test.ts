@@ -69769,6 +69769,70 @@ describe('Grindstone (D1767) and Painter\'s Servant (D1768)', () => {
   });
 });
 
+describe('"Whenever an opponent casts a spell with mana value [, power, or toughness] equal to the chosen number" (D1769, D1770)', () => {
+  const ROWS = [
+    { name: 'Test Nyota', type_line: 'Legendary Creature — Human Officer', oracle_text: 'As Test Nyota enters, choose a number between 0 and 10.\nWhenever an opponent casts a spell with mana value equal to the chosen number, you draw a card.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '1', toughness: '3' },
+    { name: 'Test Talion', type_line: 'Legendary Creature — Faerie Noble', oracle_text: 'Flying\nAs Test Talion enters, choose a number between 1 and 10.\nWhenever an opponent casts a spell with mana value, power, or toughness equal to the chosen number, that player loses 2 life and you draw a card.', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', power: '3', toughness: '4' },
+    { name: 'Test Shock', type_line: 'Instant', oracle_text: 'Test Shock deals 2 damage to any target.', mana_cost: '{0}', cmc: 2, colors: ['R'], layout: 'normal' },
+    { name: 'Test Giant', type_line: 'Creature — Giant', oracle_text: '', mana_cost: '{0}', cmc: 1, colors: ['R'], layout: 'normal', power: '3', toughness: '5' },
+    { name: 'Test Ox', type_line: 'Creature — Ox', oracle_text: '', mana_cost: '{0}', cmc: 3, colors: ['G'], layout: 'normal', power: '1', toughness: '1' },
+  ];
+  const deck = customDeck({ id: 'd1769', name: 'Number', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 40 }], data: ROWS as never[] });
+  // Seat 0 casts the watcher and chooses; then it is seat 1's turn, with the named cards in hand.
+  const table = (watcher: string, number: string, theirHand: string[], ownHand: string[] = []) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1769', 1: 'd1769' }, deckSpecs: { d1769: deck.deck }, hands: { 0: [watcher, ...ownHand], 1: theirHand },
+      battlefield: { 0: ['Island'], 1: ['Island'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', watcher), targets: [] } as Action)), 30);
+    return drain(apply(s, { type: 'auto:decide', by: 0, cards: [], option: number } as Action), 30);
+  };
+  const theirCast = (s: GameState, name: string, targets: unknown[] = []) => {
+    const theirs = { ...s, activeSeat: 1 as SeatIndex, priority: 1 as SeatIndex };
+    return drain(passBoth(apply(theirs, { type: 'auto:cast', by: 1, card: find(theirs, 1, 'hand', name), targets } as Action)), 30);
+  };
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+    expect(compileCard(ROWS[1] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Nyota on 2: an opponent\'s mana value 2 spell draws a card; a mana value 3 one does not', () => {
+    const s = table('Test Nyota', '2', ['Test Shock', 'Test Ox']);
+    const hand = ids(s, 0, 'hand').length;
+    const shocked = theirCast(s, 'Test Shock', [{ kind: 'player', seat: 0 }]);
+    expect(ids(shocked, 0, 'hand')).toHaveLength(hand + 1);
+    expect(ids(theirCast(s, 'Test Ox'), 0, 'hand')).toHaveLength(hand);
+  });
+
+  it('Nyota on 2: its controller\'s own mana value 2 spell draws nothing', () => {
+    const s = table('Test Nyota', '2', [], ['Test Shock']);
+    const hand = ids(s, 0, 'hand').length;
+    const own = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Shock'), targets: [{ kind: 'player', seat: 1 }] } as Action)), 30);
+    expect(ids(own, 0, 'hand')).toHaveLength(hand - 1);
+  });
+
+  it('Talion on 3: a creature with power 3 and a creature with mana value 3 each cost their caster 2 life and draw a card', () => {
+    const s = table('Test Talion', '3', ['Test Giant', 'Test Ox', 'Test Shock']);
+    const hand = ids(s, 0, 'hand').length;
+    const life = s.seats[1]!.life;
+    for (const name of ['Test Giant', 'Test Ox']) {
+      const after = theirCast(s, name);
+      expect(after.seats[1]!.life).toBe(life - 2);
+      expect(ids(after, 0, 'hand')).toHaveLength(hand + 1);
+    }
+    // A mana value 2 instant, with no power or toughness, does nothing.
+    const shocked = theirCast(s, 'Test Shock', [{ kind: 'player', seat: 0 }]);
+    expect(shocked.seats[1]!.life).toBe(life);
+  });
+
+  it('Talion on 5: the toughness counts too', () => {
+    const s = table('Test Talion', '5', ['Test Giant']);
+    expect(theirCast(s, 'Test Giant').seats[1]!.life).toBe(s.seats[1]!.life - 2);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
