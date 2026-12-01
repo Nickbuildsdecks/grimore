@@ -81556,3 +81556,45 @@ did for `legendRuleOff`.
 - the floor not reported by `costChangeFor` (2 tests).
 
 Coverage: 19,884 of 31,902 cards (+2 over D1771's 19,882), 44,072 of 59,874 lines (+3).
+
+## D1774 — Narset's Reversal
+
+Narset's Reversal.
+- **"Copy target instant or sorcery spell, then return it to its owner's hand. You may choose new
+  targets for the copy."** This is D755's `copyTargetSpell` with a third clause: `clausesOf` cuts
+  at ", then ", so "return it to its owner's hand" arrives on its own.
+- The copy is put on the stack first, under the Reversal's caster. Then the spell itself goes to
+  its owner's hand, in the order printed (CR 608.2c). A spell already gone from the stack by then
+  is not looked for.
+
+## D1775 — Rite of Replication
+
+Rite of Replication.
+- **"Create a token that's a copy of target creature. If this spell was kicked, create five of
+  those tokens instead."** The kicked half is the base sentence with its count raised: "create
+  five tokens that are copies of target creature". It is read through D1102's `together`, so its
+  target is the base's and the shape check holds.
+
+Compared before and after on the 335 cards that print "copy target instant or sorcery", "was
+kicked" or "copy of target creature": 2 gained, none lost.
+
+**Tests.** 5 engine tests:
+- Narset's Reversal:
+  - it reads whole;
+  - against an opponent's Bolt at its caster, the Bolt goes back to its owner's hand and only the
+    copy resolves: 3 damage, not 6;
+  - with the copy pointed at the Bolt's caster, they take the 3, and the Reversal's caster takes
+    none.
+- Rite of Replication:
+  - it reads whole;
+  - unkicked, it makes one token copy of an opponent's creature under its caster's control;
+    kicked, five.
+
+**Faults injected by hand,** caught and restored:
+- the spell not returned (2 tests);
+- the spell returned with no copy made (2 tests);
+- the copy's new target ignored (1 test);
+- the kicked count wrong (1 test);
+- the kicked half refused (2 tests).
+
+Coverage: 19,886 of 31,902 cards (+2 over D1773's 19,884), 44,075 of 59,874 lines (+3).
