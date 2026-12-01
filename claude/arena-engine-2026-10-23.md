@@ -64312,3 +64312,48 @@ The deck-coverage test lists `script grantsRetrace` among the mechanics no pool 
 - the Jailer's check on a card's own retrace left out (1 test).
 
 Coverage: 19,892 of 31,902 cards (+1 over D1780's 19,891), 44,085 of 59,874 lines (+1).
+
+## D1782 — Sigarda, Host of Herons: an opponent's edicts can't make you sacrifice
+
+Sigarda, Host of Herons.
+- **"Spells and abilities your opponents control can't cause you to sacrifice permanents."** This
+  is `CardScript.sacrificeProtection`.
+- Where a resolving object asks a player a question, a player protected by a permanent of theirs
+  with this ability is offered nothing when three things hold:
+  - the question is asked on the battlefield;
+  - its prompt says "Sacrifice …";
+  - the object is an opponent's spell or ability.
+  With nothing offered, nothing is sacrificed.
+- **One check where the questions are asked, not a tag on each reader.** Edicts are read in more
+  than a dozen places: "each opponent sacrifices a creature", "target player sacrifices …", the
+  described and counted forms, and the greatest-power form. All of them ask on the battlefield
+  with a "Sacrifice …" prompt.
+  - A sacrifice the player makes for their own object is never asked for somebody else's object,
+    so the seat is what separates them. That covers a cost, or their own "each player sacrifices".
+  - A per-reader tag was tried first and missed the reader that actually reads "each opponent
+    sacrifices a creature". The test caught it.
+- **Not reached**, stated: a mass sacrifice that asks nothing, such as "each player sacrifices all
+  creatures they control". It still takes the protected player's creatures.
+
+**The hand-written Sigarda was missing the line.** The starter deck's Sigarda has a hand-written
+script, and it declared only flying and hexproof, so in that deck the protection did nothing. It
+now carries `sacrificeProtection`. The compiled-vs-written comparison caught the difference and
+now holds the two in agreement. Because a pool deck plays it, no deck-coverage exemption is
+needed.
+
+Compared before and after on the 152 cards that print an edict or "can't cause": 2 gained, none
+lost (Sigarda; Tajuru Preserver, which prints the same line).
+
+**Tests.** 3 engine tests:
+- It reads whole.
+- An opponent's "each opponent sacrifices a creature": without Sigarda, the Bear goes; with
+  Sigarda, both stay.
+- Its controller's own "each player sacrifices a creature" still costs them one, and the opponent
+  one.
+
+**Faults injected by hand,** caught and restored:
+- its controller's own edict blocked too (1 test);
+- the check switched off (1 test);
+- every player protected (2 tests).
+
+Coverage: 19,894 of 31,902 cards (+2 over D1781's 19,892), 44,087 of 59,874 lines (+2).
