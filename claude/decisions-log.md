@@ -82111,3 +82111,38 @@ Printed keywords compared across the corpus: 5 cards gained the keywords printed
 - "any player" read as the controller only (1 test), or as opponents only (1 test).
 
 Coverage: 19,920 of 31,902 cards (+6 over D1790's 19,914), 44,136 of 59,874 lines (+13).
+
+## D1792 — Mindbreak Trap
+
+Mindbreak Trap.
+- **"If an opponent cast three or more spells this turn, you may pay {0} rather than pay this
+  spell's mana cost."** D1252's alternative cost, with a condition in front: `altCost.ifOpponentCast`.
+  - It is offered and accepted only while some one opponent's `spellsCastThisTurnBy` tally has
+    reached the count.
+  - The caster's own spells do not count.
+  - A refused cast says which condition failed.
+- **"Exile any number of target spells."** This is `exileSpell` in effects.ts. Each target spell
+  leaves the stack for its owner's exile. It is not countered, the same way D1337's
+  `returnSpellToHand` is not, so "this spell can't be countered" does not save it. A copy of a
+  spell simply ceases to exist.
+  - "Any number" may be none.
+  - The bot takes one, as for Fireball. A bot fills a target spec up to its count, and would
+    otherwise sweep its own spells off the stack along with its opponent's.
+  - "Exile target spell", singular, reads too.
+
+Compared before and after on the 486 cards that print "target spell(s)" or "rather than pay this
+spell's mana cost": 1 gained, none lost (Mindbreak Trap).
+
+**Tests.** 3 engine tests:
+- It reads whole.
+- Free with an opponent at three spells. Refused with them at two, and refused when only its
+  caster has cast three.
+- It exiles a spell that can't be countered, and that spell never deals its damage.
+
+**Faults injected by hand,** caught and restored:
+- the condition switched off (1 test);
+- the caster's own spells counted (1 test);
+- the spell put into the graveyard (1 test);
+- countered instead of exiled (1 test).
+
+Coverage: 19,921 of 31,902 cards (+1 over D1791's 19,920), 44,140 of 59,874 lines (+4).
