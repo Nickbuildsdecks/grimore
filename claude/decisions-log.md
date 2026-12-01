@@ -81038,3 +81038,59 @@ The row now holds the death form, which is still refused, with a note.
 - the colour read on a death too (1 test).
 
 Coverage: 19,845 of 31,902 cards (+8 over D1752's 19,837), 44,020 of 59,874 lines (+9).
+
+## D1756 — Corrupted: "an opponent has three or more poison counters"
+
+Apostle of Invasion, Bonepicker Skirge, Incisor Steed, Ravenous Necrotitan.
+- **The condition**: D1730's `opponent-poisoned` takes an `atLeast`, so "an opponent has three or
+  more poison counters" is any one opponent with that many. With no number it is still one counter.
+  It reads as a static condition ("As long as …, ~ has double strike"), as an activation's "Activate
+  only if …", and as an intervening "if".
+- **"Sacrifice a creature unless an opponent has three or more poison counters"** (Ravenous
+  Necrotitan): D1180's trailing "unless" turned away every "unless an opponent has …" as an
+  opponent's choice ("unless they pay …"). A count of poison counters is a fact about the game, so
+  that count alone is let through. Other "unless an opponent has …" lines are still refused.
+- Still unread: Skrelv's Hive's "creatures you control with toxic", The Seedcore's "target 1/1
+  creature", Zealot's Conviction's Aura grant under a leading condition.
+
+Compared before and after on the 120 cards that print "poison counters": 4 gained, none lost.
+
+**Tests.** 3 engine tests:
+- Both fixtures read whole.
+- With an opponent on three poison counters the creature has double strike; on two, it does not.
+- With an opponent on three, the Titan enters and nothing is sacrificed. With none, a creature is.
+
+**Faults injected by hand,** caught and restored:
+- the count ignored, so any poison counter is enough (1 test);
+- the "unless" refused as a choice again (2 tests);
+- the number dropped from the condition (1 test).
+
+## D1757 — Void: "a nonland permanent left the battlefield this turn or a spell was warped this turn"
+
+Elegy Acolyte, Hylderblade, Insatiable Skittermaw, Interceptor Mechan, Kavaron Skywarden, Plasma
+Bolt, Temporal Intervention, Tragic Trajectory, Voidforged Titan.
+- **Two new counts of the turn**, each kept beside one that existed and reset with it:
+  - `nonlandLeftThisTurn`: any nonland permanent leaving the battlefield, whoever controlled it.
+    It sits beside revolt's `leftBattlefieldThisTurn`, which is keyed by the seat that controlled
+    the permanent. It is a field of its own, so revolt's record is exactly what it was.
+  - `spellsCastThisTurnByKind.warped`: any spell cast for its warp cost (D931), whoever cast it.
+- **The condition** is one or the other being above zero, read wherever the condition vocabulary
+  is: an intervening "if" on a trigger, a cost reduction ("This spell costs {2} less to cast if
+  …"), a spell's rider.
+
+Compared before and after on the 38 cards that print "left the battlefield this turn", "warped
+this turn" or "Void —": 9 gained, none lost.
+
+**Tests.** 3 engine tests:
+- It reads whole.
+- With an opponent's creature destroyed this turn, the end-step trigger puts a counter on. With a
+  land destroyed, or nothing gone, it does not.
+- A spell cast for its warp cost is enough by itself. At the beginning of the end step the warped
+  creature has not yet been exiled, so only the warp count can make the condition true then.
+
+**Faults injected by hand,** caught and restored:
+- warp casts not counted (1 test);
+- lands counted as nonland permanents (1 test);
+- nothing counted as leaving (1 test).
+
+Coverage: 19,857 of 31,902 cards (+12 over D1755's 19,845), 44,036 of 59,874 lines (+16).
