@@ -15481,28 +15481,37 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
     `boardCount`, read once as the clause resolves and then fixed, as a resolved pump is (CR 611.2c);
     the keyword may be printed before the size or after it.
   */
+  /*
+    And the other signs by a count (D1735): "All creatures get -X/-X until end of turn, where X is the
+    number of basic land types among lands you control" (the Domain sweeps), "Attacking creatures get
+    +X/+0 …", "Creatures your opponents control get -X/-0 …". Only with a "where X is": without one,
+    "-X/-X" is Toxic Deluge's X and the row below reads it with its bot hints.
+  */
   const teamX = new RegExp(
-    `^(${MASS_PUMP_SUBJECTS})(?: gain ([a-z][a-z', ]*?) and)? get \\+X\\/\\+X`
+    `^(${MASS_PUMP_SUBJECTS})(?: gain ([a-z][a-z', ]*?) and)? get ([+-])X\\/([+-])(X|0)`
     + `(?: and gain ([a-z][a-z', ]*?))? until end of turn(?:, where X is (.+))?$`,
     'i',
   ).exec(text);
-  if (teamX !== null) {
+  const plusBoth = teamX !== null && teamX[3] === '+' && teamX[4] === '+' && teamX[5] === 'X';
+  if (teamX !== null && (plusBoth || teamX[7] !== undefined)) {
     const subject = massPumpSubject(teamX[1]!);
-    const granted = teamX[2] ?? teamX[3];
+    const granted = teamX[2] ?? teamX[6];
     const words = granted === undefined ? [] : grantedKeywordList(granted);
     // With no "where X is", X is the X the spell or ability was paid with (D720): Finale of
     // Devastation's "+X/+X".
-    const count = teamX[4] === undefined ? (c: EffectContext) => c.x : boardCount(teamX[4], name);
-    if (subject !== null && words !== null && count !== null && !(teamX[2] !== undefined && teamX[3] !== undefined)) {
+    const count = teamX[7] === undefined ? (c: EffectContext) => c.x : boardCount(teamX[7], name);
+    const powerSign = teamX[3] === '-' ? -1 : 1;
+    const toughnessSign = teamX[5] === '0' ? 0 : teamX[4] === '-' ? -1 : 1;
+    if (subject !== null && words !== null && count !== null && !(teamX[2] !== undefined && teamX[6] !== undefined)) {
       return {
         ...(subject.targets === undefined ? {} : { targets: subject.targets }),
         effect: (c) => {
           const n = count(c);
           return pump(c.state, subject.ids(c), c.source, c.controller, {
-            power: n, toughness: n, ...(words.length === 0 ? {} : { keywords: words }),
+            power: powerSign * n, toughness: toughnessSign * n, ...(words.length === 0 ? {} : { keywords: words }),
           });
         },
-        ...(subject.holdForCombat ? { spellFlags: { expiresAtEndOfTurn: true } } : {}),
+        ...(subject.holdForCombat && powerSign > 0 ? { spellFlags: { expiresAtEndOfTurn: true } } : {}),
       };
     }
   }
@@ -30878,18 +30887,28 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     reason `friendly` exists: aimed with the bot's default at "the enemy and the enemy's creatures",
     a Healing Salve heals the opponent.
   */
-  const pointedDrain = /^(target player|target opponent) loses (\d+) life and you gain (\d+) life$/i
+  /*
+    And X (D1735): "Target player loses X life and you gain X life, where X is the number of basic
+    land types among lands you control" (Exotic Disease), "… where X is the greatest power among
+    creatures you control". The count is any `boardCount`, read once as it resolves; without a
+    "where X is", X is the X the spell was cast with.
+  */
+  const pointedDrain = /^(target player|target opponent) loses (\d+|X) life and you gain (\d+|X) life(?:, where X is (.+))?$/i
     .exec(text);
-  if (pointedDrain !== null) {
-    const lost = Number(pointedDrain[2]);
-    const gained = Number(pointedDrain[3]);
+  const drainX = pointedDrain === null ? null
+    : pointedDrain[4] === undefined ? (c: EffectContext) => c.x : boardCount(pointedDrain[4], name);
+  const fixedPair = pointedDrain !== null && pointedDrain[2] !== 'X' && pointedDrain[3] !== 'X';
+  if (pointedDrain !== null && drainX !== null && (fixedPair ? pointedDrain[4] === undefined : true)) {
+    const amount = (printed: string) => (c: EffectContext) => (printed === 'X' ? Math.max(0, drainX(c)) : Number(printed));
+    const lost = amount(pointedDrain[2]!);
+    const gained = amount(pointedDrain[3]!);
     const spec = targetSpecFrom(pointedDrain[1]!, false);
     if (spec !== null) {
       return {
         targets: [spec],
         effect: (c) => {
           const seat = firstPlayerTarget(c);
-          return seat === null ? c.state : gainLife(loseLife(c.state, seat, lost), c.controller, gained);
+          return seat === null ? c.state : gainLife(loseLife(c.state, seat, lost(c)), c.controller, gained(c));
         },
       };
     }
@@ -41784,6 +41803,32 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
           count: (state, source, controller) => count({
             state, controller, source, targets: [], x: 0, decisions: [], kicked: false,
           } as EffectContext),
+        },
+      }],
+    };
+  }
+  /*
+    And by a count named once (D1735): "This ability costs {X} less to activate, where X is the number
+    of differently named lands you control" (Strange new worlds), "… the greatest power among Wurms
+    you control" (Baru). The same `costLess`, one less for each point of the count. A sentence after
+    it ("Activate only once each turn.") goes back with the rest.
+  */
+  const cheaperX = /^(.+?\.)\s*This ability costs \{X\} less to activate, where X is (.+?)\.(?:\s+(Activate only (?:once each turn|as a sorcery)\.))?$/i.exec(text);
+  if (cheaperX !== null) {
+    const count = boardCount(cheaperX[2]!, name);
+    const inner = count === null ? null : abilityFromLine(`${cheaperX[1]!}${cheaperX[3] === undefined ? '' : ` ${cheaperX[3]}`}`, name);
+    const abilities = inner?.abilities ?? [];
+    if (inner === null || count === null || abilities.length !== 1) return null;
+    return {
+      ...inner,
+      abilities: [{
+        ...abilities[0]!,
+        description: text,
+        costLess: {
+          per: 1,
+          count: (state, source, controller) => Math.max(0, count({
+            state, controller, source, targets: [], x: 0, decisions: [], kicked: false,
+          } as EffectContext)),
         },
       }],
     };

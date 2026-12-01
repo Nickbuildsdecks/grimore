@@ -68576,6 +68576,53 @@ describe('an X paid in graveyard cards: "exile X cards from your graveyard" (D17
   });
 });
 
+describe('X by a count on mass pumps, a targeted drain and an activation discount (D1735)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const WRATH = C('Test Wrath', 'Sorcery', 'All creatures get -X/-X until end of turn, where X is the number of Forests you control.');
+  const CHARGE = C('Test Charge', 'Instant', 'Creatures you control get +X/+0 until end of turn, where X is the number of Forests you control.');
+  const DISEASE = C('Test Disease', 'Sorcery', 'Target player loses X life and you gain X life, where X is the number of Forests you control.');
+  const SCOUT = C('Test Scout', 'Creature — Elf Scout', '{5}, {T}: Draw a card. This ability costs {X} less to activate, where X is the number of Forests you control.', { power: '1', toughness: '1' });
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const OGRE = C('Test Ogre', 'Creature — Ogre', '', { power: '3', toughness: '3' });
+  const ROWS = [WRATH, CHARGE, DISEASE, SCOUT, BEAR, OGRE];
+  const deck = customDeck({ id: 'd1735', name: 'Domain', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 42 }], data: ROWS as never[] });
+  const table = (mine: string[], hand: string[] = [], theirs: string[] = []) => advanceTo(arena({ decks: { 0: 'd1735', 1: 'd1735' }, deckSpecs: { d1735: deck.deck }, hands: { 0: hand }, battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const cast = (s: GameState, name: string, targets?: Target[]) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), ...(targets === undefined ? {} : { targets }) } as Action)), 30);
+  const size = (s: GameState, seat: SeatIndex, name: string) => { const ch = characteristicsOf(s, s.instances[find(s, seat, 'battlefield', name)]!); return [ch.power, ch.toughness]; };
+
+  it('reads all four whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [WRATH, CHARGE, DISEASE, SCOUT]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('-X/-X by two Forests: the 2/2 dies, the 3/3 is a 1/1', () => {
+    const s = cast(table(['Forest', 'Forest'], ['Test Wrath'], ['Test Bear', 'Test Ogre']), 'Test Wrath');
+    expect(find(s, 1, 'graveyard', 'Test Bear')).toBeDefined();
+    expect(size(s, 1, 'Test Ogre')).toEqual([1, 1]);
+  });
+
+  it('+X/+0 by three Forests: power only, and only yours', () => {
+    const s = cast(table(['Forest', 'Forest', 'Forest', 'Test Bear'], ['Test Charge'], ['Test Ogre']), 'Test Charge');
+    expect([size(s, 0, 'Test Bear'), size(s, 1, 'Test Ogre')]).toEqual([[5, 2], [3, 3]]);
+  });
+
+  it('a targeted drain by three Forests', () => {
+    const s = table(['Forest', 'Forest', 'Forest'], ['Test Disease']);
+    const after = cast(s, 'Test Disease', [{ kind: 'player', seat: 1 } as Target]);
+    expect([s.seats[1]!.life - after.seats[1]!.life, after.seats[0]!.life - s.seats[0]!.life]).toEqual([3, 3]);
+  });
+
+  it('{5} less one for each Forest: four Forests pay it with one', () => {
+    const offered = (s: GameState) => legalActions(s, 0).plays.some((p) => p.kind === 'activate' && p.card === find(s, 0, 'battlefield', 'Test Scout'));
+    // Two Forests: {3} left to pay and two to pay it with.
+    expect(offered(table(['Test Scout', 'Forest', 'Forest']))).toBe(false);
+    let s = table(['Test Scout', 'Forest', 'Forest', 'Forest', 'Forest']);
+    expect(offered(s)).toBe(true);
+    s = apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Scout'), abilityIndex: 0 } as Action);
+    expect(ids(s, 0, 'battlefield').filter((id) => s.instances[id]!.defKey === 'forest' && s.instances[id]!.tapped)).toHaveLength(1);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
