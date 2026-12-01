@@ -81875,3 +81875,104 @@ The deck-coverage test lists `script castsFreeFromHand` among the mechanics no p
   Omniscience (1 test).
 
 Coverage: 19,900 of 31,902 cards (+6 over D1782's 19,894), 44,099 of 59,874 lines (+12).
+
+## D1786 — Narcomoeba: "put into your graveyard from your library"
+
+Narcomoeba.
+- **"When ~ is put into your graveyard from your library, you may put it onto the battlefield."**
+  A to-graveyard trigger with `from: 'library'`. The to-graveyard event of a card milled in that
+  settle carries `cameFrom: 'library'`, and the trigger matches only that event. A card
+  discarded, or one that dies, does not trigger it. Under a Yixlid Jailer it does not trigger
+  either, since D1771 silences to-graveyard triggers that do not look back at the battlefield.
+- **"Put it onto the battlefield"**, and "return it to the battlefield" with no "under …
+  control", are D1061's back-from-the-graveyard return. With no controller named, the card comes in
+  under the player who puts it there (CR 110.2), the trigger's controller. As before, it comes back
+  only while it is still in that graveyard (CR 400.7).
+
+Compared before and after on the 1,006 cards that print "put it/that card onto the battlefield",
+"return it/that card to the battlefield" or "from your library": 2 gained, none lost. The two are
+Narcomoeba and Angelic Renewal ("… If you do, return that card to the battlefield").
+
+**Tests.** 4 engine tests:
+- It reads whole.
+- Milled, it asks, and comes onto the battlefield.
+- Discarded from the hand, it stays in the graveyard, and nothing is asked.
+- Milled under a Yixlid Jailer, it stays in the graveyard.
+
+**Faults injected by hand,** caught and restored:
+- the library check dropped from the trigger (1 test);
+- the milled card's `cameFrom` never set (1 test);
+- the return reader switched off (2 tests).
+
+## D1787 — Keyword lists with a triggered keyword in them; protection from coloured spells
+
+Emrakul, the Aeons Torn and Iridescent Angel. This also fixes a bug: printed keywords were being
+dropped.
+
+- **The bug.** A keyword line that mixes printed keywords with a keyword the compiler reads as a
+  trigger lost the printed ones. "Trample, haste, annihilator 1" (Hideous Taskmaster) compiled
+  whole, but its creature had neither trample nor haste.
+  - `printedParts` refused the whole line, because annihilator is not a printed part, so no
+    keyword on it was read.
+  - The compiler's comma-list reader then built the annihilator trigger and, for the other parts,
+    assumed the printed reader had them.
+  - D659 had solved this for ward alone.
+- **The fix.** `LIST_TRIGGER_PART` (characteristics.ts) names the keywords the compiler reads as
+  a trigger: ward, annihilator, rampage, bushido, afflict, soulshift, renown and firebending with
+  their numbers, and exalted, battle cry, mentor, training and dethrone. In a list of more than one
+  part, each of three places treats them as D659 treated ward:
+  1. `printedParts` leaves such a part out and reads the rest.
+  2. `wardInList` (compile.ts) builds its triggers.
+  3. The whole-card keyword-creature reading (fromCardData.ts) declines the line.
+- **Nothing is dropped silently.** Once a list holds such a part, `wardInList` owns the line. If
+  any part does not read, it reports the line unread. It never falls through to the printed
+  reader, which would compile the line with the trigger missing.
+- **"Protection from spells that are one or more colors"** (and "from colored spells") is the
+  protection quality `colored-spell`. It applies to a coloured source that is a spell, never to an
+  ability, so a coloured creature's ability, block or Aura is not stopped.
+  - A spell is on the stack. But the engine checks a cast's targets, and offers them, while the
+    card is still in the zone it is cast from, where a Bolt and a Sokenzan's channel look alike.
+  - `asSpellBeingCast` marks the card for the length of that one check: in `castSpell`'s target
+    check, and in `playableTargets` for every cast offer (an activation passes `spell = false`).
+- **"Protection from each color"** in a list reads as protection from all five colours.
+  - So does "protection from all colors". It is the same five (CR 702.16), and the field holds
+    them. An older test pinned it as refused; that pin now expects the five.
+- **A ward with a comma in its cost** ("Ward—{2}, Pay 2 life", Sedgemoor Witch's test) is one
+  part, not a list. A list whose other parts are not all printed parts is left to the readers
+  after this one, as before. The full suite caught a first version that refused it.
+
+Printed keywords compared across the corpus: 10 cards changed, each gaining what it prints, none
+losing anything. The 10:
+- Hideous Taskmaster (trample, haste);
+- Emrakul, the Aeons Torn and Iridescent Angel (flying);
+- Avatar Aang and Ran and Shaw (flying), and Ozai, the Phoenix King (trample, haste), beside
+  firebending;
+- Gorilla Berserkers, Teeka's Dragon and Varchild's War-Riders (trample, beside rampage);
+- Eldest Dragon Highlander, an un-card.
+
+Compiled cards compared before and after on the 985 cards that print protection or one of those
+keywords: 4 gained, none lost. The four are Emrakul, the Aeons Torn, Iridescent Angel, Gorilla
+Berserkers and Teeka's Dragon.
+
+**Tests.** 5 engine tests:
+- All three test cards read whole.
+- Emrakul:
+  - a red Bolt is not offered against it and is refused;
+  - a colourless spell is offered and deals its 3;
+  - a red creature's tap ability may still target it and deals its 1;
+  - it keeps flying beside the annihilator.
+- "Trample, haste, annihilator 1": the trample and the haste are there, and the attack makes the
+  defending player sacrifice.
+- "Flying, protection from each color": it flies, a coloured spell is refused, a colourless one is
+  not.
+
+**Faults injected by hand,** caught and restored:
+- the quality switched off (1 test);
+- the cast-time marker dropped (1 test);
+- colourless spells counted as coloured (1 test);
+- the cast offer left unmarked (1 test);
+- `printedParts`, the whole-card guard, or the compiler each set back to ward alone (3, 1 and 1
+  tests);
+- "each color" not read (2 tests).
+
+Coverage: 19,906 of 31,902 cards (+6 over D1785's 19,900), 44,112 of 59,874 lines (+13).
