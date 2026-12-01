@@ -1026,6 +1026,14 @@ export interface AutomationState {
    */
   readonly detached: Readonly<Record<string, readonly string[]>>;
   /**
+   * Each attachment that became unattached from a permanent since `settle` last ran (D1802): the
+   * attachment, and the permanent it came off. "Whenever ~ becomes unattached from a permanent,
+   * sacrifice that permanent" (Grafted Exoskeleton) is raised from here, the attachment's own
+   * event with the permanent as its object. Kept by `noteUnattached` (cardActions.ts) wherever an
+   * attachment comes off on an automated table, and drained with the zone-change lists.
+   */
+  readonly unattached?: readonly { readonly attachment: string; readonly from: string }[];
+  /**
    * Permanents that have moved from the battlefield to a graveyard and whose death nobody has
    * announced yet. Drained by `settle`, which raises a `dies` event for each.
    *

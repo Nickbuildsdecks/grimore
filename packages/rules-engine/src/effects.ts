@@ -21,6 +21,7 @@ import {
 import { defKeyFor, facesOf, zoneKey, type CardDef, type CardInstance } from './cards.js';
 import {
   drawFromLibrary, listAt, normaliseDef, relocate, requireInstance, withInstance, withZones,
+  noteUnattached,
 } from './cardActions.js';
 import { actionSeed, clampValue, mulberry32, replaceSeat, shuffled } from './internal.js';
 import { isLegalAttachment, targetSeqsFor, usePlayerShield } from './targeting.js';
@@ -3793,7 +3794,9 @@ export function attachTo(state: GameState, auraId: string, hostId: string): Game
   const aura = state.instances[auraId];
   const host = state.instances[hostId];
   if (aura === undefined || host === undefined || host.zone !== 'battlefield') return state;
-  return withInstance(state, auraId, { attachedTo: hostId });
+  // Moved from another permanent, it became unattached from that one (D1802).
+  const off = aura.attachedTo !== hostId ? noteUnattached(state, auraId, aura.attachedTo) : state;
+  return withInstance(off, auraId, { attachedTo: hostId });
 }
 
 /**
@@ -3815,7 +3818,9 @@ export function equipTo(
   // every Equipment is colourless and gets straight past it, which is the point of checking rather
   // than assuming: the one that is not would otherwise attach and nobody would notice.
   if (protectedFrom(state, hostId, equipId)) return state;
-  const moved = withInstance(removeEffectsFrom(state, equipId), equipId, { attachedTo: hostId });
+  // Moved from another creature, it became unattached from that one (D1802).
+  const off = equipment.attachedTo !== hostId ? noteUnattached(state, equipId, equipment.attachedTo) : state;
+  const moved = withInstance(removeEffectsFrom(off, equipId), equipId, { attachedTo: hostId });
   return staticEffect(moved, equipId, controller, { kind: 'cards', ids: [hostId] }, bonus);
 }
 

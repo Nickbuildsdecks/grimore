@@ -574,6 +574,8 @@ export function relocate(
     still breaks, which is soulbond's own rule for a change of control (CR 702.95e).
   */
   const leaves = !(inst.zone === 'battlefield' && toZone === 'battlefield');
+  // An attachment that leaves comes unattached from its host (D1802).
+  if (leaves && inst.zone === 'battlefield') next = noteUnattached(next, inst.id, inst.attachedTo);
   return unpairAllFrom(leaves ? detachAllFrom(next, inst.id) : next, inst.id);
 }
 
@@ -605,6 +607,12 @@ function unpairAllFrom(state: GameState, id: string): GameState {
  * puts it on the `dies` event it raises; nothing else reads it and it is drained with the rest of
  * the zone-change lists.
  */
+/** Records that `attachment` came off `from` (D1802): see `GameState.unattached`. Automated tables only. */
+export function noteUnattached(state: GameState, attachment: string, from: string | null | undefined): GameState {
+  if (!state.automated || from === null || from === undefined || from === attachment) return state;
+  return { ...state, unattached: [...(state.unattached ?? []), { attachment, from }] };
+}
+
 function detachAllFrom(state: GameState, id: string): GameState {
   let instances: Record<string, CardInstance> | null = null;
   const were: string[] = [];
@@ -615,13 +623,14 @@ function detachAllFrom(state: GameState, id: string): GameState {
     were.push(key);
   }
   if (instances === null) return state;
-  return {
+  // And each came unattached from it (D1802).
+  return were.reduce((acc, key) => noteUnattached(acc, key, id), {
     ...state,
     instances,
     // Appended rather than replaced: a board wipe detaches from several hosts in one pass, and a
     // second host arriving must not take the first one's list with it.
     detached: { ...state.detached, [id]: [...(state.detached[id] ?? []), ...were] },
-  };
+  } as GameState);
 }
 
 /** Default destination seat: the battlefield and the stack are where you put them, the rest go home. */

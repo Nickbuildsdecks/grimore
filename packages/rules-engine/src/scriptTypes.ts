@@ -1083,6 +1083,12 @@ export type TriggerEvent =
   | { readonly kind: 'phases-in' }
   | { readonly kind: 'phases-out' }
   /**
+   * "Whenever ~ becomes unattached from a permanent" (D1802): the attachment's own event, raised by
+   * `settle` from `GameState.unattached`, with the permanent it came off as `object` (the effect's
+   * `answering`).
+   */
+  | { readonly kind: 'unattached'; readonly object?: string }
+  /**
    * "Whenever day becomes night or night becomes day" (CR 726, D593).
    *
    * The change itself, not the time of day: raised when one becomes the other as a turn begins,

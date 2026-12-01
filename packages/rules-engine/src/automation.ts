@@ -29,7 +29,7 @@ import {
 import {
   defKeyFor, isFaceDownObject, isFaceDownPermanent, zoneKey, type CardDef, type CardInstance,
 } from './cards.js';
-import { listAt, relocate, requireInstance, setArrivalBan, withInstance, withZones } from './cardActions.js';
+import { listAt, noteUnattached, relocate, requireInstance, setArrivalBan, withInstance, withZones } from './cardActions.js';
 import {
   attackAimIssue, canAttack, canBlock, damageOrderChoice, damageOrdersOwed, dealCombatDamage,
   flankingPenalties, forcedAttackers, legalAttackers, legalBlockers, legalDefenders,
@@ -2340,6 +2340,8 @@ function triggerMatches(
     // And phasing (D1029), narrowed to its own permanent the same way.
     case 'phases-in':
     case 'phases-out':
+    // And an attachment coming off a permanent (D1802), narrowed to the attachment itself.
+    case 'unattached':
     // And day becoming night or night becoming day, which every permanent sees (D593).
     case 'day-night':
       return true;
@@ -2399,7 +2401,7 @@ function apnapSeats(state: GameState): SeatIndex[] {
  * question the resolution will ask it later.
  */
 function answeringFor(event: TriggerEvent): string | undefined {
-  if (event.kind === 'targeted' || event.kind === 'spell-cast') return event.object;
+  if (event.kind === 'targeted' || event.kind === 'spell-cast' || event.kind === 'unattached') return event.object;
   return undefined;
 }
 
@@ -3406,7 +3408,7 @@ function raise(
     }
   }
   const selfOnly = new Set([
-    'becomes-tapped', 'becomes-untapped', 'leaves', 'turned-face-up', 'phases-in', 'phases-out', 'transformed', 'state',
+    'becomes-tapped', 'becomes-untapped', 'leaves', 'turned-face-up', 'phases-in', 'phases-out', 'transformed', 'state', 'unattached',
     // A Room's own door (D1298).
     'door-unlocked',
     'chapter',
@@ -3535,7 +3537,9 @@ function raise(
       // A sacrificed permanent sees its own sacrifice, like its own death (D570, CR 603.10a).
       || event.kind === 'sacrifices'
       // And a permanent its own phasing out, from the phased-out zone (D1029, CR 603.10a).
-      || event.kind === 'phases-out')
+      || event.kind === 'phases-out'
+      // And an attachment that came off as it left, which CR 603.10a names: it looks back (D1802).
+      || event.kind === 'unattached')
       && (id === subject || attachedWatchers.includes(id));
     /*
       And the sixth: a permanent that was dealt damage and is gone by now (D566).
@@ -4323,7 +4327,7 @@ export function stateBasedActions(state: GameState): GameState {
             */
             if (inst.bestowed === true) {
               next = removeEffectsFrom(
-                withInstance(next, inst.id, { attachedTo: null, bestowed: undefined }), inst.id,
+                withInstance(noteUnattached(next, inst.id, inst.attachedTo), inst.id, { attachedTo: null, bestowed: undefined }), inst.id,
               );
               changed = true;
               continue;
@@ -4369,7 +4373,7 @@ export function stateBasedActions(state: GameState): GameState {
           // (D624), so counting it here would ask for a removal that never happens, every pass.
           const bonus = next.effects.some((e) => e.source === inst.id && e.duration === 'permanent');
           if (!stillLegal && (inst.attachedTo !== null || bonus)) {
-            next = removeEffectsFrom(withInstance(next, inst.id, { attachedTo: null }), inst.id);
+            next = removeEffectsFrom(withInstance(noteUnattached(next, inst.id, inst.attachedTo), inst.id, { attachedTo: null }), inst.id);
             changed = true;
           }
         }
@@ -5038,6 +5042,8 @@ function settle(state: GameState, before: GameState): GameState {
       */
       || (next.transformed ?? []).length > 0 || (next.copied ?? []).length > 0
       || (next.phased ?? []).length > 0
+      // And an attachment coming off on its own, a re-equip (D1802).
+      || (next.unattached ?? []).length > 0
       // And the reflexive triggers an effect queued (D948).
       || (next.reflexive ?? []).length > 0);
     pass++
@@ -5140,13 +5146,15 @@ function settle(state: GameState, before: GameState): GameState {
       attached to nothing. See `GameState.detached`.
     */
     const detached = next.detached;
+    // And what came unattached (D1802). See `GameState.unattached`.
+    const unattachedNow = next.unattached ?? [];
     // And the reflexive triggers (D948): "when you do" has been done, so each goes on the stack now.
     const reflexive = next.reflexive ?? [];
     next = {
       ...next,
       reflexive: [],
       died: [], left: [], entered: [], dealtCombatDamage: [], drew: [], toGraveyard: [], exiled: [], graveyardFaces: undefined,
-      copied: [], transformed: [], phased: [], detached: {}, damageDealt: [], cycled: [], sacrificed: [], countersPut: [], leftGraveyard: [],
+      copied: [], transformed: [], phased: [], detached: {}, unattached: [], damageDealt: [], cycled: [], sacrificed: [], countersPut: [], leftGraveyard: [],
       explored: [], classLevelsGained: [],
       // Drained here with the rest, and *after* the replacement passes above have read it: a
       // discard is a fact about a move that has already happened, and madness is the one thing
@@ -5622,6 +5630,11 @@ function settle(state: GameState, before: GameState): GameState {
     for (const id of turned) {
       if (next.instances[id]?.zone !== 'battlefield') continue;
       next = raise(next, { kind: 'transformed' }, next.instances[id]?.zoneSeat, id);
+    }
+    // An attachment's own "becomes unattached from a permanent" (D1802), the permanent as its object.
+    for (const { attachment, from } of unattachedNow) {
+      if (next.instances[attachment] === undefined) continue;
+      next = raise(next, { kind: 'unattached', object: from }, next.instances[attachment]?.zoneSeat, attachment);
     }
     // Phasing (D1029): each permanent's own trigger, in the order it happened.
     for (const { id, dir } of phasedNow) {

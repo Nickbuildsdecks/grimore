@@ -7995,6 +7995,8 @@ describe('deck coverage', () => {
       'keyword changeling', 'keyword intimidate', 'keyword skulk', 'keyword flanking',
       'keyword phasing',
       'trigger phases-in', 'trigger phases-out',
+      // D1802: Grafted Exoskeleton's kin; driven by its own D1802 tests. No pool deck plays one.
+      'trigger unattached',
       'script cantBeCountered', 'script grantedAbilities', 'script improvise',
       'script bloodthirst',
       'script kickedEntersWith',
@@ -71275,6 +71277,56 @@ describe('"All Mountains are Plains." (D1801)', () => {
     expect(potentialMana(s, 0).U).toBe(1);
     const mountain = find(s, 0, 'battlefield', 'Mountain');
     expect(manaSources(s, 0 as SeatIndex).filter((e) => e.key === mountain).flatMap((e) => e.produces)).toEqual(['W']);
+  });
+});
+
+describe('"Whenever ~ becomes unattached from a permanent, sacrifice that permanent" (D1802)', () => {
+  const ROWS = [
+    { name: 'Test Wargear', type_line: 'Artifact — Equipment', oracle_text: 'Equipped creature gets +3/+2.\nWhenever Test Wargear becomes unattached from a permanent, sacrifice that permanent.\nEquip {0}', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal' },
+    { name: 'Test Shatter', type_line: 'Instant', oracle_text: 'Destroy target artifact.', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal' },
+    { name: 'Test Bolt', type_line: 'Instant', oracle_text: 'Test Bolt deals 9 damage to any target.', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal' },
+    { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2' },
+  ];
+  const deck = customDeck({ id: 'd1802', name: 'Wargear', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Mountain', count: 44 }], data: ROWS as never[] });
+  const equipped = (hand: string[] = []) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1802', 1: 'd1802' }, deckSpecs: { d1802: deck.deck }, hands: { 0: hand },
+      battlefield: { 0: ['Test Wargear', 'Test Bear', 'Test Bear'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    const [a, b] = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Bear');
+    const gear = find(s, 0, 'battlefield', 'Test Wargear');
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: gear, abilityIndex: 0, targets: [{ kind: 'card', id: a! }] } as Action)), 20);
+    return { s, a: a!, b: b!, gear };
+  };
+  const cast = (s: GameState, spell: string, at: string) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'card', id: at }] } as Action)), 30);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('moved to the other Bear, the first one is sacrificed', () => {
+    let { s, a, b, gear } = equipped();
+    expect(s.instances[gear]!.attachedTo).toBe(a);
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: gear, abilityIndex: 0, targets: [{ kind: 'card', id: b }] } as Action)), 20);
+    expect(s.instances[gear]!.attachedTo).toBe(b);
+    expect(s.instances[a]!.zone).toBe('graveyard');
+    expect(s.instances[b]!.zone).toBe('battlefield');
+  });
+
+  it('destroyed, its Bear is sacrificed', () => {
+    let { s, a } = equipped(['Test Shatter']);
+    s = cast(s, 'Test Shatter', find(s, 0, 'battlefield', 'Test Wargear'));
+    expect(s.instances[a]!.zone).toBe('graveyard');
+  });
+
+  it('its Bear dying on its own takes nothing else with it', () => {
+    let { s, a, b, gear } = equipped(['Test Bolt']);
+    s = cast(s, 'Test Bolt', a);
+    expect(s.instances[a]!.zone).toBe('graveyard');
+    expect(s.instances[gear]!.zone).toBe('battlefield');
+    expect(s.instances[b]!.zone).toBe('battlefield');
+    expect(s.stackOrder).toEqual([]);
   });
 });
 

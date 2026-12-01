@@ -49207,6 +49207,26 @@ function lineScriptForWhole(line: string, name: string): Partial<CardScript> | n
     return { statics: [{ scope: 'nonbasic-lands', effect: { setLandTypes: [type], losesAllAbilities: true } }] };
   }
   /*
+    "Whenever ~ becomes unattached from a permanent, sacrifice that permanent." (D1802, Grafted
+    Exoskeleton, Grafted Wargear, Stitcher's Graft; Captain's Hook's "destroy"). The attachment's own
+    event, its object the permanent it came off (`answering`), which goes if it is still there.
+  */
+  const unattachedFrom = new RegExp(`^whenever ${selfRef(name)} becomes unattached from a permanent, (sacrifice|destroy) that permanent\\.?$`, 'i').exec(plain(line).trim());
+  if (unattachedFrom !== null) {
+    const destroys = unattachedFrom[1]!.toLowerCase() === 'destroy';
+    return {
+      triggers: [{
+        on: { kind: 'unattached' },
+        description: plain(line).trim(),
+        effect: (c) => {
+          const host = c.answering;
+          if (host === undefined || c.state.instances[host]?.zone !== 'battlefield') return c.state;
+          return destroys ? destroy(c.state, host) : sacrifice(c.state, [host]);
+        },
+      }],
+    };
+  }
+  /*
     "All Mountains are Plains." (D1801, Conversion, Glaciers): Blood Moon's land-type change over the
     lands of one basic type. Setting a basic land type takes the old one and the land's other abilities
     away and gives the new type's mana ability (CR 305.7), as for Blood Moon.
