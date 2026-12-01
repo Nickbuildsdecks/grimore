@@ -81711,3 +81711,38 @@ than the number of creatures you control", which is still refused, with a note.
 - the printed power read in place of the live one (1 test).
 
 Coverage: 19,890 of 31,902 cards (+1 over D1778's 19,889), 44,082 of 59,874 lines (+4).
+
+## D1780 — Murktide Regent
+
+Murktide Regent.
+- **"~ enters with a +1/+1 counter on it for each instant and sorcery card exiled with it."** As
+  delve exiles its cards (D171, CR 702.66), the spell records how many were instant or sorcery
+  cards, read off their printed type lines (`StackObject.delvedInstantsAndSorceries`). The
+  arrival puts that many counters on as the spell resolves, where D1514 puts on mana spent.
+  Anything arriving without being cast that way gets none.
+- **"Whenever an instant or sorcery card leaves your graveyard, put a +1/+1 counter on ~."** Once
+  for each card. D634's leave event is one per graveyard per pass, for "one or more cards leave
+  your graveyard". A one-card event is now raised beside it for each instant or sorcery card that
+  leaves (`single: true`).
+  - A watcher with `eachCard` hears only the one-card events.
+  - Every other watcher hears only the batch event, so a Fuming Effigy still fires once.
+
+Compared before and after on the 103 cards that print delve, "exiled with it" or "leaves your
+graveyard": 1 gained, none lost.
+
+**Tests.** 5 engine tests:
+- It reads whole.
+- Delving five instants and sorceries: five counters.
+- Delving three of them and two creature cards: three counters.
+- On the battlefield, its controller's graveyard exiled with two instants, a sorcery and a creature
+  card in it: three more counters.
+- A "one or more cards leave your graveyard" creature beside it deals its 1 damage once for the
+  same exile, not once for each card.
+
+**Faults injected by hand,** caught and restored:
+- every delved card counted (1 test);
+- the delved count not put on (2 tests);
+- one-card and batch events heard by every watcher (1 test);
+- a one-card event raised for every card, creature cards included (1 test).
+
+Coverage: 19,891 of 31,902 cards (+1 over D1779's 19,890), 44,084 of 59,874 lines (+2).
