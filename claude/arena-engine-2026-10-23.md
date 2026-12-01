@@ -64989,3 +64989,44 @@ Compared before and after on the 14 cards that print "<lands> are …": 2 gained
 - the old type set again (2 tests).
 
 Coverage: 19,957 of 31,902 cards (+2 over D1800's 19,955), 44,187 of 59,874 lines (+2).
+
+## D1802 — "Whenever ~ becomes unattached from a permanent"
+
+Grafted Exoskeleton, Grafted Wargear, Stitcher's Graft and Captain's Hook.
+- **A new event, the attachment's own**: `unattached`, with the permanent it came off as its object
+  (the effect's `answering`). `GameState.unattached` lists each attachment and the permanent it
+  came off. `noteUnattached` (cardActions.ts) records an entry wherever an attachment comes off on
+  an automated table:
+  - the attachment leaving the battlefield;
+  - its host leaving (`detachAllFrom`);
+  - an Equipment re-equipped, or an Aura re-attached, elsewhere (`equipTo`, `attachTo`);
+  - the state-based unattach of an illegal attachment, and of a bestowed creature's.
+- `settle` raises each entry, starts a pass for it on its own (a re-equip may be the only thing
+  that happened), and drains the list with the other zone-change lists.
+- **It looks back** (CR 603.10a names this trigger): an Equipment destroyed while attached still
+  sees its own unattachment from the graveyard.
+- **"…, sacrifice that permanent" / "destroy that permanent"**: the permanent goes if it is still on
+  the battlefield. A host that has died first takes nothing else with it.
+
+The deck-coverage test lists `trigger unattached` among the events no pool deck plays.
+
+Compared before and after on the 960 cards that print "unattached" or "Equip": 4 gained, none lost.
+
+**Tests.** 4 engine tests:
+- It reads whole.
+- Re-equipped from one Bear to the other, the first Bear is sacrificed and the second stays.
+- The Equipment destroyed: its Bear is sacrificed.
+- Its Bear killed on its own: the Equipment stays, the other Bear stays, and nothing is left on the
+  stack.
+
+**Faults injected by hand,** caught and restored:
+- a re-equip not recorded (1 test);
+- an attachment leaving not recorded (1 test);
+- `settle` not started by the list (1 test);
+- no look-back (1 test).
+
+Not caught: the host's zone left unchecked. Sacrificing a card already in the graveyard does
+nothing, so the check only guards against an effect that would do something to a card in the
+graveyard.
+
+Coverage: 19,961 of 31,902 cards (+4 over D1801's 19,957), 44,191 of 59,874 lines (+4).
