@@ -68623,6 +68623,97 @@ describe('X by a count on mass pumps, a targeted drain and an activation discoun
   });
 });
 
+describe('tempting offers, and "for each opponent who can\'t" discard (D1736)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra });
+  const VENGEANCE = C('Test Vengeance', 'Sorcery', 'Tempting offer — Create X 1/1 red Elemental creature tokens with haste. Each opponent may create X 1/1 red Elemental creature tokens with haste. For each opponent who does, create X 1/1 red Elemental creature tokens with haste.', { mana_cost: '{X}', cmc: 0 });
+  const CONTRACT = C('Test Contract', 'Enchantment', 'At the beginning of your upkeep, each opponent may create a Treasure token. For each opponent who does, you create a Treasure token.');
+  const WORM = C('Test Worm', 'Creature — Phyrexian Worm', "When Test Worm enters, each opponent discards a card. For each opponent who can't, you draw a card.", { power: '2', toughness: '2' });
+  const ROWS = [VENGEANCE, CONTRACT, WORM];
+  const deck = customDeck({ id: 'd1736', name: 'Offers', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 51 }], data: ROWS as never[] });
+  const table = (mine: string[], hand: string[], theirHand: string[]) => {
+    const s = advanceTo(arena({ decks: { 0: 'd1736', 1: 'd1736' }, deckSpecs: { d1736: deck.deck }, hands: { 0: hand, 1: theirHand }, battlefield: { 0: mine }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    return theirHand.length > 0 ? s : { ...s, zones: { ...s.zones, [zoneKey(1, 'hand')]: [] } } as GameState;
+  };
+  const named = (s: GameState, seat: SeatIndex, name: string) => ids(s, seat, 'battlefield').filter((id) => characteristicsOf(s, s.instances[id]!).name === name).length;
+  // Each question answered by the seat asked: the opponent with `theirs`, anything else with its first answer.
+  const settle = (start: GameState, theirs: string) => {
+    let s = start;
+    for (let i = 0; i < 20 && s.pendingDecision !== null; i++) {
+      const d = s.pendingDecision;
+      s = drain(apply(s, { type: 'auto:decide', by: d.seat, cards: d.options === undefined ? d.candidates.slice(0, d.min ?? 1) : [], ...(d.options === undefined ? {} : { option: d.seat === 1 ? theirs : d.options[0] }) } as Action), 20);
+    }
+    return s;
+  };
+
+  it('reads all three whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('X of 2, accepted: the opponent makes two, and you make two more', () => {
+    const s = table(['Mountain', 'Mountain'], ['Test Vengeance'], ['Mountain']);
+    let t = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Vengeance'), x: 2 } as Action));
+    expect(t.pendingDecision?.options).toEqual(['No', 'Yes']);
+    t = settle(t, 'Yes');
+    expect([named(t, 0, 'Elemental'), named(t, 1, 'Elemental')]).toEqual([4, 2]);
+  });
+
+  it('X of 2, declined: two for you and none for them', () => {
+    const s = table(['Mountain', 'Mountain'], ['Test Vengeance'], ['Mountain']);
+    const t = settle(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Vengeance'), x: 2 } as Action)), 'No');
+    expect([named(t, 0, 'Elemental'), named(t, 1, 'Elemental')]).toEqual([2, 0]);
+  });
+
+  it('the upkeep offer: a Treasure each when accepted', () => {
+    // Passed forward to the upkeep question, which stops `advanceTo` short of the step.
+    let s = arena({ decks: { 0: 'd1736', 1: 'd1736' }, deckSpecs: { d1736: deck.deck }, battlefield: { 0: ['Test Contract'] }, turn: 3, firstSeat: 0 });
+    for (let i = 0; i < 30 && s.pendingDecision === null && s.step !== 'draw'; i++) s = passBoth(s);
+    expect(s.pendingDecision?.options).toEqual(['No', 'Yes']);
+    s = settle(s, 'Yes');
+    expect([named(s, 0, 'Treasure'), named(s, 1, 'Treasure')]).toEqual([1, 1]);
+  });
+
+  it("an opponent with no cards can't discard, and you draw; one with a card discards it", () => {
+    const empty = table(['Mountain'], ['Test Worm'], []);
+    const hand = ids(empty, 0, 'hand').length;
+    const a = settle(drain(passBoth(apply(empty, { type: 'auto:cast', by: 0, card: find(empty, 0, 'hand', 'Test Worm') } as Action)), 20), 'No');
+    expect(ids(a, 0, 'hand').length).toBe(hand);
+    const full = table(['Mountain'], ['Test Worm'], ['Mountain']);
+    const b = settle(drain(passBoth(apply(full, { type: 'auto:cast', by: 0, card: find(full, 0, 'hand', 'Test Worm') } as Action)), 20), 'No');
+    expect([ids(b, 0, 'hand').length, ids(b, 1, 'hand').length]).toEqual([hand - 1, 0]);
+  });
+});
+
+describe('flavor words with hyphens, and ones that begin with a keyword\'s name (D1737)', () => {
+  const C = (name: string, text: string) => ({ name, type_line: 'Creature — Astartes', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', power: '2', toughness: '2' });
+  const PALADIN = C('Test Paladin', 'Rapid-fire Battle Cannon — When Test Paladin enters, it deals 4 damage to each opponent.');
+  const BLAST = C('Test Blast', 'Warp Blast — When Test Blast enters, it deals 2 damage to each opponent.');
+  const STYLE = C('Test Style', 'Protection Fighting Style — Test Style gets +1/+0 as long as it\'s your turn.');
+  const ROWS = [PALADIN, BLAST, STYLE];
+  const deck = customDeck({ id: 'd1737', name: 'Flavor', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 51 }], data: ROWS as never[] });
+  const table = (hand: string[]) => advanceTo(arena({ decks: { 0: 'd1737', 1: 'd1737' }, deckSpecs: { d1737: deck.deck }, hands: { 0: hand }, battlefield: { 0: ['Mountain'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+
+  it('reads all three whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the label is only a name: the enter triggers do what they print', () => {
+    for (const [name, damage] of [['Test Paladin', 4], ['Test Blast', 2]] as const) {
+      const s = table([name]);
+      const after = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name) } as Action)), 30);
+      expect(s.seats[1]!.life - after.seats[1]!.life, name).toBe(damage);
+    }
+  });
+
+  it('a keyword with a lower-case word after its name is still not a label', () => {
+    // "Cumulative upkeep —" is the keyword and its cost, which a label stripped would leave as "Pay 2 life".
+    const read = compileCard({ name: 'Test Chasm', type_line: 'Creature — Elemental', oracle_text: 'Cumulative upkeep — Pay 2 life.', mana_cost: '{1}', cmc: 1, colors: [], layout: 'normal', power: '2', toughness: '2' } as never);
+    expect(read).toMatchObject({ ok: true, unread: [] });
+    expect(read.ok && read.script?.cumulativeUpkeep).toMatchObject({ life: 2 });
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

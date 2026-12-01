@@ -33436,6 +33436,60 @@ function readEffect(
   const read = readEffectCore(clause, name, where);
   if (read !== null) return read;
   /*
+    **A tempting offer** (D1736): "Each opponent may create X 1/1 red Elemental creature tokens with
+    haste. For each opponent who does, create X 1/1 red Elemental creature tokens with haste" (Tempt
+    with Vengeance and its cycle, Tempting Contract). One yes-or-no question for each opponent, asked
+    as it resolves. Each opponent who says yes does it as its own controller, "they control" and
+    "their" being theirs; then you do the second half once for each of them. Both halves must read
+    alone with no target and no question of their own. An opponent says no by default.
+  */
+  /*
+    "Each opponent discards a card. For each opponent who can't, you draw a card" (D1736): Aclazotz,
+    Cruel Grimnarch, Refurbished Familiar, Skullslither Worm. An opponent who can't is one with no
+    card in hand as it resolves; the discard is read as it is alone, and the rest happens once for
+    each such opponent after it.
+  */
+  const cant = /^each opponent discards a card\. For each opponent who can't, (.+?)\.?$/i.exec(clause.trim());
+  if (cant !== null) {
+    const discard = composeEffects(['each opponent discards a card'], name, where);
+    const then = composeEffects([cant[1]!], name, where)
+      ?? (/^you /i.test(cant[1]!) ? composeEffects([cant[1]!.replace(/^you /i, '')], name, where) : null);
+    if (discard !== null && then !== null && (then.targets ?? []).length === 0 && (then.decisions ?? []).length === 0
+      && then.beforeDecisions === undefined && discard.beforeDecisions === undefined && (discard.targets ?? []).length === 0) {
+      return {
+        ...(discard.decisions === undefined ? {} : { decisions: discard.decisions }),
+        effect: (c) => {
+          const empty = opponentsOf(c.state, c.controller).filter((seat) => listAt(c.state, zoneKey(seat, 'hand')).length === 0).length;
+          let state = discard.effect(c);
+          for (let i = 0; i < empty; i++) state = then.effect({ ...c, state, decisions: [] });
+          return state;
+        },
+      };
+    }
+  }
+  const tempted = /^each opponent may (.+?)\. For each opponent who does, (.+?)\.?$/i.exec(clause.trim());
+  if (tempted !== null) {
+    const asOwn = tempted[1]!.replace(/\bthey control\b/gi, 'you control').replace(/\btheir\b/gi, 'your');
+    // "You create a Treasure token": the subject is the reading's controller either way.
+    const half = (text: string) => composeEffects([text], name, where) ?? (/^you /i.test(text) ? composeEffects([text.replace(/^you /i, '')], name, where) : null);
+    const theirs = half(asOwn);
+    const mine = half(tempted[2]!);
+    const plain = (half: ReadEffect | null): half is ReadEffect => half !== null && (half.targets ?? []).length === 0
+      && (half.decisions ?? []).length === 0 && half.reflexive === undefined && half.beforeDecisions === undefined;
+    if (plain(theirs) && plain(mine)) {
+      return {
+        decisions: [{ who: 'each-opponent', prompt: `Accept the offer: ${tempted[1]!}?`, options: ['No', 'Yes'], best: () => 'No' }],
+        effect: (c) => {
+          const yes = c.decisions.filter((answer) => answer.option === 'Yes').map((answer) => answer.seat);
+          let state = c.state;
+          for (const seat of yes) state = theirs.effect({ ...c, state, controller: seat, decisions: [] });
+          for (let i = 0; i < yes.length; i++) state = mine.effect({ ...c, state, decisions: [] });
+          return state;
+        },
+      };
+    }
+  }
+  /*
     "Target creature you control gains your choice of flying, vigilance, or lifelink until end of
     turn" (D1732): 25-odd legal lines, on Boros Charm's kin and the combat triggers of Akroan
     Charioteer's. Each keyword is read as its own grant over the same subject, and must read
@@ -36609,6 +36663,11 @@ function clausesOf(line: string): readonly string[] {
     .replace(/\b(all|each) ((?:nonland )?permanents?) that(?:'s not| is not| isn't| are not| aren't) historic\b/gi, '$1 nonhistoric $2')
     // "For each land you control, create a Treasure token" (D822, Brass's Bounty): the count put
     // after the tokens, where the counted-token reader looks for it. Not "for each of …" (targets).
+    // And "Each opponent discards a card. For each opponent who can't, Y" (D1736), the same way.
+    .replace(/(^|\.\s+)(each opponent discards a card)\.\s+(For each opponent who can't, [^.]+)/gi, (_m, lead: string, discard: string, then: string) => `${lead}${discard}\u0009${then}`)
+    // A tempting offer (D1736): "Each opponent may X. For each opponent who does, Y" is one question and its outcome, joined before
+    // the row below turns "For each …, create" round.
+    .replace(/(^|\.\s+)(?:Then )?(each opponent may [^.]+)\.\s+(For each opponent who does, [^.]+)/gi, (_m, lead: string, may: string, then: string) => `${lead}${may}\u0009${then}`)
     .replace(/(^|[.;]\s+)For each (?!of\b)([^,.;]+?), create ([^.;]+?)(?=$|\.)/gi, '$1Create $3 for each $2')
     /*
       "Until end of turn, creatures you control gain trample and get +X/+X, where X is …" (D847,
@@ -42937,14 +42996,24 @@ function withoutAbilityWord(line: string): string {
   */
   const descend = /^Descend \d+\s*[—–]\s*(.+)$/.exec(line.trim());
   if (descend !== null) return descend[1]!.trim();
-  const split = /^([A-Za-z][A-Za-z'’]*(?: [A-Za-z'’]+){0,3})\s*[—–]\s*(.+)$/
+  /*
+    Flavor words too (CR 207.2d, D1737): "Rapid-fire Battle Cannon —" (Knight Paladin), "Warp Blast —"
+    (Zoanthrope), up to six words, hyphens allowed. Like an ability word they have no rules meaning.
+  */
+  const split = /^([A-Za-z][A-Za-z'’-]*(?: [A-Za-z'’-]+){0,5})\s*[—–]\s*(.+)$/
     .exec(line.trim());
   if (split === null) return line;
   const label = plain(split[1]!).toLowerCase();
-  // The whole label, and its first word: "Suspend X" and "Splice onto Arcane" are keyword costs,
-  // and no ability word in the corpus begins with a keyword's name.
+  // The whole label, and its first word: "Suspend X" and "Splice onto Arcane" are keyword costs.
   if (NOT_AN_ABILITY_WORD.includes(label)) return line;
-  if (NOT_AN_ABILITY_WORD.includes(label.split(' ')[0]!)) return line;
+  /*
+    A keyword's name followed by a capitalised word is a flavor word's name (D1737): "Warp Blast",
+    where warp is a keyword and Blast is not a cost. A keyword's own label carries a cost or a
+    lower-case word after it ("Suspend X", "Splice onto Arcane", "Cycling {2}").
+  */
+  const words = split[1]!.split(' ');
+  const flavor = words.length > 1 && /^[A-Z][a-z'’-]+$/.test(words[1]!) && !/^X$/.test(words[1]!);
+  if (!flavor && NOT_AN_ABILITY_WORD.includes(label.split(' ')[0]!)) return line;
   return split[2]!.trim();
 }
 
