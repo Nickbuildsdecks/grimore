@@ -37925,6 +37925,59 @@ function digGroup(
       consumed: 2,
     };
   }
+  /*
+    One card to each of three places (D1758): "Put one of those cards into your hand, one on
+    top of your library, and one on the bottom of your library" (Telling Time), "… one into your
+    graveyard, and one on the bottom of your library" (Moment of Truth). Questions in turn, each over
+    what is left on top: the card for the hand; then the card for the next place that is not the top;
+    then, when neither place is the top, the last card, which answers itself. A card bound for the top
+    is the one no question moves.
+  */
+  const three = /^put one of (?:them|those cards) into your hand, (?:put )?one (into your graveyard|on top of your library|on the bottom of your library), and (?:put )?one (into your graveyard|on top of your library|on the bottom of your library)$/i.exec(second);
+  if (three !== null && look === 3) {
+    const where = (phrase: string): 'graveyard' | 'top' | 'bottom' => (/graveyard/i.test(phrase) ? 'graveyard' : /top/i.test(phrase) ? 'top' : 'bottom');
+    const places = [where(three[1]!), where(three[2]!)];
+    if (places[0] === places[1]) return null;
+    const moved = places.filter((place) => place !== 'top');
+    const words = { graveyard: 'into your graveyard', bottom: 'on the bottom of your library', top: 'on top of your library' };
+    return {
+      read: {
+        decisions: [
+          { who: 'controller', from: 'library-top', look: 3, chosenGoTo: 'hand', min: 1, max: 1,
+            prompt: `${name}: choose a card to put into your hand` } as CardsDecisionSpec,
+          ...moved.map((place, i) => ({
+            who: 'controller', from: 'library-top', look: 2 - i, chosenGoTo: place, min: 1, max: 1,
+            prompt: `${name}: choose a card to put ${words[place]}`,
+          }) as CardsDecisionSpec),
+        ],
+        effect: (c: EffectContext) => c.state,
+        appliesNothing: true as const,
+      },
+      consumed: 2,
+    };
+  }
+  /*
+    And Expressive Iteration (D1759): "Put one of them into your hand, put one of them on the bottom
+    of your library, and exile one of them. You may play the exiled card this turn." The same turns:
+    the hand, then the bottom; the card left on top is then exiled with D583's permission to play it
+    this turn, by the effect that runs once the questions are answered.
+  */
+  const iterate = /^put one of them into your hand, put one of them on the bottom of your library, and exile one of them$/i.test(second)
+    && /^you may play the exiled card this turn$/i.test((clauses[at + 2] ?? '').trim().replace(/\.$/, ''));
+  if (iterate && look === 3) {
+    return {
+      read: {
+        decisions: [
+          { who: 'controller', from: 'library-top', look: 3, chosenGoTo: 'hand', min: 1, max: 1,
+            prompt: `${name}: choose a card to put into your hand` } as CardsDecisionSpec,
+          { who: 'controller', from: 'library-top', look: 2, chosenGoTo: 'bottom', min: 1, max: 1,
+            prompt: `${name}: choose a card to put on the bottom of your library` } as CardsDecisionSpec,
+        ],
+        effect: (c: EffectContext) => exileTopToPlay(c.state, c.controller, 1, 'this-turn'),
+      },
+      consumed: 3,
+    };
+  }
   if (takes !== null) {
     const count = WORD_NUMBERS[takes[1]!.toLowerCase()];
     const restGoTo = digRest(takes[2]!);

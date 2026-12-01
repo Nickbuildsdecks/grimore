@@ -69389,6 +69389,83 @@ describe('void: "a nonland permanent left the battlefield this turn or a spell w
   });
 });
 
+describe('one card to each of three places: Telling Time, Moment of Truth (D1758)', () => {
+  const C = (name: string, text: string) => ({ name, type_line: 'Instant', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' });
+  const TIME = C('Test Time', 'Look at the top three cards of your library. Put one of those cards into your hand, one on top of your library, and one on the bottom of your library.');
+  const TRUTH = C('Test Truth', 'Look at the top three cards of your library. Put one of those cards into your hand, one into your graveyard, and one on the bottom of your library.');
+  const ROWS = [TIME, TRUTH];
+  const deck = customDeck({ id: 'd1758', name: 'Three ways', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 54 }], data: ROWS as never[] });
+  // Casts the spell and answers each question with the card at that index of the cards on offer.
+  const play = (spell: string, picks: number[]) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1758', 1: 'd1758' }, deckSpecs: { d1758: deck.deck }, hands: { 0: [spell] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const top = ids(s, 0, 'library').slice(0, 3);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell) } as Action);
+    for (let i = 0; i < 4 && s.pendingDecision === null && s.stackOrder.length > 0; i++) s = passBoth(s);
+    const offered: number[] = [];
+    for (const pick of picks) {
+      expect(s.pendingDecision, 'a question is asked').not.toBeNull();
+      offered.push((s.pendingDecision!.candidates ?? []).length);
+      s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [s.pendingDecision!.candidates![pick]!] } as Action), 20);
+    }
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    const library = ids(s, 0, 'library');
+    return { s, top, offered, library, hand: ids(s, 0, 'hand'), yard: ids(s, 0, 'graveyard') };
+  };
+
+  it('reads both whole', () => {
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Telling Time: three to choose the hand card from, two for the bottom; the last stays on top', () => {
+    const { top, offered, library, hand } = play('Test Time', [0, 0]);
+    expect(offered).toEqual([3, 2]);
+    const [inHand] = top.filter((id) => hand.includes(id));
+    const rest = top.filter((id) => id !== inHand);
+    expect(inHand).toBeDefined();
+    expect(library[library.length - 1]).toBe(rest.find((id) => id !== library[0]));
+    expect(rest).toContain(library[0]);
+  });
+
+  it('Moment of Truth: one to the hand, one to the graveyard, the last to the bottom', () => {
+    const { top, offered, library, hand, yard } = play('Test Truth', [1, 0]);
+    expect(offered).toEqual([3, 2]);
+    expect(top.filter((id) => hand.includes(id))).toHaveLength(1);
+    expect(top.filter((id) => yard.includes(id))).toHaveLength(1);
+    const last = top.find((id) => !hand.includes(id) && !yard.includes(id))!;
+    expect(library[library.length - 1]).toBe(last);
+    expect(top).not.toContain(library[0]);
+  });
+});
+
+describe('Expressive Iteration: hand, bottom, and exile to play this turn (D1759)', () => {
+  const ITERATION = { name: 'Test Iteration', type_line: 'Sorcery', oracle_text: 'Look at the top three cards of your library. Put one of them into your hand, put one of them on the bottom of your library, and exile one of them. You may play the exiled card this turn.', mana_cost: '{0}', cmc: 0, colors: ['U', 'R'], layout: 'normal' };
+  const deck = customDeck({ id: 'd1759', name: 'Iteration', entries: [{ name: ITERATION.name, count: 3 }, { name: 'Island', count: 57 }], data: [ITERATION] as never[] });
+
+  it('reads whole', () => {
+    expect(compileCard(ITERATION as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('one to the hand, one to the bottom, and the third exiled and playable this turn', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1759', 1: 'd1759' }, deckSpecs: { d1759: deck.deck }, hands: { 0: ['Test Iteration'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const top = ids(s, 0, 'library').slice(0, 3);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Iteration') } as Action);
+    for (let i = 0; i < 4 && s.pendingDecision === null && s.stackOrder.length > 0; i++) s = passBoth(s);
+    const offered: number[] = [];
+    for (let q = 0; q < 2; q++) {
+      expect(s.pendingDecision).not.toBeNull();
+      offered.push((s.pendingDecision!.candidates ?? []).length);
+      s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [s.pendingDecision!.candidates![0]!] } as Action), 20);
+    }
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    const library = ids(s, 0, 'library');
+    const inHand = top.filter((id) => ids(s, 0, 'hand').includes(id));
+    const exiled = top.filter((id) => s.instances[id]?.zone === 'exile');
+    expect([offered, inHand.length, exiled.length]).toEqual([[3, 2], 1, 1]);
+    expect(top).toContain(library[library.length - 1]);
+    expect(s.instances[exiled[0]!]!.playFromExile).toMatchObject({ by: 0, through: 'this-turn' });
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
