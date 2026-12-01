@@ -8149,6 +8149,9 @@ describe('deck coverage', () => {
       // D852: Laboratory Maniac, Jace, Wielder of Mysteries; driven by "with the Maniac out, drawing
       // from an empty library wins". No pool deck plays one.
       'script winsOnEmptyDraw',
+      // D1764: Mirror Gallery and the scoped "legend rule doesn't apply to …" cards; driven by
+      // "Mirror Gallery: … (D1764)". No pool deck plays one.
+      'script legendRuleOff',
       // D863: Archivist of Oghma, Ob Nixilis, Unshackled; driven by "the opponent's Archivist: our
       // search gains them 1 life and a card" and D864's Ob Nixilis test. No pool deck plays one.
       'trigger searches',
@@ -69586,6 +69589,42 @@ describe('Ensnaring Bridge, and "creatures with power N or greater can\'t attack
 
   it('power 3 or greater: the 3/3 cannot attack, the 2/2 can', () => {
     expect(allowed('Test Wall', 0)).toEqual([false, true]);
+  });
+});
+
+describe('Mirror Gallery: "The legend rule doesn\'t apply" (D1764)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', ...extra });
+  const GALLERY = C('Test Gallery', 'Artifact', 'The "legend rule" doesn\'t apply.');
+  const LEGEND = C('Test Legend', 'Legendary Creature — Human', '', { power: '2', toughness: '2', colors: ['W'] });
+  const ROWS = [GALLERY, LEGEND];
+  const deck = customDeck({ id: 'd1764', name: 'Gallery', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 54 }], data: ROWS as never[] });
+  // Copies of the legend left on the battlefield after a second one is cast beside the first.
+  const legends = (mine: string[]) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1764', 1: 'd1764' }, deckSpecs: { d1764: deck.deck }, hands: { 0: ['Test Legend'] }, battlefield: { 0: ['Test Legend', ...mine] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Legend') } as Action)), 20);
+    return namesIn(s, 0, 'battlefield').filter((n) => n === 'Test Legend').length;
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(GALLERY as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('with the Gallery out both copies stay; without it one goes to the graveyard', () => {
+    expect([legends(['Test Gallery']), legends([])]).toEqual([2, 1]);
+  });
+
+  it('scoped to creatures you control: two legendary creatures stay, two legendary artifacts do not', () => {
+    const COUNCIL = C('Test Council', 'Enchantment', 'The "legend rule" doesn\'t apply to creatures you control.');
+    const RELIC = C('Test Relic', 'Legendary Artifact', '');
+    const rows = [COUNCIL, LEGEND, RELIC];
+    const scoped = customDeck({ id: 'd1764b', name: 'Council', entries: [...rows.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 51 }], data: rows as never[] });
+    expect(compileCard(COUNCIL as never)).toMatchObject({ ok: true, unread: [] });
+    const copies = (card: string) => {
+      let s = advanceTo(arena({ decks: { 0: 'd1764b', 1: 'd1764b' }, deckSpecs: { d1764b: scoped.deck }, hands: { 0: [card] }, battlefield: { 0: [card, 'Test Council'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+      s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', card) } as Action)), 20);
+      return namesIn(s, 0, 'battlefield').filter((n) => n === card).length;
+    };
+    expect([copies('Test Legend'), copies('Test Relic')]).toEqual([2, 1]);
   });
 });
 

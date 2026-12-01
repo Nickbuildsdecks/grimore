@@ -45171,6 +45171,19 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
       },
     };
   }
+  // Mirror Gallery (D1764): see `CardScript.legendRuleOff`. And scoped to your permanents of a kind.
+  const legendOff = /^the ["“]legend rule["”] doesn't apply(?: to (permanents|tokens|creatures|creature tokens|[A-Z][a-z]+) you control)?\.?$/i.exec(plain(line).trim());
+  if (legendOff !== null) {
+    const scope = legendOff[1];
+    if (scope === undefined) return { legendRuleOff: true };
+    const lower = scope.toLowerCase();
+    if (lower === 'permanents') return { legendRuleOff: {} };
+    if (lower === 'tokens') return { legendRuleOff: { tokens: true } };
+    if (lower === 'creatures') return { legendRuleOff: { creatures: true } };
+    if (lower === 'creature tokens') return { legendRuleOff: { creatures: true, tokens: true } };
+    const single = singularCreatureType(scope);
+    if (single !== null) return { legendRuleOff: { subtype: single } };
+  }
   // "If you would draw a card while your library has no cards in it, you win the game instead." (D852)
   if (/^if you would draw a card while your library has no cards in it, you win the game instead\.?$/i.test(plain(line).trim())) {
     return { winsOnEmptyDraw: true };

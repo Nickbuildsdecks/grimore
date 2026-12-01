@@ -3885,6 +3885,20 @@ export interface CardScript {
    */
   readonly winsOnEmptyDraw?: true;
   /**
+   * "The "legend rule" doesn't apply." (D1764, Mirror Gallery, Brothers Yamazaki's cousins): while a
+   * permanent with this is on the battlefield with its abilities, nobody's legendary permanents are
+   * put into the graveyard for sharing a name (CR 704.5j). Asked by `legendRuleExempt`.
+   *
+   * Or only for its controller's permanents of a kind: "… doesn't apply to permanents you control"
+   * (Mirror Box), "… to tokens you control" (Cadric), "… to creatures you control" (Council of Reeds),
+   * "… to creature tokens you control" (The Master, Multiplied), "… to Slivers you control".
+   */
+  readonly legendRuleOff?: true | {
+    readonly tokens?: true;
+    readonly creatures?: true;
+    readonly subtype?: string;
+  };
+  /**
    * "You can't lose the game and your opponents can't win the game" (D3009, Platinum Angel): asked by
    * `cantLoseTheGame` wherever a seat would be eliminated by the rules or by an effect (life, poison,
    * commander damage, an empty library, "you lose the game"). An opponent winning is every other

@@ -15,7 +15,7 @@
  */
 import type { CardScript } from './scriptTypes.js';
 import {
-  allAbilitiesLost, characteristicsOf, THE_RING, countersAfterReplacement, countersByPlayer, countersPrevented, playerCountersPrevented, effectReaches, type CreatureKindWord, hasType, parseTypeLine, playerProtected, printedColors, protectedFrom, tokenMultiplier, treasureBonus, registerCounterMarkers, type ContinuousEffect,
+  allAbilitiesLost, characteristicsOf, hasSubtype, THE_RING, countersAfterReplacement, countersByPlayer, countersPrevented, playerCountersPrevented, effectReaches, type CreatureKindWord, hasType, parseTypeLine, playerProtected, printedColors, protectedFrom, tokenMultiplier, treasureBonus, registerCounterMarkers, type ContinuousEffect,
   type BlockerClause, type EffectDuration, type Keyword,
 } from './characteristics.js';
 import { defKeyFor, facesOf, zoneKey, type CardDef, type CardInstance } from './cards.js';
@@ -1534,6 +1534,29 @@ export function cantLoseTheGame(state: GameState, seat: SeatIndex): boolean {
       if (inst === undefined || inst.faceDown || allAbilitiesLost(state, inst)) return false;
       return lookup(state.cardDefs[inst.defKey])?.opponentsCantLose === true;
     }));
+}
+
+/**
+ * See `CardScript.legendRuleOff` (D1764): whether the legend rule leaves this permanent alone, because
+ * a permanent on the battlefield with its abilities says so for everyone, or for its controller's
+ * permanents of this one's kind.
+ */
+export function legendRuleExempt(state: GameState, inst: CardInstance): boolean {
+  if (scriptLookup === null) return false;
+  const lookup = scriptLookup;
+  const ch = characteristicsOf(state, inst);
+  return state.seats.some((seat) => listAt(state, zoneKey(seat.index, 'battlefield')).some((id) => {
+    const source = state.instances[id];
+    if (source === undefined || source.faceDown || allAbilitiesLost(state, source)) return false;
+    const off = lookup(state.cardDefs[source.defKey])?.legendRuleOff;
+    if (off === undefined) return false;
+    if (off === true) return true;
+    if (inst.zoneSeat !== seat.index) return false;
+    if (off.tokens === true && inst.isToken !== true) return false;
+    if (off.creatures === true && !ch.isCreature) return false;
+    if (off.subtype !== undefined && !hasSubtype(ch.typeLine, off.subtype)) return false;
+    return true;
+  }));
 }
 
 /** See `CardScript.winsOnEmptyDraw` (D852): a permanent of the seat's that wins it the game instead. */

@@ -52,7 +52,7 @@ import {
   spendRegeneration, spendUmbraArmor, untapAll, phaseIn, phaseOut, emblemsOf, putOnTopOfLibrary, shuffleLibrary,
   type EffectContext, type EffectFn, type PumpOptions, damageSourceRef, damagedThisTurn,
   chosenOption, CHOSEN_COLOR, CHOSEN_NAME, CHOSEN_TYPE, ENTERS_COUNTER_OPTION, dayNightAfter, establishDayNight, matchDayNight,
-  staticEffect, takeInitiative, initiativeCard, cantLoseTheGame,
+  staticEffect, takeInitiative, initiativeCard, cantLoseTheGame, legendRuleExempt,
 } from './effects.js';
 import { legalActions, manaSources } from './legalActions.js';
 import { EngineError, type GameState, type Outcome, type SeatIndex } from './types.js';
@@ -4391,6 +4391,8 @@ export function stateBasedActions(state: GameState): GameState {
         if (inst === undefined) continue;
         const ch = characteristicsOf(next, inst);
         if (!isLegendary(ch.typeLine)) continue;
+        // Not one the legend rule doesn't apply to (D1764): Mirror Gallery, Mirror Box and their kin.
+        if (legendRuleExempt(next, inst)) continue;
         const seen = byName.get(ch.name);
         if (seen === undefined) byName.set(ch.name, [id]);
         else seen.push(id);
