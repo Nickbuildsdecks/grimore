@@ -81094,3 +81094,55 @@ this turn" or "Void —": 9 gained, none lost.
 - nothing counted as leaving (1 test).
 
 Coverage: 19,857 of 31,902 cards (+12 over D1755's 19,845), 44,036 of 59,874 lines (+16).
+
+## D1758 — One card to each of three places: Telling Time, Moment of Truth
+
+Telling Time, Moment of Truth.
+- **"Look at the top three cards of your library. Put one of those cards into your hand, one on top
+  of your library, and one on the bottom of your library."** D584's dig took one card to the hand
+  and sent the rest to one place. This is a third shape of `digGroup`: questions in turn, each over
+  what is left on top.
+  1. The card for the hand, from all three.
+  2. The card for the next place that is not the top, from the two left.
+  3. When neither place is the top (Moment of Truth's graveyard and bottom), the last card goes to
+     the bottom. That question has one card and answers itself.
+  A card bound for the top is the one no question moves.
+- Expressive Iteration ("exile one of them. You may play the exiled card this turn") is not read
+  yet.
+
+Compared before and after on the 28 cards that print "Look at the top three cards of your library.
+Put one": 2 gained, none lost.
+
+**Tests.** 3 engine tests:
+- Both fixtures read whole.
+- Telling Time offers three cards for the hand and then two for the bottom. One goes to the hand,
+  one to the bottom, and the last stays on top.
+- Moment of Truth: one to the hand, one to the graveyard, the last to the bottom; the top of the
+  library is none of the three.
+
+**Faults injected by hand,** caught and restored:
+- the three-way shape left unread (3 tests);
+- the last question dropped, so Moment of Truth's last card stays on top (1 test);
+- the graveyard read as the bottom (2 tests).
+
+## D1759 — Expressive Iteration
+
+Expressive Iteration.
+- **"Look at the top three cards of your library. Put one of them into your hand, put one of them on
+  the bottom of your library, and exile one of them. You may play the exiled card this turn."** It
+  takes the same turns as D1758: the hand from three, then the bottom from two. The card left on top
+  is then exiled with D583's permission to play it this turn, by the effect that runs once both
+  questions are answered.
+
+Expressive Iteration is the only legal card with this wording; it reads whole now.
+
+**Tests.** 2 engine tests:
+- It reads whole.
+- Three cards are offered, then two. One goes to the hand and one to the bottom. The third is
+  exiled, and its owner may play it this turn.
+
+**Faults injected by hand,** caught and restored:
+- the exile left out (1 test);
+- the bottom question left out (1 test).
+
+Coverage: 19,860 of 31,902 cards (+3 over D1757's 19,857), 44,039 of 59,874 lines (+3).
