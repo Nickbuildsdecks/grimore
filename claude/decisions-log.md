@@ -80795,3 +80795,112 @@ Compared before and after on the 966 cards that print "other than", two "up to o
 line starting "Destroy": 3 gained (Boom Box, Sword of Sinew and Steel, Worldslayer), none lost.
 
 Coverage: 19,813 of 31,902 cards (+19 over D1742's 19,794), 43,974 of 59,874 lines (+23).
+
+## D1747 — "A. If it's a <kind>, B." with a B that does not name the target
+
+Thwip!, Return Upon the Tide.
+- **"Target creature gets +2/+2 until end of turn. If it's a Warrior, draw a card."** D1711's
+  `alsoGroup` read a B that names the target ("it gains first strike") by putting A's target phrase
+  in for the pronoun. A B with no pronoun and no target of its own is now read as printed. It runs
+  once, when the condition holds of A's one target as the spell resolves.
+- **A draw as B.** A draw offers a deferred reading and a done-now one (`immediate`), so a later
+  clause can see the drawn card. B is the last thing done, so its deferred draw stands. A is followed
+  by B, so A's done-now reading is the one taken where it has one. Until now any `immediate` refused
+  the pair, so "If it's legendary, draw a card" stayed unread while "you gain 2 life" read.
+- "If it was attacking" after a bounce is still unread: the target has left the battlefield, and the
+  condition reads it live.
+
+Compared before and after on the 433 cards that print ". If it", ". If that creature" or ". If that
+permanent": 2 gained, none lost.
+
+**Tests.** 5 engine tests:
+- Both fixtures read whole.
+- A Warrior is pumped and a card is drawn; a Bear is pumped only.
+- The condition is asked of the target whoever controls it: an opponent's Warrior still draws.
+- An enchantment creature gains the life; a Bear does not.
+- A Warrior returned from the graveyard to the battlefield gains 2 life; a Bear does not, and both
+  arrive.
+
+**Faults injected by hand,** caught and restored:
+- the condition ignored (2 tests);
+- the condition asked of the spell instead of its target (3 tests);
+- `immediate` refused again (3 tests).
+
+## D1748 — Loyalty, time, fade and defense counters put on the card itself
+
+Kaito, Cunning Infiltrator; Garruk, Unleashed; Lavacore Elemental; Soultether Golem; Time Bomb;
+Kes, Evolving Telepath.
+- **"Put a loyalty counter on Kaito"**, **"put a time counter on Lavacore Elemental"**: D603's
+  self-counter reader refused every rules counter (`RULES_COUNTERS`), because some of them need
+  machinery that a bare counter would skip.
+- Four of them are only a number on the permanent, so one more needs no machinery
+  (`SELF_PLACEABLE_RULES_COUNTERS`):
+  - loyalty, the engine's own loyalty (CR 306.5b);
+  - time, which vanishing reads as it stands (CR 702.63a);
+  - fade and defense, likewise.
+- Still refused:
+  - lore, because one more lore counter is a chapter, and the chapter triggers (CR 714.2c);
+  - poison, energy, experience, rad and ticket, which belong to players, not permanents.
+
+Compared before and after on the 244 cards that print a loyalty, time, fade, defense or lore
+counter "on": 6 gained, none lost.
+
+D603's test pinned "put a time counter on ~" as refused. It now pins it as read, and keeps lore
+refused.
+
+**Tests.** 2 engine tests, and D603's changed as above:
+- Loyalty and time read whole; a lore counter on itself is still refused.
+- A Bear connecting puts one loyalty counter on the planeswalker and one time counter on the
+  Elemental.
+
+**Faults injected by hand,** caught and restored:
+- loyalty and time left out (2 tests);
+- lore let in (1 test).
+
+## D1749 — "If that player has N or more cards in hand / controls …" on each player's upkeep
+
+Ebony Owl Netsuke, Misers' Cage, Spiritual Sanctuary.
+- **"At the beginning of each opponent's upkeep, if that player has seven or more cards in hand"**:
+  D1017 read only "N or fewer". "N or more" is the same count of the active player's hand.
+- **"At the beginning of each player's upkeep, if that player controls a Plains"**: the condition
+  "if you control …" reads, asked for the active player instead of the ability's controller.
+- Still unread:
+  - Urborg Stalker's "a nonblack, nonland permanent": the intervening "if" is split at commas.
+  - Rivalry's "more lands than each other player".
+  - Davriel's "deals 2 damage to them".
+
+Compared before and after on the 17 cards that print "each opponent's/player's upkeep, if that
+player": 3 gained, none lost.
+
+**Tests.** 3 engine tests:
+- Both fixtures read whole.
+- An opponent with seven cards in hand takes 4 damage at their upkeep; with six, none.
+- The active player gains 1 life when they control a Plains. When only the enchantment's controller
+  controls one, nobody gains.
+
+**Faults injected by hand,** caught and restored:
+- "or more" read as "more than" (1 test);
+- the condition asked of the ability's controller (1 test);
+- "or more" left unread (2 tests).
+
+## D1750 — "Deals N damage to them" on a step trigger
+
+Davriel, Rogue Shadowmage; Roiling Vortex.
+- **"At the beginning of each player's upkeep, Roiling Vortex deals 1 damage to them"**: "them" is
+  the player whose upkeep it is, as "that player" is on the same prologue (D530's player
+  referent).
+- Only on a step. After "Whenever a creature an opponent controls dies", "them" could be the
+  creatures, and it is still left unread there.
+
+Compared before and after on the 31 cards that print "damage to them": 2 gained, none lost.
+
+**Tests.** 2 engine tests:
+- Davriel's line reads whole. "Them" after a death is still unread.
+- With one card in hand the opponent takes 2 at their upkeep and the controller none; with two
+  cards, nobody takes damage.
+
+**Faults injected by hand,** caught and restored:
+- "them" read on every prologue (1 test);
+- "them" not read (2 tests).
+
+Coverage: 19,826 of 31,902 cards (+13 over D1746's 19,813), 43,996 of 59,874 lines (+22).
