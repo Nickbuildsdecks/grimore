@@ -64852,3 +64852,39 @@ way": 6 gained, none lost.
 - matching any source (1 test).
 
 Coverage: 19,942 of 31,902 cards (+6 over D1796's 19,936), 44,171 of 59,874 lines (+9).
+
+## D1798 — Gravestorm, and searching a target player's library to exile
+
+Bitter Ordeal, Extract, Jester's Cap, Supreme Inquisitor, Earwig Squad, Follow the Bodies and
+Ominous Harvest.
+- **Gravestorm** (CR 702.69a): "When you cast this spell, copy it for each permanent put into a
+  graveyard this turn." It is storm's cast trigger, with gravestorm's count read as it resolves.
+  The copies keep the original's targets, as storm's do.
+  - The count is new: `GameState.permanentsToGraveyardThisTurn`. Every permanent put into a
+    graveyard from the battlefield, a token included, is counted in `relocate` next to
+    `creaturesDiedThisTurn`, and reset with it as the turn begins.
+- **"Search target player's library for (up to) N [type] card(s) and exile it/them. Then that
+  player shuffles."** This is `targetLibrarySearchPrefix`, beside D531's hand readers.
+  - The caster searches the target's library: the question has `fromSeat: 'target-player'`.
+  - A search may find nothing, so every count is "up to" (CR 701.19b).
+  - A card type narrows the offer as it does for a hand (`handCardTypeTest`).
+  - The second sentence reaches the reader with its "Then" already taken off.
+- Not read: Praetor's Grasp's "exile it face down … you may look at and play that card".
+
+Compared before and after on the 20 cards that print gravestorm or "search target player's /
+opponent's library": 7 gained, none lost.
+
+**Tests.** 4 engine tests:
+- Both read whole.
+- A Bear killed by a Bolt counts 1 for the turn.
+- With 2 counted, the cast leaves the spell and two copies: three searches, three cards from the
+  target's library in exile.
+- "Up to three creature cards": only the target's creature cards are offered, at most three.
+
+**Faults injected by hand,** caught and restored:
+- the tally not kept (1 test);
+- no copies made (1 test);
+- nothing exiled (1 test);
+- the card type ignored (1 test).
+
+Coverage: 19,949 of 31,902 cards (+7 over D1797's 19,942), 44,179 of 59,874 lines (+8).
