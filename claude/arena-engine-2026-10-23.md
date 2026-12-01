@@ -64772,3 +64772,51 @@ Monument and Ovika, Enigma Goliath.
 - every token given them, not just the new ones (1 test).
 
 Coverage: 19,927 of 31,902 cards (+4 over D1794's 19,923), 44,152 of 59,874 lines (+8).
+
+## D1796 — Chosen-source shields: any recipient, two colours, lands, and what follows a prevention
+
+Deflecting Palm, Reverse Damage, Intervention Pact, Cho-Arrim Alchemist, Pilgrim of Justice,
+Pilgrim of Virtue, Greater Realm of Preservation, Rune of Protection: Lands, and Opal-Eye, Konda's
+Yojimbo.
+- **D1326's reader is now `chosenSourceShield`.** `selfEffect` calls it, and so does the new rider
+  group. It is widened three ways:
+  - **No recipient named**: "would deal damage this turn" (the Pilgrims, Opal-Eye). The shield
+    takes that source's next damage to anything. This is `ContinuousEffect.nextDamageAnywhere`,
+    asked beside `shieldCovers` in `dealDamage`.
+  - **Two colours**: "a black or red source" (Greater Realm of Preservation). A source of either
+    colour may be chosen.
+  - **A land source** (Rune of Protection: Lands), by type, as artifact and creature already were.
+- **What follows the prevention**, the second sentence, is read by `chosenSourceRider` beside D1795's
+  token riders. It is `ContinuousEffect.nextDamageThen`:
+  - **"You gain life equal to the damage prevented this way"** (Reverse Damage, Intervention Pact,
+    Cho-Arrim Alchemist): the shield's controller gains the amount prevented.
+  - **"If damage is prevented this way, ~ deals that much damage to that source's controller"**
+    (Deflecting Palm): a new damage event, from the shield's own card to whoever controls the
+    damage source now. For a spell on the stack, that is the spell's controller.
+- A shield that redirects ("dealt to ~ instead") takes no rider; that wording is refused.
+
+Compared before and after on the 92 cards that print "source of your choice" or "prevented this
+way": 9 gained, none lost. Still unread from that family:
+- "prevent all damage a source of your choice would deal this turn" (Pay No Heed, Burrenton
+  Forge-Tender, Prahv);
+- the redirects to a player's or an opponent's creature;
+- the half-damage and counted forms.
+
+**Tests.** 5 engine tests:
+- All five test cards read whole.
+- Deflecting Palm: 3 from the chosen Goblin is prevented, and its controller takes 3.
+- Reverse Damage: 4 prevented, and its caster gains 4.
+- With no recipient named, 2 to a Bear is prevented, and the next 2 to its controller is not.
+- Colours and types:
+  - "a black or red source": the red Goblin and the black Shade are offered, the green Bears are
+    not;
+  - "a land source": only lands are offered.
+
+**Faults injected by hand,** caught and restored:
+- "anywhere" ignored (1 test);
+- no life gained (1 test);
+- no damage reflected (1 test);
+- only the first of two colours (1 test);
+- the source's type ignored (1 test).
+
+Coverage: 19,936 of 31,902 cards (+9 over D1795's 19,927), 44,162 of 59,874 lines (+10).
