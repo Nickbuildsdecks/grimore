@@ -38513,9 +38513,18 @@ function targetLibrarySearchPrefix(
   clauses: readonly string[],
 ): { readonly read: ReadEffect; readonly rest: readonly string[] } | null {
   if (clauses.length < 2) return null;
-  const searched = /^search target (opponent|player)'s library for (an?|one|two|three|four|five|up to (?:one|two|three|four|five)) (.*?)cards? and exile (?:it|them)$/i
+  const searched = /^search target (opponent|player)'s library for (an?|one|two|three|four|five|up to (?:one|two|three|four|five)) (.*?)cards? and exile (?:it|them)( face down)?$/i
     .exec(clauses[0]!.trim().replace(/\.$/, ''));
   if (searched === null || !/^(?:then )?that player shuffles$/i.test(clauses[1]!.trim().replace(/\.$/, ''))) return null;
+  /*
+    Praetor's Grasp (D1799): "… and exile it face down. Then that player shuffles. You may look at and
+    play that card for as long as it remains exiled." The caster may play it (D1163's 'while-exiled'),
+    and only the caster may see it (`view.ts`). Face down only with that permission after it.
+  */
+  const faceDown = searched[4] !== undefined;
+  const played = clauses.length > 2
+    && /^you may look at and play (?:that card|it) for as long as it remains exiled$/i.test(clauses[2]!.trim().replace(/\.$/, ''));
+  if (faceDown !== played) return null;
   const COUNTS: Readonly<Record<string, number>> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5 };
   const n = COUNTS[searched[2]!.toLowerCase().replace(/^up to /, '')]!;
   const printed = searched[3]!.trim();
@@ -38540,12 +38549,17 @@ function targetLibrarySearchPrefix(
         },
       }],
       effect: (c) => {
-        const exiled = chosenCards(c).reduce((state, id) => exileCard(state, id), c.state);
+        const exiled = chosenCards(c).reduce((state, id) => {
+          const out = exileCard(state, id);
+          return played && out.instances[id]?.zone === 'exile'
+            ? withInstance(out, id, { faceDown: true, playFromExile: { by: c.controller, grantedTurn: out.turn, through: 'while-exiled' } })
+            : out;
+        }, c.state);
         const seat = c.targets[0]?.kind === 'player' ? c.targets[0].seat : undefined;
         return seat === undefined ? exiled : shuffleLibrary(exiled, seat);
       },
     },
-    rest: clauses.slice(2),
+    rest: clauses.slice(played ? 3 : 2),
   };
 }
 

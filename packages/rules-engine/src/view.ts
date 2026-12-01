@@ -578,6 +578,9 @@ function canIdentify(state: GameState, inst: CardInstance, viewer: SeatIndex | n
       // Face down hides a card from everyone except the seat it sits with. The stack is here for
       // morph: a face-down creature spell is anonymous while it waits to resolve, so the opponent
       // deciding whether to counter it can see a creature spell and not which one (CR 707.4).
+      // A face-down card exiled for someone to play (D1799, Praetor's Grasp: "you may look at and
+      // play that card") is that player's to see, and nobody else's, its owner included.
+      if (inst.zone === 'exile' && inst.faceDown && inst.playFromExile !== undefined) return inst.playFromExile.by === viewer;
       return !inst.faceDown || isOwnSide;
     case 'graveyard':
     case 'command':

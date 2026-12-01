@@ -71142,6 +71142,45 @@ describe('gravestorm, and searching a target player\'s library to exile (D1798)'
   });
 });
 
+describe('Praetor\'s Grasp: exiled face down, for its caster to look at and play (D1799)', () => {
+  const ROWS = [
+    { name: 'Test Grasp', type_line: 'Sorcery', oracle_text: 'Search target opponent\'s library for a card and exile it face down. Then that player shuffles. You may look at and play that card for as long as it remains exiled.', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' },
+    { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2' },
+  ];
+  const deck = customDeck({ id: 'd1799', name: 'Grasp', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 52 }], data: ROWS as never[] });
+  const grasped = () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1799', 1: 'd1799' }, deckSpecs: { d1799: deck.deck }, hands: { 0: ['Test Grasp'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    s = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Grasp'), targets: [{ kind: 'player', seat: 1 }] } as Action));
+    const bear = s.pendingDecision!.candidates.find((id) => nameOf(s, id) === 'Test Bear')!;
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [bear] } as Action), 20);
+    return { s, bear };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the card is in its owner\'s exile face down; its caster sees it, its owner does not', () => {
+    const { s, bear } = grasped();
+    expect(s.instances[bear]!.zone).toBe('exile');
+    expect(s.instances[bear]!.owner).toBe(1);
+    expect(s.instances[bear]!.faceDown).toBe(true);
+    expect(viewFor(s, 0).cards[bear]?.card?.name).toBe('Test Bear');
+    expect(viewFor(s, 1).cards[bear]?.card?.name).toBeUndefined();
+  });
+
+  it('its caster may cast it from exile', () => {
+    let { s, bear } = grasped();
+    expect(legalActions(s, 0).plays.some((p) => p.card === bear)).toBe(true);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: bear } as Action)), 20);
+    expect(s.instances[bear]!.zone).toBe('battlefield');
+    expect(s.instances[bear]!.zoneSeat).toBe(0);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
