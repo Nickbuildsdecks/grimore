@@ -69178,6 +69178,62 @@ describe('"deals N damage to them" on a step is the active player (D1750)', () =
   });
 });
 
+describe('"Return target creature card … to the battlefield. If it\'s an Angel, put … on it" (D1751)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const DEFY = C('Test Defy', 'Sorcery', "Return target creature card from your graveyard to the battlefield. If it's an Angel, put two +1/+1 counters on it.");
+  const ANGEL = C('Test Angel', 'Creature — Angel', '', { power: '2', toughness: '2' });
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [DEFY, ANGEL, BEAR];
+  const deck = customDeck({ id: 'd1751', name: 'Defy', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 51 }], data: ROWS as never[] });
+  // Returns [on the battlefield, its +1/+1 counters].
+  const back = (who: string) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1751', 1: 'd1751' }, deckSpecs: { d1751: deck.deck }, hands: { 0: ['Test Defy'] }, graveyard: { 0: [who] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const card = find(s, 0, 'graveyard', who);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Defy'), targets: [{ kind: 'card', id: card }] } as Action)), 20);
+    return [s.instances[card]?.zone, s.instances[card]?.counters['+1/+1'] ?? 0];
+  };
+
+  it('reads whole; "to your hand" with the same rider is still not read', () => {
+    expect(compileCard(DEFY as never)).toMatchObject({ ok: true, unread: [] });
+    const hand = compileCard({ ...DEFY, name: 'Test Recall', oracle_text: "Return target creature card from your graveyard to your hand. If it's an Angel, put two +1/+1 counters on it." } as never);
+    expect(hand.ok && hand.unread).toHaveLength(1);
+  });
+
+  it('an Angel comes back with two counters; a Bear comes back with none', () => {
+    expect([back('Test Angel'), back('Test Bear')]).toEqual([['battlefield', 2], ['battlefield', 0]]);
+  });
+});
+
+describe('"Squirrel creatures get +2/+2" without "All", and "get an additional" (D1752)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const COLLECTOR = C('Test Collector', 'Enchantment', 'Threshold — Squirrel creatures get +2/+2 as long as there are seven or more cards in your graveyard.');
+  const SACRAMENT = C('Test Sacrament', 'Enchantment', 'Threshold — White creatures get an additional +1/+1 as long as there are seven or more cards in your graveyard.');
+  const SQUIRREL = C('Test Squirrel', 'Creature — Squirrel', '', { power: '1', toughness: '1' });
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const KNIGHT = C('Test Knight', 'Creature — Human Knight', '', { power: '2', toughness: '2', colors: ['W'] });
+  const ROWS = [COLLECTOR, SACRAMENT, SQUIRREL, BEAR, KNIGHT];
+  const deck = customDeck({ id: 'd1752', name: 'Threshold', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 45 }], data: ROWS as never[] });
+  // Powers of [my Squirrel, their Squirrel, my Bear, my Knight] with that many cards in my graveyard.
+  const sizes = (enchantment: string, yard: number) => {
+    const s = advanceTo(arena({ decks: { 0: 'd1752', 1: 'd1752' }, deckSpecs: { d1752: deck.deck }, graveyard: { 0: Array(yard).fill('Forest') }, battlefield: { 0: [enchantment, 'Test Squirrel', 'Test Bear', 'Test Knight'], 1: ['Test Squirrel'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    return [power(s, find(s, 0, 'battlefield', 'Test Squirrel')), power(s, find(s, 1, 'battlefield', 'Test Squirrel')), power(s, find(s, 0, 'battlefield', 'Test Bear')), power(s, find(s, 0, 'battlefield', 'Test Knight'))];
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [COLLECTOR, SACRAMENT]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('seven cards: every Squirrel, either side, gets +2/+2 and the Bear does not; six: none', () => {
+    expect(sizes('Test Collector', 7)).toEqual([3, 3, 2, 2]);
+    expect(sizes('Test Collector', 6)).toEqual([1, 1, 2, 2]);
+  });
+
+  it('"an additional +1/+1" is +1/+1 on the white creature', () => {
+    expect(sizes('Test Sacrament', 7)).toEqual([1, 1, 2, 3]);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

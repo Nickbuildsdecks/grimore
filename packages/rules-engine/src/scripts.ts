@@ -40008,7 +40008,18 @@ function alsoGroup(clauses: readonly string[], name: string, where: SubjectZone 
   if (a === null || b === null) return null;
   if ([a, b].some((p) => (p.decisions ?? []).length > 0 || p.reflexive !== undefined || p.beforeDecisions !== undefined || p.immediate !== undefined)) return null;
   const shape = (p: ReadEffect): string => JSON.stringify(p.targets ?? []);
-  if ((a.targets ?? []).length !== 1 || shape(a) !== shape(b)) return null;
+  /*
+    And A that brings a graveyard card onto the battlefield (D1751): "Return target creature card
+    from your graveyard to the battlefield. If it's an Angel, put two +1/+1 counters on it" (Defy
+    Death, Fearsome Awakening). B, read with "target creature", aims at a permanent where A aims at a
+    card, so the two shapes differ; but B is never aimed on its own: it runs on A's one target, the
+    same card, which keeps its identity onto the battlefield, and only when the condition holds of it
+    there (`targetConditionFor` reads it live, so a card that did not arrive is not asked about).
+  */
+  const arrives = (a.targets ?? []).length === 1 && (b.targets ?? []).length === 1
+    && /^graveyard-(?:creature|card)$/.test(a.targets![0]!.kind) && pointsAtAPermanent(b.targets![0]!)
+    && /\bto the battlefield\b/i.test(printedA) && !/\bto the battlefield under\b/i.test(printedA);
+  if ((a.targets ?? []).length !== 1 || (shape(a) !== shape(b) && !arrives)) return null;
   return {
     targets: a.targets,
     effect: (c) => {
@@ -45637,7 +45648,10 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
     predicate = `${chosenAll[2]!.toLowerCase()} ${chosenAll[3]}`;
   }
   const yours = scope !== null ? null : /^(other )?(?:creatures|([A-Z][A-Za-z'-]*) creatures|([A-Z][A-Za-z'-]*)) you control (get|have) (.+)$/i.exec(text);
-  const everyone = /^All (?:([A-Z][A-Za-z'-]*) creatures|([A-Z][A-Za-z'-]*)) (get|have) (.+)$/.exec(text);
+  // And without "All" (D1752): "Squirrel creatures get +2/+2" (Nut Collector), a type's every creature.
+  // The same four groups; the type is checked by `isCreatureType` below, so "White creatures" is not one.
+  const everyone = /^All (?:([A-Z][A-Za-z'-]*) creatures|([A-Z][A-Za-z'-]*)) (get|have) (.+)$/.exec(text)
+    ?? /^([A-Z][A-Za-z'-]*) creatures()? (get|have) (.+)$/.exec(text);
   const allCreatures = /^All creatures (get|have|lose) (.+)$/i.exec(text);
   /*
     "Creature tokens you control get +1/+1 and have vigilance" (D655): Intangible Virtue, and the
@@ -45806,7 +45820,8 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
   }
   if (scope === null) return null;
   // Ward granted (D736): the quoted trigger, as `attachmentBonus` reads it too.
-  predicate = wardAsQuoted(predicate);
+  // "Get an additional +1/+1" (D1752, Divine Sacrament) is "get +1/+1", as an attachment's is (D1699).
+  predicate = wardAsQuoted(predicate).replace(/^get an additional /i, 'get ');
   // The plural verbs, singular: the predicate grammar is the self-static one.
   const singular = predicate.replace(/^get /, 'gets ').replace(/^have /, 'has ').replace(/ and have /g, ' and has ');
   const quoted = /^(?:(.*?)\s+and\s+)?has\s+"([^"]+)"$/i.exec(singular);
