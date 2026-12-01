@@ -456,6 +456,11 @@ export interface StackObject {
    * spell". Absent for none, as `coloursSpent` is.
    */
   readonly manaSpent?: number;
+  /**
+   * How many instant and sorcery cards delve exiled to cast this spell (D1780): Murktide Regent's
+   * "for each instant and sorcery card exiled with it". Absent for none.
+   */
+  readonly delvedInstantsAndSorceries?: number;
   /** Which colours of mana were spent on it (D742): "if {U} was spent to cast it". */
   readonly colorsSpent?: readonly string[];
   /**
@@ -1319,7 +1324,7 @@ export interface AutomationState {
    * graveyard, which is the "one or more cards leave your graveyard" every printing says.
    * Optional, so a game saved before it existed loads.
    */
-  readonly leftGraveyard?: readonly { readonly seat: SeatIndex; readonly creature: boolean }[];
+  readonly leftGraveyard?: readonly { readonly seat: SeatIndex; readonly creature: boolean; readonly instantOrSorcery?: boolean }[];
   /**
    * Permanents **sacrificed** since the last `settle`, with the seat that sacrificed each (D570).
    *

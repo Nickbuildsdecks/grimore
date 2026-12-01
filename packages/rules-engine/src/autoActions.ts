@@ -1546,6 +1546,11 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     ...(paid.coloursSpent > 0 ? { coloursSpent: paid.coloursSpent, colorsSpent: [...paid.colorsSpent] } : {}),
     // And how much mana (D1171), for "the amount of mana spent to cast that spell".
     ...(paid.manaSpent > 0 ? { manaSpent: paid.manaSpent } : {}),
+    // And the instant and sorcery cards delve exiled for it (D1780), read off their printed type lines.
+    ...((() => {
+      const n = delved.filter((id) => /\b(?:instant|sorcery)\b/i.test((state.cardDefs[state.instances[id]?.defKey ?? '']?.typeLine ?? '').split(/[—–]/)[0]!)).length;
+      return n > 0 ? { delvedInstantsAndSorceries: n } : {};
+    })()),
     // And how much of each type (D1319), for adamant.
     ...(Object.keys(paid.spentByType).length > 0 ? { spentByType: { ...paid.spentByType } } : {}),
     // And whether casualty was paid (D923), for its copy.

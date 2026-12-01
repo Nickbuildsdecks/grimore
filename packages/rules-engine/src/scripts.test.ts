@@ -70272,6 +70272,61 @@ describe('Sisay, Weatherlight Captain: colours among other legends, and a search
   });
 });
 
+describe('Murktide Regent: counters for the instants and sorceries delved, and one for each that leaves the graveyard (D1780)', () => {
+  const ROWS = [
+    { name: 'Test Murktide', type_line: 'Creature — Dragon', oracle_text: 'Delve\nFlying\nTest Murktide enters with a +1/+1 counter on it for each instant and sorcery card exiled with it.\nWhenever an instant or sorcery card leaves your graveyard, put a +1/+1 counter on Test Murktide.', mana_cost: '{5}{U}{U}', cmc: 7, colors: ['U'], layout: 'normal', power: '3', toughness: '3' },
+    { name: 'Test Opt', type_line: 'Instant', oracle_text: 'Scry 1.', mana_cost: '{U}', cmc: 1, colors: ['U'], layout: 'normal' },
+    { name: 'Test Ponder', type_line: 'Sorcery', oracle_text: 'Scry 2.', mana_cost: '{U}', cmc: 1, colors: ['U'], layout: 'normal' },
+    { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{1}{G}', cmc: 2, colors: ['G'], layout: 'normal', power: '2', toughness: '2' },
+    { name: 'Test Bog', type_line: 'Sorcery', oracle_text: "Exile all cards from target player's graveyard.", mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' },
+    { name: 'Test Effigy', type_line: 'Creature — Spirit', oracle_text: 'Whenever one or more cards leave your graveyard, Test Effigy deals 1 damage to each opponent.', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', power: '1', toughness: '1' },
+  ];
+  const deck = customDeck({ id: 'd1780', name: 'Murktide', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 36 }], data: ROWS as never[] });
+  const table = (yard: string[], field: string[] = ['Island', 'Island'], hand: string[] = ['Test Murktide']) => advanceTo(arena({
+    decks: { 0: 'd1780', 1: 'd1780' }, deckSpecs: { d1780: deck.deck }, hands: { 0: hand },
+    graveyard: { 0: yard }, battlefield: { 0: field }, turn: 3, firstSeat: 0,
+  } as never), 'precombat-main');
+  const plus = (s: GameState, id: string) => s.instances[id]!.counters['+1/+1'] ?? 0;
+  const cast = (s: GameState) => {
+    const card = find(s, 0, 'hand', 'Test Murktide');
+    return { s: drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card, targets: [] } as Action)), 30), card };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('delving five instants and sorceries: five counters', () => {
+    const { s, card } = cast(table(['Test Opt', 'Test Opt', 'Test Ponder', 'Test Ponder', 'Test Opt']));
+    expect(s.instances[card]!.zone).toBe('battlefield');
+    expect(plus(s, card)).toBe(5);
+  });
+
+  it('delving three instants and sorceries and two creatures: three counters', () => {
+    const { s, card } = cast(table(['Test Opt', 'Test Bear', 'Test Ponder', 'Test Bear', 'Test Opt']));
+    expect(s.instances[card]!.zone).toBe('battlefield');
+    expect(plus(s, card)).toBe(3);
+  });
+
+  it('a graveyard exiled with two instants, a sorcery and a creature in it: three more counters', () => {
+    let s = table(['Test Opt', 'Test Opt', 'Test Ponder', 'Test Bear'], ['Test Murktide'], ['Test Bog']);
+    const murktide = find(s, 0, 'battlefield', 'Test Murktide');
+    const before = plus(s, murktide);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bog'), targets: [{ kind: 'player', seat: 0 }] } as Action)), 30);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    expect(plus(s, murktide)).toBe(before + 3);
+  });
+
+  it('the batch watcher beside it still fires once for the whole graveyard, not once per instant', () => {
+    let s = table(['Test Opt', 'Test Opt', 'Test Ponder'], ['Test Effigy'], ['Test Bog']);
+    const life = s.seats[1]!.life;
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bog'), targets: [{ kind: 'player', seat: 0 }] } as Action)), 30);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    expect(s.seats[1]!.life).toBe(life - 1);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

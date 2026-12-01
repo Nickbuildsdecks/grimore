@@ -1826,9 +1826,17 @@ export type TriggerEvent =
       readonly of?: 'you';
       /** Only when at least one of them was a creature card. */
       readonly creatures?: true;
+      /**
+       * "Whenever an instant or sorcery card leaves your graveyard" (D1780, Murktide Regent): once
+       * for each such card, on the one-card events, where the batch form fires once a pass.
+       */
+      readonly eachCard?: 'instant-or-sorcery';
       /** Set by the engine: whose graveyard, and whether any creature card was among them. */
       readonly subjectSeat?: SeatIndex;
       readonly anyCreature?: boolean;
+      /** Set by the engine on the one-card events (D1780): whether the card was an instant or sorcery. */
+      readonly single?: true;
+      readonly instantOrSorcery?: boolean;
     }
   | {
       readonly kind: 'counters-put';
@@ -4250,6 +4258,12 @@ export interface CardScript {
      * it." Known only to the spell that was cast, as an X is, so anything else arriving gets none.
      */
     readonly spent?: true;
+    /**
+     * With `amount: 'x'` (D1780): the instant and sorcery cards delve exiled to cast it, Murktide
+     * Regent's "for each instant and sorcery card exiled with it". Anything arriving without being
+     * cast that way gets none.
+     */
+    readonly delvedInstantsAndSorceries?: true;
     /**
      * "~ enters with a +1/+1 counter on it if you attacked this turn" (D1046): asked as it arrives,
      * of the table, with no event behind it. Only a printed number takes one.

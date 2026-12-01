@@ -313,7 +313,11 @@ export function relocate(
     const front = (state.cardDefs[inst.defKey]?.typeLine ?? '').split(/[—–]/)[0]!.toLowerCase();
     next = {
       ...next,
-      leftGraveyard: [...(next.leftGraveyard ?? []), { seat: inst.zoneSeat, creature: /\bcreature\b/.test(front) }],
+      leftGraveyard: [...(next.leftGraveyard ?? []), {
+        seat: inst.zoneSeat, creature: /\bcreature\b/.test(front),
+        // And whether it was an instant or sorcery card (D1780): Murktide Regent counts each.
+        ...(/\b(?:instant|sorcery)\b/.test(front) ? { instantOrSorcery: true } : {}),
+      }],
       // And for the rest of the turn (D1701).
       ...((next.graveyardLeftThisTurn ?? []).includes(inst.zoneSeat) ? {}
         : { graveyardLeftThisTurn: [...(next.graveyardLeftThisTurn ?? []), inst.zoneSeat] }),

@@ -1807,6 +1807,9 @@ function triggerMatches(
     case 'leaves-graveyard': {
       const e = event as Extract<TriggerEvent, { kind: 'leaves-graveyard' }>;
       if (want.of === 'you' && e.subjectSeat !== sourceSeat) return false;
+      // One-card events (D1780) are for `eachCard` watchers only, and batch events for the rest.
+      if ((want.eachCard !== undefined) !== (e.single === true)) return false;
+      if (want.eachCard === 'instant-or-sorcery' && e.instantOrSorcery !== true) return false;
       if (want.creatures === true && e.anyCreature !== true) return false;
       return true;
     }
@@ -5431,6 +5434,11 @@ function settle(state: GameState, before: GameState): GameState {
         anyCreature: exhumed.some((left) => left.seat === seat && left.creature),
       }, seat);
     }
+    // And one event per card (D1780), for "whenever an instant or sorcery card leaves your graveyard".
+    for (const left of exhumed) {
+      if (left.instantOrSorcery !== true) continue;
+      next = raise(next, { kind: 'leaves-graveyard', subjectSeat: left.seat, single: true, instantOrSorcery: true }, left.seat);
+    }
     // "Whenever a creature you control explores" (D1119): one event per explore, wherever the creature is.
     for (const card of explorers) {
       const inst = next.instances[card] ?? next.vanished[card];
@@ -7821,7 +7829,10 @@ function resolveObject(
       const arrives = script?.entersWith;
       if (arrives !== undefined && arrives.amount === 'x') {
         // Or the mana spent on it (D1514): "equal to the amount of mana spent to cast it".
-        const amount = arrives.spent === true ? object.manaSpent ?? 0 : object.x ?? 0;
+        // Or the instants and sorceries delve exiled for it (D1780).
+        const amount = arrives.spent === true ? object.manaSpent ?? 0
+          : arrives.delvedInstantsAndSorceries === true ? object.delvedInstantsAndSorceries ?? 0
+          : object.x ?? 0;
         if (amount > 0) next = addCounters(next, inst.id, arrives.counter, amount);
       }
       // A clone's "enters with an additional +1/+1 counter" (D1429), decided as it resolved.

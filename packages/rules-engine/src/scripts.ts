@@ -22368,6 +22368,11 @@ const TRIGGER_SHAPES: readonly ({
     prologue: () => /^Whenever one or more creature cards leave your graveyard, (.+)$/i,
     on: [{ kind: 'leaves-graveyard', of: 'you', creatures: true }],
   },
+  // Murktide Regent (D1780): once for each instant or sorcery card.
+  {
+    prologue: () => /^Whenever an instant or sorcery card leaves your graveyard, (.+)$/i,
+    on: [{ kind: 'leaves-graveyard', of: 'you', eachCard: 'instant-or-sorcery' }],
+  },
   {
     prologue: () => /^Whenever one or more -1\/-1 counters are put on a creature, (.+)$/i,
     on: [{ kind: 'counters-put', counter: '-1/-1', countersOn: 'any', what: 'creature' }],
@@ -46288,6 +46293,16 @@ function entersWithFromLine(line: string, name: string): Partial<CardScript> | n
     with it on the battlefield already, where the rule counts before it arrives (CR 614.1c).
   */
   const perThing = /^(.+) for each (.+)$/i.exec(withoutAbilityWord(plain(line).trim()).replace(/\.\s*$/, ''));
+  /*
+    Murktide Regent (D1780): "for each instant and sorcery card exiled with it", the cards delve
+    exiled to cast it, which the spell carries as it carries an X. Applied as the spell resolves.
+  */
+  if (perThing !== null && /^instant and sorcery cards? exiled with it$/i.test(perThing[2]!.trim())) {
+    const plainRead = entersWithFromLine(perThing[1]!, name);
+    const fixed = plainRead?.entersWith;
+    if (plainRead === null || fixed === undefined || fixed.amount !== 1 || Object.keys(plainRead).length !== 1) return null;
+    return { entersWith: { ...fixed, amount: 'x', delvedInstantsAndSorceries: true } };
+  }
   if (perThing !== null && !/color of mana/i.test(perThing[2]!)) {
     // "For each time it was kicked" (D1100): counted off the `KICKED` marker the arrival wrote.
     if (!/\bother\b|graveyard|died|your opponents control|an opponent controls|was kicked/i.test(perThing[2]!)) return null;
