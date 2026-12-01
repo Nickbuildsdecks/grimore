@@ -48509,6 +48509,10 @@ function lineScriptForWhole(line: string, name: string): Partial<CardScript> | n
   const searchText = plain(line).trim().replace(/\.$/, '');
   if (/^your opponents can't search libraries$/i.test(searchText)) return { searchLimit: { who: 'opponents' } };
   if (/^players can't search libraries$/i.test(searchText)) return { searchLimit: { who: 'everyone' } };
+  // Ashiok, Dream Render (D1778): see `CardScript.searchLimit`.
+  if (/^spells and abilities your opponents control can't cause their controller to search their library$/i.test(searchText)) {
+    return { searchLimit: { who: 'opponents-own' } };
+  }
   const censor = /^if an opponent would search a library, that player searches the top (two|three|four|five) cards of that library instead$/i.exec(searchText);
   if (censor !== null) {
     return { searchLimit: { who: 'opponents', topN: { two: 2, three: 3, four: 4, five: 5 }[censor[1]!.toLowerCase() as 'two' | 'three' | 'four' | 'five'] } };

@@ -3823,8 +3823,13 @@ export interface CardScript {
    * libraries." (Mindlock Orb), and with `topN` "If an opponent would search a library, that player
    * searches the top four cards of that library instead." (Aven Mindcensor). Asked as a library
    * search finds its candidates: none, or only those among the top N of their library.
+   *
+   * `opponents-own` is Ashiok, Dream Render's "Spells and abilities your opponents control can't
+   * cause their controller to search their library" (D1778): an opponent searching their own
+   * library, for a spell or ability they control, finds nothing. A search another player's effect
+   * makes them do (Ghost Quarter, Path to Exile) is not stopped.
    */
-  readonly searchLimit?: { readonly who: 'opponents' | 'everyone'; readonly topN?: number };
+  readonly searchLimit?: { readonly who: 'opponents' | 'everyone' | 'opponents-own'; readonly topN?: number };
   /** "If an opponent would begin an extra turn, that player skips that turn instead." (D1232, Stranglehold). */
   readonly opponentsSkipExtraTurns?: true;
   /**

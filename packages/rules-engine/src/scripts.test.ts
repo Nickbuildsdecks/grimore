@@ -70176,6 +70176,59 @@ describe('Wilhelt: "whenever another Zombie you control dies, if it didn\'t have
   });
 });
 
+describe('Ashiok, Dream Render: an opponent\'s own spells can\'t make them search their library (D1778)', () => {
+  const ROWS = [
+    { name: 'Test Ashiok', type_line: 'Legendary Planeswalker — Ashiok', oracle_text: "Spells and abilities your opponents control can't cause their controller to search their library.", mana_cost: '{0}', cmc: 0, colors: ['U', 'B'], layout: 'normal', loyalty: '5' },
+    { name: 'Test Seek', type_line: 'Sorcery', oracle_text: 'Search your library for a basic land card, reveal it, put it into your hand, then shuffle.', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal' },
+    { name: 'Test Path', type_line: 'Instant', oracle_text: 'Exile target creature. Its controller may search their library for a basic land card, put that card onto the battlefield tapped, then shuffle.', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal' },
+    { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{1}{G}', cmc: 2, colors: ['G'], layout: 'normal', power: '2', toughness: '2' },
+  ];
+  const deck = customDeck({ id: 'd1778', name: 'Ashiok', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  const table = (hands: Record<number, string[]>, battlefield: Record<number, string[]>) => advanceTo(arena({
+    decks: { 0: 'd1778', 1: 'd1778' }, deckSpecs: { d1778: deck.deck }, hands, battlefield, turn: 3, firstSeat: 0,
+  } as never), 'precombat-main');
+  const settle = (s: GameState) => { let t = drain(s, 30); for (let i = 0; i < 8 && t.stackOrder.length > 0; i++) t = drain(passBoth(t), 30); return t; };
+  /** Answers each search with its first candidate, as far as there is one. */
+  const answer = (s: GameState) => {
+    let t = s;
+    for (let i = 0; i < 4 && t.pendingDecision !== null; i++) {
+      const pick = t.pendingDecision.candidates[0];
+      t = settle(apply(t, { type: 'auto:decide', by: t.pendingDecision.seat, cards: pick === undefined ? [] : [pick] } as Action));
+    }
+    return t;
+  };
+  const forestsIn = (s: GameState) => namesIn(s, 0, 'hand').filter((n) => n === 'Forest').length;
+  /** How many Forests the search put in hand: counted against the hand before the cast, since the draw step may have drawn one. */
+  const forestsInHand = (s: GameState) => {
+    const before = forestsIn(s);
+    let t = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Seek'), targets: [] } as Action));
+    if (t.pendingDecision !== null && t.pendingDecision.candidates.length > 0) {
+      t = settle(apply(t, { type: 'auto:decide', by: 0, cards: [t.pendingDecision.candidates[0]!] } as Action));
+    }
+    return forestsIn(t) - before;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the opponent\'s own search finds nothing; its controller\'s own search is not stopped', () => {
+    expect(forestsInHand(table({ 0: ['Test Seek'] }, {}))).toBe(1);
+    expect(forestsInHand(table({ 0: ['Test Seek'] }, { 1: ['Test Ashiok'] }))).toBe(0);
+    expect(forestsInHand(table({ 0: ['Test Seek'] }, { 0: ['Test Ashiok'] }))).toBe(1);
+  });
+
+  it('a search the Ashiok player\'s own spell gives them is not stopped: Path to Exile\'s land arrives', () => {
+    let s = table({ 1: ['Test Path'] }, { 0: ['Test Bear'], 1: ['Test Ashiok'] });
+    const forests = namesIn(s, 0, 'battlefield').filter((n) => n === 'Forest').length;
+    s = apply(s, { type: 'auto:pass', by: 0 });
+    s = apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Path'), targets: [{ kind: 'card', id: find(s, 0, 'battlefield', 'Test Bear') }] } as Action);
+    s = answer(settle(s));
+    expect(namesIn(s, 0, 'battlefield').filter((n) => n === 'Forest').length).toBe(forests + 1);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

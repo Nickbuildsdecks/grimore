@@ -238,20 +238,29 @@ function extraTurnSkipped(state: GameState, seat: SeatIndex): boolean {
  * Mindlock Orb (`cant`), only the top N of a library under an Aven Mindcensor (`top`, the smallest
  * such N), or no limit (`null`).
  */
-function searchLimitFor(state: GameState, seat: SeatIndex): { readonly cant: boolean; readonly top?: number } | null {
+function searchLimitFor(
+  state: GameState, seat: SeatIndex, effectController?: SeatIndex,
+): { readonly cant: boolean; readonly top?: number; readonly cantOwn?: true } | null {
   let cant = false;
+  let cantOwn = false;
   let top: number | undefined;
   for (const other of state.seats) {
     for (const id of listAt(state, zoneKey(other.index, 'battlefield'))) {
       const inst = state.instances[id];
       if (inst === undefined || isFaceDownPermanent(inst) || allAbilitiesLost(state, inst)) continue;
       const limit = scriptForCard(state.cardDefs[inst.defKey])?.searchLimit;
-      if (limit === undefined || (limit.who === 'opponents' && other.index === seat)) continue;
+      if (limit === undefined || (limit.who !== 'everyone' && other.index === seat)) continue;
+      // Ashiok, Dream Render (D1778): only their own library, for their own spell or ability.
+      if (limit.who === 'opponents-own') {
+        if (effectController === seat) cantOwn = true;
+        continue;
+      }
       if (limit.topN === undefined) cant = true;
       else top = Math.min(top ?? limit.topN, limit.topN);
     }
   }
-  return !cant && top === undefined ? null : { cant, ...(top === undefined ? {} : { top }) };
+  return !cant && !cantOwn && top === undefined ? null
+    : { cant, ...(top === undefined ? {} : { top }), ...(cantOwn ? { cantOwn: true as const } : {}) };
 }
 
 /**
@@ -6862,7 +6871,7 @@ function askOrFinish(
       }
       : spec;
     // Stranglehold and Aven Mindcensor (D1232): what this searcher may find at all.
-    const searchCap = !isCountersDecision(spec) && spec.from === 'library' ? searchLimitFor(state, entry.seat) : null;
+    const searchCap = !isCountersDecision(spec) && spec.from === 'library' ? searchLimitFor(state, entry.seat, object.controller) : null;
     const candidates = (isCountersDecision(bounded)
       ? proliferateCandidates(state)
       : decisionCandidates(
@@ -6873,7 +6882,10 @@ function askOrFinish(
         if (searchCap === null) return true;
         if (searchCap.cant) return false;
         const inst = state.instances[id];
-        return inst !== undefined && listAt(state, zoneKey(inst.zoneSeat, 'library')).slice(0, searchCap.top ?? 0).includes(id);
+        if (inst === undefined) return false;
+        if (searchCap.cantOwn === true && inst.zoneSeat === entry.seat) return false;
+        if (searchCap.top === undefined) return true;
+        return listAt(state, zoneKey(inst.zoneSeat, 'library')).slice(0, searchCap.top).includes(id);
       });
     const { min, max } = decisionBounds(spec, candidates.length);
     /*
