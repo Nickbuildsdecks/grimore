@@ -17472,8 +17472,21 @@ function itMeans(named: string | undefined, c: EffectContext): string {
  */
 function chosenSourceShield(text: string, self: string, then?: 'gain-life' | 'reflect'): ReadEffect | null {
   const COLOUR = '(?:white|blue|black|red|green)';
-  const read = new RegExp(`^the next time an? (?:(${COLOUR}(?: or ${COLOUR})?|artifact|creature|land) )?source of your choice would deal damage(?: to (you|target creature|any target))? this turn, (?:(prevent that damage)|that damage is dealt to (?:${self}|this creature) instead)$`, 'i').exec(text);
+  const KIND = `(${COLOUR}(?: or ${COLOUR})?|artifact|creature|land)`;
+  /*
+    "Prevent all damage a red source of your choice would deal this turn" (D1797): Pay No Heed,
+    Burrenton Forge-Tender, Prahv; "… would deal to you this turn" (Auriok Replica); "Prevent all
+    damage that would be dealt to you this turn by a source of your choice" (Consulate
+    Surveillance). Rewritten into the shape below with "prevent all of it", so one reader asks the
+    question and builds the shield.
+  */
+  const all = new RegExp(`^prevent all damage (?:an? (?:${KIND} )?source of your choice would deal(?: to (you))? this turn|that would be dealt to (you) this turn by a source of your choice)$`, 'i').exec(text);
+  const allOf = all !== null;
+  const read = allOf
+    ? [text, all![1], all![2] ?? all![3], 'prevent that damage'] as unknown as RegExpExecArray
+    : new RegExp(`^the next time an? (?:${KIND} )?source of your choice would deal damage(?: to (you|target creature|any target))? this turn, (?:(prevent that damage)|that damage is dealt to (?:${self}|this creature) instead)$`, 'i').exec(text);
   if (read === null) return null;
+  if (allOf && then !== undefined) return null;
   const kind = read[1]?.toLowerCase();
   const LETTER: Readonly<Record<string, Color>> = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
   const colours = kind === undefined ? [] : kind.split(' or ').map((word) => LETTER[word]).filter((c): c is Color => c !== undefined);
@@ -17505,6 +17518,7 @@ function chosenSourceShield(text: string, self: string, then?: 'gain-life' | 're
       return preventNextDamageFrom(c.state, c.source, c.controller, target, from, sendOn ? { kind: 'card', id: c.source } : undefined, {
         ...(to === undefined ? { anywhere: true as const } : {}),
         ...(then === undefined ? {} : { then }),
+        ...(allOf ? { all: true as const } : {}),
       });
     },
   };

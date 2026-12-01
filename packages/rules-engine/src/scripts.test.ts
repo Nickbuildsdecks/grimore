@@ -71042,6 +71042,53 @@ describe('chosen-source shields: any recipient, two colours, lands, and what fol
   });
 });
 
+describe('"prevent all damage a source of your choice would deal this turn" (D1797)', () => {
+  const R = (name: string, text: string) => ({ name, type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: text });
+  const HEED = R('Test Heed', 'Prevent all damage a source of your choice would deal this turn.');
+  const REPLICA = R('Test Replica', 'Prevent all damage a source of your choice would deal to you this turn.');
+  const ROWS = [HEED, REPLICA];
+  const deck = customDeck({ id: 'd1797', name: 'Heed', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Raging Goblin', count: 4 }, { name: 'Grizzly Bears', count: 4 }, { name: 'Plains', count: 48 }], data: ROWS as never[] });
+  const shielded = (spell: string) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1797', 1: 'd1797' }, deckSpecs: { d1797: deck.deck }, hands: { 0: [spell] },
+      battlefield: { 0: ['Grizzly Bears'], 1: ['Raging Goblin', 'Raging Goblin'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    const goblin = ids(s, 1, 'battlefield').filter((id) => nameOf(s, id) === 'Raging Goblin')[0]!;
+    s = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [] } as Action));
+    if (s.pendingDecision !== null) s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [goblin] } as Action), 6);
+    return { s, goblin, other: ids(s, 1, 'battlefield').filter((id) => nameOf(s, id) === 'Raging Goblin')[1]! };
+  };
+  const you = { kind: 'player', seat: 0 } as const;
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const row of ROWS) expect(compileCard(row as never), row.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('every damage from the chosen source this turn is prevented, to anything, and the shield stays; another source is not', () => {
+    let { s, goblin, other } = shielded('Test Heed');
+    const bear = find(s, 0, 'battlefield', 'Grizzly Bears');
+    const life = s.seats[0]!.life;
+    s = dealDamage(s, you, 2, { source: goblin, controller: 1 });
+    s = dealDamage(s, you, 3, { source: goblin, controller: 1 });
+    s = dealDamage(s, { kind: 'card', id: bear }, 1, { source: goblin, controller: 1 });
+    expect(s.seats[0]!.life).toBe(life);
+    expect(s.instances[bear]!.damage ?? 0).toBe(0);
+    s = dealDamage(s, you, 1, { source: other, controller: 1 });
+    expect(s.seats[0]!.life).toBe(life - 1);
+  });
+
+  it('"to you": damage to you is prevented, damage to your creature is not', () => {
+    let { s, goblin } = shielded('Test Replica');
+    const bear = find(s, 0, 'battlefield', 'Grizzly Bears');
+    const life = s.seats[0]!.life;
+    s = dealDamage(s, you, 2, { source: goblin, controller: 1 });
+    expect(s.seats[0]!.life).toBe(life);
+    s = dealDamage(s, { kind: 'card', id: bear }, 1, { source: goblin, controller: 1 });
+    expect(s.instances[bear]!.damage).toBe(1);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

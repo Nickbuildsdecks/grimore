@@ -2354,6 +2354,12 @@ export interface ContinuousEffect {
    */
   readonly nextDamageThen?: 'gain-life' | 'reflect';
   /**
+   * "Prevent all damage a source of your choice would deal this turn" (D1797, Pay No Heed, Burrenton
+   * Forge-Tender, Prahv): every damage event from this one source (`id#seq`) this turn, not spent.
+   * To what the scope covers, or to anything with `nextDamageAnywhere`.
+   */
+  readonly allDamageFrom?: string;
+  /**
    * "You gain protection from everything until your next turn" (D718): The One Ring, Teferi's
    * Protection. On a `seat` scope: that player can't be targeted by any spell or ability and damage
    * that would be dealt to them is prevented (CR 702.16b, e). Read by `isLegalTarget` and

@@ -409,14 +409,14 @@ function shieldCovers(state: GameState, effect: ContinuousEffect, target: Target
  */
 export function preventNextDamageFrom(
   state: GameState, source: string, controller: SeatIndex, protectedTarget: Target, from: string, redirectTo?: Target,
-  /** D1796: see `ContinuousEffect.nextDamageAnywhere` and `nextDamageThen`. */
-  more: { readonly anywhere?: true; readonly then?: 'gain-life' | 'reflect' } = {},
+  /** D1796: see `ContinuousEffect.nextDamageAnywhere` and `nextDamageThen`; D1797, `allDamageFrom`. */
+  more: { readonly anywhere?: true; readonly then?: 'gain-life' | 'reflect'; readonly all?: true } = {},
 ): GameState {
   if (protectedTarget.kind === 'ability' || state.instances[from] === undefined) return state;
   return pushEffect(state, {
     source, controller,
     scope: protectedTarget.kind === 'player' ? { kind: 'seat', seat: protectedTarget.seat } : { kind: 'cards', ids: [protectedTarget.id] },
-    nextDamageFrom: damageSourceRef(state, from),
+    ...(more.all === true ? { allDamageFrom: damageSourceRef(state, from) } : { nextDamageFrom: damageSourceRef(state, from) }),
     ...(more.anywhere === true ? { nextDamageAnywhere: true as const } : {}),
     ...(more.then === undefined ? {} : { nextDamageThen: more.then }),
     ...(redirectTo === undefined ? {} : { redirectTo }),
@@ -572,6 +572,9 @@ export function dealDamage(
   // The next damage from a chosen source (D1326): all of this event, prevented or sent on.
   if (!unpreventable && opts.source !== null && opts.source !== undefined) {
     const ref = damageSourceRef(next, opts.source);
+    // And all of a chosen source's damage this turn (D1797): prevented, and the shield stays.
+    if (next.effects.some((effect) => effect.allDamageFrom === ref
+      && (effect.nextDamageAnywhere === true || shieldCovers(next, effect, target)))) return next;
     const shield = next.effects.find((effect) => effect.nextDamageFrom === ref
       && (effect.nextDamageAnywhere === true || shieldCovers(next, effect, target)));
     if (shield !== undefined) {
