@@ -1510,6 +1510,13 @@ export interface AutomationState {
    */
   readonly spellsCastThisTurn: number;
   /**
+   * "Until end of turn, if a creature would enter and it wasn't cast, exile it instead" (D1793,
+   * Hallowed Moonlight): the turn it holds for, and the card that said so. Asked by the arrival
+   * check (`setArrivalBan`) for creature cards, and by `addTokens` for creature tokens, which are
+   * never cast. Absent, or for another turn, is nothing.
+   */
+  readonly uncastCreaturesExiled?: { readonly turn: number; readonly by: string };
+  /**
    * How many spells **each seat** has cast this turn, keyed by seat index as a string.
    *
    * Beside `spellsCastThisTurn` rather than replacing it, because the two answer different

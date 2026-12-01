@@ -14223,6 +14223,11 @@ function countScaledEffect(clause: string, name: string): ReadEffect | null {
 }
 
 function untargetedEffect(clause: string, name: string): ReadEffect | null {
+  // Hallowed Moonlight (D1793): see `GameState.uncastCreaturesExiled`. The duration arrives moved to the end.
+  if (/^(?:until end of turn, )?if a creature would enter(?: the battlefield)? and it wasn['’]t cast, exile it instead(?: until end of turn)?$/i.test(clause.trim().replace(/\.$/, ''))
+    && /until end of turn/i.test(clause)) {
+    return { effect: (c) => ({ ...c.state, uncastCreaturesExiled: { turn: c.state.turn, by: name } }) };
+  }
   /*
     Doubling Cube (D1765): "Double the amount of each type of unspent mana you have." As much of each
     type as the pool holds is added again, after the ability's own cost has been paid out of it.

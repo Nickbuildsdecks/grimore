@@ -3524,6 +3524,14 @@ export function addTokens(
   // Doubled for each Parallel Lives the creating seat controls (D652).
   // And one more Treasure for each Xorn (D866), before the doubling.
   const plus = count > 0 && def.name === 'Treasure' ? treasureBonus(state, seat) : 0;
+  /*
+    Hallowed Moonlight (D1793): a creature token is never cast, so each would be exiled as it entered
+    and so is never made (CR 111.7). Noted once, as `relocate` notes a card exiled instead.
+  */
+  const moonlight = state.automated ? state.uncastCreaturesExiled : undefined;
+  if (moonlight !== undefined && moonlight.turn === state.turn && count > 0 && hasType(parseTypeLine(def.typeLine), 'creature')) {
+    return { state: { ...state, replacements: [...state.replacements, `${moonlight.by}: ${def.name} token — exiled instead`] }, created: [] };
+  }
   const made = (Math.max(0, count) + plus) * tokenMultiplier(state, seat);
   for (let i = 0; i < made; i++) {
     seq += 1;

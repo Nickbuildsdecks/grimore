@@ -3026,6 +3026,11 @@ setArrivalBan((state, inst) => {
   const line = parseTypeLine(def.typeLine);
   const creature = hasType(line, 'creature');
   const permanent = ['artifact', 'creature', 'enchantment', 'land', 'planeswalker', 'battle'].some((t) => hasType(line, t));
+  // Hallowed Moonlight (D1793): this turn, any creature that was not cast, a token's card included.
+  const moonlight = state.uncastCreaturesExiled;
+  if (moonlight !== undefined && moonlight.turn === state.turn && creature && inst.zone !== 'stack') {
+    return { to: 'exile', by: moonlight.by };
+  }
   for (const seat of state.seats) {
     for (const id of listAt(state, zoneKey(seat.index, 'battlefield'))) {
       const script = scriptOf(state, id);

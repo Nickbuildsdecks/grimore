@@ -70838,6 +70838,59 @@ describe('Mindbreak Trap: free after three spells, and spells exiled from the st
   });
 });
 
+describe('Hallowed Moonlight: creatures that were not cast are exiled instead, this turn (D1793)', () => {
+  const ROWS = [
+    { name: 'Test Moonlight', type_line: 'Instant', oracle_text: 'Until end of turn, if a creature would enter and it wasn\'t cast, exile it instead.\nDraw a card.', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal' },
+    { name: 'Test Reanimate', type_line: 'Sorcery', oracle_text: 'Return target creature card from your graveyard to the battlefield.', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' },
+    { name: 'Test Muster', type_line: 'Sorcery', oracle_text: 'Create two 1/1 white Soldier creature tokens.', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal' },
+    { name: 'Test Trove', type_line: 'Sorcery', oracle_text: 'Create a Treasure token.', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal' },
+    { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2' },
+  ];
+  const deck = customDeck({ id: 'd1793', name: 'Moonlight', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Plains', count: 40 }], data: ROWS as never[] });
+  const table = (moonlit: boolean) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1793', 1: 'd1793' }, deckSpecs: { d1793: deck.deck },
+      hands: { 0: ['Test Moonlight', 'Test Reanimate', 'Test Muster', 'Test Trove', 'Test Bear'] }, graveyard: { 0: ['Test Bear'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    if (moonlit) s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Moonlight'), targets: [] } as Action)), 30);
+    return s;
+  };
+  const cast = (s: GameState, name: string, targets: Target[] = []) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), targets } as Action)), 30);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a reanimated creature is exiled instead; a creature cast from hand arrives', () => {
+    for (const moonlit of [false, true]) {
+      let s = table(moonlit);
+      const yardBear = find(s, 0, 'graveyard', 'Test Bear');
+      s = cast(s, 'Test Reanimate', [{ kind: 'card', id: yardBear }]);
+      expect(s.instances[yardBear]!.zone).toBe(moonlit ? 'exile' : 'battlefield');
+      const handBear = find(s, 0, 'hand', 'Test Bear');
+      s = cast(s, 'Test Bear');
+      expect(s.instances[handBear]!.zone).toBe('battlefield');
+    }
+  });
+
+  it('creature tokens are not made; a Treasure still is', () => {
+    let s = cast(table(true), 'Test Muster');
+    expect(namesIn(s, 0, 'battlefield')).not.toContain('Soldier');
+    s = cast(s, 'Test Trove');
+    expect(namesIn(s, 0, 'battlefield')).toContain('Treasure');
+    expect(namesIn(cast(table(false), 'Test Muster'), 0, 'battlefield').filter((n) => n === 'Soldier')).toHaveLength(2);
+  });
+
+  it('it ends with the turn', () => {
+    let s = table(true);
+    s = { ...s, uncastCreaturesExiled: { turn: s.turn - 1, by: 'Test Moonlight' } } as GameState;
+    const yardBear = find(s, 0, 'graveyard', 'Test Bear');
+    s = cast(s, 'Test Reanimate', [{ kind: 'card', id: yardBear }]);
+    expect(s.instances[yardBear]!.zone).toBe('battlefield');
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
