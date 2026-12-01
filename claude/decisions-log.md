@@ -82386,3 +82386,44 @@ opponent's library": 1 gained, none lost (Praetor's Grasp).
 - exiled face up (1 test).
 
 Coverage: 19,950 of 31,902 cards (+1 over D1798's 19,949), 44,180 of 59,874 lines (+1).
+
+## D1800 — A target player's library to the battlefield or graveyard; hexproof spelled out
+
+Bribery, Acquire, Inevitable Betrayal, Canopy Cover and Shielding Plax.
+- **"Search target opponent's library for a creature card and put that card onto the battlefield
+  under your control. Then that player shuffles."** D1798's `targetLibrarySearchPrefix` has two
+  more destinations:
+  - onto the battlefield under the caster's control, still owned by the opponent (Bribery,
+    Acquire, Inevitable Betrayal);
+  - "… and put them into their graveyard".
+  - "Then the player shuffles" reads with "that player".
+- Not read in this family:
+  - Life's Finale, where a sentence comes before the search;
+  - Quiet Speculation's "cards with flashback";
+  - Eternal Dominion, whose put is its own sentence;
+  - Knowledge Exploitation's free cast.
+- **"Can't be the target of spells or abilities your opponents control"** is hexproof's own
+  definition (CR 702.11a), printed in full on older cards. `hexproofSpelledOut` (compile.ts) reads
+  the line as the keyword before anything else sees it: "Enchanted / Equipped creature has
+  hexproof." for an Aura or an Equipment (Canopy Cover, Shielding Plax), and "Hexproof" when a
+  card says it of itself.
+- **Not done, the storage lands' "X mana in any combination of {W} and/or {U}"** (Calciform Pools and
+  its four cousins). It needs a split of X between two colours as the ability is activated, which
+  the mana planner has no way to ask, so D1307's reason for leaving it unread stands.
+
+Compared before and after on the 140 cards that print either wording: 5 gained, none lost.
+
+**Tests.** 4 engine tests:
+- Both search cards read whole.
+- Bribery: the opponent's creature card enters under its caster's control, still owned by the
+  opponent.
+- Into their graveyard: three of their creature cards go there.
+- The Aura reads whole, and the enchanted creature has hexproof; its controller's own Bolt may
+  still target it.
+
+**Faults injected by hand,** caught and restored:
+- put under its owner's control (1 test);
+- the graveyard destination dropped (1 test);
+- the hexproof rewrite switched off (1 test).
+
+Coverage: 19,955 of 31,902 cards (+5 over D1799's 19,950), 44,185 of 59,874 lines (+5).
