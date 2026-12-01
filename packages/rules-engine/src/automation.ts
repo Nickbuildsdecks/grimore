@@ -1500,6 +1500,7 @@ export function endTurnCleanup(state: GameState): GameState {
     combatHitsThisTurn: {},
     creaturesDiedThisTurn: 0,
     creaturesDiedThisTurnBy: {},
+    permanentsToGraveyardThisTurn: 0,
     leftBattlefieldThisTurn: {},
     nonlandLeftThisTurn: 0,
     lifeGainedThisTurn: {},

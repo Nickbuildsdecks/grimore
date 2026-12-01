@@ -3976,6 +3976,27 @@ function demonstrate(): TriggerDef {
   };
 }
 
+/**
+ * Gravestorm (D1798, CR 702.69a): "When you cast this spell, copy it for each permanent put into a
+ * graveyard this turn. You may choose new targets for the copies." Storm's trigger with gravestorm's
+ * count, `GameState.permanentsToGraveyardThisTurn`, read as it resolves. The copies keep the
+ * original's targets, as storm's do (see `GRAPESHOT`).
+ */
+function gravestorm(): TriggerDef {
+  return {
+    on: { kind: 'spell-cast', self: true },
+    description: 'Gravestorm — copy this spell for each permanent put into a graveyard this turn',
+    effect: (c) => {
+      const id = c.answering;
+      if (id === undefined) return c.state;
+      const copies = c.state.permanentsToGraveyardThisTurn ?? 0;
+      let next = c.state;
+      for (let i = 0; i < copies; i += 1) next = copySpellOnStack(next, id, c.controller);
+      return next;
+    },
+  };
+}
+
 function storm(): TriggerDef {
   return {
     on: { kind: 'spell-cast', self: true },
@@ -12309,6 +12330,7 @@ export function keywordScriptFor(line: string, name: string): Partial<CardScript
   // Jump-start (D908): see `CardScript.flashback.discard`.
   if (word === 'jump-start') return { flashback: { cost: '', ownManaCost: true, discard: true } };
   if (word === 'storm') return { triggers: [storm()] };
+  if (word === 'gravestorm') return { triggers: [gravestorm()] };
   if (word === 'demonstrate') return { triggers: [demonstrate()] };
   if (word === 'extort') return { triggers: [extort()] };
   if (word === 'undying') return { triggers: comesBackWithACounter('undying') };
@@ -38481,6 +38503,52 @@ function lookedDiscardPrefix(
  * `automation.ts` asks rather than answering itself (see `showsOnly` there), so the look is a real
  * prompt and the answer is the confirmation that it was seen. Nothing changes on the board.
  */
+/**
+ * "Search target player's library for a card and exile it. Then that player shuffles." (D1798,
+ * Bitter Ordeal; Jester's Cap's "three cards … exile them"; Supreme Inquisitor's kin): the caster
+ * searches the target's library (`fromSeat: 'target-player'`), as for a hand above. A search may
+ * find nothing, so every count is "up to" (CR 701.19b); a card type narrows it as a hand's does.
+ */
+function targetLibrarySearchPrefix(
+  clauses: readonly string[],
+): { readonly read: ReadEffect; readonly rest: readonly string[] } | null {
+  if (clauses.length < 2) return null;
+  const searched = /^search target (opponent|player)'s library for (an?|one|two|three|four|five|up to (?:one|two|three|four|five)) (.*?)cards? and exile (?:it|them)$/i
+    .exec(clauses[0]!.trim().replace(/\.$/, ''));
+  if (searched === null || !/^(?:then )?that player shuffles$/i.test(clauses[1]!.trim().replace(/\.$/, ''))) return null;
+  const COUNTS: Readonly<Record<string, number>> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5 };
+  const n = COUNTS[searched[2]!.toLowerCase().replace(/^up to /, '')]!;
+  const printed = searched[3]!.trim();
+  const test = handCardTypeTest(printed);
+  const spec = targetSpecFrom(`target ${searched[1]!.toLowerCase()}`, false);
+  if (test === null || spec === null) return null;
+  const noun = `${printed === '' ? '' : `${printed} `}card${n === 1 ? '' : 's'}`;
+  return {
+    read: {
+      targets: [spec],
+      decisions: [{
+        who: 'controller',
+        fromSeat: 'target-player',
+        from: 'library',
+        prompt: `Search their library for up to ${n} ${noun} to exile`,
+        min: 0,
+        max: n,
+        filter: (state, id) => {
+          const inst = state.instances[id];
+          const def = inst === undefined ? undefined : state.cardDefs[inst.defKey];
+          return inst !== undefined && test(parseTypeLine(def?.typeLine), def);
+        },
+      }],
+      effect: (c) => {
+        const exiled = chosenCards(c).reduce((state, id) => exileCard(state, id), c.state);
+        const seat = c.targets[0]?.kind === 'player' ? c.targets[0].seat : undefined;
+        return seat === undefined ? exiled : shuffleLibrary(exiled, seat);
+      },
+    },
+    rest: clauses.slice(2),
+  };
+}
+
 function handLookPrefix(
   clauses: readonly string[],
 ): { readonly read: ReadEffect; readonly rest: readonly string[] } | null {
@@ -40854,7 +40922,8 @@ function composeEffectsAsPrinted(
     Tried in order and at most one can match, since their first sentences are different; whichever
     does consumes its own clauses and the loop below reads the tail.
   */
-  const grouped = stealPrefix(clauses) ?? chosenDiscardPrefix(clauses) ?? lookedDiscardPrefix(clauses) ?? handLookPrefix(clauses);
+  const grouped = stealPrefix(clauses) ?? chosenDiscardPrefix(clauses) ?? lookedDiscardPrefix(clauses) ?? handLookPrefix(clauses)
+    ?? targetLibrarySearchPrefix(clauses);
   const rest = grouped === null ? clauses : grouped.rest;
   const parts: ReadEffect[] = grouped === null ? [] : [grouped.read];
   // Which referent kinds the loop below borrowed an earlier clause's target for (D530); the

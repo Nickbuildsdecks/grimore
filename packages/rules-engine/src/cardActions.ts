@@ -224,7 +224,8 @@ export function relocate(
    * own trigger can still fire, which is what the rules say happens (CR 603.6d).
    */
   if (state.automated && inst.zone === 'battlefield' && toZone === 'graveyard') {
-    next = { ...next, died: [...next.died, inst.id] };
+    // Every permanent put into a graveyard from the battlefield this turn, tokens included (D1798): gravestorm's count.
+    next = { ...next, died: [...next.died, inst.id], permanentsToGraveyardThisTurn: (next.permanentsToGraveyardThisTurn ?? 0) + 1 };
     /*
       And the turn's count of creatures that died, which is morbid's fact (D564).
 

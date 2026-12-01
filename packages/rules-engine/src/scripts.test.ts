@@ -71089,6 +71089,59 @@ describe('"prevent all damage a source of your choice would deal this turn" (D17
   });
 });
 
+describe('gravestorm, and searching a target player\'s library to exile (D1798)', () => {
+  const ROWS = [
+    { name: 'Test Ordeal', type_line: 'Sorcery', oracle_text: 'Search target player\'s library for a card and exile it. Then that player shuffles.\nGravestorm (When you cast this spell, copy it for each permanent put into a graveyard this turn. You may choose new targets for the copies.)', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' },
+    { name: 'Test Cap', type_line: 'Sorcery', oracle_text: 'Search target player\'s library for up to three creature cards and exile them. Then that player shuffles.', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' },
+    { name: 'Test Bolt', type_line: 'Instant', oracle_text: 'Test Bolt deals 3 damage to any target.', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal' },
+    { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2' },
+  ];
+  const deck = customDeck({ id: 'd1798', name: 'Ordeal', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 44 }], data: ROWS as never[] });
+  const table = (hand: string[], theirs: string[] = []) => advanceTo(arena({
+    decks: { 0: 'd1798', 1: 'd1798' }, deckSpecs: { d1798: deck.deck }, hands: { 0: hand }, battlefield: { 1: theirs }, turn: 3, firstSeat: 0,
+  } as never), 'precombat-main');
+  const them = { kind: 'player', seat: 1 } as const;
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const row of ROWS.slice(0, 2)) expect(compileCard(row as never), row.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a permanent put into a graveyard is counted for the turn', () => {
+    let s = table(['Test Bolt'], ['Test Bear']);
+    expect(s.permanentsToGraveyardThisTurn ?? 0).toBe(0);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bolt'), targets: [{ kind: 'card', id: find(s, 1, 'battlefield', 'Test Bear') }] } as Action)), 30);
+    expect(s.permanentsToGraveyardThisTurn).toBe(1);
+  });
+
+  it('gravestorm copies the spell once for each, and each copy searches', () => {
+    let s = { ...table(['Test Ordeal']), permanentsToGraveyardThisTurn: 2 } as GameState;
+    const library = ids(s, 1, 'library').length;
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Ordeal'), targets: [them] } as Action);
+    // The cast trigger resolves, leaving the spell and its two copies.
+    for (let i = 0; i < 6 && s.pendingDecision === null; i++) s = passBoth(s);
+    let searches = 0;
+    for (let i = 0; i < 12 && (s.pendingDecision !== null || s.stackOrder.length > 0); i++) {
+      if (s.pendingDecision !== null) {
+        searches += 1;
+        s = apply(s, { type: 'auto:decide', by: 0, cards: [s.pendingDecision.candidates[0]!] } as Action);
+      } else s = passBoth(s);
+    }
+    expect(searches).toBe(3);
+    expect(ids(s, 1, 'library').length).toBe(library - 3);
+    expect(ids(s, 1, 'exile').length).toBe(3);
+  });
+
+  it('"up to three creature cards": only the target\'s creature cards are offered, up to three', () => {
+    let s = table(['Test Cap']);
+    s = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Cap'), targets: [them] } as Action));
+    const ask = s.pendingDecision!;
+    expect(ask.max).toBe(3);
+    expect(ask.candidates.length).toBeGreaterThan(0);
+    expect(ask.candidates.every((id) => s.instances[id]!.owner === 1 && nameOf(s, id) === 'Test Bear')).toBe(true);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

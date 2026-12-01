@@ -1722,6 +1722,11 @@ export interface AutomationState {
   readonly combatHitsThisTurn?: Readonly<Record<string, readonly CombatHit[]>>;
   readonly creaturesDiedThisTurn?: number;
   /**
+   * Every permanent put into a graveyard from the battlefield this turn, a token included (D1798):
+   * gravestorm's count (CR 702.69a). Kept in `relocate` beside `creaturesDiedThisTurn` and reset with it.
+   */
+  readonly permanentsToGraveyardThisTurn?: number;
+  /**
    * `creaturesDiedThisTurn` per seat that **controlled** the creature as it died (D764): "if a
    * creature died under your control this turn". Optional, like the rest; cleared with them.
    */
