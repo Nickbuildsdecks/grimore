@@ -2791,6 +2791,13 @@ export interface ContinuousEffect {
    * Last one wins, like layer 7b.
    */
   readonly setColors?: readonly Color[];
+  /**
+   * A colour every object has in addition to its others, wherever it is (D1768, Painter's Servant):
+   * "All cards that aren't on the battlefield, spells, and permanents are the chosen color in
+   * addition to their other colors." Read by `characteristicsOf` for every instance, whatever the
+   * effect's scope, while its source keeps its abilities.
+   */
+  readonly paintsColour?: Color;
   readonly duration: EffectDuration;
   readonly createdTurn: number;
   /**
@@ -3273,7 +3280,8 @@ function layerFiveColours(
     if (!effectApplies(state, effect, instance, creature, typeLine)) continue;
     colours = effect.setColors;
   }
-  return colours;
+  // And Painter's Servant's colour (D1768), so "white creatures you control" counts a painted one.
+  return paintedColours(state, colours);
 }
 
 /** The words `onlyKind` reads (D735). */
@@ -4480,7 +4488,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
   return {
     name: def?.name ?? 'a card',
     typeLine,
-    colors: setColors ?? instance.prototype?.colors ?? printedColors(def),
+    colors: paintedColours(state, setColors ?? instance.prototype?.colors ?? printedColors(def)),
     power,
     toughness,
     keywords,
@@ -4603,6 +4611,24 @@ export function landTypesSet(state: GameState, instance: CardInstance): boolean 
     (effect) => effect.setLandTypes !== undefined && !silenced(state, effect.source)
       && effectApplies(state, effect, instance, creature, line),
   );
+}
+
+/**
+ * Painter's Servant (D1768): the colours a `paintsColour` effect adds to any object, in addition to
+ * the ones it has. Added after layer 5's setting effects whatever their order: a "becomes red" with a
+ * later timestamp should replace the painted colour on that permanent, and here it does not. An
+ * effect whose source has lost its abilities (Humility) adds nothing.
+ */
+function paintedColours(state: GameState, colours: readonly Color[]): Color[] {
+  const added = new Set<Color>();
+  for (const effect of state.effects ?? []) {
+    if (effect.paintsColour === undefined || colours.includes(effect.paintsColour) || added.has(effect.paintsColour)) continue;
+    const source = state.instances[effect.source];
+    if (source === undefined || source.zone !== 'battlefield' || allAbilitiesLost(state, source)) continue;
+    added.add(effect.paintsColour);
+  }
+  if (added.size === 0) return [...colours];
+  return (['W', 'U', 'B', 'R', 'G'] as Color[]).filter((c) => colours.includes(c) || added.has(c));
 }
 
 export function allAbilitiesLost(state: GameState, instance: CardInstance): boolean {

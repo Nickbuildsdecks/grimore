@@ -5382,7 +5382,7 @@ export interface CardScript {
      * protection from it, `color` makes the permanent that colour. A permanent that chose nothing
      * installs nothing for this entry.
      */
-    readonly chosenColor?: 'protection' | 'color';
+    readonly chosenColor?: 'protection' | 'color' | 'everything';
   }[];
   /**
    * **Soulbond** (CR 702.95): pair this creature with another unpaired creature you control as

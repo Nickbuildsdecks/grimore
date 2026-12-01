@@ -3890,6 +3890,8 @@ export interface PumpOptions {
   readonly allCreatureTypes?: boolean;
   /** See `ContinuousEffect.setColors` — layer 5, "becomes red". */
   readonly setColors?: readonly Color[];
+  /** See `ContinuousEffect.paintsColour` (D1768). */
+  readonly paintsColour?: Color;
   /** See `ContinuousEffect.definesSize` — layer 7a, a size that is a count of the board. */
   readonly definesSize?: ContinuousEffect['definesSize'];
   /** See `ContinuousEffect.sizePerCount` — layer 7c, a rate times a live count of the board. */
@@ -4033,6 +4035,7 @@ export function modsFrom(opts: PumpOptions): Omit<ContinuousEffect, 'id' | 'crea
     ...(opts.setLandTypes ? { setLandTypes: opts.setLandTypes } : {}),
     ...(opts.allCreatureTypes ? { allCreatureTypes: true } : {}),
     ...(opts.setColors ? { setColors: opts.setColors } : {}),
+    ...(opts.paintsColour ? { paintsColour: opts.paintsColour } : {}),
     ...(opts.definesSize ? { definesSize: opts.definesSize } : {}),
     ...(opts.sizePerCount ? { sizePerCount: opts.sizePerCount } : {}),
     ...(opts.sizePerOwnCounter ? { sizePerOwnCounter: opts.sizePerOwnCounter } : {}),

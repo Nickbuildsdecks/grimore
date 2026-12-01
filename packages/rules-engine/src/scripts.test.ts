@@ -69686,6 +69686,89 @@ describe('"As ~ enters, choose a number": Sanctum Prelate (D1766)', () => {
   });
 });
 
+describe('Grindstone (D1767) and Painter\'s Servant (D1768)', () => {
+  const ROWS = [
+    { name: 'Test Grindstone', type_line: 'Artifact', oracle_text: '{3}, {T}: Target player mills two cards. If two cards that share a color were milled this way, repeat this process.', mana_cost: '{1}', cmc: 1, colors: [], layout: 'normal' },
+    { name: 'Test Painter', type_line: 'Artifact Creature — Scarecrow', oracle_text: "As Test Painter enters, choose a color.\nAll cards that aren't on the battlefield, spells, and permanents are the chosen color in addition to their other colors.", mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', power: '1', toughness: '3' },
+    { name: 'Test Red', type_line: 'Creature — Goblin', oracle_text: '', mana_cost: '{R}', cmc: 1, colors: ['R'], layout: 'normal', power: '1', toughness: '1' },
+    { name: 'Test Blue', type_line: 'Creature — Merfolk', oracle_text: '', mana_cost: '{U}', cmc: 1, colors: ['U'], layout: 'normal', power: '1', toughness: '1' },
+    { name: 'Test Rock', type_line: 'Artifact', oracle_text: '', mana_cost: '{1}', cmc: 1, colors: [], layout: 'normal' },
+    { name: 'Test Humility', type_line: 'Enchantment', oracle_text: 'All creatures lose all abilities and have base power and toughness 1/1.', mana_cost: '{4}', cmc: 4, colors: ['W'], layout: 'normal' },
+  ];
+  const deck = customDeck({
+    id: 'd1767', name: 'Grind',
+    entries: [{ name: 'Test Grindstone', count: 1 }, { name: 'Test Painter', count: 1 }, { name: 'Test Red', count: 4 }, { name: 'Test Blue', count: 4 }, { name: 'Test Rock', count: 49 }, { name: 'Test Humility', count: 1 }],
+    data: ROWS as never[],
+  });
+  // Seat 1's library topped, in order, with the names given.
+  const table = (top: string[], withPainter: boolean, humbled = false) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1767', 1: 'd1767' }, deckSpecs: { d1767: deck.deck },
+      hands: withPainter ? { 0: ['Test Painter'] } : {}, battlefield: { 0: ['Test Grindstone'], ...(humbled ? { 1: ['Test Humility'] } : {}) }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    const placed = new Set<string>();
+    for (const name of [...top].reverse()) {
+      const card = ids(s, 1, 'library').find((id) => !placed.has(id) && s.cardDefs[s.instances[id]!.defKey]?.name === name)!;
+      placed.add(card);
+      s = apply(s, { type: 'card:move', by: 1, card, toZone: 'library', position: 'top' } as Action);
+    }
+    expect(ids(s, 1, 'library').slice(0, top.length).map((id) => s.cardDefs[s.instances[id]!.defKey]?.name)).toEqual(top);
+    if (withPainter) {
+      s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Painter'), targets: [] } as Action)), 30);
+      s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [], option: 'blue' } as Action), 30);
+    }
+    return { ...s, pools: { ...s.pools, '0': { W: 0, U: 0, B: 0, R: 0, G: 0, C: 3 } } } as GameState;
+  };
+  const grind = (s: GameState) => drain(passBoth(apply(s, {
+    type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Grindstone'), abilityIndex: 0, targets: [{ kind: 'player', seat: 1 }],
+  } as Action)), 30);
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+    expect(compileCard(ROWS[1] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('two reds share a colour, so it goes again; a blue and a colourless card end it', () => {
+    const s = table(['Test Red', 'Test Red', 'Test Blue', 'Test Rock', 'Test Red', 'Test Red'], false);
+    const before = ids(s, 1, 'library').length;
+    const after = grind(s);
+    expect(ids(after, 1, 'library')).toHaveLength(before - 4);
+    expect(namesIn(after, 1, 'graveyard').sort()).toEqual(['Test Blue', 'Test Red', 'Test Red', 'Test Rock']);
+  });
+
+  it('a red and a blue share none: two milled', () => {
+    const s = table(['Test Red', 'Test Blue', 'Test Red', 'Test Red'], false);
+    expect(ids(grind(s), 1, 'library')).toHaveLength(ids(s, 1, 'library').length - 2);
+  });
+
+  it('with Painter\'s Servant on blue, every card shares blue: the whole library goes', () => {
+    const s = table(['Test Red', 'Test Rock', 'Test Red', 'Test Blue'], true);
+    expect(ids(s, 1, 'library').length).toBeGreaterThan(10);
+    expect(ids(grind(s), 1, 'library')).toHaveLength(0);
+  });
+
+  it('Painter\'s colour is on cards in hand, in the library and on the battlefield, and not once it leaves', () => {
+    let s = table([], true);
+    const rock = find(s, 1, 'library', 'Test Rock');
+    const painter = find(s, 0, 'battlefield', 'Test Painter');
+    const grindstone = find(s, 0, 'battlefield', 'Test Grindstone');
+    expect(characteristicsOf(s, s.instances[rock]!).colors).toEqual(['U']);
+    expect(characteristicsOf(s, s.instances[grindstone]!).colors).toEqual(['U']);
+    const red = find(s, 1, 'library', 'Test Red');
+    expect(characteristicsOf(s, s.instances[red]!).colors).toEqual(['U', 'R']);
+    s = apply(s, { type: 'card:move', by: 0, card: painter, toZone: 'graveyard' } as Action);
+    expect(characteristicsOf(s, s.instances[rock]!).colors).toEqual([]);
+  });
+
+  it('under Humility the Painter has no abilities: nothing is painted, and Grindstone stops at a red and a colourless card', () => {
+    const s = table(['Test Red', 'Test Rock', 'Test Red', 'Test Red'], true, true);
+    const rock = find(s, 1, 'library', 'Test Rock');
+    expect(characteristicsOf(s, s.instances[rock]!).colors).toEqual([]);
+    expect(ids(grind(s), 1, 'library')).toHaveLength(ids(s, 1, 'library').length - 2);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

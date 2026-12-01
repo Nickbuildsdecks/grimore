@@ -8179,6 +8179,10 @@ function chosenSelfStaticFromLine(line: string, name: string): Partial<CardScrip
   if (new RegExp(`^${self} is the chosen color$`, 'i').test(text)) {
     return { statics: [{ scope: 'self', effect: {}, chosenColor: 'color' }] };
   }
+  // Painter's Servant (D1768): see `ContinuousEffect.paintsColour`.
+  if (/^all cards that aren't on the battlefield, spells, and permanents are the chosen color in addition to their other colors$/i.test(text)) {
+    return { statics: [{ scope: 'self', effect: {}, chosenColor: 'everything' }] };
+  }
   return null;
 }
 
@@ -39200,6 +39204,39 @@ function approachOfTheSecondSun(clauses: readonly string[], name: string): ReadE
   };
 }
 
+/**
+ * Grindstone (D1767): "Target player mills two cards. If two cards that share a color were milled
+ * this way, repeat this process." Two at a time while the pair milled shares a colour, read off each
+ * card's characteristics in the graveyard, so a Painter's Servant's colour counts (D1768) and the
+ * pair then always shares one. Fewer than two cards milled ends it, as does a pair with no colour in
+ * common; colourless cards share none. An empty library ends it whatever the colours.
+ */
+function grindstone(clauses: readonly string[]): ReadEffect | null {
+  const text = clauses.map((c) => c.trim().replace(/\.$/, '')).join('. ').replace(/\s+/g, ' ');
+  const m = /^(target player|target opponent) mills two cards\. if two cards that share a color were milled this way, repeat this process\.?$/i.exec(text);
+  if (m === null) return null;
+  const spec = targetSpecFrom(m[1]!, false);
+  if (spec === null) return null;
+  return {
+    targets: [spec],
+    effect: (c) => {
+      const seat = firstPlayerTarget(c);
+      if (seat === null) return c.state;
+      let state = c.state;
+      for (;;) {
+        const pair = listAt(state, zoneKey(seat, 'library')).slice(0, 2);
+        state = mill(state, seat, 2);
+        if (pair.length < 2) return state;
+        const [a, b] = pair.map((id) => {
+          const inst = state.instances[id];
+          return inst === undefined ? [] : characteristicsOf(state, inst).colors;
+        });
+        if (!a!.some((colour) => b!.includes(colour))) return state;
+      }
+    },
+  };
+}
+
 /** The most times Ad Nauseam's process is offered again (D1347): a ceiling no real game reaches. */
 const AD_NAUSEAM_ROUNDS = 60;
 
@@ -40497,6 +40534,9 @@ function composeEffectsAsPrinted(
   // Ad Nauseam (D1347): see `revealRepeatedly`.
   const repeated = revealRepeatedly(clauses);
   if (repeated !== null) return repeated;
+  // Grindstone (D1767): see `grindstone`.
+  const ground = grindstone(clauses);
+  if (ground !== null) return ground;
   // Isochron Scepter and Spellbinder (D1341): see `castImprintedCopy`.
   const imprinted = castImprintedCopy(clauses, name);
   if (imprinted !== null) return imprinted;

@@ -8289,6 +8289,8 @@ export function withChosen(entry: StaticEntry, chosen: CardInstance['chosen']): 
       ...rest,
       effect: chosenColor === 'protection'
         ? { ...rest.effect, protectionFrom: [...(rest.effect.protectionFrom ?? []), chosen.color] }
+        // Painter's Servant (D1768): every card, spell and permanent, in addition to its colours.
+        : chosenColor === 'everything' ? { ...rest.effect, paintsColour: chosen.color }
         : { ...rest.effect, setColors: [chosen.color] },
     };
   }
