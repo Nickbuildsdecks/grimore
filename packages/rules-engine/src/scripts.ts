@@ -8207,6 +8207,8 @@ function chosenSelfStaticFromLine(line: string, name: string): Partial<CardScrip
   if (new RegExp(`^${self} is the chosen color$`, 'i').test(text)) {
     return { statics: [{ scope: 'self', effect: {}, chosenColor: 'color' }] };
   }
+  // Omniscience (D1785): see `CardScript.castsFreeFromHand`.
+  if (/^you may cast spells from your hand without paying their mana costs$/i.test(text)) return { castsFreeFromHand: true };
   // Sigarda, Host of Herons (D1782): see `CardScript.sacrificeProtection`.
   if (/^spells and abilities your opponents control can't cause you to sacrifice permanents$/i.test(text)) return { sacrificeProtection: true };
   // Wrenn and Six's emblem (D1781): see `CardScript.grantsRetrace`.
@@ -14228,6 +14230,20 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
     here it resolves on the stack, which changes nothing within a step, since the pool is not
     emptied until the step ends.
   */
+  /*
+    "Each instant and sorcery card in your graveyard gains flashback until end of turn. The flashback
+    cost is equal to its mana cost." (D1783, Past in Flames): D694's mark on each such card in the
+    controller's graveyard as this resolves. A card put there later this turn has none (CR 611.2c).
+  */
+  if (/^each instant and sorcery card in your graveyard gains flashback until end of turn$/i.test(clause.trim().replace(/\.$/, ''))) {
+    return {
+      effect: (c) => listAt(c.state, zoneKey(c.controller, 'graveyard')).reduce((state, id) => {
+        const line = parseTypeLine(state.cardDefs[state.instances[id]?.defKey ?? '']?.typeLine);
+        return hasType(line, 'instant') || hasType(line, 'sorcery')
+          ? withInstance(state, id, { flashbackGrantedTurn: state.turn }) : state;
+      }, c.state),
+    };
+  }
   if (/^double the amount of each type of unspent mana you have$/i.test(clause.trim().replace(/\.$/, ''))) {
     return {
       effect: (c) => {
@@ -35780,7 +35796,8 @@ function readEffectCore(
     permission `allowExtraLand` gives, which Explore's hand-written script has used since D648; one,
     two or three of them.
   */
-  const additional = /^you may play (an|one|two|three) additional lands? this turn$/i.exec(clause.trim());
+  // And "up to three" (D1784, Summer Bloom): the same permission, which a player never has to use.
+  const additional = /^you may play (?:up to )?(an|one|two|three) additional lands? this turn$/i.exec(clause.trim());
   if (additional !== null) {
     const n = countFrom(additional[1]!.toLowerCase() === 'an' ? 'a' : additional[1]!);
     if (n !== null && n > 0) return { effect: (c) => allowExtraLand(c.state, c.controller, n) };

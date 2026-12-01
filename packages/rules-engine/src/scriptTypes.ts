@@ -4688,6 +4688,12 @@ export interface CardScript {
    */
   readonly sacrificeProtection?: true;
   /**
+   * "You may cast spells from your hand without paying their mana costs." (D1785, Omniscience):
+   * every spell in its controller's hand is offered D653's free cast while this permanent stands.
+   * See `castsFreeFromHand` in legalActions.ts.
+   */
+  readonly castsFreeFromHand?: true;
+  /**
    * **Aftermath** (CR 702.127, D1296), on a split card's second half: "Cast this spell only from your
    * graveyard. Then exile it." Never offered from the hand; offered from the graveyard with
    * `aftermath` on the cast, and exiled as it leaves the stack.

@@ -8158,6 +8158,9 @@ describe('deck coverage', () => {
       // D1781: Wrenn and Six's emblem; driven by "Wrenn and Six's emblem: instant and sorcery cards in
       // your graveyard have retrace (D1781)". No pool deck plays one.
       'script grantsRetrace',
+      // D1785: Omniscience; driven by "Omniscience: spells from your hand without paying their mana
+      // costs (D1785)". No pool deck plays one.
+      'script castsFreeFromHand',
       // D863: Archivist of Oghma, Ob Nixilis, Unshackled; driven by "the opponent's Archivist: our
       // search gains them 1 life and a card" and D864's Ob Nixilis test. No pool deck plays one.
       'trigger searches',
@@ -70421,6 +70424,105 @@ describe('Sigarda, Host of Herons: an opponent\'s edicts can\'t make its control
     const s = castAll(table(['Test Pact'], ['Test Bear', 'Test Sigarda'], ['Test Bear']), 'Test Pact');
     expect(creatures(s, 0 as SeatIndex)).toBe(1);
     expect(creatures(s, 1 as SeatIndex)).toBe(0);
+  });
+});
+
+describe('Past in Flames: each instant and sorcery card in your graveyard gains flashback (D1783)', () => {
+  const ROWS = [
+    { name: 'Test Flames', type_line: 'Sorcery', oracle_text: 'Each instant and sorcery card in your graveyard gains flashback until end of turn. The flashback cost is equal to its mana cost.\nFlashback {4}{R}', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal' },
+    { name: 'Test Jab', type_line: 'Instant', oracle_text: 'Test Jab deals 2 damage to any target.', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal' },
+    { name: 'Test Study', type_line: 'Sorcery', oracle_text: 'Draw a card.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' },
+    { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2' },
+  ];
+  const deck = customDeck({ id: 'd1783', name: 'Flames', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Mountain', count: 44 }], data: ROWS as never[] });
+  const flashbackOffered = (s: GameState, id: string) => legalActions(s, 0).plays.some((p) => p.card === id && p.flashback === true);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the instant and sorcery in the graveyard gain flashback, the creature card does not, and one put there afterwards does not', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1783', 1: 'd1783' }, deckSpecs: { d1783: deck.deck }, hands: { 0: ['Test Flames', 'Test Study'] },
+      graveyard: { 0: ['Test Jab', 'Test Study', 'Test Bear'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    const jab = find(s, 0, 'graveyard', 'Test Jab');
+    const study = find(s, 0, 'graveyard', 'Test Study');
+    const bear = find(s, 0, 'graveyard', 'Test Bear');
+    expect(flashbackOffered(s, jab)).toBe(false);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Flames'), targets: [] } as Action)), 30);
+    expect(flashbackOffered(s, jab)).toBe(true);
+    expect(flashbackOffered(s, study)).toBe(true);
+    expect(flashbackOffered(s, bear)).toBe(false);
+    // A sorcery cast from hand now reaches the graveyard after the Flames resolved: no flashback.
+    const late = find(s, 0, 'hand', 'Test Study');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: late, targets: [] } as Action)), 30);
+    expect(s.instances[late]!.zone).toBe('graveyard');
+    expect(flashbackOffered(s, late)).toBe(false);
+    // The Jab cast by flashback deals its 2 and is exiled.
+    const life = s.seats[1]!.life;
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: jab, flashback: true, targets: [{ kind: 'player', seat: 1 }] } as Action)), 30);
+    expect(s.seats[1]!.life).toBe(life - 2);
+    expect(s.instances[jab]!.zone).toBe('exile');
+  });
+});
+
+describe('Summer Bloom: "you may play up to three additional lands this turn" (D1784)', () => {
+  const ROWS = [
+    { name: 'Test Bloom', type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: 'You may play up to three additional lands this turn.' },
+  ];
+  const deck = customDeck({ id: 'd1784', name: 'Bloom', entries: [{ name: 'Test Bloom', count: 4 }, { name: 'Forest', count: 56 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('four lands may be played this turn, and not a fifth', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1784', 1: 'd1784' }, deckSpecs: { d1784: deck.deck },
+      hands: { 0: ['Test Bloom', 'Forest', 'Forest', 'Forest', 'Forest', 'Forest'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bloom') } as Action)), 30);
+    for (let i = 0; i < 4; i++) {
+      const land: Action = { type: 'auto:playLand', by: 0, card: find(s, 0, 'hand', 'Forest') } as Action;
+      expect(refusal(s, land)).toBeNull();
+      s = apply(s, land);
+    }
+    expect(refusal(s, { type: 'auto:playLand', by: 0, card: find(s, 0, 'hand', 'Forest') } as Action)).not.toBeNull();
+  });
+});
+
+describe('Omniscience: spells from your hand without paying their mana costs (D1785)', () => {
+  const ROWS = [
+    { name: 'Test Omniscience', type_line: 'Enchantment', oracle_text: 'You may cast spells from your hand without paying their mana costs.', mana_cost: '{7}{U}{U}{U}', cmc: 10, colors: ['U'], layout: 'normal' },
+    { name: 'Test Giant', type_line: 'Creature — Giant', oracle_text: '', mana_cost: '{5}{G}{G}', cmc: 7, colors: ['G'], layout: 'normal', power: '7', toughness: '7' },
+  ];
+  const deck = customDeck({ id: 'd1785', name: 'Omniscience', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 52 }], data: ROWS as never[] });
+  const table = (omniscient: boolean) => advanceTo(arena({
+    decks: { 0: 'd1785', 1: 'd1785' }, deckSpecs: { d1785: deck.deck }, hands: { 0: ['Test Giant'] },
+    battlefield: { 0: omniscient ? ['Test Omniscience'] : [], 1: ['Test Omniscience'] }, turn: 3, firstSeat: 0,
+  } as never), 'precombat-main');
+  const free = (s: GameState): Action => ({ type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Giant'), commanderFree: true } as Action);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('with its own Omniscience and no lands, the seven-mana creature is offered free and cast', () => {
+    let s = table(true);
+    const giant = find(s, 0, 'hand', 'Test Giant');
+    expect(legalActions(s, 0).plays.some((p) => p.card === giant && p.commanderFree === true)).toBe(true);
+    s = drain(passBoth(apply(s, free(s))), 30);
+    expect(s.instances[giant]!.zone).toBe('battlefield');
+  });
+
+  it('an opponent\'s Omniscience gives nothing: refused', () => {
+    const s = table(false);
+    expect(legalActions(s, 0).plays.some((p) => p.card === find(s, 0, 'hand', 'Test Giant') && p.commanderFree === true)).toBe(false);
+    expect(refusal(s, free(s))).not.toBeNull();
   });
 });
 

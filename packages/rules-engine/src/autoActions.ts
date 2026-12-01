@@ -55,7 +55,7 @@ import { AWAKEN_LAND, FORETELL_COST, MORPH_COST, isChoiceDecision, modeExtraCost
 import { BESTOW_TARGET, checkDivision, hasAnyLegalTargets, legalTargets, targetSeqsFor, withAnnouncedX } from './targeting.js';
 import { markPactsBroken, pactLine, pactsBrokenBy } from './pacts.js';
 import {
-  abilityManaText, abilityProhibition, turnUpCostOf, attackTaxFor, attackTaxCostFor, tapManaAnyExtras, tapManaEchoes, tapManaExtras, tapManaMultiplier, bouncePlan, castProhibition, escapeOf, flashGranted, costChangeFor, crewPlan, delvePlan, harmonizePlan, graveyardCostPlan, controlsACommander, spectacleRefusal, usesLeftThisTurn, pitchOptions, altCostOpen, landCostPlan, flashbackCostOf, hasRetrace, abilityLifeCost, entrySacrificeFits, entrySacrificeSets, graveyardFodder, landDropsFor, landsFromGraveyardFor, landsFromTopFor, spellsFromTopFor, legalActions, manaSources, tapCostPlan, tapToPayPlan,
+  abilityManaText, abilityProhibition, turnUpCostOf, attackTaxFor, attackTaxCostFor, tapManaAnyExtras, tapManaEchoes, tapManaExtras, tapManaMultiplier, bouncePlan, castProhibition, escapeOf, flashGranted, costChangeFor, crewPlan, delvePlan, harmonizePlan, graveyardCostPlan, controlsACommander, castsFreeFromHand, spectacleRefusal, usesLeftThisTurn, pitchOptions, altCostOpen, landCostPlan, flashbackCostOf, hasRetrace, abilityLifeCost, entrySacrificeFits, entrySacrificeSets, graveyardFodder, landDropsFor, landsFromGraveyardFor, landsFromTopFor, spellsFromTopFor, legalActions, manaSources, tapCostPlan, tapToPayPlan,
   aftermathHalf, withCostChange, yardPermission, yardSlotFor, type TapToPayRule,
 } from './legalActions.js';
 import {
@@ -722,14 +722,17 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     if ((evoked ? script?.evoke : dashed ? script?.dash
       : bestowed ? script?.bestow : spectacled ? script?.spectacle
         : overloaded ? script?.overload : pitchCast ? script?.pitch : awakened ? script?.awaken
-          : prototyped ? script?.prototype : impended ? script?.impending : altCast ? script?.altCost : script?.freeWithCommander) === undefined) {
+          : prototyped ? script?.prototype : impended ? script?.impending : altCast ? script?.altCost
+            // Omniscience's free cast (D1785) is the caster's, not the card's.
+            : (script?.freeWithCommander ?? (inst.zone === 'hand' && castsFreeFromHand(state, action.by) ? true : undefined))) === undefined) {
       throw new EngineError('RULE_NOT_APPLICABLE', `${characteristics.name} has no ${word}`);
     }
     // Spectacle, and surge (D928), prowl and freerunning (D935): one flag, four conditions.
     const refusal = spectacled && script?.spectacle !== undefined
       ? spectacleRefusal(state, action.by, state.cardDefs[inst.defKey], script.spectacle) : null;
     if (refusal !== null) throw new EngineError('RULE_NOT_APPLICABLE', refusal);
-    if (commanderFree && !controlsACommander(state, action.by)) {
+    if (commanderFree && !(script?.freeWithCommander === true && controlsACommander(state, action.by))
+      && !(inst.zone === 'hand' && castsFreeFromHand(state, action.by))) {
       throw new EngineError('RULE_NOT_APPLICABLE', 'you do not control a commander');
     }
     if (altCast && script?.altCost !== undefined && !altCostOpen(state, action.by, script.altCost)) {

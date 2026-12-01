@@ -890,6 +890,15 @@ export function controlsACommander(state: GameState, seat: SeatIndex): boolean {
   return listAt(state, zoneKey(seat, 'battlefield')).some((id) => state.instances[id]?.isCommander === true);
 }
 
+/** Whether `seat` controls an Omniscience (D1785): see `CardScript.castsFreeFromHand`. */
+export function castsFreeFromHand(state: GameState, seat: SeatIndex): boolean {
+  return listAt(state, zoneKey(seat, 'battlefield')).some((id) => {
+    const inst = state.instances[id];
+    if (inst === undefined || isFaceDownPermanent(inst) || allAbilitiesLost(state, inst)) return false;
+    return scriptForCard(state.cardDefs[inst.defKey])?.castsFreeFromHand === true;
+  });
+}
+
 /** Every live casting limit on the table (D788), with the permanent and seat it comes from. */
 function castLimitsInPlay(state: GameState): {
   readonly limit: CastLimit; readonly from: SeatIndex; readonly name: string; readonly chosenName?: string; readonly chosenNumber?: number;
@@ -2807,10 +2816,17 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
           (D653): an alternative cost of nothing, offered while one of the caster's commanders —
           or anybody's commander the caster controls — is on the battlefield.
         */
-        ...(script?.freeWithCommander !== true || !controlsACommander(state, seat) ? [] : [{
+        /*
+          And Omniscience's (D1785): the same free cast, for any spell in its controller's hand, on
+          the same flag.
+        */
+        ...((script?.freeWithCommander !== true || !controlsACommander(state, seat))
+          && !(inst.zone === 'hand' && castsFreeFromHand(state, seat)) ? [] : [{
           flag: 'commanderFree' as const,
           cost: '{0}',
-          note: 'commander bonus (free, because you control a commander)',
+          note: script?.freeWithCommander === true && controlsACommander(state, seat)
+            ? 'commander bonus (free, because you control a commander)'
+            : 'free, without paying its mana cost (Omniscience)',
           specs: specsFor(script),
         }]),
         /*
