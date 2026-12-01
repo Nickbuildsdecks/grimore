@@ -1149,6 +1149,19 @@ function enteringLocked(line: string): string[] {
   return read === null ? [line] : [`${read[1]!} enters tapped.`, `${read[1]!} doesn't untap during your untap step.`];
 }
 
+/**
+ * "Can't be the target of spells or abilities your opponents control" is hexproof's own definition
+ * (D1800, CR 702.11a), printed in full on older cards: Canopy Cover's "Enchanted creature can't be
+ * …", and a creature saying it of itself. Read as the keyword, which every rule about hexproof
+ * already asks.
+ */
+function hexproofSpelledOut(line: string, name: string): string {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const read = new RegExp(`^(enchanted creature|equipped creature|${escaped}|this creature) can't be the target of spells or abilities your opponents control\\.?$`, 'i').exec(line.trim());
+  if (read === null) return line;
+  return /^(?:enchanted|equipped) creature$/i.test(read[1]!) ? `${read[1]!} has hexproof.` : 'Hexproof';
+}
+
 /** One face, or a card with only one. */
 function compileSingle(row: CardDataRow): Compilation {
   const printed = printedDef(row);
@@ -1159,7 +1172,7 @@ function compileSingle(row: CardDataRow): Compilation {
   // And a battle where nothing can be one (D1111): see `withoutBattles`.
   // And exploit's two lines read as one (D1462): see `withExploitFolded`. And bargain as a kicker (D1471).
   // And "~ enters tapped and doesn't untap during your untap step" as its two lines (D1586).
-  const bargained = withBargainAsKicker(withExploitFolded(printedRulesLines(row.oracle_text).flatMap(enteringLocked).map((line) => withoutBattles(singularSelf(line, def.name))), def.name), def.name);
+  const bargained = withBargainAsKicker(withExploitFolded(printedRulesLines(row.oracle_text).flatMap(enteringLocked).map((line) => hexproofSpelledOut(withoutBattles(singularSelf(line, def.name)), def.name)), def.name), def.name);
   const lines = bargained.lines;
 
   /*

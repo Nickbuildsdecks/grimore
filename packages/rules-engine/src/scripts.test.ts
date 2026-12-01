@@ -71181,6 +71181,66 @@ describe('Praetor\'s Grasp: exiled face down, for its caster to look at and play
   });
 });
 
+describe('a target player\'s library searched for the battlefield or the graveyard (D1800)', () => {
+  const ROWS = [
+    { name: 'Test Bribery', type_line: 'Sorcery', oracle_text: 'Search target opponent\'s library for a creature card and put that card onto the battlefield under your control. Then that player shuffles.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' },
+    { name: 'Test Finale', type_line: 'Sorcery', oracle_text: 'Search target player\'s library for up to three creature cards and put them into their graveyard. Then that player shuffles.', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' },
+    { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2' },
+  ];
+  const deck = customDeck({ id: 'd1800', name: 'Bribery', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 48 }], data: ROWS as never[] });
+  const cast = (spell: string) => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd1800', 1: 'd1800' }, deckSpecs: { d1800: deck.deck }, hands: { 0: [spell] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    return passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'player', seat: 1 }] } as Action));
+  };
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const row of ROWS.slice(0, 2)) expect(compileCard(row as never), row.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Bribery: their creature card enters under its caster\'s control, still theirs to own', () => {
+    let s = cast('Test Bribery');
+    const pick = s.pendingDecision!.candidates[0]!;
+    expect(s.pendingDecision!.candidates.every((id) => s.instances[id]!.owner === 1 && nameOf(s, id) === 'Test Bear')).toBe(true);
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [pick] } as Action), 20);
+    expect(s.instances[pick]!.zone).toBe('battlefield');
+    expect(s.instances[pick]!.zoneSeat).toBe(0);
+    expect(s.instances[pick]!.owner).toBe(1);
+  });
+
+  it('into their graveyard: up to three of their creature cards', () => {
+    let s = cast('Test Finale');
+    const picks = s.pendingDecision!.candidates.slice(0, 3);
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: picks } as Action), 20);
+    for (const id of picks) expect(s.instances[id]!.zone).toBe('graveyard');
+    expect(ids(s, 1, 'graveyard').filter((id) => picks.includes(id))).toHaveLength(3);
+  });
+});
+
+describe('"can\'t be the target of spells or abilities your opponents control", read as hexproof (D1800)', () => {
+  const ROWS = [
+    { name: 'Test Cover', type_line: 'Enchantment — Aura', oracle_text: 'Enchant creature\nEnchanted creature can\'t be the target of spells or abilities your opponents control.', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal' },
+    { name: 'Test Bolt', type_line: 'Instant', oracle_text: 'Test Bolt deals 3 damage to any target.', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal' },
+    { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2' },
+  ];
+  const deck = customDeck({ id: 'd1800h', name: 'Cover', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+
+  it('reads whole, and the enchanted creature has hexproof: an opponent\'s Bolt is refused, its controller\'s is not', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+    let s = advanceTo(arena({
+      decks: { 0: 'd1800h', 1: 'd1800h' }, deckSpecs: { d1800h: deck.deck }, hands: { 0: ['Test Cover', 'Test Bolt'] },
+      battlefield: { 0: ['Test Bear'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Cover'), targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    expect(characteristicsOf(s, s.instances[bear]!).keywords.has('hexproof')).toBe(true);
+    expect(refusal(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bolt'), targets: [{ kind: 'card', id: bear }] } as Action)).toBeNull();
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

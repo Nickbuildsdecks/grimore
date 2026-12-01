@@ -38513,9 +38513,16 @@ function targetLibrarySearchPrefix(
   clauses: readonly string[],
 ): { readonly read: ReadEffect; readonly rest: readonly string[] } | null {
   if (clauses.length < 2) return null;
-  const searched = /^search target (opponent|player)'s library for (an?|one|two|three|four|five|up to (?:one|two|three|four|five)) (.*?)cards? and exile (?:it|them)( face down)?$/i
+  /*
+    And two other destinations (D1800): "… and put that card onto the battlefield under your control"
+    (Bribery, Acquire, Inevitable Betrayal), and "… and put them into their graveyard" (Life's Finale,
+    Quiet Speculation).
+  */
+  const searched = /^search target (opponent|player)'s library for (an?|one|two|three|four|five|up to (?:one|two|three|four|five)) (.*?)cards? and (?:exile (?:it|them)( face down)?|(put (?:that card|it|them) onto the battlefield under your control)|(put (?:it|them) into (?:their|that player's) graveyard))$/i
     .exec(clauses[0]!.trim().replace(/\.$/, ''));
-  if (searched === null || !/^(?:then )?that player shuffles$/i.test(clauses[1]!.trim().replace(/\.$/, ''))) return null;
+  if (searched === null || !/^(?:then )?(?:that|the) player shuffles$/i.test(clauses[1]!.trim().replace(/\.$/, ''))) return null;
+  const toBattlefield = searched[5] !== undefined;
+  const toGraveyard = searched[6] !== undefined;
   /*
     Praetor's Grasp (D1799): "… and exile it face down. Then that player shuffles. You may look at and
     play that card for as long as it remains exiled." The caster may play it (D1163's 'while-exiled'),
@@ -38539,7 +38546,7 @@ function targetLibrarySearchPrefix(
         who: 'controller',
         fromSeat: 'target-player',
         from: 'library',
-        prompt: `Search their library for up to ${n} ${noun} to exile`,
+        prompt: `Search their library for up to ${n} ${noun} to ${toBattlefield ? 'put onto the battlefield under your control' : toGraveyard ? 'put into their graveyard' : 'exile'}`,
         min: 0,
         max: n,
         filter: (state, id) => {
@@ -38550,6 +38557,8 @@ function targetLibrarySearchPrefix(
       }],
       effect: (c) => {
         const exiled = chosenCards(c).reduce((state, id) => {
+          if (toBattlefield) return putOntoBattlefield(state, id, c.controller);
+          if (toGraveyard) return moveToGraveyard(state, [id]);
           const out = exileCard(state, id);
           return played && out.instances[id]?.zone === 'exile'
             ? withInstance(out, id, { faceDown: true, playFromExile: { by: c.controller, grantedTurn: out.turn, through: 'while-exiled' } })
