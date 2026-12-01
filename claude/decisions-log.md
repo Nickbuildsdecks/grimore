@@ -81976,3 +81976,90 @@ Berserkers and Teeka's Dragon.
 - "each color" not read (2 tests).
 
 Coverage: 19,906 of 31,902 cards (+6 over D1785's 19,900), 44,112 of 59,874 lines (+13).
+
+## D1788 — Lovestruck Beast: "can't attack unless you control a 1/1 creature"
+
+Lovestruck Beast.
+- **"~ can't attack unless you control a 1/1 creature."** This is
+  `CardScript.attacksOnlyIfYouControl {power, toughness}`. `canAttack` asks whether any creature
+  its controller has, the Beast itself included, has exactly that power and toughness. The sizes
+  are read live, so a pumped token no longer counts.
+- **Why an attack restriction, and not a condition on `cantAttack`.** D815's "can't attack unless
+  you control seven or more lands" is a self static with a `while`. But a `while` is asked inside
+  `characteristicsOf`, and a live size read there would re-enter it.
+- Under a Humility the Beast has no abilities and is a 1/1, and attacks. Under an effect that only
+  takes its abilities, the restriction goes with them.
+- It is the only legal card with this wording.
+- The deck-coverage test lists `script attacksOnlyIfYouControl` among the mechanics no pool deck
+  plays.
+
+**Tests.** 5 engine tests:
+- It reads whole.
+- Alone, or beside a 2/2 or a 1/2, it cannot attack.
+- Beside a 1/1 it can.
+- Under a Humility it attacks.
+- With its abilities lost and its 5/5 kept, it attacks.
+
+**Faults injected by hand,** caught and restored:
+- power compared and toughness not (1 test);
+- any creature counted (1 test);
+- ability loss ignored (1 test);
+- the check switched off (1 test).
+Not catchable on this card: the reader swapping the two numbers, since 1/1 reads the same either
+way.
+
+## D1789 — Bloodchief's Thirst: the bot's removal hint on a kicked half
+
+Bloodchief's Thirst.
+- **"Destroy target creature or planeswalker with mana value 2 or less. If this spell was kicked,
+  instead destroy target creature or planeswalker."** D1095 already reads this: the kicked half
+  has a wider target, so it is a mode the kicker picks.
+- It was refused only because both halves carry `removesACreature`, the bot's hint that the card
+  is creature removal, and a mode cannot hold card-level keys. The hint is now left out of each
+  half and carried by the card when either half has it.
+
+Compared before and after on the 176 cards that print "If this spell was kicked" or "can't attack
+unless": 4 gained, none lost.
+- Bloodchief's Thirst.
+- Lovestruck Beast.
+- Fight with Fire: 5 damage to a creature, or kicked, 10 divided among any number of targets.
+- Jilt: kicked, it also deals 2 to another target creature.
+
+The two modes of Fight with Fire and Jilt were checked by hand. Jilt's wording was one of D562's
+pinned "leaves both lines unread" cases, and that case is retired with a note: it is D1095's "also"
+mode.
+
+**Tests.** 2 engine tests:
+- It reads whole, and carries the removal hint.
+- Unkicked, it is offered against the two-drop and not the five-drop. Kicked, it is offered
+  against the five-drop and destroys it.
+
+**Faults injected by hand,** caught and restored:
+- the hint key refused in a mode (2 tests);
+- the hint dropped from the card (1 test).
+
+## D1790 — Creature types only tokens carry
+
+Retrofitter Foundry.
+- **"{1}, {T}, Sacrifice a Servo: …"** was refused because `CREATURE_TYPES` did not know Servo.
+  The list was derived from printed creature type lines (D754 explains how), and a type only
+  tokens carry is on none of them. D754 added Blinkmoth by hand for the same reason.
+- Sixteen more added by hand (CR 205.3m): Germ, Scion, Servo, Reflection, Army, Graveborn,
+  Caribou, Prism, Camarid, Deserter, Pentavite, Tetravite, Triskelavite, Serf, Splinter and
+  Pincher. They were found by checking the token types a card's text names against the list.
+- Left out: words from un-sets and from licensed Universes Beyond sets that only a token text
+  names. The list is 333 names. The vocabulary test pins the count and now also checks there are
+  no duplicates.
+
+Compared before and after on the 204 cards that name one of the sixteen: 3 gained, none lost.
+They are Retrofitter Foundry, Pentavus (Pentavite) and March from the Black Gate (Army).
+
+**Tests.** 2 engine tests:
+- It reads whole, and "Sacrifice a Servo / Germ / Scion / Reflection / Army / Graveborn" each
+  reads.
+- The Foundry makes a Servo, untaps for {3}, and sacrifices the Servo for a flying Thopter.
+
+**Faults injected by hand,** caught and restored: Servo left out (2 tests); Germ left out
+(1 test).
+
+Coverage: 19,914 of 31,902 cards (+8 over D1787's 19,906), 44,123 of 59,874 lines (+11).
