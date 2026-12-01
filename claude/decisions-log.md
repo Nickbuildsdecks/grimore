@@ -82427,3 +82427,31 @@ Compared before and after on the 140 cards that print either wording: 5 gained, 
 - the hexproof rewrite switched off (1 test).
 
 Coverage: 19,955 of 31,902 cards (+5 over D1799's 19,950), 44,185 of 59,874 lines (+5).
+
+## D1801 — "All Mountains are Plains."
+
+Conversion and Glaciers.
+- **"All Mountains are Plains."** This is D1246's Blood Moon change, over a new static scope:
+  every land of one basic land type (`{ landSubtype }` in a script, `lands-of-subtype` on the
+  effect).
+- Setting a basic land type takes away the old land types and the land's other abilities, and gives
+  the new type's mana ability (CR 305.7). So a Mountain Forest becomes only a Plains, as a dual does
+  under Blood Moon.
+- The scope is asked of each land as the effect applies, as the other scopes are.
+- Known gap: no dependency is computed between two land-type setters (CR 613.8). With Blood Moon
+  and Conversion together, the two apply in timestamp order.
+
+Compared before and after on the 14 cards that print "<lands> are …": 2 gained, none lost
+(Conversion, Glaciers).
+
+**Tests.** 3 engine tests:
+- It reads whole.
+- Every Mountain, on either side, a Mountain Forest dual among them, is a Plains and nothing else.
+  An Island is untouched, and without the card a Mountain is a Mountain.
+- A converted Mountain makes white, not red: the pips, and the auto-payer's sources.
+
+**Faults injected by hand,** caught and restored:
+- every land converted (2 tests);
+- the old type set again (2 tests).
+
+Coverage: 19,957 of 31,902 cards (+2 over D1800's 19,955), 44,187 of 59,874 lines (+2).
