@@ -62954,3 +62954,40 @@ D1732 and D1733 in the same build: 27 gained (4 by this decision), none lost.
 - the kind ignored in the payment (2 tests).
 
 Coverage: 19,725 of 31,901 cards (+27 over D1731's 19,698), 43,863 of 59,872 lines (+40).
+
+## D1735 — X by a count on mass pumps, a targeted drain, and an activation discount
+
+Drag to the Bottom, Exotic Disease, Dead of Winter, Olivia's Wrath, Terror Tide, Cloudkill, Battle of
+Wolf 359, Ichor Explosion, Kagemaro, Roilmage's Trick, Rabble-Rouser, Firebird, Qala, Pah-Wraith,
+Embereth Skyblazer, The Destruction of Praxis, Essence Harvest, Essence Pulse, Fell Beast of Mordor,
+Blood-Chin Fanatic, Astute Terraformer, Suus Mahna Practitioner, Warp Speed, Baru, Craterclaw
+Colossus.
+- **A mass pump by a count, in every sign** (D666's `teamX`). It read only "+X/+X". Now it reads
+  "-X/-X", "+X/+0" and "-X/-0" too, when a "where X is" names the count: "All creatures get -X/-X
+  until end of turn, where X is the number of basic land types among lands you control". Without
+  one, "-X/-X" is still Toxic Deluge's X, read by the row below with its bot hints. "Hold this for
+  combat" is set only on a bonus.
+- **A targeted drain by X** ("Target player loses X life and you gain X life, where X is …"), with
+  any `boardCount` measure. Without a "where X is", X is the X the spell was cast with.
+- **"This ability costs {X} less to activate, where X is …"**: D781's `costLess`, one less for each
+  point of the count. "Activate only once each turn." after it goes back with the rest of the line.
+
+Compared before and after on the 1,276 cards that print "where X is", "loses X life" or "get ±X":
+25 gained, none lost.
+
+**Tests.** 5 engine tests:
+- The four fixtures read whole.
+- -X/-X by two Forests: a 2/2 dies and a 3/3 is a 1/1.
+- +X/+0 by three Forests: your 2/2 is a 5/2, and the opponent's creature is untouched.
+- A targeted drain by three Forests: 3 lost and 3 gained.
+- {5} less one per Forest: with two Forests ({3} left) it is not offered; with four it is, and one
+  Forest is tapped.
+
+**Faults injected by hand,** caught and restored:
+- the other signs refused (3 tests);
+- "+0" read as +X (1 test);
+- "-X" read as +X (1 test);
+- the drain losing 1 (1 test);
+- no discount (1 test).
+
+Coverage: 19,749 of 31,901 cards (+24 over D1734's 19,725), 43,889 of 59,872 lines (+26).
