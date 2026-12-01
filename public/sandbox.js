@@ -103,6 +103,24 @@ function parsePT(card) {
   return null;
 }
 
+// ── Deck Quantity Expansion ──────────────────────────────────
+// Deck rows carry a count: presets use `qty`, saved decks (/api/decks/:id/cards) use
+// `quantity`. A library needs one entry per physical card, so "30 Forest" must become 30
+// Forests — mapping rows 1:1 left a 100-card deck with a single basic of each type.
+const MAX_COPIES_PER_ROW = 250;
+function cardRowCount(row) {
+  const n = parseInt(row && (row.quantity ?? row.qty), 10);
+  return Math.min(MAX_COPIES_PER_ROW, Math.max(1, Number.isFinite(n) ? n : 1));
+}
+function expandDeckQuantities(cards) {
+  const out = [];
+  (cards || []).forEach(row => {
+    const n = cardRowCount(row);
+    for (let i = 0; i < n; i++) out.push(Object.assign({}, row));
+  });
+  return out;
+}
+
 // ── Main Arena Engine ────────────────────────────────────────
 const Arena = (() => {
 
@@ -2102,7 +2120,9 @@ const Arena = (() => {
       const tile = document.createElement('div');
       tile.className = 'deck-select-tile' + (deck._isPreset ? ' preset-deck-item' : '');
       const dName = deck.name || deck.deck_name || 'Unnamed Deck';
-      const dCardCount = deck.cards ? deck.cards.length : (deck.card_count || deck.cardCount || '?');
+      const dCardCount = deck.cards
+        ? deck.cards.reduce((sum, row) => sum + cardRowCount(row), 0)
+        : (deck.card_count || deck.cardCount || '?');
       const dFormat = deck.format ? deck.format.toUpperCase() : 'MTG';
 
       const isSelected = target === 'player'
@@ -2188,7 +2208,7 @@ const Arena = (() => {
       }
 
       if (oppCards.length > 0) {
-        state.zones.opponent.library = oppCards.map(c => assignUid(c));
+        state.zones.opponent.library = expandDeckQuantities(oppCards).map(c => assignUid(c));
         // Shuffle AI library
         for (let i = state.zones.opponent.library.length - 1; i > 0; i--) {
           const j = Math.floor(Math.random() * (i + 1));
@@ -2246,7 +2266,7 @@ const Arena = (() => {
       if (splashMsg) splashMsg.textContent = 'Shuffling library...';
 
       // Build library (assign UIDs)
-      state.zones.player.library = cards.map(c => assignUid(c));
+      state.zones.player.library = expandDeckQuantities(cards).map(c => assignUid(c));
       shuffleLibrary();
 
       state.deckId = deck.id || 'deck_' + Date.now();
@@ -2337,8 +2357,15 @@ const Arena = (() => {
       updateZoneCounts();
       playAudioSound('card_draw');
     } else {
-      advise('<strong>AI loses: library empty!</strong>', 'error');
-      playAudioSound('game_over');
+      // CR 704.5b: drawing from an empty library loses the game. This used to log the loss
+      // and return without ending the game, leaving the player stuck on the AI's turn.
+      if (!state.gameOver) {
+        state.gameOver = true;
+        advise('CR 704.5b: AI opponent drew from an empty library. You win!', 'success', '704.5b');
+        toast('Opponent eliminated (empty library)', 'info', '704.5b');
+        playAudioSound('game_over');
+        showGameOver('You win — your opponent drew from an empty library.');
+      }
       return;
     }
     await new Promise(r => setTimeout(r, 600));

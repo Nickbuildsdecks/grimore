@@ -101,8 +101,9 @@ shipped in the deploy zip).
 purchase link has been attributed to `grimore` rather than `xJoE0d`. (`apps/web` and `apps/api`
 both already default to `xJoE0d`, so only the legacy path is affected.)
 
-`ADMIN_GOOGLE_EMAILS` has no effect until `apps/api` is deployed — legacy has its own hard-coded
-list. Setting it now costs nothing and avoids a confusing surprise later (D12).
+`ADMIN_GOOGLE_EMAILS` is read by both legacy (`grimore-app`, via `env_file`) and `apps/api`. Neither
+has a hard-coded fallback any more: with the variable unset, no Google sign-in maps to the admin
+account. Set it before deploying a legacy build that includes this change (D12).
 
 Then recreate the container so the new environment is picked up:
 
