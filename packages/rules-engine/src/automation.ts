@@ -4949,7 +4949,8 @@ function arrivalStatics(state: GameState): GameState {
     if (next.effects.some((effect) => effect.source === id)) continue;
     const script = scriptForCard(next.cardDefs[arrival.defKey]);
     if ((script?.statics ?? []).length === 0) continue;
-    const chooses = script?.entersChoice === 'creature-type' || script?.entersChoice === 'color' || script?.entersChoice === 'card-name';
+    const chooses = script?.entersChoice === 'creature-type' || script?.entersChoice === 'color' || script?.entersChoice === 'card-name'
+      || script?.entersChoice === 'number';
     if (chooses && arrival.chosen === undefined) continue;
     next = applyStatics(next, id, arrival.zoneSeat, script);
   }
@@ -5674,7 +5675,7 @@ function settle(state: GameState, before: GameState): GameState {
         player guide. A cast one already has its answer and keeps it.
       */
       if ((arrivalScript?.entersChoice === 'creature-type' || arrivalScript?.entersChoice === 'color'
-        || arrivalScript?.entersChoice === 'card-name')
+        || arrivalScript?.entersChoice === 'card-name' || arrivalScript?.entersChoice === 'number')
         && next.instances[id]?.chosen === undefined) {
         const spec = arrivalScript.decisions
           ?.flatMap((d) => (typeof d === 'function' ? [] : [d])).find(isChoiceDecision);
@@ -7827,7 +7828,8 @@ function resolveObject(
         permanent's from the moment it arrives, so the statics installed on arrival — which run
         after this — are filled in with it. Nothing installs them here.
       */
-      if (script?.entersChoice === 'creature-type' || script?.entersChoice === 'color' || script?.entersChoice === 'card-name') {
+      if (script?.entersChoice === 'creature-type' || script?.entersChoice === 'color' || script?.entersChoice === 'card-name'
+        || script?.entersChoice === 'number') {
         const answer = chosenOption(ctx);
         const chosen = answer === null ? undefined : chosenRecord(script.entersChoice, answer);
         if (chosen !== undefined) next = withInstance(next, inst.id, { chosen });
@@ -8243,8 +8245,10 @@ function addBestowEffect(
 }
 
 /** A word answer as the record a permanent keeps (D641): a creature type, or a colour word as its letter. */
-function chosenRecord(kind: 'creature-type' | 'color' | 'card-name', word: string): CardInstance['chosen'] {
+function chosenRecord(kind: 'creature-type' | 'color' | 'card-name' | 'number', word: string): CardInstance['chosen'] {
   if (kind === 'creature-type') return { type: word };
+  // A number (D1766), as the digits offered.
+  if (kind === 'number') return /^\d+$/.test(word) ? { number: Number(word) } : undefined;
   // A card name (D1237), as printed.
   if (kind === 'card-name') return { name: word };
   const letter = COLOUR_LETTERS[word.toLowerCase()];

@@ -72,7 +72,7 @@ import type { EffectFn, TokenCopyProfile } from './effects.js';
 */
 import { isManaAbilityLine, keywordWithCost, tapOthersCost } from './fromCardData.js';
 import { manaCountHook } from './manaCountHook.js';
-import { costValue, parseManaCost, reducedCostText, timesCost } from './mana.js';
+import { costValue, MANA_TYPES, parseManaCost, reducedCostText, timesCost } from './mana.js';
 import type { Color, ManaPool, ManaType } from './mana.js';
 import type { BlockerClause, ContinuousEffect, CreatureKindWord, DefenderEvasion, Keyword } from './characteristics.js';
 import type { GameState, SeatIndex } from './types.js';
@@ -8080,8 +8080,49 @@ export function cardNameDecision(nonland: boolean, aim: 'abilities' | 'spells' |
   };
 }
 
+/**
+ * "As ~ enters, choose a number [between A and B]." (D1766): Sanctum Prelate. The numbers offered are
+ * the range printed, or 0 to 16 when none is: every mana value a legal card has (Draco's 16) is in
+ * it. The bot picks the mana value the opponents' cards anyone can see share most (on the
+ * battlefield, in a graveyard, face up in exile; the noncreature ones only for a line that stops
+ * noncreature spells), and 2 when none is seen.
+ */
+export function numberDecision(low: number, high: number, noncreature = false): ChoiceDecisionSpec {
+  const options = Array.from({ length: high - low + 1 }, (_, i) => String(low + i));
+  return {
+    who: 'controller', prompt: high === 16 && low === 0 ? 'Choose a number' : `Choose a number from ${low} to ${high}`,
+    options,
+    best: (state, chooser) => {
+      const tally = new Map<number, number>();
+      for (const seat of state.seats) {
+        if (seat.index === chooser) continue;
+        for (const zone of ['battlefield', 'graveyard', 'exile'] as const) {
+          for (const id of listAt(state, zoneKey(seat.index, zone))) {
+            const inst = state.instances[id];
+            const def = inst === undefined || inst.faceDown === true ? undefined : state.cardDefs[inst.defKey];
+            if (def === undefined) continue;
+            const types = parseTypeLine(def.typeLine);
+            if (hasType(types, 'land') || (noncreature && hasType(types, 'creature'))) continue;
+            const value = def.cmc ?? 0;
+            if (value >= low && value <= high) tally.set(value, (tally.get(value) ?? 0) + 1);
+          }
+        }
+      }
+      let best: [number, number] | undefined;
+      for (const [value, count] of tally) if (best === undefined || count > best[1] || (count === best[1] && value < best[0])) best = [value, count];
+      return String(best?.[0] ?? Math.min(Math.max(2, low), high));
+    },
+  };
+}
+
 function chooseAsEntersFromLine(line: string, name: string): Partial<CardScript> | null {
   const text = plain(line).trim().replace(/\.\s*$/, '');
+  const numbered = new RegExp(`^As (?:${selfRef(name)}|it) ${ENTERS}, choose a number(?: between (\\d+) and (\\d+))?$`, 'i').exec(text);
+  if (numbered !== null) {
+    const low = numbered[1] === undefined ? 0 : Number(numbered[1]);
+    const high = numbered[2] === undefined ? 16 : Number(numbered[2]);
+    return { entersChoice: 'number', decisions: [numberDecision(low, high)] };
+  }
   const namedChoice = new RegExp(`^As (?:${selfRef(name)}|it) ${ENTERS}, (look at an opponent's hand, then )?choose (?:an? (nonland )?|any )card name$`, 'i').exec(text);
   if (namedChoice !== null) {
     return { entersChoice: 'card-name', decisions: [cardNameDecision(namedChoice[2] !== undefined, 'abilities', namedChoice[1] !== undefined)] };
@@ -14140,6 +14181,22 @@ function countScaledEffect(clause: string, name: string): ReadEffect | null {
 }
 
 function untargetedEffect(clause: string, name: string): ReadEffect | null {
+  /*
+    Doubling Cube (D1765): "Double the amount of each type of unspent mana you have." As much of each
+    type as the pool holds is added again, after the ability's own cost has been paid out of it.
+    Restricted and kept mana (D1397, D1034) are not doubled. The rulings make this a mana ability;
+    here it resolves on the stack, which changes nothing within a step, since the pool is not
+    emptied until the step ends.
+  */
+  if (/^double the amount of each type of unspent mana you have$/i.test(clause.trim().replace(/\.$/, ''))) {
+    return {
+      effect: (c) => {
+        const pool = c.state.pools[String(c.controller)];
+        return pool === undefined ? c.state
+          : MANA_TYPES.reduce((state, type) => ((pool[type] ?? 0) > 0 ? addToPool(state, c.controller, type, pool[type]!) : state), c.state);
+      },
+    };
+  }
   /*
     **Transform** (D592): "Transform ~", "transform it" — the card turning itself over (CR
     701.28), through the same `transformPermanent` Delver and Thing in the Ice use. The name is
@@ -45569,6 +45626,8 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
     [/^your opponents can't cast spells from anywhere other than their hands$/i, ['opponents-hand-only']],
     // Meddling Mage, Nevermore (D1238): with the name the permanent chose as it entered.
     [/^spells with the chosen name can't be cast$/i, ['chosen-name']],
+    // Sanctum Prelate (D1766): with the number the permanent chose as it entered.
+    [/^noncreature spells with mana value equal to the chosen number can't be cast$/i, ['chosen-number-noncreature']],
     // Ethersworn Canonist (D1231).
     [/^each player who has cast a nonartifact spell this turn can't cast additional nonartifact spells$/i, ['each-one-nonartifact']],
     // Grafdigger's Cage, Weathered Runestone, Kunoros (D1241).

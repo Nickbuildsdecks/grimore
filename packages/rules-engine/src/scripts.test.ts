@@ -69628,6 +69628,64 @@ describe('Mirror Gallery: "The legend rule doesn\'t apply" (D1764)', () => {
   });
 });
 
+describe('Doubling Cube: "Double the amount of each type of unspent mana you have" (D1765)', () => {
+  const CUBE = { name: 'Test Cube', type_line: 'Artifact', oracle_text: '{3}, {T}: Double the amount of each type of unspent mana you have.', mana_cost: '{2}', cmc: 2, colors: [], layout: 'normal' };
+  const deck = customDeck({ id: 'd1765', name: 'Cube', entries: [{ name: CUBE.name, count: 3 }, { name: 'Plains', count: 30 }, { name: 'Island', count: 27 }], data: [CUBE] as never[] });
+
+  it('reads whole', () => {
+    expect(compileCard(CUBE as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('five white, {3} paid from it: the two left become four; blue left alone becomes double too', () => {
+    const pool = (lands: string[]) => {
+      let s = advanceTo(arena({ decks: { 0: 'd1765', 1: 'd1765' }, deckSpecs: { d1765: deck.deck }, battlefield: { 0: ['Test Cube', ...lands] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+      s = tapAllLands(s, 0);
+      s = apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Cube'), abilityIndex: 0 } as Action);
+      for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = passBoth(s);
+      return s.pools['0'];
+    };
+    const five = pool(['Plains', 'Plains', 'Plains', 'Plains', 'Plains']);
+    expect((five?.W ?? 0) + (five?.U ?? 0)).toBe(4);
+    const mixed = pool(['Plains', 'Plains', 'Plains', 'Island', 'Island']);
+    expect((mixed?.W ?? 0) + (mixed?.U ?? 0)).toBe(4);
+  });
+});
+
+describe('"As ~ enters, choose a number": Sanctum Prelate (D1766)', () => {
+  const ROWS = [
+    { name: 'Test Prelate', type_line: 'Creature — Human Cleric', oracle_text: "As Test Prelate enters, choose a number.\nNoncreature spells with mana value equal to the chosen number can't be cast.", mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: '2', toughness: '2' },
+    { name: 'Test Bolt', type_line: 'Instant', oracle_text: 'Test Bolt deals 1 damage to any target.', mana_cost: '{0}', cmc: 1, colors: ['R'], layout: 'normal' },
+    { name: 'Test Elf', type_line: 'Creature — Elf', oracle_text: '', mana_cost: '{0}', cmc: 1, colors: ['G'], layout: 'normal', power: '1', toughness: '1' },
+    { name: 'Test Zenith', type_line: 'Sorcery', oracle_text: 'Draw two cards.', mana_cost: '{0}', cmc: 5, colors: ['U'], layout: 'normal' },
+  ];
+  const deck = customDeck({ id: 'd1766', name: 'Prelate', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Plains', count: 44 }], data: ROWS as never[] });
+  const table = (theirHand: string[], theirYard: string[] = []) => advanceTo(arena({
+    decks: { 0: 'd1766', 1: 'd1766' }, deckSpecs: { d1766: deck.deck }, hands: { 0: ['Test Prelate'], 1: theirHand },
+    battlefield: { 0: ['Plains'], 1: ['Plains'] }, graveyard: { 1: theirYard }, turn: 3, firstSeat: 0,
+  } as never), 'precombat-main');
+  const castPrelate = (s: GameState) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Prelate'), targets: [] } as Action)), 30);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('with 1 chosen, a noncreature spell of mana value 1 can\'t be cast; a creature of 1 and a sorcery of 5 can', () => {
+    let s = castPrelate(table(['Test Bolt', 'Test Elf', 'Test Zenith']));
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [], option: '1' } as Action), 30);
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Prelate')]!.chosen).toEqual({ number: 1 });
+    const theirs = { ...s, activeSeat: 1 as SeatIndex, priority: 1 as SeatIndex };
+    expect(refusal(theirs, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Bolt'), targets: [{ kind: 'player', seat: 0 }] } as Action)).toMatch(/mana value 1/);
+    expect(refusal(theirs, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Elf'), targets: [] } as Action)).toBeNull();
+    expect(refusal(theirs, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Zenith'), targets: [] } as Action)).toBeNull();
+  });
+
+  it('the bot chooses the mana value the opponent\'s noncreature cards share most', () => {
+    const asked = castPrelate(table([], ['Test Zenith', 'Test Zenith', 'Test Bolt', 'Test Elf', 'Test Elf', 'Test Elf']));
+    expect(botAction(asked, 0 as SeatIndex, {})).toMatchObject({ type: 'auto:decide', option: '5' });
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

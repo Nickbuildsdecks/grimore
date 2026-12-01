@@ -47,7 +47,7 @@ import {
   type CardDataRow, type CardFaceRow, type DerivedKind,
 } from './fromCardData.js';
 import {
-  cardNameDecision, championTriggers, classLevelAbility, embalm, enterChoiceDecision, epithetAliasOf, eternalize, isKeywordDeclaration, levelUpAbility, lineScriptFor, withEpithetAlias, withXPayable,
+  cardNameDecision, championTriggers, classLevelAbility, embalm, enterChoiceDecision, epithetAliasOf, eternalize, isKeywordDeclaration, levelUpAbility, lineScriptFor, numberDecision, withEpithetAlias, withXPayable,
   manaSpentScryTrigger, modalTriggerFor, modalAbilityFor, dieTableFor, spellScriptFor, stationAbility, wholeCardShapeFor, type ChoiceAim,
   attachmentRider,
 } from './scripts.js';
@@ -1740,6 +1740,11 @@ function compileSingle(row: CardDataRow): Compilation {
   if (built['entersChoice'] === 'card-name' && ((built['castLimits'] ?? []) as readonly string[]).includes('chosen-name')) {
     const nonland = JSON.stringify(row.oracle_text ?? '').toLowerCase().includes('choose a nonland card name');
     built['decisions'] = [cardNameDecision(nonland, 'spells')];
+  }
+  // A number chosen to stop noncreature spells (D1766): the bot counts the opponents' noncreature cards.
+  if (built['entersChoice'] === 'number' && ((built['castLimits'] ?? []) as readonly string[]).includes('chosen-number-noncreature')) {
+    const range = /choose a number between (\d+) and (\d+)/i.exec(String(row.oracle_text ?? ''));
+    built['decisions'] = [numberDecision(range === null ? 0 : Number(range[1]), range === null ? 16 : Number(range[2]), true)];
   }
   if (built['entersChoice'] === 'creature-type' || built['entersChoice'] === 'color') {
     built['decisions'] = [enterChoiceDecision(

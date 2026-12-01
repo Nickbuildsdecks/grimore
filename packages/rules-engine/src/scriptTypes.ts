@@ -3602,6 +3602,8 @@ export type CastLimit =
   | 'each-one-nonartifact'
   /** "Spells with the chosen name can't be cast" (D1238): Meddling Mage, Nevermore, Voidstone Gargoyle. */
   | 'chosen-name'
+  /** "Noncreature spells with mana value equal to the chosen number can't be cast" (D1766): Sanctum Prelate. */
+  | 'chosen-number-noncreature'
   /** "Players can't cast spells from graveyards [or libraries]" (D1241): Grafdigger's Cage, Kunoros. */
   | 'no-graveyard-casts' | 'no-library-casts';
 
@@ -4291,7 +4293,7 @@ export interface CardScript {
    * answer being "Chapter I" to its last. It starts with that many lore counters, and only that
    * chapter triggers; the ones before it are skipped.
    */
-  readonly entersChoice?: 'riot' | 'unleash' | 'creature-type' | 'color' | 'card-name' | 'tribute' | 'read-ahead';
+  readonly entersChoice?: 'riot' | 'unleash' | 'creature-type' | 'color' | 'card-name' | 'number' | 'tribute' | 'read-ahead';
   /**
    * Tribute N (D1374, CR 702.104a): "As this creature enters, an opponent of your choice may put N
    * +1/+1 counters on it." The number, with `entersChoice: 'tribute'` and the opponent's yes-or-no
