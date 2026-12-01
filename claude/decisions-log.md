@@ -81186,3 +81186,79 @@ Compared before and after on the 7,946 cards that print "if": 6 gained, none los
 And D685's Fabled Passage test, unchanged, holds the one-action limit.
 
 Coverage: 19,866 of 31,902 cards (+6 over D1759's 19,860), 44,045 of 59,874 lines (+6).
+
+## D1761 — "Up to two target creatures each get +1/+0 … and can't be blocked this turn"
+
+Sea Hag.
+- D1214 reads "~ gets +N/+N until end of turn and can't be blocked this turn" as two sentences: the
+  pump, then "That creature can't be blocked this turn". With several targets ("… each get …"), the
+  second sentence is "Those creatures can't be blocked this turn", so every target gets both. The
+  plural form must be aimed: without a target it is left unread.
+
+Compared before and after on the 213 cards that print "can't be blocked this turn": 1 gained, none
+lost.
+
+**Tests.** 2 engine tests:
+- It reads whole.
+- Both targets are +1/+0 and unblockable; a third creature beside them is not.
+
+**Faults injected by hand,** caught and restored:
+- the second sentence about one creature only, which leaves the line unread (2 tests);
+- the plural form left out (2 tests).
+
+## D1762 — Humility: a new body on every creature in a static's scope
+
+Humility, Harmonious Archon.
+- **"All creatures lose all abilities and have base power and toughness 1/1."** The team statics
+  read their predicate through `thresholdPredicate`, which has no "loses all abilities" and no base
+  power and toughness. They now fall back to D1066's `newBodyFrom`, which reads those predicates for
+  a target already. "Lose" is made singular as "get" and "have" are.
+- The layers do the rest, as they do for a target's new body:
+  - abilities are removed in layer 6;
+  - the base is set in layer 7b;
+  - an anthem still applies after it in layer 7c, and counters in 7d (CR 613.4).
+- Humility with Opalescence (each makes the other matter in layer order) is not tested here.
+
+Compared before and after on the 237 cards that print "lose all abilities" or "base power and
+toughness": 2 gained, none lost.
+
+**Tests.** 3 engine tests:
+- It reads whole.
+- An opponent's 3/3 flier is a 1/1 with no flying while Humility is out, and a 3/3 flier without it.
+- With an anthem on its side it is 2/2. With two +1/+1 counters it is 3/3. It has no flying in
+  either case.
+
+**Faults injected by hand,** caught and restored:
+- the new-body predicates left out (3 tests);
+- "lose" left plural (3 tests).
+
+## D1763 — Ensnaring Bridge, and creatures by power on everyone's statics
+
+Ensnaring Bridge, Marble Titan, Meekstone.
+- **Two power filters** for a static (`onlyPowerAtLeast`, `onlyPowerAboveHand`):
+  - "Creatures with power 3 or greater";
+  - Ensnaring Bridge's "Creatures with power greater than the number of cards in your hand". The
+    hand is the static's controller's, counted when the static is asked about.
+- Each creature's power is read live, through the same guard D1126 uses for a keyword: the
+  creature's characteristics are worked out with this static left out. Every static these subjects
+  carry is a ban, a lock or a requirement, none of which changes power, so leaving it out changes
+  nothing.
+- The subjects are `everyonesKind`'s, so the combat bans (D1608), the untap locks ("don't untap
+  during their controllers' untap steps", Marble Titan, Meekstone) and the attack requirements all
+  take them.
+
+Compared before and after on the 19 cards whose lines start "Creatures with power": 3 gained, none
+lost.
+
+**Tests.** 3 engine tests:
+- Both fixtures read whole.
+- Ensnaring Bridge with two cards in its controller's hand: an opponent's 3/3 cannot attack and a
+  2/2 can. With three cards in hand, both can.
+- "Power 3 or greater": the 3/3 cannot attack, the 2/2 can.
+
+**Faults injected by hand,** caught and restored:
+- the hand compared with "less than" instead of "at most" (1 test);
+- the power-at-least check left out (1 test);
+- the hand filter not carried onto the static (1 test).
+
+Coverage: 19,872 of 31,902 cards (+6 over D1760's 19,866), 44,051 of 59,874 lines (+6).
