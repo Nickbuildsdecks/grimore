@@ -44,6 +44,16 @@ export function canAttack(state: GameState, id: string, seat: SeatIndex): Combat
   const { inst, ch } = found;
   if (inst.tapped) return { card: id, reason: `${ch.name} is tapped` };
   if (ch.cantAttack) return { card: id, reason: `${ch.name} can't attack` };
+  // "Can't attack unless you control a 1/1 creature" (D1788): any creature of that live size, itself included.
+  const size = inst.faceDown || allAbilitiesLost(state, inst) ? undefined : scriptOfCard(state.cardDefs[inst.defKey])?.attacksOnlyIfYouControl;
+  if (size !== undefined && !listAt(state, zoneKey(seat, 'battlefield')).some((other) => {
+    const o = state.instances[other];
+    if (o === undefined) return false;
+    const och = characteristicsOf(state, o);
+    return och.isCreature && och.power === size.power && och.toughness === size.toughness;
+  })) {
+    return { card: id, reason: `${ch.name} can't attack unless you control a ${size.power}/${size.toughness} creature` };
+  }
   if (inst.enteredTurn >= state.turn && !ch.keywords.has('haste')) {
     return { card: id, reason: `${ch.name} has summoning sickness` };
   }

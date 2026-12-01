@@ -1241,6 +1241,13 @@ function printedCombatFlags(oracleText: string | null | undefined, name?: string
  * creature card carries: only Blinkmoth Nexus and Inkmoth Nexus give it, in the text of their
  * animation. A derivation from type lines cannot see it, so the creature lands that print it were
  * refused. 317 in all.
+ *
+ * **And sixteen more by hand (D1790)**, the same blind spot: creature types only tokens carry, so no
+ * printed creature card's type line holds them. Germ, Scion, Servo, Reflection, Army, Graveborn,
+ * Caribou, Prism, Camarid, Deserter, Pentavite, Tetravite, Triskelavite, Serf, Splinter and Pincher
+ * (CR 205.3m). Retrofitter Foundry's "Sacrifice a Servo" was refused for want of the first of them
+ * read. Words from un-sets and from licensed Universes Beyond sets that a token text names were
+ * left out. 333 in all.
  */
 export const CREATURE_TYPES: readonly string[] = [
   'Advisor', 'Aetherborn', 'Alien', 'Ally', 'Andorian', 'Angel', 'Antelope', 'Ape', 'Archer', 'Archon',
@@ -1276,6 +1283,9 @@ export const CREATURE_TYPES: readonly string[] = [
   'Vampire', 'Varmint', 'Vedalken', 'Villain', 'Volver', 'Vorta', 'Vulcan', 'Wall', 'Walrus', 'Warlock',
   'Warrior', 'Weasel', 'Weird', 'Werewolf', 'Whale', 'Wizard', 'Wolf', 'Wolverine', 'Wombat', 'Worm',
   'Wraith', 'Wurm', 'Xindi', 'Yeti', 'Zombie', 'Zubera',
+  // D1790: token-only types, which no printed creature card's type line carries.
+  'Germ', 'Scion', 'Servo', 'Reflection', 'Army', 'Graveborn', 'Caribou', 'Prism', 'Camarid', 'Deserter',
+  'Pentavite', 'Tetravite', 'Triskelavite', 'Serf', 'Splinter', 'Pincher',
 ];
 
 const CREATURE_TYPE_SET = new Set(CREATURE_TYPES.map((type) => type.toLowerCase()));

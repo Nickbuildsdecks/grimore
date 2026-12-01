@@ -8161,6 +8161,8 @@ describe('deck coverage', () => {
       // D1785: Omniscience; driven by "Omniscience: spells from your hand without paying their mana
       // costs (D1785)". No pool deck plays one.
       'script castsFreeFromHand',
+      // D1788: Lovestruck Beast; driven by its own D1788 tests. No pool deck plays one.
+      'script attacksOnlyIfYouControl',
       // D863: Archivist of Oghma, Ob Nixilis, Unshackled; driven by "the opponent's Archivist: our
       // search gains them 1 life and a card" and D864's Ob Nixilis test. No pool deck plays one.
       'trigger searches',
@@ -70635,6 +70637,113 @@ describe('keyword lists with a triggered keyword in them, and protection from co
     expect(characteristicsOf(s, s.instances[angel]!).keywords.has('flying')).toBe(true);
     expect(refusal(s, aim(s, 'Test Bolt', angel))).not.toBeNull();
     expect(refusal(s, aim(s, 'Test Spike', angel))).toBeNull();
+  });
+});
+
+describe('Lovestruck Beast: "can\'t attack unless you control a 1/1 creature" (D1788)', () => {
+  const ROWS = [
+    { name: 'Test Beast', type_line: 'Creature — Beast Noble', oracle_text: 'Test Beast can\'t attack unless you control a 1/1 creature.', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '5', toughness: '5' },
+    { name: 'Test Squire', type_line: 'Creature — Human', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: '1', toughness: '1' },
+    { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2' },
+    { name: 'Test Humility', type_line: 'Enchantment', oracle_text: 'All creatures lose all abilities and have base power and toughness 1/1.', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal' },
+    { name: 'Test Ox', type_line: 'Creature — Ox', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: '1', toughness: '2' },
+    { name: 'Test Hush', type_line: 'Enchantment', oracle_text: 'All creatures lose all abilities.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' },
+  ];
+  const deck = customDeck({ id: 'd1788', name: 'Beast', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 44 }], data: ROWS as never[] });
+  // Asked of `canAttack`: with nothing able to attack, the game does not stop at declare-attackers.
+  const attackRefused = (others: string[]) => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd1788', 1: 'd1788' }, deckSpecs: { d1788: deck.deck },
+      battlefield: { 0: ['Test Beast', ...others] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    return canAttack(s, find(s, 0, 'battlefield', 'Test Beast'), 0)?.reason ?? null;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('alone, or beside a 2/2 or a 1/2, it cannot attack', () => {
+    expect(attackRefused([])).toMatch(/1\/1 creature/);
+    expect(attackRefused(['Test Bear'])).toMatch(/1\/1 creature/);
+    expect(attackRefused(['Test Ox'])).toMatch(/1\/1 creature/);
+  });
+
+  it('beside a 1/1 it can', () => {
+    expect(attackRefused(['Test Squire'])).toBeNull();
+  });
+
+  it('under a Humility it is a 1/1 with no abilities, and attacks', () => {
+    expect(attackRefused(['Test Humility'])).toBeNull();
+  });
+
+  it('with its abilities lost and its size kept, the restriction goes with them', () => {
+    expect(attackRefused(['Test Hush'])).toBeNull();
+  });
+});
+
+describe('Bloodchief\'s Thirst: a kicked removal spell with a wider target (D1789)', () => {
+  const THIRST = { name: 'Test Thirst', type_line: 'Sorcery', mana_cost: '{B}', cmc: 1, colors: ['B'], layout: 'normal', oracle_text: 'Kicker {2}{B}\nDestroy target creature or planeswalker with mana value 2 or less. If this spell was kicked, instead destroy target creature or planeswalker.' };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{1}{G}', cmc: 2, colors: ['G'], layout: 'normal', oracle_text: '', power: '2', toughness: '2' };
+  const GIANT = { name: 'Test Giant', type_line: 'Creature — Giant', mana_cost: '{4}{G}', cmc: 5, colors: ['G'], layout: 'normal', oracle_text: '', power: '5', toughness: '5' };
+  const ROWS = [THIRST, BEAR, GIANT];
+  const deck = customDeck({ id: 'd1789', name: 'Thirst', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 48 }], data: ROWS as never[] });
+  const table = (): GameState => advanceTo(arena({
+    decks: { 0: 'd1789', 1: 'd1789' }, deckSpecs: { d1789: deck.deck },
+    hands: { 0: ['Test Thirst'] }, battlefield: { 0: ['Swamp', 'Swamp', 'Swamp', 'Swamp'], 1: ['Test Bear', 'Test Giant'] }, turn: 3, firstSeat: 0,
+  } as never), 'precombat-main');
+  const rows = (s: GameState) => legalActions(s, 0).plays.filter((p) => p.kind === 'cast' && p.card === find(s, 0, 'hand', 'Test Thirst'));
+  const offers = (s: GameState, kicked: boolean, id: string) => rows(s).find((p) => (p.kicked === true) === kicked)!
+    .candidates[0]!.some((t) => t.kind === 'card' && t.id === id);
+
+  it('reads whole, and is a creature removal for the bot', () => {
+    expect(deck.unknown).toEqual([]);
+    const read = compileCard(THIRST as never);
+    expect(read).toMatchObject({ ok: true, unread: [] });
+    expect((read as { script?: { removesACreature?: boolean } }).script?.removesACreature).toBe(true);
+  });
+
+  it('unkicked it reaches the two-drop and not the five-drop; kicked it reaches both, and destroys the five-drop', () => {
+    let s = table();
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    const giant = find(s, 1, 'battlefield', 'Test Giant');
+    expect(offers(s, false, bear)).toBe(true);
+    expect(offers(s, false, giant)).toBe(false);
+    expect(offers(s, true, giant)).toBe(true);
+    const row = rows(s).find((p) => p.kicked === true)!;
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: row.card, kicked: true, modes: row.modes, targets: [{ kind: 'card', id: giant }] } as Action)), 20);
+    expect(s.instances[giant]!.zone).toBe('graveyard');
+    expect(s.instances[bear]!.zone).toBe('battlefield');
+  });
+});
+
+describe('token-only creature types: Retrofitter Foundry\'s "Sacrifice a Servo" (D1790)', () => {
+  const FOUNDRY = { name: 'Test Foundry', type_line: 'Artifact', mana_cost: '{3}', cmc: 3, colors: [], layout: 'normal', oracle_text: '{3}: Untap Test Foundry.\n{2}, {T}: Create a 1/1 colorless Servo artifact creature token.\n{1}, {T}, Sacrifice a Servo: Create a 1/1 colorless Thopter artifact creature token with flying.\n{T}, Sacrifice a Thopter: Create a 4/4 colorless Construct artifact creature token.' };
+  const deck = customDeck({ id: 'd1790', name: 'Foundry', entries: [{ name: 'Test Foundry', count: 4 }, { name: 'Island', count: 56 }], data: [FOUNDRY] as never[] });
+
+  it('reads whole, and knows the token types', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(FOUNDRY as never)).toMatchObject({ ok: true, unread: [] });
+    for (const type of ['Servo', 'Germ', 'Scion', 'Reflection', 'Army', 'Graveborn']) {
+      const row = { ...FOUNDRY, name: 'Test Altar', oracle_text: `Sacrifice a ${type}: Draw a card.` };
+      expect(compileCard(row as never), type).toMatchObject({ ok: true, unread: [] });
+    }
+  });
+
+  it('makes a Servo, untaps, and sacrifices the Servo for a Thopter', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1790', 1: 'd1790' }, deckSpecs: { d1790: deck.deck },
+      battlefield: { 0: ['Test Foundry', 'Island', 'Island', 'Island', 'Island', 'Island', 'Island'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    const foundry = find(s, 0, 'battlefield', 'Test Foundry');
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: foundry, abilityIndex: 1 } as Action)), 20);
+    const servo = find(s, 0, 'battlefield', 'Servo');
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: foundry, abilityIndex: 0 } as Action)), 20);
+    expect(s.instances[foundry]!.tapped).toBe(false);
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: foundry, abilityIndex: 2, sacrifice: servo } as Action)), 20);
+    expect(s.instances[servo]?.zone ?? 'gone').not.toBe('battlefield');
+    expect(namesIn(s, 0, 'battlefield')).toContain('Thopter');
   });
 });
 

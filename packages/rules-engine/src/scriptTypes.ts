@@ -5125,6 +5125,13 @@ export interface CardScript {
    */
   readonly cantAlone?: { readonly attack?: true; readonly block?: true };
   /**
+   * "~ can't attack unless you control a 1/1 creature" (D1788, Lovestruck Beast): asked by
+   * `canAttack` against the live power and toughness of the creatures its controller has, itself
+   * included. A size is a live read, which a static's `while` may not make (`characteristicsOf`
+   * would re-enter), so this is an attack restriction and not a condition on `cantAttack`.
+   */
+  readonly attacksOnlyIfYouControl?: { readonly power: number; readonly toughness: number };
+  /**
    * A replacement on gaining life (D1127, CR 614.1a), while the permanent is on the battlefield:
    * "If you would gain life, you gain twice that much life instead" (Boon Reflection), "… that much
    * life plus 1 instead" (Angel of Vitality), "If an opponent would gain life, that player loses

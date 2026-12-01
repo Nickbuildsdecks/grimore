@@ -12725,9 +12725,10 @@ describe('Changeling: every creature type (D506)', () => {
       The list is 316 names pulled out of the corpus, and the spot-check is what caught the
       derivation being wrong twice (see `CREATURE_TYPES`). These are the eighteen tribes the first
       pass dropped, plus the ten artifact/enchantment/land subtypes it wrongly kept. Blinkmoth
-      (D754) was added by hand: no type line carries it.
+      (D754) was added by hand: no type line carries it. So were sixteen token-only types (D1790).
     */
-    expect(CREATURE_TYPES).toHaveLength(317);
+    expect(CREATURE_TYPES).toHaveLength(333);
+    expect(new Set(CREATURE_TYPES).size).toBe(CREATURE_TYPES.length);
     for (const tribe of ['Goblin', 'Elf', 'Wizard', 'Demon', 'Elemental', 'Soldier', 'Warrior',
       'Merfolk', 'Kithkin', 'Faerie', 'Giant', 'Shaman', 'Shapeshifter', 'Rebel', 'Rogue',
       'Treefolk', 'Eldrazi', 'Lhurgoyf', 'Wall', 'Spirit']) {
@@ -18140,8 +18141,8 @@ describe('a kicked spell with a second clause: also, or instead (D562)', () => {
   });
 
   it.each([
-    ['a kicked half with a target of its own, chosen only when kicked',
-      "Return target creature to its owner's hand. If this spell was kicked, it deals 2 damage to another target creature."],
+    // Retired by D1789: "a kicked half with a target of its own, chosen only when kicked" (Jilt) is
+    // D1095's "also" mode, read now that a half's `removesACreature` hint no longer refuses it.
     ['a kicked half that asks a question',
       'Destroy target tapped creature. If this spell was kicked, scry 2.'],
     ['a referent the base never named',

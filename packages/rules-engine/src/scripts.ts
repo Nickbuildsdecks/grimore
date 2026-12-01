@@ -44428,6 +44428,11 @@ function conditionalStaticFromLine(line: string, name: string): Partial<CardScri
   if (unless !== null) {
     const subject = unless[1]!.toLowerCase();
     const selves = [name.toLowerCase(), name.split(',')[0]!.toLowerCase(), 'this creature'];
+    // "Unless you control a 1/1 creature" (D1788, Lovestruck Beast): `attacksOnlyIfYouControl`.
+    const sized = /^you control an? (\d+)\/(\d+) creature$/i.exec(unless[3]!);
+    if (sized !== null && selves.includes(subject) && unless[2]!.toLowerCase() === 'attack') {
+      return { attacksOnlyIfYouControl: { power: Number(sized[1]), toughness: Number(sized[2]) } };
+    }
     const condition = selves.includes(subject) ? staticCondition(unless[3]!, name) : null;
     if (condition !== null) {
       const verb = unless[2]!.toLowerCase();
@@ -49755,7 +49760,13 @@ function kickerClausePairFor(
     `ModalDef.kickerModes`. Only halves made of what a mode can hold — targets, questions and an
     effect — so nothing either half read is dropped on the way into one.
     */
-  const MODE_KEYS = new Set(['targets', 'decisions', 'beforeDecisions', 'onResolve', 'expiresAtEndOfTurn']);
+  /*
+    `removesACreature` is a hint for the whole card (D1788, Bloodchief's Thirst: "destroy target
+    creature or planeswalker with mana value 2 or less", kicked "destroy target creature or
+    planeswalker"), not part of a mode: left out of each half and carried by the card when either
+    half has it.
+  */
+  const MODE_KEYS = new Set(['targets', 'decisions', 'beforeDecisions', 'onResolve', 'expiresAtEndOfTurn', 'removesACreature']);
   const asMode = (script: Partial<CardScript>, description: string): ModeDef | null => {
     if (!Object.keys(script).every((key) => MODE_KEYS.has(key)) || script.onResolve === undefined) return null;
     return {
@@ -49771,7 +49782,11 @@ function kickerClausePairFor(
     const first = asMode(base.script!, baseText.replace(/\.$/, ''));
     const second = asMode(other, otherText.replace(/\.$/, ''));
     if (first === null || second === null) return null;
-    return { fragment: { kicker, modal: { modes: [first, second], kickerModes: how } }, claimed: [...lines] };
+    const removes = base.script!.removesACreature === true || other.removesACreature === true;
+    return {
+      fragment: { kicker, modal: { modes: [first, second], kickerModes: how }, ...(removes ? { removesACreature: true as const } : {}) },
+      claimed: [...lines],
+    };
   };
 
   if (!instead) {
