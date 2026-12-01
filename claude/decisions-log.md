@@ -81672,3 +81672,42 @@ Compared before and after on the 79 cards that print a library search with "can'
 - its controller's own search stopped too (1 test).
 
 Coverage: 19,889 of 31,902 cards (+1 over D1777's 19,888), 44,078 of 59,874 lines (+1).
+
+## D1779 — Sisay, Weatherlight Captain
+
+Sisay, Weatherlight Captain.
+- **"~ gets +1/+1 for each color among other legendary permanents you control."** This is a new
+  static count, `colours-among`. Each colour is counted once among the controller's permanents,
+  legendary ones only with `legendary`, with the source left out by `other`. It is read off
+  printed colours and printed type lines, as the static counts beside it are. So the count cannot
+  re-enter the layers it feeds, and a colour an effect gives (Painter's Servant, D1768) is not
+  counted.
+- **"{W}{U}{B}{R}{G}: Search your library for a legendary permanent card with mana value less
+  than ~'s power, put that card onto the battlefield, then shuffle."** `libraryFilter` reads "with
+  mana value less than ~'s power" and returns a flag, as it does for X (D686). The search is then
+  built as it is asked, from the source's power at that moment. That power is read live while the
+  source is on the battlefield, and from its last characteristics once it has left (CR 608.2h).
+
+Compared before and after on the 123 cards that print "colors among" or "mana value less than":
+1 gained, none lost.
+
+**A pinned refusal superseded.** D491's compile test held Sisay's search as unread, a bound that
+is a fact about the board. D1779 reads it on purpose, so the row now holds "with mana value less
+than the number of creatures you control", which is still refused, with a note.
+
+**Tests.** 3 engine tests:
+- It reads whole.
+- The pump:
+  - Sisay alone is 2/2, and a green creature that isn't legendary adds nothing;
+  - a white legend makes it 3/3. Its own white is not counted;
+  - a white legend and a blue-black legend make it 5/5.
+- At power 5, the search offers the mana value 4 legend and neither the 6 nor a creature that
+  isn't legendary. The legend chosen enters the battlefield.
+
+**Faults injected by hand,** caught and restored:
+- Sisay counting its own colour (1 test);
+- every permanent counted, legendary or not (1 test);
+- the power bound made "power + 1 or less" (1 test);
+- the printed power read in place of the live one (1 test).
+
+Coverage: 19,890 of 31,902 cards (+1 over D1778's 19,889), 44,082 of 59,874 lines (+4).
