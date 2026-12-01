@@ -70928,6 +70928,50 @@ describe('Infernal Tutor: a card with the same name as one in hand, or any card 
   });
 });
 
+describe('tokens that gain keywords until end of turn: Sokenzan\'s channel (D1795)', () => {
+  const ROWS = [
+    { name: 'Test Sokenzan', type_line: 'Legendary Land', oracle_text: '{T}: Add {R}.\nChannel — {3}{R}, Discard Test Sokenzan: Create two 1/1 colorless Spirit creature tokens. They gain haste until end of turn. This ability costs {1} less to activate for each legendary creature you control.', mana_cost: '', cmc: 0, colors: [], layout: 'normal' },
+    { name: 'Test Rally', type_line: 'Sorcery', oracle_text: 'Create two 1/1 red Goblin creature tokens. They gain menace and haste until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal' },
+    { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2' },
+    { name: 'Test Muster', type_line: 'Sorcery', oracle_text: 'Create a 1/1 white Soldier creature token.', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal' },
+  ];
+  const deck = customDeck({ id: 'd1795', name: 'Sokenzan', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  const table = (hand: string[], field: string[]) => advanceTo(arena({
+    decks: { 0: 'd1795', 1: 'd1795' }, deckSpecs: { d1795: deck.deck }, hands: { 0: hand }, battlefield: { 0: field }, turn: 3, firstSeat: 0,
+  } as never), 'precombat-main');
+  const keywordsOf = (s: GameState, name: string) => ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === name)
+    .map((id) => characteristicsOf(s, s.instances[id]!).keywords);
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const row of ROWS.slice(0, 2)) expect(compileCard(row as never), row.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the two Goblins gain menace and haste; the Bear and the Soldier token already there do not', () => {
+    let s = table(['Test Rally', 'Test Muster'], ['Test Bear']);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Muster'), targets: [] } as Action)), 30);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Rally'), targets: [] } as Action)), 30);
+    expect(keywordsOf(s, 'Soldier')[0]!.has('haste')).toBe(false);
+    const goblins = keywordsOf(s, 'Goblin');
+    expect(goblins).toHaveLength(2);
+    for (const keywords of goblins) {
+      expect(keywords.has('haste')).toBe(true);
+      expect(keywords.has('menace')).toBe(true);
+    }
+    expect(keywordsOf(s, 'Test Bear')[0]!.has('haste')).toBe(false);
+  });
+
+  it('channelled from hand for four, the two Spirits arrive with haste', () => {
+    let s = table(['Test Sokenzan'], ['Mountain', 'Mountain', 'Mountain', 'Mountain']);
+    const land = find(s, 0, 'hand', 'Test Sokenzan');
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: land, abilityIndex: 1 } as Action)), 30);
+    expect(s.instances[land]!.zone).toBe('graveyard');
+    const spirits = keywordsOf(s, 'Spirit');
+    expect(spirits).toHaveLength(2);
+    for (const keywords of spirits) expect(keywords.has('haste')).toBe(true);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

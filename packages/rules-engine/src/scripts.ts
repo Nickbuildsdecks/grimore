@@ -38784,6 +38784,33 @@ function counterExileRider(
  * only for parts it read itself — so a third clause refuses the line rather than dropping a
  * sentence (D487).
  */
+/**
+ * "Create two 1/1 colorless Spirit creature tokens. They gain haste until end of turn." (D1795,
+ * Sokenzan, Crucible of Defiance): keywords for exactly the tokens the first sentence made, until
+ * end of turn. They are the creatures that entered the battlefield as it resolved, whatever a
+ * doubler made of the count. Two clauses only, as for `tokenAbilityRider`.
+ */
+function tokenKeywordRider(clauses: readonly string[], name: string): ReadEffect | null {
+  if (clauses.length !== 2) return null;
+  const last = plain(clauses[1]!).trim().replace(/\.\s*$/, '');
+  const gains = /^(?:it gains|they gain) (.+) until end of turn$/i.exec(last);
+  if (gains === null || !/\bcreature tokens?\b/i.test(clauses[0]!)) return null;
+  const keywords = grantedKeywordList(gains[1]!);
+  if (keywords === null || keywords.length === 0) return null;
+  const made = tokenEffect(clauses[0]!, name);
+  if (made === null || made.targets !== undefined) return null;
+  return {
+    ...made,
+    effect: (c) => {
+      const before = new Set(Object.keys(c.state.instances));
+      const after = made.effect(c);
+      const fresh = Object.keys(after.instances).filter((id) => !before.has(id) && after.instances[id]!.zone === 'battlefield'
+        && after.instances[id]!.isToken === true);
+      return pump(after, fresh, c.source, c.controller, { keywords });
+    },
+  };
+}
+
 function tokenAbilityRider(clauses: readonly string[], name: string): ReadEffect | null {
   if (clauses.length !== 2) return null;
   const last = plain(clauses[1]!).trim().replace(/\.\s*$/, '');
@@ -40587,6 +40614,9 @@ function composeEffectsAsPrinted(
   // The same shape, one sentence over: the ability a token arrives with (D536).
   const granted = tokenAbilityRider(clauses, name);
   if (granted !== null) return granted;
+  // And keywords the tokens gain until end of turn (D1795): see `tokenKeywordRider`.
+  const hasted = tokenKeywordRider(clauses, name);
+  if (hasted !== null) return hasted;
   // And Twincast's two sentences (D755): see `copyTargetSpell`.
   const copied = copyTargetSpell(clauses);
   if (copied !== null) return copied;
