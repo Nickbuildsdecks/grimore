@@ -1955,9 +1955,12 @@ decks they pasted in).
   Scryfall import to have filled that table: until it has, a pasted list outside the starter decks
   is mostly cardboard. The import is one command, below, and running it is Nick's decision.
 
+  On the VM, follow `claude/cutover-runbook.md` Step 4b: it must run **after** migration 0015,
+  which adds the columns the import writes. Locally:
+
   ```bash
   # Download Scryfall's `oracle_cards` bulk file, copy the JSON to the machine, then:
-  SCRYFALL_BULK_FILE=/path/to/oracle-cards.json FORCE_RESEED=1 node -e \
+  SCRYFALL_BULK_FILE=/path/to/oracle-cards.json node -e \
     "require('./scryfallService.js').downloadAndImportScryfallBulk(true).then(()=>process.exit(0))"
   ```
 - **The engine reads cards from their printed text, and asks you what a card asks.** The thirteen

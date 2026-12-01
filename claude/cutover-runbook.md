@@ -136,7 +136,7 @@ ls -lh grimore-*.sql        # confirm it is not zero bytes
 ### Step 3 — run the migrations  `VM`
 
 The one-way door, and the step the staging rehearsal exists to de-risk. Do the rehearsal first;
-migrations 0002–0014 apply on container start.
+migrations 0002–0015 apply on container start.
 
 ```bash
 cd ~/grimore
@@ -144,7 +144,7 @@ docker compose --profile v2 up -d api
 docker logs -f grimore-api            # watch each migration; Ctrl-C when it says "api listening"
 ```
 
-Expect 13 `[migrate] applied ...` lines (0001 is marked applied, not re-run, because the legacy schema is
+Expect 14 `[migrate] applied ...` lines, ending with `0015_scryfall_card_rules_fields` (0001 is marked applied, not re-run, because the legacy schema is
 already there). If any line errors, **stop** and restore from Step 2 rather than retrying.
 
 ### Step 4 — confirm health before any traffic reaches it  `VM`
@@ -161,6 +161,43 @@ Then confirm the legacy app — the one actually serving users — is still fine
 curl -s -o /dev/null -w '%{http_code}\n' https://your-real-origin/api/auth/me      # 200
 curl -s -o /dev/null -w '%{http_code}\n' https://your-real-origin/api/decks/discover  # 200
 ```
+
+### Step 4b — import the card data  `VM`
+
+**After Step 3, never before it.** The import writes `power`, `toughness`, `loyalty`, `layout`,
+`oracle_id` and `produced_mana`, which only exist once migration 0015 has run; before that every row
+fails to write and the import throws. These are the fields the rules engine plays a pasted card from,
+so until this step a pasted decklist outside the thirteen starter decks is mostly cardboard.
+
+The import updates rows in place by Scryfall id (`ON CONFLICT (id) DO UPDATE`) and deletes nothing,
+so it is safe to rerun. `FORCE_RESEED` plays no part in it; the `true` argument is what forces it past
+the "already populated" check. It runs inside the legacy container, which has `POSTGRES_URL` and the code.
+
+Check where the table stands first:
+
+```bash
+docker exec grimore-postgres psql -U grimore_user -d grimore_db \
+  -c "SELECT count(*) AS cards, count(power) AS with_power FROM scryfall_cards"
+```
+
+If the VM can reach api.scryfall.com, let the import download the bulk file itself:
+
+```bash
+docker exec -w /app grimore-app node -e \
+  "require('./scryfallService.js').downloadAndImportScryfallBulk(true).then(()=>process.exit(0),e=>{console.error(e);process.exit(1)})"
+```
+
+If it cannot, download Scryfall's `oracle_cards` bulk file elsewhere, copy it to the VM, then:
+
+```bash
+docker cp oracle-cards.json grimore-app:/tmp/oracle-cards.json
+docker exec -w /app -e SCRYFALL_BULK_FILE=/tmp/oracle-cards.json grimore-app node -e \
+  "require('./scryfallService.js').downloadAndImportScryfallBulk(true).then(()=>process.exit(0),e=>{console.error(e);process.exit(1)})"
+```
+
+Expect a tally naming how many cards were written and how many were filtered (tokens, art series,
+digital-only and the like). Rerun the count above: `with_power` should now be in the thousands. A run
+that writes nothing throws rather than reporting success.
 
 ### Step 5 — check that recovery now works  `VM`
 
