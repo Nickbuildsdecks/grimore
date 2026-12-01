@@ -68799,6 +68799,118 @@ describe('others enter with counters equal to the source\'s size, or of either o
   });
 });
 
+describe('"sacrifice X creatures" as a spell\'s additional cost (D1740)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const COMPETITION = C('Test Competition', 'Sorcery', 'As an additional cost to cast this spell, sacrifice X creatures.\nDestroy X target creatures.');
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const OGRE = C('Test Ogre', 'Creature — Ogre', '', { power: '3', toughness: '3' });
+  const ROWS = [COMPETITION, BEAR, OGRE];
+  const deck = customDeck({ id: 'd1740', name: 'Bargain', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 51 }], data: ROWS as never[] });
+  const table = () => advanceTo(arena({ decks: { 0: 'd1740', 1: 'd1740' }, deckSpecs: { d1740: deck.deck }, hands: { 0: ['Test Competition'] }, battlefield: { 0: ['Test Bear', 'Test Bear'], 1: ['Test Ogre', 'Test Ogre', 'Test Ogre'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const cast = (s: GameState, x: number, sacrifices: readonly string[], targets: readonly string[]) => apply(s, {
+    type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Competition'), x,
+    ...(sacrifices.length === 0 ? {} : { sacrifices }), targets: targets.map((id) => ({ kind: 'card', id })),
+  } as Action);
+
+  it('reads whole, and is offered with X up to the creatures there are', () => {
+    expect(compileCard(COMPETITION as never)).toMatchObject({ ok: true, unread: [] });
+    const s = table();
+    const play = legalActions(s, 0).plays.find((p) => p.kind === 'cast' && p.card === find(s, 0, 'hand', 'Test Competition'));
+    expect([play?.xMax, play?.sacrificeX, play?.sacrificeOptions.length]).toEqual([2, true, 2]);
+  });
+
+  it('X of 2: two Bears sacrificed, two Ogres destroyed', () => {
+    const s = table();
+    const ogres = ids(s, 1, 'battlefield');
+    const after = drain(passBoth(cast(s, 2, ids(s, 0, 'battlefield'), ogres.slice(0, 2))), 20);
+    expect([namesIn(after, 0, 'graveyard').filter((n) => n === 'Test Bear').length, namesIn(after, 1, 'battlefield').length]).toEqual([2, 1]);
+  });
+
+  it('as many sacrificed as X, no more and no fewer', () => {
+    const s = table();
+    const bears = ids(s, 0, 'battlefield');
+    const ogres = ids(s, 1, 'battlefield');
+    expect(() => cast(s, 1, bears, ogres.slice(0, 1))).toThrow(/as many as X/);
+    expect(() => cast(s, 2, bears.slice(0, 1), ogres.slice(0, 2))).toThrow(/as many as X/);
+  });
+
+  it('X of 0 sacrifices nothing and destroys nothing', () => {
+    const s = table();
+    const after = drain(passBoth(cast(s, 0, [], [])), 20);
+    expect([ids(after, 0, 'battlefield').length, ids(after, 1, 'battlefield').length]).toEqual([2, 3]);
+  });
+});
+
+describe('"discard X cards" as a spell\'s additional cost (D1741)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const DREAMS = C('Test Dreams', 'Sorcery', 'As an additional cost to cast this spell, discard X cards.\nTest Dreams deals X damage to each creature and each player.');
+  const SIP = C('Test Sip', 'Instant', 'You gain 1 life.');
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [DREAMS, SIP, BEAR];
+  const deck = customDeck({ id: 'd1741', name: 'Dreams', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 51 }], data: ROWS as never[] });
+  const table = () => advanceTo(arena({ decks: { 0: 'd1741', 1: 'd1741' }, deckSpecs: { d1741: deck.deck }, hands: { 0: ['Test Dreams', 'Test Sip', 'Test Sip', 'Swamp'] }, battlefield: { 1: ['Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const others = (s: GameState) => ids(s, 0, 'hand').filter((id) => id !== find(s, 0, 'hand', 'Test Dreams'));
+  const cast = (s: GameState, x: number, discards: string[], card = 'Test Dreams') => apply(s, {
+    type: 'auto:cast', by: 0, card: find(s, 0, 'hand', card), x, ...(discards.length === 0 ? {} : { discards }),
+  } as Action);
+
+  it('reads whole, and is offered with X up to the other cards in hand', () => {
+    expect(compileCard(DREAMS as never)).toMatchObject({ ok: true, unread: [] });
+    const s = table();
+    const play = legalActions(s, 0).plays.find((p) => p.kind === 'cast' && p.card === find(s, 0, 'hand', 'Test Dreams'));
+    expect([play?.discardX, play?.xMax, [...(play?.discardOptions ?? [])].sort()]).toEqual([true, others(s).length, [...others(s)].sort()]);
+  });
+
+  it('X of 2: two cards discarded, 2 damage to each creature and each player', () => {
+    const s = table();
+    const after = drain(passBoth(cast(s, 2, others(s).slice(0, 2))), 20);
+    expect([s.seats[0]!.life - after.seats[0]!.life, s.seats[1]!.life - after.seats[1]!.life]).toEqual([2, 2]);
+    expect(find(after, 1, 'graveyard', 'Test Bear')).toBeDefined();
+    expect(ids(after, 0, 'hand').length).toBe(others(s).length - 2);
+  });
+
+  it('as many discards as X; a spell without the cost takes none', () => {
+    const s = table();
+    expect(() => cast(s, 2, others(s).slice(0, 1))).toThrow(/as many as X/);
+    expect(() => cast(s, 1, others(s).slice(0, 2))).toThrow(/as many as X/);
+    expect(() => cast(s, 0, others(s).slice(0, 1), 'Test Sip')).toThrow(/several discards/);
+  });
+
+  it('X of 0 discards nothing and deals nothing', () => {
+    const s = table();
+    const after = drain(passBoth(cast(s, 0, [])), 20);
+    expect([after.seats[1]!.life, find(after, 1, 'battlefield', 'Test Bear') !== undefined]).toEqual([s.seats[1]!.life, true]);
+  });
+});
+
+describe('creature types in the plural on group triggers: Allies, Merfolk (D1742)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', ...extra });
+  const SCHOOL = C('Test School', 'Enchantment', 'Whenever one or more Merfolk you control attack, you gain 2 life.');
+  const BAND = C('Test Band', 'Enchantment', 'Whenever one or more Allies you control deal combat damage to a player, you gain 3 life.');
+  const MERFOLK = C('Test Merfolk', 'Creature — Merfolk', '', { power: '1', toughness: '1' });
+  const ALLY = C('Test Ally', 'Creature — Human Ally', '', { power: '1', toughness: '1' });
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '1', toughness: '1' });
+  const ROWS = [SCHOOL, BAND, MERFOLK, ALLY, BEAR];
+  const deck = customDeck({ id: 'd1742', name: 'Plurals', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 45 }], data: ROWS as never[] });
+  const attackWith = (mine: string[], who: string) => {
+    const s = advanceTo(arena({ decks: { 0: 'd1742', 1: 'd1742' }, deckSpecs: { d1742: deck.deck }, battlefield: { 0: mine }, turn: 3, firstSeat: 0 }), 'declare-attackers');
+    const after = advanceTo(drain(passBoth(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: find(s, 0, 'battlefield', who), defender: 1 }] } as Action)), 20), 'end');
+    return after.seats[0]!.life - s.seats[0]!.life;
+  };
+
+  it('reads both whole', () => {
+    for (const r of [SCHOOL, BAND]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a Merfolk attacking gains 2; a Bear does not', () => {
+    expect([attackWith(['Test School', 'Test Merfolk'], 'Test Merfolk'), attackWith(['Test School', 'Test Bear'], 'Test Bear')]).toEqual([2, 0]);
+  });
+
+  it('an Ally connecting gains 3; a Bear does not', () => {
+    expect([attackWith(['Test Band', 'Test Ally'], 'Test Ally'), attackWith(['Test Band', 'Test Bear'], 'Test Bear')]).toEqual([3, 0]);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

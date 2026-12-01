@@ -406,6 +406,22 @@ describe("paying for an ability by sacrificing something", () => {
     expect(arenaReducer(mode, { kind: "confirm" }).action).toEqual({ type: "auto:activate", card: "c1", abilityIndex: 0, sacrifices: ["a"], x: 1 })
   })
 
+  it("collects any number for a spell's \"Discard X cards\", and the confirm casts it with them and X (D1741)", () => {
+    const dreams = play({ name: "Sickening Dreams", targetSpecs: [], candidates: [], discardOptions: ["a", "b", "c"], discardX: true, xMax: 3 })
+    let mode = arenaReducer(IDLE, { kind: "choosePlay", play: dreams }).mode
+    expect(mode.kind === "feeding" ? mode.cost : undefined).toBe("discarded")
+    mode = arenaReducer(mode, { kind: "feed", card: "b" }).mode
+    mode = arenaReducer(mode, { kind: "feed", card: "a" }).mode
+    expect(mode.kind === "feeding" ? mode.fed : undefined).toEqual(["b", "a"])
+    expect(feedWords("discarded", undefined, undefined, undefined, 1, 2, true)).toBe("tap any number of cards in your hand to discard, then confirm (X is 2)")
+    expect(arenaReducer(mode, { kind: "confirm" }).action).toEqual({ type: "auto:cast", card: "c1", x: 2, discards: ["b", "a"] })
+    // With a target, the discards and X ride along to the targeting.
+    const aimed = play({ discardOptions: ["a"], discardX: true, xMax: 1 })
+    const fed = arenaReducer(arenaReducer(IDLE, { kind: "choosePlay", play: aimed }).mode, { kind: "feed", card: "a" }).mode
+    const targeting = arenaReducer(fed, { kind: "confirm" }).mode
+    expect(targeting.kind === "targeting" ? [targeting.discards, targeting.x] : undefined).toEqual([["a"], 1])
+  })
+
   it("collects a counted discard the same way, and sends it as discards (D1330)", () => {
     const steed = outlet({ sacrificeOptions: [], discardOptions: ["a", "b", "c"], discardCount: 2 })
     let mode = arenaReducer(IDLE, { kind: "choosePlay", play: steed }).mode

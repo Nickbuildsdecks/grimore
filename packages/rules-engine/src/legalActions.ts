@@ -400,6 +400,8 @@ export interface LegalPlay {
   readonly discardOptions?: readonly string[];
   /** A counted discard (D1330): this many of `discardOptions`, sent as `discards`. */
   readonly discardCount?: number;
+  /** "Discard X cards" on a spell (D1741): any number of `discardOptions`, sent as `discards`; X is how many. */
+  readonly discardX?: true;
 }
 
 export interface BlockOption {
@@ -2963,7 +2965,9 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
       why(id, `it asks for ${castSacrificeCount} ${sacrificeWords(sacrificeAsked)}s to sacrifice, and you have ${victims.length}`);
       continue;
     }
-    if (sacrificeAsked !== undefined && victims.length === 0) {
+    // X of them (D1740): X of 0 is a legal cast with nothing to sacrifice.
+    const castSacrificeX = sacrificeAsked !== undefined && 'sacrificeX' in sacrificeAsked && sacrificeAsked.sacrificeX === true;
+    if (sacrificeAsked !== undefined && victims.length === 0 && !castSacrificeX) {
       const fodder = sacrificeWords(sacrificeAsked);
       why(id, sacrificeAsked.sacrifice === 'another-creature'
         ? 'it asks for another creature to sacrifice, and you have none'
@@ -2977,6 +2981,8 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
       `discardOptions`, the way an ability's do. A printed life payment needs more life than it
       costs, which is the line every life cost here draws.
     */
+    // "Discard X cards" (D1741): the other cards in hand, any number of them, X of 0 with none.
+    const castDiscardX = script?.additionalCost !== undefined && 'discardX' in script.additionalCost;
     const discardAsked = (script?.additionalCost !== undefined && 'discard' in script.additionalCost)
       // Jump-start's (D908): only when this play is the graveyard casting.
       || (flashback === true && script?.flashback?.discard === true);
@@ -2986,7 +2992,7 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
     const pitches = retrace && yardBy === undefined
       ? listAt(state, zoneKey(seat, 'hand')).filter((card) =>
         hasType(parseTypeLine(state.cardDefs[state.instances[card]?.defKey ?? '']?.typeLine), 'land'))
-      : discardAsked ? discardOptions(state, seat, id) : [];
+      : discardAsked || castDiscardX ? discardOptions(state, seat, id) : [];
     if (retrace && yardBy === undefined && pitches.length === 0) continue;
     if (discardAsked && pitches.length === 0) {
       why(id, 'it asks you to discard a card, and you have no other card in hand');
@@ -2999,6 +3005,8 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
         ? { sacrificeKind: sacrificeAsked.sacrifice } : {}),
       ...(sacrificeAsked === undefined || sacrificeAsked === null ? {} : { sacrificeWords: sacrificeWords(sacrificeAsked) }),
       ...(castSacrificeCount > 1 ? { sacrificeCount: castSacrificeCount } : {}),
+      ...(castSacrificeX ? { sacrificeX: true as const } : {}),
+      ...(castDiscardX ? { discardX: true as const } : {}),
     };
     const pitchOn = {
       ...(pitches.length === 0 ? {} : { discardOptions: pitches }), ...eats,
@@ -3167,6 +3175,10 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
     const xLimit = payable.x
       ? maxAffordableX(poolOf(state, seat), payable, sources)
       : lifeX ? Math.max(0, (state.seats[seat]?.life ?? 1) - 1)
+        // "Sacrifice X creatures" (D1740): as many as there are to give up.
+        : castSacrificeX ? victims.length
+        // "Discard X cards" (D1741): the other cards in hand.
+        : castDiscardX ? pitches.length
         : graveX !== undefined ? listAt(state, zoneKey(seat, 'graveyard')).filter((card) => card !== id
           && graveX.matches(state.cardDefs[state.instances[card]?.defKey ?? '']?.typeLine ?? '')).length
           : null;

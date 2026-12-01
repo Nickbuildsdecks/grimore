@@ -21333,10 +21333,11 @@ function batchedHitTrigger(matched: RegExpExecArray): readonly TriggerDef['on'][
   if (typed !== null) return [{ ...base, ofTypes: [typed[1]!, 'creature'] }];
   const tribe = /^([A-Z][A-Za-z'-]*) creatures$/.exec(what);
   if (tribe !== null) return isCreatureType(tribe[1]!) ? [{ ...base, ofSubtypes: [tribe[1]!] }] : null;
-  const plural = /^([A-Z][A-Za-z'-]*)s$/.exec(what);
-  if (plural === null) return null;
-  const singular = /ve$/.test(plural[1]!) ? `${plural[1]!.slice(0, -2)}f` : plural[1]!;
-  return isCreatureType(singular) ? [{ ...base, ofSubtypes: [singular] }] : null;
+  // A creature type in the plural: "Dragons", "Elves", and (D1742) "Allies" and "Merfolk", whose
+  // plural is the word itself, through the one helper that knows all four spellings.
+  if (!/^[A-Z][A-Za-z'-]*$/.test(what)) return null;
+  const singular = singularCreatureType(what);
+  return singular === null ? null : [{ ...base, ofSubtypes: [singular] }];
 }
 
 function combatSubjectTrigger(matched: RegExpExecArray): readonly TriggerDef['on'][] | null {
@@ -23595,9 +23596,9 @@ const TRIGGER_SHAPES: readonly ({
     prologue: () => /^Whenever (?:one or more (?<tribe>[A-Z][a-z]+) you control attack|you attack with one or more (?<tribe2>[A-Z][a-z]+)), (?<clause>.+)$/,
     from: (m: RegExpExecArray) => {
       const plural = m.groups?.tribe ?? m.groups?.tribe2 ?? '';
-      const single = [plural.replace(/ves$/, 'f'), plural.replace(/ies$/, 'y'), plural.replace(/es$/, ''), plural.replace(/s$/, '')]
-        .find((word) => word !== plural && isCreatureType(word));
-      return single === undefined ? [] : [{ kind: 'attack-declared' as const, by: 'you' as const, withSubtype: single }];
+      // "Merfolk" (D1742) is its own plural, so the word itself is a candidate too.
+      const single = singularCreatureType(plural);
+      return single === null ? null : [{ kind: 'attack-declared' as const, by: 'you' as const, withSubtype: single }];
     },
   },
   /*
@@ -46136,6 +46137,10 @@ function additionalCostFromLine(line: string): Partial<CardScript> | null {
     }
     return { additionalCost: { either } };
   }
+  // "Discard X cards" (D1741): see `additionalCost.discardX`.
+  if (/^discard X cards$/i.test(cost)) return { additionalCost: { discardX: true } };
+  // And X of them (D1740): see `additionalCost.sacrificeX`.
+  if (/^sacrifice X creatures$/i.test(cost)) return { additionalCost: { sacrifice: 'creature', sacrificeX: true } };
   // Counted (D1454): "sacrifice three creatures", Dread Return's flashback.
   const counted = /^sacrifice (two|three|four|five) creatures$/i.exec(cost);
   if (counted !== null) {

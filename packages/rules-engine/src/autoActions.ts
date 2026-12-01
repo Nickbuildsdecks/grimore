@@ -842,11 +842,25 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
   // An X paid in graveyard cards (D1734): see `additionalCost.exileFromGraveyardX`.
   const graveX = script?.additionalCost !== undefined && 'exileFromGraveyardX' in script.additionalCost
     ? script.additionalCost.exileFromGraveyardX : undefined;
-  const sacrificeCount = sacrificeAsked === undefined ? 1 : sacrificeAsked.sacrificeCount ?? 1;
-  if (action.sacrifices !== undefined && sacrificeCount <= 1) {
+  // "Sacrifice X creatures" (D1740): as many as the X announced, sent in `sacrifices`.
+  const sacrificeX = sacrificeAsked !== undefined && 'sacrificeX' in sacrificeAsked && sacrificeAsked.sacrificeX === true;
+  const sacrificeCount = sacrificeAsked === undefined ? 1 : sacrificeX ? action.x ?? 0 : sacrificeAsked.sacrificeCount ?? 1;
+  if (sacrificeX) {
+    const options = sacrificeOptions(state, action.by, inst.id, sacrificeAsked!);
+    const chosen = action.sacrifices ?? [];
+    if (chosen.length !== sacrificeCount || new Set(chosen).size !== chosen.length) {
+      throw new EngineError('RULE_NOT_APPLICABLE', `choose ${sacrificeCount} different ${sacrificeWords(sacrificeAsked!)}s to sacrifice for ${characteristics.name}, as many as X`);
+    }
+    if (chosen.some((id) => !options.includes(id))) {
+      throw new EngineError('RULE_NOT_APPLICABLE', `that ${sacrificeWords(sacrificeAsked!)} cannot be sacrificed for this`);
+    }
+    sacrificedMany = chosen;
+  } else if (action.sacrifices !== undefined && sacrificeCount <= 1) {
     throw new EngineError('RULE_NOT_APPLICABLE', `${characteristics.name} does not sacrifice several permanents`);
   }
-  if (sacrificeAsked !== undefined && sacrificeCount > 1) {
+  if (sacrificeX) {
+    // Read above.
+  } else if (sacrificeAsked !== undefined && sacrificeCount > 1) {
     const options = sacrificeOptions(state, action.by, inst.id, sacrificeAsked);
     const fodder = sacrificeWords(sacrificeAsked);
     const chosen = action.sacrifices ?? [];
@@ -910,6 +924,19 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     the hand as this runs and on the stack by the time anything is paid.
   */
   let discardedForCost: string | null = null;
+  // "Discard X cards" (D1741): exactly X different cards of the others in hand, the caster's choice.
+  const discardX = script?.additionalCost !== undefined && 'discardX' in script.additionalCost;
+  let discardedManyForCost: readonly string[] = [];
+  if (discardX) {
+    const options = discardOptions(state, action.by, inst.id);
+    const chosen = action.discards ?? [];
+    if (chosen.length !== (action.x ?? 0) || new Set(chosen).size !== chosen.length || chosen.some((id) => !options.includes(id))) {
+      throw new EngineError('RULE_NOT_APPLICABLE', `choose ${action.x ?? 0} different cards in your hand to discard for ${characteristics.name}, as many as X`);
+    }
+    discardedManyForCost = chosen;
+  } else if (action.discards !== undefined) {
+    throw new EngineError('RULE_NOT_APPLICABLE', `${characteristics.name} does not ask for several discards`);
+  }
   let pitchedForCost: string | null = null;
   if (retrace) {
     // A land card, and only a land card (CR 702.81a) — the offer listed exactly these.
@@ -1085,7 +1112,7 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
   const offerCost = state.pendingOfferedCast?.cost ?? '';
   const payingCost = offered ? (offerCost === '' ? printedCost : parseManaCost(offerCost)) : parseManaCost(costText);
   if (action.x !== undefined) {
-    if (!payingCost.x && !lifeX && graveX === undefined) {
+    if (!payingCost.x && !lifeX && graveX === undefined && !sacrificeX && !discardX) {
       throw new EngineError('RULE_NOT_APPLICABLE', `${characteristics.name} has no X to choose`);
     }
     if (!Number.isInteger(action.x) || action.x < 0) {
@@ -1303,6 +1330,11 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     const card = requireInstance(next, discardedForCost);
     next = relocate(next, card, 'graveyard', card.owner, 'bottom');
   }
+  // And X of them (D1741), each a discard like the one above.
+  for (const id of discardedManyForCost) {
+    const card = requireInstance(next, id);
+    next = relocate(next, card, 'graveyard', card.owner, 'bottom');
+  }
   /*
     And the half of the cost that is paid in cards, exiled now as the rest of the cost is paid.
 
@@ -1436,7 +1468,7 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
   // respond has to know how big the Fireball is, and the stack is where both players read it.
   // `payingCost`, not the printed cost: a foretold Starnheim Unleashed pays {X}{X}{W} and the stack
   // has to say how big it is, which the printed {2}{W}{W} would have hidden (D481).
-  const xText = payingCost.x || lifeX || graveX !== undefined ? ` (X=${action.x ?? 0})` : '';
+  const xText = payingCost.x || lifeX || graveX !== undefined || sacrificeX || discardX ? ` (X=${action.x ?? 0})` : '';
   // And the kicker, for the same reason again: whether it was paid changes what the spell does,
   // and the player deciding whether to respond reads the stack to find out.
   const kickedText = kicked ? ' (kicked)' : '';

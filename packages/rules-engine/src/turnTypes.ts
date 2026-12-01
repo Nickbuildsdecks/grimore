@@ -2227,6 +2227,8 @@ export interface AutoCastAction {
   readonly sacrifices?: readonly string[];
   /** The card discarded for an additional cost, when the spell asks for one (D585). */
   readonly discarded?: string;
+  /** The cards discarded for "discard X cards" (D1741), exactly X of them. */
+  readonly discards?: readonly string[];
   /**
    * Cast it out of exile for its foretell cost (CR 702.143b). Refused on a card that was not
    * foretold, on one foretold by somebody else, and on one foretold this turn.

@@ -161,6 +161,8 @@ export function feedWords(
   pitchWords?: string, count = 1, chosen = 0, anyNumber = false,
 ): string {
   if (cost === "returned") return "tap an unblocked attacker to return to your hand"
+  // "Discard X cards" (D1741): any number, and X is how many.
+  if (cost === "discarded" && anyNumber) return `tap any number of cards in your hand to discard, then confirm (X is ${chosen})`
   // "Sacrifice X artifacts" (D1622): any number, and X is how many.
   if (cost === "sacrifice" && anyNumber) {
     return `tap any number of ${words !== undefined && words !== "" ? words : "creature"}s to sacrifice, then confirm (X is ${chosen})`
@@ -664,7 +666,8 @@ export function arenaReducer(mode: ArenaMode, event: ArenaEvent): ArenaResult {
       */
       const count = mode.cost === "discarded" ? mode.play.discardCount ?? 1 : mode.play.sacrificeCount ?? 1
       // "Sacrifice X artifacts" (D1622): each tap adds or takes back, and the confirm button sends it.
-      if (mode.cost === "sacrifice" && mode.play.sacrificeX === true) {
+      // And "discard X cards" (D1741), the same way.
+      if ((mode.cost === "sacrifice" && mode.play.sacrificeX === true) || (mode.cost === "discarded" && mode.play.discardX === true)) {
         const fed = mode.fed ?? []
         return { mode: { ...mode, fed: fed.includes(event.card) ? fed.filter((id) => id !== event.card) : [...fed, event.card] }, action: null }
       }
@@ -823,6 +826,14 @@ export function arenaReducer(mode: ArenaMode, event: ArenaEvent): ArenaResult {
     }
 
     case "confirm": {
+      // "Discard X cards" (D1741): what was tapped is discarded, and how many is X.
+      if (mode.kind === "feeding" && mode.cost === "discarded" && mode.play.discardX === true) {
+        const fed = mode.fed ?? []
+        if (targetsWanted(mode.play) === 0) {
+          return { mode: IDLE, action: playAction(mode.play, [], undefined, fed.length, undefined, undefined, undefined, fed) }
+        }
+        return { mode: { kind: "targeting", play: mode.play, chosen: [], discards: fed, x: fed.length }, action: null }
+      }
       // "Sacrifice X artifacts" (D1622): what was tapped is the sacrifice, and how many is X.
       if (mode.kind === "feeding" && mode.cost === "sacrifice" && mode.play.sacrificeX === true) {
         const fed = mode.fed ?? []

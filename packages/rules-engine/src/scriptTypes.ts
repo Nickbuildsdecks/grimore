@@ -5202,6 +5202,12 @@ export interface CardScript {
          * Paid with `AutoCastAction.sacrifices`, as an ability's counted sacrifice is (D732).
          */
         readonly sacrificeCount?: number;
+        /**
+         * "Sacrifice X creatures" (D1740): Eliminate the Competition, Immoral Bargain. X is announced
+         * with the cast (`AutoCastAction.x`) and is how many are sent in `AutoCastAction.sacrifices`,
+         * up to the creatures there are; X of 0 sacrifices nothing.
+         */
+        readonly sacrificeX?: true;
       }
     /**
      * "As an additional cost to cast this spell, discard a card" (D585).
@@ -5246,6 +5252,12 @@ export interface CardScript {
      * fixed count's are. X is the spell's X as it resolves.
      */
     | { readonly exileFromGraveyardX: { readonly words: string; readonly matches: (typeLine: string) => boolean } }
+    /**
+     * "Discard X cards" (D1741): the Dreams of Prophecy, Firestorm, Abandon Hope. X is announced with
+     * the cast, and the cards are the caster's choice, sent in `AutoCastAction.discards`: exactly X of
+     * the other cards in hand. X of 0 discards nothing.
+     */
+    | { readonly discardX: true }
     /**
      * A choice of additional costs (D1717, CR 601.2f): "As an additional cost to cast this spell,
      * sacrifice a creature or pay {3}" (Bayou Groff), "discard a card or pay 3 life" (Bitter
