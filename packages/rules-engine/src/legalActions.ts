@@ -14,6 +14,7 @@ import { defKeyFor, isFaceDownPermanent, zoneKey, type CardDef, type CardInstanc
 import { commanderTaxFor, listAt } from './cardActions.js';
 import {
   allAbilitiesLost, graveyardSilenced, landTypesSet, cardHasSubtype, characteristicsOf, commanderIdentity, conditionHolds, grantedAbilitiesOn, hasSubtype, hasType, parseTypeLine, type GrantedTriggerRef, type TypeLine,
+  asSpellBeingCast,
 } from './characteristics.js';
 import { emergeOptions, conspireOptions, casualtyOptions,
   abilityUseKey, atActivationTiming, atSorcerySpeed, bottomOwed, grantedAbilityFor, modeCombinations,
@@ -2150,8 +2151,12 @@ const specsFor = (script: CardScript | undefined): readonly TargetSpec[] =>
 
 function playableTargets(
   state: GameState, specs: readonly TargetSpec[], seat: SeatIndex, source?: string,
+  /** A cast, unless an activation says otherwise: `asSpellBeingCast` (D1787). */
+  spell = true,
 ): { ok: boolean; candidates: Target[][] } {
-  const candidates = specs.map((spec) => legalTargets(state, spec, seat, source));
+  const candidates = spell
+    ? asSpellBeingCast(source, () => specs.map((spec) => legalTargets(state, spec, seat, source)))
+    : specs.map((spec) => legalTargets(state, spec, seat, source));
   /*
     An optional spec is optional down to its minimum (D1115): "one or two target creatures" with no
     creature to target is not castable, and offering it had the bot cast Wind Sail at nothing, which
@@ -3913,7 +3918,7 @@ function activatablePlays(state: GameState, seat: SeatIndex, sources: ManaSource
       }
 
       const specs = ability.targets ?? [];
-      const { ok, candidates } = playableTargets(state, specs, seat, id);
+      const { ok, candidates } = playableTargets(state, specs, seat, id, false);
       if (!ok) continue;
 
       out.push({

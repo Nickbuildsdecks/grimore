@@ -1935,6 +1935,8 @@ function triggerMatches(
       // "from the battlefield" (D569): a card that was milled, discarded or countered did not.
       if ((want.from ?? 'anywhere') === 'battlefield'
         && (event as { cameFrom?: string }).cameFrom !== 'battlefield') return false;
+      // And "from your library" (D1786): a card that was milled.
+      if (want.from === 'library' && (event as { cameFrom?: string }).cameFrom !== 'library') return false;
       // What kind of card, and whose graveyard (D1116).
       const card = event as { subjectSeat?: SeatIndex; subjectTypes?: readonly string[]; subjectSubtypes?: readonly string[] };
       if (want.into === 'yours' && card.subjectSeat !== sourceSeat) return false;
@@ -5554,10 +5556,16 @@ function settle(state: GameState, before: GameState): GameState {
     // battlefield**" (D569). `dead` is exactly that list: a permanent that moved from the
     // battlefield to a graveyard, whatever kind of permanent it was.
     const fromPlay = new Set(dead);
+    const milledFrom = new Set(milledNow);
     for (const id of buried) {
       next = raise(
         next,
-        { kind: 'to-graveyard', ...(fromPlay.has(id) ? { cameFrom: 'battlefield' as const } : {}) },
+        {
+          kind: 'to-graveyard',
+          ...(fromPlay.has(id) ? { cameFrom: 'battlefield' as const }
+            // Milled (D1786): Narcomoeba's "from your library".
+            : milledFrom.has(id) ? { cameFrom: 'library' as const } : {}),
+        },
         next.instances[id]?.zoneSeat, id,
       );
     }

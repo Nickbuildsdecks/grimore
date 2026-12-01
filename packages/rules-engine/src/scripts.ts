@@ -17910,9 +17910,14 @@ function selfEffect(
     return (D1060), scheduled about the card in the graveyard, and it refuses "tapped" because that
     return does not tap.
   */
+  /*
+    Narcomoeba's "you may put it onto the battlefield" (D1786) is the same return. With no "under
+    … control" the card comes in under the player who puts it there (CR 110.2), the trigger's
+    controller, which is what "your control" reads.
+  */
   const backFromTheGrave = new RegExp(
     `^return (?:(${self})|it|that card) to the battlefield( tapped)? under (its owner's|your) control( at the beginning of the next end step)?( as an enchantment)?$`, 'i',
-  ).exec(text);
+  ).exec(text.replace(/^(?:put (it|that card) onto|return (it|that card) to) the battlefield( tapped)?$/i, (_m, a, b, t) => `return ${a ?? b} to the battlefield${t ?? ''} under your control`));
   if (backFromTheGrave !== null && where === 'graveyard'
     && !(backFromTheGrave[2] !== undefined && backFromTheGrave[4] !== undefined)) {
     const named = backFromTheGrave[1];
@@ -22421,6 +22426,11 @@ const TRIGGER_SHAPES: readonly ({
   {
     prologue: (self) => new RegExp(`^When ${self} is put into (?:a|your) graveyard from anywhere, (.+)$`, 'i'),
     on: [{ kind: 'to-graveyard', who: 'self' }],
+  },
+  // Narcomoeba (D1786): only when it was milled.
+  {
+    prologue: (self) => new RegExp(`^When(?:ever)? ${self} is put into your graveyard from your library, (.+)$`, 'i'),
+    on: [{ kind: 'to-graveyard', who: 'self', from: 'library' }],
   },
   /*
     "Whenever a land card is put into your graveyard from anywhere" (D1116): Skola Grovedancer,

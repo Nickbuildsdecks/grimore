@@ -40,7 +40,7 @@
  */
 import type { CardDef, CardFaces } from './cards.js';
 import { costValue, parseManaCost } from './mana.js';
-import { hasType, isCreatureType, isPrintedAbilityLine, parseTypeLine, printedKeywords, LEVEL_BAND_HEADER } from './characteristics.js';
+import { hasType, isCreatureType, isPrintedAbilityLine, parseTypeLine, printedKeywords, LEVEL_BAND_HEADER, LIST_TRIGGER_PART } from './characteristics.js';
 import {
   cardFromData, intrinsicManaAbilities, isManaAbilityLine, manaAbilitiesFromLine, printedBody, printedDef,
   printedLoyalty, printedRulesLines,
@@ -197,16 +197,21 @@ const ACCUMULATING = new Set(['triggers', 'abilities', 'statics', 'costModifiers
  * A keyword list with ward in it, as the ward triggers it needs (D659), or `null` when the line is
  * not one: at least one other part, every other part a printed part, and every ward part read.
  */
-function wardInList(line: string, name: string): Partial<CardScript> | null {
+function wardInList(line: string, name: string): Partial<CardScript> | 'refused' | null {
   const parts = line.replace(/\([^)]*\)/g, '').split(/[,;]\s*/).map((part) => part.trim()).filter(Boolean);
   if (parts.length < 2) return null;
-  const wards = parts.filter((part) => /^ward\b/i.test(part));
+  // D1787: any keyword `LIST_TRIGGER_PART` names, not ward alone. A part that is neither leaves the
+  // line to the readers after this one ("Ward—{2}, Pay 2 life" is one ward with a comma in its
+  // cost), and so does the printed reader, which refuses that part too. But once every other part
+  // is printed, the line is this reader's: `printedParts` reads it without the trigger part, so
+  // falling through would compile it with the trigger missing. A trigger that does not read refuses it.
+  const wards = parts.filter((part) => LIST_TRIGGER_PART.test(part));
   if (wards.length === 0) return null;
-  if (!parts.every((part) => /^ward\b/i.test(part) || isPrintedAbilityLine(part, name))) return null;
+  if (!parts.every((part) => LIST_TRIGGER_PART.test(part) || isPrintedAbilityLine(part, name))) return null;
   const triggers: NonNullable<CardScript['triggers']>[number][] = [];
   for (const part of wards) {
     const read = lineScriptFor(part, name);
-    if (read === null || Object.keys(read).some((key) => key !== 'triggers')) return null;
+    if (read === null || Object.keys(read).some((key) => key !== 'triggers')) return 'refused';
     triggers.push(...(read.triggers ?? []));
   }
   return { triggers };
@@ -1605,6 +1610,7 @@ function compileSingle(row: CardDataRow): Compilation {
       }
     }
     const wardList = wardInList(line, def.name);
+    if (wardList === 'refused') { unread.push({ line, why: 'no-reader' }); continue; }
     if (wardList !== null) {
       if (merge(built, wardList) === 'conflict') { unread.push({ line, why: 'field-conflict' }); continue; }
       compiled.push(line);

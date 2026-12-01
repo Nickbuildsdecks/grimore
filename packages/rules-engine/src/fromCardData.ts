@@ -84,7 +84,7 @@
 import type { CardDef } from './cards.js';
 import {
   characteristicsOf, commanderIdentity, devotionTo, hasSubtype, isCreatureType, parseTypeLine, hasType,
-  printedKeywords, shortName, SELF_TYPE_WORDS,
+  printedKeywords, shortName, SELF_TYPE_WORDS, LIST_TRIGGER_PART,
 } from './characteristics.js';
 import { zoneKey } from './cards.js';
 import type { GameState, SeatIndex } from './types.js';
@@ -1801,7 +1801,9 @@ export function cardFromData(row: CardDataRow): Derivation {
     for (const line of lines) {
       // Not a ward in the list (D659): "Flying, ward {2}" has a trigger in it, which `compileCard`
       // emits; read here as keyword-only it would be a drake with no ward.
-      if (printedKeywords(line).length > 0 && !/(?:^|[,;]\s*)ward\b/i.test(line.replace(/\([^)]*\)/g, ''))) continue;
+      // Nor any other keyword `LIST_TRIGGER_PART` names (D1787): "Trample, haste, annihilator 1".
+      if (printedKeywords(line).length > 0
+        && !line.replace(/\([^)]*\)/g, '').split(/[,;]\s*/).some((part) => LIST_TRIGGER_PART.test(part.trim()))) continue;
       /*
         A mana dork. The ability is read exactly as a land's is — same parser, same cross-check
         below — because a Llanowar Elves and a Hagra Broodpit print the same line, and the engine

@@ -70526,6 +70526,118 @@ describe('Omniscience: spells from your hand without paying their mana costs (D1
   });
 });
 
+describe('Narcomoeba: "when ~ is put into your graveyard from your library" (D1786)', () => {
+  const ROWS = [
+    { name: 'Test Moeba', type_line: 'Creature — Illusion', oracle_text: 'Flying\nWhen Test Moeba is put into your graveyard from your library, you may put it onto the battlefield.', mana_cost: '{1}{U}', cmc: 2, colors: ['U'], layout: 'normal', power: '1', toughness: '1' },
+    { name: 'Test Mill', type_line: 'Sorcery', oracle_text: 'You mill two cards.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' },
+    { name: 'Test Toss', type_line: 'Sorcery', oracle_text: 'Discard a card.', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' },
+    { name: 'Test Jailer', type_line: 'Creature — Zombie Wizard', oracle_text: 'Cards in graveyards lose all abilities.', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', power: '2', toughness: '1' },
+  ];
+  const deck = customDeck({ id: 'd1786', name: 'Moeba', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 44 }], data: ROWS as never[] });
+  const table = (jailer: boolean, hand: string[]) => advanceTo(arena({
+    decks: { 0: 'd1786', 1: 'd1786' }, deckSpecs: { d1786: deck.deck }, hands: { 0: hand },
+    battlefield: { 1: jailer ? ['Test Jailer'] : [] }, turn: 3, firstSeat: 0,
+  } as never), 'precombat-main');
+  const milled = (jailer: boolean) => {
+    let s = table(jailer, ['Test Mill']);
+    const moeba = find(s, 0, 'library', 'Test Moeba');
+    s = apply(s, { type: 'card:move', by: 0, card: moeba, toZone: 'library', position: 'top' } as Action);
+    s = sayEachTime(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Mill'), targets: [] } as Action)), 0, 'Yes');
+    return s.instances[moeba]!.zone;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('milled, it comes onto the battlefield', () => {
+    expect(milled(false)).toBe('battlefield');
+  });
+
+  it('discarded from the hand, it stays in the graveyard', () => {
+    let s = table(false, ['Test Toss', 'Test Moeba']);
+    const moeba = find(s, 0, 'hand', 'Test Moeba');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Toss'), targets: [] } as Action)), 30);
+    if (s.pendingDecision !== null && s.instances[moeba]!.zone === 'hand') s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [moeba] } as Action), 30);
+    expect(s.instances[moeba]!.zone).toBe('graveyard');
+    expect(s.pendingDecision).toBeNull();
+    expect(s.stackOrder).toEqual([]);
+  });
+
+  it('milled under a Yixlid Jailer, it stays in the graveyard', () => {
+    expect(milled(true)).toBe('graveyard');
+  });
+});
+
+describe('keyword lists with a triggered keyword in them, and protection from coloured spells (D1787)', () => {
+  const ROWS = [
+    { name: 'Test Emrakul', type_line: 'Legendary Creature — Eldrazi Titan', oracle_text: 'Flying, protection from spells that are one or more colors, annihilator 6', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', power: '15', toughness: '15' },
+    { name: 'Test Taskmaster', type_line: 'Creature — Eldrazi', oracle_text: 'Trample, haste, annihilator 1', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', power: '5', toughness: '5' },
+    { name: 'Test Angel', type_line: 'Creature — Angel', oracle_text: 'Flying, protection from each color', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '4', toughness: '4' },
+    { name: 'Test Bolt', type_line: 'Instant', oracle_text: 'Test Bolt deals 3 damage to target creature.', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal' },
+    { name: 'Test Spike', type_line: 'Instant', oracle_text: 'Test Spike deals 3 damage to target creature.', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal' },
+    { name: 'Test Pinger', type_line: 'Creature — Human Wizard', oracle_text: '{T}: Test Pinger deals 1 damage to target creature.', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', power: '1', toughness: '1' },
+    { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2' },
+  ];
+  const deck = customDeck({ id: 'd1787', name: 'Lists', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 32 }], data: ROWS as never[] });
+  const table = (mine: string[], theirs: string[], hand: string[] = []) => advanceTo(arena({
+    decks: { 0: 'd1787', 1: 'd1787' }, deckSpecs: { d1787: deck.deck }, hands: { 0: hand },
+    battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0,
+  } as never), 'precombat-main');
+  const aim = (s: GameState, spell: string, at: string) => ({ type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'card', id: at }] } as Action);
+
+  it('all three read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const row of ROWS.slice(0, 3)) expect(compileCard(row as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a coloured spell cannot target the Emrakul; a colourless spell and a coloured creature\'s ability can', () => {
+    let s = table(['Test Pinger'], ['Test Emrakul'], ['Test Bolt', 'Test Spike']);
+    const emrakul = find(s, 1, 'battlefield', 'Test Emrakul');
+    const offered = (spell: string) => legalActions(s, 0).plays.filter((p) => p.card === find(s, 0, 'hand', spell))
+      .some((p) => (p.candidates ?? []).flat().some((t) => t.kind === 'card' && t.id === emrakul));
+    expect(offered('Test Bolt')).toBe(false);
+    expect(offered('Test Spike')).toBe(true);
+    expect(refusal(s, aim(s, 'Test Bolt', emrakul))).not.toBeNull();
+    expect(refusal(s, aim(s, 'Test Spike', emrakul))).toBeNull();
+    s = drain(passBoth(apply(s, aim(s, 'Test Spike', emrakul))), 30);
+    expect(s.instances[emrakul]!.damage).toBe(3);
+    const ping: Action = { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Pinger'), abilityIndex: 0, targets: [{ kind: 'card', id: emrakul }] } as Action;
+    expect(refusal(s, ping)).toBeNull();
+    s = drain(passBoth(apply(s, ping)), 30);
+    expect(s.instances[emrakul]!.damage).toBe(4);
+  });
+
+  it('the Emrakul keeps its flying beside the annihilator', () => {
+    const s = table([], ['Test Emrakul']);
+    expect(characteristicsOf(s, s.instances[find(s, 1, 'battlefield', 'Test Emrakul')]!).keywords.has('flying')).toBe(true);
+  });
+
+  it('"Trample, haste, annihilator 1": the trample and haste stay, and the annihilator triggers', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1787', 1: 'd1787' }, deckSpecs: { d1787: deck.deck },
+      battlefield: { 0: ['Test Taskmaster'], 1: ['Test Bear'] }, turn: 3, firstSeat: 0,
+    } as never), 'declare-attackers');
+    const taskmaster = find(s, 0, 'battlefield', 'Test Taskmaster');
+    const keywords = characteristicsOf(s, s.instances[taskmaster]!).keywords;
+    expect(keywords.has('trample')).toBe(true);
+    expect(keywords.has('haste')).toBe(true);
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    s = drain(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: taskmaster, defender: 1 }] } as Action), 12);
+    if (s.pendingDecision?.seat === 1) s = drain(apply(s, { type: 'auto:decide', by: 1, cards: [bear] } as Action), 12);
+    expect(s.instances[bear]!.zone).toBe('graveyard');
+  });
+
+  it('"Flying, protection from each color": a coloured spell cannot target it, a colourless one can', () => {
+    const s = table([], ['Test Angel'], ['Test Bolt', 'Test Spike']);
+    const angel = find(s, 1, 'battlefield', 'Test Angel');
+    expect(characteristicsOf(s, s.instances[angel]!).keywords.has('flying')).toBe(true);
+    expect(refusal(s, aim(s, 'Test Bolt', angel))).not.toBeNull();
+    expect(refusal(s, aim(s, 'Test Spike', angel))).toBeNull();
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
@@ -82196,7 +82308,8 @@ describe('protection printed on a card, read with no script at all', () => {
       nothing and reported as read.
     */
     expect(printedProtection('Protection from everything')).toEqual([]);
-    expect(printedProtection('Protection from all colors')).toEqual([]);
+    // "All colors" is each of the five (D1787), which the field holds.
+    expect(printedProtection('Protection from all colors')).toEqual(['W', 'U', 'B', 'R', 'G']);
     expect(printedProtection('Protection from creatures')).toEqual([]);
     // Nor is a sentence a printed ability line, which is the half of the whole-line rule that
     // matters: the creature printing this grants protection to something else.

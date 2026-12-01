@@ -1939,7 +1939,8 @@ export type TriggerEvent =
        * nothing, and then D568 made the cleanup step hold priority and a pod looped on it for two
        * thousand moves — discard, return, discard.
        */
-      readonly from?: 'battlefield' | 'anywhere';
+      /** `library` (D1786): Narcomoeba's "is put into your graveyard from your library", milled. */
+      readonly from?: 'battlefield' | 'anywhere' | 'library';
       /**
        * Set by the engine when it raises the event: **which** card arrived in a graveyard, so the
        * ability can say "exile that card" (CR 400.7). Read through `EffectContext.subject`, the
@@ -1948,8 +1949,11 @@ export type TriggerEvent =
       readonly subject?: string;
       /** Set by the engine: whose graveyard it arrived in. `into: 'yours'` reads it (D1116). */
       readonly subjectSeat?: SeatIndex;
-      /** Set by the engine: `battlefield` when the card arrived from there, absent otherwise. */
-      readonly cameFrom?: 'battlefield';
+      /**
+       * Set by the engine: `battlefield` when the card arrived from there, `library` when it was
+       * milled (D1786), absent otherwise.
+       */
+      readonly cameFrom?: 'battlefield' | 'library';
       /**
        * "Whenever a **land** card is put into **your** graveyard from anywhere" (D1116): Skola
        * Grovedancer, Slogurk; "a **Desert** card" (Yuma). The card's printed types, as a card in

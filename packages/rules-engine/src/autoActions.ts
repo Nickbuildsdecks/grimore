@@ -14,6 +14,7 @@ import { manualCards, manualNote } from './coverage.js';
 import { commanderTaxFor, listAt, relocate, requireInstance, withCommanderTaxPaid, withInstance } from './cardActions.js';
 import {
   allAbilitiesLost, characteristicsOf, conditionHolds, graveyardSilenced, grantedAbilitiesOn, grantedTriggersOn, hasSubtype, hasType, parseTypeLine, type GrantedTriggerRef,
+  asSpellBeingCast,
 } from './characteristics.js';
 import { nextTargetQuestion, emergeOptions, conspireOptions, casualtyOptions,
   abilityUseKey, advanceStep, aliveSeats, applyStatics, atActivationTiming, atSorcerySpeed,
@@ -806,7 +807,8 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
   const chosen = awakened ? sent.slice(0, -1) : sent;
   // "X target creatures" (D1566): counted by the X announced with the cast. See `withAnnouncedX`.
   const announced = withAnnouncedX(specs, action.x ?? 0);
-  const check = checkTargets(state, announced, chosen, action.by, inst.id);
+  // Checked as the spell it is becoming (D1787): `asSpellBeingCast`.
+  const check = asSpellBeingCast(inst.id, () => checkTargets(state, announced, chosen, action.by, inst.id));
   if (!check.ok) throw new EngineError('RULE_NOT_APPLICABLE', check.reason ?? 'illegal targets');
 
   /*

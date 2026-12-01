@@ -602,6 +602,8 @@ function printedPart(part: string): PrintedPart | null {
     for (const word of words) {
       const colour = COLOUR_WORDS[word];
       if (colour !== undefined) { colours.push(colour); continue; }
+      // "Protection from each color" in a list (D1787, Iridescent Angel): all five.
+      if (word === 'each color' || word === 'all colors') { colours.push('W', 'U', 'B', 'R', 'G'); continue; }
       // Anything else must be a quality the engine can test (D596), or the line is refused.
       const quality = protectionQuality(word);
       if (quality === null) return null;
@@ -622,6 +624,12 @@ function printedPart(part: string): PrintedPart | null {
  */
 export function protectionQuality(word: string): string | null {
   if (word === 'everything' || word === 'multicolored' || word === 'monocolored') return word;
+  /*
+    Emrakul, the Aeons Torn's "protection from spells that are one or more colors" (D1787): a
+    coloured spell, and only a spell. Its quality is tested against an object on the stack, so a
+    coloured permanent's ability, its block or its Aura is no spell and is not stopped.
+  */
+  if (word === 'spells that are one or more colors' || word === 'colored spells') return 'colored-spell';
   if (word === 'snow') return 'super:snow';
   const CARD_TYPES: Readonly<Record<string, string>> = {
     artifacts: 'artifact', creatures: 'creature', enchantments: 'enchantment', instants: 'instant',
@@ -829,7 +837,7 @@ function printedParts(
       list is read — before this the whole line was refused and the flying went with it.
     */
     const parts = joined.split(/[,;]\s*/).map((part) => part.trim()).filter(Boolean)
-      .filter((part, _i, all) => !(all.length > 1 && /^ward\b/i.test(part)))
+      .filter((part, _i, all) => !(all.length > 1 && LIST_TRIGGER_PART.test(part)))
       .map((part) => printedPart(part));
     if (parts.length === 0 || !parts.every((part) => part !== null)) continue;
     for (const part of parts) found.push(part!);
@@ -1088,6 +1096,16 @@ export function countersByPlayer(state: GameState, amount: number): number {
   }
   return result;
 }
+
+/**
+ * A keyword the compiler reads as a triggered ability, not a printed part, when it stands in a
+ * list (D659's ward, widened by D1787): "Trample, haste, annihilator 1" (Hideous Taskmaster),
+ * "Flying, protection from spells that are one or more colors, annihilator 6" (Emrakul, the Aeons
+ * Torn). `printedParts` leaves such a part out and reads the rest of the list, so the trample and
+ * the haste are kept; `compile.ts` (`triggersInList`) builds the triggers, and refuses the whole
+ * line when one of them does not read, so a part is never dropped silently.
+ */
+export const LIST_TRIGGER_PART = /^(?:ward\b.*|(?:annihilator|rampage|bushido|afflict|soulshift|renown|firebending) \d+|exalted|battle cry|mentor|training|dethrone)$/i;
 
 export function isPrintedAbilityLine(line: string, name?: string): boolean {
   return printedParts(line, name).length > 0;
@@ -4850,6 +4868,25 @@ export function protectedFrom(state: GameState, targetId: string, source: string
  * the same answer. The empty-list check first is what makes the whole rule free for the 152 cards
  * in the pool that have no protection, which is the case that matters.
  */
+/**
+ * The card whose cast is being checked (D1787), for "protection from spells that are one or more
+ * colors". A spell's targets are chosen once the card is on the stack (CR 601.2a, 601.2c), but this
+ * engine checks them, and offers them, while the card is still where it is cast from, and there
+ * nothing tells a spell's source from an ability's: a Sokenzan's channel and a Bolt are both a
+ * coloured card in a hand. `asSpellBeingCast` marks the card for the length of that one check.
+ */
+let spellBeingCast: string | null = null;
+export function asSpellBeingCast<T>(id: string | undefined, read: () => T): T {
+  if (id === undefined) return read();
+  const prior = spellBeingCast;
+  spellBeingCast = id;
+  try {
+    return read();
+  } finally {
+    spellBeingCast = prior;
+  }
+}
+
 export function protectionApplies(
   state: GameState, protection: readonly Color[], source: string | null,
   /** The qualities that are not colours (D596), tested against the source's live characteristics. */
@@ -4864,6 +4901,7 @@ export function protectionApplies(
       if (quality === 'everything') return true;
       if (quality === 'multicolored') return from.colors.length > 1;
       if (quality === 'monocolored') return from.colors.length === 1;
+      if (quality === 'colored-spell') return (inst.zone === 'stack' || source === spellBeingCast) && from.colors.length > 0;
       if (quality.startsWith('type:')) return hasType(from.typeLine, quality.slice(5));
       if (quality.startsWith('subtype:')) return hasSubtype(from.typeLine, quality.slice(8));
       if (quality.startsWith('super:')) {
