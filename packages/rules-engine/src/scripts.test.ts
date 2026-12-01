@@ -69234,6 +69234,83 @@ describe('"Squirrel creatures get +2/+2" without "All", and "get an additional" 
   });
 });
 
+describe('Lieutenant: "as long as you control your commander", one subject or two (D1753)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const MARSHAL = C('Test Marshal', 'Creature — Angel', 'Lieutenant — As long as you control your commander, Test Marshal gets +2/+2 and creatures you control have vigilance.', { power: '2', toughness: '2' });
+  const GENERAL = C('Test General', 'Legendary Creature — Human', '', { power: '1', toughness: '1' });
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [MARSHAL, GENERAL, BEAR];
+  const deck = customDeck({ id: 'd1753', name: 'Lieutenant', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 51 }], data: ROWS as never[] });
+  // [Marshal's power, the Bear has vigilance], with the General out and marked as the commander or not.
+  const look = (commander: boolean) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1753', 1: 'd1753' }, deckSpecs: { d1753: deck.deck }, battlefield: { 0: ['Test Marshal', 'Test General', 'Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const general = find(s, 0, 'battlefield', 'Test General');
+    if (commander) s = { ...s, instances: { ...s.instances, [general]: { ...s.instances[general]!, isCommander: true } } };
+    const bear = s.instances[find(s, 0, 'battlefield', 'Test Bear')]!;
+    return [power(s, find(s, 0, 'battlefield', 'Test Marshal')), characteristicsOf(s, bear).keywords.has('vigilance')];
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(MARSHAL as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('with the commander out: +2/+2 and vigilance for the team; without: neither', () => {
+    expect([look(true), look(false)]).toEqual([[4, true], [2, false]]);
+  });
+});
+
+describe('heroic on a name with a comma (D1754)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const HERO = C('Test Hero, Soldier of Tests', 'Legendary Creature — Human Soldier', 'Heroic — Whenever you cast a spell that targets Test Hero, Soldier of Tests, put a +1/+1 counter on Test Hero.', { power: '2', toughness: '2' });
+  const BOOST = C('Test Boost', 'Instant', 'Target creature gets +1/+1 until end of turn.');
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [HERO, BOOST, BEAR];
+  const deck = customDeck({ id: 'd1754', name: 'Heroic', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 51 }], data: ROWS as never[] });
+  // The Hero's +1/+1 counters after a Boost aimed at the named creature.
+  const aimAt = (who: string) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1754', 1: 'd1754' }, deckSpecs: { d1754: deck.deck }, hands: { 0: ['Test Boost'] }, battlefield: { 0: ['Test Hero, Soldier of Tests', 'Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Boost'), targets: [{ kind: 'card', id: find(s, 0, 'battlefield', who) }] } as Action);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    return s.instances[find(s, 0, 'battlefield', 'Test Hero, Soldier of Tests')]!.counters['+1/+1'] ?? 0;
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(HERO as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a spell at the Hero gives it a counter; a spell at the Bear does not', () => {
+    expect([aimAt('Test Hero, Soldier of Tests'), aimAt('Test Bear')]).toEqual([1, 0]);
+  });
+});
+
+describe('"~ or another black creature you control enters" (D1755)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const AYARA = C('Test Ayara, First of Tests', 'Legendary Creature — Elf Noble', 'Whenever Test Ayara, First of Tests or another black creature you control enters, each opponent loses 1 life and you gain 1 life.', { power: '2', toughness: '3' });
+  const SHADE = C('Test Shade', 'Creature — Shade', '', { power: '1', toughness: '1', colors: ['B'] });
+  const ELK = C('Test Elk', 'Creature — Elk', '', { power: '1', toughness: '1', colors: ['G'] });
+  const ROWS = [AYARA, SHADE, ELK];
+  const deck = customDeck({ id: 'd1755', name: 'Ayara', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 51 }], data: ROWS as never[] });
+  // [my life gained, their life lost] after casting the creature beside Ayara.
+  const castBeside = (who: string) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1755', 1: 'd1755' }, deckSpecs: { d1755: deck.deck }, hands: { 0: [who] }, battlefield: { 0: ['Test Ayara, First of Tests'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const life = [s.seats[0]!.life, s.seats[1]!.life];
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', who) } as Action);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    return [s.seats[0]!.life - life[0]!, life[1]! - s.seats[1]!.life];
+  };
+
+  it('reads whole; the same words on a death are still not read', () => {
+    expect(compileCard(AYARA as never)).toMatchObject({ ok: true, unread: [] });
+    const dying = compileCard({ ...AYARA, oracle_text: 'Whenever Test Ayara, First of Tests or another black creature you control dies, you gain 1 life.' } as never);
+    expect(dying.ok && dying.unread).toHaveLength(1);
+  });
+
+  it('a black creature entering drains 1; a green one does not', () => {
+    expect([castBeside('Test Shade'), castBeside('Test Elk')]).toEqual([[1, 1], [0, 0]]);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

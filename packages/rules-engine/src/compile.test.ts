@@ -10296,8 +10296,9 @@ describe('the "or another" prologue, read off the printed subject', () => {
       into a trigger looser than the card — which is the wrong direction (D362). Together they are
       most of the family's 52-shape tail.
     */
-    ['Whenever Watching Thing or another black creature you control enters',
-      'a colour, which no board event asks about'],
+    // The entry with a colour reads since D1755 (the entry event has `colour`); a death's has none.
+    ['Whenever Watching Thing or another black creature you control dies',
+      'a colour, which no death event asks about'],
     ['Whenever Watching Thing or another legendary creature you control enters',
       'a supertype'],
     ['Whenever Watching Thing or another snow permanent you control enters', 'the same, for snow'],

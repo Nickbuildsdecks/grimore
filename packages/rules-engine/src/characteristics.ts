@@ -2588,6 +2588,8 @@ export interface ContinuousEffect {
     | { readonly kind: 'opponent-life-at-most'; readonly atMost: number }
     /** "An opponent has no cards in hand" (D1730, Guul Draz Specter): any one opponent. */
     | { readonly kind: 'opponent-hand-empty' }
+    /** Lieutenant (D1753): "as long as you control your commander", on the battlefield under your control. */
+    | { readonly kind: 'controller-controls-commander' }
     /** "An opponent is poisoned" (D1730, Viridian Betrayers): any opponent with a poison counter. */
     | { readonly kind: 'opponent-poisoned' }
     /** "You've lost life this turn" (D1730, Essence Channeler): `lifeLostThisTurn`. */
@@ -3184,6 +3186,10 @@ function conditionMet(state: GameState, effect: ContinuousEffect): boolean {
   }
   if (cond.kind === 'turn') {
     return (state.activeSeat === effect.controller) === cond.yours;
+  }
+  if (cond.kind === 'controller-controls-commander') {
+    return Object.values(state.instances).some((inst) => inst.isCommander === true
+      && inst.owner === effect.controller && inst.zone === 'battlefield' && inst.zoneSeat === effect.controller);
   }
   if (cond.kind === 'opponent-hand-empty') {
     return state.seats.some((seat) => seat.index !== effect.controller && !seat.eliminated

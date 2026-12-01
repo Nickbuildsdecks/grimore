@@ -21623,7 +21623,15 @@ function orAnotherTrigger(matched: RegExpExecArray): readonly BoardEvent[] | nul
   const nonToken = /^nontoken /i.test((groups.what ?? '').trim())
     ? { nontoken: true as const }
     : {};
-  const printed = (groups.what ?? '').trim().replace(/^nontoken /i, '');
+  const unshaded = (groups.what ?? '').trim().replace(/^nontoken /i, '');
+  /*
+    A colour on the entry half (D1755): "Whenever Ayara, First of Locthwain or another black creature
+    you control enters". The entry event's `colour`, as `richEntryTrigger` writes it; not on a death,
+    whose event has no colour.
+  */
+  const shade = dies ? null : /^(white|blue|black|red|green) (.+)$/i.exec(unshaded);
+  const printed = shade === null ? unshaded : shade[2]!;
+  const colour = shade === null ? {} : { colour: COLOUR_WORDS[shade[1]!.toLowerCase()]! };
   // Without "you control" (D1403), a plain creature is Blood Artist's row below, which reads it whole.
   if (groups.you === undefined && /^creature$/i.test(printed) && !('nontoken' in nonToken) && (groups.filter ?? '') === '') return null;
   // "With flying", "with a +1/+1 counter on it" (D1125), on the `another` half: the card printing the
@@ -21650,6 +21658,7 @@ function orAnotherTrigger(matched: RegExpExecArray): readonly BoardEvent[] | nul
     what,
     ...nonToken,
     ...(parts === null ? {} : { ofSubtypes: [parts[1]!] }),
+    ...colour,
     ...filter,
   } as BoardEvent;
   return [self, another];
@@ -22696,12 +22705,14 @@ const TRIGGER_SHAPES: readonly ({
        none of them a question any field can ask.
   */
   {
-    prologue: () => new RegExp(
+    prologue: (self: string) => new RegExp(
       // "When you cast a creature spell" (D635) is the same trigger as "Whenever" (CR 603.2).
       '^When(?:ever)? (?<who>you|a player|an opponent) (?:cast|casts)'
       // A list with commas is taken only in its printed shape, "x, y, or z " (D606), so a comma after
       // "spell" that ends the prologue is never swallowed into the descriptor.
-      + "(?<copy> or (?:copy|copies))? (?:(?<another>another) |an? )(?<what>(?:[A-Za-z'-]+, )+or [A-Za-z'-]+ |[^,]*?)spell(?<tail>[^,]*), (?<clause>.+)$",
+      // And heroic's "that targets ~" whole (D1754), whose name may print a comma: "Brigone, Soldier of Meletis".
+      + "(?<copy> or (?:copy|copies))? (?:(?<another>another) |an? )(?<what>(?:[A-Za-z'-]+, )+or [A-Za-z'-]+ |[^,]*?)spell"
+      + `(?<tail> that targets (?:${self})|[^,]*), (?<clause>.+)$`,
       'i',
     ),
     from: castTrigger,
@@ -44088,6 +44099,27 @@ function conditionalStaticFromLine(line: string, name: string): Partial<CardScri
     // Ward, undying and persist in the predicate as the quoted triggers they are (D1440):
     // "Rattleblaze Scarecrow has persist as long as you control a black creature".
     const read = condition === null ? null : thresholdEffect(wardAsQuoted(lead !== null ? lead[2]! : trail![1]!), name);
+    /*
+      Two subjects under one condition (D1753): "As long as you control your commander, Thunderfoot
+      Baloth gets +2/+2 and other creatures you control get +2/+2 and have trample", "… gets +2/+2 and
+      creatures you control have vigilance" (Angelic Field Marshal). Split before the second subject,
+      each half read as the line it would be alone, and both take the condition; only when both are
+      nothing but conditionless static entries.
+    */
+    if (condition !== null && read === null && lead !== null) {
+      const split = /^(.+?) and ((?:other )?(?:creatures|[A-Z][a-z'-]+ creatures|[A-Z][a-z'-]+s) you control (?:get|have) .+)$/.exec(lead[2]!);
+      // The card's own half as the single-subject path reads it (a bare "~ gets +2/+2" is no line alone).
+      const own = split === null ? null : thresholdEffect(wardAsQuoted(split[1]!), name);
+      const team = split === null ? null : lineScriptFor(`${split[2]!.charAt(0).toUpperCase()}${split[2]!.slice(1)}.`, name);
+      const plainStatics = team !== null && Object.keys(team).every((key) => key === 'statics') && (team.statics ?? []).length > 0
+        && (team.statics ?? []).every((entry) => entry.effect.while === undefined);
+      if (own !== null && own.grantedTriggers === undefined && own.grantedAbilities === undefined && plainStatics) {
+        return {
+          statics: [{ scope: 'self' as const, effect: own.effect }, ...team!.statics!]
+            .map((entry) => ({ ...entry, effect: { ...entry.effect, while: condition } })),
+        };
+      }
+    }
     if (condition === null || read === null) return null;
     /*
       A trigger about the permanent's own leaving, granted by its own static (D1439, D1440): "As
@@ -44292,6 +44324,8 @@ function staticCondition(printed: string, name: string): NonNullable<PumpOptions
   if (/^you haven't cast a spell this turn$/i.test(text)) return { kind: 'not', of: { kind: 'controller-cast', atLeast: 1 } };
   // D1730: an opponent with no cards in hand, a poisoned opponent, life you lost this turn.
   if (/^an opponent has no cards in hand$/i.test(text)) return { kind: 'opponent-hand-empty' };
+  // Lieutenant (D1753), as the trigger condition of the same words reads it.
+  if (/^you control your commander$/i.test(text)) return { kind: 'controller-controls-commander' };
   if (/^an opponent is poisoned$/i.test(text)) return { kind: 'opponent-poisoned' };
   if (/^you(?:'ve| have) lost life this turn$/i.test(text)) return { kind: 'controller-lost-life' };
 
