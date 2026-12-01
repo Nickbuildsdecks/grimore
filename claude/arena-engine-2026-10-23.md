@@ -62991,3 +62991,72 @@ Compared before and after on the 1,276 cards that print "where X is", "loses X l
 - no discount (1 test).
 
 Coverage: 19,749 of 31,901 cards (+24 over D1734's 19,725), 43,889 of 59,872 lines (+26).
+
+## D1736 — Tempting offers, and "for each opponent who can't" after a discard
+
+Tempt with Vengeance, Tempt with Glory, Tempt with Bunnies, Tempting Contract; Cruel Grimnarch,
+Refurbished Familiar, Skullslither Worm.
+- **A tempting offer**: "Each opponent may X. For each opponent who does, Y."
+  - The two sentences are joined as one clause (`clausesOf`), ahead of the row that turns "For each
+    …, create" round.
+  - It is read as one yes-or-no question for each opponent, asked as it resolves. Each opponent who
+    says yes does X as its own controller, with "they control" and "their" being theirs. Then you do
+    Y once for each of them.
+  - X and Y must each read alone with no target and no question of their own. "You create …" is
+    read with or without its "you".
+  - An opponent says no by default.
+  - Tempt with Reflections (a copy of "that creature") and Tempt with Immortality (each player
+    choosing a card) do not read yet.
+- **"Each opponent discards a card. For each opponent who can't, …"**, joined the same way. An
+  opponent who can't is one with no card in hand as it resolves. The discard is read as it is
+  alone, and the rest happens once for each such opponent after it.
+
+Compared before and after on the 1,161 cards that print "each opponent": 7 gained, none lost.
+Aclazotz, the fourth "can't" card, has other unread lines.
+
+**Tests.** 5 engine tests:
+- The three fixtures read whole.
+- X of 2, accepted: the opponent makes two Elementals, and you make four in all.
+- X of 2, declined: two for you and none for the opponent.
+- The upkeep offer, accepted: a Treasure each.
+- An opponent with no cards can't discard, and you draw a card. One with a card discards it, and
+  you draw nothing.
+
+**Faults injected by hand,** caught and restored:
+- the opponent's half done as you (2 tests);
+- your extra halves skipped (2 tests);
+- every opponent counted as "can't" (1 test);
+- the joiner dropped (4 tests);
+- every answer counted as a yes (1 test).
+## D1737 — Flavor words with hyphens, and ones that begin with a keyword's name
+
+Knight Paladin, Zoanthrope, Astrid Peth, Exocrine, Flatman, Icewind Stalwart, Kraven, Proud
+Predator, Poxwalkers, Screamer-Killer, Shocker, Unshakable, Sierra, Nuka's Biggest Fan, Space
+Marine Devastator, Vrock.
+- **Flavor words** (CR 207.2d), like ability words, have no rules meaning, and `withoutAbilityWord`
+  drops them. It took a label of up to four words of letters. Now it takes up to six, with hyphens:
+  "Rapid-fire Battle Cannon —", "Bio-plasmic Barrage —", "Vibro-Shock Gauntlets —".
+- **A label that begins with a keyword's name** was kept whole, because "Suspend X" and "Splice onto
+  Arcane" are keyword costs. A keyword's name followed by a capitalised word is a flavor word's name
+  instead: "Warp Blast —" (Zoanthrope), "Protection Fighting Style —" (Icewind Stalwart). A label
+  that is itself on the list ("Cumulative upkeep", "To solve", "Channel") is still kept whole, as
+  before.
+
+Compared before and after on the 2,561 cards that print a label before a dash: 12 gained by this
+decision (16 with D1736 in the same build), none lost.
+
+**Tests.** 3 engine tests:
+- The three fixtures read whole.
+- The enter triggers behind "Rapid-fire Battle Cannon —" and "Warp Blast —" deal the 4 and 2
+  damage they print.
+- "Cumulative upkeep — Pay 2 life." is still cumulative upkeep.
+
+**Faults injected by hand:**
+- Hyphens refused in a label (2 tests), caught and restored.
+- Labels beginning with a keyword's name always kept (2 tests), caught and restored.
+- Every label beginning with a keyword's name treated as a flavor word: **not caught**. The labels
+  on the list are matched whole before the first-word check, and cumulative upkeep is read before
+  the label is looked at. So the first-word check decides nothing for any label tried here. It is
+  kept as it was before this decision.
+
+Coverage: 19,769 of 31,902 cards (+20 over D1735's 19,749), 43,913 of 59,874 lines (+24).
