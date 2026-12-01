@@ -63941,3 +63941,45 @@ A fifth fault, dropping the check that the source is on the battlefield, was not
 static leaves with its source, so that check is only a second guard.
 
 Coverage: 19,879 of 31,902 cards (+2 over D1766's 19,877), 44,066 of 59,874 lines (+2).
+
+## D1769 — "Whenever an opponent casts a spell with mana value equal to the chosen number"
+
+Nyota Uhura, Communications.
+- **A cast filter on the chosen number**: `manaValueEqualsChosen`. The spell's mana value as cast,
+  which the event already carries, is compared with the number the watching permanent chose as it
+  entered (D1766). The check sits beside Chalice of the Void's counter comparison (D1452). A
+  permanent that chose no number matches nothing.
+- The bot's choice is D1766's: the mana value most shared by the opponents' cards it can see.
+
+## D1770 — "… a spell with mana value, power, or toughness equal to the chosen number"
+
+Talion, the Kindly Lord.
+- **The cast event now carries the spell's power and toughness**, for a spell that has them (a
+  creature spell, or a Vehicle). Talion's filter (`manaValueEqualsChosen: 'or-power-toughness'`)
+  matches any of the three values.
+- **The cast prologue takes Talion's tail whole.** A tail stops at the first comma (D606), and this
+  one prints two.
+- "That player loses 2 life and you draw a card" was already read after an opponent's cast.
+
+Compared before and after on the 294 cards that print a cast trigger with "mana value", "chosen
+number" or "power": 2 gained (Nyota Uhura, Talion), none lost.
+
+**Tests.** 5 engine tests:
+- Both read whole.
+- Nyota on 2: an opponent's mana value 2 instant draws its controller a card, and an opponent's
+  mana value 3 creature does not. Its controller's own mana value 2 spell draws nothing.
+- Talion on 3: two spells each cost the opponent 2 life and draw a card. One is a mana value 1
+  creature with power 3, the other a mana value 3 creature with power 1. A mana value 2 instant does
+  nothing.
+- Talion on 5: a creature with toughness 5 triggers it.
+
+**Faults injected by hand,** caught and restored:
+- power and toughness left out of Talion's comparison (2 tests);
+- toughness left out (1 test);
+- the comparison skipped, so any spell matches (2 tests);
+- power and toughness not put on the cast event (2 tests).
+
+A fifth fault, giving a spell with no power a power of 0, was not caught. Talion's range starts at
+1, so no test can reach it through this card.
+
+Coverage: 19,881 of 31,902 cards (+2 over D1768's 19,879), 44,068 of 59,874 lines (+2).
