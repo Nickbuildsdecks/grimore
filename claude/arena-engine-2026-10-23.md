@@ -63983,3 +63983,55 @@ A fifth fault, giving a spell with no power a power of 0, was not caught. Talion
 1, so no test can reach it through this card.
 
 Coverage: 19,881 of 31,902 cards (+2 over D1768's 19,879), 44,068 of 59,874 lines (+2).
+
+## D1771 — Yixlid Jailer: cards in graveyards lose all abilities
+
+Yixlid Jailer.
+- **"Cards in graveyards lose all abilities."** The static installs a continuous effect carrying
+  `graveyardsLoseAbilities`. `graveyardSilenced(state, card)` asks, for a card in a graveyard, whether
+  such an effect stands. Its source must be on the battlefield and keep its abilities: under
+  Humility, the Jailer does nothing.
+- **What it switches off.** Each place where a card's own ability works from a graveyard asks it:
+  - its own casts from there: flashback and jump-start, escape, mayhem and disturb, aftermath,
+    retrace, and "you may cast ~ from your graveyard". The check is made where a cast is offered
+    and where one is made;
+  - its activations from there: unearth, embalm, eternalize, scavenge, encore;
+  - its graveyard triggers: Bloodghast's landfall, and every other `inGraveyard` trigger;
+  - "When ~ is put into a graveyard" from anywhere but the battlefield (CR 603.10a). Milled from
+    the library or discarded from the hand, the card is read in the graveyard and has no abilities
+    there;
+  - dredge.
+- **What it leaves alone.**
+  - Permission given by another card: Snapcaster Mage's flashback, Underworld Breach's escape,
+    Lurrus and Crucible of Worlds. Each is given by an effect later than the Jailer's, or is an
+    ability of another permanent.
+  - A death, and "put into a graveyard from the battlefield". Both are leaves-the-battlefield
+    abilities, which look back at the permanent before it left (CR 603.10a). That is why this is
+    not folded into `allAbilitiesLost`, which is also asked of a creature that has just died.
+- Not switched off: "when you cycle ~" fires with the card already in the graveyard, and it still
+  fires here.
+
+Compared before and after on the 31 cards that print "lose all abilities" or "in graveyards": 1
+gained, none lost.
+
+**Tests.** 8 engine tests:
+- It reads whole.
+- With and without an opponent's Jailer:
+  - flashback is offered and cast, or neither;
+  - unearth is offered and activated, or neither;
+  - a land played does or does not stir the landfall card in the graveyard;
+  - a "put into a graveyard from anywhere" shuffle, milled from the library, does or does not fire.
+- Under the Jailer:
+  - a creature with "when ~ dies" still gains its controller 3 life;
+  - a creature with "put into a graveyard from anywhere", killed on the battlefield, still gains 2.
+- A Jailer under Humility has no abilities, and flashback is offered again.
+
+**Faults injected by hand,** caught and restored:
+- the flashback gate removed (1 test);
+- the activation gate removed, where offered (1 test) and where activated (1 test);
+- the graveyard-trigger gate removed (1 test);
+- the "from anywhere" gate removed (1 test);
+- the same gate made to ignore where the card came from (1 test);
+- the Jailer counted whatever its zone and abilities (1 test).
+
+Coverage: 19,882 of 31,902 cards (+1 over D1770's 19,881), 44,069 of 59,874 lines (+1).
