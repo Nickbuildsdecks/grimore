@@ -63128,3 +63128,101 @@ Compared before and after on the 767 cards that print "enters with": 2 gained, n
 - the first subtype dropped (1 test).
 
 Coverage: 19,785 of 31,902 cards (+16 over D1737's 19,769), 43,930 of 59,874 lines (+17).
+
+## D1740 — "Sacrifice X creatures" as a spell's additional cost
+
+Eliminate the Competition, Immoral Bargain.
+- **The cost** (`additionalCost.sacrificeX`): "As an additional cost to cast this spell, sacrifice X
+  creatures."
+  - X is announced with the cast, as D579's life and D1734's graveyard cards are, on a spell with
+    no {X} in its mana cost.
+  - The creatures are sent in `AutoCastAction.sacrifices`, exactly X of them, all different, each
+    one the cost may take.
+  - The offer carries `sacrificeX` and `xMax` (the creatures there are). X of 0 is offered and
+    sacrifices nothing, even with no creature to give up.
+- **The table already asks this** for an activated ability's "Sacrifice X artifacts" (D1622). Each
+  tap adds or takes back a creature, the confirm button sends them, and X is how many were sent. A
+  cast play carrying `sacrificeX` takes the same path, and `playAction` already sends a cast's X
+  and its list of sacrifices.
+- The bot leaves these casts to a person, as it does every counted sacrifice (D732, D1454).
+- "Discard X cards" (10 cards) is still not read. The table's counted discard is a fixed number,
+  and tying it to an X is the same change on the discard side.
+
+Compared before and after on the 461 cards that print "additional cost" or "your choice of": 2
+gained, none lost.
+
+**Tests.** 4 engine tests:
+- It reads whole, and is offered with `sacrificeX`, X up to 2 and both Bears as options.
+- X of 2: both Bears are sacrificed and two of three Ogres destroyed.
+- Two sacrifices for an X of 1, or one for an X of 2, is refused.
+- X of 0 sacrifices nothing and destroys nothing.
+
+**Faults injected by hand,** caught and restored:
+- no X offered (1 test);
+- the count taken from the list sent instead of from X (1 test);
+- nothing sacrificed (1 test);
+- the X refused as "no X to choose" (2 tests).
+## D1741 — "Discard X cards" as a spell's additional cost
+
+Firestorm, Nostalgic Dreams, Restless Dreams, Sickening Dreams, Turbulent Dreams, Vengeful Dreams.
+- **The cost** (`additionalCost.discardX`): "As an additional cost to cast this spell, discard X
+  cards."
+  - X is announced with the cast, as D1740's sacrifices are.
+  - The cards are the caster's choice, sent in a new `AutoCastAction.discards`: exactly X different
+    cards from the others in hand. Each is a discard like any other, so madness and "whenever you
+    discard" hear it.
+  - The offer carries `discardX`, `discardOptions` and `xMax` (the other cards in hand). X of 0
+    discards nothing.
+  - A cast that sends `discards` for a spell without this cost is refused.
+- **The table** collects them as it collects "sacrifice X" (D1622, D1740). Each tap on a card in
+  hand adds it or takes it back. "Confirm" casts with the cards tapped and X equal to how many there
+  were, or goes on to the targets with both.
+- The bot leaves these casts to a person, as it does every counted sacrifice.
+- "Discard X cards at random" (Devastating Dreams) is not read yet.
+
+Compared before and after on the 58 cards that print "discard" beside "additional cost": 6 gained,
+none lost.
+
+**Tests.** 4 engine tests and 1 table test:
+- It reads whole, and is offered with `discardX`, X up to the other cards in hand, and those cards as
+  the options.
+- X of 2: two cards are discarded, and 2 damage hits each creature and each player.
+- One discard for an X of 2, or two for an X of 1, is refused, and so are discards sent with a spell
+  that asks for none.
+- X of 0 discards nothing and deals nothing.
+- The table collects two cards, words the prompt with X, and casts with both and X of 2. With a
+  target, it carries both on to the targeting.
+
+**Faults injected by hand,** caught and restored:
+- no X offered (1 test);
+- the count left unchecked against X (1 test);
+- one card fewer discarded (1 test);
+- discards accepted on a spell without the cost (1 test).
+
+The bot's refusal to cast these was not fault-tested.
+## D1742 — Creature types in the plural on group triggers: Allies, Merfolk
+
+Invasion Tactics.
+- **"Whenever one or more Allies you control deal combat damage to a player"**: the batched hit
+  (D1201) took a plural only by dropping an "s" (and "ves" for "f"), so "Allies" was not "Ally".
+- **"Whenever one or more Merfolk you control attack"**: the batched attack (D1261) looked for a
+  singular different from the plural, so "Merfolk", which is its own plural, found none. That case
+  returned an empty list of events rather than refusing the line. It refuses now when no type is
+  found.
+- Both now use `singularCreatureType`, which tries the word itself, then dropping "s" and "es",
+  then "ves" to "f" and "ies" to "y".
+
+Compared before and after on the 944 cards that print "one or more" or "you attack": 1 gained,
+none lost. The other cards with these events have other unread lines ("attack a player", "with
++1/+1 counters on them").
+
+**Tests.** 3 engine tests:
+- Both fixtures read whole.
+- A Merfolk attacking gains 2 life through the trigger; a Bear does not.
+- An Ally connecting gains 3; a Bear does not.
+
+**Faults injected by hand,** caught and restored:
+- the old plural rule on the hit (2 tests);
+- the old plural rule on the attack (2 tests).
+
+Coverage: 19,794 of 31,902 cards (+9 over D1739's 19,785), 43,951 of 59,874 lines (+21).
