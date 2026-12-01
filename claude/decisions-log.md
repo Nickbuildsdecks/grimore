@@ -80692,3 +80692,106 @@ none lost. The other cards with these events have other unread lines ("attack a 
 - the old plural rule on the attack (2 tests).
 
 Coverage: 19,794 of 31,902 cards (+9 over D1739's 19,785), 43,951 of 59,874 lines (+21).
+
+## D1743 — "Attack a player" on the group attacks: plural types, player first, equipped
+
+Attuma, Atlantean Warlord; Bitter Work.
+- **"Whenever one or more Merfolk you control attack a player"**, and **"Whenever you attack a
+  player with one or more Elves"**: the plural-type row (D1261, D1742) had no "a player". With it,
+  the trigger needs one attacker that is both of the type and aimed at a player. It is read as
+  D1700's `withAttacker` with a subtype clause, not as the row's `withSubtype` plus a separate "a
+  player" check, because those two checks could be met by two different creatures: a Merfolk at a
+  planeswalker beside a Bear at the player.
+- **"Whenever you attack a player with one or more <kind>"**: D1700's row takes the player before
+  the attackers as well as after them.
+- **"Equipped creatures" and "enchanted creatures"** as an attacker's kind, using D1411's words.
+- "One or more creatures you control that entered this turn attack a player" is not read yet.
+
+Compared before and after on the 3,914 cards that print "attack": 2 gained, none lost.
+
+**Tests.** 4 engine tests:
+- All three fixtures read whole.
+- A Merfolk at the player gains 2. A Merfolk at the planeswalker beside a Bear at the player gains
+  nothing.
+- With the player first, an Elf at the player gains 3; a Bear gains nothing.
+- An equipped Bear at the player gains 4; a bare one gains nothing.
+
+**Faults injected by hand,** caught and restored:
+- the type and the player checked separately (1 test);
+- the player-first order dropped (2 tests);
+- "equipped" dropped from the attacker kinds (2 tests).
+
+## D1744 — A scry or surveil behind an "if"
+
+Pack's Betrayal, Rabbit Response, Failed Fording, Calculated Dismissal, the five Fated spells, and
+others.
+- **"If you control a Wolf or Werewolf, scry 2"**, and the trailing form, "surveil 2 if you
+  attacked this turn". Before this, the leading and trailing "if" (D742, D1026) refused any clause
+  that asks a question, because the question would be asked whether or not the condition held.
+- Scry and surveil are the exception, through `guardedLook`:
+  - Their question is the whole effect (`appliesNothing`).
+  - A question can be worked out as it is asked (`DecisionSpecOf`), which is as the spell resolves.
+  - So the question looks at its count of cards when the condition holds, and at none when it does
+    not. A look at no cards answers itself and moves nothing.
+  - CR 701.22b: a scry of 0 is no scry, so "whenever you scry" hears nothing. An answer the engine
+    gives itself raises no event, so that holds here.
+- Any other question behind an "if" is still refused.
+
+Compared before and after on the 183 cards that print "scry N" or "surveil N" beside "if": 14
+gained, none lost.
+
+**Tests.** 3 engine tests:
+- Both fixtures read whole.
+- Leading "if": with a Wolf, the spell shows 2 cards, gains 2 life, and a "whenever you scry or
+  surveil" creature gets a counter. Without a Wolf, nothing is shown, the 2 life is still gained,
+  and there is no counter.
+- Trailing "if": the same for surveil.
+
+**Faults injected by hand,** caught and restored:
+- the question always asked (2 tests);
+- the question never asked (2 tests);
+- the trailing form left unread (2 tests).
+
+## D1745 — Several "up to one" targets, any of them passed over
+
+Sword of Sinew and Steel, Boom Box.
+- **"Destroy up to one target planeswalker and up to one target artifact"**: D880's several-targets
+  destroy now takes "up to one" on each phrase.
+- **Passing over a target.** Targets are matched to their specs by position (`checkTargets`), so
+  until now an "up to one" could be left out only after the targets that come before it. "Just the
+  artifact" was checked against "target planeswalker" and refused.
+  - A spec can now be `passable`. When a chosen target is not legal for it, and it has taken enough,
+    the target is offered to the next spec instead.
+  - Most effects read their targets by position, so passing over a spec would hand them the wrong
+    target. Only a reader whose effect does the same to every target marks its specs passable, and
+    this destroy is the only one so far.
+
+**Tests.** 3 engine tests:
+- It reads whole.
+- Both, the planeswalker alone, and the artifact alone are each destroyed as chosen.
+- A creature is still refused, and so is the artifact named twice.
+
+**Faults injected by hand,** caught and restored:
+- passing over turned off (1 test);
+- "up to one" left unread (2 tests);
+- every passable spec passed over, legal or not (1 test).
+
+## D1746 — "All permanents other than ~"
+
+Worldslayer.
+- **"Destroy all permanents other than Worldslayer"** reads as "all other permanents", the
+  `massScope` scope that leaves out the permanent whose ability this is. This works for every verb
+  of the mass reader (destroy, exile, tap, untap, return), when "other than" names the card itself.
+
+**Tests.** 2 engine tests:
+- It reads whole.
+- A creature whose enters trigger destroys "all creatures other than" itself destroys every other
+  creature on both sides and stays.
+
+**Faults injected by hand,** caught and restored:
+- "other than ~" read as no exception, so the creature destroys itself too (1 test).
+
+Compared before and after on the 966 cards that print "other than", two "up to one target"s, or a
+line starting "Destroy": 3 gained (Boom Box, Sword of Sinew and Steel, Worldslayer), none lost.
+
+Coverage: 19,813 of 31,902 cards (+19 over D1742's 19,794), 43,974 of 59,874 lines (+23).
