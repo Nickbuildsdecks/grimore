@@ -70023,6 +70023,82 @@ describe('Trinisphere: each spell that would cost less than three mana costs thr
   });
 });
 
+describe('Narset\'s Reversal: copy target instant or sorcery spell, then return it to its owner\'s hand (D1774)', () => {
+  const ROWS = [
+    { name: 'Test Reversal', type_line: 'Instant', oracle_text: "Copy target instant or sorcery spell, then return it to its owner's hand. You may choose new targets for the copy.", mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' },
+    { name: 'Test Bolt', type_line: 'Instant', oracle_text: 'Test Bolt deals 3 damage to any target.', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal' },
+  ];
+  const deck = customDeck({ id: 'd1774', name: 'Reversal', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 52 }], data: ROWS as never[] });
+  // Seat 1's Bolt at seat 0's face, and seat 0's Reversal at the Bolt.
+  const reversed = (redirect: boolean) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1774', 1: 'd1774' }, deckSpecs: { d1774: deck.deck },
+      hands: { 0: ['Test Reversal'], 1: ['Test Bolt'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    s = apply(s, { type: 'auto:pass', by: 0 });
+    const bolt = find(s, 1, 'hand', 'Test Bolt');
+    s = apply(s, { type: 'auto:cast', by: 1, card: bolt, targets: [{ kind: 'player', seat: 0 }] } as Action);
+    s = apply(s, { type: 'auto:pass', by: 1 });
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Reversal'), targets: [{ kind: 'card', id: bolt }] } as Action);
+    s = drain(passBoth(s));
+    for (let i = 0; i < 8 && s.pendingDecision !== null; i += 1) {
+      s = drain(passBoth(apply(s, {
+        type: 'auto:decide', by: s.pendingDecision.seat, cards: [], ...(redirect ? { target: { kind: 'player', seat: 1 } } : {}),
+      } as Action)));
+    }
+    return { s, bolt };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Bolt goes back to its owner\'s hand and only the copy resolves', () => {
+    const { s, bolt } = reversed(false);
+    expect(s.instances[bolt]!.zone).toBe('hand');
+    expect(s.instances[bolt]!.zoneSeat).toBe(1);
+    expect(s.seats[0]!.life).toBe(20 - 3);
+    expect(s.seats[1]!.life).toBe(20);
+  });
+
+  it('the copy pointed back at the Bolt\'s caster: they take the 3, and I take none', () => {
+    const { s, bolt } = reversed(true);
+    expect(s.instances[bolt]!.zone).toBe('hand');
+    expect(s.seats[0]!.life).toBe(20);
+    expect(s.seats[1]!.life).toBe(20 - 3);
+  });
+});
+
+describe('Rite of Replication: one token copy, or five kicked (D1775)', () => {
+  const ROWS = [
+    { name: 'Test Rite', type_line: 'Sorcery', oracle_text: "Kicker {5}\nCreate a token that's a copy of target creature. If this spell was kicked, create five of those tokens instead.", mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' },
+    { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{1}{G}', cmc: 2, colors: ['G'], layout: 'normal', power: '2', toughness: '2' },
+  ];
+  const deck = customDeck({ id: 'd1775', name: 'Rite', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 52 }], data: ROWS as never[] });
+  const rite = (kicked: boolean) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1775', 1: 'd1775' }, deckSpecs: { d1775: deck.deck }, hands: { 0: ['Test Rite'] },
+      battlefield: { 0: ['Island', 'Island', 'Island', 'Island', 'Island'], 1: ['Test Bear'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    s = drain(passBoth(apply(s, {
+      type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Rite'), targets: [{ kind: 'card', id: bear }], ...(kicked ? { kicked: true } : {}),
+    } as Action)), 30);
+    return ids(s, 0, 'battlefield').filter((id) => s.instances[id]!.isToken && nameOf(s, id) === 'Test Bear').length;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('unkicked, one copy of the opponent\'s Bear under the caster\'s control; kicked, five', () => {
+    expect(rite(false)).toBe(1);
+    expect(rite(true)).toBe(5);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

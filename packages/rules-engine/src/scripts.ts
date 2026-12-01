@@ -40308,9 +40308,15 @@ function splitDamageClauses(clause: string): readonly string[] {
  * (D755): Twincast's hand-written reading, compiled. Reverberate and Lithoform Engine's ability
  * say exactly this; the second sentence is the question, not an effect, which is why the two are
  * read together. A copy of only an instant, or only a sorcery, is not read.
+ *
+ * And Narset's Reversal (D1774): "Copy target instant or sorcery spell, then return it to its
+ * owner's hand." The copy is put on the stack first, then the spell itself goes to its owner's hand
+ * (CR 608.2c, in the order printed). The copy stays, controlled by the Reversal's caster.
  */
 function copyTargetSpell(clauses: readonly string[]): ReadEffect | null {
-  if (clauses.length !== 2 || !/^you may choose new targets for the copy\.?$/i.test(clauses[1]!.trim())) return null;
+  // The ", then return it …" arrives as a clause of its own: `clausesOf` cuts at ", then ".
+  const sendBack = clauses.length === 3 && /^(?:then )?return it to its owner['’]s hand\.?$/i.test(clauses[1]!.trim());
+  if ((clauses.length !== 2 && !sendBack) || !/^you may choose new targets for the copy\.?$/i.test(clauses[clauses.length - 1]!.trim())) return null;
   const aimed = /^copy target instant or sorcery spell( you control)?\.?$/i.exec(clauses[0]!.trim());
   if (aimed === null) return null;
   const yours = aimed[1] !== undefined;
@@ -40326,7 +40332,8 @@ function copyTargetSpell(clauses: readonly string[]): ReadEffect | null {
     effect: (c) => {
       const spell = c.targets[0];
       if (spell === undefined || spell.kind !== 'card') return c.state;
-      return copySpellOnStack(c.state, spell.id, c.controller, c.decisions[0]?.target);
+      const copied = copySpellOnStack(c.state, spell.id, c.controller, c.decisions[0]?.target);
+      return sendBack && copied.stackObjects[spell.id] !== undefined ? returnSpellToHand(copied, spell.id) : copied;
     },
   };
 }
@@ -49695,6 +49702,17 @@ function kickerClausePairFor(
   const baseSentences = /"/.test(baseText) ? [baseText] : baseText.split(/(?<=[.])\s+(?=[A-Z])/);
   if (baseSentences.length > 1) {
     const kickedRun = together(`${baseSentences.slice(0, -1).join(' ')} ${sentence(named(tail))}`);
+    if (kickedRun !== null) return withTogether(kickedRun);
+  }
+  /*
+    "Create a token that's a copy of target creature. If this spell was kicked, create five of
+    those tokens instead." (D1775, Rite of Replication): the kicked half is the base sentence with
+    its count raised, read through `together` so its target is the base's.
+  */
+  const copyBase = /^create a token that['’]s a copy of (target [^.]+?)\.?$/i.exec(baseText);
+  const moreCopies = /^create (\w+) of those tokens\.?$/i.exec(tail);
+  if (copyBase !== null && moreCopies !== null) {
+    const kickedRun = together(sentence(`create ${moreCopies[1]!} tokens that are copies of ${copyBase[1]!}`));
     if (kickedRun !== null) return withTogether(kickedRun);
   }
   const referent = KICKED_REFERENT.exec(tail);
