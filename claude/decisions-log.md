@@ -80961,3 +80961,80 @@ word for, with a note.
 - the type read as another one (1 test).
 
 Coverage: 19,837 of 31,902 cards (+11 over D1750's 19,826), 44,011 of 59,874 lines (+15).
+
+## D1753 — Lieutenant, and two subjects under one condition
+
+Angelic Field Marshal, Thunderfoot Baloth, Demon of Wailing Agonies, Stormsurge Kraken, Tyrant's
+Familiar.
+- **"As long as you control your commander"** as a static condition
+  (`controller-controls-commander`): your commander on the battlefield under your control. It reads
+  the same as the trigger condition with the same words, which has read since Lieutenant's triggers
+  were done.
+- **Two subjects under one condition**: "As long as you control your commander, Thunderfoot Baloth
+  gets +2/+2 and other creatures you control get +2/+2 and have trample". The line is split before
+  the second subject ("(other) creatures you control", "<Type> creatures you control", "<Types> you
+  control").
+  - The card's own half is read as the single-subject form reads it, so a quoted trigger it is
+    granted still works (Stormsurge Kraken's "Whenever ~ becomes blocked …").
+  - The team half is read as the line it would be alone.
+  - Both take the condition. The split is used only when the team half is nothing but static
+    entries with no condition of their own.
+- "Other creatures you control have melee" under a condition is not read yet. Melee is not granted
+  conditionally.
+
+Compared before and after on the 106 cards that print "your commander", or "as long as …, … and
+(other) creatures you control": 5 gained, none lost.
+
+**Tests.** 2 engine tests:
+- It reads whole.
+- With the commander out, the card is +2/+2 and a Bear beside it has vigilance. With the same
+  creature out but not the commander, neither.
+
+**Faults injected by hand,** caught and restored:
+- any creature counted as your commander (1 test);
+- the split turned off (2 tests);
+- the condition left off the team half (1 test).
+
+## D1754 — Heroic on a name with a comma
+
+Brigone, Soldier of Meletis; Rosnakht, Heir of Rohgahh.
+- **"Whenever you cast a spell that targets Brigone, Soldier of Meletis, put a +1/+1 counter on
+  Brigone."** The cast prologue (D606) ends its descriptor at the first comma, so that a list in the
+  descriptor cannot swallow the comma that ends the prologue. A card name with a comma ended it
+  early, and the rest of the line could not be read.
+- The prologue now takes "that targets ~" whole, with the card's own name, before the
+  comma-free tail it took already. Heroic on a name without a comma reads as before.
+
+Compared before and after on the 103 cards that print a cast trigger with "spell … that
+targets": 2 gained, none lost.
+
+**Tests.** 2 engine tests:
+- A comma-named heroic creature reads whole.
+- A spell aimed at it gives it a +1/+1 counter; the same spell aimed at a Bear does not.
+
+**Faults injected by hand,** caught and restored:
+- the old comma-free tail (2 tests).
+
+## D1755 — "~ or another black creature you control enters"
+
+Ayara, First of Locthwain.
+- The "~ or another <thing> you control" row (D483) takes a colour word on the entry half. The
+  colour goes on the entry event as `colour`, as `richEntryTrigger` writes it.
+- Not on a death: the death event has no colour, so "~ or another black creature you control dies"
+  is still left unread rather than read without its colour.
+
+Compared before and after on the one legal card that prints "or another <colour>": 1 gained, none
+lost.
+
+D483's compile test pinned the entry form as unread ("a colour, which no board event asks about").
+The row now holds the death form, which is still refused, with a note.
+
+**Tests.** 2 engine tests, and D483's row moved as above:
+- It reads whole, on a name with a comma. The same words on a death are still unread.
+- A black creature entering beside it drains 1. A green one does not.
+
+**Faults injected by hand,** caught and restored:
+- the colour left off the event (1 test);
+- the colour read on a death too (1 test).
+
+Coverage: 19,845 of 31,902 cards (+8 over D1752's 19,837), 44,020 of 59,874 lines (+9).
