@@ -8205,6 +8205,8 @@ function chosenSelfStaticFromLine(line: string, name: string): Partial<CardScrip
   if (new RegExp(`^${self} is the chosen color$`, 'i').test(text)) {
     return { statics: [{ scope: 'self', effect: {}, chosenColor: 'color' }] };
   }
+  // Wrenn and Six's emblem (D1781): see `CardScript.grantsRetrace`.
+  if (/^instant and sorcery cards in your graveyard have retrace$/i.test(text)) return { grantsRetrace: 'instants-and-sorceries' };
   // Yixlid Jailer (D1771): see `ContinuousEffect.graveyardsLoseAbilities`.
   if (/^cards in graveyards lose all abilities$/i.test(text)) {
     return { statics: [{ scope: 'self', effect: { graveyardsLoseAbilities: true } }] };

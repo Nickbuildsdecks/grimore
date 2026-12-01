@@ -4676,6 +4676,12 @@ export interface CardScript {
    */
   readonly retrace?: true;
   /**
+   * "Instant and sorcery cards in your graveyard have retrace." (D1781, Wrenn and Six's emblem):
+   * granted by a permanent or an emblem of its controller's to that player's own graveyard. See
+   * `hasRetrace`.
+   */
+  readonly grantsRetrace?: 'instants-and-sorceries';
+  /**
    * **Aftermath** (CR 702.127, D1296), on a split card's second half: "Cast this spell only from your
    * graveyard. Then exile it." Never offered from the hand; offered from the graveyard with
    * `aftermath` on the cast, and exiled as it leaves the stack.

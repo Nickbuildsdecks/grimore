@@ -8155,6 +8155,9 @@ describe('deck coverage', () => {
       // D1773: Trinisphere; driven by "Trinisphere: each spell that would cost less than three mana
       // costs three (D1773)". No pool deck plays one.
       'script costFloor',
+      // D1781: Wrenn and Six's emblem; driven by "Wrenn and Six's emblem: instant and sorcery cards in
+      // your graveyard have retrace (D1781)". No pool deck plays one.
+      'script grantsRetrace',
       // D863: Archivist of Oghma, Ob Nixilis, Unshackled; driven by "the opponent's Archivist: our
       // search gains them 1 life and a card" and D864's Ob Nixilis test. No pool deck plays one.
       'trigger searches',
@@ -70324,6 +70327,60 @@ describe('Murktide Regent: counters for the instants and sorceries delved, and o
     s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bog'), targets: [{ kind: 'player', seat: 0 }] } as Action)), 30);
     for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
     expect(s.seats[1]!.life).toBe(life - 1);
+  });
+});
+
+describe('Wrenn and Six\'s emblem: instant and sorcery cards in your graveyard have retrace (D1781)', () => {
+  const ROWS = [
+    { name: 'Test Wrenn', type_line: 'Legendary Planeswalker — Wrenn', oracle_text: '+1: Return up to one target land card from your graveyard to your hand.\n−1: Test Wrenn deals 1 damage to any target.\n−7: You get an emblem with "Instant and sorcery cards in your graveyard have retrace."', mana_cost: '{R}{G}', cmc: 2, colors: ['R', 'G'], layout: 'normal', loyalty: '3' },
+    { name: 'Test Jab', type_line: 'Instant', oracle_text: 'Test Jab deals 2 damage to any target.', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal' },
+    { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2' },
+    { name: 'Test Raid', type_line: 'Instant', oracle_text: 'Test Raid deals 1 damage to any target.\nRetrace', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal' },
+    { name: 'Test Jailer', type_line: 'Creature — Zombie Wizard', oracle_text: 'Cards in graveyards lose all abilities.', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', power: '2', toughness: '1' },
+  ];
+  const deck = customDeck({ id: 'd1781', name: 'Wrenn', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 40 }], data: ROWS as never[] });
+  /** Seat 0 with the Jab and a Bear in its graveyard, a Forest in hand, and Wrenn on seven loyalty. */
+  const table = (ultimate: boolean) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1781', 1: 'd1781' }, deckSpecs: { d1781: deck.deck }, hands: { 0: ['Forest'] },
+      graveyard: { 0: ['Test Jab', 'Test Bear'], 1: ['Test Jab'] }, battlefield: { 0: ['Test Wrenn'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    const wrenn = find(s, 0, 'battlefield', 'Test Wrenn');
+    s = { ...s, instances: { ...s.instances, [wrenn]: { ...s.instances[wrenn]!, counters: { ...s.instances[wrenn]!.counters, loyalty: 7 } } } } as GameState;
+    if (ultimate) s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: wrenn, abilityIndex: 2, targets: [] } as Action)), 30);
+    return s;
+  };
+  const retraceOffered = (s: GameState, seat: SeatIndex, owner: SeatIndex, name: string) =>
+    legalActions(s, seat).plays.some((p) => p.card === find(s, owner, 'graveyard', name) && p.retrace === true);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('without the emblem the Jab has no retrace; with it, it is offered and cast for the Forest, and the Bear and the opponent\'s Jab are not', () => {
+    expect(retraceOffered(table(false), 0 as SeatIndex, 0 as SeatIndex, 'Test Jab')).toBe(false);
+    let s = table(true);
+    expect(ids(s, 0, 'command').some((id) => s.instances[id]!.emblem === true)).toBe(true);
+    expect(retraceOffered(s, 0 as SeatIndex, 0 as SeatIndex, 'Test Jab')).toBe(true);
+    expect(retraceOffered(s, 0 as SeatIndex, 0 as SeatIndex, 'Test Bear')).toBe(false);
+    expect(retraceOffered(s, 0 as SeatIndex, 1 as SeatIndex, 'Test Jab')).toBe(false);
+    const life = s.seats[1]!.life;
+    const jab = find(s, 0, 'graveyard', 'Test Jab');
+    s = drain(passBoth(apply(s, {
+      type: 'auto:cast', by: 0, card: jab, retrace: true, discarded: find(s, 0, 'hand', 'Forest'), targets: [{ kind: 'player', seat: 1 }],
+    } as Action)), 30);
+    expect(s.seats[1]!.life).toBe(life - 2);
+    expect(s.instances[jab]!.zone).toBe('graveyard');
+  });
+
+  it('a card\'s own retrace is still taken away by a Yixlid Jailer (D1771)', () => {
+    const at = (jailer: boolean) => advanceTo(arena({
+      decks: { 0: 'd1781', 1: 'd1781' }, deckSpecs: { d1781: deck.deck }, hands: { 0: ['Forest'] },
+      graveyard: { 0: ['Test Raid'] }, battlefield: { 1: jailer ? ['Test Jailer'] : [] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    expect(retraceOffered(at(false), 0 as SeatIndex, 0 as SeatIndex, 'Test Raid')).toBe(true);
+    expect(retraceOffered(at(true), 0 as SeatIndex, 0 as SeatIndex, 'Test Raid')).toBe(false);
   });
 });
 

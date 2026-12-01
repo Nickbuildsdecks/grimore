@@ -730,6 +730,28 @@ export function crewPlan(
  * A card's flashback cost, printed or given (D694): its own `flashback`, or — while an effect has
  * given it flashback this turn and it is still in a graveyard — its mana cost (Snapcaster Mage).
  */
+/**
+ * Whether a card in a graveyard has retrace (D599, CR 702.81): its own, which a Yixlid Jailer takes
+ * away (D1771), or one given to its owner's instants and sorceries by a permanent or an emblem of
+ * theirs (D1781, Wrenn and Six's emblem). A given retrace is the emblem's ability, not the card's,
+ * so the Jailer does not reach it.
+ */
+export function hasRetrace(state: GameState, id: string): boolean {
+  const inst = state.instances[id];
+  if (inst === undefined || inst.zone !== 'graveyard') return false;
+  const def = state.cardDefs[inst.defKey];
+  if (scriptForCard(def)?.retrace === true && !graveyardSilenced(state, inst)) return true;
+  const line = parseTypeLine(def?.typeLine);
+  if (!hasType(line, 'instant') && !hasType(line, 'sorcery')) return false;
+  const seat = inst.zoneSeat;
+  const emblems = listAt(state, zoneKey(seat, 'command')).filter((other) => state.instances[other]?.emblem === true);
+  return [...listAt(state, zoneKey(seat, 'battlefield')), ...emblems].some((other) => {
+    const giver = state.instances[other];
+    if (giver === undefined || giver.faceDown === true || allAbilitiesLost(state, giver)) return false;
+    return scriptForCard(state.cardDefs[giver.defKey])?.grantsRetrace === 'instants-and-sorceries';
+  });
+}
+
 export function flashbackCostOf(state: GameState, id: string): string | undefined {
   const inst = state.instances[id];
   if (inst === undefined) return undefined;
@@ -2257,8 +2279,8 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
       })),
     // And the third: retrace (D599), the printed cost and a land card from hand.
     ...listAt(state, zoneKey(seat, 'graveyard'))
-      .filter((id) => scriptForCard(state.cardDefs[state.instances[id]?.defKey ?? ''])?.retrace === true
-        && !graveyardSilenced(state, state.instances[id]!))
+      // Its own, or given by an emblem (D1781): see `hasRetrace`.
+      .filter((id) => hasRetrace(state, id))
       .map((id) => ({
         id, fromCommand: false, flashback: false, escape: false, foretold: false,
         fromAdventure: false, impulse: false, offered: false, retrace: true,
