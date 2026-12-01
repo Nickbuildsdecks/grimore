@@ -82180,3 +82180,33 @@ none lost (Hallowed Moonlight).
 - the arrival check switched off (1 test).
 
 Coverage: 19,922 of 31,902 cards (+1 over D1792's 19,921), 44,142 of 59,874 lines (+2).
+
+## D1794 — Infernal Tutor
+
+Infernal Tutor.
+- **"Reveal a card from your hand. Search your library for a card with the same name as that
+  card, reveal it, put it into your hand, then shuffle."** and **"Hellbent — If you have no cards
+  in hand, instead search your library for a card, put it into your hand, then shuffle."** The
+  second line replaces the first, so they are read together, as one search. This is
+  `sameNameTutorShapeFor`, asked from `spellScriptFor` ahead of the line-by-line reading.
+- **One question, not two.** A later question cannot see an earlier one's answer. It does not need
+  to: the library cards offered are those whose name some card in the caster's hand has. That is
+  every card that a revealed card could have found, so choosing the find chooses the reveal.
+- With the hand empty as it resolves, which is hellbent, every card in the library is offered. The
+  Tutor itself is on the stack then, not in the hand.
+- The search is Demonic Tutor's, with this filter: put into the hand, then shuffle.
+- Not shown: the two reveals. The hand card is implied by the find, which goes to the hand.
+
+Compared before and after on the 316 instants and sorceries that print "search your library" or
+"hellbent": 1 gained, none lost (Infernal Tutor).
+
+**Tests.** 3 engine tests:
+- It reads whole.
+- With a Bolt in hand, only the library's Bolts are offered, and the one chosen comes to hand.
+- With an empty hand, a Bear and a Swamp are both offered.
+
+**Faults injected by hand,** caught and restored:
+- hellbent switched off (1 test);
+- the name filter dropped (1 test).
+
+Coverage: 19,923 of 31,902 cards (+1 over D1793's 19,922), 44,144 of 59,874 lines (+2).
