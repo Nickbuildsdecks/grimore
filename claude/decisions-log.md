@@ -81501,3 +81501,58 @@ gained, none lost.
 - the Jailer counted whatever its zone and abilities (1 test).
 
 Coverage: 19,882 of 31,902 cards (+1 over D1770's 19,881), 44,069 of 59,874 lines (+1).
+
+## D1772 — Fatal Push: an effect on a target, if it has mana value N or less
+
+Fatal Push.
+- **"Destroy target creature if it has mana value 2 or less."** Any creature may be targeted. As
+  the spell resolves, the effect is made only if the target's mana value holds. This works for any
+  effect `targetedEffect` reads on one target, with the bound "N or less" or "N or greater".
+- **Revolt's line** is D693's upgrade, read as the same sentence with another bound: "Destroy
+  that creature if it has mana value 4 or less instead if a permanent you controlled left the
+  battlefield this turn."
+- The mana value is the card's printed one. A token copy has the mana value of what it copies, and
+  a token with no mana cost has 0. The card data gives each the same reading.
+
+## D1773 — Trinisphere
+
+Trinisphere.
+- **"As long as Trinisphere is untapped, each spell that would cost less than three mana to cast
+  costs three mana to cast."** This is `CardScript.costFloor`. `costChangeFor` reports the highest
+  floor among untapped permanents whose abilities stand.
+- `withCostChange` applies the floor last, after every increase and reduction, as CR 601.2f
+  orders. It raises the generic part until the total reaches the floor. X counts at the value
+  chosen, once for each {X}. An offer asks with X as 0. A cast passes the X it chose, so X=2 on an
+  {X}{R} spell costs three, not five.
+- Every path that prices a spell through `withCostChange` takes the floor: commander tax, kicker,
+  buyback, alternative costs, delve, convoke and harmonize.
+- **Not reached yet**, stated: a spell cast without paying its mana cost (cascade, an offered free
+  cast). The rulings make that cost three under Trinisphere; here it stays free.
+
+Compared before and after on the 729 cards that print "would cost less than", "if it has mana
+value N or …" or a cost change: 2 gained (Fatal Push, Trinisphere), none lost.
+
+The deck-coverage test lists `script costFloor` among the mechanics no pool deck plays, as D1764
+did for `legendRuleOff`.
+
+**Tests.** 8 engine tests:
+- Both read whole.
+- Fatal Push:
+  - without revolt, a mana value 2 creature is destroyed and a 3 is left alone;
+  - with a permanent of the caster gone this turn, a 3 is destroyed and a 5 is left alone.
+- Trinisphere:
+  - under an opponent's untapped Trinisphere, a one-mana spell is not offered and is refused with
+    two lands. With three lands it taps all three;
+  - tapped, it does nothing, and one land casts the spell;
+  - with five lands, an {X}{R} spell with X=2 or X=0 leaves two lands untapped, and with X=3
+    leaves one;
+  - a four-mana creature leaves one of five lands.
+
+**Faults injected by hand,** caught and restored:
+- Fatal Push's bound ignored (2 tests), and made strict (1 test);
+- Trinisphere working while tapped (1 test);
+- X left out of the total (1 test);
+- the cast not applying the floor (2 tests);
+- the floor not reported by `costChangeFor` (2 tests).
+
+Coverage: 19,884 of 31,902 cards (+2 over D1771's 19,882), 44,072 of 59,874 lines (+3).
