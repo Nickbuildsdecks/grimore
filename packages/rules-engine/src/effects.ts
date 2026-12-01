@@ -3906,6 +3906,9 @@ export interface PumpOptions {
   readonly onlyWithKeyword?: Keyword;
   /** See `ContinuousEffect.onlyWithoutKeyword` (D1608). */
   readonly onlyWithoutKeyword?: Keyword;
+  /** See `ContinuousEffect.onlyPowerAtLeast` and `onlyPowerAboveHand` (D1763). */
+  readonly onlyPowerAtLeast?: number;
+  readonly onlyPowerAboveHand?: true;
   /** See `ContinuousEffect.onlyKind` (D735). */
   readonly onlyKind?: readonly CreatureKindWord[];
   /** See `ContinuousEffect.onlySubtypes` / `onlyColours` (D814). */
@@ -4020,6 +4023,8 @@ export function modsFrom(opts: PumpOptions): Omit<ContinuousEffect, 'id' | 'crea
     ...(opts.onlyWithCounter ? { onlyWithCounter: opts.onlyWithCounter } : {}),
     ...(opts.onlyWithKeyword ? { onlyWithKeyword: opts.onlyWithKeyword } : {}),
     ...(opts.onlyWithoutKeyword ? { onlyWithoutKeyword: opts.onlyWithoutKeyword } : {}),
+    ...(opts.onlyPowerAtLeast !== undefined ? { onlyPowerAtLeast: opts.onlyPowerAtLeast } : {}),
+    ...(opts.onlyPowerAboveHand ? { onlyPowerAboveHand: true as const } : {}),
     ...(opts.onlyKind !== undefined && opts.onlyKind.length > 0 ? { onlyKind: [...opts.onlyKind] } : {}),
     ...(opts.onlySubtypes !== undefined && opts.onlySubtypes.length > 0 ? { onlySubtypes: [...opts.onlySubtypes] } : {}),
     ...(opts.onlyColours !== undefined && opts.onlyColours.length > 0 ? { onlyColours: [...opts.onlyColours] } : {}),

@@ -69511,6 +69511,84 @@ describe('a question behind an "if", asked only while the condition holds (D1760
   });
 });
 
+describe('"up to two target creatures each get +1/+0 until end of turn and can\'t be blocked this turn" (D1761)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', ...extra });
+  const HAG = C('Test Hag', 'Instant', "Up to two target creatures each get +1/+0 until end of turn and can't be blocked this turn.");
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [HAG, BEAR];
+  const deck = customDeck({ id: 'd1761', name: 'Hag', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 54 }], data: ROWS as never[] });
+  const unblockable = (s: GameState, id: string): boolean => characteristicsOf(s, s.instances[id]!).cantBeBlocked === true;
+
+  it('reads whole', () => {
+    expect(compileCard(HAG as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('both targets get +1/+0 and are unblockable; the third Bear is untouched', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1761', 1: 'd1761' }, deckSpecs: { d1761: deck.deck }, hands: { 0: ['Test Hag'] }, battlefield: { 0: ['Test Bear', 'Test Bear', 'Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const [a, b, c] = ids(s, 0, 'battlefield');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Hag'), targets: [{ kind: 'card', id: a! }, { kind: 'card', id: b! }] } as Action)), 20);
+    expect([a, b, c].map((id) => [power(s, id!), unblockable(s, id!)])).toEqual([[3, true], [3, true], [2, false]]);
+  });
+});
+
+describe('Humility: "All creatures lose all abilities and have base power and toughness 1/1" (D1762)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const HUMILITY = C('Test Humility', 'Enchantment', 'All creatures lose all abilities and have base power and toughness 1/1.');
+  const ANTHEM = C('Test Anthem', 'Enchantment', 'Creatures you control get +1/+1.');
+  const DRAKE = C('Test Drake', 'Creature — Drake', 'Flying', { power: '3', toughness: '3' });
+  const ROWS = [HUMILITY, ANTHEM, DRAKE];
+  const deck = customDeck({ id: 'd1762', name: 'Humility', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 51 }], data: ROWS as never[] });
+  const look = (mine: string[], theirs: string[] = ['Test Drake'], counters = 0) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1762', 1: 'd1762' }, deckSpecs: { d1762: deck.deck }, battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const drake = find(s, 1, 'battlefield', 'Test Drake');
+    if (counters > 0) s = addCounters(s, drake, '+1/+1', counters);
+    const ch = characteristicsOf(s, s.instances[drake]!);
+    return [ch.power, ch.toughness, ch.keywords.has('flying')];
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(HUMILITY as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('every creature, either side, is a 1/1 with no abilities', () => {
+    expect(look(['Test Humility'])).toEqual([1, 1, false]);
+    expect(look([])).toEqual([3, 3, true]);
+  });
+
+  it('what applies after the base is set still applies: an anthem (CR 613.4c) and a +1/+1 counter (613.4d)', () => {
+    expect(look(['Test Humility'], ['Test Drake', 'Test Anthem'])).toEqual([2, 2, false]);
+    expect(look(['Test Humility'], ['Test Drake'], 2)).toEqual([3, 3, false]);
+  });
+});
+
+describe('Ensnaring Bridge, and "creatures with power N or greater can\'t attack" (D1763)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', ...extra });
+  const BRIDGE = C('Test Bridge', 'Artifact', "Creatures with power greater than the number of cards in your hand can't attack.");
+  const WALL = C('Test Wall', 'Enchantment', "Creatures with power 3 or greater can't attack.");
+  const GIANT = C('Test Giant', 'Creature — Giant', '', { power: '3', toughness: '3' });
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [BRIDGE, WALL, GIANT, BEAR];
+  const deck = customDeck({ id: 'd1763', name: 'Bridge', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 48 }], data: ROWS as never[] });
+  // Whether seat 1's Giant and Bear may attack, with seat 0's permanent out and `hand` cards in seat 0's hand.
+  const allowed = (mine: string, hand: number) => {
+    const s = advanceTo(arena({ decks: { 0: 'd1763', 1: 'd1763' }, deckSpecs: { d1763: deck.deck }, hands: { 0: Array(hand).fill('Island') }, battlefield: { 0: [mine], 1: ['Test Giant', 'Test Bear'] }, turn: 3, firstSeat: 1 }), 'declare-attackers');
+    return ['Test Giant', 'Test Bear'].map((n) => canAttack(s, find(s, 1, 'battlefield', n), 1) === null);
+  };
+
+  it('reads both whole', () => {
+    for (const r of [BRIDGE, WALL]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Bridge with two cards in its controller\'s hand: the 3/3 cannot attack, the 2/2 can; with three, both can', () => {
+    expect(allowed('Test Bridge', 2)).toEqual([false, true]);
+    expect(allowed('Test Bridge', 3)).toEqual([true, true]);
+  });
+
+  it('power 3 or greater: the 3/3 cannot attack, the 2/2 can', () => {
+    expect(allowed('Test Wall', 0)).toEqual([false, true]);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

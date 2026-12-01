@@ -2146,6 +2146,14 @@ export interface ContinuousEffect {
   /** "Creatures **without flying** can't attack" (D1608, Moat): the mirror of `onlyWithKeyword`. */
   readonly onlyWithoutKeyword?: Keyword;
   /**
+   * By power (D1763), read live by `onlyWithKeyword`'s guard, so only on a static that changes no
+   * power: "Creatures with power 3 or greater can't attack" (`onlyPowerAtLeast`), and Ensnaring
+   * Bridge's "Creatures with power greater than the number of cards in your hand can't attack"
+   * (`onlyPowerAboveHand`: the static's controller's hand, counted as it is asked).
+   */
+  readonly onlyPowerAtLeast?: number;
+  readonly onlyPowerAboveHand?: true;
+  /**
    * And by what the creature is (D735): "Artifact creatures you control get +1/+1", "Legendary
    * creatures …", "Untapped creatures …", "Multicolored creatures …". Every word must hold, read
    * live off the creature's type line after layer 4 and its colours after layer 5.
@@ -3389,6 +3397,18 @@ function effectApplies(
     keywordFilterGuard.add(instance.id);
     try {
       if (characteristicsOf(state, instance).keywords.has(effect.onlyWithoutKeyword)) return false;
+    } finally {
+      keywordFilterGuard.delete(instance.id);
+    }
+  }
+  // By power (D1763), by the same guard: a combat ban changes no power.
+  if (effect.onlyPowerAtLeast !== undefined || effect.onlyPowerAboveHand === true) {
+    if (keywordFilterGuard.has(instance.id)) return false;
+    keywordFilterGuard.add(instance.id);
+    try {
+      const power = characteristicsOf(state, instance).power;
+      if (effect.onlyPowerAtLeast !== undefined && power < effect.onlyPowerAtLeast) return false;
+      if (effect.onlyPowerAboveHand === true && power <= (state.zones[zoneKey(effect.controller, 'hand')] ?? []).length) return false;
     } finally {
       keywordFilterGuard.delete(instance.id);
     }

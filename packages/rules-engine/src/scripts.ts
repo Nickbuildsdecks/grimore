@@ -34062,14 +34062,18 @@ function readEffectCore(
     the pump, then the same creature unblockable ("that creature" after a target, so the target is
     chosen once).
   */
-  const pumpUnblocked = /^(.+?) gets ([+-]\d+\/[+-]\d+) until end of turn and can'?t be blocked this turn$/i
+  // And several targets (D1761): "Up to two target creatures each get +1/+0 until end of turn and can't
+  // be blocked this turn" (Sea Hag), as the two sentences with "Those creatures".
+  const pumpUnblocked = /^(.+?) (gets|each get) ([+-]\d+\/[+-]\d+) until end of turn and can'?t be blocked this turn$/i
     .exec(clause.trim().replace(/\.$/, ''));
   if (pumpUnblocked !== null) {
     const subject = pumpUnblocked[1]!;
     const aimed = /\btarget\b/i.test(subject);
+    const several = /^each get$/i.test(pumpUnblocked[2]!);
+    if (several && !aimed) return null;
     const read = composeEffects(clausesOf(
-      `${subject} gets ${pumpUnblocked[2]!} until end of turn. `
-      + `${aimed ? 'That creature' : subject.charAt(0).toUpperCase() + subject.slice(1)} can't be blocked this turn.`,
+      `${subject} ${pumpUnblocked[2]!} ${pumpUnblocked[3]!} until end of turn. `
+      + `${several ? 'Those creatures' : aimed ? 'That creature' : subject.charAt(0).toUpperCase() + subject.slice(1)} can't be blocked this turn.`,
     ), name, where);
     // A target made unblockable is aimed at an attacker of yours, as the one-sentence reader's is.
     if (read !== null) {
@@ -44709,6 +44713,13 @@ function everyonesKind(who: string): {
     const word = withKeyword[2]!.toLowerCase() as Keyword;
     return { scope: 'all-creatures', filter: withKeyword[1] === undefined ? { onlyWithKeyword: word } : { onlyWithoutKeyword: word }, creatures: true };
   }
+  // By power (D1763): "Creatures with power 3 or greater", Ensnaring Bridge's "… greater than the number
+  // of cards in your hand". Only on these subjects' statics, which change no power.
+  const powerAtLeast = /^creatures with power (\d+) or greater$/i.exec(who);
+  if (powerAtLeast !== null) return { scope: 'all-creatures', filter: { onlyPowerAtLeast: Number(powerAtLeast[1]) }, creatures: true };
+  if (/^creatures with power greater than the number of cards in your hand$/i.test(who)) {
+    return { scope: 'all-creatures', filter: { onlyPowerAboveHand: true }, creatures: true };
+  }
   return null;
 }
 
@@ -45906,13 +45917,18 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
   // "Get an additional +1/+1" (D1752, Divine Sacrament) is "get +1/+1", as an attachment's is (D1699).
   predicate = wardAsQuoted(predicate).replace(/^get an additional /i, 'get ');
   // The plural verbs, singular: the predicate grammar is the self-static one.
-  const singular = predicate.replace(/^get /, 'gets ').replace(/^have /, 'has ').replace(/ and have /g, ' and has ');
+  const singular = predicate.replace(/^get /, 'gets ').replace(/^have /, 'has ').replace(/ and have /g, ' and has ')
+    .replace(/^lose /, 'loses ');
   const quoted = /^(?:(.*?)\s+and\s+)?has\s+"([^"]+)"$/i.exec(singular);
   let effect: PumpOptions;
   let grantedTriggers: readonly TriggerDef[] | null = null;
   let grantedAbilities: readonly AbilityDef[] | null = null;
   if (quoted === null) {
-    const read = thresholdPredicate(singular);
+    /*
+      And a new body (D1762): "All creatures lose all abilities and have base power and toughness 1/1"
+      (Humility). D1066's predicates, which a target already takes, on every creature in the scope.
+    */
+    const read = thresholdPredicate(singular) ?? newBodyFrom(singular)?.opts ?? null;
     if (read === null) return null;
     effect = read;
   } else {
