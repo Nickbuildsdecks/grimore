@@ -891,6 +891,8 @@ const OVERRUN: CardScript = {
 const SIGARDA: CardScript = {
   name: 'Sigarda, Host of Herons',
   keywords: ['flying', 'hexproof'],
+  // Its second line (D1782), which this hand-written script left out until the compiled one read it.
+  sacrificeProtection: true,
 };
 
 // ── Blue-black control ───────────────────────────────────────────────────────────────────────────
@@ -8205,6 +8207,8 @@ function chosenSelfStaticFromLine(line: string, name: string): Partial<CardScrip
   if (new RegExp(`^${self} is the chosen color$`, 'i').test(text)) {
     return { statics: [{ scope: 'self', effect: {}, chosenColor: 'color' }] };
   }
+  // Sigarda, Host of Herons (D1782): see `CardScript.sacrificeProtection`.
+  if (/^spells and abilities your opponents control can't cause you to sacrifice permanents$/i.test(text)) return { sacrificeProtection: true };
   // Wrenn and Six's emblem (D1781): see `CardScript.grantsRetrace`.
   if (/^instant and sorcery cards in your graveyard have retrace$/i.test(text)) return { grantsRetrace: 'instants-and-sorceries' };
   // Yixlid Jailer (D1771): see `ContinuousEffect.graveyardsLoseAbilities`.

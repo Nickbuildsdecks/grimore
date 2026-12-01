@@ -238,6 +238,15 @@ function extraTurnSkipped(state: GameState, seat: SeatIndex): boolean {
  * Mindlock Orb (`cant`), only the top N of a library under an Aven Mindcensor (`top`, the smallest
  * such N), or no limit (`null`).
  */
+/** Whether `seat` controls a permanent with `sacrificeProtection` whose abilities stand (D1782). */
+function sacrificeProtected(state: GameState, seat: SeatIndex): boolean {
+  return listAt(state, zoneKey(seat, 'battlefield')).some((id) => {
+    const inst = state.instances[id];
+    if (inst === undefined || isFaceDownPermanent(inst) || allAbilitiesLost(state, inst)) return false;
+    return scriptForCard(state.cardDefs[inst.defKey])?.sacrificeProtection === true;
+  });
+}
+
 function searchLimitFor(
   state: GameState, seat: SeatIndex, effectController?: SeatIndex,
 ): { readonly cant: boolean; readonly top?: number; readonly cantOwn?: true } | null {
@@ -6887,6 +6896,14 @@ function askOrFinish(
         poolSeat !== undefined && poolSeat.kind === 'player' ? poolSeat.seat : undefined,
       )).filter((id) => (!isCountersDecision(spec) && spec.again === true) || !taken.has(id))
       .filter((id) => {
+        /*
+          Sigarda, Host of Herons (D1782): an opponent's edict offers its protected player nothing.
+          Every edict is asked on the battlefield with a prompt that says "Sacrifice …", and a
+          sacrifice the player makes for their own effect (a cost, their own edict) is never asked of
+          them for somebody else's object, so the seat is the test.
+        */
+        if (!isCountersDecision(spec) && spec.from === 'battlefield' && /^Sacrifice\b/.test(spec.prompt)
+          && entry.seat !== object.controller && sacrificeProtected(state, entry.seat)) return false;
         if (searchCap === null) return true;
         if (searchCap.cant) return false;
         const inst = state.instances[id];

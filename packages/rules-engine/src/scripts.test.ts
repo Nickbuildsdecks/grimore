@@ -70384,6 +70384,46 @@ describe('Wrenn and Six\'s emblem: instant and sorcery cards in your graveyard h
   });
 });
 
+describe('Sigarda, Host of Herons: an opponent\'s edicts can\'t make its controller sacrifice (D1782)', () => {
+  const ROWS = [
+    { name: 'Test Sigarda', type_line: 'Legendary Creature — Angel', oracle_text: "Flying, hexproof\nSpells and abilities your opponents control can't cause you to sacrifice permanents.", mana_cost: '{0}', cmc: 0, colors: ['G', 'W'], layout: 'normal', power: '5', toughness: '5' },
+    { name: 'Test Edict', type_line: 'Sorcery', oracle_text: 'Each opponent sacrifices a creature.', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' },
+    { name: 'Test Pact', type_line: 'Sorcery', oracle_text: 'Each player sacrifices a creature.', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' },
+    { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2' },
+  ];
+  const deck = customDeck({ id: 'd1782', name: 'Sigarda', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 44 }], data: ROWS as never[] });
+  const table = (hand: string[], mine: string[], theirs: string[]) => advanceTo(arena({
+    decks: { 0: 'd1782', 1: 'd1782' }, deckSpecs: { d1782: deck.deck }, hands: { 0: hand },
+    battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0,
+  } as never), 'precombat-main');
+  /** Casts a spell and answers every question with the first candidate, as far as there is one. */
+  const castAll = (s: GameState, name: string) => {
+    let t = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), targets: [] } as Action)), 30);
+    for (let i = 0; i < 6 && t.pendingDecision !== null; i++) {
+      const pick = t.pendingDecision.candidates[0];
+      t = drain(passBoth(apply(t, { type: 'auto:decide', by: t.pendingDecision.seat, cards: pick === undefined ? [] : [pick] } as Action)), 30);
+    }
+    return t;
+  };
+  const creatures = (s: GameState, seat: SeatIndex) => namesIn(s, seat, 'battlefield').filter((n) => n === 'Test Bear' || n === 'Test Sigarda').length;
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('an opponent\'s "each opponent sacrifices a creature": without Sigarda a Bear goes; with it, nothing does', () => {
+    expect(creatures(castAll(table(['Test Edict'], [], ['Test Bear']), 'Test Edict'), 1 as SeatIndex)).toBe(0);
+    expect(creatures(castAll(table(['Test Edict'], [], ['Test Bear', 'Test Sigarda']), 'Test Edict'), 1 as SeatIndex)).toBe(2);
+  });
+
+  it('its controller\'s own "each player sacrifices a creature" still costs them one, and the opponent still loses one', () => {
+    const s = castAll(table(['Test Pact'], ['Test Bear', 'Test Sigarda'], ['Test Bear']), 'Test Pact');
+    expect(creatures(s, 0 as SeatIndex)).toBe(1);
+    expect(creatures(s, 1 as SeatIndex)).toBe(0);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

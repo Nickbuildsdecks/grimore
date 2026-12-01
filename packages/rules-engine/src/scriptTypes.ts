@@ -4682,6 +4682,12 @@ export interface CardScript {
    */
   readonly grantsRetrace?: 'instants-and-sorceries';
   /**
+   * "Spells and abilities your opponents control can't cause you to sacrifice permanents." (D1782,
+   * Sigarda, Host of Herons): a question asked of its controller on the battlefield whose prompt is
+   * "Sacrifice …", for an opponent's spell or ability, offers nothing, so nothing is sacrificed.
+   */
+  readonly sacrificeProtection?: true;
+  /**
    * **Aftermath** (CR 702.127, D1296), on a split card's second half: "Cast this spell only from your
    * graveyard. Then exile it." Never offered from the hand; offered from the graveyard with
    * `aftermath` on the cast, and exiled as it leaves the stack.
