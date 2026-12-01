@@ -64744,3 +64744,31 @@ Compared before and after on the 316 instants and sorceries that print "search y
 - the name filter dropped (1 test).
 
 Coverage: 19,923 of 31,902 cards (+1 over D1793's 19,922), 44,144 of 59,874 lines (+2).
+
+## D1795 — Tokens that gain keywords until end of turn
+
+Sokenzan, Crucible of Defiance.
+- **"Create two 1/1 colorless Spirit creature tokens. They gain haste until end of turn."** This is
+  `tokenKeywordRider`, a rider on its sibling as D536's `tokenAbilityRider` is: exactly two
+  clauses, the token sentence and "they gain / it gains <keywords> until end of turn".
+- The keywords go to exactly the tokens the first sentence made: the token creatures that are on
+  the battlefield after it and were not before. A doubled count is covered too.
+- The keyword list is D668's, so "menace and haste" reads.
+- The channel ability's own cost reduction ("costs {1} less to activate for each legendary
+  creature you control") already read. Only this sentence held the card back.
+
+Compared before and after on the 25 cards that print a token sentence followed by "They gain" or
+"It gains": 4 gained, none lost. They are Sokenzan, Crucible of Defiance, Mardu Charm, Mardu
+Monument and Ovika, Enigma Goliath.
+
+**Tests.** 3 engine tests:
+- Both read whole.
+- The two Goblins gain menace and haste. A Bear and a Soldier token already there do not.
+- Channelled from hand for four, the land goes to the graveyard and the two Spirits arrive with
+  haste.
+
+**Faults injected by hand,** caught and restored:
+- no keywords given (2 tests);
+- every token given them, not just the new ones (1 test).
+
+Coverage: 19,927 of 31,902 cards (+4 over D1794's 19,923), 44,152 of 59,874 lines (+8).
