@@ -6887,10 +6887,76 @@ const AI_META_DECKS = [
       { name: "Forgotten Ancient", qty: 1, type: "Creature — Elemental", manaCost: "{3}{G}", cmc: 4, power: 0, toughness: 3 },
       { name: "Swords to Plowshares", qty: 1, type: "Instant", manaCost: "{W}", cmc: 1 },
       { name: "Counterspell", qty: 1, type: "Instant", manaCost: "{U}{U}", cmc: 2 },
-      { name: "Forest", qty: 10, type: "Basic Land — Forest", manaCost: "", cmc: 0 },
-      { name: "Island", qty: 10, type: "Basic Land — Island", manaCost: "", cmc: 0 },
-      { name: "Plains", qty: 10, type: "Basic Land — Plains", manaCost: "", cmc: 0 },
-      { name: "Swamp", qty: 10, type: "Basic Land — Swamp", manaCost: "", cmc: 0 }
+      // Filled out to a legal 100 (was 50). No 0/0 "enters with counters" creatures: the
+      // sandbox does not run ETB counters, so its SBA check would kill them on arrival.
+      { name: "Birds of Paradise", qty: 1, type: "Creature — Bird", manaCost: "{G}", cmc: 1, power: 0, toughness: 1 },
+      { name: "Llanowar Elves", qty: 1, type: "Creature — Elf Druid", manaCost: "{G}", cmc: 1, power: 1, toughness: 1 },
+      { name: "Gilded Goose", qty: 1, type: "Creature — Bird", manaCost: "{G}", cmc: 1, power: 0, toughness: 2 },
+      { name: "Experiment One", qty: 1, type: "Creature — Human Ooze", manaCost: "{G}", cmc: 1, power: 1, toughness: 1 },
+      { name: "Bloom Tender", qty: 1, type: "Creature — Elf Druid", manaCost: "{1}{G}", cmc: 2, power: 1, toughness: 1 },
+      { name: "Sakura-Tribe Elder", qty: 1, type: "Creature — Snake Shaman", manaCost: "{1}{G}", cmc: 2, power: 1, toughness: 1 },
+      { name: "Thrummingbird", qty: 1, type: "Creature — Phyrexian Bird Horror", manaCost: "{1}{U}", cmc: 2, power: 1, toughness: 1 },
+      { name: "Grateful Apparition", qty: 1, type: "Creature — Spirit", manaCost: "{1}{W}", cmc: 2, power: 1, toughness: 1 },
+      { name: "Flux Channeler", qty: 1, type: "Creature — Human Wizard", manaCost: "{2}{U}", cmc: 3, power: 2, toughness: 2 },
+      { name: "Managorger Hydra", qty: 1, type: "Creature — Hydra", manaCost: "{2}{G}", cmc: 3, power: 1, toughness: 1 },
+      { name: "Rishkar, Peema Renegade", qty: 1, type: "Legendary Creature — Elf Druid", manaCost: "{2}{G}", cmc: 3, power: 2, toughness: 2 },
+      { name: "Good-Fortune Unicorn", qty: 1, type: "Creature — Unicorn", manaCost: "{1}{G}{W}", cmc: 3, power: 2, toughness: 2 },
+      { name: "Wood Elves", qty: 1, type: "Creature — Elf Scout", manaCost: "{2}{G}", cmc: 3, power: 1, toughness: 1 },
+      { name: "Eternal Witness", qty: 1, type: "Creature — Human Shaman", manaCost: "{1}{G}{G}", cmc: 3, power: 2, toughness: 1 },
+      { name: "Pir, Imaginative Rascal", qty: 1, type: "Legendary Creature — Human", manaCost: "{2}{G}", cmc: 3, power: 1, toughness: 1 },
+      { name: "Corpsejack Menace", qty: 1, type: "Creature — Fungus", manaCost: "{2}{B}{G}", cmc: 4, power: 4, toughness: 4 },
+      { name: "Master Biomancer", qty: 1, type: "Creature — Elf Wizard", manaCost: "{2}{G}{U}", cmc: 4, power: 2, toughness: 4 },
+      { name: "Fathom Mage", qty: 1, type: "Creature — Human Wizard", manaCost: "{2}{G}{U}", cmc: 4, power: 1, toughness: 1 },
+      { name: "Ivy Lane Denizen", qty: 1, type: "Creature — Elf Warrior", manaCost: "{3}{G}", cmc: 4, power: 2, toughness: 3 },
+      { name: "Kalonian Hydra", qty: 1, type: "Creature — Hydra", manaCost: "{3}{G}{G}", cmc: 5, power: 4, toughness: 4 },
+      { name: "Deepglow Skate", qty: 1, type: "Creature — Fish", manaCost: "{4}{U}", cmc: 5, power: 3, toughness: 3 },
+      { name: "Avenger of Zendikar", qty: 1, type: "Creature — Elemental", manaCost: "{5}{G}{G}", cmc: 7, power: 5, toughness: 5 },
+      { name: "Path to Exile", qty: 1, type: "Instant", manaCost: "{W}", cmc: 1 },
+      { name: "Heroic Intervention", qty: 1, type: "Instant", manaCost: "{1}{G}", cmc: 2 },
+      { name: "Assassin's Trophy", qty: 1, type: "Instant", manaCost: "{B}{G}", cmc: 2 },
+      { name: "Cyclonic Rift", qty: 1, type: "Instant", manaCost: "{1}{U}", cmc: 2 },
+      { name: "Anguished Unmaking", qty: 1, type: "Instant", manaCost: "{1}{W}{B}", cmc: 3 },
+      { name: "Teferi's Protection", qty: 1, type: "Instant", manaCost: "{2}{W}", cmc: 3 },
+      { name: "Beast Within", qty: 1, type: "Instant", manaCost: "{2}{G}", cmc: 3 },
+      { name: "Inspiring Call", qty: 1, type: "Instant", manaCost: "{2}{G}", cmc: 3 },
+      { name: "Demonic Tutor", qty: 1, type: "Sorcery", manaCost: "{1}{B}", cmc: 2 },
+      { name: "Farseek", qty: 1, type: "Sorcery", manaCost: "{1}{G}", cmc: 2 },
+      { name: "Three Visits", qty: 1, type: "Sorcery", manaCost: "{1}{G}", cmc: 2 },
+      { name: "Cultivate", qty: 1, type: "Sorcery", manaCost: "{2}{G}", cmc: 3 },
+      { name: "Kodama's Reach", qty: 1, type: "Sorcery", manaCost: "{2}{G}", cmc: 3 },
+      { name: "Toxic Deluge", qty: 1, type: "Sorcery", manaCost: "{2}{B}", cmc: 3 },
+      { name: "Vindicate", qty: 1, type: "Sorcery", manaCost: "{1}{W}{B}", cmc: 3 },
+      { name: "Wrath of God", qty: 1, type: "Sorcery", manaCost: "{2}{W}{W}", cmc: 4 },
+      { name: "Tezzeret's Gambit", qty: 1, type: "Sorcery", manaCost: "{3}{U/P}", cmc: 4 },
+      { name: "Bred for the Hunt", qty: 1, type: "Enchantment", manaCost: "{1}{G}{U}", cmc: 3 },
+      { name: "Rhystic Study", qty: 1, type: "Enchantment", manaCost: "{2}{U}", cmc: 3 },
+      { name: "Guardian Project", qty: 1, type: "Enchantment", manaCost: "{3}{G}", cmc: 4 },
+      { name: "Felidar Retreat", qty: 1, type: "Enchantment", manaCost: "{3}{W}", cmc: 4 },
+      { name: "Smothering Tithe", qty: 1, type: "Enchantment", manaCost: "{3}{W}", cmc: 4 },
+      { name: "Inexorable Tide", qty: 1, type: "Enchantment", manaCost: "{3}{U}{U}", cmc: 5 },
+      { name: "Ozolith, the Shattered Spire", qty: 1, type: "Legendary Artifact", manaCost: "{1}{G}", cmc: 2 },
+      { name: "Talisman of Unity", qty: 1, type: "Artifact", manaCost: "{2}", cmc: 2 },
+      { name: "Fellwar Stone", qty: 1, type: "Artifact", manaCost: "{2}", cmc: 2 },
+      { name: "Swiftfoot Boots", qty: 1, type: "Artifact — Equipment", manaCost: "{2}", cmc: 2 },
+      { name: "Lightning Greaves", qty: 1, type: "Artifact — Equipment", manaCost: "{2}", cmc: 2 },
+      { name: "Contagion Engine", qty: 1, type: "Artifact", manaCost: "{6}", cmc: 6 },
+      { name: "Vraska, Golgari Queen", qty: 1, type: "Legendary Planeswalker — Vraska", manaCost: "{2}{B}{G}", cmc: 4 },
+      { name: "Tamiyo, Field Researcher", qty: 1, type: "Legendary Planeswalker — Tamiyo", manaCost: "{1}{G}{W}{U}", cmc: 4 },
+      { name: "Ajani, Mentor of Heroes", qty: 1, type: "Legendary Planeswalker — Ajani", manaCost: "{3}{G}{W}", cmc: 5 },
+      { name: "Exotic Orchard", qty: 1, type: "Land", manaCost: "", cmc: 0 },
+      { name: "Reflecting Pool", qty: 1, type: "Land", manaCost: "", cmc: 0 },
+      { name: "Breeding Pool", qty: 1, type: "Land — Forest Island", manaCost: "", cmc: 0 },
+      { name: "Temple Garden", qty: 1, type: "Land — Forest Plains", manaCost: "", cmc: 0 },
+      { name: "Overgrown Tomb", qty: 1, type: "Land — Swamp Forest", manaCost: "", cmc: 0 },
+      { name: "Watery Grave", qty: 1, type: "Land — Island Swamp", manaCost: "", cmc: 0 },
+      { name: "Godless Shrine", qty: 1, type: "Land — Plains Swamp", manaCost: "", cmc: 0 },
+      { name: "Hallowed Fountain", qty: 1, type: "Land — Plains Island", manaCost: "", cmc: 0 },
+      { name: "Misty Rainforest", qty: 1, type: "Land", manaCost: "", cmc: 0 },
+      { name: "Verdant Catacombs", qty: 1, type: "Land", manaCost: "", cmc: 0 },
+      { name: "Forest", qty: 8, type: "Basic Land — Forest", manaCost: "", cmc: 0 },
+      { name: "Island", qty: 6, type: "Basic Land — Island", manaCost: "", cmc: 0 },
+      { name: "Plains", qty: 6, type: "Basic Land — Plains", manaCost: "", cmc: 0 },
+      { name: "Swamp", qty: 6, type: "Basic Land — Swamp", manaCost: "", cmc: 0 }
     ]
   }
 ];
@@ -6905,7 +6971,7 @@ app.get('/api/decks', async (req, res) => {
     if (req.session && req.session.player) {
       decks = await db.query(
         `SELECT d.id, d.deck_name as name, d.format, d.cheapest_total_price, d.is_public,
-                (SELECT COUNT(*) FROM deck_cards WHERE deck_id = d.id) as card_count,
+                (SELECT COALESCE(SUM(COALESCE(quantity, 1)), 0) FROM deck_cards WHERE deck_id = d.id) as card_count,
                 (SELECT card_name FROM deck_cards WHERE deck_id = d.id AND is_commander = 1 LIMIT 1) as commander
          FROM decks d
          WHERE d.player_id = ?
@@ -6915,7 +6981,7 @@ app.get('/api/decks', async (req, res) => {
     } else {
       decks = await db.query(
         `SELECT d.id, d.deck_name as name, d.format, d.cheapest_total_price, d.is_public,
-                (SELECT COUNT(*) FROM deck_cards WHERE deck_id = d.id) as card_count,
+                (SELECT COALESCE(SUM(COALESCE(quantity, 1)), 0) FROM deck_cards WHERE deck_id = d.id) as card_count,
                 (SELECT card_name FROM deck_cards WHERE deck_id = d.id AND is_commander = 1 LIMIT 1) as commander
          FROM decks d
          WHERE d.is_public = 1
