@@ -64597,3 +64597,51 @@ They are Retrofitter Foundry, Pentavus (Pentavite) and March from the Black Gate
 (1 test).
 
 Coverage: 19,914 of 31,902 cards (+8 over D1787's 19,906), 44,123 of 59,874 lines (+11).
+
+## D1791 — Hexproof from a quality; "as long as any player controls"
+
+Knight of Grace and Knight of Malice.
+- **"Hexproof from black"** and "from monocolored", "from instants", "from planeswalkers" (CR
+  702.11d): a printed part read with protection's words (D596 and D1787). It is
+  `Characteristics.hexproofFrom {colours, qualities}`.
+  - Targeting refuses a spell or ability that an opponent controls when its source has one of
+    those colours or qualities. Protection's own test, `protectionApplies`, says which sources
+    match, so the same set of qualities is understood.
+  - Its controller's own spells are not stopped.
+  - Like printed protection, it goes when the card loses its abilities.
+  - In a keyword list ("Flying, hexproof from monocolored") it is a part like any other, so the
+    flying is kept.
+- **"Gets +1/+0 as long as any player controls a black permanent"**: the `board-has` condition
+  with `whose: 'any'`, every seat's board, the controller's included.
+- Not read: "hexproof from activated and triggered abilities" (Volatile Stormdrake), and the
+  granted forms ("that color", "each of its colors").
+
+Compared before and after on the 382 cards that print protection, "hexproof from" or "any player
+controls": 6 gained, none lost. They are Knight of Grace, Knight of Malice, Sporeweb Weaver,
+Eradicator Valkyrie, Breaker of Creation and General Ferrous Rokiric.
+
+Printed keywords compared across the corpus: 5 cards gained the keywords printed beside their
+"hexproof from" in one list, and none lost any:
+- Niv-Mizzet, Guildpact and Niv-Mizzet, Supreme (flying);
+- Elenda, Saint of Dusk (lifelink);
+- Eradicator Valkyrie (flying, lifelink);
+- Sporeweb Weaver (reach).
+
+**Tests.** 5 engine tests:
+- Both read whole.
+- Knight (hexproof from black):
+  - an opponent's black spell is refused;
+  - their red one is not;
+  - its controller's own black spell is not.
+- Hexproof from monocolored: the flying is kept; a red spell is refused; a black-red one is not.
+- "Any player controls a black permanent": 2 power with none, 3 with one on either side.
+- With its abilities lost, the Knight can be targeted.
+
+**Faults injected by hand,** caught and restored:
+- its controller's own spells stopped too (1 test);
+- every source stopped (2 tests);
+- kept through ability loss (1 test);
+- read as protection (1 test);
+- "any player" read as the controller only (1 test), or as opponents only (1 test).
+
+Coverage: 19,920 of 31,902 cards (+6 over D1790's 19,914), 44,136 of 59,874 lines (+13).
