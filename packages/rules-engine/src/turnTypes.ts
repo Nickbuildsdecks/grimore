@@ -1715,6 +1715,8 @@ export interface AutomationState {
    */
   readonly creaturesDiedThisTurnBy?: Readonly<Record<string, number>>;
   readonly leftBattlefieldThisTurn?: Readonly<Record<string, number>>;
+  /** Nonland permanents that left the battlefield this turn, anybody's (D1757): void's condition. */
+  readonly nonlandLeftThisTurn?: number;
   readonly lifeGainedThisTurn?: Readonly<Record<string, number>>;
   /**
    * Tokens each seat created this turn (D1084): "Activate only if you created a token this turn"

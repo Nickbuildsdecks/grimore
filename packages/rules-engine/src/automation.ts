@@ -1483,6 +1483,7 @@ export function endTurnCleanup(state: GameState): GameState {
     creaturesDiedThisTurn: 0,
     creaturesDiedThisTurnBy: {},
     leftBattlefieldThisTurn: {},
+    nonlandLeftThisTurn: 0,
     lifeGainedThisTurn: {},
     tokensCreatedThisTurn: {},
     crimesThisTurn: undefined,

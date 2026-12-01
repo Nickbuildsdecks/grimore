@@ -2591,7 +2591,7 @@ export interface ContinuousEffect {
     /** Lieutenant (D1753): "as long as you control your commander", on the battlefield under your control. */
     | { readonly kind: 'controller-controls-commander' }
     /** "An opponent is poisoned" (D1730, Viridian Betrayers): any opponent with a poison counter. */
-    | { readonly kind: 'opponent-poisoned' }
+    | { readonly kind: 'opponent-poisoned'; /** Corrupted (D1756): "three or more poison counters". */ readonly atLeast?: number }
     /** "You've lost life this turn" (D1730, Essence Channeler): `lifeLostThisTurn`. */
     | { readonly kind: 'controller-lost-life' }
     /**
@@ -3196,7 +3196,7 @@ function conditionMet(state: GameState, effect: ContinuousEffect): boolean {
       && (state.zones[zoneKey(seat.index, 'hand')] ?? []).length === 0);
   }
   if (cond.kind === 'opponent-poisoned') {
-    return state.seats.some((seat) => seat.index !== effect.controller && !seat.eliminated && seat.poison > 0);
+    return state.seats.some((seat) => seat.index !== effect.controller && !seat.eliminated && seat.poison >= (cond.atLeast ?? 1));
   }
   if (cond.kind === 'controller-lost-life') return (state.lifeLostThisTurn[String(effect.controller)] ?? 0) > 0;
   if (cond.kind === 'board-has') {

@@ -109,6 +109,8 @@ function countCast(
   nonartifact = true,
   /** Cast from its owner's hand (D1385): "if you haven't cast a spell from your hand this turn". */
   fromHand = false,
+  /** Cast for its warp cost (D1757): void's "a spell was warped this turn", anybody's. */
+  warped = false,
 ): Pick<GameState, 'spellsCastThisTurn' | 'spellsCastThisTurnBy' | 'spellsCastThisTurnByKind'> {
   const key = String(seat);
   const byKind = `${seat}:${kind}`;
@@ -129,6 +131,7 @@ function countCast(
       ...(instantOrSorcery ? { [bySorcery]: (state.spellsCastThisTurnByKind?.[bySorcery] ?? 0) + 1 } : {}),
       ...(nonartifact ? { [byNonartifact]: (state.spellsCastThisTurnByKind?.[byNonartifact] ?? 0) + 1 } : {}),
       ...(fromHand ? { [byHand]: (state.spellsCastThisTurnByKind?.[byHand] ?? 0) + 1 } : {}),
+      ...(warped ? { warped: (state.spellsCastThisTurnByKind?.warped ?? 0) + 1 } : {}),
     },
   };
 }
@@ -1631,7 +1634,7 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     // storm spell never counts itself. See `countCast`.
     ...countCast(next, action.by, !bestowed && characteristics.isCreature ? 'creature' : 'noncreature',
       hasType(characteristics.typeLine, 'instant') || hasType(characteristics.typeLine, 'sorcery'),
-      !hasType(characteristics.typeLine, 'artifact'), object.castFrom === 'hand'),
+      !hasType(characteristics.typeLine, 'artifact'), object.castFrom === 'hand', dashed && script?.dash?.warp === true),
     // And by name for the game (D1349): Approach of the Second Sun.
     spellNamesCastThisGame: {
       ...(next.spellNamesCastThisGame ?? {}),

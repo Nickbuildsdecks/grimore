@@ -274,6 +274,8 @@ export function relocate(
     const key = String(inst.zoneSeat);
     const before = next.leftBattlefieldThisTurn ?? {};
     next = { ...next, leftBattlefieldThisTurn: { ...before, [key]: (before[key] ?? 0) + 1 } };
+    // And any nonland permanent, whoever controlled it (D1757): void's "a nonland permanent left the battlefield this turn".
+    if (!was.typeLine.types.some((t) => t.toLowerCase() === 'land')) next = { ...next, nonlandLeftThisTurn: (next.nonlandLeftThisTurn ?? 0) + 1 };
   }
   // And arriving from anywhere else is *entering* the battlefield. Changing controller is not —
   // it moves between two battlefields, and a creature that changed hands has not entered.

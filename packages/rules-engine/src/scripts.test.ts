@@ -69311,6 +69311,84 @@ describe('"~ or another black creature you control enters" (D1755)', () => {
   });
 });
 
+describe('corrupted: "an opponent has three or more poison counters" (D1756)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const APOSTLE = C('Test Apostle', 'Creature — Phyrexian Angel', 'Corrupted — As long as an opponent has three or more poison counters, Test Apostle has double strike.', { power: '2', toughness: '2' });
+  const TITAN = C('Test Titan', 'Creature — Phyrexian Giant', 'Corrupted — When Test Titan enters, sacrifice a creature unless an opponent has three or more poison counters.', { power: '6', toughness: '6' });
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [APOSTLE, TITAN, BEAR];
+  const deck = customDeck({ id: 'd1756', name: 'Corrupted', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 51 }], data: ROWS as never[] });
+  const table = (poison: number, hand: string[] = [], mine: string[] = []) => {
+    const s = advanceTo(arena({ decks: { 0: 'd1756', 1: 'd1756' }, deckSpecs: { d1756: deck.deck }, hands: { 0: hand }, battlefield: { 0: mine }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    return { ...s, seats: s.seats.map((seat) => (seat.index === 1 ? { ...seat, poison } : seat)) } as GameState;
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [APOSTLE, TITAN]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('three poison: double strike; two: none', () => {
+    const strikes = (poison: number) => {
+      const s = table(poison, [], ['Test Apostle']);
+      return characteristicsOf(s, s.instances[find(s, 0, 'battlefield', 'Test Apostle')]!).keywords.has('double strike');
+    };
+    expect([strikes(3), strikes(2)]).toEqual([true, false]);
+  });
+
+  it('three poison: the Titan enters and nothing is sacrificed; none: a creature is', () => {
+    const after = (poison: number) => {
+      let s = table(poison, ['Test Titan'], ['Test Bear']);
+      s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Titan') } as Action);
+      for (let i = 0; i < 4 && s.stackOrder.length > 0 && s.pendingDecision === null; i++) s = drain(passBoth(s), 20);
+      if (s.pendingDecision !== null) s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [find(s, 0, 'battlefield', 'Test Bear')] } as Action), 20);
+      for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+      return namesIn(s, 0, 'battlefield').filter((n) => n !== 'Swamp').sort();
+    };
+    expect(after(3)).toEqual(['Test Bear', 'Test Titan']);
+    expect(after(0)).toEqual(['Test Titan']);
+  });
+});
+
+describe('void: "a nonland permanent left the battlefield this turn or a spell was warped this turn" (D1757)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const MAW = C('Test Maw', 'Creature — Insect', 'Void — At the beginning of your end step, if a nonland permanent left the battlefield this turn or a spell was warped this turn, put a +1/+1 counter on this creature.', { power: '1', toughness: '1' });
+  const SLAY = C('Test Slay', 'Sorcery', 'Destroy target creature.');
+  const RAZE = C('Test Raze', 'Sorcery', 'Destroy target land.');
+  const WARPER = C('Test Warper', 'Creature — Human', 'Warp {W}', { mana_cost: '{3}{W}', cmc: 4, colors: ['W'], power: '3', toughness: '3' });
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [MAW, SLAY, RAZE, WARPER, BEAR];
+  const deck = customDeck({ id: 'd1757', name: 'Void', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 45 }], data: ROWS as never[] });
+  // The Maw's counters at the end step after `act` on its turn.
+  const counters = (act: (s: GameState) => GameState) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1757', 1: 'd1757' }, deckSpecs: { d1757: deck.deck }, hands: { 0: ['Test Slay', 'Test Raze', 'Test Warper'] }, battlefield: { 0: ['Test Maw', 'Plains'], 1: ['Test Bear', 'Plains'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    s = act(s);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    s = advanceTo(s, 'declare-attackers');
+    s = drain(advanceTo(drain(apply(s, { type: 'auto:attack', by: 0, attackers: [] } as Action), 30), 'end'), 30);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    return s.instances[find(s, 0, 'battlefield', 'Test Maw')]!.counters['+1/+1'] ?? 0;
+  };
+  const cast = (spell: string, target?: [0 | 1, string]) => (s: GameState) => apply(s, {
+    type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell),
+    ...(target === undefined ? {} : { targets: [{ kind: 'card', id: find(s, target[0], 'battlefield', target[1]) }] }),
+  } as Action);
+
+  it('reads whole', () => {
+    expect(compileCard(MAW as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('an opponent\'s creature destroyed: a counter; a land destroyed, or nothing: none', () => {
+    expect(counters(cast('Test Slay', [1, 'Test Bear']))).toBe(1);
+    expect(counters(cast('Test Raze', [1, 'Plains']))).toBe(0);
+    expect(counters((s) => s)).toBe(0);
+  });
+
+  it('a spell cast for its warp cost: a counter', () => {
+    expect(counters((s) => apply(tapAllLands(s, 0), { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Warper'), dashed: true } as Action))).toBe(1);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

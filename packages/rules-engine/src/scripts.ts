@@ -35192,8 +35192,10 @@ function readEffectCore(
     vocabulary would read "it" as the source.
   */
   const distributive = unlessHolds !== null && /\beach\b/i.test(unlessHolds[1]!) && /\b(?:it|its|it's)\b/i.test(unlessHolds[2]!);
+  // A count of poison counters (D1756, corrupted) is a fact about the game, not an opponent's choice.
+  const poisonCount = unlessHolds !== null && /^an opponent has \w+ or more poison counters$/i.test(unlessHolds[2]!.trim());
   if (unlessHolds !== null && !distributive && !/^if\b/i.test(clause.trim())
-    && !/^(?:you|they|that player|its controller|an opponent|any player|each player|target player)\s+(?:pay|pays|discard|discards|sacrifice|sacrifices|put|puts|return|returns|exile|exiles|reveal|reveals|tap|taps|remove|removes|have|has)\b/i.test(unlessHolds[2]!.trim())) {
+    && (poisonCount || !/^(?:you|they|that player|its controller|an opponent|any player|each player|target player)\s+(?:pay|pays|discard|discards|sacrifice|sacrifices|put|puts|return|returns|exile|exiles|reveal|reveals|tap|taps|remove|removes|have|has)\b/i.test(unlessHolds[2]!.trim()))) {
     const holds = interveningConditionFor(unlessHolds[2]!.trim(), name);
     const then = holds === null ? null : readEffect(unlessHolds[1]!.trim(), name, where);
     if (holds !== null && then !== null && then.beforeDecisions === undefined && (then.targets ?? []).length === 0) {
@@ -44327,6 +44329,10 @@ function staticCondition(printed: string, name: string): NonNullable<PumpOptions
   // Lieutenant (D1753), as the trigger condition of the same words reads it.
   if (/^you control your commander$/i.test(text)) return { kind: 'controller-controls-commander' };
   if (/^an opponent is poisoned$/i.test(text)) return { kind: 'opponent-poisoned' };
+  // Corrupted (D1756): "an opponent has three or more poison counters".
+  const corrupted = /^an opponent has (\w+) or more poison counters$/i.exec(text);
+  const corruptedN = corrupted === null ? null : countFrom(corrupted[1]!);
+  if (corruptedN !== null && corruptedN > 0) return { kind: 'opponent-poisoned', atLeast: corruptedN };
   if (/^you(?:'ve| have) lost life this turn$/i.test(text)) return { kind: 'controller-lost-life' };
 
   // "As long as you have the city's blessing" (D762).
@@ -46866,6 +46872,14 @@ function interveningConditionFor(
       const inst = c.state.instances[c.source];
       return inst !== undefined && inst.zone === 'battlefield' && hasType(characteristicsOf(c.state, inst).typeLine, type);
     };
+  }
+  /*
+    Void (D1757): "a nonland permanent left the battlefield this turn or a spell was warped this
+    turn", anybody's permanent and anybody's spell. `nonlandLeftThisTurn` and
+    `spellsCastThisTurnByKind.warped` are the two counts, kept beside revolt's and the cast counts.
+  */
+  if (/^a nonland permanent left the battlefield this turn or a spell was warped this turn$/i.test(fact)) {
+    return (c) => (c.state.nonlandLeftThisTurn ?? 0) > 0 || (c.state.spellsCastThisTurnByKind?.warped ?? 0) > 0;
   }
   const fromHand = /^you (haven't|have not|have|'ve) cast a spell from your hand this turn$/i.exec(fact.replace(/^you've/i, "you 've"));
   if (fromHand !== null) {
