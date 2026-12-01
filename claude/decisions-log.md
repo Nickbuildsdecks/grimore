@@ -82286,3 +82286,35 @@ way": 9 gained, none lost. Still unread from that family:
 - the source's type ignored (1 test).
 
 Coverage: 19,936 of 31,902 cards (+9 over D1795's 19,927), 44,162 of 59,874 lines (+10).
+
+## D1797 — "Prevent all damage a source of your choice would deal this turn"
+
+Pay No Heed, Burrenton Forge-Tender, Prahv, Spires of Order, Auriok Replica, Consulate
+Surveillance, and Rith's Charm's mode.
+- **"Prevent all damage a (red) source of your choice would deal (to you) this turn"** and
+  **"Prevent all damage that would be dealt to you this turn by a source of your choice"** are read
+  by D1796's `chosenSourceShield`: the same question, the same colour and type words. The shield is
+  `ContinuousEffect.allDamageFrom`.
+  - It is not spent. Every damage event from that source, as the object it is now (`id#seq`),
+    is prevented until the turn ends.
+  - With no recipient named it covers anything (D1796's `nextDamageAnywhere`). "To you" covers
+    only its controller.
+- In `dealDamage` it is asked just before D1326's spent shield, after the other preventions, and
+  never against unpreventable damage.
+
+Compared before and after on the 92 cards that print "source of your choice" or "prevented this
+way": 6 gained, none lost.
+
+**Tests.** 3 engine tests:
+- Both read whole.
+- Chosen Goblin:
+  - 2 and then 3 to its target's controller, and 1 to their Bear, are all prevented;
+  - the other Goblin's damage is not.
+- "To you": damage to its controller is prevented, damage to their creature is not.
+
+**Faults injected by hand,** caught and restored:
+- the shield spent by its first event (1 test);
+- covering everything when "to you" (1 test);
+- matching any source (1 test).
+
+Coverage: 19,942 of 31,902 cards (+6 over D1796's 19,936), 44,171 of 59,874 lines (+9).
