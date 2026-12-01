@@ -44505,10 +44505,11 @@ function boardConditionOne(printed: string): NonNullable<PumpOptions['while']> |
   }
   // "Nontoken" on either side of the colour: "a nontoken white permanent", "a white nontoken creature".
   // A second colour (D1406): "a red or white permanent", either one.
-  const m = /^(you control|an opponent controls) (another|an?|(\S+) or more) (nontoken )?(?:(white|blue|black|red|green)(?: or (white|blue|black|red|green))? )?(nontoken )?(.+?)$/i.exec(text);
+  // "Any player controls a black permanent" (D1791, Knight of Grace): any seat's board, its own included.
+  const m = /^(you control|an opponent controls|any player controls) (another|an?|(\S+) or more) (nontoken )?(?:(white|blue|black|red|green)(?: or (white|blue|black|red|green))? )?(nontoken )?(.+?)$/i.exec(text);
   if (m === null) return null;
   const nontoken = m[4] !== undefined || m[7] !== undefined;
-  const whose = /^you/i.test(m[1]!) ? 'you' as const : 'an-opponent' as const;
+  const whose = /^you/i.test(m[1]!) ? 'you' as const : /^any/i.test(m[1]!) ? 'any' as const : 'an-opponent' as const;
   const other = /^another$/i.test(m[2]!) || atLeastOther !== null;
   if (other && whose !== 'you') return null;
   const atLeast = m[3] === undefined ? 1 : countFrom(m[3]);

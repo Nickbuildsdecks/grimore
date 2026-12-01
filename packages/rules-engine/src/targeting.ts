@@ -203,6 +203,10 @@ function satisfies(
   // Aura already attached, which is what `forAttachment` is for.
   if (!forAttachment && ch.keywords.has('shroud')) return false;
   if (!forAttachment && ch.keywords.has('hexproof') && inst.zoneSeat !== controller) return false;
+  // "Hexproof from black" (D1791, CR 702.11d): an opponent's spell or ability from such a source.
+  // Its sources are protection's, so the same test says which match.
+  if (!forAttachment && ch.hexproofFrom !== undefined && inst.zoneSeat !== controller
+    && protectionApplies(state, ch.hexproofFrom.colours, source ?? null, ch.hexproofFrom.qualities)) return false;
   // And protection stops anything of that colour, whoever controls it (CR 702.16c) — which is the
   // difference from hexproof: a white creature with protection from black cannot be Doom Bladed by
   // its own controller either, and a black creature with protection from black cannot target it.

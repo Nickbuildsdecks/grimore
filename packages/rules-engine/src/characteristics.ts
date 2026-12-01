@@ -500,6 +500,8 @@ type PrintedPart =
   | { readonly kind: 'devoid' }
   | { readonly kind: 'landwalk'; readonly type: string }
   | { readonly kind: 'protection'; readonly colours: readonly Color[]; readonly qualities: readonly string[] }
+  /** "Hexproof from black", "hexproof from monocolored" (D1791, CR 702.11d): protection's words. */
+  | { readonly kind: 'hexproof-from'; readonly colours: readonly Color[]; readonly qualities: readonly string[] }
   /** `Toxic N` — a number, so not a `Keyword`. See `printedToxic` (D556). */
   | { readonly kind: 'toxic'; readonly amount: number }
   | { readonly kind: 'combat-static'; readonly statics: readonly CombatStatic[] }
@@ -593,10 +595,10 @@ function printedPart(part: string): PrintedPart | null {
   // this has not seen — reading it would be inventing a number (D259).
   const toxic = /^toxic (\d+)$/.exec(text);
   if (toxic !== null) return { kind: 'toxic', amount: Number(toxic[1]) };
-  const protection = /^protection from (.+)$/.exec(text);
+  const protection = /^(protection|hexproof) from (.+)$/.exec(text);
   if (protection !== null) {
     // "black and from red" and "black and red" are both printed; neither is a third rule.
-    const words = protection[1]!.split(/\s+and\s+(?:from\s+)?/).map((word) => word.trim());
+    const words = protection[2]!.split(/\s+and\s+(?:from\s+)?/).map((word) => word.trim());
     const colours: Color[] = [];
     const qualities: string[] = [];
     for (const word of words) {
@@ -609,7 +611,9 @@ function printedPart(part: string): PrintedPart | null {
       if (quality === null) return null;
       qualities.push(quality);
     }
-    if (words.length > 0) return { kind: 'protection', colours, qualities };
+    // "Hexproof from …" (D1791) takes the same words, and stops only an opponent's spells and
+    // abilities with that quality from targeting it (CR 702.11d).
+    if (words.length > 0) return { kind: protection[1] === 'hexproof' ? 'hexproof-from' : 'protection', colours, qualities };
   }
   return null;
 }
@@ -1165,6 +1169,20 @@ export function printedProtectionQualities(oracleText: string | null | undefined
     for (const quality of part.qualities) if (!found.includes(quality)) found.push(quality);
   }
   return found;
+}
+
+/** "Hexproof from …" printed on a card (D1791): its colours and qualities, or null when none. */
+export function printedHexproofFrom(oracleText: string | null | undefined): { colours: Color[]; qualities: string[] } | null {
+  const colours: Color[] = [];
+  const qualities: string[] = [];
+  let any = false;
+  for (const part of printedParts(oracleText)) {
+    if (part.kind !== 'hexproof-from') continue;
+    any = true;
+    for (const colour of part.colours) if (!colours.includes(colour)) colours.push(colour);
+    for (const quality of part.qualities) if (!qualities.includes(quality)) qualities.push(quality);
+  }
+  return any ? { colours, qualities } : null;
 }
 
 export function printedProtection(oracleText: string | null | undefined): Color[] {
@@ -2654,7 +2672,8 @@ export interface ContinuousEffect {
      */
     | {
         readonly kind: 'board-has';
-        readonly whose: 'you' | 'an-opponent';
+        /** `any` (D1791): any player's board, the controller's included. */
+        readonly whose: 'you' | 'an-opponent' | 'any';
         readonly other?: true;
         readonly types?: readonly string[];
         readonly subtype?: string;
@@ -2980,6 +2999,12 @@ export interface Characteristics {
   /** And from these qualities that are not colours (D596). See `protectionQuality`. */
   readonly protectionQualities: readonly string[];
   /**
+   * "Hexproof from …" (D1791, CR 702.11d): an opponent's spell or ability whose source has one of
+   * these colours or qualities can't target it. Absent for almost everything, and gone with the
+   * card's abilities.
+   */
+  readonly hexproofFrom?: { readonly colours: readonly Color[]; readonly qualities: readonly string[] };
+  /**
    * The sources whose own protection spares them (D1189, `protectionSparesSource`), and the
    * protection from every other source and the printed card, which is what such a source is
    * still asked against as an attachment.
@@ -3273,6 +3298,7 @@ function conditionMet(state: GameState, effect: ContinuousEffect): boolean {
       return n;
     };
     const fits = (n: number): boolean => n >= cond.atLeast && (cond.atMost === undefined || n <= cond.atMost);
+    if (cond.whose === 'any') return state.seats.some((seat) => !seat.eliminated && fits(counts(seat.index)));
     return cond.whose === 'you'
       ? fits(counts(effect.controller))
       : state.seats.some((seat) => seat.index !== effect.controller && !seat.eliminated && fits(counts(seat.index)));
@@ -4344,6 +4370,8 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
   const unspared: Color[] = [...printedProt];
   // And the printed qualities, a base characteristic cleared with the colours (D596).
   let protectionQualities: readonly string[] = printedProtectionQualities(def?.oracleText);
+  // "Hexproof from …" (D1791), printed only, and cleared with the rest.
+  let hexproofFrom = printedHexproofFrom(def?.oracleText);
   // Printed toxic, a base characteristic like the two above and cleared with them (CR 613.1f).
   let toxic = printedToxic(def?.oracleText);
   let setColors: readonly Color[] | null = null;
@@ -4389,6 +4417,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
       cantAttackSeats = null;
       protectionFrom = null;
       protectionQualities = NO_SUBTYPES;
+      hexproofFrom = null;
       toxic = 0;
     }
     // Layer 7a before 7b, which is the whole of the ordering: a defined size is a *base*, and a
@@ -4585,6 +4614,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
     cantAttackSeats: cantAttackSeats ?? NO_SEATS,
     protectionFrom: protectionFrom ?? NO_COLORS,
     protectionQualities,
+    ...(hexproofFrom === null ? {} : { hexproofFrom }),
     ...(spares.length === 0 ? {} : { protectionSpares: spares, protectionUnspared: unspared }),
     toxic,
   };

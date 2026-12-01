@@ -70747,6 +70747,58 @@ describe('token-only creature types: Retrofitter Foundry\'s "Sacrifice a Servo" 
   });
 });
 
+describe('hexproof from a quality (D1791, CR 702.11d)', () => {
+  const ROWS = [
+    { name: 'Test Knight', type_line: 'Creature — Human Knight', oracle_text: 'First strike\nHexproof from black\nTest Knight gets +1/+0 as long as any player controls a black permanent.', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: '2', toughness: '2' },
+    { name: 'Test Shade', type_line: 'Creature — Shade', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', power: '1', toughness: '1' },
+    { name: 'Test Dragon', type_line: 'Creature — Dragon', oracle_text: 'Flying, hexproof from monocolored', mana_cost: '{0}', cmc: 0, colors: ['U', 'R'], layout: 'normal', power: '5', toughness: '5' },
+    { name: 'Test Doom', type_line: 'Instant', oracle_text: 'Destroy target creature.', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' },
+    { name: 'Test Bolt', type_line: 'Instant', oracle_text: 'Test Bolt deals 3 damage to target creature.', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal' },
+    { name: 'Test Charm', type_line: 'Instant', oracle_text: 'Test Charm deals 3 damage to target creature.', mana_cost: '{0}', cmc: 0, colors: ['B', 'R'], layout: 'normal' },
+    { name: 'Test Hush', type_line: 'Enchantment', oracle_text: 'All creatures lose all abilities.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' },
+  ];
+  const deck = customDeck({ id: 'd1791', name: 'Hexproof from', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 36 }], data: ROWS as never[] });
+  const table = (seat: 0 | 1, permanents: string[], hand: string[], extra: string[] = []) => advanceTo(arena({
+    decks: { 0: 'd1791', 1: 'd1791' }, deckSpecs: { d1791: deck.deck }, hands: { 0: hand },
+    battlefield: seat === 0 ? { 0: [...permanents, ...extra] } : { 0: extra, 1: permanents }, turn: 3, firstSeat: 0,
+  } as never), 'precombat-main');
+  const aim = (s: GameState, spell: string, at: string) => ({ type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'card', id: at }] } as Action);
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const row of ROWS.slice(0, 2)) expect(compileCard(row as never), row.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('an opponent\'s black spell cannot target the Knight; a red one can, and so can its controller\'s black one', () => {
+    let s = table(1, ['Test Knight'], ['Test Doom', 'Test Bolt']);
+    const knight = find(s, 1, 'battlefield', 'Test Knight');
+    expect(refusal(s, aim(s, 'Test Doom', knight))).not.toBeNull();
+    expect(refusal(s, aim(s, 'Test Bolt', knight))).toBeNull();
+    s = table(0, ['Test Knight'], ['Test Doom']);
+    expect(refusal(s, aim(s, 'Test Doom', find(s, 0, 'battlefield', 'Test Knight')))).toBeNull();
+  });
+
+  it('hexproof from monocolored: the red spell is refused, the black-red one is not', () => {
+    const s = table(1, ['Test Dragon'], ['Test Bolt', 'Test Charm']);
+    const dragon = find(s, 1, 'battlefield', 'Test Dragon');
+    expect(characteristicsOf(s, s.instances[dragon]!).keywords.has('flying')).toBe(true);
+    expect(refusal(s, aim(s, 'Test Bolt', dragon))).not.toBeNull();
+    expect(refusal(s, aim(s, 'Test Charm', dragon))).toBeNull();
+  });
+
+  it('"as long as any player controls a black permanent": a black permanent on either side, or none', () => {
+    const power = (s: GameState, seat: 0 | 1) => characteristicsOf(s, s.instances[find(s, seat, 'battlefield', 'Test Knight')]!).power;
+    expect(power(table(1, ['Test Knight'], []), 1)).toBe(2);
+    expect(power(table(1, ['Test Knight'], [], ['Test Shade']), 1)).toBe(3);
+    expect(power(table(0, ['Test Knight', 'Test Shade'], []), 0)).toBe(3);
+  });
+
+  it('with its abilities lost, the Knight can be targeted', () => {
+    const s = table(1, ['Test Knight'], ['Test Doom'], ['Test Hush']);
+    expect(refusal(s, aim(s, 'Test Doom', find(s, 1, 'battlefield', 'Test Knight')))).toBeNull();
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
