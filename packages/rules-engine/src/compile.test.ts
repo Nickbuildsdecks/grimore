@@ -10881,8 +10881,13 @@ describe('a mana-value clause, and the word permanent, in a search filter (D491)
     */
     ['{X}, {T}: Search your library for a Rebel permanent card with mana value X or less, put it onto the battlefield, then shuffle',
       "Lin Sivvi: X is chosen when the ability is activated"],
-    ['Search your library for a legendary permanent card with mana value less than this creature\'s power, put it onto the battlefield, then shuffle',
-      "Sisay, Weatherlight Captain: a bound that is a fact about the board"],
+    /*
+      Sisay, Weatherlight Captain's "… with mana value less than this creature's power" was a row
+      here until D1779, which reads the source's power as the search is made. A count of the board
+      is still a bound this reader does not compute.
+    */
+    ['Search your library for a legendary permanent card with mana value less than the number of creatures you control, put it onto the battlefield, then shuffle',
+      'a bound that is a fact about the board'],
     ['Search your library for a creature card with mana value equal to the number of lands you control, put it into your hand, then shuffle',
       'a computed bound, and not even a comparison this reads'],
     // "… a creature card with mana value 3 …" was a row here until D1054, which reads a bare number

@@ -2505,8 +2505,27 @@ function searchClause(text: string, name: string): ReadEffect | null {
   */
   if ((pronoun === 'them' || pronoun === 'those cards') !== (quantity.max > 1)) return null;
 
+  /*
+    Sisay's bound (D1779): the decision is built as it is asked, from the source's power then,
+    read live while the source is on the battlefield and as its last characteristics if it has left
+    (CR 608.2h). A card's mana value is its printed one, as every library filter reads it.
+  */
+  if (filter.belowSourcePower === true && (filter.xBound === true || climbBy !== null || total !== null)) return null;
+  const underPower = filter.belowSourcePower !== true ? null : (() => {
+    const inner = filter.filter ?? undefined;
+    const base = searchYourLibrary(`Search your library for ${printed}`, inner, quantity.max);
+    return (state: GameState, source: string): CardsDecisionSpec => {
+      const inst = state.instances[source];
+      const power = inst === undefined ? 0 : characteristicsOf(state, inst).power;
+      return {
+        ...base,
+        filter: (s: GameState, id: string, chooser: SeatIndex) => (inner === undefined || inner(s, id, chooser))
+          && (s.cardDefs[s.instances[id]?.defKey ?? '']?.cmc ?? Infinity) < power,
+      };
+    };
+  })();
   return {
-    decisions: [{
+    decisions: [underPower ?? {
       ...searchYourLibrary(
         // The prompt is the **printed** phrase, plural and all, because it is what a player reads.
         `Search your library for ${printed}`,
@@ -2626,7 +2645,7 @@ function withColour(
 
 function libraryFilter(
   phrase: string, name: string,
-): { readonly phrase: string; readonly filter: CardsDecisionSpec['filter'] | null; readonly xBound?: true } | null {
+): { readonly phrase: string; readonly filter: CardsDecisionSpec['filter'] | null; readonly xBound?: true; readonly belowSourcePower?: true } | null {
   /*
     A colour in front of the card words (D686): "a green creature card" (Green Sun's Zenith, Natural
     Order). The printed colours of the card, as a card in a library has; the rest of the phrase is
@@ -2657,6 +2676,13 @@ function libraryFilter(
   if (xClause !== null) {
     const body = cardFilterBody(xClause[1]!.trim(), name);
     return body === null ? null : { phrase: whole, filter: body.filter, xBound: true };
+  }
+  // "With mana value less than ~'s power" (D1779, Sisay): the bound is the source's power as the
+  // search is made, which only the engine knows, so it is returned as a flag as X is.
+  const underPower = new RegExp(`^(.*?) with mana value less than (?:${selfRef(name)})['’]s power$`, 'i').exec(whole);
+  if (underPower !== null) {
+    const body = cardFilterBody(underPower[1]!.trim(), name);
+    return body === null ? null : { phrase: whole, filter: body.filter, belowSourcePower: true };
   }
   // "With mana cost {0} or {1}" (D1400, Urza's Saga): the printed mana cost exactly, so a card whose
   // cost is {X} is not one, though its mana value in the library is 0.
@@ -43619,6 +43645,11 @@ function staticCountOf(thing: string, name: string): StaticCountable | null {
   }
   // Domain (D1168): "basic land type among lands you control".
   if (/^basic land types? among lands you control$/i.test(text)) return { kind: 'basic-land-types' };
+  // Sisay (D1779): see `StaticCountable`'s `colours-among`.
+  const colourCount = /^colou?rs? among (other )?(legendary )?permanents you control$/i.exec(text);
+  if (colourCount !== null) {
+    return { kind: 'colours-among', ...(colourCount[1] === undefined ? {} : { other: true as const }), ...(colourCount[2] === undefined ? {} : { legendary: true as const }) };
+  }
   const tribe = /^([A-Z][A-Za-z'-]*) you control$/.exec(text);
   if (tribe !== null) {
     const subtype = subtypeFromTribalPhrase(tribe[1]!, 'singular');

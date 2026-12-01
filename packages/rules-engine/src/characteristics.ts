@@ -3602,7 +3602,14 @@ export type StaticCountable =
    * everybody's. Printed for the reason `artifacts-you-control` is (see `sizePerCount`). A count
    * that names "creature" is the `creatures` row instead (D1489).
    */
-  | { readonly kind: 'permanents-of-type'; readonly types: readonly string[]; readonly whose: 'you' | 'all' | 'opponents'; readonly token?: true };
+  | { readonly kind: 'permanents-of-type'; readonly types: readonly string[]; readonly whose: 'you' | 'all' | 'opponents'; readonly token?: true }
+  /**
+   * "For each color among other legendary permanents you control" (D1779, Sisay): each colour once
+   * among the controller's permanents, legendary ones only with `legendary`, the source left out with
+   * `other`. Read off printed colours and printed type lines, as the rows above read printed lines,
+   * so a colour an effect gives (Painter's Servant, D1768) is not counted.
+   */
+  | { readonly kind: 'colours-among'; readonly legendary?: true; readonly other?: true };
 
 /**
  * A static counted size's count, answered without reading any permanent's live characteristics.
@@ -3710,6 +3717,18 @@ function staticCount(
         if (hasType(parseTypeLine(state.cardDefs[inst.defKey]?.typeLine), 'artifact')) n += 1;
       }
       return n;
+    }
+    case 'colours-among': {
+      const colours = new Set<string>();
+      for (const id of state.zones[zoneKey(controller, 'battlefield')] ?? []) {
+        if (of.other === true && id === source) continue;
+        const inst = state.instances[id];
+        if (inst === undefined || isFaceDownPermanent(inst)) continue;
+        const def = state.cardDefs[inst.defKey];
+        if (of.legendary === true && !parseTypeLine(def?.typeLine).supertypes.some((t) => t.toLowerCase() === 'legendary')) continue;
+        for (const colour of printedColors(def)) colours.add(colour);
+      }
+      return colours.size;
     }
     case 'permanents-of-type': {
       let n = 0;

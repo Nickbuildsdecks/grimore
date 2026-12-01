@@ -70229,6 +70229,49 @@ describe('Ashiok, Dream Render: an opponent\'s own spells can\'t make them searc
   });
 });
 
+describe('Sisay, Weatherlight Captain: colours among other legends, and a search below its power (D1779)', () => {
+  const ROWS = [
+    { name: 'Test Sisay', type_line: 'Legendary Creature — Human Soldier', oracle_text: "Test Sisay gets +1/+1 for each color among other legendary permanents you control.\n{W}{U}{B}{R}{G}: Search your library for a legendary permanent card with mana value less than Test Sisay's power, put that card onto the battlefield, then shuffle.", mana_cost: '{2}{W}', cmc: 3, colors: ['W'], layout: 'normal', power: '2', toughness: '2' },
+    { name: 'Test Saint', type_line: 'Legendary Creature — Human Cleric', oracle_text: '', mana_cost: '{W}', cmc: 1, colors: ['W'], layout: 'normal', power: '1', toughness: '1' },
+    { name: 'Test Twins', type_line: 'Legendary Creature — Human Rogue', oracle_text: '', mana_cost: '{U}{B}', cmc: 2, colors: ['U', 'B'], layout: 'normal', power: '2', toughness: '2' },
+    { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{1}{G}', cmc: 2, colors: ['G'], layout: 'normal', power: '2', toughness: '2' },
+    { name: 'Test Four', type_line: 'Legendary Artifact', oracle_text: '', mana_cost: '{4}', cmc: 4, colors: [], layout: 'normal' },
+    { name: 'Test Six', type_line: 'Legendary Artifact', oracle_text: '', mana_cost: '{6}', cmc: 6, colors: [], layout: 'normal' },
+  ];
+  const deck = customDeck({ id: 'd1779', name: 'Sisay', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 42 }], data: ROWS as never[] });
+  const table = (field: string[]) => advanceTo(arena({
+    decks: { 0: 'd1779', 1: 'd1779' }, deckSpecs: { d1779: deck.deck }, battlefield: { 0: field }, turn: 3, firstSeat: 0,
+  } as never), 'precombat-main');
+  const size = (s: GameState) => characteristicsOf(s, s.instances[find(s, 0, 'battlefield', 'Test Sisay')]!);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('+1/+1 per colour among the other legends: white and blue-black make three; a green non-legend and Sisay\'s own white add none', () => {
+    expect(size(table(['Test Sisay'])).power).toBe(2);
+    expect(size(table(['Test Sisay', 'Test Bear'])).power).toBe(2);
+    expect(size(table(['Test Sisay', 'Test Saint'])).power).toBe(3);
+    const both = size(table(['Test Sisay', 'Test Saint', 'Test Twins', 'Test Bear']));
+    expect([both.power, both.toughness]).toEqual([5, 5]);
+  });
+
+  it('at power 5, the search offers the mana value 4 legend and not the 6', () => {
+    let s = table(['Test Sisay', 'Test Saint', 'Test Twins']);
+    s = { ...s, pools: { ...s.pools, '0': { W: 1, U: 1, B: 1, R: 1, G: 1, C: 0 } } } as GameState;
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Sisay'), abilityIndex: 0, targets: [] } as Action)), 30);
+    expect(s.pendingDecision).not.toBeNull();
+    const offered = s.pendingDecision!.candidates.map((id) => s.cardDefs[s.instances[id]!.defKey]!.name);
+    expect(offered).toContain('Test Four');
+    expect(offered).not.toContain('Test Six');
+    expect(offered).not.toContain('Test Bear');
+    const four = s.pendingDecision!.candidates.find((id) => s.cardDefs[s.instances[id]!.defKey]!.name === 'Test Four')!;
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [four] } as Action), 30);
+    expect(s.instances[four]!.zone).toBe('battlefield');
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
