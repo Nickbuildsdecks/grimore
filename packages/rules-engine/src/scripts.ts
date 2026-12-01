@@ -15120,7 +15120,10 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
       Flickerwisp's is, D1060); a token has ceased to exist and has nothing to return.
     */
     const tail = /\s+and (?:(they don't untap during their controller's next untap step)|(that player loses all unspent mana)|(return them to the battlefield under their owner's control at the beginning of the next end step))$/i.exec(mass[2]!);
-    const scoped = tail === null ? mass[2]! : mass[2]!.slice(0, tail.index);
+    const untailed = tail === null ? mass[2]! : mass[2]!.slice(0, tail.index);
+    // "All permanents other than Worldslayer" (D1746) is "all other permanents": `massScope`'s `other`.
+    const besides = new RegExp(`^(?!other )(.+?) other than (?:${selfRef(name)})$`, 'i').exec(untailed);
+    const scoped = besides === null ? untailed : `other ${besides[1]!}`;
     const freezes = tail?.[1] !== undefined;
     const drains = tail?.[2] !== undefined;
     const returns = tail?.[3] !== undefined;
@@ -21841,8 +21844,8 @@ function attackerFilterFrom(phrase: string): { kinds?: CreatureKindWord[]; claus
   const text = phrase.trim().toLowerCase();
   if (text === 'tokens') return { kinds: ['token'] };
   if (text === 'creatures') return { kinds: ['creature'] };
-  // And modified (D1738): see `isModified`.
-  const kind = /^(legendary|artifact|nontoken|snow|colorless|multicolored|modified) creatures$/.exec(text);
+  // And modified (D1738): see `isModified`. And equipped and enchanted (D1743), D1411's words.
+  const kind = /^(legendary|artifact|nontoken|snow|colorless|multicolored|modified|equipped|enchanted) creatures$/.exec(text);
   if (kind !== null) return { kinds: [kind[1] as CreatureKindWord] };
   const nontoken = /^nontoken (.+)$/.exec(text);
   if (nontoken !== null) {
@@ -23593,12 +23596,18 @@ const TRIGGER_SHAPES: readonly ({
   // "Whenever one or more Dragons you control attack" (D1261): a creature type, in the plural.
   // "Whenever you attack with one or more Elves" (D1279) is the same row in the other order.
   {
-    prologue: () => /^Whenever (?:one or more (?<tribe>[A-Z][a-z]+) you control attack|you attack with one or more (?<tribe2>[A-Z][a-z]+)), (?<clause>.+)$/,
+    // And "… attack a player" in either order (D1743): one attacker of the type **at a player**, which is
+    // D1700's `withAttacker` with a subtype clause — the type and the player are one creature's, not two.
+    prologue: () => /^Whenever (?:one or more (?<tribe>[A-Z][a-z]+) you control attack(?<p1> a player)?|you attack(?<p2> a player)? with one or more (?<tribe2>[A-Z][a-z]+)), (?<clause>.+)$/,
     from: (m: RegExpExecArray) => {
       const plural = m.groups?.tribe ?? m.groups?.tribe2 ?? '';
       // "Merfolk" (D1742) is its own plural, so the word itself is a candidate too.
       const single = singularCreatureType(plural);
-      return single === null ? null : [{ kind: 'attack-declared' as const, by: 'you' as const, withSubtype: single }];
+      const atAPlayer = m.groups?.p1 !== undefined || m.groups?.p2 !== undefined;
+      if (single === null) return null;
+      return [atAPlayer
+        ? { kind: 'attack-declared' as const, by: 'you' as const, withAttacker: { clauses: [{ kind: 'subtype' as const, subtype: single }], atAPlayer: true as const } }
+        : { kind: 'attack-declared' as const, by: 'you' as const, withSubtype: single }];
     },
   },
   /*
@@ -23609,11 +23618,13 @@ const TRIGGER_SHAPES: readonly ({
     which read a bare creature type as they always have.
   */
   {
-    prologue: () => /^Whenever (?:one or more (?<a>.+?) you control attack|you attack with one or more (?<b>.+?))(?<player> a player)?, (?<clause>.+)$/,
+    // And "you attack a player with one or more …" (D1743), the player before the attackers.
+    prologue: () => /^Whenever (?:one or more (?<a>.+?) you control attack|you attack with one or more (?<b>.+?)|you attack(?<player2> a player) with one or more (?<c>.+?))(?<player> a player)?, (?<clause>.+)$/,
     from: (m: RegExpExecArray) => {
-      const filter = attackerFilterFrom(m.groups?.a ?? m.groups?.b ?? '');
-      if (filter === null || (filter.kinds?.length === 1 && filter.kinds[0] === 'creature' && m.groups?.player === undefined)) return [];
-      return [{ kind: 'attack-declared' as const, by: 'you' as const, withAttacker: { ...filter, ...(m.groups?.player === undefined ? {} : { atAPlayer: true as const }) } }];
+      const filter = attackerFilterFrom(m.groups?.a ?? m.groups?.b ?? m.groups?.c ?? '');
+      const player = m.groups?.player !== undefined || m.groups?.player2 !== undefined;
+      if (filter === null || (filter.kinds?.length === 1 && filter.kinds[0] === 'creature' && !player)) return [];
+      return [{ kind: 'attack-declared' as const, by: 'you' as const, withAttacker: { ...filter, ...(player ? { atAPlayer: true as const } : {}) } }];
     },
   },
   // And "with one or more non-Gnome creatures" (D1541, Anim Pakal): an attacker not of the type.
@@ -31277,14 +31288,17 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     "Destroy target artifact, target creature, target enchantment, and target land" (D880, Decimate),
     and two joined by "and": one target per phrase, each a permanent of its own kind, all destroyed as
     it resolves. A target that is no longer legal is skipped by the resolution, the rest still go.
+    And each "up to one" (D1745): "Destroy up to one target planeswalker and up to one target
+    artifact" (Sword of Sinew and Steel), each target optional on its own.
   */
-  const several = /^destroy (target [^,]+?(?:, target [^,]+?)*,? and target .+)$/i.exec(text);
+  const several = /^destroy ((?:up to one )?target [^,]+?(?:, (?:up to one )?target [^,]+?)*,? and (?:up to one )?target .+)$/i.exec(text);
   if (several !== null) {
-    const phrases = several[1]!.split(/,? and (?=target )|, (?=target )/i).map((p) => p.trim());
+    const phrases = several[1]!.split(/,? and (?=(?:up to one )?target )|, (?=(?:up to one )?target )/i).map((p) => p.trim());
     const specs = phrases.map((phrase) => targetSpecFrom(phrase, false));
     if (phrases.length >= 2 && specs.every((spec) => spec !== null && pointsAtAPermanent(spec) && (spec.count ?? 1) === 1)) {
       return {
-        targets: specs as TargetSpec[],
+        // Every one destroyed alike, so an "up to one" may be passed over (D1745).
+        targets: (specs as TargetSpec[]).map((spec) => (spec.optional === true ? { ...spec, passable: true as const } : spec)),
         effect: (c) => foldCardTargets(c, (state, id) => destroy(state, id)),
         ...(specs.some((spec) => spec!.kind === 'creature') ? { spellFlags: { removesACreature: true } } : {}),
       };
@@ -35082,6 +35096,11 @@ function readEffectCore(
     if (condition !== null && then !== null && then.beforeDecisions === undefined && (then.decisions ?? []).length === 0) {
       return guardedBy(then, condition);
     }
+    // "If you control a Wolf or Werewolf, scry 2" (D1744): see `guardedLook`.
+    if (condition !== null && then !== null) {
+      const look = guardedLook(then, condition);
+      if (look !== null) return look;
+    }
   }
   /*
     **A trailing "if"** (D1026): "draw a card if you control an artifact", "At the beginning of your
@@ -35103,6 +35122,10 @@ function readEffectCore(
     const then = condition === null ? null : readEffect(trailing[1]!.trim(), name, where);
     if (condition !== null && then !== null && then.beforeDecisions === undefined && (then.decisions ?? []).length === 0) {
       return guardedBy(then, condition);
+    }
+    if (condition !== null && then !== null) {
+      const look = guardedLook(then, condition);
+      if (look !== null) return look;
     }
   }
   /*
@@ -46686,6 +46709,29 @@ function untappedCondition(
  * guarded: the deferred `effect` and the `immediate` one a composition uses for a clause that has
  * something after it, so neither can run past a condition that is false.
  */
+/**
+ * **A conditional scry or surveil** (D1744): "If you control a Wolf or Werewolf, scry 2" (Pack's
+ * Betrayal's kin), "… surveil 2 if you attacked this turn".
+ *
+ * `guardedBy` refuses a clause that asks a question, because the question would be asked whether or
+ * not the condition held. Scry and surveil are the exception: the question is the whole effect
+ * (`appliesNothing`), and a question can be worked out as it is asked (`DecisionSpecOf`), which is
+ * as the spell resolves. So it looks at its count of cards when the condition holds, and at none
+ * when it does not: a look at no cards answers itself and moves nothing (CR 701.22b: no scry
+ * happens, so "whenever you scry" hears nothing either, as an answer the engine gives itself raises
+ * no event).
+ */
+function guardedLook(then: ReadEffect, condition: (c: EffectContext) => boolean): ReadEffect | null {
+  const asked = then.decisions ?? [];
+  if (then.appliesNothing !== true || then.beforeDecisions !== undefined || asked.length === 0) return null;
+  if (!asked.every((spec) => typeof spec !== 'function' && isCardsDecision(spec) && (spec.keyword === 'scry' || spec.keyword === 'surveil'))) return null;
+  return {
+    ...then,
+    decisions: asked.map((spec) => (_state: GameState, _source: string, at?: EffectContext): DecisionSpec => (
+      at !== undefined && condition(at) ? spec as DecisionSpec : { ...(spec as CardsDecisionSpec), look: 0, max: 0 })),
+  };
+}
+
 function guardedBy(then: ReadEffect, condition: (c: EffectContext) => boolean): ReadEffect {
   const immediate = then.immediate;
   return {

@@ -330,6 +330,9 @@ export function checkTargets(
     for (let i = 0; i < want && index < chosen.length; i++) {
       const candidate = chosen[index];
       if (candidate === undefined) break;
+      // A passable "up to" (D1745) that has taken enough leaves this one to the next spec.
+      if (spec.passable === true && spec.optional === true && taken.length >= (spec.min ?? 0)
+        && !isLegalTarget(state, spec, candidate, controller, source)) break;
       if (!isLegalTarget(state, spec, candidate, controller, source)) {
         return { ok: false, reason: `that is not ${spec.description}` };
       }

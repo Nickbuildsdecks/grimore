@@ -68911,6 +68911,137 @@ describe('creature types in the plural on group triggers: Allies, Merfolk (D1742
   });
 });
 
+describe('"attack a player" on the plural-type and player-first group attacks (D1743)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', ...extra });
+  const SCHOOL = C('Test School', 'Enchantment', 'Whenever one or more Merfolk you control attack a player, you gain 2 life.');
+  const GROVE = C('Test Grove', 'Enchantment', 'Whenever you attack a player with one or more Elves, you gain 3 life.');
+  const FORGE = C('Test Forge', 'Enchantment', 'Whenever you attack a player with one or more equipped creatures, you gain 4 life.');
+  const MERFOLK = C('Test Merfolk', 'Creature — Merfolk', '', { power: '1', toughness: '1' });
+  const ELF = C('Test Elf', 'Creature — Elf', '', { power: '1', toughness: '1' });
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '1', toughness: '1' });
+  const SWORD = C('Test Sword', 'Artifact — Equipment', 'Equip {0}');
+  const WALKER = C('Test Walker', 'Legendary Planeswalker — Test', '+1: You gain 1 life.', { loyalty: '5' });
+  const ROWS = [SCHOOL, GROVE, FORGE, MERFOLK, ELF, BEAR, SWORD, WALKER];
+  const deck = customDeck({ id: 'd1743', name: 'Raiders', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Island', count: 44 }], data: ROWS as never[] });
+  const table = (mine: string[]) => advanceTo(arena({ decks: { 0: 'd1743', 1: 'd1743' }, deckSpecs: { d1743: deck.deck }, battlefield: { 0: mine, 1: ['Test Walker'] }, turn: 3, firstSeat: 0 }), 'declare-attackers');
+  // Each attacker by name, at the player, or at the planeswalker when named in `atWalker`.
+  const gained = (s: GameState, attackers: string[], atWalker: string[] = []) => {
+    const walker = find(s, 1, 'battlefield', 'Test Walker');
+    const after = drain(passBoth(apply(s, {
+      type: 'auto:attack', by: 0,
+      attackers: [...attackers.map((n) => ({ attacker: find(s, 0, 'battlefield', n), defender: 1 })), ...atWalker.map((n) => ({ attacker: find(s, 0, 'battlefield', n), defender: 1, planeswalker: walker }))],
+    } as Action)), 20);
+    return after.seats[0]!.life - s.seats[0]!.life;
+  };
+
+  it('reads all three whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [SCHOOL, GROVE, FORGE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a Merfolk at the player gains 2; a Merfolk at the planeswalker beside a Bear at the player does not', () => {
+    expect(gained(table(['Test School', 'Test Merfolk']), ['Test Merfolk'])).toBe(2);
+    expect(gained(table(['Test School', 'Test Merfolk', 'Test Bear']), ['Test Bear'], ['Test Merfolk'])).toBe(0);
+  });
+
+  it('the player first: an Elf at the player gains 3; a Bear does not', () => {
+    expect([gained(table(['Test Grove', 'Test Elf']), ['Test Elf']), gained(table(['Test Grove', 'Test Bear']), ['Test Bear'])]).toEqual([3, 0]);
+  });
+
+  it('an equipped Bear at the player gains 4; a bare one does not', () => {
+    const bare = table(['Test Forge', 'Test Bear', 'Test Sword']);
+    const sword = find(bare, 0, 'battlefield', 'Test Sword');
+    const equipped = { ...bare, instances: { ...bare.instances, [sword]: { ...bare.instances[sword]!, attachedTo: find(bare, 0, 'battlefield', 'Test Bear') } } } as GameState;
+    expect([gained(equipped, ['Test Bear']), gained(bare, ['Test Bear'])]).toEqual([4, 0]);
+  });
+});
+
+describe('a scry or surveil behind an "if" (D1744)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', ...extra });
+  const OMEN = C('Test Omen', 'Sorcery', 'You gain 2 life. If you control a Wolf or Werewolf, scry 2.');
+  const DUSK = C('Test Dusk', 'Sorcery', 'You gain 1 life. Surveil 2 if you control a Wolf.');
+  const WOLF = C('Test Wolf', 'Creature — Wolf', '', { power: '2', toughness: '2' });
+  const SEER = C('Test Seer', 'Creature — Human Wizard', 'Whenever you scry or surveil, put a +1/+1 counter on this creature.', { power: '1', toughness: '1' });
+  const ROWS = [OMEN, DUSK, WOLF, SEER];
+  const deck = customDeck({ id: 'd1744', name: 'Omens', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 48 }], data: ROWS as never[] });
+  // Casts the spell and reports how many cards its question shows (0 when none is asked), the life
+  // gained, and the Seer's counters once everything has resolved.
+  const play = (spell: string, mine: string[]) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1744', 1: 'd1744' }, deckSpecs: { d1744: deck.deck }, hands: { 0: [spell] }, battlefield: { 0: ['Test Seer', ...mine] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const before = s.seats[0]!.life;
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell) } as Action);
+    for (let i = 0; i < 6 && s.pendingDecision === null && s.stackOrder.length > 0; i++) s = passBoth(s);
+    const shown = s.pendingDecision === null ? 0 : (s.pendingDecision.candidates ?? []).length;
+    if (s.pendingDecision !== null) s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [] } as Action), 30);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    return [shown, s.seats[0]!.life - before, s.instances[find(s, 0, 'battlefield', 'Test Seer')]!.counters['+1/+1'] ?? 0];
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [OMEN, DUSK]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a leading "if": with a Wolf it scries 2, without one it scries nothing and nothing hears a scry', () => {
+    expect(play('Test Omen', ['Test Wolf'])).toEqual([2, 2, 1]);
+    expect(play('Test Omen', [])).toEqual([0, 2, 0]);
+  });
+
+  it('a trailing "if": the same for surveil', () => {
+    expect(play('Test Dusk', ['Test Wolf'])).toEqual([2, 1, 1]);
+    expect(play('Test Dusk', [])).toEqual([0, 1, 0]);
+  });
+});
+
+describe('"up to one target A and up to one target B", either passed over (D1745)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const SUNDER = C('Test Sunder', 'Sorcery', 'Destroy up to one target planeswalker and up to one target artifact.');
+  const RELIC = C('Test Relic', 'Artifact', '');
+  const WALKER = C('Test Walker', 'Legendary Planeswalker — Test', '+1: You gain 1 life.', { loyalty: '5' });
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [SUNDER, RELIC, WALKER, BEAR];
+  const deck = customDeck({ id: 'd1745', name: 'Sunder', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 48 }], data: ROWS as never[] });
+  const table = () => advanceTo(arena({ decks: { 0: 'd1745', 1: 'd1745' }, deckSpecs: { d1745: deck.deck }, hands: { 0: ['Test Sunder'] }, battlefield: { 1: ['Test Relic', 'Test Walker', 'Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const cast = (s: GameState, names: string[]) => apply(s, {
+    type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Sunder'), targets: names.map((n) => ({ kind: 'card', id: find(s, 1, 'battlefield', n) })),
+  } as Action);
+  const left = (names: string[]) => [...namesIn(drain(passBoth(cast(table(), names)), 20), 1, 'battlefield')].sort();
+
+  it('reads whole, both targets optional', () => {
+    expect(compileCard(SUNDER as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('both, the planeswalker alone, and the artifact alone', () => {
+    expect(left(['Test Walker', 'Test Relic'])).toEqual(['Test Bear']);
+    expect(left(['Test Walker'])).toEqual(['Test Bear', 'Test Relic']);
+    expect(left(['Test Relic'])).toEqual(['Test Bear', 'Test Walker']);
+  });
+
+  it('still refuses a creature, and the artifact named twice', () => {
+    expect(() => cast(table(), ['Test Bear'])).toThrow();
+    expect(() => cast(table(), ['Test Relic', 'Test Relic'])).toThrow();
+  });
+});
+
+describe('"all permanents other than ~" is "all other permanents" (D1746)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const SLAYER = C('Test Slayer', 'Creature — Horror', 'When Test Slayer enters, destroy all creatures other than Test Slayer.', { power: '3', toughness: '3' });
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [SLAYER, BEAR];
+  const deck = customDeck({ id: 'd1746', name: 'Slayer', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 54 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(compileCard(SLAYER as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('every other creature, on both sides, is destroyed; the Slayer stays', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1746', 1: 'd1746' }, deckSpecs: { d1746: deck.deck }, hands: { 0: ['Test Slayer'] }, battlefield: { 0: ['Test Bear'], 1: ['Test Bear', 'Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Slayer') } as Action)), 20);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect([namesIn(s, 0, 'battlefield').filter((n) => n !== 'Swamp'), namesIn(s, 1, 'battlefield').filter((n) => n !== 'Swamp')]).toEqual([['Test Slayer'], []]);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

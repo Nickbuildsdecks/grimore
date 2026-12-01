@@ -61,6 +61,13 @@ export interface TargetSpec {
   /** "up to": the spell is castable with fewer, including none. */
   readonly optional?: boolean;
   /**
+   * An "up to" target that may be **passed over** (D1745): a chosen target that is not legal for it
+   * is offered to the next spec instead, so "up to one target planeswalker and up to one target
+   * artifact" can be just the artifact. Targets are matched to specs by position, and most effects
+   * read them by position, so only a reader whose effect does the same to every target sets this.
+   */
+  readonly passable?: true;
+  /**
    * "X target creatures", "up to X target creatures" (D1566): how many is the X announced with the
    * spell or ability (CR 601.2b, before targets are chosen at CR 601.2c). Read with an open count;
    * `withAnnouncedX` makes it exactly X (`'exact'`) or at most X (`'up-to'`) once X is known, and an X
