@@ -2542,6 +2542,8 @@ export interface ContinuousEffect {
     | { readonly kind: 'graveyard-card-types'; readonly atLeast: number }
     /** "As long as ~ is untapped / tapped". */
     | { readonly kind: 'source-tapped'; readonly tapped: boolean }
+    /** "As long as it's modified" (D1738, CR 700.9): the source itself. */
+    | { readonly kind: 'source-modified' }
     /** "If this creature is / isn't prepared" (D978): `CardInstance.prepared`. */
     | { readonly kind: 'source-prepared'; readonly prepared: boolean }
     /** "If ~ is suspected", "if it's not suspected" (D1157): `CardInstance.suspected`. */
@@ -2630,6 +2632,8 @@ export interface ContinuousEffect {
         readonly supertype?: string;
         /** "A nonbasic land" (D1730): without the basic supertype. */
         readonly nonbasic?: true;
+        /** "A modified creature" (D1738, CR 700.9): see `isModified`. */
+        readonly modified?: true;
         readonly atLeast: number;
         /** "Exactly one creature" (D1188). */
         readonly atMost?: number;
@@ -3113,6 +3117,10 @@ function conditionMet(state: GameState, effect: ContinuousEffect): boolean {
     }
     return seen.size >= cond.atLeast;
   }
+  if (cond.kind === 'source-modified') {
+    const inst = state.instances[effect.source];
+    return inst !== undefined && inst.zone === 'battlefield' && isModified(state, inst);
+  }
   if (cond.kind === 'source-tapped') {
     const source = state.instances[effect.source];
     return source !== undefined && source.zone === 'battlefield' && source.tapped === cond.tapped;
@@ -3204,6 +3212,7 @@ function conditionMet(state: GameState, effect: ContinuousEffect): boolean {
         const supertypes = line.supertypes.map((t) => t.toLowerCase());
         if (cond.supertype !== undefined && !supertypes.includes(cond.supertype)) continue;
         if (cond.nonbasic === true && supertypes.includes('basic')) continue;
+        if (cond.modified === true && !isModified(state, inst)) continue;
         if (cond.colours !== undefined && !cond.colours.some((c) => (def?.colors ?? []).includes(c))) continue;
         n += 1;
       }
@@ -3260,7 +3269,25 @@ export type CreatureKindWord = 'artifact' | 'legendary' | 'land' | 'enchantment'
   | 'creature'
   // "Enchanted creatures you control", "equipped creatures you control" (D1411): an Aura or an
   // Equipment attached to it, read off the attachment's printed type line.
-  | 'enchanted' | 'equipped';
+  | 'enchanted' | 'equipped'
+  // "Modified creatures you control" (D1738, CR 700.9): see `isModified`.
+  | 'modified';
+
+/**
+ * Whether a permanent is **modified** (D1738, CR 700.9): it has a counter on it, is equipped, or is
+ * enchanted by an Aura its controller controls. The attachments by their printed subtype, as
+ * `hasAttached` reads them.
+ */
+export function isModified(state: GameState, instance: CardInstance): boolean {
+  if (Object.values(instance.counters).some((n) => (n ?? 0) > 0)) return true;
+  for (const other of Object.values(state.instances)) {
+    if (other.attachedTo !== instance.id || other.zone !== 'battlefield') continue;
+    const line = parseTypeLine(state.cardDefs[other.defKey]?.typeLine);
+    if (hasSubtype(line, 'equipment')) return true;
+    if (hasSubtype(line, 'aura') && other.zoneSeat === instance.zoneSeat) return true;
+  }
+  return false;
+}
 
 /**
  * Whether an Aura or an Equipment is attached to this permanent (D1411), by the attachment's printed
@@ -3296,6 +3323,7 @@ function isEveryKind(
       case 'creature': return creature;
       case 'enchanted': return hasAttached(state, instance.id, 'aura');
       case 'equipped': return hasAttached(state, instance.id, 'equipment');
+      case 'modified': return isModified(state, instance);
       default: return false;
     }
   });

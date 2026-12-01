@@ -652,6 +652,8 @@ export type TriggerEvent =
        * "Whenever a **nontoken** creature you control attacks" (D1184, Militia's Pride): `dies`' and
        * `etb`'s filter on the attacker. The engine writes `subjectIsToken` on the event.
        */
+      /** "Whenever a modified creature you control attacks" (D1738, CR 700.9): the attacker, live. */
+      readonly modified?: true;
       readonly nontoken?: boolean;
       readonly subjectIsToken?: boolean;
       /**
@@ -4235,6 +4237,12 @@ export interface CardScript {
   readonly othersEnterWith?: {
     readonly counter: string;
     readonly amount: number;
+    /**
+     * "A number of additional +1/+1 counters on it equal to ~'s power" (D1739, Master Biomancer,
+     * Arwen's toughness): the amount measured off the source as the other permanent arrives, in place
+     * of `amount`. Nothing below 0.
+     */
+    readonly amountOf?: (state: GameState, source: string) => number;
     /** Asked of the arriving permanent; `source` is the permanent making the replacement (D1286). */
     readonly fits: (state: GameState, id: string, source: string) => boolean;
   };

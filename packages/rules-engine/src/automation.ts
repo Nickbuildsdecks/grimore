@@ -23,7 +23,7 @@
  */
 import {
   allAbilitiesLost, characteristicsOf, countersAfterReplacement, countersPrevented, ringBearerOf, ringLevel, expireEffects, grantedTriggersOn, hasSubtype, hasType,
-  isLegendary, parseTypeLine, permanentFits,
+  isLegendary, isModified, parseTypeLine, permanentFits,
   type ContinuousEffect, type GrantedTriggerRef,
 } from './characteristics.js';
 import {
@@ -2029,6 +2029,11 @@ function triggerMatches(
         && (e.subjectOwner === undefined || (want.owner === 'you') !== (e.subjectOwner === sourceSeat))) return false;
       if ((want.kind === 'dies' || want.kind === 'etb' || want.kind === 'attacks') && want.nontoken === true
         && e.subjectIsToken === true) return false;
+      // "A modified creature you control attacks" (D1738): the attacker as it is now.
+      if (want.kind === 'attacks' && want.modified === true) {
+        const attacker = state?.instances[(event as { subject?: string }).subject ?? ''];
+        if (state === undefined || attacker === undefined || !isModified(state, attacker)) return false;
+      }
       // "A nonartifact permanent you control enters" (D1538): not of that card type, off the live type line.
       if (want.kind === 'etb' && want.notType !== undefined && (e.subjectTypes ?? [want.notType]).includes(want.notType)) return false;
       // And its opposite on the entry (D706): "whenever you create a token".
@@ -4893,7 +4898,8 @@ function arrivalReplacements(state: GameState, done: Set<string>): GameState {
       if (source === id || state.entered.includes(source)) continue;
       const adds = scriptOf(next, source)?.othersEnterWith;
       if (adds === undefined || !adds.fits(next, id, source)) continue;
-      next = addCounters(next, id, adds.counter, adds.amount);
+      const n = adds.amountOf === undefined ? adds.amount : Math.max(0, adds.amountOf(next, source));
+      if (n > 0) next = addCounters(next, id, adds.counter, n);
     }
     /*
       Bloodthirst (CR 702.54a): "if an opponent was dealt damage this turn, this creature enters

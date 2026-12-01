@@ -68714,6 +68714,91 @@ describe('flavor words with hyphens, and ones that begin with a keyword\'s name 
   });
 });
 
+describe('modified creatures: a counter, an Equipment, or your own Aura on it (D1738)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const LORD = C('Test Lord', 'Creature — Human Samurai', 'Modified creatures you control have lifelink.', { power: '2', toughness: '2' });
+  const GARGOYLE = C('Test Gargoyle', 'Artifact Creature — Gargoyle', "Test Gargoyle has flying as long as it's modified.", { power: '1', toughness: '1' });
+  const RISING = C('Test Rising', 'Creature — Spirit', 'As long as you control two or more modified creatures, Test Rising gets +5/+5.', { power: '1', toughness: '1' });
+  const SCOUT = C('Test Scout', 'Creature — Human Scout', 'Whenever a modified creature you control attacks, you gain 1 life.', { power: '1', toughness: '1' });
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const SWORD = C('Test Sword', 'Artifact — Equipment', 'Equipped creature gets +1/+0.\nEquip {0}');
+  const AURA = C('Test Aura', 'Enchantment — Aura', 'Enchant creature\nEnchanted creature gets +0/+1.');
+  const ROWS = [LORD, GARGOYLE, RISING, SCOUT, BEAR, SWORD, AURA];
+  const deck = customDeck({ id: 'd1738', name: 'Modified', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 39 }], data: ROWS as never[] });
+  const table = (mine: string[], theirs: string[] = []) => advanceTo(arena({ decks: { 0: 'd1738', 1: 'd1738' }, deckSpecs: { d1738: deck.deck }, battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const kw = (s: GameState, id: string, k: string) => characteristicsOf(s, s.instances[id]!).keywords.has(k as never);
+  const counter = (s: GameState, id: string) => ({ ...s, instances: { ...s.instances, [id]: { ...s.instances[id]!, counters: { ...s.instances[id]!.counters, '+1/+1': 1 } } } }) as GameState;
+  const attach = (s: GameState, what: string, to: string) => ({ ...s, instances: { ...s.instances, [what]: { ...s.instances[what]!, attachedTo: to } } }) as GameState;
+  // An Aura put straight onto a seat's battlefield on the creature, from that seat's graveyard: an unattached one is not kept.
+  const auraOn = (s: GameState, seat: SeatIndex, to: string) => {
+    const id = find(s, seat, 'graveyard', 'Test Aura');
+    const yard = zoneKey(seat, 'graveyard'); const field = zoneKey(seat, 'battlefield');
+    return { ...s, zones: { ...s.zones, [yard]: s.zones[yard]!.filter((x) => x !== id), [field]: [...s.zones[field]!, id] },
+      instances: { ...s.instances, [id]: { ...s.instances[id]!, zone: 'battlefield', zoneSeat: seat, attachedTo: to } } } as GameState;
+  };
+
+  it('reads all four whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [LORD, GARGOYLE, RISING, SCOUT]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a counter, an Equipment, and your own Aura each make it modified; an opponent\'s Aura does not', () => {
+    const s = advanceTo(arena({ decks: { 0: 'd1738', 1: 'd1738' }, deckSpecs: { d1738: deck.deck }, battlefield: { 0: ['Test Lord', 'Test Bear', 'Test Sword'] }, graveyard: { 0: ['Test Aura'], 1: ['Test Aura'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    expect(kw(s, bear, 'lifelink')).toBe(false);
+    expect(kw(counter(s, bear), bear, 'lifelink')).toBe(true);
+    expect(kw(attach(s, find(s, 0, 'battlefield', 'Test Sword'), bear), bear, 'lifelink')).toBe(true);
+    expect(kw(auraOn(s, 0, bear), bear, 'lifelink')).toBe(true);
+    expect(kw(auraOn(s, 1, bear), bear, 'lifelink')).toBe(false);
+  });
+
+  it('"as long as it\'s modified", and "two or more modified creatures"', () => {
+    const s = table(['Test Gargoyle', 'Test Rising', 'Test Bear']);
+    const gargoyle = find(s, 0, 'battlefield', 'Test Gargoyle');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    const rising = (t: GameState) => characteristicsOf(t, t.instances[find(t, 0, 'battlefield', 'Test Rising')]!).power;
+    expect([kw(s, gargoyle, 'flying'), kw(counter(s, gargoyle), gargoyle, 'flying')]).toEqual([false, true]);
+    expect([rising(counter(s, gargoyle)), rising(counter(counter(s, gargoyle), bear))]).toEqual([1, 6]);
+  });
+
+  it('a modified attacker triggers; an unmodified one does not', () => {
+    const attack = (s: GameState, who: string) => drain(passBoth(apply(advanceTo(s, 'declare-attackers'), { type: 'auto:attack', by: 0, attackers: [{ attacker: find(s, 0, 'battlefield', who), defender: 1 }] } as Action)), 20);
+    const s = table(['Test Scout', 'Test Bear']);
+    const life = s.seats[0]!.life;
+    expect(attack(s, 'Test Bear').seats[0]!.life).toBe(life);
+    expect(attack(counter(s, find(s, 0, 'battlefield', 'Test Bear')), 'Test Bear').seats[0]!.life).toBe(life + 1);
+  });
+});
+
+describe('others enter with counters equal to the source\'s size, or of either of two types (D1739)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const BIOMANCER = C('Test Biomancer', 'Creature — Elf Wizard', 'Each other creature you control enters with a number of additional +1/+1 counters on it equal to Test Biomancer\'s power.', { power: '2', toughness: '4' });
+  const WEAVER = C('Test Weaver', 'Creature — Elf Druid', 'Each other creature you control enters with a number of additional +1/+1 counters on it equal to Test Weaver\'s toughness.', { power: '1', toughness: '3' });
+  const PACK = C('Test Pack', 'Creature — Werewolf', 'Each creature you control that\'s a Wolf or a Werewolf enters with an additional +1/+1 counter on it.', { power: '2', toughness: '2' });
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const WOLF = C('Test Wolf', 'Creature — Wolf', '', { power: '2', toughness: '2' });
+  const ROWS = [BIOMANCER, WEAVER, PACK, BEAR, WOLF];
+  const deck = customDeck({ id: 'd1739', name: 'Arrivals', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 45 }], data: ROWS as never[] });
+  const cast = (mine: string[], hand: string) => {
+    const s = advanceTo(arena({ decks: { 0: 'd1739', 1: 'd1739' }, deckSpecs: { d1739: deck.deck }, hands: { 0: [hand] }, battlefield: { 0: mine }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const after = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', hand) } as Action)), 20);
+    return after.instances[find(after, 0, 'battlefield', hand)]!.counters['+1/+1'] ?? 0;
+  };
+
+  it('reads all three whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [BIOMANCER, WEAVER, PACK]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('as many counters as the source\'s power, and its toughness for the other', () => {
+    expect([cast(['Test Biomancer'], 'Test Bear'), cast(['Test Weaver'], 'Test Bear')]).toEqual([2, 3]);
+  });
+
+  it('a Wolf gets one; a Bear does not', () => {
+    expect([cast(['Test Pack'], 'Test Wolf'), cast(['Test Pack'], 'Test Bear')]).toEqual([1, 0]);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

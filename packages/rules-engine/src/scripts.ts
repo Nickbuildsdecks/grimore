@@ -18,7 +18,7 @@
  * unscripted and resolved by hand rather than approximated.
  */
 import {
-  blockerFilter, cardHasSubtype, commanderCastsOf, characteristicsOf, conditionHolds, devotionTo, hasSubtype, hasType, isCounterMarker, isCreatureType, isDevoidLine, isKeyword, isPrintedAbilityLine,
+  blockerFilter, cardHasSubtype, commanderCastsOf, characteristicsOf, conditionHolds, isModified, devotionTo, hasSubtype, hasType, isCounterMarker, isCreatureType, isDevoidLine, isKeyword, isPrintedAbilityLine,
   isLegendary,
   parseTypeLine, ringBearerOf, ringLevel, THE_RING,
   printedKeywords,
@@ -21840,7 +21840,8 @@ function attackerFilterFrom(phrase: string): { kinds?: CreatureKindWord[]; claus
   const text = phrase.trim().toLowerCase();
   if (text === 'tokens') return { kinds: ['token'] };
   if (text === 'creatures') return { kinds: ['creature'] };
-  const kind = /^(legendary|artifact|nontoken|snow|colorless|multicolored) creatures$/.exec(text);
+  // And modified (D1738): see `isModified`.
+  const kind = /^(legendary|artifact|nontoken|snow|colorless|multicolored|modified) creatures$/.exec(text);
   if (kind !== null) return { kinds: [kind[1] as CreatureKindWord] };
   const nontoken = /^nontoken (.+)$/.exec(text);
   if (nontoken !== null) {
@@ -23398,6 +23399,11 @@ const TRIGGER_SHAPES: readonly ({
       const sub = matched.groups!.sub!;
       return isCreatureType(sub) ? [{ kind: 'attacks' as const, who: 'any' as const, of: 'you' as const, notSubtypes: [sub] }] : null;
     },
+  },
+  // "Whenever a modified creature you control attacks" (D1738): see `isModified`.
+  {
+    prologue: () => /^Whenever a modified creature you control attacks, (.+)$/i,
+    on: [{ kind: 'attacks', who: 'any', of: 'you', modified: true }],
   },
   // "Whenever a nontoken creature you control attacks" (D1184): Militia's Pride, Myrel's Kithkin.
   {
@@ -25083,6 +25089,13 @@ function countOfThing(
     that print it: a Boneclub Berserker counting "each other Goblin you control" must not count
     itself, and the id it excludes is the permanent the ability is on rather than a name.
   */
+  // "For each modified creature you control" (D1738): see `isModified`, the source left out by "other".
+  const modifiedCount = /^(other )?modified creatures? you control$/i.exec(text);
+  if (modifiedCount !== null) {
+    const other = modifiedCount[1] !== undefined;
+    return (c) => creaturesControlledBy(c.state, c.controller)
+      .filter((id) => !(other && id === c.source) && isModified(c.state, c.state.instances[id]!)).length;
+  }
   if (/^other creatures? you control$/i.test(text)) {
     return (c) => otherCreaturesControlled(c.state, c.controller, c.source);
   }
@@ -44119,6 +44132,13 @@ function boardConditionOne(printed: string): NonNullable<PumpOptions['while']> |
     const word = superWord[3]!.toLowerCase();
     return { ...rest, ...(word === 'nonbasic' ? { nonbasic: true as const } : { supertype: word }), ...(atLeastOther === null ? {} : { other: true as const }) };
   }
+  // And "a modified creature" (D1738), the same way: see `isModified`.
+  const modifiedWord = /^(you control|an opponent controls) (another|an?|\S+ or more) modified (.+)$/i.exec(text);
+  if (modifiedWord !== null) {
+    const rest = boardConditionOne(`${modifiedWord[1]} ${modifiedWord[2]} ${modifiedWord[3]}`);
+    if (rest === null || rest.kind !== 'board-has') return null;
+    return { ...rest, modified: true as const, ...(atLeastOther === null ? {} : { other: true as const }) };
+  }
   // "Nontoken" on either side of the colour: "a nontoken white permanent", "a white nontoken creature".
   // A second colour (D1406): "a red or white permanent", either one.
   const m = /^(you control|an opponent controls) (another|an?|(\S+) or more) (nontoken )?(?:(white|blue|black|red|green)(?: or (white|blue|black|red|green))? )?(nontoken )?(.+?)$/i.exec(text);
@@ -44316,6 +44336,8 @@ function staticCondition(printed: string, name: string): NonNullable<PumpOptions
     const atLeast = n(artifacts[1]!.replace(/ or more$/i, ''));
     return atLeast === null ? null : { kind: 'controller-artifacts', atLeast };
   }
+  // "As long as it's modified" (D1738): the source itself, see `isModified`.
+  if (new RegExp(`^(?:${self} is|it's) modified$`, 'i').test(text)) return { kind: 'source-modified' };
   const tapped = new RegExp(`^(?:${self} is|it's) (untapped|tapped)$`, 'i').exec(text);
   if (tapped !== null) return { kind: 'source-tapped', tapped: tapped[1]!.toLowerCase() === 'tapped' };
   // "If this creature isn't prepared" (D978).
@@ -45500,7 +45522,7 @@ function singularCreatureType(word: string): string | null {
  */
 /** The colour and kind words a group static may name its creatures by (D735). See `onlyKind`. */
 // And "enchanted", "equipped" (D1411): Greater Auramancy's "Enchanted creatures you control have shroud".
-const KIND_WORDS = 'white|blue|black|red|green|colorless|multicolored|monocolored|artifact|legendary|land|enchantment|untapped|tapped|nontoken|nonartifact|nonlegendary|snow|enchanted|equipped';
+const KIND_WORDS = 'white|blue|black|red|green|colorless|multicolored|monocolored|artifact|legendary|land|enchantment|untapped|tapped|nontoken|nonartifact|nonlegendary|snow|enchanted|equipped|modified';
 
 function groupStaticFromLine(line: string, name: string): Partial<CardScript> | null {
   /*
@@ -45819,6 +45841,38 @@ function entersWithFromLine(line: string, name: string): Partial<CardScript> | n
         },
       },
     };
+  }
+  /*
+    And the amount measured off the source (D1739): "Each other creature you control enters with a
+    number of additional +1/+1 counters on it equal to Arwen, Weaver of Hope's toughness", "… equal to
+    Master Biomancer's power" (whose "and as a Mutant" stays unread). The source's live size as the
+    other one arrives, read with `othersEnterWith.amountOf`.
+  */
+  const measured = new RegExp(`^each (other )?(.+?) you control enters with a number of additional (\\+1\\/\\+1) counters on it equal to (?:${selfRef(name)})'s (power|toughness)$`, 'i')
+    .exec(plain(line).trim().replace(/\.\s*$/, ''));
+  if (measured !== null) {
+    const inner = entersWithFromLine(`Each ${measured[1] ?? ''}${measured[2]!} you control enters with an additional +1/+1 counter on it`, name);
+    const base = inner?.othersEnterWith;
+    if (base === undefined || Object.keys(inner!).length !== 1) return null;
+    const which = measured[4]!.toLowerCase() as 'power' | 'toughness';
+    return { othersEnterWith: { ...base, amountOf: (state, source) => {
+      const inst = state.instances[source];
+      return inst === undefined ? 0 : characteristicsOf(state, inst)[which];
+    } } };
+  }
+  // "Each creature you control that's a Wolf or a Werewolf …" (D1739): the subtypes, either one.
+  const thatsA = /^each (other )?creature you control that's an? ([A-Z][a-z'-]+) or an? ([A-Z][a-z'-]+) enters with an additional (\+1\/\+1) counter on it$/
+    .exec(plain(line).trim().replace(/\.\s*$/, '').replace(/^Each/, 'each'));
+  if (thatsA !== null && isCreatureType(thatsA[2]!) && isCreatureType(thatsA[3]!)) {
+    const kinds = [thatsA[2]!.toLowerCase(), thatsA[3]!.toLowerCase()];
+    const other = thatsA[1] !== undefined;
+    return { othersEnterWith: { counter: thatsA[4]!, amount: 1, fits: (state, id, source) => {
+      if (other && id === source) return false;
+      const inst = state.instances[id];
+      if (inst === undefined) return false;
+      const line = characteristicsOf(state, inst).typeLine;
+      return hasType(line, 'creature') && kinds.some((kind) => hasSubtype(line, kind));
+    } } };
   }
   const others = /^each (other )?(.+?) you control enters with an additional (\+1\/\+1) counter on it$/i
     .exec(plain(line).trim().replace(/\.\s*$/, ''));
