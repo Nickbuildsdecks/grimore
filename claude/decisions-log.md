@@ -81146,3 +81146,43 @@ Expressive Iteration is the only legal card with this wording; it reads whole no
 - the bottom question left out (1 test).
 
 Coverage: 19,860 of 31,902 cards (+3 over D1757's 19,857), 44,039 of 59,874 lines (+3).
+
+## D1760 — A question behind an "if", asked only while the condition holds
+
+Artificer's Epiphany, Gift of Estates, Gutwrencher Oni, Painwracker Oni, Tezzeret's Ambition,
+Barrowin of Clan Undurr.
+- **"Discard a card if you don't control an Ogre"**, **"If you control no artifacts, discard a
+  card"**, **"If an opponent controls more lands than you, search your library for …"**: the leading
+  and trailing "if" (D742, D1026) refused a clause that asks a question, because it would be asked
+  whether or not the condition held.
+- D1180's trailing "unless" had already solved that: each question is asked only while the
+  condition says so (`askOnlyIf`), and the effect is guarded by the same condition. That machinery
+  is now a helper, `askedOnlyWhen`, used by "unless" as before and now by both forms of "if".
+- As with "unless", only for a clause that aims at nothing: the question's check sees the game, the
+  controller and the source, not the targets. Triumph of Cruelty's "target opponent discards a card
+  if …" stays unread.
+- Scry and surveil keep D1744's reading (`guardedLook`), which is tried first.
+- **The trailing form takes one action only.** In "A and B if C", the "if" may belong to B alone.
+  Fabled Passage's text is normalised to "… put it onto the battlefield tapped and untap it if you
+  control four or more lands". A first version read the whole clause as guarded, so the search was
+  asked only with four lands. D685's test caught it; the read counts could not, because the card
+  reads either way. A clause with " and " or a comma before its "if" is left to the readers that
+  already took it.
+
+Compared before and after on the 7,946 cards that print "if": 6 gained, none lost.
+
+**Tests.** 3 engine tests:
+- Both fixtures read whole.
+- At the upkeep, without an Ogre the discard is asked and a card is discarded. With an Ogre nothing
+  is asked.
+- Artificer's Epiphany's shape: the two cards are drawn and then, with no artifact, one is
+  discarded. With an artifact nothing is asked and both stay.
+
+**Faults injected by hand,** caught and restored:
+- the question always asked (2 tests);
+- the leading form left unread (2 tests);
+- the trailing form left unread (2 tests).
+
+And D685's Fabled Passage test, unchanged, holds the one-action limit.
+
+Coverage: 19,866 of 31,902 cards (+6 over D1759's 19,860), 44,045 of 59,874 lines (+6).
