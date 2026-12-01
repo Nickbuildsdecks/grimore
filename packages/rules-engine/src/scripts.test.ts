@@ -69466,6 +69466,51 @@ describe('Expressive Iteration: hand, bottom, and exile to play this turn (D1759
   });
 });
 
+describe('a question behind an "if", asked only while the condition holds (D1760)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const ONI = C('Test Oni', 'Creature — Demon Spirit', "At the beginning of your upkeep, discard a card if you don't control an Ogre.", { power: '5', toughness: '4' });
+  const EPIPHANY = C('Test Epiphany', 'Instant', 'Draw two cards. If you control no artifacts, discard a card.');
+  const OGRE = C('Test Ogre', 'Creature — Ogre', '', { power: '2', toughness: '2' });
+  const RELIC = C('Test Relic', 'Artifact', '');
+  const ROWS = [ONI, EPIPHANY, OGRE, RELIC];
+  const deck = customDeck({ id: 'd1760', name: 'Oni', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 48 }], data: ROWS as never[] });
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [ONI, EPIPHANY]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the upkeep discard: asked without an Ogre, not with one', () => {
+    // Cards in hand after the upkeep trigger, answering a discard with the first card if one is asked.
+    const upkeep = (mine: string[]) => {
+      let s = advanceTo(arena({ decks: { 0: 'd1760', 1: 'd1760' }, deckSpecs: { d1760: deck.deck }, hands: { 0: ['Swamp', 'Swamp'] }, battlefield: { 0: mine }, turn: 3, firstSeat: 1 }), 'precombat-main');
+      s = advanceTo(nextTurn(s), 'upkeep');
+      for (let i = 0; i < 6 && s.pendingDecision === null && s.stackOrder.length > 0; i++) s = passBoth(s);
+      const asked = s.pendingDecision !== null;
+      if (asked) s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [s.pendingDecision!.candidates![0]!] } as Action), 20);
+      for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+      return [asked, ids(s, 0, 'hand').length];
+    };
+    expect(upkeep(['Test Oni'])).toEqual([true, 1]);
+    expect(upkeep(['Test Oni', 'Test Ogre'])).toEqual([false, 2]);
+  });
+
+  it('draw two, then discard only with no artifacts', () => {
+    const cast = (mine: string[]) => {
+      let s = advanceTo(arena({ decks: { 0: 'd1760', 1: 'd1760' }, deckSpecs: { d1760: deck.deck }, hands: { 0: ['Test Epiphany'] }, battlefield: { 0: mine }, turn: 3, firstSeat: 0 }), 'precombat-main');
+      const before = ids(s, 0, 'hand').length - 1;
+      s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Epiphany') } as Action);
+      for (let i = 0; i < 6 && s.pendingDecision === null && s.stackOrder.length > 0; i++) s = passBoth(s);
+      const asked = s.pendingDecision !== null;
+      if (asked) s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [s.pendingDecision!.candidates![0]!] } as Action), 20);
+      for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+      return [asked, ids(s, 0, 'hand').length - before];
+    };
+    expect(cast([])).toEqual([true, 1]);
+    expect(cast(['Test Relic'])).toEqual([false, 2]);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

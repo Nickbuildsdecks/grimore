@@ -35127,6 +35127,10 @@ function readEffectCore(
     if (condition !== null && then !== null) {
       const look = guardedLook(then, condition);
       if (look !== null) return look;
+      // Any other question (D1760), asked only while the condition holds, for a clause that aims at nothing.
+      if (then.beforeDecisions === undefined && (then.targets ?? []).length === 0 && (then.decisions ?? []).length > 0) {
+        return askedOnlyWhen(then, condition);
+      }
     }
   }
   /*
@@ -35153,6 +35157,12 @@ function readEffectCore(
     if (condition !== null && then !== null) {
       const look = guardedLook(then, condition);
       if (look !== null) return look;
+      // Only a single action before the "if" (D1760): in "A and B if C" the "if" may be B's alone, as
+      // Fabled Passage's normalised "put it onto the battlefield tapped and untap it if …" is.
+      if (then.beforeDecisions === undefined && (then.targets ?? []).length === 0 && (then.decisions ?? []).length > 0
+        && !/ and |, /i.test(trailing[1]!)) {
+        return askedOnlyWhen(then, condition);
+      }
     }
   }
   /*
@@ -35199,27 +35209,7 @@ function readEffectCore(
     const holds = interveningConditionFor(unlessHolds[2]!.trim(), name);
     const then = holds === null ? null : readEffect(unlessHolds[1]!.trim(), name, where);
     if (holds !== null && then !== null && then.beforeDecisions === undefined && (then.targets ?? []).length === 0) {
-      const bare = (state: GameState, controller: SeatIndex, source: string): EffectContext => ({
-        state, source, controller, targets: [], x: 0, decisions: [], kicked: false,
-      });
-      const fails = (state: GameState, controller: SeatIndex, source: string): boolean => !holds(bare(state, controller, source));
-      const decisions = (then.decisions ?? []).map((spec) => {
-        const withAsk = (one: DecisionSpec): DecisionSpec => {
-          const own = (one as { askOnlyIf?: (state: GameState, controller: SeatIndex, source: string) => boolean }).askOnlyIf;
-          return {
-            ...one,
-            askOnlyIf: (state: GameState, controller: SeatIndex, source: string) => fails(state, controller, source)
-              && (own === undefined || own(state, controller, source)),
-          } as DecisionSpec;
-        };
-        return typeof spec === 'function'
-          ? ((state: GameState, source: string, at?: EffectContext) => withAsk((spec as (st: GameState, src: string, ctx?: EffectContext) => DecisionSpec)(state, source, at)))
-          : withAsk(spec as DecisionSpec);
-      });
-      return {
-        ...guardedBy(then, (c) => !holds(c)),
-        ...(decisions.length === 0 ? {} : { decisions: decisions as ReadEffect['decisions'] }),
-      };
+      return askedOnlyWhen(then, (c) => !holds(c));
     }
   }
   /*
@@ -46874,6 +46864,35 @@ function guardedLook(then: ReadEffect, condition: (c: EffectContext) => boolean)
     ...then,
     decisions: asked.map((spec) => (_state: GameState, _source: string, at?: EffectContext): DecisionSpec => (
       at !== undefined && condition(at) ? spec as DecisionSpec : { ...(spec as CardsDecisionSpec), look: 0, max: 0 })),
+  };
+}
+
+/**
+ * A clause that asks a question, done only while a condition holds (D1180's "unless", D1760's "if"):
+ * the effect is `guardedBy` the condition, and each question is asked only when it holds
+ * (`askOnlyIf`), checked as the clause resolves. The question's check sees the game, the controller
+ * and the source, not the targets, so it is used only for clauses that aim at nothing.
+ */
+function askedOnlyWhen(then: ReadEffect, condition: (c: EffectContext) => boolean): ReadEffect {
+  const bare = (state: GameState, controller: SeatIndex, source: string): EffectContext => ({
+    state, source, controller, targets: [], x: 0, decisions: [], kicked: false,
+  });
+  const decisions = (then.decisions ?? []).map((spec) => {
+    const withAsk = (one: DecisionSpec): DecisionSpec => {
+      const own = (one as { askOnlyIf?: (state: GameState, controller: SeatIndex, source: string) => boolean }).askOnlyIf;
+      return {
+        ...one,
+        askOnlyIf: (state: GameState, controller: SeatIndex, source: string) => condition(bare(state, controller, source))
+          && (own === undefined || own(state, controller, source)),
+      } as DecisionSpec;
+    };
+    return typeof spec === 'function'
+      ? ((state: GameState, source: string, at?: EffectContext) => withAsk((spec as (st: GameState, src: string, ctx?: EffectContext) => DecisionSpec)(state, source, at)))
+      : withAsk(spec as DecisionSpec);
+  });
+  return {
+    ...guardedBy(then, condition),
+    ...(decisions.length === 0 ? {} : { decisions: decisions as ReadEffect['decisions'] }),
   };
 }
 
