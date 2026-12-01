@@ -81598,3 +81598,47 @@ kicked" or "copy of target creature": 2 gained, none lost.
 - the kicked half refused (2 tests).
 
 Coverage: 19,886 of 31,902 cards (+2 over D1773's 19,884), 44,075 of 59,874 lines (+3).
+
+## D1776 — Hullbreacher
+
+Hullbreacher.
+- **"If an opponent would draw a card except the first one they draw in each of their draw steps,
+  instead you create a Treasure token."** This is D891's Notion Thief replacement with a token in
+  the stolen draw's place. `stealsExtraDraws` is `true` for a draw, or `{ token }` for a token.
+  The opponent's draw is skipped in both cases, and the first card of their own draw step is still
+  theirs.
+- With a Notion Thief and a Hullbreacher both against one player, the first found on the
+  battlefield takes the draw. The rules let that player choose which replacement applies
+  (CR 616.1); here it is not asked.
+
+## D1777 — Wilhelt's "if it didn't have decayed"
+
+Wilhelt, the Rotcleaver.
+- **"Whenever another Zombie you control dies, if it didn't have decayed, create a 2/2 black
+  Zombie creature token with decayed."** This is read as a filter on the death, `withoutKeyword`,
+  not as a condition. The keywords the creature had as it died travel on the event and cannot
+  change, so asking once as it triggers gives the same answer as both asks of the "if" (CR 603.4).
+- Only on a death, and only for a keyword the engine knows. No other card in the pool asks this
+  of a dying creature.
+
+Compared before and after on the 150 cards that print "would draw a card", "didn't have" or
+"you control dies, if": 2 gained, none lost.
+
+**Tests.** 5 engine tests:
+- Hullbreacher:
+  - it reads whole;
+  - under it, the opponent's draw-step card is theirs. Their Divination draws them nothing and
+    makes its controller two Treasures, and draws its controller no cards;
+  - its controller's own draws are untouched.
+- Wilhelt:
+  - it reads whole;
+  - a Zombie without decayed dies and a 2/2 Zombie token with decayed is made. When that token
+    dies, none is.
+
+**Faults injected by hand,** caught and restored:
+- Hullbreacher not found (1 test);
+- a draw made instead of the Treasure (1 test);
+- the Treasure made for the wrong player (1 test);
+- the keyword filter not asked (1 test), and not carried onto the trigger (1 test).
+
+Coverage: 19,888 of 31,902 cards (+2 over D1775's 19,886), 44,077 of 59,874 lines (+2).
