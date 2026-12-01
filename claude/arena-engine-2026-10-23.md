@@ -63886,3 +63886,58 @@ value equal to": 1 gained, none lost.
 - the answer not kept on the permanent (1 test).
 
 Coverage: 19,877 of 31,902 cards (+2 over D1764's 19,875), 44,064 of 59,874 lines (+6).
+
+## D1767 — Grindstone
+
+Grindstone.
+- **"Target player mills two cards. If two cards that share a color were milled this way, repeat
+  this process."** The player mills two cards at a time, and it goes again while the pair shares a
+  colour. Each card's colours are read from its characteristics, so a Painter's Servant's colour
+  counts (D1768).
+- It stops when:
+  - fewer than two cards were milled;
+  - the pair has no colour in common (a colourless card shares none);
+  - the library is empty.
+
+## D1768 — Painter's Servant
+
+Painter's Servant.
+- **"All cards that aren't on the battlefield, spells, and permanents are the chosen color in
+  addition to their other colors."** The colour is chosen as it enters (D641's choice). The static
+  installs a continuous effect carrying `paintsColour`.
+- `characteristicsOf` adds that colour to every instance, in every zone, while the source is on
+  the battlefield and keeps its abilities. Under Humility, nothing is painted. Layer 5's colour
+  scopes (`layerFiveColours`) add it too, so "white creatures you control" counts a painted
+  creature.
+- **Deviations, stated.**
+  - The painted colour is added after every colour-setting effect, whatever the timestamps. A
+    "becomes red" made later than the Painter should replace the painted colour on that
+    permanent, and here it does not.
+  - Readers that take a card's printed colours from its card data, not from `characteristicsOf`,
+    do not see the paint. Some searches and graveyard filters by colour word are among them.
+- With Grindstone, every pair shares the chosen colour, so the whole library is milled.
+
+Compared before and after on the 268 cards that print "share a color", "other colors", "repeat
+this process", "chosen color" or "milled this way": 2 gained, none lost.
+
+**Tests.** 6 engine tests:
+- Both read whole.
+- Grindstone without a Painter:
+  - a library topped red, red, blue, colourless loses those four;
+  - topped red, blue, it loses two.
+- With the Painter on blue, the whole library goes.
+- The Painter's colour is on a library card and on a permanent: a colourless card is blue, and a
+  red one is blue and red. Once the Painter leaves, it is gone.
+- Under Humility the Painter paints nothing, and Grindstone stops after a red and a colourless
+  card.
+
+**Faults injected by hand,** caught and restored:
+- Grindstone never repeating (2 tests);
+- the painted colour never added (2 tests);
+- `characteristicsOf` not asking for the paint (2 tests);
+- the source's lost abilities not checked (1 test).
+
+A fifth fault, dropping the check that the source is on the battlefield, was not caught. The
+static leaves with its source, so that check is only a second guard.
+
+Coverage: 19,879 of 31,902 cards (+2 over D1766's 19,877), 44,066 of 59,874 lines (+2).
