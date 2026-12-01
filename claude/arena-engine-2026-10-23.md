@@ -63796,3 +63796,33 @@ lost.
 - the hand filter not carried onto the static (1 test).
 
 Coverage: 19,872 of 31,902 cards (+6 over D1760's 19,866), 44,051 of 59,874 lines (+6).
+
+## D1764 — "The legend rule doesn't apply", everywhere or to your permanents of a kind
+
+Mirror Gallery, Cadric, Soul Kindler, Council of Reeds.
+- **`CardScript.legendRuleOff`**:
+  - Mirror Gallery's "The "legend rule" doesn't apply" is everyone's.
+  - "… doesn't apply to permanents / tokens / creatures / creature tokens / <Type>s you control" is
+    only for its controller's permanents of that kind.
+- **The legend rule** (CR 704.5j, D288) leaves out any legendary permanent a permanent on the
+  battlefield exempts (`legendRuleExempt`). The exempting permanent must have its abilities: under
+  Humility, Mirror Gallery's line does nothing. A non-exempt pair under the same name still loses
+  all but one.
+- Not read yet: the conditional exemptions (Syr Joshua and Syr Saxon's "If you control exactly two
+  …"), Hall of Echoes', which comes with a copy effect, and Mirror Box, whose other lines are unread.
+
+Compared before and after on the cards that print "legend rule": 3 gained, none lost.
+
+**Tests.** 3 engine tests:
+- Mirror Gallery reads whole.
+- With the Gallery out, a second copy of a legend cast beside the first leaves both on the
+  battlefield. Without it, one goes to the graveyard.
+- Scoped to "creatures you control": two copies of a legendary creature stay, and two copies of a
+  legendary artifact do not.
+
+**Faults injected by hand,** caught and restored:
+- the exemption not asked by the legend rule (2 tests);
+- the creature scope ignored (1 test);
+- every permanent treated as an exemption (2 tests).
+
+Coverage: 19,875 of 31,902 cards (+3 over D1763's 19,872), 44,058 of 59,874 lines (+7).
