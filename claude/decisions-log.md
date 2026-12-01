@@ -82146,3 +82146,37 @@ spell's mana cost": 1 gained, none lost (Mindbreak Trap).
 - countered instead of exiled (1 test).
 
 Coverage: 19,921 of 31,902 cards (+1 over D1791's 19,920), 44,140 of 59,874 lines (+4).
+
+## D1793 — Hallowed Moonlight
+
+Hallowed Moonlight.
+- **"Until end of turn, if a creature would enter and it wasn't cast, exile it instead."** As the
+  spell resolves it marks the game for this turn: `GameState.uncastCreaturesExiled {turn, by}`.
+  Comparing the stored turn with the current one ends it with the turn, so nothing has to clear
+  it.
+- **Creature cards** go to exile when they would arrive from anywhere but the stack: reanimated,
+  put in from a hand or a library, or coming back from a blink. This is asked by D1241's arrival
+  check, the one Containment Priest uses, but tokens are included, as the words say.
+- **Creature tokens** are never cast, so each would be exiled as it entered (CR 111.7). They are
+  not made at all: `addTokens` makes none, and notes the replacement once. A noncreature token,
+  such as a Treasure, is made as usual.
+- A creature spell that resolves still enters.
+
+Compared before and after on the 25 cards that print "wasn't cast" or "would enter": 1 gained,
+none lost (Hallowed Moonlight).
+
+**Tests.** 4 engine tests:
+- It reads whole.
+- Without it a reanimated creature arrives. With it the reanimated creature is exiled, and a
+  creature cast from hand still arrives.
+- With it no Soldier tokens are made, and a Treasure is. Without it, two Soldiers are made.
+- A mark from an earlier turn does nothing.
+
+**Faults injected by hand,** caught and restored:
+- cast creatures exiled too (1 test);
+- the mark never ending (1 test);
+- every token stopped (1 test);
+- creature tokens made (1 test);
+- the arrival check switched off (1 test).
+
+Coverage: 19,922 of 31,902 cards (+1 over D1792's 19,921), 44,142 of 59,874 lines (+2).
