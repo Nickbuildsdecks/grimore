@@ -1,5 +1,9 @@
 # The migration cutover — exact commands, in order
 
+> **December 2026: the production server and its database no longer exist** (lost while the billing
+> account was closed). This runbook migrates an *existing* database. To build a new server, follow
+> `fresh-server-setup.md` instead. It includes this runbook's Step 0 settings and Step 7.
+
 Nick said "merge it and start the cutover". The merge is done. This is the cutover, and it is split
 into what I have already done and what only Nick can run.
 
