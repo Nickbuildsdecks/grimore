@@ -80526,3 +80526,71 @@ decision (16 with D1736 in the same build), none lost.
   kept as it was before this decision.
 
 Coverage: 19,769 of 31,902 cards (+20 over D1735's 19,749), 43,913 of 59,874 lines (+24).
+
+## D1738 — Modified creatures
+
+Kami of Celebration, Ambitious Assault, Biorganic Carapace, Envoy of the Ancestors, Invigorating Hot
+Spring, Jugan Defends the Temple, Obstinate Gargoyle, Orochi Merge-Keeper, Red XIII, Skyward Spider,
+Temperamental Oozewagg, Towashi Guide-Bot, Unforgiving One, Walking Skyscraper.
+- **What modified means** (`isModified`, CR 700.9): the permanent has a counter on it, is equipped,
+  or is enchanted by an Aura its controller controls. Live counters, and the attachments by their
+  printed subtype, as D1411's "enchanted" and "equipped" are read. An opponent's Aura does not make
+  it modified.
+- **Where it is read:**
+  - Team statics: "Modified creatures you control have lifelink" and "Other modified creatures you
+    control have vigilance and trample" (`onlyKind`).
+  - The group attack trigger: "Whenever one or more modified creatures you control attack".
+  - The single one: "Whenever a modified creature you control attacks" (`attacks.modified`), asked of
+    the attacker as it is.
+  - Board conditions: "if you control a modified creature", "as long as you control five or more
+    modified creatures" (`board-has.modified`).
+  - The source's own: "as long as it's modified" (`source-modified`).
+  - A count: "for each modified creature you control", with "other".
+- "Whenever a modified creature you control dies" is not read. By then its Equipment and Auras have
+  come off, and the death records only its counters, so "was it modified" cannot be answered as it
+  left.
+
+Compared before and after on the 2,517 cards that print "modified", a team static, or an attack
+trigger: 14 gained, none lost.
+
+**Tests.** 4 engine tests:
+- The four fixtures read whole.
+- A counter, an Equipment, and your own Aura each give the static's lifelink. An opponent's Aura
+  does not.
+- "As long as it's modified" gives flying with a counter. "Two or more modified creatures" gives
+  +5/+5 with two, not one.
+- A modified attacker gains you 1 life through the trigger; an unmodified one does not.
+
+**Faults injected by hand,** caught and restored:
+- counters ignored (3 tests);
+- any Aura counted (1 test);
+- Equipment ignored (1 test);
+- "it's modified" always true (1 test);
+- the board condition's word ignored (1 test);
+- the attack trigger's word ignored (1 test).
+## D1739 — Others enter with counters equal to the source's size, or of either of two types
+
+Arwen, Weaver of Hope; Arlinn, Voice of the Pack.
+- **An amount measured off the source** (`othersEnterWith.amountOf`): "Each other creature you
+  control enters with a number of additional +1/+1 counters on it equal to Arwen, Weaver of Hope's
+  toughness", "… equal to Master Biomancer's power". It is the source's live power or toughness as
+  the other creature arrives, and nothing below 0.
+  - Master Biomancer's line also makes the creature a Mutant, which is not read yet, so the card is
+    not gained.
+- **"Each creature you control that's a Wolf or a Werewolf enters with an additional +1/+1 counter on
+  it"** (Arlinn): either subtype, read live.
+
+Compared before and after on the 767 cards that print "enters with": 2 gained, none lost.
+
+**Tests.** 3 engine tests:
+- The three fixtures read whole.
+- A Bear cast beside a 2/4 source measured by power gets 2 counters; beside a 1/3 measured by
+  toughness it gets 3.
+- A Wolf gets one counter beside the Werewolf source; a Bear gets none.
+
+**Faults injected by hand,** caught and restored:
+- the measured amount ignored (1 test);
+- power always read (1 test);
+- the first subtype dropped (1 test).
+
+Coverage: 19,785 of 31,902 cards (+16 over D1737's 19,769), 43,930 of 59,874 lines (+17).
