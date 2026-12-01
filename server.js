@@ -1712,9 +1712,10 @@ const googleClientId = process.env.GOOGLE_CLIENT_ID || '';
 const googleClient = new OAuth2Client(googleClientId);
 
 // Exact-match allowlist of Google account emails that map to the p_admin account.
-// Overridable via ADMIN_GOOGLE_EMAILS (comma-separated). Substring matching is NOT
-// used here — an attacker could otherwise register nickgothard5@attacker.com.
-const ADMIN_GOOGLE_EMAILS = (process.env.ADMIN_GOOGLE_EMAILS || 'nickgothard5@gmail.com,772wally@gmail.com')
+// Set via ADMIN_GOOGLE_EMAILS (comma-separated); unset means no Google account is admin.
+// Substring matching is NOT used here — an attacker could otherwise register
+// admin@attacker.com to impersonate admin@example.com.
+const ADMIN_GOOGLE_EMAILS = (process.env.ADMIN_GOOGLE_EMAILS || '')
   .split(',').map(e => e.trim().toLowerCase()).filter(Boolean);
 
 app.post('/api/auth/google', async (req, res) => {
