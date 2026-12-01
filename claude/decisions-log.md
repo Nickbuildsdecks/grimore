@@ -81746,3 +81746,35 @@ graveyard": 1 gained, none lost.
 - a one-card event raised for every card, creature cards included (1 test).
 
 Coverage: 19,891 of 31,902 cards (+1 over D1779's 19,890), 44,084 of 59,874 lines (+2).
+
+## D1781 — Wrenn and Six's emblem: retrace given to instants and sorceries
+
+Wrenn and Six.
+- **"−7: You get an emblem with "Instant and sorcery cards in your graveyard have retrace.""** The
+  quoted ability is read as a line, as D734's emblems are, into `CardScript.grantsRetrace`.
+- **`hasRetrace(state, card)`** answers whether a card in a graveyard has retrace, in one of two
+  ways. The first is its own retrace (D599), which a Yixlid Jailer still takes away (D1771). The
+  second is retrace given to its owner's instant and sorcery cards by a permanent or an emblem of
+  theirs. A given retrace is the emblem's ability, not the card's, so the Jailer does not reach
+  it.
+- The retrace offer and the cast both ask `hasRetrace`, so a granted retrace is paid like a
+  printed one: the card's cost and a land card discarded. After it resolves, the card goes back to
+  its owner's graveyard.
+
+Compared before and after on the 105 cards that print retrace or an emblem: 1 gained, none lost.
+The deck-coverage test lists `script grantsRetrace` among the mechanics no pool deck plays.
+
+**Tests.** 3 engine tests:
+- It reads whole.
+- Without the emblem, the Jab in its graveyard has no retrace. After the −7, the Jab is offered
+  and cast for a Forest discarded, deals its 2, and goes back to the graveyard. A creature card
+  beside it is not offered, nor is the opponent's Jab.
+- A card's own retrace is offered without a Jailer and not under an opponent's.
+
+**Faults injected by hand,** caught and restored:
+- the emblem not looked at (1 test);
+- any card given retrace, a creature card included (1 test);
+- the cast refusing a granted retrace (1 test);
+- the Jailer's check on a card's own retrace left out (1 test).
+
+Coverage: 19,892 of 31,902 cards (+1 over D1780's 19,891), 44,085 of 59,874 lines (+1).
