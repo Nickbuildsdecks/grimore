@@ -63826,3 +63826,63 @@ Compared before and after on the cards that print "legend rule": 3 gained, none 
 - every permanent treated as an exemption (2 tests).
 
 Coverage: 19,875 of 31,902 cards (+3 over D1763's 19,872), 44,058 of 59,874 lines (+7).
+
+## D1765 — Doubling Cube
+
+Doubling Cube.
+- **"{3}, {T}: Double the amount of each type of unspent mana you have."** The effect adds, for each
+  type of mana in its controller's pool, as much as the pool holds. The ability's own {3} has
+  already been paid out of the pool, so only what is left is doubled. Restricted mana (D1397) and
+  mana kept through steps (D1034) are not doubled.
+- **A deviation, stated.** The rulings make this a mana ability, so it would not use the stack.
+  Here it resolves on the stack. The difference does not show within a step: the pool is emptied
+  only when the step ends, and nothing else can spend it in between.
+
+**Tests.** 2 engine tests:
+- It reads whole.
+- With five lands tapped for mana and {3} paid from it, the two left become four, whether the five
+  were all white or mixed with blue.
+
+**Faults injected by hand,** caught and restored:
+- one mana added per type instead of the amount there (1 test).
+
+## D1766 — "As ~ enters, choose a number": Sanctum Prelate
+
+Sanctum Prelate.
+- **"As ~ enters, choose a number [between A and B]."** A new enter choice, `entersChoice: 'number'`,
+  asked and kept the way D641's creature type and D1237's card name are: the answer is the
+  permanent's `chosen.number` from the moment it arrives. A permanent that arrives without being cast
+  gets the bot's answer, as those do.
+  - The numbers offered are the printed range, or 0 to 16 when none is printed. Every mana value a
+    legal card has is in that range.
+  - The bot picks the mana value most shared by the opponents' cards anyone can see: on the
+    battlefield, in a graveyard, or face up in exile. Lands are left out. For a line that stops
+    noncreature spells, creatures are left out too. A tie goes to the lower value. With nothing
+    seen, the bot picks 2.
+- **"Noncreature spells with mana value equal to the chosen number can't be cast."** This is a
+  casting limit (D788), `chosen-number-noncreature`. It is read off the permanent for the number
+  it chose, as D1238's chosen name is, and it is asked both where a cast is offered and where one is
+  made.
+- **A deviation, stated.** The mana value asked is the card's printed one, with X counted as 0. The
+  rulings count the value chosen for X. Here a Prelate on 0 stops an X spell whatever X is to be,
+  and a Prelate on 3 does not stop X = 3.
+- Not read yet: the "choose a number" cards whose other lines are triggers on the number (Talion,
+  Nyota Uhura, Squall, Fluros, Ominous Lockbox) and Shapeshifter's power. Their choice line reads,
+  but each card is still one line short.
+
+Compared before and after on the 66 cards that print "choose a number", "chosen number" or "mana
+value equal to": 1 gained, none lost.
+
+**Tests.** 3 engine tests:
+- It reads whole.
+- With 1 chosen, the opponent's mana value 1 instant is refused, naming the number. Their mana
+  value 1 creature and mana value 5 sorcery are not refused.
+- The bot's answer: with two mana value 5 sorceries, one mana value 1 instant and three mana value 1
+  creatures in the opponent's graveyard, it picks 5.
+
+**Faults injected by hand,** caught and restored:
+- creature spells stopped as well (1 test);
+- the bot counting creatures (1 test);
+- the answer not kept on the permanent (1 test).
+
+Coverage: 19,877 of 31,902 cards (+2 over D1764's 19,875), 44,064 of 59,874 lines (+6).
