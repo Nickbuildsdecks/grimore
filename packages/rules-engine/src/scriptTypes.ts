@@ -5501,6 +5501,12 @@ export interface CardScript {
     readonly setTo?: number;
     readonly applies: (state: GameState, seat: SeatIndex, equipment: string, target: string | undefined, source: string) => boolean;
   }[];
+  /**
+   * "As long as Trinisphere is untapped, each spell that would cost less than three mana to cast
+   * costs three mana to cast" (D1773): every spell's total cost, after every increase and reduction
+   * and with X as chosen, is raised to \`total\` (CR 601.2f). Whoever's spell it is.
+   */
+  readonly costFloor?: { readonly total: number; readonly whileUntapped?: true };
   readonly costModifiers?: readonly {
     /**
      * Whose spells this applies to. `everyone` includes the permanent's own controller, which is

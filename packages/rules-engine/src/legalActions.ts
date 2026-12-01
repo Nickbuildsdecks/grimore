@@ -4035,6 +4035,8 @@ export function costChangeFor(
   const coloured: ManaType[] = [];
   // Coloured symbols that may be paid with 2 life (D1733): the Defilers.
   const phyrexian: Color[] = [];
+  // The least a spell may cost in all (D1773): Trinisphere.
+  let floor: number | undefined;
   for (const other of state.seats) {
     // And a commander in its command zone, for the modifiers eminence marks (D1262).
     const commanding = listAt(state, zoneKey(other.index, 'command'))
@@ -4043,6 +4045,13 @@ export function costChangeFor(
       const inst = state.instances[id];
       if (inst === undefined || isFaceDownPermanent(inst)) continue;
       const script = scriptForCard(state.cardDefs[inst.defKey]);
+      // Trinisphere (D1773): the highest floor on the battlefield, while its permanent is untapped.
+      const floorOf = script?.costFloor;
+      if (floorOf !== undefined && inst.zone === 'battlefield' && !(floorOf.whileUntapped === true && inst.tapped)
+        && !allAbilitiesLost(state, inst)) {
+        if (floor === undefined || floorOf.total > floor) notes.push(`${script!.name}: costs at least {${floorOf.total}}`);
+        floor = Math.max(floor ?? 0, floorOf.total);
+      }
       for (const mod of script?.costModifiers ?? []) {
         if (inst.zone === 'command' && mod.fromCommandZone !== true) continue;
         const mine = other.index === seat;
@@ -4109,8 +4118,11 @@ export function costChangeFor(
     else down -= amount;
     if (amount !== 0) notes.push(conditional.per === undefined ? conditional.description : `${conditional.description}: {${Math.abs(amount)}} ${amount < 0 ? 'less' : 'more'}`);
   }
-  if (up === 0 && down === 0 && coloured.length === 0 && phyrexian.length === 0) return { generic: 0, notes: [] };
-  return { generic: up - down, notes, ...(coloured.length === 0 ? {} : { coloured }), ...(phyrexian.length === 0 ? {} : { phyrexian }) };
+  if (up === 0 && down === 0 && coloured.length === 0 && phyrexian.length === 0 && floor === undefined) return { generic: 0, notes: [] };
+  return {
+    generic: up - down, notes, ...(coloured.length === 0 ? {} : { coloured }), ...(phyrexian.length === 0 ? {} : { phyrexian }),
+    ...(floor === undefined ? {} : { floor }),
+  };
 }
 
 /**
@@ -4123,10 +4135,16 @@ export interface CostChange {
   readonly coloured?: readonly ManaType[];
   /** Coloured symbols of the cost payable with 2 life (D1733): see `costModifiers[].phyrexian`. */
   readonly phyrexian?: readonly Color[];
+  /** The least the spell may cost in all (D1773): see `CardScript.costFloor`. */
+  readonly floor?: number;
 }
 
-/** Applies a cost change to a parsed cost, taking generic down to nought and no further. */
-export function withCostChange(cost: ManaCost, change: number | CostChange): ManaCost {
+/**
+ * Applies a cost change to a parsed cost, taking generic down to nought and no further. And then a
+ * floor (D1773), last as CR 601.2f puts it: generic added until the total, X counted at `x` per {X},
+ * is the floor. An offer asks with X as 0; the cast passes the X it chose.
+ */
+export function withCostChange(cost: ManaCost, change: number | CostChange, x = 0): ManaCost {
   const by = typeof change === 'number' ? change : change.generic;
   const coloured = typeof change === 'number' ? [] : change.coloured ?? [];
   const generic = Math.max(0, cost.generic + by);
@@ -4145,6 +4163,11 @@ export function withCostChange(cost: ManaCost, change: number | CostChange): Man
   for (const colour of typeof change === 'number' ? [] : change.phyrexian ?? []) {
     const already = (out.phyrexian ?? []).filter((c) => c === colour).length;
     if ((out.colors[colour] ?? 0) > already) out = { ...out, phyrexian: [...(out.phyrexian ?? []), colour] };
+  }
+  const floor = typeof change === 'number' ? undefined : change.floor;
+  if (floor !== undefined) {
+    const total = costValue(out) + (out.x ? (out.xCount ?? 1) * x : 0);
+    if (total < floor) out = { ...out, generic: out.generic + (floor - total) };
   }
   return out;
 }

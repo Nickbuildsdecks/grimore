@@ -1170,9 +1170,10 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
   let toPay: string | ManaCost | undefined = costText;
   let taxToPay = surcharge;
   // And a symbol made Phyrexian (D1733), which the parsed cost has to carry to `payFrom`.
-  if (change.generic !== 0 || (change.coloured ?? []).length > 0 || (change.phyrexian ?? []).length > 0) {
+  if (change.generic !== 0 || (change.coloured ?? []).length > 0 || (change.phyrexian ?? []).length > 0
+    || change.floor !== undefined) {
     const printed = parseManaCost(costText);
-    toPay = withCostChange(surcharge > 0 ? { ...printed, generic: printed.generic + surcharge } : printed, change);
+    toPay = withCostChange(surcharge > 0 ? { ...printed, generic: printed.generic + surcharge } : printed, change, action.x ?? 0);
     // The tax is inside `toPay` now, so adding it again in `payFrom` would charge it twice.
     taxToPay = 0;
   }
@@ -1192,7 +1193,7 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
   if (script?.delve === true && !offered) {
     const printed = parseManaCost(costText);
     const taxed = surcharge > 0 ? { ...printed, generic: printed.generic + surcharge } : printed;
-    const full = withCostChange(taxed, change);
+    const full = withCostChange(taxed, change, action.x ?? 0);
     const plan = delvePlan(state, action.by, full, manaSources(state, action.by));
     if (plan === null) {
       throw new EngineError('RULE_NOT_APPLICABLE',
@@ -1213,7 +1214,7 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
   if (tapRule !== null && !offered) {
     const printed = parseManaCost(costText);
     const taxed = surcharge > 0 ? { ...printed, generic: printed.generic + surcharge } : printed;
-    const full = withCostChange(taxed, change);
+    const full = withCostChange(taxed, change, action.x ?? 0);
     const plan = tapToPayPlan(state, action.by, full, manaSources(state, action.by), tapRule);
     if (plan === null) {
       throw new EngineError('RULE_NOT_APPLICABLE',
@@ -1228,7 +1229,7 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
   if (flashback && script?.flashback?.harmonize === true && !offered) {
     const printed = parseManaCost(costText);
     const taxed = surcharge > 0 ? { ...printed, generic: printed.generic + surcharge } : printed;
-    const plan = harmonizePlan(state, action.by, withCostChange(taxed, change), manaSources(state, action.by));
+    const plan = harmonizePlan(state, action.by, withCostChange(taxed, change, action.x ?? 0), manaSources(state, action.by));
     if (plan === null) {
       throw new EngineError('RULE_NOT_APPLICABLE', `cannot pay for ${characteristics.name}, even tapping a creature to harmonize`);
     }

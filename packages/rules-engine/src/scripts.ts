@@ -30425,6 +30425,31 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
   const text = clause.trim();
 
   /*
+    "Destroy target creature if it has mana value 2 or less" (D1772, Fatal Push): the effect on its
+    one target, made only if the target's mana value holds as the spell resolves. Any creature may
+    be targeted; one outside the bound is left alone. With D693's upgrade, the revolt line reads as
+    the same sentence with another bound: "Destroy that creature if it has mana value 4 or less
+    instead if a permanent you controlled left the battlefield this turn."
+  */
+  const boundedTarget = /^(.+ target [^,]+?) if it has mana value (\d+) or (less|greater)$/i.exec(text);
+  if (boundedTarget !== null) {
+    const inner = targetedEffect(boundedTarget[1]!, name);
+    if (inner !== null && (inner.targets ?? []).length === 1 && inner.immediate === undefined
+      && inner.beforeDecisions === undefined && (inner.decisions ?? []).length === 0) {
+      const bound = Number(boundedTarget[2]);
+      const atMost = boundedTarget[3]!.toLowerCase() === 'less';
+      const holds = (c: EffectContext): boolean => {
+        const id = firstCardTarget(c);
+        const inst = id === null ? undefined : c.state.instances[id];
+        if (inst === undefined) return false;
+        const value = c.state.cardDefs[inst.defKey]?.cmc ?? 0;
+        return atMost ? value <= bound : value >= bound;
+      };
+      return { ...inner, effect: (c) => (holds(c) ? inner.effect(c) : c.state) };
+    }
+  }
+
+  /*
     Destroy, and the first family read with an open target phrase rather than a fixed one.
 
     `pointsAtAPermanent` is the guard that keeps that open: `targetSpecFrom` can return a player or
@@ -45685,6 +45710,14 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
       ['opponents-no-spells-your-turn', 'opponents-no-abilities-your-turn']],
   ];
   const limitLine = plain(line).trim().replace(/\.$/, '');
+  // Trinisphere (D1773): see `CardScript.costFloor`.
+  const floored = new RegExp(`^(?:as long as (?:${selfRef(name)}) is untapped, )?each spell that would cost less than (\\w+) mana to cast costs \\1 mana to cast$`, 'i').exec(limitLine);
+  if (floored !== null) {
+    const total = /^\d+$/.test(floored[1]!) ? Number(floored[1]) : WORD_NUMBERS[floored[1]!.toLowerCase()];
+    if (total !== undefined) {
+      return { costFloor: { total, ...(/^as long as/i.test(limitLine) ? { whileUntapped: true as const } : {}) } };
+    }
+  }
   for (const [pattern, castLimits] of LIMITS) if (pattern.test(limitLine)) return { castLimits };
   // "Creatures your opponents control enter tapped." (D787): see `CardScript.opponentsEnterTapped`.
   const theirs = /^(.+?) your opponents control enter(?: the battlefield)? tapped\.?$/i.exec(plain(line).trim());

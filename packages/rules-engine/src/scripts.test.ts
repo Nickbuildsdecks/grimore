@@ -8152,6 +8152,9 @@ describe('deck coverage', () => {
       // D1764: Mirror Gallery and the scoped "legend rule doesn't apply to …" cards; driven by
       // "Mirror Gallery: … (D1764)". No pool deck plays one.
       'script legendRuleOff',
+      // D1773: Trinisphere; driven by "Trinisphere: each spell that would cost less than three mana
+      // costs three (D1773)". No pool deck plays one.
+      'script costFloor',
       // D863: Archivist of Oghma, Ob Nixilis, Unshackled; driven by "the opponent's Archivist: our
       // search gains them 1 life and a card" and D864's Ob Nixilis test. No pool deck plays one.
       'trigger searches',
@@ -69925,6 +69928,98 @@ describe('Yixlid Jailer: cards in graveyards lose all abilities (D1771)', () => 
     const s = table(true, { yard: ['Test Think'], field: ['Test Humility'] });
     const card = find(s, 0, 'graveyard', 'Test Think');
     expect(legalActions(s, 0).plays.some((p) => p.card === card && p.flashback === true)).toBe(true);
+  });
+});
+
+describe('Fatal Push: "destroy target creature if it has mana value 2 or less", and revolt\'s 4 (D1772)', () => {
+  const ROWS = [
+    { name: 'Test Push', type_line: 'Instant', oracle_text: 'Destroy target creature if it has mana value 2 or less.\nRevolt — Destroy that creature if it has mana value 4 or less instead if a permanent you controlled left the battlefield this turn.', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' },
+    { name: 'Test Two', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{2}', cmc: 2, colors: ['G'], layout: 'normal', power: '2', toughness: '2' },
+    { name: 'Test Three', type_line: 'Creature — Ape', oracle_text: '', mana_cost: '{3}', cmc: 3, colors: ['G'], layout: 'normal', power: '3', toughness: '3' },
+    { name: 'Test Five', type_line: 'Creature — Wurm', oracle_text: '', mana_cost: '{5}', cmc: 5, colors: ['G'], layout: 'normal', power: '5', toughness: '5' },
+  ];
+  const deck = customDeck({ id: 'd1772', name: 'Push', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 44 }], data: ROWS as never[] });
+  const pushAt = (victim: string, revolt: boolean) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1772', 1: 'd1772' }, deckSpecs: { d1772: deck.deck }, hands: { 0: ['Test Push'] },
+      battlefield: { 0: ['Swamp'], 1: [victim] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    if (revolt) s = apply(s, { type: 'card:move', by: 0, card: find(s, 0, 'battlefield', 'Swamp'), toZone: 'graveyard' } as Action);
+    const target = find(s, 1, 'battlefield', victim);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Push'), targets: [{ kind: 'card', id: target }] } as Action)), 30);
+    return s.instances[target]!.zone;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('without revolt: a mana value 2 creature is destroyed, a 3 is targeted and left alone', () => {
+    expect(pushAt('Test Two', false)).toBe('graveyard');
+    expect(pushAt('Test Three', false)).toBe('battlefield');
+  });
+
+  it('with a permanent of its caster gone this turn: a 3 is destroyed, a 5 is left alone', () => {
+    expect(pushAt('Test Three', true)).toBe('graveyard');
+    expect(pushAt('Test Five', true)).toBe('battlefield');
+  });
+});
+
+describe('Trinisphere: each spell that would cost less than three mana costs three (D1773)', () => {
+  const ROWS = [
+    { name: 'Test Sphere', type_line: 'Artifact', oracle_text: 'As long as Test Sphere is untapped, each spell that would cost less than three mana to cast costs three mana to cast.', mana_cost: '{3}', cmc: 3, colors: [], layout: 'normal' },
+    { name: 'Test Shock', type_line: 'Instant', oracle_text: 'Test Shock deals 2 damage to any target.', mana_cost: '{R}', cmc: 1, colors: ['R'], layout: 'normal' },
+    { name: 'Test Blaze', type_line: 'Sorcery', oracle_text: 'Test Blaze deals X damage to any target.', mana_cost: '{X}{R}', cmc: 1, colors: ['R'], layout: 'normal' },
+    { name: 'Test Giant', type_line: 'Creature — Giant', oracle_text: '', mana_cost: '{3}{R}', cmc: 4, colors: ['R'], layout: 'normal', power: '4', toughness: '4' },
+  ];
+  const deck = customDeck({ id: 'd1773', name: 'Sphere', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Mountain', count: 44 }], data: ROWS as never[] });
+  const table = (lands: number, hand: string[], tapped = false) => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd1773', 1: 'd1773' }, deckSpecs: { d1773: deck.deck }, hands: { 0: hand },
+      battlefield: { 0: Array.from({ length: lands }, () => 'Mountain'), 1: ['Test Sphere'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    if (!tapped) return s;
+    const sphere = find(s, 1, 'battlefield', 'Test Sphere');
+    return { ...s, instances: { ...s.instances, [sphere]: { ...s.instances[sphere]!, tapped: true } } } as GameState;
+  };
+  const shock = (s: GameState): Action => ({ type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Shock'), targets: [{ kind: 'player', seat: 1 }] } as Action);
+  const untappedLands = (s: GameState) => ids(s, 0, 'battlefield').filter((id) => !s.instances[id]!.tapped).length;
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a one-mana spell costs three: not with two lands, and with three it taps all three', () => {
+    const two = table(2, ['Test Shock']);
+    expect(legalActions(two, 0).plays.some((p) => p.card === find(two, 0, 'hand', 'Test Shock'))).toBe(false);
+    expect(refusal(two, shock(two))).not.toBeNull();
+    const three = table(3, ['Test Shock']);
+    const cast = apply(three, shock(three));
+    expect(untappedLands(cast)).toBe(0);
+  });
+
+  it('tapped, it does nothing: one land casts the one-mana spell', () => {
+    const s = table(1, ['Test Shock'], true);
+    expect(refusal(s, shock(s))).toBeNull();
+  });
+
+  it('X counts toward the three: X=2 on an {X}{R} spell costs three, not five', () => {
+    const s = table(5, ['Test Blaze']);
+    const cast = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Blaze'), x: 2, targets: [{ kind: 'player', seat: 1 }] } as Action);
+    expect(untappedLands(cast)).toBe(2);
+    // And X=0 is raised to three as well.
+    const zero = table(5, ['Test Blaze']);
+    expect(untappedLands(apply(zero, { type: 'auto:cast', by: 0, card: find(zero, 0, 'hand', 'Test Blaze'), x: 0, targets: [{ kind: 'player', seat: 1 }] } as Action))).toBe(2);
+    // And X=3 is four, above the floor.
+    const three = table(5, ['Test Blaze']);
+    expect(untappedLands(apply(three, { type: 'auto:cast', by: 0, card: find(three, 0, 'hand', 'Test Blaze'), x: 3, targets: [{ kind: 'player', seat: 1 }] } as Action))).toBe(1);
+  });
+
+  it('a four-mana spell is not touched', () => {
+    const s = table(5, ['Test Giant']);
+    expect(untappedLands(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Giant'), targets: [] } as Action))).toBe(1);
   });
 });
 
