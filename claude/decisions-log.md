@@ -80315,3 +80315,108 @@ Compared before and after:
 **Pin moved.** The compile row that keeps Accomplished Alchemist on the line-by-line path used Arbor Adherent's "greatest toughness among other creatures", which reads now; it uses Selvala's "X mana in any combination of colors", still unread.
 
 Coverage: 19,698 of 31,901 cards (+17 over D1729's 19,681), 43,823 of 59,872 lines (+21).
+
+## D1732 — "Gains your choice of flying, vigilance, or lifelink"
+
+Assassin Initiate, Atraxa's Skitterfang, Butcher of the Horde, Ezrim, Golem Artisan, Shifting
+Ceratops, Steel Seraph, Veteran Warleader, Viper, Wingnut, Alchemist's Gift, Orcish Medicine,
+Hunter's Axe, Jodah's Avenger, and four more.
+- **One question over several grants** (`readEffect`): "<subject> gains your choice of A, B, or C
+  [until end of turn]". Each keyword is read as its own clause over the same subject, as "<subject>
+  gains A until end of turn" already is. So "gets +1/+1 and gains your choice of deathtouch or
+  lifelink" reads its pump in every half, and "protection from red" and "shadow" read as they do
+  alone.
+- **The rules for the halves:** every half must read; all of them must aim at the same targets (by
+  kind and description); and none may ask a question of its own. The targets are chosen as the
+  spell or ability is put on the stack. Which keyword is asked of the controller as it resolves
+  (CR 608.2c). The first named is the default.
+- An ability's flags are carried when every half has the same ones.
+
+Compared before and after on the 152 cards that print "choice": 18 gained, none lost.
+
+**Tests.** 4 engine tests:
+- The three fixtures read whole.
+- An activated self grant asks Flying, Deathtouch or Lifelink. Lifelink gives lifelink and nothing
+  else.
+- A targeted instant asks Deathtouch or Lifelink. The target gets +1/+1 and the chosen keyword.
+- A beginning-of-combat trigger aimed at a Bear: vigilance on the Bear, and on nothing else.
+
+**Faults injected by hand,** caught and restored:
+- the answer ignored, so the first is always given (2 tests);
+- the options cut to two (2 tests);
+- the targets dropped (2 tests);
+- the first half's effect always run (2 tests).
+## D1733 — "A blue permanent spell", and the Defilers' 2 life for one coloured symbol
+
+The five Defilers (Dreams, Faith, Flesh, Instinct, Vigor).
+- **"Permanent spell" in a cast trigger** (`castDescriptor`). It means a spell that will be a
+  permanent as it resolves (CR 110.4b): an artifact, creature, enchantment, planeswalker or battle
+  spell. A land is never cast. It is read alone ("a permanent spell"), after a colour ("a blue
+  permanent spell"), and after subtypes ("a Faerie or Wizard permanent spell"), where both must hold.
+- **The Defilers' cost line:** "As an additional cost to cast blue permanent spells, you may pay 2
+  life. Those spells cost {U} less to cast if you paid life this way. This effect reduces only the
+  amount of blue mana you pay." That is one {U} the spell already has, made Phyrexian ({U/P}, CR
+  107.4f), so it is offered and paid exactly as D766's Phyrexian symbols are: mana first, 2 life for
+  what the mana cannot cover.
+  - A cost modifier can now name colours this way (`costModifiers[].phyrexian`).
+  - `costChangeFor` collects them, and `withCostChange` turns one symbol of each into a Phyrexian
+    one. It never makes more Phyrexian symbols of a colour than the cost has of it, so a spell with
+    no {U} gains nothing.
+  - Two Defilers make two symbols Phyrexian.
+  - The cast applies a cost change when one is Phyrexian too. Before this the offer saw it and the
+    payment did not: a spell was offered, then refused as unpayable.
+
+Compared before and after on the 1,960 cards that print "permanent spell" or "cast a/an": 5 gained,
+none lost. Archmage of Echoes' trigger now reads its event; its "copy it" of a permanent spell does
+not read yet.
+
+**Tests.** 5 engine tests:
+- The Defiler reads whole.
+- With one Island, a {U}{U} creature is offered beside a Defiler and not without one.
+- Cast that way: the creature resolves, 2 life is paid, and the trigger draws a card.
+- With no Island, one Defiler does not make {U}{U} castable; two Defilers do.
+- A blue instant is not a permanent spell, so it is not offered. A colourless artifact is not blue,
+  so it is paid in mana, takes no life and draws nothing.
+
+**Faults injected by hand,** caught and restored:
+- no symbol made Phyrexian (3 tests);
+- the cast paying without the change (1 test);
+- the permanent-spell check dropped from the modifier (1 test);
+- creature left out of the permanent types (3 tests);
+- "permanent" dropped from the colour pair (2 tests);
+- each Defiler's symbol lost (3 tests).
+## D1734 — An X paid in graveyard cards: "exile X cards from your graveyard"
+
+Harvest Pyre, Haunting Misery, Chill Haunting, Skeletal Scrying.
+- **A new additional cost**, `exileFromGraveyardX` ("As an additional cost to cast this spell, exile X
+  [creature] cards from your graveyard"):
+  - X is announced with the cast, as D579's "pay X life" is (`AutoCastAction.x`), on a spell whose
+    mana cost has no {X}.
+  - The offer's `xMax` is the number of cards of that kind in the graveyard, never the spell itself.
+  - The cards are chosen by `graveyardCostPlan`, as a fixed count's are (D967), and exiled as the
+    cost is paid.
+  - An X above what the graveyard holds is refused.
+  - X is the spell's X as it resolves, so "deals X damage", "gets -X/-X" and "draw X cards and lose
+    X life" read it as they read a mana X.
+- "Discard X cards" and "sacrifice X creatures" (12 more cards) are not read yet. The player chooses
+  those cards, and the cast has no field for a chosen list sized by X.
+
+Compared before and after on the 461 cards that print "additional cost" or "your choice of", with
+D1732 and D1733 in the same build: 27 gained (4 by this decision), none lost.
+
+**Tests.** 5 engine tests:
+- Both fixtures read whole.
+- X is offered up to 3 with three cards in the graveyard. For "creature cards", it is offered up to
+  the one creature card among them.
+- X of 3: three cards are exiled, and 3 damage kills a 3/3. One card is left, beside the spell.
+- X of 2 is 2 damage, and the 3/3 lives.
+- An X above the graveyard is refused, and two noncreature cards do not pay for one creature card.
+
+**Faults injected by hand,** caught and restored:
+- the kind ignored in the offer (1 test);
+- nothing exiled (3 tests);
+- one card fewer exiled (3 tests);
+- the X refused as "no X to choose" (3 tests);
+- the kind ignored in the payment (2 tests).
+
+Coverage: 19,725 of 31,901 cards (+27 over D1731's 19,698), 43,863 of 59,872 lines (+40).
