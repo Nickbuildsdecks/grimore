@@ -18888,7 +18888,7 @@ function selfEffect(
   // A keyword counter ("a flying counter", CR 122.1b) grants its keyword since D1032
   // (`characteristicsOf`), so it is placed like any other; "first strike" and "double strike" are two words.
   const kinded = new RegExp(`^put (an?|[\\w]+) (${PT_COUNTER}|(?:first |double )?[a-z]+) counters? on (?:(${self})|it)$`, 'i').exec(text);
-  if (kinded !== null && !RULES_COUNTERS.includes(kinded[2]!.toLowerCase())) {
+  if (kinded !== null && (!RULES_COUNTERS.includes(kinded[2]!.toLowerCase()) || SELF_PLACEABLE_RULES_COUNTERS.has(kinded[2]!.toLowerCase()))) {
     const n = /^an?$/i.test(kinded[1]!) ? 1 : countFrom(kinded[1]!);
     if (n !== null && n > 0) {
       const kind = kinded[2]!.toLowerCase();
@@ -18921,6 +18921,16 @@ function ptCounterHelps(kind: string): boolean {
 
 /** The keyword counters (D1032, CR 122.1b), as a regex alternation, two-word ones first. */
 const KEYWORD_COUNTER_WORDS = 'first strike|double strike|flying|deathtouch|hexproof|indestructible|lifelink|menace|reach|trample|vigilance|haste';
+
+/*
+  The rules counters that are only a number on the permanent (D1747), so one more is a correct
+  reading with no machinery: "put a loyalty counter on Kaito" (the engine's loyalty is this counter,
+  CR 306.5b), "put a time counter on Lavacore Elemental" (vanishing reads what is there, CR
+  702.63a), and fade and defense the same. Not lore: one more is a chapter, which triggers (CR
+  714.2c) and is placed by the Saga machinery. Not the player counters (poison, energy, experience,
+  rad, ticket), which are not on a permanent.
+*/
+const SELF_PLACEABLE_RULES_COUNTERS: ReadonlySet<string> = new Set(['loyalty', 'time', 'fade', 'defense']);
 
 // Shield left this list in D1033: `spendShieldCounter` is its replacement (CR 122.1c).
 const RULES_COUNTERS: readonly string[] = [
@@ -26394,7 +26404,13 @@ function eventRelativeEffect(
     };
   }
 
-  const dealt = new RegExp(`^(?:${self}|it) deals (\\d+) damage to that player$`, 'i').exec(text);
+  /*
+    And "to them" on a step (D1750): "At the beginning of each opponent's upkeep, if that player has
+    one or fewer cards in hand, Davriel deals 2 damage to them". Only where the event is a step,
+    whose one player is the active player; after a death "them" could be the creatures.
+  */
+  const onAStep = events.length > 0 && events.every((one) => one.kind === 'step');
+  const dealt = new RegExp(`^(?:${self}|it) deals (\\d+) damage to (that player${onAStep ? '|them' : ''})$`, 'i').exec(text);
   if (dealt !== null && aboutAPlayer) {
     const amount = Number(dealt[1]);
     return {
@@ -39951,6 +39967,10 @@ function extirpateGroup(clauses: readonly string[], name: string, where: Subject
  * A always; B as well when the condition holds of A's one target as the spell resolves, B's pronoun
  * read as A's target phrase (D1204's substitution) and "also" dropped. Not "instead", which is
  * `insteadGroup`'s. Refused when either half asks a question, or B aims anywhere A does not.
+ *
+ * And a B that does not name the target at all (D1747): "Target creature gets +2/+2 until end of
+ * turn. If it's a Warrior, draw a card." B is read as printed and must aim at nothing; the
+ * condition is still asked of A's target.
  */
 function alsoGroup(clauses: readonly string[], name: string, where: SubjectZone | null): ReadEffect | null {
   const trimmed = clauses.map((c) => c.trim().replace(/\.$/, ''));
@@ -39963,6 +39983,23 @@ function alsoGroup(clauses: readonly string[], name: string, where: SubjectZone 
   const printedB = second[2]!.replace(/\b(it|that creature) also\b/i, '$1');
   const aimed = [...printedA.matchAll(/\btarget [a-z' ]*?(?:creature|permanent)(?: you control| an opponent controls| you don't control)?\b/gi)];
   const pronouns = [...printedB.matchAll(/\b(?:it|that creature)\b/gi)];
+  if (aimed.length === 1 && pronouns.length === 0 && !/\b(?:its|those|they|them|that|target)\b/i.test(printedB)) {
+    const a = composeEffects([printedA], name, where);
+    const b = composeEffects([printedB], name, where);
+    if (a === null || b === null || (a.targets ?? []).length !== 1 || (b.targets ?? []).length > 0) return null;
+    // B is the last thing done, so its deferred reading stands (a draw: see `immediate`); A is
+    // followed by B, so A's done-now reading is the one taken where it has one.
+    if ([a, b].some((p) => (p.decisions ?? []).length > 0 || p.reflexive !== undefined || p.beforeDecisions !== undefined)) return null;
+    const first = a.immediate ?? a.effect;
+    return {
+      targets: a.targets,
+      effect: (c) => {
+        const next = first(c);
+        const target = cardTargets(c)[0];
+        return target !== undefined && onTarget(next, target) ? b.effect({ ...c, state: next }) : next;
+      },
+    };
+  }
   if (aimed.length !== 1 || pronouns.length !== 1 || /\b(?:its|those|they|them)\b/i.test(printedB)) return null;
   const at = pronouns[0]!.index;
   const textB = `${printedB.slice(0, at)}${aimed[0]![0]}${printedB.slice(at + pronouns[0]![0].length)}`;
@@ -47564,8 +47601,24 @@ function interveningIfFromLine(line: string, name: string): Partial<CardScript> 
     player" is whoever's upkeep it is, the active player, which is what both asks read. Only on those
     prologues: anywhere else "that player" is some other event's player.
   */
-  const handCount = /^each (?:opponent's|player's) upkeep$/i.test(clause[1]!.replace(/^At the beginning of /i, ''))
+  const theirUpkeep = /^each (?:opponent's|player's) upkeep$/i.test(clause[1]!.replace(/^At the beginning of /i, ''));
+  const handCount = theirUpkeep
     ? /^that player has (no|one or fewer|two or fewer|three or fewer) cards in hand$/i.exec(clause[2]!.trim())
+    : null;
+  /*
+    And "N or more" (D1749): "if that player has seven or more cards in hand" (Ebony Owl Netsuke,
+    Misers' Cage's five). And "if that player controls …" (Spiritual Sanctuary's Plains, Urborg
+    Stalker's nonblack nonland permanent, Rivalry's "more lands than each other player"): the same
+    condition as "if you control …", asked for the active player in place of the controller.
+  */
+  const handAtLeast = theirUpkeep ? /^that player has (\w+) or more cards in hand$/i.exec(clause[2]!.trim()) : null;
+  const leastInHand = handAtLeast === null ? null : countFrom(handAtLeast[1]!);
+  const theirBoard = theirUpkeep && handCount === null && handAtLeast === null
+    ? (() => {
+      const controls = /^that player controls (.+)$/i.exec(clause[2]!.trim());
+      const asked = controls === null ? null : interveningConditionFor(`you control ${controls[1]!}`, name);
+      return asked === null ? null : (c: EffectContext) => asked({ ...c, controller: c.state.activeSeat });
+    })()
     : null;
   /*
     "Whenever ~ attacks, if its power is 6 or greater" (D1418): Angelic Sell-Sword, and the Young
@@ -47587,7 +47640,9 @@ function interveningIfFromLine(line: string, name: string): Partial<CardScript> 
     : ({ no: 0, 'one or fewer': 1, 'two or fewer': 2, 'three or fewer': 3 } as Record<string, number>)[handCount[1]!.toLowerCase()];
   const condition = most !== undefined
     ? (c: EffectContext) => (c.state.zones[`${c.state.activeSeat}:hand`] ?? []).length <= most
-    : sizeHolds ?? interveningConditionFor(clause[2]!, name);
+    : leastInHand !== null
+      ? (c: EffectContext) => (c.state.zones[`${c.state.activeSeat}:hand`] ?? []).length >= leastInHand
+      : theirBoard ?? sizeHolds ?? interveningConditionFor(clause[2]!, name);
   if (condition === null) return null;
   const read = lineScriptFor(`${clause[1]!}, ${clause[3]!}`, name);
   if (read === null) return null;

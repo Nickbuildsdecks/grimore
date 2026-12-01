@@ -69042,6 +69042,142 @@ describe('"all permanents other than ~" is "all other permanents" (D1746)', () =
   });
 });
 
+describe('"A. If it\'s a <kind>, B." with a B that does not name the target (D1747)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const RALLY = C('Test Rally', 'Instant', "Target creature gets +2/+2 until end of turn. If it's a Warrior, draw a card.");
+  const BLESSING = C('Test Blessing', 'Instant', "Target creature gets +1/+1 until end of turn. If it's an enchantment creature, you gain 3 life.");
+  const WARRIOR = C('Test Warrior', 'Creature — Human Warrior', '', { power: '2', toughness: '2' });
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const NYMPH = C('Test Nymph', 'Enchantment Creature — Nymph', '', { power: '1', toughness: '1' });
+  const ROWS = [RALLY, BLESSING, WARRIOR, BEAR, NYMPH];
+  const deck = customDeck({ id: 'd1747', name: 'Rally', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 45 }], data: ROWS as never[] });
+  // Casts the spell at a creature and reports [cards in hand gained, life gained, the creature's power].
+  const play = (spell: string, at: string, side: 0 | 1 = 0) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1747', 1: 'd1747' }, deckSpecs: { d1747: deck.deck }, hands: { 0: [spell] }, battlefield: { [side]: [at] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const target = find(s, side, 'battlefield', at);
+    const hand = ids(s, 0, 'hand').length - 1;
+    const before = s.seats[0]!.life;
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'card', id: target }] } as Action)), 20);
+    return [ids(s, 0, 'hand').length - hand, s.seats[0]!.life - before, power(s, target)];
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [RALLY, BLESSING]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a Warrior: pumped and a card drawn; a Bear: pumped only', () => {
+    expect(play('Test Rally', 'Test Warrior')).toEqual([1, 0, 4]);
+    expect(play('Test Rally', 'Test Bear')).toEqual([0, 0, 4]);
+  });
+
+  it('asked of the target, whoever controls it: an opponent\'s Warrior still draws', () => {
+    expect(play('Test Rally', 'Test Warrior', 1)).toEqual([1, 0, 4]);
+  });
+
+  it('an enchantment creature gains the life; a Bear does not', () => {
+    expect(play('Test Blessing', 'Test Nymph')).toEqual([0, 3, 2]);
+    expect(play('Test Blessing', 'Test Bear')).toEqual([0, 0, 3]);
+  });
+
+  it('a card returned from the graveyard is asked about where it landed', () => {
+    const TIDE = C('Test Tide', 'Sorcery', "Return target creature card from your graveyard to the battlefield. If it's a Warrior, you gain 2 life.");
+    const tide = customDeck({ id: 'd1747b', name: 'Tide', entries: [{ name: TIDE.name, count: 3 }, { name: WARRIOR.name, count: 3 }, { name: BEAR.name, count: 3 }, { name: 'Plains', count: 51 }], data: [TIDE, WARRIOR, BEAR] as never[] });
+    expect(compileCard(TIDE as never)).toMatchObject({ ok: true, unread: [] });
+    const gained = (who: string) => {
+      let s = advanceTo(arena({ decks: { 0: 'd1747b', 1: 'd1747b' }, deckSpecs: { d1747b: tide.deck }, hands: { 0: ['Test Tide'] }, graveyard: { 0: [who] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+      const before = s.seats[0]!.life;
+      s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Tide'), targets: [{ kind: 'card', id: find(s, 0, 'graveyard', who) }] } as Action)), 20);
+      return [s.seats[0]!.life - before, namesIn(s, 0, 'battlefield').includes(who)];
+    };
+    expect([gained('Test Warrior'), gained('Test Bear')]).toEqual([[2, true], [0, true]]);
+  });
+});
+
+describe('loyalty, time, fade and defense counters put on the card itself (D1748)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const KAITO = C('Test Kaito', 'Legendary Planeswalker — Kaito', 'Whenever a creature you control deals combat damage to a player, put a loyalty counter on Test Kaito.\n+1: You gain 1 life.', { loyalty: '3' });
+  const LAVA = C('Test Lava', 'Creature — Elemental', 'Vanishing 2\nWhenever a creature you control deals combat damage to a player, put a time counter on Test Lava.', { power: '3', toughness: '3' });
+  const SAGA = C('Test Chronicle', 'Artifact', 'At the beginning of your upkeep, put a lore counter on Test Chronicle.');
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [KAITO, LAVA, BEAR];
+  const deck = customDeck({ id: 'd1748', name: 'Counters', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 51 }], data: ROWS as never[] });
+
+  it('reads loyalty and time whole; lore is still refused', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [KAITO, LAVA]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const saga = compileCard(SAGA as never);
+    expect(saga.ok && saga.unread).toHaveLength(1);
+  });
+
+  it('a Bear connecting puts a loyalty counter on the planeswalker and a time counter on the Elemental', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1748', 1: 'd1748' }, deckSpecs: { d1748: deck.deck }, battlefield: { 0: ['Test Kaito', 'Test Lava', 'Test Bear'] }, turn: 3, firstSeat: 0 }), 'declare-attackers');
+    const kaito = find(s, 0, 'battlefield', 'Test Kaito');
+    const lava = find(s, 0, 'battlefield', 'Test Lava');
+    s = { ...s, instances: { ...s.instances, [lava]: { ...s.instances[lava]!, counters: { ...s.instances[lava]!.counters, time: 2 } } } };
+    const before = [s.instances[kaito]!.counters['loyalty'] ?? 0, s.instances[lava]!.counters['time'] ?? 0];
+    s = drain(passBoth(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: find(s, 0, 'battlefield', 'Test Bear'), defender: 1 }] } as Action)), 20);
+    s = advanceTo(drain(s, 20), 'end');
+    expect([s.instances[kaito]!.counters['loyalty'] ?? 0, s.instances[lava]!.counters['time'] ?? 0]).toEqual([before[0]! + 1, before[1]! + 1]);
+  });
+});
+
+describe('"if that player has N or more cards in hand / controls …" on each player\'s upkeep (D1749)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const NETSUKE = C('Test Netsuke', 'Artifact', "At the beginning of each opponent's upkeep, if that player has seven or more cards in hand, Test Netsuke deals 4 damage to that player.");
+  const SANCTUARY = C('Test Sanctuary', 'Enchantment', "At the beginning of each player's upkeep, if that player controls a Plains, they gain 1 life.");
+  const ROWS = [NETSUKE, SANCTUARY];
+  const deck = customDeck({ id: 'd1749', name: 'Upkeeps', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 27 }, { name: 'Plains', count: 27 }], data: ROWS as never[] });
+  // Seat 1's upkeep with seat 0's permanent out: the life seat 1 lost (negative when it gained).
+  const theirUpkeep = (mine: string[], hand: number, theirs: string[] = []) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1749', 1: 'd1749' }, deckSpecs: { d1749: deck.deck }, hands: { 0: [], 1: Array(hand).fill('Island') }, battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const life = s.seats[1]!.life;
+    s = advanceTo(nextTurn(s), 'draw');
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = passBoth(s);
+    expect(s.activeSeat).toBe(1);
+    return life - s.seats[1]!.life;
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('seven cards in hand: 4 damage; six: none', () => {
+    expect(theirUpkeep(['Test Netsuke'], 7)).toBe(4);
+    expect(theirUpkeep(['Test Netsuke'], 6)).toBe(0);
+  });
+
+  it('the player whose upkeep it is controls the Plains: they gain; only the controller does: nobody gains', () => {
+    expect(theirUpkeep(['Test Sanctuary'], 0, ['Plains'])).toBe(-1);
+    expect(theirUpkeep(['Test Sanctuary', 'Plains'], 0, ['Island'])).toBe(0);
+  });
+});
+
+describe('"deals N damage to them" on a step is the active player (D1750)', () => {
+  const C = (name: string, text: string) => ({ name, type_line: 'Enchantment', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' });
+  const SHADOW = C('Test Shadow', "At the beginning of each opponent's upkeep, if that player has one or fewer cards in hand, Test Shadow deals 2 damage to them.");
+  const deck = customDeck({ id: 'd1750', name: 'Shadow', entries: [{ name: SHADOW.name, count: 3 }, { name: 'Swamp', count: 57 }], data: [SHADOW] as never[] });
+  const theirUpkeep = (hand: number) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1750', 1: 'd1750' }, deckSpecs: { d1750: deck.deck }, hands: { 0: [], 1: Array(hand).fill('Swamp') }, battlefield: { 0: ['Test Shadow'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const life = [s.seats[0]!.life, s.seats[1]!.life];
+    s = advanceTo(nextTurn(s), 'draw');
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = passBoth(s);
+    return [life[0]! - s.seats[0]!.life, life[1]! - s.seats[1]!.life];
+  };
+
+  it('reads whole; "them" after a death is still not read', () => {
+    expect(compileCard(SHADOW as never)).toMatchObject({ ok: true, unread: [] });
+    const grief = compileCard(C('Test Grief', 'Whenever a creature an opponent controls dies, Test Grief deals 1 damage to them.') as never);
+    expect(grief.ok && grief.unread).toHaveLength(1);
+  });
+
+  it('one card in hand: the opponent takes 2, the controller none; two cards: nobody', () => {
+    expect(theirUpkeep(1)).toEqual([0, 2]);
+    expect(theirUpkeep(2)).toEqual([0, 0]);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
@@ -103734,10 +103870,13 @@ describe('a counter whose meaning is another line of the card (D603)', () => {
 
   it('refuses a kind with a meaning of its own; a keyword counter reads since D1032', () => {
     // Stun was here until D723 gave it its replacement (`untapPermanent`, CR 122.1d); it reads now.
-    for (const kind of ['lore', 'time']) {
+    // Time was here until D1748: one more is only a number vanishing and impending read as it stands.
+    for (const kind of ['lore']) {
       const read = compileCard({ ...THALLID, oracle_text: `At the beginning of your upkeep, put a ${kind} counter on Thallid.` } as never);
       expect(read.ok && read.unread.length).toBe(1);
     }
+    const time = compileCard({ ...THALLID, oracle_text: 'At the beginning of your upkeep, put a time counter on Thallid.' } as never);
+    expect(time).toMatchObject({ ok: true, unread: [] });
     // Flying was here until D1032 made a keyword counter grant its keyword (CR 122.1b).
     const flying = compileCard({ ...THALLID, oracle_text: 'At the beginning of your upkeep, put a flying counter on Thallid.' } as never);
     expect(flying).toMatchObject({ ok: true, unread: [] });
