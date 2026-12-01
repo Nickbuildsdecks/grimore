@@ -2173,6 +2173,9 @@ function triggerMatches(
           : (e.subjectCounters?.[want.withCounter] ?? 0) < 1)) return false;
         if (want.withKeyword !== undefined
           && !(e.subjectKeywords ?? []).includes(want.withKeyword)) return false;
+        // And without one (D1777), on a death: the keywords it had as it died.
+        if (want.kind === 'dies' && want.withoutKeyword !== undefined
+          && (e.subjectKeywords ?? []).includes(want.withoutKeyword)) return false;
         /*
           And the tribe (D479), matched case-insensitively against the subject's live subtypes —
           the same comparison the cast event's `ofSubtypes` makes, because the printed line

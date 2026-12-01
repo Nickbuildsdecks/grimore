@@ -2462,7 +2462,10 @@ export function draw(state: GameState, seat: SeatIndex, wanted: number): GameSta
     const own = kept > 0 ? drawUnreplaced(state, seat, kept) : state;
     // The stolen draw is drawn as it is, not offered to another Thief: two Thieves on opposite sides
     // would otherwise pass one card back and forth without end. A deliberate simplification.
-    return Array.from({ length: count - kept }).reduce<GameState>((s) => drawUnreplaced(s, thief, 1), own);
+    // A Hullbreacher's is a token instead (D1776).
+    return Array.from({ length: count - kept }).reduce<GameState>((s) => (thief.token === undefined
+      ? drawUnreplaced(s, thief.seat, 1)
+      : createToken(s, thief.seat, thief.token, 1)), own);
   }
   /*
     The doublers (D1504, `CardScript.drawsDoubled`): card by card, since "the first one you draw in
@@ -2519,18 +2522,22 @@ function drawsAllowed(state: GameState, seat: SeatIndex): number {
   return Math.max(0, allowed);
 }
 
-/** The seat of an opponent of `seat` whose Notion Thief takes `seat`'s draws (D891), if any. */
-function drawThiefAgainst(state: GameState, seat: SeatIndex): SeatIndex | undefined {
+/**
+ * An opponent of `seat` whose Notion Thief takes `seat`'s draws (D891), if any: the seat, and the
+ * token a Hullbreacher makes in the draw's place (D1776), or none for a draw.
+ */
+function drawThiefAgainst(state: GameState, seat: SeatIndex): { seat: SeatIndex; token?: CardDef } | undefined {
   if (scriptLookup === null) return undefined;
   const lookup = scriptLookup;
   for (const other of state.seats) {
     if (other.index === seat || other.eliminated) continue;
-    const has = listAt(state, zoneKey(other.index, 'battlefield')).some((id) => {
+    for (const id of listAt(state, zoneKey(other.index, 'battlefield'))) {
       const inst = state.instances[id];
-      if (inst === undefined || inst.faceDown || allAbilitiesLost(state, inst)) return false;
-      return lookup(state.cardDefs[inst.defKey])?.stealsExtraDraws === true;
-    });
-    if (has) return other.index;
+      if (inst === undefined || inst.faceDown || allAbilitiesLost(state, inst)) continue;
+      const steals = lookup(state.cardDefs[inst.defKey])?.stealsExtraDraws;
+      if (steals === true) return { seat: other.index };
+      if (steals !== undefined) return { seat: other.index, token: steals.token };
+    }
   }
   return undefined;
 }

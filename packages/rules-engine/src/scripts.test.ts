@@ -70099,6 +70099,83 @@ describe('Rite of Replication: one token copy, or five kicked (D1775)', () => {
   });
 });
 
+describe('an opponent\'s extra draws are our Treasures: Hullbreacher (D1776)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', ...extra,
+  });
+  const ROWS = [
+    R('Test Breacher', 'Creature — Merfolk Rogue', 'Flash\nIf an opponent would draw a card except the first one they draw in each of their draw steps, instead you create a Treasure token.', { power: '3', toughness: '2' }),
+    R('Test Divination', 'Sorcery', 'Draw two cards.'),
+  ];
+  const deck = customDeck({ id: 'd1776', name: 'Breacher', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 52 }], data: ROWS as never[] });
+  const treasures = (s: GameState, seat: SeatIndex) => ids(s, seat, 'battlefield')
+    .filter((id) => s.instances[id]!.isToken && s.cardDefs[s.instances[id]!.defKey]?.name === 'Treasure').length;
+
+  it('reads whole', () => {
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('their draw step card is theirs; their Divination draws them nothing and makes us two Treasures', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1776', 1: 'd1776' }, deckSpecs: { d1776: deck.deck },
+      hands: { 1: ['Test Divination'] }, battlefield: { 0: ['Test Breacher'] }, turn: 2, firstSeat: 0,
+    } as never), 'precombat-main');
+    const theirs = ids(s, 1, 'hand').length;
+    s = advanceTo(nextTurn(s), 'precombat-main');
+    expect(s.activeSeat).toBe(1);
+    expect(ids(s, 1, 'hand').length).toBe(theirs + 1);
+    expect(treasures(s, 0 as SeatIndex)).toBe(0);
+    const ours = ids(s, 0, 'hand').length;
+    const before = ids(s, 1, 'hand').length;
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Divination') })));
+    expect(ids(s, 1, 'hand').length).toBe(before - 1);
+    expect(ids(s, 0, 'hand').length).toBe(ours);
+    expect(treasures(s, 0 as SeatIndex)).toBe(2);
+  });
+
+  it('our own draws are untouched by our Hullbreacher', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1776', 1: 'd1776' }, deckSpecs: { d1776: deck.deck },
+      hands: { 0: ['Test Divination'] }, battlefield: { 0: ['Test Breacher'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    const ours = ids(s, 0, 'hand').length;
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Divination') })));
+    expect(ids(s, 0, 'hand').length).toBe(ours - 1 + 2);
+    expect(treasures(s, 0 as SeatIndex)).toBe(0);
+  });
+});
+
+describe('Wilhelt: "whenever another Zombie you control dies, if it didn\'t have decayed" (D1777)', () => {
+  const ROWS = [
+    { name: 'Test Wilhelt', type_line: 'Legendary Creature — Zombie Soldier', oracle_text: "Whenever another Zombie you control dies, if it didn't have decayed, create a 2/2 black Zombie creature token with decayed.", mana_cost: '{0}', cmc: 0, colors: ['U', 'B'], layout: 'normal', power: '3', toughness: '3' },
+    { name: 'Test Zombie', type_line: 'Creature — Zombie', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', power: '2', toughness: '2' },
+    { name: 'Test Bolt', type_line: 'Instant', oracle_text: 'Test Bolt deals 3 damage to target creature.', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal' },
+  ];
+  const deck = customDeck({ id: 'd1777', name: 'Wilhelt', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 48 }], data: ROWS as never[] });
+  const zombieTokens = (s: GameState) => ids(s, 0, 'battlefield').filter((id) => s.instances[id]!.isToken);
+  const bolt = (s: GameState, id: string) => drain(passBoth(apply(s, {
+    type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bolt'), targets: [{ kind: 'card', id }],
+  } as Action)), 30);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a Zombie without decayed dying makes a decayed token; that token dying makes none', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1777', 1: 'd1777' }, deckSpecs: { d1777: deck.deck }, hands: { 0: ['Test Bolt', 'Test Bolt'] },
+      battlefield: { 0: ['Test Wilhelt', 'Test Zombie'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    s = bolt(s, find(s, 0, 'battlefield', 'Test Zombie'));
+    const made = zombieTokens(s);
+    expect(made).toHaveLength(1);
+    expect(characteristicsOf(s, s.instances[made[0]!]!).keywords.has('decayed')).toBe(true);
+    s = bolt(s, made[0]!);
+    expect(zombieTokens(s)).toHaveLength(0);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

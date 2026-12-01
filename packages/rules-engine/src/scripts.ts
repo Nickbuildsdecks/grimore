@@ -45280,6 +45280,10 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
   if (/^if an opponent would draw a card except the first one they draw in each of their draw steps, instead that player skips that draw and you draw a card\.?$/i.test(plain(line).trim())) {
     return { stealsExtraDraws: true };
   }
+  // D1776: Hullbreacher. See `CardScript.stealsExtraDraws`.
+  if (/^if an opponent would draw a card except the first one they draw in each of their draw steps, instead you create a treasure token\.?$/i.test(plain(line).trim())) {
+    return { stealsExtraDraws: { token: TREASURE_TOKEN } };
+  }
   // D868: Bloodletter of Aclazotz. See `lifeLossMultiplier`.
   if (/^if an opponent would lose life during your turn, they lose twice that much life instead\.?$/i.test(plain(line).trim())) {
     return { opponentsLoseDoubleOnYourTurn: true };
@@ -47954,6 +47958,25 @@ function interveningIfFromLine(line: string, name: string): Partial<CardScript> 
     : leastInHand !== null
       ? (c: EffectContext) => (c.state.zones[`${c.state.activeSeat}:hand`] ?? []).length >= leastInHand
       : theirBoard ?? sizeHolds ?? interveningConditionFor(clause[2]!, name);
+  /*
+    "Whenever another Zombie you control dies, if it didn't have decayed, …" (D1777, Wilhelt): a
+    filter on the death rather than a condition. The keywords it had as it died travel on the event
+    and cannot change, so asking once as it triggers gives the answer both asks of the "if" would.
+  */
+  const lacked = /^it (?:didn['’]t|did not) have ([a-z][a-z ]*)$/i.exec(clause[2]!.trim());
+  if (lacked !== null && isKeyword(lacked[1]!.toLowerCase())) {
+    const read = lineScriptFor(`${clause[1]!}, ${clause[3]!}`, name);
+    const keyword = lacked[1]!.toLowerCase() as Keyword;
+    if (read === null || Object.keys(read).length !== 1 || (read.triggers ?? []).length === 0
+      || read.triggers!.some((t) => t.on.kind !== 'dies')) return null;
+    return {
+      triggers: read.triggers!.map((inner) => ({
+        ...inner,
+        on: { ...inner.on, withoutKeyword: keyword } as TriggerDef['on'],
+        description: `if it didn't have ${keyword}, ${inner.description}`,
+      })),
+    };
+  }
   if (condition === null) return null;
   const read = lineScriptFor(`${clause[1]!}, ${clause[3]!}`, name);
   if (read === null) return null;

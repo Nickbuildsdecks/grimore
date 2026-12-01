@@ -531,6 +531,8 @@ export type TriggerEvent =
       readonly withCounter?: string;
       /** One keyword it has to have — "a creature you control **with flying** enters". */
       readonly withKeyword?: Keyword;
+      /** One keyword it must not have had as it died (D1777): Wilhelt's "if it didn't have decayed". */
+      readonly withoutKeyword?: Keyword;
       /** Set by the engine when it raises the event: the subject's power and toughness as it was. */
       readonly subjectPower?: number;
       readonly subjectToughness?: number;
@@ -3935,8 +3937,11 @@ export interface CardScript {
   /**
    * "If an opponent would draw a card except the first one they draw in each of their draw steps,
    * instead that player skips that draw and you draw a card." (D891, Notion Thief.) Asked by `draw`.
+   *
+   * Or a token in the stolen draw's place (D1776, Hullbreacher): "… instead you create a Treasure
+   * token." The opponent's draw is skipped as Notion Thief's is.
    */
-  readonly stealsExtraDraws?: true;
+  readonly stealsExtraDraws?: true | { readonly token: CardDef };
   /**
    * "If you would draw a card, draw two cards instead" (D1504): Thought Reflection, Mr. Spock;
    * "… except the first one you draw in each of your draw steps …" (Teferi's Ageless Insight,
