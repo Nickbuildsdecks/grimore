@@ -81823,3 +81823,55 @@ lost (Sigarda; Tajuru Preserver, which prints the same line).
 - every player protected (2 tests).
 
 Coverage: 19,894 of 31,902 cards (+2 over D1781's 19,892), 44,087 of 59,874 lines (+2).
+
+## D1783 — Past in Flames
+
+Past in Flames.
+- **"Each instant and sorcery card in your graveyard gains flashback until end of turn. The
+  flashback cost is equal to its mana cost."** D694's mark (`flashbackGrantedTurn`), the one
+  Snapcaster Mage puts on its target, goes on each instant and sorcery card in the controller's
+  graveyard as the spell resolves. A card put there later in the turn has none (CR 611.2c). D694
+  already folds the second sentence into the first.
+
+## D1784 — Summer Bloom's "up to three additional lands"
+
+Summer Bloom.
+- **"You may play up to three additional lands this turn."** This is D1082's permission, read with
+  "up to" in front of the count. A permission is never one a player has to use, so the two
+  wordings give the same thing.
+
+## D1785 — Omniscience
+
+Omniscience.
+- **"You may cast spells from your hand without paying their mana costs."** This is
+  `CardScript.castsFreeFromHand`. While its controller has one on the battlefield, with its
+  abilities standing, every spell in that player's hand is offered D653's free cast. That cast is
+  the same play as "if you control a commander, you may cast this spell without paying its mana
+  cost", on the same flag. Its note says which of the two it is.
+- The cast checks either reason, so an opponent's Omniscience gives a player nothing.
+
+Compared before and after on the 617 cards that print "gains flashback", "additional land(s) this
+turn" or "without paying its/their mana cost(s)": 6 gained, none lost. The six are Past in Flames,
+Summer Bloom and Omniscience, and Backdraft Hellkite, Journey of Discovery and Will of the Jeskai,
+which print the same sentences.
+
+The deck-coverage test lists `script castsFreeFromHand` among the mechanics no pool deck plays.
+
+**Tests.** 7 engine tests:
+- All three read whole.
+- Past in Flames: the instant and sorcery cards in its caster's graveyard gain flashback, and the
+  creature card does not. A sorcery cast from hand after it resolved does not. The instant cast
+  by flashback deals its 2 and is exiled.
+- Summer Bloom: four lands may be played that turn, and not a fifth.
+- Omniscience:
+  - with its controller's Omniscience and no lands, a seven-mana creature is offered free and
+    cast;
+  - under an opponent's Omniscience, the same cast is not offered and is refused.
+
+**Faults injected by hand,** caught and restored:
+- Past in Flames marking every card in the graveyard (1 test);
+- Summer Bloom's count read as one (1 test);
+- Omniscience's free cast not offered (1 test), refused when cast (1 test), and given by anybody's
+  Omniscience (1 test).
+
+Coverage: 19,900 of 31,902 cards (+6 over D1782's 19,894), 44,099 of 59,874 lines (+12).
