@@ -80904,3 +80904,60 @@ Compared before and after on the 31 cards that print "damage to them": 2 gained,
 - "them" not read (2 tests).
 
 Coverage: 19,826 of 31,902 cards (+13 over D1746's 19,813), 43,996 of 59,874 lines (+22).
+
+## D1751 — A rider on a creature card returned to the battlefield
+
+Defy Death, Fearsome Awakening.
+- **"Return target creature card from your graveyard to the battlefield. If it's an Angel, put two
+  +1/+1 counters on it."** D1711's `alsoGroup` reads B with A's target phrase in place of "it", and
+  refused the pair when the two were aimed differently. Here A aims at a card in the graveyard and
+  B, read as "target creature", at a permanent.
+- B is never aimed on its own. It runs on A's one target, the same card, which keeps its identity
+  as it arrives (D1747's test showed it). It runs only when the condition holds of that card on the
+  battlefield: the condition reads it live, so a card that did not arrive is not asked about.
+- Only when A puts the card onto the battlefield under its owner's control. A to-hand return with
+  the same rider is still refused.
+
+Compared before and after on the 16 cards that print "from your/a graveyard … . If it": 2 gained,
+none lost.
+
+**Tests.** 2 engine tests:
+- It reads whole. The to-hand form with the same rider is still unread.
+- An Angel comes back with two +1/+1 counters; a Bear comes back with none.
+
+**Faults injected by hand,** caught and restored:
+- the different aims refused, as before (2 tests);
+- any A allowed, not only a return to the battlefield (1 test).
+
+## D1752 — "Squirrel creatures get +2/+2" without "All", and "get an additional"
+
+Nut Collector, Deranged Hermit, Myr Matrix, Thrull Champion, Kavu Monarch, Mobilization, Akroma's
+Devoted, Anaba Spirit Crafter, Divine Sacrament.
+- **"Squirrel creatures get +1/+1"**, **"Myr creatures get +1/+1"**, **"Soldier creatures have
+  vigilance"**: every creature of the type, on every side, as "All Goblins get +1/+1" was read
+  already. The same row now takes the type without "All". The word must be a creature type, so
+  "White creatures" is still left to the colour row.
+- **"White creatures get an additional +1/+1"** (Divine Sacrament) is "get +1/+1", as an
+  attachment's "gets an additional" has been since D1699.
+- With threshold's "as long as there are seven or more cards in your graveyard", as the condition
+  readers already take.
+
+Compared before and after on the 206 cards that print "<Word> creatures get/have" or "an additional
++": 9 gained, none lost.
+
+D502's compile test pinned "White creatures get an additional +1/+1 as long as …" as unread. The
+row now holds "Nonblack creatures get +1/+1 as long as …", a class the anthem rows still have no
+word for, with a note.
+
+**Tests.** 3 engine tests, and D502's row moved as above:
+- Both fixtures read whole.
+- With seven cards in the graveyard, every Squirrel on either side gets +2/+2 and the Bear does
+  not. With six, nothing changes.
+- "An additional +1/+1" gives the white creature +1/+1.
+
+**Faults injected by hand,** caught and restored:
+- the row without "All" left out (2 tests);
+- "an additional" left in (2 tests);
+- the type read as another one (1 test).
+
+Coverage: 19,837 of 31,902 cards (+11 over D1750's 19,826), 44,011 of 59,874 lines (+15).
