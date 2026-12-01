@@ -13,7 +13,7 @@ import { defKeyFor, zoneKey, type CardInstance } from './cards.js';
 import { manualCards, manualNote } from './coverage.js';
 import { commanderTaxFor, listAt, relocate, requireInstance, withCommanderTaxPaid, withInstance } from './cardActions.js';
 import {
-  allAbilitiesLost, characteristicsOf, conditionHolds, grantedAbilitiesOn, grantedTriggersOn, hasSubtype, hasType, parseTypeLine, type GrantedTriggerRef,
+  allAbilitiesLost, characteristicsOf, conditionHolds, graveyardSilenced, grantedAbilitiesOn, grantedTriggersOn, hasSubtype, hasType, parseTypeLine, type GrantedTriggerRef,
 } from './characteristics.js';
 import { nextTargetQuestion, emergeOptions, conspireOptions, casualtyOptions,
   abilityUseKey, advanceStep, aliveSeats, applyStatics, atActivationTiming, atSorcerySpeed,
@@ -436,14 +436,14 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
       throw new EngineError('RULE_NOT_APPLICABLE', `${def?.name ?? 'that card'} cannot be cast from your graveyard that way now`);
     }
   } else if (aftermath) {
-    if (afterHalf === null || action.half !== afterHalf) {
+    if (afterHalf === null || action.half !== afterHalf || graveyardSilenced(state, inst)) {
       throw new EngineError('RULE_NOT_APPLICABLE', `${printedDef?.name ?? 'that card'} has no aftermath half by that number`);
     }
     if (inst.zone !== 'graveyard' || inst.zoneSeat !== action.by) {
       throw new EngineError('RULE_NOT_APPLICABLE', 'that card is not in your graveyard');
     }
   } else if (retrace) {
-    if (script?.retrace !== true) {
+    if (script?.retrace !== true || graveyardSilenced(state, inst)) {
       throw new EngineError('RULE_NOT_APPLICABLE', `${def?.name ?? 'that card'} has no retrace`);
     }
     if (inst.zone !== 'graveyard' || inst.zoneSeat !== action.by) {
@@ -2333,7 +2333,9 @@ function activate(
     a Blood Mooned land (D1246). The offer list has never shown one; the action itself now refuses
     it too. A grant that landed after the loss is still the permanent's (`grantedBy`).
   */
-  if (inst.zone === 'battlefield' && action.grantedBy === undefined && allAbilitiesLost(state, inst)) {
+  if (action.grantedBy === undefined && ((inst.zone === 'battlefield' && allAbilitiesLost(state, inst))
+    // And a card in a graveyard under a Yixlid Jailer (D1771).
+    || graveyardSilenced(state, inst))) {
     throw new EngineError('RULE_NOT_APPLICABLE', `${characteristicsOf(state, inst).name} has no abilities to activate`);
   }
   // Arrest's rider (D943): nothing on this permanent may be activated while it holds.

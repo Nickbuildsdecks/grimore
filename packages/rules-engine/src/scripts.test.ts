@@ -69833,6 +69833,101 @@ describe('"Whenever an opponent casts a spell with mana value [, power, or tough
   });
 });
 
+describe('Yixlid Jailer: cards in graveyards lose all abilities (D1771)', () => {
+  const ROWS = [
+    { name: 'Test Jailer', type_line: 'Creature — Zombie Wizard', oracle_text: 'Cards in graveyards lose all abilities.', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', power: '2', toughness: '1' },
+    { name: 'Test Think', type_line: 'Sorcery', oracle_text: 'Draw a card.\nFlashback {0}', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' },
+    { name: 'Test Ghoul', type_line: 'Creature — Zombie', oracle_text: 'Unearth {0}', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', power: '2', toughness: '2' },
+    { name: 'Test Ghast', type_line: 'Creature — Spirit', oracle_text: 'Landfall — Whenever a land you control enters, you may return Test Ghast from your graveyard to the battlefield.', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', power: '2', toughness: '1' },
+    { name: 'Test Titan', type_line: 'Creature — Eldrazi', oracle_text: 'When Test Titan is put into a graveyard from anywhere, its owner shuffles their graveyard into their library.', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', power: '9', toughness: '9' },
+    { name: 'Test Mill', type_line: 'Sorcery', oracle_text: 'You mill two cards.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' },
+    { name: 'Test Martyr', type_line: 'Creature — Human', oracle_text: 'When Test Martyr dies, you gain 3 life.', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: '1', toughness: '1' },
+    { name: 'Test Bolt', type_line: 'Instant', oracle_text: 'Test Bolt deals 3 damage to target creature.', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal' },
+    { name: 'Test Relic', type_line: 'Creature — Golem', oracle_text: 'When Test Relic is put into a graveyard from anywhere, you gain 2 life.', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', power: '1', toughness: '1' },
+    { name: 'Test Humility', type_line: 'Enchantment', oracle_text: 'All creatures lose all abilities and have base power and toughness 1/1.', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal' },
+  ];
+  const deck = customDeck({ id: 'd1771', name: 'Jailer', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 30 }], data: ROWS as never[] });
+  const table = (jailer: boolean, setup: { hand?: string[]; yard?: string[]; field?: string[] } = {}) => advanceTo(arena({
+    decks: { 0: 'd1771', 1: 'd1771' }, deckSpecs: { d1771: deck.deck },
+    hands: { 0: setup.hand ?? [] }, graveyard: { 0: setup.yard ?? [] },
+    battlefield: { 0: setup.field ?? [], 1: jailer ? ['Test Jailer'] : [] }, turn: 3, firstSeat: 0,
+  } as never), 'precombat-main');
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('no flashback from a graveyard under the Jailer', () => {
+    for (const jailer of [false, true]) {
+      const s = table(jailer, { yard: ['Test Think'] });
+      const card = find(s, 0, 'graveyard', 'Test Think');
+      const offered = legalActions(s, 0).plays.some((p) => p.card === card && p.flashback === true);
+      expect(offered).toBe(!jailer);
+      const refused = refusal(s, { type: 'auto:cast', by: 0, card, flashback: true } as Action);
+      if (jailer) expect(refused).toMatch(/no flashback/); else expect(refused).toBeNull();
+    }
+  });
+
+  it('no unearth from a graveyard under the Jailer', () => {
+    for (const jailer of [false, true]) {
+      const s = table(jailer, { yard: ['Test Ghoul'] });
+      const card = find(s, 0, 'graveyard', 'Test Ghoul');
+      expect(legalActions(s, 0).plays.some((p) => p.card === card && p.kind === 'activate')).toBe(!jailer);
+      const refused = refusal(s, { type: 'auto:activate', by: 0, card, abilityIndex: 0 } as Action);
+      if (jailer) expect(refused).not.toBeNull(); else expect(refused).toBeNull();
+    }
+  });
+
+  it('no landfall return from a graveyard under the Jailer', () => {
+    const stirred = (jailer: boolean) => {
+      let s = table(jailer, { hand: ['Swamp'], yard: ['Test Ghast'] });
+      const ghast = find(s, 0, 'graveyard', 'Test Ghast');
+      s = drain(apply(s, { type: 'auto:playLand', by: 0, card: find(s, 0, 'hand', 'Swamp') } as Action), 20);
+      return s.instances[ghast]!.zone !== 'graveyard' || s.pendingDecision !== null || s.pendingChoice !== null
+        || s.stackOrder.some((sid) => s.stackObjects[sid]?.source === ghast);
+    };
+    expect(stirred(false)).toBe(true);
+    expect(stirred(true)).toBe(false);
+  });
+
+  it('"put into a graveyard from anywhere": milled from the library under the Jailer, it does not trigger', () => {
+    const shuffled = (jailer: boolean) => {
+      let s = table(jailer, { hand: ['Test Mill'] });
+      const titan = find(s, 0, 'library', 'Test Titan');
+      s = apply(s, { type: 'card:move', by: 0, card: titan, toZone: 'library', position: 'top' } as Action);
+      s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Mill'), targets: [] } as Action)), 30);
+      return s.instances[titan]!.zone === 'library';
+    };
+    expect(shuffled(false)).toBe(true);
+    expect(shuffled(true)).toBe(false);
+  });
+
+  it('a death looks back at the battlefield: "when ~ dies" still triggers under the Jailer', () => {
+    let s = table(true, { hand: ['Test Bolt'], field: ['Test Martyr'] });
+    const life = s.seats[0]!.life;
+    const martyr = find(s, 0, 'battlefield', 'Test Martyr');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bolt'), targets: [{ kind: 'card', id: martyr }] } as Action)), 30);
+    expect(s.instances[martyr]!.zone).toBe('graveyard');
+    expect(s.seats[0]!.life).toBe(life + 3);
+  });
+
+  it('and "put into a graveyard from anywhere" from the battlefield looks back too', () => {
+    let s = table(true, { hand: ['Test Bolt'], field: ['Test Relic'] });
+    const life = s.seats[0]!.life;
+    const relic = find(s, 0, 'battlefield', 'Test Relic');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bolt'), targets: [{ kind: 'card', id: relic }] } as Action)), 30);
+    expect(s.instances[relic]!.zone).toBe('graveyard');
+    expect(s.seats[0]!.life).toBe(life + 2);
+  });
+
+  it('a Jailer under Humility has no abilities: flashback is offered again', () => {
+    const s = table(true, { yard: ['Test Think'], field: ['Test Humility'] });
+    const card = find(s, 0, 'graveyard', 'Test Think');
+    expect(legalActions(s, 0).plays.some((p) => p.card === card && p.flashback === true)).toBe(true);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

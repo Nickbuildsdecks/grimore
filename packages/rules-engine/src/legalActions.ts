@@ -13,7 +13,7 @@
 import { defKeyFor, isFaceDownPermanent, zoneKey, type CardDef, type CardInstance } from './cards.js';
 import { commanderTaxFor, listAt } from './cardActions.js';
 import {
-  allAbilitiesLost, landTypesSet, cardHasSubtype, characteristicsOf, commanderIdentity, conditionHolds, grantedAbilitiesOn, hasSubtype, hasType, parseTypeLine, type GrantedTriggerRef, type TypeLine,
+  allAbilitiesLost, graveyardSilenced, landTypesSet, cardHasSubtype, characteristicsOf, commanderIdentity, conditionHolds, grantedAbilitiesOn, hasSubtype, hasType, parseTypeLine, type GrantedTriggerRef, type TypeLine,
 } from './characteristics.js';
 import { emergeOptions, conspireOptions, casualtyOptions,
   abilityUseKey, atActivationTiming, atSorcerySpeed, bottomOwed, grantedAbilityFor, modeCombinations,
@@ -734,7 +734,8 @@ export function flashbackCostOf(state: GameState, id: string): string | undefine
   const inst = state.instances[id];
   if (inst === undefined) return undefined;
   const def = state.cardDefs[inst.defKey];
-  const flashback = scriptForCard(def)?.flashback;
+  // Its own flashback is an ability a Yixlid Jailer takes away (D1771); a grant this turn is not.
+  const flashback = graveyardSilenced(state, inst) ? undefined : scriptForCard(def)?.flashback;
   // Jump-start pays the card's own mana cost (D908).
   if (flashback?.ownManaCost === true) return def?.manaCost ?? '';
   const printed = flashback?.cost;
@@ -905,7 +906,8 @@ export function yardPermission(state: GameState, seat: SeatIndex, id: string): s
   // its timing allows, and not once a turn. See `CardScript.castsSelfFromGraveyard`.
   const own = state.instances[id];
   if (own !== undefined && own.zone === 'graveyard' && own.zoneSeat === seat) {
-    const self = scriptForCard(state.cardDefs[own.defKey])?.castsSelfFromGraveyard;
+    // An ability of its own, which a Yixlid Jailer takes away (D1771).
+    const self = graveyardSilenced(state, own) ? undefined : scriptForCard(state.cardDefs[own.defKey])?.castsSelfFromGraveyard;
     if (self !== undefined && (self.while === undefined || conditionHolds(state, self.while, seat, id))) return id;
     // A grant made to this card this turn (D1512): "You may cast that card this turn". Not a land,
     // which is played and never cast.
@@ -944,7 +946,8 @@ export function yardSlotFor(
 export function escapeOf(state: GameState, id: string): CardScript['escape'] {
   const inst = state.instances[id];
   const def = inst === undefined ? undefined : state.cardDefs[inst.defKey];
-  const own = scriptForCard(def)?.escape;
+  // Its own escape, mayhem or disturb is an ability a Yixlid Jailer takes away (D1771); a Breach's is not.
+  const own = inst !== undefined && graveyardSilenced(state, inst) ? undefined : scriptForCard(def)?.escape;
   // Mayhem (D1480): only for a card discarded this turn.
   if (own?.mayhem === true) return inst?.zone === 'graveyard' && inst.discardedTurn === state.turn ? own : undefined;
   if (own !== undefined || inst === undefined || def === undefined || inst.zone !== 'graveyard') return own;
@@ -2245,14 +2248,17 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
       })),
     // And a split card's aftermath half (D1296), for its own cost.
     ...listAt(state, zoneKey(seat, 'graveyard'))
-      .filter((id) => aftermathHalf(state.cardDefs[state.instances[id]?.defKey ?? '']) !== null)
+      .filter((id) => aftermathHalf(state.cardDefs[state.instances[id]?.defKey ?? '']) !== null
+        // Aftermath and retrace are the card's own abilities: none under a Yixlid Jailer (D1771).
+        && !graveyardSilenced(state, state.instances[id]!))
       .map((id) => ({
         id, fromCommand: false, flashback: false, escape: false, foretold: false,
         fromAdventure: false, impulse: false, offered: false, aftermath: true as const,
       })),
     // And the third: retrace (D599), the printed cost and a land card from hand.
     ...listAt(state, zoneKey(seat, 'graveyard'))
-      .filter((id) => scriptForCard(state.cardDefs[state.instances[id]?.defKey ?? ''])?.retrace === true)
+      .filter((id) => scriptForCard(state.cardDefs[state.instances[id]?.defKey ?? ''])?.retrace === true
+        && !graveyardSilenced(state, state.instances[id]!))
       .map((id) => ({
         id, fromCommand: false, flashback: false, escape: false, foretold: false,
         fromAdventure: false, impulse: false, offered: false, retrace: true,
@@ -3653,7 +3659,9 @@ function activatablePlays(state: GameState, seat: SeatIndex, sources: ManaSource
       there is not something a Turn to Frog has ever been pointed at.
     */
     // Except what the same effect handed it afterwards (D1290): only those, then.
-    const stripped = zone === 'battlefield' && allAbilitiesLost(state, inst);
+    const stripped = (zone === 'battlefield' && allAbilitiesLost(state, inst))
+      // And a card in a graveyard under a Yixlid Jailer (D1771): unearth, embalm, scavenge.
+      || graveyardSilenced(state, inst);
     if (stripped && grantedAbilitiesOn(state, inst).length === 0) continue;
     // "Its activated abilities can't be activated" (D943).
     if (zone === 'battlefield' && characteristicsOf(state, inst).cantActivate) continue;

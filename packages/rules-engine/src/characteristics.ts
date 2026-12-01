@@ -2798,6 +2798,11 @@ export interface ContinuousEffect {
    * effect's scope, while its source keeps its abilities.
    */
   readonly paintsColour?: Color;
+  /**
+   * "Cards in graveyards lose all abilities" (D1771, Yixlid Jailer). Read by `graveyardSilenced`
+   * for every card in a graveyard, whatever the effect's scope, while its source keeps its abilities.
+   */
+  readonly graveyardsLoseAbilities?: true;
   readonly duration: EffectDuration;
   readonly createdTurn: number;
   /**
@@ -4629,6 +4634,22 @@ function paintedColours(state: GameState, colours: readonly Color[]): Color[] {
   }
   if (added.size === 0) return [...colours];
   return (['W', 'U', 'B', 'R', 'G'] as Color[]).filter((c) => colours.includes(c) || added.has(c));
+}
+
+/**
+ * Whether a card in a graveyard has lost its abilities to a Yixlid Jailer (D1771). Asked where a
+ * card's own ability works from a graveyard: flashback, escape and the rest of its own casts from
+ * there, activations from there, its graveyard triggers, dredge. Not folded into
+ * `allAbilitiesLost`, which is also asked of a creature that has just died: a "dies" trigger looks
+ * back at the creature on the battlefield (CR 603.10a) and still fires under the Jailer.
+ */
+export function graveyardSilenced(state: GameState, instance: CardInstance): boolean {
+  if (instance.zone !== 'graveyard') return false;
+  return (state.effects ?? []).some((effect) => {
+    if (effect.graveyardsLoseAbilities !== true) return false;
+    const source = state.instances[effect.source];
+    return source !== undefined && source.zone === 'battlefield' && !allAbilitiesLost(state, source);
+  });
 }
 
 export function allAbilitiesLost(state: GameState, instance: CardInstance): boolean {

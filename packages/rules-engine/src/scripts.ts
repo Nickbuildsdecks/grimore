@@ -8179,6 +8179,10 @@ function chosenSelfStaticFromLine(line: string, name: string): Partial<CardScrip
   if (new RegExp(`^${self} is the chosen color$`, 'i').test(text)) {
     return { statics: [{ scope: 'self', effect: {}, chosenColor: 'color' }] };
   }
+  // Yixlid Jailer (D1771): see `ContinuousEffect.graveyardsLoseAbilities`.
+  if (/^cards in graveyards lose all abilities$/i.test(text)) {
+    return { statics: [{ scope: 'self', effect: { graveyardsLoseAbilities: true } }] };
+  }
   // Painter's Servant (D1768): see `ContinuousEffect.paintsColour`.
   if (/^all cards that aren't on the battlefield, spells, and permanents are the chosen color in addition to their other colors$/i.test(text)) {
     return { statics: [{ scope: 'self', effect: {}, chosenColor: 'everything' }] };

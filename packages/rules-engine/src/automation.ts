@@ -22,7 +22,7 @@
  * which kills something else) comes out right.
  */
 import {
-  allAbilitiesLost, characteristicsOf, countersAfterReplacement, countersPrevented, ringBearerOf, ringLevel, expireEffects, grantedTriggersOn, hasSubtype, hasType,
+  allAbilitiesLost, graveyardSilenced, characteristicsOf, countersAfterReplacement, countersPrevented, ringBearerOf, ringLevel, expireEffects, grantedTriggersOn, hasSubtype, hasType,
   isLegendary, isModified, parseTypeLine, permanentFits,
   type ContinuousEffect, type GrantedTriggerRef,
 } from './characteristics.js';
@@ -3553,7 +3553,15 @@ function raise(
       is *granting* it below — which is the layer-6 ordering, where a grant made after the Frog
       survives it.
     */
-    const script = isFaceDownPermanent(inst) || allAbilitiesLost(next, inst)
+    /*
+      And a card put into a graveyard from anywhere but the battlefield (D1771), under a Yixlid
+      Jailer: "When ~ is put into your graveyard from your library" (Narcomoeba) is read off the
+      card where it now is, a graveyard, and it has no abilities there. A death looks back at the
+      battlefield (CR 603.10a) and keeps its trigger.
+    */
+    const jailed = event.kind === 'to-graveyard' && event.cameFrom !== 'battlefield' && id === subject
+      && graveyardSilenced(next, inst);
+    const script = isFaceDownPermanent(inst) || allAbilitiesLost(next, inst) || jailed
       ? undefined
       : scriptForCard(next.cardDefs[inst.defKey]);
     /*
@@ -3655,7 +3663,8 @@ function raise(
     if (seat.eliminated) continue;
     for (const id of [...(next.zones[zoneKey(seat.index, 'graveyard')] ?? [])]) {
       const inst = next.instances[id];
-      if (inst === undefined || inst.zone !== 'graveyard') continue;
+      // Not under a Yixlid Jailer (D1771).
+      if (inst === undefined || inst.zone !== 'graveyard' || graveyardSilenced(next, inst)) continue;
       const script = scriptForCard(next.cardDefs[inst.defKey]);
       for (const [i, trigger] of (script?.triggers ?? []).entries()) {
         if (trigger.inGraveyard !== true) continue;
@@ -4729,7 +4738,9 @@ function dredgeFor(
   const library = listAt(state, zoneKey(seat, 'library')).length;
   let best: { card: string; mill: number } | undefined;
   for (const id of listAt(state, zoneKey(seat, 'graveyard'))) {
-    const mill = scriptOf(state, id)?.dredge?.mill;
+    // Dredge is the card's own ability: none under a Yixlid Jailer (D1771).
+    const card = state.instances[id];
+    const mill = card !== undefined && graveyardSilenced(state, card) ? undefined : scriptOf(state, id)?.dredge?.mill;
     if (mill === undefined || mill > library) continue;
     if (best === undefined || mill < best.mill) best = { card: id, mill };
   }
