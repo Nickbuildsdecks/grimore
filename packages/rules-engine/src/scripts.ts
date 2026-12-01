@@ -21632,6 +21632,9 @@ function orAnotherTrigger(matched: RegExpExecArray): readonly BoardEvent[] | nul
   return [self, another];
 }
 
+/** The card types a permanent spell can have (CR 110.4b): every permanent type but land, which is never cast. */
+const PERMANENT_SPELL_TYPES = ['artifact', 'creature', 'enchantment', 'planeswalker', 'battle'] as const;
+
 /** One `spell-cast` trigger, which is the only event the parsed cast prologue below builds. */
 type CastEvent = Extract<TriggerDef['on'], { readonly kind: 'spell-cast' }>;
 
@@ -21672,6 +21675,17 @@ function castDescriptor(printed: string): Partial<CastEvent> | null {
   // "A legendary spell" (D1120).
   if (lower === 'legendary') return { legendary: true };
   /*
+    "A permanent spell" (D1733): a spell that will be a permanent as it resolves (CR 110.4b), so an
+    artifact, creature, enchantment, planeswalker or battle spell. A land is never cast.
+  */
+  if (lower === 'permanent') return { ofTypesOrSubtypes: [...PERMANENT_SPELL_TYPES] };
+  // "A Faerie or Wizard permanent spell" (D1733, Archmage of Echoes): the subtypes, and a permanent.
+  const tribal = /^((?:[A-Z][A-Za-z'-]*,? )*?(?:or )?[A-Z][A-Za-z'-]*) permanent$/.exec(text);
+  if (tribal !== null) {
+    const subs = castDescriptor(tribal[1]!);
+    if (subs !== null && Object.keys(subs).length === 1 && 'ofSubtypes' in subs) return { ...subs, ofTypesOrSubtypes: [...PERMANENT_SPELL_TYPES] };
+  }
+  /*
     "An instant, sorcery, or Wizard spell" (Rockslide Sorcerer, Master of Winds), and "an artifact or
     enchantment spell": a list of card types and capitalised subtypes, any of them. Two subtypes
     alone are the row below. (The first version also refused two lower-case types, on the belief
@@ -21696,7 +21710,8 @@ function castDescriptor(printed: string): Partial<CastEvent> | null {
     instant or sorcery spell" (Mindsparker), "a green creature spell". Both halves must hold, each
     read as it is alone; the first is only colour words, multicolored or colorless.
   */
-  const pair = /^(.+?) (instant or sorcery|creature|noncreature|artifact|enchantment|instant|sorcery)$/i.exec(text);
+  // And "a blue permanent spell" (D1733, the Defilers).
+  const pair = /^(.+?) (instant or sorcery|creature|noncreature|artifact|enchantment|instant|sorcery|permanent)$/i.exec(text);
   if (pair !== null) {
     const colour = castDescriptor(pair[1]!);
     const kind = castDescriptor(pair[2]!);
@@ -33402,6 +33417,38 @@ function readEffect(
   const read = readEffectCore(clause, name, where);
   if (read !== null) return read;
   /*
+    "Target creature you control gains your choice of flying, vigilance, or lifelink until end of
+    turn" (D1732): 25-odd legal lines, on Boros Charm's kin and the combat triggers of Akroan
+    Charioteer's. Each keyword is read as its own grant over the same subject, and must read
+    alone with the same targets and no question of its own; which one is asked of the controller as
+    the clause resolves, the target already chosen (CR 608.2c). The first named by default.
+  */
+  const choiceOf = /^(.+?) (gains?|has) your choice of ((?:[a-z][a-z ]*?, )*[a-z][a-z ]*?,? or [a-z][a-z ]*?)( until end of (?:turn|combat))?\.?$/i.exec(clause.trim());
+  if (choiceOf !== null) {
+    const words = choiceOf[3]!.split(/,\s*(?:or\s+)?|\s+or\s+/).map((word) => word.trim()).filter((word) => word !== '');
+    const halves = words.map((word) => readEffectCore(`${choiceOf[1]} ${choiceOf[2]} ${word}${choiceOf[4] ?? ''}`, name, where));
+    const first = halves[0];
+    const sameAim = (half: ReadEffect | null): half is ReadEffect => half !== null
+      && (half.decisions ?? []).length === 0 && half.reflexive === undefined && half.cardFields === undefined
+      && JSON.stringify((half.targets ?? []).map((t) => [t.kind, t.description])) === JSON.stringify((first?.targets ?? []).map((t) => [t.kind, t.description]));
+    if (words.length >= 2 && first !== undefined && halves.every(sameAim)) {
+      const options = words.map((word) => word.charAt(0).toUpperCase() + word.slice(1));
+      const read = halves as ReadEffect[];
+      return {
+        ...(first!.targets === undefined ? {} : { targets: first!.targets }),
+        decisions: [{ who: 'controller', prompt: 'Which ability?', options }],
+        // An ability's flags (`selfShrink` on "gets -1/-1 and gains …") when every half carries the same.
+        ...(read.every((half) => JSON.stringify(half.abilityFlags ?? {}) === JSON.stringify(first!.abilityFlags ?? {})
+          && Object.values(half.abilityFlags ?? {}).every((value) => typeof value !== 'function'))
+          && first!.abilityFlags !== undefined ? { abilityFlags: first!.abilityFlags } : {}),
+        effect: (c) => {
+          const index = Math.max(0, options.indexOf(chosenOption(c) ?? ''));
+          return read[index]!.effect({ ...c, decisions: [] });
+        },
+      };
+    }
+  }
+  /*
     A target bounded by an X the line defines (D1578): "counter target spell with mana value X or
     less, where X is the number of Faeries you control" (Spellstutter Sprite), "return target
     creature card with mana value X or less from your graveyard to the battlefield, where X is this
@@ -44443,6 +44490,25 @@ function costModifierFromLine(line: string, name: string): Partial<CardScript> |
   // An ability word in front ("Locus of Slaanesh — …") is only a name (CR 207.2c).
   const printed = withoutAbilityWord(plain(line).trim()).replace(/\.$/, '');
   /*
+    The Defilers (D1733): "As an additional cost to cast blue permanent spells, you may pay 2 life.
+    Those spells cost {U} less to cast if you paid life this way. This effect reduces only the amount
+    of colored mana you pay." Paying 2 life for one {U} the spell already has is a Phyrexian {U/P}
+    in its place (CR 107.4f), offered and paid as one (D766), so that is what the modifier makes.
+  */
+  const defiler = /^As an additional cost to cast (white|blue|black|red|green) permanent spells, you may pay 2 life\. Those spells cost \{([WUBRG])\} less to cast if you paid life this way\. This effect reduces only the amount of (?:colou?red|white|blue|black|red|green) mana you pay$/i.exec(printed);
+  if (defiler !== null) {
+    const colour = CAST_COLOURS[defiler[1]!.toLowerCase() as keyof typeof CAST_COLOURS];
+    if (colour !== defiler[2]!.toUpperCase()) return null;
+    return {
+      costModifiers: [{
+        whose: 'controller', generic: 0, phyrexian: [colour],
+        applies: (_state, _caster, card) => card.colors.includes(colour)
+          && PERMANENT_SPELL_TYPES.some((type) => hasType(parseTypeLine(card.typeLine), type)),
+        description: `${name}: one {${colour}} of a ${defiler[1]!.toLowerCase()} permanent spell may be paid with 2 life`,
+      }],
+    };
+  }
+  /*
     "Spells you cast from your graveyard cost {1} less to cast" (D1648): see `costModifiers.castFrom`.
     And "As long as it's not your turn, spells you cast cost {1} less to cast" (Geyser Drake, Naiad
     of Hidden Coves): asked of the turn as the cost is computed.
@@ -45955,6 +46021,12 @@ function additionalCostFromLine(line: string): Partial<CardScript> | null {
     if (count !== null && count > 0 && matches !== null) {
       return { additionalCost: { exileFromGraveyard: { count, words: exiles[2] ?? '', matches } } };
     }
+  }
+  // "Exile X cards from your graveyard" (D1734): see `additionalCost.exileFromGraveyardX`.
+  const exilesX = /^exile X (?:(.+?) )?cards from your graveyard$/i.exec(cost);
+  if (exilesX !== null) {
+    const matches = graveyardKind(exilesX[1]);
+    if (matches !== null) return { additionalCost: { exileFromGraveyardX: { words: exilesX[1] ?? '', matches } } };
   }
   // "Pay X life" (D753): D579's `lifeX`, which Toxic Deluge's hand-written script already uses.
   if (/^pay X life$/.test(cost)) return { additionalCost: { lifeX: true } };

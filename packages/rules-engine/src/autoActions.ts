@@ -839,6 +839,9 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
         : buybackExtra !== undefined && 'sacrifice' in buybackExtra ? buybackExtra : undefined;
   // "Pay X life" as an additional cost (D579): see `CardScript.additionalCost`.
   const lifeX = script?.additionalCost !== undefined && 'lifeX' in script.additionalCost;
+  // An X paid in graveyard cards (D1734): see `additionalCost.exileFromGraveyardX`.
+  const graveX = script?.additionalCost !== undefined && 'exileFromGraveyardX' in script.additionalCost
+    ? script.additionalCost.exileFromGraveyardX : undefined;
   const sacrificeCount = sacrificeAsked === undefined ? 1 : sacrificeAsked.sacrificeCount ?? 1;
   if (action.sacrifices !== undefined && sacrificeCount <= 1) {
     throw new EngineError('RULE_NOT_APPLICABLE', `${characteristics.name} does not sacrifice several permanents`);
@@ -1082,7 +1085,7 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
   const offerCost = state.pendingOfferedCast?.cost ?? '';
   const payingCost = offered ? (offerCost === '' ? printedCost : parseManaCost(offerCost)) : parseManaCost(costText);
   if (action.x !== undefined) {
-    if (!payingCost.x && !lifeX) {
+    if (!payingCost.x && !lifeX && graveX === undefined) {
       throw new EngineError('RULE_NOT_APPLICABLE', `${characteristics.name} has no X to choose`);
     }
     if (!Number.isInteger(action.x) || action.x < 0) {
@@ -1136,7 +1139,8 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
   let convoked: readonly string[] = [];
   let toPay: string | ManaCost | undefined = costText;
   let taxToPay = surcharge;
-  if (change.generic !== 0 || (change.coloured ?? []).length > 0) {
+  // And a symbol made Phyrexian (D1733), which the parsed cost has to carry to `payFrom`.
+  if (change.generic !== 0 || (change.coloured ?? []).length > 0 || (change.phyrexian ?? []).length > 0) {
     const printed = parseManaCost(costText);
     toPay = withCostChange(surcharge > 0 ? { ...printed, generic: printed.generic + surcharge } : printed, change);
     // The tax is inside `toPay` now, so adding it again in `payFrom` would charge it twice.
@@ -1330,6 +1334,17 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
       if (card !== undefined) next = relocate(next, card, 'exile', card.owner, 'bottom');
     }
   }
+  // And X of them (D1734), as many as the X announced.
+  if (graveX !== undefined && (action.x ?? 0) > 0) {
+    const plan = graveyardCostPlan(next, action.by, { count: action.x ?? 0, words: graveX.words, matches: graveX.matches }, inst.id);
+    if (plan === null) {
+      throw new EngineError('RULE_NOT_APPLICABLE', `you have too few ${graveX.words === '' ? '' : `${graveX.words} `}cards in your graveyard to exile ${action.x} for ${characteristics.name}`);
+    }
+    for (const id of plan) {
+      const card = next.instances[id];
+      if (card !== undefined) next = relocate(next, card, 'exile', card.owner, 'bottom');
+    }
+  }
   // And a kicker paid in graveyard cards (D1159): "you may collect evidence 6", on the kicked cast only.
   if (kickerExtra !== undefined && 'exileFromGraveyard' in kickerExtra) {
     const plan = graveyardCostPlan(next, action.by, kickerExtra.exileFromGraveyard, inst.id);
@@ -1421,7 +1436,7 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
   // respond has to know how big the Fireball is, and the stack is where both players read it.
   // `payingCost`, not the printed cost: a foretold Starnheim Unleashed pays {X}{X}{W} and the stack
   // has to say how big it is, which the printed {2}{W}{W} would have hidden (D481).
-  const xText = payingCost.x || lifeX ? ` (X=${action.x ?? 0})` : '';
+  const xText = payingCost.x || lifeX || graveX !== undefined ? ` (X=${action.x ?? 0})` : '';
   // And the kicker, for the same reason again: whether it was paid changes what the spell does,
   // and the player deciding whether to respond reads the stack to find out.
   const kickedText = kicked ? ' (kicked)' : '';

@@ -3161,9 +3161,15 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
       card does not have — so an offered Deluge keeps its question.
     */
     const lifeX = script?.additionalCost !== undefined && 'lifeX' in script.additionalCost;
+    // And an X paid in graveyard cards (D1734): as many as there are of the kind, never the spell.
+    const graveX = script?.additionalCost !== undefined && 'exileFromGraveyardX' in script.additionalCost
+      ? script.additionalCost.exileFromGraveyardX : undefined;
     const xLimit = payable.x
       ? maxAffordableX(poolOf(state, seat), payable, sources)
-      : lifeX ? Math.max(0, (state.seats[seat]?.life ?? 1) - 1) : null;
+      : lifeX ? Math.max(0, (state.seats[seat]?.life ?? 1) - 1)
+        : graveX !== undefined ? listAt(state, zoneKey(seat, 'graveyard')).filter((card) => card !== id
+          && graveX.matches(state.cardDefs[state.instances[card]?.defKey ?? '']?.typeLine ?? '')).length
+          : null;
     const xHint = xLimit === null || script?.bestX === undefined
       ? null
       : Math.max(0, Math.min(xLimit, Math.trunc(script.bestX(state, seat, xLimit))));
@@ -3997,6 +4003,8 @@ export function costChangeFor(
   const notes: string[] = [];
   // Coloured mana added (D1313): the Leeches.
   const coloured: ManaType[] = [];
+  // Coloured symbols that may be paid with 2 life (D1733): the Defilers.
+  const phyrexian: Color[] = [];
   for (const other of state.seats) {
     // And a commander in its command zone, for the modifiers eminence marks (D1262).
     const commanding = listAt(state, zoneKey(other.index, 'command'))
@@ -4025,6 +4033,7 @@ export function costChangeFor(
         if (mod.generic >= 0) up += mod.generic * times;
         else down -= mod.generic * times;
         for (let i = 0; i < times; i += 1) coloured.push(...(mod.coloured ?? []));
+        phyrexian.push(...(mod.phyrexian ?? []));
         notes.push(mod.description);
       }
     }
@@ -4070,8 +4079,8 @@ export function costChangeFor(
     else down -= amount;
     if (amount !== 0) notes.push(conditional.per === undefined ? conditional.description : `${conditional.description}: {${Math.abs(amount)}} ${amount < 0 ? 'less' : 'more'}`);
   }
-  if (up === 0 && down === 0 && coloured.length === 0) return { generic: 0, notes: [] };
-  return { generic: up - down, notes, ...(coloured.length === 0 ? {} : { coloured }) };
+  if (up === 0 && down === 0 && coloured.length === 0 && phyrexian.length === 0) return { generic: 0, notes: [] };
+  return { generic: up - down, notes, ...(coloured.length === 0 ? {} : { coloured }), ...(phyrexian.length === 0 ? {} : { phyrexian }) };
 }
 
 /**
@@ -4082,6 +4091,8 @@ export interface CostChange {
   readonly generic: number;
   readonly notes: readonly string[];
   readonly coloured?: readonly ManaType[];
+  /** Coloured symbols of the cost payable with 2 life (D1733): see `costModifiers[].phyrexian`. */
+  readonly phyrexian?: readonly Color[];
 }
 
 /** Applies a cost change to a parsed cost, taking generic down to nought and no further. */
@@ -4095,6 +4106,15 @@ export function withCostChange(cost: ManaCost, change: number | CostChange): Man
     const colors = { ...out.colors };
     for (const type of coloured) colors[type] = (colors[type] ?? 0) + 1;
     out = { ...out, colors };
+  }
+  /*
+    And a symbol the spell already has made Phyrexian (D1733): one {U} of a blue spell becomes {U/P},
+    so it may be paid with 2 life where life may be paid (D766). Never more Phyrexian symbols of a
+    colour than the cost has of it, so a spell with no {U} gains nothing.
+  */
+  for (const colour of typeof change === 'number' ? [] : change.phyrexian ?? []) {
+    const already = (out.phyrexian ?? []).filter((c) => c === colour).length;
+    if ((out.colors[colour] ?? 0) > already) out = { ...out, phyrexian: [...(out.phyrexian ?? []), colour] };
   }
   return out;
 }

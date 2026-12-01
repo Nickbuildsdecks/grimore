@@ -68440,6 +68440,142 @@ describe('X mana of any one color counted by any board measure, and the type-in-
   });
 });
 
+describe('"gains your choice of flying, deathtouch, or lifelink" (D1732)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const INITIATE = C('Test Initiate', 'Creature — Human Assassin', '{1}: Test Initiate gains your choice of flying, deathtouch, or lifelink until end of turn.', { power: '1', toughness: '1' });
+  const GIFT = C('Test Gift', 'Instant', 'Target creature gets +1/+1 and gains your choice of deathtouch or lifelink until end of turn.');
+  const SERAPH = C('Test Seraph', 'Artifact Creature — Angel', 'At the beginning of combat on your turn, target creature you control gains your choice of flying, vigilance, or lifelink until end of turn.', { power: '3', toughness: '3' });
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [INITIATE, GIFT, SERAPH, BEAR];
+  const deck = customDeck({ id: 'd1732', name: 'Choice', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 48 }], data: ROWS as never[] });
+  const table = (mine: string[], hand: string[] = []) => advanceTo(arena({ decks: { 0: 'd1732', 1: 'd1732' }, deckSpecs: { d1732: deck.deck }, hands: { 0: hand }, battlefield: { 0: mine }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const kw = (s: GameState, name: string) => [...characteristicsOf(s, s.instances[find(s, 0, 'battlefield', name)]!).keywords].filter((k) => ['flying', 'deathtouch', 'lifelink', 'vigilance'].includes(k)).sort();
+  const choose = (s: GameState, option: string) => drain(apply(s, { type: 'auto:decide', by: 0, cards: [], option } as Action), 20);
+
+  it('reads all three whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [INITIATE, GIFT, SERAPH]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('an activated self grant: the keyword chosen, and only that one', () => {
+    let s = table(['Test Initiate', 'Plains']);
+    s = passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Initiate'), abilityIndex: 0 } as Action));
+    expect(s.pendingDecision?.options).toEqual(['Flying', 'Deathtouch', 'Lifelink']);
+    expect(kw(choose(s, 'Lifelink'), 'Test Initiate')).toEqual(['lifelink']);
+  });
+
+  it('a targeted spell: the pump and the chosen keyword on the target', () => {
+    let s = table(['Test Bear', 'Plains'], ['Test Gift']);
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Gift'), targets: [{ kind: 'card', id: bear }] } as Action));
+    expect(s.pendingDecision?.options).toEqual(['Deathtouch', 'Lifelink']);
+    s = choose(s, 'Deathtouch');
+    expect([kw(s, 'Test Bear'), characteristicsOf(s, s.instances[bear]!).power]).toEqual([['deathtouch'], 3]);
+  });
+
+  it('the combat trigger: vigilance on the creature it aimed at', () => {
+    let s = table(['Test Seraph', 'Test Bear']);
+    s = advanceTo(s, 'begin-combat');
+    for (let i = 0; i < 10 && s.pendingDecision === null; i++) {
+      if (s.pendingChoice !== null) s = apply(s, { type: 'auto:choose', by: 0, targets: [{ kind: 'card', id: find(s, 0, 'battlefield', 'Test Bear') }] } as Action);
+      else s = passBoth(s);
+    }
+    expect(s.pendingDecision?.options).toEqual(['Flying', 'Vigilance', 'Lifelink']);
+    s = choose(s, 'Vigilance');
+    expect(kw(s, 'Test Bear').length + kw(s, 'Test Seraph').length).toBe(1);
+    expect([...kw(s, 'Test Bear'), ...kw(s, 'Test Seraph')]).toEqual(['vigilance']);
+  });
+});
+
+describe('"a blue permanent spell", and the Defilers\' 2 life for one {U} (D1733)', () => {
+  const DEFILER_TEXT = 'As an additional cost to cast blue permanent spells, you may pay 2 life. Those spells cost {U} less to cast if you paid life this way. This effect reduces only the amount of blue mana you pay.\nWhenever you cast a blue permanent spell, draw a card.';
+  const DEFILER = { name: 'Test Defiler', type_line: 'Creature — Phyrexian Horror', oracle_text: DEFILER_TEXT, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '3', toughness: '3' };
+  const DRAKE = { name: 'Test Drake', type_line: 'Creature — Drake', oracle_text: 'Flying', mana_cost: '{U}{U}', cmc: 2, colors: ['U'], layout: 'normal', power: '2', toughness: '2' };
+  const CHARM = { name: 'Test Charm', type_line: 'Artifact', oracle_text: '', mana_cost: '{1}', cmc: 1, colors: [], layout: 'normal' };
+  const BOLT = { name: 'Test Thought', type_line: 'Instant', oracle_text: 'You gain 1 life.', mana_cost: '{U}{U}', cmc: 2, colors: ['U'], layout: 'normal' };
+  const ROWS = [DEFILER, DRAKE, CHARM, BOLT];
+  const deck = customDeck({ id: 'd1733', name: 'Defiler', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 48 }], data: ROWS as never[] });
+  const table = (mine: string[], hand: string[]) => advanceTo(arena({ decks: { 0: 'd1733', 1: 'd1733' }, deckSpecs: { d1733: deck.deck }, hands: { 0: hand }, battlefield: { 0: mine }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const offered = (s: GameState, name: string) => legalActions(s, 0).plays.some((p) => p.kind === 'cast' && p.card === find(s, 0, 'hand', name));
+
+  it('reads the Defiler whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(DEFILER as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('with one Island, a {U}{U} creature is offered beside the Defiler and not without it', () => {
+    expect(offered(table(['Island'], ['Test Drake']), 'Test Drake')).toBe(false);
+    expect(offered(table(['Test Defiler', 'Island'], ['Test Drake']), 'Test Drake')).toBe(true);
+  });
+
+  it('cast that way: 2 life for one {U}, the Island for the other, and the trigger draws', () => {
+    const s = table(['Test Defiler', 'Island'], ['Test Drake']);
+    const hand = ids(s, 0, 'hand').length;
+    const after = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Drake') } as Action)), 30);
+    expect(find(after, 0, 'battlefield', 'Test Drake')).toBeDefined();
+    expect(after.seats[0]!.life).toBe(s.seats[0]!.life - 2);
+    // The Drake left the hand and the trigger drew one.
+    expect(ids(after, 0, 'hand').length).toBe(hand);
+  });
+
+  it('only one symbol: two Defilers make two, one does not make a {U}{U} free', () => {
+    expect(offered(table(['Test Defiler'], ['Test Drake']), 'Test Drake')).toBe(false);
+    expect(offered(table(['Test Defiler', 'Test Defiler'], ['Test Drake']), 'Test Drake')).toBe(true);
+  });
+
+  it('a blue instant is not a permanent spell, and a colourless artifact is not blue', () => {
+    expect(offered(table(['Test Defiler', 'Island'], ['Test Thought']), 'Test Thought')).toBe(false);
+    const s = table(['Test Defiler', 'Island'], ['Test Charm']);
+    const hand = ids(s, 0, 'hand').length;
+    const after = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Charm') } as Action)), 30);
+    expect([after.seats[0]!.life, ids(after, 0, 'hand').length]).toEqual([s.seats[0]!.life, hand - 1]);
+  });
+});
+
+describe('an X paid in graveyard cards: "exile X cards from your graveyard" (D1734)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra });
+  const PYRE = C('Test Pyre', 'Instant', 'As an additional cost to cast this spell, exile X cards from your graveyard.\nTest Pyre deals X damage to target creature.', { mana_cost: '{R}', cmc: 1 });
+  const HAUNT = C('Test Haunt', 'Instant', 'As an additional cost to cast this spell, exile X creature cards from your graveyard.\nTarget creature gets -X/-X until end of turn.');
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2', colors: ['G'] });
+  const OGRE = C('Test Ogre', 'Creature — Ogre', '', { power: '3', toughness: '3' });
+  const ROCK = C('Test Rock', 'Artifact', '', { colors: [] });
+  const ROWS = [PYRE, HAUNT, BEAR, OGRE, ROCK];
+  const deck = customDeck({ id: 'd1734', name: 'Pyre', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 45 }], data: ROWS as never[] });
+  const table = (hand: string[], graveyard: string[], theirs: string[]) => advanceTo(arena({ decks: { 0: 'd1734', 1: 'd1734' }, deckSpecs: { d1734: deck.deck }, hands: { 0: hand }, graveyard: { 0: graveyard }, battlefield: { 0: ['Mountain'], 1: theirs }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const play = (s: GameState, name: string) => legalActions(s, 0).plays.find((p) => p.kind === 'cast' && p.card === find(s, 0, 'hand', name));
+  const cast = (s: GameState, name: string, x: number, target: string) => apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), x, targets: [{ kind: 'card', id: find(s, 1, 'battlefield', target) }] } as Action);
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [PYRE, HAUNT]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('X is offered up to the cards of the kind in the graveyard', () => {
+    expect(play(table(['Test Pyre'], ['Test Rock', 'Test Bear', 'Test Rock'], ['Test Ogre']), 'Test Pyre')?.xMax).toBe(3);
+    expect(play(table(['Test Haunt'], ['Test Rock', 'Test Bear', 'Test Rock'], ['Test Ogre']), 'Test Haunt')?.xMax).toBe(1);
+  });
+
+  it('X of 3: three cards exiled, and 3 damage kills the Ogre', () => {
+    const s = table(['Test Pyre'], ['Test Rock', 'Test Bear', 'Test Rock', 'Test Rock'], ['Test Ogre']);
+    const after = drain(passBoth(cast(s, 'Test Pyre', 3, 'Test Ogre')), 20);
+    expect(find(after, 1, 'graveyard', 'Test Ogre')).toBeDefined();
+    expect(ids(after, 0, 'exile').length).toBe(3);
+    // One Rock left, and the Pyre itself.
+    expect(namesIn(after, 0, 'graveyard').sort()).toEqual(['Test Pyre', 'Test Rock']);
+  });
+
+  it('X of 2 is 2 damage: the Ogre lives', () => {
+    const s = table(['Test Pyre'], ['Test Rock', 'Test Rock', 'Test Rock'], ['Test Ogre']);
+    const after = drain(passBoth(cast(s, 'Test Pyre', 2, 'Test Ogre')), 20);
+    expect([find(after, 1, 'battlefield', 'Test Ogre') !== undefined, ids(after, 0, 'exile').length]).toEqual([true, 2]);
+  });
+
+  it('an X above the graveyard is refused, and a noncreature card does not pay for a creature card', () => {
+    expect(() => cast(table(['Test Pyre'], ['Test Rock'], ['Test Ogre']), 'Test Pyre', 2, 'Test Ogre')).toThrow(/too few/);
+    expect(() => cast(table(['Test Haunt'], ['Test Rock', 'Test Rock'], ['Test Ogre']), 'Test Haunt', 1, 'Test Ogre')).toThrow(/too few/);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

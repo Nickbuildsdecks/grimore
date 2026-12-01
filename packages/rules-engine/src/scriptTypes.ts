@@ -5232,6 +5232,13 @@ export interface CardScript {
      */
     | { readonly exileFromGraveyard: NonNullable<AbilityCost['exileFromGraveyard']> }
     /**
+     * "Exile X cards from your graveyard" (D1734): Harvest Pyre, Skeletal Scrying, Chill Haunting.
+     * The X is announced with the cast (`AutoCastAction.x`), as D579's `lifeX` is, bounded by the
+     * cards of that kind in the graveyard, and those cards are chosen by `graveyardCostPlan` as the
+     * fixed count's are. X is the spell's X as it resolves.
+     */
+    | { readonly exileFromGraveyardX: { readonly words: string; readonly matches: (typeLine: string) => boolean } }
+    /**
      * A choice of additional costs (D1717, CR 601.2f): "As an additional cost to cast this spell,
      * sacrifice a creature or pay {3}" (Bayou Groff), "discard a card or pay 3 life" (Bitter
      * Triumph), "sacrifice a creature, discard a card, or pay 4 life" (Dusk Mangler). The caster
@@ -5452,6 +5459,13 @@ export interface CardScript {
      * Coloured mana added (D1313): the Leeches' "White spells you cast cost {W} more to cast". An
      * increase only; `generic` is 0 beside it.
      */
+    /**
+     * One coloured symbol of the spell's own cost that may be paid with 2 life instead (D1733, the
+     * Defilers): "you may pay 2 life. Those spells cost {U} less to cast if you paid life this way.
+     * This effect reduces only the amount of colored mana you pay." That is a Phyrexian {U/P} in
+     * place of one {U} the spell already has (CR 107.4f), and nothing where it has none.
+     */
+    readonly phyrexian?: readonly Color[];
     readonly coloured?: readonly ManaType[];
     /**
      * "… for each <thing>" (D1253): `generic` is per one, and this is how many, counted as the cost
