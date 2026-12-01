@@ -71241,6 +71241,43 @@ describe('"can\'t be the target of spells or abilities your opponents control", 
   });
 });
 
+describe('"All Mountains are Plains." (D1801)', () => {
+  const ROWS = [
+    { name: 'Test Conversion', type_line: 'Enchantment', oracle_text: 'All Mountains are Plains.', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal' },
+    { name: 'Test Taiga', type_line: 'Land — Mountain Forest', oracle_text: '({T}: Add {R} or {G}.)', mana_cost: '', cmc: 0, colors: [], layout: 'normal' },
+  ];
+  const deck = customDeck({ id: 'd1801', name: 'Conversion', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Mountain', count: 26 }, { name: 'Island', count: 26 }], data: ROWS as never[] });
+  const table = (converted: boolean) => advanceTo(arena({
+    decks: { 0: 'd1801', 1: 'd1801' }, deckSpecs: { d1801: deck.deck },
+    battlefield: { 0: converted ? ['Test Conversion', 'Mountain', 'Island'] : ['Mountain', 'Island'], 1: ['Mountain', 'Test Taiga'] }, turn: 3, firstSeat: 0,
+  } as never), 'precombat-main');
+  const subtypes = (s: GameState, id: string) => characteristicsOf(s, s.instances[id]!).typeLine.subtypes;
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('every Mountain, on either side and a dual among them, is a Plains and nothing else; an Island is untouched', () => {
+    const s = table(true);
+    for (const id of [find(s, 0, 'battlefield', 'Mountain'), find(s, 1, 'battlefield', 'Mountain'), find(s, 1, 'battlefield', 'Test Taiga')]) {
+      expect(subtypes(s, id)).toEqual(['Plains']);
+    }
+    expect(subtypes(s, find(s, 0, 'battlefield', 'Island'))).toEqual(['Island']);
+    expect(subtypes(table(false), find(table(false), 0, 'battlefield', 'Mountain'))).toEqual(['Mountain']);
+  });
+
+  it('a converted Mountain taps for white, not red', () => {
+    expect(potentialMana(table(false), 0).R).toBe(1);
+    const s = table(true);
+    expect(potentialMana(s, 0).W).toBe(1);
+    expect(potentialMana(s, 0).R).toBe(0);
+    expect(potentialMana(s, 0).U).toBe(1);
+    const mountain = find(s, 0, 'battlefield', 'Mountain');
+    expect(manaSources(s, 0 as SeatIndex).filter((e) => e.key === mountain).flatMap((e) => e.produces)).toEqual(['W']);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

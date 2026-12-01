@@ -5443,7 +5443,9 @@ export interface CardScript {
        */
       | { readonly color: string; readonly other?: boolean; readonly everyone?: boolean }
       /** Permanents with this card name (D1237): `CHOSEN_NAME`, filled in from the permanent's choice. */
-      | { readonly name: string };
+      | { readonly name: string }
+      /** Every land of this basic land type (D1801): Conversion's "All Mountains are Plains." */
+      | { readonly landSubtype: string };
     readonly effect: PumpOptions;
     /**
      * Filled in from the colour this permanent chose as it entered (D641): `protection` adds

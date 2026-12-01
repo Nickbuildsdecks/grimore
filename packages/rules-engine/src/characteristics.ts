@@ -1842,6 +1842,8 @@ export interface ContinuousEffect {
     | { readonly kind: 'opponent-artifacts' } | { readonly kind: 'opponent-lands' } | { readonly kind: 'all-planeswalkers' }
     /** Every land that isn't basic (D1246): Blood Moon, Magus of the Moon. */
     | { readonly kind: 'nonbasic-lands' }
+    /** Every land with this subtype (D1801): Conversion, Glaciers. */
+    | { readonly kind: 'lands-of-subtype'; readonly subtype: string }
     /** Every permanent with this card name (D1237): Pithing Needle's. A face-down one has no name. */
     | { readonly kind: 'named'; readonly name: string }
     /**
@@ -3555,6 +3557,8 @@ function effectApplies(
     case 'nonbasic-lands':
       return instance.zone === 'battlefield' && hasType(typeLine, 'land')
         && !typeLine.supertypes.some((s) => s.toLowerCase() === 'basic');
+    case 'lands-of-subtype':
+      return instance.zone === 'battlefield' && hasType(typeLine, 'land') && hasSubtype(typeLine, effect.scope.subtype);
     case 'all-planeswalkers':
       return instance.zone === 'battlefield' && hasType(typeLine, 'planeswalker');
     case 'named':

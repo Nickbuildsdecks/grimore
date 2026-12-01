@@ -8390,7 +8390,8 @@ function applyStatics(
     if (entry === null) continue;
     const seq = next.autoSeq + 1;
     const scope: ContinuousEffect['scope'] =
-      typeof entry.scope === 'object' && 'name' in entry.scope ? { kind: 'named', name: entry.scope.name }
+      typeof entry.scope === 'object' && 'landSubtype' in entry.scope ? { kind: 'lands-of-subtype', subtype: entry.scope.landSubtype }
+      : typeof entry.scope === 'object' && 'name' in entry.scope ? { kind: 'named', name: entry.scope.name }
       : typeof entry.scope === 'object' && 'color' in entry.scope
         ? {
             kind: 'controller-color', color: entry.scope.color as 'W' | 'U' | 'B' | 'R' | 'G',

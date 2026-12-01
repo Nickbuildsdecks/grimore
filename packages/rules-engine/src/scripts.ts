@@ -49206,6 +49206,16 @@ function lineScriptForWhole(line: string, name: string): Partial<CardScript> | n
     const type = plural === 'plains' ? 'Plains' : plural.charAt(0).toUpperCase() + plural.slice(1, -1);
     return { statics: [{ scope: 'nonbasic-lands', effect: { setLandTypes: [type], losesAllAbilities: true } }] };
   }
+  /*
+    "All Mountains are Plains." (D1801, Conversion, Glaciers): Blood Moon's land-type change over the
+    lands of one basic type. Setting a basic land type takes the old one and the land's other abilities
+    away and gives the new type's mana ability (CR 305.7), as for Blood Moon.
+  */
+  const converted = /^all (plains|islands|swamps|mountains|forests) are (plains|islands|swamps|mountains|forests)\.?$/i.exec(plain(line).trim());
+  if (converted !== null) {
+    const single = (plural: string): string => (plural.toLowerCase() === 'plains' ? 'Plains' : plural.charAt(0).toUpperCase() + plural.slice(1, -1).toLowerCase());
+    return { statics: [{ scope: { landSubtype: single(converted[1]!) }, effect: { setLandTypes: [single(converted[2]!)], losesAllAbilities: true } }] };
+  }
   // Propaganda and Ghostly Prison (D780): see `CardScript.attackTax`.
   const taxed = /^creatures can't attack you unless their controller pays \{(\d+)\} for each creature they control that's attacking you\.?$/i.exec(plain(line).trim());
   if (taxed !== null) return { attackTax: Number(taxed[1]) };
