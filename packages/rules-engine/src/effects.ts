@@ -409,12 +409,16 @@ function shieldCovers(state: GameState, effect: ContinuousEffect, target: Target
  */
 export function preventNextDamageFrom(
   state: GameState, source: string, controller: SeatIndex, protectedTarget: Target, from: string, redirectTo?: Target,
+  /** D1796: see `ContinuousEffect.nextDamageAnywhere` and `nextDamageThen`. */
+  more: { readonly anywhere?: true; readonly then?: 'gain-life' | 'reflect' } = {},
 ): GameState {
   if (protectedTarget.kind === 'ability' || state.instances[from] === undefined) return state;
   return pushEffect(state, {
     source, controller,
     scope: protectedTarget.kind === 'player' ? { kind: 'seat', seat: protectedTarget.seat } : { kind: 'cards', ids: [protectedTarget.id] },
     nextDamageFrom: damageSourceRef(state, from),
+    ...(more.anywhere === true ? { nextDamageAnywhere: true as const } : {}),
+    ...(more.then === undefined ? {} : { nextDamageThen: more.then }),
     ...(redirectTo === undefined ? {} : { redirectTo }),
     duration: 'end-of-turn',
   });
@@ -568,9 +572,20 @@ export function dealDamage(
   // The next damage from a chosen source (D1326): all of this event, prevented or sent on.
   if (!unpreventable && opts.source !== null && opts.source !== undefined) {
     const ref = damageSourceRef(next, opts.source);
-    const shield = next.effects.find((effect) => effect.nextDamageFrom === ref && shieldCovers(next, effect, target));
+    const shield = next.effects.find((effect) => effect.nextDamageFrom === ref
+      && (effect.nextDamageAnywhere === true || shieldCovers(next, effect, target)));
     if (shield !== undefined) {
       next = { ...next, effects: next.effects.filter((effect) => effect !== shield) };
+      // D1796: what follows a prevention. The life is the amount prevented; the reflected damage is
+      // a new event from the shield's own source to whoever controls the damage source now.
+      if (shield.redirectTo === undefined && shield.nextDamageThen === 'gain-life') return gainLife(next, shield.controller, amount);
+      if (shield.redirectTo === undefined && shield.nextDamageThen === 'reflect') {
+        const from = next.instances[opts.source];
+        const owner = from === undefined ? undefined
+          : from.zone === 'stack' ? next.stackObjects[from.id]?.controller ?? from.zoneSeat : from.zoneSeat;
+        return owner === undefined || (opts.redirectDepth ?? 0) >= MAX_REDIRECTS ? next
+          : dealDamage(next, { kind: 'player', seat: owner }, amount, { source: shield.source, redirectDepth: (opts.redirectDepth ?? 0) + 1 });
+      }
       if (shield.redirectTo === undefined || (opts.redirectDepth ?? 0) >= MAX_REDIRECTS) return next;
       return dealDamage(next, shield.redirectTo, amount, { ...opts, redirectDepth: (opts.redirectDepth ?? 0) + 1 });
     }

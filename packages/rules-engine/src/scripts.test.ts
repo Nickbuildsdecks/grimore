@@ -70972,6 +70972,76 @@ describe('tokens that gain keywords until end of turn: Sokenzan\'s channel (D179
   });
 });
 
+describe('chosen-source shields: any recipient, two colours, lands, and what follows the prevention (D1796)', () => {
+  const R = (name: string, text: string, type = 'Instant') => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: text });
+  const PALM = R('Test Palm', 'The next time a source of your choice would deal damage to you this turn, prevent that damage. If damage is prevented this way, Test Palm deals that much damage to that source\'s controller.');
+  const REVERSE = R('Test Reverse', 'The next time a source of your choice would deal damage to you this turn, prevent that damage. You gain life equal to the damage prevented this way.');
+  const PILGRIM = R('Test Pilgrim', 'The next time a red source of your choice would deal damage this turn, prevent that damage.');
+  const REALM = R('Test Realm', 'The next time a black or red source of your choice would deal damage to you this turn, prevent that damage.');
+  const RUNE = R('Test Rune', 'The next time a land source of your choice would deal damage to you this turn, prevent that damage.');
+  const SHADE = { name: 'Test Shade', type_line: 'Creature — Shade', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: '', power: '1', toughness: '1' };
+  const ROWS = [PALM, REVERSE, PILGRIM, REALM, RUNE, SHADE];
+  const deck = customDeck({ id: 'd1796', name: 'Shields', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Raging Goblin', count: 4 }, { name: 'Grizzly Bears', count: 4 }, { name: 'Plains', count: 42 }], data: ROWS as never[] });
+  const board = (spell: string): GameState => advanceTo(arena({
+    decks: { 0: 'd1796', 1: 'd1796' }, deckSpecs: { d1796: deck.deck }, hands: { 0: [spell] },
+    battlefield: { 0: ['Grizzly Bears', 'Plains'], 1: ['Raging Goblin', 'Grizzly Bears', 'Plains', 'Test Shade'] }, turn: 3, firstSeat: 0,
+  } as never), 'precombat-main');
+  // Cast the shield and choose the source; returns the state and what was offered. A question with
+  // one candidate is answered by the engine itself.
+  const shield = (spell: string, pick: (s: GameState) => string) => {
+    let s = board(spell);
+    s = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [] } as Action));
+    const offered = [...(s.pendingDecision?.candidates ?? [])];
+    if (s.pendingDecision !== null) s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [pick(s)] } as Action), 6);
+    return { s, offered };
+  };
+  const goblin = (s: GameState) => find(s, 1, 'battlefield', 'Raging Goblin');
+  const you = { kind: 'player', seat: 0 } as const;
+
+  it('all five read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const row of ROWS.slice(0, 5)) expect(compileCard(row as never), row.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Deflecting Palm: prevented, and that much is dealt to the source\'s controller', () => {
+    let { s } = shield('Test Palm', goblin);
+    const mine = s.seats[0]!.life;
+    const theirs = s.seats[1]!.life;
+    s = dealDamage(s, you, 3, { source: goblin(s), controller: 1 });
+    expect(s.seats[0]!.life).toBe(mine);
+    expect(s.seats[1]!.life).toBe(theirs - 3);
+  });
+
+  it('Reverse Damage: prevented, and its caster gains that much', () => {
+    let { s } = shield('Test Reverse', goblin);
+    const mine = s.seats[0]!.life;
+    s = dealDamage(s, you, 4, { source: goblin(s), controller: 1 });
+    expect(s.seats[0]!.life).toBe(mine + 4);
+  });
+
+  it('with no recipient named, the shield covers a creature as well as its controller, once', () => {
+    let { s } = shield('Test Pilgrim', goblin);
+    const bear = find(s, 0, 'battlefield', 'Grizzly Bears');
+    s = dealDamage(s, { kind: 'card', id: bear }, 2, { source: goblin(s), controller: 1 });
+    expect(s.instances[bear]!.damage ?? 0).toBe(0);
+    const mine = s.seats[0]!.life;
+    s = dealDamage(s, you, 2, { source: goblin(s), controller: 1 });
+    expect(s.seats[0]!.life).toBe(mine - 2);
+  });
+
+  it('two colours: a red source is offered and a green one is not; lands only for the Rune', () => {
+    const realm = shield('Test Realm', goblin);
+    expect(realm.offered).toContain(goblin(realm.s));
+    expect(realm.offered).toContain(find(realm.s, 1, 'battlefield', 'Test Shade'));
+    expect(realm.offered).not.toContain(find(realm.s, 1, 'battlefield', 'Grizzly Bears'));
+    const rune = board('Test Rune');
+    const cast = passBoth(apply(rune, { type: 'auto:cast', by: 0, card: find(rune, 0, 'hand', 'Test Rune'), targets: [] } as Action));
+    const offered = cast.pendingDecision?.candidates ?? [];
+    expect(offered.length).toBeGreaterThan(0);
+    expect(offered.every((id) => nameOf(cast, id) === 'Plains')).toBe(true);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

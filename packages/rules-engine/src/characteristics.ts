@@ -2341,6 +2341,19 @@ export interface ContinuousEffect {
    */
   readonly nextDamageFrom?: string;
   /**
+   * With `nextDamageFrom` (D1796): the shield takes that source's next damage to anything, "would
+   * deal damage this turn" with no recipient named (Pilgrim of Justice, Penance). The scope is then
+   * only where the effect lives.
+   */
+  readonly nextDamageAnywhere?: true;
+  /**
+   * With `nextDamageFrom` (D1796), what follows a damage event the shield prevented: its
+   * controller gains that much life ("You gain life equal to the damage prevented this way",
+   * Reverse Damage, Intervention Pact), or the effect's source deals that much damage to the
+   * damage source's controller (Deflecting Palm).
+   */
+  readonly nextDamageThen?: 'gain-life' | 'reflect';
+  /**
    * "You gain protection from everything until your next turn" (D718): The One Ring, Teferi's
    * Protection. On a `seat` scope: that player can't be targeted by any spell or ability and damage
    * that would be dealt to them is prevented (CR 702.16b, e). Read by `isLegalTarget` and

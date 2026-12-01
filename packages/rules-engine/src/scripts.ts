@@ -17457,6 +17457,75 @@ function itMeans(named: string | undefined, c: EffectContext): string {
   return named === undefined ? c.subject ?? c.source : c.source;
 }
 
+/**
+ * "The next time a red source of your choice would deal damage to you this turn, prevent that
+ * damage" (D1326, CR 615.7), read by `selfEffect`; and with what follows a prevention (D1796),
+ * by `chosenSourceRider`. The Circles of Protection, Cho-Arrim Alchemist, Bone Mask's first
+ * sentence; "… to target creature" (Charm Peddler), "… to any target" (Circle of Despair); and
+ * Beacon of Destiny's "that damage is dealt to ~ instead". The source is chosen as the ability
+ * resolves, from every battlefield and the spells on the stack (`DecisionZone` 'source'), of the
+ * colour or type named; the shield takes all of that source's next damage this turn.
+ *
+ * D1796 widened it: a land source (Rune of Protection: Lands), either of two colours ("a black or
+ * red source", Greater Realm of Preservation, Penance), and no recipient named ("would deal damage
+ * this turn", Pilgrim of Justice), which shields everything from that source.
+ */
+function chosenSourceShield(text: string, self: string, then?: 'gain-life' | 'reflect'): ReadEffect | null {
+  const COLOUR = '(?:white|blue|black|red|green)';
+  const read = new RegExp(`^the next time an? (?:(${COLOUR}(?: or ${COLOUR})?|artifact|creature|land) )?source of your choice would deal damage(?: to (you|target creature|any target))? this turn, (?:(prevent that damage)|that damage is dealt to (?:${self}|this creature) instead)$`, 'i').exec(text);
+  if (read === null) return null;
+  const kind = read[1]?.toLowerCase();
+  const LETTER: Readonly<Record<string, Color>> = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
+  const colours = kind === undefined ? [] : kind.split(' or ').map((word) => LETTER[word]).filter((c): c is Color => c !== undefined);
+  const to = read[2]?.toLowerCase();
+  const spec = to === undefined || to === 'you' ? null : targetSpecFrom(to, false);
+  if (to !== undefined && to !== 'you' && spec === null) return null;
+  const sendOn = read[3] === undefined;
+  if (sendOn && then !== undefined) return null;
+  return {
+    // A shield (D1335), as the en-Kor's below: spent by the bot only while damage is coming.
+    ...PREVENTS,
+    ...(spec === null ? {} : { targets: [spec] }),
+    decisions: [{
+      who: 'controller', from: 'source', min: 1, max: 1,
+      prompt: `Choose ${kind === undefined ? 'a' : /^[aeiou]/.test(kind) ? `an ${kind}` : `a ${kind}`} source`,
+      filter: (state, id) => {
+        const inst = state.instances[id];
+        if (inst === undefined) return false;
+        if (kind === undefined) return true;
+        const ch = characteristicsOf(state, inst);
+        return colours.length > 0 ? colours.some((c) => ch.colors.includes(c)) : hasType(ch.typeLine, kind);
+      },
+    }],
+    effect: (c) => {
+      const from = c.decisions[0]?.ids[0];
+      if (from === undefined) return c.state;
+      const target = to === undefined || to === 'you' ? { kind: 'player' as const, seat: c.controller } : c.targets[0];
+      if (target === undefined) return c.state;
+      return preventNextDamageFrom(c.state, c.source, c.controller, target, from, sendOn ? { kind: 'card', id: c.source } : undefined, {
+        ...(to === undefined ? { anywhere: true as const } : {}),
+        ...(then === undefined ? {} : { then }),
+      });
+    },
+  };
+}
+
+/**
+ * The shield and what follows the prevention, two sentences (D1796): "You gain life equal to the
+ * damage prevented this way." (Reverse Damage, Intervention Pact, Cho-Arrim Alchemist) and "If damage
+ * is prevented this way, ~ deals that much damage to that source's controller." (Deflecting Palm).
+ */
+function chosenSourceRider(clauses: readonly string[], name: string): ReadEffect | null {
+  if (clauses.length !== 2) return null;
+  const self = selfRef(name);
+  const second = plain(clauses[1]!).trim().replace(/\.\s*$/, '');
+  const then = /^you gain life equal to the damage prevented this way$/i.test(second) ? 'gain-life' as const
+    : new RegExp(`^if damage is prevented this way, (?:${self}|it) deals that much damage to that source's controller$`, 'i').test(second) ? 'reflect' as const
+    : null;
+  if (then === null) return null;
+  return chosenSourceShield(plain(clauses[0]!).trim().replace(/\.\s*$/, ''), self, then);
+}
+
 function selfEffect(
   clause: string, name: string, where: SubjectZone | null,
 ): ReadEffect | null {
@@ -18184,40 +18253,8 @@ function selfEffect(
     resolves, from every battlefield and the spells on the stack (`DecisionZone` 'source'), of the
     colour or type named; the shield takes all of that source's next damage this turn.
   */
-  const chosenSource = new RegExp(`^the next time an? (?:(white|blue|black|red|green|artifact|creature) )?source of your choice would deal damage to (you|target creature|any target) this turn, (?:(prevent that damage)|that damage is dealt to (?:${self}|this creature) instead)$`, 'i').exec(text);
-  if (chosenSource !== null) {
-    const kind = chosenSource[1]?.toLowerCase();
-    const LETTER: Readonly<Record<string, Color>> = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
-    const colour = kind === undefined ? undefined : LETTER[kind];
-    const to = chosenSource[2]!.toLowerCase();
-    const spec = to === 'you' ? null : targetSpecFrom(to, false);
-    if (to === 'you' || spec !== null) {
-      const sendOn = chosenSource[3] === undefined;
-      return {
-        // A shield (D1335), as the en-Kor's below: spent by the bot only while damage is coming.
-        ...PREVENTS,
-        ...(spec === null ? {} : { targets: [spec] }),
-        decisions: [{
-          who: 'controller', from: 'source', min: 1, max: 1,
-          prompt: `Choose ${kind === undefined ? 'a' : /^[aeiou]/.test(kind) ? `an ${kind}` : `a ${kind}`} source`,
-          filter: (state, id) => {
-            const inst = state.instances[id];
-            if (inst === undefined) return false;
-            if (kind === undefined) return true;
-            const ch = characteristicsOf(state, inst);
-            return colour !== undefined ? ch.colors.includes(colour) : hasType(ch.typeLine, kind);
-          },
-        }],
-        effect: (c) => {
-          const from = c.decisions[0]?.ids[0];
-          if (from === undefined) return c.state;
-          const target = to === 'you' ? { kind: 'player' as const, seat: c.controller } : c.targets[0];
-          if (target === undefined) return c.state;
-          return preventNextDamageFrom(c.state, c.source, c.controller, target, from, sendOn ? { kind: 'card', id: c.source } : undefined);
-        },
-      };
-    }
-  }
+  const chosenSource = chosenSourceShield(text, self);
+  if (chosenSource !== null) return chosenSource;
   /*
     **"The next 1 damage that would be dealt to ~ this turn is dealt to target creature you control
     instead"** (D1325): the en-Kor cycle (Lancers, Nomads, Outrider, Shaman, Spirit, Warrior). And the
@@ -40614,6 +40651,9 @@ function composeEffectsAsPrinted(
   // The same shape, one sentence over: the ability a token arrives with (D536).
   const granted = tokenAbilityRider(clauses, name);
   if (granted !== null) return granted;
+  // And what follows a chosen source's prevented damage (D1796): see `chosenSourceRider`.
+  const afterShield = chosenSourceRider(clauses, name);
+  if (afterShield !== null) return afterShield;
   // And keywords the tokens gain until end of turn (D1795): see `tokenKeywordRider`.
   const hasted = tokenKeywordRider(clauses, name);
   if (hasted !== null) return hasted;
