@@ -72620,6 +72620,39 @@ describe('"You don\'t lose the game for having 0 or less life" (D1825)', () => {
   });
 });
 
+describe('"Creatures target player controls attack this turn if able" (D1826)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra,
+  });
+  const ROWS = [
+    R('Test Threats', 'Instant', 'Creatures target opponent controls attack this turn if able. During that player\'s next untap step, creatures they control don\'t untap.'),
+    R('Test Incite', 'Instant', 'Creatures target player controls attack this turn if able.'),
+    R('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' }),
+  ];
+  const deck = customDeck({ id: 'd1826', name: 'Incite', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 51 }], data: ROWS as never[] });
+
+  it('reads the plain sentence', () => {
+    expect(compileCard(ROWS[1] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it("the targeted player's creatures must attack this turn; the caster's are not touched", () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1826', 1: 'd1826' }, deckSpecs: { d1826: deck.deck },
+      hands: { 0: ['Test Incite'] }, battlefield: { 0: ['Test Bear'], 1: ['Test Bear', 'Test Bear'] }, turn: 3, firstSeat: 1,
+    } as never), 'precombat-main');
+    s = apply(s, { type: 'auto:pass', by: 1 });
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Incite'), targets: [{ kind: 'player', seat: 1 }] } as Action)));
+    const theirs = ids(s, 1, 'battlefield').filter((id) => nameOf(s, id) === 'Test Bear');
+    expect(theirs.map((id) => characteristicsOf(s, s.instances[id]!).mustAttack)).toEqual([true, true]);
+    expect(characteristicsOf(s, s.instances[find(s, 0, 'battlefield', 'Test Bear')]!).mustAttack).toBe(false);
+    let t = advanceTo(s, 'declare-attackers');
+    expect(refusal(t, { type: 'auto:attack', by: 1, attackers: [] } as Action)).not.toBeNull();
+    t = apply(t, { type: 'auto:attack', by: 1, attackers: theirs.map((attacker) => ({ attacker, defender: 0 })) } as Action);
+    const later = nextTurn(t);
+    expect(characteristicsOf(later, later.instances[theirs[0]!]!).mustAttack).toBe(false);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

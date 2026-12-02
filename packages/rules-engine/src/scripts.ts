@@ -34942,10 +34942,25 @@ function readEffectCore(
     turn if able" (Bident of Thassa), "All creatures attack this turn if able": D736's `mustAttack`
     until end of turn, on the creatures there as it resolves (CR 611.2c).
   */
-  const attacksIfAble = /^(target creature(?: an opponent controls| you don't control)?|creatures your opponents control|all creatures) attacks? this turn if able$/i.exec(clause.trim());
+  // And "Creatures target player controls attack this turn if able" (D1826, Incite War, Imaginary
+  // Threats, Instigator): that player's creatures there as it resolves.
+  const attacksIfAble = /^(target creature(?: an opponent controls| you don't control)?|creatures target (?:player|opponent) controls|creatures your opponents control|all creatures) attacks? this turn if able$/i.exec(clause.trim());
   if (attacksIfAble !== null) {
     const who = attacksIfAble[1]!.toLowerCase();
-    if (who.startsWith('target')) {
+    const aimed = /^creatures target (player|opponent) controls$/.exec(who);
+    if (aimed !== null) {
+      const spec = targetSpecFrom(`target ${aimed[1]!}`, false);
+      if (spec !== null) {
+        return {
+          targets: [spec],
+          effect: (c) => {
+            const seat = firstPlayerTarget(c);
+            const ids = seat === null ? [] : creaturesControlledBy(c.state, seat);
+            return ids.length === 0 ? c.state : pump(c.state, ids, c.source, c.controller, { mustAttack: true });
+          },
+        };
+      }
+    } else if (who.startsWith('target')) {
       const spec = targetSpecFrom(who, false);
       if (spec !== null && spec.kind === 'creature') {
         return {
