@@ -83483,3 +83483,31 @@ Compared before and after on the 36 cards that print "exert": 4 gained, none los
 - `settle`'s check without `exerted` (1 test).
 
 Coverage: 20,113 of 31,902 cards (+4 over D1829's 20,109), 44,454 of 59,874 lines (+9).
+
+## D1831 — "Shuffle the cards from your hand into your library, then draw that many cards"
+
+From the new ranking: Whirlpool Drake, Whirlpool Rider and Whirlpool Warrior, with Winds of Change.
+- **"Shuffle the cards from your hand into your library, then draw that many cards"**, and "Each
+  player shuffles the cards from their hand into their library, then draws that many cards".
+  - Each player counts their own hand, puts it into their library and shuffles.
+  - Then each draws that many, in seat order as D1215's draws are.
+  - On an enters trigger the card itself is already on the battlefield, so it isn't counted.
+- **The sentence is one clause.** It was split at ", then", which left "draw that many cards" with
+  nothing to count. It is now joined the way D1215's Timetwister sentence is.
+
+Compared before and after on the 24 cards that print "into … library, then draw": 4 gained, none
+lost.
+
+**Tests.** 3 engine tests:
+- Both wordings read whole.
+- The Rider: the rest of its controller's hand goes into the library and as many cards are drawn.
+  The library is the same size, and the opponent's hand is untouched.
+- Winds of Change: each player ends with as many cards as they put in. The opponent's original card
+  is in their library.
+
+**Faults injected by hand,** caught and restored:
+- one card too many drawn (2 tests);
+- only the caster's hand (1 test);
+- nothing put into the library (2 tests).
+
+Coverage: 20,117 of 31,902 cards (+4 over D1830's 20,113), 44,460 of 59,874 lines (+6).
