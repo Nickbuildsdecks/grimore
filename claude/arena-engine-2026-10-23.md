@@ -65759,3 +65759,40 @@ none lost.
 - the source accepted (1 test).
 
 Coverage: 20,081 of 31,902 cards (+1 over D1821's 20,080), 44,362 of 59,874 lines (+1).
+
+## D1823 — "Target player exiles a card from their hand"
+
+Karn Liberated's +4, from the sixth staples list, and the family of cards that print the same
+sentence. Gained: Mindmelter, Kyoki, Sanity's Eclipse, Mindleech Ghoul, Skullcap Snail, Unscrupulous
+Agent, Vessel of Malignity, Aim for the Head, Perfect Intimidation, Ruthless Negotiation, Witness the
+End and Yarok's Fenlurker.
+- **"Target player exiles a card from their hand"**, "target opponent …", "each opponent exiles two
+  cards from their hand", "each player …".
+  - It is discard's question, with the cards exiled rather than discarded.
+  - The player whose hand it is chooses: the targeted player, or each opponent or each player in
+    turn.
+  - A hand with fewer cards gives up all it has.
+  - Nothing is discarded, so no discard trigger sees it.
+- Karn Liberated itself still has its −14 ("Restart the game …") unread, so the card is not gained.
+- Not read:
+  - "that player exiles a card from their hand" on a combat-damage trigger (Fiend of the Shadows,
+    Kheru Mind-Eater's "face down");
+  - Ashiok's "then that player exiles …";
+  - the cards that let you play the exiled card.
+
+Compared before and after on the 640 cards that print "cards from … hand": 11 gained, none lost.
+
+**Tests.** 3 engine tests:
+- An activated "Target player exiles a card from their hand" and an "Each opponent exiles two cards"
+  sorcery read whole.
+- The targeted player is asked, chooses the Ogre, and the Ogre is exiled. The Bear stays in hand and
+  nothing goes to the graveyard.
+- "Each opponent exiles two": the opponent's two creatures are exiled, and the caster's hand is not
+  asked.
+
+**Faults injected by hand,** caught and restored:
+- the cards discarded instead of exiled (2 tests);
+- every player asked instead of each opponent (1 test);
+- the controller asked instead of the target (1 test).
+
+Coverage: 20,092 of 31,902 cards (+11 over D1822's 20,081), 44,382 of 59,874 lines (+20).
