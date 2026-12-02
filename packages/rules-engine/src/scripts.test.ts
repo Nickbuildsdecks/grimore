@@ -48075,11 +48075,12 @@ describe('counters removed as an effect (D1302)', () => {
     type: 'auto:activate', by: 0, card, abilityIndex: 0, ...(target === undefined ? {} : { targets: [{ kind: 'card', id: target }] }),
   } as Action)), 20);
 
-  it('reads them; a bare "a counter" stays unread', () => {
+  // A bare "a counter" stayed unread here until D1847, which reads it with the kind chosen.
+  it('reads them, and a bare "a counter" with the kind chosen (D1847)', () => {
     expect(deck.unknown).toEqual([]);
     for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
     const bare = compileCard(C('Test Vague', '{T}: Remove a counter from target permanent.') as never);
-    expect(bare.ok && bare.unread.length).toBeGreaterThan(0);
+    expect(bare).toMatchObject({ ok: true, unread: [] });
   });
 
   it('one -1/-1 counter off a target, of two', () => {
@@ -73487,6 +73488,53 @@ describe('"That player returns a permanent they control to its owner\'s hand", a
     s = drain(s);
     expect(s.instances[theirs]!.zone).toBe('hand');
     expect(s.instances[mine]!.zone).toBe('battlefield');
+  });
+});
+
+describe('"Remove up to three counters from target permanent" (D1847)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const STRIP = row('Test Strip', 'Sorcery', 'Remove up to three counters from target permanent.', { colors: ['G'] });
+  const NIP = row('Test Nip', 'Instant', 'Remove a counter from target permanent.', { colors: ['B'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [STRIP, NIP, BEAR];
+  const deck = customDeck({ id: 'd1847', name: 'Strip', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 54 }], data: ROWS as never[] });
+  // The opponent's Bear with two +1/+1 counters and a stun counter, and the spell cast at it.
+  const asked = (spell: string): { s: GameState; bear: string } => {
+    const s0 = advanceTo(arena({
+      decks: { 0: 'd1847', 1: 'd1847' }, deckSpecs: { d1847: deck.deck }, hands: { 0: [spell] },
+      battlefield: { 0: [], 1: ['Test Bear'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const bear = find(s0, 1, 'battlefield', 'Test Bear');
+    const marked = { ...s0, instances: { ...s0.instances, [bear]: { ...s0.instances[bear]!, counters: { '+1/+1': 2, stun: 1 } } } } as GameState;
+    const s = passBoth(apply(marked, { type: 'auto:cast', by: 0, card: find(marked, 0, 'hand', spell), targets: [{ kind: 'card', id: bear }] } as Action));
+    return { s, bear };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [STRIP, NIP]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it("offers each way to take up to three off the target as it stands, and does what was chosen", () => {
+    const { s, bear } = asked('Test Strip');
+    const options = s.pendingDecision?.options ?? [];
+    expect(options).toContain('Remove 2 +1/+1 counters, 1 stun counter');
+    expect(options).toContain('Remove 1 +1/+1 counter');
+    expect(options).toContain('Remove nothing');
+    expect(options).not.toContain('Remove 3 +1/+1 counters');
+    const done = drain(apply(s, { type: 'auto:decide', by: 0, cards: [], option: 'Remove 1 +1/+1 counter, 1 stun counter' } as Action));
+    expect(done.instances[bear]!.counters).toEqual({ '+1/+1': 1 });
+  });
+
+  it("the bot takes the opponent's +1/+1 counters and leaves its stun counter", () => {
+    const { s, bear } = asked('Test Strip');
+    const done = drain(apply(s, botAction(s, 0)!));
+    expect(done.instances[bear]!.counters).toEqual({ stun: 1 });
+  });
+
+  it('"a counter" is exactly one: nothing is not offered while there is one', () => {
+    const { s } = asked('Test Nip');
+    expect([...(s.pendingDecision?.options ?? [])].sort()).toEqual(['Remove 1 +1/+1 counter', 'Remove 1 stun counter']);
   });
 });
 

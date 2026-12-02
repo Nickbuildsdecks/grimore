@@ -37066,6 +37066,8 @@ const RELIC_QUESTIONS = 5;
  */
 function removeCountersEffect(clause: string, name: string): ReadEffect | null {
   const said = plain(clause).trim().replace(/\.$/, '');
+  const chosen = removeChosenCounters(said);
+  if (chosen !== null) return chosen;
   // Coalition Relic (D1510): "… Add one mana of any color for each charge counter removed this way", held by `clausesOf`.
   const manaAfter = said.endsWith('\u0018');
   const m = new RegExp(`^remove (a|an|one|two|three|four|five|six|\\d+|all) (?:([+-]\\d+/[+-]\\d+|[a-z]+) )?counters? from (${selfRef(name)}|it|target .+)$`, 'i')
@@ -37125,6 +37127,85 @@ function removeCountersEffect(clause: string, name: string): ReadEffect | null {
   const spec = targetSpecFrom(m[3]!, /\byou control\b/i.test(m[3]!));
   if (spec === null || !pointsAtAPermanent(spec)) return null;
   return { targets: [spec], effect: (c) => foldCardTargets(c, take) };
+}
+
+/**
+ * "Remove up to three counters from target permanent" (D1847, Glissa Sunslayer), "Remove a counter
+ * from target nonland permanent", "Remove two counters from target creature": the kinds are the
+ * controller's choice. One question, whose words are each way to take that many off the target as it
+ * stands (`DecisionSpecOf` is handed the targets), "Remove nothing" among them for "up to". Exactly N
+ * takes as many as there are when fewer are. The engine's own markers are not counters.
+ *
+ * The bot's pick: off an opponent's permanent, everything but the counters that hurt its controller
+ * (-1/-1, stun and the countdowns); off its own, only those.
+ */
+const COUNTERS_THAT_HURT = new Set(['-1/-1', 'stun', 'time', 'fade', 'age', 'doom', 'depletion', 'blight', 'rust', 'decay']);
+function removeChosenCounters(said: string): ReadEffect | null {
+  const m = /^remove (a|one|two|three|four|five|up to (?:one|two|three|four|five)) counters? from (target .+)$/i.exec(said);
+  if (m === null) return null;
+  const word = m[1]!.toLowerCase();
+  const upTo = word.startsWith('up to ');
+  const n = countFrom(upTo ? word.slice(6) : word);
+  if (n === null) return null;
+  const spec = targetSpecFrom(m[2]!, /\byou control\b/i.test(m[2]!));
+  if (spec === null || !pointsAtAPermanent(spec)) return null;
+  const NOTHING = 'Remove nothing';
+  const countersOn = (state: GameState, id: string | undefined): [string, number][] => {
+    const inst = id === undefined ? undefined : state.instances[id];
+    if (inst === undefined || inst.zone !== 'battlefield') return [];
+    return Object.entries(inst.counters).filter(([key, k]) => !MARKERS.has(key) && (k ?? 0) > 0).map(([key, k]) => [key, k ?? 0]);
+  };
+  const words = (taken: readonly [string, number][]): string => (taken.length === 0 ? NOTHING
+    : `Remove ${taken.map(([key, k]) => `${k} ${key} counter${k === 1 ? '' : 's'}`).join(', ')}`);
+  // Every way to take `total` counters off, kind by kind.
+  const ways = (have: readonly [string, number][], total: number): [string, number][][] => {
+    if (total === 0) return [[]];
+    if (have.length === 0) return [];
+    const [[key, k], ...rest] = have as [[string, number], ...[string, number][]];
+    const out: [string, number][][] = [];
+    for (let take = Math.min(k, total); take >= 0; take--) {
+      for (const tail of ways(rest, total - take)) out.push(take === 0 ? tail : [[key, take], ...tail]);
+    }
+    return out;
+  };
+  const optionsOn = (state: GameState, id: string | undefined): [string, number][][] => {
+    const have = countersOn(state, id);
+    const there = have.reduce((sum, [, k]) => sum + k, 0);
+    const most = Math.min(n, there);
+    const least = upTo ? 0 : most;
+    const out: [string, number][][] = [];
+    for (let total = most; total >= least; total--) out.push(...ways(have, total));
+    return out.slice(0, 60);
+  };
+  const targetOf = (at?: EffectContext): string | undefined => at?.targets.find((t) => t.kind === 'card')?.id;
+  return {
+    targets: [spec],
+    decisions: [(state: GameState, _source: string, at?: EffectContext): ChoiceDecisionSpec => {
+      const id = targetOf(at);
+      const options = optionsOn(state, id);
+      const owner = id === undefined ? undefined : state.instances[id]?.zoneSeat;
+      return {
+        who: 'controller',
+        prompt: 'Which counters to remove?',
+        options: options.length === 0 ? [NOTHING] : options.map(words),
+        best: (s, chooser) => {
+          const theirs = owner !== undefined && owner !== chooser;
+          const score = (taken: readonly [string, number][]): number => taken
+            .reduce((sum, [key, k]) => sum + ((COUNTERS_THAT_HURT.has(key) !== theirs) ? k : -k), 0);
+          const sorted = [...optionsOn(s, id)].sort((a, b) => score(b) - score(a));
+          return sorted.length === 0 ? NOTHING : words(sorted[0]!);
+        },
+      };
+    }],
+    effect: (c) => {
+      const id = targetOf(c);
+      const picked = chosenOption(c, 0);
+      if (id === undefined || picked === undefined || picked === NOTHING) return c.state;
+      const taken = optionsOn(c.state, id).find((option) => words(option) === picked);
+      if (taken === undefined) return c.state;
+      return taken.reduce((state, [key, k]) => addCounters(state, id, key, -k), c.state);
+    },
+  };
 }
 
 /**
