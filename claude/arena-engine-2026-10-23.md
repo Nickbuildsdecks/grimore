@@ -65426,3 +65426,47 @@ Compared before and after on the 26 cards that print any of these wordings: 10 g
 - any card put into the hand (1 test).
 
 Coverage: 20,051 of 31,902 cards (+10 over D1811's 20,041), 44,322 of 59,874 lines (+10).
+
+## D1813 — Giver of Runes, Oko's Elk, Eldrazi Displacer, Prismatic Ending
+
+Giver of Runes, Oko, Thief of Crowns, Eldrazi Displacer, Prismatic Ending and Eldrazi Confluence. More
+of the sixth staples list, which stands at 71 of 89.
+- **"… gains protection from colorless or from the color of your choice until end of turn."**
+  - D795's protection reader offers "Colorless" as one more answer (`withColorlessAnswer`).
+  - That answer is protection from the quality `colorless`, new in `protectionApplies`: a source
+    with no colour.
+  - The bot still names a colour.
+- **"Target artifact or creature loses all abilities and becomes a green Elk creature with base power
+  and toughness 3/3."** The Aura's reading (D856), as a one-shot with no end (CR 611.2a).
+  - The target loses every ability and becomes a creature of only the printed type and colour, at
+    the printed base size.
+  - Its other card types go, so an artifact is no longer an artifact.
+- **"Exile another target creature, then return it to the battlefield tapped under its owner's
+  control."** D538's return reads "tapped": put back now, tapped. The later return at the next end
+  step still refuses "tapped".
+- **"Converge — Exile target nonland permanent if its mana value is less than or equal to the number
+  of colors of mana spent to cast this spell."** The colours spent are D917's, counted as the spell
+  resolves; a permanent above the count stays.
+
+Compared before and after on the 55 cards that print any of these wordings: 5 gained, none lost.
+
+**Tests.** 7 engine tests:
+- Giver reads whole, and "Colorless" is offered.
+- "Colorless": a colorless spell can't target the creature, and a red one can.
+- A colour: the red spell can't, and the colorless one can.
+- Oko, Displacer and Ending read whole.
+- Oko's +1 on an artifact: a 3/3 green Elk creature, no longer an artifact, with no mana ability.
+- Displacer: the opponent's creature comes back tapped, under its owner's control.
+- Ending with two colours spent: a mana value 2 permanent is exiled, and a 3 stays.
+
+D543's compile pin held "then return it to the battlefield tapped" (Feign Death's granted ability)
+as refused. It was retired, with a test of the new reading in its place.
+
+**Faults injected by hand,** caught and restored:
+- no colorless quality (1 test);
+- the colorless answer ignored (1 test);
+- still an artifact (1 test);
+- returned untapped (1 test);
+- no converge check (1 test).
+
+Coverage: 20,056 of 31,902 cards (+5 over D1812's 20,051), 44,330 of 59,874 lines (+8).
