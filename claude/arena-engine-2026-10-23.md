@@ -65957,3 +65957,28 @@ gained, none lost.
 - no Plains needed (1 test).
 
 Coverage: 20,107 of 31,902 cards (+4 over D1827's 20,103), 44,441 of 59,874 lines (+8).
+
+## D1829 — "If you control a Swamp, you may sacrifice a creature rather than pay this spell's mana cost"
+
+The black pair beside D1828's white cycle: Dark Triumph and Mind Swords.
+- **D1251's alternative cost, paid by sacrificing a creature** (`altCost.sacrificesCreature`).
+  - It is offered while the caster controls a land of that basic type and a creature.
+  - The creature is the planner's choice (`altSacrificePlan`): the cheapest by mana value, tapped or
+    untapped.
+  - It is sacrificed as the cost is paid, so death triggers see it before the spell resolves.
+
+Compared before and after on the 114 cards that print "rather than pay this spell's mana cost": 2
+gained, none lost.
+
+**Tests.** 3 engine tests:
+- It reads whole.
+- With a Swamp and every land tapped, cast that way it gains its life. The cheaper Bear is
+  sacrificed even though it is tapped, and the Ogre stays.
+- With no Swamp, or with no creature, it is neither offered nor accepted.
+
+**Faults injected by hand,** caught and restored:
+- nothing sacrificed (1 test);
+- the offer not gated on a creature (1 test);
+- the most expensive creature sacrificed (1 test).
+
+Coverage: 20,109 of 31,902 cards (+2 over D1828's 20,107), 44,445 of 59,874 lines (+4).
