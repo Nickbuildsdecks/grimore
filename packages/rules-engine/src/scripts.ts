@@ -8022,6 +8022,16 @@ function deckColourOf(state: GameState, seat: SeatIndex, except?: string): strin
  */
 export type ChoiceAim = 'friendly' | 'hostile' | 'protection';
 
+/** "Colorless" as a first answer beside the colours (D1813, Giver of Runes). The bot still names a colour. */
+function withColorlessAnswer(spec: ChoiceDecisionSpec): ChoiceDecisionSpec {
+  return {
+    ...spec,
+    prompt: 'Choose colorless or a color',
+    options: ['Colorless', ...spec.options],
+    ...(spec.optionsFor === undefined ? {} : { optionsFor: (state, chooser) => ['Colorless', ...spec.optionsFor!(state, chooser)] }),
+  };
+}
+
 /** The question an "As ~ enters, choose a …" card asks, with the bot's answer aimed as `aim` says. */
 export function enterChoiceDecision(
   kind: 'creature-type' | 'color', aim: ChoiceAim, except?: string,
@@ -32247,12 +32257,14 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     un-transformed would be the wrong card entirely. The plural ("return **those cards**", Displace)
     waits on the plural referent, which `referentEffect` cannot supply — see D538's deferral.
   */
-  const restored = /^return target (creature|permanent) to the battlefield under (its owner's|your) control( at the beginning of the next end step)?$/i
+  // And "tapped" (D1813, Eldrazi Displacer): put back now, tapped. Not with the later return.
+  const restored = /^return target (creature|permanent) to the battlefield( tapped)? under (its owner's|your) control( at the beginning of the next end step)?$/i
     .exec(text);
-  if (restored !== null) {
+  if (restored !== null && !(restored[2] !== undefined && restored[4] !== undefined)) {
+    const backTapped = restored[2] !== undefined;
     const spec = targetSpecFrom(`target ${restored[1]!.toLowerCase()}`, true);
     if (spec !== null && pointsAtAPermanent(spec)) {
-      const toOwner = restored[2]!.toLowerCase().startsWith('its');
+      const toOwner = restored[3]!.toLowerCase().startsWith('its');
       /*
         **Later** (D1060): "… at the beginning of the next end step" — Flickerwisp's return, and
         Glimmerpoint Stag's, Argent Sphinx's, Mistmeadow Witch's. The same object the exile clause
@@ -32261,7 +32273,7 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
         Flickerwisp comment explains), so a card that leaves exile in between is not fetched back
         from wherever it went. Whoever's turn it is: "the next end step" is anybody's.
       */
-      if (restored[3] !== undefined) {
+      if (restored[4] !== undefined) {
         return {
           targets: [{ ...spec, blinks: true }],
           returnsTheObject: true,
@@ -32290,9 +32302,9 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
           const id = firstCardTarget(c);
           if (id === null) return c.state;
           const inst = c.state.instances[id];
-          return inst === undefined
-            ? c.state
-            : putOntoBattlefield(c.state, id, toOwner ? inst.owner : c.controller);
+          if (inst === undefined) return c.state;
+          const back = putOntoBattlefield(c.state, id, toOwner ? inst.owner : c.controller);
+          return backTapped && back.instances[id]?.zone === 'battlefield' ? tap(back, id) : back;
         },
       };
     }
@@ -34494,6 +34506,54 @@ function readEffectCore(
       };
     }
   }
+  /*
+    Oko, Thief of Crowns's +1 (D1813): "Target artifact or creature loses all abilities and becomes a
+    green Elk creature with base power and toughness 3/3." The Aura's reading (D856) as a one-shot with
+    no end (CR 611.2a): every ability gone, only a creature of the printed type and colour, with the
+    printed base size. Its other card types go, so an artifact is no longer an artifact.
+  */
+  const remakes = /^([Tt]arget .+?) loses all abilities and becomes an? ((?:(?:white|blue|black|red|green|colorless)(?:,? and | ))*)((?:[A-Z][A-Za-z'-]* )*[A-Z][A-Za-z'-]*) creature with base power and toughness (\d+)\/(\d+)$/.exec(clause.trim().replace(/\.$/, ''));
+  if (remakes !== null && remakes[3]!.split(' ').every((word) => isCreatureType(word))) {
+    const spec = targetSpecFrom(remakes[1]!.charAt(0).toLowerCase() + remakes[1]!.slice(1), false);
+    if (spec !== null && pointsAtAPermanent(spec)) {
+      const words = (remakes[2] ?? '').toLowerCase().split(/,? and | /).filter((w) => w !== '');
+      const colours = words.filter((w) => w !== 'colorless').map((w) => COLOUR_WORDS[w]!);
+      return {
+        targets: [spec],
+        effect: (c) => {
+          const id = firstCardTarget(c);
+          if (id === null || c.state.instances[id]?.zone !== 'battlefield') return c.state;
+          return pump(c.state, [id], c.source, c.controller, {
+            losesAllAbilities: true, addTypes: ['Creature'], removeTypes: ['Artifact', 'Enchantment', 'Land', 'Planeswalker', 'Battle'],
+            setCreatureTypes: remakes[3]!.split(' '), ...(words.length === 0 ? {} : { setColors: colours }),
+            setPower: Number(remakes[4]), setToughness: Number(remakes[5]), duration: 'permanent',
+          });
+        },
+      };
+    }
+  }
+  /*
+    Prismatic Ending (D1813): "Converge — Exile target nonland permanent if its mana value is less
+    than or equal to the number of colors of mana spent to cast this spell." The colours spent are
+    D917's (`coloursSpent`), counted as it resolves; a copy spent none. The target's mana value is
+    read as it is then, and a permanent above it stays.
+  */
+  const convergeExile = /^(?:converge\s*[—-]\s*)?exile (target .+?) if its mana value is less than or equal to the number of colors of mana spent to cast this spell$/i.exec(clause.trim().replace(/\.$/, ''));
+  if (convergeExile !== null) {
+    const spec = targetSpecFrom(convergeExile[1]!, false);
+    if (spec !== null && pointsAtAPermanent(spec)) {
+      return {
+        targets: [spec],
+        effect: (c) => {
+          const id = firstCardTarget(c);
+          const inst = id === null ? undefined : c.state.instances[id];
+          if (inst === undefined || inst.zone !== 'battlefield') return c.state;
+          const value = inst.faceDown ? 0 : c.state.cardDefs[inst.defKey]?.cmc ?? 0;
+          return value <= (c.resolving?.coloursSpent ?? 0) ? exileCard(c.state, inst.id) : c.state;
+        },
+      };
+    }
+  }
   // Teferi, Time Raveler (D1812): see `ContinuousEffect.sorceriesAsFlash`.
   if (/^until your next turn, you may cast sorcery spells as though they had flash$/i.test(clause.trim().replace(/\.$/, ''))) {
     return { effect: (c) => grantSorceriesAsFlash(c.state, c.source, c.controller) };
@@ -35714,19 +35774,26 @@ function readEffectCore(
     chosen as it resolves, after the target; the bot names the colour it most has to fear, as an
     "As ~ enters, choose a color" protection card does (`enterChoiceDecision`).
   */
-  const shielded = new RegExp(`^(.+?) gains protection from the color of your choice until end of turn$`, 'i').exec(clause.trim());
+  /*
+    And Giver of Runes's "… gains protection from colorless or from the color of your choice until
+    end of turn" (D1813): "Colorless" is one more answer, the protection quality `colorless`.
+  */
+  const shielded = new RegExp(`^(.+?) gains protection from (colorless or from )?the color of your choice until end of turn$`, 'i').exec(clause.trim());
   if (shielded !== null) {
     const subject = shielded[1]!;
+    const colorless = shielded[2] !== undefined;
     const self = new RegExp(`^${selfRef(name)}$`, 'i').test(subject);
     const spec = self ? null : targetSpecFrom(subject, false);
     if (self || (spec !== null && pointsAtAPermanent(spec))) {
       return {
         ...(spec === null ? {} : { targets: [{ ...spec, friendly: true }] }),
-        decisions: [enterChoiceDecision('color', 'hostile')],
+        decisions: [colorless ? withColorlessAnswer(enterChoiceDecision('color', 'hostile')) : enterChoiceDecision('color', 'hostile')],
         effect: (c) => {
           const id = self ? c.source : firstCardTarget(c);
+          if (id === null || c.state.instances[id]?.zone !== 'battlefield') return c.state;
+          if (colorless && chosenOption(c) === 'Colorless') return pump(c.state, [id], c.source, c.controller, { protectionQualities: ['colorless'] });
           const colour = COLOUR_WORDS[(chosenOption(c) ?? '').toLowerCase()];
-          if (id === null || colour === undefined || c.state.instances[id]?.zone !== 'battlefield') return c.state;
+          if (colour === undefined) return c.state;
           return pump(c.state, [id], c.source, c.controller, { protectionFrom: [colour] });
         },
       };

@@ -4969,6 +4969,8 @@ export function protectionApplies(
       if (quality === 'everything') return true;
       if (quality === 'multicolored') return from.colors.length > 1;
       if (quality === 'monocolored') return from.colors.length === 1;
+      // Giver of Runes (D1813): protection from colorless, from a source with no colour.
+      if (quality === 'colorless') return from.colors.length === 0;
       if (quality === 'colored-spell') return (inst.zone === 'stack' || source === spellBeingCast) && from.colors.length > 0;
       if (quality.startsWith('type:')) return hasType(from.typeLine, quality.slice(5));
       if (quality.startsWith('subtype:')) return hasSubtype(from.typeLine, quality.slice(8));

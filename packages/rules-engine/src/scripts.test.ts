@@ -71944,6 +71944,98 @@ describe('popular staples: life cycling, the Teferis, Mishra\'s Bauble, Goblin G
   });
 });
 
+describe('Giver of Runes: protection from colorless, or from a colour (D1813)', () => {
+  const ROWS = [
+    { name: 'Test Giver', type_line: 'Creature — Kor Cleric', oracle_text: '{T}: Another target creature you control gains protection from colorless or from the color of your choice until end of turn.', mana_cost: '{W}', cmc: 1, colors: ['W'], layout: 'normal', power: '1', toughness: '2' },
+    { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2' },
+    { name: 'Test Shard', type_line: 'Instant', oracle_text: 'Test Shard deals 2 damage to target creature.', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal' },
+    { name: 'Test Bolt', type_line: 'Instant', oracle_text: 'Test Bolt deals 2 damage to target creature.', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal' },
+  ];
+  const deck = customDeck({ id: 'd1813', name: 'Giver', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Plains', count: 44 }], data: ROWS as never[] });
+  /** My Giver protects my Bear, with the answer given; the opponent holds both spells. */
+  const given = (answer: string) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1813', 1: 'd1813' }, deckSpecs: { d1813: deck.deck }, battlefield: { 0: ['Test Giver', 'Test Bear'] },
+      hands: { 1: ['Test Shard', 'Test Bolt'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Giver'), abilityIndex: 0, targets: [{ kind: 'card', id: bear }] } as Action));
+    for (let i = 0; i < 6 && s.pendingDecision === null; i++) s = passBoth(s);
+    expect(s.pendingDecision?.options).toContain('Colorless');
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [], option: answer } as Action), 20);
+    return { s: { ...s, priority: 1 as SeatIndex }, bear };
+  };
+  const aim = (s: GameState, spell: string, bear: string): Action => ({ type: 'auto:cast', by: 1, card: find(s, 1, 'hand', spell), targets: [{ kind: 'card', id: bear }] } as Action);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('"Colorless": a colorless spell can\'t target the creature, and a red one can', () => {
+    const { s, bear } = given('Colorless');
+    expect(refusal(s, aim(s, 'Test Shard', bear))).not.toBeNull();
+    expect(refusal(s, aim(s, 'Test Bolt', bear))).toBeNull();
+  });
+
+  it('a colour: the red spell can\'t, and the colorless one can', () => {
+    const { s, bear } = given('red');
+    expect(refusal(s, aim(s, 'Test Bolt', bear))).not.toBeNull();
+    expect(refusal(s, aim(s, 'Test Shard', bear))).toBeNull();
+  });
+});
+
+describe('Oko\'s Elk, Eldrazi Displacer\'s tapped blink, Prismatic Ending (D1813)', () => {
+  const ROWS = [
+    { name: 'Test Oko', type_line: 'Legendary Planeswalker — Oko', oracle_text: '+1: Target artifact or creature loses all abilities and becomes a green Elk creature with base power and toughness 3/3.', mana_cost: '{2}{G}{U}', cmc: 4, colors: ['G', 'U'], layout: 'normal', loyalty: '4' },
+    { name: 'Test Rock', type_line: 'Artifact', oracle_text: '{T}: Add {C}.', mana_cost: '{2}', cmc: 2, colors: [], layout: 'normal' },
+    { name: 'Test Displacer', type_line: 'Creature — Eldrazi', oracle_text: 'Devoid\n{2}{C}: Exile another target creature, then return it to the battlefield tapped under its owner\'s control.', mana_cost: '{2}{W}', cmc: 3, colors: [], layout: 'normal', power: '3', toughness: '3' },
+    { name: 'Test Ending', type_line: 'Sorcery', oracle_text: 'Converge — Exile target nonland permanent if its mana value is less than or equal to the number of colors of mana spent to cast this spell.', mana_cost: '{X}{W}', cmc: 1, colors: ['W'], layout: 'normal' },
+    { name: 'Test Two', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{1}{G}', cmc: 2, colors: ['G'], layout: 'normal', power: '2', toughness: '2' },
+    { name: 'Test Three', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{2}{G}', cmc: 3, colors: ['G'], layout: 'normal', power: '3', toughness: '3' },
+  ];
+  const deck = customDeck({ id: 'd1813b', name: 'Elk', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Plains', count: 24 }, { name: 'Island', count: 24 }], data: ROWS as never[] });
+  const table = (mine: string[], theirs: string[], hand: string[] = []) => advanceTo(arena({
+    decks: { 0: 'd1813b', 1: 'd1813b' }, deckSpecs: { d1813b: deck.deck }, battlefield: { 0: mine, 1: theirs }, hands: { 0: hand }, turn: 3, firstSeat: 0,
+  } as never), 'precombat-main');
+
+  it('reads them whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const row of [ROWS[0], ROWS[2], ROWS[3]]) expect(compileCard(row as never), row!.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Oko\'s +1: the artifact is a 3/3 green Elk creature, no longer an artifact, with no abilities', () => {
+    let s = table(['Test Oko'], ['Test Rock']);
+    const rock = find(s, 1, 'battlefield', 'Test Rock');
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Oko'), abilityIndex: 0, targets: [{ kind: 'card', id: rock }] } as Action)), 20);
+    const ch = characteristicsOf(s, s.instances[rock]!);
+    expect(ch.isCreature).toBe(true);
+    expect([ch.power, ch.toughness]).toEqual([3, 3]);
+    expect(ch.colors).toEqual(['G']);
+    expect(ch.typeLine.types.map((t) => t.toLowerCase())).not.toContain('artifact');
+    expect(ch.typeLine.subtypes).toEqual(['Elk']);
+    expect(manaSources(s, 1).some((m) => m.key === rock)).toBe(false);
+  });
+
+  it('Eldrazi Displacer: the creature comes back tapped, under its owner\'s control', () => {
+    let s = table(['Test Displacer', 'Test Rock', 'Plains', 'Plains'], ['Test Two']);
+    const bear = find(s, 1, 'battlefield', 'Test Two');
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Displacer'), abilityIndex: 0, targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    expect(s.instances[bear]!.zone).toBe('battlefield');
+    expect(s.instances[bear]!.zoneSeat).toBe(1);
+    expect(s.instances[bear]!.tapped).toBe(true);
+  });
+
+  it('Prismatic Ending with two colours spent: a mana value 2 permanent goes, a 3 stays', () => {
+    for (const [name, goes] of [['Test Two', true], ['Test Three', false]] as const) {
+      let s = table(['Plains', 'Island'], [name], ['Test Ending']);
+      const target = find(s, 1, 'battlefield', name);
+      s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Ending'), x: 1, targets: [{ kind: 'card', id: target }] } as Action)), 20);
+      expect(s.instances[target]!.zone, name).toBe(goes ? 'exile' : 'battlefield');
+    }
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

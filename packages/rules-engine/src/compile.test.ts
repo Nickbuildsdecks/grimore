@@ -16824,9 +16824,7 @@ describe("the blink's second half, read as a clause (D543)", () => {
     ['a counter on the way back (Long Road Home)',
       'Exile target creature. At the beginning of the next end step, return that card to the '
       + "battlefield under its owner's control with a +1/+1 counter on it."],
-    ['tapped (Feign Death\'s granted ability)',
-      "Exile target creature you control, then return it to the battlefield tapped under its owner's"
-      + ' control.'],
+    // 'tapped' (Feign Death's granted ability) reads since D1813 (Eldrazi Displacer); see below.
     ['transformed (Aclazotz\'s wording)',
       'Exile target creature you control, then return it to the battlefield tapped and transformed '
       + "under its owner's control."],
@@ -16846,6 +16844,13 @@ describe("the blink's second half, read as a clause (D543)", () => {
     const read = row('Probe Rite', 'Instant', text as string);
     expect(read.ok).toBe(true);
     if (read.ok) expect(read.unread.length).toBeGreaterThan(0);
+  });
+
+  // Retargeted by D1813: "tapped" was pinned refused above. It reads now, put back at once and tapped.
+  it('reads tapped on the way back (D1813)', () => {
+    const read = row('Probe Rite', 'Instant', "Exile target creature you control, then return it to the battlefield tapped under its owner's control.");
+    expect(read.ok).toBe(true);
+    if (read.ok) expect(read.unread).toEqual([]);
   });
 });
 
