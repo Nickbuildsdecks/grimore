@@ -82762,3 +82762,39 @@ of spells or abilities": 1 gained (Ground Seal), none lost.
 - the Anvil ignored (1 test).
 
 Coverage: 20,016 of 31,902 cards (+1 over D1808's 20,015), 44,281 of 59,874 lines (+8).
+
+## D1810 — Obstinate Baloth: discarded by an opponent, onto the battlefield instead
+
+Obstinate Baloth, Wilt-Leaf Liege, Loxodon Smiter, Nullhide Ferox and Dodecapod.
+- **"If a spell or ability an opponent controls causes you to discard ~, put it onto the battlefield
+  [with two +1/+1 counters on it] instead of putting it into your graveyard."**
+  (`CardScript.opponentDiscardToBattlefield`.)
+  - It is a replacement on the discard, asked where madness is (`replaceZoneChange`).
+  - The card enters under its owner's control, with any counters printed.
+- **Who caused a discard** is now recorded (`GameState.discardCauses`). `relocate` notes it beside
+  each card going from a hand to a graveyard. The cause is the controller of the spell or ability
+  resolving at that moment: `countersBy`, which every resolution already sets (D1300).
+  - A discard with no resolution behind it (a cost, the cleanup step) has no cause, and the card
+    goes to the graveyard.
+  - The record is drained with `discarded`.
+- Not read: the "When a spell or ability an opponent controls causes you to discard ~" triggers
+  (Guerrilla Tactics, Metrognome, Quagnoth and others), which need a trigger event of their own.
+
+The deck-coverage test lists `script opponentDiscardToBattlefield` among the fields no pool deck
+plays.
+
+Compared before and after on the 61 cards that print "discard" and "instead": 5 gained, none lost.
+
+**Tests.** 4 engine tests:
+- Both wordings read whole.
+- An opponent's "target player discards two cards": the Baloth enters under its owner's control,
+  and the other card is discarded.
+- With two +1/+1 counters where the card says so.
+- Its owner's own discard puts it into the graveyard.
+
+**Faults injected by hand,** caught and restored:
+- the cause not recorded (2 tests);
+- the owner's own discard replaced too (1 test);
+- no counters (1 test).
+
+Coverage: 20,021 of 31,902 cards (+5 over D1809's 20,016), 44,286 of 59,874 lines (+5).
