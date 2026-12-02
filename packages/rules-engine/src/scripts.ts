@@ -20787,6 +20787,31 @@ export function attachmentScriptFor(
           },
         };
       }
+      /*
+        "Whenever a 1/1 creature you control enters, you may return Sword of the Meek from your
+        graveyard to the battlefield, then attach it to that creature" (D1850): the graveyard return
+        the trigger reader already reads, and the Equipment attached to the creature the event was
+        about, if both are on the battlefield and the creature is still its controller's.
+      */
+      const meek = new RegExp(`^(Whenever .+?), you may return (?:${selfName}|this Equipment) from your graveyard to the battlefield, then attach it to that creature$`, 'i').exec(flat);
+      if (meek !== null) {
+        const base = triggerFromLine(`${meek[1]!}, you may return ${def.name} from your graveyard to the battlefield.`, def.name);
+        const one = base?.triggers?.length === 1 && Object.keys(base).length === 1 ? base.triggers[0]! : null;
+        if (one === null) continue;
+        return {
+          line,
+          trigger: {
+            ...one,
+            description: flat,
+            effect: (c: EffectContext) => {
+              const back = one.effect(c);
+              if (back.instances[c.source]?.zone !== 'battlefield' || c.subject === undefined
+                || back.instances[c.subject]?.zone !== 'battlefield') return back;
+              return equipTo(back, c.source, c.subject, c.controller, equipBonus);
+            },
+          },
+        };
+      }
       const attached = attachTarget.exec(flat);
       const after = attached === null ? null : followUp(attached[3]);
       // "… to target Pirate you control" (D1665): Pirate's Cutlass, Dwarven Mattock. A creature type,
@@ -21973,7 +21998,15 @@ function boardTrigger(matched: RegExpExecArray): readonly BoardEvent[] | null {
   const groups = matched.groups ?? {};
   const who = BOARD_WHO[(groups.who ?? '').toLowerCase() as keyof typeof BOARD_WHO];
   const dies = /dies$/i.test(groups.event ?? '');
-  const filter = boardFilter(groups.filter ?? '');
+  const stated = boardFilter(groups.filter ?? '');
+  // "A 1/1 creature" (D1850): exactly that power and toughness, as the event carries them.
+  const size = groups.size === undefined ? null : /^(\d+)\/(\d+)/.exec(groups.size);
+  if (size !== null && stated !== null && Object.keys(stated).some((key) => /^(?:power|toughness)/.test(key))) return null;
+  const filter = stated === null ? null : size === null ? stated : {
+    ...stated,
+    powerAtLeast: Number(size[1]), powerAtMost: Number(size[1]),
+    toughnessAtLeast: Number(size[2]), toughnessAtMost: Number(size[2]),
+  };
   if (who === undefined || filter === null) return null;
   /*
     "a **nontoken** creature you control dies / enters" (D484) — a filter on the subject rather than
@@ -23007,7 +23040,8 @@ const TRIGGER_SHAPES: readonly ({
       // `nontoken` is part of the subject rather than of the filter (D484), so the group takes it
       // as an optional first word and `boardTrigger` lifts it off.
       // And "a nonartifact permanent" (D1538), the type it must not have before the noun.
-      `^When(?:ever)? (?<who>a|an|another) (?<what>(?:nontoken )?(?:non(?:artifact|creature|land|enchantment) permanent|[a-z]+)) you control(?<filter>[^,]*)`
+      // And a size (D1850, Sword of the Meek): "a 1/1 creature you control".
+      `^When(?:ever)? (?<who>a|an|another) (?<size>\\d+/\\d+ )?(?<what>(?:nontoken )?(?:non(?:artifact|creature|land|enchantment) permanent|[a-z]+)) you control(?<filter>[^,]*)`
       + ` (?<event>${ENTERS}|dies), (?<clause>.+)$`,
       'i',
     ),
@@ -23288,6 +23322,21 @@ const TRIGGER_SHAPES: readonly ({
   {
     prologue: () => /^Whenever you cast your first spell each turn, (.+)$/i,
     on: [{ kind: 'spell-cast', by: 'you', onNth: 1 }],
+  },
+  // And the third (D1851): Twinferno-era "Whenever you cast your third spell each turn".
+  {
+    prologue: () => /^Whenever you cast your third spell each turn, (.+)$/i,
+    on: [{ kind: 'spell-cast', by: 'you', onNth: 3 }],
+  },
+  // Your own first creature / noncreature spell (D1851), counted among your spells of that kind, as
+  // Esper Sentinel's opponent's is (D678): Kalamax's neighbours, Monastery Mentor-era payoffs.
+  {
+    prologue: () => /^Whenever you cast your (?<n>first|second) (?<k>noncreature|creature) spell each turn, (?<clause>.+)$/i,
+    from: (matched) => [{
+      kind: 'spell-cast' as const, by: 'you' as const,
+      spell: (matched.groups?.k ?? '').toLowerCase() === 'creature' ? 'creature' as const : 'noncreature' as const,
+      onNth: /first/i.test(matched.groups?.n ?? '') ? 1 : 2, nthOfKind: true as const,
+    }],
   },
   /*
     A player dealt damage by any source, a spell's included (D1115): see `player-damaged`.

@@ -73612,6 +73612,89 @@ describe('"Remove a +1/+1 counter from a creature you control" as a cost (D1849)
   });
 });
 
+describe('Sword of the Meek: "Whenever a 1/1 creature you control enters, you may return ~ … then attach it to that creature" (D1850)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const SWORD = row('Test Sword', 'Artifact — Equipment', 'Equipped creature gets +1/+2.\nEquip {2}\nWhenever a 1/1 creature you control enters, you may return Test Sword from your graveyard to the battlefield, then attach it to that creature.');
+  const SQUIRE = row('Test Squire', 'Creature — Human Soldier', '', { colors: ['W'], power: '1', toughness: '1' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const WALL = row('Test Wall', 'Creature — Wall', '', { colors: ['W'], power: '1', toughness: '2' });
+  const GOBLIN = row('Test Goblin', 'Creature — Goblin', '', { colors: ['R'], power: '2', toughness: '1' });
+  const ROWS = [SWORD, SQUIRE, BEAR, WALL, GOBLIN];
+  const deck = customDeck({ id: 'd1850', name: 'Meek', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Plains', count: 54 }], data: ROWS as never[] });
+  const cast = (creature: string): { s: GameState; sword: string } => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1850', 1: 'd1850' }, deckSpecs: { d1850: deck.deck }, hands: { 0: [creature] },
+      battlefield: { 0: [], 1: [] }, graveyard: { 0: ['Test Sword'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const sword = find(s, 0, 'graveyard', 'Test Sword');
+    s = drain(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', creature) } as Action), 40);
+    for (let i = 0; i < 4 && s.pendingDecision !== null; i++) {
+      s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [], option: s.pendingDecision.options?.[0] } as Action), 40);
+    }
+    return { s, sword };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(SWORD as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a 1/1 enters: the Sword comes back attached to it, and it is a 2/3', () => {
+    const { s, sword } = cast('Test Squire');
+    const squire = find(s, 0, 'battlefield', 'Test Squire');
+    expect(s.instances[sword]!.zone).toBe('battlefield');
+    expect(s.instances[sword]!.attachedTo).toBe(squire);
+    const ch = characteristicsOf(s, s.instances[squire]!);
+    expect([ch.power, ch.toughness]).toEqual([2, 3]);
+  });
+
+  it('a 2/2, a 1/2 or a 2/1 enters: nothing happens', () => {
+    for (const creature of ['Test Bear', 'Test Wall', 'Test Goblin']) {
+      const { s, sword } = cast(creature);
+      expect(s.instances[sword]!.zone, creature).toBe('graveyard');
+    }
+  });
+});
+
+describe('"Whenever you cast your first noncreature spell each turn", "… your third spell each turn" (D1851)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const MONK = row('Test Monk', 'Creature — Human Monk', 'Whenever you cast your first noncreature spell each turn, you gain 3 life.', { colors: ['W'], power: '1', toughness: '1' });
+  const SAGE = row('Test Sage', 'Creature — Human Wizard', 'Whenever you cast your third spell each turn, you gain 10 life.', { colors: ['U'], power: '1', toughness: '1' });
+  const SPARK = row('Test Spark', 'Instant', 'Test Spark deals 1 damage to target player.', { colors: ['R'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [MONK, SAGE, SPARK, BEAR];
+  const deck = customDeck({ id: 'd1851', name: 'Monk', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 48 }], data: ROWS as never[] });
+  // Casts in order, returning seat 0's life after each.
+  const lives = (watcher: string, order: readonly string[]): number[] => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1851', 1: 'd1851' }, deckSpecs: { d1851: deck.deck }, hands: { 0: [...order] },
+      battlefield: { 0: [watcher], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const out: number[] = [];
+    for (const name of order) {
+      const card = ids(s, 0, 'hand').find((id) => nameOf(s, id) === name)!;
+      s = drain(apply(s, { type: 'auto:cast', by: 0, card, ...(name === 'Test Spark' ? { targets: [{ kind: 'player', seat: 1 }] } : {}) } as Action), 40);
+      out.push(s.seats[0]!.life);
+    }
+    return out;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [MONK, SAGE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a creature first does not use it up; the first noncreature gains 3, the second nothing', () => {
+    const [a, b, c] = lives('Test Monk', ['Test Bear', 'Test Spark', 'Test Spark']);
+    expect([b! - a!, c! - b!]).toEqual([3, 0]);
+  });
+
+  it('the third spell of the turn gains 10, the first two nothing', () => {
+    const [a, b, c] = lives('Test Sage', ['Test Bear', 'Test Spark', 'Test Spark']);
+    expect([a, b, c! - b!]).toEqual([20, 20, 10]);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

@@ -8282,23 +8282,14 @@ describe('the cast ordinal, read off the prologue', () => {
     expect(triggers[0]!.on).toEqual(on);
   });
 
-  it('leaves the third spell unread, which is 2 lines and 0 finished cards', () => {
+  it('reads the third spell since D1851, when the measure was re-run', () => {
     /*
-      Measured before the rows were written, the way D434 onward measures: of the legal lines naming
-      a cast ordinal, 47 say second (17 cards finished), 3 say first (1), and 2 say third (**0**).
-      A row for the third would read a prologue onto two cards whose bodies are still unread, which
-      changes nothing at all (D362) while adding a branch no test can discriminate (D425).
-
-      `TriggerDef.onNth` already takes any number, so the field is general and the reader is not.
-      This row fails if someone adds the row anyway, at which point the measure should be re-run
-      rather than the test deleted.
+      This row held the third spell unread because, measured then, its 2 legal lines finished no
+      card (D362, D425). Re-run at D1851, 3 legal lines print it and Captain Ripley Vance finishes on
+      it, so the row was written and this pin became the test of it.
     */
     const read = creature('Whenever you cast your third spell each turn, you gain 2 life.');
-    expect(read.ok).toBe(true);
-    if (!read.ok) return;
-    expect(read.unread.map((u) => u.line)).toEqual([
-      'Whenever you cast your third spell each turn, you gain 2 life.',
-    ]);
+    expect(read).toMatchObject({ ok: true, unread: [] });
   });
 });
 
