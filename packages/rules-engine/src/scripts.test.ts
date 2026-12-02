@@ -73747,6 +73747,32 @@ describe('"Create a 1/1 … token with vigilance that\'s attacking" (D1852), "Dr
   });
 });
 
+describe('Adeline: "for each opponent, create a 1/1 … token that\'s tapped and attacking that player" (D1854)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const CATHAR = row('Test Cathar', 'Legendary Creature — Human Knight', "Vigilance\nWhenever you attack, for each opponent, create a 1/1 white Human creature token that's tapped and attacking that player or a planeswalker they control.", { colors: ['W'], power: '2', toughness: '4' });
+  const ROWS = [CATHAR];
+  const deck = customDeck({ id: 'd1854', name: 'Cathar', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Plains', count: 58 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(CATHAR as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('at a four-player table, one token attacks each of the three opponents', () => {
+    let s = advanceTo(arena({
+      format: 'pod', seats: 4, firstSeat: 0, turn: 3,
+      decks: { 0: 'd1854', 1: 'd1854', 2: 'd1854', 3: 'd1854' }, deckSpecs: { d1854: deck.deck },
+      battlefield: { 0: ['Test Cathar'] },
+    } as never), 'declare-attackers');
+    const cathar = find(s, 0, 'battlefield', 'Test Cathar');
+    s = drain(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: cathar, defender: 1 }] } as Action), 40);
+    const tokens = ids(s, 0, 'battlefield').filter((id) => s.instances[id]!.isToken === true);
+    expect(tokens).toHaveLength(3);
+    expect(tokens.every((id) => s.instances[id]!.tapped)).toBe(true);
+    expect(tokens.map((id) => s.combat.attacks.find((a) => a.attacker === id)?.defender).sort()).toEqual([1, 2, 3]);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

@@ -26101,6 +26101,46 @@ function attackingTokenEffect(clause: string, name: string): ReadEffect | null {
     joins the combat as a blocker of the creature the event was about (CR 509.1, never declared), if
     that creature is still attacking. It was not declared, so no "blocks" trigger sees it.
   */
+  /*
+    "For each opponent, create a 1/1 white Human creature token that's tapped and attacking that player
+    or a planeswalker they control" (D1854, Adeline): one token for each opponent still in the game,
+    each attacking that opponent (the player; a planeswalker of theirs is the attacker's other
+    choice, and the player is the one this takes).
+  */
+  // The "for each opponent" may stand in front, or (rewritten upstream) at the end.
+  const perOpponent = theirs === null && whereX === null
+    ? (/^for each opponent, (create (?:an?|one) .+? token(?: with [^,]+?)?) that's tapped and attacking that player(?: or a planeswalker they control)?$/i.exec(flat)
+      ?? /^(create (?:an?|one) .+? token(?: with [^,]+?)?) that's tapped and attacking that player(?: or a planeswalker they control)? for each opponent$/i.exec(flat))
+    : null;
+  if (perOpponent !== null) {
+    const made = tokenEffect(perOpponent[1]!, name);
+    if (made === null || made.targets !== undefined || made.decisions !== undefined) return null;
+    const each = (fn: EffectFn): EffectFn => (c) => {
+      let next = c.state;
+      for (const defender of opponentsOf(c.state, c.controller)) {
+        const had = new Set(Object.keys(next.instances));
+        next = fn({ ...c, state: next });
+        for (const id of Object.keys(next.instances)) {
+          const inst = next.instances[id];
+          if (had.has(id) || inst === undefined || inst.zone !== 'battlefield' || inst.isToken !== true) continue;
+          next = withInstance(next, id, { tapped: true });
+          if (!characteristicsOf(next, next.instances[id]!).isCreature) continue;
+          next = {
+            ...next,
+            combat: {
+              ...next.combat,
+              attacks: [...next.combat.attacks, {
+                attacker: id, defender, blockers: [],
+                ...(next.instances[id]!.objectSeq === undefined ? {} : { attackerSeq: next.instances[id]!.objectSeq }),
+              }],
+            },
+          };
+        }
+      }
+      return next;
+    };
+    return { ...made, effect: each(made.effect), ...(made.immediate === undefined ? {} : { immediate: each(made.immediate) }) };
+  }
   const blocking = theirs === null && whereX === null
     ? /^(create (?:an?|one) .+? token(?: with [^,]+?)?) that's blocking that creature$/i.exec(flat) : null;
   if (blocking !== null) {
