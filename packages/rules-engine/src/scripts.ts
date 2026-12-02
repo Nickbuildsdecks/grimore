@@ -16014,6 +16014,30 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
     }
   }
   /*
+    "Shuffle the cards from your hand into your library, then draw that many cards" (D1831, the
+    Whirlpool trio), "Each player shuffles the cards from their hand into their library, then draws
+    that many cards" (Winds of Change, Molten Psyche). Each player counts their own hand as it goes,
+    shuffles it in, and draws that many, in seat order as D1215's draws are.
+  */
+  const handCycled = /^(each player shuffles|shuffle) the cards from (?:their|your) hand into (?:their|your) library, then draws? that many cards$/i.exec(text);
+  if (handCycled !== null) {
+    const everyone = /^each player/i.test(handCycled[1]!);
+    return {
+      effect: (c) => {
+        const seats = everyone ? c.state.seats.filter((seat) => !seat.eliminated).map((seat) => seat.index) : [c.controller];
+        const counts = new Map<SeatIndex, number>();
+        let next = c.state;
+        for (const seat of seats) {
+          const hand = listAt(next, zoneKey(seat, 'hand'));
+          counts.set(seat, hand.length);
+          next = shuffleLibrary(hand.reduce((state, id) => putOnBottomOfLibrary(state, id), next), seat);
+        }
+        for (const seat of seats) next = draw(next, seat, counts.get(seat) ?? 0);
+        return next;
+      },
+    };
+  }
+  /*
     "Up to one target player puts all the cards from their graveyard on the bottom of their library
     in a random order" (D1414, Endurance): the graveyard goes under the library as one random pile
     (`bottomPile`), with no shuffle of the library above it. "Up to one" is an optional target, so
@@ -37351,6 +37375,8 @@ function clausesOf(line: string): readonly string[] {
     .replace(/(each player discards their hand),\s+then draws/gi, '$1\u0003')
     // And the Timetwister sentence (D1215): "… shuffles their hand and graveyard into their library, then draws seven cards".
     .replace(/(shuffles? (?:their|your) (?:hand and )?graveyard into (?:their|your) library),\s+then draws?/gi, (_m, head: string) => `${head}\u0003`)
+    // And the Whirlpool sentence (D1831): "… shuffle the cards from your hand into your library, then draw that many cards".
+    .replace(/(shuffles? the cards from (?:their|your) hand into (?:their|your) library),\s+then draws?(?= that many cards)/gi, (_m, head: string) => `${head}\u0003`)
     // Living Death (D677): three steps, one sentence, every "they" the same seat.
     .replace(/(each player exiles all creature cards from their graveyard),\s+then (sacrifices all creatures they control),\s+then (puts all cards they exiled this way onto the battlefield)/gi, '$1\u0006$2\u0006$3')
     // And Gray Merchant's second sentence (D656), which is about the first one's result.

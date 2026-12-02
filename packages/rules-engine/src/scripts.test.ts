@@ -72828,6 +72828,49 @@ describe('"You may exert ~ as it attacks", "Whenever you exert a creature" (D183
   });
 });
 
+describe('"Shuffle the cards from your hand into your library, then draw that many cards" (D1831)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const RIDER = row('Test Rider', 'Creature — Elemental', 'When Test Rider enters, shuffle the cards from your hand into your library, then draw that many cards.', { colors: ['U'], power: '1', toughness: '1' });
+  const WINDS = row('Test Winds', 'Sorcery', 'Each player shuffles the cards from their hand into their library, then draws that many cards.', { colors: ['R'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [RIDER, WINDS, BEAR];
+  const deck = customDeck({ id: 'd1831', name: 'Winds', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 48 }], data: ROWS as never[] });
+  const table = (mine: readonly string[], theirs: readonly string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1831', 1: 'd1831' }, deckSpecs: { d1831: deck.deck }, hands: { 0: [...mine], 1: [...theirs] },
+    battlefield: { 0: [], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+
+  it('reads whole', () => {
+    for (const r of [RIDER, WINDS]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Rider: the other two cards go into the library and two are drawn; the opponent is untouched', () => {
+    const s0 = table(['Test Rider', 'Test Bear', 'Test Bear'], ['Test Bear']);
+    // The rest of the hand once the Rider is cast: the two Bears and whatever the draw step drew.
+    const rest = ids(s0, 0, 'hand').length - 1;
+    const libraryBefore = ids(s0, 0, 'library').length;
+    const theirs = ids(s0, 1, 'hand').length;
+    const s = drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Rider') } as Action)), 20);
+    expect(ids(s, 0, 'hand')).toHaveLength(rest);
+    expect(ids(s, 0, 'library')).toHaveLength(libraryBefore);
+    expect(ids(s, 1, 'hand')).toHaveLength(theirs);
+  });
+
+  it('Winds: each player draws as many as they shuffled in', () => {
+    const s0 = table(['Test Winds', 'Test Bear', 'Test Bear', 'Test Bear'], ['Test Bear']);
+    const mine = ids(s0, 0, 'hand').length - 1;
+    const theirs = ids(s0, 1, 'hand').length;
+    const theirLibrary = ids(s0, 1, 'library').length;
+    const theirCard = find(s0, 1, 'hand', 'Test Bear');
+    const s = drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Winds') } as Action)), 20);
+    // The opponent's Bear went into their library, and a card from it came out in its place.
+    expect(s.instances[theirCard]!.zone).toBe('library');
+    expect([ids(s, 0, 'hand').length, ids(s, 1, 'hand').length]).toEqual([mine, theirs]);
+    // The opponent's card went in and one came out: the library is the same size.
+    expect(ids(s, 1, 'library')).toHaveLength(theirLibrary);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
