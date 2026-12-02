@@ -65671,3 +65671,36 @@ on", "loses all other abilities" or "base power and toughness": 2 gained, none l
 - the other card types kept (1 test).
 
 Coverage: 20,071 of 31,902 cards (+2 over D1818's 20,069), 44,352 of 59,874 lines (+2).
+
+## D1820 — "You, planeswalkers you control, and other creatures you control have hexproof"
+
+Shalai, Voice of Plenty, from the seventh staples list, and Sigarda, Heron's Grace.
+- **"You, planeswalkers you control, and other creatures you control have hexproof."**
+  - The player's half is D1126's `controllerHas`.
+  - Each group of permanents is a static granting the keyword.
+  - The planeswalkers are a new static scope, `planeswalkers-you-control`: the controller's
+    planeswalkers only. Until now there was only `all-planeswalkers`.
+  - "Other creatures" leaves Shalai itself out.
+- **"You and Humans you control have hexproof"** (Sigarda) is the same line with a creature type in
+  place of "creatures". "You and creatures …" and "You and permanents you control …" read the same
+  way.
+
+Compared before and after on the 136 cards that print "have hexproof", "have shroud" or
+"planeswalkers you control": 2 gained, none lost.
+
+**Tests.** 3 engine tests:
+- Both read whole.
+- Shalai:
+  - Its controller's Bear and planeswalker have hexproof, and Shalai does not.
+  - The opponent's Bear and planeswalker do not.
+  - The opponent's Shock is refused aimed at the player, the Bear or the planeswalker, and allowed
+    at Shalai.
+- Sigarda: a Human has hexproof and a Bear does not, and the player can't be targeted.
+
+**Faults injected by hand,** caught and restored:
+- the player's half dropped (2 tests);
+- every player's planeswalkers covered (1 test);
+- Shalai covering itself (1 test);
+- every creature covered in place of the Humans (1 test).
+
+Coverage: 20,073 of 31,902 cards (+2 over D1819's 20,071), 44,354 of 59,874 lines (+2).
