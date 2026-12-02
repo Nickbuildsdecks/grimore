@@ -84071,3 +84071,29 @@ Compared before and after on the 40 cards that print "that's attacking", "that a
 - D1853: Soul's Majesty.
 
 Coverage: 20,186 of 31,902 cards (+10 over D1851's 20,176), 44,576 of 59,874 lines (+11).
+
+## D1854 — Adeline: "for each opponent, create a 1/1 … token that's tapped and attacking that player"
+
+Adeline, Resplendent Cathar, from the tenth staples list, with Endless Foot Assault and Veteran
+Soldier.
+- **One token for each opponent still in the game**, each tapped and attacking that opponent
+  (CR 508.4). "… or a planeswalker they control" is the attacker's other choice, and the player is
+  the one this takes.
+- An earlier rewrite moves "for each opponent" to the end of the clause, so both orders are read.
+- Not read: Liliana's Triumph's "If you control a Liliana planeswalker, each opponent also discards
+  a card". The conditional reader refuses a guarded clause that asks a question, and each
+  opponent's discard asks one.
+
+**Tests.** 2 engine tests:
+- It reads whole.
+- At a four-player table, attacking one opponent: three tapped tokens, one attacking each of the
+  three opponents.
+
+**Faults injected by hand,** caught and restored:
+- one opponent only (1 test);
+- every token at one player (1 test).
+
+Compared before and after on the 78 cards that print "for each opponent, create" or "attacking that
+player": 3 gained, none lost: Adeline, Resplendent Cathar; Endless Foot Assault; Veteran Soldier.
+
+Coverage: 20,189 of 31,902 cards (+3 over D1853's 20,186), 44,579 of 59,874 lines (+3).
