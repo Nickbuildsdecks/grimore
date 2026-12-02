@@ -1427,7 +1427,8 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     Needed explicitly because `relocate` carries `faceDown` onto the stack for morph's sake — the
     two mechanics want opposite things from the same field, and this is the one line that says so.
   */
-  if (foretold) next = withInstance(next, inst.id, { faceDown: false });
+  // And a card exiled face down and cast from there (D1808): hideaway's, Praetor's Grasp's (D1799).
+  if (foretold || (inst.zone === 'exile' && inst.faceDown === true)) next = withInstance(next, inst.id, { faceDown: false });
   /*
     And a card coming back off an adventure stops being on one, because it is being cast.
 

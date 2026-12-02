@@ -3608,6 +3608,31 @@ const cipherTrigger = (name: string): TriggerDef => ({
   },
 });
 
+/**
+ * Hideaway N (D1808, CR 702.75a): "When this permanent enters, look at the top N cards of your library,
+ * exile one face down, then put the rest on the bottom of your library in a random order." D584's
+ * `library-top` question takes the one card. The effect exiles it face down, linked to this object
+ * (`CardInstance.imprintedOn`, D717), for the card's "you may play the exiled card" ability
+ * (`playHiddenCard`). A face-down card in exile is seen only by the side it sits with, its owner
+ * (view.ts), which is the controller who hid it.
+ */
+const hideawayTrigger = (n: number): TriggerDef => ({
+  on: { kind: 'etb' },
+  description: `look at the top ${n} cards of your library, exile one face down, then put the rest on the bottom of your library in a random order`,
+  decisions: [{
+    who: 'controller', from: 'library-top', look: n, min: 1, max: 1, chosenGoTo: 'top', restGoTo: 'bottom-random',
+    prompt: `Hideaway ${n}: choose a card to exile face down`,
+  } as CardsDecisionSpec],
+  effect: (c) => {
+    const id = chosenCards(c)[0];
+    if (id === undefined || c.state.instances[id]?.zone !== 'library') return c.state;
+    const seq = c.state.instances[c.source]?.objectSeq ?? 0;
+    const out = exileCard(c.state, id);
+    return out.instances[id]?.zone !== 'exile' ? out
+      : withInstance(out, id, { faceDown: true, imprintedOn: { id: c.source, seq } });
+  },
+});
+
 const fabricateTrigger = (count: number): TriggerDef => {
   const counters = `Put ${plural(count, 'a +1/+1 counter', '+1/+1 counters')} on it`;
   const servos = `Create ${plural(count, 'a Servo', 'Servos')}`;
@@ -13040,6 +13065,9 @@ export function keywordScriptFor(line: string, name: string): Partial<CardScript
   // Fabricate N (D559): 16 legal cards, every one with a digit.
   const fabricate = /^fabricate\s+(\d+)$/i.exec(text);
   if (fabricate !== null) return { triggers: [fabricateTrigger(Number(fabricate[1]))] };
+  // Hideaway N (D1808): see `hideawayTrigger`.
+  const hideaway = /^hideaway\s+(\d+)$/i.exec(text);
+  if (hideaway !== null) return { triggers: [hideawayTrigger(Number(hideaway[1]))] };
 
   /*
     Afterlife N and Rampage N (D557), two more counted keywords whose one line is the whole ability
@@ -34420,6 +34448,8 @@ function readEffectCore(
         : { ...read, targets: read.targets.map((spec) => ({ ...spec, friendly: true, helpsInCombat: true })) };
     }
   }
+  // Hideaway's play (D1808): see `playHidden`.
+  if (/^you may play the exiled card without paying its mana cost$/i.test(clause.trim().replace(/\.$/, ''))) return playHidden(name);
   /*
     "Exile up to two target cards from a single graveyard" (D1216): Scavenging Ooze's cousins,
     Cling to Dust's, the graveyard-hate creatures. "From graveyards" (already read), with every
@@ -39718,6 +39748,44 @@ function taintedPact(clauses: readonly string[]): ReadEffect | null {
 }
 
 /**
+ * "You may play the exiled card without paying its mana cost [if <condition>]." (D1808): hideaway's
+ * second half (Windbrisk Heights, Shelldock Isle, Mosswort Bridge, Spinerock Knoll, Howltooth
+ * Hollow). The card is the one this object hid (`hideawayTrigger`), still in exile. The condition is
+ * asked as the ability resolves, and the card is offered as a cast for nothing
+ * (`pendingOfferedCast`); declined, it stays hidden (`stays`). It turns face up as it is cast.
+ * Known gap: a land card is not played; it stays hidden.
+ */
+function playHiddenCard(clauses: readonly string[], name: string): ReadEffect | null {
+  if (clauses.length !== 1) return null;
+  const m = /^you may play the exiled card without paying its mana cost(?: if (.+?))?\.?$/i.exec(clauses[0]!.trim());
+  if (m === null) return null;
+  const condition = m[1] === undefined ? null : interveningConditionFor(m[1], name);
+  if (m[1] !== undefined && condition === null) return null;
+  return playHidden(name, condition);
+}
+
+/** The offer itself (D1808), on its own clause ("Then if …, you may play the exiled card …"), or after `playHiddenCard`'s condition. */
+function playHidden(name: string, condition: NonNullable<TriggerDef['condition']> | null = null): ReadEffect {
+  return {
+    effect: (c) => {
+      if (condition !== null && !condition(c)) return c.state;
+      const seq = c.state.instances[c.source]?.objectSeq ?? 0;
+      const hidden = Object.values(c.state.instances).find((inst) => inst.zone === 'exile'
+        && inst.imprintedOn?.id === c.source && inst.imprintedOn.seq === seq);
+      const def = hidden === undefined ? undefined : c.state.cardDefs[hidden.defKey];
+      if (hidden === undefined || def === undefined || /\bLand\b/.test(def.typeLine)) return c.state;
+      return {
+        ...c.state,
+        pendingOfferedCast: {
+          seat: c.controller, card: hidden.id, source: c.source, stays: true,
+          prompt: `${name}: you may play ${def.name} without paying its mana cost`,
+        },
+      };
+    },
+  };
+}
+
+/**
  * "You may copy the exiled card. If you do, you may cast the copy without paying its mana cost."
  * (D1341): Isochron Scepter's ability, Spellbinder's trigger. The exiled card is the one this
  * permanent imprinted as it is now (`CardInstance.imprintedOn`, D717), and the copy is made in
@@ -40993,6 +41061,9 @@ function composeEffectsAsPrinted(
   // Tainted Pact (D1803): see `taintedPact`.
   const pact = taintedPact(clauses);
   if (pact !== null) return pact;
+  // Hideaway (D1808): see `playHiddenCard`.
+  const hidden = playHiddenCard(clauses, name);
+  if (hidden !== null) return hidden;
   // Isochron Scepter and Spellbinder (D1341): see `castImprintedCopy`.
   const imprinted = castImprintedCopy(clauses, name);
   if (imprinted !== null) return imprinted;
@@ -41365,6 +41436,22 @@ function composeEffectsAsPrinted(
     const read = pronounFirst ? null : withEarlierChosenPermanent(chosePermanent,
       () => withEarlierCardTarget(cardAimed, () => readEffect(clause, name, where)));
     if (read !== null) { parts.push(read); continue; }
+    /*
+      A leading "if" on a later sentence (D1808): "{1}, {T}: Put a +1/+1 counter on target creature you
+      control. Then if you control three or more creatures with different powers, you may play the
+      exiled card …" (Collector's Cage). Only the "if" right after a trigger's condition is intervening
+      (CR 603.4), so a later sentence's is asked as it resolves, as a spell's always is (the `guarded`
+      reader): the same conditions, the same effects, and nothing aimed at.
+    */
+    const laterIf = where === null || (at === 0 && grouped === null) ? null : /^if ([^,]+), (.+)$/i.exec(clause.trim());
+    if (laterIf !== null && !/^(?:you do|you don't)$|^x is\b/i.test(laterIf[1]!.trim())) {
+      const condition = interveningConditionFor(laterIf[1]!.trim(), name);
+      const then = condition === null ? null : readEffect(laterIf[2]!, name, where);
+      if (condition !== null && then !== null && then.beforeDecisions === undefined && (then.targets ?? []).length === 0) {
+        parts.push((then.decisions ?? []).length === 0 ? guardedBy(then, condition) : askedOnlyWhen(then, condition));
+        continue;
+      }
+    }
     // "You may X. If you do, Y", held together by `clausesOf` (D952), read as `optionalEffect` reads it.
     if (/^you may [^.]+\. If you do, /i.test(clause)) {
       const optional = optionalEffect(clause, (text) => readEffect(text, name, where));
@@ -47672,6 +47759,24 @@ function interveningConditionFor(
     Formidable's condition (D1136): "creatures you control have total power 8 or greater" (Atarka
     Beastbreaker, Dragon Whisperer, Circle of Elders), off D1076's total-power reader.
   */
+  /*
+    Hideaway's conditions (D1808): Howltooth Hollow's "each player has no cards in hand", Shelldock
+    Isle's "a library has twenty or fewer cards in it", Spinerock Knoll's "an opponent was dealt 7 or
+    more damage this turn" (`damagedThisTurn`, after prevention). Players still in the game.
+  */
+  {
+    const fact = plain(printed).trim();
+    const live = (c: EffectContext): SeatIndex[] => c.state.seats.filter((seat) => !seat.eliminated).map((seat) => seat.index);
+    if (/^each player has no cards in hand$/i.test(fact)) {
+      return (c) => live(c).every((seat) => listAt(c.state, zoneKey(seat, 'hand')).length === 0);
+    }
+    const thin = /^a library has (\w+) or fewer cards in it$/i.exec(fact);
+    const most = thin === null ? null : countFrom(thin[1]!);
+    if (most !== null) return (c) => live(c).some((seat) => listAt(c.state, zoneKey(seat, 'library')).length <= most);
+    const dealt = /^an opponent was dealt (\w+) or more damage this turn$/i.exec(fact);
+    const least = dealt === null ? null : countFrom(dealt[1]!);
+    if (least !== null) return (c) => opponentsOf(c.state, c.controller).some((seat) => damagedThisTurn(c.state, seat) >= least);
+  }
   const formidable = /^creatures you control have total power (\d+) or greater$/i.exec(plain(printed).trim());
   if (formidable !== null) {
     const total = totalAmong('the total power of creatures you control')!;

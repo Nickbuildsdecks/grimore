@@ -18256,8 +18256,6 @@ describe('an intervening-if in a trigger (D563)', () => {
     // (`GameState.castPermanents`); its test is in scripts.test.ts.
     ['a readable condition in front of an unreadable effect',
       'When this creature enters, if you control an artifact, each player votes for wind or rain.'],
-    ['an "if" that is not the first clause after the event',
-      'When this creature enters, draw a card, then if you control an artifact, draw a card.'],
     // "If you lost life this turn" reads since D763 and "… died under your control" since D764;
     // a death under an opponent's control is not read.
     ['a death under an opponent\'s control',
@@ -18266,6 +18264,15 @@ describe('an intervening-if in a trigger (D563)', () => {
     const got = creature(line);
     expect(got.script?.triggers ?? []).toEqual([]);
     expect(got.unread.map((u) => u.line)).toEqual([line]);
+  });
+
+  // Unread until D1808: an "if" that is not the first clause after the event is not intervening
+  // (CR 603.4), and is now asked as the trigger resolves. The trigger itself carries no condition.
+  it('reads an "if" that is not the first clause after the event as a check on resolution (D1808)', () => {
+    const got = creature('When this creature enters, draw a card, then if you control an artifact, draw a card.');
+    expect(got.unread).toEqual([]);
+    expect(got.script?.triggers).toHaveLength(1);
+    expect(got.script?.triggers?.[0]?.condition).toBeUndefined();
   });
 });
 

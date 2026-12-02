@@ -71588,6 +71588,126 @@ describe('the edict that exiles the biggest: Blot Out (D1807)', () => {
   });
 });
 
+describe('Hideaway: a card exiled face down, played for nothing later (D1808)', () => {
+  const ROWS = [
+    { name: 'Test Vault', type_line: 'Artifact', oracle_text: 'Hideaway 4\n{0}: You may play the exiled card without paying its mana cost.', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal' },
+    { name: 'Test Heights', type_line: 'Land', oracle_text: 'Hideaway 4\nTest Heights enters tapped.\n{T}: Add {W}.\n{W}, {T}: You may play the exiled card without paying its mana cost if you attacked with three or more creatures this turn.', mana_cost: '', cmc: 0, colors: [], layout: 'normal' },
+    { name: 'Test Giant', type_line: 'Creature — Giant', oracle_text: '', mana_cost: '{7}{G}', cmc: 8, colors: ['G'], layout: 'normal', power: '8', toughness: '8' },
+  ];
+  const deck = customDeck({ id: 'd1808', name: 'Hideaway', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Plains', count: 48 }], data: ROWS as never[] });
+  /** The Vault cast with a Giant fourth from the top; the Giant is chosen. */
+  const hidden = (battlefield: string[] = []) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1808', 1: 'd1808' }, deckSpecs: { d1808: deck.deck }, hands: { 0: ['Test Vault'] }, battlefield: { 0: battlefield }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    const library = ids(s, 0, 'library');
+    const giant = library.find((id) => nameOf(s, id) === 'Test Giant')!;
+    const plains = library.filter((id) => nameOf(s, id) === 'Plains').slice(0, 3);
+    s = { ...s, zones: { ...s.zones, '0:library': [...plains, giant, ...library.filter((id) => id !== giant && !plains.includes(id))] } };
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Vault') } as Action);
+    for (let i = 0; i < 6 && s.pendingDecision === null; i++) s = passBoth(s);
+    return { s, giant, plains };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const row of ROWS.slice(0, 2)) expect(compileCard(row as never), row.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the top four are offered; the one chosen is exiled face down, seen by its owner only, and the rest go to the bottom', () => {
+    let { s, giant, plains } = hidden();
+    expect(s.pendingDecision?.candidates).toHaveLength(4);
+    expect(s.pendingDecision?.candidates).toContain(giant);
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [giant] } as Action), 20);
+    expect(s.instances[giant]!.zone).toBe('exile');
+    expect(s.instances[giant]!.faceDown).toBe(true);
+    expect(viewFor(s, 0).cards[giant]?.card?.name).toBe('Test Giant');
+    expect(viewFor(s, 1).cards[giant]?.card?.name).toBeUndefined();
+    const library = ids(s, 0, 'library');
+    expect(plains.every((id) => library.slice(-3).includes(id))).toBe(true);
+  });
+
+  it('the ability offers the hidden card for nothing; it is cast face up and enters', () => {
+    let { s, giant } = hidden();
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [giant] } as Action), 20);
+    s = passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Vault'), abilityIndex: 0 } as Action));
+    expect(s.pendingOfferedCast?.card).toBe(giant);
+    s = apply(s, { type: 'auto:cast', by: 0, card: giant, offered: true } as Action);
+    expect(s.instances[giant]!.faceDown).toBe(false);
+    s = drain(passBoth(s), 20);
+    expect(s.instances[giant]!.zone).toBe('battlefield');
+    expect(s.instances[giant]!.faceDown).toBe(false);
+  });
+
+  it('with the condition unmet, nothing is offered and the card stays hidden', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1808', 1: 'd1808' }, deckSpecs: { d1808: deck.deck }, battlefield: { 0: ['Plains', 'Plains'] }, hands: { 0: ['Test Heights'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    s = apply(s, { type: 'auto:playLand', by: 0, card: find(s, 0, 'hand', 'Test Heights') } as Action);
+    for (let i = 0; i < 6 && s.pendingDecision === null; i++) s = passBoth(s);
+    const pick = s.pendingDecision!.candidates[0]!;
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [pick] } as Action), 20);
+    expect(s.instances[pick]!.zone).toBe('exile');
+    const heights = find(s, 0, 'battlefield', 'Test Heights');
+    s = { ...s, instances: { ...s.instances, [heights]: { ...s.instances[heights]!, tapped: false } } };
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: heights, abilityIndex: 1 } as Action)), 20);
+    expect(s.pendingOfferedCast).toBeNull();
+    expect(s.instances[pick]!.zone).toBe('exile');
+    expect(s.instances[pick]!.faceDown).toBe(true);
+  });
+});
+
+describe('Hideaway conditions, and an "if" on a later sentence (D1808)', () => {
+  const ROWS = [
+    { name: 'Test Hollow', type_line: 'Artifact', oracle_text: 'Hideaway 4\n{0}: You may play the exiled card without paying its mana cost if each player has no cards in hand.', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal' },
+    { name: 'Test Scroll', type_line: 'Artifact', oracle_text: '{0}: You gain 1 life. Then if you control a Forest, draw a card.', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal' },
+    { name: 'Test Giant', type_line: 'Creature — Giant', oracle_text: '', mana_cost: '{7}{G}', cmc: 8, colors: ['G'], layout: 'normal', power: '8', toughness: '8' },
+  ];
+  const deck = customDeck({ id: 'd1808b', name: 'Hollow', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  const table = (battlefield: string[], hand: string[], theirs: string[] = []) => advanceTo(arena({
+    decks: { 0: 'd1808b', 1: 'd1808b' }, deckSpecs: { d1808b: deck.deck }, battlefield: { 0: battlefield }, hands: { 0: hand, 1: theirs }, turn: 3, firstSeat: 0,
+  } as never), 'precombat-main');
+  const hollowed = (theirs: string[]) => {
+    let s = table([], ['Test Hollow'], theirs);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Hollow') } as Action);
+    for (let i = 0; i < 6 && s.pendingDecision === null; i++) s = passBoth(s);
+    const pick = s.pendingDecision!.candidates[0]!;
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [pick] } as Action), 20);
+    // My hand emptied (the turn's draw); theirs holds what the test gave it.
+    for (const id of ids(s, 0, 'hand')) s = apply(s, { type: 'card:move', by: 0, card: id, toZone: 'graveyard' } as Action);
+    s = passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Hollow'), abilityIndex: 0 } as Action));
+    return { s, pick };
+  };
+
+  it('reads whole, and the three other hideaway conditions read', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const row of ROWS.slice(0, 2)) expect(compileCard(row as never), row.name).toMatchObject({ ok: true, unread: [] });
+    for (const condition of ['a library has twenty or fewer cards in it', 'an opponent was dealt 7 or more damage this turn']) {
+      const row = { ...ROWS[0], name: 'Test Isle', oracle_text: `Hideaway 4\n{0}: You may play the exiled card without paying its mana cost if ${condition}.` };
+      expect(compileCard(row as never), condition).toMatchObject({ ok: true, unread: [] });
+    }
+  });
+
+  it('"each player has no cards in hand": offered with both hands empty, and not while the opponent holds a card', () => {
+    const empty = hollowed([]);
+    expect(empty.s.pendingOfferedCast?.card).toBe(empty.pick);
+    const holding = hollowed(['Forest']);
+    const done = drain(holding.s, 20);
+    expect(done.pendingOfferedCast).toBeNull();
+    expect(done.instances[holding.pick]!.zone).toBe('exile');
+  });
+
+  it('a later sentence\'s "if" is asked as it resolves: a card drawn with a Forest, none without', () => {
+    for (const [lands, drawn] of [[['Forest'], 1], [[], 0]] as const) {
+      const s = table(['Test Scroll', ...lands], []);
+      const hand = ids(s, 0, 'hand').length;
+      const t = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Scroll'), abilityIndex: 0 } as Action)), 20);
+      expect(ids(t, 0, 'hand').length - hand, String(lands)).toBe(drawn);
+      expect(life(t, 0)).toBe(life(s, 0) + 1);
+    }
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
