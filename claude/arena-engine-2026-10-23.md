@@ -66079,3 +66079,199 @@ gained, none lost.
 - no rewrite (2 tests).
 
 Coverage: 20,121 of 31,902 cards (+4 over D1831's 20,117), 44,466 of 59,874 lines (+6).
+
+## D1833 — "If ~ would be destroyed, regenerate it"
+
+From the new ranking: Knight of the Holy Nimbus, Clergy of the Holy Nimbus and Mossbridge Troll.
+- **A regeneration that is always there** (`CardScript.alwaysRegenerates`). `spendRegeneration`
+  uses it when the permanent has no shield, as if a shield were spent: tapped, damage removed,
+  out of combat. Nothing is used up, so the next destroy is replaced too.
+- "It can't be regenerated" and "can't be regenerated this turn" still stop it, as they stop a
+  shield. A permanent that has lost all abilities has none.
+- None of the three cards is whole yet. The Nimbus pair's "Only your opponents may activate this
+  ability" and the Troll's "tap any number of untapped creatures with total power 10 or greater"
+  are not read.
+
+**Tests.** 3 engine tests:
+- It reads whole.
+- Destroyed twice, it is still on the battlefield, tapped, and has no regeneration shield after
+  either destroy.
+- "Destroy target creature. It can't be regenerated." puts it in the graveyard. So does a destroy
+  after "Target creature can't be regenerated this turn".
+
+**Faults injected by hand,** caught and restored:
+- no standing regeneration (1 test);
+- "can't be regenerated this turn" ignored for it (1 test). The first draft's test used only "It
+  can't be regenerated", which destroys without asking for regeneration at all, and missed this.
+  The second case was added for it;
+- a shield left after it regenerates (1 test). Caught only once the test checked after the first
+  destroy as well;
+- the reader returning nothing (1 test).
+
+## D1834 — "You don't lose unspent red mana as steps and phases end", Upwelling, Kruphix
+
+From the new ranking: Ashling, Flame Dancer; Electro, Assaulting Battery; Leyline Tyrant; with
+Upwelling, Horizon Stone and Kruphix.
+- **Mana a pool keeps as steps and phases end** (`CardScript.keepsUnspentMana`, CR 500.4), read by
+  `unspentManaRule` as the pools empty:
+  - "You don't lose unspent red mana …": its controller's red stays.
+  - "Players don't lose unspent mana …": every player's whole pool stays.
+  - "If you would lose unspent mana, that mana becomes colorless instead": its controller's mana
+    that would be lost stays as colorless.
+- **What an effect already keeps comes first.** D1034's "Until end of turn, you don't lose this
+  mana" is taken out before the rest is looked at, so the same mana is not kept twice.
+- Restricted mana (D1397) is still lost.
+- Not read: Omnath, Locus of Mana's "+1/+1 for each unspent green mana you have", the Tyrant's dies
+  trigger, The Last Agni Kai's one-turn version.
+
+The deck-coverage test lists `script keepsUnspentMana` among the scripts no pool deck plays.
+
+**Tests.** 5 engine tests:
+- The three lines read whole.
+- With the Tyrant, {R}{R}{G} floated in the main phase is {R}{R} at the beginning of combat. Without
+  it, nothing is left.
+- The opponent's Tyrant keeps nothing for this player. The opponent's Upwelling keeps all of it.
+- With the Stone the pool is {C}{C}{C}. With the Stone and the Tyrant it is {R}{R}{C}.
+- A ritual whose {R}{R}{R} is kept until end of turn, with the Tyrant: still three red, not six.
+
+**Faults injected by hand,** caught and restored:
+- the kept types ignored (2 tests);
+- Upwelling reaching only its controller (1 test);
+- an opponent's Tyrant counting (1 test);
+- the conversion ignored (1 test);
+- mana an effect keeps counted again (1 test). It was missed until the ritual test was added.
+
+## D1835 — "Cowards can't block Warriors", "Beasts can't block", "Juggernauts you control can't be blocked by Walls"
+
+From the new ranking: Boldwyr Intimidator, Kargan Intimidator and Gornog, with Frenetic Raptor.
+- **"Cowards can't block Warriors"**: a static on every Warrior on the battlefield, whoever controls
+  it. Each one can't be blocked by Cowards, D498's ban given by an effect (D1619).
+- **"Juggernauts you control can't be blocked by Walls"**: the same, on its controller's creatures
+  of the type.
+- **"Beasts can't block"**: every creature of the type can't block. "Creatures can't block"
+  (Bedlam) was already read and is read the same way.
+- Kargan Intimidator's "Choose one that hasn't been chosen this turn" and Gornog's "becomes a
+  Coward" are not read.
+
+**Tests.** 4 engine tests:
+- The three lines read whole.
+- With the Intimidator, the opponent's Coward can't block it or another Warrior, and can still
+  block a Bear. The Intimidator's controller's Coward can't block the opponent's Warrior either.
+  Without the Intimidator, a Coward blocks a Warrior.
+- Walls can't block the Foreman's controller's Juggernauts, and can block the opponent's.
+- With Bedlam, neither player's creature can block.
+
+**Faults injected by hand,** caught and restored:
+- only the controller's Warriors (1 test);
+- the two types swapped (1 test);
+- Bedlam reaching only opponents (1 test);
+- the Juggernaut ban on every player's Juggernauts (1 test).
+
+## D1836 — "Instant and sorcery spells you control have lifelink"
+
+From the new ranking: Heartflame Duelist, Radiant Scrollwielder and Soulfire Grand Master, with
+Pestilent Spirit's "… have deathtouch" and the red-only line.
+- **Keywords given to its controller's instant and sorcery spells** (`CardScript.spellsHaveKeywords`).
+  - `dealDamage` reads them off the spell dealing the damage while it is on the stack
+    (`spellGrantedKeywords`). They are added to the keywords the spell already has, so lifelink
+    gains the life and deathtouch destroys as CR 702.15b and 702.2b say.
+  - A colour word ("Red instant and sorcery spells …") limits it to spells of that colour.
+- Not read: Soulfire Grand Master's activated ability, Radiant Scrollwielder's upkeep trigger.
+
+The deck-coverage test lists `script spellsHaveKeywords` among the scripts no pool deck plays.
+
+**Tests.** 4 engine tests:
+- The three lines read whole.
+- With the Duelist, a 2-damage spell at the opponent gains its caster 2 life. Without it, or with
+  the opponent's Duelist, nothing.
+- With the deathtouch line, 1 damage from a spell destroys a 4/4. Without it, the 4/4 lives.
+- The red-only line: a red spell gains life, a blue one doesn't.
+
+**Faults injected by hand,** caught and restored:
+- nothing given (3 tests);
+- the colour ignored (1 test);
+- the opponent's permanents read instead (3 tests).
+- Not caught, and not reachable: dropping the instant-or-sorcery check. Only an instant or sorcery
+  deals damage from the stack.
+
+## D1837 — "As an additional cost to cast this spell, sacrifice a creature or enchantment"
+
+From the new ranking: Final Flare, Final Vengeance and Vile Mutilator, with Final Payment and
+Betrayer's Bargain, which print it as one side of a choice (D1717).
+- A new kind for the sacrifice (`creature-or-enchantment`), read and paid as the other kinds are.
+
+**Tests.** 2 engine tests:
+- It reads whole, with that kind.
+- An enchantment or a creature pays it and goes to the graveyard, and the spell resolves. A land is
+  refused. With only lands it is not offered.
+
+The two refusal rows in `compile.test.ts` that printed this cost ("sacrifice a creature or
+enchantment", and the same "or pay {2}") now print "a creature or planeswalker", a kind there is
+still no value for.
+
+**Faults injected by hand,** caught and restored:
+- no enchantment (1 test);
+- anything at all (1 test).
+
+## D1838 — "As an additional cost to cast this spell, exile a creature you control"
+
+From the new ranking: Necrotic Fumes, Soul Exchange and Fear of Abduction.
+- **The sacrifice cost, exiled instead** (`additionalCost.exiles`): chosen, checked and offered the
+  same way, and the creature is exiled as the cost is paid. Nothing dies, so no death trigger.
+- It is not offered as one side of a choice of costs.
+- Soul Exchange's "if the exiled creature was a Thrull" and Fear of Abduction's return are not read.
+
+**Tests.** 3 engine tests:
+- It reads whole.
+- The creature paid with is exiled, its "When it dies" trigger doesn't fire, and the target is
+  exiled.
+- With no creature of its own, it is not offered.
+
+**Faults injected by hand,** caught and restored: sacrificed instead (1 test).
+
+## D1839 — "Creatures can't attack you"
+
+From the new ranking: Blazing Archon and Form of the Squirrel.
+- D1537's "can't attack you", on every creature its controller's opponents control.
+
+**Tests.** 3 engine tests:
+- It reads whole.
+- With the opponent's Archon, the Bear has nobody to attack and an attack is refused. Without it,
+  it may attack.
+- The Archon's controller's own creatures still attack.
+
+**Faults injected by hand,** caught and restored: no restriction (1 test).
+- Not caught, and the same in play: giving it to every creature, the controller's included. A
+  creature never attacks its own controller.
+
+## D1840 — "Whenever ~ becomes blocked, each creature blocking it gets -1/-1 until end of turn"
+
+From the new ranking: Plague Wight and Baneblade Scoundrel, with Battle-Scarred Goblin's "it deals 1
+damage to each creature blocking it".
+- **Once however many block** (D482's batched event, `blocked-creature`). The blockers are read as
+  it resolves, so a blocker that has left is not touched.
+- "Each creature blocking it gets +N/+N or -N/-N until end of turn", and "it deals N damage to each
+  creature blocking it".
+
+**Tests.** 3 engine tests:
+- Both lines read whole.
+- Blocked by two 2/2 Bears, each is 1/1 once the trigger resolves, not 0/0.
+- The damage line, blocked by a 1/1 and a 2/2: the 1/1 dies and the 2/2 lives.
+
+**Faults injected by hand,** caught and restored:
+- once per blocker (2 tests);
+- one damage too many (1 test);
+- the first blocker only (1 test).
+
+Compared before and after on the 1,292 cards that print "regenerate", "unspent", "can't block",
+"can't be blocked by", "spells you control have", "additional cost to cast this spell", "can't
+attack you" or "becomes blocked": 17 gained, none lost.
+- D1834: Ashling, Electro, Horizon Stone, Kruphix, Upwelling.
+- D1835: Boldwyr Intimidator, Frenetic Raptor.
+- D1836: Heartflame Duelist, Pestilent Spirit.
+- D1837: Final Flare, Final Vengeance, Final Payment, Betrayer's Bargain.
+- D1838: Necrotic Fumes.
+- D1839: Blazing Archon.
+- D1840: Plague Wight, Battle-Scarred Goblin.
+
+Coverage: 20,138 of 31,902 cards (+17 over D1832's 20,121), 44,508 of 59,874 lines (+42).
