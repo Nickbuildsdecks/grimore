@@ -14317,6 +14317,29 @@ function countScaledEffect(clause: string, name: string): ReadEffect | null {
     }
   }
 
+  /*
+    "Each player draws a card for each creature card in their graveyard" (D1859, Nature's
+    Resurgence): each player's own count, with that player as the clause's player (`asTheirs`), in
+    turn order from the active player. Every count is taken before anyone draws.
+  */
+  const theyDraw = /^each (player|opponent) draws ([\w]+) cards?$/i.exec(body);
+  if (theyDraw !== null) {
+    const amount = amountFrom(theyDraw[2]!);
+    const everyone = theyDraw[1]!.toLowerCase() === 'player';
+    if (amount !== null) {
+      const owed = (c: EffectContext) => {
+        const seats = everyone
+          ? c.state.seats.filter((seat) => !seat.eliminated).map((seat) => seat.index)
+          : opponentsOf(c.state, c.controller);
+        return seats.map((seat) => [seat, amount(asTheirs(c, seat))] as const);
+      };
+      return {
+        effect: (c) => owed(c).reduce((state, [seat, n]) => drawLater(state, seat, n), c.state),
+        immediate: (c) => owed(c).reduce((state, [seat, n]) => draw(state, seat, n), c.state),
+      };
+    }
+  }
+
   const drawn = /^(?:you )?draw ([\w]+) cards?$/i.exec(body);
   if (drawn !== null) {
     const amount = amountFrom(drawn[1]!);
@@ -25869,6 +25892,20 @@ function countOfThing(
       ? firstPlayerTarget(c) ?? defendersOf(c.state, c.controller, c.source)[0] ?? null
       : firstPlayerTarget(c));
     if (/control/.test(where)) {
+      /*
+        A subtype (D1858): "the number of Swamps they control" (Karma), "Islands that player
+        controls". Permanents of that subtype, as "Swamps you control" counts them (D521).
+        `massScope` read the word as creatures of that subtype, so Karma counted no Swamp and dealt
+        nothing.
+      */
+      const tribeWord = /^([A-Z][A-Za-z'-]*)$/.exec(relative[1]!);
+      const subtype = tribeWord === null ? null : subtypeFromTribalPhrase(tribeWord[1]!, number);
+      if (subtype !== null) {
+        return (c) => {
+          const seat = seatOf(c);
+          return seat === null ? 0 : permanentsOfSubtype(c.state, seat as SeatIndex, subtype);
+        };
+      }
       const among = massScope(relative[1]!);
       if (among === null) return null;
       return (c) => {
@@ -26375,11 +26412,26 @@ function tokenEffect(
     is what makes the compiled reading state-for-state equal to theirs.
   */
   const to = recipients ?? ((c: EffectContext) => [c.controller]);
-  const give = (c: EffectContext, n: number): GameState =>
-    to(c).reduce((state, seat) => (tappedMade === null
-      ? createToken(state, seat, made.token, n)
-      : createTappedTokens(state, seat, made.token, n)), c.state);
+  const make = (state: GameState, seat: SeatIndex, n: number): GameState => (tappedMade === null
+    ? createToken(state, seat, made.token, n)
+    : createTappedTokens(state, seat, made.token, n));
+  const give = (c: EffectContext, n: number): GameState => to(c).reduce((state, seat) => make(state, seat, n), c.state);
   if (counted !== null) {
+    /*
+      **Each recipient's own count** (D1859). "Each player creates a 1/1 green Cat creature token for
+      each untapped Forest they control" (Waiting in the Weeds) is each player's Forests. "They" is
+      the clause's player, read as its first player target, and "each player" has none, so the
+      count was 0 for everyone and nobody got a Cat. With recipients the count is taken once for
+      each, with that seat as the clause's player (`asTheirs`). Every count is taken before any token
+      is made. The controller's own tokens are counted as before.
+    */
+    if (recipients !== undefined) {
+      return {
+        effect: (c) => to(c)
+          .map((seat) => [seat, counted(asTheirs(c, seat))] as const)
+          .reduce((state, [seat, n]) => (n === 0 ? state : make(state, seat, n)), c.state),
+      };
+    }
     return {
       effect: (c) => {
         const n = counted(c);

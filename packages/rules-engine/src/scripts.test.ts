@@ -74028,6 +74028,101 @@ describe('Elspeth Tirel: "Destroy all other permanents except for lands and toke
   });
 });
 
+describe('"deals damage to that player equal to the number of Swamps they control" on each upkeep (D1858)', () => {
+  const C = (name: string, type: string, text: string) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' });
+  const KARMA = C('Test Karma', 'Enchantment', "At the beginning of each player's upkeep, Test Karma deals damage to that player equal to the number of Swamps they control.");
+  const RUNES = C('Test Runes', 'Enchantment', "At the beginning of each player's upkeep, Test Runes deals damage to that player equal to the number of artifacts they control.");
+  const TRINKET = C('Test Trinket', 'Artifact', '');
+  const JUDGE = C('Test Judge', 'Sorcery', 'Each player loses 1 life for each Swamp they control.');
+  const TYPHOON = C('Test Typhoon', 'Sorcery', 'Test Typhoon deals damage to each opponent equal to the number of Islands that player controls.');
+  const ROWS = [KARMA, RUNES, TRINKET, JUDGE, TYPHOON];
+  const deck = customDeck({ id: 'd1858', name: 'Karma', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 17 }, { name: 'Plains', count: 14 }, { name: 'Island', count: 14 }], data: ROWS as never[] });
+  // Seat 1's upkeep with seat 0's permanents out: the life seat 1 lost.
+  const theirUpkeep = (mine: string[], theirs: string[]) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1858', 1: 'd1858' }, deckSpecs: { d1858: deck.deck }, battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const life = s.seats[1]!.life;
+    s = advanceTo(nextTurn(s), 'draw');
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = passBoth(s);
+    expect(s.activeSeat).toBe(1);
+    return life - s.seats[1]!.life;
+  };
+
+  it('reads whole', () => {
+    for (const r of [KARMA, RUNES, JUDGE, TYPHOON]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Karma: the player whose upkeep it is takes 1 for each Swamp of its own, not the controller\'s', () => {
+    expect(theirUpkeep(['Test Karma', 'Swamp'], ['Swamp', 'Swamp', 'Swamp', 'Plains'])).toBe(3);
+    expect(theirUpkeep(['Test Karma', 'Swamp', 'Swamp'], ['Plains'])).toBe(0);
+  });
+
+  it('Ancient Runes: its own artifacts', () => {
+    expect(theirUpkeep(['Test Runes'], ['Test Trinket', 'Test Trinket'])).toBe(2);
+  });
+
+  /** Seat 0 casts `spell`: the life each seat lost. */
+  const cast = (spell: string, mine: string[], theirs: string[]) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1858', 1: 'd1858' }, deckSpecs: { d1858: deck.deck }, hands: { 0: [spell] }, battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const before = [life(s, 0), life(s, 1)];
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell) } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    return [before[0]! - life(s, 0), before[1]! - life(s, 1)];
+  };
+
+  it('"each player loses 1 life for each Swamp they control" (Stern Judge): each its own Swamps', () => {
+    expect(cast('Test Judge', ['Swamp'], ['Swamp', 'Swamp', 'Plains'])).toEqual([1, 2]);
+  });
+
+  it('"damage to each opponent equal to the number of Islands that player controls" (Typhoon)', () => {
+    expect(cast('Test Typhoon', ['Island', 'Island', 'Island'], ['Island', 'Plains'])).toEqual([0, 1]);
+  });
+});
+
+describe('"each player draws / creates … for each … they control": each player\'s own count (D1859)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra,
+  });
+  const ROWS = [
+    R('Test Resurgence', 'Sorcery', 'Each player draws a card for each creature card in their graveyard.'),
+    R('Test Weeds', 'Sorcery', 'Each player creates a 1/1 green Cat creature token for each untapped Forest they control.'),
+    R('Test Progress', 'Instant', 'Test Progress deals damage to each player equal to twice the number of nonbasic lands that player controls.'),
+    R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' }),
+    R('Test Grove', 'Land', '{T}: Add {G}.'),
+  ];
+  const deck = customDeck({ id: 'd1859', name: 'Theirs', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 45 }], data: ROWS as never[] });
+  const cast = (spell: string, setup: { battlefield?: Record<number, string[]>; graveyard?: Record<number, string[]> }) => {
+    let s = advanceTo(arena({
+      seats: 3, format: 'pod',
+      decks: { 0: 'd1859', 1: 'd1859', 2: 'd1859' }, deckSpecs: { d1859: deck.deck },
+      hands: { 0: [spell] }, battlefield: setup.battlefield ?? {}, graveyard: setup.graveyard ?? {}, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    const before = { hand: [0, 1, 2].map((seat) => ids(s, seat as 0 | 1 | 2, 'hand').length - (seat === 0 ? 1 : 0)), life: [life(s, 0), life(s, 1), life(s, 2)] };
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell) } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    return { s, before };
+  };
+
+  it('reads them', () => {
+    for (const r of ROWS.slice(0, 3)) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Nature\'s Resurgence: each player draws for its own creature cards', () => {
+    const { s, before } = cast('Test Resurgence', { graveyard: { 0: ['Test Bear'], 1: ['Test Bear', 'Test Bear', 'Test Bear'], 2: [] } });
+    expect([0, 1, 2].map((seat) => ids(s, seat as 0 | 1 | 2, 'hand').length - before.hand[seat]!)).toEqual([1, 3, 0]);
+  });
+
+  it('Waiting in the Weeds: a Cat for each of its own untapped Forests', () => {
+    const { s } = cast('Test Weeds', { battlefield: { 0: ['Forest'], 1: ['Forest', 'Forest'], 2: [] } });
+    const cats = (seat: 0 | 1 | 2) => ids(s, seat, 'battlefield').filter((id) => s.instances[id]!.isToken === true).length;
+    expect([cats(0), cats(1), cats(2)]).toEqual([1, 2, 0]);
+  });
+
+  it('Price of Progress: twice each player\'s own nonbasic lands', () => {
+    const { before, s } = cast('Test Progress', { battlefield: { 0: ['Test Grove'], 1: ['Test Grove', 'Test Grove', 'Forest'], 2: ['Forest'] } });
+    expect([0, 1, 2].map((seat) => before.life[seat]! - life(s, seat as 0 | 1 | 2))).toEqual([2, 4, 0]);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
