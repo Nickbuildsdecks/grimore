@@ -72506,6 +72506,57 @@ describe('"Sacrifice another creature or a Treasure" (D1822)', () => {
   });
 });
 
+describe('"Target player exiles a card from their hand" (D1823)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const VESSEL = row('Test Vessel', 'Artifact', '{T}: Target player exiles a card from their hand.');
+  const SWORDS = row('Test Swords', 'Sorcery', 'Each opponent exiles two cards from their hand.', { colors: ['B'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const OGRE = row('Test Ogre', 'Creature — Ogre', '', { colors: ['R'], power: '3', toughness: '3' });
+  const ROWS = [VESSEL, SWORDS, BEAR, OGRE];
+  const deck = customDeck({ id: 'd1823', name: 'Vessel', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Swamp', count: 52 }], data: ROWS as never[] });
+  const table = (mine: readonly string[], hand: readonly string[], theirHand: readonly string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1823', 1: 'd1823' }, deckSpecs: { d1823: deck.deck }, hands: { 0: [...hand], 1: [...theirHand] },
+    battlefield: { 0: [...mine], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  /** Resolve everything, the opponent answering each question with the cards named `pick`, the controller otherwise. */
+  const settle = (s0: GameState, pick: readonly string[]): GameState => {
+    let s = s0;
+    for (let i = 0; i < 40 && (s.stackOrder.length > 0 || s.pendingDecision !== null); i++) {
+      const d = s.pendingDecision;
+      if (d !== null) {
+        const wanted = d.candidates.filter((id) => pick.includes(nameOf(s, id))).slice(0, d.max ?? 1);
+        s = apply(s, { type: 'auto:decide', by: d.seat, cards: wanted } as Action);
+      } else s = passBoth(s);
+    }
+    return s;
+  };
+  const exiledNames = (s: GameState, seat: number) => ids(s, seat as SeatIndex, 'exile').map((id) => nameOf(s, id)).sort();
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [VESSEL, SWORDS]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the targeted player chooses the card, and it is exiled', () => {
+    let s = table(['Test Vessel'], [], ['Test Bear', 'Test Ogre']);
+    s = apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Vessel'), abilityIndex: 0, targets: [{ kind: 'player', seat: 1 }] } as Action);
+    s = passBoth(s);
+    expect(s.pendingDecision?.seat).toBe(1);
+    s = settle(s, ['Test Ogre']);
+    expect(exiledNames(s, 1)).toEqual(['Test Ogre']);
+    expect(ids(s, 1, 'hand').map((id) => nameOf(s, id))).toContain('Test Bear');
+    expect(ids(s, 1, 'graveyard')).toHaveLength(0);
+  });
+
+  it('each opponent exiles two; the caster keeps their own hand', () => {
+    let s = table([], ['Test Swords', 'Test Bear'], ['Test Bear', 'Test Ogre', 'Swamp']);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Swords') } as Action);
+    s = settle(s, ['Test Bear', 'Test Ogre']);
+    expect(exiledNames(s, 1)).toEqual(['Test Bear', 'Test Ogre']);
+    expect(ids(s, 0, 'hand').map((id) => nameOf(s, id))).toContain('Test Bear');
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

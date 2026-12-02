@@ -16642,6 +16642,36 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
       };
     }
   }
+  /*
+    "Target player exiles a card from their hand" (D1823, Karn Liberated, Muse Vessel, Mindmelter,
+    Kyoki), "Each opponent exiles two cards from their hand" (Nicol Bolas, God-Pharaoh, Mind Swords):
+    discard's question, with the cards exiled rather than discarded. The player whose hand it is
+    chooses, and a hand with fewer cards gives up all it has.
+  */
+  const handExile = /^(target player|target opponent|each player|each opponent) exiles? (a|one|two|three) cards? from their hand$/i.exec(text);
+  if (handExile !== null) {
+    const n = countFrom(handExile[2]!);
+    const who = handExile[1]!.toLowerCase();
+    if (n !== null) {
+      const prompt = `Exile ${handExile[2]!.toLowerCase()} card${n === 1 ? '' : 's'} from your hand`;
+      const exiled = (state: GameState, ids: readonly string[]): GameState => ids.reduce((next, id) => exileCard(next, id), state);
+      if (who.startsWith('target')) {
+        const spec = targetSpecFrom(who, false);
+        if (spec !== null) {
+          return {
+            targets: [spec],
+            decisions: [{ who: 'target-player', from: 'hand', prompt, min: n, max: n }],
+            effect: (c) => exiled(c.state, chosenCards(c)),
+          };
+        }
+      } else {
+        return {
+          decisions: [{ who: who === 'each opponent' ? 'each-opponent' : 'each-player', from: 'hand', prompt, min: n, max: n }],
+          effect: (c) => c.decisions.reduce((state, answer) => exiled(state, answer.ids), c.state),
+        };
+      }
+    }
+  }
   const roundDiscard = /^each (player|opponent) discards ([\w]+) (cards?)( at random)?$/i.exec(text);
   if (roundDiscard !== null) {
     const n = countFrom(roundDiscard[2]!);
