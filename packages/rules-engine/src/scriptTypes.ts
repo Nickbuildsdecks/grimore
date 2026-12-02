@@ -5043,6 +5043,12 @@ export interface CardScript {
      * returned creature was attacking (`StackObject.enteringAttack`).
      */
     readonly sneak?: true;
+    /**
+     * "If you control a Plains, you may tap an untapped creature you control rather than pay this
+     * spell's mana cost" (D1828, the Mercadian Masques cycle: Orim's Cure, Lashknife, Angelic Favor).
+     * The creature is the planner's (`altTapPlan`): the cheapest untapped one, never the spell.
+     */
+    readonly tapsCreature?: true;
   };
   /**
    * "Shuffle ~ into its owner's library" as the last sentence of a spell (D687): Green Sun's

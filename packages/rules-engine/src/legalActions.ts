@@ -812,14 +812,29 @@ export function landCostPlan(
   return bouncePlan(state, seat, { count: lands.count, kind: 'land', subtype: lands.subtype, ...(lands.basic === true ? { basic: true as const } : {}) }, '');
 }
 
+/**
+ * The creature an alternative cost of "tap an untapped creature you control" taps (D1828): the
+ * cheapest untapped one by mana value. `null` when there is none.
+ */
+export function altTapPlan(state: GameState, seat: SeatIndex): string | null {
+  const untapped = listAt(state, zoneKey(seat, 'battlefield')).filter((id) => {
+    const inst = state.instances[id];
+    return inst !== undefined && !inst.tapped && characteristicsOf(state, inst).isCreature;
+  });
+  const cost = (id: string): number => state.cardDefs[state.instances[id]!.defKey]?.cmc ?? 0;
+  return [...untapped].sort((a, b) => cost(a) - cost(b))[0] ?? null;
+}
+
 export function altCostOpen(
   state: GameState, seat: SeatIndex,
   alt: {
     readonly life?: number; readonly ifControl?: string; readonly lands?: { readonly count: number; readonly subtype: string; readonly basic?: true };
     readonly ifOpponentCast?: number;
-    readonly returns?: NonNullable<AbilityCost['returnToHand']>; readonly sneak?: true;
+    readonly returns?: NonNullable<AbilityCost['returnToHand']>; readonly sneak?: true; readonly tapsCreature?: true;
   },
 ): boolean {
+  // An untapped creature to tap (D1828).
+  if (alt.tapsCreature === true && altTapPlan(state, seat) === null) return false;
   // "If an opponent cast three or more spells this turn" (D1792): any one opponent's tally.
   if (alt.ifOpponentCast !== undefined && !state.seats.some((other) => other.index !== seat
     && (state.spellsCastThisTurnBy[String(other.index)] ?? 0) >= alt.ifOpponentCast!)) return false;

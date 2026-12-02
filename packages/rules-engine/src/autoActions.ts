@@ -57,7 +57,7 @@ import { BESTOW_TARGET, checkDivision, hasAnyLegalTargets, legalTargets, targetS
 import { markPactsBroken, pactLine, pactsBrokenBy } from './pacts.js';
 import {
   abilityManaText, abilityProhibition, turnUpCostOf, attackTaxFor, attackTaxCostFor, tapManaAnyExtras, tapManaEchoes, tapManaExtras, tapManaMultiplier, bouncePlan, castProhibition, escapeOf, flashGranted, costChangeFor, crewPlan, delvePlan, harmonizePlan, graveyardCostPlan, controlsACommander, castsFreeFromHand, altCostFor, spectacleRefusal, usesLeftThisTurn, pitchOptions, altCostOpen, landCostPlan, flashbackCostOf, hasRetrace, abilityLifeCost, entrySacrificeFits, entrySacrificeSets, graveyardFodder, landDropsFor, landsFromGraveyardFor, landsFromTopFor, spellsFromTopFor, legalActions, manaSources, tapCostPlan, tapToPayPlan,
-  aftermathHalf, canBehold, withCostChange, yardPermission, yardSlotFor, type TapToPayRule,
+  aftermathHalf, altTapPlan, canBehold, withCostChange, yardPermission, yardSlotFor, type TapToPayRule,
 } from './legalActions.js';
 import {
   EMPTY_COMBAT, MAIN_STEPS, targetKey, type CombatAttack, type SacrificedStats, type StackObject, type Target,
@@ -1332,6 +1332,12 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
       for (const id of returned) next = removeFromCombat(next, id);
     }
     next = moveToHand(next, returned);
+  }
+  // And a creature tapped for it (D1828): Orim's Cure's "tap an untapped creature you control".
+  if (altCast && script?.altCost?.tapsCreature === true) {
+    const tapped = altTapPlan(next, action.by);
+    if (tapped === null) throw new EngineError('RULE_NOT_APPLICABLE', 'you control no untapped creature to tap');
+    next = withInstance(next, tapped, { tapped: true });
   }
   if (pitchedForCost !== null) {
     const card = requireInstance(next, pitchedForCost);

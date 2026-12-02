@@ -47319,6 +47319,15 @@ function altCostFromLine(line: string): Partial<CardScript> | null {
   const castLead = /^if an opponent cast (\w+) or more spells this turn, (you may pay .+)$/i.exec(plain(line).trim().replace(/\.\s*$/, ''));
   const castCount = castLead === null ? undefined : countFrom(castLead[1]!);
   if (castLead !== null && (castCount === null || castCount === undefined)) return null;
+  // "… you may tap an untapped creature you control rather than pay …" (D1828): `altCost.tapsCreature`.
+  const tapping = castLead === null
+    ? /^if you control an? (plains|island|swamp|mountain|forest), you may tap an untapped creature you control rather than pay this spell's mana cost$/i
+      .exec(plain(line).trim().replace(/\.\s*$/, ''))
+    : null;
+  if (tapping !== null) {
+    const basic = tapping[1]!.charAt(0).toUpperCase() + tapping[1]!.slice(1).toLowerCase();
+    return { altCost: { tapsCreature: true, ifControl: basic } };
+  }
   const read = /^(?:if you control an? (plains|island|swamp|mountain|forest), )?you may pay (?:(\w+) life|((?:\{[^}]+\})+)) rather than pay this spell's mana cost$/i
     .exec(castLead !== null ? castLead[2]! : plain(line).trim().replace(/\.\s*$/, ''));
   if (read === null) return null;

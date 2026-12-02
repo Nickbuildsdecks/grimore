@@ -72707,6 +72707,49 @@ describe('"you may behold a Dragon", "you may reveal a Dragon card from your han
   });
 });
 
+describe('"If you control a Plains, you may tap an untapped creature you control rather than pay this spell\'s mana cost" (D1828)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{1}{W}', cmc: 2, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const CURE = row('Test Cure', 'Instant', 'If you control a Plains, you may tap an untapped creature you control rather than pay this spell\'s mana cost.\nYou gain 4 life.', { colors: ['W'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { mana_cost: '{1}{G}', colors: ['G'], power: '2', toughness: '2' });
+  const OGRE = row('Test Ogre', 'Creature — Ogre', '', { mana_cost: '{2}{R}', cmc: 3, colors: ['R'], power: '3', toughness: '3' });
+  const ROWS = [CURE, BEAR, OGRE];
+  const deck = customDeck({ id: 'd1828', name: 'Cure', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Plains', count: 27 }, { name: 'Forest', count: 27 }], data: ROWS as never[] });
+  const table = (mine: readonly string[]): GameState => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd1828', 1: 'd1828' }, deckSpecs: { d1828: deck.deck }, hands: { 0: ['Test Cure'] },
+      battlefield: { 0: [...mine], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    // Every land tapped: the mana cost can't be paid, so only the alternative is on offer.
+    return tapAllLands(s, 0);
+  };
+  const offered = (s: GameState) => legalActions(s, 0 as SeatIndex).plays
+    .some((p) => p.kind === 'cast' && p.card === find(s, 0, 'hand', 'Test Cure'));
+  const alt = (s: GameState): Action => ({ type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Cure'), altCast: true } as Action);
+
+  it('reads whole', () => {
+    expect(compileCard(CURE as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('with a Plains, tapping the cheapest untapped creature pays for it', () => {
+    const s0 = table(['Plains', 'Test Bear', 'Test Ogre']);
+    expect(offered(s0)).toBe(true);
+    const s = drain(passBoth(apply(s0, alt(s0))), 20);
+    expect(life(s, 0)).toBe(24);
+    expect([s.instances[find(s, 0, 'battlefield', 'Test Bear')]!.tapped, s.instances[find(s, 0, 'battlefield', 'Test Ogre')]!.tapped]).toEqual([true, false]);
+  });
+
+  it('with no Plains, or no untapped creature, it is not offered and is refused', () => {
+    const noPlains = table(['Forest', 'Test Bear']);
+    expect(offered(noPlains)).toBe(false);
+    expect(refusal(noPlains, alt(noPlains))).not.toBeNull();
+    const s1 = table(['Plains', 'Test Bear']);
+    const bear = find(s1, 0, 'battlefield', 'Test Bear');
+    const allTapped = { ...s1, instances: { ...s1.instances, [bear]: { ...s1.instances[bear]!, tapped: true } } };
+    expect(offered(allTapped)).toBe(false);
+    expect(refusal(allTapped, alt(allTapped))).not.toBeNull();
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
