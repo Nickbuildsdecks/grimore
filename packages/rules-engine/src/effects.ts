@@ -3972,6 +3972,8 @@ export interface PumpOptions {
   readonly sizePerCount?: ContinuousEffect['sizePerCount'];
   /** See `ContinuousEffect.sizePerOwnCounter` (D1464): each creature's own counters of one kind. */
   readonly sizePerOwnCounter?: ContinuousEffect['sizePerOwnCounter'];
+  /** See `ContinuousEffect.sizePerSharedType` (D1818): Coat of Arms, each creature its own count. */
+  readonly sizePerSharedType?: ContinuousEffect['sizePerSharedType'];
   /** See `ContinuousEffect.while` — metalcraft, and any other "as long as" clause. */
   readonly while?: ContinuousEffect['while'];
   /**
@@ -4114,6 +4116,7 @@ export function modsFrom(opts: PumpOptions): Omit<ContinuousEffect, 'id' | 'crea
     ...(opts.definesSize ? { definesSize: opts.definesSize } : {}),
     ...(opts.sizePerCount ? { sizePerCount: opts.sizePerCount } : {}),
     ...(opts.sizePerOwnCounter ? { sizePerOwnCounter: opts.sizePerOwnCounter } : {}),
+    ...(opts.sizePerSharedType ? { sizePerSharedType: opts.sizePerSharedType } : {}),
     ...(opts.while ? { while: opts.while } : {}),
     ...(opts.grants ? { grants: [...opts.grants] } : {}),
     ...(opts.grantsAbilities ? { grantsAbilities: [...opts.grantsAbilities] } : {}),

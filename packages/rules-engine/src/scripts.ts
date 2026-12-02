@@ -37232,7 +37232,8 @@ function clausesOf(line: string): readonly string[] {
     */
     .replace(/(create (?:a|an) [^.]*?tokens?)\.\s+Put (x|a|an|one|two|three|four|five|six|seven|eight|nine|ten|\d+) \+1\/\+1 counters? on (?:it|them)((?:, where X is [^.]+)?)/gi, '$1\u0012$2\u0013$3')
     // A land becoming a creature and "It's still a land." (D1048) are one reading: see `animateSelf`.
-    .replace(/(becomes an? \d+\/\d+ [^.]*?creature[^.]*?)\.\s+It['’]s still a land/gi, '$1\u0010')
+    // And an X size (D1818): "becomes an X/X Elemental creature …, where X is …".
+    .replace(/(becomes an? (?:\d+\/\d+|X\/X) [^.]*?creature[^.]*?)\.\s+It['’]s still a land/gi, '$1\u0010')
     // And a token's quoted ability printed inline (D1042), for the same reason: "… Mercenary creature
     // token with "{T}: Target creature you control gets +1/+0 until end of turn. Activate only as a
     // sorcery."" is one sentence with two inside it. Put back by the inline reader in `tokenEffect`.
@@ -42392,9 +42393,11 @@ function animateSelf(clause: string, name: string): ReadEffect | null {
     land phrase; the same layers, on the land chosen.
   */
   const becomes = new RegExp(
-    `^(until end of turn, )?(?:${self}|it|((?:up to one )?target [^,.]*?land(?: you control)?)) becomes an? (\\d+)/(\\d+) `
+    `^(until end of turn, )?(?:${self}|it|((?:up to one )?target [^,.]*?land(?: you control)?)) becomes an? (\\d+|X)/(\\d+|X) `
     + '((?:(?:white|blue|black|red|green)(?:,? and |, | ))*)'
     + "((?:(?!artifact )[A-Z][A-Za-z'-]* )*)(artifact )?creature(?: with ([^\"]+?))?(?:,? (?:with|and) \"([^\"]+)\")?( until end of turn)?"
+    // An X size (D1818): "… until end of turn, where X is the number of enchantments you control" (Destiny Spinner).
+    + '(?:, where X is ([^.]+?))?'
     // And a planeswalker's (D1390): "… becomes a 6/6 Human Soldier creature that's still a planeswalker".
     + "(?:\\.?\\s*it['’]s still a land| that['’]s still a (?:land|planeswalker))$",
     'i',
@@ -42422,6 +42425,14 @@ function animateSelf(clause: string, name: string): ReadEffect | null {
   if ((becomes[1] === undefined) === (becomes[8] === undefined)) return null;
   const spec = aimed === undefined ? null : targetSpecFrom(aimed, false);
   if (aimed !== undefined && (spec === null || !pointsAtAPermanent(spec))) return null;
+  /*
+    An X size (D1818): both numbers X, and X said after the duration, read by `boardCount` once as
+    the effect resolves. The size it sets is that number from then on (CR 611.2c).
+  */
+  const isX = becomes[2] === 'X' || becomes[2] === 'x';
+  if (isX !== (becomes[3] === 'X' || becomes[3] === 'x') || isX !== (becomes[9] !== undefined)) return null;
+  const xCount = isX ? boardCount(becomes[9]!, name) : null;
+  if (isX && xCount === null) return null;
   const power = Number(becomes[2]);
   const toughness = Number(becomes[3]);
   const setColors = (becomes[4] ?? '').toLowerCase().split(/,? and |, | /).filter((w) => w !== '')
@@ -42450,7 +42461,7 @@ function animateSelf(clause: string, name: string): ReadEffect | null {
       ...(keywords.length === 0 ? {} : { keywords }),
       ...(grant?.triggers === undefined ? {} : { grants: [0] }),
       ...(grant?.abilities === undefined ? {} : { grantsAbilities: [0] }),
-      setPower: power, setToughness: toughness,
+      ...(xCount === null ? { setPower: power, setToughness: toughness } : (() => { const x = Math.max(0, xCount(c)); return { setPower: x, setToughness: x }; })()),
     }),
   };
 }
@@ -44368,6 +44379,16 @@ function staticCountedSizeFromLine(line: string, name: string): Partial<CardScri
         effect: { sizePerOwnCounter: { counter: own[4]!.toLowerCase(), power: Number(own[2]), toughness: Number(own[3]) } },
       }],
     };
+  }
+
+  /*
+    Coat of Arms (D1818): "Each creature gets +1/+1 for each other creature on the battlefield that
+    shares at least one creature type with it": every creature, each with its own count
+    (`sizePerSharedType`).
+  */
+  const shared = /^Each creature gets \+(\d+)\/\+(\d+) for each other creature on the battlefield that shares at least one creature type with it$/i.exec(flat);
+  if (shared !== null) {
+    return { statics: [{ scope: 'all-creatures', effect: { sizePerSharedType: { power: Number(shared[1]), toughness: Number(shared[2]) } } }] };
   }
 
   const perThing = /^(.*?) for each (.+)$/i.exec(flat);

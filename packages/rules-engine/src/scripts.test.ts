@@ -72237,6 +72237,78 @@ describe("Hydra's Growth doubles the enchanted creature's counters; Unbreakable 
   });
 });
 
+describe('a land becomes an X/X creature, "where X is …" (D1818)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const SPINNER = row('Test Spinner', 'Enchantment Creature — Human', 'Creature and enchantment spells you control can\'t be countered.\n{G}: Target land you control becomes an X/X Elemental creature with trample and haste until end of turn, where X is the number of enchantments you control. It\'s still a land.', { colors: ['G'], power: '2', toughness: '3' });
+  const JOLRAEL = row('Test Jolrael', 'Legendary Creature — Human Druid', 'At the beginning of combat on your turn, up to one target land you control becomes an X/X green and blue Bird creature with flying and haste until end of turn, where X is the number of cards in your hand. It\'s still a land.', { colors: ['G', 'U'], power: '3', toughness: '3' });
+  const CHARM = row('Test Charm', 'Enchantment', '');
+  const ROWS = [SPINNER, JOLRAEL, CHARM];
+  const deck = customDeck({ id: 'd1818', name: 'Spinner', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 54 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Spinner: the land is a 3/3 with three enchantments, a creature and still a land, and stays 3/3 when a fourth arrives', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1818', 1: 'd1818' }, deckSpecs: { d1818: deck.deck },
+      battlefield: { 0: ['Test Spinner', 'Test Charm', 'Test Charm', 'Forest', 'Forest'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const lands = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Forest');
+    s = drain(passBoth(apply(s, {
+      type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Spinner'), abilityIndex: 0,
+      targets: [{ kind: 'card', id: lands[1]! }],
+    } as Action)), 20);
+    const ch = characteristicsOf(s, s.instances[lands[1]!]!);
+    expect([ch.power, ch.toughness, hasType(ch.typeLine, 'creature'), hasType(ch.typeLine, 'land'), ch.keywords.has('trample'), ch.keywords.has('haste')])
+      .toEqual([3, 3, true, true, true, true]);
+    // The other Forest is not a creature.
+    expect(hasType(characteristicsOf(s, s.instances[lands[0]!]!).typeLine, 'creature')).toBe(false);
+    // X was counted as the ability resolved: a fourth enchantment changes nothing.
+    s = createToken(s, 0 as SeatIndex, { name: 'Test Charm', type_line: 'Enchantment', oracle_text: '', colors: [] } as never);
+    expect(characteristicsOf(s, s.instances[lands[1]!]!).power).toBe(3);
+  });
+});
+
+describe('Coat of Arms: each creature its own count of the others sharing a creature type (D1818)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const COAT = row('Test Coat', 'Artifact', 'Each creature gets +1/+1 for each other creature on the battlefield that shares at least one creature type with it. (For example, if two Goblin Warriors and a Goblin Shaman are on the battlefield, each gets +2/+2.)');
+  const WARRIOR = row('Test Warrior', 'Creature — Goblin Warrior', '', { colors: ['R'], power: '1', toughness: '1' });
+  const SHAMAN = row('Test Shaman', 'Creature — Goblin Shaman', '', { colors: ['R'], power: '1', toughness: '1' });
+  const ELF = row('Test Elf', 'Creature — Elf Druid', '', { colors: ['G'], power: '1', toughness: '1' });
+  const MIMIC = row('Test Mimic', 'Creature — Shapeshifter', 'Changeling (This card is every creature type.)', { colors: ['U'], power: '1', toughness: '1' });
+  const ROWS = [COAT, WARRIOR, SHAMAN, ELF, MIMIC];
+  const deck = customDeck({ id: 'd1818c', name: 'Coat', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Mountain', count: 50 }], data: ROWS as never[] });
+  const board = (mine: readonly string[], theirs: readonly string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd1818c', 1: 'd1818c' }, deckSpecs: { d1818c: deck.deck },
+    battlefield: { 0: [...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const size = (s: GameState, seat: number, name: string) => {
+    const ch = characteristicsOf(s, s.instances[find(s, seat as SeatIndex, 'battlefield', name)]!);
+    return [ch.power, ch.toughness];
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('two Goblins and an Elf: each Goblin +1/+1 (an opponent\'s Goblin counts), the Elf nothing', () => {
+    const s = board(['Test Coat', 'Test Warrior', 'Test Elf'], ['Test Shaman']);
+    expect(size(s, 0, 'Test Warrior')).toEqual([2, 2]);
+    expect(size(s, 1, 'Test Shaman')).toEqual([2, 2]);
+    expect(size(s, 0, 'Test Elf')).toEqual([1, 1]);
+  });
+
+  it('a changeling shares a type with every creature, and each of them with it', () => {
+    const s = board(['Test Coat', 'Test Warrior', 'Test Elf', 'Test Mimic']);
+    expect(size(s, 0, 'Test Mimic')).toEqual([3, 3]);
+    expect(size(s, 0, 'Test Warrior')).toEqual([2, 2]);
+    expect(size(s, 0, 'Test Elf')).toEqual([2, 2]);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

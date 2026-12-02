@@ -2761,6 +2761,15 @@ export interface ContinuousEffect {
    * times the counters of that kind on **each** creature it covers, so every creature its own size.
    */
   readonly sizePerOwnCounter?: { readonly counter: string; readonly power: number; readonly toughness: number };
+  /**
+   * "Each creature gets +1/+1 for each other creature on the battlefield that shares at least one
+   * creature type with it" (D1818, Coat of Arms): a rate times a count of its own for **each**
+   * creature it covers.
+   *
+   * Read from printed type lines, for `sizePerCount`'s reason: this runs inside `characteristicsOf`.
+   * A printed changeling has every creature type. A face-down permanent has none.
+   */
+  readonly sizePerSharedType?: { readonly power: number; readonly toughness: number };
   readonly definesSize?: {
     /**
      * One count, because one card needs one count. "Cards in your hand", "lands you control" and
@@ -3732,6 +3741,35 @@ function layerFourTypeLine(state: GameState, instance: CardInstance): TypeLine {
   return withAddedTypes(state, instance, printed, hasType(printed, 'creature'));
 }
 
+/**
+ * The other creatures on the battlefield that share at least one creature type with this one
+ * (D1818, Coat of Arms): see `ContinuousEffect.sizePerSharedType`. Printed lines only.
+ */
+function othersSharingACreatureType(state: GameState, instance: CardInstance): number {
+  const typesOf = (inst: CardInstance): readonly string[] | 'all' | null => {
+    if (inst.faceDown === true) return null;
+    const def = state.cardDefs[inst.defKey];
+    const line = parseTypeLine(def?.typeLine);
+    if (!hasType(line, 'creature')) return null;
+    if (printedKeywords(def?.oracleText).includes('changeling')) return 'all';
+    return line.subtypes.filter((t) => isCreatureType(t));
+  };
+  const mine = typesOf(instance);
+  if (mine === null || mine.length === 0) return 0;
+  let n = 0;
+  for (const row of state.seats) {
+    for (const id of state.zones[zoneKey(row.index, 'battlefield')] ?? []) {
+      if (id === instance.id) continue;
+      const inst = state.instances[id];
+      if (inst === undefined) continue;
+      const theirs = typesOf(inst);
+      if (theirs === null || theirs.length === 0) continue;
+      if (mine === 'all' || theirs === 'all' || theirs.some((t) => mine.includes(t))) n += 1;
+    }
+  }
+  return n;
+}
+
 function staticCount(
   state: GameState,
   of: StaticCountable,
@@ -4475,6 +4513,11 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
       const held = instance.counters[effect.sizePerOwnCounter.counter] ?? 0;
       modPower += held * effect.sizePerOwnCounter.power;
       modToughness += held * effect.sizePerOwnCounter.toughness;
+    }
+    if (effect.sizePerSharedType !== undefined) {
+      const per = othersSharingACreatureType(state, instance);
+      modPower += per * effect.sizePerSharedType.power;
+      modToughness += per * effect.sizePerSharedType.toughness;
     }
     if (effect.sizePerCount !== undefined) {
       const per = staticCount(state, effect.sizePerCount.of, effect.controller, effect.source);
