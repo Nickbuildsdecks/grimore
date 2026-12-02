@@ -83262,3 +83262,29 @@ Compared before and after on the 640 cards that print "cards from … hand": 11 
 - the controller asked instead of the target (1 test).
 
 Coverage: 20,092 of 31,902 cards (+11 over D1822's 20,081), 44,382 of 59,874 lines (+20).
+
+## D1824 — A flavor-named equip: "Perseus's Bow — Equip {6}"
+
+The Final Fantasy job Equipment print their equip ability under a flavor name: "Diana — Equip {2}",
+"Perseus's Bow — Equip {6}". The name has no rules meaning (CR 207.2d), and it was the one line
+these cards could not read. Gained: Bard's Bow, Dragoon's Lance, Samurai's Katana.
+- The equip and reconfigure readers (D547, D775, D1092) read the line without a flavor name that
+  comes before "Equip" or "Reconfigure".
+- The line claimed is the one printed, so it no longer shows as unread.
+- Job select (D547) and "is a Bard in addition to its other types" on an Equipment were already read.
+  The other named-equip cards still have another line unread (Astrologian's Planisphere's granted
+  trigger on two events, Blue Mage's Cane's copy-and-cast).
+
+Compared before and after on the 650 cards that print "Equip" or "Reconfigure": 3 gained, none
+lost.
+
+**Tests.** 2 engine tests:
+- A job Equipment with a named equip reads whole.
+- Cast, it arrives on a new Hero token, which is a 3/3 Bard with reach. Then the named equip,
+  activated for {2}, moves it onto a Bear, which becomes 4/4, and both lands are tapped.
+
+**Faults injected by hand,** caught and restored:
+- the stripped line claimed in place of the printed one (1 test);
+- no stripping (2 tests).
+
+Coverage: 20,095 of 31,902 cards (+3 over D1823's 20,092), 44,410 of 59,874 lines (+28).
