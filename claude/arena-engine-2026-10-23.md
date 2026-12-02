@@ -66769,3 +66769,66 @@ each player/opponent equal to", "destroyed this way", "except for lands" or a co
   already read whole, and did the wrong thing. They now do what they print.
 
 Coverage: 20,197 of 31,902 cards (+6 over D1855's 20,191), 44,588 of 59,874 lines (+7).
+
+## D1858 — Karma: "the number of Swamps they control" counts that player's Swamps
+
+Found while checking D1856's neighbours for the same zero count.
+- **A subtype another player controls counted 0.** "Swamps they control", "Islands that player
+  controls" and "Forests defending player controls" went to `massScope`, which read the word as
+  creatures of that subtype. A land subtype counted nothing. Karma ("At the beginning of each
+  player's upkeep, Karma deals damage to that player equal to the number of Swamps they control")
+  read whole and never dealt damage.
+- It is now counted as "Swamps you control" is (D521): permanents of that subtype, for the player
+  the clause is about. That is the upkeep's player, the target, or (D1856) each player in turn.
+- The five cards that print it: Karma, Stern Judge (read since D1856, and counting 0 until now),
+  Typhoon, Gaea's Liege's attacking half, and Dark Salvation.
+
+**Tests.** 5 engine tests:
+- They read whole.
+- Karma: the player whose upkeep it is takes 3 for its three Swamps. Only the controller's Swamps
+  deal nothing.
+- Ancient Runes ("artifacts they control"), which already worked: its own two artifacts.
+- Stern Judge: each player loses 1 for each of its own Swamps.
+- Typhoon: each opponent is dealt damage by its own Islands, not the caster's three.
+
+**Faults injected by hand,** caught and restored:
+- the controller's subtype counted (3 tests);
+- back to `massScope` (2 tests).
+
+## D1859 — "Each player creates … / draws a card for each … they control": each player's own count
+
+The same zero count in two more places. They were found by listing every read line whose script
+builds a "they / their / that player" count (65 lines) and checking each one's subject.
+- **Tokens for each player.** "Each player creates a 1/1 green Cat creature token for each untapped
+  Forest they control" (Waiting in the Weeds) took one count, with no player to count for. It read
+  whole and made no Cats. With recipients other than the controller, the count is now taken once
+  for each recipient, with that seat as the clause's player, before any token is made.
+  Tombstone Stairwell's "each player creates … for each creature card in their graveyard" is the
+  same.
+- **Draws for each player.** "Each player draws a card for each creature card in their graveyard"
+  (Nature's Resurgence), newly read the same way, as is "each opponent draws …". Otherworld Atlas's
+  "Each player draws a card for each charge counter on ~" reads by the same path, the same count for
+  everyone.
+- Checked and already right: Price of Progress's "damage to each player equal to twice the number of
+  nonbasic lands that player controls", by D1856's damage path.
+
+**Tests.** 4 engine tests, at three players:
+- They read whole.
+- Nature's Resurgence: 1, 3 and 0 cards, by each player's own creature cards.
+- Waiting in the Weeds: 1, 2 and 0 Cats, by each player's own untapped Forests.
+- Price of Progress: 2, 4 and 0, twice each player's own nonbasic lands.
+
+**Faults injected by hand,** caught and restored:
+- tokens with one count for all (1 test);
+- draws with one count for all (1 test);
+- every draw given to the caster (1 test).
+
+Compared before and after:
+- On the 1,026 cards that print "they control", "that player controls", "in their graveyard" and
+  the like: none gained, none lost.
+- On the 2,587 that print "for each", "each player draws/creates" and the like: 2 gained (Nature's
+  Resurgence; Otherworld Atlas), none lost.
+- Karma, Stern Judge, Typhoon, Waiting in the Weeds and Tombstone Stairwell already read whole, and
+  did nothing. They now do what they print.
+
+Coverage: 20,199 of 31,902 cards (+2 over D1857's 20,197), 44,590 of 59,874 lines (+2).
