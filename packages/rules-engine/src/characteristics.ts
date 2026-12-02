@@ -1840,6 +1840,7 @@ export interface ContinuousEffect {
     | { readonly kind: 'other-artifacts-you-control' }
     /** Your opponents' artifacts or lands, and every planeswalker (D1226). */
     | { readonly kind: 'opponent-artifacts' } | { readonly kind: 'opponent-lands' } | { readonly kind: 'all-planeswalkers' }
+    | { readonly kind: 'planeswalkers-you-control' }
     /** Every land that isn't basic (D1246): Blood Moon, Magus of the Moon. */
     | { readonly kind: 'nonbasic-lands' }
     /** Every land with this subtype (D1801): Conversion, Glaciers. */
@@ -3575,6 +3576,9 @@ function effectApplies(
       return instance.zone === 'battlefield' && hasType(typeLine, 'land') && hasSubtype(typeLine, effect.scope.subtype);
     case 'all-planeswalkers':
       return instance.zone === 'battlefield' && hasType(typeLine, 'planeswalker');
+    // D1820 (Shalai): its controller's planeswalkers.
+    case 'planeswalkers-you-control':
+      return instance.zone === 'battlefield' && hasType(typeLine, 'planeswalker') && instance.zoneSeat === effect.controller;
     case 'named':
       return instance.zone === 'battlefield' && instance.faceDown !== true
         && state.cardDefs[instance.defKey]?.name === effect.scope.name;

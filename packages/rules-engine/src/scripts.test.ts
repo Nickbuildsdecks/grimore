@@ -72382,6 +72382,47 @@ describe('Darksteel Mutation: an indestructible 0/1 Insect artifact creature and
   });
 });
 
+describe('"You, planeswalkers you control, and other creatures you control have hexproof" (D1820)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const SHALAI = row('Test Shalai', 'Legendary Creature — Angel', 'Flying\nYou, planeswalkers you control, and other creatures you control have hexproof.', { colors: ['W'], power: '3', toughness: '4' });
+  const SIGARDA = row('Test Sigarda', 'Legendary Creature — Angel', 'Flying\nYou and Humans you control have hexproof.', { colors: ['G', 'W'], power: '4', toughness: '5' });
+  const WALKER = row('Test Walker', 'Legendary Planeswalker — Test', '+1: You gain 1 life.', { colors: ['W'], loyalty: '3' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const HUMAN = row('Test Human', 'Creature — Human', '', { colors: ['W'], power: '1', toughness: '1' });
+  const SHOCK = row('Test Shock', 'Instant', 'Test Shock deals 2 damage to any target.', { colors: ['R'] });
+  const ROWS = [SHALAI, SIGARDA, WALKER, BEAR, HUMAN, SHOCK];
+  const deck = customDeck({ id: 'd1820', name: 'Shalai', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  const table = (mine: readonly string[], theirs: readonly string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1820', 1: 'd1820' }, deckSpecs: { d1820: deck.deck }, hands: { 1: ['Test Shock'] },
+    battlefield: { 0: [...mine], 1: [...theirs] }, turn: 3, firstSeat: 1,
+  }), 'precombat-main');
+  const has = (s: GameState, seat: number, name: string) =>
+    characteristicsOf(s, s.instances[find(s, seat as SeatIndex, 'battlefield', name)]!).keywords.has('hexproof');
+  const shock = (s: GameState, target: Target): Action => ({ type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Shock'), targets: [target] } as Action);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [SHALAI, SIGARDA]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Shalai: its controller, their planeswalker and their other creatures have hexproof; Shalai and the opponent\'s do not', () => {
+    const s = table(['Test Shalai', 'Test Walker', 'Test Bear'], ['Test Walker', 'Test Bear']);
+    expect([has(s, 0, 'Test Bear'), has(s, 0, 'Test Walker'), has(s, 0, 'Test Shalai')]).toEqual([true, true, false]);
+    expect([has(s, 1, 'Test Bear'), has(s, 1, 'Test Walker')]).toEqual([false, false]);
+    // The opponent's Shock can't aim at the player, the Bear or the planeswalker, and can at Shalai.
+    expect(refusal(s, shock(s, { kind: 'player', seat: 0 } as Target))).not.toBeNull();
+    expect(refusal(s, shock(s, { kind: 'card', id: find(s, 0, 'battlefield', 'Test Bear') }))).not.toBeNull();
+    expect(refusal(s, shock(s, { kind: 'card', id: find(s, 0, 'battlefield', 'Test Walker') }))).not.toBeNull();
+    expect(refusal(s, shock(s, { kind: 'card', id: find(s, 0, 'battlefield', 'Test Shalai') }))).toBeNull();
+  });
+
+  it('Sigarda: Humans have hexproof and a Bear does not', () => {
+    const s = table(['Test Sigarda', 'Test Human', 'Test Bear'], []);
+    expect([has(s, 0, 'Test Human'), has(s, 0, 'Test Bear')]).toEqual([true, false]);
+    expect(refusal(s, shock(s, { kind: 'player', seat: 0 } as Target))).not.toBeNull();
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

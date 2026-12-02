@@ -46595,6 +46595,30 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
   // "You have hexproof." / "You have shroud." (D1126): see `CardScript.controllerHas`.
   const shielded = /^you have (hexproof|shroud)\.?$/i.exec(plain(line).trim());
   if (shielded !== null) return { controllerHas: shielded[1]!.toLowerCase() as 'hexproof' | 'shroud' };
+  /*
+    And with permanents beside the player (D1820): "You, planeswalkers you control, and other
+    creatures you control have hexproof" (Shalai, Voice of Plenty), "You and Humans you control have
+    hexproof" (Sigarda, Heron's Grace). The player's half is `controllerHas`; each group of
+    permanents is a static granting the keyword.
+  */
+  const sharing = /^You(, planeswalkers you control,)? and (other creatures|creatures|permanents|([A-Z][A-Za-z'-]*s)) you control have (hexproof|shroud)\.?$/.exec(plain(line).trim());
+  if (sharing !== null) {
+    const kw = sharing[4]!.toLowerCase() as 'hexproof' | 'shroud';
+    const group = sharing[2]!;
+    const tribe = sharing[3] === undefined ? null : subtypeFromTribalPhrase(sharing[3], 'plural');
+    if (sharing[3] !== undefined && (tribe === null || !isCreatureType(tribe))) return null;
+    type Scope = NonNullable<CardScript['statics']>[number]['scope'];
+    const scope: Scope = tribe !== null ? { subtype: tribe }
+      : /^other creatures$/i.test(group) ? 'other-controller-creatures'
+      : /^creatures$/i.test(group) ? 'controller-creatures' : 'permanents-you-control';
+    return {
+      controllerHas: kw,
+      statics: [
+        ...(sharing[1] === undefined ? [] : [{ scope: 'planeswalkers-you-control' as const, effect: { keywords: [kw] } }]),
+        { scope, effect: { keywords: [kw] } },
+      ],
+    };
+  }
   // "You may look at the top card of your library any time." (D731): Bolas's Citadel, Vizier.
   if (/^you may look at the top card of your library any time\.?$/i.test(plain(line).trim())) return { lookAtTop: true };
   const fromTop = spellsFromTopFromLine(line);
