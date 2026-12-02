@@ -65822,3 +65822,35 @@ lost.
 - no stripping (2 tests).
 
 Coverage: 20,095 of 31,902 cards (+3 over D1823's 20,092), 44,410 of 59,874 lines (+28).
+
+## D1825 — "You don't lose the game for having 0 or less life"
+
+Lich, Lich's Tomb, Phyrexian Unlife, Transcendence, Soul Echo, Georgiou, Terran Emperor and Marina
+Vendrell's Grimoire print this line (`CardScript.survivesZeroLife`).
+- While a permanent with the line is on its controller's battlefield, the life rule (CR 704.5a)
+  passes over that player.
+- Poison, commander damage, an empty library and "you lose the game" still apply. Platinum Angel's
+  `cantLose` (D3009) covers all of those.
+- When the permanent leaves, the next check of state-based actions takes a player at 0 or less life.
+- No card is fully read yet. Each also prints a line still unread:
+  - Lich's Tomb's "sacrifice a permanent for each 1 life you lost";
+  - Georgiou's "Then if your life total is 0 or less";
+  - Phyrexian Unlife's infect damage;
+  - Transcendence's "When you have 20 or more life, you lose the game".
+
+  The rule is the piece all of them share.
+
+Compared before and after on the 54 cards that print "lose the game": none gained or lost.
+
+The deck-coverage test lists `script survivesZeroLife` among the fields no pool deck plays.
+
+**Tests.** 3 engine tests:
+- The line reads whole.
+- At −3 life, a player with the line plays on, and one without it loses for life.
+- With the line, ten poison counters still lose the game.
+
+**Faults injected by hand,** caught and restored:
+- the line ignored (2 tests);
+- the life rule never applied (1 test).
+
+Coverage: 20,095 of 31,902 cards (+0 over D1824's 20,095), 44,416 of 59,874 lines (+6).
