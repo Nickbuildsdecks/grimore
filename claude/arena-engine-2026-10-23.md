@@ -66995,3 +66995,40 @@ Compared before and after on the 1,216 cards that print a quoted grant, "choose 
 turn,": 1 gained (Hunter's Insight), none lost.
 
 Coverage: 20,208 of 31,902 cards (+1 over D1864's 20,207), 44,601 of 59,874 lines (+1).
+
+## D1866 — Council's Judgment: "each player votes for a nonland permanent you don't control"
+
+From the tenth staples list.
+- **A vote for a permanent** (CR 701.38), beside D1361's vote for a word (`permanentVote`). One
+  question, asked of each living player in turn order starting with the caster: one permanent of
+  the kind, from any battlefield, that the **caster** doesn't control. The card-choice question
+  now takes `who: 'each-player-from-you'`, which the plan already expanded for word votes.
+- **Exile each permanent with the most votes or tied for most votes**, counted as the spell
+  resolves. A vote is not a target, so hexproof and protection do not stop it.
+- The creature version ("votes for a creature you don't control. Exile each creature with the most
+  votes …") reads by the same reader. The two cards that vote for a creature do something else with
+  the votes (Trap the Trespassers' secret council and stun counters, a Planechase plane's chaos
+  trigger), and stay unread.
+- **The bot** votes for the costliest such permanent that is not its own, and for its own only when
+  nothing else is offered (`CardsDecisionSpec.pick`).
+
+**Tests.** 4 engine tests, at three players (the caster with a Bear and a Plains, the next with an
+Ogre, a Bear and a Plains, the third with a hexproof Wurm):
+- It reads whole.
+- Votes are asked of seats 0, 1 and 2 in that order. They never offer the caster's permanents or a
+  land.
+- Two votes for the Ogre and one for the Wurm: the Ogre alone is exiled.
+- One vote each: all three exiled, the hexproof Wurm too.
+- The bot's votes: the Wurm, the Wurm, and from the Wurm's own controller the Ogre.
+
+**Faults injected by hand,** caught and restored:
+- only one of a tie exiled (1 test);
+- the caster's own permanents offered (3 tests);
+- lands offered (3 tests);
+- the bot voting for its own (1 test). It was missed until the test checked each vote, not only the
+  result.
+
+Compared before and after on the 91 cards that print "vote" or "each player chooses": 1 gained
+(Council's Judgment), none lost.
+
+Coverage: 20,209 of 31,902 cards (+1 over D1865's 20,208), 44,602 of 59,874 lines (+1).
