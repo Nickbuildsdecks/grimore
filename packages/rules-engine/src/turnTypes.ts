@@ -1333,6 +1333,8 @@ export interface AutomationState {
    * Optional, so a game saved before it existed loads.
    */
   readonly explored?: readonly string[];
+  /** The creatures exerted (D1830, CR 701.39), raised by `settle` as `exerts` events. */
+  readonly exerted?: readonly string[];
   /**
    * Cards that left a graveyard and were not yet announced (D634): whose graveyard, and whether the
    * card was a creature card. `settle` announces them as **one** `leaves-graveyard` event per

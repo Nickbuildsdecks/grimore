@@ -1583,6 +1583,11 @@ export type TriggerEvent =
    * the explore effect recorded, whether the revealed card was a land or not, and whether or not
    * the creature is still on the battlefield (CR 701.44c).
    */
+  /**
+   * A creature exerted (D1830, CR 701.39): "Whenever you exert a creature" (Resolute Survivors,
+   * Battlefield Scavenger, Vizier of the True). Raised by `settle` for each exert its controller made.
+   */
+  | { readonly kind: 'exerts'; readonly subjectSeat?: SeatIndex }
   | {
       readonly kind: 'explores';
       readonly who?: 'self' | 'another' | 'any';

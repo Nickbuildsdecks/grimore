@@ -8153,6 +8153,7 @@ describe('deck coverage', () => {
       'script spellsAltCost',
       'script spellsAltCostFor',
       'script survivesZeroLife',
+      'trigger exerts',
       // D1809: Ground Seal, Anvil of Bogardan; no pool deck plays one. Driven at runtime by "Ground Seal:
       // cards in graveyards can't be targeted; …" (D1809).
       'script graveyardsUntargetable',
@@ -72787,6 +72788,43 @@ describe('"If you control a Swamp, you may sacrifice a creature rather than pay 
     const noCreature = table(['Swamp']);
     expect(offered(noCreature)).toBe(false);
     expect(refusal(noCreature, alt(noCreature))).not.toBeNull();
+  });
+});
+
+describe('"You may exert ~ as it attacks", "Whenever you exert a creature" (D1830)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const SURVIVORS = row('Test Survivors', 'Creature — Human Warrior', 'You may exert Test Survivors as it attacks. (It won\'t untap during your next untap step.)\nWhenever you exert a creature, Test Survivors deals 1 damage to each opponent and you gain 1 life.', { colors: ['R', 'W'], power: '3', toughness: '3' });
+  const ROWS = [SURVIVORS];
+  const deck = customDeck({ id: 'd1830', name: 'Exert', entries: [{ name: 'Test Survivors', count: 4 }, { name: 'Plains', count: 56 }], data: ROWS as never[] });
+  /** Attack with the Survivors and answer the exert question; then resolve everything. */
+  const attack = (answer: 'Exert' | "Don't exert"): { s: GameState; survivors: string } => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1830', 1: 'd1830' }, deckSpecs: { d1830: deck.deck },
+      battlefield: { 0: ['Test Survivors'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'declare-attackers');
+    const survivors = find(s, 0, 'battlefield', 'Test Survivors');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: survivors, defender: 1 }] } as Action);
+    for (let i = 0; i < 30 && (s.stackOrder.length > 0 || s.pendingDecision !== null); i++) {
+      const d = s.pendingDecision;
+      s = d !== null ? apply(s, { type: 'auto:decide', by: d.seat, cards: [], option: answer } as Action) : passBoth(s);
+    }
+    return { s, survivors };
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(SURVIVORS as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('exerted: 1 damage to the opponent, 1 life gained, and it will not untap', () => {
+    const { s, survivors } = attack('Exert');
+    expect(s.instances[survivors]!.frozen).toBe(true);
+    expect([life(s, 0), life(s, 1)]).toEqual([21, 19]);
+  });
+
+  it('not exerted: nothing happens and it untaps as usual', () => {
+    const { s, survivors } = attack("Don't exert");
+    expect([life(s, 0), life(s, 1)]).toEqual([20, 20]);
+    expect(s.instances[survivors]!.frozen ?? false).toBe(false);
   });
 });
 

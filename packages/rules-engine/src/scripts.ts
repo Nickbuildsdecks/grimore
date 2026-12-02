@@ -45,7 +45,7 @@ import {
   putOntoBattlefield, tap, equipTo, damagedThisTurn, moveAura, removeEffectsFrom, creaturesControlledBy, pumpAll, regenerate,
   exileUntilLeaves, returnExiledBy, preventCombatDamage, preventDamage, preventNextDamageFrom, preventDamageThisTurn, preventDamageToSide,
   copyAsToken,
-  becomeMonarch, freezeNextUntap, loseUnspentMana, scheduleDelayed, scriptOfCard, loseTheGame, EVOKED, KICKED, KICKED_FIRST, KICKED_SECOND, UNEARTHED, EXILED_ON_LEAVING, RENOWNED, MONSTROUS,
+  becomeMonarch, exertCreature, freezeNextUntap, loseUnspentMana, scheduleDelayed, scriptOfCard, loseTheGame, EVOKED, KICKED, KICKED_FIRST, KICKED_SECOND, UNEARTHED, EXILED_ON_LEAVING, RENOWNED, MONSTROUS,
   becomeCopyOf, wardAsks, staticEffect, manaValueOnStack, cascadeFrom, rippleFrom,
   addEnergy, energyOf, spendEnergy, bottomPile, putOnBottomOfLibrary, wasDealtDamageThisTurn, reboundOffer, graveyardCastOffer, FADE, TIME, enterAttacking,
   transformPermanent, flipPermanent, recordExpiry, pairCreatures,
@@ -24325,6 +24325,11 @@ const TRIGGER_SHAPES: readonly ({
       ...(matched.groups?.nontoken === undefined ? {} : { nontoken: true }),
     }],
   },
+  // "Whenever you exert a creature" (D1830).
+  {
+    prologue: () => /^Whenever you exert a creature, (?<clause>.+)$/i,
+    on: [{ kind: 'exerts' }],
+  },
   // "Whenever a creature you control explores" and "Whenever ~ explores" (D1119).
   {
     prologue: () => /^Whenever (?:a|another) creature you control explores, (?<clause>.+)$/i,
@@ -28128,6 +28133,21 @@ function triggerFromLine(line: string, name: string): Partial<CardScript> | null
       }],
     };
   }
+  /*
+    And the bare line (D1830): "You may exert ~ as it attacks." with no "when you do", on the cards
+    whose payoff is "whenever you exert a creature". An attack trigger that asks, and exerts.
+  */
+  if (new RegExp(`^You may exert (?:${selfRef(name)}) as it attacks\\.?$`, 'i').test(withoutAbilityWord(plain(line).trim()))) {
+    const EXERT = 'Exert';
+    return {
+      triggers: [{
+        on: { kind: 'attacks', who: 'self' },
+        description: 'you may exert this creature',
+        decisions: [{ who: 'controller', prompt: `Exert ${name}?`, options: [EXERT, "Don't exert"], best: () => EXERT }],
+        effect: (c) => (chosenOption(c, 0) === EXERT ? exertCreature(c.state, c.source) : c.state),
+      }],
+    };
+  }
   const exerted = new RegExp(`^You may exert (?:${selfRef(name)}) as it attacks\\. When you do, (.+)$`, 'i')
     .exec(withoutAbilityWord(plain(line).trim()));
   if (exerted !== null) {
@@ -28149,7 +28169,7 @@ function triggerFromLine(line: string, name: string): Partial<CardScript> | null
         ...trigger,
         description: `you may exert this creature; when you do, ${trigger.description}`,
         decisions: [{ who: 'controller', prompt: `Exert ${name}?`, options: [EXERT, "Don't exert"], best: () => EXERT }],
-        effect: (c) => (chosenOption(c, 0) === EXERT ? trigger.effect({ ...c, state: freezeNextUntap(c.state, c.source) }) : c.state),
+        effect: (c) => (chosenOption(c, 0) === EXERT ? trigger.effect({ ...c, state: exertCreature(c.state, c.source) }) : c.state),
       }],
     };
   }
@@ -36471,7 +36491,7 @@ function readEffectCore(
   }
   // Exert (D915): the card won't untap during its controller's next untap step. See `triggerFromLine`.
   if (new RegExp(`^exert (?:${selfRef(name)})$`, 'i').test(clause.trim())) {
-    return { effect: (c) => freezeNextUntap(c.state, c.source) };
+    return { effect: (c) => exertCreature(c.state, c.source) };
   }
   /*
     "Whenever ~ attacks, it doesn't untap during its controller's next untap step" (D1531): Apes of

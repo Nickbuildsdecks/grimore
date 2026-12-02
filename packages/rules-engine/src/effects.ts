@@ -2919,6 +2919,15 @@ export function untapAll(
  * sentences on every card that says this, and a Wall of Frost blocks a creature that is *already*
  * tapped from attacking (attacking tapped it) and holds it down next turn, which is the whole card.
  */
+/**
+ * Exert (D915, D1830, CR 701.39): the creature won't untap during its controller's next untap step,
+ * and the exert is recorded for "whenever you exert a creature" (raised by `settle`).
+ */
+export function exertCreature(state: GameState, id: string): GameState {
+  if (state.instances[id] === undefined) return state;
+  return { ...freezeNextUntap(state, id), exerted: [...(state.exerted ?? []), id] };
+}
+
 export function freezeNextUntap(state: GameState, id: string): GameState {
   if (state.instances[id] === undefined) return state;
   return withInstance(state, id, { frozen: true });

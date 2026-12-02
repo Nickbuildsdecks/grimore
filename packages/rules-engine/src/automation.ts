@@ -1702,6 +1702,9 @@ function triggerMatches(
     // Asked in `fireTrigger`, which knows the watcher (D1108).
     case 'permanents-entered':
       return true;
+    // "Whenever you exert a creature" (D1830): its controller's exerts.
+    case 'exerts':
+      return actorSeat === sourceSeat;
     // A creature explored (D1119): which one, and whose.
     case 'explores': {
       const who = want.who ?? 'self';
@@ -5064,7 +5067,7 @@ function settle(state: GameState, before: GameState): GameState {
       || next.toGraveyard.length > 0 || (next.exiled ?? []).length > 0
       || (next.damageDealt ?? []).length > 0 || (next.cycled ?? []).length > 0
       || (next.sacrificed ?? []).length > 0 || (next.countersPut ?? []).length > 0
-      || (next.explored ?? []).length > 0 || (next.classLevelsGained ?? []).length > 0
+      || (next.explored ?? []).length > 0 || (next.exerted ?? []).length > 0 || (next.classLevelsGained ?? []).length > 0
       || (next.leftGraveyard ?? []).length > 0
       /*
         And the two lists drained below that were missing from this guard until D592: a transform
@@ -5136,6 +5139,8 @@ function settle(state: GameState, before: GameState): GameState {
     const levelled = next.classLevelsGained ?? [];
     // And the creatures that explored (D1119).
     const explorers = next.explored ?? [];
+    // And the creatures exerted (D1830).
+    const exertedNow = next.exerted ?? [];
     // And the cards that left a graveyard (D634).
     const exhumed = next.leftGraveyard ?? [];
     // And the permanents sacrificed (D570).
@@ -5190,7 +5195,7 @@ function settle(state: GameState, before: GameState): GameState {
       reflexive: [],
       died: [], left: [], entered: [], dealtCombatDamage: [], drew: [], toGraveyard: [], exiled: [], graveyardFaces: undefined,
       copied: [], transformed: [], phased: [], detached: {}, unattached: [], damageDealt: [], cycled: [], sacrificed: [], countersPut: [], leftGraveyard: [],
-      explored: [], classLevelsGained: [],
+      explored: [], exerted: [], classLevelsGained: [],
       // Drained here with the rest, and *after* the replacement passes above have read it: a
       // discard is a fact about a move that has already happened, and madness is the one thing
       // that asks about it.
@@ -5507,6 +5512,12 @@ function settle(state: GameState, before: GameState): GameState {
       const inst = next.instances[card] ?? next.vanished[card];
       if (inst === undefined) continue;
       next = raise(next, { kind: 'explores', subjectSeat: inst.zoneSeat }, inst.zoneSeat, card);
+    }
+    // "Whenever you exert a creature" (D1830): one event per exert, by the creature's controller.
+    for (const card of exertedNow) {
+      const inst = next.instances[card] ?? next.vanished[card];
+      if (inst === undefined) continue;
+      next = raise(next, { kind: 'exerts', subjectSeat: inst.zoneSeat }, inst.zoneSeat, card);
     }
     for (const { card, level } of levelled) {
       const inst = next.instances[card];
