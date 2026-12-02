@@ -66566,3 +66566,42 @@ it to that creature", 1 gained (Sword of the Meek). On the 103 cards that print 
 2 gained (Captain Ripley Vance; Valeria Richards, Precocious). None lost.
 
 Coverage: 20,176 of 31,902 cards (+3 over D1849's 20,173), 44,565 of 59,874 lines (+3).
+
+## D1852 — Brimaz: "create a 1/1 … token with vigilance that's attacking", "… that's blocking that creature"
+
+From a tenth staples list (145 popular cards, 127 read before).
+- **A keyword list before the attack words.** D1183's "that's tapped and attacking" token reader
+  took the token's words up to "token" and nothing after. "… token with vigilance that's tapped and
+  attacking" did not read. The keyword list may now stand between them.
+- **"That's attacking", untapped.** The token enters attacking whom the event's attacker attacks,
+  and is not tapped (CR 508.4). Inquisitorial Rosette, Parhelion II and Sigiled Sword of Valeron
+  print it too.
+- **"That's blocking that creature"** (Brimaz's block half): the token joins the combat as a
+  blocker of the creature the event was about, if it is still attacking. It was never declared as a
+  blocker, so no "whenever ~ blocks" trigger sees it.
+
+**Tests.** 3 engine tests:
+- It reads whole, both lines.
+- Attacking, the token arrives attacking the same player, untapped.
+- Blocking the opponent's Ogre, the token arrives among the Ogre's blockers.
+
+**Faults injected by hand,** caught and restored:
+- tapped anyway (1 test);
+- not blocking (1 test).
+
+## D1853 — Soul's Majesty: "Draw cards equal to the power of target creature you control"
+
+From the same list.
+- The target's power (or toughness) as the spell resolves. Nothing is drawn if the target has gone.
+  Read beside D1056's "draw cards equal to <a count>".
+
+**Tests.** 1 engine test: with a 4/4 targeted, the caster's hand ends four cards up, less the spell.
+
+**Faults injected by hand,** caught and restored: the wrong measure (1 test).
+
+Compared before and after on the 40 cards that print "that's attacking", "that are attacking",
+"that's blocking" or "draw cards equal to the power/toughness of target": 5 gained, none lost.
+- D1852: Brimaz, King of Oreskos; Inquisitorial Rosette; Parhelion II; Sigiled Sword of Valeron.
+- D1853: Soul's Majesty.
+
+Coverage: 20,186 of 31,902 cards (+10 over D1851's 20,176), 44,576 of 59,874 lines (+11).
