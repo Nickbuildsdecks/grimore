@@ -14824,11 +14824,20 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
     choice and nothing smaller can be given up. A creature's power is its live power; mana value is
     printed, and a token's is zero.
   */
-  const greatest = /^(each opponent|target opponent|target player) sacrifices? an? (creature|creature or planeswalker)(?: they control)? with the (?:greatest|highest) (power|mana value)(?: among (?:creatures|creatures and planeswalkers) (?:they control|that player controls))?$/i.exec(text);
+  /*
+    And "exiles" for "sacrifices" (D1807): Blot Out, End of the Hunt, Olórin's Searing Light. The
+    same choice, and the chosen permanent is exiled.
+  */
+  const greatest = /^(each opponent|target opponent|target player) (sacrifices?|exiles?) an? (creature|creature or planeswalker)(?: they control)? with the (?:greatest|highest) (power|mana value)(?: among (?:creatures|creatures and planeswalkers) (?:they control|that player controls))?$/i.exec(text);
   if (greatest !== null) {
     const subject = greatest[1]!.toLowerCase();
-    const walkers = greatest[2]!.toLowerCase() !== 'creature';
-    const byPower = greatest[3]!.toLowerCase() === 'power';
+    const exiles = /^exile/i.test(greatest[2]!);
+    const noun = greatest[3]!.toLowerCase();
+    const walkers = noun !== 'creature';
+    const byPower = greatest[4]!.toLowerCase() === 'power';
+    const remove = (state: GameState, ids: readonly string[]): GameState => (exiles
+      ? ids.reduce((next, id) => (next.instances[id]?.zone === 'battlefield' ? exileCard(next, id) : next), state)
+      : sacrifice(state, ids));
     const qualifies = (state: GameState, id: string): boolean => {
       const inst = state.instances[id];
       if (inst === undefined) return false;
@@ -14844,11 +14853,11 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
       const theirs = listAt(state, zoneKey(chooser, 'battlefield')).filter((other) => qualifies(state, other));
       return measure(state, id) === Math.max(...theirs.map((other) => measure(state, other)));
     };
-    const prompt = `Sacrifice a ${greatest[2]!.toLowerCase()} with the greatest ${greatest[3]!.toLowerCase()}`;
+    const prompt = `${exiles ? 'Exile' : 'Sacrifice'} a ${noun} with the greatest ${greatest[4]!.toLowerCase()}`;
     if (subject === 'each opponent') {
       return {
         decisions: [{ who: 'each-opponent', from: 'battlefield', prompt, min: 1, max: 1, filter }],
-        effect: (c) => c.decisions.reduce((state, answer) => sacrifice(state, answer.ids), c.state),
+        effect: (c) => c.decisions.reduce((state, answer) => remove(state, answer.ids), c.state),
       };
     }
     const spec = targetSpecFrom(greatest[1]!, false);
@@ -14856,7 +14865,7 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
       return {
         targets: [spec],
         decisions: [{ who: 'target-player', from: 'battlefield', prompt, min: 1, max: 1, filter }],
-        effect: (c) => sacrifice(c.state, chosenCards(c)),
+        effect: (c) => remove(c.state, chosenCards(c)),
       };
     }
   }

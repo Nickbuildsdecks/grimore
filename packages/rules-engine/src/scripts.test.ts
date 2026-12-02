@@ -71550,6 +71550,44 @@ describe('Target player shuffles up to four target cards from their graveyard in
   });
 });
 
+describe('the edict that exiles the biggest: Blot Out (D1807)', () => {
+  const I = (name: string, text: string) => ({ name, type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: text });
+  const C = (name: string, cost: string, cmc: number, p: string) => ({ name, type_line: 'Creature — Beast', mana_cost: cost, cmc, colors: ['G'], layout: 'normal', power: p, toughness: p, oracle_text: '' });
+  const ROWS = [
+    I('Test Blot', 'Target opponent exiles a creature or planeswalker they control with the greatest mana value among creatures and planeswalkers they control.'),
+    I('Test Light', 'Each opponent exiles a creature with the greatest power among creatures that player controls.'),
+    C('Test Big', '{G}', 1, '5'), C('Test Small', '{6}', 6, '1'),
+  ];
+  const deck = customDeck({ id: 'd1807', name: 'Blot', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 44 }], data: ROWS as never[] });
+  const settle = (s: GameState) => { let t = drain(s, 30); for (let i = 0; i < 8 && t.stackOrder.length > 0; i++) t = drain(passBoth(t), 30); return t; };
+  const after = (spell: string, theirs: readonly string[], targets?: readonly Target[]) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1807', 1: 'd1807' }, deckSpecs: { d1807: deck.deck },
+      battlefield: { 0: ['Swamp'], 1: ['Swamp', ...theirs] }, hands: { 0: [spell] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), ...(targets === undefined ? {} : { targets }) } as Action);
+    return settle(s);
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('aimed at an opponent: the highest mana value is exiled, not put in the graveyard', () => {
+    const s = after('Test Blot', ['Test Big', 'Test Small'], [{ kind: 'player', seat: 1 }]);
+    expect(namesIn(s, 1, 'exile')).toEqual(['Test Small']);
+    expect(namesIn(s, 1, 'graveyard')).not.toContain('Test Small');
+    expect(namesIn(s, 1, 'battlefield')).toContain('Test Big');
+  });
+
+  it('each opponent: the greatest power is exiled', () => {
+    const s = after('Test Light', ['Test Big', 'Test Small']);
+    expect(namesIn(s, 1, 'exile')).toEqual(['Test Big']);
+    expect(namesIn(s, 1, 'battlefield')).toContain('Test Small');
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
