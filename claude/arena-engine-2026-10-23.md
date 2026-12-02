@@ -66422,3 +66422,42 @@ and a number, or "sacrifices": 4 gained, none lost. On the 1,098 cards that prin
 - D1846: Blizzard Specter, Curfew, Mana Breach, Sunken Hope, Retreat to Coralhelm.
 
 Coverage: 20,157 of 31,902 cards (+9 over D1843's 20,148), 44,539 of 59,874 lines (+19).
+
+## D1847 — "Remove up to three counters from target permanent"
+
+Glissa Sunslayer's third mode, from the ranking, with Thrull Parasite's "Remove a counter from target
+nonland permanent", Ferropede, Medicine Runner and Render Inert.
+- **The kinds are the controller's choice**, as one question.
+  - Its words are each way to take that many counters off the target as it stands. "Remove nothing"
+    is among them for "up to".
+  - Exactly N takes as many as there are when fewer are there.
+  - The question is built when it is asked, from the targets the asking context hands it
+    (`DecisionSpecOf`'s function form), so no engine change was needed.
+  - The engine's own markers (a regeneration shield, "kicked") are not counters and are never
+    offered.
+- **The bot's pick.** Off an opponent's permanent, everything but the counters that hurt its
+  controller: -1/-1, stun and the countdowns (time, fade, age, doom, depletion). Off its own
+  permanent, only those.
+- "Remove X counters …" and "any number of counters" are not read.
+
+**Tests.** 4 engine tests:
+- Both wordings read whole.
+- Cast at the opponent's Bear with two +1/+1 counters and a stun counter: the choices include "Remove
+  2 +1/+1 counters, 1 stun counter", "Remove 1 +1/+1 counter" and "Remove nothing", and never three
+  +1/+1 counters. Choosing one of each leaves one +1/+1 counter.
+- The bot takes the two +1/+1 counters and leaves the stun counter.
+- "A counter" offers exactly one of each kind, and not "Remove nothing".
+
+D1302's test held "{T}: Remove a counter from target permanent" as unread on purpose. It now checks
+that the line reads.
+
+**Faults injected by hand,** caught and restored:
+- "Remove nothing" offered for an exact count (1 test);
+- the bot taking everything (1 test);
+- one counter of each chosen kind only (1 test);
+- more than three offered (1 test).
+
+Compared before and after on the 633 cards that print "remove … counter(s) from": 5 gained, none
+lost: Glissa Sunslayer, Ferropede, Medicine Runner, Render Inert, Thrull Parasite.
+
+Coverage: 20,162 of 31,902 cards (+5 over D1846's 20,157), 44,548 of 59,874 lines (+9).
