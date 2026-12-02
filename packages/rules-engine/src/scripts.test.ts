@@ -72036,6 +72036,42 @@ describe('Oko\'s Elk, Eldrazi Displacer\'s tapped blink, Prismatic Ending (D1813
   });
 });
 
+describe('Ezuri\'s experience count, and Felidar Retreat\'s "those creatures" (D1814)', () => {
+  const ROWS = [
+    { name: 'Test Ezuri', type_line: 'Legendary Creature — Elf Warrior', oracle_text: 'Whenever a creature you control with power 2 or less enters, you get an experience counter.\nAt the beginning of combat on your turn, put X +1/+1 counters on another target creature you control, where X is the number of experience counters you have.', mana_cost: '{2}{G}{U}', cmc: 4, colors: ['G', 'U'], layout: 'normal', power: '3', toughness: '3' },
+    { name: 'Test Retreat', type_line: 'Enchantment', oracle_text: 'Landfall — Whenever a land you control enters, choose one —\n• Create a 2/2 white Cat Beast creature token.\n• Put a +1/+1 counter on each creature you control. Those creatures gain vigilance until end of turn.', mana_cost: '{3}{W}', cmc: 4, colors: ['W'], layout: 'normal' },
+    { name: 'Test Grow', type_line: 'Sorcery', oracle_text: 'Put X +1/+1 counters on target creature, where X is the number of experience counters you have.', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal' },
+    { name: 'Test Rally', type_line: 'Sorcery', oracle_text: 'Put a +1/+1 counter on each creature you control. Those creatures gain vigilance until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal' },
+    { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2' },
+  ];
+  const deck = customDeck({ id: 'd1814', name: 'Ezuri', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 50 }], data: ROWS as never[] });
+  const table = (hand: string[]) => advanceTo(arena({
+    decks: { 0: 'd1814', 1: 'd1814' }, deckSpecs: { d1814: deck.deck }, battlefield: { 0: ['Test Bear', 'Test Bear'] }, hands: { 0: hand }, turn: 3, firstSeat: 0,
+  } as never), 'precombat-main');
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const row of ROWS.slice(0, 4)) expect(compileCard(row as never), row.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('X is the number of experience counters its controller has', () => {
+    let s = table(['Test Grow']);
+    s = { ...s, seats: s.seats.map((seat) => (seat.index === 0 ? { ...seat, counters: { ...seat.counters, experience: 3 } } : seat)) as GameState['seats'] };
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Grow'), targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    expect(s.instances[bear]!.counters['+1/+1']).toBe(3);
+  });
+
+  it('"Those creatures gain vigilance": every creature of mine has the counter and vigilance', () => {
+    let s = table(['Test Rally']);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Rally') } as Action)), 20);
+    for (const id of ids(s, 0, 'battlefield').filter((x) => nameOf(s, x) === 'Test Bear')) {
+      expect(s.instances[id]!.counters['+1/+1']).toBe(1);
+      expect(characteristicsOf(s, s.instances[id]!).keywords).toContain('vigilance');
+    }
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

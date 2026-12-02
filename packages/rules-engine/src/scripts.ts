@@ -24439,6 +24439,10 @@ manaCountHook.reader = (phrase, name) => {
 };
 
 function boardCount(phrase: string, name: string): ((c: EffectContext) => number) | null {
+  // "The number of experience counters you have" (D1814, Ezuri, Claw of Progress): the player's own.
+  if (/^the number of experience counters you have$/i.test(plain(phrase).trim().replace(/\.$/, ''))) {
+    return (c) => c.state.seats[c.controller]?.counters['experience'] ?? 0;
+  }
   // "The number of opponents you attacked this turn" (D1589): battlefront, Kurn, Militant Angel.
   if (/^the number of opponents you attacked this turn$/i.test(plain(phrase).trim().replace(/\.$/, ''))) {
     return (c) => opponentsAttacked(c.state, c.controller);
@@ -37235,6 +37239,10 @@ function clausesOf(line: string): readonly string[] {
     // spelt out again. The draw moves no counters, so the group is the same set when it is granted.
     .replace(/(for each creature you control with an? ([+\-\w/]+) counter on it)\.\s+Those creatures gain ([^.]+?) until end of turn/gi,
       (_m, head: string, kind: string, kw: string) => `${head}. Creatures you control with ${kind} counters on them gain ${kw} until end of turn`)
+    // Felidar Retreat (D1814): "Put a +1/+1 counter on each creature you control. Those creatures gain
+    // vigilance until end of turn." The same group, and the counters change nothing about who is in it.
+    .replace(/(put an? [+\-\w/]+ counter on each creature you control)\.\s+Those creatures gain ([^.]+?) until end of turn/gi,
+      (_m, head: string, kw: string) => `${head}. Creatures you control gain ${kw} until end of turn`)
     /*
       Jeskai Ascendancy (D1369): "creatures you control get +1/+1 until end of turn. Untap those
       creatures." "Those creatures" are the group the sentence before pumped, with nothing in between
