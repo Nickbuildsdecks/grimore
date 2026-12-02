@@ -53,7 +53,7 @@ import {
   type EffectContext, type EffectFn, type PumpOptions, damageSourceRef, damagedThisTurn,
   chosenOption, CHOSEN_COLOR, CHOSEN_NAME, CHOSEN_TYPE, ENTERS_COUNTER_OPTION, dayNightAfter, establishDayNight, matchDayNight,
   staticEffect, takeInitiative, initiativeCard, cantLoseTheGame, legendRuleExempt, unspentManaRule,
-  untapPermanent,
+  untapPermanent, answersFrom,
 } from './effects.js';
 import { legalActions, manaSources } from './legalActions.js';
 import { EngineError, type GameState, type Outcome, type SeatIndex } from './types.js';
@@ -6405,9 +6405,11 @@ function runModes(
     const mine = ctx.targets.slice(at, at + wanted);
     at += wanted;
     const asks = (mode.decisions ?? []).length;
-    const answers = ctx.decisions.slice(decided, decided + asks);
+    // Each mode's own answers, however many one question of it drew (D1855).
+    const { answerStarts: _all, ...rest } = ctx;
+    const answers = answersFrom(ctx, decided, asks);
     decided += asks;
-    next = mode.effect({ ...ctx, state: next, targets: mine, decisions: answers });
+    next = mode.effect({ ...rest, state: next, targets: mine, ...answers });
   }
   return next;
 }
@@ -7086,7 +7088,7 @@ function askOrFinish(
       message: `${object.description} — ${seatName(state, entry.seat)}: ${spec.prompt}`,
     };
   }
-  return completeResolution(state, object, answers);
+  return completeResolution(state, object, answers, plan);
 }
 
 /**
@@ -7482,8 +7484,9 @@ export function resolveTop(state: GameState): { state: GameState; message: strin
  */
 function completeResolution(
   state: GameState, object: StackObject, answers: readonly DecisionAnswer[],
+  plan: readonly { seat: SeatIndex; specIndex: number }[] = [],
 ): { state: GameState; message: string } {
-  const done = resolveObject({ ...state, countersBy: object.controller }, object, answers);
+  const done = resolveObject({ ...state, countersBy: object.controller }, object, answers, answerStartsOf(plan, answers));
   const { countersBy: _put, ...rest } = done.state;
   // "End the turn" (D1597): carried out now that the resolution that asked for it is over.
   if (rest.endingTurn === true) return { state: endTheTurn(rest, object), message: `${done.message}; the turn ends` };
@@ -7510,8 +7513,31 @@ function endTheTurn(state: GameState, resolved: StackObject): GameState {
   return advanceStep({ ...next, step: 'end', passed: [] });
 }
 
+/**
+ * Where each question's answers begin, from the plan that asked them (D1855). See
+ * `EffectContext.answerStarts`.
+ *
+ * Every plan entry ends as exactly one answer — a question skipped is answered empty, keeping its
+ * place — so entry `i` of the plan is answer `i`. Should the two ever disagree in length that is
+ * not true, and nothing is handed on: the effect falls back to one answer per question rather than
+ * reading from a place this cannot vouch for.
+ */
+function answerStartsOf(
+  plan: readonly { specIndex: number }[], answers: readonly DecisionAnswer[],
+): number[] | undefined {
+  if (plan.length === 0 || plan.length !== answers.length) return undefined;
+  const last = Math.max(...plan.map((entry) => entry.specIndex));
+  const starts: number[] = [];
+  for (let k = 0; k <= last + 1; k++) {
+    const at = plan.findIndex((entry) => entry.specIndex >= k);
+    starts.push(at < 0 ? plan.length : at);
+  }
+  return starts;
+}
+
 function resolveObject(
   state: GameState, object: StackObject, answers: readonly DecisionAnswer[],
+  answerStarts?: readonly number[],
 ): { state: GameState; message: string } {
   let next = popStack({ ...state, pendingDecision: null }, object.id);
   const script = scriptOnStack(next, object);
@@ -7604,6 +7630,7 @@ function resolveObject(
     targets: object.targets,
     x: object.x ?? triggerX(next, object),
     decisions: answers,
+    ...(answerStarts === undefined ? {} : { answerStarts }),
     kicked: object.kicked === true,
     // The spell itself, for "if this spell was cast from a graveyard" (D715).
     ...(object.kind === 'spell' ? { resolving: object } : {}),

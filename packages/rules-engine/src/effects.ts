@@ -46,6 +46,18 @@ export interface EffectContext {
    * `decisions` asked them. Empty for everything that asks nothing — which is almost everything.
    */
   readonly decisions: readonly DecisionAnswer[];
+  /**
+   * Where each question's answers begin in `decisions` (D1855): entry `k` is the index of the first
+   * answer to the `k`-th question, or past them all when it asked nobody.
+   *
+   * One question is not always one answer. "Each opponent discards a card" is one question and as
+   * many answers as there are opponents still in the game, so the answers to a *second* question
+   * start at a place the printed text does not fix. The resolution knows it, from the plan it asked
+   * (one plan entry per answer), and hands it here. Absent where nothing made a plan — a test, a
+   * hand-built context — and then a question counts as one answer, which was the only reading
+   * before. See `answersFrom`.
+   */
+  readonly answerStarts?: readonly number[];
   /** Whether this spell's kicker was paid (CR 702.32a). False for everything without one. */
   readonly kicked: boolean;
   /**
@@ -5192,4 +5204,22 @@ export function cascadeFrom(ctx: EffectContext, discover?: number): GameState {
       ...(discover === undefined ? {} : { toHand: true as const }),
     },
   };
+}
+
+/**
+ * The answers to questions `from` up to `from + count` (all the rest when `count` is absent), with
+ * `answerStarts` moved along to match (D1855): what a part of a composed effect, or one mode of a
+ * modal spell, reads as its own answers. See `EffectContext.answerStarts`.
+ */
+export function answersFrom(
+  c: EffectContext, from: number, count?: number,
+): Pick<EffectContext, 'decisions' | 'answerStarts'> {
+  const starts = c.answerStarts;
+  const at = (k: number): number => (starts === undefined ? k : starts[k] ?? c.decisions.length);
+  const start = Math.min(at(from), c.decisions.length);
+  const end = count === undefined ? c.decisions.length : Math.max(start, at(from + count));
+  const decisions = c.decisions.slice(start, end);
+  if (starts === undefined) return { decisions };
+  const mine = starts.slice(from, count === undefined ? undefined : from + count + 1);
+  return { decisions, answerStarts: mine.map((s) => Math.min(Math.max(0, s - start), decisions.length)) };
 }

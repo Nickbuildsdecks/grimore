@@ -49,7 +49,7 @@ import {
   becomeCopyOf, wardAsks, staticEffect, manaValueOnStack, cascadeFrom, rippleFrom,
   addEnergy, energyOf, spendEnergy, bottomPile, putOnBottomOfLibrary, wasDealtDamageThisTurn, reboundOffer, graveyardCastOffer, FADE, TIME, enterAttacking,
   transformPermanent, flipPermanent, recordExpiry, pairCreatures,
-  type EffectContext, type PumpOptions,
+  answersFrom, type EffectContext, type PumpOptions,
 } from './effects.js';
 import { spendRestriction } from './spending.js';
 import type {
@@ -37675,6 +37675,11 @@ function clausesOf(line: string): readonly string[] {
     // And a target's (D1571): "Target player draws a card, then discards a card" (Cephalid Looter,
     // Dack Fayden, Lumengrid Augur). The discard is that player's, read as the referent sentence.
     .replace(/\btarget (player|opponent) draws (a card|two cards|three cards), then discards (a card|two cards|three cards)(?= *$|\.)/gi, 'target $1 draws $2. That player discards $3')
+    // And a sacrifice before the discard (D1855): "Each opponent sacrifices a creature or planeswalker,
+    // then discards a card" (Dark Intimations). Every opponent sacrifices, then every one discards.
+    .replace(/\beach (player|opponent) sacrifices ([^.,]+?), then discards (a card|two cards)(?= *$|\.)/gi, 'each $1 sacrifices $2. Each $1 discards $3')
+    // "… each opponent also discards a card" (Liliana's Triumph): "also" says only that it comes on top.
+    .replace(/\b(each (?:player|opponent)|that player|target (?:player|opponent)) also (?=(?:discards|sacrifices|loses|mills)\b)/gi, '$1 ')
     // "Destroy all creatures you don't control and all planeswalkers you don't control" (D827, In
     // Garruk's Wake): the one controller clause said once, as "all creatures and planeswalkers …".
     .replace(/\b(destroy|exile) all ([a-z ]+?) (you don't control|your opponents control|you control) and all ([a-z ]+?) \3\b/gi, '$1 all $2 and $4 $3')
@@ -42383,21 +42388,25 @@ function composeEffectsAsPrinted(
     So each part is handed the answers from its own offset: the number of plan entries before it. A
     plan entry is one per decision **except** `each-player` and `each-opponent`, which expand into one
     per seat; with one of those before the reading part the offset is not a fact of the text, and
-    the composition is refused rather than guessed.
+    until D1855 the composition was refused rather than guessed.
+
+    **Since D1855 it is read from the resolution** (`EffectContext.answerStarts`). What the text
+    fixes is which *questions* are each part's own — the number of questions before it, and its own
+    count — and the plan the resolution asked says where each question's answers begin. Liliana's
+    Triumph is the card: "Each opponent sacrifices a creature. … each opponent also discards a card"
+    is three opponents' sacrifices, then three discards, at a four-player table, and two of each at
+    three. Each part is handed exactly its own answers then, not its own and every one after it: an
+    each-opponent sacrifice that read on into the discards would sacrifice nothing it was given and
+    look past the end of its own list. Without a plan (a hand-built context) a question counts as one
+    answer and a part reads from its offset to the end, as before.
   */
-  const offsets = new Map<ReadEffect, number>();
-  let planned = 0;
-  let unknowable = false;
+  const offsets = new Map<ReadEffect, { from: number; count: number }>();
+  let asked = 0;
   for (const part of parts) {
+    const count = (part.decisions ?? []).length;
     // Only the part that reads answers needs its start; every other part reads nothing.
-    if (answerReaders.includes(part)) {
-      if (unknowable && planned > 0) return null;
-      offsets.set(part, planned);
-    }
-    for (const spec of part.decisions ?? []) {
-      if (typeof spec === 'function' || spec.who === 'each-player' || spec.who === 'each-opponent') unknowable = true;
-      planned += 1;
-    }
+    if (answerReaders.includes(part)) offsets.set(part, { from: asked, count });
+    asked += count;
   }
 
   /*
@@ -42518,8 +42527,10 @@ function composeEffectsAsPrinted(
       return slice.reduce(
         (state, part, i) => {
           const final = asFinal && i === slice.length - 1;
-          const offset = offsets.get(part) ?? 0;
-          const own = offset === 0 ? { ...c, state } : { ...c, state, decisions: c.decisions.slice(offset) };
+          const mine = offsets.get(part);
+          const own = mine === undefined || (mine.from === 0 && c.answerStarts === undefined)
+            ? { ...c, state }
+            : { ...c, state, ...answersFrom(c, mine.from, c.answerStarts === undefined ? undefined : mine.count) };
           return (final ? part.effect : part.immediate ?? part.effect)(own);
         },
         c.state,

@@ -73773,6 +73773,132 @@ describe('Adeline: "for each opponent, create a 1/1 … token that\'s tapped and
   });
 });
 
+describe('two questions to each opponent: where the second one\'s answers begin (D1855)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra,
+  });
+  const ROWS = [
+    R('Test Twofold', 'Sorcery', 'Each opponent sacrifices a creature. Each opponent discards a card.'),
+    R('Test Mangler', 'Sorcery', 'Each opponent sacrifices a creature, discards a card, and loses 4 life.'),
+    R('Test Intimations', 'Sorcery', 'Each opponent sacrifices a creature or planeswalker, then discards a card.'),
+    R('Test Triumph', 'Instant', 'Each opponent sacrifices a creature. If you control a Liliana planeswalker, each opponent also discards a card.'),
+    R('Test Liliana', 'Legendary Planeswalker — Liliana', '+1: You gain 1 life.', { loyalty: '3' }),
+    R('Test Bargain', 'Sorcery', 'Each opponent discards a card. You may sacrifice a creature. If you do, draw two cards.'),
+    R('Test Modal Bargain', 'Sorcery', 'Choose one or both —\n• Each opponent discards a card.\n• You may sacrifice a creature. If you do, draw two cards.'),
+    R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' }),
+    R('Test Ogre', 'Creature — Ogre', '', { power: '3', toughness: '3' }),
+    R('Test Wisp', 'Instant', 'You gain 1 life.'),
+  ];
+  const deck = customDeck({ id: 'd1855', name: 'Twofold', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 45 }], data: ROWS as never[] });
+  const settle = (s0: GameState) => {
+    let s = s0;
+    for (let i = 0; i < 16; i++) {
+      if (s.pendingDecision !== null) {
+        const d = s.pendingDecision;
+        s = drain(apply(s, { type: 'auto:decide', by: d.seat, cards: d.candidates.slice(0, d.min ?? 1) } as Action), 30);
+        continue;
+      }
+      if (s.stackOrder.length === 0) break;
+      s = drain(passBoth(s), 30);
+    }
+    return s;
+  };
+  const table = (spell: string, mine: string[] = []) => advanceTo(arena({
+    seats: 3, format: 'pod',
+    decks: { 0: 'd1855', 1: 'd1855', 2: 'd1855' }, deckSpecs: { d1855: deck.deck },
+    hands: { 0: [spell], 1: ['Test Wisp', 'Test Wisp'], 2: ['Test Ogre'] },
+    battlefield: { 0: mine, 1: ['Test Bear', 'Test Ogre'], 2: ['Test Bear'] }, turn: 3, firstSeat: 0,
+  } as never), 'precombat-main');
+
+  it('reads them', () => {
+    for (const r of [...ROWS.slice(0, 4), ...ROWS.slice(7)]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('"sacrifices a creature or planeswalker, then discards a card": one of each, from each opponent', () => {
+    let s = table('Test Intimations');
+    const hands = [ids(s, 1, 'hand').length, ids(s, 2, 'hand').length];
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Intimations') } as Action));
+    expect(namesIn(s, 1, 'battlefield').filter((n) => n === 'Test Bear' || n === 'Test Ogre')).toHaveLength(1);
+    expect(namesIn(s, 2, 'battlefield')).not.toContain('Test Bear');
+    expect([ids(s, 1, 'hand').length, ids(s, 2, 'hand').length]).toEqual([hands[0]! - 1, hands[1]! - 1]);
+  });
+
+  it('after each opponent\'s discard, the caster\'s own "you may … If you do" reads the caster\'s answer, and in a modal spell', () => {
+    for (const [spell, sacrifices] of [['Test Bargain', false], ['Test Bargain', true], ['Test Modal Bargain', false], ['Test Modal Bargain', true]] as const) {
+      let s = table(spell, ['Test Bear']);
+      const hand0 = ids(s, 0, 'hand').length - 1;
+      const hands = [ids(s, 1, 'hand').length, ids(s, 2, 'hand').length];
+      // The modal one with both modes: each mode is handed its own answers (`runModes`).
+      const modes = spell === 'Test Modal Bargain' ? { modes: [0, 1] } : {};
+      s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), ...modes } as Action);
+      for (let i = 0; i < 16; i++) {
+        if (s.pendingDecision !== null) {
+          const d = s.pendingDecision;
+          // The caster is asked "Yes" or "No", then which creature.
+          const answer = d.options !== undefined
+            ? { cards: [], option: sacrifices ? 'Yes' : 'No' }
+            : { cards: d.candidates.slice(0, d.min ?? 1) };
+          s = drain(apply(s, { type: 'auto:decide', by: d.seat, ...answer } as Action), 30);
+          continue;
+        }
+        if (s.stackOrder.length === 0) break;
+        s = drain(passBoth(s), 30);
+      }
+      const why = `${spell} ${String(sacrifices)}`;
+      expect([ids(s, 1, 'hand').length, ids(s, 2, 'hand').length], why).toEqual([hands[0]! - 1, hands[1]! - 1]);
+      expect(namesIn(s, 0, 'battlefield').includes('Test Bear'), why).toBe(!sacrifices);
+      expect(ids(s, 0, 'hand'), why).toHaveLength(hand0 + (sacrifices ? 2 : 0));
+    }
+  });
+
+  it('Liliana\'s Triumph: the discards only with a Liliana out, and then from each opponent', () => {
+    for (const withLiliana of [false, true]) {
+      let s = table('Test Triumph', withLiliana ? ['Test Liliana'] : []);
+      const hands = [ids(s, 1, 'hand').length, ids(s, 2, 'hand').length];
+      s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Triumph') } as Action));
+      expect(namesIn(s, 1, 'battlefield').filter((n) => n === 'Test Bear' || n === 'Test Ogre'), String(withLiliana)).toHaveLength(1);
+      expect(namesIn(s, 2, 'battlefield'), String(withLiliana)).not.toContain('Test Bear');
+      const lost = withLiliana ? 1 : 0;
+      expect([ids(s, 1, 'hand').length, ids(s, 2, 'hand').length], String(withLiliana)).toEqual([hands[0]! - lost, hands[1]! - lost]);
+    }
+  });
+
+  it('at three players, each opponent sacrifices one creature and then discards one card of its own', () => {
+    let s = table('Test Twofold');
+    const hands = [ids(s, 1, 'hand').length, ids(s, 2, 'hand').length];
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Twofold') } as Action));
+    expect(s.stackOrder).toHaveLength(0);
+    // One creature each: seat 1 keeps one of its two, seat 2 has none left.
+    expect(namesIn(s, 1, 'battlefield').filter((n) => n === 'Test Bear' || n === 'Test Ogre')).toHaveLength(1);
+    expect(namesIn(s, 2, 'battlefield')).not.toContain('Test Bear');
+    // One card each from hand, and it is that player's own card.
+    expect([ids(s, 1, 'hand').length, ids(s, 2, 'hand').length]).toEqual([hands[0]! - 1, hands[1]! - 1]);
+    expect(namesIn(s, 1, 'graveyard')).toContain('Test Wisp');
+    expect(namesIn(s, 2, 'graveyard').filter((n) => n === 'Test Ogre')).toHaveLength(1);
+    expect(namesIn(s, 2, 'graveyard')).toContain('Test Bear');
+  });
+
+  it('"sacrifices a creature, discards a card, and loses 4 life": the same, and 4 life each', () => {
+    let s = table('Test Mangler');
+    const before = [life(s, 0), life(s, 1), life(s, 2)];
+    const hands = [ids(s, 1, 'hand').length, ids(s, 2, 'hand').length];
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Mangler') } as Action));
+    expect([life(s, 0) - before[0]!, life(s, 1) - before[1]!, life(s, 2) - before[2]!]).toEqual([0, -4, -4]);
+    expect(namesIn(s, 1, 'battlefield').filter((n) => n === 'Test Bear' || n === 'Test Ogre')).toHaveLength(1);
+    expect(namesIn(s, 2, 'battlefield')).not.toContain('Test Bear');
+    expect([ids(s, 1, 'hand').length, ids(s, 2, 'hand').length]).toEqual([hands[0]! - 1, hands[1]! - 1]);
+  });
+
+  it('with one opponent gone from the game, the discard is asked of the one still in it', () => {
+    let s = table('Test Twofold');
+    s = { ...s, seats: s.seats.map((seat) => (seat.index === 1 ? { ...seat, eliminated: true } : seat)) } as GameState;
+    const hand2 = ids(s, 2, 'hand').length;
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Twofold') } as Action));
+    expect(namesIn(s, 2, 'battlefield')).not.toContain('Test Bear');
+    expect(ids(s, 2, 'hand')).toHaveLength(hand2 - 1);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
