@@ -2873,7 +2873,9 @@ export interface AbilityCost {
     // "Sacrifice a nontoken creature", "… a nontoken artifact", "… a noncreature artifact" (D1343).
     | 'nontoken-creature' | 'nontoken-artifact' | 'noncreature-artifact'
     // "Sacrifice an artifact, enchantment, or token" (D1471): bargain's cost.
-    | 'artifact-enchantment-or-token';
+    | 'artifact-enchantment-or-token'
+    // "Sacrifice another creature or a Treasure" (D1822, Skullport Merchant).
+    | 'another-creature-or-treasure';
   /**
    * How many `sacrifice` asks for (D732): "Sacrifice two creatures", "Sacrifice three Foods".
    * Absent for one. The player chooses them all, sent as `sacrifices` on the activation.

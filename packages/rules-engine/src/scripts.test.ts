@@ -72466,6 +72466,46 @@ describe('"Return a creature card at random from your graveyard to your hand" (D
   });
 });
 
+describe('"Sacrifice another creature or a Treasure" (D1822)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const MERCHANT = row('Test Merchant', 'Creature — Human Rogue', '{B}, Sacrifice another creature or a Treasure: Draw a card.', { colors: ['B'], power: '2', toughness: '2' });
+  const TREASURE = row('Test Treasure', 'Artifact — Treasure', '{T}, Sacrifice this artifact: Add one mana of any color.');
+  const ROCK = row('Test Rock', 'Artifact', '');
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [MERCHANT, TREASURE, ROCK, BEAR];
+  const deck = customDeck({ id: 'd1822', name: 'Merchant', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Swamp', count: 52 }], data: ROWS as never[] });
+  const table = (mine: readonly string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1822', 1: 'd1822' }, deckSpecs: { d1822: deck.deck },
+    battlefield: { 0: ['Test Merchant', 'Swamp', ...mine], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const fodder = (s: GameState) => {
+    const play = legalActions(s, 0 as SeatIndex).plays.find((p) => p.kind === 'activate' && p.card === find(s, 0, 'battlefield', 'Test Merchant'));
+    return play === undefined ? null : ((play as { sacrificeOptions?: readonly string[] }).sacrificeOptions ?? []).map((id) => nameOf(s, id)).sort();
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(MERCHANT as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a Bear or a Treasure may be sacrificed; the Merchant itself and a plain artifact may not', () => {
+    expect(fodder(table(['Test Bear', 'Test Treasure', 'Test Rock']))).toEqual(['Test Bear', 'Test Treasure']);
+    // With nothing else to sacrifice, the ability is not offered.
+    expect(fodder(table(['Test Rock']))).toBeNull();
+  });
+
+  it('sacrificing the Treasure draws a card', () => {
+    const s0 = table(['Test Treasure']);
+    const hand = ids(s0, 0, 'hand').length;
+    const s = drain(passBoth(apply(s0, {
+      type: 'auto:activate', by: 0, card: find(s0, 0, 'battlefield', 'Test Merchant'), abilityIndex: 0,
+      sacrifice: find(s0, 0, 'battlefield', 'Test Treasure'),
+    } as Action)), 20);
+    expect(ids(s, 0, 'hand').length).toBe(hand + 1);
+    expect(ids(s, 0, 'battlefield').some((id) => nameOf(s, id) === 'Test Treasure')).toBe(false);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

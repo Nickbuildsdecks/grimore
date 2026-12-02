@@ -43485,6 +43485,12 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
       exilesInstead = true;
       continue;
     }
+    // "Sacrifice another creature or a Treasure" (D1822, Skullport Merchant).
+    if (/^Sacrifice another creature or a Treasure$/i.test(component)) {
+      if (sacrifices !== null) return null;
+      sacrifices = 'another-creature-or-treasure';
+      continue;
+    }
     const sacrificed = /^Sacrifice (a creature|another creature|an artifact)$/i.exec(component);
     if (sacrificed !== null) {
       // One sacrifice per cost: nothing prints two, and two would need a count the field has not

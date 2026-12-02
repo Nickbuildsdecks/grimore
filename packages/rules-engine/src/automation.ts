@@ -433,6 +433,8 @@ export function sacrificeOptions(
                   : kind === 'enchantment' ? hasType(ch.typeLine, 'enchantment')
                   // Bargain's (D1471): any of the three, a token of any kind included.
                   : kind === 'artifact-enchantment-or-token' ? artifact || hasType(ch.typeLine, 'enchantment') || inst.isToken
+                  // Skullport Merchant's (D1822): a creature other than the source, or a Treasure.
+                  : kind === 'another-creature-or-treasure' ? ch.isCreature || (artifact && hasSubtype(ch.typeLine, 'treasure'))
                     : ch.isCreature;
     if (!rightKind) return false;
     // "Sacrifice a green creature" (D686): one of the named colours, live.
@@ -465,6 +467,7 @@ export function sacrificeWords(
   switch (cost.sacrifice) {
     case 'artifact': case 'another-artifact': return 'artifact';
     case 'artifact-or-creature': case 'another-creature-or-artifact': return 'artifact or creature';
+    case 'another-creature-or-treasure': return 'creature or Treasure';
     case 'land': return 'land';
     case 'artifact-or-land': case 'another-artifact-or-land': return 'artifact or land';
     case 'token': return 'token';
