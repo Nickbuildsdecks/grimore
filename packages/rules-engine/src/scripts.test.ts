@@ -72557,6 +72557,37 @@ describe('"Target player exiles a card from their hand" (D1823)', () => {
   });
 });
 
+describe('a flavor-named equip: "Perseus\'s Bow — Equip {6}" (D1824)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const BOW = row('Test Bow', 'Artifact — Equipment', 'Job select (When this Equipment enters, create a 1/1 colorless Hero creature token, then attach this to it.)\nEquipped creature gets +2/+2, has reach, and is a Bard in addition to its other types.\nPerseus\'s Bow — Equip {2} ({2}: Attach to target creature you control. Equip only as a sorcery.)', { colors: ['G'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [BOW, BEAR];
+  const deck = customDeck({ id: 'd1824', name: 'Bow', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 56 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(BOW as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('arrives on a Hero token, then the named equip moves it to the Bear for {2}', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1824', 1: 'd1824' }, deckSpecs: { d1824: deck.deck }, hands: { 0: ['Test Bow'] },
+      battlefield: { 0: ['Test Bear', 'Forest', 'Forest'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bow') } as Action)), 20);
+    const bow = find(s, 0, 'battlefield', 'Test Bow');
+    const hero = s.instances[bow]!.attachedTo!;
+    expect(s.instances[hero]!.isToken).toBe(true);
+    const heroCh = characteristicsOf(s, s.instances[hero]!);
+    expect([heroCh.power, heroCh.toughness, heroCh.keywords.has('reach'), heroCh.typeLine.subtypes.includes('Bard')]).toEqual([3, 3, true, true]);
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: bow, abilityIndex: 0, targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    expect(s.instances[bow]!.attachedTo).toBe(bear);
+    expect(characteristicsOf(s, s.instances[bear]!).power).toBe(4);
+    expect(ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Forest' && s.instances[id]!.tapped)).toHaveLength(2);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

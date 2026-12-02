@@ -20580,8 +20580,17 @@ export function attachmentScriptFor(
 
   // Reconfigure (D775, CR 702.151) is the equip ability on a creature, plus an unattach for the
   // same cost; the type change while attached is `characteristicsOf`'s.
+  /*
+    A flavor name in front (D1824, CR 207.2d): "Diana — Equip {2}", "Perseus's Bow — Equip {6}" (the
+    Final Fantasy job Equipment). The name has no rules meaning, so the line is read without it.
+  */
+  const equipLine = (line: string): string => plain(line).trim().replace(/^[A-Z][^—–\n]*?\s+[—–]\s+(?=(?:equip|reconfigure)\b)/i, '');
+  // The match keeps the printed line as its `input`, which is what is claimed below.
   const plainEquip = lines
-    .map((line) => /^(?:equip|reconfigure)\s*(\{[^\n]+\})$/i.exec(plain(line).trim()))
+    .map((line) => {
+      const m = /^(?:equip|reconfigure)\s*(\{[^\n]+\})$/i.exec(equipLine(line));
+      return m === null ? null : Object.assign(m, { input: line });
+    })
     .find((m) => m !== null);
   /*
     Typed equip (D1092): "Equip legendary creature {3}" beside "Equip {7}" (Blackblade Reforged),
@@ -20589,7 +20598,7 @@ export function attachmentScriptFor(
     narrowed; a card that prints only a typed one (Excalibur, Sword of Eden) has it as its equip.
   */
   const typed = lines.flatMap((line) => {
-    const m = /^equip (.+?) ((?:\{[^}]+\})+)$/i.exec(plain(line).trim());
+    const m = /^equip (.+?) ((?:\{[^}]+\})+)$/i.exec(equipLine(line));
     if (m === null || /^(?:abilities|costs)\b/i.test(m[1]!)) return [];
     const quality = equipQuality(m[1]!);
     return quality === null ? [] : [{ input: line, cost: m[2]!, quality }];
@@ -20600,7 +20609,7 @@ export function attachmentScriptFor(
   if (main === undefined) return null;
   const extraEquips = plainEquip !== undefined && plainEquip !== null ? typed : typed.slice(1);
   const equip = Object.assign([main.input, main.cost], { input: main.input });
-  const reconfigures = /^reconfigure/i.test(plain(equip.input).trim());
+  const reconfigures = /^reconfigure/i.test(equipLine(equip.input));
   if (reconfigures && !hasType(typeLine, 'creature')) return null;
   /*
     **The bonus is hoisted** (D547), because two things need it now: the equip ability, and the
