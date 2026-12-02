@@ -65593,3 +65593,46 @@ creatures" or "during your main phase": 2 gained, none lost.
 - "those creatures" not spelt out (2 tests).
 
 Coverage: 20,064 of 31,902 cards (+2 over D1815's 20,062), 44,345 of 59,874 lines (+3).
+
+## D1818 — A land becomes an X/X creature, "where X is …"; Coat of Arms
+
+Destiny Spinner and Coat of Arms, from the seventh staples list; with them Jolrael, Voice of Zhalfir,
+Obuun, Mul Daya Ancestor and Vastwood Animist.
+- **"Target land you control becomes an X/X Elemental creature with trample and haste until end of
+  turn, where X is the number of enchantments you control. It's still a land."**
+  - D1048's land animation takes an X size, with X said after the duration.
+  - X is read by `boardCount`, the measure every "where X is" reads, once as the effect resolves.
+    The size it sets stays that number (CR 611.2c).
+  - The rewrite that joins "It's still a land" to the sentence before it now allows an X size as
+    well. Without that, a triggered animation reached the reader without the sentence and was
+    refused.
+  - Cactus Preserve's "the greatest mana value among your commanders" is not a count `boardCount`
+    knows, so its line is still unread.
+- **"Each creature gets +1/+1 for each other creature on the battlefield that shares at least one
+  creature type with it."** Every creature, each with its own count (`sizePerSharedType`, beside
+  D1464's `sizePerOwnCounter`).
+  - The count is read from printed type lines, for `sizePerCount`'s reason: it runs inside
+    `characteristicsOf`.
+  - A printed changeling has every creature type, so it shares one with any creature that has a
+    type.
+  - A face-down permanent has none.
+  - A creature whose type comes from a continuous effect is counted by its printed line.
+
+Compared before and after on the 262 cards that print "becomes a N/N … creature" or "shares at
+least one creature type": 5 gained, none lost.
+
+**Tests.** 5 engine tests:
+- The Spinner and Jolrael read whole.
+- With three enchantments, the Spinner makes the land a 3/3 creature with trample and haste that is
+  still a land. Another land is not a creature. A fourth enchantment arriving later changes nothing.
+- Coat of Arms reads whole.
+- A Goblin Warrior, an opponent's Goblin Shaman and an Elf: each Goblin is 2/2 and the Elf 1/1.
+- With a changeling: the changeling is 3/3, and the Goblin and the Elf are 2/2 each.
+
+**Faults injected by hand,** caught and restored:
+- X fixed at 2 (1 test);
+- changelings not seen (1 test);
+- every creature counted (2 tests);
+- the creature counting itself (2 tests).
+
+Coverage: 20,069 of 31,902 cards (+5 over D1817's 20,064), 44,350 of 59,874 lines (+5).
