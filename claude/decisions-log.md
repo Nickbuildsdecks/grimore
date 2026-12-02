@@ -82850,3 +82850,45 @@ Each was retired, with a test of the new reading in its place.
 - the spell-line allowance off (1 test).
 
 Coverage: 20,041 of 31,902 cards (+20 over D1810's 20,021), 44,312 of 59,874 lines (+26).
+
+## D1812 — Popular staples: life cycling, the two Teferis, Mishra's Bauble, Goblin Guide
+
+Street Wraith, Teferi, Hero of Dominaria, Teferi, Time Raveler, Mishra's Bauble and Goblin Guide; with
+them Dewdrop Spy, Merfolk Observer, Moonring Island, Rootwater Mystic and Saheeli's Silverwing. A new
+staples list (`staples6.txt`, 89 popular cards not on the earlier five) found these unread. It stands
+at 67 of 89.
+- **"Cycling—Pay 2 life."** Cycling paid in life (`AbilityCost.life`). It is still cycling, so
+  anything watching a card being cycled sees it.
+- **"At the beginning of the next end step, untap up to two lands."** An engine-known delayed
+  ability (`DelayedTrigger.builtin: 'untap-two-lands'`). As it resolves, its controller chooses up to
+  two of their own tapped lands.
+- **"Until your next turn, you may cast sorcery spells as though they had flash."** A permission
+  (`ContinuousEffect.sorceriesAsFlash`, `grantSorceriesAsFlash`), read by `flashGranted`. It ends
+  as its controller's next turn begins.
+- **"Look at the top card of target player's library."** A `library-top` question over that one
+  card, put to the controller alone (`fromSeat: 'target-player'`). That shows it to them and to
+  nobody else, and the card stays where it is.
+- **Goblin Guide's "defending player reveals the top card of their library. If it's a land card,
+  that player puts it into their hand."** (`defenderRevealsLand`): for each player the attack is
+  against. A nonland card stays on top.
+
+Compared before and after on the 26 cards that print any of these wordings: 10 gained, none lost.
+
+**Tests.** 6 engine tests:
+- All five read whole.
+- Cycled for 2 life: the card is in the graveyard and a card is drawn.
+- Teferi, Hero: a card now, and at the next end step two tapped lands untap and the third stays
+  tapped.
+- Teferi, Time Raveler: a sorcery is offered on the opponent's turn, and not without the +1.
+- Mishra's Bauble: its controller is shown exactly the target player's top card, which stays on
+  top.
+- Goblin Guide: a land on top goes to the defender's hand; a nonland stays.
+
+**Faults injected by hand,** caught and restored:
+- no life paid (1 test);
+- nothing untapped (1 test);
+- no flash (1 test);
+- the controller's own library looked at (1 test);
+- any card put into the hand (1 test).
+
+Coverage: 20,051 of 31,902 cards (+10 over D1811's 20,041), 44,322 of 59,874 lines (+10).
