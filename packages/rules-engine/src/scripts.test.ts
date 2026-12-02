@@ -71862,6 +71862,88 @@ describe('"When a spell or ability an opponent controls causes you to discard ~"
   });
 });
 
+describe('popular staples: life cycling, the Teferis, Mishra\'s Bauble, Goblin Guide (D1812)', () => {
+  const ROWS = [
+    { name: 'Test Wraith', type_line: 'Creature — Wraith', oracle_text: 'Swampwalk\nCycling—Pay 2 life.', mana_cost: '{3}{B}{B}', cmc: 5, colors: ['B'], layout: 'normal', power: '3', toughness: '4' },
+    { name: 'Test Hero', type_line: 'Legendary Planeswalker — Teferi', oracle_text: '+1: Draw a card. At the beginning of the next end step, untap up to two lands.', mana_cost: '{3}{W}{U}', cmc: 5, colors: ['W', 'U'], layout: 'normal', loyalty: '4' },
+    { name: 'Test Raveler', type_line: 'Legendary Planeswalker — Teferi', oracle_text: '+1: Until your next turn, you may cast sorcery spells as though they had flash.', mana_cost: '{1}{W}{U}', cmc: 3, colors: ['W', 'U'], layout: 'normal', loyalty: '4' },
+    { name: 'Test Bauble', type_line: 'Artifact', oracle_text: '{T}, Sacrifice Test Bauble: Look at the top card of target player\'s library. Draw a card at the beginning of the next turn\'s upkeep.', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal' },
+    { name: 'Test Guide', type_line: 'Creature — Goblin', oracle_text: 'Haste\nWhenever Test Guide attacks, defending player reveals the top card of their library. If it\'s a land card, that player puts it into their hand.', mana_cost: '{R}', cmc: 1, colors: ['R'], layout: 'normal', power: '2', toughness: '2' },
+    { name: 'Test Sorcery', type_line: 'Sorcery', oracle_text: 'Draw a card.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' },
+  ];
+  const deck = customDeck({ id: 'd1812', name: 'Staples', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Island', count: 48 }], data: ROWS as never[] });
+  const table = (opts: { hand?: string[]; mine?: string[]; turn?: number; first?: 0 | 1 }) => advanceTo(arena({
+    decks: { 0: 'd1812', 1: 'd1812' }, deckSpecs: { d1812: deck.deck }, hands: { 0: opts.hand ?? [] }, battlefield: { 0: opts.mine ?? [] },
+    turn: opts.turn ?? 3, firstSeat: opts.first ?? 0,
+  } as never), 'precombat-main');
+
+  it('reads them whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const row of ROWS.slice(0, 5)) expect(compileCard(row as never), row.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Cycling—Pay 2 life: the card is cycled for 2 life and a card is drawn', () => {
+    const s = table({ hand: ['Test Wraith'] });
+    const wraith = find(s, 0, 'hand', 'Test Wraith');
+    const hand = ids(s, 0, 'hand').length;
+    const t = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: wraith, abilityIndex: 0 } as Action)), 20);
+    expect(t.instances[wraith]!.zone).toBe('graveyard');
+    expect(life(t, 0)).toBe(life(s, 0) - 2);
+    expect(ids(t, 0, 'hand').length).toBe(hand);
+  });
+
+  it('Teferi, Hero: a card now, and at the next end step two tapped lands untap', () => {
+    let s = table({ mine: ['Test Hero', 'Island', 'Island', 'Island'] });
+    for (const id of ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Island')) s = { ...s, instances: { ...s.instances, [id]: { ...s.instances[id]!, tapped: true } } };
+    const hand = ids(s, 0, 'hand').length;
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Hero'), abilityIndex: 0 } as Action)), 20);
+    expect(ids(s, 0, 'hand').length).toBe(hand + 1);
+    for (let i = 0; i < 40 && s.pendingDecision === null; i++) s = passBoth(s);
+    expect(s.pendingDecision?.prompt).toMatch(/Untap up to two lands/);
+    const two = s.pendingDecision!.candidates.slice(0, 2);
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: two } as Action), 20);
+    expect(two.every((id) => s.instances[id]!.tapped === false)).toBe(true);
+    expect(ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Island' && s.instances[id]!.tapped)).toHaveLength(1);
+  });
+
+  it('Teferi, Time Raveler: a sorcery is offered on the opponent\'s turn, and not without the +1', () => {
+    let s = table({ mine: ['Test Raveler'], hand: ['Test Sorcery'] });
+    const sorcery = find(s, 0, 'hand', 'Test Sorcery');
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Raveler'), abilityIndex: 0 } as Action)), 20);
+    for (let i = 0; i < 60 && !(s.activeSeat === 1 && s.step === 'upkeep'); i++) s = passBoth(s);
+    expect(s.activeSeat).toBe(1);
+    const offered = (t: GameState) => legalActions(t, 0).plays.some((p) => p.card === sorcery);
+    const withPriority = { ...s, priority: 0 as SeatIndex };
+    expect(offered(withPriority)).toBe(true);
+    let plain = table({ mine: [], hand: ['Test Sorcery'] });
+    for (let i = 0; i < 60 && !(plain.activeSeat === 1 && plain.step === 'upkeep'); i++) plain = passBoth(plain);
+    expect(offered({ ...plain, priority: 0 as SeatIndex })).toBe(false);
+  });
+
+  it("Mishra's Bauble: its controller is shown the target player's top card, which stays; a card is owed next upkeep", () => {
+    let s = table({ mine: ['Test Bauble'] });
+    const top = ids(s, 1, 'library')[0]!;
+    s = passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Bauble'), abilityIndex: 0, targets: [{ kind: 'player', seat: 1 }] } as Action));
+    for (let i = 0; i < 6 && s.pendingDecision === null; i++) s = passBoth(s);
+    expect(s.pendingDecision?.seat).toBe(0);
+    expect(s.pendingDecision?.candidates).toEqual([top]);
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [] } as Action), 20);
+    expect(ids(s, 1, 'library')[0]).toBe(top);
+  });
+
+  it('Goblin Guide: a land on top goes to the defender\'s hand; a nonland stays', () => {
+    for (const [topName, goes] of [['Island', true], ['Test Sorcery', false]] as const) {
+      let s = table({ mine: ['Test Guide'] });
+      const top = ids(s, 1, 'library').find((id) => nameOf(s, id) === topName)!;
+      s = { ...s, zones: { ...s.zones, '1:library': [top, ...ids(s, 1, 'library').filter((id) => id !== top)] } };
+      s = advanceTo(s, 'declare-attackers');
+      s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: find(s, 0, 'battlefield', 'Test Guide'), defender: 1 }] } as Action);
+      s = drain(passBoth(s), 20);
+      expect(s.instances[top]!.zone, topName).toBe(goes ? 'hand' : 'library');
+    }
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

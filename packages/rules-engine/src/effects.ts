@@ -2804,7 +2804,7 @@ export function scheduleDelayed(
     readonly of: 'you' | 'any';
     readonly subject?: string;
     readonly description: string;
-    readonly builtin?: 'sacrifice' | 'exile' | 'to-hand' | 'destroy' | 'return-to-owner' | 'return-to-you' | 'draw' | 'remove-plus-one' | 'return-tapped' | 'lose' | 'return-to-hand' | 'copy-spell';
+    readonly builtin?: 'sacrifice' | 'exile' | 'to-hand' | 'destroy' | 'return-to-owner' | 'return-to-you' | 'draw' | 'remove-plus-one' | 'return-tapped' | 'lose' | 'return-to-hand' | 'copy-spell' | 'untap-two-lands';
     readonly onNextCast?: { readonly instantOrSorcery?: true; readonly maxManaValue?: number };
     readonly onDeath?: true;
     readonly lasting?: true;
@@ -4168,6 +4168,13 @@ export function skipTurns(state: GameState, seat: SeatIndex, count = 1): GameSta
 }
 
 /** "Target creature gets +3/+3 until end of turn", and everything shaped like it. */
+/** Teferi, Time Raveler's +1 (D1812): see `ContinuousEffect.sorceriesAsFlash`. */
+export function grantSorceriesAsFlash(state: GameState, source: string, controller: SeatIndex): GameState {
+  return pushEffect(state, {
+    source, controller, scope: { kind: 'cards', ids: [] }, sorceriesAsFlash: true, duration: 'until-controllers-next-turn',
+  });
+}
+
 export function pump(
   state: GameState, ids: readonly string[], source: string, controller: SeatIndex, opts: PumpOptions,
 ): GameState {

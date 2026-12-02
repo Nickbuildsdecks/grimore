@@ -39,7 +39,7 @@ import {
   firstPlayerTarget,
   chosenOption, CHOSEN_COLOR, CHOSEN_NAME, CHOSEN_TYPE, shuffleLibrary, ENTERS_COUNTER_OPTION, turnFacts, firstAbilityTarget, dividedAmong, copyAbilityOnStack, copySpellOnStack,
   allowExtraLand, echoSettled, proliferate,
-  createEmblem, addSeatCounters, canPayLife, exchangeControl, temptWithRing, amass, flipCoin, manifestTop, rollDie, incubate, collectEvidence, ventureInto, takeInitiative, completeDungeon, nextRooms, inDungeon, DUNGEONS, VENTURE_DUNGEONS, THE_INITIATIVE, INITIATIVE_TEXT, UNDERCITY, createTappedTokens, gainControl, gainLife, givePoison, goad, lockLife, loseLife, phaseOut, protectPlayer, mill, moveCounter, moveToGraveyard, moveToHand, opponentsOf, pump, removeFromCombat, untapPermanent, drawnThisTurn,
+  createEmblem, addSeatCounters, canPayLife, exchangeControl, temptWithRing, amass, flipCoin, manifestTop, rollDie, incubate, collectEvidence, ventureInto, takeInitiative, completeDungeon, nextRooms, inDungeon, DUNGEONS, VENTURE_DUNGEONS, THE_INITIATIVE, INITIATIVE_TEXT, UNDERCITY, createTappedTokens, gainControl, gainLife, givePoison, goad, lockLife, loseLife, phaseOut, protectPlayer, mill, moveCounter, moveToGraveyard, moveToHand, opponentsOf, pump, grantSorceriesAsFlash, removeFromCombat, untapPermanent, drawnThisTurn,
   stealUntilEndOfTurn,
   pumpTeam,
   putOntoBattlefield, tap, equipTo, damagedThisTurn, moveAura, removeEffectsFrom, creaturesControlledBy, pumpAll, regenerate,
@@ -12467,6 +12467,19 @@ export function keywordScriptFor(line: string, name: string): Partial<CardScript
   */
   const cycling = /^cycling\s+((?:\{[^}]*\})+)$/i.exec(text);
   if (cycling !== null) return { abilities: [cyclingAbility(cycling[1]!)] };
+  // "Cycling—Pay 2 life." (D1812, Street Wraith, Edge of Malacol): the same ability, paid in life.
+  const lifeCycling = /^cycling\s*[—-]\s*pay (\w+) life\.?$/i.exec(text);
+  const lifeCost = lifeCycling === null ? null : countFrom(lifeCycling[1]!);
+  if (lifeCost !== null && lifeCost > 0) {
+    return {
+      abilities: [{
+        cost: { life: lifeCost, discardSelf: true },
+        cycling: true,
+        description: `Pay ${lifeCost} life, Discard this card: Draw a card.`,
+        effect: (c) => drawLater(c.state, c.controller, 1),
+      }],
+    };
+  }
   /*
     **Typecycling** (D588): "Plainscycling {2}", "Basic landcycling {1}", "Wizardcycling {3}". The
     same ability with a search where the draw was — "<cost>, Discard this card: Search your library
@@ -34463,6 +34476,37 @@ function readEffectCore(
         : { ...read, targets: read.targets.map((spec) => ({ ...spec, friendly: true, helpsInCombat: true })) };
     }
   }
+  /*
+    "Look at the top card of target player's library." (D1812, Mishra's Bauble): a `library-top`
+    question over that one card, put to the controller alone, which shows it to them and nobody else
+    (Delver's channel, see `canIdentify`). Taking it or not leaves it where it is.
+  */
+  if (/^look at the top card of target (player|opponent)'s library$/i.test(clause.trim().replace(/\.$/, ''))) {
+    const spec = targetSpecFrom(/opponent/i.test(clause) ? 'target opponent' : 'target player', false);
+    if (spec !== null) {
+      return {
+        targets: [spec],
+        decisions: [{
+          who: 'controller', from: 'library-top', fromSeat: 'target-player', look: 1, min: 0, max: 1, chosenGoTo: 'top',
+          prompt: `${name}: the top card of their library`,
+        } as CardsDecisionSpec],
+        effect: (c) => c.state,
+      };
+    }
+  }
+  // Teferi, Time Raveler (D1812): see `ContinuousEffect.sorceriesAsFlash`.
+  if (/^until your next turn, you may cast sorcery spells as though they had flash$/i.test(clause.trim().replace(/\.$/, ''))) {
+    return { effect: (c) => grantSorceriesAsFlash(c.state, c.source, c.controller) };
+  }
+  // Teferi, Hero of Dominaria (D1812): "At the beginning of the next end step, untap up to two lands."
+  if (/^at the beginning of the next end step, untap up to two lands$/i.test(clause.trim().replace(/\.$/, ''))) {
+    return {
+      effect: (c) => scheduleDelayed(c.state, {
+        source: c.source, controller: c.controller, abilityIndex: -1, step: 'end', of: 'any',
+        builtin: 'untap-two-lands', description: 'untap up to two lands',
+      }),
+    };
+  }
   // Hideaway's play (D1808): see `playHidden`.
   if (/^you may play the exiled card without paying its mana cost$/i.test(clause.trim().replace(/\.$/, ''))) return playHidden(name);
   /*
@@ -39801,6 +39845,23 @@ function playHidden(name: string, condition: NonNullable<TriggerDef['condition']
 }
 
 /**
+ * Goblin Guide (D1812): "defending player reveals the top card of their library. If it's a land card,
+ * that player puts it into their hand." Each player the attack is against, read as the attacks are
+ * (`defendersOf`). The card is seen by the table as it goes to hand; a nonland card stays on top.
+ */
+function defenderRevealsLand(clauses: readonly string[]): ReadEffect | null {
+  const text = clauses.map((c) => c.trim().replace(/\.$/, '')).join('. ').replace(/\s+/g, ' ');
+  if (!/^defending player reveals the top card of their library\. if it's a land card, that player puts it into their hand$/i.test(text)) return null;
+  return {
+    effect: (c) => [...new Set(defendersOf(c.state, c.controller, c.source))].reduce((state, seat) => {
+      const top = listAt(state, zoneKey(seat, 'library'))[0];
+      const def = top === undefined ? undefined : state.cardDefs[state.instances[top]!.defKey];
+      return def !== undefined && /\bLand\b/.test(def.typeLine) ? moveToHand(state, [top!]) : state;
+    }, c.state),
+  };
+}
+
+/**
  * "You may copy the exiled card. If you do, you may cast the copy without paying its mana cost."
  * (D1341): Isochron Scepter's ability, Spellbinder's trigger. The exiled card is the one this
  * permanent imprinted as it is now (`CardInstance.imprintedOn`, D717), and the copy is made in
@@ -41076,6 +41137,9 @@ function composeEffectsAsPrinted(
   // Tainted Pact (D1803): see `taintedPact`.
   const pact = taintedPact(clauses);
   if (pact !== null) return pact;
+  // Goblin Guide (D1812): see `defenderRevealsLand`.
+  const revealsLand = defenderRevealsLand(clauses);
+  if (revealsLand !== null) return revealsLand;
   // Hideaway (D1808): see `playHiddenCard`.
   const hidden = playHiddenCard(clauses, name);
   if (hidden !== null) return hidden;

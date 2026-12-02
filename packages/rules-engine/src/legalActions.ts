@@ -1091,7 +1091,10 @@ function staticsOf(state: GameState, seat: SeatIndex): readonly CardScript[] {
  * Leyline of Anticipation and its narrower kin. See `CardScript.flashFor`.
  */
 export function flashGranted(state: GameState, seat: SeatIndex, spell: Parameters<NonNullable<CardScript['flashFor']>>[0]): boolean {
-  return staticsOf(state, seat).some((script) => script.flashFor?.(spell) === true);
+  if (staticsOf(state, seat).some((script) => script.flashFor?.(spell) === true)) return true;
+  // Teferi, Time Raveler's +1 (D1812): sorceries, until its controller's next turn.
+  return spell.typeLine.types.some((t) => t.toLowerCase() === 'sorcery')
+    && state.effects.some((e) => e.sorceriesAsFlash === true && e.controller === seat);
 }
 
 /** Whether `id` is one of the lands `land` may sacrifice as it enters (D1692). See `entrySacrificeSets`. */

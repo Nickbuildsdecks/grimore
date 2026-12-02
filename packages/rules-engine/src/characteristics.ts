@@ -2030,6 +2030,11 @@ export interface ContinuousEffect {
    */
   readonly boastsTwice?: boolean;
   /**
+   * "Until your next turn, you may cast sorcery spells as though they had flash." (D1812, Teferi,
+   * Time Raveler's +1): a permission of `controller`'s, read by `flashGranted`. Its scope is no card.
+   */
+  readonly sorceriesAsFlash?: true;
+  /**
    * "Target creature can't be regenerated this turn" (D1593, Furnace Brood, Orcish Healer): a
    * regeneration shield on it does nothing while this lasts (CR 701.15). Read by
    * `spendRegeneration`, which a destruction and lethal damage both go through.

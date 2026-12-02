@@ -53,6 +53,7 @@ import {
   type EffectContext, type EffectFn, type PumpOptions, damageSourceRef, damagedThisTurn,
   chosenOption, CHOSEN_COLOR, CHOSEN_NAME, CHOSEN_TYPE, ENTERS_COUNTER_OPTION, dayNightAfter, establishDayNight, matchDayNight,
   staticEffect, takeInitiative, initiativeCard, cantLoseTheGame, legendRuleExempt,
+  untapPermanent,
 } from './effects.js';
 import { legalActions, manaSources } from './legalActions.js';
 import { EngineError, type GameState, type Outcome, type SeatIndex } from './types.js';
@@ -8116,7 +8117,7 @@ function resolveObject(
  * if that object is still on the battlefield; one that left, or became a new object (CR 400.7),
  * has no subject and nothing happens.
  */
-const BUILTIN_DELAYED: Readonly<Record<'sacrifice' | 'exile' | 'to-hand' | 'destroy' | 'return-to-owner' | 'return-to-you' | 'draw' | 'remove-plus-one' | 'return-tapped' | 'lose' | 'return-to-hand' | 'copy-spell', Resolvable>> = {
+const BUILTIN_DELAYED: Readonly<Record<'sacrifice' | 'exile' | 'to-hand' | 'destroy' | 'return-to-owner' | 'return-to-you' | 'draw' | 'remove-plus-one' | 'return-tapped' | 'lose' | 'return-to-hand' | 'copy-spell' | 'untap-two-lands', Resolvable>> = {
   /*
     "… copy that spell. You may choose new targets for the copy" (D1530), fired by a next-cast watch
     (`DelayedTrigger.onNextCast`) about the spell it saw, `answering`. A spell gone from the stack by
@@ -8150,6 +8151,18 @@ const BUILTIN_DELAYED: Readonly<Record<'sacrifice' | 'exile' | 'to-hand' | 'dest
   },
   // "Draw a card at the beginning of the next turn's upkeep" from a permanent's ability (D1310).
   draw: { effect: (c) => draw(c.state, c.controller, 1) },
+  // Teferi, Hero of Dominaria's "At the beginning of the next end step, untap up to two lands" (D1812):
+  // the controller chooses up to two of their tapped lands.
+  'untap-two-lands': {
+    decisions: [{
+      who: 'controller', from: 'battlefield', min: 0, max: 2, prompt: 'Untap up to two lands',
+      filter: (state, id) => {
+        const inst = state.instances[id];
+        return inst !== undefined && inst.tapped && hasType(characteristicsOf(state, inst).typeLine, 'land');
+      },
+    }],
+    effect: (c) => (c.decisions[0]?.ids ?? []).reduce((state, id) => (state.instances[id]?.tapped === true ? untapPermanent(state, id) : state), c.state),
+  },
   // The Clockwork creatures' "remove a +1/+1 counter from it at end of combat" (D1320): from the
   // object it was scheduled about, while it is on the battlefield and has one.
   'remove-plus-one': {
