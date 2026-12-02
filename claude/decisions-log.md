@@ -84399,3 +84399,39 @@ Compared before and after:
   Ross, Hapless Attaché), none lost.
 
 Coverage: 20,206 of 31,902 cards (+3 over D1861's 20,203), 44,597 of 59,874 lines (+3).
+
+## D1864 — Allosaurus Shepherd: green spells can't be countered, and Elves become 5/5 Dinosaurs
+
+From the tenth staples list.
+- **"Green spells you control can't be countered"**: D688's rule with a colour
+  (`spellsCantBeCountered.colour`), the spell's printed colours. "Spells can't be countered" with a
+  colour and no "you control" is everyone's, as before.
+- **"Allosaurus Shepherd can't be countered"**: the older wording of "This spell can't be
+  countered", by the card's own name. It is the only legal card that prints it.
+- **"Until end of turn, each Elf creature you control has base power and toughness 5/5 and becomes a
+  Dinosaur in addition to its other creature types"**: Mirror Entity's shape (D877) for one creature
+  type, checked as the ability resolves. The second type is added where printed. An earlier
+  rewrite moves "until end of turn" to the end of the sentence, so both orders are read, exactly
+  once.
+
+**Tests.** 4 engine tests:
+- It reads whole.
+- With it out, a green spell resolves through an opponent's counter. A blue one is countered, and
+  without it the green one is too.
+- The Shepherd itself resolves through a counter.
+- Its ability makes the Shepherd and an Elf 5/5 Dinosaurs, leaves a Bear 2/2, and the Elf is 1/1
+  again next turn.
+
+**Faults injected by hand:**
+- caught and restored:
+  - every colour protected (1 test);
+  - every creature made 5/5 (1 test);
+  - no Dinosaur type (1 test);
+  - the name line read and not applied (1 test).
+- Not caught, and behaving the same: the end-of-turn flag dropped. A pump lasts until end of turn
+  by default, and the flag is the bot's hint.
+
+Compared before and after on the 343 cards that print "can't be countered" or "base power and
+toughness": 1 gained (Allosaurus Shepherd), none lost.
+
+Coverage: 20,207 of 31,902 cards (+1 over D1863's 20,206), 44,600 of 59,874 lines (+3).
