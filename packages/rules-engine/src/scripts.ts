@@ -24573,6 +24573,25 @@ const TRIGGER_SHAPES: readonly ({
     creatures attack you", once however many creatures came. "And/or one or more planeswalkers you
     control" is the planeswalker half, as on the per-creature row.
   */
+  /*
+    "Whenever an opponent attacks you with two or more creatures" (D1863), and Mangara's longer
+    "Whenever an opponent attacks with creatures, if two or more of those creatures are attacking you
+    and/or planeswalkers you control": the attackers aimed at the watcher's seat counted, the
+    planeswalkers too where the line says so. And "Whenever an opponent attacks with one or more
+    creatures / with creatures": any declaration of an opponent's.
+  */
+  {
+    prologue: () => /^Whenever an opponent attacks you with (?<n>two|three|2|3) or more creatures, (?<clause>.+)$/i,
+    from: (matched) => [{ kind: 'attack-declared' as const, by: 'opponent' as const, at: 'you' as const, atLeastAtYou: countFrom(matched.groups!.n!) ?? 2 }],
+  },
+  {
+    prologue: () => /^Whenever an opponent attacks with creatures, if (?<n>two|three|2|3) or more of those creatures are attacking you and\/or planeswalkers you control, (?<clause>.+)$/i,
+    from: (matched) => [{ kind: 'attack-declared' as const, by: 'opponent' as const, at: 'you-or-planeswalker' as const, atLeastAtYou: countFrom(matched.groups!.n!) ?? 2 }],
+  },
+  {
+    prologue: () => /^Whenever an opponent attacks with (?:one or more )?creatures, (?<clause>.+)$/i,
+    on: [{ kind: 'attack-declared', by: 'opponent' }],
+  },
   {
     prologue: () => /^Whenever (?<by>a player|an opponent|one or more creatures) attacks? you(?<pw> or a planeswalker you control| and\/or one or more planeswalkers you control)?, (?<clause>.+)$/i,
     from: (matched) => {
@@ -31468,6 +31487,24 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
       return {
         targets: [spec],
         effect: (c) => foldCardTargets(c, (state, id) => putIntoLibraryFromTop(state, id, depth)),
+      };
+    }
+  }
+  /*
+    "Put target nonland permanent into its owner's library just beneath the top X cards of that
+    library" (D1862, Unexpectedly Absent): X + 1 from the top, X as the spell was cast. With X of 0
+    it goes on top. A library shorter than that takes it at the bottom, as `putIntoLibraryFromTop`
+    does for "third from the top".
+  */
+  const beneathX = new RegExp(
+    `^put (${TARGET_QUANTIFIER_PREFIX}target .+) into its owner's library just beneath the top X cards of that library$`, 'i',
+  ).exec(text);
+  if (beneathX !== null) {
+    const spec = targetSpecFrom(beneathX[1]!, false);
+    if (spec !== null && pointsAtAPermanent(spec)) {
+      return {
+        targets: [spec],
+        effect: (c) => foldCardTargets(c, (state, id) => putIntoLibraryFromTop(state, id, Math.max(0, c.x) + 1)),
       };
     }
   }

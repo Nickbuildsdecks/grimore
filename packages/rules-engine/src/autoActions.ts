@@ -3548,6 +3548,8 @@ function declareAttackers(state: GameState, action: AutoAttackAction): Outcome {
       // The attackers themselves (D1700), and which went at a player, for "one or more legendary creatures you control attack".
       attackerIds: attacks.map((a) => a.attacker),
       attackerAtPlayer: attacks.map((a) => a.planeswalker === undefined),
+      // And whom each was aimed at (D1863), for "attacks you with two or more creatures".
+      attackerDefenders: attacks.map((a) => a.defender),
     }, action.by);
   }
   next = resetPriority(settle(next, state));

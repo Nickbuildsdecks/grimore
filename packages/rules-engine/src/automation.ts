@@ -1889,6 +1889,13 @@ function triggerMatches(
         const reached = want.at === 'you' ? declared.playersAttacked : declared.seatsAttacked;
         if (!(reached ?? []).includes(sourceSeat)) return false;
       }
+      // "Attacks you with two or more creatures" (D1863): that many aimed at this seat, as `at` reads it.
+      if (want.atLeastAtYou !== undefined) {
+        const declared = event as Extract<TriggerEvent, { kind: 'attack-declared' }>;
+        const atMe = (declared.attackerDefenders ?? []).filter((seat, i) => seat === sourceSeat
+          && (want.at !== 'you' || declared.attackerAtPlayer?.[i] === true)).length;
+        if (atMe < want.atLeastAtYou) return false;
+      }
       // "One or more legendary creatures you control attack (a player)" (D1700): one attacker that fits.
       if (want.withAttacker !== undefined) {
         const declared = event as Extract<TriggerEvent, { kind: 'attack-declared' }>;

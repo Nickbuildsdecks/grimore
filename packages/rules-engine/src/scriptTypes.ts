@@ -651,6 +651,15 @@ export type TriggerEvent =
       };
       readonly attackerIds?: readonly string[];
       readonly attackerAtPlayer?: readonly boolean[];
+      /** Each attacker's defending seat, in declaration order (D1863): the player, or the planeswalker's controller. */
+      readonly attackerDefenders?: readonly SeatIndex[];
+      /**
+       * "Whenever an opponent attacks you with **two or more** creatures" (D1863), and Mangara's "if
+       * two or more of those creatures are attacking you and/or planeswalkers you control", on the
+       * **watched** event: at least this many attackers were aimed at the watcher's own seat, as `at`
+       * says (the player only, or the player and its planeswalkers).
+       */
+      readonly atLeastAtYou?: number;
       /** Set by the engine (D996): the seats attacked as players, and the seats attacked at all. */
       readonly playersAttacked?: readonly SeatIndex[];
       readonly seatsAttacked?: readonly SeatIndex[];

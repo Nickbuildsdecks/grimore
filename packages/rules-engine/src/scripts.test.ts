@@ -74195,6 +74195,67 @@ describe('Divine Visitation: creature tokens are 4/4 Angels with flying and vigi
   });
 });
 
+describe('Unexpectedly Absent: "… into its owner\'s library just beneath the top X cards of that library" (D1862)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{X}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const ABSENT = R('Test Absent', 'Instant', "Put target nonland permanent into its owner's library just beneath the top X cards of that library.");
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { mana_cost: '{0}', power: '2', toughness: '2' });
+  const ROWS = [ABSENT, BEAR];
+  const deck = customDeck({ id: 'd1862', name: 'Absent', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 54 }], data: ROWS as never[] });
+  const absent = (x: number) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1862', 1: 'd1862' }, deckSpecs: { d1862: deck.deck }, hands: { 0: ['Test Absent'] }, battlefield: { 0: ['Plains', 'Plains', 'Plains'], 1: ['Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Absent'), x, targets: [{ kind: 'card', id: bear }] } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    return ids(s, 1, 'library').indexOf(bear);
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(ABSENT as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('X of 2: third from the top; X of 0: on top', () => {
+    expect(absent(2)).toBe(2);
+    expect(absent(0)).toBe(0);
+  });
+});
+
+describe('Mangara: "Whenever an opponent attacks with creatures, if two or more of those creatures are attacking you …" (D1863)', () => {
+  const C = (name: string, text: string, p = '2', t = '2') => ({ name, type_line: 'Creature — Human', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: p, toughness: t });
+  const MANGARA = C('Test Mangara', 'Whenever an opponent attacks with creatures, if two or more of those creatures are attacking you and/or planeswalkers you control, draw a card.', '1', '4');
+  const WARDEN = C('Test Warden', 'Whenever an opponent attacks you with two or more creatures, you gain 3 life.', '1', '4');
+  const BEAR = C('Test Bear', '');
+  const ROWS = [MANGARA, WARDEN, BEAR];
+  const deck = customDeck({ id: 'd1863', name: 'Mangara', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 51 }], data: ROWS as never[] });
+  /** Seat 1 attacks with its two Bears, at `defenders`; seat 0 holds `watcher`. What seat 0 gained: cards, life. */
+  const attack = (watcher: string, defenders: [number, number]) => {
+    let s = advanceTo(arena({
+      format: 'pod', seats: 3, firstSeat: 1, turn: 3,
+      decks: { 0: 'd1863', 1: 'd1863', 2: 'd1863' }, deckSpecs: { d1863: deck.deck },
+      battlefield: { 0: [watcher], 1: ['Test Bear', 'Test Bear'] },
+    } as never), 'declare-attackers');
+    const before = [ids(s, 0, 'hand').length, life(s, 0)];
+    const bears = ids(s, 1, 'battlefield').filter((id) => s.cardDefs[s.instances[id]!.defKey]?.name === 'Test Bear');
+    expect(bears).toHaveLength(2);
+    s = drain(apply(s, { type: 'auto:attack', by: 1, attackers: bears.map((attacker, i) => ({ attacker, defender: defenders[i] })) } as Action), 40);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    return [ids(s, 0, 'hand').length - before[0]!, life(s, 0) - before[1]!];
+  };
+
+  it('reads both', () => {
+    for (const r of [MANGARA, WARDEN]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('both Bears at Mangara\'s controller: a card; one at it and one at the third player: none', () => {
+    expect(attack('Test Mangara', [0, 0])).toEqual([1, 0]);
+    expect(attack('Test Mangara', [0, 2])).toEqual([0, 0]);
+  });
+
+  it('"attacks you with two or more creatures": the same count', () => {
+    expect(attack('Test Warden', [0, 0])).toEqual([0, 3]);
+    expect(attack('Test Warden', [0, 2])).toEqual([0, 0]);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
