@@ -65854,3 +65854,33 @@ The deck-coverage test lists `script survivesZeroLife` among the fields no pool 
 - the life rule never applied (1 test).
 
 Coverage: 20,095 of 31,902 cards (+0 over D1824's 20,095), 44,416 of 59,874 lines (+6).
+
+## D1826 — "Creatures target player controls attack this turn if able"
+
+Incite War, an entwine card from the new ranking's list, and Instigator.
+- **"Creatures target player controls attack this turn if able"** (and "target opponent").
+  - D846's `mustAttack` until end of turn, on that player's creatures there as it resolves
+    (CR 611.2c).
+  - D846 read "Creatures your opponents control" and "All creatures". This is the targeted form.
+- Imaginary Threats still has its second sentence unread ("During that player's next untap step,
+  creatures they control don't untap").
+- The other entwine cards on the ranking fail on single modes that each appear on one or two cards:
+  - Blinding Beam's "Creatures don't untap during target player's next untap step";
+  - Rude Awakening's "lands you control become 2/2 creatures that are still lands";
+  - Grab the Reins' control-and-haste sentence.
+
+Compared before and after on the 28 cards that print "attack this turn if able": 2 gained, none
+lost.
+
+**Tests.** 2 engine tests:
+- The sentence reads whole.
+- Cast on the opponent's turn at that player:
+  - both of the opponent's creatures must attack, and the caster's creature does not have to;
+  - a declaration of no attackers is refused;
+  - after that turn, the requirement is gone.
+
+**Faults injected by hand,** caught and restored:
+- every player's creatures covered (1 test);
+- the caster's creatures covered in place of the target's (1 test).
+
+Coverage: 20,097 of 31,902 cards (+2 over D1825's 20,095), 44,421 of 59,874 lines (+5).
