@@ -65733,3 +65733,29 @@ none lost.
 - every matching card returned (1 test).
 
 Coverage: 20,080 of 31,902 cards (+7 over D1820's 20,073), 44,361 of 59,874 lines (+7).
+
+## D1822 — "Sacrifice another creature or a Treasure"
+
+Skullport Merchant, from the seventh staples list.
+- **"{1}{B}, Sacrifice another creature or a Treasure: Draw a card."**
+  - A new sacrifice kind for D609's wider kinds: `another-creature-or-treasure`.
+  - It accepts any creature other than the source, or an artifact with the Treasure subtype. Both
+    are read off live characteristics, as every kind is.
+  - Its refusal words are "creature or Treasure".
+
+Compared before and after on the 27 cards that print a sacrifice cost naming a Treasure: 1 gained,
+none lost.
+
+**Tests.** 3 engine tests:
+- It reads whole.
+- With a Bear, a Treasure and a plain artifact, the Bear and the Treasure are offered as the
+  sacrifice. The Merchant itself and the plain artifact are not. With only the plain artifact, the
+  ability is not offered.
+- Sacrificing the Treasure draws a card, and the Treasure is gone.
+
+**Faults injected by hand,** caught and restored:
+- any artifact accepted (1 test);
+- no Treasure accepted (2 tests);
+- the source accepted (1 test).
+
+Coverage: 20,081 of 31,902 cards (+1 over D1821's 20,080), 44,362 of 59,874 lines (+1).
