@@ -66045,3 +66045,37 @@ lost.
 - nothing put into the library (2 tests).
 
 Coverage: 20,117 of 31,902 cards (+4 over D1830's 20,113), 44,460 of 59,874 lines (+6).
+
+## D1832 — "Creatures you control that are enchanted get +1/+1"; an Aura's statics were never installed
+
+From the new ranking: Fencer's Magemark, Guardian's Magemark, Hexgold Hoverwings and Long-Lost Lances.
+- **"Creatures you control that are enchanted get +1/+1 and have first strike"** and "… that are
+  equipped …" are D1411's "Enchanted creatures you control …" with the kind word after the noun.
+  They are read that way.
+- **Found and fixed: an Aura's own statics were never installed.**
+  - The arrival loop installs a permanent's statics only when no effect from it exists yet, so they
+    are not installed twice.
+  - An Aura installs its grant to its host as it resolves, with its own id as the source. So by the
+    time the Aura arrived, the guard found that grant and skipped the statics.
+  - The Magemark test found it: the static read whole, and nothing was pumped.
+  - The guard was written when an Aura's grant was installed as a static. It now asks only for
+    effects that came from the permanent's statics (`ContinuousEffect.fromStatic`, set by
+    `applyStatics`). The same applies to D1400's guard before the first state-based check.
+  - Fully read Auras affected besides the Magemarks:
+    - Vampirism's "Other creatures you control get -1/-1" never applied;
+    - Emblem of the Warmind's "Creatures you control have haste" never applied;
+    - Supernatural Rescue's static never applied.
+
+Compared before and after on the 1,247 cards that print "Enchant" or "that are enchanted/equipped": 4
+gained, none lost.
+
+**Tests.** 2 engine tests:
+- The Magemark reads whole.
+- With a Magemark on each player's Bear, cast by the same player: the caster's Bear is 4/4 with first
+  strike, their other Bear is 2/2, and the opponent's enchanted Bear is 2/2.
+
+**Faults injected by hand,** caught and restored:
+- both arrival guards back as they were (1 test);
+- no rewrite (2 tests).
+
+Coverage: 20,121 of 31,902 cards (+4 over D1831's 20,117), 44,466 of 59,874 lines (+6).
