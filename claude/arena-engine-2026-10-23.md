@@ -65195,3 +65195,68 @@ value": 2 gained, none lost.
 - "each opponent" sacrificing (1 test).
 
 Coverage: 19,980 of 31,902 cards (+2 over D1806's 19,978), 44,218 of 59,874 lines (+2).
+
+## D1808 — Hideaway, and an "if" on a later sentence
+
+Windbrisk Heights, Mosswort Bridge, Shelldock Isle, Spinerock Knoll, Howltooth Hollow, Clive's
+Hideaway, Cemetery Tampering, Collector's Cage, Fight Rigging and Rabble Rousing. The later-sentence
+"if" gains 24 more cards (Docent of Perfection, Spawn of Mayhem, Koth, the Geomancer, Scroll of
+Avacyn, Orochi Eggwatcher and others).
+- **Hideaway N** (CR 702.75a): an enter trigger.
+  - It looks at the top N cards, using D584's `library-top` question.
+  - It exiles the one chosen face down, linked to this object (`CardInstance.imprintedOn`, D717).
+  - The rest go to the bottom of the library in a random order.
+  - A face-down card in exile is seen only by its owner, who hid it (view.ts).
+- **"You may play the exiled card without paying its mana cost [if …]."** The card this object hid,
+  still in exile, is offered as a cast for nothing (`pendingOfferedCast`).
+  - Any condition is checked as the ability resolves.
+  - Declined, the card stays hidden (`stays`).
+  - Known gap: a land card is not played; it stays hidden.
+- **A card exiled face down turns face up as it is cast from exile.** Before this, it stayed face
+  down on the stack, and Praetor's Grasp's card (D1799) did too.
+- Three conditions in `interveningConditionFor`:
+  - "each player has no cards in hand";
+  - "a library has twenty or fewer cards in it";
+  - "an opponent was dealt N or more damage this turn" (`damagedThisTurn`, counted after
+    prevention).
+- **A leading "if" on a later sentence of an ability** ("Then if you control three or more creatures
+  with different powers, …") is checked as it resolves. Only the "if" right after a trigger's condition is
+  intervening (CR 603.4), so a later one is the same check a spell's "if" already gets (`guarded`).
+  - Only for a sentence that is not the first of its ability, and that aims at nothing.
+  - The conditions are the ones `interveningConditionFor` already reads.
+- Not read:
+  - Wiretapping's "nine or more cards in hand";
+  - Watcher for Tomorrow's "put the exiled card into its owner's hand";
+  - the cascade-like "exile … you may cast the exiled card" cards, which have no hideaway.
+
+Compared before and after:
+- the 29 cards that print hideaway or "the exiled card without paying": 10 gained, none lost;
+- the 3,699 cards with an "if" sentence after another sentence: 28 gained, none lost. Sampled by
+  hand: each "if" is a check as the sentence resolves ("if that land is an Island", "if you control
+  an Angel", "if it's the first combat phase of the turn").
+
+**Tests.** 7 engine tests:
+- Both hideaway wordings read whole.
+- The top four are offered. The one chosen goes to exile face down, named in its owner's view and
+  not in the opponent's, and the other three are at the bottom.
+- The ability offers the hidden card for nothing. It is cast face up and enters.
+- Windbrisk's condition unmet (no attack): nothing is offered, and the card stays hidden face down.
+- The three new conditions read.
+- "Each player has no cards in hand": offered with both hands empty, and not while the opponent
+  holds a card.
+- A later sentence's "if": a card is drawn with a Forest and none without, and the life is gained
+  either way.
+
+A compile test pinned "When this creature enters, draw a card, then if you control an artifact, draw
+a card." as unread (D563). That pin is retired. A test in its place says the line reads, with no
+condition on the trigger itself.
+
+**Faults injected by hand,** caught and restored:
+- exiled face up (2 tests);
+- not linked to the permanent (2 tests);
+- cast face down (1 test);
+- the condition ignored (1 test);
+- no later-sentence "if" (2 tests);
+- only the controller's hand checked (1 test).
+
+Coverage: 20,015 of 31,902 cards (+35 over D1807's 19,980), 44,273 of 59,874 lines (+55).
