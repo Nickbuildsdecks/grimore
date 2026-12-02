@@ -3101,6 +3101,16 @@ export interface AbilityCost {
    */
   readonly removeXCounters?: string;
   /**
+   * "Remove a +1/+1 counter from a creature you control" (D1849, Ghave, Sage of Fables, Zameck
+   * Guildmage): one counter of the kind off one permanent its activator controls, of `scope`
+   * ("another" leaves the source out). The activator names it (`AutoActivateAction.counterFrom`);
+   * otherwise the one with the most of that kind (`counterCostSources`). Not offered while none has one.
+   */
+  readonly removeCounterFromYours?: {
+    readonly counter: string;
+    readonly scope: 'creature' | 'another-creature' | 'permanent' | 'artifact';
+  };
+  /**
    * "Put a -1/-1 counter on ~:" (D879, Devoted Druid): counters put on the source as the cost is paid,
    * before the ability is on the stack, so a Druid that dies of it still untaps itself (CR 602.2).
    * Always payable.

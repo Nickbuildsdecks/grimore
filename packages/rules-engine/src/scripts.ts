@@ -22129,7 +22129,9 @@ const CAST_COLOURS = {
  * subtype test and the comment on the table's cast row says why it has to be.
  */
 function castDescriptor(printed: string): Partial<CastEvent> | null {
-  const text = printed.trim();
+  // A list of three without the serial comma (D1848, Jin-Gitaxias, Progress Tyrant): "artifact,
+  // instant or sorcery" is "artifact, instant, or sorcery".
+  const text = printed.trim().replace(/^([a-z]+), ([a-z]+) or ([a-z]+)$/i, '$1, $2, or $3');
   if (text === '') return { spell: 'any' };
   const lower = text.toLowerCase();
   // "A kicked spell" (D616): the descriptor is the kicker, and the rest is any spell.
@@ -23165,7 +23167,8 @@ const TRIGGER_SHAPES: readonly ({
       // A list with commas is taken only in its printed shape, "x, y, or z " (D606), so a comma after
       // "spell" that ends the prologue is never swallowed into the descriptor.
       // And heroic's "that targets ~" whole (D1754), whose name may print a comma: "Brigone, Soldier of Meletis".
-      + "(?<copy> or (?:copy|copies))? (?:(?<another>another) |an? )(?<what>(?:[A-Za-z'-]+, )+or [A-Za-z'-]+ |[^,]*?)spell"
+      // And without the serial comma (D1848, Jin-Gitaxias, Progress Tyrant): "an artifact, instant or sorcery spell".
+      + "(?<copy> or (?:copy|copies))? (?:(?<another>another) |an? )(?<what>(?:[A-Za-z'-]+, )+or [A-Za-z'-]+ |(?:[A-Za-z'-]+, )+[A-Za-z'-]+ or [A-Za-z'-]+ |[^,]*?)spell"
       + `(?<tail> that targets (?:${self})| with mana value, power, or toughness equal to the chosen number|[^,]*), (?<clause>.+)$`,
       'i',
     ),
@@ -28040,8 +28043,10 @@ function triggerFromLine(line: string, name: string): Partial<CardScript> | null
     cousins, the Expressive Iteration-era copiers). The mana is paid on the answer that copies
     (`payIfChosen`), and only an answer that can be paid is offered as paid.
   */
-  const copyCast = /^(.+?), (you may |you may pay ((?:\{[^}]+\})+)\. If you do, )?copy (?:it|that spell)\. You may choose new targets for the copy\.?$/i
+  const copyCast = /^(.+?), (you may |you may pay ((?:\{[^}]+\})+)\. If you do, )?copy (?:it|that spell)\. You may choose new targets for the copy\.?( This ability triggers only once each turn\.?)?$/i
     .exec(withoutAbilityWord(plain(line).trim()));
+  // And once each turn (D1848, Jin-Gitaxias, Progress Tyrant): D532's restriction on the copier.
+  const copyOnce = copyCast?.[4] !== undefined;
   if (copyCast !== null) {
     const stand = triggerFromLine(`${copyCast[1]!}, draw a card.`, name);
     const triggers = stand?.triggers ?? [];
@@ -28057,6 +28062,7 @@ function triggerFromLine(line: string, name: string): Partial<CardScript> | null
     return {
       triggers: triggers.map((t) => ({
         ...t,
+        ...(copyOnce ? { onceEachTurn: true as const } : {}),
         description: `${price !== undefined ? `you may pay ${price} to ` : optional ? 'you may ' : ''}copy that spell; you may choose new targets for the copy`,
         decisions: optional
           ? [price === undefined
@@ -43371,6 +43377,7 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
   let waterbends = false;
   let removes: { counter: string; amount: number } | null = null;
   let removesX: string | null = null;
+  let removesYours: NonNullable<AbilityCost['removeCounterFromYours']> | null = null;
   let puts: { counter: string; amount: number } | null = null;
   let sacrifices: NonNullable<AbilityCost['sacrifice']> | null = null;
   let exilesInstead = false;
@@ -43558,6 +43565,14 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     if (removedX !== null) {
       if (removes !== null || removesX !== null) return null;
       removesX = removedX[1]!.toLowerCase();
+      continue;
+    }
+    // D1849: "Remove a +1/+1 counter from a creature you control". See `AbilityCost.removeCounterFromYours`.
+    const removedYours = /^Remove an? (\+1\/\+1|-1\/-1|[a-z]+) counter from (a creature|another creature|a permanent|an artifact) you control$/i.exec(component);
+    if (removedYours !== null) {
+      if (removes !== null || removesX !== null || removesYours !== null) return null;
+      const SCOPES = { 'a creature': 'creature', 'another creature': 'another-creature', 'a permanent': 'permanent', 'an artifact': 'artifact' } as const;
+      removesYours = { counter: removedYours[1]!.toLowerCase(), scope: SCOPES[removedYours[2]!.toLowerCase() as keyof typeof SCOPES] };
       continue;
     }
     const removed = new RegExp(
@@ -43827,6 +43842,7 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     ...(sacrificedX ? { sacrificeX: true as const } : {}),
     ...(removes === null ? {} : { removeCounter: removes }),
     ...(removesX === null ? {} : { removeXCounters: removesX }),
+    ...(removesYours === null ? {} : { removeCounterFromYours: removesYours }),
     ...(puts === null ? {} : { putCounter: puts }),
     ...(energy === 0 ? {} : { energy }),
     ...(waterbends ? { waterbend: true as const } : {}),

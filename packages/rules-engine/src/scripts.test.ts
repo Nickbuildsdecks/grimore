@@ -73538,6 +73538,80 @@ describe('"Remove up to three counters from target permanent" (D1847)', () => {
   });
 });
 
+describe('"Whenever you cast an artifact, instant or sorcery spell, copy that spell … only once each turn" (D1848)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const TYRANT = row('Test Tyrant', 'Legendary Creature — Phyrexian Praetor', 'Whenever you cast an artifact, instant or sorcery spell, copy that spell. You may choose new targets for the copy. This ability triggers only once each turn.\nWhenever an opponent casts an artifact, instant or sorcery spell, counter that spell. This ability triggers only once each turn.', { colors: ['U'], power: '5', toughness: '5' });
+  const GAIN = row('Test Gain', 'Instant', 'You gain 2 life.', { colors: ['W'] });
+  const ROWS = [TYRANT, GAIN];
+  const deck = customDeck({ id: 'd1848', name: 'Tyrant', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 54 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(TYRANT as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the first instant each turn is copied and the second is not', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1848', 1: 'd1848' }, deckSpecs: { d1848: deck.deck }, hands: { 0: ['Test Gain', 'Test Gain'] },
+      battlefield: { 0: ['Test Tyrant'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const life = s.seats[0]!.life;
+    s = drain(apply(s, { type: 'auto:cast', by: 0, card: ids(s, 0, 'hand').find((id) => nameOf(s, id) === 'Test Gain')! } as Action), 40);
+    expect(s.seats[0]!.life).toBe(life + 4);
+    s = drain(apply(s, { type: 'auto:cast', by: 0, card: ids(s, 0, 'hand').find((id) => nameOf(s, id) === 'Test Gain')! } as Action), 40);
+    expect(s.seats[0]!.life).toBe(life + 6);
+  });
+});
+
+describe('"Remove a +1/+1 counter from a creature you control" as a cost (D1849)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const GURU = row('Test Guru', 'Legendary Creature — Fungus Shaman', '{0}, Remove a +1/+1 counter from a creature you control: Create a 1/1 green Saproling creature token.', { colors: ['G'], power: '0', toughness: '1' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ELF = row('Test Elf', 'Creature — Elf', '', { colors: ['G'], power: '1', toughness: '1' });
+  const ROWS = [GURU, BEAR, ELF];
+  const deck = customDeck({ id: 'd1849', name: 'Guru', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 54 }], data: ROWS as never[] });
+  const table = (counters: Record<string, number>): GameState => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd1849', 1: 'd1849' }, deckSpecs: { d1849: deck.deck },
+      battlefield: { 0: ['Test Guru', 'Test Bear', 'Test Elf', 'Forest'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    let out = s;
+    for (const [name, n] of Object.entries(counters)) out = addCounters(out, find(out, 0, 'battlefield', name), '+1/+1', n);
+    return out;
+  };
+  const activate = (s: GameState, counterFrom?: string): Action => ({
+    type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Guru'), abilityIndex: 0,
+    ...(counterFrom === undefined ? {} : { counterFrom }),
+  } as Action);
+  const saprolings = (s: GameState): number => ids(s, 0, 'battlefield').filter((id) => nameOf(s, id).includes('Saproling')).length;
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(GURU as never)).toMatchObject({ ok: true, unread: [], script: { abilities: [{ cost: { removeCounterFromYours: { counter: '+1/+1', scope: 'creature' } } }] } });
+  });
+
+  it('with no +1/+1 counter anywhere it is not offered and is refused', () => {
+    const s = table({});
+    const guru = find(s, 0, 'battlefield', 'Test Guru');
+    expect(legalActions(s, 0).plays.some((p) => p.kind === 'activate' && p.card === guru)).toBe(false);
+    expect(refusal(s, activate(s))).not.toBeNull();
+  });
+
+  it('the counter comes off the creature with the most, or the one named; a Saproling is made', () => {
+    // The Forest has the most, and is not a creature: it is never the one.
+    const s0 = table({ 'Test Bear': 2, 'Test Elf': 1, Forest: 3 });
+    const bear = find(s0, 0, 'battlefield', 'Test Bear');
+    const elf = find(s0, 0, 'battlefield', 'Test Elf');
+    const a = drain(apply(s0, activate(s0)));
+    expect([a.instances[bear]!.counters['+1/+1'], a.instances[elf]!.counters['+1/+1']]).toEqual([1, 1]);
+    expect(saprolings(a)).toBe(1);
+    const b = drain(apply(s0, activate(s0, elf)));
+    expect([b.instances[bear]!.counters['+1/+1'], b.instances[elf]!.counters['+1/+1'] ?? 0]).toEqual([2, 0]);
+    expect(refusal(s0, activate(s0, find(s0, 0, 'battlefield', 'Test Guru')))).not.toBeNull();
+    expect(refusal(s0, activate(s0, find(s0, 0, 'battlefield', 'Forest')))).not.toBeNull();
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

@@ -2427,6 +2427,8 @@ export interface AutoTurnUpAction {
 export interface AutoActivateAction {
   readonly type: 'auto:activate'; readonly by: SeatIndex; readonly card: string;
   readonly abilityIndex: number; readonly targets?: readonly Target[];
+  /** The permanent a "Remove a counter from a creature you control" cost takes it off (D1849). */
+  readonly counterFrom?: string;
   /**
    * For an ability that divides a quantity among its targets (D1378, CR 602.2b with 601.2d): how
    * much each of `targets` is assigned. Mogg Mob, the -2 of Ral, Caller of Storms.

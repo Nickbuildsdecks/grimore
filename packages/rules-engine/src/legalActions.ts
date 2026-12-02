@@ -1565,6 +1565,24 @@ export function canBehold(
   });
 }
 
+/**
+ * The permanents a "Remove a <kind> counter from a creature you control" cost may take it from
+ * (D1849, `AbilityCost.removeCounterFromYours`), the one with the most of that kind first.
+ */
+export function counterCostSources(
+  state: GameState, seat: SeatIndex, source: string,
+  cost: NonNullable<AbilityDef['cost']['removeCounterFromYours']>,
+): string[] {
+  return listAt(state, zoneKey(seat, 'battlefield')).filter((id) => {
+    const inst = state.instances[id];
+    if (inst === undefined || (inst.counters[cost.counter] ?? 0) <= 0) return false;
+    if (cost.scope === 'another-creature' && id === source) return false;
+    if (cost.scope === 'permanent') return true;
+    const ch = characteristicsOf(state, inst);
+    return cost.scope === 'artifact' ? hasType(ch.typeLine, 'artifact') : ch.isCreature;
+  }).sort((a, b) => (state.instances[b]!.counters[cost.counter] ?? 0) - (state.instances[a]!.counters[cost.counter] ?? 0));
+}
+
 export function abilityManaText(
   state: GameState, seat: SeatIndex, ability: AbilityDef, source: string, target?: string,
 ): string | undefined {
@@ -1992,7 +2010,7 @@ export function manaSources(
         Mirrodin's Core: Add one mana of any color" taps, so it passes the line above, and `tapSources`
         only taps: the counter would stay on. The player presses it.
       */
-      if (ability.cost.removeCounter !== undefined) continue;
+      if (ability.cost.removeCounter !== undefined || ability.cost.removeCounterFromYours !== undefined) continue;
       // Nor one that discards the hand (D1331): Lion's Eye Diamond is the player's to press.
       if (ability.cost.discardHand === true) continue;
       // Nor one that mills (D1644): Millikin's card is the player's to spend.
@@ -3941,6 +3959,9 @@ function activatablePlays(state: GameState, seat: SeatIndex, sources: ManaSource
         const held = inst.counters[ability.cost.removeCounter.counter] ?? 0;
         if (held < ability.cost.removeCounter.amount) continue;
       }
+      // And off another permanent of the activator's (D1849).
+      if (ability.cost.removeCounterFromYours !== undefined
+        && counterCostSources(state, seat, id, ability.cost.removeCounterFromYours).length === 0) continue;
       // Energy is the same rule again, one zone out: the counters are on the **player** rather
       // than on the permanent (CR 122.1), so a Longtusk Cub with one energy in the pool shows no
       // growth ability at all instead of one that would be refused.

@@ -57,7 +57,7 @@ import { BESTOW_TARGET, checkDivision, hasAnyLegalTargets, legalTargets, targetS
 import { markPactsBroken, pactLine, pactsBrokenBy } from './pacts.js';
 import {
   abilityManaText, abilityProhibition, turnUpCostOf, attackTaxFor, attackTaxCostFor, tapManaAnyExtras, tapManaEchoes, tapManaExtras, tapManaMultiplier, bouncePlan, castProhibition, escapeOf, flashGranted, costChangeFor, crewPlan, delvePlan, harmonizePlan, graveyardCostPlan, controlsACommander, castsFreeFromHand, altCostFor, spectacleRefusal, usesLeftThisTurn, pitchOptions, altCostOpen, landCostPlan, flashbackCostOf, hasRetrace, abilityLifeCost, entrySacrificeFits, entrySacrificeSets, graveyardFodder, landDropsFor, landsFromGraveyardFor, landsFromTopFor, spellsFromTopFor, legalActions, manaSources, tapCostPlan, tapToPayPlan,
-  aftermathHalf, altSacrificePlan, altTapPlan, canBehold, withCostChange, yardPermission, yardSlotFor, type TapToPayRule,
+  aftermathHalf, altSacrificePlan, altTapPlan, canBehold, counterCostSources, withCostChange, yardPermission, yardSlotFor, type TapToPayRule,
 } from './legalActions.js';
 import {
   EMPTY_COMBAT, MAIN_STEPS, targetKey, type CombatAttack, type SacrificedStats, type StackObject, type Target,
@@ -2341,6 +2341,7 @@ function activate(
     discards?: readonly string[];
     grantedBy?: GrantedTriggerRef;
     division?: readonly number[];
+    counterFrom?: string;
   },
 ): Outcome {
   requireAutomated(state);
@@ -2509,6 +2510,18 @@ function activate(
       throw new EngineError('RULE_NOT_APPLICABLE',
         `${ch.name} does not have ${amount === 1 ? 'a' : amount} ${counter} counter${amount === 1 ? '' : 's'} to remove`);
     }
+  }
+  // D1849: off one of the activator's permanents, the one named or the planner's.
+  let counterFrom: string | undefined;
+  if (ability.cost.removeCounterFromYours !== undefined) {
+    const sources = counterCostSources(state, action.by, inst.id, ability.cost.removeCounterFromYours);
+    counterFrom = action.counterFrom ?? sources[0];
+    if (counterFrom === undefined || !sources.includes(counterFrom)) {
+      throw new EngineError('RULE_NOT_APPLICABLE',
+        `there is no ${ability.cost.removeCounterFromYours.counter} counter to remove for ${ch.name}`);
+    }
+  } else if (action.counterFrom !== undefined) {
+    throw new EngineError('RULE_NOT_APPLICABLE', `${ch.name} removes no counter from another permanent`);
   }
   // And X of them (D1307): no more than it has.
   if (ability.cost.removeXCounters !== undefined && (action.x ?? 0) > (inst.counters[ability.cost.removeXCounters] ?? 0)) {
@@ -2791,6 +2804,9 @@ function activate(
   if (ability.cost.removeCounter !== undefined) {
     next = addCounters(next, inst.id,
       ability.cost.removeCounter.counter, -ability.cost.removeCounter.amount);
+  }
+  if (ability.cost.removeCounterFromYours !== undefined && counterFrom !== undefined) {
+    next = addCounters(next, counterFrom, ability.cost.removeCounterFromYours.counter, -1);
   }
   // D1307: X of them.
   if (ability.cost.removeXCounters !== undefined && (xPaid ?? 0) > 0) {
