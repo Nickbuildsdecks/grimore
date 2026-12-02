@@ -13895,8 +13895,11 @@ const permanentDescribedOne = (
   let tapped: boolean | undefined;
   let basic: boolean | undefined;
   const notSubtypes: string[] = [];
+  // D1845: "an attacking creature" (Blessed Alliance), "a blocking creature": its place in combat now.
+  let inCombat: 'attacking' | 'blocking' | undefined;
   for (const [i, word] of words.entries()) {
     if (word === 'nonland') { nonland = true; continue; }
+    if ((word === 'attacking' || word === 'blocking') && inCombat === undefined) { inCombat = word; continue; }
     if (word === 'nontoken') { token = false; continue; }
     if (word === 'untapped' || word === 'tapped') { tapped = word === 'tapped'; continue; }
     if (word === 'basic' || word === 'nonbasic') { basic = word === 'basic'; continue; }
@@ -13919,6 +13922,8 @@ const permanentDescribedOne = (
     if (basic !== undefined && live.typeLine.supertypes.some((t) => t.toLowerCase() === 'basic') !== basic) return false;
     if (notSubtypes.some((sub) => hasSubtype(live.typeLine, sub))) return false;
     if (colours.length > 0 && !colours.some((colour) => live.colors.includes(colour))) return false;
+    if (inCombat === 'attacking' && !state.combat.attacks.some((attack) => attack.attacker === id)) return false;
+    if (inCombat === 'blocking' && !state.combat.attacks.some((attack) => attack.blockers.includes(id))) return false;
     return true;
   };
 };
@@ -32214,6 +32219,32 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
       };
     }
   }
+  /*
+    "Target player returns a permanent they control to its owner's hand" (D1846): Blizzard Specter's
+    "That player returns …", read through the hit player's referent; "each player / each opponent
+    returns a creature they control …". Their choice, from their own, as the edicts are.
+  */
+  const theirBounce = /^(target player|target opponent|each player|each opponent) returns? (an? (.+?)) they control to (?:its|their) owner's hand$/i.exec(text);
+  if (theirBounce !== null) {
+    const subject = theirBounce[1]!.toLowerCase();
+    const aimed = subject.startsWith('target');
+    const spec = aimed ? targetSpecFrom(subject, false) : null;
+    const describes = permanentDescribed(theirBounce[3]!);
+    if ((!aimed || spec !== null) && describes !== null) {
+      return {
+        ...(spec === null ? {} : { targets: [spec] }),
+        decisions: [{
+          who: aimed ? 'target-player' as const : subject === 'each player' ? 'each-player' as const : 'each-opponent' as const,
+          from: 'battlefield',
+          prompt: `Return ${theirBounce[2]!.toLowerCase()} you control to its owner's hand`,
+          min: 1,
+          max: 1,
+          filter: (state: GameState, id: string) => describes(state, id),
+        }],
+        effect: (c) => c.decisions.reduce((state, answer) => moveToHand(state, answer.ids), c.state),
+      };
+    }
+  }
   const aimedEdict = /^(target player|target opponent) sacrifices (an? (.+))$/i.exec(text);
   if (aimedEdict !== null) {
     const spec = targetSpecFrom(aimedEdict[1]!, false);
@@ -32322,7 +32353,7 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     }
   }
   const raised = new RegExp(
-    `^return (${TARGET_QUANTIFIER_PREFIX}target .*?cards?(?: with mana value (?:\\d+ or (?:less|greater)|X(?: or (?:less|greater))?))?) from your graveyard to your hand$`,
+    `^return (${TARGET_QUANTIFIER_PREFIX}target .*?cards?(?: with mana value (?:\\d+(?: or (?:less|greater))?|X(?: or (?:less|greater))?))?) from your graveyard to your hand$`,
     'i',
   ).exec(text);
   if (raised !== null) {
@@ -32380,7 +32411,7 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
   // And "put … onto the battlefield under your control" (D676): Reanimate, Animate Dead's effect.
   // And "… under its owner's control" (D1507): Kenrith, the Returned King's black ability, from any graveyard.
   const reanimated =
-    /^(?:return|put) target (.*?)card( with (?:mana value|power) (?:\d+ or (?:less|greater)|X(?: or (?:less|greater))?))? from (your|a|an opponent's|defending player's) graveyard (?:to|onto) the battlefield(?: under (your|its owner's) control)?( tapped)?$/i
+    /^(?:return|put) target (.*?)card( with (?:mana value (?:\d+(?: or (?:less|greater))?|X(?: or (?:less|greater))?)|power (?:\d+ or (?:less|greater)|X(?: or (?:less|greater))?)))? from (your|a|an opponent's|defending player's) graveyard (?:to|onto) the battlefield(?: under (your|its owner's) control)?( tapped)?$/i
       .exec(text);
   if (reanimated !== null) {
     const spec = targetSpecFrom(
@@ -42790,8 +42821,9 @@ function activationRestriction(
  */
 function graveyardPhrase(head: string, whose: string): string {
   // And X (D1577), or X exactly: "with mana value X". And power (D1661): "with power X or less".
+  // And a number exactly (D1844): Abiding Grace's "creature card with mana value 1".
   const bound = /^(.*?) with (mana value|power) (\d+|X)( or (?:less|greater))?$/.exec(head.trim());
-  return bound === null || (bound[4] === undefined && bound[3] !== 'X')
+  return bound === null || (bound[4] === undefined && bound[3] !== 'X' && bound[2] !== 'mana value')
     ? `${head.trim()} in ${whose} graveyard`
     : `${bound[1]!} in ${whose} graveyard with ${bound[2]!} ${bound[3]!}${bound[4] ?? ''}`;
 }
@@ -50281,7 +50313,26 @@ export function modalTriggerFor(
   for (const bullet of bullets) {
     const printed = plain(bullet).trim().replace(/^[•\u2022]\s*/, '').replace(/\s*\.\s*$/, '').trim();
     const named = /^([A-Z0-9][^—•.:;"]{0,48}?) — (.+)$/.exec(printed);
-    const read = composeEffects(clausesOf(named === null ? printed : named[2]!.trim()), name, 'battlefield');
+    const body = named === null ? printed : named[2]!.trim();
+    let read: ReturnType<typeof composeEffects> = composeEffects(clausesOf(body), name, 'battlefield');
+    /*
+      A mode about the trigger's event (D1846): Blizzard Specter's "• That player returns a permanent
+      they control to its owner's hand." The clause reads only beside its event, so a mode that does
+      not read alone is read as the whole trigger, the prologue and this mode, and kept when that is
+      one trigger on the same event and nothing else.
+    */
+    if (read === null) {
+      const whole = triggerFromLine(`${prologue}, ${body.charAt(0).toLowerCase()}${body.slice(1)}.`, name);
+      const one = whole?.triggers?.length === 1 && Object.keys(whole).length === 1 ? whole.triggers[0]! : null;
+      if (one !== null && JSON.stringify(one.on) === JSON.stringify(trigger.on) && one.condition === undefined) {
+        read = {
+          effect: one.effect,
+          ...(one.targets === undefined ? {} : { targets: one.targets }),
+          ...(one.decisions === undefined ? {} : { decisions: one.decisions }),
+          ...(one.beforeDecisions === undefined ? {} : { beforeDecisions: one.beforeDecisions }),
+        } as NonNullable<ReturnType<typeof composeEffects>>;
+      }
+    }
     // `immediate` is the reading for a clause something follows, and a mode is the last thing its
     // ability does; `abilityFlags` belong to activated abilities. A reflexive trigger, or a clause
     // that returns the object, has nowhere to go on a mode.

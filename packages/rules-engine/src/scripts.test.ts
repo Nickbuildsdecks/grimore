@@ -73368,6 +73368,128 @@ describe('"Your opponents can\'t cast spells with the same name as the exiled ca
   });
 });
 
+describe('"Return target creature card with mana value 1 from your graveyard" (D1844)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const GRACE = row('Test Grace', 'Sorcery', 'Return target creature card with mana value 1 from your graveyard to the battlefield.', { colors: ['W'] });
+  const ELF = row('Test Elf', 'Creature — Elf', '', { colors: ['G'], power: '1', toughness: '1', mana_cost: '{G}', cmc: 1 });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2', mana_cost: '{1}{G}', cmc: 2 });
+  const RAISE = row('Test Raise', 'Sorcery', 'Return target creature card with mana value 2 from your graveyard to your hand.', { colors: ['B'] });
+  const ROWS = [GRACE, ELF, BEAR, RAISE];
+  const deck = customDeck({ id: 'd1844', name: 'Grace', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Plains', count: 54 }], data: ROWS as never[] });
+  const table = (): GameState => advanceTo(arena({
+    decks: { 0: 'd1844', 1: 'd1844' }, deckSpecs: { d1844: deck.deck }, hands: { 0: ['Test Grace'] },
+    battlefield: { 0: [], 1: [] }, graveyard: { 0: ['Test Elf', 'Test Bear'], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const cast = (s: GameState, at: string): Action => ({
+    type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Grace'), targets: [{ kind: 'card', id: find(s, 0, 'graveyard', at) }],
+  } as Action);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [GRACE, RAISE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('to the hand: the 2-mana Bear comes back, the 1-mana Elf is not a legal target', () => {
+    const s0 = advanceTo(arena({
+      decks: { 0: 'd1844', 1: 'd1844' }, deckSpecs: { d1844: deck.deck }, hands: { 0: ['Test Raise'] },
+      battlefield: { 0: [], 1: [] }, graveyard: { 0: ['Test Elf', 'Test Bear'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const raise = (at: string): Action => ({ type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Raise'), targets: [{ kind: 'card', id: find(s0, 0, 'graveyard', at) }] } as Action);
+    expect(refusal(s0, raise('Test Elf'))).not.toBeNull();
+    const bear = find(s0, 0, 'graveyard', 'Test Bear');
+    const s = drain(passBoth(apply(s0, raise('Test Bear'))));
+    expect(s.instances[bear]!.zone).toBe('hand');
+  });
+
+  it('the 1-mana Elf comes back; the 2-mana Bear is not a legal target', () => {
+    const s0 = table();
+    expect(refusal(s0, cast(s0, 'Test Bear'))).not.toBeNull();
+    const elf = find(s0, 0, 'graveyard', 'Test Elf');
+    const s = drain(passBoth(apply(s0, cast(s0, 'Test Elf'))));
+    expect(s.instances[elf]!.zone).toBe('battlefield');
+  });
+});
+
+describe('"Target opponent sacrifices an attacking creature" (D1845)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const RIGHT = row('Test Right', 'Instant', 'Target opponent sacrifices an attacking creature.', { colors: ['W'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const OGRE = row('Test Ogre', 'Creature — Ogre', '', { colors: ['R'], power: '3', toughness: '3' });
+  const ROWS = [RIGHT, BEAR, OGRE];
+  const deck = customDeck({ id: 'd1845', name: 'Right', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Plains', count: 54 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(RIGHT as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('only the attacking Bear may be sacrificed; the Ogre at home stays', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1845', 1: 'd1845' }, deckSpecs: { d1845: deck.deck }, hands: { 0: ['Test Right'] },
+      battlefield: { 0: [], 1: ['Test Bear', 'Test Ogre'] }, turn: 3, firstSeat: 1,
+    } as never), 'declare-attackers');
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    s = apply(s, { type: 'auto:attack', by: 1, attackers: [{ attacker: bear, defender: 0 }] } as Action);
+    s = apply(s, { type: 'auto:pass', by: 1 } as Action);
+    s = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Right'), targets: [{ kind: 'player', seat: 1 }] } as Action));
+    if (s.pendingDecision !== null) {
+      expect(choices(s)).toEqual(['Test Bear']);
+      s = decide(s, ['Test Bear']);
+    }
+    s = drain(s);
+    expect(s.instances[bear]!.zone).toBe('graveyard');
+    expect(ids(s, 1, 'battlefield').map((id) => nameOf(s, id))).toContain('Test Ogre');
+  });
+});
+
+describe('"That player returns a permanent they control to its owner\'s hand", and a mode about the event (D1846)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const SPECTER = row('Test Specter', 'Creature — Specter', "Flying\nWhenever Test Specter deals combat damage to a player, choose one —\n• That player returns a permanent they control to its owner's hand.\n• That player discards a card.", { colors: ['U'], power: '2', toughness: '1' });
+  const RECALL = row('Test Recall', 'Sorcery', "Each opponent returns a creature they control to its owner's hand.", { colors: ['U'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [SPECTER, RECALL, BEAR];
+  const deck = customDeck({ id: 'd1846', name: 'Specter', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Island', count: 54 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [SPECTER, RECALL]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Specter connects, the bounce mode is chosen, and the player who was hit returns their Bear', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1846', 1: 'd1846' }, deckSpecs: { d1846: deck.deck },
+      battlefield: { 0: ['Test Specter', 'Test Bear'], 1: ['Test Bear'] }, turn: 3, firstSeat: 0,
+    }), 'declare-attackers');
+    const specter = find(s, 0, 'battlefield', 'Test Specter');
+    const theirs = find(s, 1, 'battlefield', 'Test Bear');
+    const mine = find(s, 0, 'battlefield', 'Test Bear');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: specter, defender: 1 }] } as Action);
+    for (let i = 0; i < 12 && s.pendingDecision === null && s.step !== 'postcombat-main'; i++) s = passBoth(s);
+    expect(s.pendingDecision?.options).toContain("That player returns a permanent they control to its owner's hand");
+    s = apply(s, { type: 'auto:decide', by: 0, cards: [], option: "That player returns a permanent they control to its owner's hand" } as Action);
+    for (let i = 0; i < 12 && s.instances[theirs]!.zone === 'battlefield'; i++) {
+      if (s.pendingDecision !== null) s = decide(s, ['Test Bear']);
+      else s = passBoth(s);
+    }
+    expect(s.instances[theirs]!.zone).toBe('hand');
+    expect(s.instances[mine]!.zone).toBe('battlefield');
+  });
+
+  it("each opponent returns a creature: the opponent's Bear goes back, the caster's stays", () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1846', 1: 'd1846' }, deckSpecs: { d1846: deck.deck }, hands: { 0: ['Test Recall'] },
+      battlefield: { 0: ['Test Bear'], 1: ['Test Bear'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const theirs = find(s, 1, 'battlefield', 'Test Bear');
+    const mine = find(s, 0, 'battlefield', 'Test Bear');
+    s = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Recall') } as Action));
+    if (s.pendingDecision !== null) s = decide(s, ['Test Bear']);
+    s = drain(s);
+    expect(s.instances[theirs]!.zone).toBe('hand');
+    expect(s.instances[mine]!.zone).toBe('battlefield');
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
