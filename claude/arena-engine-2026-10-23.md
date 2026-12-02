@@ -66275,3 +66275,83 @@ attack you" or "becomes blocked": 17 gained, none lost.
 - D1840: Plague Wight, Battle-Scarred Goblin.
 
 Coverage: 20,138 of 31,902 cards (+17 over D1832's 20,121), 44,508 of 59,874 lines (+42).
+
+## D1841 — "~ gets +1/+1 for each unspent green mana you have"
+
+The other half of D1834's Omnath, Locus of Mana, and Omnath, Locus of the Void's "+1/+1 for each
+unspent mana you have".
+- **A static count of the controller's pool** (`StaticCountable` `unspent-mana`): of one type, or
+  of every type. Read as the size is asked, so it changes as mana is added and spent.
+
+**Tests.** 3 engine tests:
+- Both cards read whole.
+- Omnath counts green only: with {G}{G}{R} floating it is 3/3, and with nothing it is 1/1.
+- The Void counts every type: a 1/1 with {G}{R}{C} floating is 4/4.
+
+**Faults injected by hand,** caught and restored:
+- the type ignored (1 test);
+- "every type" counting green only (1 test);
+- the opponent's pool counted (2 tests).
+
+## D1842 — "Activated abilities of creatures you control cost {2} less to activate"
+
+Training Grounds and Heartstone, from the ranking, and the same sentence with other kinds:
+Forensic Gadgeteer's artifacts, Blossoming Tortoise's lands, Mutagen Man's artifact tokens, Sam,
+Loyal Attendant's Foods, and Gloom's "white enchantments cost {3} more".
+- **A cost change on other permanents' activated abilities** (`CardScript.abilityCostChanges`).
+  `abilityManaText`, which every activation and every offer of one prices through, asks each
+  permanent on the battlefield whether the ability's source fits:
+  - one of its card types, a subtype, a token, a colour;
+  - "you control" meaning the source's controller is the card's.
+- **In the rules' order** (CR 601.2f): increases first, then reductions.
+- "This effect can't reduce the mana in that cost to less than one mana" is a floor for that
+  reduction alone: a {2} ability with Training Grounds costs {1}, not {0}.
+- Not read: Agatha's "{X} less, where X is its power", Bladegraft Aspirant's "Equipment that target
+  it", and the "can't be activated" lines, which were already read.
+
+The deck-coverage test lists `script abilityCostChanges` among the scripts no pool deck plays.
+
+**Tests.** 3 engine tests:
+- The two lines read whole.
+- With the Grounds, the Shade's {3}{B} costs {1}{B}, and the Golem's {2} costs {1}, not {0}. The
+  opponent's Shade pays in full, as it does with no Grounds.
+- "Activated abilities of artifacts cost {1} more": the Golem's {2} is {3} for either player, and the
+  Shade, not an artifact, is unchanged. With the Grounds too, {2} becomes {3} and then {1}.
+
+**Faults injected by hand,** caught and restored:
+- no floor (1 test);
+- anyone's creatures (1 test);
+- any permanent, whatever its type (1 test);
+- the increase after the reduction (1 test).
+
+## D1843 — "Your opponents can't cast spells with the same name as the exiled card"
+
+Ixalan's Binding, from the ranking.
+- **A cast ban by name, read off what the permanent holds** (`castLimits` `opponents-exiled-name`):
+  the names of the cards it exiled until it leaves (`CardInstance.exiledBy`, D1440's Banisher
+  Priest machinery). The ban stops the permanent's controller's opponents only.
+- When the Binding leaves, the card returns and the ban is gone with it.
+- Not read: Ashiok's Erasure's "return the exiled card to its owner's hand" (a spell, exiled for
+  good), and Exclusion Ritual's "Players can't …", whose imprint exile is not an "until".
+
+**Tests.** 3 engine tests:
+- It reads whole.
+- With the opponent's Bear exiled under it, the opponent can't cast the Bear in their hand: it is
+  not offered, and a cast is refused naming the Binding. They can cast an Ogre, and the Binding's
+  controller can cast a Bear.
+- Once the Binding goes to the graveyard, the Bear is back and Bears may be cast again.
+
+**Faults injected by hand,** caught and restored:
+- its controller banned too (1 test);
+- no ban (1 test).
+- Not caught, and the same in play: counting a card that is no longer in exile. A returned card no
+  longer records its exiler, so it is never counted.
+
+Compared before and after on the 175 cards that print "unspent", "Activated abilities of", "less/more
+to activate", "same name as the exiled card" or "can't be cast": 10 gained, none lost.
+- D1841: Omnath, Locus of Mana; Omnath, Locus of the Void.
+- D1842: Training Grounds, Heartstone, Forensic Gadgeteer, Blossoming Tortoise, Gloom, Mutagen Man,
+  Sam, Loyal Attendant.
+- D1843: Ixalan's Binding.
+
+Coverage: 20,148 of 31,902 cards (+10 over D1840's 20,138), 44,520 of 59,874 lines (+12).
