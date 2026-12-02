@@ -82965,3 +82965,43 @@ Compared before and after on the 13 cards that print either wording: 2 gained, n
 - no rewrite (2 tests).
 
 Coverage: 20,058 of 31,902 cards (+2 over D1813's 20,056), 44,337 of 59,874 lines (+7).
+
+## D1815 — Several targets phase out; "All Zombies gain …"; Rooftop Storm; Exhume
+
+Clever Concealment, Lord of the Accursed, Rooftop Storm and Exhume, from the sixth and a new seventh
+staples list (`staples7.txt`, 88 popular Commander cards not on the earlier six). The seventh stood at 67
+of 88 before this.
+- **"Any number of target nonland permanents you control phase out."** D733's targeted phase-out takes
+  a quantifier ("any number of", "up to two") and the plural verb. Each chosen object phases out.
+  - Targets "you control" are friendly to the bot.
+- **"All Zombies gain menace until end of turn."** "All <type>s", every player's creatures of that
+  type, is now a mass-pump subject. D809 read "<type>s you control" only.
+- **"You may pay {0} rather than pay the mana cost for Zombie creature spells you cast."** D1804's
+  granted alternative cost, for only the spells the card names (`CardScript.spellsAltCostFor`): a
+  creature spell, of the printed creature type.
+- **"Each player puts a creature card from their graveyard onto the battlefield."** Show and Tell's
+  question, asked of each graveyard (D1267).
+  - It is not a "may": a player with a creature card there chooses one.
+  - All the cards arrive together, each under its owner's control.
+  - The bot puts in its biggest.
+
+The deck-coverage test lists `script spellsAltCostFor` among the fields no pool deck plays.
+
+Compared before and after on the 82 cards that print any of these wordings: 4 gained, none lost.
+
+**Tests.** 7 engine tests:
+- Both phase-out wordings read whole.
+- Three of mine chosen: all three phase out; an opponent's creature is refused as a target.
+- "Up to two": three targets are refused.
+- The other three cards read whole.
+- "All Zombies gain menace": both players' Zombies have it, and a Bear does not.
+- Rooftop Storm: a Zombie creature spell is offered for {0}, and a Bear is not.
+- Exhume: each player's creature card enters under its owner's control.
+
+**Faults injected by hand,** caught and restored:
+- the plural phase-out off (2 tests);
+- "All Zombies" only the caster's (1 test);
+- the spell filter ignored (1 test);
+- Exhume's cards entering under the caster (1 test).
+
+Coverage: 20,062 of 31,902 cards (+4 over D1814's 20,058), 44,342 of 59,874 lines (+5).
