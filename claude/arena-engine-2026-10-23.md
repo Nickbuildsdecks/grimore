@@ -65168,3 +65168,30 @@ wording: 9 gained, none lost.
 - "up to four" taken out of the quantifiers (2 tests).
 
 Coverage: 19,978 of 31,902 cards (+17 over D1802's 19,961), 44,216 of 59,874 lines (+25).
+
+## D1807 — The edict that exiles the biggest: Blot Out
+
+Blot Out and End of the Hunt.
+- **"Target opponent exiles a creature or planeswalker they control with the greatest mana value
+  among creatures and planeswalkers they control."** This is D1025's edict that takes the biggest,
+  with "exiles" for "sacrifices".
+  - The choice is the same: the player chooses among their own tied for the most.
+  - The chosen permanent is exiled if it is still on the battlefield.
+  - The prompt says "Exile", so Sigarda's sacrifice protection (D1782) does not stop it.
+- "Each opponent exiles …" reads the same way. Olórin's Searing Light has a further sentence and
+  stays unread.
+
+Compared before and after on the 47 cards that print "with the greatest / highest power / mana
+value": 2 gained, none lost.
+
+**Tests.** 3 engine tests:
+- Both wordings read whole.
+- Aimed at an opponent: the 6-mana creature is exiled, not put into the graveyard, and the 5/5
+  stays.
+- Each opponent: the 5/5 is exiled, and the 6-mana 1/1 stays.
+
+**Faults injected by hand,** caught and restored:
+- sacrificed instead of exiled (2 tests);
+- "each opponent" sacrificing (1 test).
+
+Coverage: 19,980 of 31,902 cards (+2 over D1806's 19,978), 44,218 of 59,874 lines (+2).
