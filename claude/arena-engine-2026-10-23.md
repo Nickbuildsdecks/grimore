@@ -65260,3 +65260,39 @@ condition on the trigger itself.
 - only the controller's hand checked (1 test).
 
 Coverage: 20,015 of 31,902 cards (+35 over D1807's 19,980), 44,273 of 59,874 lines (+55).
+
+## D1809 — Ground Seal: cards in graveyards can't be targeted; "players have no maximum hand size"
+
+Ground Seal, and the line on Silent Gravestone, Dennick, Anvil of Bogardan, Folio of Fancies and
+Price of Knowledge.
+- **"Cards in graveyards can't be the targets of spells or abilities."**
+  (`CardScript.graveyardsUntargetable`.)
+  - While any player's permanent says it, with its abilities, no card in a graveyard is a legal
+    target. That applies to anyone's spell or ability, from any graveyard.
+  - targeting.ts asks through `useGraveyardWard`, registered by effects.ts as D1126's
+    `usePlayerShield` is, because targeting cannot read scripts without an import cycle.
+  - It restricts targeting only. A graveyard effect that says "each" or "all", or that targets a
+    player, is unchanged.
+- **"Players have no maximum hand size."** (`CardScript.playersNoMaxHandSize`): every player's
+  maximum hand size is gone while any player's permanent says so.
+- The other cards that print either line also print a line not yet read, so only Ground Seal reads
+  whole.
+
+The deck-coverage test lists `script graveyardsUntargetable` and `script playersNoMaxHandSize` among
+the fields no pool deck plays.
+
+Compared before and after on the 112 cards that print "maximum hand size" or "can't be the targets
+of spells or abilities": 1 gained (Ground Seal), none lost.
+
+**Tests.** 3 engine tests:
+- Both lines read whole.
+- With an opponent's Seal, my creature card in my graveyard can't be targeted. The play is not
+  offered and the cast is refused. Without the Seal it is returned to my hand.
+- With an opponent's Anvil, both players have no maximum hand size; without it, mine is 7.
+
+**Faults injected by hand,** caught and restored:
+- no graveyard ward (1 test);
+- only the caster's own permanents asked (1 test);
+- the Anvil ignored (1 test).
+
+Coverage: 20,016 of 31,902 cards (+1 over D1808's 20,015), 44,281 of 59,874 lines (+8).
