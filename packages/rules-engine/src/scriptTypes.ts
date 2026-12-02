@@ -3978,6 +3978,13 @@ export interface CardScript {
    */
   readonly cantLose?: true | { readonly while: (state: GameState, seat: SeatIndex) => boolean };
   /**
+   * "You don't lose the game for having 0 or less life" (D1825, Lich, Lich's Tomb, Phyrexian Unlife,
+   * Transcendence, Georgiou): the life rule (CR 704.5a) passes over its controller while it is on
+   * their battlefield. Poison, commander damage, an empty library and "you lose the game" still
+   * apply, unlike `cantLose`.
+   */
+  readonly survivesZeroLife?: true;
+  /**
    * "You can't win the game and your opponents can't lose the game" (D1664, Abyssal Persecutor):
    * while it is on its controller's battlefield, no opponent of that controller is eliminated, by the
    * rules or by an effect. Winning here is every opponent losing (D811), so the first half is the

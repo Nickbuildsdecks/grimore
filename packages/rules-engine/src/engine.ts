@@ -7,7 +7,7 @@ import {
   isFormatId,
 } from './formats.js';
 import { commandersOf, dealOpeningHands, listAt, reduceCardAction } from './cardActions.js';
-import { cantLoseTheGame, returnExiledBy } from './effects.js';
+import { cantLoseTheGame, returnExiledBy, survivesZeroLife } from './effects.js';
 import { zoneKey, type CardInstance, type ZoneId } from './cards.js';
 import { reduceAutoAction } from './autoActions.js';
 import { answerDecision, pendingDeclaration, stateBasedActions } from './automation.js';
@@ -447,7 +447,8 @@ function resolveStateBasedActions(state: GameState): { state: GameState; elimina
   for (const seat of state.seats) {
     if (seat.eliminated) continue;
     let reason: EliminatedReason | null = null;
-    if (seat.life <= 0) {
+    // Lich (D1825): "You don't lose the game for having 0 or less life" passes over this rule alone.
+    if (seat.life <= 0 && !survivesZeroLife(next, seat.index)) {
       reason = 'life';
     } else if (def.poisonRule && seat.poison >= POISON_THRESHOLD) {
       reason = 'poison';

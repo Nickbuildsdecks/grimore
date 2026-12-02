@@ -8152,6 +8152,7 @@ describe('deck coverage', () => {
       // colours rather than any spell's mana cost (D1804)".
       'script spellsAltCost',
       'script spellsAltCostFor',
+      'script survivesZeroLife',
       // D1809: Ground Seal, Anvil of Bogardan; no pool deck plays one. Driven at runtime by "Ground Seal:
       // cards in graveyards can't be targeted; …" (D1809).
       'script graveyardsUntargetable',
@@ -72585,6 +72586,37 @@ describe('a flavor-named equip: "Perseus\'s Bow — Equip {6}" (D1824)', () => {
     expect(s.instances[bow]!.attachedTo).toBe(bear);
     expect(characteristicsOf(s, s.instances[bear]!).power).toBe(4);
     expect(ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Forest' && s.instances[id]!.tapped)).toHaveLength(2);
+  });
+});
+
+describe('"You don\'t lose the game for having 0 or less life" (D1825)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const TOMB = row('Test Tomb', 'Artifact', 'You don\'t lose the game for having 0 or less life.');
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [TOMB, BEAR];
+  const deck = customDeck({ id: 'd1825', name: 'Tomb', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Swamp', count: 56 }], data: ROWS as never[] });
+  const table = (mine: readonly string[], life: number, poison = 0): GameState => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd1825', 1: 'd1825' }, deckSpecs: { d1825: deck.deck },
+      battlefield: { 0: [...mine], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    return { ...s, seats: s.seats.map((seat) => (seat.index === 0 ? { ...seat, life, poison } : seat)) };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(TOMB as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('at -3 life with the Tomb its controller plays on; without it they lose', () => {
+    expect(passBoth(table(['Test Tomb'], -3)).seats[0]!.eliminated).toBeFalsy();
+    const without = passBoth(table(['Test Bear'], -3)).seats[0]!;
+    expect([without.eliminated, without.eliminatedReason]).toEqual([true, 'life']);
+  });
+
+  it('ten poison counters still lose the game', () => {
+    const s = passBoth(table(['Test Tomb'], -3, 10)).seats[0]!;
+    expect([s.eliminated, s.eliminatedReason]).toEqual([true, 'poison']);
   });
 });
 

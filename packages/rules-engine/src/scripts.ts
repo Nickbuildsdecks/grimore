@@ -46086,6 +46086,8 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
     }
     return merged as Partial<CardScript>;
   }
+  // D1825: Lich, Lich's Tomb, Phyrexian Unlife. See `CardScript.survivesZeroLife`.
+  if (/^you don't lose the game for having 0 or less life\.?$/i.test(plain(line).trim())) return { survivesZeroLife: true };
   // D3009: Platinum Angel. See `CardScript.cantLose`.
   if (/^you can't lose the game and your opponents can't win the game\.?$/i.test(plain(line).trim())) return { cantLose: true };
   // D1664: Abyssal Persecutor. See `CardScript.opponentsCantLose`.

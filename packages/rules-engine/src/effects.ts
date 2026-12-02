@@ -1542,6 +1542,17 @@ function multipliedDamage(state: GameState, target: Target, amount: number, cont
 }
 
 /** See `CardScript.cantLose` (D3009): a permanent of the seat's, face up and with its abilities, that says so. */
+/** See `CardScript.survivesZeroLife` (D1825): whether the life rule passes over this seat. */
+export function survivesZeroLife(state: GameState, seat: SeatIndex): boolean {
+  if (scriptLookup === null) return false;
+  const lookup = scriptLookup;
+  return listAt(state, zoneKey(seat, 'battlefield')).some((id) => {
+    const inst = state.instances[id];
+    if (inst === undefined || inst.faceDown || allAbilitiesLost(state, inst)) return false;
+    return lookup(state.cardDefs[inst.defKey])?.survivesZeroLife === true;
+  });
+}
+
 export function cantLoseTheGame(state: GameState, seat: SeatIndex): boolean {
   if (scriptLookup === null) return false;
   const lookup = scriptLookup;
