@@ -66631,3 +66631,62 @@ Compared before and after on the 78 cards that print "for each opponent, create"
 player": 3 gained, none lost: Adeline, Resplendent Cathar; Endless Foot Assault; Veteran Soldier.
 
 Coverage: 20,189 of 31,902 cards (+3 over D1853's 20,186), 44,579 of 59,874 lines (+3).
+
+## D1855 — Two questions to each opponent: where the second one's answers begin
+
+Liliana's Triumph, left unread in D1854, and the shape behind it. "Each opponent sacrifices a
+creature. … each opponent also discards a card" asks one question per opponent, twice. Since D651
+a composed effect hands each part its answers from an offset fixed by the text: one answer per
+question. Here that is wrong. At a three-player table the first question draws two answers and
+the second question's answers start at index 2, not 1. So the composition was refused.
+
+- **The offset is now read from the resolution** (`EffectContext.answerStarts`). The plan the
+  resolution asks has one entry per answer, in order. The engine hands on where each question's
+  answers begin, and each part takes exactly its own answers: from its first question's start to
+  the start of the question after its last. Without a plan (a hand-built context) a question
+  counts as one answer and a part reads from its offset to the end, as before. If the plan and the
+  answers ever differ in length, nothing is handed on and the old count is used.
+- **Modal spells too** (`runModes`). Each chosen mode took one answer per question. A mode after
+  an "each opponent" mode read another player's answer. "Choose one or both — • Each opponent
+  discards a card. • You may sacrifice a creature. If you do, draw two cards." already read, and
+  at three players the second mode read the second opponent's discard as the caster's "Yes".
+- **"Each opponent sacrifices …, then discards a card"** (Dark Intimations): split into two
+  sentences, every opponent sacrifices and then every one discards.
+- **"… each opponent also discards a card"**: "also" after a player subject is dropped, so the
+  clause reads as the plain verb. It only says the discard comes on top of the sacrifice.
+- Dark Intimations itself stays unread on its other lines: the return-then-draw, and the Bolas
+  trigger.
+
+**Tests.** 7 engine tests:
+- They read whole.
+- Three players, "Each opponent sacrifices a creature. Each opponent discards a card.": one
+  creature and one card from each opponent's own hand.
+- Dusk Mangler's "sacrifices a creature, discards a card, and loses 4 life": the same, and 4 life
+  each.
+- With one opponent out of the game, the one still in it is asked both questions.
+- "Sacrifices …, then discards a card": one of each, from each opponent.
+- After each opponent's discard, the caster's "You may sacrifice a creature. If you do, draw two
+  cards" follows the caster's own Yes or No, in the plain spell and in the modal one with both
+  modes chosen.
+- Liliana's Triumph: no discards without a Liliana; with one, a discard from each opponent.
+
+**Faults injected by hand:**
+- caught and restored:
+  - no starts handed on (1 test);
+  - one answer per question in `answersFrom` (4 tests);
+  - modes sliced one answer per question (1 test);
+  - "also" kept (2 tests);
+  - the split discard made the caster's (1 test).
+- Not caught, and behaving the same: each part reading on to the end of the answers rather than
+  stopping at its own. Sacrifice and discard skip an answer from another seat or another zone, so
+  the extra answers change nothing here. The bound is kept as the rule.
+- "No starts handed on" was missed until the caster's "you may" test was added. Sacrifice and
+  discard also skip a misplaced answer.
+
+Compared before and after:
+- On the 1,283 cards that print "each player" or "each opponent" with a question verb: 2 gained,
+  none lost (Dusk Mangler; Liliana's Triumph).
+- On the 904 cards that print "choose one/two/three" or "also discards/sacrifices/loses/mills":
+  1 gained (Liliana's Triumph), none lost.
+
+Coverage: 20,191 of 31,902 cards (+2 over D1854's 20,189), 44,581 of 59,874 lines (+2).
