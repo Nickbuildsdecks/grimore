@@ -8265,8 +8265,13 @@ function chosenSelfStaticFromLine(line: string, name: string): Partial<CardScrip
   }
   // Fist of Suns and Jodah (D1804): see `CardScript.spellsAltCost`.
   {
-    const m = /^you may pay ((?:\{[wubrgc0-9]\})+) rather than pay the mana cost for spells that you cast$/i.exec(text);
-    if (m !== null) return { spellsAltCost: m[1]!.toUpperCase() };
+    const m = /^[Yy]ou may pay ((?:\{[WUBRGCwubrgc0-9]\})+) rather than pay the mana cost for (?:([A-Z][a-z]+) )?(creature )?spells (?:that )?you cast$/.exec(text);
+    if (m !== null && (m[2] === undefined || (m[3] !== undefined && isCreatureType(m[2])))) {
+      return {
+        spellsAltCost: m[1]!.toUpperCase(),
+        ...(m[3] === undefined ? {} : { spellsAltCostFor: { creature: true as const, ...(m[2] === undefined ? {} : { subtype: m[2] }) } }),
+      };
+    }
   }
   // Omniscience (D1785): see `CardScript.castsFreeFromHand`.
   if (/^you may cast spells from your hand without paying their mana costs$/i.test(text)) return { castsFreeFromHand: true };
@@ -14929,6 +14934,37 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
     question and is not read here. An instant or sorcery card can never be put onto the
     battlefield, so a kind list naming one is refused.
   */
+  /*
+    Exhume (D1815): "Each player puts a creature card from their graveyard onto the battlefield." Show
+    and Tell's question asked of each graveyard, and not a "may": a player with a creature card there
+    must choose one (min 1 where there is one). All arrive together, each under its owner's control.
+    The bot puts in its biggest.
+  */
+  if (/^each player (?:puts|returns) a creature card from their graveyard (?:onto|to) the battlefield$/i.test(text)) {
+    const isCreatureCard = (state: GameState, id: string) => hasType(parseTypeLine(state.cardDefs[state.instances[id]?.defKey ?? '']?.typeLine), 'creature');
+    return {
+      decisions: [{
+        who: 'each-player',
+        from: 'graveyard',
+        prompt: 'Put a creature card from your graveyard onto the battlefield',
+        min: 1,
+        max: 1,
+        filter: isCreatureCard,
+        pick: (state, _chooser, candidates) => {
+          const cost = (id: string) => state.cardDefs[state.instances[id]?.defKey ?? '']?.cmc ?? 0;
+          const best = [...candidates].sort((a, b) => cost(b) - cost(a))[0];
+          return best === undefined ? [] : [best];
+        },
+      }],
+      effect: (c) => c.decisions.reduce(
+        (state, answer) => answer.ids.reduce(
+          (next, id) => (next.instances[id]?.zone === 'graveyard' ? putOntoBattlefield(next, id, next.instances[id]!.owner) : next),
+          state,
+        ),
+        c.state,
+      ),
+    };
+  }
   const showAndTell = /^each player may put an? (.+?) card from their hand onto the battlefield$/i.exec(text);
   if (showAndTell !== null) {
     const PERMANENT_KINDS = ['artifact', 'battle', 'creature', 'enchantment', 'land', 'planeswalker'];
@@ -17151,6 +17187,8 @@ const MASS_PUMP_SUBJECTS: string = [
   // A creature type in the plural on its own (D809): "Dragons you control get +1/+0 until end of
   // turn" (Lathliss), "Elves you control …". Checked against the creature-type list too.
   "(?:other )?[a-z][a-z'-]*s you control",
+  // And every one on the battlefield (D1815): "All Zombies gain menace until end of turn" (Lord of the Accursed).
+  "all [a-z][a-z'-]*s",
   // D1169: a colour, or a "with" filter, on any creature scope, read by `massScope`: "Nonblack
   // creatures get -1/-1", "Creatures you control with flying get +1/+1", "All creatures with flying
   // get -1/-1", "Creatures you control with +1/+1 counters on them gain trample".
@@ -17297,16 +17335,18 @@ function massPumpSubjectNamed(phrase: string): MassPumpSubject | null {
         holdForCombat: false,
       };
     default: {
-      const pluralType = /^(other )?([a-z][a-z'-]*s) you control$/i.exec(phrase.trim());
-      if (pluralType !== null && !/^creatures$/i.test(pluralType[2]!)) {
+      const pluralType = /^(other |all )?([a-z][a-z'-]*s)( you control)?$/i.exec(phrase.trim());
+      // "All Zombies" (D1815) is every player's; without "all" the phrase needs "you control".
+      const everyones = pluralType !== null && /^all /i.test(pluralType[1] ?? '') && pluralType[3] === undefined;
+      if (pluralType !== null && !/^creatures$/i.test(pluralType[2]!) && (everyones || pluralType[3] !== undefined)) {
         const printed = pluralType[2]!.toLowerCase();
         const candidates = [printed.replace(/ves$/, 'f'), printed.replace(/ies$/, 'y'), printed.replace(/es$/, ''), printed.replace(/s$/, '')]
           .map((w) => w.charAt(0).toUpperCase() + w.slice(1));
         const type = candidates.find((w) => isCreatureType(w));
         if (type === undefined) return null;
-        const other = pluralType[1] !== undefined;
+        const other = /^other /i.test(pluralType[1] ?? '');
         return {
-          ids: (c) => creaturesControlledBy(c.state, c.controller).filter((id) => {
+          ids: (c) => (everyones ? c.state.seats.flatMap((seat) => creaturesControlledBy(c.state, seat.index)) : creaturesControlledBy(c.state, c.controller)).filter((id) => {
             if (other && id === c.source) return false;
             const inst = c.state.instances[id];
             return inst !== undefined && hasSubtype(characteristicsOf(c.state, inst).typeLine, type);
@@ -36226,9 +36266,11 @@ function readEffectCore(
       },
     };
   }
-  const phasesTarget = /^(target .+?) phases out$/i.exec(clause.trim());
+  // And several (D1815): "Any number of target nonland permanents you control phase out" (Clever
+  // Concealment), "Up to two target creatures you control phase out". Each chosen object phases out.
+  const phasesTarget = new RegExp(`^(${TARGET_QUANTIFIER_PREFIX}target .+?) phases? out$`, 'i').exec(clause.trim());
   if (phasesTarget !== null) {
-    const spec = targetSpecFrom(phasesTarget[1]!, false);
+    const spec = targetSpecFrom(phasesTarget[1]!, /\byou control\b/i.test(phasesTarget[1]!));
     if (spec !== null && (spec.kind === 'creature' || spec.kind === 'permanent')) {
       return { targets: [spec], effect: (c) => foldCardTargets(c, (state, id) => phaseOut(state, [id])) };
     }

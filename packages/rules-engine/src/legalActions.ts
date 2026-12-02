@@ -917,8 +917,16 @@ export function altCostFor(
   for (const id of listAt(state, zoneKey(seat, 'battlefield'))) {
     const host = state.instances[id];
     if (host === undefined || isFaceDownPermanent(host) || allAbilitiesLost(state, host)) continue;
-    const mana = scriptForCard(state.cardDefs[host.defKey])?.spellsAltCost;
-    if (mana !== undefined) return { mana };
+    const hostScript = scriptForCard(state.cardDefs[host.defKey]);
+    const mana = hostScript?.spellsAltCost;
+    if (mana === undefined) continue;
+    // Only the spells it names (D1815): "Zombie creature spells".
+    const only = hostScript?.spellsAltCostFor;
+    if (only !== undefined) {
+      const line = parseTypeLine(state.cardDefs[inst.defKey]?.typeLine);
+      if (!hasType(line, 'creature') || (only.subtype !== undefined && !hasSubtype(line, only.subtype.toLowerCase()))) continue;
+    }
+    return { mana };
   }
   return undefined;
 }

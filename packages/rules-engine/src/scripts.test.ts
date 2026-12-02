@@ -8151,6 +8151,7 @@ describe('deck coverage', () => {
       // D1804: Fist of Suns, Jodah; no pool deck plays one. Driven at runtime by "Fist of Suns: five
       // colours rather than any spell's mana cost (D1804)".
       'script spellsAltCost',
+      'script spellsAltCostFor',
       // D1809: Ground Seal, Anvil of Bogardan; no pool deck plays one. Driven at runtime by "Ground Seal:
       // cards in graveyards can't be targeted; …" (D1809).
       'script graveyardsUntargetable',
@@ -72069,6 +72070,93 @@ describe('Ezuri\'s experience count, and Felidar Retreat\'s "those creatures" (D
       expect(s.instances[id]!.counters['+1/+1']).toBe(1);
       expect(characteristicsOf(s, s.instances[id]!).keywords).toContain('vigilance');
     }
+  });
+});
+
+describe('Clever Concealment: several targets phase out (D1815)', () => {
+  const ROWS = [
+    { name: 'Test Concealment', type_line: 'Instant', oracle_text: 'Any number of target nonland permanents you control phase out.', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal' },
+    { name: 'Test Pair', type_line: 'Instant', oracle_text: 'Up to two target creatures you control phase out.', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal' },
+    { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2' },
+  ];
+  const deck = customDeck({ id: 'd1815', name: 'Concealment', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Plains', count: 48 }], data: ROWS as never[] });
+  const table = (hand: string) => advanceTo(arena({
+    decks: { 0: 'd1815', 1: 'd1815' }, deckSpecs: { d1815: deck.deck }, battlefield: { 0: ['Test Bear', 'Test Bear', 'Test Bear'], 1: ['Test Bear'] }, hands: { 0: [hand] }, turn: 3, firstSeat: 0,
+  } as never), 'precombat-main');
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const row of ROWS.slice(0, 2)) expect(compileCard(row as never), row.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('three of mine chosen: all three phase out; an opponent\'s is refused', () => {
+    let s = table('Test Concealment');
+    const mine = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Bear');
+    const theirs = find(s, 1, 'battlefield', 'Test Bear');
+    const cast = (targets: string[]): Action => ({ type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Concealment'), targets: targets.map((id) => ({ kind: 'card', id })) } as Action);
+    expect(refusal(s, cast([theirs]))).not.toBeNull();
+    s = drain(passBoth(apply(s, cast(mine))), 20);
+    expect(mine.every((id) => s.instances[id]!.zone === 'phased')).toBe(true);
+    expect(s.instances[theirs]!.zone).toBe('battlefield');
+  });
+
+  it('"up to two": at most two', () => {
+    const s = table('Test Pair');
+    const mine = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Bear');
+    expect(refusal(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Pair'), targets: mine.map((id) => ({ kind: 'card', id })) } as Action)).not.toBeNull();
+  });
+});
+
+describe('"All Zombies gain …", Rooftop Storm, Exhume (D1815)', () => {
+  const ROWS = [
+    { name: 'Test Lord', type_line: 'Creature — Zombie', oracle_text: '{0}: All Zombies gain menace until end of turn.', mana_cost: '{2}{B}', cmc: 3, colors: ['B'], layout: 'normal', power: '2', toughness: '3' },
+    { name: 'Test Storm', type_line: 'Enchantment', oracle_text: 'You may pay {0} rather than pay the mana cost for Zombie creature spells you cast.', mana_cost: '{5}{U}', cmc: 6, colors: ['U'], layout: 'normal' },
+    { name: 'Test Exhume', type_line: 'Sorcery', oracle_text: 'Each player puts a creature card from their graveyard onto the battlefield.', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' },
+    { name: 'Test Zombie', type_line: 'Creature — Zombie', oracle_text: '', mana_cost: '{4}{B}', cmc: 5, colors: ['B'], layout: 'normal', power: '5', toughness: '5' },
+    { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{4}{G}', cmc: 5, colors: ['G'], layout: 'normal', power: '2', toughness: '2' },
+  ];
+  const deck = customDeck({ id: 'd1815b', name: 'Zombies', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 40 }], data: ROWS as never[] });
+  const table = (mine: string[], theirs: string[], hand: string[]) => advanceTo(arena({
+    decks: { 0: 'd1815b', 1: 'd1815b' }, deckSpecs: { d1815b: deck.deck }, battlefield: { 0: mine, 1: theirs }, hands: { 0: hand }, turn: 3, firstSeat: 0,
+  } as never), 'precombat-main');
+  const altPlay = (s: GameState, name: string) => legalActions(s, 0).plays
+    .find((p) => p.card === find(s, 0, 'hand', name) && (p as { altCast?: boolean }).altCast === true);
+
+  it('reads them whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const row of ROWS.slice(0, 3)) expect(compileCard(row as never), row.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('All Zombies gain menace, on both sides; a Bear does not', () => {
+    let s = table(['Test Lord', 'Test Bear'], ['Test Zombie'], []);
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Lord'), abilityIndex: 0 } as Action)), 20);
+    const has = (id: string) => characteristicsOf(s, s.instances[id]!).keywords.has('menace');
+    expect(has(find(s, 0, 'battlefield', 'Test Lord'))).toBe(true);
+    expect(has(find(s, 1, 'battlefield', 'Test Zombie'))).toBe(true);
+    expect(has(find(s, 0, 'battlefield', 'Test Bear'))).toBe(false);
+  });
+
+  it('Rooftop Storm: a Zombie creature spell is offered for {0}; a Bear is not', () => {
+    const s = table(['Test Storm'], [], ['Test Zombie', 'Test Bear']);
+    expect(altPlay(s, 'Test Zombie')?.manaCost).toBe('{0}');
+    expect(altPlay(s, 'Test Bear')).toBeUndefined();
+  });
+
+  it('Exhume: each player puts a creature card from their graveyard onto the battlefield, under its owner', () => {
+    let s = table([], [], ['Test Exhume']);
+    const mine = ids(s, 0, 'library').find((id) => nameOf(s, id) === 'Test Zombie')!;
+    const theirs = ids(s, 1, 'library').find((id) => nameOf(s, id) === 'Test Bear')!;
+    s = apply(s, { type: 'card:move', by: 0, card: mine, toZone: 'graveyard' } as Action);
+    s = apply(s, { type: 'card:move', by: 1, card: theirs, toZone: 'graveyard' } as Action);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Exhume') } as Action);
+    for (let i = 0; i < 12 && (s.pendingDecision !== null || s.stackOrder.length > 0); i++) {
+      s = s.pendingDecision !== null ? apply(s, botAction(s, s.pendingDecision.seat)!) : passBoth(s);
+    }
+    s = drain(s, 20);
+    expect(s.instances[mine]!.zone).toBe('battlefield');
+    expect(s.instances[mine]!.zoneSeat).toBe(0);
+    expect(s.instances[theirs]!.zone).toBe('battlefield');
+    expect(s.instances[theirs]!.zoneSeat).toBe(1);
   });
 });
 

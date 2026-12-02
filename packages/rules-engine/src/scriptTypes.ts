@@ -4744,6 +4744,11 @@ export interface CardScript {
    */
   readonly spellsAltCost?: string;
   /**
+   * The spells `spellsAltCost` is for, when the card names them (D1815, Rooftop Storm's "Zombie
+   * creature spells"): a creature spell, of this creature type when one is printed.
+   */
+  readonly spellsAltCostFor?: { readonly creature: true; readonly subtype?: string };
+  /**
    * **Aftermath** (CR 702.127, D1296), on a split card's second half: "Cast this spell only from your
    * graveyard. Then exile it." Never offered from the hand; offered from the graveyard with
    * `aftermath` on the cast, and exiled as it leaves the stack.
