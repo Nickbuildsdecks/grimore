@@ -83927,3 +83927,55 @@ Compared before and after on the 633 cards that print "remove … counter(s) fro
 lost: Glissa Sunslayer, Ferropede, Medicine Runner, Render Inert, Thrull Parasite.
 
 Coverage: 20,162 of 31,902 cards (+5 over D1846's 20,157), 44,548 of 59,874 lines (+9).
+
+## D1848 — "Whenever you cast an artifact, instant or sorcery spell, copy that spell … only once each turn"
+
+Jin-Gitaxias, Progress Tyrant, from an eighth staples list (157 popular Commander cards, 148 read
+before this stretch).
+- **A list of three without the serial comma.** "An artifact, instant, or sorcery spell" was read
+  (D606); "an artifact, instant or sorcery spell" was not. The cast trigger's pattern now takes both,
+  and the descriptor reads the list the same way.
+- **"This ability triggers only once each turn" after a copy.** D755's copy reader matched the copy
+  sentence to the end of the line, so D532's restriction after it left the line unread. It now
+  takes the restriction and puts it on the trigger.
+
+**Tests.** 2 engine tests:
+- It reads whole, both lines.
+- With it out, the first instant of the turn is copied (4 life from a 2-life instant) and the second
+  is not (2 more).
+
+**Faults injected by hand,** caught and restored: the copy not once each turn (1 test).
+
+## D1849 — "{1}, Remove a +1/+1 counter from a creature you control: …" as a cost
+
+Ghave, Guru of Spores, from the same list, and the family behind it: Sage of Fables, Shapers of
+Nature, Korozda Gorgon, Sunstar Chaplain, Spike Rogue, Quillspike's "-1/-1 counter", and the rest.
+- **A counter off one permanent its activator controls** (`AbilityCost.removeCounterFromYours`):
+  "a creature", "another creature", "a permanent" or "an artifact" you control.
+  - Not offered while none of them has a counter of the kind.
+  - Taken off as the cost is paid, before the ability is on the stack, as D581's counter cost on the
+    source is.
+  - The activator may name the permanent (`counterFrom` on the activation). Otherwise it is the one
+    with the most counters of the kind (`counterCostSources`).
+- Not read: "a counter" of any kind (Hexavus, O'aka), "two counters from among", and "X counters".
+
+**Tests.** 3 engine tests:
+- It reads whole, with the cost's kind and scope.
+- With no +1/+1 counter anywhere, it is not offered, and an activation is refused.
+- A Bear with two counters, an Elf with one, and a Forest with three: with no permanent named, the
+  counter comes off the Bear and a Saproling is made. Named, it comes off the Elf. Naming the Guru
+  (no counter) or the Forest (not a creature) is refused.
+
+**Faults injected by hand,** caught and restored:
+- offered with nothing to remove (1 test);
+- nothing removed (1 test);
+- the fewest first (1 test);
+- any permanent, not only creatures (1 test). It was missed until the Forest was added to the test.
+
+Compared before and after on the 127 cards that print "spell, copy", "counter from a/another …" or a
+list of types without the serial comma: 11 gained, none lost.
+- D1848: Jin-Gitaxias, Progress Tyrant; Bolrac-Clan Crusher; Duchess, Wayward Tavernkeep.
+- D1849: Ghave, Guru of Spores; Korozda Gorgon; Quillspike; Ray Fillet, Man Ray; Sage of Fables;
+  Shapers of Nature; Spike Rogue; Sunstar Chaplain.
+
+Coverage: 20,173 of 31,902 cards (+11 over D1847's 20,162), 44,562 of 59,874 lines (+14).
