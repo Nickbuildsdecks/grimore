@@ -46797,7 +46797,11 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
     /^each (other )?creature you control (gets|has) (.+)$/i,
     (_m, other: string | undefined, verb: string, rest: string) =>
       `${other === undefined ? 'Creatures' : 'Other creatures'} you control ${verb.toLowerCase() === 'gets' ? 'get' : 'have'} ${rest.replace(/ and has /g, ' and have ').replace(/, has /g, ', have ')}`,
-  );
+  )
+    // The Magemarks (D1832): "Creatures you control that are enchanted get +1/+1" is D1411's
+    // "Enchanted creatures you control get +1/+1", the kind word after the noun.
+    .replace(/^creatures you control that are (enchanted|equipped) (get|have) /i, (_m, kind: string, verb: string) =>
+      `${kind.charAt(0).toUpperCase()}${kind.slice(1).toLowerCase()} creatures you control ${verb.toLowerCase()} `);
   /*
     "Creatures you control with +1/+1 counters on them can't be blocked" (D874, Herald of Secret
     Streams), "Each creature you control with a counter on it can't be blocked", and the plain

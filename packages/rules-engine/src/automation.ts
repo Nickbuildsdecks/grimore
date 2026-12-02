@@ -5039,7 +5039,7 @@ function arrivalStatics(state: GameState): GameState {
   for (const id of state.entered) {
     const arrival = next.instances[id];
     if (arrival?.zone !== 'battlefield' || isFaceDownPermanent(arrival)) continue;
-    if (next.effects.some((effect) => effect.source === id)) continue;
+    if (next.effects.some((effect) => effect.source === id && effect.fromStatic === true)) continue;
     const script = scriptForCard(next.cardDefs[arrival.defKey]);
     if ((script?.statics ?? []).length === 0) continue;
     const chooses = script?.entersChoice === 'creature-type' || script?.entersChoice === 'color' || script?.entersChoice === 'card-name'
@@ -5810,7 +5810,8 @@ function settle(state: GameState, before: GameState): GameState {
         const chosen = word === undefined ? undefined : chosenRecord(arrivalScript.entersChoice, word);
         if (chosen !== undefined) next = withInstance(next, id, { chosen });
       }
-      if (!next.effects.some((effect) => effect.source === id)) {
+      // Its own statics, once (D1832): an Aura's grant to its host, installed as it resolved, is not one.
+      if (!next.effects.some((effect) => effect.source === id && effect.fromStatic === true)) {
         next = applyStatics(next, id, arrival.zoneSeat, arrivalScript);
       }
       next = raise(next, { kind: 'etb' }, next.instances[id]?.zoneSeat, id);
@@ -8498,7 +8499,7 @@ function applyStatics(
       ...next,
       autoSeq: seq,
       effects: [...next.effects, {
-        id: `fx${seq}`, source: id, controller, scope, duration: 'permanent', createdTurn: next.turn,
+        id: `fx${seq}`, source: id, controller, scope, duration: 'permanent', createdTurn: next.turn, fromStatic: true,
         ...modsFrom(entry.effect),
       }],
     };
@@ -8515,7 +8516,7 @@ function applyStatics(
       ...next,
       autoSeq: seq,
       effects: [...next.effects, {
-        id: `fx${seq}`, source: id, controller, scope: { kind: 'pair' },
+        id: `fx${seq}`, source: id, controller, scope: { kind: 'pair' }, fromStatic: true,
         duration: 'permanent', createdTurn: next.turn,
         ...modsFrom(script.soulbond.effect),
       }],

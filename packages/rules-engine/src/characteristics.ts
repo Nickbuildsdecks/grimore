@@ -1810,6 +1810,12 @@ export type EffectDuration =
 export interface ContinuousEffect {
   readonly id: string;
   readonly source: string;
+  /**
+   * Installed from the permanent's own printed statics (D1832, `applyStatics`), as opposed to an
+   * Aura's grant to its host or a resolved effect. The arrival guards ask this, so an Aura's grant
+   * installed as it resolved no longer stops its statics from being installed.
+   */
+  readonly fromStatic?: true;
   readonly controller: SeatIndex;
   readonly scope:
     | { readonly kind: 'cards'; readonly ids: readonly string[] }

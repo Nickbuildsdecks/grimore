@@ -72871,6 +72871,35 @@ describe('"Shuffle the cards from your hand into your library, then draw that ma
   });
 });
 
+describe('"Creatures you control that are enchanted get +1/+1" (D1832)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const MAGEMARK = row('Test Magemark', 'Enchantment — Aura', 'Enchant creature\nCreatures you control that are enchanted get +1/+1 and have first strike.', { colors: ['W'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [MAGEMARK, BEAR];
+  const deck = customDeck({ id: 'd1832', name: 'Magemark', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Plains', count: 52 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(compileCard(MAGEMARK as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the enchanted Bear is 3/3 with first strike; the other Bear and the opponent\'s enchanted Bear are not', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1832', 1: 'd1832' }, deckSpecs: { d1832: deck.deck }, hands: { 0: ['Test Magemark', 'Test Magemark'] },
+      battlefield: { 0: ['Test Bear', 'Test Bear'], 1: ['Test Bear'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const [enchanted, plain] = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Bear');
+    const theirs = find(s, 1, 'battlefield', 'Test Bear');
+    const auras = ids(s, 0, 'hand').filter((id) => nameOf(s, id) === 'Test Magemark');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: auras[0]!, targets: [{ kind: 'card', id: enchanted! }] } as Action)), 20);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: auras[1]!, targets: [{ kind: 'card', id: theirs }] } as Action)), 20);
+    const look = (id: string) => { const ch = characteristicsOf(s, s.instances[id]!); return [ch.power, ch.keywords.has('first strike')]; };
+    // Two Magemarks: each adds +1/+1 to the caster's enchanted creatures.
+    expect(look(enchanted!)).toEqual([4, true]);
+    expect(look(plain!)).toEqual([2, false]);
+    expect(look(theirs)).toEqual([2, false]);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
