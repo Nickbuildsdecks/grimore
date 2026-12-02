@@ -83393,3 +83393,33 @@ Compared before and after on the 383 cards that print "additional cost": 6 gaine
 - the spell counting itself (1 test).
 
 Coverage: 20,103 of 31,902 cards (+6 over D1826's 20,097), 44,433 of 59,874 lines (+12).
+
+## D1828 — "If you control a Plains, you may tap an untapped creature you control rather than pay this spell's mana cost"
+
+The white Mercadian Masques free spells, from the new ranking: Orim's Cure, Lashknife, Angelic Favor
+and Ramosian Rally.
+- **D1251's alternative cost**, paid by tapping a creature (`altCost.tapsCreature`).
+  - It is offered while the caster controls a land of that basic type (`ifControl`) and has an
+    untapped creature.
+  - The creature is the planner's choice (`altTapPlan`): the cheapest untapped one by mana value.
+  - Tapping a creature for a cost is not a {T} ability, so a creature that came under its
+    controller's control this turn may pay it.
+- Not read: the black "sacrifice a creature" pair (Dark Triumph, Mind Swords), or the Traps'
+  one-off conditions.
+
+Compared before and after on the 114 cards that print "rather than pay this spell's mana cost": 4
+gained, none lost.
+
+**Tests.** 3 engine tests:
+- It reads whole.
+- With a Plains and every land tapped, the alternative is offered. Cast that way it gains its life,
+  and the cheaper Bear is tapped, not the Ogre.
+- With no Plains, or with no untapped creature, it is neither offered nor accepted.
+
+**Faults injected by hand,** caught and restored:
+- nothing tapped (1 test);
+- the offer not gated on a creature (1 test);
+- the most expensive creature tapped (1 test);
+- no Plains needed (1 test).
+
+Coverage: 20,107 of 31,902 cards (+4 over D1827's 20,103), 44,441 of 59,874 lines (+8).
