@@ -83979,3 +83979,56 @@ list of types without the serial comma: 11 gained, none lost.
   Shapers of Nature; Spike Rogue; Sunstar Chaplain.
 
 Coverage: 20,173 of 31,902 cards (+11 over D1847's 20,162), 44,562 of 59,874 lines (+14).
+
+## D1850 — Sword of the Meek: "Whenever a 1/1 creature you control enters, you may return ~ from your graveyard to the battlefield, then attach it to that creature"
+
+From a ninth staples list (161 popular Commander cards, 151 read before). Thopter Foundry's partner.
+- **"A 1/1 creature you control enters"**: the board trigger takes a size before the kind. It is
+  read as exactly that power and toughness as the creature enters, on the event's own bounds
+  (`powerAtLeast` / `powerAtMost` and the toughness pair).
+- **"… then attach it to that creature"**: the graveyard return the trigger reader already reads.
+  After it, the Equipment is attached to the creature the event was about, if both are on the
+  battlefield and the creature is still its controller's. Read in the Equipment's own reader, which
+  has its bonus.
+
+**Tests.** 3 engine tests:
+- It reads whole.
+- A 1/1 enters: the Sword comes back from the graveyard attached to it, and it is a 2/3.
+- A 2/2, a 1/2 or a 2/1 enters: the Sword stays in the graveyard.
+
+**Faults injected by hand,** caught and restored:
+- not attached (1 test);
+- the toughness ignored (1 test);
+- the power ignored (1 test).
+- The last two were missed until the 1/2 and the 2/1 were added to the test.
+
+## D1851 — "Whenever you cast your first noncreature spell each turn", "… your third spell each turn"
+
+Kalamax's neighbours, from the same list.
+- **Your own first or second creature / noncreature spell each turn**: counted among your spells of
+  that kind (`nthOfKind`), as D678 counts Esper Sentinel's opponent's. A creature cast first does
+  not use up a noncreature count.
+- **Your third spell each turn**: D440's ordinal with 3. D440 left it out because none of those
+  cards' bodies read then.
+- Not read: "your first instant spell", "… enchantment spell", "… multicolored spell", "… outlaw
+  spell". Those need a count per card type, which the engine does not keep. Kalamax's "if ~ is
+  tapped" and "Whenever you copy an instant spell" are not read either.
+
+`compile.test.ts` held the third spell unread on purpose: measured then, its lines finished no card.
+Re-run now, Captain Ripley Vance finishes on it, as that pin asked for. The pin is now a test that
+the line reads.
+
+**Tests.** 3 engine tests:
+- Both lines read whole.
+- Casting a creature, then two instants: the first instant gains 3 and the second nothing.
+- The same three casts with the third-spell card: nothing for the first two, 10 for the third.
+
+**Faults injected by hand,** caught and restored:
+- counted among all spells (1 test);
+- the third read as the second (1 test).
+
+Compared before and after: on the 1 card that prints "Whenever a <size> creature" or "then attach
+it to that creature", 1 gained (Sword of the Meek). On the 103 cards that print "spell each turn",
+2 gained (Captain Ripley Vance; Valeria Richards, Precocious). None lost.
+
+Coverage: 20,176 of 31,902 cards (+3 over D1849's 20,173), 44,565 of 59,874 lines (+3).
