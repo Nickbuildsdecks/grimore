@@ -83350,3 +83350,46 @@ lost.
 - the caster's creatures covered in place of the target's (1 test).
 
 Coverage: 20,097 of 31,902 cards (+2 over D1825's 20,095), 44,421 of 59,874 lines (+5).
+
+## D1827 — "You may behold a Dragon", "you may reveal a Dragon card from your hand"
+
+From the new ranking: the optional reveal on the Dragons of Tarkir cards and the optional behold on
+the Tarkir: Dragonstorm Exhales. Gained: Dispelling Exhale, Osseous Exhale, Draconic Roar,
+Foul-Tongue Invocation, Silumgar's Scorn and Hulk's Thunderclap.
+- **"As an additional cost to cast this spell, you may behold a Dragon"** (and "you may reveal a
+  Dragon card from your hand", Dragon's Fire's "… or choose a Dragon you control").
+  - It is read on the kicker's machinery, as gift (D1096) and collect evidence (D1159) are: a free
+    announced choice (`kicker.behold`).
+  - It is offered only when the caster has something to show (`canBehold`): another card of the type
+    in hand, or a permanent of it they control. The reveal cards ask "if you revealed a Dragon card
+    or controlled a Dragon", so both count for them too.
+  - "A Dragon creature" asks a creature of the type.
+- **The spell's question about it** becomes "this spell was kicked" in each printed wording:
+  - "If a Dragon was beheld";
+  - "If you revealed a Dragon card or controlled a Dragon as you cast this spell";
+  - "… or chose a Dragon …";
+  - "If this spell's additional cost was paid".
+
+  The rest must read whole through the kicker readers (D562).
+- Nothing that watches kicked spells sees a behold.
+- Not read:
+  - the permanents (Orator of Ojutai's enters trigger, Scaleguard Sentinels' counter);
+  - Dragonlord's Prerogative's "can't be countered";
+  - the "perpetually" cards.
+
+Compared before and after on the 383 cards that print "additional cost": 6 gained, none lost.
+
+**Tests.** 5 engine tests:
+- A behold Exhale and a reveal spell read whole.
+- With a Dragon card in hand, the behold cast is offered and gains its life.
+- With no Dragon, it is neither offered nor accepted, and the plain cast gains nothing.
+- A Dragon-typed Kindred spell does not reveal itself. With a second Dragon card in hand, it may.
+- The reveal: a Dragon controlled counts as well.
+
+**Faults injected by hand,** caught and restored:
+- the offer not gated (1 test);
+- the cast not refused (1 test);
+- permanents not counted (1 test);
+- the spell counting itself (1 test).
+
+Coverage: 20,103 of 31,902 cards (+6 over D1826's 20,097), 44,433 of 59,874 lines (+12).
