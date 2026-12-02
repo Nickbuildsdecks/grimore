@@ -8153,7 +8153,7 @@ describe('deck coverage', () => {
       'script spellsAltCost',
       'script spellsAltCostFor',
       'script survivesZeroLife',
-      'trigger exerts',
+      'trigger exerts', 'script alwaysRegenerates', 'script keepsUnspentMana', 'script spellsHaveKeywords',
       // D1809: Ground Seal, Anvil of Bogardan; no pool deck plays one. Driven at runtime by "Ground Seal:
       // cards in graveyards can't be targeted; …" (D1809).
       'script graveyardsUntargetable',
@@ -72897,6 +72897,356 @@ describe('"Creatures you control that are enchanted get +1/+1" (D1832)', () => {
     expect(look(enchanted!)).toEqual([4, true]);
     expect(look(plain!)).toEqual([2, false]);
     expect(look(theirs)).toEqual([2, false]);
+  });
+});
+
+describe('"If ~ would be destroyed, regenerate it" (D1833)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const KNIGHT = row('Test Knight', 'Creature — Human Cleric Knight', 'If Test Knight would be destroyed, regenerate it.', { colors: ['W'], power: '2', toughness: '2' });
+  const MURDER = row('Test Murder', 'Instant', 'Destroy target creature.', { colors: ['B'] });
+  const DOOM = row('Test Doom', 'Instant', "Destroy target creature. It can't be regenerated.", { colors: ['B'] });
+  const DENY = row('Test Deny', 'Instant', "Target creature can't be regenerated this turn.", { colors: ['R'] });
+  const ROWS = [KNIGHT, MURDER, DOOM, DENY];
+  const deck = customDeck({ id: 'd1833', name: 'Nimbus', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Swamp', count: 54 }], data: ROWS as never[] });
+  const table = (hand: readonly string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1833', 1: 'd1833' }, deckSpecs: { d1833: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: [], 1: ['Test Knight'] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const cast = (s: GameState, card: string): GameState => drain(passBoth(apply(s, {
+    type: 'auto:cast', by: 0, card: find(s, 0, 'hand', card),
+    targets: [{ kind: 'card', id: find(s, 1, 'battlefield', 'Test Knight') }],
+  } as Action)));
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(KNIGHT as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('destroyed twice, it regenerates twice: tapped and still on the battlefield, with no shield left over', () => {
+    let s = table(['Test Murder', 'Test Murder']);
+    const knight = find(s, 1, 'battlefield', 'Test Knight');
+    s = cast(s, 'Test Murder');
+    expect(s.instances[knight]!.zone).toBe('battlefield');
+    expect(s.instances[knight]!.tapped).toBe(true);
+    expect(s.instances[knight]!.counters['regeneration']).toBeUndefined();
+    s = cast(s, 'Test Murder');
+    expect(s.instances[knight]!.zone).toBe('battlefield');
+    expect(s.instances[knight]!.counters['regeneration']).toBeUndefined();
+  });
+
+  it("\"It can't be regenerated\" destroys it, and so does a destroy after \"can't be regenerated this turn\"", () => {
+    const s = cast(table(['Test Doom']), 'Test Doom');
+    expect(ids(s, 1, 'graveyard').map((id) => nameOf(s, id))).toContain('Test Knight');
+    const t = cast(cast(table(['Test Deny', 'Test Murder']), 'Test Deny'), 'Test Murder');
+    expect(ids(t, 1, 'graveyard').map((id) => nameOf(t, id))).toContain('Test Knight');
+  });
+});
+
+describe('"You don\'t lose unspent red mana as steps and phases end", Upwelling and Kruphix (D1834)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const TYRANT = row('Test Tyrant', 'Creature — Dragon', "You don't lose unspent red mana as steps and phases end.", { colors: ['R'], power: '4', toughness: '4' });
+  const WELL = row('Test Well', 'Enchantment', "Players don't lose unspent mana as steps and phases end.", { colors: ['G'] });
+  const STONE = row('Test Stone', 'Artifact', 'If you would lose unspent mana, that mana becomes colorless instead.');
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const RITUAL = row('Test Ritual', 'Sorcery', "Add {R}{R}{R}. Until end of turn, you don't lose this mana as steps and phases end.", { colors: ['R'] });
+  const ROWS = [TYRANT, WELL, STONE, BEAR, RITUAL];
+  const deck = customDeck({ id: 'd1834', name: 'Unspent', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Mountain', count: 52 }], data: ROWS as never[] });
+  const ZERO = { W: 0, U: 0, B: 0, R: 0, G: 0, C: 0 };
+  // Each seat floats {R}{R}{G} in its precombat main phase; then the game moves to beginning of combat.
+  const floated = (mine: readonly string[], theirs: readonly string[] = []): Record<string, number> => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd1834', 1: 'd1834' }, deckSpecs: { d1834: deck.deck },
+      battlefield: { 0: [...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const t = advanceTo({ ...s, pools: { ...s.pools, '0': { ...ZERO, R: 2, G: 1 } } } as GameState, 'begin-combat');
+    const pool = (t.pools['0'] ?? {}) as Record<string, number>;
+    return Object.fromEntries(Object.entries(pool).filter(([, n]) => n > 0));
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [TYRANT, WELL, STONE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('with the Tyrant the red mana stays and the green is lost; without it, everything is lost', () => {
+    expect(floated(['Test Tyrant'])).toEqual({ R: 2 });
+    expect(floated(['Test Bear'])).toEqual({});
+  });
+
+  it("the opponent's Tyrant keeps nothing for this player; anyone's Well keeps everything", () => {
+    expect(floated([], ['Test Tyrant'])).toEqual({});
+    expect(floated([], ['Test Well'])).toEqual({ R: 2, G: 1 });
+  });
+
+  it("mana an effect already keeps is not kept twice: the Ritual's three red with the Tyrant are three", () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1834', 1: 'd1834' }, deckSpecs: { d1834: deck.deck }, hands: { 0: ['Test Ritual'] },
+      battlefield: { 0: ['Test Tyrant'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Ritual') } as Action)));
+    expect((s.pools['0'] as Record<string, number>).R).toBe(3);
+    s = advanceTo(s, 'begin-combat');
+    expect((s.pools['0'] as Record<string, number>).R).toBe(3);
+  });
+
+  it('with the Stone the mana becomes colorless; with the Tyrant too, the red stays red', () => {
+    expect(floated(['Test Stone'])).toEqual({ C: 3 });
+    expect(floated(['Test Stone', 'Test Tyrant'])).toEqual({ R: 2, C: 1 });
+  });
+});
+
+describe('"Cowards can\'t block Warriors", "Juggernauts you control can\'t be blocked by Walls", "Creatures can\'t block" (D1835)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, power: '2', toughness: '2', ...extra });
+  const INTIM = row('Test Intimidator', 'Creature — Human Warrior', "Cowards can't block Warriors.", { colors: ['R'] });
+  const WARRIOR = row('Test Warrior', 'Creature — Orc Warrior', '', { colors: ['R'] });
+  const COWARD = row('Test Coward', 'Creature — Kobold Coward', '', { colors: ['R'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'] });
+  const FOREMAN = row('Test Foreman', 'Artifact Creature — Juggernaut', "Juggernauts you control can't be blocked by Walls.");
+  const JUGG = row('Test Jugg', 'Artifact Creature — Juggernaut', '');
+  const WALL = row('Test Wall', 'Creature — Wall', 'Defender', { power: '0', toughness: '4' });
+  const BEDLAM = row('Test Bedlam', 'Enchantment', "Creatures can't block.", { power: undefined, toughness: undefined });
+  const ROWS = [INTIM, WARRIOR, COWARD, BEAR, FOREMAN, JUGG, WALL, BEDLAM];
+  const deck = customDeck({ id: 'd1835', name: 'Cowards', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Mountain', count: 46 }], data: ROWS as never[] });
+  const table = (mine: readonly string[], theirs: readonly string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1835', 1: 'd1835' }, deckSpecs: { d1835: deck.deck },
+    battlefield: { 0: [...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [INTIM, FOREMAN, BEDLAM]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it("a Coward can't block any Warrior, the opponent's included; a Bear can, and a Coward still blocks a Bear", () => {
+    const s = table(['Test Intimidator', 'Test Warrior', 'Test Bear'], ['Test Coward', 'Test Bear', 'Test Warrior']);
+    const coward = find(s, 1, 'battlefield', 'Test Coward');
+    const theirBear = find(s, 1, 'battlefield', 'Test Bear');
+    for (const w of ['Test Intimidator', 'Test Warrior']) {
+      expect(canBlock(s, coward, find(s, 0, 'battlefield', w), 1)?.reason, w).toMatch(/Coward/);
+      expect(canBlock(s, theirBear, find(s, 0, 'battlefield', w), 1), w).toBeNull();
+    }
+    expect(canBlock(s, coward, find(s, 0, 'battlefield', 'Test Bear'), 1)).toBeNull();
+    // The rule is about every Warrior: the controller's own Coward can't block the opponent's.
+    const mine = table(['Test Intimidator', 'Test Coward'], ['Test Warrior']);
+    expect(canBlock(mine, find(mine, 0, 'battlefield', 'Test Coward'), find(mine, 1, 'battlefield', 'Test Warrior'), 0)).not.toBeNull();
+    // Without the Intimidator, a Coward blocks a Warrior.
+    const plain = table(['Test Warrior'], ['Test Coward']);
+    expect(canBlock(plain, find(plain, 1, 'battlefield', 'Test Coward'), find(plain, 0, 'battlefield', 'Test Warrior'), 1)).toBeNull();
+  });
+
+  it("Walls can't block its controller's Juggernauts, and still block the opponent's", () => {
+    const s = table(['Test Foreman', 'Test Jugg', 'Test Wall'], ['Test Wall', 'Test Jugg']);
+    const theirWall = find(s, 1, 'battlefield', 'Test Wall');
+    expect(canBlock(s, theirWall, find(s, 0, 'battlefield', 'Test Foreman'), 1)).not.toBeNull();
+    expect(canBlock(s, theirWall, find(s, 0, 'battlefield', 'Test Jugg'), 1)).not.toBeNull();
+    expect(canBlock(s, find(s, 0, 'battlefield', 'Test Wall'), find(s, 1, 'battlefield', 'Test Jugg'), 0)).toBeNull();
+  });
+
+  it("with Bedlam no creature can block, either player's", () => {
+    const s = table(['Test Bedlam', 'Test Bear'], ['Test Bear']);
+    expect(canBlock(s, find(s, 1, 'battlefield', 'Test Bear'), find(s, 0, 'battlefield', 'Test Bear'), 1)).not.toBeNull();
+    expect(canBlock(s, find(s, 0, 'battlefield', 'Test Bear'), find(s, 1, 'battlefield', 'Test Bear'), 0)).not.toBeNull();
+  });
+});
+
+describe('"Instant and sorcery spells you control have lifelink" (D1836)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const DUELIST = row('Test Duelist', 'Creature — Human Warrior', 'Instant and sorcery spells you control have lifelink.', { colors: ['W'], power: '3', toughness: '1' });
+  const VIPER = row('Test Viper', 'Creature — Snake', 'Instant and sorcery spells you control have deathtouch.', { colors: ['B'], power: '1', toughness: '1' });
+  const SUN = row('Test Sun', 'Enchantment', 'Red instant and sorcery spells you control have lifelink.', { colors: ['R'] });
+  const SHOCK = row('Test Shock', 'Instant', 'Test Shock deals 2 damage to any target.', { colors: ['R'] });
+  const ZAP = row('Test Zap', 'Instant', 'Test Zap deals 1 damage to any target.', { colors: ['U'] });
+  const OGRE = row('Test Ogre', 'Creature — Ogre', '', { colors: ['R'], power: '4', toughness: '4' });
+  const ROWS = [DUELIST, VIPER, SUN, SHOCK, ZAP, OGRE];
+  const deck = customDeck({ id: 'd1836', name: 'Duelist', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  const table = (hand: readonly string[], mine: readonly string[], theirs: readonly string[] = ['Test Ogre']): GameState => advanceTo(arena({
+    decks: { 0: 'd1836', 1: 'd1836' }, deckSpecs: { d1836: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: [...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const atFace = (s: GameState, card: string): GameState => drain(passBoth(apply(s, {
+    type: 'auto:cast', by: 0, card: find(s, 0, 'hand', card), targets: [{ kind: 'player', seat: 1 }],
+  } as Action)));
+  const atOgre = (s: GameState, card: string): GameState => drain(passBoth(apply(s, {
+    type: 'auto:cast', by: 0, card: find(s, 0, 'hand', card), targets: [{ kind: 'card', id: find(s, 1, 'battlefield', 'Test Ogre') }],
+  } as Action)));
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [DUELIST, VIPER, SUN]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it("with the Duelist a burn spell gains its caster the damage; without it, or with the opponent's, nothing", () => {
+    const life = (s: GameState) => s.seats[0]!.life;
+    const before = table(['Test Shock'], ['Test Duelist']);
+    expect(life(atFace(before, 'Test Shock')) - life(before)).toBe(2);
+    const bare = table(['Test Shock'], []);
+    expect(life(atFace(bare, 'Test Shock')) - life(bare)).toBe(0);
+    const theirs = table(['Test Shock'], [], ['Test Duelist', 'Test Ogre']);
+    expect(life(atFace(theirs, 'Test Shock')) - life(theirs)).toBe(0);
+  });
+
+  it('with the Viper 1 damage from a spell destroys a 4/4; without it the 4/4 lives', () => {
+    const s = atOgre(table(['Test Zap'], ['Test Viper']), 'Test Zap');
+    expect(ids(s, 1, 'graveyard').map((id) => nameOf(s, id))).toContain('Test Ogre');
+    const t = atOgre(table(['Test Zap'], []), 'Test Zap');
+    expect(ids(t, 1, 'battlefield').map((id) => nameOf(t, id))).toContain('Test Ogre');
+  });
+
+  it('the red-only grant: a red spell gains life, a blue one does not', () => {
+    const life = (s: GameState) => s.seats[0]!.life;
+    const red = table(['Test Shock'], ['Test Sun']);
+    expect(life(atFace(red, 'Test Shock')) - life(red)).toBe(2);
+    const blue = table(['Test Zap'], ['Test Sun']);
+    expect(life(atFace(blue, 'Test Zap')) - life(blue)).toBe(0);
+  });
+});
+
+describe('"As an additional cost to cast this spell, sacrifice a creature or enchantment" (D1837)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const FLARE = row('Test Flare', 'Instant', 'As an additional cost to cast this spell, sacrifice a creature or enchantment.\nTest Flare deals 5 damage to target creature.', { colors: ['R'] });
+  const AURA = row('Test Charm', 'Enchantment', '', { colors: ['W'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const OGRE = row('Test Ogre', 'Creature — Ogre', '', { colors: ['R'], power: '4', toughness: '4' });
+  const ROWS = [FLARE, AURA, BEAR, OGRE];
+  const deck = customDeck({ id: 'd1837', name: 'Flare', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Mountain', count: 52 }], data: ROWS as never[] });
+  const table = (mine: readonly string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1837', 1: 'd1837' }, deckSpecs: { d1837: deck.deck }, hands: { 0: ['Test Flare'] },
+    battlefield: { 0: [...mine], 1: ['Test Ogre'] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const cast = (s: GameState, sacrifice: string): Action => ({
+    type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Flare'), sacrifice,
+    targets: [{ kind: 'card', id: find(s, 1, 'battlefield', 'Test Ogre') }],
+  } as Action);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(FLARE as never)).toMatchObject({ ok: true, unread: [], script: { additionalCost: { sacrifice: 'creature-or-enchantment' } } });
+  });
+
+  it('an enchantment or a creature pays it; a land does not, and with only lands it is not offered', () => {
+    for (const fodder of ['Test Charm', 'Test Bear']) {
+      const s0 = table([fodder, 'Mountain']);
+      const paid = find(s0, 0, 'battlefield', fodder);
+      expect(refusal(s0, cast(s0, find(s0, 0, 'battlefield', 'Mountain')))).toMatch(/cannot be sacrificed/);
+      const s = drain(passBoth(apply(s0, cast(s0, paid))));
+      expect(s.instances[paid]!.zone, fodder).toBe('graveyard');
+      expect(ids(s, 1, 'graveyard').map((id) => nameOf(s, id)), fodder).toContain('Test Ogre');
+    }
+    const bare = table(['Mountain']);
+    const flare = find(bare, 0, 'hand', 'Test Flare');
+    expect(legalActions(bare, 0).plays.some((p) => p.card === flare)).toBe(false);
+  });
+});
+
+describe('"As an additional cost to cast this spell, exile a creature you control" (D1838)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const FUMES = row('Test Fumes', 'Sorcery', 'As an additional cost to cast this spell, exile a creature you control.\nExile target creature.', { colors: ['B'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', 'When Test Bear dies, you gain 5 life.', { colors: ['G'], power: '2', toughness: '2' });
+  const OGRE = row('Test Ogre', 'Creature — Ogre', '', { colors: ['R'], power: '4', toughness: '4' });
+  const ROWS = [FUMES, BEAR, OGRE];
+  const deck = customDeck({ id: 'd1838', name: 'Fumes', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Swamp', count: 54 }], data: ROWS as never[] });
+  const table = (mine: readonly string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1838', 1: 'd1838' }, deckSpecs: { d1838: deck.deck }, hands: { 0: ['Test Fumes'] },
+    battlefield: { 0: [...mine], 1: ['Test Ogre'] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(FUMES as never)).toMatchObject({ ok: true, unread: [], script: { additionalCost: { sacrifice: 'creature', exiles: true } } });
+  });
+
+  it('the creature paid is exiled, not sacrificed: its death trigger does not fire; the target is exiled', () => {
+    const s0 = table(['Test Bear']);
+    const bear = find(s0, 0, 'battlefield', 'Test Bear');
+    const life = s0.seats[0]!.life;
+    const s = drain(passBoth(apply(s0, {
+      type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Fumes'), sacrifice: bear,
+      targets: [{ kind: 'card', id: find(s0, 1, 'battlefield', 'Test Ogre') }],
+    } as Action)));
+    expect(s.instances[bear]!.zone).toBe('exile');
+    expect(s.seats[0]!.life).toBe(life);
+    expect(ids(s, 1, 'exile').map((id) => nameOf(s, id))).toContain('Test Ogre');
+  });
+
+  it('with no creature of its own it is not offered', () => {
+    const s = table(['Swamp']);
+    const fumes = find(s, 0, 'hand', 'Test Fumes');
+    expect(legalActions(s, 0).plays.some((p) => p.card === fumes)).toBe(false);
+  });
+});
+
+describe('"Creatures can\'t attack you" (D1839)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const ARCHON = row('Test Archon', 'Creature — Archon', "Flying\nCreatures can't attack you.", { colors: ['W'], power: '4', toughness: '6' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [ARCHON, BEAR];
+  const deck = customDeck({ id: 'd1839', name: 'Archon', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Plains', count: 56 }], data: ROWS as never[] });
+  const table = (mine: readonly string[], theirs: readonly string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd1839', 1: 'd1839' }, deckSpecs: { d1839: deck.deck },
+    battlefield: { 0: [...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+  }), 'declare-attackers');
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ARCHON as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it("with the opponent's Archon the Bear has nobody to attack; without it, it may attack", () => {
+    const s = table(['Test Bear'], ['Test Archon']);
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    expect(legalDefenders(s, bear, 0)).toEqual([]);
+    expect(refusal(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: bear, defender: 1 }] } as Action)).not.toBeNull();
+    const t = table(['Test Bear'], []);
+    expect(legalDefenders(t, find(t, 0, 'battlefield', 'Test Bear'), 0)).toEqual([1]);
+  });
+
+  it("the Archon's controller's own creatures still attack", () => {
+    const s = table(['Test Archon', 'Test Bear'], []);
+    expect(legalDefenders(s, find(s, 0, 'battlefield', 'Test Bear'), 0)).toEqual([1]);
+  });
+});
+
+describe('"Whenever ~ becomes blocked, each creature blocking it gets -1/-1 until end of turn" (D1840)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const WIGHT = row('Test Wight', 'Creature — Zombie', 'Whenever Test Wight becomes blocked, each creature blocking it gets -1/-1 until end of turn.', { colors: ['B'], power: '2', toughness: '1' });
+  const EMBER = row('Test Ember', 'Creature — Elemental', 'Whenever Test Ember becomes blocked, it deals 1 damage to each creature blocking it.', { colors: ['R'], power: '1', toughness: '5' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ELF = row('Test Elf', 'Creature — Elf', '', { colors: ['G'], power: '1', toughness: '1' });
+  const ROWS = [WIGHT, EMBER, BEAR, ELF];
+  const deck = customDeck({ id: 'd1840', name: 'Wight', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 48 }], data: ROWS as never[] });
+  const blocked = (attacker: string, blockers: readonly string[]): { s: GameState; blockerIds: readonly string[] } => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1840', 1: 'd1840' }, deckSpecs: { d1840: deck.deck },
+      battlefield: { 0: [attacker], 1: [...blockers] }, turn: 3, firstSeat: 0,
+    }), 'declare-attackers');
+    const a = find(s, 0, 'battlefield', attacker);
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: a, defender: 1 }] } as Action);
+    s = advanceTo(s, 'declare-blockers');
+    const blockerIds = ids(s, 1, 'battlefield');
+    s = apply(s, { type: 'auto:block', by: 1, blocks: blockerIds.map((blocker) => ({ blocker, attacker: a })) } as Action);
+    // Two blockers: the attacker's controller orders them first (CR 509.2).
+    s = apply(s, { type: 'auto:order', by: 0, orders: [{ attacker: a, blockers: [...blockerIds] }] } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s));
+    expect(s.step).toBe('declare-blockers');
+    return { s, blockerIds };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [WIGHT, EMBER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('blocked by two Bears, each gets -1/-1 once (one trigger, not one per blocker)', () => {
+    const { s, blockerIds } = blocked('Test Wight', ['Test Bear', 'Test Bear']);
+    expect(blockerIds.map((id) => characteristicsOf(s, s.instances[id]!).power)).toEqual([1, 1]);
+    expect(blockerIds.map((id) => characteristicsOf(s, s.instances[id]!).toughness)).toEqual([1, 1]);
+  });
+
+  it('the Ember deals 1 damage to each blocker: the Elf dies, the Bear lives', () => {
+    const { s, blockerIds } = blocked('Test Ember', ['Test Elf', 'Test Bear']);
+    const zones = blockerIds.map((id) => [nameOf(s, id), s.instances[id]!.zone]);
+    expect(zones).toContainEqual(['Test Elf', 'graveyard']);
+    expect(zones).toContainEqual(['Test Bear', 'battlefield']);
   });
 });
 

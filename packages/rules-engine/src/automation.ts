@@ -52,7 +52,7 @@ import {
   spendRegeneration, spendUmbraArmor, untapAll, phaseIn, phaseOut, emblemsOf, putOnTopOfLibrary, shuffleLibrary,
   type EffectContext, type EffectFn, type PumpOptions, damageSourceRef, damagedThisTurn,
   chosenOption, CHOSEN_COLOR, CHOSEN_NAME, CHOSEN_TYPE, ENTERS_COUNTER_OPTION, dayNightAfter, establishDayNight, matchDayNight,
-  staticEffect, takeInitiative, initiativeCard, cantLoseTheGame, legendRuleExempt,
+  staticEffect, takeInitiative, initiativeCard, cantLoseTheGame, legendRuleExempt, unspentManaRule,
   untapPermanent,
 } from './effects.js';
 import { legalActions, manaSources } from './legalActions.js';
@@ -435,6 +435,8 @@ export function sacrificeOptions(
                   : kind === 'artifact-enchantment-or-token' ? artifact || hasType(ch.typeLine, 'enchantment') || inst.isToken
                   // Skullport Merchant's (D1822): a creature other than the source, or a Treasure.
                   : kind === 'another-creature-or-treasure' ? ch.isCreature || (artifact && hasSubtype(ch.typeLine, 'treasure'))
+                  // Final Flare's (D1837).
+                  : kind === 'creature-or-enchantment' ? ch.isCreature || hasType(ch.typeLine, 'enchantment')
                     : ch.isCreature;
     if (!rightKind) return false;
     // "Sacrifice a green creature" (D686): one of the named colours, live.
@@ -468,6 +470,7 @@ export function sacrificeWords(
     case 'artifact': case 'another-artifact': return 'artifact';
     case 'artifact-or-creature': case 'another-creature-or-artifact': return 'artifact or creature';
     case 'another-creature-or-treasure': return 'creature or Treasure';
+    case 'creature-or-enchantment': return 'creature or enchantment';
     case 'land': return 'land';
     case 'artifact-or-land': case 'another-artifact-or-land': return 'artifact or land';
     case 'token': return 'token';
@@ -902,7 +905,7 @@ const emptyPools = (state: GameState): GameState => {
   const pools: Record<string, ManaPool> = {};
   const turnLeft: Record<string, ManaPool> = {};
   const combatLeft: Record<string, ManaPool> = {};
-  for (const seat of new Set([...Object.keys(kept), ...Object.keys(combatKept)])) {
+  for (const seat of new Set([...Object.keys(kept), ...Object.keys(combatKept), ...Object.keys(state.pools)])) {
     const pool = (state.pools[seat] ?? {}) as Record<string, number>;
     const turnKeep = (kept[seat] ?? {}) as Record<string, number>;
     const combatKeep = (combatKept[seat] ?? {}) as Record<string, number>;
@@ -916,6 +919,17 @@ const emptyPools = (state: GameState): GameState => {
       if (fromCombat > 0) combatStays[type] = fromCombat;
       if (fromTurn > 0) turnStays[type] = fromTurn;
       if (fromCombat + fromTurn > 0) stays[type] = fromCombat + fromTurn;
+    }
+    // A permanent that keeps unspent mana, or turns it into another type (D1834): the rest of the
+    // pool, after what an effect kept, stays as it is or becomes that type.
+    const rule = Object.values(pool).some((n) => n > 0) ? unspentManaRule(state, Number(seat) as SeatIndex) : null;
+    if (rule !== null && (rule.all || rule.types.size > 0 || rule.becomes !== null)) {
+      for (const [type, have] of Object.entries(pool)) {
+        const rest = have - (stays[type] ?? 0);
+        if (rest <= 0) continue;
+        const into = rule.all || rule.types.has(type as ManaType) ? type : rule.becomes;
+        if (into !== null) stays[into] = (stays[into] ?? 0) + rest;
+      }
     }
     if (Object.keys(stays).length > 0) pools[seat] = stays as ManaPool;
     if (Object.keys(turnStays).length > 0) turnLeft[seat] = turnStays as ManaPool;

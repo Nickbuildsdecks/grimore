@@ -2880,7 +2880,9 @@ export interface AbilityCost {
     // "Sacrifice an artifact, enchantment, or token" (D1471): bargain's cost.
     | 'artifact-enchantment-or-token'
     // "Sacrifice another creature or a Treasure" (D1822, Skullport Merchant).
-    | 'another-creature-or-treasure';
+    | 'another-creature-or-treasure'
+    // "As an additional cost to cast this spell, sacrifice a creature or enchantment" (D1837, Final Flare).
+    | 'creature-or-enchantment';
   /**
    * How many `sacrifice` asks for (D732): "Sacrifice two creatures", "Sacrifice three Foods".
    * Absent for one. The player chooses them all, sent as `sacrifices` on the activation.
@@ -3989,6 +3991,34 @@ export interface CardScript {
    * apply, unlike `cantLose`.
    */
   readonly survivesZeroLife?: true;
+  /**
+   * "If ~ would be destroyed, regenerate it" (D1833, Knight of the Holy Nimbus, Clergy of the Holy
+   * Nimbus, Mossbridge Troll): a regeneration that is always there, spent by
+   * `spendRegeneration` like a shield but never used up. "Can't be regenerated" still stops it.
+   */
+  readonly alwaysRegenerates?: true;
+  /**
+   * Mana a pool keeps as steps and phases end (D1834, CR 500.4).
+   * - "You don't lose unspent red mana as steps and phases end" (Ashling, Flame Dancer; Leyline
+   *   Tyrant; Omnath, Locus of Mana): `types` lists what its controller keeps.
+   * - "Players don't lose unspent mana as steps and phases end" (Upwelling): `players`, every type,
+   *   for every player.
+   * - "If you would lose unspent mana, that mana becomes colorless instead" (Kruphix, Horizon
+   *   Stone): `becomes`, what its controller's mana turns into rather than being lost.
+   * Read by `unspentManaRule`; restricted mana (D1397) is lost as before.
+   */
+  /**
+   * "Instant and sorcery spells you control have lifelink" (D1836, Heartflame Duelist, Soulfire
+   * Grand Master), "… have deathtouch", "Red instant and sorcery spells you control have
+   * lifelink": keywords its controller's instant and sorcery spells have on the stack, read by
+   * `dealDamage` off the spell that deals the damage (`spellGrantedKeywords`).
+   */
+  readonly spellsHaveKeywords?: { readonly keywords: readonly Keyword[]; readonly color?: Color };
+  readonly keepsUnspentMana?: {
+    readonly types?: readonly ManaType[];
+    readonly players?: true;
+    readonly becomes?: ManaType;
+  };
   /**
    * "You can't win the game and your opponents can't lose the game" (D1664, Abyssal Persecutor):
    * while it is on its controller's battlefield, no opponent of that controller is eliminated, by the
@@ -5383,6 +5413,11 @@ export interface CardScript {
          * up to the creatures there are; X of 0 sacrifices nothing.
          */
         readonly sacrificeX?: true;
+        /**
+         * "As an additional cost to cast this spell, exile a creature you control" (D1838, Necrotic
+         * Fumes, Soul Exchange): chosen the way the sacrifice is, and exiled instead. Nothing dies.
+         */
+        readonly exiles?: true;
       }
     /**
      * "As an additional cost to cast this spell, discard a card" (D585).

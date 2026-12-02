@@ -637,9 +637,13 @@ export function dealDamage(
     after the shields have taken their share, because prevented damage is damage that was never
     dealt and poison is no different from life in that regard.
   */
-  const sourceKeywords = opts.source !== null && next.instances[opts.source] !== undefined
+  const ownKeywords = opts.source !== null && next.instances[opts.source] !== undefined
     ? characteristicsOf(next, next.instances[opts.source]!).keywords
     : null;
+  // "Instant and sorcery spells you control have lifelink" (D1836): what the spell is given.
+  const spellGiven = opts.source === null ? [] : spellGrantedKeywords(next, opts.source, opts.controller);
+  const sourceKeywords: ReadonlySet<Keyword> | null = spellGiven.length === 0
+    ? ownKeywords : new Set<Keyword>([...(ownKeywords ?? []), ...spellGiven]);
   const infect = sourceKeywords !== null && sourceKeywords.has('infect');
   /*
     Wither (CR 702.78a), which is infect's creature half and **only** that half (D504).
@@ -1294,11 +1298,14 @@ export function spendRegeneration(state: GameState, id: string): GameState | nul
   const inst = state.instances[id];
   if (inst === undefined || inst.zone !== 'battlefield') return null;
   const shields = inst.counters[REGENERATION] ?? 0;
-  if (shields <= 0) return null;
+  // "If ~ would be destroyed, regenerate it" (D1833): a standing regeneration, none used up.
+  const standing = shields <= 0 && !allAbilitiesLost(state, inst)
+    && scriptOfCard(state.cardDefs[inst.defKey])?.alwaysRegenerates === true;
+  if (shields <= 0 && !standing) return null;
   // "Can't be regenerated this turn" (D1593): the shield stays, and does nothing.
   if (characteristicsOf(state, inst).cantBeRegenerated === true) return null;
   const counters = { ...inst.counters };
-  if (shields > 1) counters[REGENERATION] = shields - 1;
+  if (standing) { /* nothing spent */ } else if (shields > 1) counters[REGENERATION] = shields - 1;
   else delete counters[REGENERATION];
   // Any lethal damage marked on it goes too, or the state-based actions would simply kill it again
   // on the next pass and the shield would have bought nothing.
@@ -1551,6 +1558,61 @@ export function survivesZeroLife(state: GameState, seat: SeatIndex): boolean {
     if (inst === undefined || inst.faceDown || allAbilitiesLost(state, inst)) return false;
     return lookup(state.cardDefs[inst.defKey])?.survivesZeroLife === true;
   });
+}
+
+/**
+ * The keywords an instant or sorcery spell on the stack is given by its controller's permanents
+ * (D1836, `CardScript.spellsHaveKeywords`): "Instant and sorcery spells you control have
+ * lifelink". Nothing for anything else, a spell copy included only if it is a card on the stack.
+ */
+export function spellGrantedKeywords(state: GameState, id: string, controller?: SeatIndex): readonly Keyword[] {
+  if (scriptLookup === null) return [];
+  const inst = state.instances[id];
+  if (inst === undefined || inst.zone !== 'stack') return [];
+  const ch = characteristicsOf(state, inst);
+  if (!hasType(ch.typeLine, 'instant') && !hasType(ch.typeLine, 'sorcery')) return [];
+  const lookup = scriptLookup;
+  const seat = controller ?? inst.zoneSeat;
+  const out: Keyword[] = [];
+  for (const holder of listAt(state, zoneKey(seat, 'battlefield'))) {
+    const perm = state.instances[holder];
+    if (perm === undefined || perm.faceDown || allAbilitiesLost(state, perm)) continue;
+    const rule = lookup(state.cardDefs[perm.defKey])?.spellsHaveKeywords;
+    if (rule === undefined) continue;
+    if (rule.color !== undefined && !ch.colors.includes(rule.color)) continue;
+    for (const k of rule.keywords) if (!out.includes(k)) out.push(k);
+  }
+  return out;
+}
+
+/**
+ * What a seat's pool keeps as steps and phases end (D1834, `CardScript.keepsUnspentMana`): every
+ * type (`all`), some types, and what the rest becomes rather than being lost (`becomes`, or null).
+ * The seat's own permanents count, and anyone's "Players don't lose unspent mana".
+ */
+export interface UnspentManaRule {
+  readonly all: boolean;
+  readonly types: ReadonlySet<ManaType>;
+  readonly becomes: ManaType | null;
+}
+
+export function unspentManaRule(state: GameState, seat: SeatIndex): UnspentManaRule {
+  let all = false;
+  const types = new Set<ManaType>();
+  let becomes: ManaType | null = null;
+  if (scriptLookup === null) return { all, types, becomes };
+  const lookup = scriptLookup;
+  for (const holder of state.seats.map((s) => s.index)) for (const id of listAt(state, zoneKey(holder, 'battlefield'))) {
+    const inst = state.instances[id];
+    if (inst === undefined || inst.faceDown || allAbilitiesLost(state, inst)) continue;
+    const rule = lookup(state.cardDefs[inst.defKey])?.keepsUnspentMana;
+    if (rule === undefined) continue;
+    if (rule.players === true) all = true;
+    if (holder !== seat) continue;
+    for (const type of rule.types ?? []) types.add(type);
+    if (rule.becomes !== undefined && becomes === null) becomes = rule.becomes;
+  }
+  return { all, types, becomes };
 }
 
 export function cantLoseTheGame(state: GameState, seat: SeatIndex): boolean {

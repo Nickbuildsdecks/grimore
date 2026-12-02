@@ -28114,6 +28114,29 @@ function triggerFromLine(line: string, name: string): Partial<CardScript> | null
     return { triggers: basiliskTriggers(words, fits) };
   }
   /*
+    "Whenever ~ becomes blocked, each creature blocking it gets -1/-1 until end of turn" (D1840, Plague
+    Wight, Baneblade Scoundrel), "… it deals 1 damage to each creature blocking it": the batched event,
+    once however many blocked, and the blockers read as it resolves.
+  */
+  const eachBlocker = new RegExp(`^Whenever (?:${selfRef(name)}) becomes blocked, (?:each creature blocking it gets ([+-]\\d+)/([+-]\\d+) until end of turn|(?:it|${selfRef(name)}) deals (\\d+) damage to each creature blocking it)\\.?$`, 'i')
+    .exec(withoutAbilityWord(plain(line).trim()));
+  if (eachBlocker !== null) {
+    const blockersOf = (c: EffectContext): readonly string[] => c.state.combat.attacks
+      .find((attack) => attack.attacker === c.source)?.blockers.filter((id) => c.state.instances[id]?.zone === 'battlefield') ?? [];
+    const pumped = eachBlocker[1] === undefined ? null : sizeBonus(Number(eachBlocker[1]), Number(eachBlocker[2]));
+    if (eachBlocker[1] !== undefined && pumped === null) return null;
+    const amount = Number(eachBlocker[3] ?? 0);
+    return {
+      triggers: [{
+        on: { kind: 'blocked-creature' },
+        description: withoutAbilityWord(plain(line).trim()).replace(/^Whenever [^,]+, /, ''),
+        effect: (c) => pumped !== null
+          ? pump(c.state, blockersOf(c), c.source, c.controller, pumped)
+          : blockersOf(c).reduce((state, id) => dealDamage(state, { kind: 'card', id }, amount, { controller: c.controller, source: c.source }), c.state),
+      }],
+    };
+  }
+  /*
     "Whenever ~ becomes blocked by a green creature, destroy that creature" (D1660): Phyrexian Reaper,
     Phyrexian Slayer, Ogre Leadfoot's "an artifact creature", Tel-Jilad Wolf. The unfiltered line's
     trigger, once per blocker, with the blocker's colour or type asked as it triggers and again as it
@@ -46147,6 +46170,54 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
     }
     return merged as Partial<CardScript>;
   }
+  // D1836: "(Red) instant and sorcery spells you control have lifelink". See `CardScript.spellsHaveKeywords`.
+  {
+    const given = /^(?:(white|blue|black|red|green) )?instant and sorcery spells you control have (lifelink|deathtouch)(?: and (lifelink|deathtouch))?\.?$/i.exec(plain(line).trim());
+    if (given !== null) {
+      const COLOR_WORD: Record<string, Color> = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
+      const keywords = [given[2]!, given[3]].filter((k): k is string => k !== undefined).map((k) => k.toLowerCase() as Keyword);
+      return { spellsHaveKeywords: { keywords, ...(given[1] === undefined ? {} : { color: COLOR_WORD[given[1].toLowerCase()]! }) } };
+    }
+  }
+  // D1835: "Cowards can't block Warriors", "Juggernauts you control can't be blocked by Walls",
+  // "Beasts can't block", "Creatures can't block": statics on every creature of a type.
+  {
+    const singular = (word: string): string | null => {
+      const lower = word.toLowerCase();
+      const known = [lower.replace(/s$/, ''), lower.replace(/es$/, ''), lower.replace(/ves$/, 'f'), lower.replace(/ves$/, 'fe')]
+        .find((one) => isCreatureType(one));
+      return known === undefined ? null : known[0]!.toUpperCase() + known.slice(1);
+    };
+    const text = plain(line).trim();
+    const pair = /^([A-Z][a-z'-]+s) can't block ([A-Z][a-z'-]+s)\.$/.exec(text);
+    if (pair !== null && singular(pair[1]!) !== null && singular(pair[2]!) !== null) {
+      return { statics: [{ scope: { subtype: singular(pair[2]!)!, everyone: true }, effect: { cantBeBlockedByGranted: [{ kind: 'subtype', subtype: singular(pair[1]!)! }] } }] };
+    }
+    const yours = /^([A-Z][a-z'-]+s) you control can't be blocked by ([A-Z][a-z'-]+s)\.$/.exec(text);
+    if (yours !== null && singular(yours[1]!) !== null && singular(yours[2]!) !== null) {
+      return { statics: [{ scope: { subtype: singular(yours[1]!)! }, effect: { cantBeBlockedByGranted: [{ kind: 'subtype', subtype: singular(yours[2]!)! }] } }] };
+    }
+    // D1839: "Creatures can't attack you" (Blazing Archon): D1537's Vow on every opponent's creature.
+    if (/^Creatures (?:your opponents control )?can't attack you(?: or planeswalkers you control)?\.$/.test(text)) {
+      return { statics: [{ scope: 'opponent-creatures', effect: { cantAttackController: true } }] };
+    }
+    const none = /^([A-Z][a-z'-]+s) can't block\.$/.exec(text);
+    if (none !== null && none[1] === 'Creatures') return { statics: [{ scope: 'all-creatures', effect: { cantBlock: true } }] };
+    if (none !== null && singular(none[1]!) !== null) return { statics: [{ scope: { subtype: singular(none[1]!)!, everyone: true }, effect: { cantBlock: true } }] };
+  }
+  // D1834: unspent mana kept, or turned into another type. See `CardScript.keepsUnspentMana`.
+  {
+    const MANA_WORD: Record<string, ManaType> = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G', colorless: 'C' };
+    const keep = /^(you|players) don't lose unspent (?:(white|blue|black|red|green) )?mana as steps and phases end\.?$/i.exec(plain(line).trim());
+    if (keep !== null && keep[1]!.toLowerCase() === 'players' && keep[2] === undefined) return { keepsUnspentMana: { players: true } };
+    if (keep !== null && keep[1]!.toLowerCase() === 'you') {
+      return { keepsUnspentMana: { types: keep[2] === undefined ? ['W', 'U', 'B', 'R', 'G', 'C'] : [MANA_WORD[keep[2].toLowerCase()]!] } };
+    }
+    const turns = /^if you would lose unspent mana, that mana becomes (white|blue|black|red|green|colorless) instead\.?$/i.exec(plain(line).trim());
+    if (turns !== null) return { keepsUnspentMana: { becomes: MANA_WORD[turns[1]!.toLowerCase()]! } };
+  }
+  // D1833: "If ~ would be destroyed, regenerate it". See `CardScript.alwaysRegenerates`.
+  if (new RegExp(`^If (?:${selfRef(name)}) would be destroyed, regenerate it\\.?$`, 'i').test(plain(line).trim())) return { alwaysRegenerates: true };
   // D1825: Lich, Lich's Tomb, Phyrexian Unlife. See `CardScript.survivesZeroLife`.
   if (/^you don't lose the game for having 0 or less life\.?$/i.test(plain(line).trim())) return { survivesZeroLife: true };
   // D3009: Platinum Angel. See `CardScript.cantLose`.
@@ -47432,6 +47503,7 @@ function additionalCostFromLine(line: string): Partial<CardScript> | null {
       const read = additionalCostFromLine(`As an additional cost to cast this spell, ${option}.`)?.additionalCost;
       if (read === undefined || !('sacrifice' in read || 'discard' in read || 'life' in read)) return null;
       if ('sacrifice' in read && (read.sacrificeCount ?? 1) > 1) return null;
+      if ('sacrifice' in read && read.exiles === true) return null;
       either.push(read);
     }
     return { additionalCost: { either } };
@@ -47469,6 +47541,10 @@ function additionalCostFromLine(line: string): Partial<CardScript> | null {
   };
   const widerKind = wider[/^sacrifice (an? .+)$/i.exec(cost)?.[1]?.toLowerCase() ?? ''];
   if (widerKind !== undefined) return { additionalCost: { sacrifice: widerKind } };
+  // D1838: "exile a creature you control" (Necrotic Fumes). See `additionalCost.exiles`.
+  if (/^exile a creature you control$/i.test(cost)) return { additionalCost: { sacrifice: 'creature', exiles: true } };
+  // D1837: Final Flare, Final Vengeance, Vile Mutilator.
+  if (/^sacrifice a creature or enchantment$/i.test(cost)) return { additionalCost: { sacrifice: 'creature-or-enchantment' } };
   if (/^sacrifice an artifact or creature$/i.test(cost)) {
     return { additionalCost: { sacrifice: 'artifact-or-creature' } };
   }

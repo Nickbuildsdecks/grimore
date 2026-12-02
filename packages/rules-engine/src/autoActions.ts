@@ -1432,7 +1432,10 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     // death and `settle` raises it, which also puts a death trigger on the stack *above* the
     // spell that paid for it, so the trigger resolves first (CR 603.3b). Through `sacrifice`, which
     // is the same move and also says that it was one (D570).
-    next = sacrifice(next, [victim.id]);
+    // Or exiled (D1838): "exile a creature you control", chosen as a sacrifice is.
+    next = sacrificeAsked !== undefined && 'exiles' in sacrificeAsked && sacrificeAsked.exiles === true
+      ? relocate(next, victim, 'exile', victim.owner, 'bottom')
+      : sacrifice(next, [victim.id]);
   }
   if (fromCommand) {
     next = withCommanderTaxPaid(next, inst.id);
