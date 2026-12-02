@@ -72309,6 +72309,79 @@ describe('Coat of Arms: each creature its own count of the others sharing a crea
   });
 });
 
+describe('Door of Destinies: creatures of the chosen type get +1/+1 for each charge counter (D1819)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const DOOR = row('Test Door', 'Artifact', 'As Test Door enters, choose a creature type.\nWhenever you cast a spell of the chosen type, put a charge counter on Test Door.\nCreatures you control of the chosen type get +1/+1 for each charge counter on Test Door.');
+  const GOBLIN = row('Test Goblin', 'Creature — Goblin', '', { colors: ['R'], power: '1', toughness: '1' });
+  const ELF = row('Test Elf', 'Creature — Elf', '', { colors: ['G'], power: '1', toughness: '1' });
+  const ROWS = [DOOR, GOBLIN, ELF];
+  const deck = customDeck({ id: 'd1819', name: 'Door', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Mountain', count: 54 }], data: ROWS as never[] });
+  // The Door cast and Goblin chosen as it enters (D641), then given two charge counters.
+  const table = (hand: readonly string[], theirs: readonly string[] = []): GameState => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1819', 1: 'd1819' }, deckSpecs: { d1819: deck.deck }, hands: { 0: ['Test Door', ...hand] },
+      battlefield: { 0: ['Test Goblin', 'Test Elf'], 1: [...theirs] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Door') } as Action));
+    expect(s.pendingDecision?.prompt).toBe('Choose a creature type');
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [], option: 'Goblin' } as Action));
+    const door = find(s, 0, 'battlefield', 'Test Door');
+    return { ...s, instances: { ...s.instances, [door]: { ...s.instances[door]!, counters: { charge: 2 } } } };
+  };
+  const size = (s: GameState, seat: number, name: string) => {
+    const ch = characteristicsOf(s, s.instances[find(s, seat as SeatIndex, 'battlefield', name)]!);
+    return [ch.power, ch.toughness];
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(DOOR as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('two charge counters: my Goblin is 3/3, my Elf and the opponent\'s Goblin are not', () => {
+    const s = table([], ['Test Goblin']);
+    expect(size(s, 0, 'Test Goblin')).toEqual([3, 3]);
+    expect(size(s, 0, 'Test Elf')).toEqual([1, 1]);
+    expect(size(s, 1, 'Test Goblin')).toEqual([1, 1]);
+  });
+
+  it('casting a Goblin adds a counter, and both Goblins grow with it', () => {
+    let s = table(['Test Goblin']);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Goblin') } as Action)), 20);
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Door')]!.counters['charge']).toBe(3);
+    const goblins = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Goblin');
+    expect(goblins.map((id) => characteristicsOf(s, s.instances[id]!).power)).toEqual([4, 4]);
+  });
+});
+
+describe('Darksteel Mutation: an indestructible 0/1 Insect artifact creature and nothing else (D1819)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const MUTATION = row('Test Mutation', 'Enchantment — Aura', 'Enchant creature\nEnchanted creature is an Insect artifact creature with base power and toughness 0/1 and has indestructible, and it loses all other abilities, card types, and creature types.', { colors: ['W'] });
+  const DRAGON = row('Test Dragon', 'Enchantment Creature — Dragon', 'Flying', { colors: ['R'], power: '5', toughness: '5' });
+  const ROWS = [MUTATION, DRAGON];
+  const deck = customDeck({ id: 'd1819m', name: 'Mutation', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Plains', count: 56 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(MUTATION as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Dragon becomes a 0/1 Insect artifact creature with indestructible, no flying, and no longer an enchantment', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1819m', 1: 'd1819m' }, deckSpecs: { d1819m: deck.deck }, hands: { 0: ['Test Mutation'] },
+      battlefield: { 0: [], 1: ['Test Dragon'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const dragon = find(s, 1, 'battlefield', 'Test Dragon');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Mutation'), targets: [{ kind: 'card', id: dragon }] } as Action)), 20);
+    const ch = characteristicsOf(s, s.instances[dragon]!);
+    expect([ch.power, ch.toughness]).toEqual([0, 1]);
+    expect(ch.keywords.has('indestructible')).toBe(true);
+    expect(ch.keywords.has('flying')).toBe(false);
+    expect([hasType(ch.typeLine, 'artifact'), hasType(ch.typeLine, 'creature'), hasType(ch.typeLine, 'enchantment')]).toEqual([true, true, false]);
+    expect(ch.typeLine.subtypes).toEqual(['Insect']);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

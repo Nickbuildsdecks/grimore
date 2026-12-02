@@ -19782,6 +19782,26 @@ function attachmentBonus(
     };
   }
   /*
+    Darksteel Mutation (D1819): "Enchanted creature is an Insect artifact creature with base power and
+    toughness 0/1 and has indestructible, and it loses all other abilities, card types, and creature
+    types." D856's remaking, with "artifact" added and its other card types removed. The keyword is
+    granted by the same effect as the loss, so it is the ability that stays.
+  */
+  const mutated = /^is an? ((?:[A-Z][A-Za-z'-]* )*[A-Z][A-Za-z'-]*) artifact creature with base power and toughness (\d+)\/(\d+) and has ([a-z ,]+?), and it loses all other abilities, card types, and creature types$/.exec(tail);
+  if (mutated !== null && mutated[1]!.split(' ').every((word) => isCreatureType(word))) {
+    const kept = grantedKeywordList(mutated[4]!);
+    if (kept !== null && kept.length > 0) {
+      return {
+        bonus: {
+          losesAllAbilities: true, setCreatureTypes: mutated[1]!.split(' '),
+          removeTypes: ['Enchantment', 'Land', 'Planeswalker', 'Battle'], addTypes: ['Artifact', 'Creature'],
+          keywords: kept, setPower: Number(mutated[2]), setToughness: Number(mutated[3]),
+        },
+        harmful: true,
+      };
+    }
+  }
+  /*
     "Enchanted land is an Island" (D1246, Spreading Seas, Evil Presence, Sea's Claim): its land types
     replaced and its rules-text abilities gone (CR 305.7); it taps for the new type's colour.
   */
@@ -44412,11 +44432,16 @@ function staticCountedSizeFromLine(line: string, name: string): Partial<CardScri
       +1/+0 for each artifact token you control" (Thorin). The count is the source's
       (`staticCount` is handed the static's source and controller), the same for every creature.
     */
-    const team = /^(?:([Oo]ther) )?(?:([Cc]reature tokens)|([Cc]reatures)|([A-Z][A-Za-z'-]*) creatures|([A-Z][A-Za-z'-]*s)) you control get ([+-](?:X|\d+))\/([+-](?:X|\d+))$/.exec(body);
+    // And "of the chosen type" (D1819, Door of Destinies): the creature type chosen as it entered.
+    const team = /^(?:([Oo]ther) )?(?:([Cc]reature tokens)|([Cc]reatures)|([A-Z][A-Za-z'-]*) creatures|([A-Z][A-Za-z'-]*s)) you control( of the chosen type)? get ([+-](?:X|\d+))\/([+-](?:X|\d+))$/.exec(body);
     if (team === null) return null;
     const other = team[1] !== undefined;
+    const chosenType = team[6] !== undefined;
+    if (chosenType && team[3] === undefined) return null;
+    team.splice(6, 1);
     let scope: NonNullable<CardScript['statics']>[number]['scope'];
-    if (team[3] !== undefined) scope = other ? 'other-controller-creatures' : 'controller-creatures';
+    if (chosenType) scope = other ? { subtype: CHOSEN_TYPE, other: true } : { subtype: CHOSEN_TYPE };
+    else if (team[3] !== undefined) scope = other ? 'other-controller-creatures' : 'controller-creatures';
     else if (team[2] !== undefined) { if (other) return null; scope = 'controller-tokens'; }
     else {
       const subtype = team[4] ?? subtypeFromTribalPhrase(team[5]!, 'plural');
