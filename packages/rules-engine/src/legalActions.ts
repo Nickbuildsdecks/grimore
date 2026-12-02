@@ -3952,8 +3952,19 @@ function activatablePlays(state: GameState, seat: SeatIndex, sources: ManaSource
       }
 
       const specs = ability.targets ?? [];
-      const { ok, candidates } = playableTargets(state, specs, seat, id, false);
+      const { ok, candidates: aimable } = playableTargets(state, specs, seat, id, false);
       if (!ok) continue;
+      /*
+        An equip whose price depends on the creature it targets (D1816): Helitrooper's "Equip
+        abilities you activate that target this creature cost {2} less". `manaNow` is asked with no
+        target, so it counts that reduction for every creature; each creature is offered only if the
+        equip aimed at it is affordable, as the payment will ask (sweep 148001, seed 148060).
+      */
+      const candidates = /^Equip\b/.test(ability.description) && manaNow && specs.length > 0 && ability.cost.waterbend !== true
+        ? aimable.map((list, k) => k !== 0 ? list : list.filter((t) => t.kind !== 'card'
+          || canAfford(poolOf(state, seat), parseManaCost(abilityManaText(state, seat, ability, id, t.id) ?? ''), paySources, 0, phyrexianLife(state, seat))))
+        : aimable;
+      if (candidates !== aimable && specs[0]!.optional !== true && candidates[0]!.length === 0) continue;
 
       out.push({
         kind: 'activate', card: id, name: ch.name,

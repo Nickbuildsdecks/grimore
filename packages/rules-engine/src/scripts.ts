@@ -34789,7 +34789,8 @@ function readEffectCore(
     target creature [you control]", "on this creature". To double them is to put that many more
     (CR 122.7), so it goes through `addCounters` and anything that changes how many are put.
   */
-  const doubledCounters = new RegExp(`^double the number of \\+1/\\+1 counters on (each creature you control|target creature(?: you control)?|this creature|${selfRef(name)})$`, 'i').exec(clause.trim());
+  // And "on enchanted creature" (D1817, Hydra's Growth): the creature the Aura is on as it resolves.
+  const doubledCounters = new RegExp(`^double the number of \\+1/\\+1 counters on (each creature you control|target creature(?: you control)?|enchanted creature|this creature|${selfRef(name)})$`, 'i').exec(clause.trim());
   if (doubledCounters !== null) {
     const which = doubledCounters[1]!.toLowerCase();
     const more = (state: GameState, id: string): GameState => {
@@ -34798,6 +34799,9 @@ function readEffectCore(
     };
     if (which === 'each creature you control') {
       return { effect: (c) => creaturesControlledBy(c.state, c.controller).reduce(more, c.state) };
+    }
+    if (which === 'enchanted creature') {
+      return { effect: (c) => { const host = c.state.instances[c.source]?.attachedTo; return host === undefined || host === null ? c.state : more(c.state, host); } };
     }
     if (which.startsWith('target ')) {
       const spec = targetSpecFrom(which, true);
@@ -50266,7 +50270,17 @@ function addendumPairFor(
   const printed = body.slice(at + ADDENDUM.length).trim();
   if (!/[.]$/.test(baseText)) return null;
   const instead = /^instead,?\s+/i.test(printed) || /\s+instead\.?$/i.test(printed);
-  const tail = printed.replace(/^instead,?\s+/i, '').replace(/\s+instead(\.?)$/i, '$1');
+  /*
+    Unbreakable Formation (D1817): "Creatures you control gain indestructible until end of turn. …
+    put a +1/+1 counter on each of those creatures and they gain vigilance until end of turn."
+    "Those creatures" are the group the base sentence named, spelt out again, as Felidar Retreat's
+    are (D1814). Only after that base sentence.
+  */
+  const grouped = /^Creatures you control gain [^.]+ until end of turn\.$/i.test(baseText)
+    ? printed.replace(/^(put an? [+\-\w/]+ counters? on) each of those creatures and they gain ([^.]+?) until end of turn/i,
+      '$1 each creature you control. Creatures you control gain $2 until end of turn')
+    : printed;
+  const tail = grouped.replace(/^instead,?\s+/i, '').replace(/\s+instead(\.?)$/i, '$1');
   if (tail === '' || /\binstead\b/i.test(tail)) return null;
   const sentence = (text: string): string => `${text[0]!.toUpperCase()}${text.slice(1)}${/[.]$/.test(text) ? '' : '.'}`;
   const base = spellScriptFor([baseText], name);

@@ -56582,6 +56582,28 @@ describe('equip costs changed: Puresteel Paladin, Fervent Champion, Bladehold Wa
     expect(untappedPlains(s)).toBe(0);
   });
 
+  it('A target-bound reduction: the equip is offered onto the Mauler alone, which is all one land pays for (D1816)', () => {
+    // Sweep 148001, seed 148060: the offer counted Helitrooper's {2} off for every creature, and the
+    // bot aimed the equip at another one that the payment then could not afford.
+    const s0 = board(['Plains', 'Test Mauler', 'Test Bear', 'Test Sword']);
+    const play = legalActions(s0, 0 as SeatIndex).plays
+      .find((p) => p.kind === 'activate' && p.card === find(s0, 0, 'battlefield', 'Test Sword'));
+    expect(play).toBeDefined();
+    const aimed = (play as { candidates: readonly (readonly Target[])[] }).candidates[0]!
+      .map((t) => (t.kind === 'card' ? nameOf(s0, t.id) : t.kind));
+    expect(aimed).toEqual(['Test Mauler']);
+    // With the full {3} to spend, the Bear is offered too.
+    const rich = board(['Plains', 'Plains', 'Plains', 'Test Mauler', 'Test Bear', 'Test Sword']);
+    const wide = legalActions(rich, 0 as SeatIndex).plays
+      .find((p) => p.kind === 'activate' && p.card === find(rich, 0, 'battlefield', 'Test Sword'));
+    const names = (wide as { candidates: readonly (readonly Target[])[] }).candidates[0]!
+      .map((t) => (t.kind === 'card' ? nameOf(rich, t.id) : t.kind));
+    expect(names).toEqual(expect.arrayContaining(['Test Mauler', 'Test Bear']));
+    // And with no Mauler, one land offers no equip at all.
+    const bare = board(['Plains', 'Test Bear', 'Test Sword']);
+    expect(offered(bare, 'Test Sword')).toBe(false);
+  });
+
   it('"Of other Equipment": the Whip makes the Sword cheaper, not itself', () => {
     const s0 = board(['Plains', 'Plains', 'Test Whip', 'Test Sword', 'Test Bear']);
     const s = drain(passBoth(apply(s0, equip(s0, 'Test Sword', 'Test Bear'))), 20);
@@ -72157,6 +72179,61 @@ describe('"All Zombies gain …", Rooftop Storm, Exhume (D1815)', () => {
     expect(s.instances[mine]!.zoneSeat).toBe(0);
     expect(s.instances[theirs]!.zone).toBe('battlefield');
     expect(s.instances[theirs]!.zoneSeat).toBe(1);
+  });
+});
+
+describe("Hydra's Growth doubles the enchanted creature's counters; Unbreakable Formation's addendum (D1817)", () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const GROWTH = row('Test Growth', 'Enchantment — Aura', 'Enchant creature\nWhen Test Growth enters, put a +1/+1 counter on enchanted creature.\nAt the beginning of your upkeep, double the number of +1/+1 counters on enchanted creature.', { colors: ['G'] });
+  const FORMATION = row('Test Formation', 'Instant', 'Creatures you control gain indestructible until end of turn.\nAddendum — If you cast this spell during your main phase, put a +1/+1 counter on each of those creatures and they gain vigilance until end of turn.', { colors: ['W'] });
+  const ROWS = [GROWTH, FORMATION];
+  const deck = customDeck({ id: 'd1817', name: 'Growth', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Hill Giant', count: 4 }, { name: 'Grizzly Bears', count: 4 }, { name: 'Forest', count: 48 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it("the upkeep trigger doubles the enchanted creature's counters, and leaves another creature's alone", () => {
+    let s = arena({
+      decks: { 0: 'd1817', 1: 'd1817' }, deckSpecs: { d1817: deck.deck },
+      battlefield: { 0: ['Hill Giant', 'Grizzly Bears'], 1: [] }, hands: { 0: ['Test Growth'] }, turn: 3, firstSeat: 1,
+    });
+    const giant = find(s, 0, 'battlefield', 'Hill Giant');
+    const bear = find(s, 0, 'battlefield', 'Grizzly Bears');
+    // Put from hand onto the battlefield already attached, as an Aura that resolved would be.
+    const growth = find(s, 0, 'hand', 'Test Growth');
+    s = { ...s,
+      zones: { ...s.zones, ['0:hand']: ids(s, 0, 'hand').filter((id) => id !== growth), ['0:battlefield']: [...ids(s, 0, 'battlefield'), growth] },
+      instances: {
+      ...s.instances,
+      [growth]: { ...s.instances[growth]!, zone: 'battlefield', zoneSeat: 0, attachedTo: giant },
+      [giant]: { ...s.instances[giant]!, counters: { '+1/+1': 3 } },
+      [bear]: { ...s.instances[bear]!, counters: { '+1/+1': 1 } },
+    } };
+    s = advanceTo(nextTurn(s), 'upkeep');
+    s = drain(passBoth(s), 20);
+    expect(s.instances[giant]!.counters['+1/+1']).toBe(6);
+    expect(s.instances[bear]!.counters['+1/+1']).toBe(1);
+  });
+
+  it('the Formation in the main phase: a counter and vigilance on each of its creatures; in combat, indestructible only', () => {
+    for (const [step, more] of [['precombat-main', true], ['begin-combat', false]] as const) {
+      let s = advanceTo(arena({
+        decks: { 0: 'd1817', 1: 'd1817' }, deckSpecs: { d1817: deck.deck }, hands: { 0: ['Test Formation'] },
+        battlefield: { 0: ['Hill Giant', 'Grizzly Bears'], 1: ['Grizzly Bears'] }, turn: 3, firstSeat: 0,
+      }), step);
+      s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Formation') } as Action)), 20);
+      for (const name of ['Hill Giant', 'Grizzly Bears']) {
+        const id = find(s, 0, 'battlefield', name);
+        const ch = characteristicsOf(s, s.instances[id]!);
+        expect([ch.keywords.has('indestructible'), s.instances[id]!.counters['+1/+1'] ?? 0, ch.keywords.has('vigilance')], `${step} ${name}`)
+          .toEqual([true, more ? 1 : 0, more]);
+      }
+      // The opponent's creature has none of it.
+      const theirs = find(s, 1, 'battlefield', 'Grizzly Bears');
+      expect([characteristicsOf(s, s.instances[theirs]!).keywords.has('indestructible'), s.instances[theirs]!.counters['+1/+1'] ?? 0], step).toEqual([false, 0]);
+    }
   });
 });
 
