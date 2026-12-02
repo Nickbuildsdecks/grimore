@@ -83170,3 +83170,32 @@ Compared before and after on the 136 cards that print "have hexproof", "have shr
 - every creature covered in place of the Humans (1 test).
 
 Coverage: 20,073 of 31,902 cards (+2 over D1819's 20,071), 44,354 of 59,874 lines (+2).
+
+## D1821 — "Return a creature card at random from your graveyard to your hand"
+
+Haunted Fengraf, from the seventh staples list. With it come Ghoulraiser, Charmbreaker Devils, Exalted
+Flamer of Tzeentch, Surreal Memoir, Viconia, Drow Apostate and Woodland Sleuth.
+- **"Return a [kind] card at random from your graveyard to your hand."**
+  - One card of the kind is picked by the game's seeded roll (`returnAtRandomToHand`), the same roll
+    `discardAtRandom` uses, and put into its owner's hand.
+  - The kind is D613's `graveyardKind`. It can be nothing ("a card"), card types joined by "or"
+    ("an instant or sorcery card"), or one creature type ("a Zombie card").
+  - With no such card, nothing happens.
+- Not read: Fossil Find's "then reorder your graveyard as you choose", Nephalia's mill before it, and
+  the exile-at-random cards (Arcane Bombardment, Radiant Scrollwielder, Tersa Lightshatter).
+
+Compared before and after on the 21 cards that print "at random from your graveyard": 7 gained,
+none lost.
+
+**Tests.** 4 engine tests:
+- The Fengraf and an "instant card" sorcery read whole.
+- With a land, an instant and one creature card in the graveyard, the creature card comes back. The
+  instant and the land stay.
+- Of two creature cards, exactly one comes back.
+- "An instant card": the instant comes back, not the creature.
+
+**Faults injected by hand,** caught and restored:
+- the kind ignored (2 tests);
+- every matching card returned (1 test).
+
+Coverage: 20,080 of 31,902 cards (+7 over D1820's 20,073), 44,361 of 59,874 lines (+7).
