@@ -15,7 +15,7 @@
  */
 import type { CardScript } from './scriptTypes.js';
 import {
-  allAbilitiesLost, characteristicsOf, hasSubtype, THE_RING, countersAfterReplacement, countersByPlayer, countersPrevented, playerCountersPrevented, effectReaches, type CreatureKindWord, hasType, parseTypeLine, playerProtected, printedColors, protectedFrom, tokenMultiplier, treasureBonus, registerCounterMarkers, type ContinuousEffect,
+  allAbilitiesLost, characteristicsOf, hasSubtype, THE_RING, countersAfterReplacement, countersByPlayer, countersPrevented, playerCountersPrevented, effectReaches, type CreatureKindWord, hasType, parseTypeLine, playerProtected, printedColors, protectedFrom, tokenMultiplier, treasureBonus, registerCounterMarkers, creatureTokensBecomeAngels, type ContinuousEffect,
   type BlockerClause, type EffectDuration, type Keyword,
 } from './characteristics.js';
 import { defKeyFor, facesOf, zoneKey, type CardDef, type CardInstance } from './cards.js';
@@ -3644,10 +3644,19 @@ export function earthbend(state: GameState, land: string, controller: SeatIndex,
  * permanents. Diffing the battlefield before and after would be the alternative, and it would be
  * wrong the first time a token's arrival makes another one.
  */
+/** The token Divine Visitation makes instead (D1860). */
+const ANGEL_TOKEN: CardDef = {
+  name: 'Angel', typeLine: 'Token Creature — Angel', manaCost: '', cmc: 0,
+  power: '4', toughness: '4', oracleText: 'Flying, vigilance', colors: ['W'],
+};
+
 export function addTokens(
   state: GameState, seat: SeatIndex, card: CardDef, count = 1, keyOverride?: string,
 ): { readonly state: GameState; readonly created: readonly string[] } {
-  const def = normaliseDef(card);
+  // Divine Visitation (D1860): a creature token is a 4/4 white Angel with flying and vigilance instead.
+  const angel = hasType(parseTypeLine(card.typeLine), 'creature') && creatureTokensBecomeAngels(state, seat);
+  const def = normaliseDef(angel ? ANGEL_TOKEN : card);
+  if (angel) keyOverride = undefined;
   /*
     Two tokens can share a name and differ (D810): Wurmcoil Engine makes a "Phyrexian Wurm" with
     deathtouch and a "Phyrexian Wurm" with lifelink. Keyed by name alone the second arrived as the

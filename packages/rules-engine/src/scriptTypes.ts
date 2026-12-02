@@ -3254,11 +3254,12 @@ export interface SpendRestriction {
  * when the ability has a count. A count below zero makes nothing (CR 107.1b).
  */
 export function producedBy(
-  state: GameState, ability: Pick<AbilityDef, 'produces' | 'producesTimes' | 'producesPerX' | 'producesPerSacrificed' | 'producesPerSacrificedPlus'>, source: string, controller: SeatIndex,
+  state: GameState, ability: Pick<AbilityDef, 'produces' | 'producesTimes' | 'producesPerX' | 'producesPerSacrificed' | 'producesPerSacrificedPlus' | 'producesFromBoard'>, source: string, controller: SeatIndex,
   x = 0,
   sacrificed?: { readonly power: number; readonly manaValue: number },
 ): readonly ManaType[] {
-  const once = ability.produces ?? [];
+  // The colours on the board as it is made (D1860), where the ability has them.
+  const once = ability.producesFromBoard?.(state, source, controller) ?? ability.produces ?? [];
   // As much as the permanent the cost sacrificed was worth (D1342): Priest of Yawgmoth.
   if (ability.producesPerSacrificed !== undefined) {
     const n = sacrificed === undefined ? 0
@@ -3305,6 +3306,14 @@ export interface AbilityDef {
    * counter on ~". Absent is once. `producedBy` is the one reader, so every caller sees the same count.
    */
   readonly producesTimes?: (state: GameState, source: string, controller: SeatIndex) => number;
+  /**
+   * **Which** of `produces` is made, read off the board as the ability resolves (D1860): Bloom
+   * Tender's and Faeburrow Elder's "For each color among permanents you control, add one mana of that
+   * color" makes one of each colour there is, all from one tap, and nothing with none. `produces`
+   * holds every colour it could make, for whatever asks what an ability can make; `producedBy` reads
+   * this, so every caller sees the same mana.
+   */
+  readonly producesFromBoard?: (state: GameState, source: string, controller: SeatIndex) => readonly ManaType[];
   /**
    * With `AbilityCost.removeXCounters` (D1307): `produces` is made once for each counter removed, and
    * this many times more. Dwarven Hold's "Add {R} for each storage counter removed this way" is 0;

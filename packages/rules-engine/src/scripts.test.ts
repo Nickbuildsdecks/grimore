@@ -74123,6 +74123,78 @@ describe('"each player draws / creates … for each … they control": each play
   });
 });
 
+describe('Bloom Tender: "For each color among permanents you control, add one mana of that color" (D1860)', () => {
+  const C = (name: string, type: string, colors: string[], text = '', extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors, layout: 'normal', ...extra });
+  const TENDER = C('Test Tender', 'Creature — Elf Druid', ['G'], '{T}: For each color among permanents you control, add one mana of that color.', { power: '1', toughness: '1' });
+  const AZORIUS = C('Test Azorius', 'Creature — Human', ['W', 'U'], '', { power: '2', toughness: '2' });
+  const RELIC = C('Test Relic', 'Artifact', []);
+  const ROGUE = C('Test Rogue', 'Creature — Human', ['B'], '', { power: '2', toughness: '2' });
+  const TRIPLE = C('Test Triple', 'Sorcery', ['W', 'U', 'G'], 'You gain 3 life.', { mana_cost: '{W}{U}{G}', cmc: 3 });
+  const ROWS = [TENDER, AZORIUS, RELIC, ROGUE, TRIPLE];
+  const deck = customDeck({ id: 'd1860', name: 'Tender', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  /** Seat 0 taps the Tender with `mine` beside it, and seat 1 has a black creature: the mana made. */
+  const tap = (mine: string[]) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1860', 1: 'd1860' }, deckSpecs: { d1860: deck.deck }, battlefield: { 0: ['Test Tender', ...mine], 1: ['Test Rogue'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    s = apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Tender'), abilityIndex: 0 } as Action);
+    const pool = poolOf(s, 0);
+    return (['W', 'U', 'B', 'R', 'G', 'C'] as const).map((t) => pool[t] ?? 0);
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(TENDER as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('alone, its own green; nothing for the opponent\'s black creature', () => {
+    expect(tap([])).toEqual([0, 0, 0, 0, 1, 0]);
+  });
+
+  it('beside a white-blue creature and a colorless artifact: one each of white, blue and green, from one tap', () => {
+    expect(tap(['Test Azorius', 'Test Relic'])).toEqual([1, 1, 0, 0, 1, 0]);
+  });
+
+  it('the payer taps it for a {W}{U}{G} spell with no land out, and the spell resolves', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1860', 1: 'd1860' }, deckSpecs: { d1860: deck.deck }, hands: { 0: ['Test Triple'] }, battlefield: { 0: ['Test Tender', 'Test Azorius'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const before = life(s, 0);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Triple') } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    expect(life(s, 0)).toBe(before + 3);
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Tender')]!.tapped).toBe(true);
+  });
+});
+
+describe('Divine Visitation: creature tokens are 4/4 Angels with flying and vigilance instead (D1861)', () => {
+  const R = (name: string, type: string, text: string) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal' });
+  const VISITATION = R('Test Visitation', 'Enchantment', 'If one or more creature tokens would be created under your control, that many 4/4 white Angel creature tokens with flying and vigilance are created instead.');
+  const MUSTER = R('Test Muster', 'Sorcery', 'Create two 1/1 white Soldier creature tokens. Create a Treasure token.');
+  const ROWS = [VISITATION, MUSTER];
+  const deck = customDeck({ id: 'd1861', name: 'Visitation', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 54 }], data: ROWS as never[] });
+  const muster = (seat: 0 | 1, visitationAt: 0 | 1 | null) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1861', 1: 'd1861' }, deckSpecs: { d1861: deck.deck }, hands: { [seat]: ['Test Muster'] },
+      battlefield: visitationAt === null ? {} : { [visitationAt]: ['Test Visitation'] }, turn: 3, firstSeat: seat,
+    } as never), 'precombat-main');
+    s = apply(s, { type: 'auto:cast', by: seat, card: find(s, seat, 'hand', 'Test Muster') } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    return ids(s, seat, 'battlefield').filter((id) => s.instances[id]!.isToken === true).map((id) => {
+      const ch = characteristicsOf(s, s.instances[id]!);
+      return `${ch.name} ${ch.isCreature ? `${ch.power}/${ch.toughness}` : ''}${ch.keywords.has('flying') ? ' flying' : ''}${ch.keywords.has('vigilance') ? ' vigilance' : ''}`.trim();
+    }).sort();
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(VISITATION as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('its controller\'s two Soldiers are two Angels; the Treasure is a Treasure', () => {
+    expect(muster(0, 0)).toEqual(['Angel 4/4 flying vigilance', 'Angel 4/4 flying vigilance', 'Treasure']);
+  });
+
+  it('another player\'s Soldiers stay Soldiers', () => {
+    expect(muster(1, 0)).toEqual(['Soldier 1/1', 'Soldier 1/1', 'Treasure']);
+    expect(muster(0, null)).toEqual(['Soldier 1/1', 'Soldier 1/1', 'Treasure']);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

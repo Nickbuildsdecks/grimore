@@ -44231,6 +44231,30 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
       };
     }
   }
+  /*
+    "For each color among permanents you control, add one mana of that color" (D1860, Bloom Tender,
+    Faeburrow Elder): one of each colour among the scope as the ability resolves, from one
+    activation (`AbilityDef.producesFromBoard`). Colorless is not a colour (CR 105.2c), so a board
+    of artifacts makes nothing. A permanent of two colours gives both.
+  */
+  const eachAmong = /^for each colou?r among (.+), add one mana of that colou?r$/i.exec(manaClause);
+  if (eachAmong !== null && only.spendOnly === undefined) {
+    const scope = massScope(eachAmong[1]!);
+    if (scope === null) return null;
+    return {
+      abilities: [{
+        ...timing, cost, description: text, produces: [...COLOURS],
+        producesFromBoard: (state, source, controller) => {
+          const seen = new Set(scope({ state, source, controller, targets: [], x: 0, decisions: [], kicked: false })
+            .flatMap((id) => {
+              const inst = state.instances[id];
+              return inst === undefined ? [] : [...characteristicsOf(state, inst).colors];
+            }));
+          return COLOURS.filter((colour) => seen.has(colour));
+        },
+      }],
+    };
+  }
   const adding = /^add ((?:\{[WUBRGC]\}\s*)+)$/i.exec(manaClause);
   if (adding !== null) {
     const produces = (adding[1]!.match(/\{([WUBRGC])\}/g) ?? [])

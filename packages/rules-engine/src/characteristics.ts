@@ -522,6 +522,12 @@ type PrintedPart =
   /** "… instead create those tokens plus an additional Treasure token" (D866, Xorn). */
   | { readonly kind: 'treasure-plus' }
   /**
+   * "If one or more creature tokens would be created under your control, that many 4/4 white Angel
+   * creature tokens with flying and vigilance are created instead." (D1860, Divine Visitation),
+   * read by `creatureTokensBecomeAngels`.
+   */
+  | { readonly kind: 'creature-tokens-angels' }
+  /**
    * "If one or more +1/+1 counters would be put on a creature you control, that many plus one … are
    * put on it instead" (Hardened Scales), "… twice that many …" (Corpsejack Menace), and Doubling
    * Season's "If an effect would put one or more counters on a permanent you control, it puts twice
@@ -809,6 +815,7 @@ function printedParts(
     if (TOKEN_DOUBLER.test(line)) { found.push({ kind: 'token-doubler' }); continue; }
     if (TOKEN_DOUBLER_ALL.test(line)) { found.push({ kind: 'token-doubler', everyone: true }); continue; }
     if (TREASURE_PLUS.test(line)) { found.push({ kind: 'treasure-plus' }); continue; }
+    if (ANGELS_INSTEAD.test(line)) { found.push({ kind: 'creature-tokens-angels' }); continue; }
     const replaced = counterReplacementLine(line, name);
     if (replaced !== null) { found.push(replaced); continue; }
     const prevented = counterPreventionLine(line, name);
@@ -863,6 +870,21 @@ const TOKEN_DOUBLER = /^If (?:an effect would create one or more tokens under yo
 /** Primal Vigor's (D888): "If one or more tokens would be created, twice that many …" — anybody's tokens. */
 const TOKEN_DOUBLER_ALL = /^If one or more tokens would be created, twice that many of those tokens are created instead\.?$/i;
 const TREASURE_PLUS = /^If you would create one or more Treasure tokens, instead create those tokens plus an additional Treasure token\.?$/i;
+const ANGELS_INSTEAD = /^If one or more creature tokens would be created under your control, that many 4\/4 white Angel creature tokens with flying and vigilance are created instead\.?$/i;
+
+/**
+ * Whether a creature token this seat would create is a 4/4 white Angel with flying and vigilance
+ * instead (D1860, Divine Visitation, CR 614.1a): a permanent of this seat's, face up and with its
+ * abilities, prints the replacement. The count is unchanged, so a doubler doubles Angels.
+ */
+export function creatureTokensBecomeAngels(state: GameState, seat: SeatIndex): boolean {
+  return (state.zones?.[zoneKey(seat, 'battlefield')] ?? []).some((id) => {
+    const inst = state.instances[id];
+    if (inst === undefined || isFaceDownPermanent(inst) || allAbilitiesLost(state, inst)) return false;
+    const def = state.cardDefs[inst.defKey];
+    return printedParts(def?.oracleText, def?.name).some((part) => part.kind === 'creature-tokens-angels');
+  });
+}
 
 /**
  * How many extra Treasures this seat's Xorns add to a creation of Treasures (D866, CR 614.1a): one
