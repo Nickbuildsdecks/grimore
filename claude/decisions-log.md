@@ -84351,3 +84351,51 @@ Compared before and after:
   none lost.
 
 Coverage: 20,203 of 31,902 cards (+4 over D1859's 20,199), 44,594 of 59,874 lines (+4).
+
+## D1862 — Unexpectedly Absent: "… into its owner's library just beneath the top X cards of that library"
+
+From the tenth staples list.
+- X + 1 from the top, X as the spell was cast: beside D1490's "second / third from the top", by the
+  same `putIntoLibraryFromTop`. With X of 0 it goes on top. A library with fewer cards than that
+  takes it at the bottom.
+
+**Tests.** 2 engine tests:
+- It reads whole.
+- With X of 2 the opponent's Bear is third from the top. With X of 0 it is on top.
+
+**Faults injected by hand,** caught and restored:
+- X from the top rather than beneath X (1 test);
+- always on top (1 test).
+
+## D1863 — Mangara: "Whenever an opponent attacks with creatures, if two or more of those creatures are attacking you and/or planeswalkers you control"
+
+From the tenth staples list.
+- The attack declaration now carries whom each attacker was aimed at (`attackerDefenders`: the
+  player, or a planeswalker's controller).
+- A watched declaration can ask for at least N of them at the watcher's own seat
+  (`atLeastAtYou`): the player only for "attacks you with two or more creatures", and the player
+  and its planeswalkers for Mangara's longer sentence.
+- And "Whenever an opponent attacks with one or more creatures / with creatures": any declaration
+  of an opponent's.
+- Not read: "Whenever an opponent attacks another one of your opponents", and the monarch's "while
+  you're the monarch".
+
+**Tests.** 3 engine tests, at three players:
+- Both read whole.
+- Mangara: two Bears at its controller draw a card. One at it and one at the third player draw
+  nothing.
+- "Attacks you with two or more creatures": the same count, for 3 life.
+
+**Faults injected by hand:**
+- caught and restored:
+  - the count ignored (2 tests);
+  - every attacker counted, wherever aimed (2 tests).
+- Not caught, and behaving the same: the opponent's declaration read as anyone's. A player cannot
+  attack themselves, so attackers at the watcher's seat are always an opponent's.
+
+Compared before and after:
+- On the 3,822 cards that print "library": 1 gained (Unexpectedly Absent), none lost.
+- On the 13 that print "Whenever an opponent attacks": 2 gained (Mangara, the Diplomat; Everett K.
+  Ross, Hapless Attaché), none lost.
+
+Coverage: 20,206 of 31,902 cards (+3 over D1861's 20,203), 44,597 of 59,874 lines (+3).
