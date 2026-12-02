@@ -65636,3 +65636,38 @@ least one creature type": 5 gained, none lost.
 - the creature counting itself (2 tests).
 
 Coverage: 20,069 of 31,902 cards (+5 over D1817's 20,064), 44,350 of 59,874 lines (+5).
+
+## D1819 — Door of Destinies, Darksteel Mutation
+
+Two more from the seventh staples list.
+- **"Creatures you control of the chosen type get +1/+1 for each charge counter on Door of
+  Destinies."**
+  - D1178's counted anthem takes "of the chosen type".
+  - Its scope is the type chosen as the permanent entered (`CHOSEN_TYPE`, D641), filled in when the
+    static is installed, as for any chosen-type anthem.
+  - A permanent that chose nothing pumps nobody.
+- **"Enchanted creature is an Insect artifact creature with base power and toughness 0/1 and has
+  indestructible, and it loses all other abilities, card types, and creature types."**
+  - D856's remaking: the abilities lost, the creature types replaced, the base size set.
+  - "Artifact" is added and the creature's other card types are removed, so an enchantment creature
+    is no longer an enchantment.
+  - Indestructible is granted by the same effect as the loss, so it is the ability that stays.
+
+Compared before and after on the 419 cards that print "of the chosen type get", "for each … counter
+on", "loses all other abilities" or "base power and toughness": 2 gained, none lost.
+
+**Tests.** 5 engine tests:
+- The Door reads whole.
+- With Goblin chosen as it entered and two charge counters, the caster's Goblin is 3/3. Their Elf and
+  the opponent's Goblin are 1/1.
+- Casting a Goblin puts a third counter on the Door, and both Goblins are 4/4.
+- Darksteel Mutation reads whole.
+- On an opponent's 5/5 flying enchantment creature Dragon: a 0/1 Insect artifact creature with
+  indestructible, no flying, and no longer an enchantment.
+
+**Faults injected by hand,** caught and restored:
+- the chosen type ignored (1 test);
+- no indestructible (1 test);
+- the other card types kept (1 test).
+
+Coverage: 20,071 of 31,902 cards (+2 over D1818's 20,069), 44,352 of 59,874 lines (+2).
