@@ -1811,6 +1811,9 @@ function triggerMatches(
         if (want.notTypes !== undefined && want.notTypes.some((t) => types.includes(t))) return false;
       }
       if (want.kind === 'cycles' && want.self === true) return isSubject;
+      // An opponent's spell or ability caused it (D1811); and the card's own discard.
+      if (want.kind === 'discards' && want.opponentCaused === true && (event as { opponentCaused?: true }).opponentCaused !== true) return false;
+      if (want.kind === 'discards' && want.self === true) return isSubject;
       const by = want.by ?? 'you';
       if (by === 'any') return true;
       if (actorSeat === undefined) return false;
@@ -3576,6 +3579,8 @@ function raise(
       nothing else. Wherever the card is by now: madness may have sent the discard to exile.
     */
     const ownCycle = event.kind === 'cycles' && id === subject && inst.zone !== 'battlefield';
+    // And its own discard (D1811), the same way: "When … causes you to discard ~".
+    const ownDiscard = event.kind === 'discards' && event.batch !== true && id === subject && inst.zone !== 'battlefield';
     /*
       And the fourth zone a trigger fires from: the stack, for a spell watching its own cast.
 
@@ -3585,7 +3590,7 @@ function raise(
     */
     const fromStack = event.kind === 'spell-cast' && id === subject && inst.zone === 'stack';
     const fromEmblem = inst.zone === 'command' && inst.emblem === true;
-    if (!fromGraveyard && !fromStack && !lastKnown && !ownCycle && !fromEmblem && inst.zone !== 'battlefield') continue;
+    if (!fromGraveyard && !fromStack && !lastKnown && !ownCycle && !ownDiscard && !fromEmblem && inst.zone !== 'battlefield') continue;
     // From the instance resolved above rather than by id, so a vanished token's own script is
     // still found: `scriptOf` reads `instances`, and a token that ceased to exist is not in it.
     /*
@@ -3622,6 +3627,7 @@ function raise(
       // A card that was cycled answers for its own cycling and for nothing else printed on it
       // (D567): a Drannith Healer in a graveyard does not gain life for the next card cycled.
       if (ownCycle && !(trigger.on.kind === 'cycles' && trigger.on.self === true)) continue;
+      if (ownDiscard && !(trigger.on.kind === 'discards' && trigger.on.self === true)) continue;
       // A graveyard ability does nothing anywhere else (D632); the loop below offers it.
       if (trigger.inGraveyard === true) continue;
       const before = next.stackOrder.length;
@@ -3637,7 +3643,7 @@ function raise(
       }
     }
     // And nothing grants an ability to a card in a graveyard.
-    if (ownCycle) continue;
+    if (ownCycle || ownDiscard) continue;
     /*
       And the granted ones. `grantedTriggersOn` answers "which, in what order, and with layer 6
       applied"; the definition itself is looked up by card name, which is what makes the effect
@@ -5116,6 +5122,8 @@ function settle(state: GameState, before: GameState): GameState {
     // Cards discarded, and the ones among them that were cycled (D567). `thrown` is read here and
     // not below because the list is emptied a few lines down, after madness has asked about it.
     const thrown = next.discarded;
+    // And who caused each (D1810), for "an opponent … causes you to discard" (D1811).
+    const thrownCauses = next.discardCauses ?? {};
     const milledNow = next.milled ?? [];
     const cycledNow = next.cycled ?? [];
     // And the counters put on permanents (D633).
@@ -5441,7 +5449,9 @@ function settle(state: GameState, before: GameState): GameState {
       // And its card types (D820), for "discards a creature card".
       const subjectTypes = parseTypeLine(next.cardDefs[next.instances[id]?.defKey ?? '']?.typeLine ?? '').types
         .map((t) => t.toLowerCase());
-      if (owner !== undefined) next = raise(next, { kind: 'discards', subjectTypes }, owner, id);
+      const cause = thrownCauses[id];
+      const opponentCaused = owner !== undefined && cause !== undefined && cause !== owner;
+      if (owner !== undefined) next = raise(next, { kind: 'discards', subjectTypes, ...(opponentCaused ? { opponentCaused: true as const } : {}) }, owner, id);
     }
     // And one batch per player (D993), for "whenever you discard one or more cards".
     const discardedBy = new Map<SeatIndex, number>();

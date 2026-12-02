@@ -23629,6 +23629,21 @@ const TRIGGER_SHAPES: readonly ({
     prologue: (self) => new RegExp(`^When you cycle (?:${self}|this card), (.+)$`, 'i'),
     on: [{ kind: 'cycles', self: true }],
   },
+  /*
+    "When a spell or ability an opponent controls causes you to discard ~, …" (D1811): Guerrilla
+    Tactics, Metrognome, Quagnoth. The card's own discard, heard from the graveyard (`self`), when an
+    opponent's resolution caused it (`opponentCaused`, from `GameState.discardCauses`). And
+    "Whenever … causes you to discard a card" (Spiritual Focus), of any card. "That player" (the
+    opponent) has no referent here, so a clause that says it is not read.
+  */
+  {
+    prologue: (self) => new RegExp(`^When a spell or ability an opponent controls causes you to discard (?:${self}|this card), ((?:(?!that player).)+)$`, 'i'),
+    on: [{ kind: 'discards', self: true, opponentCaused: true }],
+  },
+  {
+    prologue: () => /^Whenever a spell or ability an opponent controls causes you to discard a card, ((?:(?!that player).)+)$/i,
+    on: [{ kind: 'discards', by: 'you', opponentCaused: true }],
+  },
   {
     prologue: (self) => new RegExp(`^When you cycle ${self} or it dies, (.+)$`, 'i'),
     on: [{ kind: 'cycles', self: true }, { kind: 'dies' }],
@@ -50635,6 +50650,20 @@ export function spellScriptFor(lines: readonly string[], name: string): SpellRea
     if (yardTrigger !== null && Object.keys(yardTrigger).length === 1 && (yardTrigger.triggers ?? []).length > 0
       && yardTrigger.triggers!.every((trigger) => trigger.inGraveyard === true)) {
       built['triggers'] = [...((built['triggers'] ?? []) as readonly unknown[]), ...yardTrigger.triggers!];
+      compiled.push(line);
+      continue;
+    }
+    /*
+      A spell card's trigger on its own cycling or discard (D1811): "When you cycle ~, …", "When a
+      spell or ability an opponent controls causes you to discard ~, …" (Guerrilla Tactics, Gorilla
+      Tactics). Each fires from where the card went, never from the stack (`self`), so the line is kept
+      as a trigger, and only when every trigger it makes is one of those two.
+    */
+    const ownMoveTrigger = /^When (?:you cycle|a spell or ability an opponent controls causes you to discard)\b/i.test(plain(line).trim())
+      ? triggerFromLine(line, name) : null;
+    if (ownMoveTrigger !== null && Object.keys(ownMoveTrigger).length === 1 && (ownMoveTrigger.triggers ?? []).length > 0
+      && ownMoveTrigger.triggers!.every((trigger) => (trigger.on.kind === 'cycles' || trigger.on.kind === 'discards') && trigger.on.self === true)) {
+      built['triggers'] = [...((built['triggers'] ?? []) as readonly unknown[]), ...ownMoveTrigger.triggers!];
       compiled.push(line);
       continue;
     }

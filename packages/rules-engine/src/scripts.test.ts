@@ -71802,6 +71802,66 @@ describe('Obstinate Baloth: discarded by an opponent, onto the battlefield inste
   });
 });
 
+describe('"When a spell or ability an opponent controls causes you to discard ~" (D1811)', () => {
+  const ROWS = [
+    { name: 'Test Gnome', type_line: 'Artifact', oracle_text: 'When a spell or ability an opponent controls causes you to discard Test Gnome, create four 1/1 colorless Gnome artifact creature tokens.', mana_cost: '{4}', cmc: 4, colors: [], layout: 'normal' },
+    { name: 'Test Focus', type_line: 'Enchantment', oracle_text: 'Whenever a spell or ability an opponent controls causes you to discard a card, you gain 2 life.', mana_cost: '{1}{W}', cmc: 2, colors: ['W'], layout: 'normal' },
+    { name: 'Test Rot', type_line: 'Sorcery', oracle_text: 'Target player discards two cards.', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' },
+    { name: 'Test Tactics', type_line: 'Instant', oracle_text: 'Test Tactics deals 2 damage to any target.\nWhen a spell or ability an opponent controls causes you to discard Test Tactics, Test Tactics deals 4 damage to any target.', mana_cost: '{1}{R}', cmc: 2, colors: ['R'], layout: 'normal' },
+  ];
+  const deck = customDeck({ id: 'd1811', name: 'Gnome', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  const rotted = (caster: 0 | 1, hand: string[], battlefield: string[] = []) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1811', 1: 'd1811' }, deckSpecs: { d1811: deck.deck }, battlefield: { 0: battlefield },
+      hands: caster === 1 ? { 0: hand, 1: ['Test Rot'] } : { 0: [...hand, 'Test Rot'] }, turn: 3, firstSeat: caster,
+    } as never), 'precombat-main');
+    const cards: string[] = [];
+    for (const n of hand) cards.push(ids(s, 0, 'hand').find((id) => nameOf(s, id) === n && !cards.includes(id))!);
+    const before = s;
+    s = apply(s, { type: 'auto:cast', by: caster, card: find(s, caster, 'hand', 'Test Rot'), targets: [{ kind: 'player', seat: 0 }] } as Action);
+    for (let i = 0; i < 6 && s.pendingDecision === null; i++) s = passBoth(s);
+    if (s.pendingDecision !== null) s = apply(s, { type: 'auto:decide', by: 0, cards } as Action);
+    s = drain(s, 30);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    return { s, before, cards };
+  };
+  const gnomes = (s: GameState) => ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Gnome').length;
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const row of ROWS.slice(0, 2)) expect(compileCard(row as never), row.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it("an opponent's discard: the card, now in the graveyard, makes its four Gnomes", () => {
+    const { s, cards } = rotted(1, ['Test Gnome', 'Forest']);
+    expect(s.instances[cards[0]!]!.zone).toBe('graveyard');
+    expect(gnomes(s)).toBe(4);
+  });
+
+  it('an instant\'s own-discard trigger: read as a trigger, not as part of its resolution, and it fires', () => {
+    const read = compileCard(ROWS[3] as never);
+    expect(read).toMatchObject({ ok: true, unread: [] });
+    expect(read.ok && read.script?.triggers).toHaveLength(1);
+    let { s, before } = rotted(1, ['Test Tactics', 'Forest']);
+    for (let i = 0; i < 10 && (s.pendingDecision !== null || s.stackOrder.length > 0); i++) {
+      const bot = botAction(s, s.pendingDecision?.seat ?? 0);
+      s = bot === null ? passBoth(s) : drain(apply(s, bot), 30);
+    }
+    expect(life(s, 1)).toBe(life(before, 1) - 4);
+  });
+
+  it('its owner\'s own discard makes none', () => {
+    expect(gnomes(rotted(0, ['Test Gnome', 'Forest']).s)).toBe(0);
+  });
+
+  it('"Whenever … causes you to discard a card": once per card an opponent made you discard, and not for your own', () => {
+    const theirs = rotted(1, ['Forest', 'Forest'], ['Test Focus']);
+    expect(life(theirs.s, 0)).toBe(life(theirs.before, 0) + 4);
+    const mine = rotted(0, ['Forest', 'Forest'], ['Test Focus']);
+    expect(life(mine.s, 0)).toBe(life(mine.before, 0));
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

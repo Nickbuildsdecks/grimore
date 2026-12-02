@@ -1687,6 +1687,16 @@ export type TriggerEvent =
   | {
       readonly kind: 'discards';
       readonly by?: 'you' | 'opponent' | 'any';
+      /**
+       * "When … causes you to discard ~" (D1811): the card's own discard, heard from wherever the
+       * discard put it, as a cycled card hears its own cycling.
+       */
+      readonly self?: true;
+      /**
+       * "When a spell or ability an opponent controls causes you to discard …" (D1811). On an event,
+       * set by the engine from `GameState.discardCauses`; on a trigger, required.
+       */
+      readonly opponentCaused?: true;
       /** Set by the engine (D719): which card was discarded, for "exile that card". */
       readonly subject?: string;
       /**

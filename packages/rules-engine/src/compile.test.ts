@@ -10497,9 +10497,7 @@ describe("a spell's non-resolution lines (D487)", () => {
     // opponent gains life" was the example here); one whose trigger does not read stays unread.
     'Whenever a Vehicle you control attacks, you may pay {R}. If you do, return Flinging Thing from'
       + ' your graveyard to your hand.',
-    'When you cycle Flinging Thing, you may gain 2 life.',
-    'When a spell or ability an opponent controls causes you to discard Flinging Thing, you gain'
-      + ' 2 life.',
+    // Since D1811 a trigger on the card's own cycling or discard reads as a trigger; see below.
     // An activated ability, paid from the graveyard or a discard (6).
     '{2}{R}{R}{R}: Return Flinging Thing from your graveyard to your hand.',
     '{2}, Discard this card: Look at the top two cards of your library.',
@@ -10510,6 +10508,20 @@ describe("a spell's non-resolution lines (D487)", () => {
     // The resolution compiled, and the other line is the one thing left for a human.
     expect(read.compiled).toContain(RESOLUTION);
     expect(read.unread.map((u) => u.line)).toEqual([other]);
+  });
+
+  // Retargeted by D1811: these two were pinned unread above. Each fires from where the card went,
+  // never as the spell resolves, and reads as the trigger it prints.
+  it.each([
+    'When you cycle Flinging Thing, you may gain 2 life.',
+    'When a spell or ability an opponent controls causes you to discard Flinging Thing, you gain 2 life.',
+  ])('reads "%s" as a trigger beside the resolution (D1811)', (other) => {
+    const read = spell(`${RESOLUTION}\n${other}`);
+    expect(read.ok).toBe(true);
+    if (!read.ok) return;
+    expect(read.compiled).toContain(RESOLUTION);
+    expect(read.unread).toEqual([]);
+    expect(read.script?.triggers).toHaveLength(1);
   });
 
   it.each([
@@ -18504,17 +18516,16 @@ describe('discarding and cycling as events, and attacking alone (D567)', () => {
     expect(got.script!.abilities![0]!.cycling).toBeUndefined();
   });
 
-  it.each([
-    // 'a discard narrowed by card type' ("Whenever you discard a creature card") reads since D820; see below.
-    // 'a batched discard' ("Whenever you discard one or more cards") reads since D993: the batch event.
-    ['a discard somebody else caused',
-      'When a spell or ability an opponent controls causes you to discard Drannith Healer, you gain 1 life.'],
-    // Retargeted by D1117: 'a first-cycle-each-turn restriction' reads now, as a once-a-turn cycle trigger.
-    // 'a tribe attacking alone' ("a Samurai or Warrior you control attacks alone") reads since D1003.
-  ])('leaves %s unread', (_what, line) => {
-    const got = card(line);
-    expect(got.script?.triggers ?? []).toEqual([]);
-    expect(got.unread.map((u) => u.line)).toEqual([line]);
+  // 'a discard narrowed by card type' ("Whenever you discard a creature card") reads since D820; see below.
+  // 'a batched discard' ("Whenever you discard one or more cards") reads since D993: the batch event.
+  // Retargeted by D1117: 'a first-cycle-each-turn restriction' reads now, as a once-a-turn cycle trigger.
+  // 'a tribe attacking alone' ("a Samurai or Warrior you control attacks alone") reads since D1003.
+  // Retargeted by D1811: 'a discard somebody else caused' was pinned unread here; it reads now, as the
+  // card's own discard, required to be an opponent's doing (`GameState.discardCauses`, D1810).
+  it('reads a discard somebody else caused (D1811)', () => {
+    const got = card('When a spell or ability an opponent controls causes you to discard Drannith Healer, you gain 1 life.');
+    expect(got.unread).toEqual([]);
+    expect(got.script?.triggers?.[0]?.on).toEqual({ kind: 'discards', self: true, opponentCaused: true });
   });
 
   // Retargeted by D820: a discard narrowed by card type is the `cardTypes` filter.
