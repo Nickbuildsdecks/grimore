@@ -57,7 +57,7 @@ import { BESTOW_TARGET, checkDivision, hasAnyLegalTargets, legalTargets, targetS
 import { markPactsBroken, pactLine, pactsBrokenBy } from './pacts.js';
 import {
   abilityManaText, abilityProhibition, turnUpCostOf, attackTaxFor, attackTaxCostFor, tapManaAnyExtras, tapManaEchoes, tapManaExtras, tapManaMultiplier, bouncePlan, castProhibition, escapeOf, flashGranted, costChangeFor, crewPlan, delvePlan, harmonizePlan, graveyardCostPlan, controlsACommander, castsFreeFromHand, altCostFor, spectacleRefusal, usesLeftThisTurn, pitchOptions, altCostOpen, landCostPlan, flashbackCostOf, hasRetrace, abilityLifeCost, entrySacrificeFits, entrySacrificeSets, graveyardFodder, landDropsFor, landsFromGraveyardFor, landsFromTopFor, spellsFromTopFor, legalActions, manaSources, tapCostPlan, tapToPayPlan,
-  aftermathHalf, altTapPlan, canBehold, withCostChange, yardPermission, yardSlotFor, type TapToPayRule,
+  aftermathHalf, altSacrificePlan, altTapPlan, canBehold, withCostChange, yardPermission, yardSlotFor, type TapToPayRule,
 } from './legalActions.js';
 import {
   EMPTY_COMBAT, MAIN_STEPS, targetKey, type CombatAttack, type SacrificedStats, type StackObject, type Target,
@@ -1338,6 +1338,12 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     const tapped = altTapPlan(next, action.by);
     if (tapped === null) throw new EngineError('RULE_NOT_APPLICABLE', 'you control no untapped creature to tap');
     next = withInstance(next, tapped, { tapped: true });
+  }
+  // And a creature sacrificed for it (D1829): Dark Triumph's "sacrifice a creature".
+  if (altCast && script?.altCost?.sacrificesCreature === true) {
+    const victim = altSacrificePlan(next, action.by);
+    if (victim === null) throw new EngineError('RULE_NOT_APPLICABLE', 'you control no creature to sacrifice');
+    next = sacrifice(next, [victim]);
   }
   if (pitchedForCost !== null) {
     const card = requireInstance(next, pitchedForCost);

@@ -47321,12 +47321,13 @@ function altCostFromLine(line: string): Partial<CardScript> | null {
   if (castLead !== null && (castCount === null || castCount === undefined)) return null;
   // "… you may tap an untapped creature you control rather than pay …" (D1828): `altCost.tapsCreature`.
   const tapping = castLead === null
-    ? /^if you control an? (plains|island|swamp|mountain|forest), you may tap an untapped creature you control rather than pay this spell's mana cost$/i
+    ? /^if you control an? (plains|island|swamp|mountain|forest), you may (tap an untapped|sacrifice a) creature(?: you control)? rather than pay this spell's mana cost$/i
       .exec(plain(line).trim().replace(/\.\s*$/, ''))
     : null;
+  // And "… you may sacrifice a creature …" (D1829): `altCost.sacrificesCreature`.
   if (tapping !== null) {
     const basic = tapping[1]!.charAt(0).toUpperCase() + tapping[1]!.slice(1).toLowerCase();
-    return { altCost: { tapsCreature: true, ifControl: basic } };
+    return { altCost: { ...(/^tap/i.test(tapping[2]!) ? { tapsCreature: true as const } : { sacrificesCreature: true as const }), ifControl: basic } };
   }
   const read = /^(?:if you control an? (plains|island|swamp|mountain|forest), )?you may pay (?:(\w+) life|((?:\{[^}]+\})+)) rather than pay this spell's mana cost$/i
     .exec(castLead !== null ? castLead[2]! : plain(line).trim().replace(/\.\s*$/, ''));

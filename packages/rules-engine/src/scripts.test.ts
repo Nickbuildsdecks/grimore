@@ -72750,6 +72750,46 @@ describe('"If you control a Plains, you may tap an untapped creature you control
   });
 });
 
+describe('"If you control a Swamp, you may sacrifice a creature rather than pay this spell\'s mana cost" (D1829)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{4}{B}', cmc: 5, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const TRIUMPH = row('Test Triumph', 'Instant', 'If you control a Swamp, you may sacrifice a creature rather than pay this spell\'s mana cost.\nYou gain 3 life.', { colors: ['B'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { mana_cost: '{1}{G}', cmc: 2, colors: ['G'], power: '2', toughness: '2' });
+  const OGRE = row('Test Ogre', 'Creature — Ogre', '', { mana_cost: '{2}{R}', cmc: 3, colors: ['R'], power: '3', toughness: '3' });
+  const ROWS = [TRIUMPH, BEAR, OGRE];
+  const deck = customDeck({ id: 'd1829', name: 'Triumph', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Swamp', count: 27 }, { name: 'Forest', count: 27 }], data: ROWS as never[] });
+  const table = (mine: readonly string[]): GameState => tapAllLands(advanceTo(arena({
+    decks: { 0: 'd1829', 1: 'd1829' }, deckSpecs: { d1829: deck.deck }, hands: { 0: ['Test Triumph'] },
+    battlefield: { 0: [...mine], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main'), 0);
+  const alt = (s: GameState): Action => ({ type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Triumph'), altCast: true } as Action);
+
+  it('reads whole', () => {
+    expect(compileCard(TRIUMPH as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('with a Swamp, the cheapest creature is sacrificed, tapped or not', () => {
+    const s0 = table(['Swamp', 'Test Bear', 'Test Ogre']);
+    const bear = find(s0, 0, 'battlefield', 'Test Bear');
+    const tappedBear = { ...s0, instances: { ...s0.instances, [bear]: { ...s0.instances[bear]!, tapped: true } } };
+    const s = drain(passBoth(apply(tappedBear, alt(tappedBear))), 20);
+    expect(life(s, 0)).toBe(23);
+    expect(s.instances[bear]!.zone).toBe('graveyard');
+    expect(s.instances[find(s0, 0, 'battlefield', 'Test Ogre')]!.zone).toBe('battlefield');
+  });
+
+  it('with no Swamp, or no creature, it is neither offered nor accepted', () => {
+    const offered = (s: GameState) => legalActions(s, 0 as SeatIndex).plays
+      .some((p) => p.kind === 'cast' && p.card === find(s, 0, 'hand', 'Test Triumph'));
+    expect(offered(table(['Swamp', 'Test Bear']))).toBe(true);
+    const noSwamp = table(['Forest', 'Test Bear']);
+    expect(offered(noSwamp)).toBe(false);
+    expect(refusal(noSwamp, alt(noSwamp))).not.toBeNull();
+    const noCreature = table(['Swamp']);
+    expect(offered(noCreature)).toBe(false);
+    expect(refusal(noCreature, alt(noCreature))).not.toBeNull();
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

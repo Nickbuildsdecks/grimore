@@ -5049,6 +5049,11 @@ export interface CardScript {
      * The creature is the planner's (`altTapPlan`): the cheapest untapped one, never the spell.
      */
     readonly tapsCreature?: true;
+    /**
+     * "If you control a Swamp, you may sacrifice a creature rather than pay this spell's mana cost"
+     * (D1829, Dark Triumph, Mind Swords): the cheapest creature by mana value (`altSacrificePlan`).
+     */
+    readonly sacrificesCreature?: true;
   };
   /**
    * "Shuffle ~ into its owner's library" as the last sentence of a spell (D687): Green Sun's
