@@ -40015,6 +40015,64 @@ function payXLifeDrawX(clauses: readonly string[], name: string): ReadEffect | n
  * The bot votes the first word. Which word is better for whom is the card's business, and none of
  * these cards says so; a person answers for themselves.
  */
+/**
+ * A vote for a permanent (D1866, CR 701.38): Council's Judgment's "Will of the council — Starting with
+ * you, each player votes for a nonland permanent you don't control. Exile each permanent with the most
+ * votes or tied for most votes." And the creature version.
+ *
+ * One question, asked of each living player in turn order starting with the controller: one
+ * permanent of the kind that the **controller** doesn't control, from any battlefield. A vote is not
+ * a target, so hexproof and protection do not stop it. Every permanent with the most votes is
+ * exiled, ties included, as the votes are counted on resolution.
+ *
+ * The bot votes for the most expensive such permanent that is not its own, and for its own only when
+ * there is nothing else (`CardsDecisionSpec.pick`).
+ */
+function permanentVote(clauses: readonly string[]): ReadEffect | null {
+  if (clauses.length !== 2) return null;
+  const vote = /^(?:will of the council — )?starting with you, each player votes for an? (nonland permanent|creature) you don't control\.?$/i
+    .exec(plain(clauses[0]!).trim());
+  if (vote === null) return null;
+  const kind = vote[1]!.toLowerCase();
+  const plural = kind === 'creature' ? 'creature' : 'permanent';
+  const exile = new RegExp(`^exile each ${plural} with the most votes or tied for most votes\\.?$`, 'i').test(plain(clauses[1]!).trim());
+  if (!exile) return null;
+  const fits = (state: GameState, id: string): boolean => {
+    const inst = state.instances[id];
+    if (inst === undefined || inst.zone !== 'battlefield') return false;
+    const ch = characteristicsOf(state, inst);
+    return kind === 'creature' ? ch.isCreature : !hasType(ch.typeLine, 'land');
+  };
+  const ask: DecisionSpecOf = (state, source, at) => {
+    const controller = at?.controller ?? state.instances[source]?.zoneSeat;
+    return {
+      who: 'each-player-from-you',
+      prompt: `Vote for a ${kind} its caster doesn't control`,
+      from: 'any-battlefield',
+      min: 1, max: 1,
+      filter: (s, id) => fits(s, id) && s.instances[id]!.zoneSeat !== controller,
+      pick: (s, chooser, candidates) => {
+        const value = (id: string) => costValue(parseManaCost(s.cardDefs[s.instances[id]?.defKey ?? '']?.manaCost ?? ''));
+        const theirs = candidates.filter((id) => s.instances[id]?.zoneSeat !== chooser);
+        const pool = theirs.length > 0 ? theirs : candidates;
+        const best = [...pool].sort((a, b) => value(b) - value(a))[0];
+        return best === undefined ? undefined : [best];
+      },
+    };
+  };
+  return {
+    decisions: [ask],
+    effect: (c) => {
+      const tally = new Map<string, number>();
+      for (const answer of c.decisions) for (const id of answer.ids) tally.set(id, (tally.get(id) ?? 0) + 1);
+      const most = Math.max(0, ...tally.values());
+      if (most === 0) return c.state;
+      return [...tally].filter(([, n]) => n === most).map(([id]) => id)
+        .reduce((state, id) => (fits(state, id) ? exileCard(state, id) : state), c.state);
+    },
+  };
+}
+
 function voteGroup(clauses: readonly string[], name: string, where: SubjectZone | null): ReadEffect | null {
   if (clauses.length < 2) return null;
   const vote = /^(?:(?:will of the council|council's dilemma) — )?starting with you, each player votes for ([a-z][a-z' ]*?) or ([a-z][a-z' ]*?)\.?$/i
@@ -41802,6 +41860,9 @@ function composeEffectsAsPrinted(
   // Meren of Clan Nel Toth (D1264): see `merenReturn`.
   const meren = merenReturn(clauses, name);
   if (meren !== null) return meren;
+  // A vote for a permanent (D1866): see `permanentVote`.
+  const votedFor = permanentVote(clauses);
+  if (votedFor !== null) return votedFor;
   // A vote (D1361): see `voteGroup`.
   const voted = voteGroup(clauses, name, where);
   if (voted !== null) return voted;

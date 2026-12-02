@@ -83,7 +83,7 @@ const customDeck = (input: Parameters<typeof eagerDeck>[0]): ReturnType<typeof e
 };
 import { draw as drawCards } from './effects.js';
 import { REGENERATION, cantLoseTheGame, emblemsOf, temptWithRing, becomeCopyOf, bounceToHand, copySpellOnStack, createToken, exileCard, dealDamage, equipTo, gainLife, grantExtraTurns, lifeLocked, loseLife, moveToHand, poolOf, preparedCopyOf, putOnTopOfLibrary, sacrifice, spellLeavesStack, flipPermanent, untapPermanent } from './effects.js';
-import { hasAnyLegalTargets, modeCombinations, preferredOption, settle as engineSettle } from './automation.js';
+import { hasAnyLegalTargets, modeCombinations, preferredCards, preferredOption, settle as engineSettle } from './automation.js';
 import { abilityManaText, attackTaxCostFor, attackTaxFor, costChangeFor, turnUpCostOf, tapManaEchoes, tapManaExtras } from './legalActions.js';
 import { canAfford, reducedByManaCost, reducedCostText, solveTap } from './mana.js';
 import { ringBearerOf, ringLevel, colourIdentity, commanderIdentity, grantedAbilitiesOn, grantedTriggersOn, hasSubtype, playerProtected } from './characteristics.js';
@@ -74350,6 +74350,64 @@ describe('Hunter\'s Insight: "Choose target creature you control. Whenever that 
 
   it('a later turn\'s hit draws nothing', () => {
     expect(swing(true, true)).toBe(0);
+  });
+});
+
+describe('Council\'s Judgment: each player votes for a nonland permanent you don\'t control (D1866)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const JUDGMENT = R('Test Judgment', 'Sorcery', "Will of the council — Starting with you, each player votes for a nonland permanent you don't control. Exile each permanent with the most votes or tied for most votes.");
+  const OGRE = R('Test Ogre', 'Creature — Ogre', '', { power: '3', toughness: '3', mana_cost: '{2}{R}', cmc: 3 });
+  const WURM = R('Test Wurm', 'Creature — Wurm', 'Hexproof', { power: '6', toughness: '6', mana_cost: '{5}{G}', cmc: 6 });
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2', mana_cost: '{1}{G}', cmc: 2 });
+  const ROWS = [JUDGMENT, OGRE, WURM, BEAR];
+  const deck = customDeck({ id: 'd1866', name: 'Judgment', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 48 }], data: ROWS as never[] });
+  /** Seat 0 casts it; each seat votes for the named card. What is left on the battlefields. */
+  let cast: string[] = [];
+  const judge = (votes: Record<number, string> | 'bot') => {
+    cast = [];
+    let s = advanceTo(arena({
+      seats: 3, format: 'pod', decks: { 0: 'd1866', 1: 'd1866', 2: 'd1866' }, deckSpecs: { d1866: deck.deck },
+      hands: { 0: ['Test Judgment'] },
+      battlefield: { 0: ['Test Bear', 'Plains'], 1: ['Test Ogre', 'Test Bear', 'Plains'], 2: ['Test Wurm'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Judgment') } as Action);
+    const order: number[] = [];
+    for (let i = 0; i < 16; i++) {
+      if (s.pendingDecision !== null) {
+        const d = s.pendingDecision;
+        order.push(d.seat);
+        // Never the caster's own permanents, and never a land.
+        expect(d.candidates.every((id) => s.instances[id]!.zoneSeat !== 0)).toBe(true);
+        expect(d.candidates.some((id) => s.cardDefs[s.instances[id]!.defKey]?.name === 'Plains')).toBe(false);
+        const want = votes === 'bot' ? preferredCards(s)?.[0]
+          : d.candidates.find((id) => s.cardDefs[s.instances[id]!.defKey]?.name === votes[d.seat]);
+        cast.push(want === undefined ? '' : s.cardDefs[s.instances[want]!.defKey]!.name);
+        s = drain(apply(s, { type: 'auto:decide', by: d.seat, cards: want === undefined ? [] : [want] } as Action), 30);
+        continue;
+      }
+      if (s.stackOrder.length === 0) break;
+      s = drain(passBoth(s), 30);
+    }
+    expect(order).toEqual([0, 1, 2]);
+    return [0, 1, 2].map((seat) => namesIn(s, seat as 0 | 1 | 2, 'battlefield').filter((n) => n !== 'Plains').sort().join(','));
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(JUDGMENT as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('two votes for the Ogre and one for the Wurm: the Ogre alone is exiled', () => {
+    expect(judge({ 0: 'Test Ogre', 1: 'Test Wurm', 2: 'Test Ogre' })).toEqual(['Test Bear', 'Test Bear', 'Test Wurm']);
+  });
+
+  it('the bot votes for the costliest permanent that is not its own: the Wurm twice, the Ogre once', () => {
+    expect(judge('bot')).toEqual(['Test Bear', 'Test Bear,Test Ogre', '']);
+    // Seat 2's own Wurm is the costliest thing it may vote for; it votes the Ogre instead.
+    expect(cast).toEqual(['Test Wurm', 'Test Wurm', 'Test Ogre']);
+  });
+
+  it('one vote each: all three exiled, the hexproof Wurm too, since a vote is not a target', () => {
+    expect(judge({ 0: 'Test Ogre', 1: 'Test Wurm', 2: 'Test Bear' })).toEqual(['Test Bear', '', '']);
   });
 });
 

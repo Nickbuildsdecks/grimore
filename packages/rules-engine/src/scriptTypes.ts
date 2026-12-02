@@ -2216,7 +2216,9 @@ export interface CardsDecisionSpec {
    * controller to discard.
    */
   readonly who: 'controller' | 'target-player' | 'each-player' | 'each-opponent'
-  | 'hit-player' | 'acting-player' | 'referent-player' | 'target-or-its-controller' | 'an-opponent';
+  | 'hit-player' | 'acting-player' | 'referent-player' | 'target-or-its-controller' | 'an-opponent'
+  // A vote for a permanent (D1866): every living player, starting with the controller (CR 701.38a).
+  | 'each-player-from-you';
   /**
    * Which zone. From the chooser's own side unless `fromSeat` says otherwise. `library` is a
    * search: the chooser may look through the whole library while deciding, as they would at a
