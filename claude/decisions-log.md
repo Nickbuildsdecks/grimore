@@ -84298,3 +84298,56 @@ Compared before and after:
   did nothing. They now do what they print.
 
 Coverage: 20,199 of 31,902 cards (+2 over D1857's 20,197), 44,590 of 59,874 lines (+2).
+
+## D1860 — Bloom Tender: "For each color among permanents you control, add one mana of that color"
+
+From the tenth staples list, with Faeburrow Elder and Tarnation Vista.
+- **One activation, one mana of each colour there is** (`AbilityDef.producesFromBoard`). The colours
+  among the scope are read off the board as the mana is made, in WUBRG order. Colorless is not a
+  colour (CR 105.2c), so an artifact adds nothing, and a permanent of two colours gives both.
+  `produces` holds all five colours, for whatever asks which colours an ability could make.
+- `producedBy` is the one place a mana ability's mana is worked out. The pressed button, the
+  auto-payer's sources and the pool forecast all read it, so the payer sees what a tap would make
+  now.
+- Not with a spending restriction, which only the auto-payer can apply.
+
+**Tests.** 4 engine tests:
+- It reads whole.
+- Alone, it makes its own green. The opponent's black creature adds nothing.
+- Beside a white-blue creature and a colorless artifact: one white, one blue and one green, from
+  one tap.
+- With no land out, the payer taps it for a {W}{U}{G} spell, and the spell resolves.
+
+**Faults injected by hand,** caught and restored:
+- the board's colours ignored, all five made (2 tests);
+- one colour only (2 tests);
+- a colour that is not there added (2 tests).
+
+## D1861 — Divine Visitation: creature tokens are 4/4 white Angels with flying and vigilance instead
+
+From the tenth staples list.
+- A replacement on its controller's token creation (CR 614.1a), read off the printed card as the
+  token doublers are (D652): a creature token that seat would create is a 4/4 white Angel with
+  flying and vigilance instead. The count is unchanged, so a doubler doubles Angels. A noncreature
+  token (a Treasure) is made as printed.
+- Only its controller's tokens, and only while it is face up with its abilities.
+- A token copy of a creature is a creature token too, so it becomes an Angel, as the card's ruling
+  says.
+
+**Tests.** 3 engine tests:
+- It reads whole.
+- With it out, "Create two 1/1 white Soldier creature tokens. Create a Treasure token." makes two
+  4/4 Angels with flying and vigilance, and a Treasure.
+- Another player's Soldiers stay Soldiers, and without it they are Soldiers.
+
+**Faults injected by hand,** caught and restored:
+- every token an Angel, the Treasure too (1 test);
+- anyone's Visitation applied (1 test).
+
+Compared before and after:
+- On the 3,859 cards that print "add" or "among": 3 gained (Bloom Tender; Faeburrow Elder; Tarnation
+  Vista), none lost.
+- On the 34 that print "tokens would be created" or "created instead": 1 gained (Divine Visitation),
+  none lost.
+
+Coverage: 20,203 of 31,902 cards (+4 over D1859's 20,199), 44,594 of 59,874 lines (+4).
