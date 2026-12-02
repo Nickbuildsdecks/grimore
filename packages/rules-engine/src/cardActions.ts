@@ -384,6 +384,8 @@ export function relocate(
   */
   if (state.automated && inst.zone === 'hand' && toZone === 'graveyard') {
     next = { ...next, discarded: [...next.discarded, inst.id] };
+    // And whose spell or ability made it happen (D1810): see `GameState.discardCauses`.
+    if (state.countersBy !== undefined) next = { ...next, discardCauses: { ...(next.discardCauses ?? {}), [inst.id]: state.countersBy } };
   }
   // And from a library (D1508): see `GameState.milled`.
   if (state.automated && inst.zone === 'library' && toZone === 'graveyard') {

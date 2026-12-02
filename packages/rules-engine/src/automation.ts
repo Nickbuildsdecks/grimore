@@ -4673,6 +4673,20 @@ function replaceZoneChange(
     const madness = on === 'to-graveyard' && next.discarded.includes(id)
       ? scriptOf(next, id)?.madness
       : undefined;
+    /*
+      Obstinate Baloth (D1810): a discard an opponent's spell or ability caused puts it onto the
+      battlefield instead, under its owner's control. Its own replacement, asked beside madness.
+    */
+    const defiant = on === 'to-graveyard' && next.discarded.includes(id) ? scriptOf(next, id)?.opponentDiscardToBattlefield : undefined;
+    const cause = next.discardCauses?.[id];
+    if (defiant !== undefined && inst !== undefined && cause !== undefined && cause !== inst.owner) {
+      const named = next.cardDefs[inst.defKey]?.name ?? 'a card';
+      next = putOntoBattlefield(next, id, inst.owner);
+      if ((defiant.counters ?? 0) > 0 && next.instances[id]?.zone === 'battlefield') next = addCounters(next, id, '+1/+1', defiant.counters!);
+      next = { ...next, replacements: [...next.replacements, `${named}: discarded by an opponent's spell or ability, put onto the battlefield instead`] };
+      replaced.add(id);
+      continue;
+    }
     if (madness !== undefined) {
       const named = next.cardDefs[inst.defKey]?.name ?? 'a card';
       next = madnessOffer(next, id, madness.cost);
@@ -5169,6 +5183,7 @@ function settle(state: GameState, before: GameState): GameState {
       // discard is a fact about a move that has already happened, and madness is the one thing
       // that asks about it.
       discarded: [],
+      discardCauses: undefined,
       milled: [],
     };
     // The reflexive triggers (D948): each found on its card by key and put on the stack, targets asked.

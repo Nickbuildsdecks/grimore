@@ -8155,6 +8155,9 @@ describe('deck coverage', () => {
       // cards in graveyards can't be targeted; …" (D1809).
       'script graveyardsUntargetable',
       'script playersNoMaxHandSize',
+      // D1810: Obstinate Baloth and its kin; no pool deck plays one. Driven at runtime by "Obstinate Baloth:
+      // discarded by an opponent, onto the battlefield instead (D1810)".
+      'script opponentDiscardToBattlefield',
       // D852: Laboratory Maniac, Jace, Wielder of Mysteries; driven by "with the Maniac out, drawing
       // from an empty library wins". No pool deck plays one.
       'script winsOnEmptyDraw',
@@ -71750,6 +71753,52 @@ describe('Ground Seal: cards in graveyards can\'t be targeted; "players have no 
     const { s } = table(['Test Anvil']);
     expect([maxHandSize(s, 0), maxHandSize(s, 1)]).toEqual([Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY]);
     expect(maxHandSize(table([]).s, 0)).toBe(7);
+  });
+});
+
+describe('Obstinate Baloth: discarded by an opponent, onto the battlefield instead (D1810)', () => {
+  const ROWS = [
+    { name: 'Test Baloth', type_line: 'Creature — Beast', oracle_text: 'If a spell or ability an opponent controls causes you to discard Test Baloth, put it onto the battlefield instead of putting it into your graveyard.', mana_cost: '{3}{G}', cmc: 4, colors: ['G'], layout: 'normal', power: '4', toughness: '4' },
+    { name: 'Test Pod', type_line: 'Artifact Creature — Shapeshifter', oracle_text: 'If a spell or ability an opponent controls causes you to discard Test Pod, put it onto the battlefield with two +1/+1 counters on it instead of putting it into your graveyard.', mana_cost: '{4}', cmc: 4, colors: [], layout: 'normal', power: '3', toughness: '3' },
+    { name: 'Test Rot', type_line: 'Sorcery', oracle_text: 'Target player discards two cards.', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' },
+  ];
+  const deck = customDeck({ id: 'd1810', name: 'Baloth', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  /** Seat `caster` casts the Rot at seat 0, whose hand is the two cards named; seat 0 discards both. */
+  const rotted = (caster: 0 | 1, hand: string[]) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1810', 1: 'd1810' }, deckSpecs: { d1810: deck.deck },
+      hands: caster === 1 ? { 0: hand, 1: ['Test Rot'] } : { 0: [...hand, 'Test Rot'] }, turn: 3, firstSeat: caster,
+    } as never), 'precombat-main');
+    const cards = hand.map((n) => find(s, 0, 'hand', n));
+    s = apply(s, { type: 'auto:cast', by: caster, card: find(s, caster, 'hand', 'Test Rot'), targets: [{ kind: 'player', seat: 0 }] } as Action);
+    for (let i = 0; i < 6 && s.pendingDecision === null; i++) s = passBoth(s);
+    // Two cards in a hand of two is no choice, and the engine takes them without asking.
+    if (s.pendingDecision !== null) s = apply(s, { type: 'auto:decide', by: 0, cards } as Action);
+    s = drain(s, 20);
+    return { s, cards };
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const row of ROWS.slice(0, 2)) expect(compileCard(row as never), row.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it("an opponent's discard puts it onto the battlefield under its owner's control; the other card is discarded", () => {
+    const { s, cards } = rotted(1, ['Test Baloth', 'Forest']);
+    expect(s.instances[cards[0]!]!.zone).toBe('battlefield');
+    expect(s.instances[cards[0]!]!.zoneSeat).toBe(0);
+    expect(s.instances[cards[1]!]!.zone).toBe('graveyard');
+  });
+
+  it('with two +1/+1 counters, where the card says so', () => {
+    const { s, cards } = rotted(1, ['Test Pod', 'Forest']);
+    expect(s.instances[cards[0]!]!.zone).toBe('battlefield');
+    expect(s.instances[cards[0]!]!.counters['+1/+1']).toBe(2);
+  });
+
+  it('its owner\'s own discard puts it into the graveyard', () => {
+    const { s, cards } = rotted(0, ['Test Baloth', 'Forest']);
+    expect(s.instances[cards[0]!]!.zone).toBe('graveyard');
   });
 });
 

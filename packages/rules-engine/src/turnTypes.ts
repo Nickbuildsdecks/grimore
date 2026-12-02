@@ -1286,6 +1286,13 @@ export interface AutomationState {
    */
   readonly discarded: readonly string[];
   /**
+   * Who caused each discard in `discarded` (D1810): the controller of the spell or ability resolving
+   * as the card left the hand (`countersBy`, which a resolution sets). Absent for a discard nothing
+   * resolving caused: a cost, or the cleanup step. Read by Obstinate Baloth's replacement
+   * (`CardScript.opponentDiscardToBattlefield`) and drained with `discarded`.
+   */
+  readonly discardCauses?: Readonly<Record<string, SeatIndex>>;
+  /**
    * Cards put into a graveyard **from a library** since the last `settle` (D1508): "Whenever one or
    * more creature cards are put into your graveyard from your library" (Sidisi). Recorded by
    * `relocate`, drained by `settle` as one `milled` event per library's owner.

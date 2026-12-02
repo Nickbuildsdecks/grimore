@@ -45733,6 +45733,14 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
   // D1809: see `CardScript.playersNoMaxHandSize` and `CardScript.graveyardsUntargetable`.
   if (/^players have no maximum hand size\.?$/i.test(plain(line).trim())) return { playersNoMaxHandSize: true };
   if (/^cards in graveyards can't be the targets of spells or abilities\.?$/i.test(plain(line).trim())) return { graveyardsUntargetable: true };
+  // D1810: see `CardScript.opponentDiscardToBattlefield`.
+  if (name !== '') {
+    const defiant = new RegExp(`^if a spell or ability an opponent controls causes you to discard (?:~|${selfRef(name)}), put it onto the battlefield(?: with (\\w+) \\+1/\\+1 counters on it)? instead of putting it into your graveyard\\.?$`, 'i').exec(plain(line).trim());
+    if (defiant !== null) {
+      const counters = defiant[1] === undefined ? 0 : countFrom(defiant[1]);
+      if (counters !== null) return { opponentDiscardToBattlefield: counters > 0 ? { counters } : {} };
+    }
+  }
   // D3007: "Each opponent's maximum hand size is reduced by seven."
   const handShrink = /^each opponent's maximum hand size is reduced by (\w+)\.?$/i.exec(plain(line).trim());
   if (handShrink !== null) {

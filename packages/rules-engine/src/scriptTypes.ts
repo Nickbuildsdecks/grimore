@@ -3825,6 +3825,13 @@ export interface CardScript {
    */
   readonly graveyardsUntargetable?: true;
   /**
+   * "If a spell or ability an opponent controls causes you to discard ~, put it onto the battlefield
+   * [with two +1/+1 counters on it] instead of putting it into your graveyard." (D1810, Obstinate
+   * Baloth, Wilt-Leaf Liege, Loxodon Smiter, Nullhide Ferox, Dodecapod.) A replacement on the discard,
+   * asked where madness is (`replaceZoneChange`), of who caused it (`GameState.discardCauses`).
+   */
+  readonly opponentDiscardToBattlefield?: { readonly counters?: number };
+  /**
    * "Each opponent's maximum hand size is reduced by seven" (D3007, Jin-Gitaxias, Core Augur): asked
    * by `maxHandSize` of every other seat's permanents, live; it cannot go below zero.
    */
