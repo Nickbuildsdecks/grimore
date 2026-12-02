@@ -33788,6 +33788,29 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
       spellFlags: { expiresAtEndOfTurn: true },
     };
   }
+  /*
+    "Until end of turn, each Elf creature you control has base power and toughness 5/5 and becomes a
+    Dinosaur in addition to its other creature types" (D1864, Allosaurus Shepherd): Mirror Entity's
+    shape for one creature type, the type checked as it resolves, and the second type added where
+    printed.
+  */
+  // "Until end of turn" at either end, once: an earlier rewrite moves it to the end.
+  const tribeBase = /^(?<lead>[Uu]ntil end of turn, )?each (?<tribe>[A-Z][a-z]+) creature you control has base power and toughness (?<p>\d+)\/(?<t>\d+)(?: and becomes an? (?<extra>[A-Z][a-z]+) in addition to its other creature types)?(?<trail> until end of turn)?$/.exec(text)?.groups;
+  if (tribeBase !== undefined && (tribeBase.lead === undefined) !== (tribeBase.trail === undefined)
+    && isCreatureType(tribeBase.tribe!) && (tribeBase.extra === undefined || isCreatureType(tribeBase.extra))) {
+    const tribe = tribeBase.tribe!;
+    const extra = tribeBase.extra;
+    return {
+      effect: (c) => pump(c.state, creaturesControlledBy(c.state, c.controller).filter((id) => {
+        const inst = c.state.instances[id];
+        return inst !== undefined && hasSubtype(characteristicsOf(c.state, inst).typeLine, tribe);
+      }), c.source, c.controller, {
+        setPower: Number(tribeBase.p), setToughness: Number(tribeBase.t),
+        ...(extra === undefined ? {} : { addSubtypes: [extra] }),
+      }),
+      spellFlags: { expiresAtEndOfTurn: true },
+    };
+  }
   const reshaped = /^(until end of turn, )?((?:up to one (?:other )?|another )?target .+?) ((?:loses|has|becomes|gets|gains) .+?)( until end of turn)?$/i.exec(text);
   if (reshaped !== null && (reshaped[1] === undefined) !== (reshaped[4] === undefined)) {
     const body = newBodyFrom(reshaped[3]!);
@@ -46836,6 +46859,12 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
     const types = typedUncounterable[1]!.toLowerCase().split(/,?\s+(?:and\s+|or\s+)?|,\s*/).filter((word) => word !== '' && word !== 'and' && word !== 'or');
     return { spellsCantBeCountered: { whose: typedUncounterable[2] === undefined ? 'all' : 'you', types } };
   }
+  // "Green spells you control can't be countered" (D1864, Allosaurus Shepherd): one colour.
+  const colourUncounterable = /^(white|blue|black|red|green) spells( you control)? can't be countered\.?$/i.exec(plain(line).trim());
+  if (colourUncounterable !== null) {
+    const colour = ({ white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' } as const)[colourUncounterable[1]!.toLowerCase() as 'white'];
+    return { spellsCantBeCountered: { whose: colourUncounterable[2] === undefined ? 'all' : 'you', colour } };
+  }
   const uncounterable = /^(creature |noncreature )?spells( you control)? can't be countered\.?$/i.exec(plain(line).trim());
   if (uncounterable !== null) {
     const kind = uncounterable[1]?.trim().toLowerCase() as 'creature' | 'noncreature' | undefined;
@@ -50506,6 +50535,8 @@ function lineScriptForWhole(line: string, name: string): Partial<CardScript> | n
       every creature in the family unread (D493).
     */
     ?? spellStaticFromLine(line)
+    // And by its name (D1864): "Allosaurus Shepherd can't be countered", the older wording of the same rule.
+    ?? (new RegExp(`^(?:${selfRef(name)}) can't be countered\\.?$`, 'i').test(plain(line).trim()) ? { cantBeCountered: true as const } : null)
     ?? selfCostChangeFromLine(line, name)
     // Before the statics: "enters tapped" is a fact about arriving, not a continuous effect.
     ?? entersTappedFromLine(line, name)

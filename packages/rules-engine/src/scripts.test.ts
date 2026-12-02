@@ -74256,6 +74256,68 @@ describe('Mangara: "Whenever an opponent attacks with creatures, if two or more 
   });
 });
 
+describe('Allosaurus Shepherd: green spells can\'t be countered, and Elves 5/5 Dinosaurs until end of turn (D1864)', () => {
+  const R = (name: string, type: string, text: string, colors: string[], extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors, layout: 'normal', ...extra });
+  const SHEPHERD = R('Test Shepherd', 'Creature — Elf Shaman', "Test Shepherd can't be countered.\nGreen spells you control can't be countered.\n{1}: Until end of turn, each Elf creature you control has base power and toughness 5/5 and becomes a Dinosaur in addition to its other creature types.", ['G'], { power: '1', toughness: '1' });
+  const COUNTER = R('Test Counter', 'Instant', 'Counter target spell.', ['U']);
+  const GROWTH = R('Test Growth', 'Sorcery', 'You gain 2 life.', ['G']);
+  const INSIGHT = R('Test Insight', 'Sorcery', 'You gain 2 life.', ['U']);
+  const ELF = R('Test Elf', 'Creature — Elf', '', ['G'], { power: '1', toughness: '1' });
+  const BEAR = R('Test Bear', 'Creature — Bear', '', ['G'], { power: '2', toughness: '2' });
+  const ROWS = [SHEPHERD, COUNTER, GROWTH, INSIGHT, ELF, BEAR];
+  const deck = customDeck({ id: 'd1864', name: 'Shepherd', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 42 }], data: ROWS as never[] });
+  /** Seat 0 casts `spell` with `board` out; seat 1 answers with a Counter. The life seat 0 gained. */
+  const fight = (spell: string, board: string[]) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1864', 1: 'd1864' }, deckSpecs: { d1864: deck.deck },
+      hands: { 0: [spell], 1: ['Test Counter'] }, battlefield: { 0: board }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell) });
+    const target = s.stackOrder[0]!;
+    const life = s.seats[0]!.life;
+    s = apply(s, { type: 'auto:pass', by: 0 });
+    s = apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Counter'), targets: [{ kind: 'card', id: target }] } as Action);
+    while (s.stackOrder.length > 0) s = passBoth(s);
+    return s.seats[0]!.life - life;
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(SHEPHERD as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('with it out, a green spell resolves through a counter and a blue one does not', () => {
+    expect(fight('Test Growth', ['Test Shepherd'])).toBe(2);
+    expect(fight('Test Insight', ['Test Shepherd'])).toBe(0);
+    expect(fight('Test Growth', [])).toBe(0);
+  });
+
+  it('the Shepherd itself resolves through a counter', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1864', 1: 'd1864' }, deckSpecs: { d1864: deck.deck },
+      hands: { 0: ['Test Shepherd'], 1: ['Test Counter'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Shepherd') });
+    const target = s.stackOrder[0]!;
+    s = apply(s, { type: 'auto:pass', by: 0 });
+    s = apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Counter'), targets: [{ kind: 'card', id: target }] } as Action);
+    while (s.stackOrder.length > 0) s = passBoth(s);
+    expect(s.instances[target]?.zone).toBe('battlefield');
+  });
+
+  it('{1}: each Elf is a 5/5 Dinosaur until end of turn; the Bear is not', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1864', 1: 'd1864' }, deckSpecs: { d1864: deck.deck }, battlefield: { 0: ['Test Shepherd', 'Test Elf', 'Test Bear', 'Forest'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    s = apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Shepherd'), abilityIndex: 0 } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    const look = (name: string) => {
+      const ch = characteristicsOf(s, s.instances[find(s, 0, 'battlefield', name)]!);
+      return `${ch.power}/${ch.toughness}${ch.typeLine.subtypes.includes('Dinosaur') ? ' Dinosaur' : ''}`;
+    };
+    expect([look('Test Shepherd'), look('Test Elf'), look('Test Bear')]).toEqual(['5/5 Dinosaur', '5/5 Dinosaur', '2/2']);
+    s = advanceTo(nextTurn(s), 'precombat-main');
+    expect(look('Test Elf')).toBe('1/1');
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

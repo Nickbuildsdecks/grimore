@@ -5143,6 +5143,8 @@ export interface CardScript {
     readonly kind?: 'creature' | 'noncreature';
     /** "Creature and enchantment spells you control can't be countered" (D810, Destiny Spinner): any of these card types. */
     readonly types?: readonly string[];
+    /** "Green spells you control can't be countered" (D1864, Allosaurus Shepherd): a spell of this colour. */
+    readonly colour?: 'W' | 'U' | 'B' | 'R' | 'G';
   };
   /**
    * "Nontoken creatures you control have riot" (D711): Rhythm of the Wild. While the permanent is on

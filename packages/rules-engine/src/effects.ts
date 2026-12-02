@@ -1856,6 +1856,8 @@ function protectedFromCounters(state: GameState, object: StackObject): boolean {
     const rule = scriptForCard(state.cardDefs[inst.defKey])?.spellsCantBeCountered;
     if (rule === undefined || allAbilitiesLost(state, inst)) return false;
     if (rule.whose === 'you' && seat.index !== object.controller) return false;
+    // A colour (D1864): the spell's own colours as printed.
+    if (rule.colour !== undefined) return printedColors(state.cardDefs[object.cardKey]).includes(rule.colour);
     if (rule.types !== undefined) {
       const line = parseTypeLine(state.cardDefs[object.cardKey]?.typeLine);
       return rule.types.some((type) => hasType(line, type));
