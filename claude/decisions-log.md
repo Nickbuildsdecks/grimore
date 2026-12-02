@@ -82496,3 +82496,141 @@ nothing, so the check only guards against an effect that would do something to a
 graveyard.
 
 Coverage: 19,961 of 31,902 cards (+4 over D1801's 19,957), 44,191 of 59,874 lines (+4).
+
+## D1803 — Tainted Pact: exile until a card is taken or two share a name
+
+Tainted Pact.
+- **"Exile the top card of your library. You may put that card into your hand unless it has the
+  same name as another card exiled this way. Repeat this process until you put a card into your
+  hand or you exile two cards with the same name, whichever comes first."** This works like Ad Nauseam's
+  fixed list of questions (D1347).
+  - Each round exiles the top card as the round is reached (`onReach`), then asks "Put it into
+    your hand" or "Exile another".
+  - A round after the first is reached only if the answer before it was "Exile another", and only
+    while the library has a card.
+  - A card with the same name as one this resolution already exiled offers only "Stop", which the
+    engine takes itself, so the process ends with nothing taken.
+- The cards exiled this way are the last ones in the caster's exile, one per round answered.
+  Nothing else goes to exile while the spell resolves.
+- Declining every card of a library with no two names alike exiles the whole library: the Thassa's
+  Oracle line. The list runs to 120 rounds, more than a Commander library holds.
+- The bot passes lands and takes the first nonland card.
+
+Compared before and after on the 172 cards that print "repeat this process" or "exiled this way":
+1 gained (Tainted Pact), none lost.
+
+**Tests.** 5 engine tests:
+- It reads whole.
+- A Forest declined stays in exile, and the Hill Giant exiled next is taken.
+- A second Forest ends the process: both in exile, the hand unchanged, nothing left on the stack.
+- The first card taken goes to hand, and the next one stays in the library.
+- The bot passes the Forest and takes the Hill Giant.
+
+**Faults injected by hand,** caught and restored:
+- the duplicate name not checked (1 test);
+- a round reached after a take (3 tests);
+- the first card exiled always taken (2 tests);
+- the bot taking a land (1 test).
+
+## D1804 — Fist of Suns: five colours rather than any spell's mana cost
+
+Fist of Suns, Jodah, Archmage Eternal and Leyline of Mutation.
+- **"You may pay {W}{U}{B}{R}{G} rather than pay the mana cost for spells that you cast."**
+  `CardScript.spellsAltCost` holds the mana.
+  - While a permanent with it stands, untouched by face-down or ability loss, every spell in its
+    controller's hand is offered that mana as D1251's alternative cost. The offer is the
+    `altCast` play.
+- `altCostFor` (legalActions.ts) is now the one place both the offer and the cast ask for a
+  spell's alternative cost:
+  - the card's own, if it has one;
+  - otherwise, for a card in hand, the first such permanent's.
+- Known gaps:
+  - A card with its own alternative cost (Snuff Out, a Bringer) is offered only its own, not both.
+  - A spell cast from anywhere but the hand is not offered the five colours.
+
+Compared before and after on the 165 cards that print "rather than pay": 3 gained, none lost.
+
+**Tests.** 4 engine tests:
+- It reads whole.
+- A ten-drop is offered for {W}{U}{B}{R}{G}, is cast for it, and enters; all five lands tapped.
+- Without the Fist, or with four colours of land, the play is not offered; the cast is refused
+  without the Fist.
+- Snuff Out keeps its own 4 life.
+
+The deck-coverage test lists `script spellsAltCost` among the fields no pool deck plays.
+
+**Faults injected by hand,** caught and restored:
+- no cost granted (1 test);
+- the cast ignoring the granted cost (1 test);
+- the granted cost paid as nothing (1 test);
+- the granted cost before the card's own (1 test).
+
+## D1805 — Furnace of Rath: any source deals double
+
+Dictate of the Twin Gods, Furnace of Rath and Fiendish Duo.
+- **"If a source would deal damage to a permanent or player, it deals double that damage to that
+  permanent or player instead."** This is D865's `damageMultiplier`, with `anySource`: the source may
+  be anyone's.
+  - `multipliedDamage` (effects.ts) now reads every battlefield, not only the source's controller's.
+  - A rule without `anySource` still applies only to its own controller's sources, as before.
+  - Two Furnaces, one on each side, multiply together (CR 616.1).
+- **"… to an opponent, it deals double that damage to that player instead."** (Fiendish Duo) Here
+  "an opponent" is an opponent of the permanent's controller, and only players count
+  (`playersOnly`).
+- **"… to you, it deals double that damage to you instead."** (`toYou`): only its controller.
+- Not read:
+  - Goldnight Castigator's second line, "… to ~", because a script holds one multiplier;
+  - Gisela's "that source deals double", which has a prevention line after it;
+  - Curse of Bloodletting's enchanted player.
+
+Compared before and after on the 135 cards that print "would deal damage": 3 gained, none lost.
+
+**Tests.** 5 engine tests:
+- All three wordings read whole.
+- An opponent's Furnace doubles my Bolt, to a player (6) and to a 0/5 creature, which dies.
+- Two Furnaces, one each side: 12.
+- My Duo doubles my Bolt to the opponent but not to their creature. Their Duo does not double
+  damage to them.
+- "To you": damage to its controller is doubled, and damage to the other player is not.
+
+**Faults injected by hand,** caught and restored:
+- only its own controller's sources (3 tests);
+- "an opponent" counted from the source's controller (1 test);
+- creatures doubled by the Duo (1 test);
+- "to you" doubling everyone (1 test).
+
+## D1806 — Target player shuffles up to four target cards from their graveyard into their library
+
+Krosan Reclamation, Memory's Journey, Stream of Consciousness, Dwell on the Past, Wand of Vertebrae,
+Put Away, Devious Cover-Up, Cathartic Parting and Quandrix Command.
+- **"Target player shuffles up to N target cards from their graveyard into their library."** Each card
+  goes into its owner's library, and each library that took a card is shuffled.
+  - The player is read through the cards. They come from one graveyard (D1216's
+    `TargetSpec.sameOwner`), and that graveyard's owner is the player.
+  - Known gap: the player is not a target of its own. A player with hexproof can still be chosen,
+    and with no card chosen no library is shuffled.
+- **"(You may) shuffle up to N target cards from your graveyard into your library."** The same
+  effect, from the caster's own graveyard only.
+- The targets are friendly: the bot puts its own cards back.
+- **"Up to four" and "up to five"** are now target quantifiers (`TARGET_QUANTIFIERS`), so every
+  reader that takes a quantifier reads them.
+- Not read: Gaea's Blessing's "When ~ is put into your graveyard from your library" (a
+  milled-from-library trigger with no event yet), and Witness the Future's second sentence.
+
+Compared before and after on the 82 cards that print "up to four", "up to five" or the shuffle
+wording: 9 gained, none lost.
+
+**Tests.** 4 engine tests:
+- Both wordings read whole. The count is 4, from one graveyard, and "up to two" is 2.
+- An opponent's two cards go into their library, which grows by two; the caster's own graveyard is
+  untouched.
+- Cards from two graveyards are refused.
+- "Your graveyard": an opponent's card is refused, and three of the caster's go back.
+
+**Faults injected by hand,** caught and restored:
+- no one-graveyard rule (2 tests);
+- nothing moved (2 tests);
+- any graveyard for "your graveyard" (1 test);
+- "up to four" taken out of the quantifiers (2 tests).
+
+Coverage: 19,978 of 31,902 cards (+17 over D1802's 19,961), 44,216 of 59,874 lines (+25).
