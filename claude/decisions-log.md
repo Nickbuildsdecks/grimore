@@ -82936,3 +82936,32 @@ as refused. It was retired, with a test of the new reading in its place.
 - no converge check (1 test).
 
 Coverage: 20,056 of 31,902 cards (+5 over D1812's 20,051), 44,330 of 59,874 lines (+8).
+
+## D1814 — Ezuri's experience count, and Felidar Retreat's "those creatures"
+
+Ezuri, Claw of Progress and Felidar Retreat, from the sixth staples list.
+- **"… where X is the number of experience counters you have."** The player's own experience
+  counters, now in `boardCount`, the measure every "where X is" reads.
+  - D1263 read the same phrase only for a cost reduction and "for each experience counter you
+    have".
+  - Ezuri's combat trigger was refused on this one phrase.
+- **"Put a +1/+1 counter on each creature you control. Those creatures gain vigilance until end of
+  turn."** "Those creatures" is the group the sentence before counted.
+  - The pair is rewritten to "… Creatures you control gain vigilance until end of turn", as
+    Inspiring Call's was (D3013).
+  - The counters change nothing about who is in the group, and a resolved grant is locked to the
+    creatures it saw (CR 611.2c).
+
+Compared before and after on the 13 cards that print either wording: 2 gained, none lost.
+
+**Tests.** 3 engine tests:
+- Ezuri and Felidar Retreat read whole, and the two sorcery shapes too.
+- With three experience counters, "put X +1/+1 counters" puts three.
+- After "those creatures gain vigilance", every creature of the caster's has the counter and
+  vigilance.
+
+**Faults injected by hand,** caught and restored:
+- the experience count miscounted (1 test);
+- no rewrite (2 tests).
+
+Coverage: 20,058 of 31,902 cards (+2 over D1813's 20,056), 44,337 of 59,874 lines (+7).
