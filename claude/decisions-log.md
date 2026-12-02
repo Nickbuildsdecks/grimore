@@ -84435,3 +84435,29 @@ Compared before and after on the 343 cards that print "can't be countered" or "b
 toughness": 1 gained (Allosaurus Shepherd), none lost.
 
 Coverage: 20,207 of 31,902 cards (+1 over D1863's 20,206), 44,600 of 59,874 lines (+3).
+
+## D1865 — Hunter's Insight: "Choose target creature you control. Whenever that creature deals combat damage to a player or planeswalker this turn, draw that many cards."
+
+From the tenth staples list.
+- Read as the grant it is: the creature gains "Whenever this creature deals combat damage to a
+  player or planeswalker, draw that many cards." until end of turn. D1062's quoted-grant reader
+  already reads that. The rewrite is inside that reader, because it reads the spell's whole line and
+  not the clauses `clausesOf` makes.
+- Only this card prints the "Choose target creature you control. Whenever that creature …" shape.
+  The two cards that print "Target creature gets +N/+N … Whenever that creature deals combat damage
+  to a player this turn, you draw …" stay unread: the grant reader takes the grant alone, not after
+  a pump.
+
+**Tests.** 3 engine tests:
+- It reads whole.
+- A 3/3 that connects draws 3. Without the spell, none.
+- Cast on one turn, the creature's hit two turns later draws nothing.
+
+**Faults injected by hand,** caught and restored:
+- the grant without "until end of turn" (3 tests: the reader refuses it);
+- one card, not that many (1 test).
+
+Compared before and after on the 1,216 cards that print a quoted grant, "choose target" or "this
+turn,": 1 gained (Hunter's Insight), none lost.
+
+Coverage: 20,208 of 31,902 cards (+1 over D1864's 20,207), 44,601 of 59,874 lines (+1).
