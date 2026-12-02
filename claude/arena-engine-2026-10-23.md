@@ -65539,3 +65539,57 @@ Compared before and after on the 82 cards that print any of these wordings: 4 ga
 - Exhume's cards entering under the caster (1 test).
 
 Coverage: 20,062 of 31,902 cards (+4 over D1814's 20,058), 44,342 of 59,874 lines (+5).
+
+## D1816 — An equip offered only onto the creatures it can pay for
+
+The fix for sweep 148001's one throw (seed 148060: "cannot pay {2}: 2 more mana needed").
+- Helitrooper prints "Equip abilities you activate that target this creature cost {2} less to
+  activate" (D1461).
+- The equip's offer works out its price with no target chosen yet, so it counted that {2} off for
+  every creature.
+- With one untapped land, Hunter's Blowgun's Equip {2} was offered, and the bot aimed it at another
+  creature. The payment, which asks again with the target, wanted the full {2}.
+- Each creature in an equip's target list is now offered only if the equip aimed at it is
+  affordable, asked exactly as the payment asks.
+- An equip with no creature left in its list is not offered.
+- The price shown stays the cheapest.
+
+Seed 148060 replayed on the fixed build plays to a finish.
+
+**Tests.** 1 engine test, beside D1461's:
+- With one Plains, the Sword's equip is offered onto the Mauler alone.
+- With three Plains, it is offered onto the Bear too.
+- With no Mauler, it is not offered at all.
+
+**Fault injected by hand,** caught and restored: the target list not filtered (1 test).
+
+## D1817 — Hydra's Growth, and Unbreakable Formation's "each of those creatures"
+
+Two more from the seventh staples list.
+- **"At the beginning of your upkeep, double the number of +1/+1 counters on enchanted creature."**
+  D836's doubling, for the creature the Aura is on as the trigger resolves. As with D836, "double"
+  means putting that many more counters (CR 122.7).
+- **"Creatures you control gain indestructible until end of turn. Addendum — If you cast this spell
+  during your main phase, put a +1/+1 counter on each of those creatures and they gain vigilance
+  until end of turn."**
+  - "Those creatures" are the group the base sentence named, spelt out again, as Felidar Retreat's
+    are (D1814).
+  - This is read only after the base sentence "Creatures you control gain … until end of turn".
+  - The addendum (D1423) still decides whether the extra part happens.
+
+Compared before and after on the 136 cards that print "double the number of", "each of those
+creatures" or "during your main phase": 2 gained, none lost.
+
+**Tests.** 3 engine tests:
+- Both cards read whole.
+- At its controller's upkeep, the enchanted creature's three counters become six, and another
+  creature's one counter stays one.
+- The Formation in the main phase: each of the caster's creatures is indestructible, has a counter
+  and has vigilance. In combat it is indestructible only. The opponent's creature gets nothing either
+  way.
+
+**Faults injected by hand,** caught and restored:
+- the enchanted creature's counters not doubled (1 test);
+- "those creatures" not spelt out (2 tests).
+
+Coverage: 20,064 of 31,902 cards (+2 over D1815's 20,062), 44,345 of 59,874 lines (+3).
