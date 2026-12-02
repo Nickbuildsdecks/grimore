@@ -14117,6 +14117,26 @@ function countScaledEffect(clause: string, name: string): ReadEffect | null {
     cards equal to the number of instant and sorcery cards in your graveyard". `boardCount` takes
     the plural, which is what this grammar prints.
   */
+  // "Draw cards equal to the power of target creature you control" (D1853, Soul's Majesty): the
+  // target's power as the spell resolves, nothing if it has gone.
+  const ofTarget = /^(?:you )?draw cards equal to the (power|toughness) of (target .+)$/i.exec(flat);
+  if (ofTarget !== null) {
+    const spec = targetSpecFrom(ofTarget[2]!, /\byou control\b/i.test(ofTarget[2]!));
+    if (spec === null || spec.kind !== 'creature') return null;
+    const stat = ofTarget[1]!.toLowerCase();
+    const measure = (c: EffectContext): number => {
+      const target = c.targets[0];
+      const inst = target?.kind === 'card' ? c.state.instances[target.id] : undefined;
+      if (inst === undefined || inst.zone !== 'battlefield') return 0;
+      const ch = characteristicsOf(c.state, inst);
+      return Math.max(0, stat === 'power' ? ch.power : ch.toughness);
+    };
+    return {
+      targets: [spec],
+      effect: (c) => drawLater(c.state, c.controller, measure(c)),
+      immediate: (c) => draw(c.state, c.controller, measure(c)),
+    };
+  }
   const drawEqual = new RegExp(
     `^(?:you )?draw cards equal to ((?:\\w+ plus |twice )?the number of .+|your devotion to .+|the amount of life you gained this turn|the (?:greatest|highest) (?:power|toughness|mana value) among .+|the total (?:power|toughness) of .+|(?:its|that (?:creature|permanent|card)'s) mana value|(?:its|that creature's) (?:power|toughness)|${SACRIFICED_MEASURE})$`, 'i',
   ).exec(flat);
@@ -26076,8 +26096,36 @@ function attackingTokenEffect(clause: string, name: string): ReadEffect | null {
   */
   const whereX = theirs === null ? /^(.+?), (where X is .+)$/i.exec(whole) : null;
   const flat = whereX === null ? whole : whereX[1]!;
+  /*
+    "… token with vigilance that's blocking that creature" (D1852, Brimaz's block half): the token
+    joins the combat as a blocker of the creature the event was about (CR 509.1, never declared), if
+    that creature is still attacking. It was not declared, so no "blocks" trigger sees it.
+  */
+  const blocking = theirs === null && whereX === null
+    ? /^(create (?:an?|one) .+? token(?: with [^,]+?)?) that's blocking that creature$/i.exec(flat) : null;
+  if (blocking !== null) {
+    const made = tokenEffect(blocking[1]!, name);
+    if (made === null || made.targets !== undefined || made.decisions !== undefined) return null;
+    const join = (fn: EffectFn): EffectFn => (c) => {
+      const had = new Set(Object.keys(c.state.instances));
+      const next = fn(c);
+      const attacker = c.blocked;
+      const fresh = Object.keys(next.instances).filter((id) => !had.has(id) && next.instances[id]?.zone === 'battlefield'
+        && characteristicsOf(next, next.instances[id]!).isCreature);
+      if (attacker === undefined || fresh.length === 0 || !next.combat.attacks.some((a) => a.attacker === attacker)) return next;
+      return {
+        ...next,
+        combat: {
+          ...next.combat,
+          attacks: next.combat.attacks.map((a) => (a.attacker === attacker ? { ...a, blockers: [...a.blockers, ...fresh] } : a)),
+        },
+      };
+    };
+    return { ...made, effect: join(made.effect), ...(made.immediate === undefined ? {} : { immediate: join(made.immediate) }) };
+  }
   const shapes = [
-    /^(create .+? tokens?) (?:that's |that are )?tapped and attacking$/i,
+    // A keyword list between the token and its attack (D1852): "… token with vigilance that's attacking".
+    /^(create .+? tokens?(?: with [^,]+?)?) (?:that's |that are )?tapped and attacking$/i,
     /^(create (?:an?|one|two|three|four|five|x|\d+)) tapped and attacking (.+)$/i,
   ];
   let plainClause: string | null = null;
@@ -26085,6 +26133,9 @@ function attackingTokenEffect(clause: string, name: string): ReadEffect | null {
   if (after !== null) plainClause = after[1]!;
   const before = after === null ? shapes[1]!.exec(flat) : null;
   if (before !== null) plainClause = `${before[1]!} ${before[2]!}`;
+  // "… token with vigilance that's attacking" (D1852, Brimaz): attacking and untapped (CR 508.4).
+  const untapped = plainClause === null ? /^(create .+? tokens?(?: with [^,]+?)?) (?:that's|that are) attacking$/i.exec(flat) : null;
+  if (untapped !== null) plainClause = untapped[1]!;
   if (plainClause === null) return null;
   const made = whereX === null ? tokenEffect(plainClause, name, undefined, recipients)
     : readEffect(`${plainClause}, ${whereX[2]!}`, name, null);
@@ -26099,7 +26150,7 @@ function attackingTokenEffect(clause: string, name: string): ReadEffect | null {
     for (const id of Object.keys(next.instances)) {
       const inst = next.instances[id];
       if (had.has(id) || inst === undefined || inst.zone !== 'battlefield' || inst.isToken !== true) continue;
-      next = withInstance(next, id, { tapped: true });
+      if (untapped === null) next = withInstance(next, id, { tapped: true });
       if (!characteristicsOf(next, next.instances[id]!).isCreature) continue;
       next = {
         ...next,

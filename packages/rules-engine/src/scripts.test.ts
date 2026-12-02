@@ -73695,6 +73695,58 @@ describe('"Whenever you cast your first noncreature spell each turn", "… your 
   });
 });
 
+describe('"Create a 1/1 … token with vigilance that\'s attacking" (D1852), "Draw cards equal to the power of target creature you control" (D1853)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const KING = row('Test King', 'Legendary Creature — Cat Soldier', "Vigilance\nWhenever Test King attacks, create a 1/1 white Cat Soldier creature token with vigilance that's attacking.\nWhenever Test King blocks a creature, create a 1/1 white Cat Soldier creature token with vigilance that's blocking that creature.", { colors: ['W'], power: '3', toughness: '4' });
+  const MAJESTY = row('Test Majesty', 'Sorcery', 'Draw cards equal to the power of target creature you control.', { colors: ['G'] });
+  const OGRE = row('Test Ogre', 'Creature — Ogre', '', { colors: ['R'], power: '4', toughness: '4' });
+  const ROWS = [KING, MAJESTY, OGRE];
+  const deck = customDeck({ id: 'd1852', name: 'King', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Plains', count: 54 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [KING, MAJESTY]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the token arrives attacking the same player, and untapped', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1852', 1: 'd1852' }, deckSpecs: { d1852: deck.deck },
+      battlefield: { 0: ['Test King'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'declare-attackers');
+    const king = find(s, 0, 'battlefield', 'Test King');
+    s = drain(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: king, defender: 1 }] } as Action), 40);
+    const token = ids(s, 0, 'battlefield').find((id) => s.instances[id]!.isToken === true);
+    expect(token).toBeDefined();
+    expect(s.instances[token!]!.tapped).toBe(false);
+    expect(s.combat.attacks.find((a) => a.attacker === token)?.defender).toBe(1);
+  });
+
+  it('blocking, the token arrives blocking the same attacker', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1852', 1: 'd1852' }, deckSpecs: { d1852: deck.deck },
+      battlefield: { 0: ['Test Ogre'], 1: ['Test King'] }, turn: 3, firstSeat: 0,
+    }), 'declare-attackers');
+    const ogre = find(s, 0, 'battlefield', 'Test Ogre');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: ogre, defender: 1 }] } as Action);
+    s = advanceTo(s, 'declare-blockers');
+    s = apply(s, { type: 'auto:block', by: 1, blocks: [{ blocker: find(s, 1, 'battlefield', 'Test King'), attacker: ogre }] } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = passBoth(s);
+    const token = ids(s, 1, 'battlefield').find((id) => s.instances[id]!.isToken === true);
+    expect(token).toBeDefined();
+    expect(s.combat.attacks.find((a) => a.attacker === ogre)?.blockers).toContain(token);
+  });
+
+  it("draws as many cards as the targeted creature's power", () => {
+    const s0 = advanceTo(arena({
+      decks: { 0: 'd1852', 1: 'd1852' }, deckSpecs: { d1852: deck.deck }, hands: { 0: ['Test Majesty'] },
+      battlefield: { 0: ['Test Ogre'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const before = ids(s0, 0, 'hand').length;
+    const s = drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Majesty'), targets: [{ kind: 'card', id: find(s0, 0, 'battlefield', 'Test Ogre') }] } as Action)), 40);
+    expect(ids(s, 0, 'hand').length).toBe(before - 1 + 4);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
