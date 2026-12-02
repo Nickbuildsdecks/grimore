@@ -84156,3 +84156,82 @@ Compared before and after:
   1 gained (Liliana's Triumph), none lost.
 
 Coverage: 20,191 of 31,902 cards (+2 over D1854's 20,189), 44,581 of 59,874 lines (+2).
+
+## D1856 — "Each opponent loses 1 life for each creature they control": each player's own count
+
+Found while reading Deadly Tempest from the tenth staples list.
+- **A one-sided drain counted 0 for everyone.** "They" and "their" in a count are the clause's
+  player (D1170), read as the spell's first player target. "Each opponent loses 1 life for each
+  creature they control" (Netherborn Phalanx) has no player target. So it read whole, counted 0
+  for every opponent, and drained nothing. The same held for "each opponent loses 1 life for each
+  creature card in their graveyard" (Origin of Black Widow) and Acidic Soil's "deals damage to each
+  player equal to the number of lands they control".
+- The count is now taken once for each player, with that player as the clause's player
+  (`asTheirs`). Any card target is kept. A count about the controller ("for each creature you
+  control") reads the same for every seat. Every count is taken before anyone loses life, as the
+  losses are simultaneous.
+- **New readings on the same path:**
+  - "Each player loses 1 life for each creature they control" (Stronghold Discipline, Stern Judge,
+    Batwing Brume, Shepherd of Rot);
+  - "Each opponent loses life equal to the number of cards in their graveyard" (Angrath's −8;
+    Angrath stays unread on its −3);
+  - Deadly Tempest's "the number of creatures they controlled that were destroyed this way", by who
+    controlled each creature as it left.
+- **Damage to each player or each opponent** "equal to" a count (`damageDestination.applyEach`):
+  the same per-seat count. Only the "deals damage to each player equal to …" order is read this
+  way. No card was found printing "deals damage equal to … to each player", so that path is
+  unchanged.
+
+**Tests.** 6 engine tests, at three players (the caster with two Bears, the others with three and
+one):
+- They read whole.
+- "Each opponent loses 1 life for each creature they control": 3 and 1, the caster nothing.
+- "Each player …": 2, 3 and 1.
+- "… equal to the number of cards in their graveyard": each opponent's own graveyard, 2 and 4.
+- Acidic Soil: 1, 3 and 0, by each player's own lands.
+- Deadly Tempest: every creature destroyed, then 2, 3 and 1.
+
+`scripts.test.ts` held "each opponent loses life equal to the number of cards in their graveyard"
+unread on purpose (D1654), because the count would have been 0. It is now a test that the line
+reads.
+
+**Faults injected by hand,** caught and restored:
+- one count for all opponents in the existing drain (1 test);
+- one count in the new reader (3 tests);
+- destroyed creatures counted for everyone (1 test);
+- "each player" read as each opponent (2 tests);
+- off-board damage with one amount for all (1 test).
+
+## D1857 — Elspeth Tirel: "Destroy all other permanents except for lands and tokens"
+
+From the tenth staples list.
+- "All [other] permanents except for lands and tokens" is read as "all [other] nonland, nontoken
+  permanents", which the mass readers already read.
+- **And the bug it found.** "Nonland, nontoken permanents" was read as "nonland *or* permanents",
+  which is every permanent, lands included. The state words ("nontoken", "tapped", …) are taken out
+  of the phrase before the comma split, which reads a comma as "or", and the comma was left behind.
+  Crisis of Conscience's "Destroy all nonland, nontoken permanents" destroyed every land, and
+  Season of Weaving's "Return each nonland, nontoken permanent" returned them. A state word in a
+  list of adjectives now goes out with its comma.
+
+**Tests.** 4 engine tests:
+- They read whole.
+- An artifact with Elspeth's ability: the Bears and the enchantment go; both players' lands, a
+  Soldier token, and the artifact itself stay.
+- "Destroy all nonland, nontoken permanents": the lands and the token stay.
+- "Return each nonland, nontoken permanent to its owner's hand": the same, the rest to hand.
+
+**Faults injected by hand,** caught and restored:
+- the comma kept as "or" (3 tests);
+- lands destroyed (1 test);
+- "other" dropped (1 test).
+
+Compared before and after on the 440 cards that print "each opponent/player loses", "damage to
+each player/opponent equal to", "destroyed this way", "except for lands" or a comma beside
+"nontoken": 6 gained, none lost.
+- D1856: Batwing Brume; Deadly Tempest; Shepherd of Rot; Stern Judge; Stronghold Discipline.
+- D1857: Elspeth Tirel.
+- Netherborn Phalanx, Origin of Black Widow, Acidic Soil, Crisis of Conscience and Season of Weaving
+  already read whole, and did the wrong thing. They now do what they print.
+
+Coverage: 20,197 of 31,902 cards (+6 over D1855's 20,191), 44,588 of 59,874 lines (+7).
