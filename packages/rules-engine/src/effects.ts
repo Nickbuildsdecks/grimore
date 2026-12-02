@@ -1512,19 +1512,26 @@ export function lifeLocked(state: GameState, seat: SeatIndex): boolean {
 function multipliedDamage(state: GameState, target: Target, amount: number, controller: SeatIndex | undefined, source: string | null): number {
   if (scriptLookup === null || target.kind === 'ability') return amount;
   const seat = controller ?? (source === null ? undefined : state.instances[source]?.zoneSeat);
-  if (seat === undefined) return amount;
   const lookup = scriptLookup;
   const victim = target.kind === 'player' ? target.seat : state.instances[target.id]?.zoneSeat;
   const sourceInst = source === null ? undefined : state.instances[source];
   const sourceColours = sourceInst === undefined ? [] : characteristicsOf(state, sourceInst).colors;
   let total = amount;
   let added = 0;
-  for (const id of listAt(state, zoneKey(seat, 'battlefield'))) {
+  /*
+    Every battlefield (D1805): a rule of the source's controller's, and one any player has for any
+    source (Furnace of Rath). For the second, "an opponent" is one of that permanent's controller.
+  */
+  for (const holder of state.seats.map((s) => s.index)) for (const id of listAt(state, zoneKey(holder, 'battlefield'))) {
     const inst = state.instances[id];
     if (inst === undefined || inst.faceDown || allAbilitiesLost(state, inst)) continue;
     const rule = lookup(state.cardDefs[inst.defKey])?.damageMultiplier;
     if (rule === undefined) continue;
-    if (rule.opponents === true && (victim === undefined || victim === seat)) continue;
+    if (rule.anySource !== true && holder !== seat) continue;
+    const relative = rule.anySource === true ? holder : seat;
+    if (rule.opponents === true && (victim === undefined || victim === relative)) continue;
+    if (rule.playersOnly === true && target.kind !== 'player') continue;
+    if (rule.toYou === true && !(target.kind === 'player' && target.seat === holder)) continue;
     if (rule.colour !== undefined && !sourceColours.includes(rule.colour)) continue;
     if (rule.creatures === true && (sourceInst === undefined || sourceInst.zone !== 'battlefield' || !characteristicsOf(state, sourceInst).isCreature)) continue;
     total *= rule.factor;

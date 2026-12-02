@@ -904,6 +904,25 @@ export function castsFreeFromHand(state: GameState, seat: SeatIndex): boolean {
   });
 }
 
+/**
+ * The alternative cost a spell may be cast for (D1251), the card's own or, for a card in hand
+ * without one, a cost its caster's permanent offers for every spell (D1804, Fist of Suns): the
+ * first such permanent's. A card with its own alternative cost is offered that one only.
+ */
+export function altCostFor(
+  state: GameState, seat: SeatIndex, inst: CardInstance, script: CardScript | null | undefined,
+): CardScript['altCost'] | undefined {
+  if (script?.altCost !== undefined) return script.altCost;
+  if (inst.zone !== 'hand') return undefined;
+  for (const id of listAt(state, zoneKey(seat, 'battlefield'))) {
+    const host = state.instances[id];
+    if (host === undefined || isFaceDownPermanent(host) || allAbilitiesLost(state, host)) continue;
+    const mana = scriptForCard(state.cardDefs[host.defKey])?.spellsAltCost;
+    if (mana !== undefined) return { mana };
+  }
+  return undefined;
+}
+
 /** Every live casting limit on the table (D788), with the permanent and seat it comes from. */
 function castLimitsInPlay(state: GameState): {
   readonly limit: CastLimit; readonly from: SeatIndex; readonly name: string; readonly chosenName?: string; readonly chosenNumber?: number;
@@ -2856,23 +2875,23 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
           A printed alternative of mana or life (D1251): the Bringers, Snuff Out. Offered while the
           caster controls the land type it names, and has the life to pay without losing.
         */
-        ...(script?.altCost === undefined || !altCostOpen(state, seat, script.altCost) ? [] : [{
+        ...((alt) => alt === undefined || !altCostOpen(state, seat, alt) ? [] : [{
           flag: 'altCast' as const,
-          cost: script.altCost.mana ?? '{0}',
-          note: `alternative cost (${script.altCost.sneak === true
+          cost: alt.mana ?? '{0}',
+          note: `alternative cost (${alt.sneak === true
             // Sneak (D1482).
-            ? `${script.altCost.mana ?? '{0}'} and return an unblocked attacker you control`
-            : script.altCost.returns?.tapped === true
+            ? `${alt.mana ?? '{0}'} and return an unblocked attacker you control`
+            : alt.returns?.tapped === true
             // Web-slinging (D1481).
-            ? `${script.altCost.mana ?? '{0}'} and return a tapped creature you control`
-            : script.altCost.lands?.basic === true
+            ? `${alt.mana ?? '{0}'} and return a tapped creature you control`
+            : alt.lands?.basic === true
             // The Borderposts (D1329): the mana and the land.
-            ? `${script.altCost.mana === undefined ? '' : `${script.altCost.mana} and `}return a basic land you control`
-            : script.altCost.lands !== undefined
-            ? `${script.altCost.lands.how} ${script.altCost.lands.count === 1 ? `a ${script.altCost.lands.subtype}` : `${script.altCost.lands.count} ${script.altCost.lands.subtype}s`}`
-            : script.altCost.life === undefined ? script.altCost.mana ?? '{0}' : `${script.altCost.life} life`})`,
+            ? `${alt.mana === undefined ? '' : `${alt.mana} and `}return a basic land you control`
+            : alt.lands !== undefined
+            ? `${alt.lands.how} ${alt.lands.count === 1 ? `a ${alt.lands.subtype}` : `${alt.lands.count} ${alt.lands.subtype}s`}`
+            : alt.life === undefined ? alt.mana ?? '{0}' : `${alt.life} life`})`,
           specs: specsFor(script),
-        }]),
+        }])(altCostFor(state, seat, inst, script)),
         // Impending (D1097): cheaper, and not a creature until its time counters are gone.
         ...(script?.impending === undefined ? [] : [{
           flag: 'impended' as const,

@@ -56,7 +56,7 @@ import { AWAKEN_LAND, FORETELL_COST, MORPH_COST, isChoiceDecision, modeExtraCost
 import { BESTOW_TARGET, checkDivision, hasAnyLegalTargets, legalTargets, targetSeqsFor, withAnnouncedX } from './targeting.js';
 import { markPactsBroken, pactLine, pactsBrokenBy } from './pacts.js';
 import {
-  abilityManaText, abilityProhibition, turnUpCostOf, attackTaxFor, attackTaxCostFor, tapManaAnyExtras, tapManaEchoes, tapManaExtras, tapManaMultiplier, bouncePlan, castProhibition, escapeOf, flashGranted, costChangeFor, crewPlan, delvePlan, harmonizePlan, graveyardCostPlan, controlsACommander, castsFreeFromHand, spectacleRefusal, usesLeftThisTurn, pitchOptions, altCostOpen, landCostPlan, flashbackCostOf, hasRetrace, abilityLifeCost, entrySacrificeFits, entrySacrificeSets, graveyardFodder, landDropsFor, landsFromGraveyardFor, landsFromTopFor, spellsFromTopFor, legalActions, manaSources, tapCostPlan, tapToPayPlan,
+  abilityManaText, abilityProhibition, turnUpCostOf, attackTaxFor, attackTaxCostFor, tapManaAnyExtras, tapManaEchoes, tapManaExtras, tapManaMultiplier, bouncePlan, castProhibition, escapeOf, flashGranted, costChangeFor, crewPlan, delvePlan, harmonizePlan, graveyardCostPlan, controlsACommander, castsFreeFromHand, altCostFor, spectacleRefusal, usesLeftThisTurn, pitchOptions, altCostOpen, landCostPlan, flashbackCostOf, hasRetrace, abilityLifeCost, entrySacrificeFits, entrySacrificeSets, graveyardFodder, landDropsFor, landsFromGraveyardFor, landsFromTopFor, spellsFromTopFor, legalActions, manaSources, tapCostPlan, tapToPayPlan,
   aftermathHalf, withCostChange, yardPermission, yardSlotFor, type TapToPayRule,
 } from './legalActions.js';
 import {
@@ -704,6 +704,8 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
   const impended = action.impended === true;
   // And a printed mana or life alternative (D1251).
   const altCast = action.altCast === true;
+  // The card's own, or Fist of Suns's for any spell (D1804): see `altCostFor`.
+  const altCostEff = altCast ? altCostFor(state, action.by, inst, script) : undefined;
   if (evoked || dashed || bestowed || spectacled || overloaded || commanderFree || pitchCast || awakened || prototyped || impended || altCast) {
     const word = evoked ? 'evoke' : dashed ? 'dash' : bestowed ? 'bestow'
       : spectacled ? 'spectacle' : overloaded ? 'overload' : pitchCast ? 'pitch cost' : awakened ? 'awaken'
@@ -723,7 +725,7 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     if ((evoked ? script?.evoke : dashed ? script?.dash
       : bestowed ? script?.bestow : spectacled ? script?.spectacle
         : overloaded ? script?.overload : pitchCast ? script?.pitch : awakened ? script?.awaken
-          : prototyped ? script?.prototype : impended ? script?.impending : altCast ? script?.altCost
+          : prototyped ? script?.prototype : impended ? script?.impending : altCast ? altCostEff
             // Omniscience's free cast (D1785) is the caster's, not the card's.
             : (script?.freeWithCommander ?? (inst.zone === 'hand' && castsFreeFromHand(state, action.by) ? true : undefined))) === undefined) {
       throw new EngineError('RULE_NOT_APPLICABLE', `${characteristics.name} has no ${word}`);
@@ -736,12 +738,12 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
       && !(inst.zone === 'hand' && castsFreeFromHand(state, action.by))) {
       throw new EngineError('RULE_NOT_APPLICABLE', 'you do not control a commander');
     }
-    if (altCast && script?.altCost !== undefined && !altCostOpen(state, action.by, script.altCost)) {
-      throw new EngineError('RULE_NOT_APPLICABLE', script.altCost.ifOpponentCast !== undefined
-        ? `no opponent has cast ${script.altCost.ifOpponentCast} or more spells this turn`
-        : script.altCost.ifControl === undefined
+    if (altCast && altCostEff !== undefined && !altCostOpen(state, action.by, altCostEff)) {
+      throw new EngineError('RULE_NOT_APPLICABLE', altCostEff.ifOpponentCast !== undefined
+        ? `no opponent has cast ${altCostEff.ifOpponentCast} or more spells this turn`
+        : altCostEff.ifControl === undefined
         ? `you do not have the life to pay ${characteristics.name}'s alternative cost`
-        : `you need to control a ${script.altCost.ifControl} to pay ${characteristics.name}'s alternative cost`);
+        : `you need to control a ${altCostEff.ifControl} to pay ${characteristics.name}'s alternative cost`);
     }
     if (pitchCast && script?.pitch?.notYourTurn === true && state.activeSeat === action.by) {
       throw new EngineError('RULE_NOT_APPLICABLE', 'that pitch cost is only payable when it is not your turn');
@@ -989,7 +991,7 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
   }
   const pitchLife = pitchCast ? script?.pitch?.life ?? 0
     // A printed life alternative (D1251): Snuff Out's 4.
-    : altCast ? script?.altCost?.life ?? 0
+    : altCast ? altCostEff?.life ?? 0
     // Bolas's Citadel's (D731): the mana value of the face cast, paid the same way.
     : payLifeFromTop ? def?.cmc ?? 0 : 0;
   if (!canPayLife(state, action.by, pitchLife)) {
@@ -1061,7 +1063,7 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
                     ? reducedCostText(script?.emerge?.cost ?? '', state.cardDefs[state.instances[sacrificed]!.defKey]?.cmc ?? 0) ?? undefined
                   // And a plotted card's later cast (D922): without paying its mana cost.
                   // A printed mana alternative (D1251): the Bringers' five colours, or nothing for life.
-                  : altCast ? script?.altCost?.mana ?? '{0}'
+                  : altCast ? altCostEff?.mana ?? '{0}'
                   : commanderFree || pitchCast || plotCast || freeFromExile || payLifeFromTop ? '{0}'
                   : exileCost !== undefined ? exileCost
                   : kicked ? `${def?.manaCost ?? ''}${kickerCost}`

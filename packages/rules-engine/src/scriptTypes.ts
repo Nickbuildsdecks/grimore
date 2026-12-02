@@ -3990,6 +3990,15 @@ export interface CardScript {
     readonly colour?: Color;
     /** Only a creature source (D3000, Gratuitous Violence's "a creature you control"), read live. */
     readonly creatures?: true;
+    /**
+     * Any source, whoever controls it (D1805, Furnace of Rath, Dictate of the Twin Gods: "If a source
+     * would deal damage …"). `opponents` is then an opponent of this permanent's controller.
+     */
+    readonly anySource?: true;
+    /** Players only (D1805, Fiendish Duo's "to an opponent"). */
+    readonly playersOnly?: true;
+    /** Only damage to this permanent's controller (D1805, Goldnight Castigator's "to you"). */
+    readonly toYou?: true;
   };
   /**
    * "Untap all permanents you control during each other player's untap step." (D661, Seedborn Muse,
@@ -4703,6 +4712,12 @@ export interface CardScript {
    * See `castsFreeFromHand` in legalActions.ts.
    */
   readonly castsFreeFromHand?: true;
+  /**
+   * "You may pay {W}{U}{B}{R}{G} rather than pay the mana cost for spells that you cast." (D1804,
+   * Fist of Suns, Jodah, Leyline of Mutation): every spell in its controller's hand is offered this
+   * mana as D1251's alternative cost while this permanent stands. See `altCostFor` in legalActions.ts.
+   */
+  readonly spellsAltCost?: string;
   /**
    * **Aftermath** (CR 702.127, D1296), on a split card's second half: "Cast this spell only from your
    * graveyard. Then exile it." Never offered from the hand; offered from the graveyard with

@@ -8148,6 +8148,9 @@ describe('deck coverage', () => {
       // D1251: Snuff Out and the Bringers; no pool deck plays one. Driven at runtime by "A printed
       // alternative of mana or life: Snuff Out, the Bringers (D1251)".
       'script altCost',
+      // D1804: Fist of Suns, Jodah; no pool deck plays one. Driven at runtime by "Fist of Suns: five
+      // colours rather than any spell's mana cost (D1804)".
+      'script spellsAltCost',
       // D852: Laboratory Maniac, Jace, Wielder of Mysteries; driven by "with the Maniac out, drawing
       // from an empty library wins". No pool deck plays one.
       'script winsOnEmptyDraw',
@@ -71327,6 +71330,223 @@ describe('"Whenever ~ becomes unattached from a permanent, sacrifice that perman
     expect(s.instances[gear]!.zone).toBe('battlefield');
     expect(s.instances[b]!.zone).toBe('battlefield');
     expect(s.stackOrder).toEqual([]);
+  });
+});
+
+describe('Tainted Pact: exile until a card is taken or two share a name (D1803)', () => {
+  const PACT = { name: 'Test Pact', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal',
+    oracle_text: 'Exile the top card of your library. You may put that card into your hand unless it has the same name as another card exiled this way. Repeat this process until you put a card into your hand or you exile two cards with the same name, whichever comes first.' };
+  const deck = customDeck({ id: 'd1803', name: 'Pact', entries: [{ name: 'Test Pact', count: 2 }, { name: 'Hill Giant', count: 28 }, { name: 'Forest', count: 30 }], data: [PACT] as never[] });
+  const answer = (s: GameState, option: string): GameState => apply(s, { type: 'auto:decide', by: 0, cards: [], option } as Action);
+  /** Cast with the library's top cards set by name, in order. */
+  const cast = (top: readonly string[]): { s: GameState; order: string[] } => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1803', 1: 'd1803' }, deckSpecs: { d1803: deck.deck }, hands: { 0: ['Test Pact'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const library = ids(s, 0, 'library');
+    const picked: string[] = [];
+    for (const name of top) picked.push(library.find((id) => nameOf(s, id) === name && !picked.includes(id))!);
+    const order = [...picked, ...library.filter((id) => !picked.includes(id))];
+    s = { ...s, zones: { ...s.zones, '0:library': order } };
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Pact') } as Action);
+    for (let i = 0; i < 6 && s.pendingDecision === null; i++) s = passBoth(s);
+    return { s, order };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(PACT as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a card declined stays exiled, and the next one exiled may be taken', () => {
+    let { s, order } = cast(['Forest', 'Hill Giant']);
+    expect(s.instances[order[0]!]!.zone).toBe('exile');
+    expect(s.instances[order[1]!]!.zone).toBe('library');
+    expect(s.pendingDecision?.options).toEqual(['Put it into your hand', 'Exile another']);
+    s = answer(s, 'Exile another');
+    expect(s.instances[order[1]!]!.zone).toBe('exile');
+    s = drain(answer(s, 'Put it into your hand'), 20);
+    expect(s.pendingDecision).toBeNull();
+    expect(s.stackOrder).toEqual([]);
+    expect(s.instances[order[1]!]!.zone).toBe('hand');
+    expect(s.instances[order[0]!]!.zone).toBe('exile');
+    expect(s.instances[order[2]!]!.zone).toBe('library');
+  });
+
+  it('a second card with the same name ends the process with nothing taken', () => {
+    let { s, order } = cast(['Forest', 'Forest', 'Hill Giant']);
+    const hand = ids(s, 0, 'hand').length;
+    s = drain(answer(s, 'Exile another'), 20);
+    expect(s.pendingDecision).toBeNull();
+    expect(s.stackOrder).toEqual([]);
+    expect(s.instances[order[0]!]!.zone).toBe('exile');
+    expect(s.instances[order[1]!]!.zone).toBe('exile');
+    expect(s.instances[order[2]!]!.zone).toBe('library');
+    expect(ids(s, 0, 'hand').length).toBe(hand);
+  });
+
+  it('the first card taken goes to hand and nothing more is exiled', () => {
+    let { s, order } = cast(['Hill Giant', 'Forest']);
+    s = drain(answer(s, 'Put it into your hand'), 20);
+    expect(s.pendingDecision).toBeNull();
+    expect(s.instances[order[0]!]!.zone).toBe('hand');
+    expect(s.instances[order[1]!]!.zone).toBe('library');
+  });
+
+  it('the bot passes a land and takes the first nonland card', () => {
+    let { s, order } = cast(['Forest', 'Hill Giant']);
+    for (let i = 0; i < 10 && s.pendingDecision !== null; i++) s = apply(s, botAction(s, 0)!);
+    expect(s.pendingDecision).toBeNull();
+    expect(s.instances[order[1]!]!.zone).toBe('hand');
+    expect(s.instances[order[0]!]!.zone).toBe('exile');
+  });
+});
+
+describe('Fist of Suns: five colours rather than any spell\'s mana cost (D1804)', () => {
+  const ROWS = [
+    { name: 'Test Fist', type_line: 'Artifact', oracle_text: 'You may pay {W}{U}{B}{R}{G} rather than pay the mana cost for spells that you cast.', mana_cost: '{3}', cmc: 3, colors: [], layout: 'normal' },
+    { name: 'Test Colossus', type_line: 'Creature — Giant', oracle_text: '', mana_cost: '{9}{G}', cmc: 10, colors: ['G'], layout: 'normal', power: '10', toughness: '10' },
+    { name: 'Test Snuff', type_line: 'Instant', oracle_text: "If you control a Swamp, you may pay 4 life rather than pay this spell's mana cost.\nDestroy target nonblack creature.", mana_cost: '{3}{B}', cmc: 4, colors: ['B'], layout: 'normal' },
+  ];
+  const deck = customDeck({ id: 'd1804', name: 'Fist', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Plains', count: 12 }, { name: 'Island', count: 12 }, { name: 'Swamp', count: 12 }, { name: 'Mountain', count: 12 }, { name: 'Forest', count: 12 }], data: ROWS as never[] });
+  const FIVE = ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest'];
+  const table = (battlefield: string[], hand: string[]) => advanceTo(arena({
+    decks: { 0: 'd1804', 1: 'd1804' }, deckSpecs: { d1804: deck.deck }, hands: { 0: hand },
+    battlefield: { 0: battlefield, 1: ['Test Colossus'] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const altPlay = (s: GameState, name: string) => legalActions(s, 0).plays
+    .find((p) => p.card === find(s, 0, 'hand', name) && (p as { altCast?: boolean }).altCast === true);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a ten-drop is offered and cast for the five colours, and enters', () => {
+    const s = table(['Test Fist', ...FIVE], ['Test Colossus']);
+    const play = altPlay(s, 'Test Colossus');
+    expect(play).toBeDefined();
+    expect(play?.manaCost).toBe('{W}{U}{B}{R}{G}');
+    const t = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Colossus'), altCast: true } as Action)), 20);
+    expect(ids(t, 0, 'battlefield').some((id) => nameOf(t, id) === 'Test Colossus')).toBe(true);
+    expect(FIVE.every((land) => t.instances[find(t, 0, 'battlefield', land)]!.tapped)).toBe(true);
+  });
+
+  it('without the Fist, or without the five colours, it is neither offered nor allowed', () => {
+    const bare = table([...FIVE], ['Test Colossus']);
+    expect(altPlay(bare, 'Test Colossus')).toBeUndefined();
+    expect(() => apply(bare, { type: 'auto:cast', by: 0, card: find(bare, 0, 'hand', 'Test Colossus'), altCast: true } as Action)).toThrow();
+    const four = table(['Test Fist', 'Plains', 'Island', 'Swamp', 'Mountain'], ['Test Colossus']);
+    expect(altPlay(four, 'Test Colossus')).toBeUndefined();
+  });
+
+  it('a card with its own alternative cost keeps its own', () => {
+    const s = table(['Test Fist', ...FIVE], ['Test Snuff']);
+    expect(altPlay(s, 'Test Snuff')?.description).toMatch(/4 life/);
+  });
+});
+
+describe('Furnace of Rath: any source deals double (D1805)', () => {
+  const ROWS = [
+    { name: 'Test Furnace', type_line: 'Enchantment', oracle_text: 'If a source would deal damage to a permanent or player, it deals double that damage to that permanent or player instead.', mana_cost: '{1}{R}{R}{R}', cmc: 4, colors: ['R'], layout: 'normal' },
+    { name: 'Test Duo', type_line: 'Creature — Imp', oracle_text: 'First strike\nIf a source would deal damage to an opponent, it deals double that damage to that player instead.', mana_cost: '{3}{R}', cmc: 4, colors: ['R'], layout: 'normal', power: '2', toughness: '2' },
+    { name: 'Test Castigator', type_line: 'Enchantment', oracle_text: 'If a source would deal damage to you, it deals double that damage to you instead.', mana_cost: '{2}{R}', cmc: 3, colors: ['R'], layout: 'normal' },
+    { name: 'Test Bolt', type_line: 'Instant', oracle_text: 'Test Bolt deals 3 damage to any target.', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal' },
+    { name: 'Test Wall', type_line: 'Creature — Wall', oracle_text: 'Defender', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: '0', toughness: '5' },
+  ];
+  const deck = customDeck({ id: 'd1805', name: 'Furnace', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Mountain', count: 40 }], data: ROWS as never[] });
+  const table = (mine: string[], theirs: string[]) => advanceTo(arena({
+    decks: { 0: 'd1805', 1: 'd1805' }, deckSpecs: { d1805: deck.deck }, hands: { 0: ['Test Bolt'] },
+    battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const bolt = (s: GameState, target: Target): GameState => drain(passBoth(apply(s, {
+    type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bolt'), targets: [target],
+  } as Action)), 20);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const row of ROWS.slice(0, 3)) expect(compileCard(row as never), row.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it("an opponent's Furnace doubles my Bolt, at a player and at a creature", () => {
+    const s = table([], ['Test Furnace', 'Test Wall']);
+    expect(life(bolt(s, { kind: 'player', seat: 1 }), 1)).toBe(life(s, 1) - 6);
+    const wall = find(s, 1, 'battlefield', 'Test Wall');
+    expect(bolt(s, { kind: 'card', id: wall }).instances[wall]!.zone).toBe('graveyard');
+  });
+
+  it('two Furnaces, one each side, make it four times', () => {
+    const s = table(['Test Furnace'], ['Test Furnace']);
+    expect(life(bolt(s, { kind: 'player', seat: 1 }), 1)).toBe(life(s, 1) - 12);
+  });
+
+  it("the Duo doubles damage to its controller's opponents only, and only to players", () => {
+    const mine = table(['Test Duo'], ['Test Wall']);
+    expect(life(bolt(mine, { kind: 'player', seat: 1 }), 1)).toBe(life(mine, 1) - 6);
+    const wall = find(mine, 1, 'battlefield', 'Test Wall');
+    expect(bolt(mine, { kind: 'card', id: wall }).instances[wall]!.zone).toBe('battlefield');
+    const theirs = table([], ['Test Duo']);
+    expect(life(bolt(theirs, { kind: 'player', seat: 1 }), 1)).toBe(life(theirs, 1) - 3);
+  });
+
+  it('"to you": damage to its controller is doubled, and to anyone else is not', () => {
+    const s = table([], ['Test Castigator']);
+    expect(life(bolt(s, { kind: 'player', seat: 1 }), 1)).toBe(life(s, 1) - 6);
+    expect(life(bolt(s, { kind: 'player', seat: 0 }), 0)).toBe(life(s, 0) - 3);
+  });
+});
+
+describe('Target player shuffles up to four target cards from their graveyard into their library (D1806)', () => {
+  const ROWS = [
+    { name: 'Test Stream', type_line: 'Instant', oracle_text: 'Target player shuffles up to four target cards from their graveyard into their library.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' },
+    { name: 'Test Wand', type_line: 'Sorcery', oracle_text: 'Shuffle up to five target cards from your graveyard into your library.', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal' },
+  ];
+  const deck = customDeck({ id: 'd1806', name: 'Stream', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 52 }], data: ROWS as never[] });
+  const table = (hand: string, mine = 3, theirs = 2) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1806', 1: 'd1806' }, deckSpecs: { d1806: deck.deck }, hands: { 0: [hand] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    for (const [seat, n] of [[0, mine], [1, theirs]] as const) {
+      for (const id of ids(s, seat, 'library').slice(0, n)) s = apply(s, { type: 'card:move', by: seat, card: id, toZone: 'graveyard' } as Action);
+    }
+    return s;
+  };
+  const cast = (s: GameState, name: string, cards: readonly string[]): Action => ({
+    type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), targets: cards.map((id) => ({ kind: 'card', id })),
+  } as Action);
+
+  it('reads whole, and the cards come from one graveyard', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const row of ROWS) expect(compileCard(row as never), row.name).toMatchObject({ ok: true, unread: [] });
+    const read = compileCard(ROWS[0] as never);
+    expect(read.ok && read.script?.targets?.[0]?.count).toBe(4);
+    expect(read.ok && read.script?.targets?.[0]?.sameOwner).toBe(true);
+    const two = compileCard({ ...ROWS[0], name: 'Test Two', oracle_text: 'Target player shuffles up to two target cards from their graveyard into their library.' } as never);
+    expect(two.ok && two.script?.targets?.[0]?.count).toBe(2);
+  });
+
+  it("an opponent's two cards go back into their library, which is shuffled", () => {
+    let s = table('Test Stream');
+    const theirs = ids(s, 1, 'graveyard');
+    const library = ids(s, 1, 'library').length;
+    s = drain(passBoth(apply(s, cast(s, 'Test Stream', theirs))), 20);
+    expect(ids(s, 1, 'graveyard')).toHaveLength(0);
+    expect(ids(s, 1, 'library')).toHaveLength(library + 2);
+    expect(theirs.every((id) => s.instances[id]!.zone === 'library')).toBe(true);
+    expect(ids(s, 0, 'graveyard').filter((id) => nameOf(s, id) !== 'Test Stream')).toHaveLength(3);
+  });
+
+  it('cards from two graveyards are refused', () => {
+    const s = table('Test Stream');
+    expect(refusal(s, cast(s, 'Test Stream', [ids(s, 0, 'graveyard')[0]!, ids(s, 1, 'graveyard')[0]!]))).not.toBeNull();
+  });
+
+  it('"your graveyard": three of mine go back, and an opponent\'s card is refused', () => {
+    let s = table('Test Wand');
+    expect(refusal(s, cast(s, 'Test Wand', [ids(s, 1, 'graveyard')[0]!]))).not.toBeNull();
+    const mine = ids(s, 0, 'graveyard');
+    s = drain(passBoth(apply(s, cast(s, 'Test Wand', mine))), 20);
+    expect(mine.every((id) => s.instances[id]!.zone === 'library')).toBe(true);
   });
 });
 

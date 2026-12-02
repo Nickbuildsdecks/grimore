@@ -8228,6 +8228,11 @@ function chosenSelfStaticFromLine(line: string, name: string): Partial<CardScrip
   if (new RegExp(`^${self} is the chosen color$`, 'i').test(text)) {
     return { statics: [{ scope: 'self', effect: {}, chosenColor: 'color' }] };
   }
+  // Fist of Suns and Jodah (D1804): see `CardScript.spellsAltCost`.
+  {
+    const m = /^you may pay ((?:\{[wubrgc0-9]\})+) rather than pay the mana cost for spells that you cast$/i.exec(text);
+    if (m !== null) return { spellsAltCost: m[1]!.toUpperCase() };
+  }
   // Omniscience (D1785): see `CardScript.castsFreeFromHand`.
   if (/^you may cast spells from your hand without paying their mana costs$/i.test(text)) return { castsFreeFromHand: true };
   // Sigarda, Host of Herons (D1782): see `CardScript.sacrificeProtection`.
@@ -29387,6 +29392,9 @@ const TARGET_QUANTIFIERS: Readonly<Record<string, {
   'up to two': { optional: true, count: 2 },
   'up to two other': { optional: true, count: 2, another: true },
   'up to three': { optional: true, count: 3 },
+  // D1806: "up to four / five target cards from their graveyard".
+  'up to four': { optional: true, count: 4 },
+  'up to five': { optional: true, count: 5 },
   'each of up to two': { optional: true, count: 2 },
   // "Each of two target creatures" (D962): exactly two, the same amount to each.
   'each of two': { count: 2 },
@@ -32314,6 +32322,40 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
         effect: (c) => {
           const id = firstCardTarget(c);
           return id === null ? c.state : bottomPile(c.state, [id]);
+        },
+      };
+    }
+  }
+
+  /*
+    **"Target player shuffles up to four target cards from their graveyard into their library"**
+    (D1806): Gaea's Blessing, Krosan Reclamation, Memory's Journey, Stream of Consciousness; and
+    "(you may) shuffle up to five target cards from your graveyard into your library" (Wand of
+    Vertebrae, Put Away). Each card goes into its owner's library, and each library that took one is
+    shuffled.
+    - "Target player" is read through the cards: they are taken from one graveyard
+      (`TargetSpec.sameOwner`), and that graveyard's owner is the player. Known gap: the player is not
+      a target of its own, so a player with hexproof can still be chosen, and with no card chosen no
+      library is shuffled.
+    - The targets are friendly: the bot puts its own cards back.
+  */
+  const tuckedFromYard = /^(target player shuffles|(?:you may )?shuffle) up to (one|two|three|four|five) target cards? from (their|your) graveyard into (their|your) library$/i.exec(text);
+  if (tuckedFromYard !== null) {
+    const player = /^target player/i.test(tuckedFromYard[1]!);
+    const whose = tuckedFromYard[3]!.toLowerCase();
+    const library = tuckedFromYard[4]!.toLowerCase();
+    const paired = player ? whose === 'their' && library === 'their' : whose === 'your' && library === 'your';
+    const spec = paired
+      ? targetSpecFrom(`up to ${tuckedFromYard[2]!.toLowerCase()} target cards in ${player ? 'a' : 'your'} graveyard`, true)
+      : null;
+    if (spec !== null) {
+      return {
+        targets: [player && (spec.count ?? 1) > 1 ? { ...spec, sameOwner: true as const } : spec],
+        effect: (c) => {
+          const cards = cardTargets(c).filter((id) => c.state.instances[id]?.zone === 'graveyard');
+          const owners = [...new Set(cards.map((id) => c.state.instances[id]!.owner))];
+          const moved = cards.reduce((state, id) => putOnTopOfLibrary(state, id), c.state);
+          return owners.reduce((state, owner) => shuffleLibrary(state, owner), moved);
         },
       };
     }
@@ -39601,6 +39643,71 @@ function revealRepeatedly(clauses: readonly string[]): ReadEffect | null {
   };
 }
 
+/** The most cards Tainted Pact's process exiles (D1803): a Commander library is 99 cards at most. */
+const TAINTED_PACT_ROUNDS = 120;
+
+/**
+ * Tainted Pact (D1803): "Exile the top card of your library. You may put that card into your hand
+ * unless it has the same name as another card exiled this way. Repeat this process until you put a
+ * card into your hand or you exile two cards with the same name, whichever comes first."
+ *
+ * Ad Nauseam's fixed list of questions (D1347). Each round exiles the top card as it is reached
+ * (`onReach`) and asks whether to take it. A round after the first is reached only if the answer
+ * before it was to exile another, and only with a card left to exile. A card with the same name as
+ * one exiled earlier by this resolution offers only "Stop": it cannot be taken, and the process ends.
+ * Declining every card of a library with no two names alike exiles the whole library, which is the
+ * Thassa's Oracle line.
+ *
+ * The cards this resolution exiled are the last ones in its controller's exile, one per round
+ * answered: nothing else is exiled while the spell resolves. The bot takes the first nonland card.
+ */
+function taintedPact(clauses: readonly string[]): ReadEffect | null {
+  const text = clauses.map((c) => c.trim().replace(/\.$/, '')).join('. ').replace(/\s+/g, ' ');
+  if (!/^exile the top card of your library\. you may put (?:that|the exiled) card into your hand unless it has the same name as another card exiled this way\. repeat this process until you put a card into your hand or you exile two cards with the same name, whichever comes first\.?$/i.test(text)) return null;
+  const TAKE = 'Put it into your hand';
+  const AGAIN = 'Exile another';
+  const STOP = 'Stop';
+  const hasLibrary = (state: GameState, seat: SeatIndex): boolean => listAt(state, zoneKey(seat, 'library')).length > 0;
+  const nameOf = (state: GameState, id: string): string => state.cardDefs[state.instances[id]?.defKey ?? '']?.name ?? id;
+  // The last `n` cards in the seat's exile: this resolution's, in the order they were exiled.
+  const exiledThisWay = (state: GameState, seat: SeatIndex, n: number): readonly string[] => {
+    const all = listAt(state, zoneKey(seat, 'exile'));
+    return n <= 0 ? [] : all.slice(Math.max(0, all.length - n));
+  };
+  const offeredAt = (round: number) => (state: GameState, seat: SeatIndex): readonly string[] => {
+    const cards = exiledThisWay(state, seat, round + 1);
+    const last = cards[cards.length - 1];
+    if (last === undefined) return [STOP];
+    const name = nameOf(state, last);
+    return cards.slice(0, -1).some((id) => nameOf(state, id) === name) ? [STOP] : [TAKE, AGAIN];
+  };
+  return {
+    decisions: Array.from({ length: TAINTED_PACT_ROUNDS }, (_, i): ChoiceDecisionSpec => ({
+      who: 'controller', prompt: 'Put the exiled card into your hand?', options: [TAKE, AGAIN],
+      optionsFor: offeredAt(i),
+      ...(i === 0 ? { askOnlyIf: hasLibrary } : { askOnlyIfChosen: AGAIN, askOnlyIf: hasLibrary }),
+      onReach: (state, controller) => {
+        const top = listAt(state, zoneKey(controller, 'library'))[0];
+        return top === undefined ? state : exileCard(state, top);
+      },
+      best: (state, chooser) => {
+        const offered = offeredAt(i)(state, chooser);
+        if (!offered.includes(TAKE)) return STOP;
+        const card = exiledThisWay(state, chooser, i + 1).at(-1);
+        const def = card === undefined ? undefined : state.cardDefs[state.instances[card]?.defKey ?? ''];
+        return def !== undefined && !/\bLand\b/.test(def.typeLine) ? TAKE : AGAIN;
+      },
+    })),
+    effect: (c) => {
+      const rounds = c.decisions.filter((d) => d?.option !== undefined).length;
+      const taken = c.decisions.findIndex((d) => d?.option === TAKE);
+      if (taken < 0) return c.state;
+      const card = exiledThisWay(c.state, c.controller, rounds)[taken];
+      return card === undefined || c.state.instances[card]?.zone !== 'exile' ? c.state : moveToHand(c.state, [card]);
+    },
+  };
+}
+
 /**
  * "You may copy the exiled card. If you do, you may cast the copy without paying its mana cost."
  * (D1341): Isochron Scepter's ability, Spellbinder's trigger. The exiled card is the one this
@@ -40874,6 +40981,9 @@ function composeEffectsAsPrinted(
   // Grindstone (D1767): see `grindstone`.
   const ground = grindstone(clauses);
   if (ground !== null) return ground;
+  // Tainted Pact (D1803): see `taintedPact`.
+  const pact = taintedPact(clauses);
+  if (pact !== null) return pact;
   // Isochron Scepter and Spellbinder (D1341): see `castImprintedCopy`.
   const imprinted = castImprintedCopy(clauses, name);
   if (imprinted !== null) return imprinted;
@@ -45620,6 +45730,21 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
         ...(multiplied[1]!.toLowerCase() === 'creature' ? { creatures: true as const } : {}),
       },
     };
+  }
+  // D1805: "If a source would deal damage to …, it deals double that damage … instead.", any source.
+  {
+    const line1 = plain(line).trim();
+    const any = /^if a source would deal damage to (a permanent or player|an opponent|you), it deals (double|triple) that damage to (?:that permanent or player|that player|you) instead\.?$/i.exec(line1);
+    if (any !== null) {
+      const who = any[1]!.toLowerCase();
+      return {
+        damageMultiplier: {
+          factor: any[2]!.toLowerCase() === 'double' ? 2 : 3, anySource: true,
+          ...(who === 'an opponent' ? { opponents: true as const, playersOnly: true as const } : {}),
+          ...(who === 'you' ? { toYou: true as const } : {}),
+        },
+      };
+    }
   }
   // Mirror Gallery (D1764): see `CardScript.legendRuleOff`. And scoped to your permanents of a kind.
   const legendOff = /^the ["“]legend rule["”] doesn't apply(?: to (permanents|tokens|creatures|creature tokens|[A-Z][a-z]+) you control)?\.?$/i.exec(plain(line).trim());
