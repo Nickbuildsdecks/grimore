@@ -97,6 +97,15 @@ export function usePlayerShield(read: (state: GameState, seat: SeatIndex) => 'he
 }
 
 /**
+ * Whether cards in graveyards may be targeted at all (D1809, Ground Seal's
+ * `CardScript.graveyardsUntargetable`). Registered by `effects.ts`, as `usePlayerShield` is.
+ */
+let graveyardsWarded: ((state: GameState) => boolean) | null = null;
+export function useGraveyardWard(read: (state: GameState) => boolean): void {
+  graveyardsWarded = read;
+}
+
+/**
  * Whether a permanent or a spell is one a target phrase **describes**, for an effect that names it
  * with "each" instead (D1596, overload's rewrite, CR 702.96b): the kind and the filter, and none of
  * the restrictions on targeting — hexproof, shroud and protection stop a "target", not an "each".
@@ -180,6 +189,8 @@ function satisfies(
   const wantedInGraveyard = GRAVEYARD_KINDS[spec.kind];
   if (wantedInGraveyard !== undefined) {
     if (inst.zone !== 'graveyard') return false;
+    // Ground Seal (D1809): a restriction on targeting, so not on "each" or on an attachment.
+    if (!forAttachment && graveyardsWarded !== null && graveyardsWarded(state)) return false;
     // A card in a graveyard has no continuous effects on it, so its printed type is what it is.
     if (wantedInGraveyard !== null
       && !hasType(parseTypeLine(state.cardDefs[inst.defKey]?.typeLine), wantedInGraveyard)) {

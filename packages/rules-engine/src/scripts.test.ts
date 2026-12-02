@@ -8151,6 +8151,10 @@ describe('deck coverage', () => {
       // D1804: Fist of Suns, Jodah; no pool deck plays one. Driven at runtime by "Fist of Suns: five
       // colours rather than any spell's mana cost (D1804)".
       'script spellsAltCost',
+      // D1809: Ground Seal, Anvil of Bogardan; no pool deck plays one. Driven at runtime by "Ground Seal:
+      // cards in graveyards can't be targeted; …" (D1809).
+      'script graveyardsUntargetable',
+      'script playersNoMaxHandSize',
       // D852: Laboratory Maniac, Jace, Wielder of Mysteries; driven by "with the Maniac out, drawing
       // from an empty library wins". No pool deck plays one.
       'script winsOnEmptyDraw',
@@ -71705,6 +71709,47 @@ describe('Hideaway conditions, and an "if" on a later sentence (D1808)', () => {
       expect(ids(t, 0, 'hand').length - hand, String(lands)).toBe(drawn);
       expect(life(t, 0)).toBe(life(s, 0) + 1);
     }
+  });
+});
+
+describe('Ground Seal: cards in graveyards can\'t be targeted; "players have no maximum hand size" (D1809)', () => {
+  const ROWS = [
+    { name: 'Test Seal', type_line: 'Enchantment', oracle_text: 'When Test Seal enters, draw a card.\nCards in graveyards can\'t be the targets of spells or abilities.', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal' },
+    { name: 'Test Anvil', type_line: 'Artifact', oracle_text: 'Players have no maximum hand size.', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal' },
+    { name: 'Test Raise', type_line: 'Sorcery', oracle_text: 'Return target creature card from your graveyard to your hand.', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' },
+    { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2' },
+  ];
+  const deck = customDeck({ id: 'd1809', name: 'Seal', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 44 }], data: ROWS as never[] });
+  const table = (theirs: string[]) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1809', 1: 'd1809' }, deckSpecs: { d1809: deck.deck }, battlefield: { 1: theirs }, hands: { 0: ['Test Raise'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    const bear = ids(s, 0, 'library').find((id) => nameOf(s, id) === 'Test Bear')!;
+    s = apply(s, { type: 'card:move', by: 0, card: bear, toZone: 'graveyard' } as Action);
+    return { s, bear };
+  };
+  const raise = (s: GameState, bear: string): Action => ({
+    type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Raise'), targets: [{ kind: 'card', id: bear }],
+  } as Action);
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const row of ROWS.slice(0, 2)) expect(compileCard(row as never), row.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it("an opponent's Seal: my card in my graveyard can't be targeted, and without it, it can", () => {
+    const sealed = table(['Test Seal']);
+    expect(legalActions(sealed.s, 0).plays.some((p) => p.card === find(sealed.s, 0, 'hand', 'Test Raise'))).toBe(false);
+    expect(refusal(sealed.s, raise(sealed.s, sealed.bear))).not.toBeNull();
+    const open = table([]);
+    const t = drain(passBoth(apply(open.s, raise(open.s, open.bear))), 20);
+    expect(t.instances[open.bear]!.zone).toBe('hand');
+  });
+
+  it("an opponent's Anvil: every player has no maximum hand size", () => {
+    const { s } = table(['Test Anvil']);
+    expect([maxHandSize(s, 0), maxHandSize(s, 1)]).toEqual([Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY]);
+    expect(maxHandSize(table([]).s, 0)).toBe(7);
   });
 });
 

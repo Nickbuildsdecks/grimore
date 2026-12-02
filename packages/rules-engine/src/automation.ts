@@ -181,6 +181,15 @@ function entersUntappedByOwn(state: GameState, arrival: NonNullable<GameState['i
 }
 
 export function maxHandSize(state: GameState, seat: SeatIndex): number {
+  // "Players have no maximum hand size" (D1809): anybody's permanent says it for everyone.
+  for (const other of state.seats) {
+    if (other.eliminated) continue;
+    for (const id of listAt(state, zoneKey(other.index, 'battlefield'))) {
+      const inst = state.instances[id];
+      if (inst === undefined || isFaceDownPermanent(inst) || allAbilitiesLost(state, inst)) continue;
+      if (scriptForCard(state.cardDefs[inst.defKey])?.playersNoMaxHandSize === true) return Number.POSITIVE_INFINITY;
+    }
+  }
   // And an emblem that says so (D734), from the command zone.
   for (const id of [...listAt(state, zoneKey(seat, 'battlefield')), ...emblemsOf(state, seat)]) {
     const inst = state.instances[id];

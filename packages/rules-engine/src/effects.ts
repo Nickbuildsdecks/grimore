@@ -24,7 +24,7 @@ import {
   noteUnattached,
 } from './cardActions.js';
 import { actionSeed, clampValue, mulberry32, replaceSeat, shuffled } from './internal.js';
-import { isLegalAttachment, targetSeqsFor, usePlayerShield } from './targeting.js';
+import { isLegalAttachment, targetSeqsFor, useGraveyardWard, usePlayerShield } from './targeting.js';
 import type { Color, ManaType } from './mana.js';
 import { addMana, costValue, EMPTY_POOL, parseManaCost, xMultiplier } from './mana.js';
 import type { AttackedTarget, DecisionAnswer, SacrificedStats, StackObject, Step, Target } from './turnTypes.js';
@@ -1635,6 +1635,18 @@ export function playerShieldOf(state: GameState, seat: SeatIndex): 'hexproof' | 
   return shield;
 }
 usePlayerShield(playerShieldOf);
+
+/** Whether any permanent with its abilities says cards in graveyards can't be targeted (D1809). */
+export function graveyardsUntargetable(state: GameState): boolean {
+  if (scriptLookup === null) return false;
+  const lookup = scriptLookup;
+  return state.seats.some((seat) => listAt(state, zoneKey(seat.index, 'battlefield')).some((id) => {
+    const inst = state.instances[id];
+    if (inst === undefined || inst.faceDown || allAbilitiesLost(state, inst)) return false;
+    return lookup(state.cardDefs[inst.defKey])?.graveyardsUntargetable === true;
+  }));
+}
+useGraveyardWard(graveyardsUntargetable);
 
 /**
  * Life a player could pay now (D733): none while their life total can't change (CR 119.8), else

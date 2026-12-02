@@ -45730,6 +45730,9 @@ function damageToSelfFromLine(line: string, name: string): Partial<CardScript> |
 function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
   // "You have no maximum hand size." (D646): see `CardScript.noMaxHandSize`.
   if (/^you have no maximum hand size\.?$/i.test(plain(line).trim())) return { noMaxHandSize: true };
+  // D1809: see `CardScript.playersNoMaxHandSize` and `CardScript.graveyardsUntargetable`.
+  if (/^players have no maximum hand size\.?$/i.test(plain(line).trim())) return { playersNoMaxHandSize: true };
+  if (/^cards in graveyards can't be the targets of spells or abilities\.?$/i.test(plain(line).trim())) return { graveyardsUntargetable: true };
   // D3007: "Each opponent's maximum hand size is reduced by seven."
   const handShrink = /^each opponent's maximum hand size is reduced by (\w+)\.?$/i.exec(plain(line).trim());
   if (handShrink !== null) {

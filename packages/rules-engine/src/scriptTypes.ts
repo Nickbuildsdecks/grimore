@@ -3816,6 +3816,14 @@ export interface CardScript {
    * the permanent leaves or loses its abilities.
    */
   readonly noMaxHandSize?: true;
+  /** "Players have no maximum hand size." (D1809, Anvil of Bogardan): every player's, from any battlefield. */
+  readonly playersNoMaxHandSize?: true;
+  /**
+   * "Cards in graveyards can't be the targets of spells or abilities." (D1809, Ground Seal, Silent
+   * Gravestone): no card in any graveyard is a legal target while this permanent stands. Read by
+   * `targeting.ts` through `useGraveyardWard`.
+   */
+  readonly graveyardsUntargetable?: true;
   /**
    * "Each opponent's maximum hand size is reduced by seven" (D3007, Jin-Gitaxias, Core Augur): asked
    * by `maxHandSize` of every other seat's permanents, live; it cannot go below zero.
