@@ -66355,3 +66355,70 @@ to activate", "same name as the exiled card" or "can't be cast": 10 gained, none
 - D1843: Ixalan's Binding.
 
 Coverage: 20,148 of 31,902 cards (+10 over D1840's 20,138), 44,520 of 59,874 lines (+12).
+
+## D1844 — "Return target creature card with mana value 1 from your graveyard to the battlefield"
+
+Abiding Grace's mode, from the ranking.
+- **An exact mana value on a graveyard target.** "With mana value N or less" was read already. The
+  exact form was refused at three places:
+  - the reanimation reader's pattern;
+  - the "to your hand" reader's pattern;
+  - `graveyardPhrase`, which only moved "or less", "or greater" or X to the end of the phrase. So
+    "with mana value 1" was left in the middle, where the target reader could not find it.
+- The value is then D655's exact clause.
+- "With power N" exactly is still refused: the target reader has no exact power.
+
+**Tests.** 3 engine tests:
+- Both lines read whole.
+- To the hand, "mana value 2": the 2-mana Bear comes back, and aiming at the 1-mana Elf is refused.
+- To the battlefield, "mana value 1": the Elf comes back, and aiming at the Bear is refused.
+
+**Faults injected by hand,** caught and restored: the phrase not moved (3 tests).
+
+## D1845 — "Target opponent sacrifices an attacking creature"
+
+Blessed Alliance's mode, from the ranking, with Wing Shards and Entrapment Maneuver.
+- **"Attacking" and "blocking" in a permanent description** (`permanentDescribed`): the creature's
+  place in combat as the effect resolves. Every reader that takes a description gets them: the
+  edicts, the bounces, the sweeping sacrifices.
+
+**Tests.** 2 engine tests:
+- It reads whole.
+- The opponent attacks with a Bear and keeps an Ogre home. Only the Bear is offered, and it is
+  sacrificed. The Ogre stays.
+
+**Faults injected by hand,** caught and restored:
+- "attacking" ignored (1 test);
+- "attacking" read as "blocking" (1 test).
+
+## D1846 — "That player returns a permanent they control to its owner's hand", and a mode about the event
+
+Blizzard Specter, from the ranking, with Curfew, Sunken Hope and Mana Breach.
+- **"Target player / each player / each opponent returns a <permanent> they control to its owner's
+  hand"**: each one's choice, from their own, as the edicts are. "That player …" is the same
+  sentence read through the event's player, as D532's referents read it.
+- **A mode that reads only beside its event.** A modal trigger read its modes alone, so Blizzard
+  Specter's "• That player returns …" had no player to mean. A mode that does not read alone is now
+  read as the whole trigger: the prologue and that mode. It is kept when that gives one trigger on
+  the same event, with no condition. Retreat to Coralhelm's "you may" mode reads the same way.
+
+**Tests.** 3 engine tests:
+- Both cards read whole.
+- The Specter deals combat damage and the bounce mode is chosen. The player who was hit returns
+  their Bear, and the attacker's Bear stays.
+- "Each opponent returns a creature they control": the opponent's Bear goes back, and the caster's
+  stays.
+
+**Faults injected by hand,** caught and restored:
+- no whole-trigger reading of a mode (2 tests);
+- "each opponent" asking the caster (1 test);
+- sacrificed instead of returned (2 tests).
+
+Compared before and after on the 2,165 cards that print "attacking", "blocking", "with mana value"
+and a number, or "sacrifices": 4 gained, none lost. On the 1,098 cards that print a modal header
+("choose one", "choose up to …") or "returns a … they control to": 7 gained, none lost.
+- D1844: Abiding Grace.
+- D1845: Blessed Alliance, Entrapment Maneuver, Wing Shards.
+- D1846: Blizzard Specter, Curfew, Mana Breach, Sunken Hope, Retreat to Coralhelm.
+
+Coverage: 20,157 of 31,902 cards (+9 over D1843's 20,148), 44,539 of 59,874 lines (+19).
