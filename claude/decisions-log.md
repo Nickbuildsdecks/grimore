@@ -82798,3 +82798,55 @@ Compared before and after on the 61 cards that print "discard" and "instead": 5 
 - no counters (1 test).
 
 Coverage: 20,021 of 31,902 cards (+5 over D1809's 20,016), 44,286 of 59,874 lines (+5).
+
+## D1811 — "When a spell or ability an opponent controls causes you to discard ~"; a spell's own-cycle triggers
+
+Metrognome, Guerrilla Tactics and Gorilla Tactics. The spell-line allowance below also gains 18
+instants and sorceries with a "When you cycle ~" trigger: Decree of Justice, Decree of Savagery,
+Renewed Faith, the Resounding cycle, Dismantling Wave, Slice and Dice, Solar Blast and others.
+- **"When a spell or ability an opponent controls causes you to discard ~, …"** is the `discards`
+  event with `self`.
+  - The card hears its own discard from the graveyard, as a cycled card hears its own cycling (D567).
+  - The trigger requires `opponentCaused`, which the engine sets on the event from D1810's
+    `GameState.discardCauses`.
+  - **"Whenever … causes you to discard a card, …"** (Spiritual Focus) hears every such discard of
+    its controller's.
+  - "That player", the opponent, has no referent on this event, so a clause that says it (Psychic
+    Purge) is not read.
+- **A spell card's trigger on its own cycling or discard.** An instant's or sorcery's "When you
+  cycle ~" or "When … causes you to discard ~" line is now kept as a trigger, and not taken as part
+  of the spell's resolution. Each fires from wherever the card went, never from the stack, so the
+  spell path keeps the line only when every trigger it makes is one of those two. Until now no
+  instant or sorcery read such a line.
+- Not read:
+  - Spiritual Focus's "you may draw a card" after "you gain 2 life";
+  - Quagnoth's "return it to your hand";
+  - Sand Golem's and Mangara's Blessing's delayed returns.
+
+Compared before and after on the 2,410 cards that print "discard": 1 gained (Metrognome), none
+lost. On the 28 instants and sorceries that print a cycle trigger or the discard trigger: 20 gained,
+none lost.
+
+**Tests.** 5 engine tests:
+- Both lines read whole.
+- An opponent's discard: the card, now in the graveyard, makes its four Gnomes.
+- Its owner's own discard makes none.
+- An instant's own-discard trigger reads as one trigger, not as part of its resolution, and it fires:
+  4 damage to the opponent.
+- "Whenever … causes you to discard a card": 2 life for each card an opponent made you discard, and
+  none for your own.
+
+Three compile pins held these lines as unread on purpose:
+- D567's "a discard somebody else caused";
+- D487's "When you cycle Flinging Thing" and "… causes you to discard Flinging Thing" beside a
+  spell's resolution.
+
+Each was retired, with a test of the new reading in its place.
+
+**Faults injected by hand,** caught and restored:
+- the cause ignored (2 tests);
+- the card not heard from the graveyard (1 test);
+- the owner's own discard counted (2 tests);
+- the spell-line allowance off (1 test).
+
+Coverage: 20,041 of 31,902 cards (+20 over D1810's 20,021), 44,312 of 59,874 lines (+26).
