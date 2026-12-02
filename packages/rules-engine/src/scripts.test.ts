@@ -74318,6 +74318,41 @@ describe('Allosaurus Shepherd: green spells can\'t be countered, and Elves 5/5 D
   });
 });
 
+describe('Hunter\'s Insight: "Choose target creature you control. Whenever that creature deals combat damage … this turn, draw that many cards" (D1865)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const INSIGHT = R('Test Insight', 'Instant', 'Choose target creature you control. Whenever that creature deals combat damage to a player or planeswalker this turn, draw that many cards.');
+  const OGRE = R('Test Ogre', 'Creature — Ogre', '', { power: '3', toughness: '3' });
+  const ROWS = [INSIGHT, OGRE];
+  const deck = customDeck({ id: 'd1865', name: 'Insight', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 54 }], data: ROWS as never[] });
+  const swing = (castFirst: boolean, nextTurnToo = false) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1865', 1: 'd1865' }, deckSpecs: { d1865: deck.deck }, hands: { 0: ['Test Insight'] }, battlefield: { 0: ['Test Ogre'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const ogre = find(s, 0, 'battlefield', 'Test Ogre');
+    if (castFirst) {
+      s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Insight'), targets: [{ kind: 'card', id: ogre }] } as Action);
+      for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    }
+    if (nextTurnToo) s = advanceTo(nextTurn(nextTurn(s)), 'precombat-main');
+    const hand = ids(s, 0, 'hand').length;
+    s = advanceTo(s, 'declare-attackers');
+    s = drain(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: ogre, defender: 1 }] } as Action), 40);
+    for (let i = 0; i < 12 && s.step !== 'end'; i++) s = drain(passBoth(s), 30);
+    return ids(s, 0, 'hand').length - hand;
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(INSIGHT as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Ogre connects for 3 and its controller draws 3; without it, none', () => {
+    expect(swing(true)).toBe(3);
+    expect(swing(false)).toBe(0);
+  });
+
+  it('a later turn\'s hit draws nothing', () => {
+    expect(swing(true, true)).toBe(0);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

@@ -42860,7 +42860,14 @@ function composeEffectsAsPrinted(
  * (`friendly`): an ability is its holder's to use, so a grant is a gift.
  */
 function quotedGrantUntilEndOfTurn(clause: string, name: string): ReadEffect | null {
-  const text = plain(clause).trim().replace(/\.\s*$/, '');
+  const text = plain(clause).trim().replace(/\.\s*$/, '')
+    /*
+      "Choose target creature you control. Whenever that creature deals combat damage to a player or
+      planeswalker this turn, draw that many cards." (D1865, Hunter's Insight): the same as handing
+      the creature that trigger until end of turn, which the rest of this reader reads.
+    */
+    .replace(/^choose (target creature you control)\.\s+Whenever that creature deals combat damage to a (player(?: or planeswalker)?) this turn, ([^."]+)$/i,
+      (_m, target: string, whom: string, then: string) => `${target.charAt(0).toUpperCase()}${target.slice(1)} gains "Whenever this creature deals combat damage to a ${whom}, ${then}." until end of turn`);
   /*
     **The team** (D1065): "Until end of turn, creatures you control gain \"{T}: This creature deals 1
     damage to any target.\"" (Lightning Volley), "… gain \"{1}: Regenerate this creature.\""
