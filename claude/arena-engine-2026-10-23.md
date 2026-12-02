@@ -65982,3 +65982,38 @@ gained, none lost.
 - the most expensive creature sacrificed (1 test).
 
 Coverage: 20,109 of 31,902 cards (+2 over D1828's 20,107), 44,445 of 59,874 lines (+4).
+
+## D1830 — "You may exert ~ as it attacks", and "Whenever you exert a creature"
+
+From the new ranking: Resolute Survivors, Battlefield Scavenger, Vizier of the True and Trueheart Twins.
+- **An exert is now an event** (CR 701.39, `exertCreature`).
+  - It freezes the creature as before (D915) and records the exert.
+  - `settle` raises one `exerts` event per exert, from its controller (`GameState.exerted`).
+  - Every exert raises it, the "When you do" readings included.
+- **"Whenever you exert a creature, <effect>"** is a trigger on that event: the watcher's
+  controller's exerts.
+- **The bare line "You may exert ~ as it attacks."**, with no "When you do", is an attack trigger
+  that asks whether to exert. The bot always exerts. As with D915, the choice is made as the trigger
+  resolves.
+- Not read: Rohirrim Chargers' "put that card onto the battlefield attached to that creature".
+
+The deck-coverage test lists `trigger exerts` among the triggers no pool deck plays.
+
+**Found on the way:** `settle` returns at once when nothing is waiting, and its check for waiting
+work did not include `exerted`. Without that check, an exert made alone raised nothing, and the
+test found it.
+
+Compared before and after on the 36 cards that print "exert": 4 gained, none lost.
+
+**Tests.** 3 engine tests:
+- The two lines read whole.
+- Attacking and exerting: 1 damage to the opponent, 1 life gained, and the creature won't untap.
+- Attacking without exerting: nothing happens, and it untaps as usual.
+
+**Faults injected by hand,** caught and restored:
+- the exert not recorded (1 test);
+- the event never matched (1 test);
+- exerting whatever the answer (1 test);
+- `settle`'s check without `exerted` (1 test).
+
+Coverage: 20,113 of 31,902 cards (+4 over D1829's 20,109), 44,454 of 59,874 lines (+9).
