@@ -65687,11 +65687,12 @@ describe('"loses life equal to the number of …" (D1654)', () => {
   const ROWS = [SHAMAN, ELF];
   const deck = customDeck({ id: 'd1654', name: 'Shaman', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 54 }], data: ROWS as never[] });
 
-  it('reads whole, and leaves a count of the losing player\'s own unread', () => {
+  it('reads whole, and since D1856 a count of the losing player\'s own too', () => {
     expect(deck.unknown).toEqual([]);
     expect(compileCard(SHAMAN as never)).toMatchObject({ ok: true, unread: [] });
+    // Each opponent's own graveyard (D1856): see "each player's own count".
     const theirs = compileCard({ ...SHAMAN, name: 'Test Theirs', oracle_text: 'When Test Theirs enters, each opponent loses life equal to the number of cards in their graveyard.' } as never);
-    expect(theirs.ok && theirs.unread.length).toBe(1);
+    expect(theirs).toMatchObject({ ok: true, unread: [] });
   });
 
   it('with two Elves already out the opponent loses 3, the Shaman being an Elf too', () => {
@@ -73896,6 +73897,134 @@ describe('two questions to each opponent: where the second one\'s answers begin 
     s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Twofold') } as Action));
     expect(namesIn(s, 2, 'battlefield')).not.toContain('Test Bear');
     expect(ids(s, 2, 'hand')).toHaveLength(hand2 - 1);
+  });
+});
+
+describe('"each opponent loses 1 life for each creature they control": each player\'s own count (D1856)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra,
+  });
+  const ROWS = [
+    R('Test Phalanx Spell', 'Sorcery', 'Each opponent loses 1 life for each creature they control.'),
+    R('Test Discipline', 'Sorcery', 'Each player loses 1 life for each creature they control.'),
+    R('Test Angrath', 'Sorcery', 'Each opponent loses life equal to the number of cards in their graveyard.'),
+    R('Test Tempest', 'Sorcery', 'Destroy all creatures. Each player loses life equal to the number of creatures they controlled that were destroyed this way.'),
+    R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' }),
+    R('Test Soil', 'Sorcery', 'Test Soil deals damage to each player equal to the number of lands they control.'),
+  ];
+  const deck = customDeck({ id: 'd1856', name: 'Counted', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 45 }], data: ROWS as never[] });
+  /** Seat 0 casts `spell`; seats 1 and 2 hold three and one Bears, seat 0 two. */
+  const cast = (spell: string, graveyard: Record<number, string[]> = {}, lands: Record<number, string[]> = {}) => {
+    let s = advanceTo(arena({
+      seats: 3, format: 'pod',
+      decks: { 0: 'd1856', 1: 'd1856', 2: 'd1856' }, deckSpecs: { d1856: deck.deck },
+      hands: { 0: [spell] }, graveyard,
+      battlefield: {
+        0: ['Test Bear', 'Test Bear', ...(lands[0] ?? [])], 1: ['Test Bear', 'Test Bear', 'Test Bear', ...(lands[1] ?? [])], 2: ['Test Bear', ...(lands[2] ?? [])],
+      },
+      turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    const before = [life(s, 0), life(s, 1), life(s, 2)];
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell) } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    return { s, lost: [before[0]! - life(s, 0), before[1]! - life(s, 1), before[2]! - life(s, 2)] };
+  };
+
+  it('reads them', () => {
+    for (const r of ROWS.slice(0, 4)) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('each opponent loses 1 for each creature it controls: 3 and 1, and the caster nothing', () => {
+    expect(cast('Test Phalanx Spell').lost).toEqual([0, 3, 1]);
+  });
+
+  it('"each player": the caster too, for its own two', () => {
+    expect(cast('Test Discipline').lost).toEqual([2, 3, 1]);
+  });
+
+  it('"equal to the number of cards in their graveyard": each opponent\'s own graveyard', () => {
+    expect(cast('Test Angrath', { 0: ['Test Bear'], 1: ['Swamp', 'Swamp'], 2: ['Swamp', 'Swamp', 'Swamp', 'Swamp'] }).lost).toEqual([0, 2, 4]);
+  });
+
+  it('Acidic Soil: damage to each player equal to the number of lands it controls', () => {
+    expect(cast('Test Soil', {}, { 0: ['Swamp'], 1: ['Swamp', 'Swamp', 'Swamp'] }).lost).toEqual([1, 3, 0]);
+  });
+
+  it('Deadly Tempest: every creature is destroyed, and each player loses one for each of its own', () => {
+    const { s, lost } = cast('Test Tempest');
+    expect(lost).toEqual([2, 3, 1]);
+    for (const seat of [0, 1, 2]) expect(namesIn(s, seat as 0 | 1 | 2, 'battlefield')).not.toContain('Test Bear');
+  });
+});
+
+describe('Elspeth Tirel: "Destroy all other permanents except for lands and tokens" (D1857)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra,
+  });
+  const ROWS = [
+    R('Test Purge Engine', 'Artifact', '{0}: Destroy all other permanents except for lands and tokens.'),
+    R('Test Recruit', 'Sorcery', 'Create a 1/1 white Soldier creature token.'),
+    R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' }),
+    R('Test Charm', 'Enchantment', ''),
+    R('Test Crisis', 'Sorcery', 'Destroy all nonland, nontoken permanents.'),
+    R('Test Weaving', 'Sorcery', "Return each nonland, nontoken permanent to its owner's hand."),
+  ];
+  const deck = customDeck({ id: 'd1857', name: 'Purge', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 48 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    for (const r of [ROWS[0]!, ...ROWS.slice(4)]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  /** Seat 0 makes a Soldier token, then casts `spell`. */
+  const sweep = (spell: string) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1857', 1: 'd1857' }, deckSpecs: { d1857: deck.deck },
+      hands: { 0: ['Test Recruit', spell] },
+      battlefield: { 0: ['Test Purge Engine', 'Plains', 'Test Bear'], 1: ['Test Bear', 'Test Charm', 'Plains'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    for (const card of ['Test Recruit', spell]) {
+      s = drain(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', card) } as Action), 30);
+      for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    }
+    return s;
+  };
+
+  it('"nonland, nontoken permanents" is one kind: the lands and the token stay (Crisis of Conscience)', () => {
+    const s = sweep('Test Crisis');
+    expect(namesIn(s, 0, 'battlefield')).toContain('Plains');
+    expect(namesIn(s, 1, 'battlefield')).toContain('Plains');
+    expect(ids(s, 0, 'battlefield').filter((id) => s.instances[id]!.isToken === true)).toHaveLength(1);
+    for (const gone of ['Test Bear', 'Test Purge Engine']) expect(namesIn(s, 0, 'battlefield')).not.toContain(gone);
+    expect(namesIn(s, 1, 'battlefield')).not.toContain('Test Charm');
+  });
+
+  it('and returned to hand the same way (Season of Weaving)', () => {
+    const s = sweep('Test Weaving');
+    expect(namesIn(s, 0, 'battlefield')).toContain('Plains');
+    expect(namesIn(s, 1, 'battlefield')).toContain('Plains');
+    expect(ids(s, 0, 'battlefield').filter((id) => s.instances[id]!.isToken === true)).toHaveLength(1);
+    expect(namesIn(s, 0, 'hand')).toContain('Test Bear');
+    expect(namesIn(s, 1, 'hand')).toContain('Test Charm');
+  });
+
+  it('the Bear and the enchantment go; the lands, the token and the engine itself stay', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1857', 1: 'd1857' }, deckSpecs: { d1857: deck.deck },
+      hands: { 0: ['Test Recruit'] },
+      battlefield: { 0: ['Test Purge Engine', 'Plains', 'Test Bear'], 1: ['Test Bear', 'Test Charm', 'Plains'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    s = drain(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Recruit') } as Action), 30);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    expect(ids(s, 0, 'battlefield').filter((id) => s.instances[id]!.isToken === true)).toHaveLength(1);
+    s = apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Purge Engine'), abilityIndex: 0 } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test Purge Engine');
+    expect(namesIn(s, 0, 'battlefield')).toContain('Plains');
+    expect(namesIn(s, 1, 'battlefield')).toContain('Plains');
+    expect(ids(s, 0, 'battlefield').filter((id) => s.instances[id]!.isToken === true)).toHaveLength(1);
+    expect(namesIn(s, 0, 'battlefield')).not.toContain('Test Bear');
+    expect(namesIn(s, 1, 'battlefield')).not.toContain('Test Bear');
+    expect(namesIn(s, 1, 'battlefield')).not.toContain('Test Charm');
   });
 });
 

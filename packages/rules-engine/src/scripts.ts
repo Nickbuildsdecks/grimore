@@ -14278,10 +14278,11 @@ function countScaledEffect(clause: string, name: string): ReadEffect | null {
   if (drained !== null) {
     const amount = amountFrom(drained[1]!);
     if (amount !== null) {
+      // Each opponent's own count (D1856): "for each creature they control" is that opponent's.
       return {
-        effect: (c) => opponentsOf(c.state, c.controller).reduce(
-          (state, seat) => loseLife(state, seat, amount(c)), c.state,
-        ),
+        effect: (c) => opponentsOf(c.state, c.controller)
+          .map((seat) => [seat, amount(asTheirs(c, seat))] as const)
+          .reduce((state, [seat, n]) => loseLife(state, seat, n), c.state),
       };
     }
   }
@@ -14803,10 +14804,24 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
     opponent and ignore the graveyard entirely. That is a card that works and is wrong, which is
     this file's commonest failure shape.
   */
-  const perThing = /^each opponent loses (\d+) life for each (.+)$/i.exec(text);
-  if (perThing !== null) {
-    const each = Number(perThing[1]);
-    const counted = forEachCount(perThing[2]!, name);
+  /*
+    **Counted for each player in turn** (D1856). "Each opponent loses 1 life for each creature they
+    control" (Netherborn Phalanx) counts *that opponent's* creatures. "They" is read as the clause's
+    player (`firstPlayerTarget`, D1170), and a one-sided drain has no player target, so until D1856
+    the count was 0 for every opponent and the card read whole and drained nothing. Each seat now
+    gets its own count, with itself as the clause's player. A count about the controller ("for each
+    creature you control") reads the same for every seat. Every count is taken before anyone loses
+    life, as the losses are simultaneous.
+
+    And "each player" (Stronghold Discipline, Stern Judge), and "loses life equal to <a count>"
+    (Angrath's −8, "the number of cards in their graveyard"; Deadly Tempest's creatures each player
+    controlled that were destroyed).
+  */
+  const perSeat = /^each (opponent|player) loses (?:(\d+) life for each (.+)|life equal to (.+))$/i.exec(text);
+  if (perSeat !== null) {
+    const everyone = perSeat[1]!.toLowerCase() === 'player';
+    const each = perSeat[2] === undefined ? 1 : Number(perSeat[2]);
+    const counted = perSeat[3] !== undefined ? forEachCount(perSeat[3], name) : whereXCount(perSeat[4]!, name);
     if (counted !== null) {
       /*
         No zero guard, deliberately: `loseLife` refuses a non-positive amount and returns the state
@@ -14816,9 +14831,11 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
       */
       return {
         effect: (c) => {
-          const n = each * counted(c);
-          return opponentsOf(c.state, c.controller)
-            .reduce((state, seat) => loseLife(state, seat, n), c.state);
+          const seats = everyone
+            ? c.state.seats.filter((seat) => !seat.eliminated).map((seat) => seat.index)
+            : opponentsOf(c.state, c.controller);
+          const owed = seats.map((seat) => [seat, each * counted(asTheirs(c, seat))] as const);
+          return owed.reduce((state, [seat, n]) => loseLife(state, seat, n), c.state);
         },
       };
     }
@@ -17116,6 +17133,14 @@ function massScope(phrase: string): ((c: EffectContext) => readonly string[]) | 
   // And "token" (D1175): "creature tokens you control", "all Skeleton tokens", "each token you
   // control", the noun "token" with a type before it or none ("tokens" alone is every token).
   const STATE_WORDS = ['attacking', 'blocking', 'untapped', 'tapped', 'nontoken', 'token', 'tokens'];
+  /*
+    A state word in a list of adjectives (D1857): "nonland, nontoken permanents" (Crisis of
+    Conscience, Season of Weaving) is one kind, nonland *and* nontoken. Taken out with its comma,
+    so what is left is "nonland permanents" and not "nonland, permanents": the comma split below
+    reads a comma as "or", and that was every permanent, lands included.
+  */
+  rest = rest.replace(/,\s*(?=(?:attacking|blocking|untapped|tapped|nontoken)\s)/gi, ' ')
+    .replace(/\b(attacking|blocking|untapped|tapped|nontoken),\s*/gi, '$1 ');
   const states = rest.split(/\s+/).filter((word) => STATE_WORDS.includes(word.toLowerCase()))
     .map((word) => (word.toLowerCase() === 'tokens' ? 'token' : word.toLowerCase()));
   rest = rest.split(/\s+/).filter((word) => !STATE_WORDS.includes(word.toLowerCase())).join(' ');
@@ -25207,6 +25232,15 @@ function namedSelfCount(phrase: string, name: string): ((state: GameState, contr
   }).length;
 }
 
+/**
+ * The context with `seat` as the clause's player (D1856): what "they" and "their" mean in a count
+ * read once for each player — "each opponent loses 1 life for each creature they control". Any card
+ * target is kept, so a count about the spell's own target still finds it.
+ */
+const asTheirs = (c: EffectContext, seat: SeatIndex): EffectContext => ({
+  ...c, targets: [{ kind: 'player', seat }, ...c.targets.filter((t) => t.kind !== 'player')],
+});
+
 function forEachCount(phrase: string, name: string): ((c: EffectContext) => number) | null {
   // "For each creature you control named ~" (D1666): see `namedSelfCount`.
   const named = namedSelfCount(phrase, name);
@@ -25567,6 +25601,21 @@ function countOfThing(
         }
       }
       return seen.size;
+    };
+  }
+  /*
+    "The number of creatures they controlled that were destroyed this way" (D1856, Deadly Tempest):
+    the clause's player's share of what the sentence before destroyed, by who controlled each as it
+    left. Read only where something was destroyed, as below.
+  */
+  const theirsDestroyed = /^(creature|permanent|artifact|enchantment|planeswalker|land)s? (?:they|that player) controlled that (?:was|were) destroyed this way$/i.exec(text);
+  if (theirsDestroyed !== null) {
+    if (!destroyedThisWay) return null;
+    const kind = theirsDestroyed[1]!.toLowerCase();
+    return (c) => {
+      const seat = firstPlayerTarget(c);
+      return seat === null ? 0 : (c.destroyedThisWay ?? [])
+        .filter((gone) => gone.controller === seat && (kind === 'permanent' || gone.types.includes(kind))).length;
     };
   }
   // "for each creature destroyed this way", "the number of permanents destroyed this way" (D682).
@@ -30708,7 +30757,10 @@ function damageEffect(clause: string, name: string): ReadEffect | null {
       return {
         ...(offBoardDest.targets === undefined ? {} : { targets: offBoardDest.targets }),
         ...(offBoardDest.spellFlags === undefined ? {} : { spellFlags: offBoardDest.spellFlags }),
-        effect: (c) => offBoardDest.apply(c, offBoard.amount(c)),
+        // Each player's own count where each player is dealt damage (D1856): Acidic Soil's lands "they control".
+        effect: (c) => (offBoardDest.applyEach !== undefined
+          ? offBoardDest.applyEach(c, (seat) => offBoard.amount(asTheirs(c, seat)))
+          : offBoardDest.apply(c, offBoard.amount(c))),
       };
     }
   }
@@ -30856,6 +30908,12 @@ function countedDamageFrom(
 
 function damageDestination(where: string): {
   readonly apply: (c: EffectContext, amount: number) => GameState;
+  /**
+   * For "each player" and "each opponent": the damage dealt with each seat's own amount (D1856).
+   * "Equal to the number of lands they control" (Acidic Soil) is that player's lands, so the amount
+   * is asked once per seat with the seat as the clause's player.
+   */
+  readonly applyEach?: (c: EffectContext, amountFor: (seat: SeatIndex) => number) => GameState;
   readonly targets?: readonly TargetSpec[];
   readonly spellFlags?: Partial<CardScript>;
 } | null {
@@ -30880,6 +30938,9 @@ function damageDestination(where: string): {
         ),
         c.state,
       )),
+      applyEach: (c, amountFor) => opponentsOf(c.state, c.controller)
+        .map((seat) => [seat, amountFor(seat)] as const)
+        .reduce((state, [seat, n]) => dealDamage(state, { kind: 'player', seat }, n, { controller: c.controller, source: c.source }), c.state),
     };
   }
 
@@ -30894,6 +30955,9 @@ function damageDestination(where: string): {
         ),
         c.state,
       )),
+      applyEach: (c, amountFor) => c.state.seats.filter((seat) => !seat.eliminated)
+        .map((seat) => [seat.index, amountFor(seat.index)] as const)
+        .reduce((state, [seat, n]) => dealDamage(state, { kind: 'player', seat }, n, { controller: c.controller, source: c.source }), c.state),
     };
   }
   // The sweep, which is also nobody's choice — see `sweepDestination` for why it is not a spec.
@@ -37678,6 +37742,9 @@ function clausesOf(line: string): readonly string[] {
     // And a sacrifice before the discard (D1855): "Each opponent sacrifices a creature or planeswalker,
     // then discards a card" (Dark Intimations). Every opponent sacrifices, then every one discards.
     .replace(/\beach (player|opponent) sacrifices ([^.,]+?), then discards (a card|two cards)(?= *$|\.)/gi, 'each $1 sacrifices $2. Each $1 discards $3')
+    // "Destroy all other permanents except for lands and tokens" (D1857, Elspeth Tirel): the
+    // nonland, nontoken permanents the mass reader already reads.
+    .replace(/\b(destroy|exile) all (other )?permanents except for lands and tokens\b/gi, '$1 all $2nonland, nontoken permanents')
     // "… each opponent also discards a card" (Liliana's Triumph): "also" says only that it comes on top.
     .replace(/\b(each (?:player|opponent)|that player|target (?:player|opponent)) also (?=(?:discards|sacrifices|loses|mills)\b)/gi, '$1 ')
     // "Destroy all creatures you don't control and all planeswalkers you don't control" (D827, In
