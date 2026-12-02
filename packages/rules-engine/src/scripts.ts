@@ -35,7 +35,7 @@ import {
   chosenCards,
   counterSpell, returnSpellToHand, exileSpell, putSpellIntoLibrary, putOnTopOfLibrary, putIntoLibraryFromTop,
   counterUnlessPaid, createToken, createAttachedToken, earthbend, putAuraOntoBattlefield, putAuraOntoBattlefieldAttached,
-  IMPENDED, REGENERATION, dealDamage, destroy, discardAtRandom, draw, sacrifice, drawLater, exileCard, exileTopToPlay, firstCardTarget, stealWhile,
+  IMPENDED, REGENERATION, dealDamage, destroy, discardAtRandom, returnAtRandomToHand, draw, sacrifice, drawLater, exileCard, exileTopToPlay, firstCardTarget, stealWhile,
   firstPlayerTarget,
   chosenOption, CHOSEN_COLOR, CHOSEN_NAME, CHOSEN_TYPE, shuffleLibrary, ENTERS_COUNTER_OPTION, turnFacts, firstAbilityTarget, dividedAmong, copyAbilityOnStack, copySpellOnStack,
   allowExtraLand, echoSettled, proliferate,
@@ -16675,6 +16675,19 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
     the round form above is for each one. Mind Twist's "discards X cards at random" is the same
     sentence with the X paid (D1055).
   */
+  /*
+    "Return a creature card at random from your graveyard to your hand" (D1821, Haunted Fengraf,
+    Ghoulraiser, Charmbreaker Devils, Surreal Memoir): one card of the kind, picked at random.
+  */
+  const randomReturn = /^return an? (?:(.+?) )?card at random from your graveyard to your hand$/i.exec(text);
+  if (randomReturn !== null) {
+    const kind = graveyardKind(randomReturn[1]);
+    if (kind !== null) {
+      return {
+        effect: (c) => returnAtRandomToHand(c.state, c.controller, (id) => kind(c.state.cardDefs[c.state.instances[id]?.defKey ?? '']?.typeLine ?? '')),
+      };
+    }
+  }
   const aimedRandom = /^(target (?:player|opponent)) discards (\w+) cards? at random$/i.exec(text);
   if (aimedRandom !== null) {
     const n = countFrom(aimedRandom[2]!);

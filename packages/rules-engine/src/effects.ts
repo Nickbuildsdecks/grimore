@@ -2461,6 +2461,20 @@ export function rollDie(state: GameState, seat: SeatIndex, sides: number): { rea
   return { state: { ...state, autoSeq: seq, dieRolls: rolls }, result };
 }
 
+/**
+ * "Return a creature card at random from your graveyard to your hand" (D1821, Haunted Fengraf): one
+ * card of the kind, picked by the game's seeded roll as `discardAtRandom` picks, put into its
+ * owner's hand. Nothing happens with no such card.
+ */
+export function returnAtRandomToHand(state: GameState, seat: SeatIndex, matches: (id: string) => boolean): GameState {
+  const pool = listAt(state, zoneKey(seat, 'graveyard')).filter(matches);
+  if (pool.length === 0) return state;
+  const seq = state.autoSeq + 1;
+  const roll = mulberry32(actionSeed(state.rngSeed, state.stateVersion + seq))();
+  const pick = pool[Math.min(pool.length - 1, Math.floor(roll * pool.length))]!;
+  return moveToHand({ ...state, autoSeq: seq }, [pick]);
+}
+
 export function discardAtRandom(state: GameState, seat: SeatIndex, count: number): GameState {
   let next = state;
   for (let i = 0; i < Math.max(0, count); i++) {

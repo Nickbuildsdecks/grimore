@@ -72423,6 +72423,49 @@ describe('"You, planeswalkers you control, and other creatures you control have 
   });
 });
 
+describe('"Return a creature card at random from your graveyard to your hand" (D1821)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const FENGRAF = row('Test Fengraf', 'Land', '{T}: Add {C}.\n{T}, Sacrifice Test Fengraf: Return a creature card at random from your graveyard to your hand.');
+  const MEMOIR = row('Test Memoir', 'Sorcery', 'Return an instant card at random from your graveyard to your hand.', { colors: ['R'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const OGRE = row('Test Ogre', 'Creature — Ogre', '', { colors: ['R'], power: '3', toughness: '3' });
+  const BOLT = row('Test Bolt', 'Instant', 'Test Bolt deals 3 damage to any target.', { colors: ['R'] });
+  const ROWS = [FENGRAF, MEMOIR, BEAR, OGRE, BOLT];
+  const deck = customDeck({ id: 'd1821', name: 'Fengraf', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 50 }], data: ROWS as never[] });
+  const table = (graveyard: readonly string[], hand: readonly string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd1821', 1: 'd1821' }, deckSpecs: { d1821: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: ['Test Fengraf'], 1: [] }, graveyard: { 0: [...graveyard] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const fengraf = (s: GameState) => drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Fengraf'), abilityIndex: 1 } as Action)), 20);
+  const handNames = (s: GameState) => ids(s, 0, 'hand').map((id) => nameOf(s, id));
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [FENGRAF, MEMOIR]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the one creature card comes back, and the instant and the land stay', () => {
+    const s = fengraf(table(['Forest', 'Test Bolt', 'Test Bear']));
+    expect(handNames(s)).toContain('Test Bear');
+    expect(handNames(s)).not.toContain('Test Bolt');
+    expect(ids(s, 0, 'graveyard').map((id) => nameOf(s, id)).sort()).toEqual(['Forest', 'Test Bolt', 'Test Fengraf']);
+  });
+
+  it('of two creature cards, exactly one comes back', () => {
+    const s = fengraf(table(['Test Bear', 'Test Ogre']));
+    const back = handNames(s).filter((n) => n === 'Test Bear' || n === 'Test Ogre');
+    expect(back).toHaveLength(1);
+    expect(ids(s, 0, 'graveyard').filter((id) => /Bear|Ogre/.test(nameOf(s, id)))).toHaveLength(1);
+  });
+
+  it('"an instant card": the instant, not the creature', () => {
+    let s = table(['Test Bear', 'Test Bolt'], ['Test Memoir']);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Memoir') } as Action)), 20);
+    expect(handNames(s)).toContain('Test Bolt');
+    expect(handNames(s)).not.toContain('Test Bear');
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
