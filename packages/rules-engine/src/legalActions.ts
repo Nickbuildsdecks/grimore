@@ -962,8 +962,9 @@ export function altCostFor(
 /** Every live casting limit on the table (D788), with the permanent and seat it comes from. */
 function castLimitsInPlay(state: GameState): {
   readonly limit: CastLimit; readonly from: SeatIndex; readonly name: string; readonly chosenName?: string; readonly chosenNumber?: number;
+  readonly exiledNames?: readonly string[];
 }[] {
-  const out: { limit: CastLimit; from: SeatIndex; name: string; chosenName?: string; chosenNumber?: number }[] = [];
+  const out: { limit: CastLimit; from: SeatIndex; name: string; chosenName?: string; chosenNumber?: number; exiledNames?: readonly string[] }[] = [];
   for (const other of state.seats) {
     // Read off the permanents rather than their scripts (D1238), for the name each one chose.
     const emblems = listAt(state, zoneKey(other.index, 'command')).filter((id) => state.instances[id]?.emblem === true);
@@ -976,6 +977,12 @@ function castLimitsInPlay(state: GameState): {
           limit, from: other.index, name: script!.name,
           ...(inst.chosen?.name === undefined ? {} : { chosenName: inst.chosen.name }),
           ...(inst.chosen?.number === undefined ? {} : { chosenNumber: inst.chosen.number }),
+          // Ixalan's Binding (D1843): the names of what it exiled until it leaves.
+          ...(limit !== 'opponents-exiled-name' ? {} : {
+            exiledNames: Object.values(state.instances)
+              .filter((card) => card.zone === 'exile' && card.exiledBy === id)
+              .map((card) => state.cardDefs[card.defKey]?.name ?? ''),
+          }),
         });
       }
     }
@@ -1064,8 +1071,11 @@ export function castProhibition(
   const cast = state.spellsCastThisTurnBy[String(seat)] ?? 0;
   const noncreature = state.spellsCastThisTurnByKind?.[`${seat}:noncreature`] ?? 0;
   const nonartifact = state.spellsCastThisTurnByKind?.[`${seat}:nonartifact`] ?? 0;
-  for (const { limit, from, name, chosenName, chosenNumber } of castLimitsInPlay(state)) {
+  for (const { limit, from, name, chosenName, chosenNumber, exiledNames } of castLimitsInPlay(state)) {
     if (limit === 'chosen-name' && chosenName !== undefined && spellName === chosenName) return `${name}: spells named ${chosenName} can't be cast`;
+    if (limit === 'opponents-exiled-name' && from !== seat && spellName !== undefined && (exiledNames ?? []).includes(spellName)) {
+      return `${name}: your opponents can't cast spells named ${spellName}`;
+    }
     // Sanctum Prelate (D1766): the spell's mana value as printed, an X counted as 0.
     if (limit === 'chosen-number-noncreature' && chosenNumber !== undefined && !isCreature && manaValue === chosenNumber) {
       return `${name}: noncreature spells with mana value ${chosenNumber} can't be cast`;
@@ -1583,7 +1593,34 @@ export function abilityManaText(
       }
     }
   }
-  return by <= 0 ? printed : reducedCostText(printed, by) ?? printed;
+  // "Activated abilities of creatures you control cost {2} less to activate" (D1842): `abilityCostChanges`.
+  let more = 0;
+  let floored = 0;
+  const from = state.instances[source];
+  if (from !== undefined && from.zone === 'battlefield') {
+    const ch = characteristicsOf(state, from);
+    for (const holder of state.seats.map((s) => s.index)) for (const id of listAt(state, zoneKey(holder, 'battlefield'))) {
+      const inst = state.instances[id];
+      if (inst === undefined || isFaceDownPermanent(inst) || allAbilitiesLost(state, inst)) continue;
+      for (const change of scriptForCard(state.cardDefs[inst.defKey])?.abilityCostChanges ?? []) {
+        if (change.whose === 'you' && from.zoneSeat !== holder) continue;
+        if (change.types.length > 0 && !change.types.some((type) => hasType(ch.typeLine, type))) continue;
+        if (change.subtype !== undefined && !hasSubtype(ch.typeLine, change.subtype)) continue;
+        if (change.token === true && from.isToken !== true) continue;
+        if (change.colour !== undefined && !ch.colors.includes(change.colour)) continue;
+        if (change.delta > 0) more += change.delta;
+        else if (change.floorOne === true) floored -= change.delta;
+        else by -= change.delta;
+      }
+    }
+  }
+  if (more > 0) printed = reducedCostText(`{${more}}${printed}`, 0) ?? `{${more}}${printed}`;
+  let paid = by <= 0 ? printed : reducedCostText(printed, by) ?? printed;
+  if (floored > 0) {
+    const cut = Math.min(floored, Math.max(0, costValue(parseManaCost(paid)) - 1));
+    if (cut > 0) paid = reducedCostText(paid, cut) ?? paid;
+  }
+  return paid;
 }
 
 export function attackTaxFor(

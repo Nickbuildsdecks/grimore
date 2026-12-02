@@ -44402,6 +44402,12 @@ function staticCountOf(thing: string, name: string): StaticCountable | null {
 
   if (/^cards? in your hand$/i.test(text)) return { kind: 'cards-in-hand' };
   if (/^your life total$/i.test(text)) return { kind: 'your-life-total' };
+  // D1841: Omnath, Locus of Mana's "for each unspent green mana you have". See `StaticCountable`.
+  const unspent = /^unspent (?:(white|blue|black|red|green|colorless) )?mana you have$/i.exec(text);
+  if (unspent !== null) {
+    const letter: Record<string, string> = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G', colorless: 'C' };
+    return { kind: 'unspent-mana', ...(unspent[1] === undefined ? {} : { type: letter[unspent[1].toLowerCase()]! }) };
+  }
   if (/^cards? in your graveyard$/i.test(text)) return { kind: 'cards-in-graveyard' };
   if (/^creature cards? in your graveyard$/i.test(text)) {
     return { kind: 'creature-cards-in-graveyard' };
@@ -46170,6 +46176,46 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
     }
     return merged as Partial<CardScript>;
   }
+  // D1842: "Activated abilities of creatures you control cost {2} less to activate". See `CardScript.abilityCostChanges`.
+  {
+    const changed = /^Activated abilities of (.+?) cost \{(\d+)\} (less|more) to activate(\. This effect can't reduce the mana in that cost to less than one mana)?\.?$/i
+      .exec(plain(line).trim());
+    if (changed !== null) {
+      let phrase = changed[1]!.trim();
+      const whose: 'you' | 'all' = / you control$/i.test(phrase) ? 'you' : 'all';
+      phrase = phrase.replace(/ you control$/i, '');
+      const words = phrase.split(/\s+/);
+      const CARD_TYPES: Record<string, string> = { creatures: 'creature', artifacts: 'artifact', lands: 'land', enchantments: 'enchantment', planeswalkers: 'planeswalker' };
+      const COLOURS: Record<string, Color> = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
+      let colour: Color | undefined;
+      let token = false;
+      const types: string[] = [];
+      let subtype: string | undefined;
+      let ok = words.length > 0;
+      for (const [i, word] of words.entries()) {
+        const lower = word.toLowerCase();
+        if (i === 0 && COLOURS[lower] !== undefined) { colour = COLOURS[lower]; continue; }
+        if (lower === 'tokens' && i === words.length - 1) { token = true; continue; }
+        const plural = i === words.length - 1 || (words[i + 1]?.toLowerCase() === 'tokens');
+        const typeWord = plural ? CARD_TYPES[lower] ?? CARD_TYPES[`${lower}s`] : undefined;
+        const singular = CARD_TYPES[`${lower}s`];
+        if (typeWord !== undefined) types.push(typeWord);
+        else if (singular !== undefined) types.push(singular);
+        else if (/^[A-Z][a-z'-]+s$/.test(word) && subtype === undefined) subtype = word.replace(/s$/, '');
+        else ok = false;
+      }
+      if (ok && (types.length > 0 || subtype !== undefined)) {
+        const n = Number(changed[2]);
+        return {
+          abilityCostChanges: [{
+            types, whose, delta: changed[3]!.toLowerCase() === 'less' ? -n : n,
+            ...(subtype === undefined ? {} : { subtype }), ...(token ? { token: true as const } : {}),
+            ...(colour === undefined ? {} : { colour }), ...(changed[4] === undefined ? {} : { floorOne: true as const }),
+          }],
+        };
+      }
+    }
+  }
   // D1836: "(Red) instant and sorcery spells you control have lifelink". See `CardScript.spellsHaveKeywords`.
   {
     const given = /^(?:(white|blue|black|red|green) )?instant and sorcery spells you control have (lifelink|deathtouch)(?: and (lifelink|deathtouch))?\.?$/i.exec(plain(line).trim());
@@ -46689,6 +46735,8 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
     [/^your opponents can't cast spells from anywhere other than their hands$/i, ['opponents-hand-only']],
     // Meddling Mage, Nevermore (D1238): with the name the permanent chose as it entered.
     [/^spells with the chosen name can't be cast$/i, ['chosen-name']],
+    // Ixalan's Binding (D1843): the card it exiled until it leaves.
+    [/^your opponents can't cast spells with the same name as the exiled card$/i, ['opponents-exiled-name']],
     // Sanctum Prelate (D1766): with the number the permanent chose as it entered.
     [/^noncreature spells with mana value equal to the chosen number can't be cast$/i, ['chosen-number-noncreature']],
     // Ethersworn Canonist (D1231).

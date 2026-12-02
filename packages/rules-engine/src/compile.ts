@@ -185,7 +185,7 @@ export function fullyCompiled(result: Compilation): boolean {
  * opponents cast cost {1} more"), and the second was refused as a conflict with the first.
  */
 // And `equipCosts` (D1461), a list for the same reason: two lines that change equip costs must not conflict.
-const ACCUMULATING = new Set(['triggers', 'abilities', 'statics', 'costModifiers', 'equipCosts']);
+const ACCUMULATING = new Set(['triggers', 'abilities', 'statics', 'costModifiers', 'equipCosts', 'abilityCostChanges']);
 
 /**
  * Merges one line's fragment into the script being built.

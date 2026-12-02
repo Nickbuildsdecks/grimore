@@ -3683,6 +3683,11 @@ export type StaticCountable =
   /** "Where X is your life total" (D1568): Death's Shadow, The Last Ride. */
   | { readonly kind: 'your-life-total' }
   /**
+   * "For each unspent green mana you have", "… each unspent mana you have" (D1841, Omnath, Locus of
+   * Mana; Omnath, Locus of the Void): what is in the controller's pool now, of one type or all.
+   */
+  | { readonly kind: 'unspent-mana'; readonly type?: string }
+  /**
    * "For each creature you control", "… other creature you control", "… creature your opponents
    * control", "… other creature on the battlefield", "… creature and/or enchantment you control"
    * (D1489). Unlike every other row here it reads types **after layer 4**: an animated land and a
@@ -3937,6 +3942,10 @@ function staticCount(
       return commanderCastsOf(state, controller);
     case 'your-life-total':
       return state.seats[controller]?.life ?? 0;
+    case 'unspent-mana': {
+      const pool = (state.pools[String(controller)] ?? {}) as Readonly<Record<string, number>>;
+      return of.type === undefined ? Object.values(pool).reduce((n, k) => n + k, 0) : pool[of.type] ?? 0;
+    }
     case 'basic-land-types': {
       const found = new Set<string>();
       for (const id of state.zones[zoneKey(controller, 'battlefield')] ?? []) {

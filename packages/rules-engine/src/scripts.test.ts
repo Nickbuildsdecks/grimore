@@ -84,7 +84,7 @@ const customDeck = (input: Parameters<typeof eagerDeck>[0]): ReturnType<typeof e
 import { draw as drawCards } from './effects.js';
 import { REGENERATION, cantLoseTheGame, emblemsOf, temptWithRing, becomeCopyOf, bounceToHand, copySpellOnStack, createToken, exileCard, dealDamage, equipTo, gainLife, grantExtraTurns, lifeLocked, loseLife, moveToHand, poolOf, preparedCopyOf, putOnTopOfLibrary, sacrifice, spellLeavesStack, flipPermanent, untapPermanent } from './effects.js';
 import { hasAnyLegalTargets, modeCombinations, preferredOption, settle as engineSettle } from './automation.js';
-import { attackTaxCostFor, attackTaxFor, costChangeFor, turnUpCostOf, tapManaEchoes, tapManaExtras } from './legalActions.js';
+import { abilityManaText, attackTaxCostFor, attackTaxFor, costChangeFor, turnUpCostOf, tapManaEchoes, tapManaExtras } from './legalActions.js';
 import { canAfford, reducedByManaCost, reducedCostText, solveTap } from './mana.js';
 import { ringBearerOf, ringLevel, colourIdentity, commanderIdentity, grantedAbilitiesOn, grantedTriggersOn, hasSubtype, playerProtected } from './characteristics.js';
 import { opponentLandColours, ownLandTypes, legendaryColours } from './fromCardData.js';
@@ -8153,7 +8153,7 @@ describe('deck coverage', () => {
       'script spellsAltCost',
       'script spellsAltCostFor',
       'script survivesZeroLife',
-      'trigger exerts', 'script alwaysRegenerates', 'script keepsUnspentMana', 'script spellsHaveKeywords',
+      'trigger exerts', 'script alwaysRegenerates', 'script keepsUnspentMana', 'script spellsHaveKeywords', 'script abilityCostChanges',
       // D1809: Ground Seal, Anvil of Bogardan; no pool deck plays one. Driven at runtime by "Ground Seal:
       // cards in graveyards can't be targeted; …" (D1809).
       'script graveyardsUntargetable',
@@ -73247,6 +73247,124 @@ describe('"Whenever ~ becomes blocked, each creature blocking it gets -1/-1 unti
     const zones = blockerIds.map((id) => [nameOf(s, id), s.instances[id]!.zone]);
     expect(zones).toContainEqual(['Test Elf', 'graveyard']);
     expect(zones).toContainEqual(['Test Bear', 'battlefield']);
+  });
+});
+
+describe('"~ gets +1/+1 for each unspent green mana you have" (D1841)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const OMNATH = row('Test Omnath', 'Legendary Creature — Elemental', "You don't lose unspent green mana as steps and phases end.\nTest Omnath gets +1/+1 for each unspent green mana you have.", { colors: ['G'], power: '1', toughness: '1' });
+  const VOID = row('Test Void', 'Legendary Creature — Elemental', 'Test Void gets +1/+1 for each unspent mana you have.', { colors: ['B'], power: '1', toughness: '1' });
+  const ROWS = [OMNATH, VOID];
+  const deck = customDeck({ id: 'd1841', name: 'Omnath', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 56 }], data: ROWS as never[] });
+  const ZERO = { W: 0, U: 0, B: 0, R: 0, G: 0, C: 0 };
+  const size = (card: string, pool: Record<string, number>): [number, number] => {
+    const s0 = advanceTo(arena({
+      decks: { 0: 'd1841', 1: 'd1841' }, deckSpecs: { d1841: deck.deck },
+      battlefield: { 0: [card], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const s = { ...s0, pools: { ...s0.pools, '0': { ...ZERO, ...pool } } } as GameState;
+    const ch = characteristicsOf(s, s.instances[find(s, 0, 'battlefield', card)]!);
+    return [ch.power, ch.toughness];
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Omnath counts green only: {G}{G}{R} makes it 3/3, an empty pool 1/1', () => {
+    expect(size('Test Omnath', { G: 2, R: 1 })).toEqual([3, 3]);
+    expect(size('Test Omnath', {})).toEqual([1, 1]);
+  });
+
+  it('the Void counts every type: {G}{R}{C} makes the 1/1 a 4/4', () => {
+    expect(size('Test Void', { G: 1, R: 1, C: 1 })).toEqual([4, 4]);
+  });
+});
+
+describe('"Activated abilities of creatures you control cost {2} less to activate" (D1842)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const GROUNDS = row('Test Grounds', 'Enchantment', "Activated abilities of creatures you control cost {2} less to activate. This effect can't reduce the mana in that cost to less than one mana.", { colors: ['G'] });
+  const FIELD = row('Test Field', 'Enchantment', 'Activated abilities of artifacts cost {1} more to activate.', { colors: ['W'] });
+  const SHADE = row('Test Shade', 'Creature — Shade', '{3}{B}: Test Shade gets +1/+1 until end of turn.', { colors: ['B'], power: '1', toughness: '1' });
+  const GOLEM = row('Test Golem', 'Artifact Creature — Golem', '{2}: Test Golem gets +1/+0 until end of turn.', { power: '1', toughness: '1' });
+  const ROWS = [GROUNDS, FIELD, SHADE, GOLEM];
+  const deck = customDeck({ id: 'd1842', name: 'Grounds', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Swamp', count: 52 }], data: ROWS as never[] });
+  const costOf = (mine: readonly string[], theirs: readonly string[], seat: 0 | 1, card: string): string | undefined => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd1842', 1: 'd1842' }, deckSpecs: { d1842: deck.deck },
+      battlefield: { 0: [...mine], 1: [...theirs] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const id = find(s, seat, 'battlefield', card);
+    const ability = scriptFor(card)?.abilities?.[0] ?? (compileCard(ROWS.find((r) => r.name === card) as never) as unknown as { script: { abilities: AbilityDef[] } }).script.abilities[0]!;
+    return abilityManaText(s, seat, ability, id);
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [GROUNDS, FIELD]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it("with the Grounds {3}{B} costs {1}{B}, and {2} costs {1}, not {0}; the opponent's creature pays in full", () => {
+    expect(costOf(['Test Grounds', 'Test Shade'], [], 0, 'Test Shade')).toBe('{1}{B}');
+    expect(costOf(['Test Grounds', 'Test Golem'], [], 0, 'Test Golem')).toBe('{1}');
+    expect(costOf(['Test Grounds'], ['Test Shade'], 1, 'Test Shade')).toBe('{3}{B}');
+    expect(costOf(['Test Shade'], [], 0, 'Test Shade')).toBe('{3}{B}');
+  });
+
+  it("an increase reaches every player's artifacts, and only artifacts; it comes before the reduction", () => {
+    expect(costOf([], ['Test Field', 'Test Golem'], 1, 'Test Golem')).toBe('{3}');
+    expect(costOf(['Test Golem'], ['Test Field'], 0, 'Test Golem')).toBe('{3}');
+    expect(costOf(['Test Shade'], ['Test Field'], 0, 'Test Shade')).toBe('{3}{B}');
+    expect(costOf(['Test Grounds', 'Test Field', 'Test Golem'], [], 0, 'Test Golem')).toBe('{1}');
+  });
+});
+
+describe('"Your opponents can\'t cast spells with the same name as the exiled card" (D1843)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const BINDING = row('Test Binding', 'Enchantment', "When Test Binding enters, exile target nonland permanent an opponent controls until Test Binding leaves the battlefield.\nYour opponents can't cast spells with the same name as the exiled card.", { colors: ['W'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const OGRE = row('Test Ogre', 'Creature — Ogre', '', { colors: ['R'], power: '3', toughness: '3' });
+  const ROWS = [BINDING, BEAR, OGRE];
+  const deck = customDeck({ id: 'd1843', name: 'Binding', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 51 }], data: ROWS as never[] });
+  const bound = (): { s: GameState; bear: string } => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1843', 1: 'd1843' }, deckSpecs: { d1843: deck.deck },
+      hands: { 0: ['Test Binding', 'Test Bear'], 1: ['Test Bear', 'Test Ogre'] },
+      battlefield: { 0: [], 1: ['Test Bear'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    s = drain(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Binding') } as Action));
+    if (s.pendingChoice !== null) s = drain(apply(s, { type: 'auto:choose', by: 0, targets: [{ kind: 'card', id: bear }] } as Action));
+    return { s, bear };
+  };
+  const castable = (s: GameState, seat: 0 | 1, card: string): boolean =>
+    legalActions(s, seat).plays.some((p) => p.kind === 'cast' && p.card === find(s, seat, 'hand', card));
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(BINDING as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it("the opponent can't cast a Bear while one is exiled under it; an Ogre they can, and the Binding's controller casts Bears", () => {
+    const { s, bear } = bound();
+    expect(s.instances[bear]!.zone).toBe('exile');
+    const theirs = nextTurn(s);
+    expect(theirs.activeSeat).toBe(1);
+    const main = advanceTo(theirs, 'precombat-main');
+    expect(castable(main, 1, 'Test Bear')).toBe(false);
+    expect(refusal(main, { type: 'auto:cast', by: 1, card: find(main, 1, 'hand', 'Test Bear') } as Action)).toMatch(/Test Binding/);
+    expect(castable(main, 1, 'Test Ogre')).toBe(true);
+    expect(castable(s, 0, 'Test Bear')).toBe(true);
+  });
+
+  it('once the Binding leaves, the Bear comes back and Bears may be cast again', () => {
+    const start = bound();
+    const bear = start.bear;
+    const s = drain(apply(start.s, { type: 'card:move', by: 0, card: find(start.s, 0, 'battlefield', 'Test Binding'), toZone: 'graveyard' } as Action));
+    expect(s.instances[bear]!.zone).toBe('battlefield');
+    const main = advanceTo(nextTurn(s), 'precombat-main');
+    expect(castable(main, 1, 'Test Bear')).toBe(true);
   });
 });
 

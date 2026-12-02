@@ -3654,6 +3654,11 @@ export type CastLimit =
   | 'each-one-nonartifact'
   /** "Spells with the chosen name can't be cast" (D1238): Meddling Mage, Nevermore, Voidstone Gargoyle. */
   | 'chosen-name'
+  /**
+   * "Your opponents can't cast spells with the same name as the exiled card" (D1843, Ixalan's
+   * Binding): the names of the cards this permanent exiled until it leaves (`CardInstance.exiledBy`).
+   */
+  | 'opponents-exiled-name'
   /** "Noncreature spells with mana value equal to the chosen number can't be cast" (D1766): Sanctum Prelate. */
   | 'chosen-number-noncreature'
   /** "Players can't cast spells from graveyards [or libraries]" (D1241): Grafdigger's Cage, Kunoros. */
@@ -5674,6 +5679,24 @@ export interface CardScript {
    * cheaper. `applies` is asked of the Equipment and, once chosen, the creature it targets; with no
    * target yet (the offer) a target-bound change is counted, and the payment asks again.
    */
+  /**
+   * "Activated abilities of creatures you control cost {2} less to activate. This effect can't reduce
+   * the mana in that cost to less than one mana." (D1842, Training Grounds, Heartstone), "… of
+   * artifacts you control …", "… of lands you control …", "… of Foods you control …", "… of white
+   * enchantments cost {3} more …" (Suppression Field's kin). Read by `abilityManaText` for the
+   * permanent whose ability is activated, as it is now: one of `types` (any if empty), the subtype,
+   * a token, the colour; `whose: 'you'` asks that its controller is this card's. Increases first,
+   * then reductions (CR 601.2f); `floorOne` keeps at least one mana.
+   */
+  readonly abilityCostChanges?: readonly {
+    readonly types: readonly string[];
+    readonly subtype?: string;
+    readonly whose: 'you' | 'all';
+    readonly token?: true;
+    readonly colour?: Color;
+    readonly delta: number;
+    readonly floorOne?: true;
+  }[];
   readonly equipCosts?: readonly {
     readonly less?: number;
     readonly setTo?: number;
