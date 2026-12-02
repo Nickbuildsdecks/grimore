@@ -57,7 +57,7 @@ import { BESTOW_TARGET, checkDivision, hasAnyLegalTargets, legalTargets, targetS
 import { markPactsBroken, pactLine, pactsBrokenBy } from './pacts.js';
 import {
   abilityManaText, abilityProhibition, turnUpCostOf, attackTaxFor, attackTaxCostFor, tapManaAnyExtras, tapManaEchoes, tapManaExtras, tapManaMultiplier, bouncePlan, castProhibition, escapeOf, flashGranted, costChangeFor, crewPlan, delvePlan, harmonizePlan, graveyardCostPlan, controlsACommander, castsFreeFromHand, altCostFor, spectacleRefusal, usesLeftThisTurn, pitchOptions, altCostOpen, landCostPlan, flashbackCostOf, hasRetrace, abilityLifeCost, entrySacrificeFits, entrySacrificeSets, graveyardFodder, landDropsFor, landsFromGraveyardFor, landsFromTopFor, spellsFromTopFor, legalActions, manaSources, tapCostPlan, tapToPayPlan,
-  aftermathHalf, withCostChange, yardPermission, yardSlotFor, type TapToPayRule,
+  aftermathHalf, canBehold, withCostChange, yardPermission, yardSlotFor, type TapToPayRule,
 } from './legalActions.js';
 import {
   EMPTY_COMBAT, MAIN_STEPS, targetKey, type CombatAttack, type SacrificedStats, type StackObject, type Target,
@@ -1390,6 +1390,11 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
       if (card !== undefined) next = relocate(next, card, 'exile', card.owner, 'bottom');
     }
   }
+  // A behold or a reveal (D1827): only with a card of the type to show.
+  const beholding = action.kicked === true ? script?.kicker?.behold : undefined;
+  if (beholding !== undefined && !canBehold(state, action.by, inst.id, beholding)) {
+    throw new EngineError('RULE_NOT_APPLICABLE', `you have no ${beholding.subtype} to ${/behold/i.test(script?.kicker?.description ?? '') ? 'behold' : 'reveal'} for ${characteristics.name}`);
+  }
   // And a kicker paid in graveyard cards (D1159): "you may collect evidence 6", on the kicked cast only.
   if (kickerExtra !== undefined && 'exileFromGraveyard' in kickerExtra) {
     const plan = graveyardCostPlan(next, action.by, kickerExtra.exileFromGraveyard, inst.id);
@@ -1681,7 +1686,9 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     castFrom: inst.zone,
     // A promised gift rides the kicker's flag, and is no kicker to "a kicked spell" (D1096).
     // And a bargain (D1471), which is no kicker either.
-    kicked: object.kicked === true && script?.kicker?.gift !== true && script?.kicker?.bargain !== true,
+    // Nor a behold (D1827).
+    kicked: object.kicked === true && script?.kicker?.gift !== true && script?.kicker?.bargain !== true
+      && script?.kicker?.behold === undefined,
     types: characteristics.typeLine.types.map((t) => t.toLowerCase()),
     /*
       The spell's colours and its mana value **as cast** (D474), for the two cast filters that are

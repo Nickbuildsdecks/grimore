@@ -50917,6 +50917,45 @@ function evidenceKickerSpellFor(lines: readonly string[], name: string): SpellRe
   };
 }
 
+/**
+ * "As an additional cost to cast this spell, you may behold a Dragon" (D1827, the Tarkir: Dragonstorm
+ * Exhales) and "… you may reveal a Dragon card from your hand" (the Dragons of Tarkir cycle): see
+ * `kicker.behold`. The declaration becomes a free kicker, and the spell's question about it, in each
+ * printed wording, becomes "this spell was kicked":
+ * - "If a Dragon was beheld";
+ * - "If you revealed a Dragon card or controlled a Dragon as you cast this spell";
+ * - Dragon's Fire's "… or chose a Dragon …";
+ * - "If this spell's additional cost was paid".
+ * The rest must then read whole through the kicker readers (D562).
+ */
+function beholdKickerSpellFor(lines: readonly string[], name: string): SpellReading | null {
+  const bare = (line: string): string => plain(line).replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+  let behold: { subtype: string; creature?: true } | null = null;
+  let printed = '';
+  const at = lines.findIndex((line) => {
+    const m = /^As an additional cost to cast this spell, you may (?:behold an? ([A-Z][A-Za-z'-]*)( creature)?|reveal an? ([A-Z][A-Za-z'-]*) card from your hand(?: or choose an? \3 you control)?)\.?$/.exec(bare(line));
+    if (m === null) return false;
+    const subtype = m[1] ?? m[3]!;
+    if (!isCreatureType(subtype)) return false;
+    behold = { subtype, ...(m[2] !== undefined ? { creature: true as const } : {}) };
+    printed = bare(line).replace(/\.$/, '');
+    return true;
+  });
+  if (at < 0 || behold === null) return null;
+  const sub = (behold as { subtype: string }).subtype;
+  const asked = new RegExp(`\\b(?:an? ${sub}(?: creature)? was beheld|you revealed an? ${sub} card or (?:controlled|chose) an? ${sub} as you cast this spell|this spell's additional cost was paid)\\b`, 'gi');
+  const rewritten = lines.map((line, i) => (i === at ? 'Kicker {0}' : line.replace(asked, 'this spell was kicked')));
+  if (rewritten.every((line, i) => i === at || line === lines[i])) return null;
+  const rest = spellScriptFor(rewritten, name);
+  if (rest.script === null || rest.unread.length > 0 || rest.script.kicker === undefined
+    || rest.script.kicker.second !== undefined || rest.script.kicker.multi === true) return null;
+  return {
+    script: { ...rest.script, kicker: { ...rest.script.kicker, description: printed, behold: behold as { subtype: string; creature?: true } } },
+    compiled: [...lines],
+    unread: [],
+  };
+}
+
 function costKickerSpellFor(lines: readonly string[], name: string): SpellReading | null {
   const cost = costKickerDeclaration(lines);
   if (cost === null) return null;
@@ -50942,6 +50981,9 @@ export function spellScriptFor(lines: readonly string[], name: string): SpellRea
   // And the optional "you may collect evidence N" (D1159), the same way.
   const evidenced = evidenceKickerSpellFor(lines, name);
   if (evidenced !== null) return evidenced;
+  // And the optional behold or Dragon reveal (D1827), the same way.
+  const beheld = beholdKickerSpellFor(lines, name);
+  if (beheld !== null) return beheld;
   // Infernal Tutor's two lines, one search (D1794): see `sameNameTutorShapeFor`.
   const sameName = lines.length === 2 ? sameNameTutorShapeFor(name, lines) : null;
   if (sameName !== null) return { script: sameName.fragment, compiled: sameName.claimed, unread: [] };

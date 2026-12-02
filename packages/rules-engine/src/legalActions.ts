@@ -1506,6 +1506,27 @@ export function delvePlan(
  * An ability's mana cost as it is paid now (D781): the printed cost, less `costLess` for each thing
  * it counts, off the generic part only. Undefined when the ability costs no mana.
  */
+/**
+ * See `kicker.behold` (D1827): whether this seat has a card of the type in hand other than the one
+ * being cast, or a permanent of it, to behold or reveal. "A Dragon creature" asks a creature of it.
+ */
+export function canBehold(
+  state: GameState, seat: SeatIndex, card: string, behold: { readonly subtype: string; readonly creature?: true },
+): boolean {
+  const inHand = listAt(state, zoneKey(seat, 'hand')).some((id) => {
+    if (id === card) return false;
+    const inst = state.instances[id];
+    const line = parseTypeLine(inst === undefined ? undefined : state.cardDefs[inst.defKey]?.typeLine);
+    return hasSubtype(line, behold.subtype) && (behold.creature !== true || hasType(line, 'creature'));
+  });
+  return inHand || listAt(state, zoneKey(seat, 'battlefield')).some((id) => {
+    const inst = state.instances[id];
+    if (inst === undefined) return false;
+    const ch = characteristicsOf(state, inst);
+    return hasSubtype(ch.typeLine, behold.subtype) && (behold.creature !== true || ch.isCreature);
+  });
+}
+
 export function abilityManaText(
   state: GameState, seat: SeatIndex, ability: AbilityDef, source: string, target?: string,
 ): string | undefined {
@@ -3543,6 +3564,8 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
         A kicker paid in a sacrifice or in life (D1103): offered only when that can be paid too
         (CR 601.2h), with the permanents it may eat on the play the way an additional cost's are.
       */
+      // A behold or a reveal (D1827): offered only with something to show.
+      if (kicker!.behold !== undefined && !canBehold(state, seat, id, kicker!.behold)) continue;
       const extra = kicker!.additional;
       let kickVictims = victims;
       let kickEats = {};

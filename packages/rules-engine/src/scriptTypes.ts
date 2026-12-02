@@ -4428,6 +4428,14 @@ export interface CardScript {
      */
     readonly bargain?: true;
     /**
+     * "As an additional cost to cast this spell, you may behold a Dragon" and "… you may reveal a
+     * Dragon card from your hand" (D1827, CR 701.4): a free announced reveal, on the kicker's machinery
+     * as gift is. Offered only when the caster has another card of the type in hand or a permanent of
+     * it (`canBehold`): the reveal cards ask "if you revealed a Dragon card **or controlled a Dragon**".
+     * Not a kicker for anything that watches kicked spells.
+     */
+    readonly behold?: { readonly subtype: string; readonly creature?: true };
+    /**
      * A kicker paid in something besides mana (D1103): "Kicker—Sacrifice a creature.",
      * "Kicker—{2}{R}, Sacrifice a land.", "Kicker—Pay 3 life." The mana part, if any, is `cost`
      * (`{0}` when there is none); this is the rest, paid on the kicked cast only, the way

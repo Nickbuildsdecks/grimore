@@ -72653,6 +72653,60 @@ describe('"Creatures target player controls attack this turn if able" (D1826)', 
   });
 });
 
+describe('"you may behold a Dragon", "you may reveal a Dragon card from your hand" (D1827)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const EXHALE = row('Test Exhale', 'Instant', 'As an additional cost to cast this spell, you may behold a Dragon. (Choose a Dragon you control or reveal a Dragon card from your hand.)\nTest Exhale deals 2 damage to target creature. If a Dragon was beheld, you gain 2 life.', { colors: ['R'] });
+  const ROAR = row('Test Roar', 'Instant', 'As an additional cost to cast this spell, you may reveal a Dragon card from your hand.\nTest Roar deals 3 damage to target creature. If you revealed a Dragon card or controlled a Dragon as you cast this spell, you gain 3 life.', { colors: ['R'] });
+  const DRAGON = row('Test Dragon', 'Creature — Dragon', 'Flying', { colors: ['R'], power: '4', toughness: '4' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const BREATH = row('Test Breath', 'Kindred Instant — Dragon', 'As an additional cost to cast this spell, you may reveal a Dragon card from your hand.\nTest Breath deals 1 damage to target creature. If you revealed a Dragon card or controlled a Dragon as you cast this spell, you gain 5 life.', { colors: ['R'] });
+  const ROWS = [EXHALE, ROAR, DRAGON, BEAR, BREATH];
+  const deck = customDeck({ id: 'd1827', name: 'Exhale', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Mountain', count: 52 }], data: ROWS as never[] });
+  const table = (hand: readonly string[], mine: readonly string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd1827', 1: 'd1827' }, deckSpecs: { d1827: deck.deck }, hands: { 0: [...hand] },
+    battlefield: { 0: [...mine], 1: ['Test Bear'] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const kickedOffered = (s: GameState, card: string) => legalActions(s, 0 as SeatIndex).plays
+    .some((p) => p.kind === 'cast' && p.card === find(s, 0, 'hand', card) && (p as { kicked?: boolean }).kicked === true);
+  const cast = (s: GameState, card: string, kicked: boolean): Action => ({
+    type: 'auto:cast', by: 0, card: find(s, 0, 'hand', card), kicked,
+    targets: [{ kind: 'card', id: find(s, 1, 'battlefield', 'Test Bear') }],
+  } as Action);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [EXHALE, ROAR]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('with a Dragon card in hand the behold is offered, and the spell gains its life', () => {
+    const s0 = table(['Test Exhale', 'Test Dragon']);
+    expect(kickedOffered(s0, 'Test Exhale')).toBe(true);
+    const s = drain(passBoth(apply(s0, cast(s0, 'Test Exhale', true))), 20);
+    expect(life(s, 0)).toBe(22);
+    expect(s.instances[find(s0, 1, 'battlefield', 'Test Bear')]!.zone).toBe('graveyard');
+  });
+
+  it('with no Dragon it is not offered and is refused; the plain cast gains nothing', () => {
+    const s0 = table(['Test Exhale', 'Test Bear']);
+    expect(kickedOffered(s0, 'Test Exhale')).toBe(false);
+    expect(refusal(s0, cast(s0, 'Test Exhale', true))).not.toBeNull();
+    const s = drain(passBoth(apply(s0, cast(s0, 'Test Exhale', false))), 20);
+    expect(life(s, 0)).toBe(20);
+  });
+
+  it('a Dragon spell does not reveal itself', () => {
+    expect(kickedOffered(table(['Test Breath']), 'Test Breath')).toBe(false);
+    expect(kickedOffered(table(['Test Breath', 'Test Dragon']), 'Test Breath')).toBe(true);
+  });
+
+  it('the reveal: a Dragon controlled counts too', () => {
+    const s0 = table(['Test Roar'], ['Test Dragon']);
+    expect(kickedOffered(s0, 'Test Roar')).toBe(true);
+    const s = drain(passBoth(apply(s0, cast(s0, 'Test Roar', true))), 20);
+    expect(life(s, 0)).toBe(23);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
