@@ -2693,6 +2693,8 @@ export interface ContinuousEffect {
     | { readonly kind: 'controller-life-at-most'; readonly atMost: number }
     /** "As long as your life total is less than or equal to half your starting life total" (D1598). */
     | { readonly kind: 'controller-life-half-starting' }
+    /** "As long as you have at least 7 life more than your starting life total" (D1894): Righteous Valkyrie. */
+    | { readonly kind: 'controller-life-over-starting'; readonly atLeast: number }
     /** "As long as an opponent has 10 or less life" (D807): Bloodghast, Blood Baron of Vizkopa. */
     | { readonly kind: 'opponent-life-at-most'; readonly atMost: number }
     /** "An opponent has no cards in hand" (D1730, Guul Draz Specter): any one opponent. */
@@ -3317,6 +3319,9 @@ function conditionMet(state: GameState, effect: ContinuousEffect): boolean {
   }
   if (cond.kind === 'controller-life-half-starting') {
     return 2 * (state.seats[effect.controller]?.life ?? 0) <= getFormat(state.format).startingLife;
+  }
+  if (cond.kind === 'controller-life-over-starting') {
+    return (state.seats[effect.controller]?.life ?? 0) - getFormat(state.format).startingLife >= cond.atLeast;
   }
   if (cond.kind === 'opponent-life-at-most') {
     return state.seats.some((seat) => seat.index !== effect.controller && !seat.eliminated && seat.life <= cond.atMost);

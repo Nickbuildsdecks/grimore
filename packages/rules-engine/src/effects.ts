@@ -2920,7 +2920,7 @@ export function scheduleDelayed(
     readonly subject?: string;
     readonly description: string;
     readonly builtin?: 'sacrifice' | 'exile' | 'to-hand' | 'destroy' | 'return-to-owner' | 'return-to-you' | 'draw' | 'remove-plus-one' | 'return-tapped' | 'lose' | 'return-to-hand' | 'copy-spell' | 'untap-two-lands';
-    readonly onNextCast?: { readonly instantOrSorcery?: true; readonly maxManaValue?: number };
+    readonly onNextCast?: { readonly instantOrSorcery?: true; readonly creature?: true; readonly every?: true; readonly maxManaValue?: number };
     readonly onDeath?: true;
     readonly lasting?: true;
     readonly orExiled?: true;

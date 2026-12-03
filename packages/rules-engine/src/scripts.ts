@@ -13305,6 +13305,8 @@ function notPartOfTheResolution(line: string): string | null {
   if (/^When you cast this spell/i.test(text)) return null;
   // A delayed trigger the resolution makes (D1530): "When you cast your next instant or sorcery spell this turn, …".
   if (/^When you cast your next /i.test(text)) return null;
+  // And one for the rest of the turn (D1895): "Whenever you cast a creature spell this turn, …".
+  if (/^Whenever you cast an? [a-z]+ spell this turn, /i.test(text)) return null;
   if (/^When(ever)? /i.test(text)) return 'triggered-ability';
   /*
     An activated ability: a cost, then a colon. The cost may be mana, or a word ("Discard this
@@ -37488,6 +37490,7 @@ function readEffectCore(
     ?? removeCountersEffect(clause, name)
     ?? yardCastGrant(clause)
     ?? nextCastCopy(clause)
+    ?? everyCastThisTurn(clause)
     ?? artifactAnimation(clause)
     ?? spellToLibrary(clause)
     ?? permanentToLibrary(clause)
@@ -37657,6 +37660,27 @@ function nextCastCopy(clause: string): ReadEffect | null {
       onNextCast: { instantOrSorcery: true, ...(cap === undefined ? {} : { maxManaValue: cap }) },
       builtin: 'copy-spell',
       description: 'copy that spell; you may choose new targets for the copy',
+    }),
+  };
+}
+
+/**
+ * "Whenever you cast a creature spell this turn, draw a card." (D1895): Glimpse of Nature. A watch on
+ * the caster's casts for the rest of the turn (`DelayedTrigger.onNextCast` with `every`), each one a
+ * triggered ability that draws, and gone at the next turn's first step. A copy is not cast.
+ */
+function everyCastThisTurn(clause: string): ReadEffect | null {
+  if (!/^whenever you cast a creature spell this turn, draw a card$/i.test(plain(clause).trim().replace(/\.$/, ''))) return null;
+  return {
+    effect: (c) => scheduleDelayed(c.state, {
+      source: c.source,
+      controller: c.controller,
+      abilityIndex: -1,
+      step: 'end',
+      of: 'any',
+      onNextCast: { creature: true, every: true },
+      builtin: 'draw',
+      description: 'draw a card',
     }),
   };
 }
@@ -46711,6 +46735,13 @@ function staticCondition(printed: string, name: string): NonNullable<PumpOptions
   if (/^you control no untapped lands$/i.test(text)) return { kind: 'board-has', whose: 'you', types: ['land'], untapped: true, atLeast: 0, atMost: 0 };
   // "Your life total is less than or equal to half your starting life total" (D1598): Bane, Bhaal, Myrkul.
   if (/^your life total is less than or equal to half your starting life total$/i.test(text)) return { kind: 'controller-life-half-starting' };
+  /*
+    "You have at least 7 life more than your starting life total" (D1894): Righteous Valkyrie and
+    Leyline of Hope's anthem. The format's starting life (20, or 40 in Commander), not the life the
+    player had when the permanent arrived.
+  */
+  const over = /^you have at least (\d+) life more than your starting life total$/i.exec(text);
+  if (over !== null) return { kind: 'controller-life-over-starting', atLeast: Number(over[1]) };
   // "You've cast a creature spell this turn" (D1638): Goblin Cohort's and Mogg Conscripts's "can't attack unless …".
   if (/^you['\u2019]ve cast a creature spell this turn$/i.test(text)) return { kind: 'controller-cast-creature' };
   // "You have 5 or less life" (D1628): fateful hour (Gavony Ironwright, Thraben Doomsayer), Bloodcrazed Paladin's kin.

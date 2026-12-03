@@ -248,8 +248,12 @@ export interface DelayedTrigger {
    * Galvanic Iteration, Dual Strike, Chandra the Firebrand). Fired by `raise` on the cast, once, and
    * dropped at the next turn's first step unfired; never at `step`, which is a placeholder here. The
    * ability is told the spell as `answering`, and `copy-spell` copies it.
+   *
+   * `every` (D1895): fires on each such cast for the rest of the turn rather than the next one only,
+   * "Whenever you cast a creature spell this turn, draw a card" (Glimpse of Nature). `creature`: a
+   * creature spell.
    */
-  readonly onNextCast?: { readonly instantOrSorcery?: true; readonly maxManaValue?: number };
+  readonly onNextCast?: { readonly instantOrSorcery?: true; readonly creature?: true; readonly every?: true; readonly maxManaValue?: number };
 }
 
 /** Steps in which a player may cast a sorcery-speed spell (their own main phase, empty stack). */

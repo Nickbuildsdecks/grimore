@@ -113508,3 +113508,86 @@ describe('"Whenever another Angel or Cleric you control enters", "another creatu
     expect(counters(t)).toBe(0);
   });
 });
+
+describe('Righteous Valkyrie: "As long as you have at least 7 life more than your starting life total" (D1894)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const VALK = R('Test Valkyrie', 'Creature — Angel Cleric', "Flying\nWhenever another Angel or Cleric you control enters, you gain life equal to that creature's toughness.\nAs long as you have at least 7 life more than your starting life total, creatures you control get +2/+2.", { power: '4', toughness: '5' });
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [VALK, BEAR];
+  const deck = customDeck({ id: 'd1894', name: 'Valkyrie', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Plains', count: 52 }], data: ROWS as never[] });
+  const at = (gained: number) => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd1894', 1: 'd1894' }, deckSpecs: { d1894: deck.deck },
+      battlefield: { 0: ['Test Valkyrie', 'Test Bear'], 1: ['Test Bear'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const t = { ...s, seats: s.seats.map((seat) => (seat.index === 0 ? { ...seat, life: seat.life + gained } : seat)) } as GameState;
+    return {
+      mine: characteristicsOf(t, t.instances[find(t, 0, 'battlefield', 'Test Bear')]!),
+      theirs: characteristicsOf(t, t.instances[find(t, 1, 'battlefield', 'Test Bear')]!),
+    };
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(VALK as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('seven over the starting life: creatures you control get +2/+2, and only yours', () => {
+    const { mine, theirs } = at(7);
+    expect([mine.power, mine.toughness]).toEqual([4, 4]);
+    expect([theirs.power, theirs.toughness]).toEqual([2, 2]);
+  });
+
+  it('six over: nothing', () => {
+    const { mine } = at(6);
+    expect([mine.power, mine.toughness]).toEqual([2, 2]);
+  });
+});
+
+describe('Glimpse of Nature: "Whenever you cast a creature spell this turn, draw a card." (D1895)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const GLIMPSE = R('Test Glimpse', 'Sorcery', 'Whenever you cast a creature spell this turn, draw a card.');
+  const ELF = R('Test Elf', 'Creature — Elf', '', { power: '1', toughness: '1' });
+  const GROWTH = R('Test Growth', 'Sorcery', 'You gain 1 life.');
+  const ROWS = [GLIMPSE, ELF, GROWTH];
+  const deck = customDeck({ id: 'd1895', name: 'Glimpse', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  const settle = (s0: GameState) => {
+    let s = s0;
+    for (let i = 0; i < 8; i++) {
+      if (s.pendingDecision !== null) { s = drain(apply(s, botAction(s, s.pendingDecision.seat)!), 20); continue; }
+      if (s.stackOrder.length === 0) break;
+      s = drain(passBoth(s), 20);
+    }
+    return s;
+  };
+  const cast = (s: GameState, name: string) => settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), targets: [] } as Action));
+  const table = (hand: string[]) => advanceTo(arena({
+    decks: { 0: 'd1895', 1: 'd1895' }, deckSpecs: { d1895: deck.deck },
+    hands: { 0: hand }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+
+  it('reads whole, as a spell rather than as a trigger on the card', () => {
+    expect(compileCard(GLIMPSE as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('each creature spell after it draws a card; a sorcery does not', () => {
+    let s = cast(table(['Test Glimpse', 'Test Elf', 'Test Elf', 'Test Growth']), 'Test Glimpse');
+    const hand = () => namesIn(s, 0, 'hand').length;
+    let before = hand();
+    s = cast(s, 'Test Elf');
+    expect(hand() - (before - 1)).toBe(1);
+    before = hand();
+    s = cast(s, 'Test Elf');
+    expect(hand() - (before - 1)).toBe(1);
+    before = hand();
+    s = cast(s, 'Test Growth');
+    expect(hand() - (before - 1)).toBe(0);
+  });
+
+  it('a creature cast before it draws nothing', () => {
+    let s = table(['Test Glimpse', 'Test Elf']);
+    const before = namesIn(s, 0, 'hand').length;
+    s = cast(s, 'Test Elf');
+    s = cast(s, 'Test Glimpse');
+    expect(namesIn(s, 0, 'hand').length).toBe(before - 2);
+  });
+});

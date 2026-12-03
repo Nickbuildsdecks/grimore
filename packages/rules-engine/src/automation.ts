@@ -3043,10 +3043,12 @@ function fireNextCastWatches(state: GameState, event: Extract<TriggerEvent, { ki
     const watch = entry.onNextCast;
     if (watch === undefined || entry.controller !== caster || entry.createdTurn !== state.turn) return false;
     if (watch.instantOrSorcery === true && !types.includes('instant') && !types.includes('sorcery')) return false;
+    if (watch.creature === true && !types.includes('creature')) return false;
     return watch.maxManaValue === undefined || (event.manaValue ?? 0) <= watch.maxManaValue;
   });
   if (due.length === 0) return state;
-  let next: GameState = { ...state, delayed: state.delayed.filter((entry) => !due.includes(entry)) };
+  // A watch for every such cast this turn (D1895) stays; a next-cast watch is spent.
+  let next: GameState = { ...state, delayed: state.delayed.filter((entry) => !due.includes(entry) || entry.onNextCast?.every === true) };
   for (const entry of due) {
     next = pushAbility(next, entry.source, entry.controller, entry.abilityIndex, [], 'triggered', entry.description, { answering: event.object });
     if (entry.builtin !== undefined) {
