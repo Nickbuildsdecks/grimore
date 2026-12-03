@@ -1450,6 +1450,22 @@ export function bouncePlan(
   return [...fits].sort((a, b) => rank(a) - rank(b)).slice(0, cost.count);
 }
 
+/**
+ * The creature "Blight N" as a cost puts its counters on (D1884): the one of the seat's with the
+ * greatest toughness, so the counters cost it least. `null` with no creature.
+ */
+export function blightPlan(state: GameState, seat: SeatIndex): string | null {
+  let best: { id: string; toughness: number } | null = null;
+  for (const id of listAt(state, zoneKey(seat, 'battlefield'))) {
+    const inst = state.instances[id];
+    if (inst === undefined) continue;
+    const ch = characteristicsOf(state, inst);
+    if (!ch.isCreature) continue;
+    if (best === null || ch.toughness > best.toughness) best = { id, toughness: ch.toughness };
+  }
+  return best?.id ?? null;
+}
+
 export function graveyardCostPlan(
   state: GameState, seat: SeatIndex, cost: NonNullable<AbilityCost['exileFromGraveyard']>, source: string,
 ): readonly string[] | null {
@@ -4040,6 +4056,8 @@ function activatablePlays(state: GameState, seat: SeatIndex, sources: ManaSource
       // And "exile a creature card from your graveyard" (D613): not offered without enough.
       if (ability.cost.exileFromGraveyard !== undefined
         && graveyardCostPlan(state, seat, ability.cost.exileFromGraveyard, id) === null) continue;
+      // And "Blight N" (D1884): not offered with no creature to blight.
+      if (ability.cost.blight !== undefined && blightPlan(state, seat) === null) continue;
       /*
         A permanent the cost spends some other way cannot also make its mana (sweep 47815).
 

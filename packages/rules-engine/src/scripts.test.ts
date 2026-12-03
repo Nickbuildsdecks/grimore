@@ -75153,6 +75153,91 @@ describe('"During your next turn, you may play that card" and "Until your next t
   });
 });
 
+describe('blight N: "Blight 2", "each opponent blights 1", and "{T}, Blight 1: …" (D1884)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const SELF = R('Test Wither', 'Sorcery', 'Blight 2.');
+  const THEIRS = R('Test Rot', 'Sorcery', 'Each opponent blights 1.');
+  const ENGINE = R('Test Engine', 'Artifact', '{T}, Blight 1: You gain 3 life.');
+  const PACT = R('Test Pact', 'Sorcery', 'You may blight 1. If you do, create a Treasure token.');
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const OGRE = R('Test Ogre', 'Creature — Ogre', '', { power: '3', toughness: '3' });
+  const ROWS = [SELF, THEIRS, ENGINE, PACT, BEAR, OGRE];
+  const deck = customDeck({ id: 'd1884', name: 'Blight', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 45 }], data: ROWS as never[] });
+  const table = (hand: string[], mine: string[], theirs: string[] = []) => advanceTo(arena({
+    decks: { 0: 'd1884', 1: 'd1884' }, deckSpecs: { d1884: deck.deck }, hands: { 0: hand }, battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const minus = (s: GameState, seat: SeatIndex, name: string) => s.instances[find(s, seat, 'battlefield', name)]!.counters['-1/-1'] ?? 0;
+  /** Casts `spell`, answering each blight question with `pick` (by name) or the bot's answer. */
+  const cast = (s0: GameState, spell: string, pick?: string) => {
+    let s = apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', spell), targets: [] } as Action);
+    for (let i = 0; i < 10; i++) {
+      if (s.pendingDecision !== null) {
+        const d = s.pendingDecision;
+        const want = pick === undefined ? undefined : d.candidates.find((id) => s.cardDefs[s.instances[id]!.defKey]!.name === pick);
+        s = drain(apply(s, want === undefined ? botAction(s, d.seat) as Action : { type: 'auto:decide', by: d.seat, cards: [want] } as Action), 20);
+        continue;
+      }
+      if (s.stackOrder.length === 0) break;
+      s = drain(passBoth(s), 20);
+    }
+    return s;
+  };
+
+  it('reads all three whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [SELF, THEIRS, ENGINE, PACT]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('"Blight 2": the caster picks; two counters on the Bear and it dies', () => {
+    const s = cast(table(['Test Wither'], ['Test Bear', 'Test Ogre']), 'Test Wither', 'Test Bear');
+    expect(namesIn(s, 0, 'graveyard')).toContain('Test Bear');
+    expect(minus(s, 0, 'Test Ogre')).toBe(0);
+  });
+
+  it('the bot blights its sturdiest creature', () => {
+    const s = cast(table(['Test Wither'], ['Test Bear', 'Test Ogre']), 'Test Wither');
+    expect(minus(s, 0, 'Test Ogre')).toBe(2);
+    expect(minus(s, 0, 'Test Bear')).toBe(0);
+  });
+
+  it('"each opponent blights 1": on the opponent\'s creature, not the caster\'s; with none, nothing', () => {
+    const s = cast(table(['Test Rot'], ['Test Bear'], ['Test Ogre']), 'Test Rot');
+    expect(minus(s, 1, 'Test Ogre')).toBe(1);
+    expect(minus(s, 0, 'Test Bear')).toBe(0);
+    const none = cast(table(['Test Rot'], ['Test Bear'], []), 'Test Rot');
+    expect(minus(none, 0, 'Test Bear')).toBe(0);
+  });
+
+  it('"you may blight 1. If you do, …": with a creature, a Treasure; with none, a "Yes" does nothing', () => {
+    const yes = (s0: GameState) => {
+      let s = apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Pact'), targets: [] } as Action);
+      for (let i = 0; i < 10; i++) {
+        if (s.pendingDecision !== null) {
+          const d = s.pendingDecision;
+          s = drain(apply(s, { type: 'auto:decide', by: d.seat, option: 'Yes', cards: d.candidates.slice(0, 1) } as Action), 20);
+          continue;
+        }
+        if (s.stackOrder.length === 0) break;
+        s = drain(passBoth(s), 20);
+      }
+      return s;
+    };
+    const paid = yes(table(['Test Pact'], ['Test Ogre']));
+    expect(namesIn(paid, 0, 'battlefield')).toContain('Treasure');
+    expect(minus(paid, 0, 'Test Ogre')).toBe(1);
+    expect(namesIn(yes(table(['Test Pact'], [])), 0, 'battlefield')).not.toContain('Treasure');
+  });
+
+  it('"{T}, Blight 1:" as a cost: a counter on the sturdiest creature, then the life; none, and it cannot be activated', () => {
+    let s = table([], ['Test Engine', 'Test Bear', 'Test Ogre']);
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Engine'), abilityIndex: 0 } as Action)), 20);
+    expect(minus(s, 0, 'Test Ogre')).toBe(1);
+    expect(s.seats[0]!.life).toBe(23);
+    const bare = table([], ['Test Engine']);
+    expect(() => apply(bare, { type: 'auto:activate', by: 0, card: find(bare, 0, 'battlefield', 'Test Engine'), abilityIndex: 0 } as Action)).toThrow();
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

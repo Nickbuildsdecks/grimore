@@ -57,7 +57,7 @@ import { AWAKEN_LAND, FORETELL_COST, MORPH_COST, isChoiceDecision, modeExtraCost
 import { BESTOW_TARGET, checkDivision, hasAnyLegalTargets, legalTargets, targetSeqsFor, withAnnouncedX } from './targeting.js';
 import { markPactsBroken, pactLine, pactsBrokenBy } from './pacts.js';
 import {
-  abilityManaText, abilityProhibition, turnUpCostOf, attackTaxFor, attackTaxCostFor, tapManaAnyExtras, tapManaEchoes, tapManaExtras, tapManaMultiplier, bouncePlan, castProhibition, escapeOf, flashGranted, costChangeFor, crewPlan, delvePlan, harmonizePlan, graveyardCostPlan, controlsACommander, castsFreeFromHand, altCostFor, spectacleRefusal, usesLeftThisTurn, pitchOptions, altCostOpen, landCostPlan, flashbackCostOf, hasRetrace, abilityLifeCost, entrySacrificeFits, entrySacrificeSets, graveyardFodder, landDropsFor, landsFromGraveyardFor, landsFromTopFor, spellsFromTopFor, legalActions, manaSources, tapCostPlan, tapToPayPlan,
+  abilityManaText, abilityProhibition, turnUpCostOf, attackTaxFor, attackTaxCostFor, tapManaAnyExtras, tapManaEchoes, tapManaExtras, tapManaMultiplier, bouncePlan, castProhibition, escapeOf, flashGranted, costChangeFor, crewPlan, delvePlan, harmonizePlan, graveyardCostPlan, blightPlan, controlsACommander, castsFreeFromHand, altCostFor, spectacleRefusal, usesLeftThisTurn, pitchOptions, altCostOpen, landCostPlan, flashbackCostOf, hasRetrace, abilityLifeCost, entrySacrificeFits, entrySacrificeSets, graveyardFodder, landDropsFor, landsFromGraveyardFor, landsFromTopFor, spellsFromTopFor, legalActions, manaSources, tapCostPlan, tapToPayPlan,
   aftermathHalf, altSacrificePlan, altTapPlan, canBehold, counterCostSources, withCostChange, yardPermission, yardSlotFor, type TapToPayRule,
 } from './legalActions.js';
 import {
@@ -2736,6 +2736,12 @@ function activate(
     throw new EngineError('RULE_NOT_APPLICABLE', `you have too few ${want.words === '' ? '' : `${want.words} `}cards in your graveyard to exile for that`);
   }
 
+  // And the creature blighted (D1884): see `blightPlan`.
+  const blighted = ability.cost.blight === undefined ? null : blightPlan(state, action.by);
+  if (ability.cost.blight !== undefined && blighted === null) {
+    throw new EngineError('RULE_NOT_APPLICABLE', `you control no creature to blight ${ability.cost.blight}`);
+  }
+
   // Nothing the cost spends another way pays its mana: see `payFrom`'s `exclude` (sweep 47815).
   const spent = new Set<string>([
     ...(ability.cost.tap ? [inst.id] : []), ...crewed, ...(sacrificed === null ? [] : [sacrificed]),
@@ -2943,6 +2949,8 @@ function activate(
     const self = next.instances[inst.id];
     if (self !== undefined && self.zone === 'battlefield') next = relocate(next, self, 'hand', self.owner, 'bottom');
   }
+  // Blighted as the cost is paid (D1884).
+  if (blighted !== null && ability.cost.blight !== undefined) next = addCounters(next, blighted, '-1/-1', ability.cost.blight);
   // Exiled as the cost is paid, before the ability is on the stack (D613).
   for (const id of exiledForCost) {
     const card = next.instances[id];

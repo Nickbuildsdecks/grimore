@@ -15006,6 +15006,40 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
     And "exiles" for "sacrifices" (D1807): Blot Out, End of the Hunt, Olórin's Searing Light. The
     same choice, and the chosen permanent is exiled.
   */
+  /*
+    **Blight N** (D1884, CR 701.68): "To blight N, a player puts N -1/-1 counters on a creature they
+    control." "Blight 2" (you), "each opponent blights 1", "target opponent blights 2". The player
+    chooses the creature as the effect resolves; with none, nothing happens. The bot blights its
+    sturdiest creature, so the counters cost it the least.
+  */
+  const blight = /^(?:(each opponent|each player|target opponent|target player) blights|blight) (\d+)$/i.exec(text.trim().replace(/\.$/, ''));
+  if (blight !== null) {
+    const n = Number(blight[2]);
+    const who = blight[1]?.toLowerCase();
+    const creature = (state: GameState, id: string): boolean => {
+      const inst = state.instances[id];
+      return inst !== undefined && characteristicsOf(state, inst).isCreature;
+    };
+    const question = (whoField: CardsDecisionSpec['who']): CardsDecisionSpec => ({
+      who: whoField, from: 'battlefield', prompt: `Blight ${n}: put ${n} -1/-1 counter${n === 1 ? '' : 's'} on a creature you control`,
+      min: 1, max: 1, filter: creature,
+      pick: (state, _chooser, ids) => [...ids].sort((a, b) => characteristicsOf(state, state.instances[b]!).toughness - characteristicsOf(state, state.instances[a]!).toughness).slice(0, 1),
+    });
+    const counters = (state: GameState, ids: readonly string[]): GameState => ids.reduce((next, id) => addCounters(next, id, '-1/-1', n), state);
+    if (who === undefined) {
+      return { decisions: [question('controller')], effect: (c) => counters(c.state, chosenCards(c)) };
+    }
+    if (who === 'each opponent' || who === 'each player') {
+      return {
+        decisions: [question(who === 'each opponent' ? 'each-opponent' : 'each-player')],
+        effect: (c) => c.decisions.reduce((state, answer) => counters(state, answer.ids), c.state),
+      };
+    }
+    const spec = targetSpecFrom(who, false);
+    if (spec !== null) {
+      return { targets: [spec], decisions: [question('target-player')], effect: (c) => counters(c.state, chosenCards(c)) };
+    }
+  }
   const greatest = /^(each opponent|target opponent|target player) (sacrifices?|exiles?) an? (creature|creature or planeswalker)(?: they control)? with the (?:greatest|highest) (power|mana value)(?: among (?:creatures|creatures and planeswalkers) (?:they control|that player controls))?$/i.exec(text);
   if (greatest !== null) {
     const subject = greatest[1]!.toLowerCase();
@@ -44092,6 +44126,8 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
   let exilesSelfFromHand = false;
   let tapsOthers: NonNullable<AbilityCost['tapUntapped']> | null = null;
   let exilesCards: NonNullable<AbilityCost['exileFromGraveyard']> | null = null;
+  // "Blight N" (D1884): see `AbilityCost.blight`.
+  let blights: number | null = null;
   let discardKind: NonNullable<AbilityCost['discardKind']> | null = null;
   let discardsAtRandom = false;
   let mills = 0;
@@ -44475,6 +44511,12 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
       "Exile a creature card from your graveyard", "Exile two cards from your graveyard", "Exile an
       instant or sorcery card from your graveyard" (D613): see `AbilityCost.exileFromGraveyard`.
     */
+    const blightCost = /^Blight (\d+)$/i.exec(component);
+    if (blightCost !== null) {
+      if (blights !== null || Number(blightCost[1]) < 1) return null;
+      blights = Number(blightCost[1]);
+      continue;
+    }
     // Collect evidence N (D1158): see `AbilityCost.exileFromGraveyard.totalManaValue`.
     const evidence = /^Collect evidence (\d+)$/i.exec(component);
     if (evidence !== null) {
@@ -44567,6 +44609,7 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     ...(exilesFromGraveyard ? { fromGraveyard: true as const } : {}),
     ...(tapsOthers === null ? {} : { tapUntapped: tapsOthers }),
     ...(exilesCards === null ? {} : { exileFromGraveyard: exilesCards }),
+    ...(blights === null ? {} : { blight: blights }),
     ...(discardKind === null ? {} : { discardKind }),
     ...(discardsAtRandom ? { discardAtRandom: true as const } : {}),
     ...(mills === 0 ? {} : { mill: mills }),

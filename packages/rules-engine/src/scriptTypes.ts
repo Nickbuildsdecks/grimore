@@ -3203,6 +3203,12 @@ export interface AbilityCost {
   };
   readonly crew?: number;
   /**
+   * "Blight N" as a cost (D1884, CR 701.68): N -1/-1 counters on a creature its controller controls,
+   * the source itself included. The engine picks the creature with the greatest toughness
+   * (`blightPlan`); with none, the ability cannot be activated.
+   */
+  readonly blight?: number;
+  /**
    * "Tap an untapped creature you control:", "Tap two untapped artifacts you control:", "Tap an
    * untapped Ally you control:" (D610) — permanents of yours tapped as the cost. Chosen by the engine
    * exactly as crew's are (`tapCostPlan`, cheapest first), since nothing at the table asks which.
