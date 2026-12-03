@@ -75382,6 +75382,48 @@ describe('Counterbalance: "… you may reveal the top card of your library. If y
   });
 });
 
+describe('Cranial Extraction: "Choose a nonland card name. Search target player\'s graveyard, hand, and library …" (D1888)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const EXTRACT = R('Test Extract', 'Sorcery', "Choose a nonland card name. Search target player's graveyard, hand, and library for all cards with that name and exile them. Then that player shuffles.");
+  const BOLT = R('Test Bolt', 'Instant', 'Test Bolt deals 3 damage to any target.', { colors: ['R'] });
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2', colors: ['G'] });
+  const ROWS = [EXTRACT, BOLT, BEAR];
+  const deck = customDeck({ id: 'd1888', name: 'Extract', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 48 }], data: ROWS as never[] });
+  const cast = (named: string) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1888', 1: 'd1888' }, deckSpecs: { d1888: deck.deck },
+      hands: { 0: ['Test Extract'], 1: ['Test Bolt', 'Test Bear'] }, graveyard: { 1: ['Test Bolt', 'Swamp'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Extract'), targets: [{ kind: 'player', seat: 1 }] } as Action);
+    let options: string[] = [];
+    for (let i = 0; i < 8; i++) {
+      if (s.pendingDecision !== null) {
+        options = [...((s.pendingDecision as { options?: string[] }).options ?? [])];
+        s = drain(apply(s, { type: 'auto:decide', by: s.pendingDecision.seat, option: named } as Action), 20);
+        continue;
+      }
+      if (s.stackOrder.length === 0) break;
+      s = drain(passBoth(s), 20);
+    }
+    return { s, options };
+  };
+  const count = (s: GameState, seat: SeatIndex, zone: 'hand' | 'graveyard' | 'library' | 'exile', name: string) => namesIn(s, seat, zone).filter((n) => n === name).length;
+
+  it('reads whole', () => {
+    expect(compileCard(EXTRACT as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('every Bolt in the graveyard, hand and library is exiled; the Bear and the lands stay', () => {
+    const { s, options } = cast('Test Bolt');
+    expect(options).toContain('Test Bolt');
+    expect(options).not.toContain('Swamp');
+    expect(count(s, 1, 'exile', 'Test Bolt')).toBe(4);
+    for (const zone of ['hand', 'graveyard', 'library'] as const) expect(count(s, 1, zone, 'Test Bolt'), zone).toBe(0);
+    expect(count(s, 1, 'hand', 'Test Bear')).toBe(1);
+    expect(count(s, 1, 'graveyard', 'Swamp')).toBe(1);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

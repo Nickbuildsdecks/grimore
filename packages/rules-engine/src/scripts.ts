@@ -41453,6 +41453,41 @@ function chosenNameDiscard(clauses: readonly string[]): ReadEffect | null {
   };
 }
 
+/** Exiles every card named `named` in a player's graveyard, hand and library, then shuffles that library (D1888). */
+function extractNamed(state: GameState, seat: SeatIndex, named: string): GameState {
+  let next = state;
+  for (const zone of ['graveyard', 'hand', 'library'] as const) {
+    for (const id of listAt(next, zoneKey(seat, zone))) {
+      if (next.cardDefs[next.instances[id]?.defKey ?? '']?.name === named) next = exileCard(next, id);
+    }
+  }
+  return shuffleLibrary(next, seat);
+}
+
+/**
+ * Cranial Extraction (D1888): "Choose a nonland card name. Search target player's graveyard, hand,
+ * and library for all cards with that name and exile them. Then that player shuffles." Memoricide,
+ * Slaughter Games, Stain the Mind ("any number of", which is all of them: a search may fail to find,
+ * and no player gains by leaving one). The name is asked as the spell resolves, as Cabal Therapy's
+ * is (D1872, `cardNameDecision`).
+ */
+function extractionByName(clauses: readonly string[]): ReadEffect | null {
+  const text = clauses.map((c) => c.trim().replace(/\.$/, '')).join('. ').replace(/\s+/g, ' ');
+  const m = /^choose an? (nonland )?card name\. search target (player|opponent)['’]s graveyard, hand, and library for (?:all|any number of) cards with (?:that|the chosen) name and exile them\.(?: then)? that player shuffles$/i.exec(text);
+  if (m === null) return null;
+  const spec = targetSpecFrom(`target ${m[2]!.toLowerCase()}`, false);
+  if (spec === null) return null;
+  return {
+    targets: [spec],
+    decisions: [cardNameDecision(m[1] !== undefined, 'spells')],
+    effect: (c) => {
+      const named = chosenOption(c);
+      const seat = firstPlayerTarget(c);
+      return named === null || seat === null ? c.state : extractNamed(c.state, seat, named);
+    },
+  };
+}
+
 /**
  * Demonic Consultation (D1247): "Choose a card name. Exile the top six cards of your library, then
  * reveal cards from the top of your library until you reveal a card with the chosen name. Put that
@@ -42359,6 +42394,9 @@ function composeEffectsAsPrinted(
   // Cabal Therapy (D1872): see `chosenNameDiscard`.
   const therapy = chosenNameDiscard(clauses);
   if (therapy !== null) return therapy;
+  // Cranial Extraction (D1888): see `extractionByName`. The search after a targeted exile is D1714's `extirpateGroup`.
+  const extracted = extractionByName(clauses);
+  if (extracted !== null) return extracted;
   // Gilded Drake (D1249): see `drakeExchange`.
   const drake = drakeExchange(clauses, name);
   if (drake !== null) return drake;
