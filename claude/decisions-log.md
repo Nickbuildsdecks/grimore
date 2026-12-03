@@ -84724,3 +84724,32 @@ Compared before and after on the 2,957 cards that print "unless" or "for each": 
 (Extravagant Spirit; Fettergeist; Megatherium; Phantasmal Sphere).
 
 Coverage: 20,241 of 31,902 cards (+8 over D1874's 20,233), 44,636 of 59,874 lines (+8).
+
+## D1877 — Hinder: "If that spell is countered this way, put that card on the top or bottom of its owner's library instead of into that player's graveyard."
+
+From the one-line-short counterspells.
+- D1337's rider (Remand's hand, Memory Lapse's top of the library) takes **the bottom of the
+  library** and **"that card"** as well as "it".
+- **"On the top or bottom"** (Hinder): the caster chooses, asked as the spell resolves, after any
+  question the counter asks itself. The card goes there instead of the graveyard. Flashback's exile
+  still wins (CR 702.34a), as it does for Remand. The bot puts it on top, where it is the card its
+  owner draws next instead of a new one.
+- Spell Crumple's own last sentence ("Put Spell Crumple on the bottom of its owner's library") is a
+  spell moving itself as it resolves, which only D1443's hand form reads. It stays unread.
+
+**Tests.** 4 engine tests (a Bear countered on its controller's turn):
+- Both wordings read whole.
+- Hinder asks "Top" or "Bottom". Answered "Top", the Bear is the top card of its owner's library;
+  answered "Bottom", the bottom card. It is never in the graveyard.
+- "On the bottom" asks nothing, and the Bear is the bottom card.
+- The bot answers "Top".
+
+**Faults injected by hand,** caught and restored:
+- the answer ignored, always the top (1 test);
+- the bottom placed on top (2 tests);
+- the bot answering "Bottom" (1 test).
+
+Compared before and after on the 5,727 cards that print "reveals their hand", "counter target",
+"card name" or "spell": 1 gained (Hinder), none lost.
+
+Coverage: 20,242 of 31,902 cards (+1 over D1876's 20,241), 44,637 of 59,874 lines (+1).
