@@ -68496,3 +68496,34 @@ Compared before and after on the 29 cards that print "When you control / an oppo
 gained (Endangered Armodon; Endrek Sahr, Master Breeder; Goblins of the Flarg), none lost.
 
 Coverage: 20,414 of 31,902 cards (+3 over D1919's 20,411), 44,842 of 59,874 lines (+3).
+
+## D1921 — "Whenever an opponent casts a spell during your turn", "… a spell other than your first spell each turn"
+
+Two words on the cast prologue that refused it. D616 read "during an opponent's turn"; now also:
+- **"During your turn"**: cast on the watcher's controller's own turn (Witchstalker's "an opponent
+  casts a blue or black spell during your turn", Hermit of the Natterknolls, Eyes of the Wisent,
+  Chakram Retriever's "you cast a spell during your turn"). Off the event's active seat.
+- **"Other than your first spell each turn"** (Arcbound Tracker): the caster's second spell of the
+  turn or later, off the event's per-caster ordinal (D440's `nth`). And Geralf's "during your turn
+  other than your first spell that turn", both at once.
+Voice of Resurgence reads the new prologue but its "or when ~ dies" and its token's "power and
+toughness are each equal to the number of creatures you control" are still unread.
+
+compile.test.ts's row that pinned "Whenever you cast a spell during your turn" as unread is
+retired with a note, as the D616 rows were.
+
+**Tests.** 4 engine tests (an instant cast at the other seat, on either player's turn):
+- All three read whole.
+- "You cast … during your turn": on your turn it gains, on the opponent's turn it does not.
+- "An opponent casts … during your turn": their instant on your turn gains; on their own turn not.
+- "Other than your first spell each turn": the first spell gains nothing, the second gains.
+
+**Faults injected by hand,** caught and restored:
+- "your turn" ignored (2 tests);
+- the first spell not excluded (1 test).
+
+Compared before and after on the 259 cards that print a cast with "turn" or "first spell": 5 gained
+(Arcbound Tracker; Chakram Retriever; Eyes of the Wisent; Hermit of the Natterknolls; Witchstalker),
+none lost.
+
+Coverage: 20,419 of 31,902 cards (+5 over D1920's 20,414), 44,849 of 59,874 lines (+7).
