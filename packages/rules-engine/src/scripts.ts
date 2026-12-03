@@ -23674,6 +23674,20 @@ const TRIGGER_SHAPES: readonly ({
       onNth: /first/i.test(matched.groups?.n ?? '') ? 1 : 2, nthOfKind: true as const,
     }],
   },
+  /*
+    "Your first enchantment spell each turn" (D1913): Tuvasa the Sunlit, Psemilla; "your first
+    instant spell" (Kalamax); "your first spell with {X} in its mana cost" (Nev, Zimone, Owlin
+    Spiralmancer). Counted among the caster's spells of that card type, or with an {X}, so a spell of
+    another kind cast first does not use it up.
+  */
+  {
+    prologue: () => /^Whenever you cast your (?<n>first|second) (?:(?<t>artifact|enchantment|instant|sorcery|planeswalker|battle) spell|spell with \{X\} in its mana cost) each turn, (?<clause>.+)$/i,
+    from: (matched) => [{
+      kind: 'spell-cast' as const, by: 'you' as const,
+      ...(matched.groups?.t === undefined ? { withX: true as const } : { ofType: matched.groups.t.toLowerCase() }),
+      onNth: /first/i.test(matched.groups?.n ?? '') ? 1 : 2, nthOfKind: true as const,
+    }],
+  },
   // Anybody's second (D1003): "Whenever a player casts their second spell each turn", counted per caster.
   {
     prologue: () => /^Whenever a player casts their second spell each turn, (.+)$/i,

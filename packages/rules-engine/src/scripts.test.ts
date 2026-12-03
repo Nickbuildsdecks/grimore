@@ -114200,3 +114200,47 @@ describe('"Reveal the top card of your library. If it\'s a creature card, put it
     expect(library[library.length - 1]).toBe(id);
   });
 });
+
+describe('"Whenever you cast your first enchantment spell each turn", "… instant spell …", "… spell with {X} in its mana cost …" (D1913)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const SUNLIT = row('Test Sunlit', 'Creature — Merfolk', 'Whenever you cast your first enchantment spell each turn, you gain 3 life.', { colors: ['G'], power: '1', toughness: '1' });
+  const STORM = row('Test Stormsire', 'Creature — Elemental', 'Whenever you cast your first instant spell each turn, you gain 4 life.', { colors: ['R'], power: '1', toughness: '1' });
+  const DEAN = row('Test Dean', 'Creature — Human Wizard', 'Whenever you cast your first spell with {X} in its mana cost each turn, you gain 5 life.', { colors: ['U'], power: '1', toughness: '1' });
+  const SPARK = row('Test Spark', 'Instant', 'Test Spark deals 1 damage to target player.', { colors: ['R'] });
+  const CHARM = row('Test Charm', 'Enchantment', '', { colors: ['W'] });
+  const RAY = row('Test Ray', 'Sorcery', 'You gain X life.', { colors: ['W'], mana_cost: '{X}' });
+  const ROWS = [SUNLIT, STORM, DEAN, SPARK, CHARM, RAY];
+  const deck = customDeck({ id: 'd1913', name: 'Sunlit', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 42 }], data: ROWS as never[] });
+  // Casts in order, returning seat 0's life gained by each.
+  const gains = (watcher: string, order: readonly string[]): number[] => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1913', 1: 'd1913' }, deckSpecs: { d1913: deck.deck }, hands: { 0: [...order] },
+      battlefield: { 0: [watcher], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const out: number[] = [];
+    for (const name of order) {
+      const before = s.seats[0]!.life;
+      const card = ids(s, 0, 'hand').find((id) => nameOf(s, id) === name)!;
+      s = drain(apply(s, { type: 'auto:cast', by: 0, card, ...(name === 'Test Spark' ? { targets: [{ kind: 'player', seat: 1 }] } : {}), ...(name === 'Test Ray' ? { x: 0 } : {}) } as Action), 40);
+      out.push(s.seats[0]!.life - before);
+    }
+    return out;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [SUNLIT, STORM, DEAN]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('an instant first does not use it up; the first enchantment gains 3, the second nothing', () => {
+    expect(gains('Test Sunlit', ['Test Spark', 'Test Charm', 'Test Charm'])).toEqual([0, 3, 0]);
+  });
+
+  it('an enchantment first does not use it up; the first instant gains 4, the second nothing', () => {
+    expect(gains('Test Stormsire', ['Test Charm', 'Test Spark', 'Test Spark'])).toEqual([0, 4, 0]);
+  });
+
+  it('a spell without {X} first does not use it up; the first {X} spell gains 5, the second nothing', () => {
+    expect(gains('Test Dean', ['Test Spark', 'Test Ray', 'Test Ray'])).toEqual([0, 5, 0]);
+  });
+});

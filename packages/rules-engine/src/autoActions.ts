@@ -113,6 +113,11 @@ function countCast(
   fromHand = false,
   /** Cast for its warp cost (D1757): void's "a spell was warped this turn", anybody's. */
   warped = false,
+  /**
+   * Further tallies to count it in (D1913): `type:<card type>` for each of its card types, and
+   * `with-x` for a spell with {X} in its mana cost — "your first enchantment spell each turn".
+   */
+  extraKinds: readonly string[] = [],
 ): Pick<GameState, 'spellsCastThisTurn' | 'spellsCastThisTurnBy' | 'spellsCastThisTurnByKind'> {
   const key = String(seat);
   const byKind = `${seat}:${kind}`;
@@ -134,6 +139,7 @@ function countCast(
       ...(nonartifact ? { [byNonartifact]: (state.spellsCastThisTurnByKind?.[byNonartifact] ?? 0) + 1 } : {}),
       ...(fromHand ? { [byHand]: (state.spellsCastThisTurnByKind?.[byHand] ?? 0) + 1 } : {}),
       ...(warped ? { warped: (state.spellsCastThisTurnByKind?.warped ?? 0) + 1 } : {}),
+      ...Object.fromEntries(extraKinds.map((k) => [`${seat}:${k}`, (state.spellsCastThisTurnByKind?.[`${seat}:${k}`] ?? 0) + 1])),
     },
   };
 }
@@ -1678,7 +1684,9 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     // storm spell never counts itself. See `countCast`.
     ...countCast(next, action.by, !bestowed && characteristics.isCreature ? 'creature' : 'noncreature',
       hasType(characteristics.typeLine, 'instant') || hasType(characteristics.typeLine, 'sorcery'),
-      !hasType(characteristics.typeLine, 'artifact'), object.castFrom === 'hand', dashed && script?.dash?.warp === true),
+      !hasType(characteristics.typeLine, 'artifact'), object.castFrom === 'hand', dashed && script?.dash?.warp === true,
+      [...characteristics.typeLine.types.map((t) => `type:${t.toLowerCase()}`),
+        ...(/\{X\}/i.test(next.cardDefs[inst.defKey]?.manaCost ?? '') ? ['with-x'] : [])]),
     // And by name for the game (D1349): Approach of the Second Sun.
     spellNamesCastThisGame: {
       ...(next.spellNamesCastThisGame ?? {}),
@@ -1703,6 +1711,11 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     // And among its caster's instants and sorceries (D1114), for an instant or sorcery spell.
     ...(hasType(characteristics.typeLine, 'instant') || hasType(characteristics.typeLine, 'sorcery')
       ? { instantOrSorceryNth: next.spellsCastThisTurnByKind?.[`${action.by}:instant-or-sorcery`] ?? 1 } : {}),
+    // And among its caster's spells of each of its card types, and of {X} spells (D1913).
+    typeNths: Object.fromEntries(characteristics.typeLine.types.map((t) => [t.toLowerCase(),
+      next.spellsCastThisTurnByKind?.[`${action.by}:type:${t.toLowerCase()}`] ?? 1])),
+    ...(/\{X\}/i.test(next.cardDefs[inst.defKey]?.manaCost ?? '')
+      ? { withXNth: next.spellsCastThisTurnByKind?.[`${action.by}:with-x`] ?? 1 } : {}),
     // D616: whose turn, where from, and kicked — for "during an opponent's turn", "from your
     // graveyard" and "a kicked spell".
     activeSeat: state.activeSeat,

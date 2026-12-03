@@ -1282,6 +1282,14 @@ export type TriggerEvent =
        */
       readonly instantOrSorceryNth?: number;
       /**
+       * Its ordinal among its caster's spells of each card type it has, this turn (D1913), keyed by
+       * the lowercased type: "Whenever you cast your first **enchantment** spell each turn". Set by
+       * the engine; `nthOfKind` with `ofType` counts on it.
+       */
+      readonly typeNths?: Readonly<Record<string, number>>;
+      /** Its ordinal among its caster's spells with {X} in their mana cost this turn (D1913). Engine-set. */
+      readonly withXNth?: number;
+      /**
        * Which of its caster's spells this was, this turn — 1 for the first. Set by the engine when
        * the event is raised, never by a script.
        */

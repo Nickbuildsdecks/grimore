@@ -1641,7 +1641,11 @@ function triggerMatches(
       */
       if (want.onNth !== undefined && (want.nthOfKind === true
         // Instants and sorceries counted together (D1114).
-        ? (want.spell === 'instant-or-sorcery' ? e.instantOrSorceryNth : e.kindNth)
+        ? (want.spell === 'instant-or-sorcery' ? e.instantOrSorceryNth
+          // Among one card type, or among {X} spells (D1913).
+          : want.withX === true ? e.withXNth
+          : want.ofType !== undefined ? e.typeNths?.[want.ofType]
+          : e.kindNth)
         : e.nth) !== want.onNth) return false;
       // D616: the turn it was cast in, where it was cast from, and whether it was kicked.
       if (want.duringOpponentsTurn === true && (e.activeSeat === undefined || e.activeSeat === sourceSeat)) return false;
