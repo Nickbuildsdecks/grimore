@@ -85111,3 +85111,58 @@ Compared before and after on the 475 cards that print "creature type", "chosen t
 Zombie Apocalypse), none lost.
 
 Coverage: 20,285 of 31,902 cards (+5 over D1888's 20,280), 44,688 of 59,874 lines (+5).
+
+## D1890 — Nightsnare: "You may choose a nonland card from it. If you do, that player discards that card. If you don't, …"
+
+From the blocker ranking's "Target opponent reveals their hand." group.
+- **The choice that may be declined**, beside D531's chosen discard: "Target opponent reveals their
+  hand. You may choose a nonland card from it. If you do, that player discards that card. If you
+  don't, that player discards two cards." (Nightsnare), "… a creature or battle card … If you don't,
+  incubate 3." (Traumatic Revelation). The caster is asked with a minimum of none. A card chosen is
+  discarded; only when none is chosen does the last sentence happen.
+- The last sentence is read on its own. "That player" at its head is the spell's one target. A
+  question of its own (Nightsnare's two discards) is asked only when the caster picked nothing
+  (`askOnlyIfNonePicked`, D1074), so the target is never asked to discard after the caster has
+  already taken a card. A last sentence that aims elsewhere or asks a different kind of question is
+  refused.
+- Not read: Reckoner Shakedown's "put two +1/+1 counters on a creature or Vehicle you control" (a
+  question of the caster's), Binding Negotiation's "Otherwise, you may put a face-up exiled card they
+  own into their graveyard", Specter's Shriek.
+
+**Tests.** 4 engine tests (the opponent holds a Bolt, a Bear, an Elf and a Swamp):
+- Both forms read whole.
+- The nonland cards are offered and the question may be declined.
+- A card chosen is discarded, nothing else happens, and the opponent is never asked.
+- None chosen: the opponent discards two cards instead. With "you gain 3 life" as the last sentence,
+  the life comes only when nothing is chosen.
+
+**Faults injected by hand,** caught and restored:
+- the pick ignored, so the last sentence always happens (2 tests);
+- the second question asked whatever was picked (1 test);
+- a pick required (3 tests);
+- the last sentence handed the caster's answer instead of its own (1 test).
+
+## D1891 — Mirrorworks: "create a token that's a copy of that artifact"
+
+"Whenever another nontoken artifact you control enters, you may pay {2}. If you do, create a token
+that's a copy of that artifact." (Mirrorworks, Replication Specialist.)
+- D964 reads "that creature" and D1021 "that permanent" as the event's subject ("it") on a trigger
+  about another permanent. "That artifact", "that enchantment" and "that land" now are too, after
+  "a copy of" only. Without that limit, four Landfall cards ("If that land is a Mountain": Akoum
+  Hellkite, Koth, the Geomancer, Guardian of Tazeem, Oran-Rief Hydra) stopped reading, which the
+  comparison below caught before this went in.
+- A spell's "copy of that artifact", with no event to name it, is still refused.
+
+**Tests.** 3 engine tests:
+- It reads whole, with and without the payment.
+- It is not read on a spell.
+- Casting an artifact with the trigger's card in play makes one token copy of that artifact, and not
+  of the trigger's card.
+
+**Faults injected by hand,** caught and restored: "that artifact" not rewritten (2 tests).
+
+Compared before and after on the 276 cards that print "reveals their hand", "that artifact", "that
+enchantment" or "that land": 4 gained (Mirrorworks; Nightsnare; Replication Specialist; Traumatic
+Revelation), none lost.
+
+Coverage: 20,289 of 31,902 cards (+4 over D1889's 20,285), 44,692 of 59,874 lines (+4).
