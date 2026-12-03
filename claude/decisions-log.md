@@ -85450,3 +85450,54 @@ Mischief; Obsidian Battle-Axe; Quintessential Katana; Ronin Warclub; Sai of the 
 Breath; Stormrider Rig; Veteran's Armaments), none lost.
 
 Coverage: 20,333 of 31,902 cards (+18 over D1900's 20,315), 44,746 of 59,874 lines (+22).
+
+## D1903 — Mark of Mutiny and Unwilling Recruit: the steal with a counter, and with +X/+0
+
+D516's group read of Threaten's three sentences ("Gain control of target creature until end of turn.
+Untap that creature. It gains haste until end of turn."), in two more spellings:
+- **A counter with the untap**: "Put a +1/+1 counter on it and untap it. That creature gains haste
+  until end of turn." (Mark of Mutiny). The counter goes on the stolen creature; "that creature" as
+  the haste sentence's subject reads as "it" does.
+- **"+X/+0"**: "It gets +X/+0 and gains haste until end of turn." (Unwilling Recruit), X as the spell
+  was cast.
+- **A gate pin retired, not loosened.** compile.test.ts listed Mark of Mutiny's line among the steals
+  refused whole (D516). It reads now, and the row is replaced by a note.
+- Not read: Furnace Reins and Shackles of Treachery, whose haste sentence also grants a quoted
+  trigger; Unexpected Request's Equipment.
+
+**Tests.** 3 engine tests (the opponent's Bear, tapped):
+- Both read whole.
+- Mark of Mutiny: the Bear is the caster's, untapped, hasty, with a +1/+1 counter, 3/3.
+- Unwilling Recruit with X of 2: the Bear is the caster's, hasty, 4/2.
+
+**Faults injected by hand,** caught and restored:
+- no counter (1 test);
+- X ignored (1 test).
+
+Compared before and after on the 265 cards that print "gain control of": 2 gained (Mark of Mutiny;
+Unwilling Recruit), none lost.
+
+## D1904 — A Vehicle that becomes an artifact creature by another cost
+
+"Tap two untapped creatures you control: Honeymoon Hearse becomes an artifact creature until end of
+turn." Capenna Express ("Sacrifice a Treasure: …"), Bespoke Battlewagon ("Pay {E}{E}{E}{E}: …"),
+Earthrumbler, and The Prima Vista's trigger.
+- **Crew's own effect** (the Creature type added until end of turn, at the Vehicle's printed size),
+  read where "~ becomes an artifact creature until end of turn" stands without a size, beside D1068's
+  artifacts that animate at a printed size. The ability carries crew's bot hint (`animates`): the bot
+  presses it only with an attack or a block to make.
+- Not read: Tangle Tumbler's cost, "Tap two untapped tokens you control".
+
+**Tests.** 2 engine tests:
+- It reads whole, and the ability carries the bot's animation hint.
+- Tapping two Bears makes the Vehicle a 5/5 artifact creature, and both Bears are tapped.
+
+**Faults injected by hand,** caught and restored:
+- no animation (1 test);
+- no bot hint (1 test).
+
+Compared before and after on the 358 cards that print "becomes an artifact creature" or are Vehicles:
+5 gained (Bespoke Battlewagon; Capenna Express; Earthrumbler; Honeymoon Hearse; The Prima Vista),
+none lost.
+
+Coverage: 20,340 of 31,902 cards (+7 over D1902's 20,333), 44,754 of 59,874 lines (+8).
