@@ -68527,3 +68527,30 @@ Compared before and after on the 259 cards that print a cast with "turn" or "fir
 none lost.
 
 Coverage: 20,419 of 31,902 cards (+5 over D1920's 20,414), 44,849 of 59,874 lines (+7).
+
+## D1922 — "When you sacrifice a Clue, …", "When you gain life for the first time each turn, …": "when you" read as "whenever you"
+
+Some cards print "When you <act>" where modern templating says "Whenever you <act>": Curious Cadaver
+and Daring Sleuth ("When you sacrifice a Clue"), Deathless Knight ("When you gain life for the first
+time each turn"), Legion's Landing ("When you attack with three or more creatures, transform"), Green
+Goblin's "When you discard a land card". A player's action triggers each time it happens, whichever
+word is printed (CR 603.2), and "Whenever" read all of these where "When" refused.
+- **A fallback only:** a line that has refused as printed is read once more with "Whenever you" in
+  place of "When you", so nothing that reads today changes.
+- **Never** "when you do" (a reflexive trigger), "when you control / have" (state triggers), "when
+  you next …" (a delayed trigger) or "when you cast this spell".
+
+**Tests.** 3 engine tests:
+- Both read whole.
+- The first life gained in a turn draws a card; the second does not.
+- "When you control a Wizard" and "When you next cast a spell this turn" do not read.
+
+**Faults injected by hand,** caught and restored: the fallback switched off (2 tests).
+Not caught, and why: the exclusions dropped. None of the excluded wordings reads as "Whenever"
+either, so the guard is defensive today; it keeps a future "whenever you control" row from reading a
+state trigger as an event.
+
+Compared before and after on the 391 cards that print a line starting "When you": 5 gained (Curious
+Cadaver; Daring Sleuth; Deathless Knight; Green Goblin, Nemesis; Legion's Landing), none lost.
+
+Coverage: 20,424 of 31,902 cards (+5 over D1921's 20,419), 44,855 of 59,874 lines (+6).
