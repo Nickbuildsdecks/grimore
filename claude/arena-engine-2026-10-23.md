@@ -67902,3 +67902,31 @@ Compared before and after on the 254 cards that print "creature … attacks,": 4
 Ever Loyal; Linden, the Steadfast Queen; Reyav, Master Smith; Windreader Sphinx), none lost.
 
 Coverage: 20,312 of 31,902 cards (+4 over D1897's 20,308), 44,720 of 59,874 lines (+4).
+
+## D1900 — Unmoored Ego: "… for up to four cards with that name and exile them. That player shuffles, then draws a card for each card exiled from their hand this way."
+
+D1888's named extraction with "up to four cards" in place of "all": Ancient Vendetta, Unmoored Ego (a
+Modern and Pioneer sideboard card), and The Stone Brain's activated ability.
+- **Up to four.** A deck holds four of a name at most, bar basic lands and the few cards that say
+  otherwise, so this exiles every copy in nearly every game. Past four, the hand is taken first, then
+  the library, then the graveyard, and the caster is not asked which; that is a simplification, noted
+  here, for the rare deck that holds more.
+- **Unmoored Ego's draw**: the target draws one card for each card exiled from their hand.
+
+**Tests.** 3 engine tests (the opponent holds a Bolt and a Bear, with a Bolt in the graveyard and the
+rest in the library):
+- Both read whole.
+- With four Bolts, all four are exiled, and Unmoored Ego's target draws one card for the one taken
+  from the hand.
+- With five Bolts, four are exiled: the hand and the library are emptied of them, and the one in the
+  graveyard stays.
+
+**Faults injected by hand,** caught and restored:
+- no cap of four (1 test);
+- no draw (1 test);
+- the graveyard taken first (1 test).
+
+Compared before and after on the 83 cards that print "card name" or "graveyard, hand, and library":
+3 gained (Ancient Vendetta; The Stone Brain; Unmoored Ego), none lost.
+
+Coverage: 20,315 of 31,902 cards (+3 over D1899's 20,312), 44,724 of 59,874 lines (+4).
