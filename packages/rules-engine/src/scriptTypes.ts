@@ -673,7 +673,12 @@ export type TriggerEvent =
       /** "Whenever a modified creature you control attacks" (D1738, CR 700.9): the attacker, live. */
       readonly modified?: true;
       /** "Whenever an equipped / enchanted creature you control attacks" (D1897): the attacker, live. */
-      readonly attachedKind?: 'equipment' | 'aura';
+      readonly attachedKind?: 'equipment' | 'aura' | 'either';
+      /**
+       * "Whenever a white / legendary / artifact / historic creature you control attacks" (D1899): a
+       * word about the attacker, asked of its characteristics as it attacks.
+       */
+      readonly attackerIs?: 'white' | 'blue' | 'black' | 'red' | 'green' | 'legendary' | 'artifact' | 'historic';
       readonly nontoken?: boolean;
       readonly subjectIsToken?: boolean;
       /**

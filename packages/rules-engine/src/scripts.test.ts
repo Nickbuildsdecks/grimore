@@ -113659,3 +113659,79 @@ describe('"Whenever an equipped creature you control attacks", "… an enchanted
     expect(attack(attach(s, find(s, 0, 'battlefield', 'Test Sword'), bear), 'Test Bear').seats[0]!.life).toBe(life);
   });
 });
+
+describe('"Whenever a creature with flying attacks" (anyone\'s), and "… you control that\'s enchanted or equipped attacks" (D1898)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const SPHINX = C('Test Sphinx', 'Creature — Sphinx', 'Whenever a creature with flying attacks, you gain 1 life.', { power: '0', toughness: '4' });
+  const DOG = C('Test Dog', 'Creature — Dog', "Whenever a creature you control that's enchanted or equipped attacks, you gain 2 life.", { power: '1', toughness: '1' });
+  const BIRD = C('Test Bird', 'Creature — Bird', 'Flying', { power: '0', toughness: '1' });
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '0', toughness: '2' });
+  const SWORD = C('Test Sword', 'Artifact — Equipment', 'Equipped creature gets +1/+0.\nEquip {0}');
+  const AURA = C('Test Aura', 'Enchantment — Aura', 'Enchant creature\nEnchanted creature gets +0/+1.');
+  const ROWS = [SPHINX, DOG, BIRD, BEAR, SWORD, AURA];
+  const deck = customDeck({ id: 'd1898', name: 'Fliers', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 42 }], data: ROWS as never[] });
+  const table = (mine: string[], theirs: string[], first: SeatIndex) => advanceTo(arena({ decks: { 0: 'd1898', 1: 'd1898' }, deckSpecs: { d1898: deck.deck }, battlefield: { 0: mine, 1: theirs }, graveyard: { 0: ['Test Aura'] }, turn: 3, firstSeat: first }), 'precombat-main');
+  const attack = (s: GameState, by: SeatIndex, who: string) => drain(passBoth(apply(advanceTo(s, 'declare-attackers'), { type: 'auto:attack', by, attackers: [{ attacker: find(s, by, 'battlefield', who), defender: by === 0 ? 1 : 0 }] } as Action)), 20);
+  const attach = (s: GameState, what: string, to: string) => ({ ...s, instances: { ...s.instances, [what]: { ...s.instances[what]!, attachedTo: to } } }) as GameState;
+  const auraOn = (s: GameState, to: string) => {
+    const id = find(s, 0, 'graveyard', 'Test Aura');
+    const yard = zoneKey(0, 'graveyard'); const field = zoneKey(0, 'battlefield');
+    return { ...s, zones: { ...s.zones, [yard]: s.zones[yard]!.filter((x) => x !== id), [field]: [...s.zones[field]!, id] },
+      instances: { ...s.instances, [id]: { ...s.instances[id]!, zone: 'battlefield', zoneSeat: 0, attachedTo: to } } } as GameState;
+  };
+
+  it('reads both whole', () => {
+    for (const r of [SPHINX, DOG]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('an opponent\'s flier attacking triggers it, and so does your own; a Bear does not', () => {
+    const theirs = table(['Test Sphinx'], ['Test Bird', 'Test Bear'], 1);
+    const life = theirs.seats[0]!.life;
+    expect(attack(theirs, 1, 'Test Bird').seats[0]!.life).toBe(life + 1);
+    expect(attack(theirs, 1, 'Test Bear').seats[0]!.life).toBe(life);
+    const mine = table(['Test Sphinx', 'Test Bird'], [], 0);
+    expect(attack(mine, 0, 'Test Bird').seats[0]!.life).toBe(life + 1);
+  });
+
+  it('enchanted or equipped: either triggers it; neither does not', () => {
+    const s = table(['Test Dog', 'Test Bear', 'Test Sword'], [], 0);
+    const life = s.seats[0]!.life;
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    expect(attack(s, 0, 'Test Bear').seats[0]!.life).toBe(life);
+    expect(attack(attach(s, find(s, 0, 'battlefield', 'Test Sword'), bear), 0, 'Test Bear').seats[0]!.life).toBe(life + 2);
+    expect(attack(auraOn(s, bear), 0, 'Test Bear').seats[0]!.life).toBe(life + 2);
+  });
+});
+
+describe('"Whenever a white / legendary / artifact / historic creature you control attacks" (D1899)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const QUEEN = C('Test Queen', 'Creature — Human Noble', 'Whenever a white creature you control attacks, you gain 1 life.', { power: '0', toughness: '1' });
+  const ARGIVE = C('Test Argive', 'Enchantment', 'Whenever a historic creature you control attacks, you gain 2 life.');
+  const KNIGHT = C('Test Knight', 'Creature — Human Knight', '', { power: '0', toughness: '2', colors: ['W'] });
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '0', toughness: '2' });
+  const GOLEM = C('Test Golem', 'Artifact Creature — Golem', '', { power: '0', toughness: '2', colors: [] });
+  const HERO = C('Test Hero', 'Legendary Creature — Human', '', { power: '0', toughness: '2' });
+  const ROWS = [QUEEN, ARGIVE, KNIGHT, BEAR, GOLEM, HERO];
+  const deck = customDeck({ id: 'd1899', name: 'Attackers', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 42 }], data: ROWS as never[] });
+  const table = (mine: string[]) => advanceTo(arena({ decks: { 0: 'd1899', 1: 'd1899' }, deckSpecs: { d1899: deck.deck }, battlefield: { 0: mine }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const gained = (mine: string[], who: string) => {
+    const s = table(mine);
+    const after = drain(passBoth(apply(advanceTo(s, 'declare-attackers'), { type: 'auto:attack', by: 0, attackers: [{ attacker: find(s, 0, 'battlefield', who), defender: 1 }] } as Action)), 20);
+    return after.seats[0]!.life - s.seats[0]!.life;
+  };
+
+  it('reads both whole', () => {
+    for (const r of [QUEEN, ARGIVE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a white attacker triggers the white line; a green one does not', () => {
+    expect(gained(['Test Queen', 'Test Knight'], 'Test Knight')).toBe(1);
+    expect(gained(['Test Queen', 'Test Bear'], 'Test Bear')).toBe(0);
+  });
+
+  it('historic: an artifact or a legendary attacker triggers it; a plain one does not', () => {
+    expect(gained(['Test Argive', 'Test Golem'], 'Test Golem')).toBe(2);
+    expect(gained(['Test Argive', 'Test Hero'], 'Test Hero')).toBe(2);
+    expect(gained(['Test Argive', 'Test Bear'], 'Test Bear')).toBe(0);
+  });
+});

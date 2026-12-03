@@ -2101,9 +2101,28 @@ function triggerMatches(
         if (state === undefined || attacker === undefined || !isModified(state, attacker)) return false;
       }
       // "An equipped / enchanted creature you control attacks" (D1897): an Equipment or Aura on it now.
+      // "A white / legendary / artifact / historic creature you control attacks" (D1899), the attacker live.
+      if (want.kind === 'attacks' && want.attackerIs !== undefined) {
+        const attacker = state?.instances[(event as { subject?: string }).subject ?? ''];
+        if (state === undefined || attacker === undefined) return false;
+        const ch = characteristicsOf(state, attacker);
+        const legendary = ch.typeLine.supertypes.some((s) => s.toLowerCase() === 'legendary');
+        const artifact = hasType(ch.typeLine, 'artifact');
+        const word = want.attackerIs;
+        const colour = ({ white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' } as const)[word as 'white'];
+        const fits = colour !== undefined ? ch.colors.includes(colour)
+          : word === 'legendary' ? legendary
+            : word === 'artifact' ? artifact
+              // Historic (CR 700.6): legendary, an artifact, or a Saga.
+              : legendary || artifact || hasSubtype(ch.typeLine, 'saga');
+        if (!fits) return false;
+      }
       if (want.kind === 'attacks' && want.attachedKind !== undefined) {
         const attacker = (event as { subject?: string }).subject;
-        if (state === undefined || attacker === undefined || !hasAttached(state, attacker, want.attachedKind)) return false;
+        if (state === undefined || attacker === undefined) return false;
+        // "That's enchanted or equipped" (D1898): either kind.
+        const kinds = want.attachedKind === 'either' ? ['aura', 'equipment'] as const : [want.attachedKind];
+        if (!kinds.some((kind) => hasAttached(state, attacker, kind))) return false;
       }
       // "A nonartifact permanent you control enters" (D1538): not of that card type, off the live type line.
       if (want.kind === 'etb' && want.notType !== undefined && (e.subjectTypes ?? [want.notType]).includes(want.notType)) return false;

@@ -24216,13 +24216,26 @@ const TRIGGER_SHAPES: readonly ({
     },
   },
   // "Whenever a creature you control with <filter> attacks" (D1008): \`boardFilter\`'s filters on the attacker.
+  // And anyone's (D1898): "Whenever a creature with flying attacks" (Windreader Sphinx, Gravity Well).
   {
-    prologue: () => /^Whenever a creature you control(?<filter> with [^,]+?) attacks, (?<clause>.+)$/i,
+    prologue: () => /^Whenever a creature(?<you> you control)?(?<filter> with [^,]+?) attacks, (?<clause>.+)$/i,
     from: (matched) => {
       const filter = boardFilter(matched.groups?.filter ?? '');
       return filter === null ? null
-        : [{ kind: 'attacks' as const, who: 'any' as const, of: 'you' as const, ...filter } as TriggerDef['on']];
+        : [{ kind: 'attacks' as const, who: 'any' as const, ...(matched.groups?.you === undefined ? {} : { of: 'you' as const }), ...filter } as TriggerDef['on']];
     },
+  },
+  // "Whenever a white / legendary / artifact / historic creature you control attacks" (D1899): Linden,
+  // the Steadfast Queen; Assaultron Dominator; New Argive.
+  {
+    prologue: () => /^Whenever an? (?<word>white|blue|black|red|green|legendary|artifact|historic) creature you control attacks, (?<clause>.+)$/i,
+    from: (matched) => [{ kind: 'attacks' as const, who: 'any' as const, of: 'you' as const,
+      attackerIs: matched.groups!.word!.toLowerCase() as 'white' | 'blue' | 'black' | 'red' | 'green' | 'legendary' | 'artifact' | 'historic' }],
+  },
+  // "Whenever a creature you control that's enchanted or equipped attacks" (D1898): Dogmeat, Reyav.
+  {
+    prologue: () => /^Whenever a creature you control that's enchanted or equipped attacks, (?<clause>.+)$/i,
+    on: [{ kind: 'attacks', who: 'any', of: 'you', attachedKind: 'either' }],
   },
   // "Whenever a Samurai or Warrior you control attacks alone" (D1003): two tribes, any of them.
   {
