@@ -85275,3 +85275,57 @@ Compared before and after on the 1,287 cards that print "this turn" or a next-ca
 1 gained (Glimpse of Nature), none lost.
 
 Coverage: 20,304 of 31,902 cards (+3 over D1893's 20,301), 44,710 of 59,874 lines (+3).
+
+## D1896 — "Activate only if you have at least 7 life more than your starting life total"
+
+D1894's condition where an "if" asks it, through the reader every "Activate only if", intervening
+"if" and "Then if" goes through (`interveningConditionFor`):
+- "{T}: Create a 4/4 white Angel creature token with flying. Activate only if you have at least 7
+  life more than your starting life total and only as a sorcery." (Speaker of the Heavens), Ayli,
+  Eternal Pilgrim's exile;
+- "At the beginning of each combat, if you have at least 10 life more than your starting life total,
+  …" (Doctor Strange, Surgeon);
+- "{T}: You gain 1 life. Then if you have at least 10 life more than your starting life total,
+  transform Chalice of Life."
+- The format's starting life, as in D1894.
+
+**Tests.** 2 engine tests:
+- Speaker of the Heavens reads whole.
+- The ability is offered at seven over the starting life and not at six.
+
+**Faults injected by hand,** caught and restored:
+- "at least" read as "more than" (1 test);
+- the condition always true (1 test).
+
+Compared before and after on the 159 cards that print "starting life total" or "Activate only if":
+4 gained (Ayli, Eternal Pilgrim; Chalice of Life; Doctor Strange, Surgeon; Speaker of the Heavens),
+none lost.
+
+## D1897 — "Whenever an equipped creature you control attacks"
+
+"Whenever an equipped creature you control attacks, …" (Nahiri, Forged in Fury; Nazahn, Revered
+Bladesmith; Swordsman, Sharp Scoundrel), and "an enchanted creature" beside it.
+- **A filter on the attack trigger** beside D1738's "modified": the attacker has an Equipment (or an
+  Aura) attached as the attack is declared (`attachedKind`, asked with the attachment check D1411's
+  "enchanted creatures you control" already uses, now exported). An Aura does not make a creature
+  equipped, and an Equipment does not make it enchanted.
+- Found on the way: a parsed trigger row takes its effect clause from the first capture group when it
+  has no named `clause` group. The first draft captured the word "equipped" there and read nothing;
+  the row now names both of its groups.
+- No whole card gained. The attack lines of Nazahn and Swordsman now read, and each card is short on
+  another line (Nazahn's named search, Swordsman's attach with two targets). Nahiri's effect, and
+  Kestia's "enchanted creature or enchantment creature", are not read.
+
+**Tests.** 3 engine tests (a Bear, an Equipment and an Aura on the battlefield):
+- Both read whole.
+- The Equipment line: the Bear equipped gains the life, unequipped or enchanted it does not.
+- The Aura line: the Bear enchanted gains the life, equipped it does not.
+
+**Faults injected by hand,** caught and restored:
+- the attachment ignored (2 tests);
+- "enchanted" read as "equipped" (1 test).
+
+Compared before and after on the 1,071 cards that print "equipped creature" or "enchanted creature":
+none gained or lost as whole cards; two lines gained.
+
+Coverage: 20,308 of 31,902 cards (+4 over D1895's 20,304), 44,716 of 59,874 lines (+6).
