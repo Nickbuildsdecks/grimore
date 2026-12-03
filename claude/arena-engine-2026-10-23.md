@@ -68056,3 +68056,28 @@ Compared before and after on the 1,320 cards that print "you control enters", "y
 a "non-" subtype: 2 gained (Requiem Angel; Wildborn Preserver), none lost.
 
 Coverage: 20,342 of 31,902 cards (+2 over D1904's 20,340), 44,756 of 59,874 lines (+2).
+
+## D1906 — Recruit
+
+"Recruit. (Draw a card, then discard a card. If you discarded a nonland card, create a 1/1 white Human
+Soldier creature token.)" A keyword action on eight legal cards: Bard's Company, Celebrate the
+Mountain-king, Esgaroth Garrison, Great Gilded Boat, Long Lake Nuisance, Patient Instructor, The
+Mountain-king's Return, The Queen of Dale.
+- **Connive's shape** (D971) with a token in place of the counter: the draw, then the discard as a
+  question, and a 1/1 white Human Soldier token when the card discarded was a nonland card. Read as
+  two clauses, so the draw happens before the discard is asked, as the rules order it.
+
+**Tests.** 3 engine tests (a creature with "When this creature enters, recruit"):
+- It reads whole.
+- The draw comes before the question; discarding a Bolt makes one 1/1 Soldier token.
+- Discarding a Plains makes none.
+
+**Faults injected by hand,** caught and restored:
+- a token whatever was discarded (1 test);
+- no draw (1 test).
+
+Compared before and after on the 80 cards that print "recruit" or "connive": 8 gained (Bard's
+Company; Celebrate the Mountain-king; Esgaroth Garrison; Great Gilded Boat; Long Lake Nuisance;
+Patient Instructor; The Mountain-king's Return; The Queen of Dale), none lost.
+
+Coverage: 20,350 of 31,902 cards (+8 over D1905's 20,342), 44,764 of 59,874 lines (+8).
