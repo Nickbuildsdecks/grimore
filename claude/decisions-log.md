@@ -85697,3 +85697,26 @@ Compared before and after on the 257 cards that print "creature … attacks,": 2
 Bearers; Stonehoof Chieftain), none lost.
 
 Coverage: 20,377 of 31,902 cards (+2 over D1910's 20,375), 44,795 of 59,874 lines (+2).
+
+## D1912 — "Reveal the top card of your library. If it's a creature card, put it onto the battlefield. Otherwise, put it into your graveyard."
+
+D1036's top card of a kind, and D1256's "Otherwise, draw a card / put it into your hand", in two more
+places the other card goes: "Otherwise, put it into your graveyard" (Call of the Wild, Zoologist,
+Neurok Familiar, Skirk Drill Sergeant) and "Otherwise, put it on the bottom of your library".
+- Joined into one clause by `clausesOf`, as D1256's "Otherwise" is, and read without "may", where
+  nothing is asked: a card of the kind moves as the first sentence says, any other card goes where
+  "Otherwise" says.
+
+**Tests.** 3 engine tests:
+- Both forms read whole.
+- A Bear on top goes onto the battlefield; a Forest on top goes to the graveyard.
+- "… on the bottom of your library": a Forest on top goes to the bottom.
+
+**Faults injected by hand,** caught and restored:
+- the graveyard branch dropped (1 test);
+- the bottom branch dropped (1 test).
+
+Compared before and after on the 695 cards that print "top card of your library": 4 gained (Call of
+the Wild; Neurok Familiar; Skirk Drill Sergeant; Zoologist), none lost.
+
+Coverage: 20,381 of 31,902 cards (+4 over D1911's 20,377), 44,799 of 59,874 lines (+4).
