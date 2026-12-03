@@ -68282,3 +68282,36 @@ Compared before and after on the 80 cards that print "Whenever you cast your fir
 gained (Lattice Library; Owlin Spiralmancer; Psemilla, Meletian Poet; Tuvasa the Sunlit), none lost.
 
 Coverage: 20,385 of 31,902 cards (+4 over D1912's 20,381), 44,805 of 59,874 lines (+6).
+
+## D1914 — "Whenever one or more creatures you control with flying / non-Human creatures / Ninjas and/or Rogues / outlaws deal combat damage to a player"
+
+D1201's batched hit read a card type or one tribe on the creatures. Now also, asked of one creature in
+the hit:
+- **"… with flying", "… with trample", "… with counters on them", "… with +1/+1 counters on them"**
+  (Haliya, Ascendant Cadet; Mu Yanling, Wind Rider; Tidus);
+- **"non-Human creatures"** (Keeper of Fables), **"outlaws"** (D1910's batch: Olivia, Opulent Outlaw),
+  **two tribes** ("Ninjas and/or Rogues", "Ninja or Rogue creatures": Prosperous Thief, Boss Uramon);
+- **"creature tokens"** (Inspired Skypainter), **"colorless creatures"**, **"face-down creatures"**.
+The engine's hit record now carries each creature's colours, face, flying and trample, and counters.
+
+**Tests.** 6 engine tests:
+- All five forms read whole.
+- A flier connecting gains, a Dog does not.
+- A Dog connecting under "non-Human" gains, a Human does not.
+- A Rogue under "Ninjas and/or Rogues" gains, a Dog does not.
+- A Dog with a +1/+1 counter gains, one without does not.
+- A Rogue under "outlaws" gains, a Soldier does not.
+
+**Faults injected by hand,** caught and restored:
+- the keyword ignored (1 test);
+- the non-tribe ignored (1 test);
+- the counters ignored (1 test);
+- the outlaw list wrong (1 test);
+- the second tribe dropped (1 test).
+Not tested directly: "creature tokens", "colorless" and "face-down", which use the same check.
+
+Compared before and after on the 908 cards that print "deal(s) combat damage to a player / an
+opponent": 5 gained (Haliya, Ascendant Cadet; Inspired Skypainter; Keeper of Fables; Olivia, Opulent
+Outlaw; Prosperous Thief), none lost.
+
+Coverage: 20,390 of 31,902 cards (+5 over D1913's 20,385), 44,814 of 59,874 lines (+9).
