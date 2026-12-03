@@ -67930,3 +67930,57 @@ Compared before and after on the 83 cards that print "card name" or "graveyard, 
 3 gained (Ancient Vendetta; The Stone Brain; Unmoored Ego), none lost.
 
 Coverage: 20,315 of 31,902 cards (+3 over D1899's 20,312), 44,724 of 59,874 lines (+4).
+
+## D1901 — 'Create a 0/1 colorless Eldrazi Spawn creature token. It has "Sacrifice this creature: Add {C}."' after another sentence
+
+D536 reads a token's ability printed as its own sentence ('… token. It has "…"') when those two
+sentences are the whole line. After another sentence they were refused: Growth Spasm ("Search your
+library for a basic land card …"), Spawning Breath, Abstruse Interference, Adverse Conditions, Essence
+Feed, Corpsehatch, Grave Birthing, Make Mischief.
+- **The two sentences are joined** into the newer one-sentence wording, '… creature token with "…"',
+  which the token reader already reads, when the line has more than two sentences. A line of exactly
+  the two is still D536's.
+- **A gate pin updated, not loosened.** compile.test.ts held that a third sentence refuses the line
+  ("Draw a card. Create … token. It has …"), on the measurement that every printing was the two
+  sentences alone. Growth Spasm and Spawning Breath are not. The pin now asserts that the line reads
+  whole, with a note.
+
+**Tests.** 2 engine tests:
+- "~ deals 1 damage to any target. Create a 0/1 … Eldrazi Spawn creature token. It has …" reads
+  whole.
+- Cast at a Bear: the Bear takes the damage, one token arrives with the mana ability in its text, and
+  the Bear does not get it.
+
+**Faults injected by hand,** caught and restored:
+- the ability dropped from the joined sentence (1 test);
+- the sentences never joined (2 tests).
+
+## D1902 — "Whenever a creature you control enters, you may attach ~ to it"
+
+Equipment that moves itself onto an arriving creature: Stormrider Rig, Sai of the Shinobi ("a
+creature you control"), Hero's Blade ("a legendary creature you control"), Inventor's Goggles ("an
+Artificer you control"), Quintessential Katana ("a Ninja"), Doc Ock's Tentacles ("with mana value 5 or
+greater"), Ronin Warclub (no "may", "to that creature"), and Cloak and Dagger, Obsidian Battle-Axe and
+Veteran's Armaments (anyone's Rogue, Warrior or Soldier).
+- **The trigger's own event**, read by the trigger reader as the Sword of the Meek reader (D1850)
+  reads it, and the Equipment attached to the creature the event was about, if both are still on the
+  battlefield. "You may" is a yes-or-no first; the bot attaches. An Equipment attached by an effect
+  stays its controller's, on whoever's creature it is.
+- Not read: Dredging Claw's "a creature enters from your graveyard".
+
+**Tests.** 3 engine tests:
+- Both forms read whole.
+- A Bear entering is asked about; "Attach" puts the Equipment on it and the Bear is 3/3.
+- "No" leaves the Equipment unattached.
+
+**Faults injected by hand,** caught and restored:
+- the answer ignored (1 test);
+- never attaching (1 test).
+
+Compared before and after on the 860 cards that print "attach", "It has \"" or "They have \"":
+18 gained (Abstruse Interference; Adverse Conditions; Cloak and Dagger; Corpsehatch; Doc Ock's
+Tentacles; Essence Feed; Grave Birthing; Growth Spasm; Hero's Blade; Inventor's Goggles; Make
+Mischief; Obsidian Battle-Axe; Quintessential Katana; Ronin Warclub; Sai of the Shinobi; Spawning
+Breath; Stormrider Rig; Veteran's Armaments), none lost.
+
+Coverage: 20,333 of 31,902 cards (+18 over D1900's 20,315), 44,746 of 59,874 lines (+22).
