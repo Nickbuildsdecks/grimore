@@ -85224,3 +85224,54 @@ Magister Gabranth; Massacre Girl, Most Wanted; Rising Populace; Skemfar Avenger;
 Wandermare), none lost.
 
 Coverage: 20,301 of 31,902 cards (+12 over D1891's 20,289), 44,707 of 59,874 lines (+15).
+
+## D1894 — Righteous Valkyrie: "As long as you have at least 7 life more than your starting life total"
+
+"As long as you have at least 7 life more than your starting life total, creatures you control get
++2/+2." (Righteous Valkyrie, Leyline of Hope.) A Pioneer and Commander card whose trigger read since
+D1893 and whose anthem did not.
+- **A new continuous-effect condition** beside D1598's "half your starting life total": the
+  controller's life less the format's starting life (20, or 40 in Commander), at least the number.
+  Asked whenever characteristics are, so the anthem turns on and off with the life total.
+- Not read: the same words as an activation restriction ("Activate only if you have at least 7 life
+  more …": Speaker of the Heavens, Ayli) and as an intervening "if" (Angel of Destiny, Chalice of
+  Life, Doctor Strange).
+
+**Tests.** 3 engine tests:
+- Righteous Valkyrie reads whole, all three lines.
+- At seven over the starting life, your Bear is 4/4 and the opponent's is 2/2.
+- At six over, nothing.
+
+**Faults injected by hand,** caught and restored:
+- "at least" read as "more than" (1 test);
+- the number ignored (1 test).
+
+Compared before and after on the 8 cards that print "life more than your starting life total":
+2 gained (Leyline of Hope; Righteous Valkyrie), none lost.
+
+## D1895 — Glimpse of Nature: "Whenever you cast a creature spell this turn, draw a card."
+
+A Legacy and Vintage combo card. Its one line was taken for a triggered ability printed on the
+sorcery, which a sorcery cannot have, and refused.
+- **The line is the spell's effect**: it sets a watch on the caster's casts for the rest of the turn.
+  It is D1530's next-cast watch (`DelayedTrigger.onNextCast`, Doublecast), with two new fields:
+  `every`, so the watch stays after it fires, and `creature`, for the kind. Each creature spell the
+  caster casts that turn puts a triggered ability on the stack that draws a card. A copy is not cast
+  and does not fire it.
+- The watch ends at the next turn's first step, as D1530's does, by the same code.
+- The line classifier now leaves "Whenever you cast a … spell this turn, …" to the spell, as it already
+  left D1530's "When you cast your next … spell this turn".
+
+**Tests.** 3 engine tests:
+- It reads whole, as a spell.
+- After it, each of two creature spells draws a card, and a sorcery does not.
+- A creature cast before it draws nothing.
+
+**Faults injected by hand,** caught and restored:
+- the watch spent after one cast (1 test);
+- the creature filter ignored (1 test).
+
+Compared before and after on the 1,287 cards that print "this turn" or a next-cast trigger:
+1 gained (Glimpse of Nature), none lost.
+
+Coverage: 20,304 of 31,902 cards (+3 over D1893's 20,301), 44,710 of 59,874 lines (+3).
