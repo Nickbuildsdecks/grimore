@@ -114055,3 +114055,38 @@ describe('"Your life total becomes 26", and Chancellor of the Dross\'s ", then y
     expect(s.seats[0]!.life).toBe(plain.seats[0]!.life + 3);
   });
 });
+
+describe('"You may reveal a land or legendary Turtle card from among them", and other alternatives read one by one (D1909)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const SEEKER = R('Test Seeker', 'Creature — Human Scout', 'When Test Seeker enters, look at the top five cards of your library. You may reveal a land or legendary Turtle card from among them and put it into your hand. Put the rest on the bottom of your library in a random order.', { power: '1', toughness: '1' });
+  const MOUNT = R('Test Mount Seeker', 'Creature — Human Scout', 'When Test Mount Seeker enters, look at the top five cards of your library. You may reveal a Mount creature card or a Plains card from among them and put it into your hand. Put the rest on the bottom of your library in a random order.', { power: '1', toughness: '1' });
+  const LEADER = R('Test Leader', 'Legendary Creature — Turtle', '', { power: '3', toughness: '3' });
+  const TURTLE = R('Test Turtle', 'Creature — Turtle', '', { power: '1', toughness: '4' });
+  const HORSE = R('Test Horse', 'Creature — Horse Mount', '', { power: '2', toughness: '2' });
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [SEEKER, MOUNT, LEADER, TURTLE, HORSE, BEAR];
+  const deck = customDeck({ id: 'd1909', name: 'Kinds', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 24 }, { name: 'Plains', count: 24 }], data: ROWS as never[] });
+  const offered = (seeker: string, top: string[]) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1909', 1: 'd1909' }, deckSpecs: { d1909: deck.deck }, hands: { 0: [seeker] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    for (const name of [...top].reverse()) {
+      const id = find(s, 0, 'library', name);
+      s = apply(s, { type: 'card:move', by: 0, card: id, toZone: 'library', position: 'top' } as Action);
+    }
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', seeker), targets: [] } as Action);
+    for (let i = 0; i < 8 && s.pendingDecision === null && s.stackOrder.length > 0; i++) s = passBoth(s);
+    const d = s.pendingDecision;
+    return d === null ? null : d.candidates.map((id) => s.cardDefs[s.instances[id]!.defKey]!.name).sort();
+  };
+
+  it('reads both whole', () => {
+    for (const r of [SEEKER, MOUNT]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('"a land or legendary Turtle card": the land and the legendary Turtle, not the plain Turtle or the Bear', () => {
+    expect(offered('Test Seeker', ['Test Leader', 'Test Turtle', 'Forest', 'Test Bear', 'Test Horse'])).toEqual(['Forest', 'Test Leader']);
+  });
+
+  it('"a Mount creature card or a Plains card": the Mount and the Plains, not the Forest', () => {
+    expect(offered('Test Mount Seeker', ['Test Horse', 'Plains', 'Forest', 'Test Bear', 'Test Turtle'])).toEqual(['Plains', 'Test Horse']);
+  });
+});

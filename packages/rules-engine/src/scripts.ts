@@ -39762,10 +39762,37 @@ function handCardTypeTest(printed: string): ((line: TypeLine, def?: CardDef) => 
     ? printed.split(/,\s*/).map((word) => word.slice(3).toLowerCase())
     : null;
   const excluded = (line: TypeLine, word: string): boolean => (word === 'legendary' ? isLegendary(line) : hasType(line, word));
-  return nons !== null
+  const plainRead = nons !== null
     ? (nons.every((word) => word === 'legendary' || GRAVEYARD_CARD_TYPES.includes(word))
       ? (line: TypeLine) => nons.every((word) => !excluded(line, word)) : null)
     : graveyardTypeTest(/,/.test(printed) && /\bor\b/i.test(printed) ? printed.replace(/,\s*(?:or\s+)?/g, ' or ') : printed);
+  return plainRead ?? kindAlternatives(printed);
+}
+
+/**
+ * Alternatives `graveyardTypeTest` does not read, each on its own (D1909): "a land or legendary Turtle
+ * card" (Definitely Not a Turtle), "a Mount creature card or a Plains card" (Frontier Seeker), "a land
+ * or double-faced card" (Overgrown Pest), "a Spacecraft card" (Pulsar Squadron Ace). Each alternative
+ * is a card type the plain reader knows, "double-faced" (a transforming or modal card), or a printed
+ * subtype — a capitalised word, as everywhere a subtype is printed — with "legendary" or "creature"
+ * beside it. Any of them; a word outside these refuses the whole phrase.
+ */
+function kindAlternatives(printed: string): ((line: TypeLine, def?: CardDef) => boolean) | null {
+  const parts = printed.trim().split(/\s+card or an?\s+|,\s*(?:or\s+)?|\s+or\s+/);
+  const tests = parts.map((part): ((line: TypeLine, def?: CardDef) => boolean) | null => {
+    const word = part.trim();
+    const plain = graveyardTypeTest(word);
+    if (plain !== null) return plain;
+    if (/^double-faced$/i.test(word)) return (_line, def) => def?.faces?.kind === 'transform' || def?.faces?.kind === 'modal';
+    const sub = /^(legendary )?([A-Z][A-Za-z'-]*)( creature)?$/.exec(word);
+    if (sub === null) return null;
+    const subtype = sub[2]!.toLowerCase();
+    return (line) => hasSubtype(line, subtype)
+      && (sub[1] === undefined || isLegendary(line))
+      && (sub[3] === undefined || hasType(line, 'creature'));
+  });
+  if (tests.length === 0 || tests.some((test) => test === null)) return null;
+  return (line, def) => tests.some((test) => test!(line, def));
 }
 
 /**
