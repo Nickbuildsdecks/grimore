@@ -67032,3 +67032,56 @@ Compared before and after on the 91 cards that print "vote" or "each player choo
 (Council's Judgment), none lost.
 
 Coverage: 20,209 of 31,902 cards (+1 over D1865's 20,208), 44,602 of 59,874 lines (+1).
+
+## D1867 — "where X is 3 minus the number of cards in their hand", "… the number of cards in their hand minus 4"
+
+Found by ranking the cards one line short by how their unread line ends: "deals N damage to that
+player" was 32 of them, and five share this count.
+- **A number less a count, and a count less a number** (`whereXCount`), never below zero.
+- The damage reader's "deals X damage to …, where X is …" now takes "N minus the number of …" too,
+  and asks `whereXCount` for a measure `boardCount` does not read. `boardCount` is still asked
+  first, so a card that already read keeps its reading.
+- "That player" is the upkeep's player (D1858's referent), so the hand counted is theirs.
+
+**Tests.** 3 engine tests, at the opponent's upkeep:
+- Both read whole.
+- "3 minus the hand": 1 card is 2 damage, 3 cards none, 5 cards none.
+- "The hand minus 4": 6 cards is 2 damage, 3 cards none.
+
+**Faults injected by hand:**
+- caught and restored:
+  - the 4 not taken off (1 test);
+  - the subtraction the wrong way round (1 test).
+- Not caught, and behaving the same: the floor at zero dropped. A negative amount of damage is
+  none already (CR 107.1b, `dealDamage`).
+
+## D1868 — "At the beginning of each player's end step, if that player has 5 or less life / didn't cast a spell this turn / if no creatures died this turn"
+
+From the same "that player" group.
+- D1017's and D1749's "that player" conditions now apply on **each player's / each opponent's end
+  step** as well as the upkeep. "That player" is the active player on both.
+- **"That player has N or less / N or more life"** (Razor Pendulum), and **"that player didn't cast
+  a spell this turn"** (Impatience): the active player's life total and spell count, read as the
+  trigger goes on the stack and again as it resolves (CR 603.4).
+- **"If no creatures died this turn"** (Titan Hunter): the negation of morbid's "a creature died
+  this turn".
+
+**Tests.** 4 engine tests, at the controller's own end step:
+- All three read whole.
+- Razor Pendulum: 2 damage at 5 life, none at 6.
+- Impatience: 2 damage with no spell cast that turn, none after one.
+- Titan Hunter's condition (on an artifact, so the turn reaches its end step without an attack): 4
+  damage when nothing died, none after a Bear died.
+
+**Faults injected by hand,** caught and restored:
+- "5 or less" read as strictly less (1 test);
+- spells cast ignored (1 test);
+- deaths ignored (1 test).
+
+Compared before and after on the 257 cards that print each player's / opponent's end step or upkeep,
+"died this turn" or "cast a spell this turn": 8 gained, none lost.
+- D1867: Iron Maiden; Rackling; Storm World; Viseling; Wheel of Torture.
+- D1868: Impatience; Razor Pendulum; Titan Hunter.
+On the 3,052 cards that print "where X is" or "equal to", D1867's five gained and none lost.
+
+Coverage: 20,217 of 31,902 cards (+8 over D1866's 20,209), 44,610 of 59,874 lines (+8).
