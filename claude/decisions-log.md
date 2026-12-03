@@ -85329,3 +85329,42 @@ Compared before and after on the 1,071 cards that print "equipped creature" or "
 none gained or lost as whole cards; two lines gained.
 
 Coverage: 20,308 of 31,902 cards (+4 over D1895's 20,304), 44,716 of 59,874 lines (+6).
+
+## D1898 — "Whenever a creature with flying attacks", and "… that's enchanted or equipped attacks"
+
+Two more attack subjects:
+- **Anyone's attacker with a quality**: "Whenever a creature with flying attacks, you may draw a card"
+  (Windreader Sphinx, Gravity Well). D1008's "a creature you control with <filter> attacks" with "you
+  control" left out: no `of`, so an opponent's flier attacking triggers it as well as your own.
+- **"Whenever a creature you control that's enchanted or equipped attacks"** (Dogmeat, Ever Loyal;
+  Reyav, Master Smith). D1897's attachment filter, with either kind.
+
+**Tests.** 3 engine tests:
+- Both read whole.
+- An opponent's flier attacking gains the life, and so does your own; their Bear attacking does not.
+- An equipped attacker and an enchanted one each gain the life; one with neither does not.
+
+**Faults injected by hand,** caught and restored:
+- anyone's attacker read as yours only (1 test);
+- "enchanted or equipped" read as equipped only (1 test).
+
+## D1899 — "Whenever a white / legendary / artifact / historic creature you control attacks"
+
+"Whenever a white creature you control attacks, you gain 1 life." (Linden, the Steadfast Queen),
+"an artifact creature" (Assaultron Dominator), "a historic creature" (New Argive).
+- **A word about the attacker** (`attackerIs`), asked of its characteristics as it attacks: a colour,
+  legendary, artifact, or historic (CR 700.6: legendary, an artifact, or a Saga).
+
+**Tests.** 3 engine tests:
+- Both read whole.
+- A white Knight attacking gains the life; a green Bear does not.
+- An artifact Golem and a legendary Hero each trigger the historic line; a plain Bear does not.
+
+**Faults injected by hand,** caught and restored:
+- the word ignored (2 tests);
+- historic without legendary (1 test).
+
+Compared before and after on the 254 cards that print "creature … attacks,": 4 gained (Dogmeat,
+Ever Loyal; Linden, the Steadfast Queen; Reyav, Master Smith; Windreader Sphinx), none lost.
+
+Coverage: 20,312 of 31,902 cards (+4 over D1897's 20,308), 44,720 of 59,874 lines (+4).
