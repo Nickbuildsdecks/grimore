@@ -38521,14 +38521,22 @@ function stealPrefix(
   const spec = controlled === null ? null : targetSpecFrom(controlled[1]!, false);
   // Or any permanent (Zealous Conscripts): an animated land or a crewed Vehicle attacks with it.
   const control = spec !== null && pointsAtAPermanent(spec);
-  const untap = /^untap (?:that creature|that permanent|it)$/i.test(clauses[1]!.trim());
+  /*
+    And a counter with the untap (D1903, Mark of Mutiny): "Put a +1/+1 counter on it and untap it.
+    That creature gains haste until end of turn." "That creature" as the haste sentence's subject, and
+    "+X/+0" (Unwilling Recruit), X as the spell resolves.
+  */
+  const countered = /^put (a|an|one|two|three) \+1\/\+1 counters? on (?:it|that creature) and untap (?:it|that creature)$/i.exec(clauses[1]!.trim());
+  const counters = countered === null ? 0 : WORD_NUMBERS[countered[1]!.toLowerCase()] ?? 0;
+  const untap = countered !== null || /^untap (?:that creature|that permanent|it)$/i.test(clauses[1]!.trim());
   const tail = clauses[2]!.trim();
-  const gains = /^it (?:gets ([+-]\d+)\/([+-]\d+) and )?gains (.+) until end of turn$/i.exec(tail)
-    ?? /^until end of turn, it (?:gets ([+-]\d+)\/([+-]\d+) and )?gains (.+)$/i.exec(tail);
-  if (!control || !untap || gains === null) return null;
+  const gains = /^(?:it|that creature) (?:gets ([+-]\d+|\+X)\/([+-]\d+) and )?gains (.+) until end of turn$/i.exec(tail)
+    ?? /^until end of turn, (?:it|that creature) (?:gets ([+-]\d+|\+X)\/([+-]\d+) and )?gains (.+)$/i.exec(tail);
+  if (!control || !untap || gains === null || (countered !== null && counters < 1)) return null;
   const keywords = grantedKeywords(gains[3]!);
   if (keywords === null || !keywords.includes('haste')) return null;
-  const bonus = gains[1] === undefined
+  const byX = gains[1] !== undefined && /x/i.test(gains[1]);
+  const bonus = gains[1] === undefined || byX
     ? {}
     : sizeBonus(Number(gains[1]), Number(gains[2]));
   if (bonus === null) return null;
@@ -38537,9 +38545,10 @@ function stealPrefix(
       targets: [spec!],
       effect: (c) => {
         const id = firstCardTarget(c);
-        return id === null
-          ? c.state
-          : stealUntilEndOfTurn(c.state, id, c.controller, c.source, { ...bonus, keywords });
+        if (id === null) return c.state;
+        const sized = byX ? sizeBonus(c.x, Number(gains[2])) ?? {} : bonus;
+        const stolen = stealUntilEndOfTurn(c.state, id, c.controller, c.source, { ...sized, keywords });
+        return counters > 0 && stolen.instances[id]?.zone === 'battlefield' ? addCounters(stolen, id, '+1/+1', counters) : stolen;
       },
     },
     rest: clauses.slice(3),
@@ -43806,6 +43815,19 @@ function animateSelf(clause: string, name: string): ReadEffect | null {
  */
 function animateArtifactSelf(clause: string, name: string): ReadEffect | null {
   const text = plain(clause).trim().replace(/\.\s*$/, '');
+  /*
+    A Vehicle's other way to become a creature (D1904): "Tap two untapped creatures you control: ~
+    becomes an artifact creature until end of turn" (Honeymoon Hearse), "Sacrifice a Treasure: …"
+    (Capenna Express), "Pay {E}{E}{E}{E}: …" (Bespoke Battlewagon), "Tap two untapped tokens you
+    control: …" (Tangle Tumbler). Crew's own effect, the Creature type added until end of turn with
+    the Vehicle's printed size, and crew's bot hint (`animates`).
+  */
+  if (new RegExp(`^(?:${selfRef(name)}|this vehicle) becomes an artifact creature until end of turn$`, 'i').test(text)) {
+    return {
+      abilityFlags: { animates: true },
+      effect: (c) => pump(c.state, [c.source], c.source, c.controller, { addTypes: ['Creature'] }),
+    };
+  }
   if (/still a land/i.test(text) || !/ artifact creature(?: with [^."]+?)?(?: until end of turn)?$/i.test(text)) return null;
   // The land reader aims only at a land phrase, so an artifact it is handed is always the card itself.
   return animateSelf(`${text}. It's still a land`, name);

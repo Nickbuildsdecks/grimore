@@ -13767,9 +13767,8 @@ describe('the Act of Treason sentence, read as one group (D516)', () => {
     ['an Incubator token this compiler has no definition for',
       'Gain control of target creature until end of turn. Untap that creature. It gains haste '
       + 'until end of turn. Create an Incubator token.'],
-    ['a counter put on before the untap (Mark of Mutiny)',
-      'Gain control of target creature until end of turn. Put a +1/+1 counter on it and untap it. '
-      + 'That creature gains haste until end of turn.'],
+    // Mark of Mutiny's row ("Put a +1/+1 counter on it and untap it") stood here until D1903 read the
+    // counter with the untap, whole; scripts.test.ts (D1903) plays it.
   ])('refuses the whole line rather than half of it: %s', (_why, text) => {
     /*
       D487 in three variants. Each of these *starts* with a sentence this reader knows, and reading

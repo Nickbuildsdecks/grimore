@@ -113838,3 +113838,65 @@ describe('"Whenever a creature you control enters, you may attach ~ to it" (D190
     expect(s.instances[find(s, 0, 'battlefield', 'Test Rig')]!.attachedTo ?? null).toBeNull();
   });
 });
+
+describe('Mark of Mutiny and Unwilling Recruit: the steal with a counter, and with +X/+0 (D1903)', () => {
+  const card = (name: string, type: string, text: string, extra: object = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra });
+  const MUTINY = card('Test Mutiny', 'Sorcery', 'Gain control of target creature until end of turn. Put a +1/+1 counter on it and untap it. That creature gains haste until end of turn.');
+  const RECRUIT = card('Test Recruit', 'Sorcery', 'Gain control of target creature until end of turn. Untap that creature. It gets +X/+0 and gains haste until end of turn.', { mana_cost: '{X}' });
+  const BEAR = card('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [MUTINY, RECRUIT, BEAR];
+  const deck = customDeck({ id: 'd1903', name: 'Mutiny', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 51 }], data: ROWS as never[] });
+  const steal = (spell: string, x?: number) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1903', 1: 'd1903' }, deckSpecs: { d1903: deck.deck }, hands: { 0: [spell] }, battlefield: { 0: ['Mountain', 'Mountain', 'Mountain'], 1: ['Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    s = { ...s, instances: { ...s.instances, [bear]: { ...s.instances[bear]!, tapped: true } } } as GameState;
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'card', id: bear }], ...(x === undefined ? {} : { x }) } as Action)), 20);
+    const ch = characteristicsOf(s, s.instances[bear]!);
+    return { inst: s.instances[bear]!, ch };
+  };
+
+  it('reads both whole', () => {
+    for (const r of [MUTINY, RECRUIT]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Mark of Mutiny: the Bear is mine, untapped, hasty, and has a +1/+1 counter', () => {
+    const { inst, ch } = steal('Test Mutiny');
+    expect(inst.zoneSeat).toBe(0);
+    expect(inst.tapped).toBe(false);
+    expect(inst.counters['+1/+1']).toBe(1);
+    expect([ch.power, ch.toughness]).toEqual([3, 3]);
+    expect(ch.keywords.has('haste')).toBe(true);
+  });
+
+  it('Unwilling Recruit with X of 2: the Bear is mine, hasty, and 4/2', () => {
+    const { inst, ch } = steal('Test Recruit', 2);
+    expect(inst.zoneSeat).toBe(0);
+    expect([ch.power, ch.toughness]).toEqual([4, 2]);
+    expect(ch.keywords.has('haste')).toBe(true);
+  });
+});
+
+describe('A Vehicle that becomes an artifact creature by another cost: "Tap two untapped creatures you control: ~ becomes an artifact creature until end of turn" (D1904)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', ...extra });
+  const HEARSE = R('Test Hearse', 'Artifact — Vehicle', 'Trample\nTap two untapped creatures you control: Test Hearse becomes an artifact creature until end of turn.', { power: '5', toughness: '5' });
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2', colors: ['G'] });
+  const ROWS = [HEARSE, BEAR];
+  const deck = customDeck({ id: 'd1904', name: 'Hearse', entries: [{ name: 'Test Hearse', count: 4 }, { name: 'Test Bear', count: 4 }, { name: 'Forest', count: 52 }], data: ROWS as never[] });
+
+  it('reads whole, and the ability carries the bot\'s animation hint', () => {
+    const read = compileCard(HEARSE as never);
+    expect(read).toMatchObject({ ok: true, unread: [] });
+    if (read.ok) expect(read.script?.abilities?.some((a) => a.animates === true)).toBe(true);
+  });
+
+  it('tapping two creatures makes it a 5/5 artifact creature until end of turn', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1904', 1: 'd1904' }, deckSpecs: { d1904: deck.deck }, battlefield: { 0: ['Test Hearse', 'Test Bear', 'Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const hearse = find(s, 0, 'battlefield', 'Test Hearse');
+    expect(characteristicsOf(s, s.instances[hearse]!).isCreature).toBe(false);
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: hearse, abilityIndex: 0 } as Action)), 20);
+    const ch = characteristicsOf(s, s.instances[hearse]!);
+    expect(ch.isCreature).toBe(true);
+    expect([ch.power, ch.toughness]).toEqual([5, 5]);
+    expect(listAt(s, zoneKey(0, 'battlefield')).filter((id) => s.cardDefs[s.instances[id]!.defKey]!.name === 'Test Bear' && s.instances[id]!.tapped)).toHaveLength(2);
+  });
+});
