@@ -85582,3 +85582,34 @@ Compared before and after on the 33 cards that print "opening hand" or "first up
 (Chancellor of the Forge; Chancellor of the Spires; Sphinx of Foresight), none lost.
 
 Coverage: 20,353 of 31,902 cards (+3 over D1906's 20,350), 44,767 of 59,874 lines (+3).
+
+## D1908 — "Your life total becomes 26", Chancellor of the Dross, and an opening-hand reveal on a spell
+
+Three readings, two of them left over from D1907:
+- **"Your life total becomes N" / "Target player's life total becomes N"**: Providence, Blessed Wind,
+  Magister Sphinx ("becomes 10"), Vraska, Relic Seeker's -10 ("becomes 1"). Setting a life total is
+  gaining or losing the difference (CR 119.5), so a gain trigger sees the gain and a loss trigger the
+  loss.
+- **", then you gain life equal to the life lost this way"**: D656's drain (Gray Merchant's "Each
+  opponent loses X life. You gain life equal to the life lost this way.") in the one-sentence
+  spelling. Chancellor of the Dross now reads.
+- **An opening-hand reveal on a sorcery** (Providence): a spell's lines are read as its resolution,
+  and D1907's reveal line was refused there. It is kept beside the spell as the delayed trigger it is,
+  as the cast-copy trigger (D1721) is.
+
+**Tests.** 4 engine tests:
+- All three read whole.
+- Cast: the caster goes from 20 to 26, and a target player at 30 goes to 20.
+- Providence revealed from the opening hand: 26 life at the first upkeep.
+- Chancellor of the Dross revealed: the opponent loses 3 and the caster gains 3.
+
+**Faults injected by hand,** caught and restored:
+- a life total that is higher than N left alone (1 test);
+- the ", then" spelling not joined (2 tests);
+- the spell's reveal line ignored (3 tests).
+
+Compared before and after on the 83 cards that print "life total becomes", "life lost this way" or
+"opening hand": 5 gained (Blessed Wind; Chancellor of the Dross; Magister Sphinx; Providence; Vraska,
+Relic Seeker), none lost.
+
+Coverage: 20,358 of 31,902 cards (+5 over D1907's 20,353), 44,776 of 59,874 lines (+9).
