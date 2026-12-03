@@ -67343,3 +67343,47 @@ Compared before and after on the 4,724 cards that print "graveyard": 4 gained (A
 Necratog; Zombie Scavengers), none lost.
 
 Coverage: 20,249 of 31,902 cards (+4 over D1878's 20,245), 44,644 of 59,874 lines (+4).
+
+## D1880 — "Whenever ~ blocks or becomes blocked by one or more black creatures, …"
+
+Found with a new scratch tool that, for each card one line short, drops one sentence of the unread
+line at a time and records the sentence (or the trigger head) whose removal lets the line read.
+- D1660's "becomes blocked by a white creature" trigger with **"one or more"** and a kind list:
+  colours or creature types, any of them ("black creatures", "blue and/or black creatures",
+  "Orcs"). Serra Inquisitors, Amphibious Kavu, Dwarven Soldier.
+- **Once, however many block.** "One or more" is one trigger (CR 603.2c), but the engine raises the
+  block event once per blocker. The condition holds only for the first blocker of the kind in the
+  block's order. Blocking, the creature blocks one attacker, so that one is the only candidate.
+
+## D1881 — "Whenever ~ deals damage to a Dinosaur, destroy that creature."
+
+- D980's trigger on damage to a creature, with the damaged creature's type asked as it triggers and
+  again as it resolves: "a Dinosaur" (Dinosaur Hunter), "a Vampire" (Vampire Slayer), "a Goblin or
+  Orc" (East-Mark Cavalier), "a Spider" (Spider-Slayer, Hatred Honed).
+- **An engine fix found by the tests.** The resolution-time check reads the trigger's other creature
+  off the stack object, and that copy was made for block events only. A condition on the damaged
+  creature therefore always failed as it resolved. The damage event now carries it too
+  (`automation.ts`).
+
+**Tests.** 5 engine tests:
+- Both read whole.
+- One black blocker gives the Inquisitor +2/+0; a green one gives nothing.
+- Two black blockers give +2/+0 once, not twice. The attacker's damage order is answered and the
+  stack checked empty.
+- A green blocker and then a black one give +2/+0.
+- The Hunter destroys a Dinosaur it damages, and an Elf it damages lives.
+
+**Faults injected by hand:**
+- caught and restored:
+  - every blocker of the kind triggering (1 test);
+  - the colour ignored (1 test);
+  - any damaged creature destroyed (1 test);
+  - the damaged creature not carried to the resolution check (1 test).
+- Not caught, and behaving the same: dropping the first kind check. The first-of-the-kind test makes
+  the same check.
+
+Compared before and after on the 1,645 cards that print "blocked by" or "deals damage to" /
+"deals combat damage to": 7 gained (Amphibious Kavu; Dinosaur Hunter; Dwarven Soldier; East-Mark
+Cavalier; Serra Inquisitors; Spider-Slayer, Hatred Honed; Vampire Slayer), none lost.
+
+Coverage: 20,256 of 31,902 cards (+7 over D1879's 20,249), 44,651 of 59,874 lines (+7).
