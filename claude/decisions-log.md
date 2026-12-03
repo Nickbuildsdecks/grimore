@@ -84922,3 +84922,45 @@ Compared before and after on the 2,285 cards that print "you may play" or "you m
 (Elkin Bottle; Galvanic Relay), none lost.
 
 Coverage: 20,263 of 31,902 cards (+2 over D1882's 20,261), 44,659 of 59,874 lines (+2).
+
+## D1884 — blight N: "Blight 2", "each opponent blights 1", "{T}, Blight 1: …"
+
+From the refreshed blocker ranking: "you may blight N" stopped six one-line-short cards, and the
+keyword action appears in some shape on about 30 legal cards.
+- **The action** (CR 701.68): "To blight N, a player puts N -1/-1 counters on a creature they
+  control." As an effect, "blight N" (you), "each opponent blights N", "each player blights N" and
+  "target opponent/player blights N". The player chooses the creature as the effect resolves; with
+  none, nothing happens. The bot blights its sturdiest creature, so the counters cost it least.
+- **Optional**: "You may blight 1. If you do, create a Treasure token" reads through the existing
+  "you may … If you do" reader. With no creature, a "Yes" blights nothing and the rest does not
+  happen.
+- **As an activation cost**: "{T}, Blight 1: Surveil 1." (`AbilityCost.blight`). The engine picks
+  the creature with the greatest toughness (`blightPlan`). With none, the ability is not offered and
+  a direct activation is refused.
+- Not yet read: blight as a spell's additional cost ("you may blight 2", "blight 2 or pay {3}"),
+  Ward—Blight, and blight X.
+
+**Tests.** 6 engine tests:
+- All four read whole.
+- "Blight 2": the caster picks the Bear, which gets two counters and dies; the Ogre has none.
+- The bot blights the Ogre, not the Bear.
+- "Each opponent blights 1": the counter goes on the opponent's creature, not the caster's. With no
+  opponent creature, nothing happens.
+- "You may blight 1. If you do, create a Treasure token": with a creature, one counter and a
+  Treasure; with none, no Treasure.
+- "{T}, Blight 1:": the counter goes on the Ogre (the sturdiest) and 3 life is gained. With no
+  creature, the activation is refused.
+
+**Faults injected by hand,** caught and restored:
+- one counter, not N (2 tests);
+- the bot picking the first creature (1 test);
+- the opponent's blight put on the caster's creature (1 test);
+- the cost picking the first creature (1 test);
+- the cost not paid (1 test);
+- the cost allowed with no creature (1 test).
+
+Compared before and after on the 53 cards that print "blight": 8 gained (Blighted Blackthorn;
+Evershrike's Gift; High Perfect Morcant; Scuzzback Scrounger; Sinister Gnarlbark; Sourbread Auntie;
+Sting-Slinger; Warren Torchmaster), none lost.
+
+Coverage: 20,271 of 31,902 cards (+8 over D1883's 20,263), 44,672 of 59,874 lines (+13).
