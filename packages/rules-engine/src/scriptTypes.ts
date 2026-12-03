@@ -1450,6 +1450,13 @@ export type TriggerEvent =
        * the engine sets as it raises it.
        */
       readonly duringOpponentsTurn?: true;
+      /**
+       * "During your turn" (D1921): cast on the watcher's controller's own turn (Witchstalker, Voice
+       * of Resurgence, Chakram Retriever). And "other than your first spell each turn" (Arcbound
+       * Tracker): the caster's second spell of the turn or later, off the event's `nth`.
+       */
+      readonly duringYourTurn?: true;
+      readonly notFirst?: true;
       readonly fromZone?: 'graveyard' | 'not-hand' | 'exile';
       /** "Whenever you cast **another** Vampire spell" (D1260, Edgar Markov): not the watcher's own cast. */
       readonly another?: true;

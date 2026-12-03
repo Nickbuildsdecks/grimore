@@ -7721,7 +7721,7 @@ describe('the cast trigger, read off the prologue', () => {
       'a seat and a board filter in one phrase; its "targets ~" sibling reads since D476'],
     // "from your graveyard", "during an opponent's turn" and "a kicked spell" read since D616.
     ['Whenever you cast a spell from a graveyard', 'any graveyard, which the zone alone cannot say'],
-    ['Whenever you cast a spell during your turn', 'a turn the reader does not name'],
+    // "During your turn" reads since D1921 (the event's active seat), so its row is retired.
     ['Whenever you cast another spell', 'another than what? a permanent is not a spell'],
     ['Whenever you cast a kicked creature spell', 'a kicker and a type in one descriptor'],
   ])('leaves "%s" unread: %s', (prologue) => {

@@ -114562,3 +114562,49 @@ describe('"When you control a Dwarf / three or more Thrulls / a creature with to
     expect([stays('Test Armodon', ['Test Pup']), stays('Test Armodon', ['Test Dwarf'])]).toEqual([false, true]);
   });
 });
+
+describe('"Whenever you cast a spell during your turn", "… an opponent casts a spell during your turn", "… other than your first spell each turn" (D1921)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const RETRIEVER = row('Test Retriever', 'Enchantment', 'Whenever you cast a spell during your turn, you gain 2 life.');
+  const HERMIT = row('Test Hermit', 'Enchantment', 'Whenever an opponent casts a spell during your turn, you gain 3 life.');
+  const TRACKER = row('Test Tracker', 'Enchantment', 'Whenever you cast a spell other than your first spell each turn, you gain 4 life.');
+  const SPARK = row('Test Spark', 'Instant', 'Test Spark deals 1 damage to target player.', { colors: ['R'] });
+  const ROWS = [RETRIEVER, HERMIT, TRACKER, SPARK];
+  const deck = customDeck({ id: 'd1921', name: 'Hermit', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  // Seat 0 has `watcher` out; it is `active`'s main phase; `caster` casts Sparks at the other seat, once each in `times`.
+  const gained = (watcher: string, active: 0 | 1, caster: 0 | 1, times = 1): number[] => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1921', 1: 'd1921' }, deckSpecs: { d1921: deck.deck },
+      hands: { 0: ['Test Spark', 'Test Spark'], 1: ['Test Spark', 'Test Spark'] },
+      battlefield: { 0: [watcher], 1: [] }, turn: 3, firstSeat: active,
+    }), 'precombat-main');
+    const out: number[] = [];
+    for (let i = 0; i < times; i++) {
+      // The other seat gets priority once the active one passes.
+      if (caster !== active) s = apply(s, { type: 'auto:pass', by: active } as Action);
+      const before = s.seats[0]!.life;
+      s = apply(s, { type: 'auto:cast', by: caster, card: find(s, caster, 'hand', 'Test Spark'), targets: [{ kind: 'player', seat: caster === 0 ? 1 : 0 }] } as Action);
+      for (let n = 0; n < 8 && s.stackOrder.length > 0; n++) s = passBoth(s);
+      // The Spark itself hits seat 0 when seat 1 casts it.
+      out.push(s.seats[0]!.life - before + (caster === 1 ? 1 : 0));
+    }
+    return out;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [RETRIEVER, HERMIT, TRACKER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('"you cast … during your turn": on your turn it gains 2; on the opponent\'s, nothing', () => {
+    expect([gained('Test Retriever', 0, 0)[0], gained('Test Retriever', 1, 0)[0]]).toEqual([2, 0]);
+  });
+
+  it('"an opponent casts … during your turn": their spell on your turn gains 3; on their own turn, nothing', () => {
+    expect([gained('Test Hermit', 0, 1)[0], gained('Test Hermit', 1, 1)[0]]).toEqual([3, 0]);
+  });
+
+  it('"other than your first spell each turn": the first spell nothing, the second 4', () => {
+    expect(gained('Test Tracker', 0, 0, 2)).toEqual([0, 4]);
+  });
+});

@@ -22606,6 +22606,10 @@ function castBound(printed: string, self: string): Partial<CastEvent> | null {
   if (chosen !== null) return { ofChosen: chosen[1]!.toLowerCase() === 'color' ? 'color' : 'type' };
   // D616: the turn it is cast in, and where it is cast from.
   if (/^during an opponent's turn$/i.test(text)) return { duringOpponentsTurn: true };
+  // D1921: "during your turn", and "other than your first spell each turn".
+  if (/^during your turn$/i.test(text)) return { duringYourTurn: true };
+  if (/^other than your first spell each turn$/i.test(text)) return { notFirst: true };
+  if (/^during your turn other than your first spell that turn$/i.test(text)) return { duringYourTurn: true, notFirst: true };
   if (/^from your graveyard$/i.test(text)) return { fromZone: 'graveyard' };
   // "Their hand" (D826): an opponent's cast, Ghostly Pilferer.
   if (/^from anywhere other than (?:your|their|his or her) hand$/i.test(text)) return { fromZone: 'not-hand' };

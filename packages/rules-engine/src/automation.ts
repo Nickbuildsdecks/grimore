@@ -1652,6 +1652,9 @@ function triggerMatches(
         : e.nth) !== want.onNth) return false;
       // D616: the turn it was cast in, where it was cast from, and whether it was kicked.
       if (want.duringOpponentsTurn === true && (e.activeSeat === undefined || e.activeSeat === sourceSeat)) return false;
+      // D1921: on the watcher's own turn, and not the caster's first spell of the turn.
+      if (want.duringYourTurn === true && e.activeSeat !== sourceSeat) return false;
+      if (want.notFirst === true && (e.nth ?? 1) < 2) return false;
       if (want.fromZone === 'graveyard' && e.castFrom !== 'graveyard') return false;
       // D1120: from exile, a legendary spell, an X in the cost.
       if (want.fromZone === 'exile' && e.castFrom !== 'exile') return false;
