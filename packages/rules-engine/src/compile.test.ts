@@ -10768,7 +10768,12 @@ describe('a kind of spell in the target noun position (D490)', () => {
     */
     ['Counter target blue historic spell.',
       'one unknown word refuses the phrase, not just the word'],
-    ['Counter target Goblin spell.', 'a subtype, which a spell on the stack is not filtered by here'],
+    /*
+      **A row retired by D1873.** "Counter target Goblin spell" was refused here as a subtype, which
+      a spell on the stack was not filtered by. D1873 reads a subtype off the spell's type line
+      (Nullify's "creature or Aura", Faerie Trickery's "non-Faerie"), so the phrase reads whole, and
+      the D1873 tests in scripts.test.ts check which spells such a spec allows.
+    */
     /*
       `land` is left out of the vocabulary deliberately: a land is played, never cast (CR 305.1), so
       a phrase that read would match nothing on any stack and make the card silently uncastable —

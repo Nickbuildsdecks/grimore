@@ -16167,6 +16167,9 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
     The hand alone, for one side (D1492): "Each opponent discards their hand" (Myojin of Night's
     Reach), "Target player discards their hand" (Wit's End). No draw after it.
   */
+  // "Target player reveals their hand and discards all nonland cards" (D1872): see `revealDiscardAllFrom`.
+  const discardsAll = revealDiscardAllFrom(text);
+  if (discardsAll !== null) return discardsAll;
   const handGone = /^(each opponent|target player|target opponent) discards their hand$/i.exec(text);
   if (handGone !== null) {
     const who = handGone[1]!.toLowerCase();
@@ -21122,31 +21125,42 @@ function handExileUntilLeavesShapeFor(
     nothing and the card is exiled for good, which is the printed rule.
   */
   const self = selfRef(def.name);
+  /*
+    And the one-line form (D1870): Kitesail Freebooter's "When ~ enters, target opponent reveals their
+    hand. You choose a noncreature, nonland card from it. Exile that card until ~ leaves the
+    battlefield." and Brain Maggot's. The same two halves; the card comes back to its owner's hand
+    (CR 610.3c), so no second line is printed.
+  */
   const taking = new RegExp(
-    `^When ${self} ${ENTERS}, target opponent reveals their hand and you choose an? (nonland )?card from it\\. Exile that card\\.?$`, 'i');
+    `^When ${self} ${ENTERS}, target opponent reveals their hand(?: and you|\\. You) choose an? (noncreature, nonland |nonland )?card from it\\. Exile that card( until ${self} leaves the battlefield)?\\.?$`, 'i');
   const giving = new RegExp(`^When ${self} leaves the battlefield, return the exiled card to its owner's hand\\.?$`, 'i');
   const take = lines.find((line) => taking.test(plain(line).trim()));
-  const give = lines.find((line) => giving.test(plain(line).trim()));
-  if (take === undefined || give === undefined) return null;
-  const nonland = /you choose a nonland card/i.test(take);
+  const untilLeaves = take !== undefined && taking.exec(plain(take).trim())![2] !== undefined;
+  const give = untilLeaves ? undefined : lines.find((line) => giving.test(plain(line).trim()));
+  if (take === undefined || (give === undefined && !untilLeaves)) return null;
+  const nonland = /choose an? (?:noncreature, )?nonland card/i.test(take);
+  const noncreature = /choose an? noncreature, nonland card/i.test(take);
   return {
     fragment: {
       triggers: [
         {
           on: { kind: 'etb' },
           targets: [TARGET_OPPONENT],
-          description: `target opponent reveals their hand; exile a ${nonland ? 'nonland ' : ''}card from it until ${def.name} leaves the battlefield`,
+          description: `target opponent reveals their hand; exile a ${noncreature ? 'noncreature, ' : ''}${nonland ? 'nonland ' : ''}card from it until ${def.name} leaves the battlefield`,
           decisions: [{
             who: 'controller', fromSeat: 'target-player', from: 'hand',
-            prompt: `Choose a ${nonland ? 'nonland ' : ''}card to exile`, min: 1, max: 1,
+            prompt: `Choose a ${noncreature ? 'noncreature, ' : ''}${nonland ? 'nonland ' : ''}card to exile`, min: 1, max: 1,
             ...(nonland ? {
               filter: (state: GameState, id: string) => {
                 const inst = state.instances[id];
-                return inst !== undefined && !hasType(parseTypeLine(state.cardDefs[inst.defKey]?.typeLine), 'land');
+                const line = parseTypeLine(state.cardDefs[inst?.defKey ?? '']?.typeLine);
+                return inst !== undefined && !hasType(line, 'land') && (!noncreature || !hasType(line, 'creature'));
               },
             } : {}),
           }],
-          effect: (c) => chosenCards(c).reduce((state, id) => exileUntilLeaves(state, id, c.source), c.state),
+          // "Until ~ leaves" (D1870): with ~ already gone as this resolves, nothing is exiled (CR 610.3c).
+          effect: (c) => (untilLeaves && c.state.instances[c.source]?.zone !== 'battlefield' ? c.state
+            : chosenCards(c).reduce((state, id) => exileUntilLeaves(state, id, c.source), c.state)),
         },
         {
           on: { kind: 'leaves' },
@@ -21155,7 +21169,7 @@ function handExileUntilLeavesShapeFor(
         },
       ],
     },
-    claimed: [take, give],
+    claimed: give === undefined ? [take] : [take, give],
   };
 }
 
@@ -29800,6 +29814,7 @@ const SPELL_TYPES: readonly string[] = [
  * `triggered` and `ability` in it, and reading that phrase as "target colorless spell" would print
  * a strictly narrower card than Consign to Memory.
  */
+const SPELL_PHRASE_SUBTYPES: readonly string[] = ['aura', 'arcane', 'equipment', 'vehicle', 'lesson', 'trap', 'saga', 'curse', 'adventure'];
 function spellWordMatch(word: string): SpellWord | null {
   /*
     `non` first, so the negation is one rule over the whole vocabulary instead of a second table.
@@ -29808,7 +29823,8 @@ function spellWordMatch(word: string): SpellWord | null {
     third would be the kind of partial rule this file keeps finding bugs in.
   */
   if (word.startsWith('non') && word.length > 'non'.length) {
-    const positive = spellWordMatch(word.slice('non'.length));
+    // "non-Faerie" (D1873, Faerie Trickery): the hyphen a subtype takes after "non".
+    const positive = spellWordMatch(word.slice('non'.length).replace(/^-/, ''));
     return positive === null ? null : (card) => !positive(card);
   }
   // CR 202.2: no mana symbols is colourless, more than one colour is multicoloured.
@@ -29818,6 +29834,12 @@ function spellWordMatch(word: string): SpellWord | null {
   const colour = COLOUR_WORDS[word];
   if (colour !== undefined) return (card) => card.colors.includes(colour);
   if (SPELL_TYPES.includes(word)) return (card) => hasType(card.typeLine, word);
+  /*
+    A subtype (D1873): "target creature or Aura spell" (Nullify), "target Spirit or Arcane spell"
+    (Hisoka's Defiance), "target non-Faerie spell" (Faerie Trickery). A creature type, or one of the
+    spell and permanent subtypes a printed spell phrase names; read off the spell's type line.
+  */
+  if (isCreatureType(word) || SPELL_PHRASE_SUBTYPES.includes(word)) return (card) => hasSubtype(card.typeLine, word);
   return null;
 }
 
@@ -31699,6 +31721,27 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     read as the spell resolves through `forEachCount`, the same reader "draw a card for each …" uses.
     Generic mana only: a coloured symbol times a count is not a cost this builds.
   */
+  /*
+    "… pays {X}, where X is its mana value" (D1874, Rethink): the countered spell's own mana value,
+    read off it on the stack as this resolves (`manaValueOnStack`, so an X spell counts its X).
+  */
+  const unlessPaidItsValue = new RegExp(
+    `^counter (${TARGET_QUANTIFIER_PREFIX}target .+?) unless its controller pays \\{X\\}, where X is its mana value$`, 'i',
+  ).exec(text);
+  if (unlessPaidItsValue !== null) {
+    const spec = targetSpecFrom(unlessPaidItsValue[1]!.trim(), false);
+    if (spec !== null && pointsAtTheStack(spec)) {
+      return {
+        targets: [spec],
+        effect: (c) => {
+          const target = c.targets.find((t) => t.kind === 'card');
+          if (target === undefined || target.kind !== 'card' || c.state.instances[target.id]?.zone !== 'stack') return c.state;
+          const owed = manaValueOnStack(c.state, target.id);
+          return owed <= 0 ? c.state : counterUnlessPaid(c, `{${owed}}`, name);
+        },
+      };
+    }
+  }
   const unlessPaidEach = new RegExp(
     `^counter (${TARGET_QUANTIFIER_PREFIX}target .+?) unless its controller pays \\{(\\d+)\\} for each (.+)$`,
     'i',
@@ -39523,7 +39566,10 @@ function chosenDiscardPrefix(
   const exiles = choseExiled !== null || (chose !== null && /^exile (?:that card|it)$/i.test(third));
   // And into the library (D1675, Perish the Thought): "That player shuffles that card into their library".
   const shuffles = chose !== null && /^that player shuffles (?:that card|it) into their library$/i.test(third);
-  if (revealed === null || !(discards || exiles || shuffles)) return null;
+  // And a depth (D1871, Lost Hours): "That player puts that card into their library third from the top".
+  const deep = chose === null ? null : new RegExp(`^that player puts (?:that card|it) into their library ${FROM_THE_TOP} from the top$`, 'i').exec(third);
+  const depth = deep === null ? null : depthFromTop(deep[1]!);
+  if (revealed === null || !(discards || exiles || shuffles || depth !== null)) return null;
   const picked = (choseExiled ?? chose)!;
   const printed = picked[1]!.trim();
   const mvAt = picked[2] !== undefined ? 2 : picked[4] !== undefined ? 4 : null;
@@ -39546,7 +39592,7 @@ function chosenDiscardPrefix(
         who: 'controller',
         fromSeat: 'target-player',
         from: 'hand',
-        prompt: `Choose ${printed === '' ? 'a card' : `a ${printed} card`}${mv === null ? '' : ` with mana value ${mv.n} or ${mv.most ? 'less' : 'greater'}`} to ${exiles ? 'exile' : shuffles ? 'shuffle into its owner\'s library' : 'discard'}`,
+        prompt: `Choose ${printed === '' ? 'a card' : `a ${printed} card`}${mv === null ? '' : ` with mana value ${mv.n} or ${mv.most ? 'less' : 'greater'}`} to ${exiles ? 'exile' : shuffles ? 'shuffle into its owner\'s library' : depth !== null ? 'put into its owner\'s library' : 'discard'}`,
         min: 1,
         max: 1,
         filter: (state, id) => {
@@ -39565,7 +39611,9 @@ function chosenDiscardPrefix(
             const owner = state.instances[id]?.owner;
             return owner === undefined ? state : shuffleLibrary(putIntoLibraryFromTop(state, id, 1), owner);
           }, c.state)
-          : moveToGraveyard(c.state, chosenCards(c))),
+          : depth !== null
+            ? chosenCards(c).reduce((state, id) => putIntoLibraryFromTop(state, id, depth), c.state)
+            : moveToGraveyard(c.state, chosenCards(c))),
     },
     rest: clauses.slice(choseExiled !== null ? 2 : 3),
   };
@@ -41097,6 +41145,58 @@ function drakeExchange(clauses: readonly string[], name: string): ReadEffect | n
 }
 
 /**
+ * "Target player reveals their hand and discards all <kind> cards" (D1872): Amnesia ("all nonland
+ * cards"), and Persecute once `chosenColorSpell` has written its colour in ("all red cards"). The
+ * kind is read as a chosen discard's is (`handCardTypeTest`). And Cabal Therapy (`chosenNameDiscard`).
+ */
+function revealDiscardAllFrom(text: string): ReadEffect | null {
+  const m = /^target (player|opponent) reveals their hand and discards all (.+? )?cards$/i.exec(text.trim().replace(/\.$/, ''));
+  if (m === null) return null;
+  const kind = (m[2] ?? '').trim();
+  const test = kind === '' ? () => true : handCardTypeTest(kind);
+  if (test === null) return null;
+  const spec = targetSpecFrom(`target ${m[1]!.toLowerCase()}`, false);
+  if (spec === null) return null;
+  return {
+    targets: [spec],
+    effect: (c) => {
+      const seat = firstPlayerTarget(c);
+      if (seat === null) return c.state;
+      const gone = listAt(c.state, zoneKey(seat, 'hand')).filter((id) => {
+        const def = c.state.cardDefs[c.state.instances[id]?.defKey ?? ''];
+        return test(parseTypeLine(def?.typeLine), def);
+      });
+      return moveToGraveyard(c.state, gone);
+    },
+  };
+}
+
+/**
+ * Cabal Therapy (D1872): "Choose a nonland card name. Target player reveals their hand and discards
+ * all cards with that name." The name is asked as the spell resolves, before the hand is seen
+ * (CR 608.2c), from the names anyone can see (`cardNameDecision`, D1237's limit). The bot names the
+ * dearest nonland card an opponent has shown.
+ */
+function chosenNameDiscard(clauses: readonly string[]): ReadEffect | null {
+  const text = clauses.map((c) => c.trim().replace(/\.$/, '')).join('. ').replace(/\s+/g, ' ');
+  const m = /^choose an? (nonland )?card name\. target (player|opponent) reveals their hand and discards all cards with (?:that|the chosen) name$/i.exec(text);
+  if (m === null) return null;
+  const spec = targetSpecFrom(`target ${m[2]!.toLowerCase()}`, false);
+  if (spec === null) return null;
+  return {
+    targets: [spec],
+    decisions: [cardNameDecision(m[1] !== undefined, 'spells')],
+    effect: (c) => {
+      const named = chosenOption(c);
+      const seat = firstPlayerTarget(c);
+      if (named === null || seat === null) return c.state;
+      const gone = listAt(c.state, zoneKey(seat, 'hand')).filter((id) => c.state.cardDefs[c.state.instances[id]?.defKey ?? '']?.name === named);
+      return moveToGraveyard(c.state, gone);
+    },
+  };
+}
+
+/**
  * Demonic Consultation (D1247): "Choose a card name. Exile the top six cards of your library, then
  * reveal cards from the top of your library until you reveal a card with the chosen name. Put that
  * card into your hand and exile all other cards revealed this way." The name is asked as the spell
@@ -41999,6 +42099,9 @@ function composeEffectsAsPrinted(
   // Demonic Consultation (D1247): see `consultation`.
   const consulted = consultation(clauses);
   if (consulted !== null) return consulted;
+  // Cabal Therapy (D1872): see `chosenNameDiscard`.
+  const therapy = chosenNameDiscard(clauses);
+  if (therapy !== null) return therapy;
   // Gilded Drake (D1249): see `drakeExchange`.
   const drake = drakeExchange(clauses, name);
   if (drake !== null) return drake;

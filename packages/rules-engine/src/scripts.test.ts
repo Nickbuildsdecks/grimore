@@ -91,7 +91,7 @@ import { opponentLandColours, ownLandTypes, legendaryColours } from './fromCardD
 import { scriptForCard, unreadLines } from './derive.js';
 import type { Action, GameState, SeatIndex } from './types.js';
 import type { StackObject, Step, Target } from './turnTypes.js';
-import { relocate } from './cardActions.js';
+import { listAt, relocate } from './cardActions.js';
 import { freeActivationSpent, playOut } from './bot.js';
 import { legalDefenders, meetBlockRequirements } from './combat.js';
 
@@ -74523,6 +74523,238 @@ describe('"This spell costs {1} less to cast if … and {1} less to cast if …"
       expect(castable(card, 2, ['Test Charm']), card).toBe(true);
       expect(castable(card, 2, []), card).toBe(false);
       expect(castable(card, 3, []), card).toBe(true);
+    }
+  });
+});
+
+describe('Kitesail Freebooter: "… Exile that card until ~ leaves the battlefield." (D1870)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const FREEBOOTER = R('Test Freebooter', 'Artifact Creature — Pirate', "Flying\nWhen Test Freebooter enters, target opponent reveals their hand. You choose a noncreature, nonland card from it. Exile that card until Test Freebooter leaves the battlefield.", { power: '1', toughness: '2' });
+  const MAGGOT = R('Test Maggot', 'Creature — Insect', 'When Test Maggot enters, target opponent reveals their hand and you choose a nonland card from it. Exile that card until Test Maggot leaves the battlefield.', { power: '1', toughness: '1' });
+  const BOLT = R('Test Bolt', 'Instant', 'Test Bolt deals 3 damage to any target.');
+  const KILL = R('Test Kill', 'Instant', 'Destroy target creature.');
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [FREEBOOTER, MAGGOT, BOLT, KILL, BEAR];
+  const deck = customDeck({ id: 'd1870', name: 'Freebooter', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 45 }], data: ROWS as never[] });
+  const setup = (creature: string) => advanceTo(arena({
+    decks: { 0: 'd1870', 1: 'd1870' }, deckSpecs: { d1870: deck.deck },
+    hands: { 0: [creature, 'Test Kill'], 1: ['Test Bolt', 'Test Kill', 'Test Bear', 'Swamp'] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  /** Plays everything out, answering each question with `pick` when given (else the first candidate). */
+  const settle = (s0: GameState, seen: string[][] = [], pick?: string) => {
+    let s = s0;
+    for (let i = 0; i < 16; i++) {
+      if (s.pendingDecision !== null) {
+        const d = s.pendingDecision;
+        seen.push(d.candidates.map((id) => s.cardDefs[s.instances[id]!.defKey]!.name).sort());
+        const want = pick === undefined ? d.candidates[0] : d.candidates.find((id) => s.cardDefs[s.instances[id]!.defKey]!.name === pick);
+        s = drain(apply(s, { type: 'auto:decide', by: d.seat, cards: want === undefined ? [] : [want] } as Action), 30);
+        continue;
+      }
+      if (s.stackOrder.length === 0) break;
+      s = drain(passBoth(s), 30);
+    }
+    return s;
+  };
+  const enter = (creature: string, pick?: string) => {
+    const seen: string[][] = [];
+    let s = setup(creature);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', creature) } as Action);
+    s = settle(s, seen, pick);
+    return { s, seen };
+  };
+
+  it('reads both whole', () => {
+    for (const r of [FREEBOOTER, MAGGOT]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Freebooter: only the noncreature, nonland card is offered; it comes back to its owner\'s hand when the Freebooter dies', () => {
+    let { s, seen } = enter('Test Freebooter', 'Test Bolt');
+    expect(seen[0]).toEqual(['Test Bolt', 'Test Kill']);
+    expect(namesIn(s, 1, 'exile')).toEqual(['Test Bolt']);
+    expect(namesIn(s, 1, 'hand')).not.toContain('Test Bolt');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Kill'), targets: [{ kind: 'card', id: find(s, 0, 'battlefield', 'Test Freebooter') }] } as Action);
+    s = settle(s);
+    expect(namesIn(s, 1, 'hand')).toContain('Test Bolt');
+    expect(namesIn(s, 1, 'exile')).toEqual([]);
+  });
+
+  it('Brain Maggot: any nonland card is offered, the Bear too', () => {
+    const { s, seen } = enter('Test Maggot', 'Test Bear');
+    expect(seen[0]).toEqual(['Test Bear', 'Test Bolt', 'Test Kill']);
+    expect(namesIn(s, 1, 'exile')).toEqual(['Test Bear']);
+  });
+
+  it('gone before its trigger resolves: nothing is exiled', () => {
+    let s = setup('Test Freebooter');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Freebooter') } as Action);
+    // The creature resolves; its trigger waits on the stack.
+    for (let i = 0; i < 4 && namesIn(s, 0, 'battlefield').indexOf('Test Freebooter') < 0; i++) s = passBoth(s);
+    expect(s.stackOrder.length).toBeGreaterThan(0);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Kill'), targets: [{ kind: 'card', id: find(s, 0, 'battlefield', 'Test Freebooter') }] } as Action);
+    s = settle(s);
+    expect(namesIn(s, 0, 'battlefield')).not.toContain('Test Freebooter');
+    expect(namesIn(s, 1, 'exile')).toEqual([]);
+    expect(namesIn(s, 1, 'hand')).toContain('Test Bolt');
+  });
+});
+
+describe('the hand looked at, then a card put back, a kind discarded or a name discarded (D1871, D1872)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const HOURS = R('Test Hours', 'Sorcery', 'Target player reveals their hand. You choose a nonland card from it. That player puts that card into their library third from the top.');
+  const AMNESIA = R('Test Amnesia', 'Sorcery', 'Target player reveals their hand and discards all nonland cards.', { colors: ['U'] });
+  const PERSECUTE = R('Test Persecute', 'Sorcery', 'Choose a color. Target player reveals their hand and discards all cards of that color.');
+  const THERAPY = R('Test Therapy', 'Sorcery', 'Choose a nonland card name. Target player reveals their hand and discards all cards with that name.');
+  const BOLT = R('Test Bolt', 'Instant', 'Test Bolt deals 3 damage to any target.', { colors: ['R'] });
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2', colors: ['G'] });
+  const SHATTER = R('Test Shatter', 'Sorcery', 'Target player reveals their hand and discards all colorless nonland cards.');
+  const RELIC = R('Test Relic', 'Artifact', '', { colors: [] });
+  const ROWS = [HOURS, AMNESIA, PERSECUTE, THERAPY, BOLT, BEAR, SHATTER, RELIC];
+  const deck = customDeck({ id: 'd1872', name: 'Hands', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 36 }], data: ROWS as never[] });
+  const setup = (spell: string, theirs: string[], graveyard: string[] = []) => advanceTo(arena({
+    decks: { 0: 'd1872', 1: 'd1872' }, deckSpecs: { d1872: deck.deck },
+    hands: { 0: [spell], 1: theirs }, graveyard: { 1: graveyard }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  /** Casts at seat 1 and plays out, answering card questions with `pick` and option questions with `option`. */
+  const cast = (spell: string, theirs: string[], answer: { pick?: string; option?: string } = {}, graveyard: string[] = []) => {
+    const asked: string[][] = [];
+    let s = setup(spell, theirs, graveyard);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'player', seat: 1 }] } as Action);
+    for (let i = 0; i < 16; i++) {
+      if (s.pendingDecision !== null) {
+        const d = s.pendingDecision as unknown as { seat: SeatIndex; candidates?: readonly string[]; options?: readonly string[] };
+        if (d.candidates !== undefined && d.candidates.length > 0) {
+          asked.push(d.candidates.map((id) => s.cardDefs[s.instances[id]!.defKey]!.name).sort());
+          const want = d.candidates.find((id) => s.cardDefs[s.instances[id]!.defKey]!.name === answer.pick) ?? d.candidates[0];
+          s = drain(apply(s, { type: 'auto:decide', by: d.seat, cards: [want] } as Action), 30);
+        } else {
+          asked.push([...(d.options ?? [])]);
+          const option = (d.options ?? []).find((o) => o.toLowerCase() === (answer.option ?? '').toLowerCase()) ?? answer.option;
+          s = drain(apply(s, { type: 'auto:decide', by: d.seat, option } as Action), 30);
+        }
+        continue;
+      }
+      if (s.stackOrder.length === 0) break;
+      s = drain(passBoth(s), 30);
+    }
+    return { s, asked };
+  };
+
+  it('reads all four whole', () => {
+    for (const r of [HOURS, AMNESIA, PERSECUTE, THERAPY]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Lost Hours: the chosen nonland card goes third from the top of its owner\'s library', () => {
+    const { s, asked } = cast('Test Hours', ['Test Bolt', 'Test Bear', 'Swamp'], { pick: 'Test Bear' });
+    expect(asked[0]).toEqual(['Test Bear', 'Test Bolt']);
+    expect(namesIn(s, 1, 'hand').sort()).toEqual(['Swamp', 'Test Bolt']);
+    const library = listAt(s, zoneKey(1, 'library'));
+    expect(s.cardDefs[s.instances[library[2]!]!.defKey]!.name).toBe('Test Bear');
+  });
+
+  it('Amnesia: every nonland card is discarded, the lands kept', () => {
+    const { s } = cast('Test Amnesia', ['Test Bolt', 'Test Bear', 'Swamp', 'Swamp']);
+    expect(namesIn(s, 1, 'hand')).toEqual(['Swamp', 'Swamp']);
+    expect(namesIn(s, 1, 'graveyard').sort()).toEqual(['Test Bear', 'Test Bolt']);
+  });
+
+  it('"all colorless nonland cards" (Shatter Assumptions\' mode): the artifact, not the Swamp or the Bolt', () => {
+    const { s } = cast('Test Shatter', ['Test Relic', 'Test Bolt', 'Swamp']);
+    expect(namesIn(s, 1, 'hand').sort()).toEqual(['Swamp', 'Test Bolt']);
+    expect(namesIn(s, 1, 'graveyard')).toEqual(['Test Relic']);
+  });
+
+  it('Persecute: only the cards of the chosen colour', () => {
+    const { s } = cast('Test Persecute', ['Test Bolt', 'Test Bolt', 'Test Bear', 'Swamp'], { option: 'red' });
+    expect(namesIn(s, 1, 'hand').sort()).toEqual(['Swamp', 'Test Bear']);
+    expect(namesIn(s, 1, 'graveyard')).toEqual(['Test Bolt', 'Test Bolt']);
+  });
+
+  it('Cabal Therapy: every card with the name, and no lands among the names offered', () => {
+    // The Bolt and the Swamp are names anyone can see: they are in the graveyard.
+    const { s, asked } = cast('Test Therapy', ['Test Bolt', 'Test Bolt', 'Test Bear', 'Swamp'], { option: 'Test Bolt' }, ['Test Bolt', 'Swamp']);
+    expect(asked[0]).toContain('Test Bolt');
+    expect(asked[0]).not.toContain('Swamp');
+    expect(namesIn(s, 1, 'hand').sort()).toEqual(['Swamp', 'Test Bear']);
+    expect(namesIn(s, 1, 'graveyard').filter((n) => n === 'Test Bolt')).toHaveLength(3);
+  });
+
+  it('Cabal Therapy: a name not in the hand discards nothing', () => {
+    const { s } = cast('Test Therapy', ['Test Bear', 'Swamp'], { option: 'Test Bolt' }, ['Test Bolt']);
+    expect(namesIn(s, 1, 'hand').sort()).toEqual(['Swamp', 'Test Bear']);
+  });
+});
+
+describe('a subtype in a spell target (D1873), and "{X}, where X is its mana value" (D1874)', () => {
+  const I = (name: string, text: string) => ({ name, type_line: 'Instant', oracle_text: text, mana_cost: '{U}', cmc: 1, colors: ['U'], layout: 'normal' });
+  const P = (name: string, type: string, cost: string, cmc: number, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: '', mana_cost: cost, cmc, colors: ['G'], layout: 'normal', ...extra });
+  const ROWS = [
+    I('Test Nullify', 'Counter target creature or Aura spell.'),
+    I('Test Defiance', 'Counter target Spirit or Arcane spell.'),
+    I('Test Trickery', "Counter target non-Faerie spell. If that spell is countered this way, exile it instead of putting it into its owner's graveyard."),
+    I('Test Rethink', 'Counter target spell unless its controller pays {X}, where X is its mana value.'),
+    P('Test Bear', 'Creature — Bear', '{1}', 1, { power: '2', toughness: '2' }),
+    P('Test Spirit', 'Creature — Spirit', '{1}', 1, { power: '1', toughness: '1' }),
+    P('Test Faerie', 'Creature — Faerie', '{1}', 1, { power: '1', toughness: '1' }),
+    P('Test Aura', 'Enchantment — Aura', '{1}', 1, { oracle_text: 'Enchant creature\nEnchanted creature gets +1/+1.' }),
+    P('Test Relic', 'Artifact', '{2}', 2),
+  ];
+  const deck = customDeck({ id: 'd1873', name: 'Subtypes', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 33 }], data: ROWS as never[] });
+  /** Seat 1 casts `spell` (on its Bear, for an Aura); seat 0 may answer with `counter`. */
+  const cast = (spell: string, counter: string) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1873', 1: 'd1873' }, deckSpecs: { d1873: deck.deck },
+      hands: { 0: [counter], 1: [spell] },
+      battlefield: { 0: ['Island', 'Island'], 1: ['Island', 'Island', 'Island', 'Island', 'Test Bear'] },
+      turn: 3, firstSeat: 1,
+    }), 'precombat-main');
+    const card = find(s, 1, 'hand', spell);
+    const aura = spell === 'Test Aura' ? [{ kind: 'card' as const, id: find(s, 1, 'battlefield', 'Test Bear') }] : undefined;
+    s = apply(s, { type: 'auto:cast', by: 1, card, ...(aura === undefined ? {} : { targets: aura }) } as Action);
+    s = apply(s, { type: 'auto:pass', by: 1 });
+    return { s, card };
+  };
+  const legal = (spell: string, counter: string): boolean => {
+    const { s, card } = cast(spell, counter);
+    // An illegal target is refused outright (CR 601.2c).
+    try {
+      return apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', counter), targets: [{ kind: 'card', id: card }] } as Action).stackOrder.length === 2;
+    } catch {
+      return false;
+    }
+  };
+
+  it('reads all four whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS.slice(0, 4)) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Nullify takes a creature or an Aura, not an artifact', () => {
+    expect(legal('Test Bear', 'Test Nullify')).toBe(true);
+    expect(legal('Test Aura', 'Test Nullify')).toBe(true);
+    expect(legal('Test Relic', 'Test Nullify')).toBe(false);
+  });
+
+  it('Hisoka\'s Defiance takes a Spirit, not a Bear', () => {
+    expect(legal('Test Spirit', 'Test Defiance')).toBe(true);
+    expect(legal('Test Bear', 'Test Defiance')).toBe(false);
+  });
+
+  it('Faerie Trickery takes anything but a Faerie, and exiles what it counters', () => {
+    expect(legal('Test Faerie', 'Test Trickery')).toBe(false);
+    const { s, card } = cast('Test Spirit', 'Test Trickery');
+    let t = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Trickery'), targets: [{ kind: 'card', id: card }] } as Action);
+    t = drain(passBoth(t));
+    expect(namesIn(t, 1, 'exile')).toContain('Test Spirit');
+    expect(namesIn(t, 1, 'graveyard')).not.toContain('Test Spirit');
+  });
+
+  it('Rethink asks for the spell\'s mana value', () => {
+    for (const [spell, owed] of [['Test Bear', '{1}'], ['Test Relic', '{2}']] as const) {
+      const { s, card } = cast(spell, 'Test Rethink');
+      const t = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Rethink'), targets: [{ kind: 'card', id: card }] } as Action)));
+      expect(t.pendingPayment?.seat, spell).toBe(1);
+      expect(t.pendingPayment?.cost, spell).toBe(owed);
     }
   });
 });
