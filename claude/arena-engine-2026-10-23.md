@@ -67085,3 +67085,28 @@ Compared before and after on the 257 cards that print each player's / opponent's
 On the 3,052 cards that print "where X is" or "equal to", D1867's five gained and none lost.
 
 Coverage: 20,217 of 31,902 cards (+8 over D1866's 20,209), 44,610 of 59,874 lines (+8).
+
+## D1869 — "This spell costs {1} less to cast if … and {1} less to cast if …"
+
+From the 29 cards one line short on "This spell costs {N} less to cast …".
+- **Two reductions in one line**: "… if you control an artifact and {1} less to cast if you control
+  an enchantment" (Assassin's Ink), and "… if you control a Spirit. It also costs {1} less to cast if
+  you control an enchantment" (Geistlight Snare). Each half is read on its own by the existing
+  reader. A card keeps one `selfCostChange`, so where both halves are the same plain rate, with no
+  "for each" and nothing about the spell's targets, the two become one reduction: that rate once
+  for each condition that holds, read as the cost is computed.
+- Otherwise the line stays unread.
+
+**Tests.** 2 engine tests, on both wordings:
+- Both read whole.
+- A {2}{U} spell with an artifact and an enchantment out is cast with one Island. With either alone
+  it needs two Islands. With neither it needs three.
+
+**Faults injected by hand,** caught and restored:
+- once however many hold (1 test);
+- the second condition alone doing nothing (1 test).
+
+Compared before and after on the 628 cards that print "less to cast": 2 gained (Assassin's Ink;
+Geistlight Snare), none lost.
+
+Coverage: 20,219 of 31,902 cards (+2 over D1868's 20,217), 44,612 of 59,874 lines (+2).
