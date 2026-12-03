@@ -84576,3 +84576,99 @@ Compared before and after on the 628 cards that print "less to cast": 2 gained (
 Geistlight Snare), none lost.
 
 Coverage: 20,219 of 31,902 cards (+2 over D1868's 20,217), 44,612 of 59,874 lines (+2).
+
+## D1870 — Kitesail Freebooter: "… Exile that card until ~ leaves the battlefield."
+
+From the one-line-short cards that print "reveals their hand".
+- D1009's Tidehollow Sculler reader prints its return as a second trigger. This is the **one-line
+  form**: "Exile that card until ~ leaves the battlefield" (Kitesail Freebooter, Brain Maggot). It
+  reads to the same two triggers, linked by `exiledBy`. "You choose" may follow a full stop or
+  "and".
+- **"A noncreature, nonland card"** (Freebooter): creatures are left out of the choice as well as
+  lands.
+- If the creature has already left the battlefield when its trigger resolves, nothing is exiled.
+  That is the "until" duration ending before it began (CR 610.3c). The Sculler's two-trigger form
+  keeps its printed rule: the card is exiled for good.
+
+**Tests.** 4 engine tests:
+- Both read whole.
+- Freebooter: of a Bolt, a Kill, a Bear and a Swamp, only the Bolt and the Kill are offered. The
+  chosen card is exiled and comes back to its owner's hand when the Freebooter is destroyed.
+- Brain Maggot: the Bear is offered too.
+- The Freebooter destroyed while its trigger waits: nothing is exiled, and the Bolt stays in hand.
+
+**Faults injected by hand,** caught and restored:
+- exiled even though the creature had left (1 test);
+- creatures offered to the Freebooter (1 test);
+- the card never returned (1 test).
+
+## D1871 — Lost Hours: "That player puts that card into their library third from the top."
+
+- D531's chosen discard (reveal, choose a card, then do something with it) takes a fourth ending
+  beside discard, exile and shuffle: **into the owner's library N from the top**, "second" to
+  "fifth" (`depthFromTop`, D1490's reader).
+
+**Tests.** 1 engine test: a Bear chosen out of Bolt, Bear and Swamp is third from the top of its
+owner's library, and the rest of the hand is kept.
+
+**Faults injected by hand,** caught and restored: put on top rather than third (1 test).
+
+## D1872 — "Target player reveals their hand and discards all <kind> cards", and Cabal Therapy
+
+- **"Discards all <kind> cards"**: Amnesia ("nonland"), Shatter Assumptions' modes ("colorless
+  nonland", "multicolored"), and Persecute once D1206's chosen colour is written in ("all red
+  cards"). The kind is read as the chosen discard reads it (`handCardTypeTest`).
+- **Cabal Therapy**: "Choose a nonland card name. Target player reveals their hand and discards all
+  cards with that name." The name is asked as the spell resolves, from the names anyone can see. That
+  is D1237's `cardNameDecision` and its one limit: a card nobody has seen yet cannot be named. The
+  bot names the costliest nonland card an opponent has shown. Cabal Therapist's reflexive trigger
+  ("When you do, choose a nonland card name, then target player …") reads by the same reader.
+
+**Tests.** 6 engine tests:
+- All four read whole.
+- Amnesia: the Bolt and the Bear are discarded, both Swamps kept.
+- "All colorless nonland cards": an artifact is discarded, the Swamp and the red Bolt kept.
+- Persecute naming red: both Bolts go, the Bear and the Swamp stay.
+- Cabal Therapy naming the Bolt: both Bolts in hand are discarded. No land is among the names
+  offered, though a Swamp is in the graveyard.
+- Cabal Therapy naming a card not in the hand discards nothing.
+
+**Faults injected by hand,** caught and restored:
+- the kind ignored, so the whole hand discarded (3 tests);
+- the name ignored (2 tests);
+- land names offered (1 test).
+
+## D1873 — a subtype in a spell target: "target creature or Aura spell", "target non-Faerie spell"
+
+- D490's spell-target words take **a subtype**: a creature type, or one of Aura, Arcane, Equipment,
+  Vehicle, Lesson, Trap, Saga, Curse and Adventure. It is read off the spell's type line. "Non-"
+  takes the hyphen a subtype carries ("non-Faerie").
+- Nullify, Hisoka's Defiance, Faerie Trickery (its "exile it instead" is D545's rider), and Avoid
+  Fate and Ring of Immortals ("an instant or Aura spell that targets a permanent you control", D1018's
+  clause).
+- D490's refusal row "Counter target Goblin spell" (a subtype not read) is retired with a note: it
+  reads whole now.
+
+## D1874 — Rethink: "Counter target spell unless its controller pays {X}, where X is its mana value."
+
+- The countered spell's own mana value, read off it on the stack as Rethink resolves
+  (`manaValueOnStack`, so an X spell counts its X). A value of 0 asks nothing.
+
+**Tests (D1873–D1874).** 5 engine tests:
+- All four read whole.
+- Nullify can target a creature spell and an Aura spell, not an artifact spell.
+- Hisoka's Defiance can target a Spirit, not a Bear.
+- Faerie Trickery cannot target a Faerie. A Spirit it counters goes to exile, not the graveyard.
+- Rethink asks {1} for a one-mana Bear and {2} for a two-mana artifact.
+
+**Faults injected by hand,** caught and restored:
+- any subtype matching any spell (3 tests);
+- "non-" with a hyphen not read (2 tests);
+- a flat {1} (1 test).
+
+Compared before and after on the 5,727 cards that print "reveals their hand", "counter target",
+"card name" or "spell": 14 gained, none lost (Amnesia; Avoid Fate; Brain Maggot; Cabal Therapist;
+Cabal Therapy; Faerie Trickery; Hisoka's Defiance; Kitesail Freebooter; Lost Hours; Nullify;
+Persecute; Rethink; Ring of Immortals; Shatter Assumptions).
+
+Coverage: 20,233 of 31,902 cards (+14 over D1869's 20,219), 44,628 of 59,874 lines (+16).
