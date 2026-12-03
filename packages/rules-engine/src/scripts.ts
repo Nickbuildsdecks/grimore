@@ -37567,6 +37567,7 @@ function readEffectCore(
     ?? yardCastGrant(clause)
     ?? nextCastCopy(clause)
     ?? everyCastThisTurn(clause)
+    ?? lifeTotalBecomes(clause)
     ?? artifactAnimation(clause)
     ?? spellToLibrary(clause)
     ?? permanentToLibrary(clause)
@@ -37737,6 +37738,29 @@ function nextCastCopy(clause: string): ReadEffect | null {
       builtin: 'copy-spell',
       description: 'copy that spell; you may choose new targets for the copy',
     }),
+  };
+}
+
+/**
+ * "Your life total becomes 26." (D1908): Providence, Blessed Wind ("target player's life total
+ * becomes 20"). Setting a life total is gaining or losing the difference (CR 119.5), so a gain
+ * trigger sees the gain and a loss trigger the loss.
+ */
+function lifeTotalBecomes(clause: string): ReadEffect | null {
+  const m = /^(your|target player['’]s) life total becomes (\d+)$/i.exec(plain(clause).trim().replace(/\.$/, ''));
+  if (m === null) return null;
+  const to = Number(m[2]);
+  const aimed = /^target/i.test(m[1]!);
+  const spec = aimed ? targetSpecFrom('target player', false) : null;
+  if (aimed && spec === null) return null;
+  return {
+    ...(spec === null ? {} : { targets: [spec] }),
+    effect: (c) => {
+      const seat = aimed ? firstPlayerTarget(c) : c.controller;
+      if (seat === null) return c.state;
+      const life = c.state.seats[seat]?.life ?? 0;
+      return to > life ? gainLife(c.state, seat, to - life) : to < life ? loseLife(c.state, seat, life - to) : c.state;
+    },
   };
 }
 
@@ -38270,7 +38294,8 @@ function clausesOf(line: string): readonly string[] {
     // Living Death (D677): three steps, one sentence, every "they" the same seat.
     .replace(/(each player exiles all creature cards from their graveyard),\s+then (sacrifices all creatures they control),\s+then (puts all cards they exiled this way onto the battlefield)/gi, '$1\u0006$2\u0006$3')
     // And Gray Merchant's second sentence (D656), which is about the first one's result.
-    .replace(/\.\s+You gain life equal to the life lost this way/gi, '\u0004')
+    // And ", then you gain …" (D1908, Chancellor of the Dross).
+    .replace(/(?:\.\s+|,\s+then\s+)You gain life equal to the life lost this way/gi, '\u0004')
     // And a pick from what was just milled (D1038): "Mill three cards. You may put a land card from among them …".
     .replace(/(mill (?:a card|\w+ cards))\.\s+(you may )?put (an? [^.]+?) from among (?:them|the milled cards|the cards milled this way) into your hand/gi, '$1 and $2put $3 from among them into your hand')
     // Kinship (D1072): the look, the reveal and its payoff are one ability's three sentences.
@@ -52634,6 +52659,14 @@ export function spellScriptFor(lines: readonly string[], name: string): SpellRea
     const copyTrigger = /^When you cast this spell, copy it for each /i.test(plain(line).trim()) ? triggerFromLine(line, name) : null;
     if (copyTrigger !== null && Object.keys(copyTrigger).length === 1 && (copyTrigger.triggers ?? []).length === 1) {
       built['triggers'] = [...((built['triggers'] ?? []) as readonly unknown[]), ...copyTrigger.triggers!];
+      compiled.push(line);
+      continue;
+    }
+    // An opening-hand reveal on a spell (D1908, Providence): the delayed trigger D1907 reads, kept beside the spell.
+    const opening = /^You may reveal this card from your opening hand\./i.test(plain(line).trim()) ? lineScriptForWhole(line, name) : null;
+    if (opening !== null && Object.keys(opening).length === 1 && (opening.triggers ?? []).length === 1
+      && opening.triggers![0]!.openingReveal !== undefined) {
+      built['triggers'] = [...((built['triggers'] ?? []) as readonly unknown[]), ...opening.triggers!];
       compiled.push(line);
       continue;
     }

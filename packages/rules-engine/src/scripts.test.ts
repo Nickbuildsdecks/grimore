@@ -114016,3 +114016,42 @@ describe('The Chancellors: "You may reveal this card from your opening hand. If 
     expect(listAt(s, zoneKey(0, 'battlefield')).filter((id) => s.instances[id]!.isToken === true)).toHaveLength(1);
   });
 });
+
+describe('"Your life total becomes 26", and Chancellor of the Dross\'s ", then you gain life equal to the life lost this way" (D1908)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const PROVIDENCE = R('Test Providence', 'Sorcery', 'You may reveal this card from your opening hand. If you do, at the beginning of the first upkeep, your life total becomes 26.\nYour life total becomes 26.');
+  const WIND = R('Test Wind', 'Sorcery', "Target player's life total becomes 20.");
+  const DROSS = R('Test Dross', 'Creature — Phyrexian Vampire', 'You may reveal this card from your opening hand. If you do, at the beginning of the first upkeep, each opponent loses 3 life, then you gain life equal to the life lost this way.\nFlying', { power: '6', toughness: '6', colors: ['B'] });
+  const ROWS = [PROVIDENCE, WIND, DROSS];
+  const deck = customDeck({ id: 'd1908', name: 'Life', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 51 }], data: ROWS as never[] });
+  const start = (hands: Record<number, string[]>) => {
+    let s = arena({ decks: { 0: 'd1908', 1: 'd1908' }, deckSpecs: { d1908: deck.deck }, hands, firstSeat: 0 });
+    for (let i = 0; i < 10 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    return s;
+  };
+
+  it('reads all three whole', () => {
+    for (const r of [PROVIDENCE, WIND, DROSS]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('cast: your life total becomes 26; a target player at 30 goes to 20', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1908', 1: 'd1908' }, deckSpecs: { d1908: deck.deck }, hands: { 0: ['Test Providence', 'Test Wind'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Providence'), targets: [] } as Action)), 20);
+    expect(s.seats[0]!.life).toBe(26);
+    s = { ...s, seats: s.seats.map((seat) => (seat.index === 1 ? { ...seat, life: 30 } : seat)) } as GameState;
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Wind'), targets: [{ kind: 'player', seat: 1 }] } as Action)), 20);
+    expect(s.seats[1]!.life).toBe(20);
+  });
+
+  it('revealed from the opening hand: 26 life at the first upkeep', () => {
+    const s = start({ 0: ['Test Providence'] });
+    expect(s.seats[0]!.life).toBe(26);
+  });
+
+  it('Chancellor of the Dross: the opponent loses 3 and you gain 3', () => {
+    const plain = start({});
+    const s = start({ 0: ['Test Dross'] });
+    expect(s.seats[1]!.life).toBe(plain.seats[1]!.life - 3);
+    expect(s.seats[0]!.life).toBe(plain.seats[0]!.life + 3);
+  });
+});
