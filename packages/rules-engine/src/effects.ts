@@ -2833,6 +2833,46 @@ export function graveyardCastOffer(state: GameState, card: string, seat: SeatInd
   };
 }
 
+/**
+ * "Exile the top card of your library. You may cast that card." (D1919, Chandra, Torch of Defiance's
+ * +1): the card exiled face up, and a cast offered now, during the resolution (CR 608.2g), for its
+ * mana cost; declined, it stays in exile. A land, or a card with no mana cost, cannot be cast, so it
+ * is not offered and counts as not cast: `ifDeclined` is done at once.
+ */
+export function exileTopCastOffer(
+  state: GameState, seat: SeatIndex, source: string, ifDeclined?: { readonly damageEachOpponent: number },
+): GameState {
+  const top = listAt(state, zoneKey(seat, 'library'))[0];
+  const inst = top === undefined ? undefined : state.instances[top];
+  if (inst === undefined) return declinedOffer(state, seat, source, ifDeclined);
+  let next = relocate(state, inst, 'exile', inst.owner, 'bottom');
+  next = withInstance(next, inst.id, { faceDown: false });
+  const def = next.cardDefs[inst.defKey];
+  const cost = def?.manaCost ?? '';
+  if (def === undefined || /\bLand\b/.test(def.typeLine.split(/[—–]/)[0]!) || cost === '') {
+    return declinedOffer(next, seat, source, ifDeclined);
+  }
+  return {
+    ...next,
+    pendingOfferedCast: {
+      seat, card: inst.id, cost, prompt: `You may cast ${def.name} for ${cost}`, stays: true,
+      ...(ifDeclined === undefined ? {} : { ifDeclined }), source,
+    },
+  };
+}
+
+/** An offered cast not taken (D1919): what the card says happens then. */
+export function declinedOffer(
+  state: GameState, seat: SeatIndex, source: string, ifDeclined?: { readonly damageEachOpponent: number },
+): GameState {
+  if (ifDeclined === undefined) return state;
+  let next = state;
+  for (const opponent of opponentsOf(next, seat)) {
+    next = dealDamage(next, { kind: 'player', seat: opponent }, ifDeclined.damageEachOpponent, { controller: seat, source });
+  }
+  return next;
+}
+
 export function reboundOffer(state: GameState, card: string): GameState {
   const inst = state.instances[card];
   if (inst === undefined || inst.zone !== 'exile') return state;

@@ -114476,3 +114476,52 @@ describe('"You may pay {1}. If you do, proliferate" (D1918)', () => {
     expect(s.instances[observer]!.counters['+1/+1']).toBe(1);
   });
 });
+
+describe('"Exile the top card of your library. You may cast that card. If you don\'t, ~ deals 2 damage to each opponent" (D1919)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const TORCH = row('Test Torch', 'Legendary Planeswalker — Chandra', "+1: Exile the top card of your library. You may cast that card. If you don't, Test Torch deals 2 damage to each opponent.", { colors: ['R'], loyalty: '4' });
+  const TONIC = row('Test Tonic', 'Sorcery', 'You gain 3 life.', { colors: ['R'], mana_cost: '{R}', cmc: 1 });
+  const ROWS = [TORCH, TONIC];
+  const deck = customDeck({ id: 'd1919', name: 'Torch', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Mountain', count: 52 }], data: ROWS as never[] });
+  // The Torch out, `top` on top of the library, and `lands` untapped Mountains; then its +1.
+  const plusOne = (top: string, lands: number): GameState => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1919', 1: 'd1919' }, deckSpecs: { d1919: deck.deck },
+      battlefield: { 0: ['Test Torch', ...Array.from({ length: lands }, () => 'Mountain')], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = apply(s, { type: 'card:move', by: 0, card: find(s, 0, 'library', top), toZone: 'library', position: 'top' } as Action);
+    return drain(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Torch'), abilityIndex: 0 } as Action), 40);
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(TORCH as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('cast: the spell is paid for and resolves, and nobody takes damage', () => {
+    let s = plusOne('Test Tonic', 1);
+    const offer = s.pendingOfferedCast;
+    expect(offer?.cost).toBe('{R}');
+    s = apply(s, { type: 'auto:cast', by: 0, card: offer!.card, offered: true } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = passBoth(s);
+    expect([s.seats[0]!.life, s.seats[1]!.life]).toEqual([23, 20]);
+    expect(s.instances[offer!.card]!.zone).toBe('graveyard');
+  });
+
+  it('declined: the card stays in exile and each opponent takes 2', () => {
+    let s = plusOne('Test Tonic', 1);
+    const card = s.pendingOfferedCast!.card;
+    s = drain(apply(s, { type: 'auto:pass', by: 0 } as Action), 40);
+    expect(s.instances[card]!.zone).toBe('exile');
+    expect(s.seats[1]!.life).toBe(18);
+  });
+
+  it('a land on top, or a spell nobody can pay for, is not cast: each opponent takes 2', () => {
+    const land = plusOne('Mountain', 0);
+    expect(land.pendingOfferedCast).toBeNull();
+    expect(land.seats[1]!.life).toBe(18);
+    const broke = plusOne('Test Tonic', 0);
+    expect(broke.pendingOfferedCast).toBeNull();
+    expect(broke.seats[1]!.life).toBe(18);
+  });
+});

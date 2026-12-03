@@ -35,7 +35,7 @@ import {
   chosenCards,
   counterSpell, returnSpellToHand, exileSpell, putSpellIntoLibrary, putOnTopOfLibrary, putIntoLibraryFromTop,
   counterUnlessPaid, createToken, createAttachedToken, earthbend, putAuraOntoBattlefield, putAuraOntoBattlefieldAttached,
-  IMPENDED, REGENERATION, dealDamage, destroy, discardAtRandom, returnAtRandomToHand, draw, sacrifice, drawLater, exileCard, exileTopToPlay, firstCardTarget, stealWhile,
+  IMPENDED, REGENERATION, dealDamage, destroy, discardAtRandom, returnAtRandomToHand, draw, sacrifice, drawLater, exileCard, exileTopToPlay, exileTopCastOffer, firstCardTarget, stealWhile,
   firstPlayerTarget,
   chosenOption, CHOSEN_COLOR, CHOSEN_NAME, CHOSEN_TYPE, shuffleLibrary, ENTERS_COUNTER_OPTION, turnFacts, firstAbilityTarget, dividedAmong, copyAbilityOnStack, copySpellOnStack,
   allowExtraLand, echoSettled, proliferate,
@@ -38877,6 +38877,26 @@ const IMPULSE_PLAY = [
   [/^for as long as (?:it|they|that card|those cards) remains? exiled, you may play (?:that card|it|those cards|them)$/i, 'while-exiled'],
 ] as const;
 
+/**
+ * "Exile the top card of your library. You may cast that card." (D1919): a cast offered now, during
+ * the resolution, for the card's mana cost, which `exileTopCastOffer` makes. With "If you don't, ~
+ * deals N damage to each opponent" after it (Chandra, Torch of Defiance), that damage happens when
+ * the cast is declined, cannot be paid for, or the card is a land. Only those two or three
+ * sentences; "this turn" and the other deadlines are the impulse draw's (D583), whose permission is
+ * "play".
+ */
+function exileTopCastNow(clauses: readonly string[], at: number, name: string): { read: ReadEffect; consumed: number } | null {
+  const plainOf = (i: number): string => plain(clauses[i] ?? '').trim().replace(/\.$/, '');
+  if (!/^exile the top card of your library$/i.test(plainOf(at))) return null;
+  if (!/^you may cast (?:that card|it)$/i.test(plainOf(at + 1))) return null;
+  const otherwise = new RegExp(`^if you don't, (?:${selfRef(name)}|it) deals (\\d+) damage to each opponent$`, 'i').exec(plainOf(at + 2));
+  const ifDeclined = otherwise === null ? undefined : { damageEachOpponent: Number(otherwise[1]) };
+  return {
+    read: { effect: (c) => exileTopCastOffer(c.state, c.controller, c.source, ifDeclined) },
+    consumed: otherwise === null ? 2 : 3,
+  };
+}
+
 function impulseDraw(first: string, second: string | undefined): ReadEffect | null {
   if (second === undefined) return null;
   // Urza's "exile the top card" (D1344) says whose library by the shuffle before it.
@@ -43101,6 +43121,9 @@ function composeEffectsAsPrinted(
       at++;
       continue;
     }
+    // "Exile the top card of your library. You may cast that card. [If you don't, …]" (D1919).
+    const castNow = exileTopCastNow(rest, at, name);
+    if (castNow !== null) { parts.push(castNow.read); at += castNow.consumed - 1; continue; }
     // Two sentences that are one effect, wherever in the sequence they sit (D583).
     const impulse = impulseDraw(clause, rest[at + 1]);
     if (impulse !== null) { parts.push(impulse); at++; continue; }

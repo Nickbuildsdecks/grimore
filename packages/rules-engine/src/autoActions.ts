@@ -38,7 +38,7 @@ import {
   poolOf, preparedCopyOf, spendEnergy,
   sacrifice,
   untapPermanent,
-  playFromExileOpen, scheduleDelayed,
+  playFromExileOpen, scheduleDelayed, declinedOffer,
 } from './effects.js';
 import { actionSeed, assertSeatIndex, mulberry32, replaceSeat, seatName } from './internal.js';
 import { costColors, reducedCostText, canPay, parseManaCost, type ManaCost, type ManaType } from './mana.js';
@@ -3151,6 +3151,8 @@ function pass(state: GameState, action: { by: SeatIndex }): Outcome {
     } else {
       next = bottomPile(next, [offer.card, ...(offer.bottom ?? [])]);
     }
+    // And what the card says happens if it is not cast (D1919).
+    next = declinedOffer(next, offer.seat, offer.source, offer.ifDeclined);
     return {
       state: resetPriority(settle(next, state)),
       message: `${seatName(state, action.by)} declines to cast ${name}`,

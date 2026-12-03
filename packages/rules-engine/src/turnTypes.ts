@@ -1963,6 +1963,12 @@ export interface AutomationState {
      * this offer is exiled as it leaves the stack, as a flashback spell is (`StackObject.yardExile`).
      */
     readonly yardExile?: true;
+    /**
+     * What happens if it is not cast (D1919): Chandra, Torch of Defiance's "If you don't, Chandra
+     * deals 2 damage to each opponent". Done as the offer is declined, or taken back because the cost
+     * cannot be paid, from `source`.
+     */
+    readonly ifDeclined?: { readonly damageEachOpponent: number };
     /** The spell or permanent whose keyword did this, for the table to point at. */
     readonly source: string;
   } | null;

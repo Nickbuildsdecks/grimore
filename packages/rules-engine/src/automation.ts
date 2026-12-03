@@ -47,7 +47,7 @@ import {
   draw,
   canPayLife, lifeLocked, drawLater, energyOf, opponentsOf, exileCard, loseLife, mill, manifestCard, moveToGraveyard, moveToHand, sacrifice, spendEnergy,
   suspendedCast,
-  madnessOffer, miracleOffer,
+  madnessOffer, miracleOffer, declinedOffer,
   bounceToHand, gainControl, controlTermsHold, loseTheGame, modsFrom, poolOf, pump, removeEffectsFrom, scheduleDelayed, copySpellOnStack, setPool, spellLeavesStack,
   spendRegeneration, spendUmbraArmor, untapAll, phaseIn, phaseOut, emblemsOf, putOnTopOfLibrary, shuffleLibrary,
   type EffectContext, type EffectFn, type PumpOptions, damageSourceRef, damagedThisTurn,
@@ -6175,7 +6175,8 @@ function settleOffer(state: GameState): GameState {
     const card = next.instances[offer.card];
     if (card !== undefined) next = relocate(next, card, 'graveyard', card.owner, 'bottom');
   }
-  return next;
+  // Not cast, so what the card says then (D1919).
+  return declinedOffer(next, offer.seat, offer.source, offer.ifDeclined);
 }
 
 function settlePayment(state: GameState): GameState {
