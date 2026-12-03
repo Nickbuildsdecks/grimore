@@ -114301,3 +114301,56 @@ describe('"Whenever one or more creatures you control with flying / non-Human cr
     expect([gained('Test Opulent', 'Test Rogue'), gained('Test Opulent', 'Test Squire')]).toEqual([7, 0]);
   });
 });
+
+describe('"Whenever a player taps a land for mana, ~ deals 1 damage to that player" (D1915)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const BARBS = row('Test Barbs', 'Enchantment', 'Whenever a player taps a land for mana, Test Barbs deals 1 damage to that player.', { colors: ['R'] });
+  const EARTH = row('Test Earth', 'Enchantment', 'Whenever a player taps a nonbasic land for mana, Test Earth deals 1 damage to that player.', { colors: ['R'] });
+  const FIRECAT = row('Test Firecat', 'Enchantment', 'Whenever an opponent taps a land for mana, you gain 2 life.', { colors: ['R'] });
+  const RELIC = row('Test Relic', 'Enchantment', 'Whenever a player taps a permanent for mana, Test Relic deals 1 damage to that player.', { colors: ['R'] });
+  const WASTE = row('Test Waste', 'Land', '{T}: Add {C}.');
+  const IDEA = row('Test Idea', 'Sorcery', 'Draw a card.', { colors: ['R'], mana_cost: '{R}', cmc: 1 });
+  const PUP = row('Test Pup', 'Creature — Dog', '', { colors: ['G'], power: '1', toughness: '1' });
+  const ROWS = [BARBS, EARTH, FIRECAT, RELIC, WASTE, IDEA, PUP];
+  const deck = customDeck({ id: 'd1915', name: 'Barbs', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Mountain', count: 46 }], data: ROWS as never[] });
+  const table = (mine: string[], hand: string[] = []) => advanceTo(arena({
+    decks: { 0: 'd1915', 1: 'd1915' }, deckSpecs: { d1915: deck.deck }, hands: { 0: hand },
+    battlefield: { 0: mine, 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const tap = (s: GameState, name: string) => drain(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', name), abilityIndex: 0 } as Action), 40);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [BARBS, EARTH, FIRECAT, RELIC]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a Mountain tapped by hand costs its controller 1; one tapped to pay for a spell does too', () => {
+    const s = table(['Test Barbs', 'Mountain', 'Mountain'], ['Test Idea']);
+    const tapped = tap(s, 'Mountain');
+    expect(tapped.seats[0]!.life).toBe(19);
+    const cast = drain(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Idea') } as Action), 40);
+    expect(cast.seats[0]!.life).toBe(19);
+  });
+
+  it('a creature tapped to attack is no tap for mana', () => {
+    let s = advanceTo(table(['Test Relic', 'Test Pup']), 'declare-attackers');
+    s = drain(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: find(s, 0, 'battlefield', 'Test Pup'), defender: 1 }] } as Action), 40);
+    expect(s.seats[0]!.life).toBe(20);
+  });
+
+  it('"a nonbasic land": the Waste costs 1, a Mountain nothing', () => {
+    const s = table(['Test Earth', 'Mountain', 'Test Waste']);
+    expect([tap(s, 'Mountain').seats[0]!.life, tap(s, 'Test Waste').seats[0]!.life]).toEqual([20, 19]);
+  });
+
+  it('"an opponent taps": its own controller tapping a land gains nothing', () => {
+    expect(tap(table(['Test Firecat', 'Mountain']), 'Mountain').seats[0]!.life).toBe(20);
+  });
+});
+
+describe('a mana-tap trigger that adds mana is not read onto the stack (D1915)', () => {
+  it('"Whenever you tap a land for mana, add {G}" refuses rather than reading as a stack trigger', () => {
+    const row = { name: 'Test Dirtbag', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: 'Whenever you tap a land for mana, add {G}.' };
+    expect(compileCard(row as never)).not.toMatchObject({ ok: true, unread: [] });
+  });
+});

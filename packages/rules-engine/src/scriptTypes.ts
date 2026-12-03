@@ -271,6 +271,12 @@ export interface BoardSubjectFilter {
   readonly withCounter?: string;
   readonly withoutDying?: true;
   readonly notAttacking?: true;
+  /**
+   * "Whenever a player taps a land **for mana**" (D1915, Manabarbs): a tap that paid for mana, by a
+   * mana ability pressed or by the payment's auto-tapper. And "a **nonbasic** land" (Burning Earth).
+   */
+  readonly forMana?: true;
+  readonly nonbasic?: true;
   // What `raise` writes on the event when the board watches it (D1121), never on a trigger.
   readonly subjectSeat?: SeatIndex;
   readonly subjectTypes?: readonly string[];
@@ -279,6 +285,9 @@ export interface BoardSubjectFilter {
   readonly subjectCounters?: Readonly<Record<string, number>>;
   readonly died?: boolean;
   readonly declaredAttacking?: boolean;
+  /** Set by the engine (D1915): the tap was for mana, and the subject's supertypes. */
+  readonly tappedForMana?: boolean;
+  readonly subjectSupertypes?: readonly string[];
 }
 
 export type TriggerEvent =

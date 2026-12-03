@@ -1757,6 +1757,12 @@ export interface AutomationState {
   readonly nonlandLeftThisTurn?: number;
   readonly lifeGainedThisTurn?: Readonly<Record<string, number>>;
   /**
+   * Permanents tapped for mana since the last check for taps (D1915): a mana ability with {T}
+   * pressed, or a source the payment tapped. `settle` marks their tap as one for mana, for
+   * "whenever a player taps a land for mana", and empties the list.
+   */
+  readonly tappedForMana?: readonly string[];
+  /**
    * Tokens each seat created this turn (D1084): "Activate only if you created a token this turn"
    * (Idol of Oblivion). Optional and cleared with the rest of the turn's facts.
    */

@@ -22054,6 +22054,19 @@ function blockTrigger(matched: RegExpExecArray): readonly TriggerDef['on'][] | n
  * the plural: "Dragons", "Faeries", "Elves" (-ves is -f; otherwise the s goes, and a word that is not
  * then a creature type is refused, as `countOfThing`'s plural is).
  */
+/**
+ * "That player" and "that land" on a tap for mana (D1915): the player is the tapped permanent's
+ * controller, read as "that land's controller", which the clause reader reads on a tap; the land is
+ * the event's own permanent, read as "it" ("destroy that land", Vorinclex's "that land doesn't
+ * untap"). Only where every event is a tap for mana.
+ */
+function tapForManaClause(clause: string, on: readonly TriggerDef['on'][]): string {
+  if (on.length === 0 || !on.every((event) => event.kind === 'becomes-tapped' && (event as BoardSubjectFilter).forMana === true)) return clause;
+  return clause
+    .replace(/\b(?:that|the) player\b(?!['\u2019]s)/g, "that land's controller")
+    .replace(/\bthat (?:land|artifact|permanent)\b(?!['\u2019]s)/g, 'it');
+}
+
 function batchedHitTrigger(matched: RegExpExecArray): readonly TriggerDef['on'][] | null {
   const what = (matched.groups?.what ?? '').trim();
   /*
@@ -24635,6 +24648,31 @@ const TRIGGER_SHAPES: readonly ({
   {
     prologue: () => /^Whenever another creature you control attacks, (?<clause>.+)$/i,
     on: [{ kind: 'attacks', who: 'another', of: 'you' }],
+  },
+  /*
+    "Whenever a player taps a land for mana" (D1915): Manabarbs, Tember City; "… a nonbasic land"
+    (Burning Earth), "… an Island" (Scald); "whenever an opponent taps a land for mana" (Vorinclex,
+    Voice of Hunger), "… a Mountain" (Sanctimony); "whenever you tap a land for mana" (Savage
+    Firecat). A tap that paid for mana, by whoever's land it was (`forMana`). The effect's "that
+    player" is the land's controller: see `tapForManaClause`. Not "if it's not that player's turn"
+    (Price of Glory), which is a condition this row does not read.
+  */
+  {
+    prologue: () => /^Whenever (?<who>a player|an opponent|you) taps? an? (?<kind>land|nonbasic land|Plains|Island|Swamp|Mountain|Forest|artifact|permanent) for mana, (?<clause>.+)$/,
+    from: (matched) => {
+      const g = matched.groups ?? {};
+      const kind = g.kind!;
+      // Not one that adds mana (Groundchuck & Dirtbag's "add {G}"): a triggered mana ability, which
+      // resolves at once and never uses the stack (CR 605.1b, 605.3b). Those are D1088's `tapManaExtra`.
+      if (/\badds?\b/i.test(g.clause ?? '')) return null;
+      return [{
+        kind: 'becomes-tapped' as const, who: 'any' as const, forMana: true as const,
+        ...(g.who === 'an opponent' ? { of: 'opponent' as const } : g.who === 'you' ? { of: 'you' as const } : {}),
+        ...(/^[A-Z]/.test(kind) ? { what: 'land' as const, ofSubtypes: [kind] }
+          : kind === 'nonbasic land' ? { what: 'land' as const, nonbasic: true as const }
+          : { what: kind as 'land' | 'artifact' | 'permanent' }),
+      }];
+    },
   },
   // "When ~ becomes monstrous" (D992): the `MONSTROUS` marker put on it, as counters put on it are.
   {
@@ -29133,7 +29171,7 @@ function triggerFromLine(line: string, name: string): Partial<CardScript> | null
       controller …" (Poisonbelly Ogre). The event's creature's controller, which the clause reader
       reads as "that creature's controller"; on the same events as "that creature" above.
     */
-    const asRead = aboutAnother ? swapped.replace(/^its controller\b/i, "that creature's controller") : swapped;
+    const asRead = aboutAnother ? tapForManaClause(swapped.replace(/^its controller\b/i, "that creature's controller"), on) : swapped;
     const read = reader(asRead) ?? optionalEffect(asRead, reader, true, name) ?? punisherEffect(asRead, reader, on, name);
     if (read === null) return null;
     /*

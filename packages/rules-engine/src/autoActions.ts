@@ -2992,6 +2992,8 @@ function activate(
     }
     // A Wild Growth on it, a Crypt Ghast beside it (D1088): read before the tap, as the mana is.
     if (ability.cost.tap) for (const type of tapManaExtras(state, inst.id)) next = addToPool(next, action.by, type, 1);
+    // Tapped for mana (D1915), for Manabarbs.
+    if (ability.cost.tap) next = { ...next, tappedForMana: [...(next.tappedForMana ?? []), inst.id] };
     /*
       A Fertile Ground (D1515): one mana of any colour. A tap pressed by hand names only its own
       row, so the colour is the one it made when that is a colour, else the colour the hand's costs

@@ -1580,6 +1580,9 @@ function boardSubjectMatches(
     : (event.subjectCounters?.[want.withCounter] ?? 0) < 1)) return false;
   if (want.withoutDying === true && event.died !== false) return false;
   if (want.notAttacking === true && event.declaredAttacking !== false) return false;
+  // D1915: a tap for mana, and a nonbasic one.
+  if (want.forMana === true && event.tappedForMana !== true) return false;
+  if (want.nonbasic === true && (event.subjectSupertypes ?? []).some((s) => s.toLowerCase() === 'basic')) return false;
   if (want.of === undefined) return true;
   if (event.subjectSeat === undefined) return false;
   return want.of === 'you' ? event.subjectSeat === sourceSeat : event.subjectSeat !== sourceSeat;
@@ -3494,6 +3497,8 @@ function raise(
         subjectSubtypes: ch.typeLine.subtypes,
         subjectIsToken: inst.isToken === true,
         ...(Object.keys(inst.counters).length === 0 ? {} : { subjectCounters: inst.counters }),
+        // For "a nonbasic land" (D1915).
+        subjectSupertypes: ch.typeLine.supertypes,
       };
     }
   }
@@ -5978,9 +5983,12 @@ function settle(state: GameState, before: GameState): GameState {
         && !before.combat.attacks.some((a) => a.attacker === id);
       next = raise(next, {
         kind: 'becomes-tapped', declaredAttacking, ...(hosted.length === 0 ? {} : { attachments: hosted }),
+        // For mana (D1915): a mana ability's tap or the auto-tapper's.
+        ...((next.tappedForMana ?? []).includes(id) ? { tappedForMana: true } : {}),
       }, now.zoneSeat, id);
     }
   }
+  if (next.tappedForMana !== undefined) next = { ...next, tappedForMana: undefined };
   for (const seat of next.seats) {
     const was = before.seats[seat.index];
     if (was === undefined || seat.eliminated) continue;
@@ -6240,6 +6248,8 @@ function tapSources(state: GameState, seat: SeatIndex, picks: readonly ManaPick[
       — a token put into a graveyard ceases to exist there, and that is one rule in one place.
     */
     next = withInstance(next, pick.key, { tapped: true });
+    // Tapped for mana (D1915), for Manabarbs.
+    next = { ...next, tappedForMana: [...(next.tappedForMana ?? []), pick.key] };
     if (pick.sacrifices === true) next = sacrifice(next, [pick.key]);
     if (pick.life !== undefined) next = loseLife(next, seat, pick.life);
     // What the solver decided this one made — for a dual, the single colour it was tapped for.
