@@ -37015,7 +37015,7 @@ function readEffectCore(
     may" the question is asked only when the top card is of that kind, and the move happens only on
     a yes; otherwise the card stays where it is.
   */
-  const topIf = /^(look at|reveal) the top card of your library and if it's (an? .+? card(?: of the chosen type)?), (you may )?(?:reveal it and )?put (?:it|that card) (into your hand|onto the battlefield)( tapped)?(?:\u0015(you may )?put it (into your hand|on the bottom of your library|into your graveyard))?(?:\u0017(draw a card|put (?:it|that card) into your hand))?$/i.exec(clause.trim());
+  const topIf = /^(look at|reveal) the top card of your library and if it's (an? .+? card(?: of the chosen type)?), (you may )?(?:reveal it and )?put (?:it|that card) (into your hand|onto the battlefield)( tapped)?(?:\u0015(you may )?put it (into your hand|on the bottom of your library|into your graveyard))?(?:\u0017(draw a card|put (?:it|that card) (?:into your hand|into your graveyard|on the bottom of your library)))?$/i.exec(clause.trim());
   if (topIf !== null) {
     // "… a creature card of the chosen type" (D784): Herald's Horn. The type the source chose.
     const ofChosen = / of the chosen type$/i.test(topIf[2]!);
@@ -37094,7 +37094,11 @@ function readEffectCore(
           if (elseDo === undefined) return c.state;
           if (elseDo === 'draw a card') return draw(c.state, c.controller, 1);
           const top = topOf(c.state, c.controller);
-          return top === undefined ? c.state : moveToHand(c.state, [top]);
+          if (top === undefined) return c.state;
+          // D1912: "Otherwise, put it into your graveyard" / "… on the bottom of your library".
+          if (/into your graveyard$/.test(elseDo)) return moveToGraveyard(c.state, [top]);
+          if (/on the bottom of your library$/.test(elseDo)) return putOnBottomOfLibrary(c.state, top);
+          return moveToHand(c.state, [top]);
         },
       };
     }
@@ -38401,7 +38405,8 @@ function clausesOf(line: string): readonly string[] {
     // And where it goes otherwise (D1073): "If you don't put the card onto the battlefield, put it into your hand."
     .replace(/(and if it's an? [^,.]+? card, [^.]+)\.\s+If you don't put (?:the card|it) (?:into your hand|onto the battlefield), ((?:you may )?put it (?:into your hand|on the bottom of your library|into your graveyard))/gi, '$1\u0015$2')
     // And "Otherwise, draw a card." after it (D1256, Thrasios): what happens when the top card is not that kind.
-    .replace(/(and if it's an? [^,.]+? card, [^.]+)\.\s+Otherwise, (draw a card|put (?:it|that card) into your hand)/gi, '$1\u0017$2')
+    // And "into your graveyard" / "on the bottom of your library" (D1912, Call of the Wild, Neurok Familiar).
+    .replace(/(and if it's an? [^,.]+? card, [^.]+)\.\s+Otherwise, (draw a card|put (?:it|that card) (?:into your hand|into your graveyard|on the bottom of your library))/gi, '$1\u0017$2')
     // And mana kept until end of turn (D1034): the second sentence is about what the first added.
     .replace(/(add [^.;]+)\.\s+Until end of turn, you don't lose this mana as steps and phases end/gi, '$1 and keep it until end of turn')
     // And until end of combat (D1138): Avatar Roku.

@@ -114167,3 +114167,36 @@ describe('"Whenever another creature you control attacks, it gets +0/+1 until en
     expect(attacked('Test Bearers')).toBe(2);
   });
 });
+
+describe('"Reveal the top card of your library. If it\'s a creature card, put it onto the battlefield. Otherwise, put it into your graveyard." (D1912)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const CALL = R('Test Call', 'Sorcery', "Reveal the top card of your library. If it's a creature card, put it onto the battlefield. Otherwise, put it into your graveyard.");
+  const BOTTOM = R('Test Bottom', 'Sorcery', "Reveal the top card of your library. If it's a creature card, put it into your hand. Otherwise, put it on the bottom of your library.");
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [CALL, BOTTOM, BEAR];
+  const deck = customDeck({ id: 'd1912', name: 'Reveal', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 51 }], data: ROWS as never[] });
+  const cast = (spell: string, top: string) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1912', 1: 'd1912' }, deckSpecs: { d1912: deck.deck }, hands: { 0: [spell] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const id = find(s, 0, 'library', top);
+    s = apply(s, { type: 'card:move', by: 0, card: id, toZone: 'library', position: 'top' } as Action);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [] } as Action)), 20);
+    return { s, id };
+  };
+
+  it('reads both whole', () => {
+    for (const r of [CALL, BOTTOM]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a creature on top goes onto the battlefield; a land goes to the graveyard', () => {
+    const bear = cast('Test Call', 'Test Bear');
+    expect(bear.s.instances[bear.id]!.zone).toBe('battlefield');
+    const land = cast('Test Call', 'Forest');
+    expect(land.s.instances[land.id]!.zone).toBe('graveyard');
+  });
+
+  it('"Otherwise, put it on the bottom of your library": a land goes to the bottom', () => {
+    const { s, id } = cast('Test Bottom', 'Forest');
+    const library = listAt(s, zoneKey(0, 'library'));
+    expect(library[library.length - 1]).toBe(id);
+  });
+});

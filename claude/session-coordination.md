@@ -559,3 +559,4 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1909 (this session): handCardTypeTest falls back to kindAlternatives (each alternative a known type, "double-faced", or a printed subtype with legendary/creature). Files: rules-engine scripts.ts, scripts.test.ts.
 - D1910 (this session): "its controller" at the head of a trigger's effect read as the event creature's controller; board subjects "a Goblin creature you control" and "an outlaw you control". Files: rules-engine scripts.ts, scripts.test.ts.
 - D1911 (this session): "Whenever another creature you control attacks" (attacks, who another). Files: rules-engine scripts.ts, scripts.test.ts.
+- D1912 (this session): reveal-top "Otherwise, put it into your graveyard / on the bottom of your library" (D1036/D1256 topIf). Files: rules-engine scripts.ts, scripts.test.ts.
