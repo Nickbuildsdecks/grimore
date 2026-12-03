@@ -68415,3 +68415,27 @@ Compared before and after on the 77 cards that print "activate(s) an / a loyalty
 Keep Disciples; Runic Armasaur; Sarkhan's Whelp; Wizened Mentor), none lost.
 
 Coverage: 20,406 of 31,902 cards (+8 over D1916's 20,398), 44,834 of 59,874 lines (+11).
+
+## D1918 — "You may pay {2}. If you do, proliferate"
+
+Proliferate's question (D526) could not be held behind a "you may": the counters question was
+declared with no `askOnlyIfChosen`, on the reasoning that a counter question is part of one effect
+and not a step a player declines. Behind "you may pay {2}. If you do, proliferate" (Tainted
+Observer), "you may tap it. If you do, proliferate" (Gitaxian Anatomist), "you may sacrifice it. If
+you do, proliferate" (Cacophony Scamp) it is exactly such a step, so the whole line was refused.
+- **The counters question now takes the same gate a search does** (D450): asked only if the payment
+  was made or the "may" taken; otherwise it is skipped with an empty answer, so nothing is asked.
+
+**Tests.** 3 engine tests:
+- Both forms read whole.
+- Paid: the proliferate question is asked, and the chosen permanent's +1/+1 counter grows to 2.
+- Declined: nothing more is asked, and the counter stays at 1.
+
+**Faults injected by hand,** caught and restored:
+- the counters question not allowed behind the gate (3 tests);
+- the counters question not held back, so it is asked after a decline too (1 test).
+
+Compared before and after on the 104 cards that print "proliferate": 4 gained (Cacophony Scamp;
+Gitaxian Anatomist; Tainted Observer; Venomous Brutalizer), none lost.
+
+Coverage: 20,410 of 31,902 cards (+4 over D1917's 20,406), 44,838 of 59,874 lines (+4).
