@@ -113735,3 +113735,45 @@ describe('"Whenever a white / legendary / artifact / historic creature you contr
     expect(gained(['Test Argive', 'Test Bear'], 'Test Bear')).toBe(0);
   });
 });
+
+describe('Unmoored Ego: "… for up to four cards with that name and exile them. That player shuffles, then draws a card for each card exiled from their hand this way." (D1900)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const EGO = R('Test Ego', 'Sorcery', "Choose a card name. Search target opponent's graveyard, hand, and library for up to four cards with that name and exile them. That player shuffles, then draws a card for each card exiled from their hand this way.");
+  const VENDETTA = R('Test Vendetta', 'Instant', "Choose a card name. Search target opponent's graveyard, hand, and library for up to four cards with that name and exile them. Then that player shuffles.");
+  const BOLT = R('Test Bolt', 'Instant', 'Test Bolt deals 3 damage to any target.', { colors: ['R'] });
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2', colors: ['G'] });
+  const ROWS = [EGO, VENDETTA, BOLT, BEAR];
+  const cast = (spell: string, bolts: number) => {
+    const deck = customDeck({ id: `d1900-${bolts}`, name: 'Ego', entries: [{ name: 'Test Ego', count: 1 }, { name: 'Test Vendetta', count: 1 }, { name: 'Test Bolt', count: bolts }, { name: 'Test Bear', count: 4 }, { name: 'Swamp', count: 50 }], data: ROWS as never[] });
+    let s = advanceTo(arena({
+      decks: { 0: deck.deck.id, 1: deck.deck.id }, deckSpecs: { [deck.deck.id]: deck.deck },
+      hands: { 0: [spell], 1: ['Test Bolt', 'Test Bear'] }, graveyard: { 1: ['Test Bolt'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'player', seat: 1 }] } as Action);
+    for (let i = 0; i < 8; i++) {
+      if (s.pendingDecision !== null) { s = drain(apply(s, { type: 'auto:decide', by: s.pendingDecision.seat, option: 'Test Bolt' } as Action), 20); continue; }
+      if (s.stackOrder.length === 0) break;
+      s = drain(passBoth(s), 20);
+    }
+    return s;
+  };
+  const count = (s: GameState, zone: 'hand' | 'graveyard' | 'library' | 'exile') => namesIn(s, 1, zone).filter((n) => n === 'Test Bolt').length;
+
+  it('reads both whole', () => {
+    for (const r of [EGO, VENDETTA]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('four Bolts: all four exiled, and the opponent draws one for the one taken from the hand', () => {
+    const before = cast('Test Vendetta', 4);
+    const s = cast('Test Ego', 4);
+    expect(count(s, 'exile')).toBe(4);
+    expect([count(s, 'hand'), count(s, 'graveyard'), count(s, 'library')]).toEqual([0, 0, 0]);
+    expect(namesIn(s, 1, 'hand')).toHaveLength(namesIn(before, 1, 'hand').length + 1);
+  });
+
+  it('five Bolts: four exiled, the hand and the library first, and the one in the graveyard stays', () => {
+    const s = cast('Test Vendetta', 5);
+    expect(count(s, 'exile')).toBe(4);
+    expect([count(s, 'hand'), count(s, 'graveyard'), count(s, 'library')]).toEqual([0, 1, 0]);
+  });
+});

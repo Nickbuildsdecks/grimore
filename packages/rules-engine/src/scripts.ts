@@ -41600,15 +41600,25 @@ function chosenNameDiscard(clauses: readonly string[]): ReadEffect | null {
   };
 }
 
-/** Exiles every card named `named` in a player's graveyard, hand and library, then shuffles that library (D1888). */
-function extractNamed(state: GameState, seat: SeatIndex, named: string): GameState {
+/**
+ * Exiles every card named `named` in a player's graveyard, hand and library, then shuffles that
+ * library (D1888). With a `limit` (D1900, "up to four cards"), the hand first, then the library, then
+ * the graveyard; and the count taken from the hand, for Unmoored Ego's draw.
+ */
+function extractNamed(state: GameState, seat: SeatIndex, named: string, limit = Infinity): { readonly state: GameState; readonly fromHand: number } {
   let next = state;
-  for (const zone of ['graveyard', 'hand', 'library'] as const) {
+  let taken = 0;
+  let fromHand = 0;
+  for (const zone of ['hand', 'library', 'graveyard'] as const) {
     for (const id of listAt(next, zoneKey(seat, zone))) {
-      if (next.cardDefs[next.instances[id]?.defKey ?? '']?.name === named) next = exileCard(next, id);
+      if (taken >= limit) break;
+      if (next.cardDefs[next.instances[id]?.defKey ?? '']?.name !== named) continue;
+      next = exileCard(next, id);
+      taken += 1;
+      if (zone === 'hand') fromHand += 1;
     }
   }
-  return shuffleLibrary(next, seat);
+  return { state: shuffleLibrary(next, seat), fromHand };
 }
 
 /**
@@ -41618,19 +41628,29 @@ function extractNamed(state: GameState, seat: SeatIndex, named: string): GameSta
  * and no player gains by leaving one). The name is asked as the spell resolves, as Cabal Therapy's
  * is (D1872, `cardNameDecision`).
  */
+/*
+  And "up to four cards" (D1900): Ancient Vendetta, Unmoored Ego ("That player shuffles, then draws a
+  card for each card exiled from their hand this way"). A deck holds four of a name at most, bar basic
+  lands and the cards that say otherwise, so it is all of them in nearly every game; past four, the
+  hand is taken first, then the library, then the graveyard, and the caster is not asked which.
+*/
 function extractionByName(clauses: readonly string[]): ReadEffect | null {
   const text = clauses.map((c) => c.trim().replace(/\.$/, '')).join('. ').replace(/\s+/g, ' ');
-  const m = /^choose an? (nonland )?card name\. search target (player|opponent)['’]s graveyard, hand, and library for (?:all|any number of) cards with (?:that|the chosen) name and exile them\.(?: then)? that player shuffles$/i.exec(text);
+  const m = /^choose an? (nonland )?card name\. search target (player|opponent)['’]s graveyard, hand, and library for (all|any number of|up to four) cards with (?:that|the chosen) name and exile them\.(?: then)? that player shuffles(?:((?:[.,]? then|\.)) draws a card for each card exiled from their hand this way)?$/i.exec(text);
   if (m === null) return null;
   const spec = targetSpecFrom(`target ${m[2]!.toLowerCase()}`, false);
   if (spec === null) return null;
+  const limit = /^up to four$/i.test(m[3]!) ? 4 : Infinity;
+  const draws = m[4] !== undefined;
   return {
     targets: [spec],
     decisions: [cardNameDecision(m[1] !== undefined, 'spells')],
     effect: (c) => {
       const named = chosenOption(c);
       const seat = firstPlayerTarget(c);
-      return named === null || seat === null ? c.state : extractNamed(c.state, seat, named);
+      if (named === null || seat === null) return c.state;
+      const out = extractNamed(c.state, seat, named, limit);
+      return draws && out.fromHand > 0 ? draw(out.state, seat, out.fromHand) : out.state;
     },
   };
 }
