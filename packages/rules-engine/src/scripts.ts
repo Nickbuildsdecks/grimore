@@ -13475,6 +13475,23 @@ function whereXCount(phrase: string, name: string): ((c: EffectContext) => numbe
   if (/^the number of opponents (?:that were|who were) dealt combat damage this turn$/i.test(text)) {
     return (c) => opponentsOf(c.state, c.controller).filter((seat) => c.state.combatDamagedThisTurn?.[String(seat)] === true).length;
   }
+  /*
+    "N minus the number of cards in their hand" (D1867, Rackling, Storm World, Wheel of Torture) and
+    "the number of cards in their hand minus N" (Iron Maiden, Viseling): a count less a number, or a
+    number less a count, never below zero (a negative amount of damage is none, CR 107.1b).
+  */
+  const lessCount = /^(\d+|one|two|three|four|five|six|seven) minus (the number of .+)$/i.exec(text);
+  if (lessCount !== null) {
+    const n = countFrom(lessCount[1]!);
+    const counted = whereXCount(lessCount[2]!, name);
+    if (n !== null && counted !== null) return (c) => Math.max(0, n - counted(c));
+  }
+  const countLess = /^(the number of .+) minus (\d+|one|two|three|four|five|six|seven)$/i.exec(text);
+  if (countLess !== null) {
+    const n = countFrom(countLess[2]!);
+    const counted = whereXCount(countLess[1]!, name);
+    if (n !== null && counted !== null) return (c) => Math.max(0, counted(c) - n);
+  }
   const the = /^the number of (.+)$/i.exec(text);
   return (the === null ? null : countOfThing(the[1]!, name, 'plural')) ?? boardCount(text, name);
 }
@@ -30949,10 +30966,11 @@ function countedDamageFrom(
   const flat = clause.trim().replace(/\.\s*$/, '');
 
   const announced = new RegExp(
-    `^(?:${self}|it) deals X damage to (.+?),\\s*where X is ((?:\\w+ plus |twice )?the number of .+|your devotion to .+|your life total|the greatest number of creatures you control that have a creature type in common|the amount of life you gained this turn|the (?:greatest|highest) (?:power|toughness|mana value) among .+|the total (?:power|toughness) of .+|(?:its|that (?:creature|permanent|card)'s) mana value|(?:its|that creature's) (?:power|toughness)|${SACRIFICED_MEASURE})$`, 'i',
+    `^(?:${self}|it) deals X damage to (.+?),\\s*where X is ((?:\\w+ plus |twice |\\w+ minus )?the number of .+|your devotion to .+|your life total|the greatest number of creatures you control that have a creature type in common|the amount of life you gained this turn|the (?:greatest|highest) (?:power|toughness|mana value) among .+|the total (?:power|toughness) of .+|(?:its|that (?:creature|permanent|card)'s) mana value|(?:its|that creature's) (?:power|toughness)|${SACRIFICED_MEASURE})$`, 'i',
   ).exec(flat);
   if (announced !== null) {
-    const amount = boardCount(announced[2]!, name);
+    // And what only `whereXCount` reads (D1867): "3 minus the number of cards in their hand", "… minus 4".
+    const amount = boardCount(announced[2]!, name) ?? whereXCount(announced[2]!, name);
     return amount === null ? null : { where: announced[1]!, amount };
   }
 
@@ -49136,6 +49154,10 @@ function interveningConditionRows(
   if (/^a creature died this turn$/i.test(text)) {
     return (c) => turnFacts.creaturesDied(c.state) > 0;
   }
+  // Its negation (D1868, Titan Hunter): "if no creatures died this turn".
+  if (/^no creatures died this turn$/i.test(text)) {
+    return (c) => turnFacts.creaturesDied(c.state) === 0;
+  }
   if (/^a permanent (?:you controlled left the battlefield|left the battlefield under your control) this turn$/i.test(text)) {
     return (c) => turnFacts.leftBattlefield(c.state, c.controller) > 0;
   }
@@ -49576,7 +49598,8 @@ function interveningIfFromLine(line: string, name: string): Partial<CardScript> 
     player" is whoever's upkeep it is, the active player, which is what both asks read. Only on those
     prologues: anywhere else "that player" is some other event's player.
   */
-  const theirUpkeep = /^each (?:opponent's|player's) upkeep$/i.test(clause[1]!.replace(/^At the beginning of /i, ''));
+  // And the end step (D1868): Impatience, Razor Pendulum, Titan Hunter. "That player" is the active player there too.
+  const theirUpkeep = /^each (?:opponent's|player's) (?:upkeep|end step)$/i.test(clause[1]!.replace(/^At the beginning of /i, ''));
   const handCount = theirUpkeep
     ? /^that player has (no|one or fewer|two or fewer|three or fewer) cards in hand$/i.exec(clause[2]!.trim())
     : null;
@@ -49588,6 +49611,20 @@ function interveningIfFromLine(line: string, name: string): Partial<CardScript> 
   */
   const handAtLeast = theirUpkeep ? /^that player has (\w+) or more cards in hand$/i.exec(clause[2]!.trim()) : null;
   const leastInHand = handAtLeast === null ? null : countFrom(handAtLeast[1]!);
+  /*
+    "If that player has 5 or less life" (D1868, Razor Pendulum), "… N or more life", and "if that
+    player didn't cast a spell this turn" (Impatience): the active player's life total and spells,
+    read as the trigger is put on the stack and again as it resolves.
+  */
+  const lifeIf = theirUpkeep ? /^that player has (\w+) or (less|fewer|more|greater) life$/i.exec(clause[2]!.trim()) : null;
+  const lifeN = lifeIf === null ? null : countFrom(lifeIf[1]!);
+  const lifeHolds = lifeN === null ? null : (c: EffectContext): boolean => {
+    const life = c.state.seats[c.state.activeSeat]?.life ?? 0;
+    return /less|fewer/i.test(lifeIf![2]!) ? life <= lifeN : life >= lifeN;
+  };
+  const castNothing = theirUpkeep && /^that player didn't cast a spell this turn$/i.test(clause[2]!.trim())
+    ? (c: EffectContext): boolean => (c.state.spellsCastThisTurnBy[String(c.state.activeSeat)] ?? 0) === 0
+    : null;
   const theirBoard = theirUpkeep && handCount === null && handAtLeast === null
     ? (() => {
       const controls = /^that player controls (.+)$/i.exec(clause[2]!.trim());
@@ -49617,7 +49654,7 @@ function interveningIfFromLine(line: string, name: string): Partial<CardScript> 
     ? (c: EffectContext) => (c.state.zones[`${c.state.activeSeat}:hand`] ?? []).length <= most
     : leastInHand !== null
       ? (c: EffectContext) => (c.state.zones[`${c.state.activeSeat}:hand`] ?? []).length >= leastInHand
-      : theirBoard ?? sizeHolds ?? interveningConditionFor(clause[2]!, name);
+      : theirBoard ?? lifeHolds ?? castNothing ?? sizeHolds ?? interveningConditionFor(clause[2]!, name);
   /*
     "Whenever another Zombie you control dies, if it didn't have decayed, …" (D1777, Wilhelt): a
     filter on the death rather than a condition. The keywords it had as it died travel on the event

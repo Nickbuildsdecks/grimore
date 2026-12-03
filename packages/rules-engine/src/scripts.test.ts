@@ -74411,6 +74411,90 @@ describe('Council\'s Judgment: each player votes for a nonland permanent you don
   });
 });
 
+describe('"where X is 3 minus the number of cards in their hand" / "… minus 4" (D1867)', () => {
+  const C = (name: string, text: string) => ({ name, type_line: 'Artifact', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal' });
+  const RACK = C('Test Rack', "At the beginning of each opponent's upkeep, Test Rack deals X damage to that player, where X is 3 minus the number of cards in their hand.");
+  const MAIDEN = C('Test Maiden', "At the beginning of each opponent's upkeep, Test Maiden deals X damage to that player, where X is the number of cards in their hand minus 4.");
+  const ROWS = [RACK, MAIDEN];
+  const deck = customDeck({ id: 'd1867', name: 'Rack', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 54 }], data: ROWS as never[] });
+  // Seat 1's upkeep with seat 0's artifact out and `hand` cards in seat 1's hand: the life seat 1 lost.
+  const theirUpkeep = (card: string, hand: number) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1867', 1: 'd1867' }, deckSpecs: { d1867: deck.deck }, hands: { 0: [], 1: Array(hand).fill('Island') }, battlefield: { 0: [card] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const life = s.seats[1]!.life;
+    s = advanceTo(nextTurn(s), 'draw');
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = passBoth(s);
+    expect(s.activeSeat).toBe(1);
+    return life - s.seats[1]!.life;
+  };
+
+  it('reads both whole', () => {
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('3 minus the hand: 1 card is 2 damage, 3 cards none, 5 cards none rather than a gain', () => {
+    expect(theirUpkeep('Test Rack', 1)).toBe(2);
+    expect(theirUpkeep('Test Rack', 3)).toBe(0);
+    expect(theirUpkeep('Test Rack', 5)).toBe(0);
+  });
+
+  it('the hand minus 4: 6 cards is 2 damage, 3 cards none', () => {
+    expect(theirUpkeep('Test Maiden', 6)).toBe(2);
+    expect(theirUpkeep('Test Maiden', 3)).toBe(0);
+  });
+});
+
+describe('"At the beginning of each player\'s end step, if that player …" (D1868)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', ...extra });
+  const PENDULUM = C('Test Pendulum', 'Artifact', "At the beginning of each player's end step, if that player has 5 or less life, Test Pendulum deals 2 damage to that player.");
+  const IMPATIENCE = C('Test Impatience', 'Enchantment', "At the beginning of each player's end step, if that player didn't cast a spell this turn, Test Impatience deals 2 damage to that player.");
+  // An artifact here rather than Titan Hunter's 7/7 body, so the turn reaches its end step without an attack.
+  const HUNTER = C('Test Hunter', 'Artifact', "At the beginning of each player's end step, if no creatures died this turn, Test Hunter deals 4 damage to that player.");
+  const SPARK = C('Test Spark', 'Sorcery', 'You gain 1 life.');
+  const BOLT = C('Test Bolt', 'Instant', 'Test Bolt deals 3 damage to target creature.');
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [PENDULUM, IMPATIENCE, HUNTER, SPARK, BOLT, BEAR];
+  const deck = customDeck({ id: 'd1868', name: 'End', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 42 }], data: ROWS as never[] });
+  /** Seat 0's own end step with `card` out: the life seat 0 lost. `before` acts in the main phase first. */
+  const endStep = (card: string, before?: (s: GameState) => GameState, life?: number) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1868', 1: 'd1868' }, deckSpecs: { d1868: deck.deck }, hands: { 0: ['Test Spark', 'Test Bolt'] }, battlefield: { 0: [card], 1: ['Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    if (life !== undefined) s = { ...s, seats: s.seats.map((seat) => (seat.index === 0 ? { ...seat, life } : seat)) };
+    if (before !== undefined) s = before(s);
+    const start = s.seats[0]!.life;
+    s = advanceTo(s, 'end');
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    return start - s.seats[0]!.life;
+  };
+  const castSpark = (s0: GameState) => {
+    let s = apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Spark') } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    return { ...s, seats: s.seats.map((seat) => (seat.index === 0 ? { ...seat, life: seat.life - 1 } : seat)) };
+  };
+  const boltBear = (s0: GameState) => {
+    let s = apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Bolt'), targets: [{ kind: 'card', id: find(s0, 1, 'battlefield', 'Test Bear') }] } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    return s;
+  };
+
+  it('reads all three whole', () => {
+    for (const r of [PENDULUM, IMPATIENCE, HUNTER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Razor Pendulum: 2 damage at 5 life, none at 6', () => {
+    expect(endStep('Test Pendulum', undefined, 5)).toBe(2);
+    expect(endStep('Test Pendulum', undefined, 6)).toBe(0);
+  });
+
+  it('Impatience: 2 damage with no spell cast, none after one', () => {
+    expect(endStep('Test Impatience')).toBe(2);
+    expect(endStep('Test Impatience', castSpark)).toBe(0);
+  });
+
+  it('Titan Hunter: 4 damage when nothing died, none after the Bear died', () => {
+    expect(endStep('Test Hunter')).toBe(4);
+    expect(endStep('Test Hunter', boltBear)).toBe(0);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
