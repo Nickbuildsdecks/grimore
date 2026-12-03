@@ -68315,3 +68315,40 @@ opponent": 5 gained (Haliya, Ascendant Cadet; Inspired Skypainter; Keeper of Fab
 Outlaw; Prosperous Thief), none lost.
 
 Coverage: 20,390 of 31,902 cards (+5 over D1913's 20,385), 44,814 of 59,874 lines (+9).
+
+## D1915 — "Whenever a player taps a land for mana, ~ deals 1 damage to that player"
+
+The mana-tap triggers that go on the stack, a known gap since checkpoint d1909: Manabarbs, Scald ("an
+Island"), Burning Earth ("a nonbasic land"), Sanctimony ("an opponent taps a Mountain"), Vorinclex,
+Voice of Hunger ("that land doesn't untap"), Savage Firecat ("whenever you tap a land").
+- **A tap for mana is marked where it happens:** a mana ability with {T} pressed by hand, and every
+  source the payment's auto-tapper taps. `settle` finds the tap the way it finds every tap (D1121)
+  and carries the mark on the event (`tappedForMana`), so a creature tapped to attack, or by an Icy
+  Manipulator, is no tap for mana. "Nonbasic" is asked of the land's supertypes.
+- **"That player" is the land's controller,** read as "that land's controller" (D1069's reading on a
+  tap), and "that land" is the event's own land.
+- **Refused:** a clause that adds mana (Groundchuck & Dirtbag's "add {G}"), a triggered mana ability
+  that never uses the stack (CR 605.1b), which D1088's tap extras read; and Price of Glory's "if it's
+  not that player's turn".
+
+**Tests.** 6 engine tests:
+- All four forms read whole.
+- A Mountain tapped by hand, and one tapped to pay for a spell, each cost their controller 1.
+- A creature tapped to attack is no tap for mana.
+- "A nonbasic land": the nonbasic costs 1, a Mountain nothing.
+- "An opponent taps": its own controller's tap gains nothing.
+- "Whenever you tap a land for mana, add {G}" refuses.
+
+**Faults injected by hand,** caught and restored:
+- the for-mana filter dropped (1 test);
+- the auto-tapper's taps not marked (1 test);
+- a hand tap not marked (2 tests);
+- "nonbasic" ignored (1 test);
+- whose tap it was ignored (1 test);
+- a mana-adding clause not refused (1 test).
+
+Compared before and after on the 1,638 cards that print a tap for mana, "becomes tapped" or "that
+player": 6 gained (Burning Earth; Manabarbs; Sanctimony; Savage Firecat; Scald; Vorinclex, Voice of
+Hunger), none lost.
+
+Coverage: 20,396 of 31,902 cards (+6 over D1914's 20,390), 44,820 of 59,874 lines (+6).
