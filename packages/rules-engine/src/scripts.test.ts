@@ -114090,3 +114090,55 @@ describe('"You may reveal a land or legendary Turtle card from among them", and 
     expect(offered('Test Mount Seeker', ['Test Horse', 'Plains', 'Forest', 'Test Bear', 'Test Turtle'])).toEqual(['Plains', 'Test Horse']);
   });
 });
+
+describe('"Whenever a creature attacks you, its controller loses 1 life", "a Goblin creature you control dies", "an outlaw you control enters" (D1910)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const MIASMA = R('Test Miasma', 'Enchantment', 'Whenever a creature attacks you, its controller loses 1 life.');
+  const FIEND = R('Test Fiend', 'Enchantment', 'Whenever a creature an opponent controls dies, its controller loses 2 life.');
+  const MISCHIEF = R('Test Mischief', 'Enchantment', 'Whenever a Goblin creature you control dies, you gain 1 life.');
+  const CREW = R('Test Crew', 'Enchantment', 'Whenever an outlaw you control enters, you gain 1 life.');
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2', colors: ['G'] });
+  const GOBLIN = R('Test Goblin', 'Creature — Goblin', '', { power: '1', toughness: '1', colors: ['R'] });
+  const ROGUE = R('Test Rogue', 'Creature — Human Rogue', '', { power: '1', toughness: '1' });
+  const SMITE = R('Test Smite', 'Instant', 'Destroy target creature.');
+  const ROWS = [MIASMA, FIEND, MISCHIEF, CREW, BEAR, GOBLIN, ROGUE, SMITE];
+  const deck = customDeck({ id: 'd1910', name: 'Controllers', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Swamp', count: 44 }], data: ROWS as never[] });
+  const table = (opts: { hands?: Record<number, string[]>; battlefield?: Record<number, string[]>; first?: SeatIndex }) => advanceTo(arena({
+    decks: { 0: 'd1910', 1: 'd1910' }, deckSpecs: { d1910: deck.deck }, hands: opts.hands ?? {}, battlefield: opts.battlefield ?? {}, turn: 3, firstSeat: opts.first ?? 0,
+  }), 'precombat-main');
+  const smite = (s: GameState, seat: SeatIndex, victim: string) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Smite'), targets: [{ kind: 'card', id: find(s, seat, 'battlefield', victim) }] } as Action)), 20);
+
+  it('reads all four whole', () => {
+    for (const r of [MIASMA, FIEND, MISCHIEF, CREW]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a creature attacking you costs its controller 1 life', () => {
+    const s = table({ battlefield: { 0: ['Test Miasma'], 1: ['Test Bear'] }, first: 1 });
+    const life = s.seats[1]!.life;
+    const after = drain(passBoth(apply(advanceTo(s, 'declare-attackers'), { type: 'auto:attack', by: 1, attackers: [{ attacker: find(s, 1, 'battlefield', 'Test Bear'), defender: 0 }] } as Action)), 20);
+    expect(after.seats[1]!.life).toBe(life - 1);
+  });
+
+  it('an opponent\'s creature dying costs its controller 2 life; your own does not', () => {
+    const theirs = table({ hands: { 0: ['Test Smite'] }, battlefield: { 0: ['Test Fiend'], 1: ['Test Bear'] } });
+    expect(smite(theirs, 1, 'Test Bear').seats[1]!.life).toBe(theirs.seats[1]!.life - 2);
+    const mine = table({ hands: { 0: ['Test Smite'] }, battlefield: { 0: ['Test Fiend', 'Test Bear'] } });
+    const after = smite(mine, 0, 'Test Bear');
+    expect([after.seats[0]!.life, after.seats[1]!.life]).toEqual([mine.seats[0]!.life, mine.seats[1]!.life]);
+  });
+
+  it('a Goblin creature dying gains the life; a Bear does not', () => {
+    const goblin = table({ hands: { 0: ['Test Smite'] }, battlefield: { 0: ['Test Mischief', 'Test Goblin'] } });
+    expect(smite(goblin, 0, 'Test Goblin').seats[0]!.life).toBe(goblin.seats[0]!.life + 1);
+    const bear = table({ hands: { 0: ['Test Smite'] }, battlefield: { 0: ['Test Mischief', 'Test Bear'] } });
+    expect(smite(bear, 0, 'Test Bear').seats[0]!.life).toBe(bear.seats[0]!.life);
+  });
+
+  it('an outlaw entering gains the life; a Bear does not', () => {
+    for (const [who, gain] of [['Test Rogue', 1], ['Test Bear', 0]] as const) {
+      const s = table({ hands: { 0: [who] }, battlefield: { 0: ['Test Crew'] } });
+      const after = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', who), targets: [] } as Action)), 20);
+      expect(after.seats[0]!.life - s.seats[0]!.life, who).toBe(gain);
+    }
+  });
+});

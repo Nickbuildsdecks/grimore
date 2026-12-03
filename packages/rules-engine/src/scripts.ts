@@ -22287,6 +22287,19 @@ function boardTrigger(matched: RegExpExecArray): readonly BoardEvent[] | null {
     D1122): "another creature or artifact you control dies" (Judge Magister Gabranth), "another
     creature or planeswalker you control dies" (Rising Populace). Anything else in a list refuses.
   */
+  /*
+    "A Goblin creature you control dies" (D1910, Boggart Mischief, Orchard Warden): the tribe, and a
+    creature. And "an outlaw you control" (Rakish Crew): an Assassin, Mercenary, Pirate, Rogue or
+    Warlock, the batch the word names.
+  */
+  const tribeCreature = /^([A-Z][a-z]+) creature$/.exec(printed);
+  if (tribeCreature !== null) {
+    if (!isCreatureType(tribeCreature[1]!)) return null;
+    return [{ kind: dies ? 'dies' : 'etb', who, of: 'you', what: 'creature', ofSubtypes: [tribeCreature[1]!], ...nonToken, ...filter } as BoardEvent];
+  }
+  if (/^outlaw$/i.test(printed)) {
+    return [{ kind: dies ? 'dies' : 'etb', who, of: 'you', what: 'permanent', ofSubtypes: ['Assassin', 'Mercenary', 'Pirate', 'Rogue', 'Warlock'], ...nonToken, ...filter } as BoardEvent];
+  }
   // "Another non-Human creature you control enters" (D1905): a creature not of that type.
   const notOf = /^non-([A-Z][a-z]+) creature$/.exec(printed);
   if (notOf !== null) {
@@ -23325,7 +23338,7 @@ const TRIGGER_SHAPES: readonly ({
       // And "a nonartifact permanent" (D1538), the type it must not have before the noun.
       // And a size (D1850, Sword of the Meek): "a 1/1 creature you control".
       // And two kinds or more (D1893): "another Angel or Cleric", "another creature or artifact".
-      `^When(?:ever)? (?<who>a|an|another) (?<size>\\d+/\\d+ )?(?<what>(?:nontoken )?(?:non(?:artifact|creature|land|enchantment) permanent|non-[A-Z][a-z]+ creature|[a-z'-]+(?:(?:, [a-z'-]+)*,? or [a-z'-]+)?)) you control(?<filter>[^,]*)`
+      `^When(?:ever)? (?<who>a|an|another) (?<size>\\d+/\\d+ )?(?<what>(?:nontoken )?(?:non(?:artifact|creature|land|enchantment) permanent|non-[A-Z][a-z]+ creature|[A-Z][a-z]+ creature|[a-z'-]+(?:(?:, [a-z'-]+)*,? or [a-z'-]+)?)) you control(?<filter>[^,]*)`
       + ` (?<event>${ENTERS}|dies), (?<clause>.+)$`,
       'i',
     ),
@@ -29064,9 +29077,17 @@ function triggerFromLine(line: string, name: string): Partial<CardScript> | null
       creature" is about its own event. Mesmerizing Benthid's Illusions ("Whenever this token blocks
       a creature, that creature doesn't untap …") were made with "it" there, which is the token.
     */
-    const asRead = aboutAnother && thatCreature >= 0
+    const swapped = aboutAnother && thatCreature >= 0
       ? clause.split(/("[^"]*")/).map((part) => (part.startsWith('"') ? part : part.replace(THAT_SUBJECT, 'it'))).join('')
       : clause;
+    /*
+      And "its controller" at the head of the effect (D1910): "Whenever a creature attacks you, its
+      controller loses 1 life" (Hissing Miasma), "Whenever a creature an opponent controls dies, its
+      controller loses 2 life" (Archfiend of the Dross), "Whenever another creature enters, its
+      controller …" (Poisonbelly Ogre). The event's creature's controller, which the clause reader
+      reads as "that creature's controller"; on the same events as "that creature" above.
+    */
+    const asRead = aboutAnother ? swapped.replace(/^its controller\b/i, "that creature's controller") : swapped;
     const read = reader(asRead) ?? optionalEffect(asRead, reader, true, name) ?? punisherEffect(asRead, reader, on, name);
     if (read === null) return null;
     /*
