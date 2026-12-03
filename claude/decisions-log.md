@@ -84964,3 +84964,34 @@ Evershrike's Gift; High Perfect Morcant; Scuzzback Scrounger; Sinister Gnarlbark
 Sting-Slinger; Warren Torchmaster), none lost.
 
 Coverage: 20,271 of 31,902 cards (+8 over D1883's 20,263), 44,672 of 59,874 lines (+13).
+
+## D1885 — "As an additional cost to cast this spell, you may blight 1."
+
+D1884's blight as an optional spell cost.
+- **On the kicker's machinery**, as D1159's "you may collect evidence N" and D1471's bargain are: the
+  declaration becomes a free kicker carrying `kicker.blight`, and "if this spell's additional cost was
+  paid" becomes "if this spell was kicked". It is no kicker to anything that watches kicked spells.
+- **Paid as the spell is cast**: N -1/-1 counters on the caster's sturdiest creature (`blightPlan`,
+  as D1884's cost). With no creature, the blighted cast is not offered and is refused if sent.
+- **"… instead if this spell's additional cost was paid"** (Cinder Strike): the condition is put
+  first, "If this spell was kicked, it deals 4 damage … instead", the order the kicker readers read.
+- Requiting Hex and Cinder Strike read. Burning Curiosity ("exile the top three cards instead") and
+  Pyrrhic Strike ("choose both instead") need kicker readers that do not exist yet; "blight N or pay
+  {N}" and blight X stay unread.
+
+**Tests.** 4 engine tests (a 4/4 Wurm as the target):
+- It reads whole.
+- Blighted: one counter on the caster's Ogre, and 4 damage kills the Wurm.
+- Not blighted: no counter, and 2 damage leaves the Wurm alive.
+- With no creature, the blighted cast is not offered (the plain cast is) and is refused if sent.
+
+**Faults injected by hand,** caught and restored:
+- the blight not paid (1 test);
+- the blighted cast offered with no creature (1 test);
+- the blighted cast allowed with no creature (1 test);
+- the condition inverted (3 tests).
+
+Compared before and after on the 53 cards that print "blight": 2 gained (Cinder Strike; Requiting
+Hex), none lost.
+
+Coverage: 20,273 of 31,902 cards (+2 over D1884's 20,271), 44,676 of 59,874 lines (+4).
