@@ -85050,3 +85050,35 @@ Compared before and after on the 5,727 cards that print "reveals their hand", "c
 "card name" or "spell": 1 gained (Counterbalance), none lost.
 
 Coverage: 20,276 of 31,902 cards (+1 over D1886's 20,275), 44,679 of 59,874 lines (+1).
+
+## D1888 — Cranial Extraction: "Choose a nonland card name. Search target player's graveyard, hand, and library …"
+
+From the blocker ranking's "Choose a card name." group.
+- **"Choose a [nonland] card name. Search target player's / target opponent's graveyard, hand, and
+  library for all cards (any number of cards) with that name and exile them. Then that player
+  shuffles."** Cranial Extraction, Memoricide, Slaughter Games, Stain the Mind. The name is asked as
+  the spell resolves, as Cabal Therapy's is (D1872, `cardNameDecision`, with its limit that only
+  names someone has seen can be chosen). "Any number of" is read as all of them: a search of hidden
+  zones may fail to find, and leaving one behind gains the caster nothing.
+- The same search after a targeted exile or counter (Eradicate, Counterbore, Surgical Extraction and
+  the rest) has read since D1714 (`extirpateGroup`). A second reader for it, written before that was
+  found, was removed before this went in.
+- Not read: "up to four cards" (Ancient Vendetta, The Rise of Sozin's chapter), an artifact or
+  creature card name (Dispossess, Infinite Obliteration), and "a card name other than a basic land
+  card name" with a token or a draw after it (Necromentia, Lost Legacy).
+
+**Tests.** 2 engine tests (the opponent holds a Bolt and a Bear, with a Bolt and a Swamp in the
+graveyard and two Bolts in the library):
+- It reads whole.
+- Naming the Bolt (offered, and the Swamp not) exiles all four Bolts from the hand, the graveyard and
+  the library. The Bear and the Swamp stay.
+
+**Faults injected by hand,** caught and restored:
+- the library not searched (1 test);
+- land names offered (1 test);
+- the name ignored, so every card exiled (1 test).
+
+Compared before and after on the 30 cards that print "graveyard, hand, and library for": 4 gained
+(Cranial Extraction; Memoricide; Slaughter Games; Stain the Mind), none lost.
+
+Coverage: 20,280 of 31,902 cards (+4 over D1887's 20,276), 44,683 of 59,874 lines (+4).
