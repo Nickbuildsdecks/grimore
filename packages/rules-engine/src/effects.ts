@@ -2470,6 +2470,19 @@ export function counterUnlessPaid(ctx: EffectContext, cost: string, name: string
  * What makes them playable is `CardInstance.playFromExile`, which `legalActions` offers and
  * `castSpell` and `playLand` accept; nothing here casts anything.
  */
+/**
+ * Whether a play-from-exile permission's window is open now (D1883). "During your next turn" opens on
+ * a later turn of the seat told and not before; "until your next turn" (and "until the beginning of
+ * your next upkeep", the same window, since no one has priority in an untap step) is open until
+ * that turn begins. Every other kind is open whenever it exists; its end is its expiry.
+ */
+export function playFromExileOpen(state: GameState, may: NonNullable<CardInstance['playFromExile']>): boolean {
+  const theirLaterTurn = state.activeSeat === may.by && state.turn > may.grantedTurn;
+  if (may.through === 'during-your-next-turn') return theirLaterTurn;
+  if (may.through === 'until-your-next-turn') return !theirLaterTurn;
+  return true;
+}
+
 export function exileTopToPlay(
   state: GameState, seat: SeatIndex, count: number,
   through: NonNullable<CardInstance['playFromExile']>['through'],

@@ -38,6 +38,7 @@ import {
   poolOf, preparedCopyOf, spendEnergy,
   sacrifice,
   untapPermanent,
+  playFromExileOpen,
 } from './effects.js';
 import { actionSeed, assertSeatIndex, mulberry32, replaceSeat, seatName } from './internal.js';
 import { costColors, reducedCostText, canPay, parseManaCost, type ManaCost, type ManaType } from './mana.js';
@@ -283,7 +284,7 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     for the printed cost — and every check that reads it is about the zone.
   */
   const fromAdventure = backFromAdventure
-    || (inst.zone === 'exile' && inst.playFromExile?.by === action.by);
+    || (inst.zone === 'exile' && inst.playFromExile?.by === action.by && playFromExileOpen(state, inst.playFromExile));
   /*
     A plotted card (D922): cast "as a sorcery on a later turn without paying its mana cost". The
     permission is the D583 one with no deadline; these are the two things it adds.

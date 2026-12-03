@@ -75100,6 +75100,59 @@ describe('"Choose a color. Add one mana of that color for each …" (D1882)', ()
   });
 });
 
+describe('"During your next turn, you may play that card" and "Until your next turn, …" (D1883)', () => {
+  const S = (name: string, text: string) => ({ name, type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: text });
+  const LATER = S('Test Later', 'Exile the top card of your library. During your next turn, you may play that card.');
+  const NOW = S('Test Now', 'Exile the top card of your library. Until your next turn, you may play that card.');
+  const UPKEEP = S('Test Upkeep', 'Exile the top card of your library. Until the beginning of your next upkeep, you may play that card.');
+  const GIFT = { name: 'Test Gift', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: 'You gain 1 life.' };
+  const ROWS = [LATER, NOW, UPKEEP, GIFT];
+  const deck = customDeck({ id: 'd1883', name: 'Later', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  /** Casts `spell` with a Gift on top of the library; returns the state and the Gift's id. */
+  const cast = (spell: string) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1883', 1: 'd1883' }, deckSpecs: { d1883: deck.deck }, hands: { 0: [spell] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const gift = find(s, 0, 'library', 'Test Gift');
+    s = apply(s, { type: 'card:move', by: 0, card: gift, toZone: 'library', position: 'top' });
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [] } as Action)));
+    return { s, gift };
+  };
+  const offered = (s: GameState, seat: 0 | 1, id: string) => legalActions(s, seat).plays.some((p) => p.card === id);
+  /** On to the next turn's main phase: seat 1's, then seat 0's. */
+  const onward = (s: GameState) => drain(advanceTo(nextTurn(s), 'precombat-main'), 20);
+
+  it('reads all three whole', () => {
+    for (const r of [LATER, NOW, UPKEEP]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('"during your next turn": not this turn, not the opponent\'s, then on the next of yours, and gone after it', () => {
+    let { s, gift } = cast('Test Later');
+    expect(s.instances[gift]!.zone).toBe('exile');
+    expect(offered(s, 0, gift)).toBe(false);
+    s = onward(s);
+    expect(s.activeSeat).toBe(1);
+    expect(offered(apply(s, { type: 'auto:pass', by: 1 } as Action), 0, gift)).toBe(false);
+    s = onward(s);
+    expect(s.activeSeat).toBe(0);
+    expect(offered(s, 0, gift)).toBe(true);
+    s = onward(onward(s));
+    expect(s.instances[gift]!.playFromExile).toBeUndefined();
+  });
+
+  it('"until your next turn": this turn and the opponent\'s, not on the next of yours', () => {
+    for (const spell of ['Test Now', 'Test Upkeep']) {
+      let { s, gift } = cast(spell);
+      expect(offered(s, 0, gift), spell).toBe(true);
+      s = onward(s);
+      // The opponent's turn: seat 1 passes, so seat 0 holds priority and the instant can be cast.
+      expect(s.activeSeat).toBe(1);
+      expect(offered(apply(s, { type: 'auto:pass', by: 1 } as Action), 0, gift), spell).toBe(true);
+      s = onward(s);
+      expect(s.activeSeat).toBe(0);
+      expect(offered(s, 0, gift), spell).toBe(false);
+    }
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

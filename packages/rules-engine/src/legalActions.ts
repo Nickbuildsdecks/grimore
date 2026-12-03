@@ -23,7 +23,7 @@ import { emergeOptions, conspireOptions, casualtyOptions,
 import {
   canBlock, damageOrdersOwed, forcedAttackers, legalAttackers, legalBlockers, legalDefenders,
 } from './combat.js';
-import { BOUND_MANA_KEY, canPayLife, energyOf, evidencePlan, lifeLocked, paymentWords, poolOf, preparedCopyOf } from './effects.js';
+import { BOUND_MANA_KEY, canPayLife, energyOf, evidencePlan, lifeLocked, paymentWords, poolOf, preparedCopyOf, playFromExileOpen } from './effects.js';
 import { spendRestriction } from './spending.js';
 import {
   addMana, canAfford, costValue, maxAffordableX, parseManaCost, reducedByManaCost, reducedCostText,
@@ -53,6 +53,8 @@ const PLAY_FROM_EXILE_UNTIL: Readonly<Record<
   plotted: 'plotted, without paying its mana cost',
   warped: 'warped, on a later turn',
   'while-exiled': 'for as long as it remains exiled',
+  'during-your-next-turn': 'during your next turn',
+  'until-your-next-turn': 'until your next turn',
 };
 
 /** One thing a player could do, with everything the UI needs to offer it. */
@@ -2479,6 +2481,8 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
       .filter((id) => (state.instances[id]?.playFromExile?.through !== 'plotted'
         && state.instances[id]?.playFromExile?.through !== 'warped')
         || state.turn > state.instances[id]!.playFromExile!.grantedTurn)
+      // "During your next turn" and "until your next turn" (D1883): see `playFromExileOpen`.
+      .filter((id) => playFromExileOpen(state, state.instances[id]!.playFromExile!))
       .map((id) => ({ id, fromCommand: false, flashback: false, escape: false, foretold: false, fromAdventure: false, impulse: true, offered: false })),
     /*
       And the sixth: the one card somebody has been told they may cast for nothing (CR 702.85a).

@@ -18632,17 +18632,19 @@ describe('playing a card out of exile: what the reader takes and what it leaves 
   it.each([
     ['a cast, which leaves a land in exile',
       'Exile the top card of your library. You may cast that card this turn.'],
-    // A free play reads since D1344 (Mind's Desire, Urza): `playFromExile.free`.
-    ['a free play with a deadline of its own',
-      'Exile the top card of your library. Until the beginning of your next upkeep, you may play that card without paying its mana cost.'],
+    /*
+      **Two rows retired by D1883**: "a free play with a deadline of its own" and "a deadline at an
+      upkeep" were both "Until the beginning of your next upkeep, you may play that card". D1883
+      reads that window (`until-your-next-turn`, with "until your next turn" and "during your next
+      turn"), and the free play has read since D1344, so both lines read whole now. The D1883 tests
+      in scripts.test.ts play the windows.
+    */
     ['a choice of one among those exiled',
       'Exile the top two cards of your library. Until your next end step, you may play one of those cards.'],
     ['a filtered cast from among them',
       'Exile the top five cards of your library. You may cast red spells from among them this turn.'],
     ['a deadline at the end of a combat',
       'Exile the top card of your library. Until end of combat on your next turn, you may play that card.'],
-    ['a deadline at an upkeep',
-      'Exile the top card of your library. Until the beginning of your next upkeep, you may play that card.'],
     ['a deadline that is another permanent',
       'Exile the top card of your library. You may play that card for as long as you control Probe Impulse.'],
     ['a deadline that is the next use',

@@ -38451,6 +38451,10 @@ const IMPULSE_PLAY = [
   [/^until the end of your next turn, you may play (?:that card|it|those cards|them|cards exiled this way)$/i, 'your-next-turn'],
   [/^you may play (?:that card|it|those cards|them|cards exiled this way) until the end of your next turn$/i, 'your-next-turn'],
   [/^until your next end step, you may play (?:that card|it|those cards|them|cards exiled this way)$/i, 'your-next-end-step'],
+  // "During your next turn" and "until your next turn" / "… the beginning of your next upkeep" (D1883).
+  [/^during your next turn, you may play (?:that card|it|those cards|them|cards exiled this way)$/i, 'during-your-next-turn'],
+  [/^until (?:your next turn|the beginning of your next upkeep), you may play (?:that card|it|those cards|them|cards exiled this way)$/i, 'until-your-next-turn'],
+  [/^you may play (?:that card|it|those cards|them|cards exiled this way) until (?:your next turn|the beginning of your next upkeep)$/i, 'until-your-next-turn'],
   [/^you may play (?:that card|it|those cards|them|cards exiled this way) until your next end step$/i, 'your-next-end-step'],
   // No deadline (D1163): "You may play them" (Runestone Caverns), "… for as long as they remain exiled".
   [/^you may play (?:that card|it|those cards|them|cards exiled this way)(?: for as long as (?:it|they|that card|those cards) remains? exiled)?$/i, 'while-exiled'],

@@ -1473,8 +1473,8 @@ export function endTurnCleanup(state: GameState): GameState {
     */
     const may = inst.playFromExile;
     if (may !== undefined && (may.through === 'this-turn'
-      || (may.through === 'your-next-turn' && state.activeSeat === may.by
-        && state.turn > may.grantedTurn))) {
+      || ((may.through === 'your-next-turn' || may.through === 'during-your-next-turn' || may.through === 'until-your-next-turn')
+        && state.activeSeat === may.by && state.turn > may.grantedTurn))) {
       instances[id] = { ...(instances[id] ?? inst), playFromExile: undefined };
     }
   }

@@ -447,7 +447,9 @@ export interface CardInstance {
     /** `plotted` (D922): no deadline; free, at sorcery speed, on a turn after `grantedTurn`. */
     // `warped` (D931): no deadline; for its printed cost, at its own timing, on a turn after `grantedTurn`.
     // `while-exiled` (D1163): no deadline, "You may play them" (Runestone Caverns); ends when the card leaves exile.
-    readonly through: 'this-turn' | 'your-next-turn' | 'your-next-end-step' | 'plotted' | 'warped' | 'while-exiled';
+    // `during-your-next-turn` (D1883): only on a later turn of `by`'s; `until-your-next-turn`: from now until `by`'s next turn.
+    readonly through: 'this-turn' | 'your-next-turn' | 'your-next-end-step' | 'plotted' | 'warped' | 'while-exiled'
+      | 'during-your-next-turn' | 'until-your-next-turn';
     /** "You may **cast** that card" (D1236): a spell only, never a land drop. */
     readonly castOnly?: true;
     /**
