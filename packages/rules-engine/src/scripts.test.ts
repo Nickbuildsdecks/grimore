@@ -113970,3 +113970,49 @@ describe('Recruit: "Draw a card, then discard a card. If you discarded a nonland
     expect(soldiers).toHaveLength(0);
   });
 });
+
+describe('The Chancellors: "You may reveal this card from your opening hand. If you do, at the beginning of the first upkeep, …" (D1907)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{7}', cmc: 7, colors: ['U'], layout: 'normal', ...extra });
+  const SPIRES = R('Test Spires', 'Creature — Phyrexian Sphinx', 'You may reveal this card from your opening hand. If you do, at the beginning of the first upkeep, each opponent mills seven cards.\nFlying', { power: '5', toughness: '7' });
+  const FORGE = R('Test Forge', 'Creature — Phyrexian Giant', 'You may reveal this card from your opening hand. If you do, at the beginning of the first upkeep, create a 1/1 red Phyrexian Goblin creature token with haste.', { power: '5', toughness: '5', colors: ['R'] });
+  const ROWS = [SPIRES, FORGE];
+  const deck = customDeck({ id: 'd1907', name: 'Chancellors', entries: [{ name: 'Test Spires', count: 4 }, { name: 'Test Forge', count: 4 }, { name: 'Island', count: 52 }], data: ROWS as never[] });
+  const start = (hands: Record<number, string[]>, firstSeat: SeatIndex = 0) => {
+    let s = arena({ decks: { 0: 'd1907', 1: 'd1907' }, deckSpecs: { d1907: deck.deck }, hands, firstSeat });
+    for (let i = 0; i < 10 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    return s;
+  };
+
+  it('reads both whole', () => {
+    for (const r of [SPIRES, FORGE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('in an opening hand, the opponent mills seven at the first upkeep, and the card stays in the hand', () => {
+    const plain = start({});
+    const s = start({ 0: ['Test Spires'] });
+    expect(namesIn(s, 1, 'graveyard')).toHaveLength(namesIn(plain, 1, 'graveyard').length + 7);
+    expect(namesIn(s, 0, 'graveyard')).toHaveLength(namesIn(plain, 0, 'graveyard').length);
+    expect(namesIn(s, 0, 'hand')).toContain('Test Spires');
+  });
+
+  it('"the first upkeep" is the game\'s, whoever\'s it is: the Goblin arrives on the opponent\'s first turn', () => {
+    const s = start({ 0: ['Test Forge'] }, 1);
+    const goblins = listAt(s, zoneKey(0, 'battlefield')).filter((id) => s.instances[id]!.isToken === true);
+    expect(goblins).toHaveLength(1);
+    expect(characteristicsOf(s, s.instances[goblins[0]!]!).keywords.has('haste')).toBe(true);
+  });
+
+  it('on the battlefield it does nothing at an upkeep: the line is about the opening hand only', () => {
+    let s = arena({ decks: { 0: 'd1907', 1: 'd1907' }, deckSpecs: { d1907: deck.deck }, battlefield: { 0: ['Test Forge'] }, firstSeat: 0 });
+    s = nextTurn(nextTurn(s));
+    for (let i = 0; i < 10 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(listAt(s, zoneKey(0, 'battlefield')).filter((id) => s.instances[id]!.isToken === true)).toHaveLength(0);
+  });
+
+  it('it happens once: a second upkeep makes no second Goblin', () => {
+    let s = start({ 0: ['Test Forge'] });
+    s = nextTurn(nextTurn(s));
+    for (let i = 0; i < 10 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(listAt(s, zoneKey(0, 'battlefield')).filter((id) => s.instances[id]!.isToken === true)).toHaveLength(1);
+  });
+});

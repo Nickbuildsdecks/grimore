@@ -2773,6 +2773,13 @@ export interface TriggerDef {
   readonly on: TriggerEvent;
   readonly description: string;
   /**
+   * Revealed from the opening hand (D1907): "You may reveal this card from your opening hand. If you
+   * do, at the beginning of the first upkeep, …" (the Chancellors, Providence, Sphinx of Foresight).
+   * Always `delayed`: the game's start schedules it, once, for the first upkeep of the game or for
+   * its owner's first, and it fires with the card still in the hand.
+   */
+  readonly openingReveal?: 'first-upkeep' | 'your-first-upkeep';
+  /**
    * This ability is **scheduled** rather than watched for: a delayed trigger (CR 603.7).
    *
    * `on` still says *when* — a step, which is the only shape a printed delayed trigger takes

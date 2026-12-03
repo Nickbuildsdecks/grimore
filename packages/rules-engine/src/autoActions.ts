@@ -38,7 +38,7 @@ import {
   poolOf, preparedCopyOf, spendEnergy,
   sacrifice,
   untapPermanent,
-  playFromExileOpen,
+  playFromExileOpen, scheduleDelayed,
 } from './effects.js';
 import { actionSeed, assertSeatIndex, mulberry32, replaceSeat, seatName } from './internal.js';
 import { costColors, reducedCostText, canPay, parseManaCost, type ManaCost, type ManaType } from './mana.js';
@@ -4026,6 +4026,26 @@ function beginFirstTurn(state: GameState): GameState {
       const inst = placed.instances[id];
       if (inst === undefined || scriptForCard(placed.cardDefs[inst.defKey])?.beginsInPlay !== true) continue;
       placed = relocate(placed, inst, 'battlefield', seat, 'bottom');
+    }
+  }
+  /*
+    And the Chancellors (D1907): each card in a kept hand with an opening-hand reveal is revealed, and
+    its trigger scheduled for the first upkeep of the game (or its owner's first). Revealed always:
+    a reveal costs nothing but the information, and the card says what it does.
+  */
+  for (const seat of order) {
+    if (placed.seats[seat]?.eliminated === true) continue;
+    for (const id of listAt(placed, zoneKey(seat, 'hand'))) {
+      const inst = placed.instances[id];
+      const triggers = inst === undefined ? [] : scriptForCard(placed.cardDefs[inst.defKey])?.triggers ?? [];
+      triggers.forEach((trigger, index) => {
+        if (trigger.openingReveal === undefined) return;
+        placed = scheduleDelayed(placed, {
+          source: id, controller: seat, abilityIndex: index, step: 'upkeep',
+          of: trigger.openingReveal === 'your-first-upkeep' ? 'you' : 'any',
+          description: trigger.description,
+        });
+      });
     }
   }
   state = placed;

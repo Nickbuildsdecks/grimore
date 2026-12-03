@@ -51344,6 +51344,32 @@ function lineScriptForWhole(line: string, name: string): Partial<CardScript> | n
     if (isX !== (walkersToo[2] !== undefined)) return null;
     return { attackTax: isX ? 'enchantments' : Number(walkersToo[1]), attackTaxWalkers: true };
   }
+  /*
+    The Chancellors (D1907): "You may reveal this card from your opening hand. If you do, at the
+    beginning of the first upkeep, each opponent mills seven cards" (Chancellor of the Spires), "…
+    create a 1/1 red Phyrexian Goblin creature token with haste" (the Forge), "… your life total
+    becomes 26" (Providence), "If you do, scry 3 at the beginning of your first upkeep" (Sphinx of
+    Foresight). A delayed trigger the game's start schedules (`TriggerDef.openingReveal`). A target
+    is refused: there is nobody to choose it as the game begins.
+  */
+  const revealed = /^You may reveal this card from your opening hand\. If you do, (?:at the beginning of (the|your) first upkeep, (.+)|(.+) at the beginning of (your) first upkeep)\.?$/i.exec(plain(line).trim());
+  if (revealed !== null) {
+    const whose = (revealed[1] ?? revealed[4])!.toLowerCase();
+    const body = (revealed[2] ?? revealed[3])!;
+    const read = composeEffects(clausesOf(body), name, null);
+    if (read === null || read.targets !== undefined) return null;
+    return {
+      triggers: [{
+        on: { kind: 'step', step: 'upkeep', of: 'any' },
+        delayed: true,
+        openingReveal: whose === 'your' ? 'your-first-upkeep' : 'first-upkeep',
+        description: plain(line).trim(),
+        ...(read.decisions === undefined ? {} : { decisions: read.decisions }),
+        ...(read.beforeDecisions === undefined ? {} : { beforeDecisions: read.beforeDecisions }),
+        effect: read.effect,
+      } as TriggerDef],
+    };
+  }
   // The Leylines (D778): see `CardScript.beginsInPlay`.
   if (new RegExp(`^if (?:${selfRef(name)}|this card) is in your opening hand, you may begin the game with it on the battlefield\\.?$`, 'i').test(plain(line).trim())) {
     return { beginsInPlay: true };
