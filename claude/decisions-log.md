@@ -85166,3 +85166,61 @@ enchantment" or "that land": 4 gained (Mirrorworks; Nightsnare; Replication Spec
 Revelation), none lost.
 
 Coverage: 20,289 of 31,902 cards (+4 over D1889's 20,285), 44,692 of 59,874 lines (+4).
+
+## D1892 — Edgewall Innkeeper: "Whenever you cast a creature spell that has an Adventure"
+
+From the blocker ranking, where the trigger condition was what stopped the line. "Whenever you cast
+a creature spell that has an Adventure, draw a card." (Edgewall Innkeeper), "… put a +1/+1 counter
+on ~" (Wandermare), "… ~ gets +1/+1 until end of turn" (Garenbrig Squire).
+- **A new tail on the cast trigger**, beside D1120's "with {X} in its mana cost": the cast event now
+  carries whether the card cast is an adventurer (`hasAdventure`, from the card's faces), and the
+  trigger asks for it (`withAdventure`). "It doesn't need to have gone on the adventure first" is
+  the card's own reminder that a creature cast straight from the hand counts, which this reads.
+
+**Tests.** 3 engine tests (the Innkeeper in play):
+- It reads whole.
+- Casting an adventurer as the creature draws a card.
+- Casting a creature with no Adventure does not.
+
+**Faults injected by hand,** caught and restored:
+- the filter ignored (1 test);
+- the event never carrying the fact (1 test).
+
+## D1893 — "Whenever another Angel or Cleric you control enters", "another creature or artifact you control dies"
+
+The plain board trigger ("Whenever a/another <kind> you control enters / dies") read one word as its
+subject. It now reads a list:
+- **Creature types, any of them**: "another Klingon or Warrior you control dies" (Curzon Dax),
+  "another Klingon or Warrior you control enters" (Gagh Slinger), "another Frog, Rabbit, Raccoon, or
+  Squirrel" (Valley Mightcaller), "another nontoken Elf or Berserker you control dies" (Skemfar
+  Avenger). The same event as one tribe (D479), with every type listed.
+- **On a death, the either-types the death event already answers**: "another creature or artifact
+  you control dies" (Judge Magister Gabranth, D1122's field) and "a creature or planeswalker you
+  control dies" (Rising Populace, Ajani's Last Stand, Massacre Girl, Most Wanted, D576's field).
+- Refused: an either-type on an entry ("another creature or artifact you control enters", Weftstalker
+  Ardent), since the entry event has no field to answer it; and a list with anything else in it
+  ("creature or land").
+- **A gate pin retired, not loosened.** compile.test.ts listed "Whenever a Human or Dwarf you control
+  enters" as refused because the prologue's subject could not span the "or". It reads now, and the
+  row is replaced by a note.
+- Righteous Valkyrie's trigger now reads; its line is still short on "you gain life equal to that
+  creature's toughness".
+
+**Tests.** 3 engine tests:
+- The three forms read whole; "creature or land" and an either-type on an entry stay unread.
+- With an Angel Cleric's trigger in play, a Cleric entering gains the life and a Bear does not.
+- An artifact destroyed adds the counter; an enchantment destroyed does not.
+
+**Faults injected by hand,** caught and restored:
+- an either-type read on an entry (1 test, added after the first run missed it);
+- the planeswalker pair dropped (1 test);
+- the types ignored (1 test);
+- an either-type read as any permanent (1 test).
+
+Compared before and after on the 2,208 cards that print "you control enters", "you control dies",
+"that has an Adventure" or a cast trigger: 12 gained (Ajani's Last Stand; April O'Neil, Live on the
+Scene; Curzon Dax, Bound by Blood; Edgewall Innkeeper; Gagh Slinger; Garenbrig Squire; Judge
+Magister Gabranth; Massacre Girl, Most Wanted; Rising Populace; Skemfar Avenger; Valley Mightcaller;
+Wandermare), none lost.
+
+Coverage: 20,301 of 31,902 cards (+12 over D1891's 20,289), 44,707 of 59,874 lines (+15).
