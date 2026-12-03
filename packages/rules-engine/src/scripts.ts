@@ -39735,6 +39735,33 @@ function chosenDiscardPrefix(
     or less from it", "a card from it with mana value 4 or greater". Read off the printed card's
     mana value. "X or less" stays unread: the question is asked before X could be looked at.
   */
+  /*
+    And from the graveyard as well (D1886): "You choose a nonland card from that player's graveyard or
+    hand and exile it" (Memory Leak, Never Happened). One question over both zones of the target's
+    (`hand-and-graveyard`), and the card chosen is exiled.
+  */
+  const either = /^you choose an? (.*?)card from (?:that player|their)['’]s? graveyard or hand and exile (?:it|that card)$/i.exec(clauses[1]!.trim());
+  if (revealed !== null && either !== null) {
+    const kind = handCardTypeTest(either[1]!.trim());
+    const spec = targetSpecFrom(`target ${revealed[1]!.toLowerCase()}`, false);
+    if (kind !== null && spec !== null) {
+      return {
+        read: {
+          targets: [spec],
+          decisions: [{
+            who: 'controller', fromSeat: 'target-player', from: 'hand-and-graveyard',
+            prompt: `Choose ${either[1]!.trim() === '' ? 'a card' : `a ${either[1]!.trim()} card`} from their hand or graveyard to exile`, min: 1, max: 1,
+            filter: (state, id) => {
+              const def = state.cardDefs[state.instances[id]?.defKey ?? ''];
+              return def !== undefined && kind(parseTypeLine(def.typeLine), def);
+            },
+          }],
+          effect: (c) => chosenCards(c).reduce((state, id) => exileCard(state, id), c.state),
+        },
+        rest: clauses.slice(2),
+      };
+    }
+  }
   const MV = String.raw`(?: with mana value (\d+) or (less|greater))?`;
   const choseExiled = new RegExp(`^you choose an? (.*?)card${MV} from it${MV} and exile (?:that card|it)$`, 'i').exec(clauses[1]!.trim());
   const chose = choseExiled === null ? new RegExp(`^you choose an? (.*?)card${MV} from it${MV}$`, 'i').exec(clauses[1]!.trim()) : null;

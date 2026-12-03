@@ -6691,6 +6691,9 @@ export function decisionCandidates(
     // And every exile (D1547), in seat order, for "choose an exiled card an opponent owns".
     : spec.from === 'any-exile'
       ? state.seats.flatMap((seat) => listAt(state, zoneKey(seat.index, 'exile')))
+    // A hand and a graveyard (D1886), the hand first.
+    : spec.from === 'hand-and-graveyard'
+      ? [...listAt(state, zoneKey(owner, 'hand')), ...listAt(state, zoneKey(owner, 'graveyard'))]
     // "A source of your choice" (D1326): permanents, and the spells waiting on the stack, top first.
     : spec.from === 'source'
       ? [

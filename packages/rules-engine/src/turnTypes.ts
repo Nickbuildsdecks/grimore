@@ -2079,7 +2079,9 @@ export type DecisionZone =
   // The cards a resolution has revealed to the table (D728, `AutomationState.revealed`).
   | 'revealed'
   // Every player's exile, in seat order (D1547): Dauthi Voidwalker's "choose an exiled card an opponent owns".
-  | 'any-exile';
+  | 'any-exile'
+  // A player's hand and then their graveyard (D1886): Memory Leak's "a nonland card from that player's graveyard or hand".
+  | 'hand-and-graveyard';
 
 /** One answered decision, in the order the card asked. */
 export interface DecisionAnswer {

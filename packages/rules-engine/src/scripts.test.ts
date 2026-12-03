@@ -75281,6 +75281,55 @@ describe('"As an additional cost to cast this spell, you may blight 1." (D1885)'
   });
 });
 
+describe('Memory Leak: "You choose a nonland card from that player\'s graveyard or hand and exile it." (D1886)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const LEAK = R('Test Leak', 'Sorcery', "Target opponent reveals their hand. You choose a nonland card from that player's graveyard or hand and exile it.");
+  const BOLT = R('Test Bolt', 'Instant', 'Test Bolt deals 3 damage to any target.', { colors: ['R'] });
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2', colors: ['G'] });
+  const ROWS = [LEAK, BOLT, BEAR];
+  const deck = customDeck({ id: 'd1886', name: 'Leak', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 48 }], data: ROWS as never[] });
+  const cast = (pick: string) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1886', 1: 'd1886' }, deckSpecs: { d1886: deck.deck },
+      hands: { 0: ['Test Leak'], 1: ['Test Bolt', 'Swamp'] }, graveyard: { 1: ['Test Bear', 'Swamp'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Leak'), targets: [{ kind: 'player', seat: 1 }] } as Action);
+    let offered: string[] = [];
+    for (let i = 0; i < 8; i++) {
+      if (s.pendingDecision !== null) {
+        const d = s.pendingDecision;
+        offered = d.candidates.map((id) => `${s.instances[id]!.zone}:${s.cardDefs[s.instances[id]!.defKey]!.name}`).sort();
+        const want = d.candidates.find((id) => s.cardDefs[s.instances[id]!.defKey]!.name === pick)!;
+        s = drain(apply(s, { type: 'auto:decide', by: d.seat, cards: [want] } as Action), 20);
+        continue;
+      }
+      if (s.stackOrder.length === 0) break;
+      s = drain(passBoth(s), 20);
+    }
+    return { s, offered };
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(LEAK as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('offers the nonland cards of both zones, and no land', () => {
+    expect(cast('Test Bear').offered).toEqual(['graveyard:Test Bear', 'hand:Test Bolt']);
+  });
+
+  it('from the graveyard: the Bear is exiled and the hand is untouched', () => {
+    const { s } = cast('Test Bear');
+    expect(namesIn(s, 1, 'exile')).toEqual(['Test Bear']);
+    expect(namesIn(s, 1, 'hand').sort()).toEqual(['Swamp', 'Test Bolt']);
+  });
+
+  it('from the hand: the Bolt is exiled and the graveyard is untouched', () => {
+    const { s } = cast('Test Bolt');
+    expect(namesIn(s, 1, 'exile')).toEqual(['Test Bolt']);
+    expect(namesIn(s, 1, 'graveyard').sort()).toEqual(['Swamp', 'Test Bear']);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
