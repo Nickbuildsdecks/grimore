@@ -67206,3 +67206,55 @@ Cabal Therapy; Faerie Trickery; Hisoka's Defiance; Kitesail Freebooter; Lost Hou
 Persecute; Rethink; Ring of Immortals; Shatter Assumptions).
 
 Coverage: 20,233 of 31,902 cards (+14 over D1869's 20,219), 44,628 of 59,874 lines (+16).
+
+## D1875 — Goblin Recruiter: "… any number of Goblin cards, reveal them, then shuffle and put those cards on top in any order"
+
+From the one-line-short enters triggers that search a library.
+- **Several cards to the top**: "Search your library for any number of Goblin cards, reveal them,
+  then shuffle and put those cards on top in any order" (Goblin Recruiter, Dwarven Recruiter), and
+  "up to three creature cards" (Congregation at Dawn). The search shuffles as it is answered, and the
+  cards then go on top in the order they were chosen, the last chosen ending on top (D1221's "in any
+  order"). `clausesOf` keeps the clause whole past its ", then ", as D602 does for one card.
+- **"Put it on top"** (Silver Deputy): D602's one-card form, with "it" as well as "that card" and
+  "the card". "Put it on top of …" names its own place and is not this.
+
+**Tests.** 3 engine tests:
+- Both read whole.
+- Recruiter: every Goblin still in the library is offered and nothing else. Those chosen are the
+  top cards, the last chosen first.
+- "Put it on top": only basic lands are offered, and the one found is the top card.
+
+**Faults injected by hand,** caught and restored:
+- the order reversed (1 test);
+- any card offered (1 test);
+- "put it on top" not kept whole (2 tests);
+- the cards put into the hand (1 test).
+
+Compared before and after on the 1,560 cards that print "search" or "on top": 4 gained, none lost
+(Congregation at Dawn; Dwarven Recruiter; Goblin Recruiter; Silver Deputy).
+
+## D1876 — "At the beginning of your upkeep, sacrifice ~ unless you pay {1} for each other creature you control"
+
+- D451's upkeep tax with **a counted price**: "{1} for each other creature you control"
+  (Fettergeist), "for each card in your hand" (Extravagant Spirit, Megatherium's enters trigger),
+  "for each +1/+1 counter on it" (Phantasmal Sphere). The count is read as the question is put
+  (`forEachCount`, D739's reader), so the question is a function spec, as cumulative upkeep's is.
+  A count of zero still asks, and {0} is paid.
+- A count that names a target ("each card in target opponent's hand") is left unread: the target
+  would have to be chosen as the trigger goes on the stack.
+
+**Tests.** 4 engine tests, at the controller's upkeep:
+- Both read whole.
+- Two other creatures: "Pay {2}", paid from two Islands, and the Geist stays.
+- One other creature: "Pay {1}". Declined, the Geist is sacrificed. Alone, the price is {0}.
+- "For each card in your hand" with two cards in hand: "Pay {2}".
+
+**Faults injected by hand,** caught and restored:
+- {1} however many (3 tests);
+- never sacrificed (1 test);
+- the price never charged (1 test).
+
+Compared before and after on the 2,957 cards that print "unless" or "for each": 4 gained, none lost
+(Extravagant Spirit; Fettergeist; Megatherium; Phantasmal Sphere).
+
+Coverage: 20,241 of 31,902 cards (+8 over D1874's 20,233), 44,636 of 59,874 lines (+8).
