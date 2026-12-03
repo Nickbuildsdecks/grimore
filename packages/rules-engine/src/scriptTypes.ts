@@ -2746,11 +2746,11 @@ export interface StackObjectLike {
  */
 export interface CountersDecisionSpec {
   /**
-   * Not offered on this shape. A retarget and a counter question are both parts of one effect
-   * rather than steps a player may decline, so neither has a "may" in front of it to be
-   * conditional on. See `CardsDecisionSpec.askOnlyIfChosen`.
+   * Asked only if an earlier answer was this word (D1918): "you may pay {2}. If you do,
+   * proliferate" (Tainted Observer), the proliferate question held behind the "may" as a search
+   * is. See `CardsDecisionSpec.askOnlyIfChosen`.
    */
-  readonly askOnlyIfChosen?: never;
+  readonly askOnlyIfChosen?: string;
   readonly who: 'controller';
   readonly prompt: string;
   /** The discriminator. The shapes are told apart by which of these fields is present. */

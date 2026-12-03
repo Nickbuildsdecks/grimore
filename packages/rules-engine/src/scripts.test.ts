@@ -114434,3 +114434,45 @@ describe('"Whenever a player activates an ability that isn\'t a mana ability", "
     expect([activate(s, 'Test Walker').seats[0]!.life, activate(s, 'Test Rod').seats[0]!.life]).toEqual([23, 20]);
   });
 });
+
+describe('"You may pay {1}. If you do, proliferate" (D1918)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const OBSERVER = row('Test Observer', 'Creature — Phyrexian', 'Whenever another creature you control enters, you may pay {1}. If you do, proliferate.', { colors: ['G'], power: '2', toughness: '2' });
+  const SCAMP = row('Test Anatomist', 'Creature — Phyrexian', 'When Test Anatomist enters, you may tap it. If you do, proliferate.', { colors: ['U'], power: '1', toughness: '1' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [OBSERVER, SCAMP, BEAR];
+  const deck = customDeck({ id: 'd1918', name: 'Observer', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 51 }], data: ROWS as never[] });
+  // The Observer out with a +1/+1 counter on it, a Forest to pay with, and a Bear to cast; then its trigger.
+  const arrived = (): { s: GameState; observer: string } => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1918', 1: 'd1918' }, deckSpecs: { d1918: deck.deck }, hands: { 0: ['Test Bear'] },
+      battlefield: { 0: ['Test Observer', 'Forest'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const observer = find(s, 0, 'battlefield', 'Test Observer');
+    s = { ...s, instances: { ...s.instances, [observer]: { ...s.instances[observer]!, counters: { '+1/+1': 1 } } } };
+    s = drain(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bear') } as Action), 40);
+    return { s, observer };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [OBSERVER, SCAMP]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('paid: the proliferate question is asked and the counter grows', () => {
+    const { s: s0, observer } = arrived();
+    expect(s0.pendingDecision?.options).toEqual(['Decline', 'Pay {1}']);
+    let s = drain(apply(s0, { type: 'auto:decide', by: 0, cards: [], option: 'Pay {1}' } as Action), 40);
+    expect(s.pendingDecision?.options, 'the proliferate question').toBeUndefined();
+    expect(s.pendingDecision?.seat).toBe(0);
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [observer] } as Action), 40);
+    expect(s.instances[observer]!.counters['+1/+1']).toBe(2);
+  });
+
+  it('declined: nothing more is asked and the counter stays', () => {
+    const { s: s0, observer } = arrived();
+    const s = drain(apply(s0, { type: 'auto:decide', by: 0, cards: [], option: 'Decline' } as Action), 40);
+    expect(s.pendingDecision).toBeNull();
+    expect(s.instances[observer]!.counters['+1/+1']).toBe(1);
+  });
+});

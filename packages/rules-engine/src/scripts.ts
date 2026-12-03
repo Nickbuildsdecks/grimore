@@ -28353,7 +28353,9 @@ function optionalEffect(
     is a function of the board.
   */
   const gatable = (spec: DecisionSpecOf): boolean => typeof spec === 'function'
-    || spec.from !== undefined || spec.options !== undefined || spec.range !== undefined;
+    || spec.from !== undefined || spec.options !== undefined || spec.range !== undefined
+    // And proliferate's counters question (D1918), which has none of those three.
+    || ('counters' in spec && spec.counters === true);
   /*
     The `may !== null || charged !== null` disjunct D447 wrote here is gone, and that is a deletion
     rather than a loosening: it existed to let a clause that read **whole** through untouched, and
