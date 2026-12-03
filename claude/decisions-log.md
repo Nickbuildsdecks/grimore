@@ -85547,3 +85547,38 @@ Company; Celebrate the Mountain-king; Esgaroth Garrison; Great Gilded Boat; Long
 Patient Instructor; The Mountain-king's Return; The Queen of Dale), none lost.
 
 Coverage: 20,350 of 31,902 cards (+8 over D1905's 20,342), 44,764 of 59,874 lines (+8).
+
+## D1907 — The Chancellors: "You may reveal this card from your opening hand. If you do, at the beginning of the first upkeep, …"
+
+"… each opponent mills seven cards" (Chancellor of the Spires), "… create a 1/1 red Phyrexian Goblin
+creature token with haste" (Chancellor of the Forge, a Legacy and Vintage card), and "If you do, scry 3
+at the beginning of your first upkeep" (Sphinx of Foresight).
+- **A delayed trigger the game's start schedules** (`TriggerDef.openingReveal`). After every player
+  has kept, beside the Leylines (D778), each card in a kept hand with this line is revealed, and its
+  trigger is scheduled once: for the first upkeep of the game, whoever's it is, or for its owner's
+  first ("your first upkeep"). It fires with the card still in the hand. The reveal is always made:
+  it costs nothing but the information.
+- The trigger is `delayed`, so the same card on the battlefield does nothing at an upkeep.
+- A target is refused (nobody could choose it as the game begins).
+- Not read: Chancellor of the Dross's "then you gain life equal to the life lost this way", Providence's
+  "your life total becomes 26", Chancellor of the Annex's first-spell tax, Chancellor of the Tangle's
+  first main phase, and Devourer of Destiny's look.
+
+**Tests.** 5 engine tests:
+- Both read whole.
+- In an opening hand, the opponent mills seven at the first upkeep, the caster does not, and the card
+  stays in the hand.
+- "The first upkeep" is the game's: with the opponent going first, the Goblin arrives on their turn.
+- On the battlefield, the card does nothing at an upkeep.
+- It happens once: a second upkeep makes no second Goblin.
+
+**Faults injected by hand,** caught and restored:
+- "the first upkeep" read as the owner's (1 test);
+- never scheduled (3 tests);
+- not delayed, so it fires at every upkeep from the battlefield (1 test, added after the first run
+  missed it).
+
+Compared before and after on the 33 cards that print "opening hand" or "first upkeep": 3 gained
+(Chancellor of the Forge; Chancellor of the Spires; Sphinx of Foresight), none lost.
+
+Coverage: 20,353 of 31,902 cards (+3 over D1906's 20,350), 44,767 of 59,874 lines (+3).
