@@ -85082,3 +85082,32 @@ Compared before and after on the 30 cards that print "graveyard, hand, and libra
 (Cranial Extraction; Memoricide; Slaughter Games; Stain the Mind), none lost.
 
 Coverage: 20,280 of 31,902 cards (+4 over D1887's 20,276), 44,683 of 59,874 lines (+4).
+
+## D1889 — "Return all Elf creature cards from your graveyard to the battlefield", and "Creatures of the chosen type get +1/+1"
+
+From the blocker ranking's "Choose a creature type." group.
+- **A creature type in the mass return** (D1533's reader): "Return all Knight creature cards from
+  your graveyard to the battlefield" (Knights' Charge), "… all Human creature cards …" (Angel of
+  Glory's Rise), "… all Zombie creature cards … tapped" (Zombie Apocalypse). Only creature cards of
+  that type come.
+- **"Creatures of the chosen type"** on its own is now written in by D1142's chosen-type spell, as
+  "creatures you control of the chosen type" already was. With the return above, "Choose a creature
+  type. Return all creature cards of the chosen type from your graveyard to the battlefield"
+  (Bloodline Bidding) reads, and so does Tsabo's Decree's "Then destroy all creatures of that type
+  that player controls".
+
+**Tests.** 4 engine tests:
+- All three read whole.
+- With two Elves and a Bear in the graveyard, the Elves come back and the Bear stays.
+- The chosen-type return, Bear chosen: the Bear comes back, the Elf stays.
+- "Creatures of the chosen type get +1/+1", Elf chosen: the Elf is 2/2, the Bear is still 2/2.
+
+**Faults injected by hand,** caught and restored:
+- the type ignored, so every creature card returned (2 tests);
+- the plain "creatures of the chosen type" not written in (2 tests).
+
+Compared before and after on the 475 cards that print "creature type", "chosen type", "that type" or
+"return all": 5 gained (Angel of Glory's Rise; Bloodline Bidding; Knights' Charge; Tsabo's Decree;
+Zombie Apocalypse), none lost.
+
+Coverage: 20,285 of 31,902 cards (+5 over D1888's 20,280), 44,688 of 59,874 lines (+5).
