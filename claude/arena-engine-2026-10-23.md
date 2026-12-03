@@ -68254,3 +68254,31 @@ Compared before and after on the 695 cards that print "top card of your library"
 the Wild; Neurok Familiar; Skirk Drill Sergeant; Zoologist), none lost.
 
 Coverage: 20,381 of 31,902 cards (+4 over D1911's 20,377), 44,799 of 59,874 lines (+4).
+
+## D1913 — "Whenever you cast your first enchantment spell each turn", "… instant spell …", "… spell with {X} in its mana cost …"
+
+D1851 read "your first creature / noncreature spell each turn" and D1114 "your first instant or sorcery
+spell"; any other kind refused the prologue. Now one card type (artifact, enchantment, instant,
+sorcery, planeswalker, battle) or "a spell with {X} in its mana cost":
+- **Counted among the caster's spells of that kind only,** so a spell of another kind cast first does
+  not use it up. The cast tallies (`countCast`) now keep a count per card type and one for {X}
+  spells, and the cast event carries this spell's ordinal in each (`typeNths`, `withXNth`), read as it
+  is cast for the reason `nth` is (D436).
+- Tuvasa the Sunlit, Psemilla, Owlin Spiralmancer, Lattice Library. Kalamax, Nev and Zimone read the
+  prologue now but still have a body or another line unread.
+
+**Tests.** 4 engine tests:
+- The three forms read whole.
+- An instant first does not use up "first enchantment"; the first enchantment gains, the second not.
+- An enchantment first does not use up "first instant"; the first instant gains, the second not.
+- A spell without {X} first does not use up the {X} one; the first {X} spell gains, the second not.
+
+**Faults injected by hand,** caught and restored:
+- the {X} ordinal read as the creature/noncreature one (1 test);
+- the type ordinal read as the creature/noncreature one (2 tests);
+- the {X} filter dropped from the prologue (1 test).
+
+Compared before and after on the 80 cards that print "Whenever you cast your first / second": 4
+gained (Lattice Library; Owlin Spiralmancer; Psemilla, Meletian Poet; Tuvasa the Sunlit), none lost.
+
+Coverage: 20,385 of 31,902 cards (+4 over D1912's 20,381), 44,805 of 59,874 lines (+6).
