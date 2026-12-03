@@ -52046,6 +52046,34 @@ function evidenceKickerDeclaration(lines: readonly string[], spell: boolean): {
   };
 }
 
+/**
+ * "As an additional cost to cast this spell, you may blight N." (D1885): see `kicker.blight`. The
+ * declaration becomes a free kicker, and "this spell's additional cost was paid" becomes "this spell
+ * was kicked".
+ */
+function blightKickerSpellFor(lines: readonly string[], name: string): SpellReading | null {
+  const bare = (line: string): string => plain(line).replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+  const at = lines.findIndex((line) => /^As an additional cost to cast this spell, you may blight \d+\.?$/i.test(bare(line)));
+  if (at < 0) return null;
+  const printed = bare(lines[at]!).replace(/\.$/, '');
+  const n = Number(/(\d+)$/.exec(printed)![1]);
+  if (n < 1) return null;
+  const rewritten = lines.map((line, i) => (i === at ? 'Kicker {0}' : line
+    .replace(/\bthis spell['\u2019]s additional cost was paid\b/gi, 'this spell was kicked')
+    // "It deals 4 damage to that creature instead if …" (Cinder Strike): the condition put first, as the kicker readers print it.
+    .replace(/(^|\.\s+)([A-Z][^.]*?) instead if this spell was kicked\./g, (_m, lead: string, rest: string) => `${lead}If this spell was kicked, ${rest[0]!.toLowerCase()}${rest.slice(1)} instead.`)));
+  if (rewritten.every((line, i) => i === at || line === lines[i])) return null;
+  const rest = spellScriptFor(rewritten, name);
+  if (rest.script === null || rest.unread.length > 0 || rest.script.kicker === undefined
+    || rest.script.kicker.second !== undefined || rest.script.kicker.multi === true
+    || rest.script.additionalCost !== undefined) return null;
+  return {
+    script: { ...rest.script, kicker: { ...rest.script.kicker, description: printed, blight: n } },
+    compiled: [...lines],
+    unread: [],
+  };
+}
+
 function evidenceKickerSpellFor(lines: readonly string[], name: string): SpellReading | null {
   const cost = evidenceKickerDeclaration(lines, true);
   if (cost === null) return null;
@@ -52124,6 +52152,9 @@ export function spellScriptFor(lines: readonly string[], name: string): SpellRea
   // And the optional "you may collect evidence N" (D1159), the same way.
   const evidenced = evidenceKickerSpellFor(lines, name);
   if (evidenced !== null) return evidenced;
+  // And the optional "you may blight N" (D1885), the same way.
+  const blighted = blightKickerSpellFor(lines, name);
+  if (blighted !== null) return blighted;
   // And the optional behold or Dragon reveal (D1827), the same way.
   const beheld = beholdKickerSpellFor(lines, name);
   if (beheld !== null) return beheld;

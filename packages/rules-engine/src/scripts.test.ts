@@ -75238,6 +75238,49 @@ describe('blight N: "Blight 2", "each opponent blights 1", and "{T}, Blight 1: �
   });
 });
 
+describe('"As an additional cost to cast this spell, you may blight 1." (D1885)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra });
+  const STRIKE = R('Test Strike', 'Instant', "As an additional cost to cast this spell, you may blight 1.\nTest Strike deals 2 damage to target creature. It deals 4 damage to that creature instead if this spell's additional cost was paid.");
+  const OGRE = R('Test Ogre', 'Creature — Ogre', '', { power: '3', toughness: '3' });
+  const WURM = R('Test Wurm', 'Creature — Wurm', '', { power: '4', toughness: '4' });
+  const ROWS = [STRIKE, OGRE, WURM];
+  const deck = customDeck({ id: 'd1885', name: 'Strike', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 45 }], data: ROWS as never[] });
+  const table = (mine: string[]) => advanceTo(arena({
+    decks: { 0: 'd1885', 1: 'd1885' }, deckSpecs: { d1885: deck.deck }, hands: { 0: ['Test Strike'] }, battlefield: { 0: mine, 1: ['Test Wurm'] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const strike = (s0: GameState, kicked: boolean) => {
+    const wurm = find(s0, 1, 'battlefield', 'Test Wurm');
+    const s = drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Strike'), targets: [{ kind: 'card', id: wurm }], ...(kicked ? { kicked: true } : {}) } as Action)), 20);
+    return { s, wurm };
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(STRIKE as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('blighted: a counter on the Ogre, and 4 damage kills the Wurm', () => {
+    const { s, wurm } = strike(table(['Test Ogre']), true);
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Ogre')]!.counters['-1/-1']).toBe(1);
+    expect(s.instances[wurm]!.zone).toBe('graveyard');
+  });
+
+  it('not blighted: no counter, and 2 damage leaves the Wurm', () => {
+    const { s, wurm } = strike(table(['Test Ogre']), false);
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Ogre')]!.counters['-1/-1'] ?? 0).toBe(0);
+    expect(s.instances[wurm]!.zone).toBe('battlefield');
+    expect(damageOn(s, wurm)).toBe(2);
+  });
+
+  it('with no creature, the blighted cast is neither offered nor allowed', () => {
+    const s = table([]);
+    const card = find(s, 0, 'hand', 'Test Strike');
+    const casts = legalActions(s, 0).plays.filter((p) => p.card === card);
+    expect(casts.some((p) => (p as { kicked?: boolean }).kicked === true)).toBe(false);
+    expect(casts.length).toBeGreaterThan(0);
+    expect(() => strike(s, true)).toThrow();
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

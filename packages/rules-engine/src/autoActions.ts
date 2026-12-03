@@ -1408,6 +1408,13 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
   if (beholding !== undefined && !canBehold(state, action.by, inst.id, beholding)) {
     throw new EngineError('RULE_NOT_APPLICABLE', `you have no ${beholding.subtype} to ${/behold/i.test(script?.kicker?.description ?? '') ? 'behold' : 'reveal'} for ${characteristics.name}`);
   }
+  // And an optional blight (D1885), on the kicked cast only: see `kicker.blight`.
+  const blighting = action.kicked === true ? script?.kicker?.blight : undefined;
+  if (blighting !== undefined) {
+    const creature = blightPlan(next, action.by);
+    if (creature === null) throw new EngineError('RULE_NOT_APPLICABLE', `you control no creature to blight ${blighting} for ${characteristics.name}`);
+    next = addCounters(next, creature, '-1/-1', blighting);
+  }
   // And a kicker paid in graveyard cards (D1159): "you may collect evidence 6", on the kicked cast only.
   if (kickerExtra !== undefined && 'exileFromGraveyard' in kickerExtra) {
     const plan = graveyardCostPlan(next, action.by, kickerExtra.exileFromGraveyard, inst.id);
@@ -1704,7 +1711,7 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     // And a bargain (D1471), which is no kicker either.
     // Nor a behold (D1827).
     kicked: object.kicked === true && script?.kicker?.gift !== true && script?.kicker?.bargain !== true
-      && script?.kicker?.behold === undefined,
+      && script?.kicker?.behold === undefined && script?.kicker?.blight === undefined,
     types: characteristics.typeLine.types.map((t) => t.toLowerCase()),
     /*
       The spell's colours and its mana value **as cast** (D474), for the two cast filters that are

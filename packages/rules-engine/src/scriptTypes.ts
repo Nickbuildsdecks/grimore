@@ -4510,6 +4510,14 @@ export interface CardScript {
      */
     readonly bargain?: true;
     /**
+     * "As an additional cost to cast this spell, you may blight N" (D1885): an optional blight
+     * announced with the spell, on the kicker's machinery as bargain is; "if this spell's additional
+     * cost was paid" reads as "if this spell was kicked". The creature is the caster's sturdiest
+     * (`blightPlan`), and the kicked cast is offered only with one. Not a kicker to anything that
+     * watches kicked spells.
+     */
+    readonly blight?: number;
+    /**
      * "As an additional cost to cast this spell, you may behold a Dragon" and "… you may reveal a
      * Dragon card from your hand" (D1827, CR 701.4): a free announced reveal, on the kicker's machinery
      * as gift is. Offered only when the caster has another card of the type in hand or a permanent of

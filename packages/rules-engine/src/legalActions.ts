@@ -3675,6 +3675,8 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
       */
       // A behold or a reveal (D1827): offered only with something to show.
       if (kicker!.behold !== undefined && !canBehold(state, seat, id, kicker!.behold)) continue;
+      // An optional blight (D1885): offered only with a creature to blight.
+      if (kicker!.blight !== undefined && blightPlan(state, seat) === null) continue;
       const extra = kicker!.additional;
       let kickVictims = victims;
       let kickEats = {};
