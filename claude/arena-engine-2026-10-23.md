@@ -68375,3 +68375,43 @@ Compared before and after on the 61 cards that print "attack with": 3 gained (Ha
 Aviator; Master's Guidance; Tide Skimmer), none lost.
 
 Coverage: 20,398 of 31,902 cards (+2 over D1915's 20,396), 44,823 of 59,874 lines (+3).
+
+## D1917 — "Whenever a player activates an ability that isn't a mana ability", "Whenever you activate a loyalty ability"
+
+No event heard an activation: all 36 legal lines that print "Whenever … activate(s) an ability" were
+unread. A new event, `ability-activated`, raised as an ability that is not a mana ability goes on the
+stack, with the seat that activated it as the actor (so "that player" is that seat), the source's
+types and subtypes as it was activated, whether it was on the battlefield, and whether it was a
+loyalty ability. Read:
+- **"… an ability that isn't a mana ability"**, by anybody, an opponent or you, optionally "of an
+  artifact / a creature / a land / a permanent" or a list of them, and Harsh Mentor's "if it isn't a
+  mana ability" (Burning-Tree Shaman, Immolation Shaman, Harsh Mentor, Runic Armasaur, Crackdown
+  Construct, Wizened Mentor);
+- **"… a loyalty ability"**, optionally "of a Chandra planeswalker" (Gideon the Oathless, Keral Keep
+  Disciples), and "an ability of a Sarkhan planeswalker" (Sarkhan's Whelp).
+Not read: the forms that count mana abilities too ("an ability of an Elemental", "of an artifact they
+control"), since the payment activates mana abilities without raising anything; and copying "that
+ability" (Rings of Brighthearth, Kurkesh).
+
+**Tests.** 4 engine tests:
+- All three forms read whole.
+- An artifact's ability costs its activator 1; a Mountain's mana ability nothing.
+- "An opponent activates": its own controller activating costs nothing.
+- A loyalty ability gains 1 beside its own 2; an artifact's ability nothing.
+
+**Faults injected by hand,** caught and restored:
+- "loyalty" ignored (1 test);
+- whose activation it was ignored (1 test);
+- the activator not passed as the actor (2 tests).
+Not tested directly: "of an artifact, creature, or land" (the source's types).
+
+The new event kind is listed among the mechanics the compiler reads that no built-in deck prints
+(the deck-coverage test's `compilerOnly`), with its corpus count and the runtime tests that drive it,
+as D1712's Class levels are; no card was added to a measured deck. The first gate run failed on
+that test before the entry was added.
+
+Compared before and after on the 77 cards that print "activate(s) an / a loyalty": 9 gained
+(Burning-Tree Shaman; Crackdown Construct; Gideon the Oathless; Harsh Mentor; Immolation Shaman; Keral
+Keep Disciples; Runic Armasaur; Sarkhan's Whelp; Wizened Mentor), none lost.
+
+Coverage: 20,406 of 31,902 cards (+8 over D1916's 20,398), 44,834 of 59,874 lines (+11).
