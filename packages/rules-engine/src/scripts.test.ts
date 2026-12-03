@@ -74495,6 +74495,38 @@ describe('"At the beginning of each player\'s end step, if that player …" (D18
   });
 });
 
+describe('"This spell costs {1} less to cast if … and {1} less to cast if …" (D1869)', () => {
+  const R = (name: string, type: string, cost: string, cmc: number, text: string) => ({ name, type_line: type, mana_cost: cost, cmc, colors: ['U'], layout: 'normal', oracle_text: text });
+  const INK = R('Test Ink', 'Instant', '{2}{U}', 3, 'This spell costs {1} less to cast if you control an artifact and {1} less to cast if you control an enchantment.\nDraw a card.');
+  const SNARE = R('Test Snare', 'Instant', '{2}{U}', 3, 'This spell costs {1} less to cast if you control an artifact. It also costs {1} less to cast if you control an enchantment.\nDraw a card.');
+  const RELIC = R('Test Relic', 'Artifact', '{0}', 0, '');
+  const CHARM = R('Test Charm', 'Enchantment', '{0}', 0, '');
+  const ROWS = [INK, SNARE, RELIC, CHARM];
+  const deck = customDeck({ id: 'd1869', name: 'Ink', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Island', count: 52 }], data: ROWS as never[] });
+  /** Whether `card` can be cast with `islands` Islands and `mine` out. */
+  const castable = (card: string, islands: number, mine: string[]) => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd1869', 1: 'd1869' }, deckSpecs: { d1869: deck.deck },
+      battlefield: { 0: [...Array(islands).fill('Island'), ...mine], 1: [] }, hands: { 0: [card] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    return refusal(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', card) } as Action) === null;
+  };
+
+  it('reads both whole', () => {
+    for (const r of [INK, SNARE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('both out: {U}; one out: {1}{U}; neither: {2}{U}', () => {
+    for (const card of ['Test Ink', 'Test Snare']) {
+      expect(castable(card, 1, ['Test Relic', 'Test Charm']), card).toBe(true);
+      expect(castable(card, 1, ['Test Relic']), card).toBe(false);
+      expect(castable(card, 2, ['Test Charm']), card).toBe(true);
+      expect(castable(card, 2, []), card).toBe(false);
+      expect(castable(card, 3, []), card).toBe(true);
+    }
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

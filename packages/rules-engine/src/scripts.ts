@@ -13363,6 +13363,30 @@ function selfCostChangeFromLine(line: string, name: string): Partial<CardScript>
   const text = withoutAbilityWord(plain(line).trim()).replace(/\.$/, '');
   const self = selfRef(name);
   /*
+    **Two reductions in one line** (D1869): "This spell costs {1} less to cast if you control an
+    artifact and {1} less to cast if you control an enchantment" (Assassin's Ink), "… if you control a
+    Spirit. It also costs {1} less to cast if you control an enchantment" (Geistlight Snare). Each half
+    reads on its own. Where both are the same plain rate, with no "for each" and nothing about the
+    spell's targets, the card is that rate once for each condition that holds, read as the cost is
+    computed.
+  */
+  const pair = /^This spell costs \{(\d+)\} less to cast (if .+?)(?: and|\. It also costs) \{(\d+)\} less to cast (if .+?)$/i.exec(text);
+  if (pair !== null) {
+    const halves = [`This spell costs {${pair[1]}} less to cast ${pair[2]}.`, `This spell costs {${pair[3]}} less to cast ${pair[4]}.`]
+      .map((half) => selfCostChangeFromLine(half, name)?.selfCostChange);
+    const [first, second] = halves;
+    if (first === undefined || second === undefined || first.per !== undefined || second.per !== undefined
+      || first.targets !== undefined || second.targets !== undefined || first.generic !== second.generic) return null;
+    return {
+      selfCostChange: {
+        generic: first.generic,
+        when: (state, caster, card) => first.when(state, caster, card) || second.when(state, caster, card),
+        per: (state, caster, card) => (first.when(state, caster, card) ? 1 : 0) + (second.when(state, caster, card) ? 1 : 0),
+        description: `costs {${-first.generic}} less for each of its two conditions that holds`,
+      },
+    };
+  }
+  /*
     The condition in front (D1202): "If you have 3 or less life, this spell costs {6} less to cast"
     (the Avatar cycle), "If you weren't the starting player, …". The same sentence as "This spell
     costs {6} less to cast if you have 3 or less life", and read as that.
