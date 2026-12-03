@@ -114244,3 +114244,60 @@ describe('"Whenever you cast your first enchantment spell each turn", "… insta
     expect(gains('Test Dean', ['Test Spark', 'Test Ray', 'Test Ray'])).toEqual([0, 5, 0]);
   });
 });
+
+describe('"Whenever one or more creatures you control with flying / non-Human creatures / Ninjas and/or Rogues / outlaws … deal combat damage to a player" (D1914)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const WATCH = [
+    row('Test Skyrider', 'Enchantment', 'Whenever one or more creatures you control with flying deal combat damage to a player, you gain 3 life.'),
+    row('Test Keeper', 'Enchantment', 'Whenever one or more non-Human creatures you control deal combat damage to a player, you gain 4 life.'),
+    row('Test Boss', 'Enchantment', 'Whenever one or more Ninjas and/or Rogues you control deal combat damage to a player, you gain 5 life.'),
+    row('Test Cadet', 'Enchantment', 'Whenever one or more creatures you control with +1/+1 counters on them deal combat damage to a player, you gain 6 life.'),
+    row('Test Opulent', 'Enchantment', 'Whenever one or more outlaws you control deal combat damage to a player, you gain 7 life.'),
+  ];
+  const BODIES = [
+    row('Test Bird', 'Creature — Bird', 'Flying', { colors: ['U'], power: '1', toughness: '1' }),
+    row('Test Squire', 'Creature — Human Soldier', '', { colors: ['W'], power: '1', toughness: '1' }),
+    row('Test Rogue', 'Creature — Human Rogue', '', { colors: ['B'], power: '1', toughness: '1' }),
+    row('Test Pup', 'Creature — Dog', '', { colors: ['G'], power: '1', toughness: '1' }),
+  ];
+  const ROWS = [...WATCH, ...BODIES];
+  const deck = customDeck({ id: 'd1914', name: 'Hits', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Plains', count: 42 }], data: ROWS as never[] });
+  // Seat 0's life gained when `attacker` swings alone at seat 1 with `watcher` out; `counter` puts a +1/+1 counter on it first.
+  const gained = (watcher: string, attacker: string, counter = false): number => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1914', 1: 'd1914' }, deckSpecs: { d1914: deck.deck },
+      battlefield: { 0: [watcher, attacker] }, turn: 3, firstSeat: 0,
+    }), 'declare-attackers');
+    const id = find(s, 0, 'battlefield', attacker);
+    if (counter) s = { ...s, instances: { ...s.instances, [id]: { ...s.instances[id]!, counters: { '+1/+1': 1 } } } };
+    const before = s.seats[0]!.life;
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: id, defender: 1 }] } as Action);
+    s = drain(advanceTo(s, 'postcombat-main'), 30);
+    return s.seats[0]!.life - before;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of WATCH) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('"with flying": a flier connecting gains 3, a Dog nothing', () => {
+    expect([gained('Test Skyrider', 'Test Bird'), gained('Test Skyrider', 'Test Pup')]).toEqual([3, 0]);
+  });
+
+  it('"non-Human creatures": a Dog connecting gains 4, a Human nothing', () => {
+    expect([gained('Test Keeper', 'Test Pup'), gained('Test Keeper', 'Test Squire')]).toEqual([4, 0]);
+  });
+
+  it('"Ninjas and/or Rogues": a Rogue connecting gains 5, a Dog nothing', () => {
+    expect([gained('Test Boss', 'Test Rogue'), gained('Test Boss', 'Test Pup')]).toEqual([5, 0]);
+  });
+
+  it('"with +1/+1 counters on them": a Dog with a counter gains 6, without one nothing', () => {
+    expect([gained('Test Cadet', 'Test Pup', true), gained('Test Cadet', 'Test Pup')]).toEqual([6, 0]);
+  });
+
+  it('"outlaws": a Rogue connecting gains 7, a Soldier nothing', () => {
+    expect([gained('Test Opulent', 'Test Rogue'), gained('Test Opulent', 'Test Squire')]).toEqual([7, 0]);
+  });
+});

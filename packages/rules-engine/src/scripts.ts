@@ -22056,8 +22056,35 @@ function blockTrigger(matched: RegExpExecArray): readonly TriggerDef['on'][] | n
  */
 function batchedHitTrigger(matched: RegExpExecArray): readonly TriggerDef['on'][] | null {
   const what = (matched.groups?.what ?? '').trim();
-  const base = { kind: 'combat-damage-dealt' as const, by: 'you' as const };
+  /*
+    "… with flying / with trample / with counters on them / with +1/+1 counters on them" (D1914),
+    asked of the same creature in the hit as the kind is.
+  */
+  const filterText = matched.groups?.filter?.trim();
+  const withWhat = filterText === undefined ? {}
+    : /^with (flying|trample)$/i.test(filterText) ? { withKeyword: filterText.slice(5).toLowerCase() as 'flying' | 'trample' }
+    : /^with counters on them$/i.test(filterText) ? { withCounters: 'any' as const }
+    : /^with \+1\/\+1 counters on them$/i.test(filterText) ? { withCounters: '+1/+1' as const }
+    : null;
+  if (withWhat === null) return null;
+  const base = { kind: 'combat-damage-dealt' as const, by: 'you' as const, ...withWhat };
   if (what === 'nontoken creatures') return [{ ...base, nontoken: true as const }];
+  // D1914: "creatures" with a filter, "creature tokens", "colorless" and "face-down creatures",
+  // "non-Human creatures", "outlaws" (D1910's batch), and two tribes, "Ninjas and/or Rogues".
+  if (what === 'creatures') return filterText === undefined ? null : [base];
+  if (what === 'creature tokens') return [{ ...base, token: true as const }];
+  if (what === 'colorless creatures') return [{ ...base, colorless: true as const }];
+  if (what === 'face-down creatures') return [{ ...base, faceDown: true as const }];
+  const nonTribe = /^non-([A-Z][a-z]+) creatures$/.exec(what);
+  if (nonTribe !== null) return isCreatureType(nonTribe[1]!) ? [{ ...base, notSubtypes: [nonTribe[1]!] }] : null;
+  if (what === 'outlaws') return [{ ...base, ofSubtypes: ['Assassin', 'Mercenary', 'Pirate', 'Rogue', 'Warlock'] }];
+  const twoTribes = /^([A-Z][A-Za-z'-]*) (?:and\/)?or ([A-Z][A-Za-z'-]*)( creatures)?$/.exec(what);
+  if (twoTribes !== null) {
+    const pair = twoTribes[3] === undefined
+      ? [singularCreatureType(twoTribes[1]!), singularCreatureType(twoTribes[2]!)]
+      : [twoTribes[1]!, twoTribes[2]!].map((t) => (isCreatureType(t) ? t : null));
+    return pair.every((t) => t !== null) ? [{ ...base, ofSubtypes: pair as string[] }] : null;
+  }
   const typed = /^(artifact|enchantment|land) creatures$/.exec(what);
   if (typed !== null) return [{ ...base, ofTypes: [typed[1]!, 'creature'] }];
   const tribe = /^([A-Z][A-Za-z'-]*) creatures$/.exec(what);
@@ -24437,7 +24464,7 @@ const TRIGGER_SHAPES: readonly ({
   // And with a kind on the creatures (D1201): "one or more artifact creatures / Dragons / nontoken
   // creatures you control". See `batchedHitTrigger`.
   {
-    prologue: () => /^Whenever one or more (?<what>[A-Za-z'-]+(?: creatures)?) you control deal combat damage to a player, (?<clause>.+)$/,
+    prologue: () => /^Whenever one or more (?<what>[A-Za-z'-]+(?: creatures| tokens)?|[A-Z][A-Za-z'-]* (?:and\/)?or [A-Z][A-Za-z'-]*(?: creatures)?) you control(?<filter> with (?:flying|trample|counters on them|\+1\/\+1 counters on them))? deal combat damage to a player, (?<clause>.+)$/,
     from: batchedHitTrigger,
   },
   /*

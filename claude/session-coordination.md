@@ -561,3 +561,4 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1911 (this session): "Whenever another creature you control attacks" (attacks, who another). Files: rules-engine scripts.ts, scripts.test.ts.
 - D1912 (this session): reveal-top "Otherwise, put it into your graveyard / on the bottom of your library" (D1036/D1256 topIf). Files: rules-engine scripts.ts, scripts.test.ts.
 - D1913 (this session): "your first enchantment / instant / {X} spell each turn" (per-type and {X} cast ordinals on the spell-cast event). Files: rules-engine scripts.ts, scripts.test.ts, automation.ts, autoActions.ts, scriptTypes.ts.
+- D1914 (this session): batched "one or more … deal combat damage to a player" with flying/trample/counters, non-tribe, two tribes, outlaws, tokens, colorless, face-down (hit record carries those). Files: rules-engine scripts.ts, scripts.test.ts, automation.ts, scriptTypes.ts.

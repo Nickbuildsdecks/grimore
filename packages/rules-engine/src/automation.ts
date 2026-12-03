@@ -23,7 +23,7 @@
  */
 import {
   allAbilitiesLost, graveyardSilenced, characteristicsOf, countersAfterReplacement, countersPrevented, ringBearerOf, ringLevel, expireEffects, grantedTriggersOn, hasSubtype, hasType,
-  hasAttached, isLegendary, isModified, parseTypeLine, permanentFits,
+  hasAttached, hasKeyword, isLegendary, isModified, parseTypeLine, permanentFits,
   type ContinuousEffect, type GrantedTriggerRef,
 } from './characteristics.js';
 import {
@@ -1927,12 +1927,24 @@ function triggerMatches(
       if (by === 'you' && actorSeat !== sourceSeat) return false;
       if (by === 'opponent' && actorSeat === sourceSeat) return false;
       // A kind on the creatures (D1201): at least one creature in the hit is of it.
-      if (want.ofTypes === undefined && want.ofSubtypes === undefined && want.nontoken === undefined) return true;
+      if (want.ofTypes === undefined && want.ofSubtypes === undefined && want.nontoken === undefined
+        && want.notSubtypes === undefined && want.token === undefined && want.colorless === undefined
+        && want.faceDown === undefined && want.withKeyword === undefined && want.withCounters === undefined) return true;
       const hitters = (event as Extract<TriggerEvent, { kind: 'combat-damage-dealt' }>).hitters ?? [];
       return hitters.some((h) => (want.ofTypes ?? []).every((t) => h.types.includes(t))
         && (want.ofSubtypes === undefined
           || want.ofSubtypes.some((s) => h.subtypes.some((x) => x.toLowerCase() === s.toLowerCase())))
-        && (want.nontoken !== true || !h.token));
+        && (want.nontoken !== true || !h.token)
+        // D1914: the rest of what one creature in the hit must be.
+        && (want.notSubtypes === undefined
+          || !want.notSubtypes.some((s) => h.subtypes.some((x) => x.toLowerCase() === s.toLowerCase())))
+        && (want.token !== true || h.token)
+        && (want.colorless !== true || h.colorless === true)
+        && (want.faceDown !== true || h.faceDown === true)
+        && (want.withKeyword === undefined || (h.keywords ?? []).includes(want.withKeyword))
+        && (want.withCounters === undefined || (want.withCounters === '+1/+1'
+          ? (h.counters?.['+1/+1'] ?? 0) > 0
+          : Object.values(h.counters ?? {}).some((n) => n > 0))));
     }
     /*
       A draw, with the same three-way `by` a cast has.
@@ -5344,7 +5356,11 @@ function settle(state: GameState, before: GameState): GameState {
       The key is a string because that is what a `Set` can hold; the seats are read back off the
       entry rather than parsed out of it.
     */
-    type Hitter = { readonly types: readonly string[]; readonly subtypes: readonly string[]; readonly token: boolean };
+    type Hitter = {
+      readonly types: readonly string[]; readonly subtypes: readonly string[]; readonly token: boolean;
+      readonly colorless: boolean; readonly faceDown: boolean; readonly keywords: readonly string[];
+      readonly counters: Readonly<Record<string, number>>;
+    };
     const hits = new Map<string, { readonly by: SeatIndex; readonly defender: SeatIndex; readonly hitters: readonly Hitter[] }>();
     for (const { creature, defender, planeswalker } of connected) {
       // "Deal combat damage to a player": a planeswalker hit is not one (D961).
@@ -5353,8 +5369,15 @@ function settle(state: GameState, before: GameState): GameState {
       const by = inst?.zoneSeat;
       if (inst === undefined || by === undefined) continue;
       // Each creature in the hit as it dealt the damage (D1201), for a watcher with a kind on it.
-      const line = characteristicsOf(next, inst).typeLine;
-      const hitter: Hitter = { types: line.types.map((t) => t.toLowerCase()), subtypes: line.subtypes, token: inst.isToken === true };
+      const chars = characteristicsOf(next, inst);
+      const line = chars.typeLine;
+      const hitter: Hitter = {
+        types: line.types.map((t) => t.toLowerCase()), subtypes: line.subtypes, token: inst.isToken === true,
+        // And (D1914) what "colorless", "face-down", "with flying" and "with counters on them" ask.
+        colorless: chars.colors.length === 0, faceDown: inst.faceDown === true,
+        keywords: (['flying', 'trample'] as const).filter((k) => hasKeyword(next, inst, k)),
+        counters: inst.counters,
+      };
       const key = `${by}:${defender}`;
       hits.set(key, { by, defender, hitters: [...(hits.get(key)?.hitters ?? []), hitter] });
     }

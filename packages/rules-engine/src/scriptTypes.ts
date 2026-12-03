@@ -1243,9 +1243,24 @@ export type TriggerEvent =
       readonly ofTypes?: readonly string[];
       readonly ofSubtypes?: readonly string[];
       readonly nontoken?: true;
+      /**
+       * More of what one creature in the hit must be (D1914): not of any of `notSubtypes`
+       * ("non-Human creatures"), a token ("creature tokens"), colorless, face down, with a keyword
+       * ("with flying", "with trample"), or with counters ("with counters on them", "with +1/+1
+       * counters on them").
+       */
+      readonly notSubtypes?: readonly string[];
+      readonly token?: true;
+      readonly colorless?: true;
+      readonly faceDown?: true;
+      readonly withKeyword?: 'flying' | 'trample';
+      readonly withCounters?: 'any' | '+1/+1';
       /** Set by the engine (D1201): each creature in the hit, as it dealt the damage. */
       readonly hitters?: readonly {
         readonly types: readonly string[]; readonly subtypes: readonly string[]; readonly token: boolean;
+        /** And (D1914) its colours, face, keywords among flying and trample, and counters. */
+        readonly colorless?: boolean; readonly faceDown?: boolean;
+        readonly keywords?: readonly string[]; readonly counters?: Readonly<Record<string, number>>;
       }[];
     }
   | {
