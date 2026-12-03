@@ -85613,3 +85613,34 @@ Compared before and after on the 83 cards that print "life total becomes", "life
 Relic Seeker), none lost.
 
 Coverage: 20,358 of 31,902 cards (+5 over D1907's 20,353), 44,776 of 59,874 lines (+9).
+
+## D1909 — "You may reveal a land or legendary Turtle card from among them": card kinds read one alternative at a time
+
+The card-kind reader the hand, look and reveal questions share (`handCardTypeTest`, D970) refused a
+phrase as soon as one alternative was outside the plain type vocabulary. It now falls back to reading
+each alternative on its own (`kindAlternatives`), only where the plain reading refuses:
+- a card type the plain reader knows;
+- "double-faced": a transforming or modal card ("a land or double-faced card", Overgrown Pest);
+- a printed subtype, capitalised as subtypes are printed, with "legendary" or "creature" beside it
+  ("a Mount creature card or a Plains card", Frontier Seeker; "a Spacecraft card", Pulsar Squadron
+  Ace; "a Mutant, Ninja, Turtle, or land card", Cowabunga!).
+Any one of them. A word outside these still refuses the whole phrase.
+
+**Tests.** 3 engine tests (the top five cards arranged by hand):
+- Both read whole.
+- "A land or legendary Turtle card" offers the Forest and the legendary Turtle, not the plain Turtle
+  or the Bear.
+- "A Mount creature card or a Plains card" offers the Horse Mount and the Plains, not the Forest.
+
+**Faults injected by hand,** caught and restored:
+- the alternatives combined with "and" instead of "or" (2 tests);
+- the fallback switched off (3 tests).
+Not caught, and why: "legendary" ignored in the fallback, since the plain reader already reads
+"legendary Turtle" and the fallback is not reached for it.
+
+Compared before and after on the 6,553 cards that print "reveal", "discard" or a card kind from among
+them, from it or in a zone: 10 gained (Acclaimed Contender; Cowabunga!; Definitely Not a Turtle;
+Frontier Seeker; Harald, King of Skemfar; Lupinflower Village; Overgrown Pest; Pulsar Squadron Ace;
+Tezzeret's Gatebreaker; Trapfinder's Trick), none lost.
+
+Coverage: 20,367 of 31,902 cards (+9 over D1908's 20,358), 44,785 of 59,874 lines (+9).
