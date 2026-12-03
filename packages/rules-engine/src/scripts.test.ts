@@ -75056,6 +75056,50 @@ describe('"blocks or becomes blocked by one or more black creatures" (D1880), an
   });
 });
 
+describe('"Choose a color. Add one mana of that color for each …" (D1882)', () => {
+  const A = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const CORNUCOPIA = A('Test Cornucopia', 'Artifact', '{T}: Choose a color. Add one mana of that color for each charge counter on Test Cornucopia.');
+  const SELVALA = A('Test Selvala', 'Creature — Elf', '{T}: Choose a color. Add one mana of that color for each different power among creatures you control.', { power: '1', toughness: '1', colors: ['G'] });
+  const BEACON = A('Test Beacon', 'Land', 'Battlefront — {T}: Choose a color. Add an amount of mana of that color equal to the number of opponents you attacked this turn.');
+  const BEAR = A('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2', colors: ['G'] });
+  const OGRE = A('Test Ogre', 'Creature — Ogre', '', { power: '3', toughness: '3', colors: ['R'] });
+  const ROWS = [CORNUCOPIA, SELVALA, BEACON, BEAR, OGRE];
+  const deck = customDeck({ id: 'd1882', name: 'Chosen mana', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 50 }], data: ROWS as never[] });
+  const table = (mine: readonly string[]) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1882', 1: 'd1882' }, deckSpecs: { d1882: deck.deck }, battlefield: { 0: [...mine] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    s = { ...s, instances: Object.fromEntries(Object.entries(s.instances).map(([id, inst]) => [id, { ...inst, enteredTurn: 0, summoningSick: false }])) as never };
+    return s;
+  };
+  const total = (s: GameState) => Object.values(poolOf(s, 0) as Record<string, number>).reduce((a, b) => a + b, 0);
+
+  it('reads all three whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [CORNUCOPIA, SELVALA, BEACON]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('one of the colour chosen for each charge counter: three counters, three blue', () => {
+    let s = table(['Test Cornucopia']);
+    const id = find(s, 0, 'battlefield', 'Test Cornucopia');
+    s = { ...s, instances: { ...s.instances, [id]: { ...s.instances[id]!, counters: { ...s.instances[id]!.counters, charge: 3 } } } };
+    s = apply(s, { type: 'auto:activate', by: 0, card: id, abilityIndex: 1 } as Action);
+    expect((poolOf(s, 0) as Record<string, number>)['U']).toBe(3);
+    expect(total(s)).toBe(3);
+  });
+
+  it('"for each different power": powers 1, 2, 2 and 3 are three', () => {
+    let s = table(['Test Selvala', 'Test Bear', 'Test Bear', 'Test Ogre']);
+    s = apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Selvala'), abilityIndex: 4 } as Action);
+    expect((poolOf(s, 0) as Record<string, number>)['G']).toBe(3);
+    expect(total(s)).toBe(3);
+  });
+
+  it('after an ability word: no opponent attacked yet, no mana', () => {
+    let s = table(['Test Beacon']);
+    s = apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Beacon'), abilityIndex: 0 } as Action);
+    expect(total(s)).toBe(0);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

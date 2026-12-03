@@ -49,7 +49,7 @@ import {
 import {
   cardNameDecision, championTriggers, classLevelAbility, embalm, enterChoiceDecision, epithetAliasOf, eternalize, isKeywordDeclaration, levelUpAbility, lineScriptFor, numberDecision, withEpithetAlias, withXPayable,
   manaSpentScryTrigger, modalTriggerFor, modalAbilityFor, dieTableFor, spellScriptFor, stationAbility, wholeCardShapeFor, type ChoiceAim,
-  attachmentRider,
+  attachmentRider, withoutAbilityWord,
 } from './scripts.js';
 import type { AbilityDef, CardScript, TriggerDef } from './scriptTypes.js';
 import { CHOSEN_COLOR, CHOSEN_TYPE, KICKED, copyAsToken, pump } from './effects.js';
@@ -1660,7 +1660,13 @@ function compileSingle(row: CardDataRow): Compilation {
         continue;
       }
     }
-    const mana = manaAbilitiesFromLine(line, def.name);
+    /*
+      And after an ability word (D1882, CR 207.2c): "Battlefront — {T}: Choose a color. Add …". The
+      label has no rules meaning; keyword labels are kept by `withoutAbilityWord`'s own list.
+    */
+    const unlabelled = withoutAbilityWord(line);
+    const mana = manaAbilitiesFromLine(line, def.name)
+      ?? (unlabelled !== line ? manaAbilitiesFromLine(unlabelled, def.name) : null);
     // Mana "of the chosen color" on a card that never chose a colour would tap for nothing (D642).
     if (mana !== null && ((/\bthe chosen colou?r\b/i.test(line) && enterChoice?.kind !== 'color')
       || (/\bthe chosen type\b/i.test(line) && enterChoice?.kind !== 'creature-type'))) {

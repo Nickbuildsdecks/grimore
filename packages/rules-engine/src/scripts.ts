@@ -45012,7 +45012,7 @@ function graveyardKind(words: string | undefined): ((typeLine: string) => boolea
   };
 }
 
-function withoutAbilityWord(line: string): string {
+export function withoutAbilityWord(line: string): string {
   /*
     "Descend 4 —" and "Descend 8 —" (D612): an ability word with a number in it (CR 207.2c), which
     the letters-only label below cannot match. The sentence after the dash restates the whole

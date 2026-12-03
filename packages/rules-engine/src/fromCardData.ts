@@ -764,7 +764,14 @@ function parseManaLine(line: string, name: string, chosenOk = false): ManaLine |
     written. Greedy, the class stops at the first full stop because it cannot contain one.
   */
   // Or a cost that is only "Tap two untapped Elves you control" (Birchlore Rangers, D645).
-  const match = /^(\{T\}(?:,\s*[^:]+)?|Tap [^:,]+ untapped [^:,]+ you control):\s*Add\s+([^.]+)(?:\.\s*(.*))?$/i.exec(line);
+  /*
+    "Choose a color. Add one mana of that color for each …" and "… an amount of mana of that color
+    equal to …" (D1882): the colour is chosen as the mana is made, which is what "of any one color"
+    already means here, so the two sentences are read as one: Astral Cornucopia, the Battlefront and
+    Federation lands, Sigil of the Nayan Gods' kin.
+  */
+  const chosenFirst = line.trim().replace(/^([^:]+):\s*Choose a colou?r\.\s*Add (one mana|an amount of mana) of that colou?r /i, '$1: Add $2 of any one color ');
+  const match = /^(\{T\}(?:,\s*[^:]+)?|Tap [^:,]+ untapped [^:,]+ you control):\s*Add\s+([^.]+)(?:\.\s*(.*))?$/i.exec(chosenFirst);
   if (match === null) return null;
   const printed = match[1]!.trim();
   const body = match[2]!.trim();
@@ -928,6 +935,30 @@ function parseManaLine(line: string, name: string, chosenOk = false): ManaLine |
       mode: 'runs', produces: [...COLOURS], runs: COLOURS.map((colour) => [colour]), cost, printed, damage,
       ...(freezes ? { freezes: true as const } : {}), ...(gains === undefined ? {} : { gains }), ...(onlyIf === null ? {} : { onlyIf, onlyIfWords: rest.replace(/\.$/, '') }),
       perRun: COLOURS.map(() => x),
+      ...(spendOnly === undefined ? {} : { spendOnly }),
+    };
+  }
+  /*
+    And the same runs counted another way (D1882): "one mana of any one color for each charge counter
+    on ~" (`manaCount`, D662's reader), "an amount of mana of any one color equal to the number of …"
+    (`xManaCount`, D1140's).
+  */
+  const oneEach = /^one mana of any one colou?r for each (.+)$/i.exec(body);
+  const amountOf = /^an amount of mana of any one colou?r equal to (.+)$/i.exec(body);
+  if (oneEach !== null || amountOf !== null) {
+    const counted = oneEach !== null ? manaCount(oneEach[1]!.trim(), name) : null;
+    // "For each different power among …" is "the number of different powers among …": the noun before
+    // its first qualifier, made plural, for `xManaCount`.
+    const plural = oneEach === null ? null : oneEach[1]!.trim()
+      .replace(/^((?:[a-z]+ )*?)([a-z]+?)(y?)( (?:among|on|you|in|with|that)\b.*)?$/i, (_m, lead: string, noun: string, y: string, tail?: string) => `${lead}${noun}${y === 'y' ? 'ies' : 's'}${tail ?? ''}`);
+    const per: ManaPer | null = oneEach !== null
+      ? (counted !== null ? { count: counted, phrase: oneEach[1]!.trim() } : xManaCount(`the number of ${plural!}`, name))
+      : xManaCount(amountOf![1]!.trim(), name);
+    if (per === null) return null;
+    return {
+      mode: 'runs', produces: [...COLOURS], runs: COLOURS.map((colour) => [colour]), cost, printed, damage,
+      ...(freezes ? { freezes: true as const } : {}), ...(gains === undefined ? {} : { gains }), ...(onlyIf === null ? {} : { onlyIf, onlyIfWords: rest.replace(/\.$/, '') }),
+      perRun: COLOURS.map(() => per),
       ...(spendOnly === undefined ? {} : { spendOnly }),
     };
   }
