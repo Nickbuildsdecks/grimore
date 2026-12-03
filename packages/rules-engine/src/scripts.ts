@@ -28592,7 +28592,24 @@ function triggerRestriction(text: string): { readonly rest: string; readonly onc
  * Pridemate" as "on it" — which is why the ground-truth tests compare triggers by `on` and by
  * behaviour rather than by this string.
  */
+/**
+ * "When you …" printed for what modern templating says "whenever you …" (D1922): "When you sacrifice
+ * a Clue, return ~ from your graveyard to your hand" (Curious Cadaver), "When you gain life for the
+ * first time each turn" (Deathless Knight), "When you proliferate" (Voidwing Hybrid). A player's
+ * action triggers each time it happens whichever word is printed (CR 603.2), so a line that reads
+ * no other way is read again with "Whenever". Only after the printed line has refused, so nothing
+ * that reads today changes; never "when you do", "when you control / have" (state triggers), "when
+ * you next …" (a delayed trigger) or "when you cast this spell".
+ */
 function triggerFromLine(line: string, name: string): Partial<CardScript> | null {
+  const read = triggerFromLineAsPrinted(line, name);
+  if (read !== null) return read;
+  const bare = withoutAbilityWord(plain(line).trim());
+  if (!/^When you (?!do\b|control\b|have\b|next\b|cast this\b)/.test(bare)) return null;
+  return triggerFromLineAsPrinted(bare.replace(/^When you /, 'Whenever you '), name);
+}
+
+function triggerFromLineAsPrinted(line: string, name: string): Partial<CardScript> | null {
   /*
     Exert (D915, CR 701.39): "You may exert ~ as it attacks. When you do, <effect>." Read as the
     attack trigger "you may exert ~. If you do, <effect>", which D472's reader already composes: the

@@ -114608,3 +114608,36 @@ describe('"Whenever you cast a spell during your turn", "… an opponent casts a
     expect(gained('Test Tracker', 0, 0, 2)).toEqual([0, 4]);
   });
 });
+
+describe('"When you gain life for the first time each turn", "When you sacrifice a Clue": "when you" read as "whenever you" (D1922)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const KNIGHT = row('Test Knight', 'Enchantment', 'When you gain life for the first time each turn, draw a card.');
+  const CADAVER = row('Test Cadaver', 'Creature — Zombie', 'When you sacrifice a Clue, return Test Cadaver from your graveyard to your hand.', { colors: ['B'], power: '3', toughness: '3' });
+  const SPRING = row('Test Spring', 'Artifact', '{T}: You gain 1 life.');
+  const ROWS = [KNIGHT, CADAVER, SPRING];
+  const deck = customDeck({ id: 'd1922', name: 'Knight', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 51 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [KNIGHT, CADAVER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the first life gained in a turn draws a card; the second does not', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1922', 1: 'd1922' }, deckSpecs: { d1922: deck.deck },
+      battlefield: { 0: ['Test Knight', 'Test Spring', 'Test Spring'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const hand = ids(s, 0, 'hand').length;
+    const springs = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Spring');
+    s = drain(apply(s, { type: 'auto:activate', by: 0, card: springs[0]!, abilityIndex: 0 } as Action), 40);
+    expect(ids(s, 0, 'hand').length).toBe(hand + 1);
+    s = drain(apply(s, { type: 'auto:activate', by: 0, card: springs[1]!, abilityIndex: 0 } as Action), 40);
+    expect(ids(s, 0, 'hand').length).toBe(hand + 1);
+  });
+
+  it('"when you control", "when you next cast" are not read as "whenever"', () => {
+    for (const text of ['When you control a Wizard, draw a card.', 'When you next cast a spell this turn, draw a card.']) {
+      expect(compileCard(row('Test Other', 'Enchantment', text) as never), text).not.toMatchObject({ ok: true, unread: [] });
+    }
+  });
+});
