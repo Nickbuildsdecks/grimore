@@ -114354,3 +114354,43 @@ describe('a mana-tap trigger that adds mana is not read onto the stack (D1915)',
     expect(compileCard(row as never)).not.toMatchObject({ ok: true, unread: [] });
   });
 });
+
+describe('"Whenever you attack with two or more creatures with flying / Spiders" (D1916)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const SKIMMER = row('Test Skimmer', 'Enchantment', 'Whenever you attack with two or more creatures with flying, you gain 3 life.');
+  const WEAVER = row('Test Weaver', 'Enchantment', 'Whenever you attack with two or more Spiders, you gain 4 life.');
+  const BIRD = row('Test Bird', 'Creature — Bird', 'Flying', { colors: ['U'], power: '1', toughness: '1' });
+  const SPIDER = row('Test Spider', 'Creature — Spider', 'Reach', { colors: ['G'], power: '1', toughness: '1' });
+  const PUP = row('Test Pup', 'Creature — Dog', '', { colors: ['G'], power: '1', toughness: '1' });
+  const ROWS = [SKIMMER, WEAVER, BIRD, SPIDER, PUP];
+  const deck = customDeck({ id: 'd1916', name: 'Skimmer', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 45 }], data: ROWS as never[] });
+  // Seat 0's life gained when `attackers` swing at seat 1 with `watcher` out.
+  const gained = (watcher: string, attackers: string[]): number => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1916', 1: 'd1916' }, deckSpecs: { d1916: deck.deck },
+      battlefield: { 0: [watcher, ...attackers], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'declare-attackers');
+    const used = new Set<string>();
+    const picks = attackers.map((name) => {
+      const id = ids(s, 0, 'battlefield').find((i) => nameOf(s, i) === name && !used.has(i))!;
+      used.add(id);
+      return { attacker: id, defender: 1 as const };
+    });
+    const before = s.seats[0]!.life;
+    s = drain(apply(s, { type: 'auto:attack', by: 0, attackers: picks } as Action), 40);
+    return s.seats[0]!.life - before;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [SKIMMER, WEAVER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('two fliers gain 3; a flier and a Dog nothing', () => {
+    expect([gained('Test Skimmer', ['Test Bird', 'Test Bird']), gained('Test Skimmer', ['Test Bird', 'Test Pup'])]).toEqual([3, 0]);
+  });
+
+  it('two Spiders gain 4; a Spider and a Dog nothing', () => {
+    expect([gained('Test Weaver', ['Test Spider', 'Test Spider']), gained('Test Weaver', ['Test Spider', 'Test Pup'])]).toEqual([4, 0]);
+  });
+});

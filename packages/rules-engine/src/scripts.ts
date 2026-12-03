@@ -24559,6 +24559,23 @@ const TRIGGER_SHAPES: readonly ({
     on: [{ kind: 'attack-declared' as const, by: 'you' as const, atLeast: n }],
   })),
   /*
+    And with a kind on them (D1916): "Whenever you attack with two or more creatures with flying"
+    (Tide Skimmer), "… two or more Spiders" (Spinneret and Spiderling), "… two or more legendary
+    creatures" (Master's Guidance). That many attackers of the kind, D1700's `withAttacker` counted.
+  */
+  {
+    prologue: () => /^Whenever you attack with (?<n>two|three|four|five|[2-5]) or more (?<what>.+?), (?<clause>.+)$/,
+    from: (m: RegExpExecArray) => {
+      const what = m.groups?.what ?? '';
+      if (/^creatures$/i.test(what)) return null;
+      const filter = attackerFilterFrom(what);
+      if (filter === null) return null;
+      const word = m.groups?.n ?? '';
+      const n = /^\d$/.test(word) ? Number(word) : ['two', 'three', 'four', 'five'].indexOf(word.toLowerCase()) + 2;
+      return [{ kind: 'attack-declared' as const, by: 'you' as const, withAttacker: { ...filter, atLeast: n } }];
+    },
+  },
+  /*
     And anybody's (D1118): "Whenever two / three or more creatures attack" (Duelist's Heritage,
     Lightmine Field's kin), and "Whenever you attack a player" (Echoing Assault's kin): a player and
     not only planeswalkers.

@@ -661,6 +661,8 @@ export type TriggerEvent =
         readonly kinds?: readonly CreatureKindWord[];
         readonly clauses?: readonly BlockerClause[];
         readonly atAPlayer?: true;
+        /** At least this many attackers that fit (D1916): "you attack with two or more Spiders". One by default. */
+        readonly atLeast?: number;
       };
       readonly attackerIds?: readonly string[];
       readonly attackerAtPlayer?: readonly boolean[];

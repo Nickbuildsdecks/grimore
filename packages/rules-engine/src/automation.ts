@@ -1908,8 +1908,9 @@ function triggerMatches(
       if (want.withAttacker !== undefined) {
         const declared = event as Extract<TriggerEvent, { kind: 'attack-declared' }>;
         const filter = want.withAttacker;
-        if (state === undefined || !(declared.attackerIds ?? []).some((id, i) => (filter.atAPlayer !== true || declared.attackerAtPlayer?.[i] === true)
-          && permanentFits(state, id, filter.kinds, filter.clauses))) return false;
+        // And at least so many of them (D1916): "two or more creatures with flying".
+        if (state === undefined || (declared.attackerIds ?? []).filter((id, i) => (filter.atAPlayer !== true || declared.attackerAtPlayer?.[i] === true)
+          && permanentFits(state, id, filter.kinds, filter.clauses)).length < (filter.atLeast ?? 1)) return false;
       }
       // "You attack a player" (D1118): a player, not only planeswalkers.
       if (want.atAPlayer === true
