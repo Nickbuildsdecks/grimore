@@ -24590,6 +24590,11 @@ const TRIGGER_SHAPES: readonly ({
     prologue: () => /^Whenever a creature you control attacks, (.+)$/i,
     on: [{ kind: 'attacks', who: 'any', of: 'you' }],
   },
+  // And "another" (D1911): Glory Bearers, Stonehoof Chieftain. Not the card's own attack.
+  {
+    prologue: () => /^Whenever another creature you control attacks, (?<clause>.+)$/i,
+    on: [{ kind: 'attacks', who: 'another', of: 'you' }],
+  },
   // "When ~ becomes monstrous" (D992): the `MONSTROUS` marker put on it, as counters put on it are.
   {
     prologue: (self) => new RegExp(`^When(?:ever)? ${self} becomes monstrous, (.+)$`, 'i'),

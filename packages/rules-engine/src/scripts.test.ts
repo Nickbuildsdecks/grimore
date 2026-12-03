@@ -114142,3 +114142,28 @@ describe('"Whenever a creature attacks you, its controller loses 1 life", "a Gob
     }
   });
 });
+
+describe('"Whenever another creature you control attacks, it gets +0/+1 until end of turn" (D1911)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const BEARERS = C('Test Bearers', 'Creature — Human Soldier', 'Whenever another creature you control attacks, it gets +0/+1 until end of turn.', { power: '2', toughness: '2' });
+  const CHIEF = C('Test Chief', 'Creature — Minotaur Warrior', 'Whenever another creature you control attacks, it gains trample and indestructible until end of turn.', { power: '4', toughness: '4' });
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2', colors: ['G'] });
+  const ROWS = [BEARERS, CHIEF, BEAR];
+  const deck = customDeck({ id: 'd1911', name: 'Bearers', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 51 }], data: ROWS as never[] });
+  const attacked = (who: string) => {
+    const s = advanceTo(arena({ decks: { 0: 'd1911', 1: 'd1911' }, deckSpecs: { d1911: deck.deck }, battlefield: { 0: ['Test Bearers', 'Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const id = find(s, 0, 'battlefield', who);
+    let t = apply(advanceTo(s, 'declare-attackers'), { type: 'auto:attack', by: 0, attackers: [{ attacker: id, defender: 1 }] } as Action);
+    for (let i = 0; i < 6 && t.stackOrder.length > 0; i++) t = passBoth(t);
+    return characteristicsOf(t, t.instances[id]!).toughness;
+  };
+
+  it('reads both whole', () => {
+    for (const r of [BEARERS, CHIEF]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('another creature attacking gets +0/+1; the card attacking itself does not', () => {
+    expect(attacked('Test Bear')).toBe(3);
+    expect(attacked('Test Bearers')).toBe(2);
+  });
+});
