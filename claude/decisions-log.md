@@ -85905,3 +85905,33 @@ Compared before and after on the 104 cards that print "proliferate": 4 gained (C
 Gitaxian Anatomist; Tainted Observer; Venomous Brutalizer), none lost.
 
 Coverage: 20,410 of 31,902 cards (+4 over D1917's 20,406), 44,838 of 59,874 lines (+4).
+
+## D1919 — "Exile the top card of your library. You may cast that card. If you don't, ~ deals 2 damage to each opponent"
+
+Chandra, Torch of Defiance's +1, a staple. The impulse draw (D583) reads "you may **play** that card
+this turn"; this is a cast **now**, during the resolution (CR 608.2g), paying the card's own cost,
+and the "if you don't" half needs to know the answer.
+- **The cast is the offered cast** that cascade, miracle and discover use (`pendingOfferedCast`),
+  for the card's mana cost; declined, the card stays in exile.
+- **"If you don't"** rides the offer as data (`ifDeclined`), done when the seat declines, or when
+  the engine takes the offer back because the cost cannot be paid. A land, or a card with no mana
+  cost, cannot be cast, so it is not offered and counts as not cast at once.
+
+**Tests.** 4 engine tests:
+- Chandra's +1 reads whole.
+- Cast: the spell is paid for with the Mountain and resolves, and nobody takes damage.
+- Declined: the card stays in exile and the opponent takes 2.
+- A land on top, or a spell with no Mountain to pay for it, is not cast: the opponent takes 2.
+
+**Faults injected by hand,** caught and restored:
+- declining does nothing (1 test);
+- the unpayable take-back does nothing (1 test);
+- the offer made for free (2 tests).
+Not caught, and why: a land offered. A land prints no mana cost, so the empty-cost check refuses it
+before the land check is reached; the land check is kept for a land face that prints one.
+
+Compared before and after on the 1,938 cards that print "exile the top card" or "you may cast": 1
+gained (Chandra, Torch of Defiance), none lost. Vaan, Street Thief, the only other card with this
+"If you don't", also has a second line unread.
+
+Coverage: 20,411 of 31,902 cards (+1 over D1918's 20,410), 44,839 of 59,874 lines (+1).
