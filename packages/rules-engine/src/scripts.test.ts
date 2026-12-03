@@ -74906,6 +74906,56 @@ describe('Hinder: "… put that card on the top or bottom of its owner\'s librar
   });
 });
 
+describe('Shallow Grave: "Return the top creature card of your graveyard to the battlefield. …" (D1878)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const GRAVE = R('Test Grave', 'Instant', 'Return the top creature card of your graveyard to the battlefield. That creature gains haste until end of turn. Exile it at the beginning of the next end step.');
+  const RECALL = R('Test Recall', 'Sorcery', 'Return the top card of your graveyard to your hand.');
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const OGRE = R('Test Ogre', 'Creature — Ogre', '', { power: '3', toughness: '3' });
+  const ROWS = [GRAVE, RECALL, BEAR, OGRE];
+  const deck = customDeck({ id: 'd1878', name: 'Grave', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Swamp', count: 44 }], data: ROWS as never[] });
+  const cast = (spell: string, graveyard: string[]) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1878', 1: 'd1878' }, deckSpecs: { d1878: deck.deck },
+      hands: { 0: [spell] }, graveyard: { 0: graveyard }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell) } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    return s;
+  };
+
+  it('reads both whole', () => {
+    for (const r of [GRAVE, RECALL]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the creature card on top comes back with haste, and is exiled at the end step', () => {
+    // Put into the graveyard in this order: the Ogre is the top creature card, above the Bear.
+    let s = cast('Test Grave', ['Test Bear', 'Test Ogre', 'Swamp']);
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test Ogre');
+    expect(namesIn(s, 0, 'graveyard')).toContain('Test Bear');
+    const ogre = find(s, 0, 'battlefield', 'Test Ogre');
+    expect(characteristicsOf(s, s.instances[ogre]!).keywords).toContain('haste');
+    // It has haste, so the engine stops for an attack: none is declared.
+    s = advanceTo(s, 'declare-attackers');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [] } as Action);
+    s = drain(advanceTo(s, 'end'), 30);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(namesIn(s, 0, 'battlefield')).not.toContain('Test Ogre');
+    expect(namesIn(s, 0, 'exile')).toContain('Test Ogre');
+  });
+
+  it('no creature card: nothing happens', () => {
+    const s = cast('Test Grave', ['Swamp']);
+    expect(namesIn(s, 0, 'battlefield').filter((n) => n.startsWith('Test'))).toEqual([]);
+  });
+
+  it('"the top card … to your hand" takes the last card put there, a land too', () => {
+    const s = cast('Test Recall', ['Test Bear', 'Swamp']);
+    expect(namesIn(s, 0, 'hand')).toContain('Swamp');
+    expect(namesIn(s, 0, 'graveyard')).toContain('Test Bear');
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

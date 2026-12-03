@@ -36949,6 +36949,28 @@ function readEffectCore(
     and an engine-known delayed ability (`DelayedTrigger.builtin`) that sacrifices or exiles it at
     the next end step, on the stack like any other trigger.
   */
+  /*
+    **The top card of your graveyard** (D1878): "Return the top creature card of your graveyard to
+    the battlefield" (Shallow Grave, Corpse Dance), "… to your hand". A card put into a graveyard goes
+    on top of it (CR 404.2), and `relocate` adds it at the end of the zone's list, so the top is the
+    last card in that list; "the top creature card" is the last creature card. Nothing happens with
+    none. D696's rider reads "That creature gains haste … Exile it at the beginning of the next end
+    step" after it.
+  */
+  const graveTop = /^return the top (creature )?card of your graveyard (to the battlefield|to your hand)$/i.exec(clause.trim().replace(/\.$/, ''));
+  if (graveTop !== null) {
+    const creature = graveTop[1] !== undefined;
+    const toHand = /hand/i.test(graveTop[2]!);
+    return {
+      effect: (c) => {
+        const yard = listAt(c.state, zoneKey(c.controller, 'graveyard'));
+        const top = [...yard].reverse().find((id) => !creature
+          || hasType(parseTypeLine(c.state.cardDefs[c.state.instances[id]?.defKey ?? '']?.typeLine), 'creature'));
+        if (top === undefined) return c.state;
+        return toHand ? moveToHand(c.state, [top]) : putOntoBattlefield(c.state, top, c.controller);
+      },
+    };
+  }
   // And "at end of combat" (D1184): "Exile that token at end of combat" after an attacking token.
   const rider = /^(.+); (with haste, )?(sacrifice|exile) (?:at the beginning of (the|your) next end step|(at end of combat))$/i.exec(clause.trim());
   if (rider !== null) {
