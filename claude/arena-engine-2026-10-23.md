@@ -67529,3 +67529,30 @@ Compared before and after on the 53 cards that print "blight": 2 gained (Cinder 
 Hex), none lost.
 
 Coverage: 20,273 of 31,902 cards (+2 over D1884's 20,271), 44,676 of 59,874 lines (+4).
+
+## D1886 — Memory Leak: "You choose a nonland card from that player's graveyard or hand and exile it."
+
+From the blocker ranking's "Target opponent reveals their hand." group (21 lines).
+- **One question over two zones**: a new decision zone, `hand-and-graveyard`, lists a player's hand
+  and then their graveyard. D531's chosen discard reads the sentence as that question, asked of the
+  caster about the target's cards (`fromSeat: 'target-player'`), with the printed kind as its filter;
+  the card chosen is exiled. Memory Leak and Never Happened.
+- Psychic Intrusion and Covetous Urge add "You may cast that card for as long as it remains exiled,
+  and you may spend mana as though it were mana of any color" and stay unread.
+
+**Tests.** 4 engine tests (the opponent holds a Bolt and a Swamp, with a Bear and a Swamp in the
+graveyard):
+- It reads whole.
+- The Bolt in hand and the Bear in the graveyard are offered, and neither Swamp.
+- The Bear chosen: it is exiled, and the hand is untouched.
+- The Bolt chosen: it is exiled, and the graveyard is untouched.
+
+**Faults injected by hand,** caught and restored:
+- the hand alone offered (2 tests);
+- lands offered (1 test);
+- the card put into the graveyard instead of exiled (2 tests).
+
+Compared before and after on the 5,727 cards that print "reveals their hand", "counter target",
+"card name" or "spell": 2 gained (Memory Leak; Never Happened), none lost.
+
+Coverage: 20,275 of 31,902 cards (+2 over D1885's 20,273), 44,678 of 59,874 lines (+2).
