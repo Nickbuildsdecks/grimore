@@ -68035,3 +68035,24 @@ Compared before and after on the 358 cards that print "becomes an artifact creat
 none lost.
 
 Coverage: 20,340 of 31,902 cards (+7 over D1902's 20,333), 44,754 of 59,874 lines (+8).
+
+## D1905 — "Whenever another non-Human creature you control enters"
+
+"Whenever another non-Human creature you control enters, you may pay {X}. When you do, put X +1/+1
+counters on Wildborn Preserver." (a Commander card), and "Whenever another non-Spirit creature you
+control dies, create a 1/1 white Spirit creature token with flying" (Requiem Angel).
+- **A creature not of that type**, on the board trigger's entry and death: D1518's `notSubtypes`
+  (Winota's "non-Human creature you control attacks"), now on the entry and death events too, asked
+  of the subject's live subtypes as the tribe (D479) is. The type must be a creature type.
+- Not read: Uhura, Xenolinguist's "a non-Human creature enters", which has no "you control".
+
+**Tests.** 2 engine tests:
+- Both read whole.
+- With the entry trigger in play, a Bear entering gains the life and a Human Peasant does not.
+
+**Faults injected by hand,** caught and restored: the exclusion ignored (1 test).
+
+Compared before and after on the 1,320 cards that print "you control enters", "you control dies" or
+a "non-" subtype: 2 gained (Requiem Angel; Wildborn Preserver), none lost.
+
+Coverage: 20,342 of 31,902 cards (+2 over D1904's 20,340), 44,756 of 59,874 lines (+2).
