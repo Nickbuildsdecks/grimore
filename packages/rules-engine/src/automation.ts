@@ -23,7 +23,7 @@
  */
 import {
   allAbilitiesLost, graveyardSilenced, characteristicsOf, countersAfterReplacement, countersPrevented, ringBearerOf, ringLevel, expireEffects, grantedTriggersOn, hasSubtype, hasType,
-  isLegendary, isModified, parseTypeLine, permanentFits,
+  hasAttached, isLegendary, isModified, parseTypeLine, permanentFits,
   type ContinuousEffect, type GrantedTriggerRef,
 } from './characteristics.js';
 import {
@@ -2099,6 +2099,11 @@ function triggerMatches(
       if (want.kind === 'attacks' && want.modified === true) {
         const attacker = state?.instances[(event as { subject?: string }).subject ?? ''];
         if (state === undefined || attacker === undefined || !isModified(state, attacker)) return false;
+      }
+      // "An equipped / enchanted creature you control attacks" (D1897): an Equipment or Aura on it now.
+      if (want.kind === 'attacks' && want.attachedKind !== undefined) {
+        const attacker = (event as { subject?: string }).subject;
+        if (state === undefined || attacker === undefined || !hasAttached(state, attacker, want.attachedKind)) return false;
       }
       // "A nonartifact permanent you control enters" (D1538): not of that card type, off the live type line.
       if (want.kind === 'etb' && want.notType !== undefined && (e.subjectTypes ?? [want.notType]).includes(want.notType)) return false;

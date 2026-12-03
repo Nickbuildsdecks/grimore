@@ -3443,7 +3443,7 @@ export function isModified(state: GameState, instance: CardInstance): boolean {
  * Whether an Aura or an Equipment is attached to this permanent (D1411), by the attachment's printed
  * subtype: asking its live characteristics here would ask this very question again.
  */
-function hasAttached(state: GameState, id: string, subtype: 'aura' | 'equipment'): boolean {
+export function hasAttached(state: GameState, id: string, subtype: 'aura' | 'equipment'): boolean {
   for (const other of Object.values(state.instances)) {
     if (other.attachedTo !== id || other.zone !== 'battlefield') continue;
     if (hasSubtype(parseTypeLine(state.cardDefs[other.defKey]?.typeLine), subtype)) return true;

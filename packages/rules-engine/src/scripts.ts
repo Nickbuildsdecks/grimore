@@ -76,6 +76,7 @@ import { costValue, MANA_TYPES, parseManaCost, reducedCostText, timesCost } from
 import type { Color, ManaPool, ManaType } from './mana.js';
 import type { BlockerClause, ContinuousEffect, CreatureKindWord, DefenderEvasion, Keyword } from './characteristics.js';
 import type { GameState, SeatIndex } from './types.js';
+import { getFormat } from './formats.js';
 import { boundToX, describedBy, isLegalTarget, legalTargets, retarget } from './targeting.js';
 import { MAIN_STEPS, STEPS, targetKey, type ActivationTiming, type Step, type DecisionAnswer, type StackObject, type Target } from './turnTypes.js';
 
@@ -24176,6 +24177,16 @@ const TRIGGER_SHAPES: readonly ({
       const sub = matched.groups!.sub!;
       return isCreatureType(sub) ? [{ kind: 'attacks' as const, who: 'any' as const, of: 'you' as const, notSubtypes: [sub] }] : null;
     },
+  },
+  /*
+    "Whenever an equipped creature you control attacks" (D1897): Nahiri, Forged in Fury, Nazahn,
+    Revered Bladesmith, Swordsman, Sharp Scoundrel; "an enchanted creature" beside it. The attacker
+    has an Equipment (or an Aura) attached as the attack is declared.
+  */
+  {
+    prologue: () => /^Whenever an? (?<kind>equipped|enchanted) creature you control attacks, (?<clause>.+)$/i,
+    from: (matched) => [{ kind: 'attacks' as const, who: 'any' as const, of: 'you' as const,
+      attachedKind: matched.groups!.kind!.toLowerCase() === 'equipped' ? 'equipment' as const : 'aura' as const }],
   },
   // "Whenever a modified creature you control attacks" (D1738): see `isModified`.
   {
@@ -49326,6 +49337,16 @@ function interveningConditionFor(
     Hellraiser). An attack on your planeswalker is not an attack on you (CR 506.3).
   */
   const fact = printed.trim().replace(/\.$/, '');
+  /*
+    "If you have at least 7 life more than your starting life total" (D1896), D1894's condition where
+    an "if" asks it: Speaker of the Heavens's and Ayli's "Activate only if …", Angel of Destiny's and
+    Doctor Strange's intervening "if", Chalice of Life's "Then if …". The format's starting life.
+  */
+  const overStarting = /^you have at least (\d+) life more than your starting life total$/i.exec(fact);
+  if (overStarting !== null) {
+    const least = Number(overStarting[1]);
+    return (c) => (c.state.seats[c.controller]?.life ?? 0) - getFormat(c.state.format).startingLife >= least;
+  }
   /*
     "If you control another creature named ~" (Faerie Miscreant), "if you control four or more
     creatures named ~" (Biovisionary) (D1666): see `namedSelfCount`.

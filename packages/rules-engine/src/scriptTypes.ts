@@ -672,6 +672,8 @@ export type TriggerEvent =
        */
       /** "Whenever a modified creature you control attacks" (D1738, CR 700.9): the attacker, live. */
       readonly modified?: true;
+      /** "Whenever an equipped / enchanted creature you control attacks" (D1897): the attacker, live. */
+      readonly attachedKind?: 'equipment' | 'aura';
       readonly nontoken?: boolean;
       readonly subjectIsToken?: boolean;
       /**

@@ -113591,3 +113591,71 @@ describe('Glimpse of Nature: "Whenever you cast a creature spell this turn, draw
     expect(namesIn(s, 0, 'hand').length).toBe(before - 2);
   });
 });
+
+describe('"Activate only if you have at least 7 life more than your starting life total" (D1896)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const SPEAKER = R('Test Speaker', 'Creature — Human Cleric', '{T}: Create a 4/4 white Angel creature token with flying. Activate only if you have at least 7 life more than your starting life total and only as a sorcery.', { power: '1', toughness: '1' });
+  const ROWS = [SPEAKER];
+  const deck = customDeck({ id: 'd1896', name: 'Speaker', entries: [{ name: 'Test Speaker', count: 4 }, { name: 'Plains', count: 56 }], data: ROWS as never[] });
+  const offers = (gained: number) => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd1896', 1: 'd1896' }, deckSpecs: { d1896: deck.deck },
+      battlefield: { 0: ['Test Speaker'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const t = { ...s, seats: s.seats.map((seat) => (seat.index === 0 ? { ...seat, life: seat.life + gained } : seat)) } as GameState;
+    const id = find(t, 0, 'battlefield', 'Test Speaker');
+    const ready = { ...t, instances: { ...t.instances, [id]: { ...t.instances[id]!, enteredTurn: 0 } } } as GameState;
+    return legalActions(ready, 0 as SeatIndex).plays.filter((p) => p.kind === 'activate' && p.card === id).length;
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(SPEAKER as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('offered at seven over the starting life, not at six', () => {
+    expect(offers(7)).toBe(1);
+    expect(offers(6)).toBe(0);
+  });
+});
+
+describe('"Whenever an equipped creature you control attacks", "… an enchanted creature …" (D1897)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const SMITH = C('Test Smith', 'Creature — Human Artificer', 'Whenever an equipped creature you control attacks, you gain 2 life.', { power: '1', toughness: '1' });
+  const SAGE = C('Test Sage', 'Creature — Human Cleric', 'Whenever an enchanted creature you control attacks, you gain 3 life.', { power: '1', toughness: '1' });
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const SWORD = C('Test Sword', 'Artifact — Equipment', 'Equipped creature gets +1/+0.\nEquip {0}');
+  const AURA = C('Test Aura', 'Enchantment — Aura', 'Enchant creature\nEnchanted creature gets +0/+1.');
+  const ROWS = [SMITH, SAGE, BEAR, SWORD, AURA];
+  const deck = customDeck({ id: 'd1897', name: 'Equipped', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 45 }], data: ROWS as never[] });
+  const table = (mine: string[]) => advanceTo(arena({ decks: { 0: 'd1897', 1: 'd1897' }, deckSpecs: { d1897: deck.deck }, battlefield: { 0: mine }, graveyard: { 0: ['Test Aura'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  // An Aura put straight onto the battlefield on the creature, from the graveyard: an unattached one is not kept.
+  const auraOn = (s: GameState, to: string) => {
+    const id = find(s, 0, 'graveyard', 'Test Aura');
+    const yard = zoneKey(0, 'graveyard'); const field = zoneKey(0, 'battlefield');
+    return { ...s, zones: { ...s.zones, [yard]: s.zones[yard]!.filter((x) => x !== id), [field]: [...s.zones[field]!, id] },
+      instances: { ...s.instances, [id]: { ...s.instances[id]!, zone: 'battlefield', zoneSeat: 0, attachedTo: to } } } as GameState;
+  };
+  const attach = (s: GameState, what: string, to: string) => ({ ...s, instances: { ...s.instances, [what]: { ...s.instances[what]!, attachedTo: to } } }) as GameState;
+  const attack = (s: GameState, who: string) => drain(passBoth(apply(advanceTo(s, 'declare-attackers'), { type: 'auto:attack', by: 0, attackers: [{ attacker: find(s, 0, 'battlefield', who), defender: 1 }] } as Action)), 20);
+
+  it('reads both whole', () => {
+    for (const r of [SMITH, SAGE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('an equipped attacker triggers the Equipment line; an unequipped one does not; an Aura does not count as equipped', () => {
+    const s = table(['Test Smith', 'Test Bear', 'Test Sword']);
+    const life = s.seats[0]!.life;
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    expect(attack(s, 'Test Bear').seats[0]!.life).toBe(life);
+    expect(attack(attach(s, find(s, 0, 'battlefield', 'Test Sword'), bear), 'Test Bear').seats[0]!.life).toBe(life + 2);
+    expect(attack(auraOn(s, bear), 'Test Bear').seats[0]!.life).toBe(life);
+  });
+
+  it('an enchanted attacker triggers the Aura line; an equipped one does not', () => {
+    const s = table(['Test Sage', 'Test Bear', 'Test Sword']);
+    const life = s.seats[0]!.life;
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    expect(attack(auraOn(s, bear), 'Test Bear').seats[0]!.life).toBe(life + 3);
+    expect(attack(attach(s, find(s, 0, 'battlefield', 'Test Sword'), bear), 'Test Bear').seats[0]!.life).toBe(life);
+  });
+});
