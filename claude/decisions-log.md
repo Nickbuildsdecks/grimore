@@ -84853,3 +84853,37 @@ Compared before and after on the 1,645 cards that print "blocked by" or "deals d
 Cavalier; Serra Inquisitors; Spider-Slayer, Hatred Honed; Vampire Slayer), none lost.
 
 Coverage: 20,256 of 31,902 cards (+7 over D1879's 20,249), 44,651 of 59,874 lines (+7).
+
+## D1882 — "{T}: Choose a color. Add one mana of that color for each …"
+
+From the scratch blocker ranking: "Choose a color." was the sentence that stopped 15 one-line-short
+cards, and five of those were mana abilities.
+- **The colour chosen as the mana is made** is what "of any one color" already means in a mana
+  ability, so "Choose a color. Add one mana of that color …" and "… an amount of mana of that color
+  …" are read as "Add one mana of any one color …". The result is D1140's five runs, one per colour,
+  each counted as the mana is made.
+- **The counts**:
+  - "for each charge counter on ~" (D662's `manaCount`);
+  - "equal to the number of opponents you attacked this turn" (D1140's `xManaCount`);
+  - "for each different power among creatures you control". When `manaCount` does not read the
+    singular, the noun is made plural for `xManaCount` ("the number of different powers among …").
+- **An ability word before a mana ability** (CR 207.2c): "Battlefront — {T}: …". The label has no
+  rules meaning, so the line is read again without it (`withoutAbilityWord`, whose own list keeps the
+  keyword labels).
+
+**Tests.** 4 engine tests:
+- All three read whole.
+- Three charge counters, blue chosen: three blue, and nothing else.
+- Powers 1, 2, 2 and 3 among the creatures: three green.
+- After "Battlefront —", with no opponent attacked yet: no mana.
+
+**Faults injected by hand,** caught and restored:
+- "Choose a color" not folded into the next sentence (4 tests);
+- the count dropped (4 tests);
+- the noun not made plural (2 tests);
+- the ability word kept (2 tests).
+
+Compared before and after on the 5,877 cards that print "Add" or a dash: 5 gained (Astral Cornucopia;
+Loot, the Nexus; Queen's Diamond; Selvala, Eager Trailblazer; The Beacon of Kahless), none lost.
+
+Coverage: 20,261 of 31,902 cards (+5 over D1881's 20,256), 44,657 of 59,874 lines (+6).
