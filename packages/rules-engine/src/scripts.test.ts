@@ -113777,3 +113777,64 @@ describe('Unmoored Ego: "… for up to four cards with that name and exile them.
     expect([count(s, 'hand'), count(s, 'graveyard'), count(s, 'library')]).toEqual([0, 1, 0]);
   });
 });
+
+describe('"Create a 0/1 colorless Eldrazi Spawn creature token. It has "Sacrifice this creature: Add {C}."" after another sentence (D1901)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra });
+  const BREATH = R('Test Breath', 'Instant', 'Test Breath deals 1 damage to any target. Create a 0/1 colorless Eldrazi Spawn creature token. It has "Sacrifice this creature: Add {C}."');
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2', colors: ['G'] });
+  const ROWS = [BREATH, BEAR];
+  const deck = customDeck({ id: 'd1901', name: 'Spawn', entries: [{ name: 'Test Breath', count: 4 }, { name: 'Test Bear', count: 4 }, { name: 'Mountain', count: 52 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(compileCard(BREATH as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the damage, then a Spawn that can be sacrificed for {C}; the ability goes on the token, not on the target', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1901', 1: 'd1901' }, deckSpecs: { d1901: deck.deck }, hands: { 0: ['Test Breath'] }, battlefield: { 1: ['Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Breath'), targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    expect(s.instances[bear]!.damage).toBe(1);
+    const tokens = listAt(s, zoneKey(0, 'battlefield')).filter((id) => s.instances[id]!.isToken === true);
+    expect(tokens).toHaveLength(1);
+    const token = s.instances[tokens[0]!]!;
+    expect(s.cardDefs[token.defKey]!.oracleText).toContain('Sacrifice this creature: Add {C}.');
+    expect(s.cardDefs[s.instances[bear]!.defKey]!.oracleText ?? '').not.toContain('Sacrifice');
+  });
+});
+
+describe('"Whenever a creature you control enters, you may attach ~ to it" (D1902)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', ...extra });
+  const RIG = R('Test Rig', 'Artifact — Equipment', 'Equipped creature gets +1/+1.\nWhenever a creature you control enters, you may attach Test Rig to it.\nEquip {2}');
+  const BLADE = R('Test Blade', 'Artifact — Equipment', 'Equipped creature gets +2/+0.\nWhenever a legendary creature you control enters, you may attach Test Blade to it.\nEquip {4}');
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2', colors: ['G'] });
+  const ROWS = [RIG, BLADE, BEAR];
+  const deck = customDeck({ id: 'd1902', name: 'Rig', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  const cast = (answer: string | null) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1902', 1: 'd1902' }, deckSpecs: { d1902: deck.deck }, hands: { 0: ['Test Bear'] }, battlefield: { 0: ['Test Rig'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bear'), targets: [] } as Action);
+    let asked = false;
+    for (let i = 0; i < 8; i++) {
+      if (s.pendingDecision !== null) { asked = true; s = drain(apply(s, { type: 'auto:decide', by: s.pendingDecision.seat, option: answer } as Action), 20); continue; }
+      if (s.stackOrder.length === 0) break;
+      s = drain(passBoth(s), 20);
+    }
+    return { s, asked };
+  };
+
+  it('reads both whole', () => {
+    for (const r of [RIG, BLADE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a creature entering is asked about, and "Attach" puts the Equipment on it', () => {
+    const { s, asked } = cast('Attach');
+    expect(asked).toBe(true);
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Rig')]!.attachedTo).toBe(bear);
+    expect(characteristicsOf(s, s.instances[bear]!).power).toBe(3);
+  });
+
+  it('"No" leaves it where it was', () => {
+    const { s } = cast('No');
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Rig')]!.attachedTo ?? null).toBeNull();
+  });
+});

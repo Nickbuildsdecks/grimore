@@ -15771,19 +15771,20 @@ describe('the ability a token arrives with (D536)', () => {
     if (read.ok) expect(read.unread.length).toBe(1);
   });
 
-  it('refuses a third clause rather than dropping a sentence', () => {
+  it('reads a third clause too, with nothing dropped (D1901)', () => {
     /*
-      The measured restriction: every legal printing of this shape is the token sentence and the
-      rider with nothing else on the line, because the line is a trigger whose prologue has already
-      come off. A longer list would need the token part sequenced after a prefix, which
-      `composeEffects` can only do for parts it read itself — so it refuses (D487).
+      This refused until D1901, for want of a way to sequence the token part after a prefix. Growth
+      Spasm and Spawning Breath print exactly that, so the measurement that every printing was two
+      sentences alone did not hold. D1901 joins the token sentence and its rider into the one-sentence
+      wording ('… token with "…"'), which `composeEffects` reads as an ordinary part after the draw;
+      scripts.test.ts (D1901) plays it.
     */
     const read = card(
       'Draw a card. Create a 1/1 white Spirit creature token. It has "Sacrifice this creature: Add {W}."',
       'Probe Card', 'Sorcery',
     );
     expect(read.ok).toBe(true);
-    if (read.ok) expect(read.unread.length).toBe(1);
+    if (read.ok) expect(read.unread).toEqual([]);
   });
 
   it('still reads a token with no rider, and one with printed keywords', () => {

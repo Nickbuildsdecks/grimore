@@ -21006,6 +21006,35 @@ export function attachmentScriptFor(
           },
         };
       }
+      /*
+        "Whenever a creature you control enters, you may attach Stormrider Rig to it" (D1902): Sai of
+        the Shinobi, Hero's Blade ("a legendary creature you control"), Inventor's Goggles ("an
+        Artificer you control"), Cloak and Dagger and Veteran's Armaments (anyone's Rogue or Soldier).
+        The trigger's own event, read as the trigger reader reads it, and the Equipment attached to the
+        creature the event was about, if both are still on the battlefield; "you may" asks first. An
+        Equipment attached by an effect stays its controller's, on whoever's creature it is.
+      */
+      const attachOnEvent = new RegExp(`^(Whenever .+?), (you may )?attach (?:${selfName}|this Equipment) to (?:it|that creature)$`, 'i').exec(flat);
+      if (attachOnEvent !== null) {
+        const base = triggerFromLine(`${attachOnEvent[1]!}, you gain 1 life.`, def.name);
+        const one = base?.triggers?.length === 1 && Object.keys(base).length === 1 ? base.triggers[0]! : null;
+        if (one === null || one.decisions !== undefined || one.targets !== undefined) continue;
+        const may = attachOnEvent[2] !== undefined;
+        return {
+          line,
+          trigger: {
+            ...one,
+            description: flat,
+            ...(may ? { decisions: [{ who: 'controller' as const, prompt: `Attach ${def.name} to it?`, options: ['Attach', 'No'], best: () => 'Attach' }] } : {}),
+            effect: (c: EffectContext) => {
+              if (may && chosenOption(c) !== 'Attach') return c.state;
+              if (c.state.instances[c.source]?.zone !== 'battlefield' || c.subject === undefined
+                || c.state.instances[c.subject]?.zone !== 'battlefield') return c.state;
+              return equipTo(c.state, c.source, c.subject, c.controller, equipBonus);
+            },
+          },
+        };
+      }
       const attached = attachTarget.exec(flat);
       const after = attached === null ? null : followUp(attached[3]);
       // "… to target Pirate you control" (D1665): Pirate's Cutlass, Dwarven Mattock. A creature type,
@@ -42341,8 +42370,23 @@ function composeEffects(
 }
 
 function composeEffectsAsPrinted(
-  printedClauses: readonly string[], name: string, where: SubjectZone | null,
+  unjoinedClauses: readonly string[], name: string, where: SubjectZone | null,
 ): ReadEffect | null {
+  /*
+    A token's ability as its own sentence, after other sentences (D1901): "Search your library for a
+    basic land card … Create a 0/1 colorless Eldrazi Spawn creature token. It has "Sacrifice this
+    creature: Add {C}."" (Growth Spasm, Spawning Breath, Abstruse Interference). The two sentences
+    are joined into the newer one-sentence wording, "… token with "…"", which the token reader reads.
+    A line of these two sentences alone is D536's `tokenAbilityRider`, and is left to it.
+  */
+  const printedClauses = unjoinedClauses.length <= 2 ? unjoinedClauses : unjoinedClauses.reduce<string[]>((out, clause) => {
+    const rider = /^(?:it has|they have) ("[^"]+")\.?$/i.exec(plain(clause).trim());
+    const prior = out[out.length - 1];
+    if (rider !== null && prior !== undefined && /\bcreature tokens?\.?$/i.test(prior.trim())) {
+      out[out.length - 1] = `${prior.trim().replace(/\.$/, '')} with ${rider[1]!}`;
+    } else out.push(clause);
+    return out;
+  }, []);
   // A group whose X is announced in any clause (D1055): every X in it is that count. See `xAnnounced`.
   if (xAnnounced === 0 && printedClauses.some((clause) => /\bwhere X is\b/i.test(clause))) {
     xAnnounced += 1;
