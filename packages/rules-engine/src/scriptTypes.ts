@@ -1394,6 +1394,10 @@ export type TriggerEvent =
       readonly withX?: true;
       /** Set by the engine (D1120): whether the spell's printed mana cost has an {X}. */
       readonly hasX?: boolean;
+      /** "A creature spell **that has an Adventure**" (D1892, Edgewall Innkeeper). */
+      readonly withAdventure?: true;
+      /** Set by the engine (D1892): whether the card cast is an adventurer (`CardFaces.kind`). */
+      readonly hasAdventure?: boolean;
       readonly wasKicked?: true;
       /** Set by the engine when it raises the event: whose turn it is. */
       readonly activeSeat?: SeatIndex;

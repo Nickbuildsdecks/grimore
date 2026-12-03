@@ -7847,12 +7847,12 @@ describe('the board trigger, read off the prologue', () => {
       Each refused for its own reason, and the reason is what makes the row worth keeping.
 
       A **subtype** was on this list until D479 taught both board events to carry one; those two
-      rows live in the mapping table above now. What is still refused is a prologue naming two
-      tribes: `ofSubtypes` is an any-of and would read it correctly, but the regex cannot span the
-      "or", so the line stays whole rather than half-read.
+      rows live in the mapping table above now.
+
+      Two tribes in one prologue ("Whenever a Human or Dwarf you control enters") were refused here
+      until D1893 let the subject span the "or". They read now, as the any-of `ofSubtypes` always
+      would have; scripts.test.ts (D1893) plays the trigger.
     */
-    ['Whenever a Human or Dwarf you control enters',
-      'two tribes in one prologue, which `(?<what>[a-z]+)` cannot span'],
     ['Whenever a creature you control with power equal to its toughness enters',
       'a comparison between two of its own characteristics, which no field asks'],
     ['Whenever a creature you control with power or toughness 1 or less dies',

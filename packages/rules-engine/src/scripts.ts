@@ -22231,6 +22231,26 @@ function boardTrigger(matched: RegExpExecArray): readonly BoardEvent[] | null {
     type the card does not print would narrow the trigger.
   */
   const printed = subject;
+  /*
+    Two kinds or more (D1893). Creature types, any of them: "Whenever another Angel or Cleric you
+    control enters" (Righteous Valkyrie), "another Klingon or Warrior you control dies" (Curzon Dax),
+    "Goblin, Orc, or Army". And on a death, the either-types the death event already answers (D576,
+    D1122): "another creature or artifact you control dies" (Judge Magister Gabranth), "another
+    creature or planeswalker you control dies" (Rising Populace). Anything else in a list refuses.
+  */
+  const listed = printed.split(/,\s*(?:or\s+)?|\s+or\s+/).map((word) => word.trim()).filter(Boolean);
+  if (listed.length >= 2) {
+    if (listed.every((word) => /^[A-Z][A-Za-z'-]*$/.test(word) && isCreatureType(word))) {
+      return [{
+        kind: dies ? 'dies' : 'etb', who, of: 'you', what: 'permanent', ofSubtypes: listed,
+        ...nonToken, ...filter,
+      } as BoardEvent];
+    }
+    const either = /^(?:creature or artifact|artifact or creature)$/.test(what) ? 'artifact-or-creature'
+      : /^creature or planeswalker$/.test(what) ? 'creature-or-planeswalker' : null;
+    if (either === null || !dies) return null;
+    return [{ kind: 'dies', who, of: 'you', what: either, ...nonToken, ...filter } as BoardEvent];
+  }
   if (/^[A-Z][A-Za-z'-]*$/.test(printed)) {
     const dying = /dies$/i.test(groups.event ?? '');
     return [{
@@ -22482,6 +22502,12 @@ function castBound(printed: string, self: string): Partial<CastEvent> | null {
   // D1120: "from exile", and "with {X} in its mana cost".
   if (/^from exile$/i.test(text)) return { fromZone: 'exile' };
   if (/^with \{X\} in its mana cost$/i.test(text)) return { withX: true };
+  /*
+    D1892: "that has an Adventure" (Edgewall Innkeeper, Wandermare, Garenbrig Squire). The card
+    cast is an adventurer, read off its faces. The reminder "(It doesn't need to have gone on the
+    adventure first.)" is the card's own note that a creature cast straight from the hand counts.
+  */
+  if (/^that has an adventure$/i.test(text)) return { withAdventure: true };
   return null;
 }
 
@@ -23243,7 +23269,8 @@ const TRIGGER_SHAPES: readonly ({
       // as an optional first word and `boardTrigger` lifts it off.
       // And "a nonartifact permanent" (D1538), the type it must not have before the noun.
       // And a size (D1850, Sword of the Meek): "a 1/1 creature you control".
-      `^When(?:ever)? (?<who>a|an|another) (?<size>\\d+/\\d+ )?(?<what>(?:nontoken )?(?:non(?:artifact|creature|land|enchantment) permanent|[a-z]+)) you control(?<filter>[^,]*)`
+      // And two kinds or more (D1893): "another Angel or Cleric", "another creature or artifact".
+      `^When(?:ever)? (?<who>a|an|another) (?<size>\\d+/\\d+ )?(?<what>(?:nontoken )?(?:non(?:artifact|creature|land|enchantment) permanent|[a-z'-]+(?:(?:, [a-z'-]+)*,? or [a-z'-]+)?)) you control(?<filter>[^,]*)`
       + ` (?<event>${ENTERS}|dies), (?<clause>.+)$`,
       'i',
     ),

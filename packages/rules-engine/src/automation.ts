@@ -1650,6 +1650,7 @@ function triggerMatches(
       if (want.fromZone === 'exile' && e.castFrom !== 'exile') return false;
       if (want.legendary === true && !(e.supertypes ?? []).some((s) => s.toLowerCase() === 'legendary')) return false;
       if (want.withX === true && e.hasX !== true) return false;
+      if (want.withAdventure === true && e.hasAdventure !== true) return false;
       if (want.fromZone === 'not-hand' && (e.castFrom === undefined || e.castFrom === 'hand')) return false;
       if (want.wasKicked === true && e.kicked !== true) return false;
       const by = want.by ?? 'you';

@@ -113407,3 +113407,104 @@ describe('"Create a token that\'s a copy of that artifact" on a trigger (D1891)'
     expect(namesIn(s, 0, 'battlefield').filter((n) => n === 'Test Works')).toHaveLength(1);
   });
 });
+
+describe('Edgewall Innkeeper: "Whenever you cast a creature spell that has an Adventure" (D1892)', () => {
+  const INN = { name: 'Test Inn', type_line: 'Creature — Human Peasant', mana_cost: '{0}', cmc: 0, colors: ['G'], power: '1', toughness: '1', layout: 'normal',
+    oracle_text: "Whenever you cast a creature spell that has an Adventure, draw a card. (It doesn't need to have gone on the adventure first.)" };
+  const PAIR = { name: 'Test Pair', type_line: 'Creature — Human Peasant', mana_cost: '{0}', cmc: 0, colors: ['G'], power: '1', toughness: '3', oracle_text: '', layout: 'adventure',
+    card_faces: [
+      { name: 'Test Pair', mana_cost: '{0}', type_line: 'Creature — Human Peasant', oracle_text: '', colors: ['G'], power: '1', toughness: '3', loyalty: null },
+      { name: 'Test Treats', mana_cost: '{0}', type_line: 'Sorcery — Adventure', oracle_text: 'You gain 1 life.', colors: ['G'], power: null, toughness: null, loyalty: null },
+    ] };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{0}', cmc: 0, colors: ['G'], power: '2', toughness: '2', oracle_text: '', layout: 'normal' };
+  const ROWS = [INN, PAIR, BEAR];
+  const deck = customDeck({ id: 'd1892', name: 'Inn', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  const castWithInn = (creature: string) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1892', 1: 'd1892' }, deckSpecs: { d1892: deck.deck },
+      hands: { 0: [creature] }, battlefield: { 0: ['Test Inn'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const before = namesIn(s, 0, 'hand').length;
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', creature), targets: [] } as Action);
+    for (let i = 0; i < 8; i++) {
+      if (s.pendingDecision !== null) { s = drain(apply(s, botAction(s, s.pendingDecision.seat)!), 20); continue; }
+      if (s.stackOrder.length === 0) break;
+      s = drain(passBoth(s), 20);
+    }
+    return { s, drawn: namesIn(s, 0, 'hand').length - (before - 1) };
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(INN as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('an adventurer cast as the creature draws a card', () => {
+    const { s, drawn } = castWithInn('Test Pair');
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test Pair');
+    expect(drawn).toBe(1);
+  });
+
+  it('a creature without an Adventure does not', () => {
+    const { s, drawn } = castWithInn('Test Bear');
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test Bear');
+    expect(drawn).toBe(0);
+  });
+});
+
+describe('"Whenever another Angel or Cleric you control enters", "another creature or artifact you control dies" (D1893)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const VALK = R('Test Valkyrie', 'Creature — Angel Cleric', 'Whenever another Angel or Cleric you control enters, you gain 2 life.', { power: '4', toughness: '5' });
+  const POP = R('Test Populace', 'Creature — Human', 'Whenever another creature or artifact you control dies, put a +1/+1 counter on this creature.', { power: '2', toughness: '2' });
+  const WALKER = R('Test Walker Watch', 'Creature — Human', 'Whenever another creature or planeswalker you control dies, draw a card.', { power: '2', toughness: '2' });
+  const LANDISH = R('Test Landish', 'Creature — Human', 'Whenever another creature or land you control dies, draw a card.', { power: '2', toughness: '2' });
+  const ENTERING = R('Test Entering', 'Creature — Human', 'Whenever another creature or artifact you control enters, draw a card.', { power: '2', toughness: '2' });
+  const CLERIC = R('Test Cleric', 'Creature — Human Cleric', '', { power: '1', toughness: '1' });
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROCK = R('Test Rock', 'Artifact', '{T}: You gain 1 life.');
+  const RUNE = R('Test Rune', 'Enchantment', '');
+  const SHATTER = R('Test Shatter', 'Instant', 'Destroy target artifact.');
+  const SMITE = R('Test Smite', 'Instant', 'Destroy target enchantment.');
+  const ROWS = [VALK, POP, CLERIC, BEAR, ROCK, RUNE, SHATTER, SMITE];
+  const deck = customDeck({ id: 'd1893', name: 'Pairs', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 36 }], data: ROWS as never[] });
+  const settle = (s0: GameState) => {
+    let s = s0;
+    for (let i = 0; i < 8; i++) {
+      if (s.pendingDecision !== null) { s = drain(apply(s, botAction(s, s.pendingDecision.seat)!), 20); continue; }
+      if (s.stackOrder.length === 0) break;
+      s = drain(passBoth(s), 20);
+    }
+    return s;
+  };
+  const table = (hand: string[], mine: string[]) => advanceTo(arena({
+    decks: { 0: 'd1893', 1: 'd1893' }, deckSpecs: { d1893: deck.deck },
+    hands: { 0: hand }, battlefield: { 0: mine }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+
+  it('reads all three whole, and a creature or land still refuses', () => {
+    for (const r of [VALK, POP, WALKER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    expect(compileCard(LANDISH as never)).not.toMatchObject({ ok: true, unread: [] });
+    // The entry event has no either-type to answer it with, so an entry is not read.
+    expect(compileCard(ENTERING as never)).not.toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a Cleric entering gains the life; a Bear does not', () => {
+    for (const [cast, gain] of [['Test Cleric', 2], ['Test Bear', 0]] as const) {
+      let s = table([cast], ['Test Valkyrie']);
+      const life = s.seats[0]!.life;
+      s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', cast), targets: [] } as Action));
+      expect(s.seats[0]!.life - life, cast).toBe(gain);
+    }
+  });
+
+  it('an artifact going to the graveyard counts; an enchantment does not', () => {
+    const counters = (s: GameState) => s.instances[find(s, 0, 'battlefield', 'Test Populace')]!.counters?.['+1/+1'] ?? 0;
+    let s = table(['Test Shatter'], ['Test Populace', 'Test Rock']);
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Shatter'), targets: [{ kind: 'card', id: find(s, 0, 'battlefield', 'Test Rock') }] } as Action));
+    expect(namesIn(s, 0, 'graveyard')).toContain('Test Rock');
+    expect(counters(s)).toBe(1);
+    let t = table(['Test Smite'], ['Test Populace', 'Test Rune']);
+    t = settle(apply(t, { type: 'auto:cast', by: 0, card: find(t, 0, 'hand', 'Test Smite'), targets: [{ kind: 'card', id: find(t, 0, 'battlefield', 'Test Rune') }] } as Action));
+    expect(namesIn(t, 0, 'graveyard')).toContain('Test Rune');
+    expect(counters(t)).toBe(0);
+  });
+});

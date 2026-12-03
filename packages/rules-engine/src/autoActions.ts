@@ -1734,6 +1734,8 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     supertypes: characteristics.typeLine.supertypes,
     // And an X in its printed cost (D1120), for "a spell with {X} in its mana cost".
     hasX: /\{X\}/i.test(next.cardDefs[inst.defKey]?.manaCost ?? ''),
+    // And whether the card has an Adventure (D1892), cast as the creature or as the Adventure.
+    hasAdventure: next.cardDefs[inst.defKey]?.faces?.kind === 'adventure',
     /*
       And what it was pointed at, for heroic (D476). Card targets only, because that is the whole
       of what the printed sentence asks — "a spell that targets **this creature**" — and a seat in
