@@ -28534,6 +28534,75 @@ function triggerFromLine(line: string, name: string): Partial<CardScript> | null
       }),
     };
   }
+  /*
+    "Whenever ~ blocks or becomes blocked by one or more black creatures" (D1880): Serra Inquisitors,
+    Amphibious Kavu ("blue and/or black creatures"), Dwarven Soldier ("one or more Orcs"). D1660's
+    trigger with a kind list: colours or creature types, any of them. "One or more" triggers once
+    however many such creatures block it (CR 603.2c): the condition holds for the first such blocker
+    in the block's order alone. Blocking, ~ blocks one creature, so that one is the only candidate.
+  */
+  const blockedByMany = new RegExp(`^(Whenever (?:${selfRef(name)}) (?:blocks or )?becomes blocked by) one or more (.+?)(?: creatures)?, (.+)$`, 'i')
+    .exec(withoutAbilityWord(plain(line).trim()));
+  if (blockedByMany !== null) {
+    const words = blockedByMany[2]!.split(/,? and\/or |,? or |, /).map((w) => w.trim());
+    const tests = words.map((w): ((ch: Characteristics) => boolean) | null => {
+      const colour = COLOUR_WORDS[w.toLowerCase()];
+      if (colour !== undefined) return (ch) => ch.colors.includes(colour);
+      const singular = w.replace(/(?<=[a-z])s$/, '');
+      if (/^[A-Z]/.test(w) && isCreatureType(singular)) return (ch) => hasSubtype(ch.typeLine, singular);
+      return null;
+    });
+    if (tests.some((t) => t === null)) return null;
+    const read = triggerFromLine(`${blockedByMany[1]!} a creature, ${blockedByMany[3]!}`, name);
+    const inners = read !== null && Object.keys(read).length === 1 ? read.triggers ?? [] : [];
+    if (inners.length === 0) return null;
+    const fitsId = (state: GameState, id: string): boolean => {
+      const other = state.instances[id];
+      if (other === undefined) return false;
+      const ch = characteristicsOf(state, other);
+      return tests.some((t) => t!(ch));
+    };
+    const fits: NonNullable<TriggerDef['condition']> = (c) => {
+      if (c.blocked === undefined || !fitsId(c.state, c.blocked)) return false;
+      const mine = c.state.combat.attacks.find((attack) => attack.attacker === c.source);
+      if (mine === undefined) return true;
+      return mine.blockers.find((id) => fitsId(c.state, id)) === c.blocked;
+    };
+    return {
+      triggers: inners.map((inner) => {
+        const own = inner.condition;
+        return { ...inner, condition: own === undefined ? fits : (c: Parameters<typeof fits>[0]) => fits(c) && own(c) };
+      }),
+    };
+  }
+  /*
+    "Whenever ~ deals damage to a Dinosaur, destroy that creature" (D1881): Dinosaur Hunter, Goblin
+    Glory Chaser's kin, "a Goblin or Orc", "a Vampire". D980's trigger on damage to a creature, with
+    that creature's creature type asked as it triggers and as it resolves. The damaged creature is
+    the event's `blocked`, which is "that creature".
+  */
+  const damagedKind = new RegExp(`^(Whenever (?:${selfRef(name)}) deals (?:combat )?damage to) an? ([A-Z][a-z]+(?: or [A-Z][a-z]+)*), (.+)$`)
+    .exec(withoutAbilityWord(plain(line).trim()));
+  if (damagedKind !== null) {
+    const kinds = damagedKind[2]!.split(' or ');
+    if (kinds.every((k) => isCreatureType(k))) {
+      const read = triggerFromLine(`${damagedKind[1]!} a creature, ${damagedKind[3]!}`, name);
+      const inners = read !== null && Object.keys(read).length === 1 ? read.triggers ?? [] : [];
+      if (inners.length === 0) return null;
+      const fits: NonNullable<TriggerDef['condition']> = (c) => {
+        const hit = c.blocked === undefined ? undefined : c.state.instances[c.blocked];
+        if (hit === undefined) return false;
+        const line = hit.zone === 'battlefield' ? characteristicsOf(c.state, hit).typeLine : parseTypeLine(c.state.cardDefs[hit.defKey]?.typeLine);
+        return kinds.some((k) => hasSubtype(line, k));
+      };
+      return {
+        triggers: inners.map((inner) => {
+          const own = inner.condition;
+          return { ...inner, condition: own === undefined ? fits : (c: Parameters<typeof fits>[0]) => fits(c) && own(c) };
+        }),
+      };
+    }
+  }
   // And prowl's and freerunning's (D935), on the same marker: Earwig Squad.
   const surgeIf = new RegExp(`^(When (?:${selfRef(name)}) enters), if its (surge|prowl|freerunning) cost was paid, (.+)$`, 'i')
     .exec(withoutAbilityWord(plain(line).trim()));

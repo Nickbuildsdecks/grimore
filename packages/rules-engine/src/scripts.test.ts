@@ -74997,6 +74997,65 @@ describe('"{1}, Exile the top card of your graveyard: …" as a cost (D1879)', (
   });
 });
 
+describe('"blocks or becomes blocked by one or more black creatures" (D1880), and "deals damage to a Dinosaur" (D1881)', () => {
+  const C = (name: string, type: string, colors: string[], p: string, t: string, text = '') => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors, layout: 'normal', power: p, toughness: t, oracle_text: text });
+  const INQUISITOR = C('Test Inquisitor', 'Creature — Human', ['W'], '3', '3', 'Whenever Test Inquisitor blocks or becomes blocked by one or more black creatures, Test Inquisitor gets +2/+0 until end of turn.');
+  const HUNTER = C('Test Hunter', 'Creature — Human', ['G'], '2', '2', 'Whenever Test Hunter deals damage to a Dinosaur, destroy that creature.');
+  const SHADE = C('Test Shade', 'Creature — Shade', ['B'], '1', '5');
+  const ELF = C('Test Elf', 'Creature — Elf', ['G'], '1', '5');
+  const DINO = C('Test Dino', 'Creature — Dinosaur', ['R'], '1', '9');
+  const ROWS = [INQUISITOR, HUNTER, SHADE, ELF, DINO];
+  const deck = customDeck({ id: 'd1880', name: 'Blocked', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 45 }], data: ROWS as never[] });
+  /** Seat 0 attacks with `attacker`; seat 1 blocks with each of `blockers`. Returns the state after blocks, and after damage. */
+  const fight = (attacker: string, blockers: string[]) => {
+    let s = arena({ decks: { 0: 'd1880', 1: 'd1880' }, deckSpecs: { d1880: deck.deck }, battlefield: { 0: [attacker], 1: blockers }, turn: 3, firstSeat: 0 });
+    s = { ...s, instances: Object.fromEntries(Object.entries(s.instances).map(([id, inst]) => [id, { ...inst, enteredTurn: 0, summoningSick: false }])) as never };
+    s = advanceTo(s, 'declare-attackers');
+    const att = find(s, 0, 'battlefield', attacker);
+    s = passBoth(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: att, defender: 1 }] } as Action));
+    const ids1 = ids(s, 1, 'battlefield').filter((id) => blockers.includes(nameOf(s, id)));
+    s = drain(passBoth(apply(s, { type: 'auto:block', by: 1, blocks: ids1.map((id) => ({ blocker: id, attacker: att })) } as Action)), 20);
+    // Two blockers ask the attacker for a damage order first: the bot answers it.
+    for (let i = 0; i < 10 && s.stackOrder.length > 0; i++) {
+      if (s.priority === null) {
+        const answer = botAction(s, 0) ?? botAction(s, 1);
+        if (answer === null || answer === undefined) break;
+        s = drain(apply(s, answer as Action), 20);
+      } else s = drain(passBoth(s), 20);
+    }
+    expect(s.stackOrder).toEqual([]);
+    const power = characteristicsOf(s, s.instances[att]!).power;
+    return { s, att, power };
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [INQUISITOR, HUNTER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('one black blocker: +2/+0; a green one: nothing', () => {
+    expect(fight('Test Inquisitor', ['Test Shade']).power).toBe(5);
+    expect(fight('Test Inquisitor', ['Test Elf']).power).toBe(3);
+  });
+
+  it('two black blockers: +2/+0 once, not twice', () => {
+    expect(fight('Test Inquisitor', ['Test Shade', 'Test Shade']).power).toBe(5);
+  });
+
+  it('a black blocker beside a green one: +2/+0', () => {
+    expect(fight('Test Inquisitor', ['Test Elf', 'Test Shade']).power).toBe(5);
+  });
+
+  it('the Hunter destroys a Dinosaur it damages, and not an Elf', () => {
+    const dino = fight('Test Hunter', ['Test Dino']);
+    let s = drain(advanceTo(dino.s, 'end'), 30);
+    expect(namesIn(s, 1, 'graveyard')).toContain('Test Dino');
+    const elf = fight('Test Hunter', ['Test Elf']);
+    s = drain(advanceTo(elf.s, 'end'), 30);
+    expect(namesIn(s, 1, 'battlefield')).toContain('Test Elf');
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
