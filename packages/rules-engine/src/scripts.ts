@@ -28637,6 +28637,37 @@ function triggerFromLine(line: string, name: string): Partial<CardScript> | null
       };
     }
   }
+  /*
+    Counterbalance (D1887): "Whenever an opponent casts a spell, you may reveal the top card of your
+    library. If you do, counter that spell if it has the same mana value as the revealed card." The
+    cast trigger D1450 reads for "counter that spell", with its effect replaced: the controller is
+    asked whether to reveal (the bot always does; it costs nothing), and the spell is countered when
+    the top card's mana value equals the spell's on the stack (`manaValueOnStack`, so an X spell
+    counts its X). With an empty library nothing is revealed.
+  */
+  const balance = /^(Whenever an opponent casts a spell), you may reveal the top card of your library\. If you do, counter that spell if it has the same mana value as the revealed card\.?$/i
+    .exec(withoutAbilityWord(plain(line).trim()));
+  if (balance !== null) {
+    const read = triggerFromLine(`${balance[1]!}, counter that spell.`, name);
+    const inners = read !== null && Object.keys(read).length === 1 ? read.triggers ?? [] : [];
+    if (inners.length !== 1) return null;
+    const REVEAL = 'Reveal';
+    return {
+      triggers: [{
+        ...inners[0]!,
+        description: 'you may reveal the top card of your library; counter that spell if it has the same mana value',
+        decisions: [{ who: 'controller', prompt: 'Reveal the top card of your library?', options: [REVEAL, "Don't reveal"], best: () => REVEAL }],
+        effect: (c) => {
+          if (chosenOption(c) !== REVEAL) return c.state;
+          const top = listAt(c.state, zoneKey(c.controller, 'library'))[0];
+          const spell = c.answering;
+          if (top === undefined || spell === undefined || c.state.stackObjects[spell]?.kind !== 'spell') return c.state;
+          const topValue = c.state.cardDefs[c.state.instances[top]?.defKey ?? '']?.cmc ?? 0;
+          return topValue === manaValueOnStack(c.state, spell) ? counterSpell(c.state, spell) : c.state;
+        },
+      }],
+    };
+  }
   // And prowl's and freerunning's (D935), on the same marker: Earwig Squad.
   const surgeIf = new RegExp(`^(When (?:${selfRef(name)}) enters), if its (surge|prowl|freerunning) cost was paid, (.+)$`, 'i')
     .exec(withoutAbilityWord(plain(line).trim()));

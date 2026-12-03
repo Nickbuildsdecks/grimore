@@ -75330,6 +75330,58 @@ describe('Memory Leak: "You choose a nonland card from that player\'s graveyard 
   });
 });
 
+describe('Counterbalance: "… you may reveal the top card of your library. If you do, counter that spell if it has the same mana value …" (D1887)', () => {
+  const R = (name: string, type: string, text: string, cost: string, cmc: number, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: cost, cmc, colors: ['U'], layout: 'normal', ...extra });
+  const BALANCE = R('Test Balance', 'Enchantment', 'Whenever an opponent casts a spell, you may reveal the top card of your library. If you do, counter that spell if it has the same mana value as the revealed card.', '{0}', 0);
+  const BEAR = R('Test Bear', 'Creature — Bear', '', '{1}{G}', 2, { power: '2', toughness: '2', colors: ['G'] });
+  const TWO = R('Test Two', 'Sorcery', 'You gain 2 life.', '{1}{U}', 2);
+  const ONE = R('Test One', 'Sorcery', 'You gain 1 life.', '{U}', 1);
+  const ROWS = [BALANCE, BEAR, TWO, ONE];
+  const deck = customDeck({ id: 'd1887', name: 'Balance', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 24 }, { name: 'Island', count: 24 }], data: ROWS as never[] });
+  /** Seat 1 casts a Bear into seat 0's Counterbalance with `top` on top of seat 0's library. */
+  const cast = (top: string, answer: string) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1887', 1: 'd1887' }, deckSpecs: { d1887: deck.deck },
+      hands: { 1: ['Test Bear'] }, battlefield: { 0: ['Test Balance'], 1: ['Forest', 'Forest'] }, turn: 3, firstSeat: 1,
+    }), 'precombat-main');
+    const card = find(s, 0, 'library', top);
+    s = apply(s, { type: 'card:move', by: 0, card, toZone: 'library', position: 'top' });
+    const bear = find(s, 1, 'hand', 'Test Bear');
+    s = apply(s, { type: 'auto:cast', by: 1, card: bear } as Action);
+    let asked: string[] | undefined;
+    for (let i = 0; i < 10; i++) {
+      if (s.pendingDecision !== null) {
+        asked = (s.pendingDecision as { options?: string[] }).options;
+        s = drain(apply(s, { type: 'auto:decide', by: s.pendingDecision.seat, option: answer } as Action), 20);
+        continue;
+      }
+      if (s.stackOrder.length === 0) break;
+      s = drain(passBoth(s), 20);
+    }
+    return { s, bear, asked };
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(BALANCE as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a two on top counters the two-mana Bear', () => {
+    const { s, bear, asked } = cast('Test Two', 'Reveal');
+    expect(asked).toEqual(['Reveal', "Don't reveal"]);
+    expect(s.instances[bear]!.zone).toBe('graveyard');
+  });
+
+  it('a one on top does not', () => {
+    const { s, bear } = cast('Test One', 'Reveal');
+    expect(s.instances[bear]!.zone).toBe('battlefield');
+  });
+
+  it('not revealing does nothing, a two on top or not', () => {
+    const { s, bear } = cast('Test Two', "Don't reveal");
+    expect(s.instances[bear]!.zone).toBe('battlefield');
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
