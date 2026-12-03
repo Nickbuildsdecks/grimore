@@ -39842,8 +39842,9 @@ function noRegenerationRider(
 const COUNTER_EXILE =
   /^if (?:that|a) spell is countered this way, exile it instead of putting it into its owner['’]s graveyard$/i;
 // Remand and Memory Lapse (D1337): the same rider, to the hand or the top of the library.
+// And the bottom, or a choice of top or bottom (D1877, Hinder), with "that card" for "it".
 const COUNTER_ELSEWHERE =
-  /^if (?:that|a) spell is countered this way, put it (into its owner['’]s hand|on top of its owner['’]s library) instead of into that player['’]s graveyard$/i;
+  /^if (?:that|a) spell is countered this way, put (?:it|that card) (into its owner['’]s hand|on top of its owner['’]s library|on the bottom of its owner['’]s library|on the top or bottom of its owner['’]s library) instead of into that player['’]s graveyard$/i;
 
 /**
  * A composition containing "If that spell is countered this way, exile it instead …" (D545).
@@ -39885,7 +39886,10 @@ function counterExileRider(
   );
   if (at < 0) return null;
   const elsewhere = COUNTER_ELSEWHERE.exec(plain(clauses[at]!).trim().replace(/\.\s*$/, ''));
-  const to = elsewhere === null ? undefined : /hand/i.test(elsewhere[1]!) ? 'hand' as const : 'library-top' as const;
+  const place = elsewhere?.[1] ?? '';
+  const either = /top or bottom/i.test(place);
+  const to = elsewhere === null ? undefined : /hand/i.test(place) ? 'hand' as const
+    : /^on the bottom/i.test(place) ? 'library-bottom' as const : 'library-top' as const;
   const rest = clauses.filter((_, i) => i !== at);
   if (rest.length === 0) return null;
   if (!rest.some((clause) => /\bcounter\b/i.test(clause))) return null;
@@ -39894,9 +39898,27 @@ function counterExileRider(
   // `beforeDecisions` stays refused, for `noRegenerationRider`'s reason: a half the wrapper cannot
   // see through is a question moved in front of an effect that was meant to come first.
   if (read.beforeDecisions !== undefined) return null;
-  const exiling = (fn: EffectFn): EffectFn => (c) => fn(to === undefined ? { ...c, exileWhenCountered: true } : { ...c, counteredTo: to });
+  /*
+    "On the top or bottom" (D1877, Hinder): the caster's choice, asked as the spell resolves, after the
+    questions the counter itself asks. The bot puts it on top, where it is the card its owner draws
+    next instead of a new one.
+  */
+  const asked = read.decisions?.length ?? 0;
+  if (either && read.decisions?.some((d) => typeof d === 'function') === true) return null;
+  const destination = (c: EffectContext): 'library-top' | 'library-bottom' | 'hand' | undefined => (either
+    ? (chosenOption(c, asked) === 'Bottom' ? 'library-bottom' : 'library-top') : to);
+  const exiling = (fn: EffectFn): EffectFn => (c) => {
+    const dest = destination(c);
+    return fn(dest === undefined ? { ...c, exileWhenCountered: true } : { ...c, counteredTo: dest });
+  };
   return {
     ...read,
+    ...(either ? {
+      decisions: [...(read.decisions ?? []), {
+        who: 'controller' as const, prompt: 'Put the countered card on the top or the bottom of its owner\u2019s library?',
+        options: ['Top', 'Bottom'], best: () => 'Top',
+      }],
+    } : {}),
     effect: exiling(read.effect),
     ...(read.immediate === undefined ? {} : { immediate: exiling(read.immediate) }),
   };

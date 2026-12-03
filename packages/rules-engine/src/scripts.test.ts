@@ -74854,6 +74854,58 @@ describe('"At the beginning of your upkeep, sacrifice ~ unless you pay {1} for e
   });
 });
 
+describe('Hinder: "… put that card on the top or bottom of its owner\'s library instead …" (D1877)', () => {
+  const I = (name: string, text: string) => ({ name, type_line: 'Instant', oracle_text: text, mana_cost: '{U}', cmc: 1, colors: ['U'], layout: 'normal' });
+  const ROWS = [
+    I('Test Hinder', "Counter target spell. If that spell is countered this way, put that card on the top or bottom of its owner's library instead of into that player's graveyard."),
+    I('Test Crumple', "Counter target spell. If that spell is countered this way, put it on the bottom of its owner's library instead of into that player's graveyard."),
+    { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{1}', cmc: 1, colors: ['G'], layout: 'normal', power: '2', toughness: '2' },
+  ];
+  const deck = customDeck({ id: 'd1877', name: 'Hinder', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 45 }], data: ROWS as never[] });
+  /** Seat 1 casts a Bear; seat 0 counters it with `counter`, answering `answer` if asked. */
+  const counter = (spell: string, answer?: 'Top' | 'Bottom') => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1877', 1: 'd1877' }, deckSpecs: { d1877: deck.deck },
+      hands: { 0: [spell], 1: ['Test Bear'] },
+      battlefield: { 0: ['Island', 'Island'], 1: ['Island', 'Island'] }, turn: 3, firstSeat: 1,
+    }), 'precombat-main');
+    const bear = find(s, 1, 'hand', 'Test Bear');
+    s = apply(s, { type: 'auto:cast', by: 1, card: bear } as Action);
+    s = apply(s, { type: 'auto:pass', by: 1 } as Action);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'card', id: bear }] } as Action);
+    s = drain(passBoth(s), 20);
+    const asked = s.pendingDecision?.options;
+    if (s.pendingDecision !== null && answer !== undefined) s = drain(apply(s, { type: 'auto:decide', by: 0, option: answer } as Action), 20);
+    const library = listAt(s, zoneKey(1, 'library'));
+    return { s, bear, asked, library };
+  };
+
+  it('reads both whole', () => {
+    for (const r of ROWS.slice(0, 2)) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Hinder asks top or bottom; the Bear goes where it is told, not to the graveyard', () => {
+    const top = counter('Test Hinder', 'Top');
+    expect(top.asked).toEqual(['Top', 'Bottom']);
+    expect(top.library[0]).toBe(top.bear);
+    expect(namesIn(top.s, 1, 'graveyard')).not.toContain('Test Bear');
+    const bottom = counter('Test Hinder', 'Bottom');
+    expect(bottom.library[bottom.library.length - 1]).toBe(bottom.bear);
+    expect(bottom.library[0]).not.toBe(bottom.bear);
+  });
+
+  it('"on the bottom": no question, and the Bear is the bottom card', () => {
+    const { asked, library, bear } = counter('Test Crumple');
+    expect(asked).toBeUndefined();
+    expect(library[library.length - 1]).toBe(bear);
+  });
+
+  it('the bot puts it on top', () => {
+    const { s } = counter('Test Hinder');
+    expect(botAction(s, 0)).toMatchObject({ option: 'Top' });
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
