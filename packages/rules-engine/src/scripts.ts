@@ -18972,6 +18972,23 @@ function selfEffect(
       },
     };
   }
+  // Recruit's second half (D1906); see `RECRUIT`.
+  if (text === RECRUIT) {
+    const soldier = tokenFrom('create a 1/1 white Human Soldier creature token');
+    if (soldier === null) return null;
+    return {
+      decisions: [{ who: 'controller', from: 'hand', prompt: 'Discard a card (recruit)', min: 1, max: 1 }],
+      effect: (c) => {
+        const discarded = chosenCards(c);
+        const next = moveToGraveyard(c.state, discarded);
+        const nonland = discarded.some((id) => {
+          const inst = c.state.instances[id];
+          return inst !== undefined && !hasType(parseTypeLine(c.state.cardDefs[inst.defKey]?.typeLine), 'land');
+        });
+        return nonland ? addTokens(next, c.controller, soldier.token, 1).state : next;
+      },
+    };
+  }
   // Connive's second half (D971); see `conniveClauses`. The creature is the event's for "it".
   if (text === CONNIVE || text === `${CONNIVE}:self`) {
     const named = text === CONNIVE ? undefined : name;
@@ -40374,8 +40391,15 @@ function tokenAbilityRider(clauses: readonly string[], name: string): ReadEffect
  * before the discard is asked, which is the order the rules give. "Connives X" is not read.
  */
 const CONNIVE = '\u000fconnive';
+/**
+ * Recruit (D1906): "Draw a card, then discard a card. If you discarded a nonland card, create a 1/1
+ * white Human Soldier creature token." Connive's shape with a token in place of the counter: the
+ * draw, then the discard with its token (`RECRUIT`, read by `selfEffect`).
+ */
+const RECRUIT = '\u000frecruit';
 function conniveClauses(clause: string, name: string): readonly string[] | null {
   const text = clause.trim().replace(/\.$/, '');
+  if (/^(?:you )?recruit$/i.test(text)) return ['draw a card', RECRUIT];
   // A target's (D1141): "target creature you control connives" (Mob Lookout, Villainous Hideout).
   const aimed = /^[Tt](arget (?:[a-z]+ )?(?:creature|[A-Z][a-z]+) you control) connives$/.exec(text);
   if (aimed !== null) return ['draw a card', `${CONNIVE}@t${aimed[1]!}`];

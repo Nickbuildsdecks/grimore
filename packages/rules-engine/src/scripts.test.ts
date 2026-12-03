@@ -113925,3 +113925,48 @@ describe('"Whenever another non-Human creature you control enters" (D1905)', () 
     expect(gained('Test Peasant')).toBe(0);
   });
 });
+
+describe('Recruit: "Draw a card, then discard a card. If you discarded a nonland card, create a 1/1 white Human Soldier creature token." (D1906)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const GARRISON = R('Test Garrison', 'Creature — Human Soldier', 'When this creature enters, recruit. (Draw a card, then discard a card. If you discarded a nonland card, create a 1/1 white Human Soldier creature token.)', { power: '2', toughness: '2' });
+  const BOLT = R('Test Bolt', 'Instant', 'Test Bolt deals 3 damage to any target.', { colors: ['R'] });
+  const ROWS = [GARRISON, BOLT];
+  const deck = customDeck({ id: 'd1906', name: 'Recruit', entries: [{ name: 'Test Garrison', count: 4 }, { name: 'Test Bolt', count: 4 }, { name: 'Plains', count: 52 }], data: ROWS as never[] });
+  const enter = (discard: string) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1906', 1: 'd1906' }, deckSpecs: { d1906: deck.deck }, hands: { 0: ['Test Garrison', 'Test Bolt', 'Plains'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const before = namesIn(s, 0, 'hand').length;
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Garrison'), targets: [] } as Action);
+    let drewFirst = false;
+    for (let i = 0; i < 10; i++) {
+      if (s.pendingDecision !== null) {
+        drewFirst = namesIn(s, 0, 'hand').length === before;
+        const pick = s.pendingDecision.candidates.find((id) => s.cardDefs[s.instances[id]!.defKey]!.name === discard)!;
+        s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [pick] } as Action), 20);
+        continue;
+      }
+      if (s.stackOrder.length === 0) break;
+      s = drain(passBoth(s), 20);
+    }
+    const soldiers = listAt(s, zoneKey(0, 'battlefield')).filter((id) => s.instances[id]!.isToken === true);
+    return { s, drewFirst, soldiers };
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(GARRISON as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('draws first; a nonland card discarded makes a 1/1 Human Soldier', () => {
+    const { s, drewFirst, soldiers } = enter('Test Bolt');
+    expect(drewFirst).toBe(true);
+    expect(namesIn(s, 0, 'graveyard')).toContain('Test Bolt');
+    expect(soldiers).toHaveLength(1);
+    const ch = characteristicsOf(s, s.instances[soldiers[0]!]!);
+    expect([ch.power, ch.toughness]).toEqual([1, 1]);
+  });
+
+  it('a land discarded makes nothing', () => {
+    const { s, soldiers } = enter('Plains');
+    expect(namesIn(s, 0, 'graveyard')).toContain('Plains');
+    expect(soldiers).toHaveLength(0);
+  });
+});
