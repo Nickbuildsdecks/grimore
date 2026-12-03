@@ -3194,6 +3194,12 @@ export interface AbilityCost {
      * total N or more. `count` is 0 then; `graveyardCostPlan` picks the cards.
      */
     readonly totalManaValue?: number;
+    /**
+     * "Exile the top card of your graveyard" (D1879, Alms, Nature's Kiss): that card and no other,
+     * the last one put there (CR 404.2); "the top creature card", the last creature card. Unpayable
+     * with none, or when it is the source.
+     */
+    readonly top?: true;
   };
   readonly crew?: number;
   /**

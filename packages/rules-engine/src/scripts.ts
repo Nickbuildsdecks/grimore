@@ -44411,6 +44411,15 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
       exilesCards = { count: 0, words: 'evidence', matches: () => true, totalManaValue: total };
       continue;
     }
+    // "Exile the top card of your graveyard" (D1879): see `AbilityCost.exileFromGraveyard.top`.
+    const exilesTop = /^Exile the top (?:(.+?) )?card of your graveyard$/i.exec(component);
+    if (exilesTop !== null) {
+      if (exilesCards !== null) return null;
+      const matches = graveyardKind(exilesTop[1]);
+      if (matches === null) return null;
+      exilesCards = { count: 1, words: exilesTop[1] ?? '', matches, top: true };
+      continue;
+    }
     const exiles = /^Exile (an?|another|one|two|three|four|five|six|seven)( other)? (?:(.+?) )?cards? from your graveyard$/i.exec(component);
     if (exiles !== null) {
       if (exilesCards !== null) return null;

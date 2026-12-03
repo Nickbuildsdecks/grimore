@@ -74956,6 +74956,47 @@ describe('Shallow Grave: "Return the top creature card of your graveyard to the 
   });
 });
 
+describe('"{1}, Exile the top card of your graveyard: …" as a cost (D1879)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const ALMS = R('Test Alms', 'Enchantment', '{1}, Exile the top card of your graveyard: You gain 1 life.');
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const SCAVENGE = R('Test Scavenge', 'Enchantment', 'Exile the top creature card of your graveyard: You gain 2 life.');
+  const ROWS = [ALMS, BEAR, SCAVENGE];
+  const deck = customDeck({ id: 'd1879', name: 'Alms', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 50 }], data: ROWS as never[] });
+  const table = (graveyard: string[]) => advanceTo(arena({
+    decks: { 0: 'd1879', 1: 'd1879' }, deckSpecs: { d1879: deck.deck },
+    battlefield: { 0: ['Test Alms', 'Test Scavenge', 'Plains', 'Plains'] }, graveyard: { 0: graveyard }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const alms = (s: GameState) => find(s, 0, 'battlefield', 'Test Alms');
+
+  it('reads whole', () => {
+    for (const r of [ALMS, SCAVENGE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('exiles the card put there last, not another', () => {
+    let s = table(['Test Bear', 'Plains']);
+    s = apply(s, { type: 'auto:activate', by: 0, card: alms(s), abilityIndex: 0 } as Action);
+    s = drain(passBoth(s), 20);
+    expect(namesIn(s, 0, 'exile')).toEqual(['Plains']);
+    expect(namesIn(s, 0, 'graveyard')).toEqual(['Test Bear']);
+    expect(s.seats[0]!.life).toBe(21);
+  });
+
+  it('"the top creature card": the last creature card, past a land put there after it', () => {
+    let s = table(['Test Bear', 'Test Bear', 'Plains']);
+    s = apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Scavenge'), abilityIndex: 0 } as Action);
+    s = drain(passBoth(s), 20);
+    expect(namesIn(s, 0, 'exile')).toEqual(['Test Bear']);
+    expect(namesIn(s, 0, 'graveyard').sort()).toEqual(['Plains', 'Test Bear']);
+    expect(s.seats[0]!.life).toBe(22);
+  });
+
+  it('an empty graveyard cannot pay it', () => {
+    const s = table([]);
+    expect(() => apply(s, { type: 'auto:activate', by: 0, card: alms(s), abilityIndex: 0 } as Action)).toThrow();
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

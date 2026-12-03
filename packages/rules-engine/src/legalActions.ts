@@ -1457,6 +1457,12 @@ export function graveyardCostPlan(
     other cards, and one activated from the battlefield has no card of its own there. `null` when
     there are too few.
   */
+  // "The top [creature] card of your graveyard" (D1879): the last such card put there, only that one.
+  if (cost.top === true) {
+    const top = [...listAt(state, zoneKey(seat, 'graveyard'))].reverse()
+      .find((id) => cost.matches(state.cardDefs[state.instances[id]?.defKey ?? '']?.typeLine ?? ''));
+    return top === undefined || top === source ? null : [top];
+  }
   const spare: string[] = [];
   const useful: string[] = [];
   for (const id of listAt(state, zoneKey(seat, 'graveyard'))) {
