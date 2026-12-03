@@ -84887,3 +84887,38 @@ Compared before and after on the 5,877 cards that print "Add" or a dash: 5 gaine
 Loot, the Nexus; Queen's Diamond; Selvala, Eager Trailblazer; The Beacon of Kahless), none lost.
 
 Coverage: 20,261 of 31,902 cards (+5 over D1881's 20,256), 44,657 of 59,874 lines (+6).
+
+## D1883 — "During your next turn, you may play that card" and "Until your next turn, …"
+
+From the scratch blocker ranking: "Exile the top card of your library." stopped 18 one-line-short
+cards, and two of them were impulse draws with a deadline D583's table had no value for.
+- **Two new windows** for a card played from exile (`playFromExile.through`):
+  - **"during your next turn"** (Galvanic Relay) opens only on a later turn of the seat told: not
+    the turn it was granted, and not an opponent's;
+  - **"until your next turn"**, and **"until the beginning of your next upkeep"** (Elkin Bottle), is
+    open from now until that seat's next turn begins. Nobody has priority in an untap step, so the
+    two are the same window.
+  - Both expire at the cleanup of that later turn, as "until the end of your next turn" does.
+- **One check, used twice** (`playFromExileOpen`): where plays are offered (`legalActions`), and
+  where a cast out of exile is accepted (`autoActions`), so a cast sent outside the window is refused
+  rather than allowed.
+- D583's two refusal rows for "until the beginning of your next upkeep" (one of them a free play)
+  are retired with a note: both lines read whole now.
+
+**Tests.** 3 engine tests, with an instant on top of the library:
+- All three read whole.
+- "During your next turn": not offered this turn, not on the opponent's turn (with priority passed
+  to its owner), offered on the owner's next turn, and gone after it.
+- "Until your next turn" and "until the beginning of your next upkeep": offered this turn and on
+  the opponent's turn, not on the owner's next turn.
+
+**Faults injected by hand,** caught and restored:
+- "during" open at once (1 test);
+- "until" never closing (1 test);
+- neither expiring at cleanup (1 test);
+- the offer not filtered by the window (2 tests).
+
+Compared before and after on the 2,285 cards that print "you may play" or "you may cast": 2 gained
+(Elkin Bottle; Galvanic Relay), none lost.
+
+Coverage: 20,263 of 31,902 cards (+2 over D1882's 20,261), 44,659 of 59,874 lines (+2).
