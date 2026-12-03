@@ -36632,7 +36632,15 @@ function readEffectCore(
     and "all legendary permanent cards" (Primevals' Glorious Rebirth). A card of either kind comes.
   */
   const KIND = '(?:land|artifact|creature|enchantment)';
-  const massReturn = new RegExp(`^(?:then )?return all (${KIND} and ${KIND} |${KIND} |permanent |nonland permanent |legendary permanent )?cards from your graveyard to (the battlefield( tapped)?|your hand)$`, 'i').exec(clause.trim());
+  /*
+    And a creature type before "creature" (D1889): "Return all Elf creature cards from your graveyard to
+    the battlefield", which is what a chosen type writes in (Haunting Voyage, Bloodline Bidding's kin).
+  */
+  const typedReturn = /^(?:then )?return all ([a-z]+) creature cards from your graveyard to (the battlefield( tapped)?|your hand)$/i.exec(clause.trim());
+  const tribe = typedReturn !== null && isCreatureType(typedReturn[1]!) ? typedReturn[1]! : null;
+  const massReturn = tribe !== null
+    ? new RegExp(`^(?:then )?return all (creature )cards from your graveyard to (the battlefield( tapped)?|your hand)$`, 'i').exec(clause.trim().replace(new RegExp(` ${tribe} creature cards`, 'i'), ' creature cards'))
+    : new RegExp(`^(?:then )?return all (${KIND} and ${KIND} |${KIND} |permanent |nonland permanent |legendary permanent )?cards from your graveyard to (the battlefield( tapped)?|your hand)$`, 'i').exec(clause.trim());
   if (massReturn !== null) {
     const kind = massReturn[1]?.trim().toLowerCase();
     const toHand = /hand/i.test(massReturn[2]!);
@@ -36646,6 +36654,7 @@ function readEffectCore(
         if (kind === 'permanent') return PERMANENT.some((t) => hasType(line, t));
         if (kind === 'nonland permanent') return !hasType(line, 'land') && PERMANENT.some((t) => hasType(line, t));
         if (kind === 'legendary permanent') return isLegendary(line) && PERMANENT.some((t) => hasType(line, t));
+        if (tribe !== null) return hasType(line, 'creature') && hasSubtype(line, tribe);
         return kind.split(' and ').some((one) => hasType(line, one));
       };
       const tapped = massReturn[3] !== undefined;
@@ -40218,7 +40227,9 @@ function withChosenType(clauses: readonly string[], type: string): readonly stri
       .replace(new RegExp(`\\b(creatures) that aren't of ${ref}`, 'gi'), () => `non-${type} creatures`)
       .replace(new RegExp(`\\b(creature cards?) of ${ref}`, 'gi'), (_m, w: string) => `${type} ${w.toLowerCase()}`)
       .replace(new RegExp(`\\b(permanents?|creatures?) you control of ${ref}`, 'gi'), (_m, w: string) => `${kind(w)} you control`)
-      .replace(new RegExp(`\\b(permanents?|creatures?) of ${ref} you control`, 'gi'), (_m, w: string) => `${kind(w)} you control`);
+      .replace(new RegExp(`\\b(permanents?|creatures?) of ${ref} you control`, 'gi'), (_m, w: string) => `${kind(w)} you control`)
+      // And "creatures of the chosen type" alone (D1889): "Creatures of the chosen type get +1/+1 until end of turn".
+      .replace(new RegExp(`\\b(creatures?) of ${ref}`, 'gi'), (_m, w: string) => kind(w));
     if (next !== clause) named = true;
     return next;
   });

@@ -75424,6 +75424,53 @@ describe('Cranial Extraction: "Choose a nonland card name. Search target player\
   });
 });
 
+describe('"Return all Elf creature cards from your graveyard …" and "Creatures of the chosen type get +1/+1" (D1889)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const RALLY = R('Test Rally', 'Sorcery', 'Return all Elf creature cards from your graveyard to the battlefield.');
+  const VOYAGE = R('Test Voyage', 'Sorcery', 'Choose a creature type. Return all creature cards of the chosen type from your graveyard to the battlefield.');
+  const CHEER = R('Test Cheer', 'Instant', 'Choose a creature type. Creatures of the chosen type get +1/+1 until end of turn.');
+  const ELF = R('Test Elf', 'Creature — Elf', '', { power: '1', toughness: '1' });
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [RALLY, VOYAGE, CHEER, ELF, BEAR];
+  const deck = customDeck({ id: 'd1889', name: 'Tribes', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 45 }], data: ROWS as never[] });
+  const cast = (spell: string, opts: { graveyard?: string[]; mine?: string[]; type?: string }) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1889', 1: 'd1889' }, deckSpecs: { d1889: deck.deck },
+      hands: { 0: [spell] }, graveyard: { 0: opts.graveyard ?? [] }, battlefield: { 0: opts.mine ?? [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [] } as Action);
+    for (let i = 0; i < 8; i++) {
+      if (s.pendingDecision !== null) { s = drain(apply(s, { type: 'auto:decide', by: s.pendingDecision.seat, option: opts.type } as Action), 20); continue; }
+      if (s.stackOrder.length === 0) break;
+      s = drain(passBoth(s), 20);
+    }
+    return s;
+  };
+
+  it('reads all three whole', () => {
+    for (const r of [RALLY, VOYAGE, CHEER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('only the Elves come back', () => {
+    const s = cast('Test Rally', { graveyard: ['Test Elf', 'Test Bear', 'Test Elf'] });
+    expect(namesIn(s, 0, 'battlefield').filter((n) => n.startsWith('Test')).sort()).toEqual(['Test Elf', 'Test Elf']);
+    expect(namesIn(s, 0, 'graveyard')).toContain('Test Bear');
+  });
+
+  it('the chosen type comes back: Bear chosen, the Bear and not the Elves', () => {
+    const s = cast('Test Voyage', { graveyard: ['Test Elf', 'Test Bear'], type: 'Bear' });
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test Bear');
+    expect(namesIn(s, 0, 'graveyard')).toContain('Test Elf');
+  });
+
+  it('"Creatures of the chosen type get +1/+1": the Elf, not the Bear', () => {
+    const s = cast('Test Cheer', { mine: ['Test Elf', 'Test Bear'], type: 'Elf' });
+    expect(characteristicsOf(s, s.instances[find(s, 0, 'battlefield', 'Test Elf')]!).power).toBe(2);
+    expect(characteristicsOf(s, s.instances[find(s, 0, 'battlefield', 'Test Bear')]!).power).toBe(2);
+    expect(characteristicsOf(s, s.instances[find(s, 0, 'battlefield', 'Test Bear')]!).toughness).toBe(2);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life
