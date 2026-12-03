@@ -68469,3 +68469,30 @@ gained (Chandra, Torch of Defiance), none lost. Vaan, Street Thief, the only oth
 "If you don't", also has a second line unread.
 
 Coverage: 20,411 of 31,902 cards (+1 over D1918's 20,410), 44,839 of 59,874 lines (+1).
+
+## D1920 — "When you control a Dwarf / seven or more Thrulls / a creature with toughness 2 or less, sacrifice ~"
+
+D1004's state triggers (CR 603.8) read "When you control no Islands"; the other way round refused.
+Now "When you control a Dwarf" (Goblins of the Flarg), "When you control seven or more Thrulls"
+(Endrek Sahr, Master Breeder), "When you control a creature with toughness 2 or less" (Endangered
+Armodon):
+- **At least so many permanents of the kind** (`some`), counted by the same walk "none" uses, which
+  now counts and stops at the number it needs. Toughness is the live one.
+- Only with a sacrifice after it, for D1004's reason: a state trigger fires again while the state
+  holds, and the sacrifice ends it.
+
+**Tests.** 4 engine tests:
+- All three read whole.
+- A Dwarf beside it sacrifices it; a Thrull does not.
+- Three Thrulls sacrifice the "three or more" one; two do not.
+- A 1/1 sacrifices the Armodon; a 3/3 does not.
+
+**Faults injected by hand,** caught and restored:
+- the count ignored, one enough (1 test);
+- the toughness ignored (1 test);
+- the subtype ignored (2 tests).
+
+Compared before and after on the 29 cards that print "When you control / an opponent controls": 3
+gained (Endangered Armodon; Endrek Sahr, Master Breeder; Goblins of the Flarg), none lost.
+
+Coverage: 20,414 of 31,902 cards (+3 over D1919's 20,411), 44,842 of 59,874 lines (+3).
