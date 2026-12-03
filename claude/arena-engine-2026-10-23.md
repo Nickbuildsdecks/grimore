@@ -67287,3 +67287,32 @@ Compared before and after on the 5,727 cards that print "reveals their hand", "c
 "card name" or "spell": 1 gained (Hinder), none lost.
 
 Coverage: 20,242 of 31,902 cards (+1 over D1876's 20,241), 44,637 of 59,874 lines (+1).
+
+## D1878 — Shallow Grave: "Return the top creature card of your graveyard to the battlefield."
+
+From the one-line-short cards ending "… at the beginning of the next end step".
+- **The top card of your graveyard**: "Return the top creature card of your graveyard to the
+  battlefield" (Shallow Grave, Corpse Dance, Mistmoon Griffin's dies trigger), and "Return the top
+  card of your graveyard to your hand". A card put into a graveyard goes on top (CR 404.2), and
+  `relocate` adds it at the end of the zone's list, so the top is the last card there. "The top
+  creature card" is the last creature card, whatever lies above it. With none, nothing happens.
+- What follows is D696's rider, unchanged: "That creature gains haste until end of turn. Exile it at
+  the beginning of the next end step."
+- "Exile the top card of your graveyard" as a cost (Alms, Nature's Kiss) is a different line and
+  stays unread.
+
+**Tests.** 4 engine tests:
+- Both read whole.
+- With a Bear, then an Ogre, then a Swamp put into the graveyard, the Ogre comes back, with haste,
+  and is exiled at the end step. The Bear stays.
+- With no creature card, nothing happens.
+- "The top card … to your hand" takes the Swamp, the last card put there.
+
+**Faults injected by hand,** caught and restored:
+- the bottom card taken instead of the top (2 tests);
+- "creature" ignored (1 test).
+
+Compared before and after on the 4,724 cards that print "graveyard": 3 gained (Corpse Dance;
+Mistmoon Griffin; Shallow Grave), none lost.
+
+Coverage: 20,245 of 31,902 cards (+3 over D1877's 20,242), 44,640 of 59,874 lines (+3).
