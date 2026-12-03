@@ -85818,3 +85818,26 @@ player": 6 gained (Burning Earth; Manabarbs; Sanctimony; Savage Firecat; Scald; 
 Hunger), none lost.
 
 Coverage: 20,396 of 31,902 cards (+6 over D1914's 20,390), 44,820 of 59,874 lines (+6).
+
+## D1916 — "Whenever you attack with two or more creatures with flying / Spiders / legendary creatures"
+
+D631 read "Whenever you attack with two / three or more creatures" and D1700 "one or more <kind>";
+the two together refused. Now the count with a kind: "two or more creatures with flying" (Tide
+Skimmer), "two or more legendary creatures" (Master's Guidance), "five or more Soldiers" (Harbin,
+Vanguard Aviator), "two or more Spiders".
+- **That many attackers of the kind,** D1700's `withAttacker` with a count (`atLeast`), the kind read
+  by the same reader (`attackerFilterFrom`). A plain "creatures" stays D631's row.
+
+**Tests.** 3 engine tests:
+- Both forms read whole.
+- Two fliers attacking gain; a flier and a Dog do not.
+- Two Spiders attacking gain; a Spider and a Dog do not.
+
+**Faults injected by hand,** caught and restored:
+- the count ignored, one of the kind enough (2 tests);
+- the kind dropped, any two attackers enough (2 tests).
+
+Compared before and after on the 61 cards that print "attack with": 3 gained (Harbin, Vanguard
+Aviator; Master's Guidance; Tide Skimmer), none lost.
+
+Coverage: 20,398 of 31,902 cards (+2 over D1915's 20,396), 44,823 of 59,874 lines (+3).
