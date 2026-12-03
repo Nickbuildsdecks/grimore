@@ -329,6 +329,8 @@ const PLAYER_ACTION_EVENTS: ReadonlySet<string> = new Set([
   'sacrifices',
   // And the seat that played a land (D1187): Horn of Greed's "that player draws a card".
   'land-played',
+  // And the seat that activated an ability (D1917): Burning-Tree Shaman's "that player".
+  'ability-activated',
   /*
     And the controller of the spell or ability that targeted (D1021): Thunderbreak Regent's "Whenever
     a Dragon you control becomes the target of a spell or ability an opponent controls, Thunderbreak
@@ -24665,6 +24667,48 @@ const TRIGGER_SHAPES: readonly ({
   {
     prologue: () => /^Whenever another creature you control attacks, (?<clause>.+)$/i,
     on: [{ kind: 'attacks', who: 'another', of: 'you' }],
+  },
+  /*
+    "Whenever a player activates an ability that isn't a mana ability" (D1917): Burning-Tree Shaman;
+    "… an opponent activates an ability of an artifact, creature, or land that isn't a mana ability"
+    (Immolation Shaman, Harsh Mentor's "if it isn't"), "… of a creature or land" (Runic Armasaur),
+    "you activate an ability of an artifact or creature" (Crackdown Construct), "… of a permanent"
+    (Wizened Mentor). Only the non-mana ones: a mana ability is activated inside every payment, and
+    this event is not raised for it.
+  */
+  {
+    prologue: () => /^Whenever (?<who>you|a player|an opponent) activates? an ability(?: of (?<of>an artifact|a creature|a land|a permanent|an artifact or creature|a creature or land|an artifact, creature, or land)(?: on the battlefield)?)?(?:,? if it isn't| that isn't) a mana ability, (?<clause>.+)$/,
+    from: (m: RegExpExecArray) => {
+      const g = m.groups ?? {};
+      const of = g.of;
+      const ofTypes = of === undefined ? undefined
+        : /permanent/.test(of) ? ['artifact', 'creature', 'enchantment', 'land', 'planeswalker', 'battle']
+        : ['artifact', 'creature', 'land'].filter((t) => new RegExp(`\\b${t}\\b`).test(of));
+      return [{
+        kind: 'ability-activated' as const,
+        by: g.who === 'you' ? 'you' as const : g.who === 'an opponent' ? 'opponent' as const : 'any' as const,
+        ...(ofTypes === undefined ? {} : { ofTypes }),
+      }];
+    },
+  },
+  /*
+    And a loyalty ability (D1917): "Whenever you activate a loyalty ability" (Way of the Paradox),
+    "… of a Chandra planeswalker" (Keral Keep Disciples), "Whenever an opponent activates a loyalty
+    ability" (Gideon the Oathless); and "Whenever you activate an ability of a Sarkhan planeswalker"
+    (Sarkhan's Whelp), whose abilities are its loyalty abilities.
+  */
+  {
+    prologue: () => /^Whenever (?<who>you|a player|an opponent) activates? (?:a loyalty ability(?: of an? (?<pw>[A-Z][a-z]+) planeswalker)?|an ability of an? (?<pw2>[A-Z][a-z]+) planeswalker), (?<clause>.+)$/,
+    from: (m: RegExpExecArray) => {
+      const g = m.groups ?? {};
+      const pw = g.pw ?? g.pw2;
+      return [{
+        kind: 'ability-activated' as const,
+        by: g.who === 'you' ? 'you' as const : g.who === 'an opponent' ? 'opponent' as const : 'any' as const,
+        ...(g.pw2 === undefined ? { loyalty: true as const } : { ofTypes: ['planeswalker'] }),
+        ...(pw === undefined ? {} : { ofSubtypes: [pw] }),
+      }];
+    },
   },
   /*
     "Whenever a player taps a land for mana" (D1915): Manabarbs, Tember City; "… a nonbasic land"

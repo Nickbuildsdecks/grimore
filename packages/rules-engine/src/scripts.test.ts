@@ -8244,6 +8244,11 @@ describe('deck coverage', () => {
       // D1712: "When this Class becomes level N" (Wizard Class, Cleric Class, Warlock Class read whole);
       // driven by "each level gained fires its own trigger". No pool deck plays one.
       'trigger class-level',
+      // D1917: "Whenever a player activates an ability that isn't a mana ability", "… a loyalty
+      // ability" (36 legal lines; Burning-Tree Shaman, Harsh Mentor, Keral Keep Disciples and six more
+      // read whole); driven by "an artifact's ability costs its activator 1; a Mountain's mana ability
+      // nothing" and "a loyalty ability gains 1 beside its own 2". No pool deck plays one.
+      'trigger ability-activated',
     ]);
 
     const declared = [
@@ -114392,5 +114397,40 @@ describe('"Whenever you attack with two or more creatures with flying / Spiders"
 
   it('two Spiders gain 4; a Spider and a Dog nothing', () => {
     expect([gained('Test Weaver', ['Test Spider', 'Test Spider']), gained('Test Weaver', ['Test Spider', 'Test Pup'])]).toEqual([4, 0]);
+  });
+});
+
+describe('"Whenever a player activates an ability that isn\'t a mana ability", "… a loyalty ability" (D1917)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const SHAMAN = row('Test Shaman', 'Enchantment', "Whenever a player activates an ability that isn't a mana ability, Test Shaman deals 1 damage to that player.");
+  const MENTOR = row('Test Mentor', 'Enchantment', "Whenever an opponent activates an ability of an artifact, creature, or land that isn't a mana ability, Test Mentor deals 2 damage to that player.");
+  const PARADOX = row('Test Paradox', 'Enchantment', 'Whenever you activate a loyalty ability, you gain 1 life.');
+  const ROD = row('Test Rod', 'Artifact', '{T}: Draw a card.');
+  const WALKER = row('Test Walker', 'Legendary Planeswalker — Chandra', '+1: You gain 2 life.', { loyalty: '3' });
+  const ROWS = [SHAMAN, MENTOR, PARADOX, ROD, WALKER];
+  const deck = customDeck({ id: 'd1917', name: 'Shaman', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Mountain', count: 50 }], data: ROWS as never[] });
+  const table = (mine: string[]) => advanceTo(arena({
+    decks: { 0: 'd1917', 1: 'd1917' }, deckSpecs: { d1917: deck.deck },
+    battlefield: { 0: mine, 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const activate = (s: GameState, name: string) => drain(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', name), abilityIndex: 0 } as Action), 40);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [SHAMAN, MENTOR, PARADOX]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it("an artifact's ability costs its activator 1; a Mountain's mana ability nothing", () => {
+    const s = table(['Test Shaman', 'Test Rod', 'Mountain']);
+    expect([activate(s, 'Test Rod').seats[0]!.life, activate(s, 'Mountain').seats[0]!.life]).toEqual([19, 20]);
+  });
+
+  it('"an opponent activates": its own controller activating costs nothing', () => {
+    expect(activate(table(['Test Mentor', 'Test Rod']), 'Test Rod').seats[0]!.life).toBe(20);
+  });
+
+  it('a loyalty ability gains 1 beside its own 2; an artifact\'s ability nothing', () => {
+    const s = table(['Test Paradox', 'Test Walker', 'Test Rod']);
+    expect([activate(s, 'Test Walker').seats[0]!.life, activate(s, 'Test Rod').seats[0]!.life]).toEqual([23, 20]);
   });
 });

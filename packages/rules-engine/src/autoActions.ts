@@ -3059,6 +3059,16 @@ function activate(
   // Ward triggers off an ability as readily as off a spell (CR 702.21b) — an Icy Manipulator aimed
   // at a warded creature is exactly the case the keyword is printed for. See `raiseTargeted`.
   next = raiseTargeted(next, next.stackOrder[next.stackOrder.length - 1]!);
+  /*
+    And the activation itself (D1917), for "whenever a player activates an ability that isn't a mana
+    ability": a mana ability returned above, so this one is not. The source as it was activated,
+    read before its costs moved it (`ch`, `inst`).
+  */
+  next = raise(next, {
+    kind: 'ability-activated',
+    sourceTypes: ch.typeLine.types.map((t) => t.toLowerCase()), sourceSubtypes: ch.typeLine.subtypes,
+    fromBattlefield: inst.zone === 'battlefield', isLoyalty: ability.cost.loyalty !== undefined,
+  }, action.by);
   next = resetPriority(settle(next, state), action.by);
   return {
     state: next,

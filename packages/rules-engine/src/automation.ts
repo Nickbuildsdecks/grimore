@@ -2419,6 +2419,18 @@ function triggerMatches(
     // "Whenever you fully unlock a Room" (D1299): yours, which is whoever unlocked it.
     case 'room-fully-unlocked':
       return actorSeat === sourceSeat;
+    // An ability activated (D1917): whose, of what, and a loyalty ability.
+    case 'ability-activated': {
+      const e = event as Extract<TriggerEvent, { kind: 'ability-activated' }>;
+      const w = want as Extract<TriggerEvent, { kind: 'ability-activated' }>;
+      const by = w.by ?? 'you';
+      if (by === 'you' && actorSeat !== sourceSeat) return false;
+      if (by === 'opponent' && actorSeat === sourceSeat) return false;
+      if (w.loyalty === true && e.isLoyalty !== true) return false;
+      if (w.ofTypes !== undefined && (e.fromBattlefield !== true || !w.ofTypes.some((t) => (e.sourceTypes ?? []).includes(t)))) return false;
+      if (w.ofSubtypes !== undefined && !w.ofSubtypes.some((s) => (e.sourceSubtypes ?? []).some((x) => x.toLowerCase() === s.toLowerCase()))) return false;
+      return true;
+    }
     // A Room's door (D1298): its own permanent's, and the door this ability is printed on.
     case 'door-unlocked': {
       const door = (event as Extract<TriggerEvent, { kind: 'door-unlocked' }>).door;

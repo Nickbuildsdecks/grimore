@@ -1083,6 +1083,28 @@ export type TriggerEvent =
    */
   | { readonly kind: 'room-fully-unlocked' }
   /**
+   * "Whenever a player activates an ability that isn't a mana ability" (D1917, Burning-Tree Shaman),
+   * "… an ability of an artifact, creature, or land …" (Harsh Mentor), "Whenever you activate a
+   * loyalty ability" (Way of the Paradox), "… of a Chandra planeswalker" (Keral Keep Disciples). Raised
+   * as an ability that is not a mana ability goes on the stack, with the seat that activated it as
+   * the actor, so "that player" is that seat.
+   */
+  | {
+      readonly kind: 'ability-activated';
+      readonly by?: 'you' | 'opponent' | 'any';
+      /** The source has one of these card types, and was on the battlefield. */
+      readonly ofTypes?: readonly string[];
+      /** And one of these subtypes ("an Elemental", "a Chandra planeswalker"). */
+      readonly ofSubtypes?: readonly string[];
+      /** A loyalty ability (CR 606). */
+      readonly loyalty?: true;
+      /** Set by the engine: the source's types and subtypes as it was activated, where it was, and a loyalty ability. */
+      readonly sourceTypes?: readonly string[];
+      readonly sourceSubtypes?: readonly string[];
+      readonly fromBattlefield?: boolean;
+      readonly isLoyalty?: boolean;
+    }
+  /**
    * "When this Class becomes level 2" (D1712, CR 716.2a): the Class gained that level, its own
    * permanent only. Raised by `settle` from `GameState.classLevelsGained`.
    */
