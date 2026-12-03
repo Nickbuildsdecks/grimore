@@ -2682,7 +2682,9 @@ function fireTrigger(
     const kind = trigger.on.noCounter;
     const holds = kind !== undefined
       ? (next.instances[holder]?.zone === 'battlefield' && (next.instances[holder]!.counters[kind] ?? 0) === 0)
-      : trigger.on.none !== undefined && stateHolds(next, holder, trigger.on.none);
+      : trigger.on.none !== undefined ? stateHolds(next, holder, trigger.on.none)
+      // "When you control a Dwarf / seven or more Thrulls" (D1920): at least so many.
+      : trigger.on.some !== undefined && stateCount(next, holder, trigger.on.some) >= trigger.on.some.atLeast;
     if (!holds) return next;
     if (next.stackOrder.some((id) => {
       const o = next.stackObjects[id];
@@ -4054,9 +4056,27 @@ function stateHolds(
   state: GameState, holder: string,
   none: { readonly whose: 'you' | 'any'; readonly type?: string; readonly subtype?: string; readonly other?: true },
 ): boolean {
+  // Only a permanent on the battlefield is ever offered the event (`settle` walks the battlefield).
+  if (state.instances[holder] === undefined) return false;
+  return stateCount(state, holder, none, 1) === 0;
+}
+
+/**
+ * How many permanents fit a state trigger's kind (D1920), counting no further than `stop`: `none`
+ * asks for none, and "seven or more Thrulls" for at least seven.
+ */
+function stateCount(
+  state: GameState, holder: string,
+  kind: {
+    readonly whose: 'you' | 'any'; readonly type?: string; readonly subtype?: string; readonly other?: true;
+    readonly toughnessAtMost?: number;
+  },
+  stop = Infinity,
+): number {
+  const none = kind;
+  let count = 0;
   const watcher = state.instances[holder];
-  // Only a permanent on the battlefield is ever offered the event (\`settle\` walks the battlefield).
-  if (watcher === undefined) return false;
+  if (watcher === undefined) return 0;
   for (const key of Object.keys(state.zones)) {
     if (!key.endsWith(':battlefield')) continue;
     for (const id of state.zones[key] ?? []) {
@@ -4067,10 +4087,12 @@ function stateHolds(
       const line = characteristicsOf(state, inst).typeLine;
       if (none.type !== undefined && !line.types.some((t) => t.toLowerCase() === none.type)) continue;
       if (none.subtype !== undefined && !line.subtypes.some((t) => t.toLowerCase() === none.subtype!.toLowerCase())) continue;
-      return false;
+      if (none.toughnessAtMost !== undefined && characteristicsOf(state, inst).toughness > none.toughnessAtMost) continue;
+      count += 1;
+      if (count >= stop) return count;
     }
   }
-  return true;
+  return count;
 }
 
 /**

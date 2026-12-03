@@ -1736,6 +1736,19 @@ export type TriggerEvent =
         readonly other?: true;
       };
       /**
+       * The other way round (D1920): "When you control a Dwarf" (Goblins of the Flarg), "… seven or
+       * more Thrulls" (Endrek Sahr), "… a creature with toughness 2 or less" (Endangered Armodon). At
+       * least `atLeast` permanents of the kind.
+       */
+      readonly some?: {
+        readonly whose: 'you' | 'any';
+        readonly type?: string;
+        readonly subtype?: string;
+        readonly other?: true;
+        readonly atLeast: number;
+        readonly toughnessAtMost?: number;
+      };
+      /**
        * "When Dark Depths has no ice counters on it" (D1460, Afiya Grove's +1/+1): the watcher itself
        * has none of this kind of counter.
        */

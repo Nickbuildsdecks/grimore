@@ -24855,6 +24855,25 @@ const TRIGGER_SHAPES: readonly ({
     prologue: (self) => new RegExp(`^When (?:${self}) has no (?<kind>\\+1/\\+1|[a-z]+) counters on it, (?<clause>sacrifice .+)$`, 'i'),
     from: (matched) => [{ kind: 'state' as const, noCounter: matched.groups!.kind!.toLowerCase() }],
   },
+  /*
+    And the other way round (D1920): "When you control a Dwarf, sacrifice ~" (Goblins of the Flarg),
+    "When you control seven or more Thrulls" (Endrek Sahr), "When you control a creature with
+    toughness 2 or less" (Endangered Armodon). A sacrifice after it, for the reason above.
+  */
+  {
+    prologue: () => /^When you control (?<n>an?|two|three|four|five|six|seven|eight|nine|ten) (?:or more )?(?<what>creature with toughness (?<t>\d+) or less|[A-Z][a-z]+), (?<clause>sacrifice .+)$/,
+    from: (matched) => {
+      const g = matched.groups!;
+      const atLeast = /^an?$/.test(g.n!) ? 1 : WORD_NUMBERS[g.n!]!;
+      if (/^an?$/.test(g.n!) === /or more/.test(matched[0]!.slice(0, matched[0]!.indexOf(g.what!)))) return null;
+      if (g.t !== undefined) {
+        return [{ kind: 'state' as const, some: { whose: 'you' as const, type: 'creature', toughnessAtMost: Number(g.t), atLeast } }];
+      }
+      const subtype = atLeast === 1 ? g.what! : singularCreatureType(g.what!);
+      if (subtype === null || !isCreatureType(subtype)) return null;
+      return [{ kind: 'state' as const, some: { whose: 'you' as const, subtype, atLeast } }];
+    },
+  },
   {
     prologue: () => /^When (?:there are no (?<a>creatures|lands) on the battlefield|no (?<b>creatures) are on the battlefield), (?<clause>sacrifice .+)$/,
     from: (matched) => [{

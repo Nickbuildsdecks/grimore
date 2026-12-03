@@ -114525,3 +114525,40 @@ describe('"Exile the top card of your library. You may cast that card. If you do
     expect(broke.seats[1]!.life).toBe(18);
   });
 });
+
+describe('"When you control a Dwarf / three or more Thrulls / a creature with toughness 2 or less, sacrifice ~" (D1920)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const FLARG = row('Test Flarg', 'Creature — Goblin Warrior', 'When you control a Dwarf, sacrifice Test Flarg.', { colors: ['R'], power: '1', toughness: '1' });
+  const SAHR = row('Test Sahr', 'Creature — Human Shaman', 'When you control three or more Thrulls, sacrifice Test Sahr.', { colors: ['B'], power: '3', toughness: '3' });
+  const ARMODON = row('Test Armodon', 'Creature — Elephant', 'When you control a creature with toughness 2 or less, sacrifice Test Armodon.', { colors: ['G'], power: '4', toughness: '5' });
+  const DWARF = row('Test Dwarf', 'Creature — Dwarf', '', { colors: ['R'], power: '3', toughness: '3' });
+  const THRULL = row('Test Thrull', 'Creature — Thrull', '', { colors: ['B'], power: '3', toughness: '3' });
+  const PUP = row('Test Pup', 'Creature — Dog', '', { colors: ['G'], power: '1', toughness: '1' });
+  const ROWS = [FLARG, SAHR, ARMODON, DWARF, THRULL, PUP];
+  const deck = customDeck({ id: 'd1920', name: 'Flarg', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 42 }], data: ROWS as never[] });
+  // Whether `watcher` is still on the battlefield once the board has settled.
+  const stays = (watcher: string, others: string[]): boolean => {
+    const s = drain(advanceTo(arena({
+      decks: { 0: 'd1920', 1: 'd1920' }, deckSpecs: { d1920: deck.deck },
+      battlefield: { 0: [watcher, ...others], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main'), 40);
+    return namesIn(s, 0, 'battlefield').includes(watcher);
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [FLARG, SAHR, ARMODON]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a Dwarf beside it sacrifices it; a Thrull does not', () => {
+    expect([stays('Test Flarg', ['Test Dwarf']), stays('Test Flarg', ['Test Thrull'])]).toEqual([false, true]);
+  });
+
+  it('three Thrulls sacrifice it; two do not', () => {
+    expect([stays('Test Sahr', ['Test Thrull', 'Test Thrull', 'Test Thrull']), stays('Test Sahr', ['Test Thrull', 'Test Thrull'])]).toEqual([false, true]);
+  });
+
+  it('a 1/1 sacrifices it; a 3/3 does not', () => {
+    expect([stays('Test Armodon', ['Test Pup']), stays('Test Armodon', ['Test Dwarf'])]).toEqual([false, true]);
+  });
+});
