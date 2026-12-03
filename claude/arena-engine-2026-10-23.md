@@ -68211,3 +68211,23 @@ Hissing Miasma; Orchard Warden; Poisonbelly Ogre; Rakish Crew; Vial Smasher, Gle
 lost.
 
 Coverage: 20,375 of 31,902 cards (+8 over D1909's 20,367), 44,793 of 59,874 lines (+8).
+
+## D1911 — "Whenever another creature you control attacks"
+
+"Whenever another creature you control attacks, it gets +0/+1 until end of turn" (Glory Bearers),
+"… it gains trample and indestructible until end of turn" (Stonehoof Chieftain). Hellrider's row ("a
+creature you control attacks") read; "another" did not.
+- **The same attack event, not the card's own attack** (`who: 'another'`, which the attack event
+  already answers). "It" is the attacker, as on Hellrider's row.
+
+**Tests.** 2 engine tests:
+- Both read whole.
+- A Bear attacking gets +0/+1; the card attacking itself does not.
+
+**Faults injected by hand,** caught and restored: "another" read as any creature, the card's own
+attack included (1 test).
+
+Compared before and after on the 257 cards that print "creature … attacks,": 2 gained (Glory
+Bearers; Stonehoof Chieftain), none lost.
+
+Coverage: 20,377 of 31,902 cards (+2 over D1910's 20,375), 44,795 of 59,874 lines (+2).
