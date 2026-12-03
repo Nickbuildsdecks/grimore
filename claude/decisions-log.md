@@ -85644,3 +85644,36 @@ Frontier Seeker; Harald, King of Skemfar; Lupinflower Village; Overgrown Pest; P
 Tezzeret's Gatebreaker; Trapfinder's Trick), none lost.
 
 Coverage: 20,367 of 31,902 cards (+9 over D1908's 20,358), 44,785 of 59,874 lines (+9).
+
+## D1910 — "Whenever a creature attacks you, its controller loses 1 life", "a Goblin creature you control dies", "an outlaw you control enters"
+
+Three trigger readings, from the blocker ranking's "its controller loses N life" and "each opponent
+loses N life and you gain N life" groups:
+- **"Its controller" at the head of the effect** is the event's creature's controller: "Whenever a
+  creature attacks you, its controller loses 1 life" (Hissing Miasma), "Whenever a creature an
+  opponent controls dies, its controller loses 2 life" (Archfiend of the Dross), "Whenever a green
+  creature dies, its controller discards a card" (Bereavement), Poisonbelly Ogre. Read as "that
+  creature's controller", which the clause reader already reads, on the same events D964 reads "that
+  creature" on (another creature, not the card itself).
+- **"A Goblin creature you control"**: the tribe and a creature (Boggart Mischief, Orchard Warden).
+- **"An outlaw you control"**: an Assassin, Mercenary, Pirate, Rogue or Warlock, the batch the word
+  names (Rakish Crew, Vial Smasher).
+
+**Tests.** 5 engine tests:
+- All four forms read whole.
+- An opponent's Bear attacking costs its controller 1 life.
+- An opponent's creature destroyed costs its controller 2 life; the caster's own does not.
+- A Goblin creature dying gains the life; a Bear dying does not.
+- A Rogue entering gains the life; a Bear does not.
+
+**Faults injected by hand,** caught and restored:
+- "its controller" not rewritten (3 tests);
+- the tribe dropped from "a Goblin creature" (1 test);
+- the outlaw list wrong (1 test).
+
+Compared before and after on the 1,849 cards that print "its controller", "outlaw", or a board
+trigger on what you control: 8 gained (Archfiend of the Dross; Bereavement; Boggart Mischief;
+Hissing Miasma; Orchard Warden; Poisonbelly Ogre; Rakish Crew; Vial Smasher, Gleeful Grenadier), none
+lost.
+
+Coverage: 20,375 of 31,902 cards (+8 over D1909's 20,367), 44,793 of 59,874 lines (+8).
