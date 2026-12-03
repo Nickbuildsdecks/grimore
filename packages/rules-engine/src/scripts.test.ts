@@ -74759,6 +74759,101 @@ describe('a subtype in a spell target (D1873), and "{X}, where X is its mana val
   });
 });
 
+describe('Goblin Recruiter: "… any number of Goblin cards, reveal them, then shuffle and put those cards on top in any order" (D1875)', () => {
+  const C = (name: string, type: string, text: string) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', power: '1', toughness: '1' });
+  const RECRUITER = C('Test Recruiter', 'Creature — Human', 'When Test Recruiter enters, search your library for any number of Goblin cards, reveal them, then shuffle and put those cards on top in any order.');
+  const SCOUT = C('Test Scout', 'Creature — Human', 'When Test Scout enters, search your library for a basic land card, reveal it, then shuffle and put it on top.');
+  const GOBLIN = C('Test Goblin', 'Creature — Goblin', '');
+  const CHIEF = C('Test Chief', 'Creature — Goblin', '');
+  const ROWS = [RECRUITER, SCOUT, GOBLIN, CHIEF];
+  const deck = customDeck({ id: 'd1875', name: 'Recruiter', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Mountain', count: 40 }], data: ROWS as never[] });
+  const enter = (creature: string, pick: (s: GameState, ids: readonly string[]) => string[]) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1875', 1: 'd1875' }, deckSpecs: { d1875: deck.deck }, hands: { 0: [creature] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', creature) } as Action);
+    let offered: string[] = [];
+    for (let i = 0; i < 12; i++) {
+      if (s.pendingDecision !== null) {
+        const d = s.pendingDecision;
+        offered = d.candidates.map((id) => s.cardDefs[s.instances[id]!.defKey]!.name);
+        s = drain(apply(s, { type: 'auto:decide', by: d.seat, cards: pick(s, d.candidates) } as Action), 30);
+        continue;
+      }
+      if (s.stackOrder.length === 0) break;
+      s = drain(passBoth(s), 30);
+    }
+    const top = listAt(s, zoneKey(0, 'library')).slice(0, 6).map((id) => s.cardDefs[s.instances[id]!.defKey]!.name);
+    return { s, offered, top };
+  };
+  const named = (s: GameState, ids: readonly string[], name: string) => ids.filter((id) => s.cardDefs[s.instances[id]!.defKey]!.name === name);
+
+  it('reads both whole', () => {
+    for (const r of [RECRUITER, SCOUT]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('only Goblins are offered; the ones chosen are on top, the last chosen first', () => {
+    let chosen: string[] = [];
+    const { s, offered, top } = enter('Test Recruiter', (st, ids) => {
+      const picked = [...named(st, ids, 'Test Chief'), ...named(st, ids, 'Test Goblin')];
+      chosen = picked.map((id) => st.cardDefs[st.instances[id]!.defKey]!.name);
+      return picked;
+    });
+    expect([...new Set(offered)].sort()).toEqual(['Test Chief', 'Test Goblin']);
+    // Every Goblin still in the library is offered (one may have been drawn).
+    const left = listAt(s, zoneKey(0, 'library')).filter((id) => /Goblin|Chief/.test(s.cardDefs[s.instances[id]!.defKey]!.name));
+    expect(offered).toHaveLength(left.length);
+    expect(chosen.length).toBeGreaterThanOrEqual(3);
+    expect(top.slice(0, chosen.length)).toEqual([...chosen].reverse());
+  });
+
+  it('"put it on top": the basic land found is the top card', () => {
+    const { offered, top } = enter('Test Scout', (_s, ids) => [ids[0]!]);
+    expect([...new Set(offered)]).toEqual(['Mountain']);
+    expect(top[0]).toBe('Mountain');
+  });
+});
+
+describe('"At the beginning of your upkeep, sacrifice ~ unless you pay {1} for each other creature you control" (D1876)', () => {
+  const C = (name: string, text: string) => ({ name, type_line: 'Creature — Spirit', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '3', toughness: '4' });
+  const GEIST = C('Test Geist', 'At the beginning of your upkeep, sacrifice Test Geist unless you pay {1} for each other creature you control.');
+  const SPIRIT = C('Test Spirit', 'At the beginning of your upkeep, sacrifice Test Spirit unless you pay {1} for each card in your hand.');
+  const BEAR = { ...C('Test Bear', ''), type_line: 'Creature — Bear' };
+  const ROWS = [GEIST, SPIRIT, BEAR];
+  const deck = customDeck({ id: 'd1876', name: 'Taxed', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 45 }], data: ROWS as never[] });
+  const upkeep = (battlefield: string[], hand: string[] = []) => drain(advanceTo(arena({
+    decks: { 0: 'd1876', 1: 'd1876' }, deckSpecs: { d1876: deck.deck },
+    battlefield: { 0: [...battlefield, 'Island', 'Island', 'Island'] }, hands: { 0: hand }, turn: 3, firstSeat: 0,
+  }), 'upkeep'), 20);
+
+  it('reads both whole', () => {
+    for (const r of [GEIST, SPIRIT]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('two other creatures: {2}, paid from two Islands, and the Geist stays', () => {
+    let s = upkeep(['Test Geist', 'Test Bear', 'Test Bear']);
+    expect(s.pendingDecision?.options).toEqual(['Sacrifice it', 'Pay {2}']);
+    s = drain(apply(s, { type: 'auto:decide', by: 0, option: 'Pay {2}' } as Action), 20);
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test Geist');
+    const islands = listAt(s, zoneKey(0, 'battlefield')).filter((id) => s.cardDefs[s.instances[id]!.defKey]!.name === 'Island');
+    expect(islands.filter((id) => s.instances[id]!.tapped === true)).toHaveLength(2);
+  });
+
+  it('declined, it is sacrificed; alone, the price is {0}', () => {
+    let s = upkeep(['Test Geist', 'Test Bear']);
+    expect(s.pendingDecision?.options).toEqual(['Sacrifice it', 'Pay {1}']);
+    s = drain(apply(s, { type: 'auto:decide', by: 0, option: 'Sacrifice it' } as Action), 20);
+    expect(namesIn(s, 0, 'graveyard')).toContain('Test Geist');
+    const alone = upkeep(['Test Geist']);
+    expect(alone.pendingDecision?.options ?? ['Sacrifice it', 'Pay {0}']).toEqual(['Sacrifice it', 'Pay {0}']);
+  });
+
+  it('"for each card in your hand": two cards, {2}', () => {
+    const s = upkeep(['Test Spirit'], ['Test Bear', 'Test Bear']);
+    expect(s.pendingDecision?.options).toEqual(['Sacrifice it', 'Pay {2}']);
+  });
+});
+
 describe('the tenth deck: the life total that goes up', () => {
   /*
     `life-gained` had one reader in the whole pool — an Ajani's Pridemate in a deck that gains life

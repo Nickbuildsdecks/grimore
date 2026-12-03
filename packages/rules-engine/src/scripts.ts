@@ -2431,6 +2431,22 @@ function searchClause(text: string, name: string): ReadEffect | null {
     };
   }
   /*
+    And several (D1875): Goblin Recruiter's and Dwarven Recruiter's "Search your library for any
+    number of Goblin cards, reveal them, then shuffle and put those cards on top in any order". The
+    order is the order they are chosen in, the last one chosen ending on top (D1221's "in any
+    order").
+  */
+  const allOnTop = /^search your library for ((?:any number of|up to \w+) .+?)(?:, reveal them)?, then shuffle and put those cards on top in any order$/i.exec(text.trim());
+  if (allOnTop !== null) {
+    const quantity = searchQuantity(allOnTop[1]!.trim());
+    const filter = quantity === null ? null : libraryFilter(quantity.singular, name);
+    if (quantity === null || filter === null || filter.xBound === true) return null;
+    return {
+      decisions: [searchYourLibrary(`Search your library for ${allOnTop[1]!.trim()}: the last you choose ends on top`, filter.filter === null ? undefined : filter.filter, quantity.max)],
+      effect: (c) => chosenCards(c).reduce((state, id) => putOnTopOfLibrary(state, id), c.state),
+    };
+  }
+  /*
     Cultivate and Kodama's Reach (D647): "Search your library for up to two basic land cards, reveal
     those cards, put one onto the battlefield tapped and the other into your hand". The split is the
     order the cards are chosen in: the first found goes onto the battlefield tapped, the second into
@@ -18015,6 +18031,35 @@ function selfEffect(
           if (damage === null) return c.state.instances[c.source]?.zone === 'battlefield' ? phaseOut(c.state, [c.source]) : c.state;
           return dealDamage(c.state, { kind: 'player', seat: c.controller }, damage, { controller: c.controller, source: c.source });
         },
+      };
+    }
+  }
+  /*
+    And a counted price (D1876): "At the beginning of your upkeep, sacrifice ~ unless you pay {1} for
+    each other creature you control" (Fettergeist), "… for each card in your hand" (Extravagant
+    Spirit). The count is read as the question is put (`forEachCount`, D739's reader), so the
+    question is a function spec, as cumulative upkeep's is. A count of zero still asks: {0} is paid.
+  */
+  const taxedEach = new RegExp(`^sacrifice (?:${self}|it) unless you pay \\{(\\d+)\\} for each (.+)$`, 'i').exec(text);
+  if (taxedEach !== null) {
+    const per = Number(taxedEach[1]);
+    // A count that names a target (Megatherium's "target opponent's hand") needs the target chosen
+    // as the trigger goes on the stack, which this reading does not ask for: left unread.
+    const count = /\btarget\b/i.test(taxedEach[2]!) ? null : forEachCount(taxedEach[2]!.trim(), name);
+    if (count !== null && per > 0) {
+      const owed = (at: EffectContext | undefined): string => `{${per * (at === undefined ? 0 : count(at))}}`;
+      return {
+        decisions: [(_state: GameState, _source: string, at?: EffectContext) => {
+          const pay = `Pay ${owed(at)}`;
+          return {
+            who: 'controller' as const,
+            prompt: `${pay}, or sacrifice this permanent?`,
+            options: ['Sacrifice it', pay],
+            payIfChosen: { option: pay, cost: owed(at) },
+            best: () => pay,
+          };
+        }],
+        effect: (c) => (chosenOption(c) === 'Sacrifice it' ? moveToGraveyard(c.state, [c.source]) : c.state),
       };
     }
   }
@@ -37912,7 +37957,10 @@ function clausesOf(line: string): readonly string[] {
     // sorcery."" is one sentence with two inside it. Put back by the inline reader in `tokenEffect`.
     .replace(/(tokens? with (?:[^".]*? and )?)("[^"]+")/gi, (_m, lead: string, quoted: string) => `${lead}${hideEmblemText(quoted)}`)
     // "The card" is Worldly Tutor's wording of the same step (D655).
-    .replace(/,\s+then shuffle and put (?:that|the) card on top/gi, '\u0001')
+    // And "put it on top" (D1875, Silver Deputy), but not "put it on top of …", which says where.
+    .replace(/,\s+then shuffle and put (?:(?:that|the) card|it) on top(?! of\b)/gi, '\u0001')
+    // And the plural (D1875, Goblin Recruiter): "… reveal them, then shuffle and put those cards on top in any order".
+    .replace(/,\s+then shuffle and put those cards on top in any order/gi, '\u001a')
     .replace(/,\s+then put them back in any order/gi, '\u0002')
     .replace(/(each player discards their hand),\s+then draws/gi, '$1\u0003')
     // And the Timetwister sentence (D1215): "… shuffles their hand and graveyard into their library, then draws seven cards".
@@ -38110,7 +38158,7 @@ function clausesOf(line: string): readonly string[] {
       (_m, lead: string, clash: string, won: string, lost: string | undefined) => `${lead}${clash}\u0009${won}${lost === undefined ? '' : `\u0009${lost}`}`)
     .split(/\.\s+/)
     .flatMap((sentence) => sentence.split(/,\s+then\s+/i))
-    .map((clause) => clause.replace(/\u0001/g, ON_TOP).replace(/\u0002/g, BACK).replace(/\u0003/g, ', then draws')
+    .map((clause) => clause.replace(/\u0001/g, ON_TOP).replace(/\u001a/g, ', then shuffle and put those cards on top in any order').replace(/\u0002/g, BACK).replace(/\u0003/g, ', then draws')
       .replace(/\u0004/g, LIFE_LOST).replace(/\u0005/g, ', and they gain haste until end of turn')
       .replace(/\u0006/g, ', then ').replace(/\u0007/g, '; ').replace(/\u0008/g, CHAOS_WARP_TAIL)
       .replace(/\u0009/g, '. ')
