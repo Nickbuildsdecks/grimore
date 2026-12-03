@@ -84782,3 +84782,30 @@ Compared before and after on the 4,724 cards that print "graveyard": 3 gained (C
 Mistmoon Griffin; Shallow Grave), none lost.
 
 Coverage: 20,245 of 31,902 cards (+3 over D1877's 20,242), 44,640 of 59,874 lines (+3).
+
+## D1879 — "{1}, Exile the top card of your graveyard: …" as a cost
+
+D1878's "top of a graveyard" as an activated ability's cost.
+- **"Exile the top card of your graveyard"** (Alms, Nature's Kiss, Necratog) and **"Exile the top
+  creature card of your graveyard"** (Zombie Scavengers): D613's graveyard-exile cost takes a `top`
+  flag. The card is not chosen. It is the last card put there (CR 404.2), or the last one of the
+  kind named. The ability cannot be activated with none, or when that card is the source itself.
+- Barrow Ghoul's "sacrifice ~ unless you exile the top creature card of your graveyard" is an upkeep
+  choice, not an activation cost, and stays unread.
+
+**Tests.** 4 engine tests:
+- Both wordings read whole.
+- With a Bear and then a Plains in the graveyard, the Plains is exiled and the Bear stays.
+- "The top creature card", with two Bears and then a Plains: one Bear is exiled and the Plains
+  stays.
+- An empty graveyard cannot pay it: the activation is refused.
+
+**Faults injected by hand,** caught and restored:
+- the bottom card taken (1 test);
+- the flag ignored, so the engine picks (1 test);
+- "creature" ignored (1 test).
+
+Compared before and after on the 4,724 cards that print "graveyard": 4 gained (Alms; Nature's Kiss;
+Necratog; Zombie Scavengers), none lost.
+
+Coverage: 20,249 of 31,902 cards (+4 over D1878's 20,245), 44,644 of 59,874 lines (+4).
