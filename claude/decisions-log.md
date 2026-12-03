@@ -85022,3 +85022,31 @@ Compared before and after on the 5,727 cards that print "reveals their hand", "c
 "card name" or "spell": 2 gained (Memory Leak; Never Happened), none lost.
 
 Coverage: 20,275 of 31,902 cards (+2 over D1885's 20,273), 44,678 of 59,874 lines (+2).
+
+## D1887 — Counterbalance
+
+"Whenever an opponent casts a spell, you may reveal the top card of your library. If you do, counter
+that spell if it has the same mana value as the revealed card." A Legacy staple, from the blocker
+ranking's "you may reveal the top card of your library" group.
+- **The trigger D1450 reads** for "Whenever an opponent casts a spell, counter that spell", with its
+  effect replaced. The controller is asked whether to reveal; the bot always does, since revealing
+  costs nothing. The spell is countered when the top card's mana value equals the spell's on the
+  stack (`manaValueOnStack`, so an X spell counts its X). With an empty library nothing is revealed.
+- Counterbalance's partner, Sensei's Divining Top, has read since its own decision. The pair now
+  plays as printed.
+
+**Tests.** 4 engine tests (the opponent casts a two-mana Bear):
+- It reads whole.
+- A two on top counters the Bear. The question offers "Reveal" and "Don't reveal".
+- A one on top does not.
+- Not revealing does nothing, with a two on top.
+
+**Faults injected by hand,** caught and restored:
+- always countering (1 test);
+- the answer ignored (1 test);
+- the comparison inverted (2 tests).
+
+Compared before and after on the 5,727 cards that print "reveals their hand", "counter target",
+"card name" or "spell": 1 gained (Counterbalance), none lost.
+
+Coverage: 20,276 of 31,902 cards (+1 over D1886's 20,275), 44,679 of 59,874 lines (+1).
