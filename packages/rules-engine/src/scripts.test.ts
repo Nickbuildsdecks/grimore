@@ -113294,3 +113294,116 @@ describe('a free regeneration is not a thing to keep pressing (D639)', () => {
     expect(own.buysNothingIf!(fighting, 'self', 0 as SeatIndex)).toBe(false);
   });
 });
+
+describe('Nightsnare: "You may choose a nonland card from it. If you do, that player discards that card. If you don\'t, …" (D1890)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const SNARE = R('Test Snare', 'Sorcery', "Target opponent reveals their hand. You may choose a nonland card from it. If you do, that player discards that card. If you don't, that player discards two cards.");
+  const SHAKE = R('Test Shake', 'Sorcery', "Target opponent reveals their hand. You may choose a creature card from it. If you do, that player discards that card. If you don't, you gain 3 life.");
+  const BOLT = R('Test Bolt', 'Instant', 'Test Bolt deals 3 damage to any target.', { colors: ['R'] });
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2', colors: ['G'] });
+  const ELF = R('Test Elf', 'Creature — Elf', '', { power: '1', toughness: '1', colors: ['G'] });
+  const ROWS = [SNARE, SHAKE, BOLT, BEAR, ELF];
+  const deck = customDeck({ id: 'd1890', name: 'Snare', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 45 }], data: ROWS as never[] });
+  const cast = (spell: string, pick: string | null) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1890', 1: 'd1890' }, deckSpecs: { d1890: deck.deck },
+      hands: { 0: [spell], 1: ['Test Bolt', 'Test Bear', 'Test Elf', 'Swamp'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const life = s.seats[0]!.life;
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'player', seat: 1 }] } as Action);
+    let offered: string[] = [];
+    let min = -1;
+    let targetAsked = false;
+    for (let i = 0; i < 8; i++) {
+      if (s.pendingDecision !== null) {
+        const d = s.pendingDecision;
+        if (d.seat === 0) {
+          offered = d.candidates.map((id) => s.cardDefs[s.instances[id]!.defKey]!.name).sort();
+          min = d.min;
+          const want = d.candidates.filter((id) => s.cardDefs[s.instances[id]!.defKey]!.name === pick).slice(0, 1);
+          s = drain(apply(s, { type: 'auto:decide', by: 0, cards: want } as Action), 20);
+        } else {
+          targetAsked = true;
+          s = drain(apply(s, { type: 'auto:decide', by: d.seat, cards: d.candidates.slice(0, d.min) } as Action), 20);
+        }
+        continue;
+      }
+      if (s.stackOrder.length === 0) break;
+      s = drain(passBoth(s), 20);
+    }
+    return { s, offered, min, targetAsked, gained: s.seats[0]!.life - life };
+  };
+
+  it('reads both whole', () => {
+    for (const r of [SNARE, SHAKE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('offers the nonland cards, and may be declined', () => {
+    const { offered, min } = cast('Test Snare', 'Test Bolt');
+    expect(offered).toEqual(['Test Bear', 'Test Bolt', 'Test Elf']);
+    expect(min).toBe(0);
+  });
+
+  it('a card chosen is discarded, and the "if you don\'t" does not happen', () => {
+    const { s, targetAsked } = cast('Test Snare', 'Test Bolt');
+    expect(targetAsked).toBe(false);
+    expect(namesIn(s, 1, 'graveyard')).toEqual(['Test Bolt']);
+    expect(namesIn(s, 1, 'hand')).toHaveLength(3);
+  });
+
+  it('none chosen: that player discards two cards instead', () => {
+    const { s, targetAsked } = cast('Test Snare', null);
+    expect(targetAsked).toBe(true);
+    expect(namesIn(s, 1, 'graveyard')).toHaveLength(2);
+    expect(namesIn(s, 1, 'hand')).toHaveLength(2);
+  });
+
+  it('an "if you don\'t" about the caster: the life only when nothing is chosen', () => {
+    const taken = cast('Test Shake', 'Test Bear');
+    expect(taken.offered).toEqual(['Test Bear', 'Test Elf']);
+    expect(namesIn(taken.s, 1, 'graveyard')).toEqual(['Test Bear']);
+    expect(taken.gained).toBe(0);
+    const declined = cast('Test Shake', null);
+    expect(namesIn(declined.s, 1, 'graveyard')).toEqual([]);
+    expect(declined.gained).toBe(3);
+  });
+});
+
+describe('"Create a token that\'s a copy of that artifact" on a trigger (D1891)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', ...extra });
+  const WORKS = R('Test Works', 'Artifact', "Whenever another nontoken artifact you control enters, create a token that's a copy of that artifact.");
+  const PAID = R('Test Paid Works', 'Artifact', "Whenever another nontoken artifact you control enters, you may pay {2}. If you do, create a token that's a copy of that artifact.");
+  const SPELL = R('Test Spell Copy', 'Sorcery', "Create a token that's a copy of that artifact.");
+  const ROCK = R('Test Rock', 'Artifact', '{T}: You gain 1 life.');
+  const ROWS = [WORKS, PAID, ROCK];
+  const deck = customDeck({ id: 'd1891', name: 'Works', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 51 }], data: ROWS as never[] });
+  const play = () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1891', 1: 'd1891' }, deckSpecs: { d1891: deck.deck },
+      hands: { 0: ['Test Rock'] }, battlefield: { 0: ['Test Works'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Rock'), targets: [] } as Action);
+    for (let i = 0; i < 8; i++) {
+      if (s.pendingDecision !== null) { s = drain(apply(s, botAction(s, s.pendingDecision.seat)!), 20); continue; }
+      if (s.stackOrder.length === 0) break;
+      s = drain(passBoth(s), 20);
+    }
+    return s;
+  };
+
+  it('reads whole on a trigger, with and without the payment', () => {
+    for (const r of [WORKS, PAID]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('is not read where there is no event to name the artifact', () => {
+    expect(compileCard(SPELL as never)).not.toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the artifact that entered is copied, once, and the trigger\'s own card is not', () => {
+    const s = play();
+    const rocks = listAt(s, zoneKey(0, 'battlefield')).filter((id) => s.cardDefs[s.instances[id]!.defKey]!.name === 'Test Rock');
+    expect(rocks).toHaveLength(2);
+    expect(rocks.filter((id) => s.instances[id]!.isToken)).toHaveLength(1);
+    expect(namesIn(s, 0, 'battlefield').filter((n) => n === 'Test Works')).toHaveLength(1);
+  });
+});

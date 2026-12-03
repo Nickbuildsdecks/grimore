@@ -544,3 +544,4 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1886 pushed in 1595fd4 (20,275 cards, 44,678 lines). D1887 in gate: Counterbalance (a line reader beside D1660's, on D1450's cast trigger). scripts.ts only.
 - D1887 pushed in f774ed4 (20,276 cards, 44,679 lines); sweep 155101 on 4eff7ee: 50 of 50 clean, 56.3 turns. D1888 in gate: Cranial Extraction's named search (`extractionByName`). scripts.ts only.
 - D1888 pushed in 7b079d2 (20,280 cards, 44,683 lines); checkpoint at D1888 in 59b2d10. D1889 in gate: a creature type in the mass graveyard return, and "creatures of the chosen type" written in by the chosen-type spell. scripts.ts only.
+- D1890-D1891 (this session): Nightsnare's optional pick with an "if you don't" branch (chosenDiscardPrefix, askOnlyIfNonePicked for the branch's own question); "a copy of that artifact/enchantment/land" on triggers read as the event subject. Files: rules-engine scripts.ts, scripts.test.ts.

@@ -28945,14 +28945,22 @@ function triggerFromLine(line: string, name: string): Partial<CardScript> | null
         return who === 'any' || who === 'another' || (who === 'self' && (event.kind === 'etb' || event.kind === 'dies'));
       });
     // And "that permanent" (D1021): Cloud Cover's "you may return that permanent to its owner's hand".
-    const thatCreature = clause.search(/\bthat (?:creature|permanent)\b(?!['\u2019]s)/i);
+    /*
+      And "that artifact", "that enchantment", "that land" (D1891): Mirrorworks's and Replication
+      Specialist's "Whenever another nontoken artifact you control enters, you may pay {2}. If you do,
+      create a token that's a copy of that artifact". The same event subject, named by its type. Only
+      after "a copy of": Landfall's "If that land is a Mountain" (Akoum Hellkite, Koth) reads its own
+      way and stops reading as "it".
+    */
+    const THAT_SUBJECT = /\bthat (?:creature|permanent)\b(?!['\u2019]s)|(?<=\bcopy of )that (?:artifact|enchantment|land)\b/gi;
+    const thatCreature = clause.search(THAT_SUBJECT);
     /*
       Outside quotation marks only (D1531): a token's quoted ability is its own text, and its "that
       creature" is about its own event. Mesmerizing Benthid's Illusions ("Whenever this token blocks
       a creature, that creature doesn't untap …") were made with "it" there, which is the token.
     */
     const asRead = aboutAnother && thatCreature >= 0
-      ? clause.split(/("[^"]*")/).map((part) => (part.startsWith('"') ? part : part.replace(/\bthat (?:creature|permanent)\b(?!['\u2019]s)/gi, 'it'))).join('')
+      ? clause.split(/("[^"]*")/).map((part) => (part.startsWith('"') ? part : part.replace(THAT_SUBJECT, 'it'))).join('')
       : clause;
     const read = reader(asRead) ?? optionalEffect(asRead, reader, true, name) ?? punisherEffect(asRead, reader, on, name);
     if (read === null) return null;
@@ -39755,10 +39763,63 @@ function handLookPrefix(
 }
 
 function chosenDiscardPrefix(
-  clauses: readonly string[],
+  clauses: readonly string[], name?: string, where?: SubjectZone | null,
 ): { readonly read: ReadEffect; readonly rest: readonly string[] } | null {
   if (clauses.length < 2) return null;
   const revealed = /^target (opponent|player) reveals their hand$/i.exec(clauses[0]!.trim());
+  /*
+    The choice that may be declined (D1890): "You may choose a nonland card from it. If you do, that
+    player discards that card. If you don't, that player discards two cards." (Nightsnare), "… If you
+    don't, incubate 3." (Traumatic Revelation). The caster is asked with a minimum of none; a card
+    chosen is discarded, and only when none is chosen does the last sentence happen. That sentence is
+    read on its own, and "that player" at its head is the target the first sentence named (the one
+    target the spell has, so its reading takes the same target). One that asks a question of its own
+    or aims anywhere else is refused.
+  */
+  // `clausesOf` keeps "You may … . If you do, …" together as one clause.
+  const optional = /^you may choose an? (.*?)card from it\.\s+if you do, (?:that player|they) discards? (?:that card|it)$/i
+    .exec(clauses[1]!.trim().replace(/\.$/, ''));
+  const ifNot = /^(?:if you don['’]t|otherwise),? (.+)$/i.exec((clauses[2] ?? '').trim().replace(/\.$/, ''));
+  if (revealed !== null && optional !== null && ifNot !== null && name !== undefined) {
+    const kind = handCardTypeTest(optional[1]!.trim());
+    const spec = targetSpecFrom(`target ${revealed[1]!.toLowerCase()}`, false);
+    const aimed = /^that player\b/i.test(ifNot[1]!);
+    const orElse = composeEffects(clausesOf(ifNot[1]!.replace(/^that player\b/i, 'target player')), name, where ?? null);
+    /*
+      A question of its own in the last sentence (Nightsnare's "that player discards two cards") is
+      asked only when the caster picked nothing (`askOnlyIfNonePicked`, D1074), and its effect is
+      handed the answers from its own question on.
+    */
+    const asked = orElse?.decisions ?? [];
+    const second = asked[0];
+    const askable = asked.length === 0 || (asked.length === 1 && typeof second === 'object' && 'from' in second!
+      && !('askOnlyIfChosen' in second) && !('askOnlyIfNonePicked' in second));
+    const fits = orElse !== null && askable && orElse.beforeDecisions === undefined
+      && (aimed
+        ? orElse.targets?.length === 1 && orElse.targets[0]!.kind === 'player'
+        : orElse.targets === undefined);
+    if (kind !== null && spec !== null && fits) {
+      const printed = optional[1]!.trim();
+      return {
+        read: {
+          targets: [spec],
+          decisions: [{
+            who: 'controller', fromSeat: 'target-player', from: 'hand',
+            prompt: `You may choose ${printed === '' ? 'a card' : `a ${printed} card`} to discard`, min: 0, max: 1,
+            filter: (state, id) => {
+              const def = state.cardDefs[state.instances[id]?.defKey ?? ''];
+              return def !== undefined && kind(parseTypeLine(def.typeLine), def);
+            },
+          }, ...(second === undefined ? [] : [{ ...(second as CardsDecisionSpec), askOnlyIfNonePicked: true as const }])],
+          effect: (c) => {
+            const chosen = chosenCards(c);
+            return chosen.length > 0 ? moveToGraveyard(c.state, chosen) : orElse!.effect({ ...c, decisions: c.decisions.slice(1) });
+          },
+        },
+        rest: clauses.slice(3),
+      };
+    }
+  }
   /*
     `a` and `an` both, and the qualifier captured as printed: "", "nonland", "nonland permanent",
     "creature or planeswalker", "instant or sorcery". `graveyardTypeTest` is what turns those words
@@ -42446,7 +42507,7 @@ function composeEffectsAsPrinted(
     Tried in order and at most one can match, since their first sentences are different; whichever
     does consumes its own clauses and the loop below reads the tail.
   */
-  const grouped = stealPrefix(clauses) ?? chosenDiscardPrefix(clauses) ?? lookedDiscardPrefix(clauses) ?? handLookPrefix(clauses)
+  const grouped = stealPrefix(clauses) ?? chosenDiscardPrefix(clauses, name, where) ?? lookedDiscardPrefix(clauses) ?? handLookPrefix(clauses)
     ?? targetLibrarySearchPrefix(clauses);
   const rest = grouped === null ? clauses : grouped.rest;
   const parts: ReadEffect[] = grouped === null ? [] : [grouped.read];
