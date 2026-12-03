@@ -411,6 +411,8 @@ export type TriggerEvent =
        * Any-of, and matched case-insensitively, exactly as the cast event's `ofSubtypes` is.
        */
       readonly ofSubtypes?: readonly string[];
+      /** "Another non-Human creature you control enters / dies" (D1905): not of these subtypes. */
+      readonly notSubtypes?: readonly string[];
       /** Set by the engine when it raises the event: the subject's live subtypes, as printed. */
       readonly subjectSubtypes?: readonly string[];
       /** Set by the engine when it raises the event: *which* permanent entered. See `subject`. */
@@ -552,6 +554,8 @@ export type TriggerEvent =
        * Any-of, and matched case-insensitively, exactly as the cast event's `ofSubtypes` is.
        */
       readonly ofSubtypes?: readonly string[];
+      /** "Another non-Human creature you control enters / dies" (D1905): not of these subtypes. */
+      readonly notSubtypes?: readonly string[];
       /** Set by the engine when it raises the event: the subject's live subtypes, as printed. */
       readonly subjectSubtypes?: readonly string[];
       /** Set by the engine when it raises the event: *which* creature died. See `subject`. */

@@ -22270,6 +22270,12 @@ function boardTrigger(matched: RegExpExecArray): readonly BoardEvent[] | null {
     D1122): "another creature or artifact you control dies" (Judge Magister Gabranth), "another
     creature or planeswalker you control dies" (Rising Populace). Anything else in a list refuses.
   */
+  // "Another non-Human creature you control enters" (D1905): a creature not of that type.
+  const notOf = /^non-([A-Z][a-z]+) creature$/.exec(printed);
+  if (notOf !== null) {
+    if (!isCreatureType(notOf[1]!)) return null;
+    return [{ kind: dies ? 'dies' : 'etb', who, of: 'you', what: 'creature', notSubtypes: [notOf[1]!], ...nonToken, ...filter } as BoardEvent];
+  }
   const listed = printed.split(/,\s*(?:or\s+)?|\s+or\s+/).map((word) => word.trim()).filter(Boolean);
   if (listed.length >= 2) {
     if (listed.every((word) => /^[A-Z][A-Za-z'-]*$/.test(word) && isCreatureType(word))) {
@@ -23302,7 +23308,7 @@ const TRIGGER_SHAPES: readonly ({
       // And "a nonartifact permanent" (D1538), the type it must not have before the noun.
       // And a size (D1850, Sword of the Meek): "a 1/1 creature you control".
       // And two kinds or more (D1893): "another Angel or Cleric", "another creature or artifact".
-      `^When(?:ever)? (?<who>a|an|another) (?<size>\\d+/\\d+ )?(?<what>(?:nontoken )?(?:non(?:artifact|creature|land|enchantment) permanent|[a-z'-]+(?:(?:, [a-z'-]+)*,? or [a-z'-]+)?)) you control(?<filter>[^,]*)`
+      `^When(?:ever)? (?<who>a|an|another) (?<size>\\d+/\\d+ )?(?<what>(?:nontoken )?(?:non(?:artifact|creature|land|enchantment) permanent|non-[A-Z][a-z]+ creature|[a-z'-]+(?:(?:, [a-z'-]+)*,? or [a-z'-]+)?)) you control(?<filter>[^,]*)`
       + ` (?<event>${ENTERS}|dies), (?<clause>.+)$`,
       'i',
     ),

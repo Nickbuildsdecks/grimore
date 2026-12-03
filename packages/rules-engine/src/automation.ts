@@ -2273,6 +2273,11 @@ function triggerMatches(
         if (want.ofSubtypes !== undefined && !want.ofSubtypes.some((sub) => (
           (e.subjectSubtypes ?? []).some((printed) => printed.toLowerCase() === sub.toLowerCase())
         ))) return false;
+        // And not of one (D1905): "another non-Human creature you control enters" (Wildborn Preserver).
+        const notSubtypes = (want as { notSubtypes?: readonly string[] }).notSubtypes;
+        if (notSubtypes !== undefined && notSubtypes.some((sub) => (
+          (e.subjectSubtypes ?? []).some((printed) => printed.toLowerCase() === sub.toLowerCase())
+        ))) return false;
       }
       const of = want.of ?? 'any';
       if (of === 'any') return true;

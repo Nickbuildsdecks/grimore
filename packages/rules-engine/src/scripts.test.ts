@@ -113900,3 +113900,28 @@ describe('A Vehicle that becomes an artifact creature by another cost: "Tap two 
     expect(listAt(s, zoneKey(0, 'battlefield')).filter((id) => s.cardDefs[s.instances[id]!.defKey]!.name === 'Test Bear' && s.instances[id]!.tapped)).toHaveLength(2);
   });
 });
+
+describe('"Whenever another non-Human creature you control enters" (D1905)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const KEEPER = R('Test Keeper', 'Creature — Elf Druid', 'Whenever another non-Human creature you control enters, you gain 1 life.', { power: '1', toughness: '1' });
+  const ANGEL = R('Test Angel', 'Creature — Angel', 'Whenever another non-Spirit creature you control dies, you gain 2 life.', { power: '3', toughness: '3' });
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const PEASANT = R('Test Peasant', 'Creature — Human Peasant', '', { power: '1', toughness: '1' });
+  const ROWS = [KEEPER, ANGEL, BEAR, PEASANT];
+  const deck = customDeck({ id: 'd1905', name: 'NonHuman', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 44 }], data: ROWS as never[] });
+  const gained = (creature: string) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1905', 1: 'd1905' }, deckSpecs: { d1905: deck.deck }, hands: { 0: [creature] }, battlefield: { 0: ['Test Keeper'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const life = s.seats[0]!.life;
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', creature), targets: [] } as Action)), 20);
+    return s.seats[0]!.life - life;
+  };
+
+  it('reads both whole', () => {
+    for (const r of [KEEPER, ANGEL]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a Bear entering gains the life; a Human does not', () => {
+    expect(gained('Test Bear')).toBe(1);
+    expect(gained('Test Peasant')).toBe(0);
+  });
+});
