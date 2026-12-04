@@ -11384,16 +11384,20 @@ const artifactsControlled = (state: GameState, seat: SeatIndex): number => {
  * not. The alternative is a flag on the instance for one card, which is the trade D57's rule is
  * about — and the edge is written down rather than hidden.
  */
-const monstrosity = (n: number, cost: string): AbilityDef => ({
+const monstrosity = (n: number | 'X', cost: string): AbilityDef => ({
   cost: { mana: cost },
   description: `Monstrosity ${n} (${cost}: Put ${n} +1/+1 counters on this and it becomes monstrous. `
     + `Activate only if it isn't monstrous.)`,
   // The clause that makes it one-shot, where the ability is offered rather than where it resolves.
   // Since D992 it asks the designation, not the counters it came with (CR 701.32b).
   activateOnlyIf: (state, source) => (state.instances[source]?.counters[MONSTROUS] ?? 0) === 0,
-  effect: (c) => (c.state.instances[c.source]?.zone !== 'battlefield' || (c.state.instances[c.source]?.counters[MONSTROUS] ?? 0) > 0
-    ? c.state
-    : addCounters(addCounters(c.state, c.source, '+1/+1', n), c.source, MONSTROUS, 1)),
+  effect: (c) => {
+    if (c.state.instances[c.source]?.zone !== 'battlefield' || (c.state.instances[c.source]?.counters[MONSTROUS] ?? 0) > 0) return c.state;
+    // "Monstrosity X" (D2000): the X paid, kept on the creature for its "becomes monstrous" trigger.
+    const amount = n === 'X' ? c.x : n;
+    const marked = n === 'X' ? withInstance(c.state, c.source, { monstrousX: amount }) : c.state;
+    return addCounters(addCounters(marked, c.source, '+1/+1', amount), c.source, MONSTROUS, 1);
+  },
 });
 
 const adapt = (n: number, cost: string): AbilityDef => ({
@@ -34796,6 +34800,54 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
       };
     }
   }
+  /*
+    "~ gets +1/-1 or -1/+1 until end of turn" (D1999): Brightling, Endling, Shorecrasher Elemental,
+    Multiform Wonder, Pemmin's Aura's "Enchanted creature …", Shaper Parasite's "target creature …".
+    A question of two options to the controller as it resolves; the bot shrinks the toughness only
+    while that leaves the creature alive, and otherwise grows it.
+  */
+  const swing = new RegExp(`^(${selfRef(name)}|enchanted creature|target creature) gets \\+(\\d+)/-(\\d+) or -(\\d+)/\\+(\\d+) until end of turn$`, 'i').exec(text);
+  if (swing !== null) {
+    const [up, down] = [`+${swing[2]}/-${swing[3]}`, `-${swing[4]}/+${swing[5]}`];
+    const subjectWord = swing[1]!.toLowerCase();
+    const aimed = subjectWord === 'target creature' ? targetSpecFrom('target creature', false) : null;
+    const who = (state: GameState, source: string, targets: readonly Target[]): string | null => {
+      if (subjectWord === 'target creature') { const t = targets.find((x) => x.kind === 'card'); return t?.kind === 'card' ? t.id : null; }
+      if (subjectWord === 'enchanted creature') return state.instances[source]?.attachedTo ?? null;
+      return source;
+    };
+    if (subjectWord !== 'target creature' || aimed !== null) {
+      return {
+        ...(aimed === null ? {} : { targets: [aimed] }),
+        decisions: [(state, source, c) => ({
+          who: 'controller' as const, prompt: `${name}: ${up} or ${down}?`, options: [up, down],
+          best: () => {
+            const id = who(state, source, c?.targets ?? []);
+            const inst = id === null ? undefined : state.instances[id];
+            const ch = inst === undefined ? undefined : characteristicsOf(state, inst);
+            return ch !== undefined && ch.toughness - (inst!.damage ?? 0) - Number(swing[3]) <= 0 ? down : up;
+          },
+        })],
+        effect: (c) => {
+          const id = who(c.state, c.source, c.targets);
+          if (id === null || c.state.instances[id]?.zone !== 'battlefield') return c.state;
+          const grow = chosenOption(c) === down;
+          return pump(c.state, [id], c.source, c.controller, grow
+            ? { power: -Number(swing[4]), toughness: Number(swing[5]) }
+            : { power: Number(swing[2]), toughness: -Number(swing[3]) });
+        },
+      };
+    }
+  }
+  /*
+    And the source itself (D1998): "Grozoth loses defender until end of turn" (Loyal Gyrfalcon, Tidewater
+    Minion, Torpid Moloch), "~ loses flying until end of turn". `removeKeywords` on the source alone.
+  */
+  const selfLoses = new RegExp(`^(?:${selfRef(name)}) loses ([a-z][a-z', ]*?) until end of turn$`, 'i').exec(text);
+  if (selfLoses !== null) {
+    const words = grantedKeywordList(selfLoses[1]!);
+    if (words !== null) return { effect: (c) => pump(c.state, [c.source], c.source, c.controller, { removeKeywords: words }) };
+  }
   // Any one target creature (D1031).
   const stripped = /^((?:another |up to one (?:other )?)?target [^,]+?) loses ([a-z][a-z', ]*?) until end of turn$/i
     .exec(text);
@@ -36209,6 +36261,16 @@ function readEffectCore(
         effect: (c) => c.state,
       };
     }
+  }
+  // And your own (D1997): the Deceivers' "{0}: Look at the top card of your library." Seen, and left there.
+  if (/^look at the top card of your library$/i.test(clause.trim().replace(/\.$/, ''))) {
+    return {
+      decisions: [{
+        who: 'controller', from: 'library-top', look: 1, min: 0, max: 1, chosenGoTo: 'top',
+        prompt: `${name}: the top card of your library`,
+      } as CardsDecisionSpec],
+      effect: (c) => c.state,
+    };
   }
   /*
     Oko, Thief of Crowns's +1 (D1813): "Target artifact or creature loses all abilities and becomes a
@@ -37814,6 +37876,23 @@ function readEffectCore(
     may" the question is asked only when the top card is of that kind, and the move happens only on
     a yes; otherwise the card stays where it is.
   */
+  /*
+    And an effect that is not a move (D1997): the Deceivers' "Reveal the top card of your library. If
+    it's a land card, Feral Deceiver gets +2/+2 and gains trample until end of turn." The card stays
+    on top; the effect after the comma runs only when it is of that kind, as the ability resolves.
+  */
+  const topKind = /^(?:look at|reveal) the top card of your library and if it's (an? [a-z ]+? card), (.+)$/i.exec(clause.trim());
+  if (topKind !== null && !/^(?:you may )?(?:reveal it and )?put (?:it|that card) /i.test(topKind[2]!)) {
+    const kind = cardFilterBody(topKind[1]!, name);
+    const rest = composeEffects(clausesOf(topKind[2]!), name, where);
+    if (kind !== null && rest !== null && rest.decisions === undefined && rest.beforeDecisions === undefined) {
+      const isKind = (state: GameState, seat: SeatIndex): boolean => {
+        const top = listAt(state, zoneKey(seat, 'library'))[0];
+        return top !== undefined && (kind.filter === null || kind.filter === undefined || kind.filter(state, top, seat));
+      };
+      return { ...rest, effect: (c) => (isKind(c.state, c.controller) ? rest.effect(c) : c.state) };
+    }
+  }
   const topIf = /^(look at|reveal) the top card of your library and if it's (an? .+? card(?: of the chosen type)?), (you may )?(?:reveal it and )?put (?:it|that card) (into your hand|onto the battlefield)( tapped)?(?:\u0015(you may )?put it (into your hand|on the bottom of your library|into your graveyard))?(?:\u0017(draw a card|put (?:it|that card) (?:into your hand|into your graveyard|on the bottom of your library)))?$/i.exec(clause.trim());
   if (topIf !== null) {
     // "… a creature card of the chosen type" (D784): Herald's Horn. The type the source chose.
@@ -46730,11 +46809,14 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     X" is a count chosen as it is paid, which neither builder takes. A timing restriction on the line
     ("Activate only as a sorcery") is carried as on any other ability.
   */
-  const keywordAction = /^(monstrosity|adapt) (\d+)\.?(?:\s*\(.*\))?$/i.exec(clause);
+  const keywordAction = /^(monstrosity|adapt) (\d+|X)\.?(?:\s*\(.*\))?$/i.exec(clause);
   if (keywordAction !== null) {
     if (cost.mana === undefined || Object.keys(cost).length !== 1) return null;
-    const n = Number(keywordAction[2]);
-    const built = keywordAction[1]!.toLowerCase() === 'monstrosity' ? monstrosity(n, cost.mana) : adapt(n, cost.mana);
+    // "Monstrosity X" (D2000), with {X} in its cost; adapt prints no X.
+    const isX = /^x$/i.test(keywordAction[2]!);
+    if (isX && (keywordAction[1]!.toLowerCase() !== 'monstrosity' || !parseManaCost(cost.mana).x)) return null;
+    const n = isX ? 'X' as const : Number(keywordAction[2]);
+    const built = keywordAction[1]!.toLowerCase() === 'monstrosity' ? monstrosity(n, cost.mana) : adapt(n as number, cost.mana);
     return { abilities: [{ ...built, ...timing, description: text }] };
   }
   /*
@@ -54439,6 +54521,19 @@ export function spellScriptFor(lines: readonly string[], name: string): SpellRea
     if (opening !== null && Object.keys(opening).length === 1 && (opening.triggers ?? []).length === 1
       && opening.triggers![0]!.openingReveal !== undefined) {
       built['triggers'] = [...((built['triggers'] ?? []) as readonly unknown[]), ...opening.triggers!];
+      compiled.push(line);
+      continue;
+    }
+    /*
+      An activated ability a spell has in its graveyard (D1996): "{1}{B}, Exile Wither and Bloom from
+      your graveyard: Put a +1/+1 counter on target creature you control" (Wither and Bloom, Gollum's
+      Bite). Read as a permanent's line is, and kept only when its cost is paid from the graveyard,
+      since that is the one zone a spell's ability can be used from.
+    */
+    const yardAbility = /\bfrom your graveyard\b[^:]*:/i.test(plain(line)) ? abilityFromLine(line, name) : null;
+    if (yardAbility !== null && Object.keys(yardAbility).every((key) => key === 'abilities')
+      && (yardAbility.abilities ?? []).length === 1 && yardAbility.abilities![0]!.cost.fromGraveyard === true) {
+      built['abilities'] = [...((built['abilities'] ?? []) as readonly unknown[]), ...yardAbility.abilities!];
       compiled.push(line);
       continue;
     }

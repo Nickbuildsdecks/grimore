@@ -8719,7 +8719,8 @@ function triggerX(state: GameState, object: StackObject): number {
   */
   const answered = object.answering === undefined ? undefined : state.stackObjects[object.answering];
   if (answered?.kind === 'spell' && answered.source === object.source) return answered.x ?? 0;
-  return state.instances[object.source]?.castX ?? 0;
+  // A "Monstrosity X" creature's own X (D2000, CR 701.32c), for "When ~ becomes monstrous".
+  return state.instances[object.source]?.monstrousX ?? state.instances[object.source]?.castX ?? 0;
 }
 
 function abilityOrTrigger(

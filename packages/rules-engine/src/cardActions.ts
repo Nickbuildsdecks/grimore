@@ -568,6 +568,8 @@ function relocateOne(
     ...(toZone === 'battlefield' ? {} : { prepared: undefined }),
     // And the X it was cast with (D985), which only its own arrival can have meant.
     ...(toZone === 'battlefield' ? {} : { castX: undefined }),
+    // And a "Monstrosity X" (D2000): a new object, never monstrous.
+    monstrousX: undefined,
     // And the mana spent on it (D1513), for the same reason.
     ...(toZone === 'battlefield' ? {} : { castManaSpent: undefined }),
     // And a permission to play this card out of exile ends when it is no longer there (D583):

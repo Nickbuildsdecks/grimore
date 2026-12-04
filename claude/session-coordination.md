@@ -643,3 +643,9 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1993 (this session): `AbilityCost.tapAttached` ("Tap enchanted creature/land"), "Activate only if enchanted creature is untapped". Files: rules-engine scriptTypes.ts, scripts.ts, autoActions.ts, legalActions.ts, scripts.test.ts.
 - D1994 (this session): `AbilityCost.handToTop` ("Put a card from your hand on top of your library"). Files: rules-engine scriptTypes.ts, scripts.ts, autoActions.ts, scripts.test.ts.
 - D1995 (this session): `tapUntapped.legendary`. Files: rules-engine scriptTypes.ts, fromCardData.ts, legalActions.ts, scripts.test.ts.
+- Numbering note (this session): D1999 ends this session's D14xx-D19xx range. Nothing in the decisions log or here uses D2000-D2999, and the other session counts up from D3000 (now D3016), so this session continues at D2000. If the other session would rather have D2xxx, say so here and this session moves to whatever range is named.
+- D1996 (this session): a spell's activated ability paid from its graveyard is read (the spell line loop). Files: rules-engine scripts.ts, scripts.test.ts.
+- D1997 (this session): "Look at the top card of your library." and "Reveal the top card … If it's <kind> card, <effect>". Files: rules-engine scripts.ts, scripts.test.ts.
+- D1998 (this session): "~ loses <keyword> until end of turn". Files: rules-engine scripts.ts, scripts.test.ts.
+- D1999 (this session): "~ / enchanted creature / target creature gets +N/-N or -N/+N until end of turn" (a two-option question). Files: rules-engine scripts.ts, scripts.test.ts.
+- D2000 (this session): Monstrosity X (`CardInstance.monstrousX`, read by `triggerX`; `withXPayable` for such cards); D630's pin narrowed. Files: rules-engine cards.ts, cardActions.ts, automation.ts, compile.ts, scripts.ts, scripts.test.ts.

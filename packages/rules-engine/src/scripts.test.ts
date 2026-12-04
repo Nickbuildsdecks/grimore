@@ -112666,7 +112666,8 @@ describe('printed monstrosity and adapt, and a keyword taken away (D630)', () =>
   });
 
   it('a cost with more than mana in it stays unread, because the builders charge mana only', () => {
-    for (const text of ['{1}, {T}: Monstrosity 2.', '{X}: Monstrosity X.']) {
+    // "{X}: Monstrosity X." was pinned here too; D2000 reads it (the X paid). See D2000's tests.
+    for (const text of ['{1}, {T}: Monstrosity 2.']) {
       const read = compileCard(beast('Test Lion', text) as never);
       expect(read.ok && read.unread).toHaveLength(1);
     }
@@ -117981,5 +117982,124 @@ describe('"Tap an untapped legendary creature you control" as a cost (D1995)', (
     expect(s.instances[find(s, 0, 'battlefield', 'Test Hero')]!.tapped).toBe(true);
     expect(s.instances[find(s, 0, 'battlefield', 'Test Bear')]!.tapped).toBe(false);
     expect(offered(seat(['Test Bear']))).toBe(false);
+  });
+});
+
+describe('an activated ability a spell has in its graveyard (D1996)', () => {
+  const WITHER = { name: 'Test Wither', type_line: 'Instant', oracle_text: 'Target creature gets -3/-3 until end of turn.\n{0}, Exile Test Wither from your graveyard: Put a +1/+1 counter on target creature you control. Activate only as a sorcery.', mana_cost: '{B}', cmc: 1, colors: ['B'], layout: 'normal' };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2' };
+  const deck = customDeck({ id: 'd1996', name: 'Wither', entries: [{ name: 'Test Wither', count: 3 }, { name: 'Test Bear', count: 3 }, { name: 'Swamp', count: 54 }], data: [WITHER, BEAR] as never[] });
+  const at = (step: 'upkeep' | 'precombat-main') => advanceTo(arena({ decks: { 0: 'd1996', 1: 'd1996' }, deckSpecs: { d1996: deck.deck }, graveyard: { 0: ['Test Wither'] }, battlefield: { 0: ['Test Bear'] }, turn: 3, firstSeat: 0 } as never), step);
+  const offered = (s: GameState) => legalActions(s, 0).plays.some((p) => p.card === find(s, 0, 'graveyard', 'Test Wither'));
+
+  it('reads whole', () => {
+    expect(compileCard(WITHER as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('from the graveyard at sorcery speed: the card is exiled and the Bear gets a counter', () => {
+    let s = at('precombat-main');
+    expect(offered(s)).toBe(true);
+    const wither = find(s, 0, 'graveyard', 'Test Wither');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = apply(s, { type: 'auto:activate', by: 0, card: wither, abilityIndex: 0, targets: [{ kind: 'card', id: bear }] } as Action);
+    expect(s.instances[wither]!.zone).toBe('exile');
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(s.instances[bear]!.counters['+1/+1']).toBe(1);
+  });
+
+  it('not in the upkeep', () => {
+    expect(offered(at('upkeep'))).toBe(false);
+  });
+});
+
+describe('"Reveal the top card of your library. If it\'s a land card, …" and "Look at the top card of your library." (D1997)', () => {
+  const DECEIVER = { name: 'Test Deceiver', type_line: 'Creature — Spirit', oracle_text: '{0}: Look at the top card of your library.\n{0}: Reveal the top card of your library. If it\'s a land card, Test Deceiver gets +2/+2 until end of turn. Activate only once each turn.', mana_cost: '{4}{G}', cmc: 5, colors: ['G'], layout: 'normal', power: '4', toughness: '4' };
+  const deck = customDeck({ id: 'd1997', name: 'Deceiver', entries: [{ name: 'Test Deceiver', count: 20 }, { name: 'Forest', count: 40 }], data: [DECEIVER] as never[] });
+  /** Seat 0's Deceiver reveals with a land (or not) on top; its power after, and the top card after. */
+  const reveal = (land: boolean) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1997', 1: 'd1997' }, deckSpecs: { d1997: deck.deck }, battlefield: { 0: ['Test Deceiver'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const key = zoneKey(0, 'library');
+    const library = [...(s.zones[key] ?? [])];
+    const top = library.find((id) => (nameOf(s, id) === 'Forest') === land)!;
+    s = { ...s, zones: { ...s.zones, [key]: [top, ...library.filter((id) => id !== top)] } };
+    const deceiver = find(s, 0, 'battlefield', 'Test Deceiver');
+    s = apply(s, { type: 'auto:activate', by: 0, card: deceiver, abilityIndex: 1 } as Action);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    return { power: characteristicsOf(s, s.instances[deceiver]!).power, stays: ids(s, 0, 'library')[0] === top };
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(DECEIVER as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a land on top: +2/+2; anything else: nothing; the card stays on top either way', () => {
+    expect(reveal(true)).toEqual({ power: 6, stays: true });
+    expect(reveal(false)).toEqual({ power: 4, stays: true });
+  });
+});
+
+describe('"~ loses defender until end of turn" (D1998)', () => {
+  const WALL = { name: 'Test Moloch', type_line: 'Creature — Beast', oracle_text: 'Defender\n{0}: Test Moloch loses defender until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '3', toughness: '3' };
+  const deck = customDeck({ id: 'd1998', name: 'Moloch', entries: [{ name: 'Test Moloch', count: 3 }, { name: 'Island', count: 57 }], data: [WALL] as never[] });
+
+  it('reads whole', () => {
+    expect(compileCard(WALL as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('loses defender, and can attack, until end of turn', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1998', 1: 'd1998' }, deckSpecs: { d1998: deck.deck }, battlefield: { 0: ['Test Moloch'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const wall = find(s, 0, 'battlefield', 'Test Moloch');
+    expect(characteristicsOf(s, s.instances[wall]!).cantAttack).toBe(true);
+    s = apply(s, { type: 'auto:activate', by: 0, card: wall, abilityIndex: 0 } as Action);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    const ch = characteristicsOf(s, s.instances[wall]!);
+    expect([ch.keywords.has('defender'), ch.cantAttack]).toEqual([false, false]);
+  });
+});
+
+describe('"~ gets +1/-1 or -1/+1 until end of turn" (D1999)', () => {
+  const LING = { name: 'Test Ling', type_line: 'Creature — Shapeshifter', oracle_text: '{0}: Test Ling gets +1/-1 or -1/+1 until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '2', toughness: '2' };
+  const AURA = { name: 'Test Pemmin', type_line: 'Enchantment — Aura', oracle_text: 'Enchant creature\n{0}: Enchanted creature gets +1/-1 or -1/+1 until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' };
+  const deck = customDeck({ id: 'd1999', name: 'Ling', entries: [{ name: 'Test Ling', count: 3 }, { name: 'Test Pemmin', count: 3 }, { name: 'Island', count: 54 }], data: [LING, AURA] as never[] });
+  /** The Ling's size after its ability resolves with `answer` (or the bot's own, with none). */
+  const swing = (answer?: string) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1999', 1: 'd1999' }, deckSpecs: { d1999: deck.deck }, battlefield: { 0: ['Test Ling'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const ling = find(s, 0, 'battlefield', 'Test Ling');
+    s = apply(s, { type: 'auto:activate', by: 0, card: ling, abilityIndex: 0 } as Action);
+    for (let i = 0; i < 6 && (s.stackOrder.length > 0 || s.pendingDecision); i++) {
+      const ask = s.pendingDecision;
+      s = ask ? drain(apply(s, { type: 'auto:decide', by: 0, cards: [], option: answer ?? ask.options![0]! } as Action), 20) : drain(passBoth(s), 20);
+    }
+    const ch = characteristicsOf(s, s.instances[ling]!);
+    return [ch.power, ch.toughness];
+  };
+
+  it('reads whole, on the creature and on an Aura', () => {
+    for (const r of [LING, AURA]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('+1/-1 makes it 3/1; -1/+1 makes it 1/3', () => {
+    expect(swing('+1/-1')).toEqual([3, 1]);
+    expect(swing('-1/+1')).toEqual([1, 3]);
+  });
+});
+
+describe('"Monstrosity X" (D2000)', () => {
+  const HYDRA = { name: 'Test Hydra', type_line: 'Creature — Hydra', oracle_text: '{X}: Monstrosity X. (If this creature isn\'t monstrous, put X +1/+1 counters on it and it becomes monstrous.)\nWhen Test Hydra becomes monstrous, you gain X life.', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '0', toughness: '1' };
+  const deck = customDeck({ id: 'd2000', name: 'Hydra', entries: [{ name: 'Test Hydra', count: 3 }, { name: 'Forest', count: 57 }], data: [HYDRA] as never[] });
+
+  it('reads whole', () => {
+    expect(compileCard(HYDRA as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('X of 3: three counters, monstrous, the trigger gains 3; then not offered again', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd2000', 1: 'd2000' }, deckSpecs: { d2000: deck.deck }, battlefield: { 0: ['Forest', 'Forest', 'Forest', 'Test Hydra'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const hydra = find(s, 0, 'battlefield', 'Test Hydra');
+    const life = s.seats[0]!.life;
+    s = apply(s, { type: 'auto:activate', by: 0, card: hydra, abilityIndex: 0, x: 3 } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(s.instances[hydra]!.counters['+1/+1']).toBe(3);
+    expect(s.seats[0]!.life - life).toBe(3);
+    expect(legalActions(s, 0).plays.some((p) => p.card === hydra)).toBe(false);
   });
 });

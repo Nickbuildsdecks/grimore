@@ -623,7 +623,8 @@ export function compileCard(row: CardDataRow): Compilation {
   // A name with a full stop in it is read under an alias without one (D1438): see `undottedRow`.
   const undotted = undottedRow(row);
   const read = undotted ?? row;
-  const raw = withXPayable(/\{X\}/i.test(read.mana_cost ?? ''), () => withEpithetAlias(
+  // And a card with "Monstrosity X" (D2000): its "becomes monstrous" trigger's X is that one.
+  const raw = withXPayable(/\{X\}/i.test(read.mana_cost ?? '') || /^(?:\{[^}]+\})+: Monstrosity X\b/m.test(String(read.oracle_text ?? '')), () => withEpithetAlias(
     read.name ?? '', epithetAliasOf(read.name ?? '', read.type_line ?? ''), () => compileUncached(read)));
   const built = hauntOnSpellUnread(undotted === null ? raw : redotted(raw, row), row);
   if (key !== null) {

@@ -411,6 +411,8 @@ export interface CardInstance {
    * or more, draw a card when it enters" means that X (CR 107.3m). Set as the spell resolves into
    * this permanent, only when X was more than 0; gone when it leaves the battlefield.
    */
+  /** The X of the "Monstrosity X" that made it monstrous (D2000, CR 701.32c), for "When ~ becomes monstrous". */
+  readonly monstrousX?: number;
   readonly castX?: number;
   /**
    * The mana spent on its spell (D1513), for its own enters abilities: Toph's "earthbend X, where X
