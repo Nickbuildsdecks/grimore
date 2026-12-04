@@ -88526,3 +88526,129 @@ Echo), none lost. And on the 801 cards that print "legendary" or "with power/tou
 the permanent reader's two new words: 2 gained (Louisoix's Sacrifice, Savage Order), none lost.
 
 Coverage: 20,846 of 31,906 cards (+18 over D2015's 20,828), 45,508 of 59,887 lines (+46).
+
+## D2021 — "The first artifact spell you cast each turn costs {1} less to cast."
+
+D1501's "The first / second … spell you cast each turn costs {N} less" read the kinds the turn
+counted then: any spell, creature, noncreature, instant or sorcery. D1913 has since counted each
+spell under each of its card types (`spellsCastThisTurnByKind`, `<seat>:type:<type>`), so the
+reader takes an artifact, enchantment, planeswalker or battle spell too, counted off that tally
+before this one goes on the stack: Artificer Class's first line, which was the only line keeping it
+from reading.
+
+**Tests.** 1 engine test (an enchantment with the line, two {1} artifacts and a {1} creature in hand,
+no mana): it reads whole; the first artifact is offered and the creature is not; once the first is
+cast the second is not offered.
+
+**Faults injected by hand,** caught and restored: the count ignored (1 test), any spell reduced (1
+test).
+
+## D2022 — "You may pay {X}. If you do, search your library for … with mana value X or less"
+
+D1379's "you may pay {X}. If you do, …" refused an effect that asks a question of its own, and an X
+inside what a card must be: a target is chosen as the trigger goes on the stack, before X is paid.
+A library search is different: its question is asked as the trigger resolves, after X. So one
+search bounded by "with mana value X or less" (D686's `manaValueAtMostX`) now reads there, when that
+phrase is the clause's only X: Taj-Nar Swordsmith's "search your library for an Equipment card with
+mana value X or less, put that card onto the battlefield, then shuffle". The search is asked only
+on a yes (`askOnlyIfChosen`), after the X, and bounded by the amount just paid: a triggered ability
+has no X of its own, so the spec says to read the latest number answer of the same resolution
+instead (`CardsDecisionSpec.xFromPaidAnswer`). Targets with mana value X (Relentless Dead) stay
+refused.
+
+**Tests.** 3 engine tests (the trigger on a {0} creature; Equipment at {0}, {2} and {3} in the
+library; three Mountains):
+- It reads whole.
+- X of two offers the {2} Equipment and not the {3} one, puts it onto the battlefield, and taps two
+  Mountains.
+- Declined, the library is not opened and nothing comes out.
+
+**Faults injected by hand,** caught and restored: the paid X ignored (1 test), the search asked on a
+decline (1 test), the search refused (3 tests). The decline fault was masked at first (with nothing
+paid no Equipment fit), so the test's library gained a {0} one.
+
+## D2023 — "Sacrifice another nonland permanent", "… another enchantment", and "the sacrificed enchantment's mana value"
+
+D609's row of the wider sacrifice kinds (a land, a token, a permanent, a nonland permanent, an
+enchantment) refused "another" in front of a kind it had no "another" form for, so "Sacrifice
+another permanent", "… another enchantment" and "… another nonland permanent" stayed unread although
+D1932's described reader, the next row, reads them and keeps the source out
+(`another-permanent` with `sacrificeDescribed`). Those six now fall through to it: Gluttonous Troll,
+Nyxborn Behemoth, Pious Evangel, and the cost on Bound by Moonsilver, Demon of Fate's Design and
+Tavern Scoundrel.
+
+And "the sacrificed enchantment's mana value" is read where "the sacrificed creature's" and "…
+artifact's" are (D586's `SACRIFICED_MEASURE`): Demon of Fate's Design, Faith Healer. (Enigmatic
+Incarnation's line was already read on a path of its own.)
+
+**Tests.** 3 engine tests (a creature with "Sacrifice another nonland permanent: it gets +2/+2", an
+enchantment with "Sacrifice another enchantment: you gain life equal to the sacrificed enchantment's
+mana value"; a Forest, an artifact, a {3} enchantment):
+- Both read whole.
+- The creature cannot pay with itself or the Forest; the artifact pays and it is a 4/4.
+- The enchantment cannot pay with itself; the {3} enchantment pays and 3 life is gained.
+
+**Faults injected by hand,** caught and restored: "another" refused again (3 tests), "another"
+ignored so the source pays (2 tests), the enchantment measure unread (2 tests).
+
+## D2024 — "When enchanted creature dies, its controller draws a card", and the space before reminder text
+
+D1611 read "its controller" on an Aura's or Equipment's host event only while the host stays on the
+battlefield, and refused the death: Fate Foretold's "When enchanted creature dies, its controller
+draws a card" means the controller as the creature last existed (CR 608.2h), and the engine had
+nowhere to read that from once the card was in its owner's graveyard. Now:
+- `LastKnown` records the controller as the permanent left (`controller`).
+- A death is raised with that seat as its actor, which `lastKnown` still holds when the event is
+  raised. It was the seat of the graveyard the card went to, which is its owner's: the two differ
+  for a stolen creature, so any "that player" read off a death's actor now names the right player
+  there too.
+- The host-event reading takes "dies" when every event is the host's death, and names the player
+  the trigger carries as its actor (with none, the seat was the watcher's own).
+
+And the line splitter's reminder text: "(…)" was dropped and the space before it kept, so
+"Whenever you get one or more {E} (energy counters), …" became "{E} , …" and a bracket in
+mid-sentence left two spaces. The space goes with the bracket now (`rulesLines`). Compared on the
+157 cards whose lines change: 2 gained (Fabrication Module, Territorial Gorger), none lost.
+
+**Tests.** 3 engine tests (an Aura with the line cast on the opponent's Grizzly Bears, which is
+then destroyed):
+- It reads whole.
+- On the opponent's creature the opponent draws, and the Aura's controller does not.
+- On the creature after the Aura's controller has stolen it, the Aura's controller draws, and the
+  card goes to its owner's graveyard.
+
+And 1 compiler test: "Whenever you get one or more {E} (energy counters), ~ gets +2/+2 until end of
+turn" reads whole.
+
+**Faults injected by hand,** caught and restored: the death's actor is the owner again (1 test), the
+Aura's controller draws (1 test), the death refused (3 tests), the space kept (1 test).
+
+## D2025 — "Whenever equipped creature dies, if it was a Human, …"
+
+Avacyn's Collar and Slayer's Plate: "Whenever equipped creature dies, if it was a Human, create a
+1/1 white Spirit creature token with flying." What a creature was as it died cannot change between
+the trigger and its resolution, so the intervening "if" is the death's own filter: the tribe as it
+last existed, which the death event already carries (D479's `ofSubtypes`, matched off D1440's last
+known information). Read for a death only, and only when the word is a creature type: "if it was a
+creature" (the Enduring cycle) and an unknown word stay unread. "If that creature was a Horror"
+(Endless Evil) reads the same way; that card stops on another line.
+
+**Tests.** 2 engine tests (an Equipment with the line; a Human and a Bear):
+- It reads whole.
+- Equipped to the Human, which is destroyed: one Spirit. Equipped to the Bear: none.
+
+And 1 compiler test: "if it was a Zzyzx" names no creature type and stays unread.
+
+**Faults injected by hand,** caught and restored: the condition dropped (1 test), any word taken as
+a type (1 test), the reader off (2 tests).
+
+Pins updated: D1611's test held Fate Foretold's "When enchanted creature dies, its controller draws
+a card" as unread; D2024 reads it, and the test now says so.
+
+Compared before and after, D2021 to D2025 together, on the 946 cards that print "you may pay {X}",
+a sacrifice cost, "the sacrificed enchantment", a host's or a tribe's death, "the first … spell you
+cast each turn", or reminder text in mid-sentence: 11 gained (Artificer Class; Avacyn's Collar;
+Fabrication Module; Faith Healer; Fate Foretold; Gluttonous Troll; Nyxborn Behemoth; Pious Evangel;
+Slayer's Plate; Taj-Nar Swordsmith; Territorial Gorger), none lost.
+
+Coverage: 20,855 of 31,906 cards (+9 over D2020's 20,846), 45,519 of 59,887 lines (+11).
