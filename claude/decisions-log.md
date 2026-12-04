@@ -86384,3 +86384,43 @@ Compared before and after on the 27 cards that print "and at least one/two other
 Lens; Sokka, Lateral Strategist), none lost. Arthur reads the prologue and still has its body unread.
 
 Coverage: 20,495 of 31,902 cards (+2 over D1932's 20,493), 44,952 of 59,874 lines (+2).
+
+## D1934 — "Whenever you or a permanent you control becomes the target of a spell or ability an opponent controls"
+
+The targeting event (`targeted`, ward's, widened in D998 and D1021) was raised only for a permanent
+targeted. A player targeted raised nothing, so "Whenever you become the target of …" refused.
+- **A new event, `player-targeted`,** raised for each player a spell or ability targets as it goes on
+  the stack, with the targeting object's controller as the actor ("that player" is that
+  controller). It is asked of the watcher's controller, with `by` (an opponent's, yours, anyone's)
+  and "a spell" alone (`spellOnly`). A separate event, not a player case of `targeted`, so no
+  permanent watcher can fire on a player by mistake.
+- **"Whenever you or a permanent you control becomes the target of a spell or ability an opponent
+  controls"** (Leovold, Emissary of Trest) is both events: a spell aimed at you and at a permanent of
+  yours triggers it once for each.
+- **"Whenever you become the target of a spell"** (Dormant Gomazoa) and its "… or ability",
+  "… an opponent controls" forms.
+Not read: "you and/or at least one permanent you control" (one trigger per object, a batch), and
+"the chosen player".
+
+**Tests.** 4 engine tests:
+- Both read whole.
+- An opponent's Bolt at you gains 2 (and deals 3); at your Bear, gains 2; your own Bolt at you,
+  nothing.
+- "You become the target of a spell": anybody's spell at you gains 5; a spell at your Bear, nothing.
+- The opponent's Bolt at themselves triggers nothing for you; an opponent's ability at you gains
+  Leovold's 2 and not the "a spell" card's 5.
+
+The deck-coverage test's list of compiler-only mechanics gains `trigger player-targeted`, with the
+cards and the runtime tests that drive it, as D1917's event did.
+
+**Faults injected by hand,** caught and restored:
+- any player targeted counted as you (1 test);
+- `by` ignored (1 test);
+- the permanent half dropped (1 test);
+- "a spell" ignored for an ability (1 test).
+The first two runs missed the first and last faults; the fourth test was added for them.
+
+Compared before and after on the 210 cards that print "become(s) the target of": 2 gained (Dormant
+Gomazoa; Leovold, Emissary of Trest), none lost.
+
+Coverage: 20,497 of 31,902 cards (+2 over D1933's 20,495), 44,954 of 59,874 lines (+2).
