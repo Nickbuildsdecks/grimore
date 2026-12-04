@@ -21612,16 +21612,42 @@ function exileUntilLeavesShapeFor(
     + ` under (?:its|their) owner's control\\.?$`,
     'i',
   ).test(plain(other).trim()));
-  if (matched[7] === undefined && returning === undefined) return null;
+  /*
+    Skyclave Apparition (D2037): the exile is not undone, and the card's owner is paid for it. "When
+    ~ leaves the battlefield, the exiled card's owner creates an X/X blue Illusion creature token,
+    where X is the mana value of the exiled card." The exile is held as the pair holds it (pointing at
+    the source), and the leave trigger lets go of each card that points at it, which stays in exile,
+    and gives its owner the token, sized by the card's mana value.
+  */
+  const paidLine = matched[7] === undefined && returning === undefined ? lines.find((other) => new RegExp(
+    `^When ${self} leaves the battlefield, the exiled card's owner creates an X/X (.+? creature token), where X is the mana value of the exiled card\\.?$`, 'i',
+  ).test(plain(other).trim())) : undefined;
+  const paidToken = paidLine === undefined ? null : tokenFrom(`create a 0/0 ${new RegExp(
+    `creates an X/X (.+? creature token), where`, 'i').exec(plain(paidLine))![1]!}`, undefined);
+  if (paidLine !== undefined && paidToken === null) return null;
+  if (matched[7] === undefined && returning === undefined && paidToken === null) return null;
 
-  const { name: _ignored, ...pair } = exileUntilItLeaves(def.name, spec, matched[1] !== undefined,
+  const { name: _ignored, ...held } = exileUntilItLeaves(def.name, spec, matched[1] !== undefined,
     sameName === undefined ? undefined : { scope: sameName, words: `all other ${matched[5]!}${matched[6] ?? ''} with the same name` });
+  const pair = paidToken === null ? held : {
+    ...held,
+    triggers: [held.triggers![0]!, {
+      on: { kind: 'leaves' as const },
+      description: 'the exiled card\u2019s owner creates an X/X token, where X is its mana value',
+      effect: (c: EffectContext) => Object.entries(c.state.instances).reduce((state, [id, inst]) => {
+        if (inst.exiledBy !== c.source || inst.zone !== 'exile') return state;
+        const size = String(state.cardDefs[inst.defKey]?.cmc ?? 0);
+        return createToken(withInstance(state, id, { exiledBy: undefined }), inst.owner, { ...paidToken.token, power: size, toughness: size }, 1);
+      }, c.state),
+    }],
+  };
+  const claimedPaid = paidLine === undefined ? [] : [paidLine];
   // See the docblock: a creature exiled by a card with no body of its own. Both tests matter —
   // Banisher Priest fails the second and Banishing Light the first.
   const bodyless = spec.kind === 'creature' && !hasType(parseTypeLine(def.typeLine), 'creature');
   return {
     fragment: { ...pair, ...(bodyless ? { removesACreature: true as const } : {}) },
-    claimed: returning === undefined ? [line] : [line, returning],
+    claimed: returning === undefined ? [line, ...claimedPaid] : [line, returning],
   };
 }
 
@@ -22896,6 +22922,8 @@ function castBound(printed: string, self: string): Partial<CastEvent> | null {
 function castTrigger(matched: RegExpExecArray, self: string): readonly CastEvent[] | null {
   const groups = matched.groups ?? {};
   const by = CAST_BY[(groups.who ?? '').toLowerCase() as keyof typeof CAST_BY];
+  // "Copy or cast" is not printed: "copy" alone takes no "or copy".
+  if (groups.copyOnly !== undefined && groups.copy !== undefined) return null;
   const what = castDescriptor(groups.what ?? '');
   const bound = castBound(groups.tail ?? '', self);
   if (by === undefined || what === null || bound === null) return null;
@@ -22908,8 +22936,9 @@ function castTrigger(matched: RegExpExecArray, self: string): readonly CastEvent
     ...what,
     ...bound,
     ...(groups.another === undefined ? {} : { another: true as const }),
-    // "cast **or copy**" is magecraft, and the only printed line that counts a copy (CR 707.12).
+    // "cast **or copy**" is magecraft, which counts a copy too (CR 707.12); "copy" alone counts only copies (D2038).
     ...(groups.copy === undefined ? {} : { how: 'any' as const }),
+    ...(groups.copyOnly === undefined ? {} : { how: 'copied' as const }),
   }];
 }
 /**
@@ -23135,6 +23164,25 @@ const TRIGGER_SHAPES: readonly ({
   {
     prologue: (self) => new RegExp(`^When ${self} ${ENTERS}, (.+)$`, 'i'),
     on: [{ kind: 'etb', who: 'self' }],
+  },
+  /*
+    "When ~ enters from a graveyard" (D2040): Treacherous Pit-Dweller, Triarch Praetorian, Canoptek
+    Tomb Sentinel. And the board's "Whenever ~ or another creature enters from your graveyard"
+    (Flayer of the Hatebound), "Whenever a creature enters from your graveyard" (Dredging Claw),
+    River Kelpie's "~ or another permanent enters from a graveyard". Any controller: the graveyard
+    is what is named.
+  */
+  {
+    prologue: (self) => new RegExp(`^When(?:ever)? ${self} enters from a graveyard, (.+)$`, 'i'),
+    on: [{ kind: 'etb', who: 'self', fromGraveyard: 'any' }],
+  },
+  {
+    prologue: (self) => new RegExp(`^Whenever (?:${self} or another|a) creature enters from your graveyard, (.+)$`, 'i'),
+    on: [{ kind: 'etb', who: 'any', what: 'creature', fromGraveyard: 'yours' }],
+  },
+  {
+    prologue: (self) => new RegExp(`^Whenever (?:${self} or another|a) permanent enters from a graveyard, (.+)$`, 'i'),
+    on: [{ kind: 'etb', who: 'any', fromGraveyard: 'any' }],
   },
   /*
     Haunt's two triggers (D1979, CR 702.55c): "When ~ enters or the creature it haunts dies"
@@ -23922,7 +23970,8 @@ const TRIGGER_SHAPES: readonly ({
   {
     prologue: (self: string) => new RegExp(
       // "When you cast a creature spell" (D635) is the same trigger as "Whenever" (CR 603.2).
-      '^When(?:ever)? (?<who>you|a player|an opponent) (?:cast|casts)'
+      // And "copy" alone (D2038, Kalamax's "Whenever you copy an instant spell"): `how: 'copied'`.
+      '^When(?:ever)? (?<who>you|a player|an opponent) (?:(?<copyOnly>copy|copies)|cast|casts)'
       // A list with commas is taken only in its printed shape, "x, y, or z " (D606), so a comma after
       // "spell" that ends the prologue is never swallowed into the descriptor.
       // And heroic's "that targets ~" whole (D1754), whose name may print a comma: "Brigone, Soldier of Meletis".
@@ -30224,7 +30273,7 @@ const permanentFilter = (
   if (opts.faceDown === true && inst.faceDown !== true) return false;
   if (opts.nonattacking === true && state.combat.attacks.some((a) => a.attacker === candidate.id)) return false;
   if (opts.withCounter !== undefined && (opts.withCounter === 'any'
-    ? !Object.values(inst.counters).some((n) => n > 0)
+    ? !Object.entries(inst.counters).some(([kind, n]) => (n ?? 0) > 0 && !MARKERS.has(kind))
     : (inst.counters[opts.withCounter] ?? 0) < 1)) return false;
   return true;
 };
@@ -48952,6 +49001,11 @@ function staticCondition(printed: string, name: string): NonNullable<PumpOptions
     return { kind: 'controller-cast', atLeast, ...(key === undefined ? {} : { key }) };
   }
   if (/^you haven't cast a spell this turn$/i.test(text)) return { kind: 'not', of: { kind: 'controller-cast', atLeast: 1 } };
+  // "~ is renowned", "it's monstrous" (D2039): the designation, which this engine keeps as a marker counter (D549, D992).
+  const designated = new RegExp(`^(?:${self} is|it's) (renowned|monstrous)$`, 'i').exec(text);
+  if (designated !== null) {
+    return { kind: 'source-has-counter', counter: /^renowned$/i.test(designated[1]!) ? RENOWNED : MONSTROUS, atLeast: 1 };
+  }
   // D1730: an opponent with no cards in hand, a poisoned opponent, life you lost this turn.
   if (/^an opponent has no cards in hand$/i.test(text)) return { kind: 'opponent-hand-empty' };
   // Lieutenant (D1753), as the trigger condition of the same words reads it.

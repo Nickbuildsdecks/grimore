@@ -442,6 +442,14 @@ export type TriggerEvent =
       /** Set by the engine when it raises the event: *which* permanent entered. See `subject`. */
       readonly subject?: string;
       /**
+       * "When ~ enters **from a graveyard**" (D2040: Treacherous Pit-Dweller, Triarch Praetorian),
+       * "Whenever a creature enters **from your graveyard**" (Dredging Claw): `'any'` for any
+       * graveyard, `'yours'` for the watcher's controller's. Asked of `enteredFromGraveyard`, the
+       * seat whose graveyard it left, which the engine sets as it raises the event.
+       */
+      readonly fromGraveyard?: 'any' | 'yours';
+      readonly enteredFromGraveyard?: SeatIndex;
+      /**
        * The subject words of an entry (D1112): "a **white** creature you control enters", "a
        * **colorless** creature", "a **legendary** creature", "a creature **with mana value 6 or
        * greater**" (Dragon Breath's cycle). Asked of what the event carries, as the size filters are.

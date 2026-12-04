@@ -119484,3 +119484,277 @@ describe('A sorcery that makes "Whenever a creature dies this turn, you gain 1 l
     expect(life(s, 0)).toBe(before);
   });
 });
+
+describe('Skyclave Apparition: the exiled card stays, and its owner gets an X/X Illusion when it leaves (D2037)', () => {
+  const APPARITION = { name: 'Test Apparition', type_line: 'Creature — Kor Spirit', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: '2', toughness: '2',
+    oracle_text: 'When Test Apparition enters, exile up to one target nonland, nontoken permanent you don\'t control with mana value 4 or less.\nWhen Test Apparition leaves the battlefield, the exiled card\'s owner creates an X/X blue Illusion creature token, where X is the mana value of the exiled card.' };
+  const RELIC = { name: 'Test Relic', type_line: 'Artifact', mana_cost: '{3}', cmc: 3, colors: [], layout: 'normal', oracle_text: '' };
+  const deck = customDeck({ id: 'd2037', name: 'Apparition', entries: [{ name: 'Test Apparition', count: 3 }, { name: 'Test Relic', count: 3 }, { name: 'Plains', count: 54 }], data: [APPARITION, RELIC] as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(APPARITION as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('exiles the {3} artifact; when it is destroyed the artifact stays exiled and its owner gets a 3/3 blue Illusion', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd2037', 1: 'd2037' }, deckSpecs: { d2037: deck.deck }, hands: { 0: ['Test Apparition'] },
+      battlefield: { 1: ['Test Relic'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const relic = find(s, 1, 'battlefield', 'Test Relic');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Apparition') } as Action)), 10);
+    if (s.pendingChoice !== null) s = apply(s, { type: 'auto:choose', by: 0, targets: [{ kind: 'card', id: relic }] } as Action);
+    s = drain(s, 20);
+    expect(s.instances[relic]!.zone).toBe('exile');
+    const apparition = find(s, 0, 'battlefield', 'Test Apparition');
+    s = drain(apply(destroy(s, apparition), { type: 'auto:pass', by: s.priority ?? 0 } as Action), 30);
+    expect(s.instances[relic]!.zone).toBe('exile');
+    const illusions = ids(s, 1, 'battlefield').filter((id) => nameOf(s, id) === 'Illusion');
+    expect(illusions).toHaveLength(1);
+    const ch = characteristicsOf(s, s.instances[illusions[0]!]!);
+    expect([ch.power, ch.toughness, ch.colors]).toEqual([3, 3, ['U']]);
+    expect(ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Illusion')).toHaveLength(0);
+  });
+});
+
+describe('"Whenever you copy an instant spell": a trigger on the copy alone (D2038)', () => {
+  /*
+    Kalamax, the Stormsire's third line. The cast prologue read "cast", and "cast or copy"
+    (magecraft, `how: 'any'`); "copy" alone was unread. It is now `how: 'copied'`, which the engine
+    already raises for each copy made (D231), so a cast does not count.
+  */
+  const card = (name: string, type: string, text: string, extra: object = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', ...extra });
+  const ROWS = [
+    card('Test Stormcaller', 'Creature — Dinosaur', 'Whenever you copy an instant spell, put a +1/+1 counter on Test Stormcaller.', { power: '1', toughness: '1' }),
+    card('Test Reverb', 'Instant', 'Copy target instant or sorcery spell. You may choose new targets for the copy.'),
+    card('Test Bolt', 'Instant', 'Test Bolt deals 3 damage to any target.', { colors: ['R'] }),
+  ];
+  const deck = customDeck({
+    id: 'd2038', name: 'Copy watch',
+    entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Island', count: 50 }],
+    data: ROWS as never[],
+  });
+  const table = (hand: string[]) => advanceTo(arena({
+    decks: { 0: 'd2038', 1: 'd2038' }, deckSpecs: { d2038: deck.deck },
+    hands: { 0: hand }, battlefield: { 0: ['Test Stormcaller'] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const settle = (s: GameState): GameState => {
+    let next = drain(passBoth(s));
+    for (let i = 0; i < 8 && next.pendingDecision !== null; i += 1) {
+      next = drain(passBoth(apply(next, { type: 'auto:decide', by: next.pendingDecision.seat, cards: [] })));
+    }
+    return next;
+  };
+  const counters = (s: GameState) => s.instances[find(s, 0, 'battlefield', 'Test Stormcaller')]!.counters?.['+1/+1'] ?? 0;
+
+  it('reads whole, as a trigger on copies', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const read = compileCard(ROWS[0] as never);
+    if (!read.ok) return;
+    const triggers = (read.script as { triggers?: readonly { readonly on: unknown }[] }).triggers ?? [];
+    expect(triggers[0]!.on).toMatchObject({ kind: 'spell-cast', by: 'you', how: 'copied' });
+  });
+
+  it('a cast is not counted; the copy of it is, once', () => {
+    let s = table(['Test Bolt', 'Test Reverb']);
+    const theirs = s.seats[1]!.life;
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bolt'), targets: [{ kind: 'player', seat: 1 }] });
+    const bolt = s.stackOrder[0]!;
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Reverb'), targets: [{ kind: 'card', id: bolt }] });
+    expect(counters(s)).toBe(0);
+    s = settle(s);
+    expect(s.seats[1]!.life).toBe(theirs - 6);
+    expect(counters(s)).toBe(1);
+  });
+});
+
+describe('"As long as ~ is renowned", "if it\'s renowned": the designation as a condition (D2039)', () => {
+  /*
+    Goblin Glory Chaser's "As long as Goblin Glory Chaser is renowned, it has menace", Consul's
+    Lieutenant's "Whenever Consul's Lieutenant attacks, if it's renowned, …", Scab-Clan Berserker's
+    "if Scab-Clan Berserker is renowned". Renowned (and monstrous) is a marker counter on the
+    creature (D549, D992), so the condition is `source-has-counter` on that marker.
+  */
+  const DATA = [{
+    name: 'Test Glory Seeker', type_line: 'Creature — Goblin', mana_cost: '{R}', cmc: 1,
+    colors: ['R'], power: '1', toughness: '1', layout: 'normal',
+    oracle_text: "Renown 1 (When this creature deals combat damage to a player, if it isn't renowned, put a +1/+1 counter on it and it becomes renowned.)\n"
+      + 'As long as Test Glory Seeker is renowned, it has menace.\n'
+      + "Whenever Test Glory Seeker attacks, if it's renowned, you gain 2 life.",
+  }];
+  const deck = () => {
+    const list = customDeck({
+      id: 'd2039', name: 'Renowned',
+      entries: [{ name: 'Test Glory Seeker', count: 4 }, { name: 'Mountain', count: 56 }],
+      data: DATA as never[],
+    });
+    expect(list.unknown).toEqual([]);
+    return list.deck;
+  };
+  const toPostcombat = (from: GameState): GameState => {
+    let s = from;
+    for (let i = 0; i < 8 && s.step !== 'postcombat-main'; i += 1) s = drain(passBoth(s));
+    expect(s.step).toBe('postcombat-main');
+    return s;
+  };
+  const keywordsOf = (s: GameState, id: string): readonly string[] =>
+    [...characteristicsOf(s, s.instances[id]!).keywords];
+
+  it('reads whole, and "is monstrous" as the same kind of condition', () => {
+    expect(compileCard(DATA[0] as never)).toMatchObject({ ok: true, unread: [] });
+    const monstrous = compileCard({ ...DATA[0], name: 'Test Brute', oracle_text: '{4}: Monstrosity 2.\nAs long as Test Brute is monstrous, it gets +1/+0.' } as never);
+    expect(monstrous).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('not renowned: no menace, and the attack gains nothing; renowned: menace, and the next attack gains 2', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd2039', 1: 'd2039' }, deckSpecs: { d2039: deck() },
+      battlefield: { 0: ['Test Glory Seeker'] }, turn: 5, firstSeat: 0,
+    }), 'declare-attackers');
+    const goblin = find(s, 0, 'battlefield', 'Test Glory Seeker');
+    expect(keywordsOf(s, goblin)).not.toContain('menace');
+    const mine = s.seats[0]!.life;
+    s = toPostcombat(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: goblin, defender: 1 }] } as Action));
+    expect(s.seats[0]!.life).toBe(mine);
+    expect(keywordsOf(s, goblin)).toContain('menace');
+    s = advanceTo(nextTurn(nextTurn(s)), 'declare-attackers');
+    s = toPostcombat(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: goblin, defender: 1 }] } as Action));
+    expect(s.seats[0]!.life).toBe(mine + 2);
+  });
+});
+
+describe('"When ~ enters from a graveyard", "Whenever a creature enters from your graveyard" (D2040)', () => {
+  /*
+    Treacherous Pit-Dweller, Triarch Praetorian, Canoptek Tomb Sentinel, Dredging Claw, Flayer of the
+    Hatebound, River Kelpie. The entry event now carries the graveyard the permanent left
+    (`enteredFromGraveyard`), read off the state the action began from.
+  */
+  const card = (name: string, type: string, text: string, extra: object = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const ROWS = [
+    card('Test Pit Diver', 'Creature — Zombie', 'When Test Pit Diver enters from a graveyard, you gain 3 life.', { power: '2', toughness: '2' }),
+    card('Test Grave Watch', 'Enchantment', 'Whenever a creature enters from your graveyard, draw a card.'),
+    card('Test Raise', 'Sorcery', 'Return target creature card from a graveyard to the battlefield under your control.'),
+  ];
+  const deck = customDeck({
+    id: 'd2040', name: 'From the grave',
+    entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Swamp', count: 50 }],
+    data: ROWS as never[],
+  });
+  const table = (opts: { hand?: string[]; battlefield?: string[]; graveyard?: Record<number, string[]> }) => advanceTo(arena({
+    decks: { 0: 'd2040', 1: 'd2040' }, deckSpecs: { d2040: deck.deck },
+    hands: { 0: opts.hand ?? [] }, battlefield: { 0: opts.battlefield ?? [] }, graveyard: opts.graveyard ?? {}, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const settle = (s: GameState): GameState => {
+    let next = drain(passBoth(s));
+    for (let i = 0; i < 8 && next.pendingDecision !== null; i += 1) {
+      next = drain(passBoth(apply(next, { type: 'auto:decide', by: next.pendingDecision.seat, cards: [] })));
+    }
+    return next;
+  };
+  const handSize = (s: GameState) => ids(s, 0, 'hand').length;
+
+  it('reads them', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('cast from hand: no life and no card; returned from my graveyard: 3 life and a card', () => {
+    let s = table({ hand: ['Test Pit Diver', 'Test Raise'], battlefield: ['Test Grave Watch'], graveyard: { 0: ['Test Pit Diver'] } });
+    const life = s.seats[0]!.life;
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Pit Diver') }));
+    expect(ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Pit Diver')).toHaveLength(1);
+    expect(s.seats[0]!.life).toBe(life);
+    const hand = handSize(s);
+    const dead = find(s, 0, 'graveyard', 'Test Pit Diver');
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Raise'), targets: [{ kind: 'card', id: dead }] }));
+    expect(ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Pit Diver')).toHaveLength(2);
+    expect(s.seats[0]!.life).toBe(life + 3);
+    expect(handSize(s)).toBe(hand - 1 + 1);
+  });
+
+  it('"from your graveyard": a creature returned from an opponent\'s graveyard draws nothing, though it gains its own life', () => {
+    let s = table({ hand: ['Test Raise'], battlefield: ['Test Grave Watch'], graveyard: { 1: ['Test Pit Diver'] } });
+    const life = s.seats[0]!.life;
+    const hand = handSize(s);
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Raise'), targets: [{ kind: 'card', id: find(s, 1, 'graveyard', 'Test Pit Diver') }] }));
+    expect(ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Pit Diver')).toHaveLength(1);
+    expect(s.seats[0]!.life).toBe(life + 3);
+    expect(handSize(s)).toBe(hand - 1);
+  });
+});
+
+describe('"With a counter on it" is a real counter, not a designation (D2041)', () => {
+  /*
+    The engine keeps renowned, monstrous, kicked and the rest as marker counters (`MARKERS`), and
+    "a creature with a counter on it" asked whether any counter was there, so a creature that was only
+    renowned qualified. Found reading D2039. The trigger filter, the board filter and the target filter
+    now leave the markers out, as proliferate (and `characteristics`) already did.
+  */
+  const card = (name: string, type: string, text: string, extra: object = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const ROWS = [
+    card('Test Herald', 'Enchantment', 'Whenever a creature you control with a counter on it attacks, you gain 1 life.'),
+    card('Test Unmake', 'Instant', 'Destroy target creature with a counter on it.'),
+    card('Test Squire', 'Creature — Human', '', { power: '2', toughness: '2' }),
+    card('Test Mourner', 'Enchantment', 'Whenever a creature you control with a counter on it dies, you gain 3 life.'),
+    card('Test Doom', 'Instant', 'Destroy target creature.'),
+  ];
+  const deck = customDeck({
+    id: 'd2041', name: 'Markers',
+    entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Plains', count: 50 }],
+    data: ROWS as never[],
+  });
+  const marked = (s: GameState, id: string, counters: Record<string, number>): GameState => ({
+    ...s, instances: { ...s.instances, [id]: { ...s.instances[id]!, counters } },
+  });
+  const table = (step: 'declare-attackers' | 'precombat-main', hand: string[] = []) => advanceTo(arena({
+    decks: { 0: 'd2041', 1: 'd2041' }, deckSpecs: { d2041: deck.deck },
+    hands: { 0: hand }, battlefield: { 0: ['Test Herald', 'Test Squire'], 1: ['Test Squire'] }, turn: 5, firstSeat: 0,
+  }), step);
+  const attackWith = (counters: Record<string, number>): number => {
+    let s = table('declare-attackers');
+    const squire = find(s, 0, 'battlefield', 'Test Squire');
+    s = marked(s, squire, counters);
+    const life = s.seats[0]!.life;
+    s = drain(passBoth(drain(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: squire, defender: 1 }] } as Action))));
+    return s.seats[0]!.life - life;
+  };
+
+  it('reads them', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('an attacker that is only renowned gains nothing; one with a +1/+1 counter gains 1', () => {
+    expect(attackWith({ renowned: 1 })).toBe(0);
+    expect(attackWith({ '+1/+1': 1 })).toBe(1);
+  });
+
+  it('a death: one that was only kicked gains nothing; one with a +1/+1 counter gains 3', () => {
+    const dies = (counters: Record<string, number>): number => {
+      let s = advanceTo(arena({
+        decks: { 0: 'd2041', 1: 'd2041' }, deckSpecs: { d2041: deck.deck },
+        hands: { 0: ['Test Doom'] }, battlefield: { 0: ['Test Mourner', 'Test Squire'] }, turn: 5, firstSeat: 0,
+      }), 'precombat-main');
+      const squire = find(s, 0, 'battlefield', 'Test Squire');
+      s = marked(s, squire, counters);
+      const life = s.seats[0]!.life;
+      s = drain(passBoth(drain(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Doom'), targets: [{ kind: 'card', id: squire }] }))));
+      s = drain(passBoth(s));
+      expect(ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Squire')).toHaveLength(0);
+      return s.seats[0]!.life - life;
+    };
+    expect(dies({ kicked: 1 })).toBe(0);
+    expect(dies({ '+1/+1': 1 })).toBe(3);
+  });
+
+  it('a creature that is only monstrous is not a legal target; one with a +1/+1 counter is', () => {
+    const s = table('precombat-main', ['Test Unmake']);
+    const theirs = find(s, 1, 'battlefield', 'Test Squire');
+    const cast = (state: GameState) => ({ type: 'auto:cast', by: 0, card: find(state, 0, 'hand', 'Test Unmake'), targets: [{ kind: 'card', id: theirs }] }) as Action;
+    const onlyMonstrous = marked(s, theirs, { monstrous: 1 });
+    expect(refusal(onlyMonstrous, cast(onlyMonstrous))).toBeTruthy();
+    const countered = marked(s, theirs, { '+1/+1': 1 });
+    expect(refusal(countered, cast(countered))).toBeFalsy();
+  });
+});

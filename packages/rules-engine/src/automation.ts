@@ -1586,8 +1586,9 @@ function boardSubjectMatches(
   ))) return false;
   if (want.token === true && event.subjectIsToken !== true) return false;
   if (want.nontoken === true && event.subjectIsToken !== false) return false;
+  // "Any counter" is a real one (D2041): not a designation the engine keeps as a marker (renowned, kicked).
   if (want.withCounter !== undefined && (want.withCounter === 'any'
-    ? !Object.values(event.subjectCounters ?? {}).some((n) => n > 0)
+    ? !Object.entries(event.subjectCounters ?? {}).some(([kind, n]) => n > 0 && !MARKERS.has(kind))
     : (event.subjectCounters?.[want.withCounter] ?? 0) < 1)) return false;
   if (want.withoutDying === true && event.died !== false) return false;
   if (want.notAttacking === true && event.declaredAttacking !== false) return false;
@@ -2023,7 +2024,7 @@ function triggerMatches(
         && (want.withKeyword === undefined || (h.keywords ?? []).includes(want.withKeyword))
         && (want.withCounters === undefined || (want.withCounters === '+1/+1'
           ? (h.counters?.['+1/+1'] ?? 0) > 0
-          : Object.values(h.counters ?? {}).some((n) => n > 0))));
+          : Object.entries(h.counters ?? {}).some(([kind, n]) => n > 0 && !MARKERS.has(kind)))));
     }
     /*
       A draw, with the same three-way `by` a cast has.
@@ -2303,6 +2304,11 @@ function triggerMatches(
       if (want.kind === 'etb' && want.untapped === true && (event as { subjectTapped?: boolean }).subjectTapped !== false) return false;
       // And "enters tapped" (D818), the same fact the other way round.
       if (want.kind === 'etb' && want.tapped === true && (event as { subjectTapped?: boolean }).subjectTapped !== true) return false;
+      // And "enters from a graveyard" / "from your graveyard" (D2040).
+      if (want.kind === 'etb' && want.fromGraveyard !== undefined) {
+        const left = (event as { enteredFromGraveyard?: SeatIndex }).enteredFromGraveyard;
+        if (left === undefined || (want.fromGraveyard === 'yours' && left !== sourceSeat)) return false;
+      }
       // And of a death (D1113): a colour, colorless, legendary, a token.
       if (want.kind === 'dies' && event.kind === 'dies') {
         if (want.colour !== undefined && !(event.subjectColours ?? []).includes(want.colour)) return false;
@@ -2380,7 +2386,7 @@ function triggerMatches(
           && !(e.subjectPower !== undefined && e.subjectPower === e.subjectToughness)) return false;
         // "With a counter on it" (D1008) is any counter at all.
         if (want.withCounter !== undefined && (want.withCounter === 'any'
-          ? !Object.values(e.subjectCounters ?? {}).some((count) => count > 0)
+          ? !Object.entries(e.subjectCounters ?? {}).some(([kind, count]) => count > 0 && !MARKERS.has(kind))
           : (e.subjectCounters?.[want.withCounter] ?? 0) < 1)) return false;
         if (want.withKeyword !== undefined
           && !(e.subjectKeywords ?? []).includes(want.withKeyword)) return false;
@@ -6200,7 +6206,12 @@ function settle(state: GameState, before: GameState): GameState {
       if (!next.effects.some((effect) => effect.source === id && effect.fromStatic === true)) {
         next = applyStatics(next, id, arrival.zoneSeat, arrivalScript);
       }
-      next = raise(next, { kind: 'etb' }, next.instances[id]?.zoneSeat, id);
+      // Where it came from (D2040): a graveyard, and whose. `before` is the state the action began
+      // from, and a card keeps its id from zone to zone.
+      const left = before.instances[id];
+      next = raise(next, {
+        kind: 'etb', ...(left?.zone === 'graveyard' ? { enteredFromGraveyard: left.zoneSeat } : {}),
+      }, next.instances[id]?.zoneSeat, id);
       /*
         And a Saga's first lore counter, which is why it does something the turn it is cast
         (CR 714.2a).
