@@ -69781,3 +69781,137 @@ Voidwing Hybrid), none lost. The other Villain plans, Jace, Multiverse Architect
 for other lines.
 
 Coverage: 20,647 of 31,902 cards (+16 over D1960's 20,631), 45,148 of 59,874 lines (+19).
+
+## D1966 — Parley: each player reveals the top card, and something for each nonland card revealed
+
+"Each player reveals the top card of their library. For each nonland card revealed this way, <effect>.
+Then each player draws a card." (Cutthroat Negotiator, Storm Fleet Negotiator, Innocuous Researcher,
+Woodvine Elemental, Rousing of Souls, Selvala's Charge, Selvala's Enforcer) and Ambassador K'Ehleyr's
+"…, then draws a card. For each nonland card revealed this way, …". Read as one group
+(`parleyPrefix`): every living player's top card is counted as it is revealed, by the printed kind
+("nonland", "land", "creature"), and the effect is done that many times; Ambassador's draw comes
+before it with the count already taken. The effect is read on its own and refused if it asks a
+question or takes a target, since one reading is repeated. The last sentence, "Then each player draws
+a card", is an ordinary one, read as it always was. Not read: Selvala, Explorer Returned (a mana
+ability), Phabine (two counts), and the reveals that do something else with the cards (Game Preserve,
+Naya Soulbeast, Dakra Mystic).
+
+**Tests.** 4 engine tests:
+- All four read whole.
+- Two nonland tops: two Elephants, then each player draws the card revealed.
+- One nonland and one land: one Elephant. Two lands: none, and the draws still happen.
+- The Enforcer gets two counters as it enters; the Ambassador, at the beginning of combat, gets one
+  for the one nonland card although the draw came first, and the opponent draws.
+
+**Faults injected by hand,** caught and restored: every top counted (2 tests), only the caster's own
+top counted (3 tests), the effect done once however many (2 tests), the reader removed (4 tests),
+Ambassador's draw dropped (1 test).
+
+## D1967 — "Lands you control don't untap during your next untap step"
+
+The Last Reckoning cycle (Bontu's Last Reckoning, Hazoret's Undying Fury, Kefnet's Last Word,
+Oketra's Last Mercy, Rhonas's Last Stand), Mana Vapors ("Lands target player controls don't untap
+during their next untap step") and Exhaustion ("Creatures and lands target opponent controls …").
+Held for the player (`GameState.untapHeld`, by `holdUntap`) rather than frozen on each permanent now
+(Wall of Frost's `CardInstance.frozen`), because it is the lands that player controls in that step, a land that
+arrives in between included. Spent by that player's own next untap step; another player's untap step
+(Seedborn Muse's untap included) neither applies nor spends it.
+
+**Tests.** 4 engine tests (everything tapped before the spell):
+- Both read whole.
+- The opponent's untap step comes first and untaps all of theirs; at the caster's, the lands stay
+  tapped and the creature and artifact untap; at the one after, the lands untap.
+- A land put onto the battlefield tapped after the spell stays tapped too.
+- Exhaustion: the opponent's creatures and lands stay tapped in their untap step, their artifact
+  untaps; the caster's all untap.
+
+**Faults injected by hand,** caught and restored: never spent, every permanent held (3 tests),
+creatures ignored, another seat's hold applied, the caster held instead of the target (one test
+each).
+
+## D1968 — "Target opponent chooses a creature they control." and what is done with it or the rest
+
+"<Target opponent | Each opponent | Each player> chooses a <creature | creature or planeswalker |
+nonland permanent | permanent | artifact | land> they control." followed by what is done with the
+chosen ones or the rest, read as one group (`chosenPermanentPrefix`):
+- "Destroy that creature" (Imperial Edict, Wei Assassins);
+- "You gain control of it" (Sakashima's Will's mode);
+- "Other creatures they control can't block this turn" (Goblin War Cry, Eunuchs' Intrigues);
+- "Destroy the rest" (Divine Reckoning);
+- "[, then] sacrifices the rest" (Single Combat's first half, No One Will Hear Your Cries);
+- "Tap and goad the chosen creatures" (Fell Beast's Shriek);
+- "Return all nonland permanents not chosen this way to their owners' hands" (Consuming Tide).
+Each chooser answers from their own battlefield, in turn order (CR 101.4), as the edict does. The bot
+keeps the one worth most (mana value, and power and toughness for a creature) where the rest are what
+go, and gives up the one worth least otherwise.
+
+**Tests.** 6 engine tests (each side a 2/2 Bear and a 5/5 Giant):
+- All five read whole.
+- Edict: only the opponent is asked, and the one chosen is destroyed; the bot gives up the Bear.
+- War Cry: only the chosen creature may block this turn.
+- Reckoning: both players are asked; the opponent keeps the Bear chosen, the bot keeps its Giant.
+- Single Combat: only the opponent is asked and sacrifices the rest; the caster keeps both.
+- Will: the chosen creature changes control.
+
+**Faults injected by hand,** caught and restored: the bot always keeping the best, the chosen one
+counted in the rest (3 tests), "each opponent" asked of every player, the control change dropped,
+the destroy dropped (one test each otherwise).
+
+## D1969 — "Any player may have ~ deal N damage to them. If no one does, …"
+
+The punishers: Browbeat ("… 5 damage …. If no one does, target player draws three cards"), Book
+Burning, Breaking Point, and the forms "any opponent may have it deal N damage to them. If a player
+does, …" (Longhorn Firebeast) and "any player may pay N life. If a player does, …". Read as one group
+(`anyPlayerMayPrefix`): one yes-or-no put to each player (each opponent) in turn order, asked only
+until somebody accepts, by a new gate `ChoiceDecisionSpec.askUntilChosen`: a question of several
+players asked of each only while no earlier player has answered it with that word. The first who
+accepts takes the damage from the source or pays the life (`payIfChosen`), and the effect after "If
+no one does" happens only if nobody did ("If a player does": only if somebody did). The rest of the
+ability belongs to the outcome, so Breaking Point's "Creatures destroyed this way can't be
+regenerated" is its rider, and that plural spelling joins D535's rider list.
+
+The bot never accepts against its own spell; as somebody else it takes the damage while it would
+keep ten life or more.
+
+Not read: "any player may sacrifice …" (Argothian Wurm, Desecration Demon), which needs the chosen
+permanent too, and Dash Hopes's "counter ~" on its own cast.
+
+**Tests.** 7 engine tests (the opponent's life set, each side a Bear):
+- All four read whole.
+- The caster declines, the opponent at 20 takes the 5, and nobody draws.
+- The opponent at 12 declines too: the target draws three.
+- The first who accepts is the one: the caster taking it means the opponent is never asked.
+- Breaking Point declined by all: every creature is destroyed.
+- The Beast: the opponent takes 5 and it is sacrificed; at 12 they decline and it stays.
+- Paying life: the opponent who pays loses 3 and the caster draws nothing.
+
+**Faults injected by hand,** caught and restored: the gate off, the caster's bot accepting (4
+tests), the outcome always done (3 tests), the damage dropped (2 tests), the life not paid, "if a
+player does" read as "if no one does", the plural rider dropped (2 tests).
+
+## D1970 — Attack triggers: "enchantment creatures", and "you attack a player or planeswalker with"
+
+Two words more for D1700's attack triggers with a kind of attacker:
+- **"enchantment creatures"** ("Whenever one or more enchantment creatures you control attack"):
+  `CreatureKindWord` already had `enchantment`; the attackers' phrase now reads it.
+- **"Whenever you attack a player or planeswalker with one or more creatures with power 1 or less"**
+  (Rigo, Streetwise Mentor): the same as "you attack with one or more …", since an attack is at a
+  player or a planeswalker.
+
+**Tests.** 3 engine tests:
+- Both read whole.
+- An enchantment creature attacking gains 2; a Bear alone gains nothing.
+- A 1-power attacker gains 1; a 2-power one alone gains nothing.
+
+**Faults injected by hand,** caught and restored: the enchantment word dropped (2 tests), the
+player-or-planeswalker shape dropped (2 tests).
+
+Compared before and after, D1966 to D1969 together, on every card in the corpus: 23 gained (Ambassador
+K'Ehleyr; Bontu's Last Reckoning; Book Burning; Breaking Point; Browbeat; Cutthroat Negotiator; Divine
+Reckoning; Eunuchs' Intrigues; Exhaustion; Fell Beast's Shriek; Goblin War Cry; Imperial Edict;
+Kefnet's Last Word; Longhorn Firebeast; Mana Vapors; Rhonas's Last Stand; Rousing of Souls; Selvala's
+Charge; Selvala's Enforcer; Storm Fleet Negotiator; Vexing Devil; Wei Assassins; Woodvine Elemental),
+none lost. D1970 on the 212 cards that print an attack trigger on several attackers: 1 gained (Rigo,
+Streetwise Mentor), none lost.
+
+Coverage: 20,671 of 31,902 cards (+24 over D1965's 20,647), 45,172 of 59,874 lines (+24).
