@@ -114749,3 +114749,36 @@ describe('"{T}: Add {G}. If you control four or more creatures, add {G}{G} inste
     expect([tapped(3), tapped(4)]).toEqual([1, 2]);
   });
 });
+
+describe('a mana ability tapped by the payment does the rest of what it says (D1926, CR 605.1a)', () => {
+  const ROWS = [
+    { name: 'Test Wastes', type_line: 'Land', mana_cost: '', cmc: 0, colors: [], layout: 'normal', oracle_text: '{T}: Add {C}.\n{T}: Add {W} or {U}. Test Wastes deals 1 damage to you.', produced_mana: ['C', 'W', 'U'] },
+    { name: 'Test Henge', type_line: 'Artifact', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: '{T}: Add {G}{G}. You gain 2 life.' },
+    { name: 'Test Ray', type_line: 'Sorcery', mana_cost: '{W}', cmc: 1, colors: ['W'], layout: 'normal', oracle_text: 'Draw a card.' },
+    { name: 'Test Gray', type_line: 'Sorcery', mana_cost: '{1}', cmc: 1, colors: [], layout: 'normal', oracle_text: 'Draw a card.' },
+    { name: 'Test Growth', type_line: 'Sorcery', mana_cost: '{G}{G}', cmc: 2, colors: ['G'], layout: 'normal', oracle_text: 'Draw a card.' },
+  ];
+  const deck = customDeck({ id: 'd1926', name: 'Pain', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Plains', count: 40 }], data: ROWS as never[] });
+  const paid = (land: string, spell: string): number => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1926', 1: 'd1926' }, deckSpecs: { d1926: deck.deck }, hands: { 0: [spell] },
+      battlefield: { 0: [land], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const before = life(s, 0 as SeatIndex);
+    s = drain(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0 as SeatIndex, 'hand', spell) } as Action), 30);
+    expect(s.instances[find(s, 0 as SeatIndex, 'battlefield', land)]!.tapped, `${land} paid for ${spell}`).toBe(true);
+    return life(s, 0 as SeatIndex) - before;
+  };
+
+  it('a pain land tapped for {W} by the payment deals its 1 damage', () => {
+    expect(paid('Test Wastes', 'Test Ray')).toBe(-1);
+  });
+
+  it('a pain land paying generic mana uses its free {C} and hurts nobody', () => {
+    expect(paid('Test Wastes', 'Test Gray')).toBe(0);
+  });
+
+  it('"Add {G}{G}. You gain 2 life." tapped by the payment gains the life', () => {
+    expect(paid('Test Henge', 'Test Growth')).toBe(2);
+  });
+});

@@ -23,7 +23,7 @@
  */
 import {
   allAbilitiesLost, graveyardSilenced, characteristicsOf, countersAfterReplacement, countersPrevented, ringBearerOf, ringLevel, expireEffects, grantedTriggersOn, hasSubtype, hasType,
-  hasAttached, hasKeyword, isLegendary, isModified, parseTypeLine, permanentFits,
+  hasAttached, hasKeyword, isLegendary, isModified, parseTypeLine, permanentFits, grantedAbilitiesOn,
   type ContinuousEffect, type GrantedTriggerRef,
 } from './characteristics.js';
 import {
@@ -6287,6 +6287,29 @@ function settlePayment(state: GameState): GameState {
  * nothing can be done about it — unlike City of Brass, whose damage is a trigger `settle` raises
  * off the tap itself and which therefore resolves like anything else.
  */
+/**
+ * The effect of the {T} mana ability that makes exactly `types` on this permanent (D1926), or
+ * `undefined` when none does or one that does has no effect. Its own abilities and the ones an
+ * effect handed it, as `manaSources` lists them.
+ */
+function tapRider(state: GameState, id: string, types: readonly ManaType[]): EffectFn | undefined {
+  const inst = state.instances[id];
+  if (inst === undefined || types.length === 0) return undefined;
+  const abilities: readonly AbilityDef[] = [
+    ...(scriptOf(state, id)?.abilities ?? []),
+    ...grantedAbilitiesOn(state, inst).flatMap((ref) => {
+      const ability = grantedAbilityFor(state, ref);
+      return ability === undefined ? [] : [ability];
+    }),
+  ];
+  const wanted = [...types].sort().join('');
+  const making = abilities.filter((ability) => (ability.cost.tap === true || ability.cost.sacrificeSelf === true)
+    && ability.cost.mana === undefined && ability.producesFromBoard === undefined && ability.producesTimes === undefined
+    && [...(ability.produces ?? [])].sort().join('') === wanted);
+  if (making.length === 0 || making.some((ability) => ability.effect === undefined)) return undefined;
+  return making[0]!.effect;
+}
+
 function tapSources(state: GameState, seat: SeatIndex, picks: readonly ManaPick[]): GameState {
   let next = state;
   // Restricted mana from the pool (D1397): spent rather than tapped, and taken out of `boundMana`.
@@ -6310,6 +6333,17 @@ function tapSources(state: GameState, seat: SeatIndex, picks: readonly ManaPick[
     next = withInstance(next, pick.key, { tapped: true });
     // Tapped for mana (D1915), for Manabarbs.
     next = { ...next, tappedForMana: [...(next.tappedForMana ?? []), pick.key] };
+    /*
+      And the rest of the mana ability that made this mana (D1926, CR 605.1a): a pain land's "deals 1
+      damage to you", The Great Henge's life, the depletion-free duals' "doesn't untap". The pick says
+      which permanent and which mana, not which ability, so the ability is the {T} mana ability that
+      makes exactly that mana, and one with nothing more to do wins over one with an effect: a pain
+      land tapped for {C} hurts nobody. Run before a sacrifice, while the permanent is there.
+    */
+    const rider = tapRider(next, pick.key, pick.types);
+    if (rider !== undefined) {
+      next = rider({ state: next, source: pick.key, controller: seat, targets: [], x: 0, decisions: [], kicked: false });
+    }
     if (pick.sacrifices === true) next = sacrifice(next, [pick.key]);
     if (pick.life !== undefined) next = loseLife(next, seat, pick.life);
     // What the solver decided this one made — for a dual, the single colour it was tapped for.
