@@ -86127,3 +86127,36 @@ next untap step" (D920). Every game with a pain land was paying for free.
 No change to what the compiler reads; the coverage line is the same as D1925's.
 
 Coverage: 20,434 of 31,902 cards (+0 over D1925's 20,434), 44,866 of 59,874 lines (+0).
+
+## D1927 — "{T}: Add {B}. You get a poison counter.": a tap mana ability with a second effect
+
+D1311 read a mana ability with a second effect ("Add one mana of any color. Draw a card.", Chromatic
+Sphere) only beside a mana cost, because the auto-payer tapped such a source without doing the rest.
+D1926 made the payment do the rest, so a bare {T} is now read the same way: "{T}: Add one mana of any
+color. Put an omen counter on Foreboding Statue", "… You get two poison counters" (Mox Poison), "{T}:
+Add {R}. Put a charge counter on Vulshok Factory" (and Twitching Doll, Glittering Stockpile).
+- `compile.ts` lets this shape through from its mana-line parser only when every ability that comes
+  back makes mana and carries the effect. compile.test.ts's D497 row "Probe Land deals 0 damage to
+  you" now reads as a second effect that deals none; no card prints it, so the row is retired with a
+  note. A second sentence that targets or asks ("Target player
+  draws a card") is still refused: a mana ability has no targets (CR 605.1a).
+- **The auto-payer taps such a source last**, with the life-cost sources, when every row it has does
+  something more: a land that gives you a poison counter is the one a player saves. A pain land keeps
+  its free {C} row and its place.
+
+**Tests.** 4 engine tests:
+- Both read whole.
+- Tapped by the payment, the Bog gives a poison counter and the Statue gets an omen counter.
+- Beside a Swamp, the payment taps the Swamp and gives no poison.
+- "Target player draws a card" after the mana does not read.
+
+**Faults injected by hand,** caught and restored:
+- such a source not tapped last (1 test);
+- the compile gate shut for this shape (2 tests);
+- a bare {T} refused, as before (2 tests).
+
+Compared before and after on the 390 cards that print a {T} mana line with a second sentence: 5
+gained (Foreboding Statue; Glittering Stockpile; Mox Poison; Twitching Doll; Vulshok Factory), none
+lost.
+
+Coverage: 20,438 of 31,902 cards (+4 over D1926's 20,434), 44,877 of 59,874 lines (+11).
