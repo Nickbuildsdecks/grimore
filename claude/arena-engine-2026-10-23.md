@@ -69244,3 +69244,144 @@ Hunter; Dredger's Insight; Hologram Stalker; Imotekh the Stormlord; Kishla Skimm
 Vash, Freelance Archaeologist), none lost.
 
 Coverage: 20,565 of 31,902 cards (+25 over D1941's 20,540), 45,049 of 59,874 lines (+34).
+
+## D1944 — A revealed hand, counted
+
+"Target opponent reveals their hand" read only before a chosen discard or exile (D531, D1890 and
+their kin). With a sentence after it that counts what was revealed it refused: Baleful Stare and
+Withering Gaze ("You draw a card for each Mountain and red card in it"), Search Warrant ("You gain
+life equal to the number of cards in that player's hand"), Inquisition ("… deals damage to that
+player equal to the number of white cards in their hand").
+- **The reveal** is read as "Look at target opponent's hand" was (`handLookPrefix`): the target, and a
+  look for the caster. It is tried after every other reader of the reveal, so those keep their
+  readings, and "in it" in the sentences after it is that player's hand. Alone, with nothing after
+  it, it still refuses.
+- **The count** of cards in another player's hand or graveyard (D1170) takes a colour ("white
+  cards") and a subtype as well as a card type, and a list of them joined by "and" or "or" counts
+  each card that is any of them once (Baleful Stare's Mountain and red card).
+
+**Tests.** 4 engine tests, the opponent's hand a Mountain, a red instant, two white creatures and a
+Forest:
+- All three read whole; the reveal alone still refuses.
+- "Each Mountain and red card in it": two cards drawn.
+- "The number of cards in that player's hand": five life.
+- "The number of white cards in their hand": two damage.
+
+**Faults injected by hand,** caught and restored: "in it" left unread as the hand (2 tests), a colour
+never matching (2 tests), a subtype never matching, a card that is both counted instead of either,
+the reveal alone read.
+
+Compared before and after on every card in the corpus, D1944 to D1948 together: 12 gained (Ash
+Zealot; Baleful Stare; Curse of Fool's Wisdom; Inquisition; Isolation Cell; Mogis, God of Slaughter;
+Phyrexian Tyranny; Power Taint; Search Warrant; Soul Barrier; Spiteful Visions; Withering Gaze),
+none lost.
+
+## D1945 — Punishers: "unless they pay {N}", "… N life", "unless they sacrifice a creature"
+
+A trigger on another player's action that punishes unless that player pays (D578's `punisherEffect`)
+read only "unless that player pays {N}". Three more forms:
+- **"Unless they pay {2}"** (Soul Barrier, Isolation Cell, Phyrexian Tyranny, Power Taint): the same
+  tax with "they".
+- **"Unless they pay 3 life"**: the same question priced in life (D989's `payIfChosen.life`).
+- **"Unless they sacrifice a creature"** (Mogis, God of Slaughter; Tomb Blade; Unnatural Hunger's
+  "another creature"): the acting player chooses to sacrifice one of the kind, or the effect
+  happens. A player with nothing of the kind is not asked. The bot sacrifices its least costly one
+  only at 5 life or less.
+Not read: "unless they pay {B} or {3}" (Lim-Dûl's Hex), "{1} for each vortex counter" (Energy
+Vortex), effects that ask a question of their own (Umbilicus, Blood Clock), and "that creature's /
+that source's controller" (Death Charmer, Elesh Norn), which are not a player's action.
+
+**Tests.** 4 engine tests:
+- All three read whole.
+- "Unless they pay {2}": the caster is asked; paying taps two lands and takes no damage, refusing
+  takes 2.
+- "Unless they pay 3 life": paying costs 3 life, refusing takes 2 damage.
+- "Unless they sacrifice a creature": sacrificing the creature takes no damage; refusing keeps it and
+  takes 2; with no creature, 2 damage and no question.
+
+**Faults injected by hand,** caught and restored: "they" not read (3 tests), the life not paid (2
+tests), the sacrifice ignored, the question asked with nothing to give.
+
+## D1946 — "Whenever a player draws a card"
+
+"Whenever you draw a card" and "Whenever an opponent draws a card" were read (Chasm Skulker, Fate
+Unraveler, Sheoldred); anyone's draw was not, though the event already answered `by: 'any'` for the
+second-card form (D1245's kin). Spiteful Visions ("… deals 1 damage to that player") and Phyrexian
+Tyranny ("that player loses 2 life unless they pay {2}", with D1945) now read; "that player" is the
+one who drew.
+Not read: Sea of Sand's "a land card / a nonland card", Curse of Fool's Wisdom's "enchanted player".
+
+**Tests.** 3 engine tests:
+- Both read whole.
+- Whoever draws is dealt 1: the controller on its own turn, the opponent on theirs.
+- The drawing player is asked to pay; not paying loses 2.
+
+**Faults injected by hand,** caught and restored: opponents' draws only (1 test), the controller's
+only (2 tests).
+
+## D1947 — "Whenever a player casts a spell from a graveyard"
+
+D616 read "… from your graveyard" on a cast trigger; "from a graveyard" (Ash Zealot, River Kelpie)
+refused. It is the same zone test, any graveyard.
+
+**Tests.** 2 engine tests:
+- It reads whole.
+- The opponent flashes a sorcery back from its graveyard: 3 damage to that player (and its 1 life);
+  cast from the hand, only the life.
+
+**Fault injected by hand,** caught and restored: the zone ignored (1 test).
+
+**An older pin moved.** compile.test held "Whenever you cast a spell from a graveyard" as refused,
+"any graveyard, which the zone alone cannot say". The zone test is any graveyard, which is what "a
+graveyard" says; the row is retired with a note.
+
+## D1948 — Curses on the enchanted player's own actions, and "they"
+
+D765 read a Curse's steps ("At the beginning of enchanted player's upkeep"), and attacks on the
+enchanted player. Two gaps:
+- **The enchanted player's own actions**: "Whenever enchanted player draws a card, they lose 2 life
+  and you gain 2 life" (Curse of Fool's Wisdom), "… casts a spell, put a spite counter on ~" (Curse of
+  Vengeance), and the same for "casts an instant or sorcery spell", "discards a card", "cycles a card"
+  and "searches their library". Each is the "Whenever a player <does it>" trigger, when the player who
+  did it is the enchanted one. "Them" in the sentence is that player.
+- **"They" on a Curse's step** (Curse of Leeches: "they lose 1 life and you gain 1 life"): the step
+  reader rewrote "they" to "that player" without the verb agreeing ("that player lose"), which nothing
+  read. It now leaves "they" as printed, which the trigger's own reader takes as the player the
+  event is about (D794).
+- **The engine**: an intervening-if condition is now handed the seat whose action raised the event
+  (`EffectContext.actor`), at both of its asks, as the effect already was. Nothing read it there
+  before this decision; the Curse's condition is the first.
+Not read: "a spell other than the first spell they cast each turn or copies a spell" (Curse of
+Shaken Faith), "each other player may copy that spell" (Curse of Echoes), Maddening Hex's roll and
+reattach, and the Curses' statics ("Creatures enchanted player controls get -1/-1").
+
+**Tests.** 4 engine tests (a Curse of seat 0's on seat 1):
+- All three read whole.
+- On seat 1's upkeep, they lose 1 and seat 0 gains 1; nothing on seat 0's own upkeep.
+- Seat 1 drawing: they lose 2 and seat 0 gains 2; seat 0 drawing: nothing.
+- Seat 1 casting a sorcery: 2 damage to them; seat 0 casting one: nothing.
+
+**Faults injected by hand,** caught and restored: any player's action counted (1 test), the actor not
+handed to the first ask (2 tests), "them" not read (2 tests), the old "they" rewrite (2 tests).
+
+## D1949 — "Creatures enchanted player controls get -1/-1"
+
+A Curse's static about its player's creatures (Curse of Death's Hold) refused: no static scope named
+them. A new one does (`enchanted-player-creatures`): the creatures controlled by the player the
+source enchants (`enchantedSeat`), read live, so the effect follows the Curse if it moves and ends
+when it leaves. Read as "Creatures your opponents control get …" (D941) is, with "get", "have" and
+"lose".
+Not read: Curse of Conformity's and Overwhelming Splendor's base size and lost abilities, and Curse
+of the Nightly Hunt's "attack each combat if able".
+
+**Tests.** 2 engine tests:
+- It reads whole.
+- Cast at seat 1: seat 1's 2/2 is a 1/1; seat 0's stays 2/2.
+
+**Faults injected by hand,** caught and restored: the other player's creatures, everyone's creatures
+(one test each).
+
+Compared before and after on the 111 cards that print "enchanted player" or "your opponents control
+get / have / lose": 2 gained (Curse of Death's Hold; Curse of Fool's Wisdom, from D1948), none lost.
+
+Coverage: 20,578 of 31,902 cards (+13 over D1943's 20,565), 45,066 of 59,874 lines (+17).
