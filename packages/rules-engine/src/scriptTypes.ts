@@ -5770,6 +5770,8 @@ export interface CardScript {
       | 'self' | 'controller-creatures' | 'other-controller-creatures' | 'all-creatures'
       /** "Creatures your opponents control get -1/-0" (D941). */
       | 'opponent-creatures'
+      /** "Creatures enchanted player controls get -1/-1" (D1949): a Curse's player's. */
+      | 'enchanted-player-creatures'
       /** "Creature tokens you control get +1/+1" (D655): Intangible Virtue, Divine Visitation's kin. */
       | 'controller-tokens'
       /** "Commander creatures you own have …" (D1089): the Backgrounds. */

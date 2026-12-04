@@ -115706,3 +115706,274 @@ describe('cards leaving your graveyard: card types, one at a time, during your t
     expect(gained('Test Hunter', ['Test Opt', 'Test Opt'], 1, 1)).toBe(0);
   });
 });
+
+describe('a revealed hand, counted (D1944)', () => {
+  const sorcery = (name: string, oracle_text: string) => ({ name, type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text });
+  const ROWS = [
+    sorcery('Test Stare', 'Target opponent reveals their hand. You draw a card for each Mountain and red card in it.'),
+    sorcery('Test Warrant', "Target player reveals their hand. You gain life equal to the number of cards in that player's hand."),
+    sorcery('Test Inquisition', 'Target player reveals their hand. Test Inquisition deals damage to that player equal to the number of white cards in their hand.'),
+    { name: 'Test Bolt', type_line: 'Instant', mana_cost: '{R}', cmc: 1, colors: ['R'], layout: 'normal', oracle_text: 'Test Bolt deals 3 damage to any target.' },
+    { name: 'Test Squire', type_line: 'Creature — Human', mana_cost: '{1}{W}', cmc: 2, colors: ['W'], layout: 'normal', power: '1', toughness: '2', oracle_text: '' },
+  ];
+  const deck = customDeck({ id: 'd1944', name: 'Revealed', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Mountain', count: 20 }, { name: 'Forest', count: 20 }], data: ROWS as never[] });
+  /** Seat 0 casts `spell` at seat 1, whose hand is a Mountain, Test Bolt, two Test Squires and a Forest. */
+  const play = (spell: string) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1944', 1: 'd1944' }, deckSpecs: { d1944: deck.deck },
+      hands: { 0: [spell], 1: ['Mountain', 'Test Bolt', 'Test Squire', 'Test Squire', 'Forest'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    const before = { hand: ids(s, 0, 'hand').length - 1, life: [s.seats[0]!.life, s.seats[1]!.life] };
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'player', seat: 1 }] } as Action)), 30);
+    for (let i = 0; i < 6 && (s.stackOrder.length > 0 || s.pendingDecision !== null); i++) {
+      s = s.pendingDecision !== null ? drain(apply(s, { type: 'auto:decide', by: s.pendingDecision.seat, cards: [] } as Action), 30) : drain(passBoth(s), 30);
+    }
+    return { drew: ids(s, 0, 'hand').length - before.hand, gained: s.seats[0]!.life - before.life[0]!, lost: before.life[1]! - s.seats[1]!.life };
+  };
+
+  it('reads every row whole; the reveal alone still refuses', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const alone = compileCard(sorcery('Test Peek', 'Target opponent reveals their hand.') as never);
+    expect(alone.ok && alone.unread.length > 0).toBe(true);
+  });
+
+  it('"each Mountain and red card in it": the Mountain and the red instant, two cards', () => {
+    expect(play('Test Stare').drew).toBe(2);
+  });
+
+  it('"the number of cards in that player\'s hand": five life', () => {
+    expect(play('Test Warrant').gained).toBe(5);
+  });
+
+  it('"the number of white cards in their hand": two damage to that player', () => {
+    expect(play('Test Inquisition').lost).toBe(2);
+  });
+});
+
+describe('punishers: "unless they pay {N}", "… N life", "unless they sacrifice a creature" (D1945)', () => {
+  const ench = (name: string, oracle_text: string) => ({ name, type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text });
+  const ROWS = [
+    ench('Test Barrier', 'Whenever an opponent casts a creature spell, Test Barrier deals 2 damage to that player unless they pay {2}.'),
+    ench('Test Leech', 'Whenever an opponent casts a creature spell, Test Leech deals 2 damage to that player unless they pay 3 life.'),
+    ench('Test Mogis', "At the beginning of each opponent's upkeep, Test Mogis deals 2 damage to that player unless they sacrifice a creature."),
+    { name: 'Test Pup', type_line: 'Creature — Dog', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '1', toughness: '1', oracle_text: '' },
+  ];
+  const deck = customDeck({ id: 'd1945', name: 'Punishers', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Mountain', count: 44 }], data: ROWS as never[] });
+  const answer = (s: GameState, option: string): GameState => {
+    let next = s;
+    for (let i = 0; i < 8 && next.pendingDecision !== null; i++) {
+      const pending = next.pendingDecision;
+      next = drain(pending.options !== undefined
+        ? apply(next, { type: 'auto:decide', by: pending.seat, cards: [], option: pending.options.includes(option) ? option : pending.options[0]! } as Action)
+        : apply(next, { type: 'auto:decide', by: pending.seat, cards: [pending.candidates[0]!] } as Action), 20);
+    }
+    return next;
+  };
+  /** Seat 0's `watcher` out; seat 1, with two Mountains, casts Test Pup. */
+  const cast = (watcher: string) => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd1945', 1: 'd1945' }, deckSpecs: { d1945: deck.deck },
+      battlefield: { 0: [watcher], 1: ['Mountain', 'Mountain'] }, hands: { 1: ['Test Pup'] }, turn: 3, firstSeat: 1,
+    } as never), 'precombat-main');
+    return drain(apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Pup') } as Action), 20);
+  };
+  /** Seat 0's Test Mogis out; seat 1's upkeep comes, seat 1 holding `field`. */
+  const upkeep = (field: string[]) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1945', 1: 'd1945' }, deckSpecs: { d1945: deck.deck },
+      battlefield: { 0: ['Test Mogis'], 1: field }, turn: 3, firstSeat: 1,
+    } as never), 'upkeep');
+    // The trigger goes on the stack as the upkeep begins; the question comes as it resolves.
+    for (let i = 0; i < 6 && s.pendingDecision === null && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    return s;
+  };
+
+  it('reads every row whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS.slice(0, 3)) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('"unless they pay {2}": the caster is asked; paying taps two lands, refusing takes 2', () => {
+    const s = cast('Test Barrier');
+    expect(s.pendingDecision).toMatchObject({ seat: 1, options: ["Don't pay", 'Pay {2}'] });
+    const paid = answer(s, 'Pay {2}');
+    expect(paid.seats[1]!.life).toBe(s.seats[1]!.life);
+    expect(ids(paid, 1, 'battlefield').filter((id) => paid.instances[id]!.tapped === true)).toHaveLength(2);
+    expect(answer(s, "Don't pay").seats[1]!.life).toBe(s.seats[1]!.life - 2);
+  });
+
+  it('"unless they pay 3 life": paying costs 3 life instead of 2 damage', () => {
+    const s = cast('Test Leech');
+    expect(s.pendingDecision?.options).toEqual(["Don't pay", 'Pay 3 life']);
+    expect(answer(s, 'Pay 3 life').seats[1]!.life).toBe(s.seats[1]!.life - 3);
+    expect(answer(s, "Don't pay").seats[1]!.life).toBe(s.seats[1]!.life - 2);
+  });
+
+  it('"unless they sacrifice a creature": the Pup goes, or 2 damage; with no creature, the damage without a question', () => {
+    const s = upkeep(['Test Pup', 'Mountain']);
+    expect(s.pendingDecision).toMatchObject({ seat: 1, options: ["Don't pay", 'Sacrifice a creature'] });
+    const gave = answer(s, 'Sacrifice a creature');
+    expect(namesIn(gave, 1, 'battlefield')).not.toContain('Test Pup');
+    expect(gave.seats[1]!.life).toBe(s.seats[1]!.life);
+    const kept = answer(s, "Don't pay");
+    expect(namesIn(kept, 1, 'battlefield')).toContain('Test Pup');
+    expect(kept.seats[1]!.life).toBe(s.seats[1]!.life - 2);
+    const none = upkeep(['Mountain']);
+    expect(none.pendingDecision).toBeNull();
+    expect(none.seats[1]!.life).toBe(s.seats[1]!.life - 2);
+  });
+});
+
+describe('"Whenever a player draws a card" (D1946)', () => {
+  const VISIONS = { name: 'Test Visions', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: 'Whenever a player draws a card, Test Visions deals 1 damage to that player.' };
+  const TYRANNY = { name: 'Test Tyranny', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: 'Whenever a player draws a card, that player loses 2 life unless they pay {2}.' };
+  const DIVE = { name: 'Test Dive', type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: 'Draw a card.' };
+  const ROWS = [VISIONS, TYRANNY, DIVE];
+  const deck = customDeck({ id: 'd1946', name: 'Drawn', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 48 }], data: ROWS as never[] });
+  /** Seat 0's `watcher` out; `who` casts Test Dive on its own turn. Life lost by [seat 0, seat 1]. */
+  const lost = (watcher: string, who: 0 | 1) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1946', 1: 'd1946' }, deckSpecs: { d1946: deck.deck },
+      battlefield: { 0: [watcher] }, hands: { [who]: ['Test Dive'] }, turn: 3, firstSeat: who,
+    } as never), 'precombat-main');
+    const life = [s.seats[0]!.life, s.seats[1]!.life];
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: who, card: find(s, who, 'hand', 'Test Dive') } as Action)), 30);
+    for (let i = 0; i < 6 && (s.stackOrder.length > 0 || s.pendingDecision !== null); i++) {
+      s = s.pendingDecision !== null
+        ? drain(apply(s, { type: 'auto:decide', by: s.pendingDecision.seat, cards: [], option: s.pendingDecision.options?.[0] } as Action), 30)
+        : drain(passBoth(s), 30);
+    }
+    return [life[0]! - s.seats[0]!.life, life[1]! - s.seats[1]!.life];
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [VISIONS, TYRANNY]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('whoever draws is dealt 1: the controller on its turn, the opponent on theirs', () => {
+    expect(lost('Test Visions', 0)).toEqual([1, 0]);
+    expect(lost('Test Visions', 1)).toEqual([0, 1]);
+  });
+
+  it('the drawing player is the one asked to pay; not paying loses 2', () => {
+    expect(lost('Test Tyranny', 1)).toEqual([0, 2]);
+  });
+});
+
+describe('"Whenever a player casts a spell from a graveyard" (D1947)', () => {
+  const ZEALOT = { name: 'Test Zealot', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: 'Whenever a player casts a spell from a graveyard, Test Zealot deals 3 damage to that player.' };
+  const SALVE = { name: 'Test Salve', type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: 'You gain 1 life.\nFlashback {0}' };
+  const ROWS = [ZEALOT, SALVE];
+  const deck = customDeck({ id: 'd1947', name: 'From the yard', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Plains', count: 52 }], data: ROWS as never[] });
+  /** Seat 0's Test Zealot out; seat 1 casts Test Salve from its hand or its graveyard. Seat 1's life change. */
+  const change = (fromYard: boolean) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1947', 1: 'd1947' }, deckSpecs: { d1947: deck.deck },
+      battlefield: { 0: ['Test Zealot'] }, ...(fromYard ? { graveyard: { 1: ['Test Salve'] } } : { hands: { 1: ['Test Salve'] } }), turn: 3, firstSeat: 1,
+    } as never), 'precombat-main');
+    const life = s.seats[1]!.life;
+    s = apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, fromYard ? 'graveyard' : 'hand', 'Test Salve'), ...(fromYard ? { flashback: true } : {}) } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(drain(s, 20)), 20);
+    return s.seats[1]!.life - life;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ZEALOT as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('flashed back from the graveyard: 3 damage to the caster, and its 1 life; from the hand, only the life', () => {
+    expect(change(true)).toBe(-2);
+    expect(change(false)).toBe(1);
+  });
+});
+
+describe("Curses on the enchanted player's own actions, and \"they\" (D1948)", () => {
+  const card = (name: string, type: string, text: string, extra: object = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const curse = (name: string, text: string) => card(name, 'Enchantment — Aura Curse', `Enchant player\n${text}`);
+  const ROWS = [
+    curse('Test Wisdom', 'Whenever enchanted player draws a card, they lose 2 life and you gain 2 life.'),
+    curse('Test Leeches', "At the beginning of enchanted player's upkeep, they lose 1 life and you gain 1 life."),
+    curse('Test Shaken', 'Whenever enchanted player casts an instant or sorcery spell, Test Shaken deals 2 damage to them.'),
+    card('Test Dive', 'Sorcery', 'Draw a card.', { colors: ['U'] }),
+  ];
+  const deck = customDeck({ id: 'd1948', name: 'Curses 2', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Swamp', count: 52 }], data: ROWS as never[] });
+  /** Seat 0's `name` attached to `seat`, on `active`'s turn at `step`, `active` holding Test Dive. */
+  const table = (name: string, seat: 0 | 1, active: 0 | 1, step: 'upkeep' | 'precombat-main') => {
+    const hands = active === 0 ? { 0: [name, 'Test Dive'] } : { 0: [name], 1: ['Test Dive'] };
+    const s = arena({ decks: { 0: 'd1948', 1: 'd1948' }, deckSpecs: { d1948: deck.deck }, hands, turn: 3, firstSeat: active } as never);
+    const id = find(s, 0, 'hand', name);
+    const attached = {
+      ...s,
+      instances: { ...s.instances, [id]: { ...s.instances[id]!, zone: 'battlefield', zoneSeat: 0, enchantedSeat: seat } },
+      zones: { ...s.zones, '0:hand': s.zones['0:hand']!.filter((x) => x !== id), '0:battlefield': [...(s.zones['0:battlefield'] ?? []), id] },
+    } as GameState;
+    let t = advanceTo(attached, step);
+    for (let i = 0; i < 6 && t.stackOrder.length > 0; i++) t = drain(passBoth(t), 20);
+    return t;
+  };
+  const dive = (s: GameState, by: 0 | 1) => {
+    let t = drain(passBoth(apply(s, { type: 'auto:cast', by, card: find(s, by, 'hand', 'Test Dive') } as Action)), 20);
+    for (let i = 0; i < 6 && t.stackOrder.length > 0; i++) t = drain(passBoth(t), 20);
+    return t;
+  };
+
+  it('reads every Curse whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS.slice(0, 3)) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('"they lose 1 life" on the enchanted player\'s upkeep: they lose 1, you gain 1', () => {
+    // Seat 0's turn first, so seat 1's upkeep is one that begins with the Curse out.
+    const before = table('Test Leeches', 1, 0, 'precombat-main');
+    let s = drain(passBoth(advanceTo(nextTurn(before), 'draw')), 20);
+    expect(s.activeSeat).toBe(1);
+    expect([s.seats[0]!.life - before.seats[0]!.life, before.seats[1]!.life - s.seats[1]!.life]).toEqual([1, 1]);
+    // And seat 0's own upkeep does nothing.
+    s = drain(passBoth(advanceTo(nextTurn(s), 'draw')), 20);
+    expect(s.activeSeat).toBe(0);
+    expect([s.seats[0]!.life - before.seats[0]!.life, before.seats[1]!.life - s.seats[1]!.life]).toEqual([1, 1]);
+  });
+
+  it('the enchanted player drawing: they lose 2 and you gain 2; the Curse\'s controller drawing: nothing', () => {
+    const s = table('Test Wisdom', 1, 1, 'precombat-main');
+    const life = [s.seats[0]!.life, s.seats[1]!.life];
+    const after = dive(s, 1);
+    expect([after.seats[0]!.life - life[0]!, life[1]! - after.seats[1]!.life]).toEqual([2, 2]);
+    const mine = table('Test Wisdom', 1, 0, 'precombat-main');
+    const mineLife = [mine.seats[0]!.life, mine.seats[1]!.life];
+    const mineAfter = dive(mine, 0);
+    expect([mineAfter.seats[0]!.life, mineAfter.seats[1]!.life]).toEqual(mineLife);
+  });
+
+  it('"deals 2 damage to them" when the enchanted player casts a sorcery; not when the other player does', () => {
+    const s = table('Test Shaken', 1, 1, 'precombat-main');
+    expect(s.seats[1]!.life - dive(s, 1).seats[1]!.life).toBe(2);
+    const other = table('Test Shaken', 1, 0, 'precombat-main');
+    expect(other.seats[0]!.life - dive(other, 0).seats[0]!.life).toBe(0);
+  });
+});
+
+describe('"Creatures enchanted player controls get -1/-1" (D1949)', () => {
+  const HOLD = { name: 'Test Hold', type_line: 'Enchantment — Aura Curse', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: 'Enchant player\nCreatures enchanted player controls get -1/-1.' };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2', oracle_text: '' };
+  const deck = customDeck({ id: 'd1949', name: 'Held', entries: [{ name: 'Test Hold', count: 4 }, { name: 'Test Bear', count: 4 }, { name: 'Swamp', count: 52 }], data: [HOLD, BEAR] as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(HOLD as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it("cast at seat 1: seat 1's Bear is a 1/1, seat 0's stays 2/2", () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1949', 1: 'd1949' }, deckSpecs: { d1949: deck.deck },
+      battlefield: { 0: ['Test Bear'], 1: ['Test Bear'] }, hands: { 0: ['Test Hold'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Hold'), targets: [{ kind: 'player', seat: 1 }] } as Action)), 20);
+    const size = (seat: 0 | 1) => { const c = characteristicsOf(s, s.instances[find(s, seat, 'battlefield', 'Test Bear')]!); return [c.power, c.toughness]; };
+    expect(size(1)).toEqual([1, 1]);
+    expect(size(0)).toEqual([2, 2]);
+  });
+});

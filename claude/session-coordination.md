@@ -591,3 +591,9 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1941 (this session): "that player" read as "defending player" on an attack at one of your opponents (Calculating Lich). Files: rules-engine scripts.ts, scripts.test.ts.
 - D1942 (this session): mill-then-pick wordings (up to N, all, any number of, on top of library, onto the battlefield) and a clause's pre-question half placed as its own part in a composition. Files: rules-engine scripts.ts, scripts.test.ts, compile.test.ts.
 - D1943 (this session): "leaves your graveyard" triggers by card type, once per card, and during your turn (`leaves-graveyard` kinds/eachCard 'any'/duringYourTurn). Files: rules-engine cardActions.ts, turnTypes.ts, scriptTypes.ts, automation.ts, scripts.ts, scripts.test.ts.
+- D1944 (this session): "Target opponent reveals their hand" read before a counting sentence; relative hand/graveyard counts take colours and subtypes. Files: rules-engine scripts.ts, scripts.test.ts.
+- D1945 (this session): punishers "unless they pay {N}", "unless they pay N life", "unless they sacrifice a creature". Files: rules-engine scripts.ts, scripts.test.ts.
+- D1946 (this session): "Whenever a player draws a card". Files: rules-engine scripts.ts, scripts.test.ts.
+- D1947 (this session): "casts a spell from a graveyard". Files: rules-engine scripts.ts, scripts.test.ts, compile.test.ts.
+- D1948 (this session): Curse triggers on the enchanted player's actions; trigger conditions receive the actor (`EffectContext.actor`). Files: rules-engine automation.ts, scripts.ts, scripts.test.ts.
+- D1949 (this session): static scope `enchanted-player-creatures`. Files: rules-engine characteristics.ts, scriptTypes.ts, automation.ts, scripts.ts, scripts.test.ts.

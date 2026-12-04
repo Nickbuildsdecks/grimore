@@ -378,13 +378,59 @@ function punisherEffect(
     const kinds = sacrificeKinds(sacUnless[1]!);
     return kinds === null ? null : sacrificeUnlessPaid('acting-player', kinds, sacUnless[1]!, sacUnless[2]!);
   }
+  /*
+    "… unless they sacrifice a creature" (D1945): Mogis, God of Slaughter, Tomb Blade, Unnatural
+    Hunger's "another creature". The acting player chooses: sacrifice one of the kind, or the effect
+    happens. A player with nothing of the kind is not asked. The bot sacrifices its least costly one
+    only when its life is 5 or less.
+  */
+  const sacInstead = /^(.+?) unless (?:that player|they) sacrifices? (an? .+?|another .+?)\.?$/i.exec(clause.trim());
+  if (sacInstead !== null) {
+    const words = sacInstead[1]!.trim();
+    const kindWords = sacInstead[2]!.trim();
+    const another = /^another /i.test(kindWords);
+    const kinds = sacrificeKinds(another ? `a ${kindWords.replace(/^another /i, '')}` : kindWords);
+    const inner = reader(words);
+    if (kinds === null || inner === null || inner.beforeDecisions !== undefined
+      || (inner.decisions ?? []).length > 0 || (inner.targets ?? []).length > 0) return null;
+    const give = `Sacrifice ${kindWords}`;
+    const mine = (state: GameState, id: string, chooser: SeatIndex, source: string) => state.instances[id]?.zone === 'battlefield'
+      && state.instances[id]?.zoneSeat === chooser && !(another && id === source) && kinds(state, id);
+    const has = (state: GameState, chooser: SeatIndex, source: string) => listAt(state, zoneKey(chooser, 'battlefield')).some((id) => mine(state, id, chooser, source));
+    const worth = (state: GameState, id: string) => costValue(parseManaCost(state.cardDefs[state.instances[id]?.defKey ?? '']?.manaCost));
+    return {
+      decisions: [
+        (_state: GameState, source: string): ChoiceDecisionSpec => ({
+          who: 'acting-player', prompt: `${give}? If you do not, the ability's controller will ${words}.`, options: [TAX_NOT_PAID, give],
+          optionsFor: (state, chooser) => (has(state, chooser, source) ? [TAX_NOT_PAID, give] : [TAX_NOT_PAID]),
+          best: (state, chooser) => (has(state, chooser, source) && (state.seats[chooser]?.life ?? 0) <= 5 ? give : TAX_NOT_PAID),
+        } as ChoiceDecisionSpec),
+        (_state: GameState, source: string): CardsDecisionSpec => ({
+          who: 'acting-player', from: 'battlefield', prompt: give, min: 1, max: 1,
+          askOnlyIfChosen: give,
+          filter: (state, id, chooser) => mine(state, id, chooser, source),
+          pick: (state, _chooser, candidates) => {
+            const best = [...candidates].sort((a, b) => worth(state, a) - worth(state, b))[0];
+            return best === undefined ? [] : [best];
+          },
+        } as CardsDecisionSpec),
+      ],
+      effect: (c) => {
+        const gave = chosenOption(c, 0) === give;
+        const picked = gave ? chosenCards({ ...c, decisions: c.decisions.slice(1) }).filter((id) => c.state.instances[id]?.zone === 'battlefield') : [];
+        return picked.length > 0 ? sacrifice(c.state, picked) : inner.effect({ ...c, decisions: c.decisions.slice(2) });
+      },
+    };
+  }
   const tithe = /^that player may pay ((?:\{[^}]+\})+)\.\s*If (?:the|that) player doesn't, (?:you )?(.+)$/i.exec(clause.trim());
   const text = tithe === null ? clause.trim() : `${tithe[2]!.replace(/\.$/, '')} unless that player pays ${tithe[1]!}`;
-  const matched = /^(.+?) unless that player pays ((?:\{[^}]+\})+)\.?$/i.exec(text);
+  // "… unless they pay {2}" (D1945), as "unless that player pays"; and "unless they pay 7 life".
+  const matched = /^(.+?) unless (?:that player|they) pays? ((?:\{[^}]+\})+|\d+ life)\.?$/i.exec(text);
   if (matched === null) return null;
   const cost = matched[2]!;
-  const parsed = parseManaCost(cost);
-  if (parsed.unsupported !== undefined || parsed.x) return null;
+  const life = /^(\d+) life$/i.exec(cost);
+  const parsed = life === null ? parseManaCost(cost) : null;
+  if (parsed !== null && (parsed.unsupported !== undefined || parsed.x)) return null;
   const words = matched[1]!.trim();
   const inner = reader(words);
   if (inner === null || inner.beforeDecisions !== undefined) return null;
@@ -395,7 +441,7 @@ function punisherEffect(
       who: 'acting-player',
       prompt: `${pay}? If you do not, the ability's controller will ${words}.`,
       options: [TAX_NOT_PAID, pay],
-      payIfChosen: { option: pay, cost },
+      payIfChosen: life === null ? { option: pay, cost } : { option: pay, life: Number(life[1]) },
     }],
     effect: (c) => (chosenOption(c, 0) === TAX_NOT_PAID ? inner.effect({ ...c, decisions: c.decisions.slice(1) }) : c.state),
   };
@@ -22631,7 +22677,8 @@ function castBound(printed: string, self: string): Partial<CastEvent> | null {
   if (/^during your turn$/i.test(text)) return { duringYourTurn: true };
   if (/^other than your first spell each turn$/i.test(text)) return { notFirst: true };
   if (/^during your turn other than your first spell that turn$/i.test(text)) return { duringYourTurn: true, notFirst: true };
-  if (/^from your graveyard$/i.test(text)) return { fromZone: 'graveyard' };
+  // And "from a graveyard" (D1947): Ash Zealot, River Kelpie. Any graveyard, which is what the zone test asks.
+  if (/^from (?:your|a) graveyard$/i.test(text)) return { fromZone: 'graveyard' };
   // "Their hand" (D826): an opponent's cast, Ghostly Pilferer.
   if (/^from anywhere other than (?:your|their|his or her) hand$/i.test(text)) return { fromZone: 'not-hand' };
   // D1120: "from exile", and "with {X} in its mana cost".
@@ -25165,6 +25212,11 @@ const TRIGGER_SHAPES: readonly ({
     prologue: () => /^Whenever an opponent draws a card, (.+)$/i,
     on: [{ kind: 'draws', by: 'opponent' }],
   },
+  // And anyone's (D1946): Spiteful Visions, Phyrexian Tyranny. "That player" is the one who drew.
+  {
+    prologue: () => /^Whenever a player draws a card, (.+)$/i,
+    on: [{ kind: 'draws', by: 'any' }],
+  },
   // Orcish Bowmasters (D1245): see `TriggerEvent.exceptDrawStepFirst`.
   {
     prologue: () => /^Whenever an opponent draws a card except the first one they draw in each of their draw steps, (.+)$/i,
@@ -26467,15 +26519,34 @@ function countOfThing(
         return seat === null ? 0 : among(c).filter((id) => c.state.instances[id]?.zoneSeat === seat).length;
       };
     }
-    const cards = /^(?:(land|artifact|enchantment|instant|sorcery|planeswalker|creature) )?cards?$/i.exec(relative[1]!);
-    if (cards === null) return null;
-    const type = cards[1]?.toLowerCase();
     const zone = /graveyard/.test(where) ? 'graveyard' : 'hand';
+    /*
+      D1944: a colour and a subtype, either: "white cards" (Inquisition), "Mountain and red card"
+      (Baleful Stare: each card that is a Mountain or red, once). A card type as before.
+    */
+    const terms = /^(.+?) cards?$/i.exec(relative[1]!)?.[1]!.split(/,? (?:and|or|and\/or) /);
+    const tests = relative[1]!.trim().toLowerCase().replace(/s$/, '') === 'card' ? []
+      : (terms ?? []).map((term): ((def: CardDef | undefined) => boolean) | null => {
+        const word = term.trim();
+        if (/^(land|artifact|enchantment|instant|sorcery|planeswalker|creature)$/i.test(word)) {
+          return (def) => hasType(parseTypeLine(def?.typeLine), word.toLowerCase());
+        }
+        const colour = COLOUR_WORDS[word.toLowerCase()];
+        if (colour !== undefined) return (def) => (def?.colors ?? []).includes(colour);
+        if (/^[A-Z][a-z'-]+$/.test(word) && (isCreatureType(word) || CARD_SUBTYPES_READ.includes(word))) {
+          return (def) => def !== undefined && cardHasSubtype(def, word);
+        }
+        return null;
+      });
+    if (terms === undefined && relative[1]!.trim().toLowerCase().replace(/s$/, '') !== 'card') return null;
+    if (tests.some((test) => test === null)) return null;
     return (c) => {
       const seat = seatOf(c);
       if (seat === null) return 0;
-      return listAt(c.state, zoneKey(seat as SeatIndex, zone)).filter((id) => type === undefined
-        || hasType(parseTypeLine(c.state.cardDefs[c.state.instances[id]?.defKey ?? '']?.typeLine), type)).length;
+      return listAt(c.state, zoneKey(seat as SeatIndex, zone)).filter((id) => {
+        const def = c.state.cardDefs[c.state.instances[id]?.defKey ?? ''];
+        return tests.length === 0 || tests.some((test) => test!(def));
+      }).length;
     };
   }
   /*
@@ -28772,9 +28843,16 @@ function triggerFromLineAsPrinted(line: string, name: string): Partial<CardScrip
     // Two moments, two triggers with one effect, as D635's "enters or is turned face up" is.
     return { triggers: [trigger, { ...trigger, on: { kind: 'room-fully-unlocked' } }] };
   }
+  /*
+    "Them" in a Curse's sentence is the enchanted player (D1948): "deals 1 damage to them" is "to that
+    player". A leading "they" is left as printed: the trigger's own reader takes "they lose 1 life"
+    as the player the event is about (D794). Until D1948 it was rewritten to "that player lose …",
+    which nothing read (Curse of Leeches).
+  */
+  const asThatPlayer = (body: string): string => body.replace(/\bthem\b/g, 'that player');
   const cursedStep = /^At the beginning of enchanted player's (upkeep|draw step|end step), (.+)$/i.exec(cursed);
   if (cursedStep !== null) {
-    const body = cursedStep[2]!.replace(/^they /i, 'that player ');
+    const body = asThatPlayer(cursedStep[2]!);
     const read = triggerFromLine(`At the beginning of each player's ${cursedStep[1]!}, ${body}`, name);
     const trigger = read?.triggers?.length === 1 && Object.keys(read).length === 1 ? read.triggers[0]! : null;
     if (trigger === null) return null;
@@ -28801,6 +28879,26 @@ function triggerFromLineAsPrinted(line: string, name: string): Partial<CardScrip
         ...trigger,
         description: `whenever this attacks while saddled, ${whileSaddled[1]!}`,
         condition: (c) => c.state.instances[c.source]?.saddledTurn === c.state.turn && (own === undefined || own(c)),
+      }],
+    };
+  }
+  /*
+    The enchanted player's own actions (D1948): "Whenever enchanted player draws a card, they lose 2
+    life and you gain 2 life" (Curse of Fool's Wisdom), "… casts a spell, put a spite counter on ~"
+    (Curse of Vengeance). The same trigger as "Whenever a player <does it>", when the player who did
+    it is the enchanted one; "that player" is them.
+  */
+  const cursedAct = /^Whenever enchanted player (draws a card|casts (?:an? |another )?[^,]*?spell|discards a card|cycles a card|searches their library), (.+)$/i.exec(cursed);
+  if (cursedAct !== null) {
+    const read = triggerFromLine(`Whenever a player ${cursedAct[1]!}, ${asThatPlayer(cursedAct[2]!)}`, name);
+    const trigger = read?.triggers?.length === 1 && Object.keys(read).length === 1 ? read.triggers[0]! : null;
+    if (trigger === null) return null;
+    const own = trigger.condition;
+    return {
+      triggers: [{
+        ...trigger,
+        description: `whenever enchanted player ${cursedAct[1]!}, ${cursedAct[2]!}`,
+        condition: (c) => (c.actor ?? c.controller) === enchantedSeatOf(c.state, c.source) && (own === undefined || own(c)),
       }],
     };
   }
@@ -40496,11 +40594,22 @@ function targetLibrarySearchPrefix(
   };
 }
 
+/**
+ * "Look at target opponent's hand", and since D1944 "Target opponent reveals their hand" with a
+ * sentence after it that reads what was revealed (Baleful Stare's "You draw a card for each Mountain
+ * and red card in it", Search Warrant, Inquisition). The reveal is the same look for the caster; "in
+ * it" after it is that player's hand. Tried after every other reader of the reveal, so a chosen
+ * discard or exile keeps its own reading.
+ */
 function handLookPrefix(
   clauses: readonly string[],
 ): { readonly read: ReadEffect; readonly rest: readonly string[] } | null {
-  const looked = /^look at target (opponent|player)'s hand$/i.exec((clauses[0] ?? '').trim().replace(/\.$/, ''));
+  const first = (clauses[0] ?? '').trim().replace(/\.$/, '');
+  const looked = /^look at target (opponent|player)'s hand$/i.exec(first) ?? /^target (opponent|player) reveals their hand$/i.exec(first);
   if (looked === null) return null;
+  const revealed = /reveals/i.test(first);
+  // A reveal with nothing after it does nothing a player could see happen; refused as before.
+  if (revealed && clauses.length < 2) return null;
   const spec = targetSpecFrom(`target ${looked[1]!.toLowerCase()}`, false);
   if (spec === null) return null;
   return {
@@ -40512,7 +40621,7 @@ function handLookPrefix(
       }],
       effect: (c) => c.state,
     },
-    rest: clauses.slice(1),
+    rest: revealed ? clauses.slice(1).map((clause) => clause.replace(/\bin it\b/gi, "in that player's hand")) : clauses.slice(1),
   };
 }
 
@@ -49044,6 +49153,8 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
   */
   // "lose" too (D1446): "Creatures your opponents control lose flying and can't have or gain flying".
   const theirs = /^creatures your opponents control (get|have|lose) (.+)$/i.exec(text);
+  // A Curse's player's (D1949): "Creatures enchanted player controls get -1/-1" (Curse of Death's Hold).
+  const cursedOnes = /^creatures enchanted player controls (get|have|lose) (.+)$/i.exec(text);
   const attacking = /^attacking creatures you control (get|have) (.+)$/i.exec(text);
   /*
     D1126: "Other creatures you control with flying get +1/+1" (Empyrean Eagle, Thunderclap Wyvern,
@@ -49113,6 +49224,9 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
   } else if (theirs !== null) {
     scope = 'opponent-creatures';
     predicate = `${theirs[1]!.toLowerCase()} ${theirs[2]}`;
+  } else if (cursedOnes !== null) {
+    scope = 'enchanted-player-creatures';
+    predicate = `${cursedOnes[1]!.toLowerCase()} ${cursedOnes[2]}`;
   } else if (attacking !== null) {
     scope = 'controller-creatures';
     filter = { onlyAttacking: true };

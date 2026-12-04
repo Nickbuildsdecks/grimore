@@ -2792,6 +2792,9 @@ function fireTrigger(
       trigger they could respond to for a spell that was never going to be countered.
     */
     ...(answeringFor(event) === undefined ? {} : { answering: answeringFor(event) }),
+    // And the seat whose action it was (D1948): "whenever enchanted player draws a card" is a
+    // condition on who drew. The second ask reads it off the stack object.
+    ...(actor === undefined ? {} : { actor }),
     // And what an attack was aimed at (D765), which the second ask reads off the stack object:
     // "whenever a creature attacks enchanted player" is a condition on it.
     // And the block events (D1539), which carry the attack's too: "becomes blocked, defending player …".
@@ -7614,6 +7617,7 @@ export function resolveTop(state: GameState): { state: GameState; message: strin
     answering: object.answering,
     subjectCounters: object.subjectCounters,
     enteringAttack: object.enteringAttack,
+    ...(object.actor === undefined ? {} : { actor: object.actor }),
   })) {
     const next = popStack(state, object.id);
     const name = next.cardDefs[object.cardKey]?.name ?? 'it';
@@ -8747,6 +8751,7 @@ function applyStatics(
         || entry.scope === 'nonbasic-lands' ? { kind: entry.scope }
       : entry.scope === 'other-controller-creatures' ? { kind: 'other-controller-creatures' }
       : entry.scope === 'opponent-creatures' ? { kind: 'opponent-creatures' }
+      : entry.scope === 'enchanted-player-creatures' ? { kind: 'enchanted-player-creatures' }
       : { kind: 'all-creatures' };
     next = {
       ...next,

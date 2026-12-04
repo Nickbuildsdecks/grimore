@@ -1887,6 +1887,8 @@ export interface ContinuousEffect {
     | { readonly kind: 'other-controller-creatures' }
     /** "Creatures your opponents control get -1/-0" (D941): every creature but its controller's. */
     | { readonly kind: 'opponent-creatures' }
+    /** "Creatures enchanted player controls get -1/-1" (D1949): the creatures of the player a Curse enchants. */
+    | { readonly kind: 'enchanted-player-creatures' }
     /**
      * Every creature of one type its controller has — "other Goblin creatures you control get
      * +1/+1", and every tribal lord ever printed.
@@ -3600,6 +3602,10 @@ function effectApplies(
         && instance.id !== effect.source;
     case 'opponent-creatures':
       return creature && instance.zoneSeat !== effect.controller;
+    case 'enchanted-player-creatures': {
+      const seat = state.instances[effect.source]?.enchantedSeat;
+      return creature && seat !== undefined && instance.zoneSeat === seat;
+    }
     case 'opponent-artifacts':
       return instance.zone === 'battlefield' && hasType(typeLine, 'artifact') && instance.zoneSeat !== effect.controller;
     case 'opponent-lands':
