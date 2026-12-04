@@ -70918,3 +70918,145 @@ Isolation; Gaze of Justice; Lethal Sting; Scarscale Ritual; Shared Discovery; So
 Sonic Burst; Sonic Seizure; Wild Unraveling), none lost.
 
 Coverage: 20,828 of 31,906 cards (+17 over D2010's 20,811), 45,462 of 59,887 lines (+33).
+
+## D2016 — "Behold a Goblin and exile it" with "return the exiled card to its owner's hand"
+
+The Lorwyn Eclipsed Champions (Champion of the Weird, of the Clachan, of the Path, Champions of the
+Perfect, of the Shoal): "As an additional cost to cast this spell, behold a Goblin and exile it.
+(Exile a Goblin you control or a Goblin card from your hand.)" with "When this creature leaves the
+battlefield, return the exiled card to its owner's hand." Read as one whole-card shape
+(`beholdExileShapeFor`), as D2002's pair is, because the second line means something only with the
+first:
+- The cost (`additionalCost.beholdExile`) exiles a card of the type in hand other than the spell, or
+  a permanent of it you control, as the spell is cast, pointing at the spell (`exiledBy`). The
+  engine picks (`beholdExilePlan`): the cheapest card in hand first, then the cheapest permanent.
+  With neither the spell is not offered.
+- The leave trigger hands back what points at it, to its owner's hand (`returnExiledBy`).
+A Champion countered never becomes the permanent its card was linked to, so the card stays in
+exile, as the rules have it.
+
+And Champions of the Shoal's other line, "Whenever this creature enters or becomes tapped, …": the
+two events of one trigger, as "enters or attacks" is.
+
+**Tests.** 3 engine tests (a Goblin Champion, a Goblin, an opposing Doom):
+- It reads whole.
+- With a Goblin in hand and one on the battlefield, the one in hand is exiled as it is cast; when
+  the opponent destroys the Champion the card comes back to the hand.
+- With no Goblin card in hand the Goblin on the battlefield is exiled; with neither the Champion is
+  not offered.
+
+And 1 engine test for "enters or becomes tapped": it gains on entering and again on attacking.
+
+**Faults injected by hand,** caught and restored: nothing exiled (2 tests), the link lost (1 test),
+the hand not preferred (1 test), offered with nothing to behold (1 test), the tap half of "enters or
+becomes tapped" dropped (1 test).
+
+## D2017 — "As an additional cost to cast this spell, reveal a creature card from your hand."
+
+The Forever-Beast family: "reveal a creature card from your hand" as the cost, and "the revealed
+card's power" or "… mana value" in the resolution: Charge of the Forever-Beast ("deals damage …
+equal to the revealed card's power"), Induce Despair ("-X/-X … where X is the revealed card's mana
+value"), Living Destiny, Disaster Radius. The cost (`additionalCost.reveal`, "a colorless creature
+card" too) reveals one other card from hand, which stays there. Its power, toughness and mana value
+as it is revealed are carried as a sacrificed creature's are (D586's `sacrificedStats`), and the
+phrase is read where "the sacrificed creature's power" is (`SACRIFICED_MEASURE`). The engine picks
+the card (`revealPlan`): the greatest power when the spell reads "the revealed card's power", and
+otherwise the greatest mana value, the number every printed one measures. With no creature card in
+hand the spell is not offered. Not yet: Calamity of the Titans's "with mana value less than the
+revealed card's mana value", Titan's Presence's "if its power is less than or equal to …".
+
+**Tests.** 3 engine tests (an instant dealing the revealed card's power, one gaining its mana value;
+a 2/2 with mana value 6 and a 3/3 with mana value 3 in hand):
+- Both read whole.
+- "Power": the 3/3 is revealed, the opposing 3/3 dies, and both cards stay in hand.
+- "Mana value": the 2/2 (6) is revealed and 6 life is gained; with no creature card in hand the
+  spell is not offered.
+
+**Faults injected by hand,** caught and restored: the numbers not carried (2 tests), power ignored
+for mana value (1 test), not the greatest (1 test), offered with no creature card (1 test).
+
+## D2018 — Any described sacrifice as an additional cost
+
+D1932 read any single sacrifice in an ability's cost the permanent reader reads ("Sacrifice another
+creature or enchantment", "… a creature with defender"), narrowed by the description
+(`AbilityCost.sacrificeDescribed`), and `sacrificeOptions` already asks it. The spell's additional
+cost now takes the same description, after the named kinds: "sacrifice a creature or planeswalker"
+(Heartfire), "a creature or land" (Merciless Resolve), "a blue permanent" (Abjure), and as an option
+of a choice of costs, "sacrifice a creature or planeswalker or pay {3}" (Silence the Echo). Refused
+as the ability's is: anything naming the card, a choice, an X, or a second action. And a
+capitalised word only when it is a creature type or a known noncreature subtype (Treasure, Food,
+Clue, Vehicle, a basic land type…): the permanent reader takes any capital as a subtype, and #341's
+rule is that "sacrifice a Zzyzx" stays unread rather than being read as one.
+
+The permanent reader (`permanentDescribed`) takes two more words, wherever it is used: "legendary"
+(by the supertype: Louisoix's Sacrifice's "a legendary creature or pay {2}") and "with power 4 or
+greater" / "with toughness N or less" after the noun (live: Savage Order).
+
+**Tests.** 3 engine tests (a sorcery for each; a blue Merfolk, a green Bear, a colorless artifact
+and an Island on the battlefield):
+- Both read whole.
+- "A creature or land": the two creatures and the Island are offered, not the artifact.
+- "A blue permanent": only the Merfolk is offered, and it is sacrificed as the spell is cast; naming
+  the Bear is refused.
+
+And 1 engine test for the two words: of a legendary 2/2, a 4/4 and a 3/3, "a legendary creature"
+offers only the first and "a creature with power 4 or greater" only the 4/4.
+
+**Faults injected by hand,** caught and restored: the description ignored by `sacrificeOptions` (2
+tests), the reader off (3 tests), "legendary" ignored (1 test), the power bound ignored (1 test).
+
+## D2019 — "As an additional cost to cast this spell, sacrifice X lands."
+
+D1740's "sacrifice X creatures" (Eliminate the Competition) with lands: Devastating Summons
+("sacrifice X lands. Create two X/X red Elemental creature tokens."). The X is announced with the
+cast and the lands chosen in `AutoCastAction.sacrifices`, as D1740's creatures are. A spell whose
+additional cost sacrifices X now counts as one with an X the cast pays (`withXPayable`), as an {X}
+in its mana cost does, so "two X/X … tokens" reads that X; the creature form read its "Destroy X
+target creatures" through the target count before this.
+
+**Tests.** 1 engine test (a sorcery with the cost and the tokens, three Mountains): it reads whole;
+X of 2 sacrifices two Mountains and makes two 2/2 tokens.
+
+**Faults injected by hand,** caught and restored: the X not payable (1 test), the cost unread (1
+test).
+
+## D2020 — A Class level that grants a land drop, a look at the top card, or a cost reduction
+
+D638 read a Class's levels: each line under a "{cost}: Level N" header applies from that level on,
+scoped through `activateOnlyIf`, a trigger's `condition` and a static's `while`. Any line that came
+back as another field of the script refused the whole Class, and the coverage report counted those
+as 36 unread "{M}: Level N" headers. Two more kinds are scoped now:
+- **A cost change** ("Creature spells you cast cost {1} less to cast"), whose `applies` is handed
+  the permanent it is printed on, so it is gated there by that permanent's level, as D1461's equip
+  costs are.
+- **The statics `staticsOf` reads** ("You may play an additional land on each of your turns",
+  "You may look at the top card of your library any time", "You may cast creature spells from the
+  top of your library"): the level each key starts at is kept on the script
+  (`CardScript.classLevelKeys`), and `staticsOf`, the only reader of these four keys, leaves a key
+  out below its level. One level per key; a second refuses.
+Ranger Class reads whole. Most other Classes stop on a line no reader reads alone (Paladin Class's
+"Spells your opponents cast during your turn cost {1} more to cast", Druid Class's level 3).
+
+**Tests.** 1 engine test (a Class: level 1 "look at the top card", level 2 "an additional land",
+level 3 "creature spells you cast cost {1} less"; a {1} Bear and no untapped land): it reads whole;
+after one land drop at level 1 no land is offered and the Bear cannot be cast; at level 2 a land is
+offered; at level 3 the Bear is offered.
+
+**Faults injected by hand,** caught and restored: the keys not gated (1 test), the cost change not
+gated (1 test), the levels not recorded (1 test).
+
+Pins updated: compile.test.ts listed "sacrifice a creature or planeswalker", "sacrifice a Treasure",
+"sacrifice a creature or planeswalker or pay {2}" and "reveal a creature card from your hand" as
+additional costs the engine cannot express, and D471's test "sacrifice a creature with power 4 or
+greater" as unread; D2017 and D2018 read them, and both now say so ("sacrifice a Zzyzx" stays
+refused). The declared-mechanics test exempts `classLevelKeys`, which no pool deck plays.
+
+Compared before and after, D2016 to D2020 together, on the 430 cards that print an additional cost,
+a Class level, "enters or becomes tapped" or "the revealed card": 17 gained (Abjure; Champion of the
+Clachan; Champion of the Path; Champion of the Weird; Champions of the Perfect; Champions of the
+Shoal; Charge of the Forever-Beast; Devastating Summons; Disaster Radius; Heartfire; Induce Despair;
+Living Destiny; Louisoix's Sacrifice; Merciless Resolve; Ranger Class; Savage Order; Silence the
+Echo), none lost. And on the 801 cards that print "legendary" or "with power/toughness N or", for
+the permanent reader's two new words: 2 gained (Louisoix's Sacrifice, Savage Order), none lost.
+
+Coverage: 20,846 of 31,906 cards (+18 over D2015's 20,828), 45,508 of 59,887 lines (+46).
