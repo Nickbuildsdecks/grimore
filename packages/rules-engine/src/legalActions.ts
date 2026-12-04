@@ -1260,6 +1260,7 @@ export function tapCostPlan(
     if (cost.nontoken === true && inst.isToken === true) continue;
     if (cost.alsoArtifact === true && !hasType(ch.typeLine, 'artifact')) continue;
     if (cost.snow === true && !ch.typeLine.supertypes.some((t) => t.toLowerCase() === 'snow')) continue;
+    if (cost.legendary === true && !ch.typeLine.supertypes.some((t) => t.toLowerCase() === 'legendary')) continue;
     if (cost.subtype !== undefined && !hasSubtype(ch.typeLine, cost.subtype.toLowerCase())) continue;
     available.push({ id, rank: (id === source ? 1000 : 0) + (ch.isCreature ? ch.power : 0) });
   }
@@ -4031,7 +4032,7 @@ function activatablePlays(state: GameState, seat: SeatIndex, sources: ManaSource
         activation in the zone it was activated from.
       */
       const wants = ability.cost.discardSelf === true || ability.cost.returnsUnblockedAttacker === true
-        || ability.cost.exileSelfFromHand === true
+        || ability.cost.exileSelfFromHand === true || ability.cost.revealSelfFromHand === true
         ? 'hand'
         : ability.cost.fromGraveyard === true ? 'graveyard' : 'battlefield';
       if (wants !== zone && !(zone === 'command' && ability.cost.alsoFromCommandZone === true)) continue;
@@ -4048,6 +4049,8 @@ function activatablePlays(state: GameState, seat: SeatIndex, sources: ManaSource
       // Grand Abolisher (D788): an opponent's artifacts, creatures and enchantments, on its controller's turn.
       if (zone === 'battlefield' && abilityProhibition(state, seat, characteristicsOf(state, inst)) !== null) continue;
       if (ability.sorcerySpeed && !sorcerySpeed) continue;
+      // Forecast (D1992): only in its controller's upkeep.
+      if (ability.forecast === true && !(state.step === 'upkeep' && state.activeSeat === seat)) continue;
       // "Activate only if …" — monstrosity's one-shot clause, and the reason the Lion's ability
       // disappears from the table once it has been paid for. See `AbilityDef.activateOnlyIf`.
       if (ability.activateOnlyIf !== undefined && !ability.activateOnlyIf(state, id, seat)) continue;
@@ -4127,11 +4130,18 @@ function activatablePlays(state: GameState, seat: SeatIndex, sources: ManaSource
         ? unblockedAttackersOf(state, seat)
         : [];
       if (ability.cost.returnsUnblockedAttacker === true && ninjas.length === 0) continue;
+      // "Tap enchanted creature" (D1993): an untapped host to tap.
+      if (ability.cost.tapAttached === true) {
+        const host = state.instances[inst.attachedTo ?? ''];
+        if (host === undefined || host.zone !== 'battlefield' || host.tapped) continue;
+      }
       // "Discard a card" (D579): not offered to a hand with nothing in it to discard.
       const kind = ability.cost.discardKind;
       const pitches = ability.cost.discardACard === true
         ? discardOptions(state, seat, id).filter((card) => kind === undefined
-          || kind.matches(state.cardDefs[state.instances[card]?.defKey ?? '']?.typeLine ?? ''))
+          || (kind.matches(state.cardDefs[state.instances[card]?.defKey ?? '']?.typeLine ?? '')
+            // And Grandeur's name (D1991).
+            && (kind.named === undefined || state.cardDefs[state.instances[card]?.defKey ?? '']?.name === kind.named)))
         : [];
       if (ability.cost.discardACard === true && pitches.length < (ability.cost.discardCount ?? 1)) continue;
       // "At random" (D614): offered to a hand with any other card in it; nobody picks.

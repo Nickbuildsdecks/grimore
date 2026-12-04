@@ -117832,3 +117832,154 @@ describe('"Whenever you activate an exhaust ability" (D1990)', () => {
     expect(activate('Test Once')).toEqual({ gained: 0, counters: 1 });
   });
 });
+
+describe('Grandeur: "Discard another card named ~" (D1991)', () => {
+  const S = (name: string, text: string, type: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const BARU = S('Test Baru', 'Grandeur — Discard another card named Test Baru: You gain 5 life.', 'Legendary Creature — Elemental', { power: '2', toughness: '2' });
+  const BEAR = S('Test Bear', '', 'Creature — Bear', { power: '2', toughness: '2' });
+  const ROWS = [BARU, BEAR];
+  const deck = customDeck({ id: 'd1991', name: 'Grandeur', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 54 }], data: ROWS as never[] });
+  const seat = (hand: readonly string[]) => advanceTo(arena({ decks: { 0: 'd1991', 1: 'd1991' }, deckSpecs: { d1991: deck.deck }, hands: { 0: [...hand] }, battlefield: { 0: ['Test Baru'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+  const grandeur = (s: GameState) => legalActions(s, 0).plays.find((p) => p.card === find(s, 0, 'battlefield', 'Test Baru') && p.kind !== 'cast');
+
+  it('reads whole', () => {
+    expect(compileCard(BARU as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('offers only the copy with the same name to discard, and the copy pays for it', () => {
+    let s = seat(['Test Bear', 'Test Baru']);
+    const play = grandeur(s);
+    const copy = find(s, 0, 'hand', 'Test Baru');
+    expect(play?.discardOptions).toEqual([copy]);
+    const life = s.seats[0]!.life;
+    s = apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Baru'), abilityIndex: 0, discarded: copy } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(s.seats[0]!.life - life).toBe(5);
+    expect(s.instances[copy]!.zone).toBe('graveyard');
+    expect(namesIn(s, 0, 'hand')).toContain('Test Bear');
+  });
+
+  it('is not offered with no other copy in hand', () => {
+    expect(grandeur(seat(['Test Bear']))).toBeUndefined();
+  });
+
+  it('refuses another card sent as the discard', () => {
+    const s = seat(['Test Bear', 'Test Baru']);
+    expect(() => apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Baru'), abilityIndex: 0, discarded: find(s, 0, 'hand', 'Test Bear') } as Action)).toThrow();
+  });
+});
+
+describe('Forecast (D1992)', () => {
+  const PALADIN = { name: 'Test Paladin', type_line: 'Creature — Human Knight', oracle_text: 'Forecast — {0}, Reveal Test Paladin from your hand: You gain 2 life. (Activate only during your upkeep and only once each turn.)', mana_cost: '{4}{W}', cmc: 5, colors: ['W'], layout: 'normal', power: '3', toughness: '3' };
+  const deck = customDeck({ id: 'd1992', name: 'Forecast', entries: [{ name: 'Test Paladin', count: 4 }, { name: 'Plains', count: 56 }], data: [PALADIN] as never[] });
+  const at = (step: 'upkeep' | 'precombat-main') => advanceTo(arena({ decks: { 0: 'd1992', 1: 'd1992' }, deckSpecs: { d1992: deck.deck }, hands: { 0: ['Test Paladin'] }, turn: 3, firstSeat: 0 } as never), step);
+  const forecast = (s: GameState) => ({ type: 'auto:activate', by: 0, card: find(s, 0, 'hand', 'Test Paladin'), abilityIndex: 0 } as Action);
+  const offered = (s: GameState) => legalActions(s, 0).plays.some((p) => p.card === find(s, 0, 'hand', 'Test Paladin') && p.kind !== 'cast');
+
+  it('reads whole', () => {
+    expect(compileCard(PALADIN as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('in your upkeep: offered, gains 2, the card stays in hand, and not twice that turn', () => {
+    let s = at('upkeep');
+    expect(s.step).toBe('upkeep');
+    expect(offered(s)).toBe(true);
+    const life = s.seats[0]!.life;
+    s = apply(s, forecast(s));
+    for (let i = 0; i < 4 && s.stackOrder.length > 0 && s.step === 'upkeep'; i++) s = apply(s, { type: 'auto:pass', by: s.priority! } as Action);
+    expect(s.seats[0]!.life - life).toBe(2);
+    expect(namesIn(s, 0, 'hand')).toContain('Test Paladin');
+    expect([s.step, s.priority]).toEqual(['upkeep', 0]);
+    expect(offered(s)).toBe(false);
+    expect(refusal(s, forecast(s))).not.toBeNull();
+  });
+
+  it('in the main phase: not offered, and refused', () => {
+    const s = at('precombat-main');
+    expect(offered(s)).toBe(false);
+    expect(refusal(s, forecast(s))).toMatch(/upkeep/);
+  });
+});
+
+describe('"Tap enchanted creature" as a cost (D1993)', () => {
+  // Without "Activate only if enchanted creature is untapped", which says again what the cost asks, so
+  // the cost's own check is the one tested; the printed sentence is read in the first test.
+  const VOICE = { name: 'Test Voice', type_line: 'Enchantment — Aura', oracle_text: 'Enchant creature you control\nTap enchanted creature: You gain 2 life.', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal' };
+  const PRINTED = { ...VOICE, name: 'Test Printed', oracle_text: 'Enchant creature you control\nTap enchanted creature: You gain 2 life. Activate only if enchanted creature is untapped.' };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2' };
+  const deck = customDeck({ id: 'd1993', name: 'Voice', entries: [{ name: 'Test Voice', count: 3 }, { name: 'Test Bear', count: 3 }, { name: 'Plains', count: 54 }], data: [VOICE, BEAR] as never[] });
+  const offered = (s: GameState, voice: string) => legalActions(s, 0).plays.some((p) => p.card === voice && p.kind !== 'cast');
+
+  it('reads whole, with and without the printed restriction', () => {
+    for (const r of [VOICE, PRINTED]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('taps the creature to gain 2, and is not offered again while it is tapped', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1993', 1: 'd1993' }, deckSpecs: { d1993: deck.deck }, hands: { 0: ['Test Voice'] }, battlefield: { 0: ['Test Bear'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    const voice = find(s, 0, 'hand', 'Test Voice');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: voice, targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    expect(s.instances[voice]!.attachedTo).toBe(bear);
+    expect(offered(s, voice)).toBe(true);
+    const life = s.seats[0]!.life;
+    s = apply(s, { type: 'auto:activate', by: 0, card: voice, abilityIndex: 0 } as Action);
+    expect(s.instances[bear]!.tapped).toBe(true);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(s.seats[0]!.life - life).toBe(2);
+    expect(offered(s, voice)).toBe(false);
+    expect(refusal(s, { type: 'auto:activate', by: 0, card: voice, abilityIndex: 0 } as Action)).not.toBeNull();
+  });
+});
+
+describe('"Put a card from your hand on top of your library" as a cost (D1994)', () => {
+  const LEASH = { name: 'Test Leash', type_line: 'Artifact Creature — Dog', oracle_text: 'Put a card from your hand on top of your library: You gain 2 life.', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', power: '3', toughness: '3' };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2' };
+  const deck = customDeck({ id: 'd1994', name: 'Leash', entries: [{ name: 'Test Leash', count: 3 }, { name: 'Test Bear', count: 3 }, { name: 'Island', count: 54 }], data: [LEASH, BEAR] as never[] });
+  const seat = (hand: readonly string[]) => advanceTo(arena({ decks: { 0: 'd1994', 1: 'd1994' }, deckSpecs: { d1994: deck.deck }, hands: { 0: [...hand] }, battlefield: { 0: ['Test Leash'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+
+  it('reads whole', () => {
+    expect(compileCard(LEASH as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the card chosen goes to the top of the library, not the graveyard, and pays for 2 life', () => {
+    let s = seat(['Test Bear']);
+    const bear = find(s, 0, 'hand', 'Test Bear');
+    const graveyard = ids(s, 0, 'graveyard').length;
+    const life = s.seats[0]!.life;
+    s = apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Leash'), abilityIndex: 0, discarded: bear } as Action);
+    expect(ids(s, 0, 'library')[0]).toBe(bear);
+    expect(ids(s, 0, 'graveyard').length).toBe(graveyard);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(s.seats[0]!.life - life).toBe(2);
+  });
+
+  it('is not offered with an empty hand (in the upkeep, before the draw)', () => {
+    const s = advanceTo(arena({ decks: { 0: 'd1994', 1: 'd1994' }, deckSpecs: { d1994: deck.deck }, hands: { 0: [] }, battlefield: { 0: ['Test Leash'] }, turn: 3, firstSeat: 0 } as never), 'upkeep');
+    expect(ids(s, 0, 'hand')).toEqual([]);
+    expect(legalActions(s, 0).plays.some((p) => p.card === find(s, 0, 'battlefield', 'Test Leash') && p.kind !== 'cast')).toBe(false);
+  });
+});
+
+describe('"Tap an untapped legendary creature you control" as a cost (D1995)', () => {
+  const S = (name: string, text: string, type: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', ...extra });
+  const RELIC = S('Test Relic', 'Tap an untapped legendary creature you control: You gain 2 life.', 'Legendary Artifact');
+  const HERO = S('Test Hero', '', 'Legendary Creature — Human', { power: '2', toughness: '2' });
+  const BEAR = S('Test Bear', '', 'Creature — Bear', { power: '3', toughness: '3' });
+  const ROWS = [RELIC, HERO, BEAR];
+  const deck = customDeck({ id: 'd1995', name: 'Relic', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 51 }], data: ROWS as never[] });
+  const seat = (others: readonly string[]) => advanceTo(arena({ decks: { 0: 'd1995', 1: 'd1995' }, deckSpecs: { d1995: deck.deck }, battlefield: { 0: ['Test Relic', ...others] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+  const offered = (s: GameState) => legalActions(s, 0).plays.some((p) => p.card === find(s, 0, 'battlefield', 'Test Relic'));
+
+  it('reads whole', () => {
+    expect(compileCard(RELIC as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('taps the legendary creature, not the Bear; with only the Bear it is not offered', () => {
+    let s = seat(['Test Bear', 'Test Hero']);
+    expect(offered(s)).toBe(true);
+    s = apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Relic'), abilityIndex: 0 } as Action);
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Hero')]!.tapped).toBe(true);
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Bear')]!.tapped).toBe(false);
+    expect(offered(seat(['Test Bear']))).toBe(false);
+  });
+});

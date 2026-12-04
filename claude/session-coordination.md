@@ -638,3 +638,8 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1988 (this session): `boardCount` "the number of times this creature has mutated"; the untargeted drain reads "and you gain X life, where X is …". Files: rules-engine scripts.ts, scripts.test.ts.
 - D1989 (this session): trigger event `time-removed` (raised by `tickSuspended`, answered from exile). Files: rules-engine scriptTypes.ts, automation.ts, scripts.ts, scripts.test.ts.
 - D1990 (this session): `AbilityDef.exhaust`; trigger event `exhaust-activated` (GameState `exhaustsActivated`). Files: rules-engine scriptTypes.ts, turnTypes.ts, autoActions.ts, automation.ts, scripts.ts, scripts.test.ts.
+- D1991 (this session): `discardKind.named` (Grandeur's "Discard another card named ~"). Files: rules-engine scriptTypes.ts, scripts.ts, autoActions.ts, legalActions.ts, scripts.test.ts.
+- D1992 (this session): forecast (`AbilityCost.revealSelfFromHand`, `AbilityDef.forecast`). Files: rules-engine scriptTypes.ts, scripts.ts, autoActions.ts, legalActions.ts, scripts.test.ts.
+- D1993 (this session): `AbilityCost.tapAttached` ("Tap enchanted creature/land"), "Activate only if enchanted creature is untapped". Files: rules-engine scriptTypes.ts, scripts.ts, autoActions.ts, legalActions.ts, scripts.test.ts.
+- D1994 (this session): `AbilityCost.handToTop` ("Put a card from your hand on top of your library"). Files: rules-engine scriptTypes.ts, scripts.ts, autoActions.ts, scripts.test.ts.
+- D1995 (this session): `tapUntapped.legendary`. Files: rules-engine scriptTypes.ts, fromCardData.ts, legalActions.ts, scripts.test.ts.

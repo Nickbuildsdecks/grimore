@@ -2430,7 +2430,9 @@ function activate(
     // battlefield. See `AbilityCost.returnsUnblockedAttacker`.
     || ability?.cost.returnsUnblockedAttacker === true
     // And "Exile ~ from your hand" (D1404), the Spirit Guides.
-    || ability?.cost.exileSelfFromHand === true;
+    || ability?.cost.exileSelfFromHand === true
+    // And forecast's "Reveal ~ from your hand" (D1992), which leaves it there.
+    || ability?.cost.revealSelfFromHand === true;
   const fromGraveyard = ability?.cost.fromGraveyard === true;
   const wantedZone = fromHand ? 'hand' : fromGraveyard ? 'graveyard' : 'battlefield';
   // Commander ninjutsu (D1346): from the command zone as well, while it is that seat's commander there.
@@ -2457,6 +2459,9 @@ function activate(
 
   if (ability.sorcerySpeed && !atSorcerySpeed(state, action.by)) {
     throw new EngineError('RULE_NOT_APPLICABLE', 'that ability can only be activated in your main phase');
+  }
+  if (ability.forecast === true && !(state.step === 'upkeep' && state.activeSeat === action.by)) {
+    throw new EngineError('RULE_NOT_APPLICABLE', 'forecast can only be activated during your upkeep');
   }
   // Grand Abolisher (D788), asked where the ability is offered as well.
   const abolished = inst.zone === 'battlefield' ? abilityProhibition(state, action.by, ch) : null;
@@ -2692,7 +2697,9 @@ function activate(
   if (ability.cost.discardACard === true) {
     const kind = ability.cost.discardKind;
     const options = discardOptions(state, action.by, inst.id).filter((card) => kind === undefined
-      || kind.matches(state.cardDefs[state.instances[card]?.defKey ?? '']?.typeLine ?? ''));
+      || (kind.matches(state.cardDefs[state.instances[card]?.defKey ?? '']?.typeLine ?? '')
+        // And Grandeur's name (D1991).
+        && (kind.named === undefined || state.cardDefs[state.instances[card]?.defKey ?? '']?.name === kind.named)));
     if (options.length === 0) {
       throw new EngineError('RULE_NOT_APPLICABLE', 'you have no card to discard for that');
     }
@@ -2738,6 +2745,15 @@ function activate(
     creatures get tapped is a fact about the board at this moment, and a client naming its own
     creatures would be a client choosing which of its permanents the engine taps.
   */
+  // "Tap enchanted creature", "Tap enchanted land" (D1993): the host, which has to be untapped.
+  let tapAttachedHost: string | null = null;
+  if (ability.cost.tapAttached === true) {
+    const host = state.instances[inst.attachedTo ?? ''];
+    if (host === undefined || host.zone !== 'battlefield' || host.tapped) {
+      throw new EngineError('RULE_NOT_APPLICABLE', `${ch.name} is not attached to an untapped permanent`);
+    }
+    tapAttachedHost = host.id;
+  }
   let crewed: readonly string[] = [];
   // The creatures that crewed, apart from a `tapUntapped` cost's (D1983): "Whenever ~ crews a Vehicle".
   let crewers: readonly string[] = [];
@@ -2973,7 +2989,10 @@ function activate(
   // The card discarded as a cost: gone before the ability is on the stack, and a discard like
   // any other, so `settle` raises it for madness and for anything watching discards.
   if (discarded !== null) {
-    next = relocate(next, requireInstance(next, discarded), 'graveyard', requireInstance(next, discarded).owner, 'bottom');
+    // Or put on top of its owner's library (D1994), which is not a discard.
+    next = ability.cost.handToTop === true
+      ? relocate(next, requireInstance(next, discarded), 'library', requireInstance(next, discarded).owner, 'top')
+      : relocate(next, requireInstance(next, discarded), 'graveyard', requireInstance(next, discarded).owner, 'bottom');
   }
   // And the whole hand (D1331): Lion's Eye Diamond's cost, every card a discard.
   if (ability.cost.discardHand === true) {
@@ -2990,6 +3009,8 @@ function activate(
   // the graveyard by something else before the draw has even happened.
   if (ability.cost.discardSelf) next = relocate(next, requireInstance(next, inst.id), 'graveyard', inst.owner, 'bottom');
   if (ability.cost.exileSelfFromHand === true) next = relocate(next, requireInstance(next, inst.id), 'exile', inst.owner, 'bottom');
+  // "Tap enchanted creature" (D1993): checked before anything was spent, tapped with the rest.
+  if (tapAttachedHost !== null) next = withInstance(next, tapAttachedHost, { tapped: true });
   // And if that discard was cycling, say so (D567): the `discarded` list cannot tell a cycled card
   // from one thrown away by a Mind Rot, and "whenever you cycle a card" has to. See `cycled`.
   if (ability.cost.discardSelf && ability.cycling === true) {

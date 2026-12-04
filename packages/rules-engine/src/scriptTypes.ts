@@ -3184,6 +3184,15 @@ export interface AbilityCost {
    * "whenever you discard" sees it and it goes to exile, not the graveyard.
    */
   readonly exileSelfFromHand?: true;
+  /** "Reveal ~ from your hand" (D1992, forecast): used from the hand, and the card stays there. */
+  readonly revealSelfFromHand?: true;
+  /** "Tap enchanted creature", "Tap enchanted land" (D1993): the permanent this Aura is attached to, untapped. */
+  readonly tapAttached?: true;
+  /**
+   * "Put a card from your hand on top of your library" (D1994): `discardACard`'s choice, with the card
+   * going to the top of its owner's library instead of a graveyard, so it is not a discard.
+   */
+  readonly handToTop?: true;
   /**
    * "Discard a card:" — a card out of the hand as part of the cost, chosen by whoever is paying
    * (D579). Sunscourge Champion's eternalize is "{2}{W}{W}, Discard a card".
@@ -3212,7 +3221,11 @@ export interface AbilityCost {
    * "Discard a creature card", "Discard a land card" (D614): narrows `discardACard` to cards whose
    * printed type line passes `matches`. The player still chooses which.
    */
-  readonly discardKind?: { readonly words: string; readonly matches: (typeLine: string) => boolean };
+  readonly discardKind?: {
+    readonly words: string; readonly matches: (typeLine: string) => boolean;
+    /** Grandeur (D1991): only a card with this name, "another card named ~". */
+    readonly named?: string;
+  };
   /**
    * "Discard a card at random" (D614): one card of the hand, other than the source, chosen by the
    * game's own generator as the cost is paid. Nobody chooses, so nothing travels on the action.
@@ -3469,6 +3482,8 @@ export interface AbilityCost {
     readonly nontoken?: true;
     readonly alsoArtifact?: true;
     readonly snow?: true;
+    /** "an untapped legendary creature you control" (D1995): Leyline Dowser, Relic of Legends. */
+    readonly legendary?: true;
   };
 }
 
@@ -3647,6 +3662,8 @@ export interface AbilityDef {
   readonly onceEver?: true;
   /** An exhaust ability (D1990, CR 702.177a), which "Whenever you activate an exhaust ability" watches. */
   readonly exhaust?: true;
+  /** A forecast ability (D1992, CR 702.57b): only during its controller's upkeep, and once each turn. */
+  readonly forecast?: true;
   /**
    * Power-up (D1618): "Reduce the cost by its mana cost if it entered this turn." The permanent's
    * printed mana cost comes off this ability's mana cost while `enteredTurn` is this turn: each

@@ -514,6 +514,8 @@ export function tapOthersCost(component: string): NonNullable<AbilityDef['cost']
   if (/^tokens?$/.test(word)) return { count, kind: 'permanent', token: true, ...other };
   if (/^nontoken artifacts?$/.test(word)) return { count, kind: 'artifact', nontoken: true, ...other };
   if (/^nontoken creatures?$/.test(word)) return { count, kind: 'creature', nontoken: true, ...other };
+  // D1995: Leyline Dowser's and Relic of Legends's "an untapped legendary creature you control".
+  if (/^legendary creatures?$/.test(word)) return { count, kind: 'creature', legendary: true, ...other };
   if (/^artifact creatures?$/.test(word)) return { count, kind: 'creature', alsoArtifact: true, ...other };
   if (/^lands?$/.test(word)) return { count, kind: 'land', ...other };
   if (/^snow lands?$/.test(word)) return { count, kind: 'land', snow: true, ...other };

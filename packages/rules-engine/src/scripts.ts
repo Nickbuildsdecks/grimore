@@ -45559,6 +45559,13 @@ function activationRestriction(
       flags.timing = clause === 'during combat' ? 'combat' : 'declare-blockers';
     } else if (clause === 'as an instant') {
       // "Activate only as an instant" (D1293) is every activated ability's own timing (CR 602.2): nothing to add.
+    } else if (/^if enchanted (?:creature|land|permanent) is untapped$/.test(clause)) {
+      // D1993: what "Tap enchanted creature" already asks; said again here so the line reads.
+      if (flags.activateOnlyIf !== undefined) return null;
+      flags.activateOnlyIf = (state, source) => {
+        const host = state.instances[state.instances[source]?.attachedTo ?? ''];
+        return host !== undefined && host.zone === 'battlefield' && !host.tapped;
+      };
     } else if (clause.startsWith('if ')) {
       /*
         "Activate only if <condition>" (D623): the same conditions a trigger's "if" clause reads,
@@ -45804,6 +45811,14 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     const abilities = inner?.abilities ?? [];
     if (inner === null || abilities.length !== 1) return null;
     return { ...inner, abilities: [{ ...abilities[0]!, onceEver: true, exhaust: true }] };
+  }
+  // Forecast (D1992, CR 702.57): from the hand, revealing the card, during your upkeep, once a turn.
+  const forecast = /^forecast\s*[\u2014\u2013]\s*(.+)$/i.exec(text);
+  if (forecast !== null) {
+    const inner = abilityFromLine(forecast[1]!, name);
+    const abilities = inner?.abilities ?? [];
+    if (inner === null || abilities.length !== 1 || abilities[0]!.cost.revealSelfFromHand !== true) return null;
+    return { ...inner, abilities: [{ ...abilities[0]!, forecast: true, onceEachTurn: true }] };
   }
   /*
     "… This ability costs {1} less to activate for each legendary creature you control." (D781):
@@ -46086,6 +46101,9 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
   let sacrifices: NonNullable<AbilityCost['sacrifice']> | null = null;
   let exilesInstead = false;
   let exilesSelfFromHand = false;
+  let revealsSelfFromHand = false;
+  let tapsAttached = false;
+  let handToTop = false;
   let tapsOthers: NonNullable<AbilityCost['tapUntapped']> | null = null;
   let exilesCards: NonNullable<AbilityCost['exileFromGraveyard']> | null = null;
   // "Blight N" (D1884): see `AbilityCost.blight`.
@@ -46164,6 +46182,17 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     if (new RegExp(`^Discard ${self}$`, 'i').test(component)) { discardsSelf = true; continue; }
     // "Exile ~ from your hand" (D1404): see `AbilityCost.exileSelfFromHand`.
     if (new RegExp(`^Exile ${self} from your hand$`, 'i').test(component)) { exilesSelfFromHand = true; continue; }
+    // "Reveal ~ from your hand" (D1992): forecast's cost. See `AbilityCost.revealSelfFromHand`.
+    if (new RegExp(`^Reveal ${self} from your hand$`, 'i').test(component)) { revealsSelfFromHand = true; continue; }
+    // "Tap enchanted creature", "Tap enchanted land" (D1993): see `AbilityCost.tapAttached`.
+    if (/^Tap enchanted (?:creature|land|permanent)$/i.test(component)) { tapsAttached = true; continue; }
+    // "Put a card from your hand on top of your library" (D1994): see `AbilityCost.handToTop`.
+    if (/^Put a card from your hand on top of your library$/i.test(component)) {
+      if (discardsACard || discardKind !== null || discardsAtRandom) return null;
+      discardsACard = true;
+      handToTop = true;
+      continue;
+    }
     /*
       **"Discard a card"** (D580), which is `AbilityCost.discardACard` — the field D579 added for
       Sunscourge Champion's eternalize, charged by `activate` and offered by `legalActions` only to a
@@ -46197,6 +46226,13 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
       if (discardsACard || discardKind !== null || discardsAtRandom) return null;
       discardsACard = true;
       discardCount = countFrom(discardMany[1]!) ?? 1;
+      continue;
+    }
+    // Grandeur's "Discard another card named ~" (D1991): a card in hand with this card's name.
+    if (new RegExp(`^Discard another card named (?:${self})$`, 'i').test(component)) {
+      if (discardsACard || discardKind !== null || discardsAtRandom) return null;
+      discardsACard = true;
+      discardKind = { words: `card named ${name}`, matches: () => true, named: name };
       continue;
     }
     // "Discard a creature card" and "Discard a card at random" (D614): a filter, and a random pick.
@@ -46623,7 +46659,9 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     || sacrificesSelf || discardsSelf || discardsACard || sacrifices !== null
     || exilesSelf || energy > 0 || removes !== null || puts !== null || tapsOthers !== null || exilesCards !== null
     || discardsAtRandom || returnsSelf || returnsOthers !== null || exilesSelfFromHand || mills > 0
-    || exilesLibraryTop > 0 || exertsSelf || processesExile;
+    || exilesLibraryTop > 0 || exertsSelf || processesExile
+    // D1992, D1993.
+    || revealsSelfFromHand || tapsAttached;
   // `{T}` and `{Q}` together is no printing, and each is one symbol at most.
   if (taps > 1 || untaps > 1 || (taps > 0 && untaps > 0) || !anything) return null;
   /*
@@ -46654,6 +46692,9 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     ...(sacrifices === null ? {} : { sacrifice: sacrifices }),
     ...(exilesInstead ? { exileInsteadOfSacrifice: true as const } : {}),
     ...(exilesSelfFromHand ? { exileSelfFromHand: true as const } : {}),
+    ...(revealsSelfFromHand ? { revealSelfFromHand: true as const } : {}),
+    ...(tapsAttached ? { tapAttached: true as const } : {}),
+    ...(handToTop ? { handToTop: true as const } : {}),
     ...(sacrificedSubtypeList !== null ? { sacrificeSubtypes: sacrificedSubtypeList }
       : sacrificedSubtype === null ? {} : { sacrificeSubtypes: [sacrificedSubtype] }),
     ...(sacrificedColours === null ? {} : { sacrificeColours: sacrificedColours }),
