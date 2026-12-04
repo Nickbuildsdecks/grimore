@@ -88761,3 +88761,97 @@ Freyalise; Encumbered Reejerey; Faerie Bladecrafter; Favor of the Woods; Fractal
 the First Tree; Hecatomb; Hesitation; Lunar Force; Reluctant Dounguard; Seismic Tutelage), none lost.
 
 Coverage: 20,868 of 31,906 cards (+13 over D2025's 20,855), 45,533 of 59,887 lines (+14).
+
+## D2031 — One X for an {X} in the mana cost and an additional cost paid in X
+
+Found by sweep 171101 (cf82438): seed 171124 threw "you have too few cards in your graveyard to
+exile 10 for Skeletal Scrying". Skeletal Scrying is "{X}{B}, As an additional cost to cast this
+spell, exile X cards from your graveyard". The X offered (`xMax`) was the mana's alone whenever the
+mana cost has an {X}, and the additional cost's own bound (D1734's graveyard count, and D579's life,
+D1740's sacrifices, D1741's discards, which are worked out the same way) was used only for a spell
+without one. The bot took the most offered and the cast refused it. One X pays both, so it is now at
+most the smaller of the two bounds.
+
+**Tests.** 3 engine tests (an {X}{B} instant with the graveyard cost and "You draw X cards and you
+lose X life"):
+- It reads whole.
+- Six Swamps and two cards in the graveyard: X up to two. Two Swamps and four cards: X up to one.
+- The most offered is castable: two cards exiled, two drawn, two life lost.
+
+And seed 171124 replayed with the fix: the game finishes (72 turns).
+
+**Faults injected by hand,** caught and restored: the mana's bound alone (2 tests).
+
+## D2032 — "Roll a d10. … X …, where X is the result"
+
+D1684 read a die roll followed by a sentence sized "equal to the result" ("create a number of
+Treasure tokens equal to the result"), with X set to the roll. The other printed form, "…, where X
+is the result" (Underdark Rift's "Roll a d10. Put target artifact, creature, or planeswalker into
+its owner's library just beneath the top X cards of that library, where X is the result"; Growth
+Spurt, Painiac, Time Out, Numbing Jellyfish), never reached that reader: D1055's announced-X branch
+takes every group that prints "where X is" first, and "the result" is not a count it knows. That
+branch now leaves "where X is the result" to the die, which drops the words and runs the sentence
+with X as the roll.
+
+**Tests.** 3 engine tests (a sorcery that gains X life, one that puts target creature beneath the
+top X cards):
+- Both read whole.
+- The life gained is the roll (as recorded in `dieRolls`).
+- The Bears goes beneath as many cards as the roll.
+
+**Faults injected by hand,** caught and restored: the announced-X branch taking it again (3 tests),
+"where X is the result" left on the sentence (3 tests).
+
+Compared before and after, D2031 and D2032 together, on the 1,412 cards that print a roll, "the
+result", "where X is" or "exile X cards from your graveyard": 5 gained (Growth Spurt, Numbing
+Jellyfish, Painiac, Time Out, Underdark Rift), none lost.
+
+## D2033 — Delver of Secrets
+
+"At the beginning of your upkeep, look at the top card of your library. You may reveal that card. If
+an instant or sorcery card is revealed this way, transform Delver of Secrets." Revealing is how the
+card is shown to be of the kind, and the transform follows only from a reveal, so `clausesOf` reads it
+as D1036's "look at the top card of your library. If it's an instant or sorcery card, you may
+transform ~". That reader (D1997's effect that is not a move) took no question; it now takes one "you
+may", asked only when the top card is of the kind (`askOnlyIf`), so a player is not asked about a
+land, and the transform happens only on a yes. Nothing is shown to the table when the answer is no or
+the card does not qualify.
+
+**Tests.** 3 engine tests (a transform card with the line, a 3/2 flier on the back; an instant and
+Islands in the library):
+- The front face reads whole.
+- An instant on top: asked, and on a yes it transforms into the 3/2.
+- Declined, it stays; a land on top: not asked, and it stays.
+
+**Faults injected by hand,** caught and restored: asked whatever the card (2 tests), the rewrite off
+(3 tests). Masked: the effect's own check of the top card, since with a land on top the question is
+skipped and a skipped "may" declines; the check stays for the readings without a question.
+
+Compared before and after on the 91 cards that print "look at / reveal the top card of your library.
+If it's …" or "You may reveal": Delver of Secrets gained, none lost.
+
+## D2034 — "Twice X"
+
+Pest Infestation's "Create twice X 1/1 black and green Pest creature tokens", Purphoros's
+Intervention's "deals twice X damage to target creature or planeswalker", Heliod's Intervention's
+"Target player gains twice X life", Procrastinate's "Put twice X stun counters on it", Drown in
+Dreams' "Target player mills twice X cards", Confront the Past's "Remove twice X loyalty counters". A clause whose only X is "twice X" is read with X and run with
+X doubled (`readEffectCore`). Refused when the clause asks a question, which the engine plans off the
+stack object's own X and this does not double. "Each opponent loses X life and you gain twice X
+life" is two clauses, each with one kind of X, so it reads and runs as printed.
+
+**Tests.** 3 engine tests (sorceries costing {X}{B}):
+- Both read whole.
+- X of 2: four Pest tokens. X of 3: six life.
+- "Each opponent loses X life and you gain twice X life" reads; X of 2: 2 lost and 4 gained.
+
+**Faults injected by hand,** caught and restored: X not doubled (2 tests). Masked: the guard that
+"twice X" be the clause's only X, since every printed clause with both is two clauses by the time it
+is read; it stays for a clause that would join them.
+
+Compared before and after, D2032 and D2034 together, on the 2,158 cards that print an X: 12 gained
+(Confront the Past, Drown in Dreams, Growth Spurt, Heliod's Intervention, Khaaaaaaaaaaaannn!,
+Numbing Jellyfish, Painiac, Pest Infestation, Procrastinate, Purphoros's Intervention, Time Out,
+Underdark Rift), none lost.
+
+Coverage: 20,877 of 31,906 cards (+9 over D2030's 20,868), 45,551 of 59,887 lines (+18).
