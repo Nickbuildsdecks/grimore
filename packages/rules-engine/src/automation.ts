@@ -1594,6 +1594,10 @@ function boardSubjectMatches(
   // D1915: a tap for mana, and a nonbasic one.
   if (want.forMana === true && event.tappedForMana !== true) return false;
   if (want.nonbasic === true && (event.subjectSupertypes ?? []).some((s) => s.toLowerCase() === 'basic')) return false;
+  // D2007: returned to a hand, and to its owner's who watches, and not a land.
+  if (want.toHand === true && event.wentToHand !== true) return false;
+  if (want.ownedBy === 'you' && event.subjectOwner !== sourceSeat) return false;
+  if (want.nonland === true && types.includes('land')) return false;
   if (want.of === undefined) return true;
   if (event.subjectSeat === undefined) return false;
   return want.of === 'you' ? event.subjectSeat === sourceSeat : event.subjectSeat !== sourceSeat;
@@ -2076,6 +2080,12 @@ function triggerMatches(
       if (want.into === 'opponents' && (card.subjectSeat === undefined || card.subjectSeat === sourceSeat)) return false;
       if (want.what !== undefined && !(card.subjectTypes ?? []).includes(want.what)) return false;
       if (want.ofSubtype !== undefined && !(card.subjectSubtypes ?? []).includes(want.ofSubtype.toLowerCase())) return false;
+      // A colour (D2006): the card's printed colours, as it is in the graveyard.
+      if (want.ofColour !== undefined) {
+        const subject = (event as { subject?: string }).subject;
+        const def = subject === undefined ? undefined : state?.cardDefs[state.instances[subject]?.defKey ?? ''];
+        if (def === undefined || !def.colors.includes(want.ofColour)) return false;
+      }
       const who = want.who ?? 'another';
       if (who === 'self') return isSubject;
       if (who === 'another') return !isSubject;
@@ -2255,6 +2265,13 @@ function triggerMatches(
       if (want.kind === 'attacks' && want.ofSubtypes !== undefined && !want.ofSubtypes.some((sub) => (
         (e.subjectSubtypes ?? []).some((printed) => printed.toLowerCase() === sub.toLowerCase())
       ))) return false;
+      // And the blocked or unblocked attacker's tribe (D2010), asked of the creature as it is now.
+      if ((want.kind === 'becomes-blocked' || want.kind === 'attacks-unblocked') && want.ofSubtypes !== undefined) {
+        const attacker = state?.instances[(event as { subject?: string }).subject ?? ''];
+        if (state === undefined || attacker === undefined) return false;
+        const subtypes = characteristicsOf(state, attacker).typeLine.subtypes.map((sub) => sub.toLowerCase());
+        if (!want.ofSubtypes.some((sub) => subtypes.includes(sub.toLowerCase()))) return false;
+      }
       // And its opposite (D1518): "a non-Human creature you control attacks" (Winota).
       if (want.kind === 'attacks' && want.notSubtypes !== undefined && want.notSubtypes.some((sub) => (
         (e.subjectSubtypes ?? []).some((printed) => printed.toLowerCase() === sub.toLowerCase())
@@ -2358,6 +2375,9 @@ function triggerMatches(
         if (want.toughnessAtMost !== undefined
           && !(e.subjectToughness !== undefined
             && e.subjectToughness <= want.toughnessAtMost)) return false;
+        // "With power equal to its toughness" (D2008).
+        if (want.powerEqualsToughness === true
+          && !(e.subjectPower !== undefined && e.subjectPower === e.subjectToughness)) return false;
         // "With a counter on it" (D1008) is any counter at all.
         if (want.withCounter !== undefined && (want.withCounter === 'any'
           ? !Object.values(e.subjectCounters ?? {}).some((count) => count > 0)
@@ -3650,7 +3670,14 @@ function raise(
   */
   const watchedByBoard = subject !== undefined
     && (event.kind === 'becomes-tapped' || event.kind === 'becomes-untapped' || event.kind === 'leaves' || event.kind === 'turned-face-up' || event.kind === 'damaged')
-    && boardWatched(next, event.kind);
+    && (boardWatched(next, event.kind)
+      /*
+        And the leaving permanent's own board trigger (D2007): "Whenever ~ or another creature is
+        returned to your hand" watches the board, but ~ is no longer on it as its own leave is
+        raised, so `boardWatched` cannot find it there.
+      */
+      || (event.kind === 'leaves' && (scriptForCard(next.cardDefs[(next.instances[subject] ?? next.vanished[subject])?.defKey ?? ''])?.triggers ?? [])
+        .some((t) => t.on.kind === 'leaves' && t.on.who === 'any')));
   if (watchedByBoard && (event.kind === 'becomes-tapped' || event.kind === 'becomes-untapped' || event.kind === 'leaves' || event.kind === 'turned-face-up' || event.kind === 'damaged')) {
     const inst = next.vanished[subject as string] ?? next.instances[subject as string];
     if (inst !== undefined) {
@@ -5941,7 +5968,14 @@ function settle(state: GameState, before: GameState): GameState {
     });
     if (diedCreatures.length > 0) next = raise(next, { kind: 'creatures-died', died: diedCreatures }, undefined);
     // Whether it died (D1121), for "leaves the battlefield without dying".
-    for (const id of gone) next = raise(next, { kind: 'leaves', died: dead.includes(id) }, next.instances[id]?.zoneSeat, id);
+    // And where it went and whose it is (D2007), for "is returned to your hand".
+    for (const id of gone) {
+      const now = next.instances[id];
+      next = raise(next, {
+        kind: 'leaves', died: dead.includes(id),
+        wentToHand: now?.zone === 'hand', ...(now === undefined ? {} : { subjectOwner: now.owner }),
+      }, now?.zoneSeat, id);
+    }
     /*
       And the card arriving in a graveyard, which is a different event from the death that often
       caused it and is raised after it.

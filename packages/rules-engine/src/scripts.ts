@@ -22099,6 +22099,8 @@ function boardFilter(printed: string): Partial<BoardEvent> | null {
       ? (least ? { powerAtLeast: value } : { powerAtMost: value })
       : (least ? { toughnessAtLeast: value } : { toughnessAtMost: value });
   }
+  // And the two compared (D2008): "with power equal to its toughness" (Symmetry Matrix).
+  if (/^with power equal to its toughness$/i.test(text)) return { powerEqualsToughness: true };
   // And a named counter (D1464): Toxrill's "with a slime counter on it". A question, so any kind.
   const counter = /^with an? (\+1\/\+1|-1\/-1|[a-z]+) counter on it$/i.exec(text);
   if (counter !== null) return { withCounter: counter[1]!.toLowerCase() };
@@ -23245,6 +23247,31 @@ const TRIGGER_SHAPES: readonly ({
       }];
     },
   },
+  /*
+    Returned to a hand (D2007), the board's leave (D1121) to one zone: "Whenever a permanent is
+    returned to your hand" (Azorius Aethermage), "Whenever ~ or another creature is returned to your
+    hand from the battlefield" (Stormfront Riders), "Whenever another nonland permanent you control
+    is returned to its owner's hand" (Justice). "Your hand" is the owner's; "you control" is who
+    controlled it as it left.
+  */
+  {
+    prologue: (self) => new RegExp(
+      `^Whenever (?<who>an?|another|${self} or another) (?<non>nonland )?(?<what>permanent|creature)(?<of> you control)?`
+      + ` is returned to (?<whose>your|its owner's) hand(?: from the battlefield)?, (?<clause>.+)$`, 'i',
+    ),
+    from: (matched) => {
+      const g = matched.groups ?? {};
+      return [{
+        kind: 'leaves' as const,
+        who: /^another$/i.test(g.who!) ? 'another' as const : 'any' as const,
+        toHand: true as const,
+        ...(g.what!.toLowerCase() === 'creature' ? { what: 'creature' as const } : {}),
+        ...(g.non === undefined ? {} : { nonland: true as const }),
+        ...(g.of === undefined ? {} : { of: 'you' as const }),
+        ...(/^your$/i.test(g.whose!) ? { ownedBy: 'you' as const } : {}),
+      }];
+    },
+  },
   // The board's taps and leaves (D1121): see `boardSubjectTrigger`.
   {
     prologue: () => new RegExp(
@@ -23392,9 +23419,22 @@ const TRIGGER_SHAPES: readonly ({
     Slogurk; "a Desert card" (Yuma); "another card" (Measure of Wickedness).
   */
   {
-    prologue: () => /^Whenever (?<who>an?|another) (?<what>land|creature|artifact|enchantment|instant|sorcery|[A-Z][A-Za-z'-]*)? ?card is put into (?<whose>your|a|an opponent's) graveyard from anywhere, (?<clause>.+)$/i,
+    /*
+      And a colour (D2006): "Whenever a black card is put into an opponent's graveyard from
+      anywhere" (Compost). And one card at a time from a library: "Whenever a land card is put into
+      your graveyard from your library" (Pedantic Learning), the per-card cousin of D1508's
+      batch, which the event's `from: 'library'` (D1786) already tells apart.
+    */
+    prologue: () => /^Whenever (?<who>an?|another) (?:(?<colour>white|blue|black|red|green) )?(?<what>land|creature|artifact|enchantment|instant|sorcery|[A-Z][A-Za-z'-]*)? ?card is put into (?<whose>your|a|an opponent's) graveyard from (?<origin>anywhere|your library), (?<clause>.+)$/i,
     from: (matched) => {
       const g = matched.groups ?? {};
+      const colours: Readonly<Record<string, string>> = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
+      const extra = {
+        ...(g.colour === undefined ? {} : { ofColour: colours[g.colour.toLowerCase()]! }),
+        ...(/library/i.test(g.origin!) ? { from: 'library' as const } : {}),
+      };
+      // "From your library" is the library of the graveyard's owner, so only into "your" graveyard.
+      if (extra.from === 'library' && !/your/i.test(g.whose!)) return null;
       const word = g.what;
       const types = ['land', 'creature', 'artifact', 'enchantment', 'instant', 'sorcery'] as const;
       const what = word === undefined ? undefined : types.find((t) => t === word.toLowerCase());
@@ -23407,6 +23447,7 @@ const TRIGGER_SHAPES: readonly ({
         ...(/your/i.test(g.whose!) ? { into: 'yours' as const } : {}),
         // "An opponent's graveyard" (D1122): The Haunt of Hightower, Bloodchief Ascension.
         ...(/opponent/i.test(g.whose!) ? { into: 'opponents' as const } : {}),
+        ...extra,
       }];
     },
   },
@@ -25448,6 +25489,22 @@ const TRIGGER_SHAPES: readonly ({
   {
     prologue: () => /^Whenever a creature you control becomes blocked, (.+)$/i,
     on: [{ kind: 'becomes-blocked', who: 'any', of: 'you' }],
+  },
+  /*
+    And a tribe (D2010): "Whenever a Rat you control becomes blocked, it gets +2/+0 until end of
+    turn" (Tattered Ratter), "Whenever a Rogue you control attacks and isn't blocked, it gets +2/+1
+    until end of turn" (Stinkdrinker Bandit), and that one with "a creature you control".
+  */
+  {
+    prologue: () => /^Whenever an? (?<tribe>creature|[A-Z][a-z]+) you control (?<event>becomes blocked|attacks and isn't blocked), (?<clause>.+)$/,
+    from: (matched) => {
+      const g = matched.groups!;
+      const tribe = g.tribe!;
+      if (tribe !== 'creature' && !isCreatureType(tribe)) return null;
+      if (tribe === 'creature' && g.event === 'becomes blocked') return null;
+      const kind = g.event === 'becomes blocked' ? 'becomes-blocked' as const : 'attacks-unblocked' as const;
+      return [{ kind, who: 'any' as const, of: 'you' as const, ...(tribe === 'creature' ? {} : { ofSubtypes: [tribe] }) }];
+    },
   },
   // Chasm Skulker, and Fate Unraveler for the opponent's half. `by` defaults to `you`, which
   // `automation.ts` states outright — "a card that says nothing watches its own controller" — so the
@@ -39544,6 +39601,13 @@ function clausesOf(line: string): readonly string[] {
     .replace(/(\breveal cards from the top of your library until you reveal [^.;]+ card)\.\s+(Put that card [^.;]+)/gi,
       (_m, until: string, put: string) => `${until}\u0009${put.replace(/,\s+then\s+/gi, '\u0006')}`)
     .replace(/(^|\.\s+)(you may [^.;]+)\.\s+(If you do, [^.]+)/gi, (_m, lead: string, may: string, then: string) => `${lead}${may}\u0009${then}`)
+    /*
+      "Tap all creatures your opponents control, then put a stun counter on each of those creatures"
+      (D2009, Monstrosity of the Lake): "those creatures" are the ones just tapped, which is every
+      creature of that scope, so the second clause names the scope again.
+    */
+    .replace(/\btap all creatures (your opponents control|you don't control), then put an? (stun|-1\/-1|\+1\/\+1) counter on each of those creatures\b/gi,
+      (_m, scope: string, kind: string) => `tap all creatures ${scope}, then put a ${kind} counter on each creature ${scope}`)
     // And the discard that is not a "may" (D2005): "Discard a card. If you do, draw a card." See `discardThenEffect`.
     .replace(/(^|\.\s+)(discard a card)\.\s+(If you do, [^.]+)/gi, (_m, lead: string, discard: string, then: string) => `${lead}${discard}\u0009${then}`)
     // Final Fortune (D1493): the extra turn and the loss that ends it are one clause.

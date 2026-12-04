@@ -7871,8 +7871,7 @@ describe('the board trigger, read off the prologue', () => {
       until D1893 let the subject span the "or". They read now, as the any-of `ofSubtypes` always
       would have; scripts.test.ts (D1893) plays the trigger.
     */
-    ['Whenever a creature you control with power equal to its toughness enters',
-      'a comparison between two of its own characteristics, which no field asks'],
+    // "With power equal to its toughness" reads since D2008 (`powerEqualsToughness`).
     ['Whenever a creature you control with power or toughness 1 or less dies',
       'an or across two bounds; `powerAtMost` and `toughnessAtMost` are an and'],
     // "with a counter on it" (any counter) reads since D1008: `withCounter: 'any'`.

@@ -277,6 +277,17 @@ export interface BoardSubjectFilter {
    */
   readonly forMana?: true;
   readonly nonbasic?: true;
+  /**
+   * "Whenever a permanent is returned to **your hand**" (D2007): a leave whose card went to a hand
+   * (`toHand`), owned by the watcher's controller (`ownedBy`), and "another **nonland** permanent
+   * you control" (`nonland`). Azorius Aethermage, Justice, Stormfront Riders.
+   */
+  readonly toHand?: true;
+  readonly ownedBy?: 'you';
+  readonly nonland?: true;
+  /** Set by the engine on a leave (D2007): whether the card went to a hand, and its owner. */
+  readonly wentToHand?: boolean;
+  readonly subjectOwner?: SeatIndex;
   // What `raise` writes on the event when the board watches it (D1121), never on a trigger.
   readonly subjectSeat?: SeatIndex;
   readonly subjectTypes?: readonly string[];
@@ -399,6 +410,8 @@ export type TriggerEvent =
       readonly powerAtMost?: number;
       readonly toughnessAtLeast?: number;
       readonly toughnessAtMost?: number;
+      /** "With power equal to its toughness" (D2008, Symmetry Matrix): the two numbers the event carries. */
+      readonly powerEqualsToughness?: true;
       /** One counter the permanent has to have at least one of, by name: `'+1/+1'`. */
       readonly withCounter?: string;
       /** One keyword it has to have — "a creature you control **with flying** enters". */
@@ -543,6 +556,8 @@ export type TriggerEvent =
       readonly powerAtMost?: number;
       readonly toughnessAtLeast?: number;
       readonly toughnessAtMost?: number;
+      /** "With power equal to its toughness" (D2008, Symmetry Matrix): the two numbers the event carries. */
+      readonly powerEqualsToughness?: true;
       /** One counter the permanent has to have at least one of, by name: `'+1/+1'`. */
       readonly withCounter?: string;
       /** One keyword it has to have — "a creature you control **with flying** enters". */
@@ -815,6 +830,8 @@ export type TriggerEvent =
       readonly powerAtMost?: number;
       readonly toughnessAtLeast?: number;
       readonly toughnessAtMost?: number;
+      /** "With power equal to its toughness" (D2008, Symmetry Matrix): the two numbers the event carries. */
+      readonly powerEqualsToughness?: true;
       /** A counter by name, or \`any\` for "with a counter on it". */
       readonly withCounter?: string;
       /** Set by the engine (D996, D1008): the attacker's live keywords, power, toughness and counters. */
@@ -875,6 +892,8 @@ export type TriggerEvent =
       // `attached` (D1125): "whenever equipped creature blocks or becomes blocked".
       readonly who?: 'self' | 'another' | 'any' | 'attached';
       readonly of?: 'you' | 'opponent' | 'any';
+      /** "Whenever a Rat you control becomes blocked" (D2010): the creature's subtypes, live. */
+      readonly ofSubtypes?: readonly string[];
       /** Set by the engine: the seat that controls the attacking creature. */
       readonly subjectSeat?: SeatIndex;
       /** Set by the engine: which creature became blocked. See `subject`. */
@@ -946,6 +965,8 @@ export type TriggerEvent =
       readonly kind: 'attacks-unblocked';
       readonly who?: 'self' | 'another' | 'any';
       readonly of?: 'you' | 'opponent' | 'any';
+      /** "Whenever a Rogue you control attacks and isn't blocked" (D2010): its subtypes, live. */
+      readonly ofSubtypes?: readonly string[];
       /** Set by the engine: the seat that controls the attacking creature. */
       readonly subjectSeat?: SeatIndex;
       /** Set by the engine: what the attack was declared against. */
@@ -1251,6 +1272,8 @@ export type TriggerEvent =
       readonly powerAtMost?: number;
       readonly toughnessAtLeast?: number;
       readonly toughnessAtMost?: number;
+      /** "With power equal to its toughness" (D2008, Symmetry Matrix): the two numbers the event carries. */
+      readonly powerEqualsToughness?: true;
       /** Set by the engine when it raises the event: the creature's live facts, for the filters. */
       readonly subjectIsToken?: boolean;
       readonly subjectLegendary?: boolean;
@@ -2157,6 +2180,8 @@ export type TriggerEvent =
        */
       readonly what?: 'land' | 'creature' | 'artifact' | 'enchantment' | 'instant' | 'sorcery';
       readonly ofSubtype?: string;
+      /** "A black card" (D2006, Compost): the card's colour, as a letter, from its printed colours. */
+      readonly ofColour?: string;
       // "an opponent's graveyard" (D1122): The Haunt of Hightower, Bloodchief Ascension.
       readonly into?: 'yours' | 'opponents';
       /**
