@@ -68811,3 +68811,36 @@ Novijen Sages; O'aka, Traveling Merchant; Power Conduit; Soul Diviner; Xavier Sa
 none lost. Tayam, Ensign Harry Kim and Iron Spider read the cost and still have another line unread.
 
 Coverage: 20,459 of 31,902 cards (+10 over D1929's 20,449), 44,909 of 59,874 lines (+15).
+
+## D1931 — "Tap two untapped red creatures / tokens / an untapped snow land you control" as a cost
+
+D610 and D645 read "Tap an untapped creature / artifact / Ally / Gate you control" as a cost, with
+the engine choosing which permanents to tap (`tapCostPlan`, cheapest first). Narrower kinds refused.
+Now:
+- **A colour**: "two untapped red creatures" (Crackleburr), "three untapped white creatures"
+  (Hand of Justice), "an untapped blue creature" (Grand Architect, Coral Reef).
+- **Tokens and nontokens**: "two untapped tokens" (Baylen, the Haymaker; Tangle Tumbler), "an
+  untapped nontoken artifact" (Meria, Scholar of Antiquity).
+- **Artifact creatures**: "three untapped artifact creatures" (Collation Trimatrix).
+- **Lands and snow lands**: "an untapped snow land" (Karplusan Giant), read off the supertype.
+- **Any permanent**: "{T}, Tap an untapped permanent you control: Add one mana of any color" (Gene
+  Pollinator).
+Not read: "Tap X untapped artifacts / creatures / tokens" (Belisarius Cawl, Glacian, Hazel of the
+Rootbloom), where X is announced with the activation.
+
+**Tests.** 5 engine tests:
+- All six forms read whole.
+- "Two untapped red creatures": a green one does not pay; two red ones are tapped and the damage is
+  dealt.
+- "An untapped snow land": a Forest does not pay; the snow land is tapped.
+- "Two untapped tokens" pays only with tokens; "a nontoken artifact" does not pay with a token.
+- "An untapped artifact creature": a plain creature does not pay; the Golem is tapped.
+
+**Faults injected by hand,** caught and restored (one test each): the colour, token, nontoken,
+artifact-creature and snow checks removed in turn.
+
+Compared before and after on the 180 cards that print "Tap <N> untapped": 9 gained (Baylen, the
+Haymaker; Collation Trimatrix; Coral Reef; Gene Pollinator; Grand Architect; Hand of Justice;
+Karplusan Giant; Meria, Scholar of Antiquity; Tangle Tumbler), none lost.
+
+Coverage: 20,468 of 31,902 cards (+9 over D1930's 20,459), 44,922 of 59,874 lines (+13).
