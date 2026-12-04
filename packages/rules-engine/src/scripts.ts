@@ -30011,7 +30011,14 @@ function triggerFromLineAsPrinted(line: string, name: string): Partial<CardScrip
     const asRead = atYourOpponent
       ? controllerRead.split(/("[^"]*")/).map((part) => (part.startsWith('"') ? part : part.replace(/\bthat player\b/gi, 'defending player'))).join('')
       : controllerRead;
-    const read = reader(asRead) ?? optionalEffect(asRead, reader, true, name) ?? punisherEffect(asRead, reader, on, name);
+    // A trigger's effect may make a turn-long trigger (D2035): this caller adds what it carries.
+    readingTriggerEffect += 1;
+    let read: ReadEffect | null;
+    try {
+      read = reader(asRead) ?? optionalEffect(asRead, reader, true, name) ?? punisherEffect(asRead, reader, on, name);
+    } finally {
+      readingTriggerEffect -= 1;
+    }
     if (read === null) return null;
     /*
       A trigger that divides a quantity is emitted (D1378). It was refused here from D533 until
@@ -35736,6 +35743,19 @@ function anotherPlayersSearch(
 let xAnnounced = 0;
 
 /**
+ * Above zero while a triggered ability's effect is read (D2035), whose caller carries the triggers a
+ * reading makes onto the card. A turn-long trigger ("Whenever a creature dies this turn, …") is read
+ * only then: an activated ability or a spell would read it and drop the trigger.
+ */
+let readingTriggerEffect = 0;
+
+/** A read whose caller carries turn-long triggers onto the card (D2036): a spell's main resolution. */
+function withTurnTriggers<T>(read: () => T): T {
+  readingTriggerEffect += 1;
+  try { return read(); } finally { readingTriggerEffect -= 1; }
+}
+
+/**
  * Whether the line being read has an X that something pays (D1055): the card's mana cost for a spell
  * and for a permanent's triggers (the cast X, `castX`), the ability's own cost for an activated
  * ability. Without one, "{T}: Prevent the next X damage …" has no X to read, and `xAsPaid` reads
@@ -36186,6 +36206,32 @@ function readEffect(
 function readEffectCore(
   clause: string, name: string, where: SubjectZone | null,
 ): ReadEffect | null {
+  /*
+    "Whenever a creature dies this turn, each creature other than Massacre Girl gets -1/-1 until end
+    of turn" (D2035, CR 603.7): a trigger the resolution makes for the rest of the turn. The sentence
+    without "this turn" is read as a printed trigger would be, kept on the card for the caller to add
+    (`reflexive`'s carrying, with `thisTurnKey`), and the effect records it in `turnWatches` for this
+    turn. Only where the caller carries the trigger (`readingTriggerEffect`): a triggered ability's
+    effect, and since D2036 a spell's resolution; an activated ability's script does not carry it.
+  */
+  const turnLong = readingTriggerEffect > 0 ? /^whenever (.+?) this turn, (.+)$/i.exec(clause.trim().replace(/\.$/, '')) : null;
+  if (turnLong !== null) {
+    const line = `Whenever ${turnLong[1]!}, ${turnLong[2]!}.`;
+    const read = triggerFromLine(line, name);
+    const only = read?.triggers?.length === 1 ? read.triggers[0]! : undefined;
+    if (only === undefined || Object.keys(read!).some((key) => key !== 'triggers') || only.thisTurnKey !== undefined) return null;
+    const key = `turn:${line}`;
+    return {
+      effect: (c) => ({
+        ...c.state,
+        turnWatches: [...(c.state.turnWatches ?? []).filter((w) => w.turn === c.state.turn), { source: c.source, key, turn: c.state.turn }],
+      }),
+      reflexive: [{ ...only, thisTurnKey: key }],
+    };
+  }
+  // "Each creature other than ~" (D2035) is "each other creature": Massacre Girl's second sentence.
+  const otherThanSelf = new RegExp(`\\beach creature other than (?:${selfRef(name)})\\b`, 'i');
+  if (otherThanSelf.test(clause)) return readEffectCore(clause.replace(otherThanSelf, 'each other creature'), name, where);
   /*
     "Twice X" (D2034): Pest Infestation's "Create twice X 1/1 … Pest creature tokens", "deals twice X
     damage to target creature", "you gain twice X life". The clause is read with X, and run with X
@@ -45518,6 +45564,8 @@ function composeEffectsAsPrinted(
     ...(specsOut === undefined ? {} : { targets: specsOut }),
     ...(decisions.length === 0 ? {} : { decisions }),
     ...(Object.keys(flags).length === 0 ? {} : { spellFlags: flags }),
+    // The triggers the parts carry for the card (D2035): each part's, kept rather than dropped.
+    ...(parts.some((part) => (part.reflexive ?? []).length > 0) ? { reflexive: parts.flatMap((part) => part.reflexive ?? []) } : {}),
     /*
       An ability that animates its own permanent is still one with another clause beside it
       (D1109): Chimeric Idol's "Tap all lands you control. ~ becomes a 3/3 Turtle artifact creature
@@ -55226,7 +55274,7 @@ export function spellScriptFor(lines: readonly string[], name: string): SpellRea
     : null);
   const readMain = granting !== null ? granting : upgradedRead !== null ? upgradedRead : readNow.length === 0 && laterTrigger !== null
     ? { effect: (c: EffectContext) => c.state } as ReadEffect
-    : withSacrificeInCost(paidBySacrifice, () => withSpellResolution(() => readResolution(readNow, name)));
+    : withTurnTriggers(() => withSacrificeInCost(paidBySacrifice, () => withSpellResolution(() => readResolution(readNow, name))));
   const read = readMain === null || laters.length === 0
     || laters.some((l) => l.aboutTarget && (readMain.targets ?? []).length === 0)
     ? (laters.length === 0 ? readMain : null)
@@ -55247,6 +55295,12 @@ export function spellScriptFor(lines: readonly string[], name: string): SpellRea
     return { script, compiled, unread: [...declared, ...resolution] };
   }
 
+  /*
+    The turn-long triggers the resolution makes (D2036): on the spell's own card, watched from its
+    graveyard for the rest of the turn. Glimpse-style "Whenever … this turn, …" on a sorcery.
+  */
+  const turnLong = (read.reflexive ?? []).filter((trigger) => trigger.thisTurnKey !== undefined);
+  if (turnLong.length > 0) built['triggers'] = [...((built['triggers'] ?? []) as readonly TriggerDef[]), ...turnLong];
   Object.assign(built, read.spellFlags ?? {});
   // The grant's table (D1062), which only `quotedGrantUntilEndOfTurn` sets on this path.
   if (read === granting) Object.assign(built, read.cardFields ?? {});

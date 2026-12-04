@@ -119407,3 +119407,80 @@ describe('"twice X" on a spell with {X} (D2034)', () => {
     expect([life(t, 0), life(t, 1)]).toEqual([life(s, 0) + 4, life(s, 1) - 2]);
   });
 });
+
+describe('Massacre Girl: "Whenever a creature dies this turn, …" made by a trigger, for the rest of the turn (D2035)', () => {
+  const R = (name: string, text: string, p: string, t: string, extra: Record<string, unknown> = {}) => ({ name, type_line: 'Creature — Horror', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', power: p, toughness: t, oracle_text: text, ...extra });
+  const GIRL = R('Test Girl', 'When Test Girl enters, each other creature gets -1/-1 until end of turn. Whenever a creature dies this turn, each creature other than Test Girl gets -1/-1 until end of turn.', '4', '4', { type_line: 'Legendary Creature — Human Assassin' });
+  const MITE = R('Test Mite', '', '1', '1');
+  const GIANT = R('Test Giant', '', '4', '4');
+  const WALL = R('Test Bulwark', 'Defender', '0', '5');
+  const ROWS = [GIRL, MITE, GIANT, WALL];
+  const deck = customDeck({ id: 'd2035', name: 'Massacre', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Grizzly Bears', count: 6 }, { name: 'Swamp', count: 46 }], data: ROWS as never[] });
+  const toughness = (s: GameState, id: string): number => characteristicsOf(s, s.instances[id]!).toughness;
+  const cast = (): { s: GameState; giant: string; wall: string; girl: string } => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd2035', 1: 'd2035' }, deckSpecs: { d2035: deck.deck }, hands: { 0: ['Test Girl'] },
+      battlefield: { 1: ['Test Mite', 'Grizzly Bears', 'Test Giant', 'Test Bulwark'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Girl') } as Action)), 40);
+    return { s, giant: find(s, 1, 'battlefield', 'Test Giant'), wall: find(s, 1, 'battlefield', 'Test Bulwark'), girl: find(s, 0, 'battlefield', 'Test Girl') };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(GIRL as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the 1/1 dies to the first -1/-1, which takes the 2/2 with it; the 4/4 and the 0/5 are left at 1 and 2; Massacre Girl is untouched', () => {
+    const { s, giant, wall, girl } = cast();
+    expect(namesIn(s, 1, 'graveyard').sort()).toEqual(['Grizzly Bears', 'Test Mite']);
+    expect([toughness(s, giant), toughness(s, wall), toughness(s, girl)]).toEqual([1, 2, 4]);
+  });
+
+  it('an activated ability that would make one stays unread: its script cannot carry the trigger', () => {
+    const ALTAR = { name: 'Test Altar', type_line: 'Artifact', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal',
+      oracle_text: '{T}: Whenever a creature dies this turn, you gain 1 life.' };
+    const read = compileCard(ALTAR as never);
+    expect(read.ok && read.unread.length).toBe(1);
+  });
+
+  it('next turn the watch is over: a death shrinks nothing', () => {
+    const { s: made, giant, wall } = cast();
+    let s = nextTurn(made);
+    expect(toughness(s, wall)).toBe(5);
+    s = drain(apply(destroy(s, giant), { type: 'auto:pass', by: s.priority ?? 0 } as Action), 30);
+    expect(s.instances[giant]!.zone).toBe('graveyard');
+    expect(toughness(s, wall)).toBe(5);
+  });
+});
+
+describe('A sorcery that makes "Whenever a creature dies this turn, you gain 1 life" (D2036)', () => {
+  const RITE = { name: 'Test Rite', type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal',
+    oracle_text: 'Creatures your opponents control get -1/-1 until end of turn. Whenever a creature dies this turn, you gain 1 life.' };
+  const MITE = { name: 'Test Mite', type_line: 'Creature — Insect', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', power: '1', toughness: '1', oracle_text: '' };
+  const deck = customDeck({ id: 'd2036', name: 'Rite', entries: [{ name: 'Test Rite', count: 3 }, { name: 'Test Mite', count: 3 }, { name: 'Grizzly Bears', count: 6 }, { name: 'Swamp', count: 48 }], data: [RITE, MITE] as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(RITE as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the 1/1 dies: 1 life; the 2/2 destroyed later that turn: 1 more; next turn: none', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd2036', 1: 'd2036' }, deckSpecs: { d2036: deck.deck }, hands: { 0: ['Test Rite'] },
+      battlefield: { 1: ['Test Mite', 'Grizzly Bears', 'Grizzly Bears'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const start = life(s, 0);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Rite') } as Action)), 30);
+    expect(namesIn(s, 1, 'graveyard')).toEqual(['Test Mite']);
+    expect(life(s, 0)).toBe(start + 1);
+    const [bears, other] = ids(s, 1, 'battlefield').filter((id) => nameOf(s, id) === 'Grizzly Bears');
+    s = drain(apply(destroy(s, bears!), { type: 'auto:pass', by: s.priority ?? 0 } as Action), 30);
+    expect(life(s, 0)).toBe(start + 2);
+    s = nextTurn(s);
+    const before = life(s, 0);
+    s = drain(apply(destroy(s, other!), { type: 'auto:pass', by: s.priority ?? 0 } as Action), 30);
+    expect(s.instances[other!]!.zone).toBe('graveyard');
+    expect(life(s, 0)).toBe(before);
+  });
+});

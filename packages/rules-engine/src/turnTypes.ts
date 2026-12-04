@@ -1228,6 +1228,11 @@ export interface AutomationState {
    */
   readonly copied: readonly CopiedSpell[];
   /**
+   * The turn-long triggers resolutions have made (D2035): each the trigger on `source`'s card whose
+   * `thisTurnKey` is `key`, watched for the rest of the turn it was made in. See `TriggerDef.thisTurnKey`.
+   */
+  readonly turnWatches?: readonly { readonly source: string; readonly key: string; readonly turn: number }[];
+  /**
    * Reflexive triggers waiting to go on the stack (D948, CR 603.12): queued by an effect whose
    * "When you do" has just been done, fired by `settle` with the trigger whose `on.key` matches.
    * Optional so a game saved before D948 still loads.

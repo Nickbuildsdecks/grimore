@@ -683,3 +683,5 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D2032 (this session): "Roll a dN. …, where X is the result" (the announced-X branch leaves it to `dieResultGroup`). Files: rules-engine scripts.ts, scripts.test.ts.
 - D2033 (this session): Delver of Secrets; D1036's top-card "if it's <kind>" takes one "you may", asked only for that kind. Files: rules-engine scripts.ts, scripts.test.ts.
 - D2034 (this session): "twice X" in a clause, run with X doubled (`readEffectCore`). Files: rules-engine scripts.ts, scripts.test.ts.
+- D2035 (this session): turn-long triggers made by a resolution ("Whenever a creature dies this turn, …"): `TriggerDef.thisTurnKey`, `GameState.turnWatches`, `raise` watches them from any zone; `composeEffectsAsPrinted` keeps parts' carried triggers; "each creature other than ~". Files: rules-engine scriptTypes.ts, turnTypes.ts, automation.ts, scripts.ts, scripts.test.ts.
+- D2036 (this session): the same on a spell, the trigger added to the spell's script (`withTurnTriggers`). Files: rules-engine scripts.ts, scripts.test.ts.

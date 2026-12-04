@@ -3786,7 +3786,15 @@ function raise(
         : event.kind === 'creatures-died'
           ? [...new Set([...everyBattlefield, ...(event.died ?? []).map((d) => d.id)])]
           : everyBattlefield;
-  for (const id of watchers) {
+  /*
+    The turn-long triggers resolutions made this turn (D2035): each watched from wherever its card
+    is, and only through the trigger its key names.
+  */
+  const turnWatches = (next.turnWatches ?? []).filter((watch) => watch.turn === next.turn);
+  const turnKeys = new Set(turnWatches.map((watch) => `${watch.source}|${watch.key}`));
+  const turnSources = new Set(turnWatches.map((watch) => watch.source));
+  const allWatchers = turnSources.size === 0 ? watchers : [...new Set([...watchers, ...turnSources])];
+  for (const id of allWatchers) {
     /*
       A token that has ceased to exist is still the subject of its own death: its last state is in
       `vanished` for exactly this read (CR 603.6d). Only for the subject — a vanished token is not
@@ -3875,7 +3883,9 @@ function raise(
     const fromHaunt = haunters.includes(id) && inst.zone === 'exile';
     // A suspended card, from exile (D1989): only its own "time counter is removed" trigger.
     const fromSuspend = ticked.includes(id) && inst.zone === 'exile';
-    if (!fromGraveyard && !fromStack && !lastKnown && !ownCycle && !ownDiscard && !fromEmblem && !fromHaunt && !fromSuspend && inst.zone !== 'battlefield') continue;
+    // A card a turn-long trigger is on (D2035), from wherever it is: only that trigger.
+    const fromTurnWatch = turnSources.has(id) && inst.zone !== 'battlefield';
+    if (!fromGraveyard && !fromStack && !lastKnown && !ownCycle && !ownDiscard && !fromEmblem && !fromHaunt && !fromSuspend && !fromTurnWatch && inst.zone !== 'battlefield') continue;
     // From the instance resolved above rather than by id, so a vanished token's own script is
     // still found: `scriptOf` reads `instances`, and a token that ceased to exist is not in it.
     /*
@@ -3909,6 +3919,8 @@ function raise(
       triggers of one permanent go on the stack in is the controller's to choose anyway (CR 603.3b).
     */
     for (const [i, trigger] of (script?.triggers ?? []).entries()) {
+      // A turn-long trigger only while its watch is live (D2035), and from elsewhere only that one.
+      if (trigger.thisTurnKey !== undefined ? !turnKeys.has(`${id}|${trigger.thisTurnKey}`) : fromTurnWatch && !fromGraveyard && !lastKnown) continue;
       // A card that was cycled answers for its own cycling and for nothing else printed on it
       // (D567): a Drannith Healer in a graveyard does not gain life for the next card cycled.
       if (ownCycle && !(trigger.on.kind === 'cycles' && trigger.on.self === true)) continue;
@@ -3933,7 +3945,7 @@ function raise(
       }
     }
     // And nothing grants an ability to a card in a graveyard.
-    if (ownCycle || ownDiscard) continue;
+    if (ownCycle || ownDiscard || (fromTurnWatch && !fromGraveyard && !lastKnown)) continue;
     /*
       And the granted ones. `grantedTriggersOn` answers "which, in what order, and with layer 6
       applied"; the definition itself is looked up by card name, which is what makes the effect

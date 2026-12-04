@@ -3035,6 +3035,13 @@ export interface TriggerDef {
    */
   readonly onceEachTurn?: true;
   /**
+   * A trigger a resolution creates for the rest of the turn (D2035, CR 603.7): Massacre Girl's
+   * "Whenever a creature dies this turn, each creature other than Massacre Girl gets -1/-1 until end
+   * of turn". It is watched only while `GameState.turnWatches` holds this key for this card in the
+   * current turn, from wherever the card now is, and never otherwise.
+   */
+  readonly thisTurnKey?: string;
+  /**
    * The ability works **only while its card is in its owner's graveyard** (D632, CR 113.6k):
    * "At the beginning of your upkeep, you may return this card from your graveyard to the
    * battlefield", "Whenever you cast a multicolored spell, you may pay {1}. If you do, return ~ from
