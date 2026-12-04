@@ -1819,6 +1819,11 @@ export type TriggerEvent =
       readonly notTypes?: readonly string[];
       /** Set by the engine on a per-card discard: the card's printed card types, lowercased. */
       readonly subjectTypes?: readonly string[];
+      /**
+       * Set by the engine on a batch (D1924): each discarded card's types, for "whenever you discard
+       * one or more land cards"; the batch fits when one card does, and "that many" counts those.
+       */
+      readonly batchTypes?: readonly (readonly string[])[];
     }
   /**
    * "Whenever one or more [creature | land] cards are put into your graveyard from your library"
@@ -1859,9 +1864,9 @@ export type TriggerEvent =
       readonly kind: 'sacrifices';
       readonly by?: 'you' | 'opponent' | 'any';
       readonly who?: 'self' | 'another' | 'any';
-      readonly what?: 'permanent' | 'creature' | 'artifact' | 'token' | 'land';
+      readonly what?: 'permanent' | 'creature' | 'artifact' | 'token' | 'land' | 'enchantment';
       /** Any of these card types (D1185): "you sacrifice another creature or artifact". */
-      readonly whatAny?: readonly ('creature' | 'artifact' | 'land')[];
+      readonly whatAny?: readonly ('creature' | 'artifact' | 'land' | 'enchantment')[];
       /** "You sacrifice a nontoken permanent" (D1185). */
       readonly nontoken?: true;
       readonly ofSubtypes?: readonly string[];

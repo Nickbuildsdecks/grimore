@@ -21951,7 +21951,7 @@ function sacrificeTrigger(matched: RegExpExecArray): readonly TriggerDef['on'][]
     subtype too ("another Eldrazi").
   */
   const printedWords = (groups.what ?? '').split(/ or (?:an? )?/i);
-  const TYPES = ['creature', 'artifact', 'land'] as const;
+  const TYPES = ['creature', 'artifact', 'land', 'enchantment'] as const;
   const subtypeOf = (w: string): string | undefined => SACRIFICED_TOKEN_SUBTYPES.find((known) => known.toLowerCase() === w.toLowerCase())
     ?? (/^[A-Z]/.test(w) && isCreatureType(w) ? w : undefined);
   const another = /^another$/i.test(groups.who ?? '') ? { who: 'another' as const } : {};
@@ -21960,7 +21960,7 @@ function sacrificeTrigger(matched: RegExpExecArray): readonly TriggerDef['on'][]
     if (groups.token !== undefined) return null;
     const types = printedWords.map((w) => TYPES.find((t) => t === w.toLowerCase()));
     if (types.every((t) => t !== undefined)) {
-      return [{ kind: 'sacrifices', by, ...another, ...nontoken, whatAny: types as ('creature' | 'artifact' | 'land')[] }];
+      return [{ kind: 'sacrifices', by, ...another, ...nontoken, whatAny: types as ('creature' | 'artifact' | 'land' | 'enchantment')[] }];
     }
     const subs = printedWords.map(subtypeOf);
     if (subs.every((t) => t !== undefined)) {
@@ -21969,7 +21969,7 @@ function sacrificeTrigger(matched: RegExpExecArray): readonly TriggerDef['on'][]
     return null;
   }
   const subtype = SACRIFICED_TOKEN_SUBTYPES.find((known) => known.toLowerCase() === word);
-  let asked: { what?: 'creature' | 'artifact' | 'token' | 'land'; ofSubtypes?: readonly string[] };
+  let asked: { what?: 'creature' | 'artifact' | 'token' | 'land' | 'enchantment'; ofSubtypes?: readonly string[] };
   if (subtype !== undefined) {
     // "a Blood **token**" says nothing "a Blood" does not: the subtype is only ever a token's.
     asked = { ofSubtypes: [subtype] };
@@ -21978,7 +21978,8 @@ function sacrificeTrigger(matched: RegExpExecArray): readonly TriggerDef['on'][]
     return null;
   } else if (word === 'permanent') {
     asked = {};
-  } else if (word === 'creature' || word === 'artifact' || word === 'token' || word === 'land') {
+  // And "an enchantment" (D1924, Narci, Fable Singer).
+  } else if (word === 'creature' || word === 'artifact' || word === 'token' || word === 'land' || word === 'enchantment') {
     asked = { what: word };
   } else {
     return null;
@@ -24177,6 +24178,29 @@ const TRIGGER_SHAPES: readonly ({
   {
     prologue: () => /^Whenever you discard one or more cards, (.+)$/i,
     on: [{ kind: 'discards', by: 'you', batch: true }],
+  },
+  /*
+    And of a kind (D1924): "Whenever you discard one or more land cards" (Doctor Doom), "… artifact
+    cards" (Urza, Powerstone Prodigy; Mishra), "… nonland cards" (Veronica's kin). The batch, when one
+    card in it is of the kind; "that many" counts those.
+  */
+  {
+    prologue: () => /^Whenever you discard one or more (?<kind>(?:non)?(?:artifact|creature|enchantment|instant|land|planeswalker|sorcery)) cards, (?<clause>.+)$/i,
+    from: (m) => {
+      const kind = (m.groups?.kind ?? '').toLowerCase();
+      return [{
+        kind: 'discards' as const, by: 'you' as const, batch: true as const,
+        ...(kind.startsWith('non') ? { notTypes: [kind.slice(3)] } : { cardTypes: [kind] }),
+      }];
+    },
+  },
+  /*
+    "When you discard ~" / "… this card" (D1924): Titanbones, Towering Heart; Calim. The card's own
+    discard, heard from where it went, as D1811's opponent-caused discard is, whoever caused it.
+  */
+  {
+    prologue: (self) => new RegExp(`^When you discard (?:${self}|this card), (.+)$`, 'i'),
+    on: [{ kind: 'discards', self: true }],
   },
   {
     prologue: () => /^Whenever an opponent discards one or more cards, (.+)$/i,

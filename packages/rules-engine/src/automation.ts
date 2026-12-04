@@ -1607,6 +1607,14 @@ function boardWatched(state: GameState, kind: 'becomes-tapped' | 'becomes-untapp
   return false;
 }
 
+/** How many cards in a discard batch are of the kind a trigger names (D1924). */
+function discardBatchFitting(
+  event: Extract<TriggerEvent, { kind: 'discards' }>, want: Extract<TriggerEvent, { kind: 'discards' }>,
+): number {
+  return (event.batchTypes ?? []).filter((types) => (want.cardTypes === undefined || want.cardTypes.some((t) => types.includes(t)))
+    && (want.notTypes === undefined || !want.notTypes.some((t) => types.includes(t)))).length;
+}
+
 function triggerMatches(
   event: TriggerEvent, want: TriggerEvent, sourceSeat: SeatIndex, actorSeat: SeatIndex | undefined,
   isSubject = true, isAttachedSubject = false,
@@ -1787,6 +1795,8 @@ function triggerMatches(
       if (what === 'artifact' && !(e.subjectTypes ?? []).includes('artifact')) return false;
       if (what === 'token' && e.subjectIsToken !== true) return false;
       if (what === 'land' && !(e.subjectTypes ?? []).includes('land')) return false;
+      // D1924: "an enchantment".
+      if (what === 'enchantment' && !(e.subjectTypes ?? []).includes('enchantment')) return false;
       // D1185: one of several card types, and "nontoken".
       if (want.whatAny !== undefined && !want.whatAny.some((type) => (type === 'creature'
         ? e.subjectIsCreature === true : (e.subjectTypes ?? []).includes(type)))) return false;
@@ -1838,9 +1848,14 @@ function triggerMatches(
       if (want.kind === 'discards' && (want.batch === true) !== ((event as { batch?: true }).batch === true)) return false;
       // Which card (D820): any of `cardTypes`, none of `notTypes`.
       if (want.kind === 'discards' && (want.cardTypes !== undefined || want.notTypes !== undefined)) {
-        const types = (event as { subjectTypes?: readonly string[] }).subjectTypes ?? [];
-        if (want.cardTypes !== undefined && !want.cardTypes.some((t) => types.includes(t))) return false;
-        if (want.notTypes !== undefined && want.notTypes.some((t) => types.includes(t))) return false;
+        // A batch (D1924): one card in it of the kind.
+        if ((event as { batch?: true }).batch === true) {
+          if (discardBatchFitting(event as Extract<TriggerEvent, { kind: 'discards' }>, want) === 0) return false;
+        } else {
+          const types = (event as { subjectTypes?: readonly string[] }).subjectTypes ?? [];
+          if (want.cardTypes !== undefined && !want.cardTypes.some((t) => types.includes(t))) return false;
+          if (want.notTypes !== undefined && want.notTypes.some((t) => types.includes(t))) return false;
+        }
       }
       if (want.kind === 'cycles' && want.self === true) return isSubject;
       // An opponent's spell or ability caused it (D1811); and the card's own discard.
@@ -2858,7 +2873,8 @@ function fireTrigger(
     // And a batch of discards, how many cards (D1271): Marauding Mako's "that many +1/+1 counters".
     ...(event.kind === 'discards' && event.batch === true && trigger.on.kind === 'discards' && trigger.on.batch === true
       && event.amount !== undefined
-      ? { eventAmount: event.amount } : {}),
+      // Of the kind it names, for a typed batch (D1924).
+      ? { eventAmount: trigger.on.cardTypes !== undefined || trigger.on.notTypes !== undefined ? discardBatchFitting(event, trigger.on) : event.amount } : {}),
     // And how many counters were put (D1300): Nest of Scarabs' "that many", Terrasymbiosis's.
     ...(event.kind === 'counters-put' && event.amount !== undefined
       ? { eventAmount: event.amount } : {}),
@@ -5589,11 +5605,16 @@ function settle(state: GameState, before: GameState): GameState {
     }
     // And one batch per player (D993), for "whenever you discard one or more cards".
     const discardedBy = new Map<SeatIndex, number>();
+    // And each card's types (D1924), for "one or more land cards".
+    const batchTypesBy = new Map<SeatIndex, (readonly string[])[]>();
     for (const id of thrown) {
       const owner = next.instances[id]?.owner;
-      if (owner !== undefined) discardedBy.set(owner, (discardedBy.get(owner) ?? 0) + 1);
+      if (owner === undefined) continue;
+      discardedBy.set(owner, (discardedBy.get(owner) ?? 0) + 1);
+      batchTypesBy.set(owner, [...(batchTypesBy.get(owner) ?? []),
+        parseTypeLine(next.cardDefs[next.instances[id]?.defKey ?? '']?.typeLine ?? '').types.map((t) => t.toLowerCase())]);
     }
-    for (const [owner, amount] of discardedBy) next = raise(next, { kind: 'discards', batch: true, amount }, owner);
+    for (const [owner, amount] of discardedBy) next = raise(next, { kind: 'discards', batch: true, amount, batchTypes: batchTypesBy.get(owner) ?? [] }, owner);
     // And for the rest of the turn (D1702): "if you discarded a card this turn".
     if (discardedBy.size > 0) {
       const tally = { ...(next.discardedThisTurn ?? {}) };

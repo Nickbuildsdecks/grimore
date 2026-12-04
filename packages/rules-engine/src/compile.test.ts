@@ -18609,7 +18609,8 @@ describe('sacrifice as an event: every printed combination of the three slots (D
     // (see its tests in scripts.test.ts); two filters on one noun and a batch still refuse.
     ['two filters at once', 'Whenever you sacrifice a creature token, you gain 1 life.'],
     ['a batch', 'Whenever you sacrifice one or more Foods, you gain 1 life.'],
-    ['a type the event has no answer for', 'Whenever you sacrifice an enchantment, you gain 1 life.'],
+    // "An enchantment" reads since D1924; a planeswalker is still a type the event has no answer for.
+    ['a type the event has no answer for', 'Whenever you sacrifice a planeswalker, you gain 1 life.'],
   ])('leaves %s unread', (_what, line) => {
     const got = card(line);
     expect(got.script?.triggers ?? []).toEqual([]);

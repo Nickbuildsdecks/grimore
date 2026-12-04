@@ -114669,3 +114669,58 @@ describe('"Create a 1/1 blue Faerie token with flying": a token with power and t
     expect(ch.keywords.has('flying')).toBe(true);
   });
 });
+
+describe('"Whenever you discard one or more land cards", "When you discard this card", "Whenever you sacrifice an enchantment" (D1924)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const DOOM = row('Test Doom', 'Enchantment', 'Whenever you discard one or more land cards, you gain 2 life.');
+  const VERONICA = row('Test Scribe', 'Enchantment', 'Whenever you discard one or more nonland cards, you gain 5 life.');
+  const TITAN = row('Test Titanbones', 'Creature — Giant', 'When you discard this card, you gain 3 life.', { colors: ['G'], power: '5', toughness: '5' });
+  const NARCI = row('Test Narci', 'Creature — Faerie', 'Whenever you sacrifice an enchantment, you gain 4 life.', { colors: ['G'], power: '1', toughness: '1' });
+  const CHARM = row('Test Charm', 'Enchantment', 'Sacrifice this enchantment: Draw a card.');
+  const ROD = row('Test Rod', 'Artifact', 'Sacrifice this artifact: Draw a card.');
+  const PURGE = row('Test Purge', 'Sorcery', 'Target player discards two cards.', { colors: ['B'] });
+  const ROWS = [DOOM, VERONICA, TITAN, NARCI, CHARM, ROD, PURGE];
+  const deck = customDeck({ id: 'd1924', name: 'Doom', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 39 }], data: ROWS as never[] });
+  // Seat 0 discards the two named cards to its own Purge; its life gained.
+  const discarding = (pair: readonly string[]): number => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1924', 1: 'd1924' }, deckSpecs: { d1924: deck.deck },
+      hands: { 0: ['Test Purge', 'Swamp', 'Swamp', 'Test Titanbones'] },
+      battlefield: { 0: ['Test Doom', 'Test Scribe'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const life = s.seats[0]!.life;
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Purge'), targets: [{ kind: 'player', seat: 0 }] } as Action);
+    for (let i = 0; i < 6 && s.pendingDecision === null && s.stackOrder.length > 0; i++) s = passBoth(s);
+    const pick: string[] = [];
+    for (const name of pair) pick.push(s.pendingDecision!.candidates.find((id) => nameOf(s, id) === name && !pick.includes(id))!);
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: pick } as Action), 30);
+    for (let i = 0; i < 8 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    return s.seats[0]!.life - life;
+  };
+  const sacrificing = (name: string): number => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1924', 1: 'd1924' }, deckSpecs: { d1924: deck.deck },
+      battlefield: { 0: ['Test Narci', name], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const life = s.seats[0]!.life;
+    s = drain(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', name), abilityIndex: 0 } as Action), 40);
+    return s.seats[0]!.life - life;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [DOOM, VERONICA, TITAN, NARCI]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('two lands discarded: the land batch once (2); nothing nonland', () => {
+    expect(discarding(['Swamp', 'Swamp'])).toBe(2);
+  });
+
+  it('a land and the Titanbones: the land batch (2), the nonland batch (5) and the card\'s own discard (3)', () => {
+    expect(discarding(['Swamp', 'Test Titanbones'])).toBe(10);
+  });
+
+  it('an enchantment sacrificed gains 4; an artifact, nothing', () => {
+    expect([sacrificing('Test Charm'), sacrificing('Test Rod')]).toEqual([4, 0]);
+  });
+});
