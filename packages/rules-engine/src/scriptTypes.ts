@@ -1696,6 +1696,9 @@ export type TriggerEvent =
    * Battlefield Scavenger, Vizier of the True). Raised by `settle` for each exert its controller made.
    */
   | { readonly kind: 'exerts'; readonly subjectSeat?: SeatIndex }
+  /** "Whenever you proliferate" and "Whenever you get one or more {E}" (D1961): the seat's act. */
+  | { readonly kind: 'proliferates' }
+  | { readonly kind: 'energy-gained' }
   | {
       readonly kind: 'explores';
       readonly who?: 'self' | 'another' | 'any';
@@ -2014,6 +2017,13 @@ export type TriggerEvent =
       readonly subjectIsPlaneswalker?: boolean;
       /** Set by the engine (D1300): how many were put, for "that many". */
       readonly amount?: number;
+      /**
+       * "When the fourth plan counter is put on this enchantment" (D1963): only the placement that
+       * takes the count from below this number to it or past it. The engine sets `total`, the count
+       * once those counters are on.
+       */
+      readonly reaches?: number;
+      readonly total?: number;
     }
   /**
    * "Whenever you draw a card" (CR 121.2), and the opponents' half of it.

@@ -1742,6 +1742,10 @@ function triggerMatches(
     // "Whenever you exert a creature" (D1830): its controller's exerts.
     case 'exerts':
       return actorSeat === sourceSeat;
+    // D1961: the watcher's controller proliferated, or got energy.
+    case 'proliferates':
+    case 'energy-gained':
+      return actorSeat === sourceSeat;
     // A creature explored (D1119): which one, and whose.
     case 'explores': {
       const who = want.who ?? 'self';
@@ -1902,6 +1906,9 @@ function triggerMatches(
       if (want.what === 'planeswalker' && e.subjectIsPlaneswalker !== true) return false;
       // "Whenever **you** put" (D1300): the seat that put them.
       if (want.byYou === true && actorSeat !== sourceSeat) return false;
+      // "When the fourth plan counter is put on" (D1963): the placement that crosses the number.
+      if (want.reaches !== undefined
+        && !(e.total !== undefined && e.total >= want.reaches && e.total - (e.amount ?? 0) < want.reaches)) return false;
       return true;
     }
     case 'attack-declared': {
@@ -5236,6 +5243,7 @@ function settle(state: GameState, before: GameState): GameState {
       || (next.damageDealt ?? []).length > 0 || (next.cycled ?? []).length > 0
       || (next.sacrificed ?? []).length > 0 || (next.countersPut ?? []).length > 0
       || (next.explored ?? []).length > 0 || (next.exerted ?? []).length > 0 || (next.classLevelsGained ?? []).length > 0
+      || (next.proliferated ?? []).length > 0 || (next.energyGot ?? []).length > 0
       || (next.leftGraveyard ?? []).length > 0
       /*
         And the two lists drained below that were missing from this guard until D592: a transform
@@ -5309,6 +5317,9 @@ function settle(state: GameState, before: GameState): GameState {
     const explorers = next.explored ?? [];
     // And the creatures exerted (D1830).
     const exertedNow = next.exerted ?? [];
+    // And the seats that proliferated and that got energy (D1961).
+    const proliferatedNow = next.proliferated ?? [];
+    const energyNow = next.energyGot ?? [];
     // And the cards that left a graveyard (D634).
     const exhumed = next.leftGraveyard ?? [];
     // And the permanents sacrificed (D570).
@@ -5363,7 +5374,7 @@ function settle(state: GameState, before: GameState): GameState {
       reflexive: [],
       died: [], left: [], entered: [], dealtCombatDamage: [], drew: [], toGraveyard: [], exiled: [], graveyardFaces: undefined,
       copied: [], transformed: [], phased: [], detached: {}, unattached: [], damageDealt: [], cycled: [], sacrificed: [], countersPut: [], leftGraveyard: [],
-      explored: [], exerted: [], classLevelsGained: [],
+      explored: [], exerted: [], classLevelsGained: [], proliferated: [], energyGot: [],
       // Drained here with the rest, and *after* the replacement passes above have read it: a
       // discard is a fact about a move that has already happened, and madness is the one thing
       // that asks about it.
@@ -5710,12 +5721,15 @@ function settle(state: GameState, before: GameState): GameState {
       if (inst === undefined) continue;
       next = raise(next, { kind: 'exerts', subjectSeat: inst.zoneSeat }, inst.zoneSeat, card);
     }
+    // "Whenever you proliferate", "whenever you get one or more {E}" (D1961): once per seat a pass.
+    for (const seat of [...new Set(proliferatedNow)]) next = raise(next, { kind: 'proliferates' }, seat);
+    for (const seat of [...new Set(energyNow)]) next = raise(next, { kind: 'energy-gained' }, seat);
     for (const { card, level } of levelled) {
       const inst = next.instances[card];
       if (inst === undefined || inst.zone !== 'battlefield') continue;
       next = raise(next, { kind: 'class-level', level }, inst.zoneSeat, card);
     }
-    for (const { card, counter, by, amount } of countered) {
+    for (const { card, counter, by, amount, total } of countered) {
       const inst = next.instances[card];
       if (inst === undefined || inst.zone !== 'battlefield') continue;
       const ch = characteristicsOf(next, inst);
@@ -5725,6 +5739,7 @@ function settle(state: GameState, before: GameState): GameState {
         subjectIsCreature: ch.isCreature,
         subjectIsPlaneswalker: hasType(ch.typeLine, 'planeswalker'),
         ...(amount === undefined ? {} : { amount }),
+        ...(total === undefined ? {} : { total }),
       }, by ?? inst.zoneSeat, card);
       // And for the rest of the turn (D1703): "if you put a counter on a creature this turn".
       const putter = by ?? inst.zoneSeat;

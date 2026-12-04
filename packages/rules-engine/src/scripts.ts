@@ -10158,7 +10158,7 @@ const CONTAGION_CLASP: CardScript = {
     cost: { mana: '{4}', tap: true },
     description: '{4}, {T}: Proliferate.',
     decisions: [PROLIFERATE],
-    effect: (c) => proliferate(c.state, chosenCards(c)),
+    effect: (c) => proliferate(c.state, chosenCards(c), c.controller),
   }],
 };
 
@@ -10172,7 +10172,7 @@ const CONTAGION_CLASP: CardScript = {
 const STEADY_PROGRESS: CardScript = {
   name: 'Steady Progress',
   decisions: [PROLIFERATE],
-  onResolve: (c) => drawLater(proliferate(c.state, chosenCards(c)), c.controller, 1),
+  onResolve: (c) => drawLater(proliferate(c.state, chosenCards(c), c.controller), c.controller, 1),
 };
 
 /**
@@ -14636,7 +14636,7 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
   if (/^proliferate$/i.test(clause.trim())) {
     return {
       decisions: [PROLIFERATE],
-      effect: (c) => proliferate(c.state, chosenCards(c)),
+      effect: (c) => proliferate(c.state, chosenCards(c), c.controller),
     };
   }
   const text = clause.trim();
@@ -25066,6 +25066,30 @@ const TRIGGER_SHAPES: readonly ({
   {
     prologue: () => /^Whenever you exert a creature, (?<clause>.+)$/i,
     on: [{ kind: 'exerts' }],
+  },
+  /*
+    "When the fourth plan counter is put on this enchantment" (D1963): the Villain plans (Claim the
+    Kingdom, Construct a Cosmic Cube, Death to Our Enemies, Doom Reigns Supreme, Villainous
+    Syndication). The `counters-put` event on itself, only for the placement that takes the count to
+    the number or past it, so two at once from three still counts, and a fifth does not count again.
+  */
+  {
+    prologue: (self) => new RegExp(`^When the (first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth) (plan|\\w+) counter is put on (?:this (?:enchantment|artifact|creature|permanent)|${self}), (?<clause>.+)$`, 'i'),
+    from: (matched) => [{
+      kind: 'counters-put' as const,
+      counter: matched[2]!.toLowerCase(),
+      reaches: ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'].indexOf(matched[1]!.toLowerCase()) + 1,
+    }],
+  },
+  // "Whenever you proliferate" (D1961): Scheming Aspirant, Ichor Aberration, Venser, Corpse Puppet.
+  {
+    prologue: () => /^Whenever you proliferate, (?<clause>.+)$/i,
+    on: [{ kind: 'proliferates' }],
+  },
+  // "Whenever you get one or more {E}" (D1961): Territorial Gorger, Brotherhood Scribe.
+  {
+    prologue: () => /^Whenever you get one or more \{E\}(?: \(energy counters?\))?, (?<clause>.+)$/i,
+    on: [{ kind: 'energy-gained' }],
   },
   // "Whenever a creature you control explores" and "Whenever ~ explores" (D1119).
   {
@@ -38232,6 +38256,8 @@ function readEffectCore(
     ?? voidPlay(clause)
     ?? processExiled(clause)
     ?? eachTypeLook(clause)
+    // "Reveal cards … until you reveal …" after another sentence (D1964): `clausesOf` holds it whole.
+    ?? (/^reveal cards from the top of your library until you reveal /i.test(clause) ? revealUntil([clause], name) : null)
     // Last, and the docblock on `conjoinedEffect` is about why: a conjunction any reader above
     // understands as one clause must keep that reading.
     ?? conjoinedEffect(clause, name, where)
@@ -39174,6 +39200,9 @@ function clausesOf(line: string): readonly string[] {
     */
     .replace(/\.\s+Then if (it has [^,.]+ counters on it), ([^.]+)/gi,
       (whole: string, condition: string, then: string) => (/ if /i.test(then) ? whole : `. ${then} if ${condition}`))
+    // D1964: "Reveal cards … until you reveal a … card. Put that card …[, then …]" is one clause.
+    .replace(/(\breveal cards from the top of your library until you reveal [^.;]+ card)\.\s+(Put that card [^.;]+)/gi,
+      (_m, until: string, put: string) => `${until}\u0009${put.replace(/,\s+then\s+/gi, '\u0006')}`)
     .replace(/(^|\.\s+)(you may [^.;]+)\.\s+(If you do, [^.]+)/gi, (_m, lead: string, may: string, then: string) => `${lead}${may}\u0009${then}`)
     // Final Fortune (D1493): the extra turn and the loss that ends it are one clause.
     .replace(/(take an extra turn after this one)\.\s+(At the beginning of that turn's end step, you lose the game)/gi, '$1\u0009$2')
@@ -41016,11 +41045,74 @@ function chosenDiscardPrefix(
       };
     }
   }
+  /*
+    Two more after the reveal (D1962):
+    - **"You choose a nonland card from it or a card from their graveyard. Exile that card."**
+      (Agonizing Remorse): D1886's one question over the target's hand and graveyard, each zone with
+      its own words, the hand's first.
+    - **"Exile all noncreature, nonland cards from that player's hand and graveyard."** (Thought
+      Distortion): no question; every card of those types in both zones of the target is exiled.
+  */
+  const orGraveyard = /^you choose an? (.*?)card from it or an? (.*?)card from their graveyard$/i.exec(clauses[1]!.trim());
+  if (revealed !== null && orGraveyard !== null && /^exile (?:that card|it)$/i.test((clauses[2] ?? '').trim())) {
+    const inHand = handCardTypeTest(orGraveyard[1]!.trim());
+    const inGraveyard = handCardTypeTest(orGraveyard[2]!.trim());
+    const spec = targetSpecFrom(`target ${revealed[1]!.toLowerCase()}`, false);
+    if (inHand !== null && inGraveyard !== null && spec !== null) {
+      return {
+        read: {
+          targets: [spec],
+          decisions: [{
+            who: 'controller', fromSeat: 'target-player', from: 'hand-and-graveyard',
+            prompt: 'Choose a card from their hand or graveyard to exile', min: 1, max: 1,
+            filter: (state, id) => {
+              const inst = state.instances[id];
+              const def = inst === undefined ? undefined : state.cardDefs[inst.defKey];
+              if (inst === undefined || def === undefined) return false;
+              return (inst.zone === 'hand' ? inHand : inGraveyard)(parseTypeLine(def.typeLine), def);
+            },
+          }],
+          effect: (c) => chosenCards(c).reduce((state, id) => exileCard(state, id), c.state),
+        },
+        rest: clauses.slice(3),
+      };
+    }
+  }
+  const exileAll = /^exile all (.*?)cards from that player['’]s hand and graveyard$/i.exec(clauses[1]!.trim());
+  if (revealed !== null && exileAll !== null) {
+    const kind = handCardTypeTest(exileAll[1]!.trim());
+    const spec = targetSpecFrom(`target ${revealed[1]!.toLowerCase()}`, false);
+    if (kind !== null && spec !== null) {
+      return {
+        read: {
+          targets: [spec],
+          effect: (c) => {
+            const target = c.targets[0];
+            if (target === undefined || target.kind !== 'player') return c.state;
+            const ids = (['hand', 'graveyard'] as const).flatMap((zone) => listAt(c.state, zoneKey(target.seat, zone)))
+              .filter((id) => {
+                const def = c.state.cardDefs[c.state.instances[id]?.defKey ?? ''];
+                return def !== undefined && kind(parseTypeLine(def.typeLine), def);
+              });
+            return ids.reduce((state, id) => exileCard(state, id), c.state);
+          },
+        },
+        rest: clauses.slice(2),
+      };
+    }
+  }
   const MV = String.raw`(?: with mana value (\d+) or (less|greater))?`;
   const choseExiled = new RegExp(`^you choose an? (.*?)card${MV} from it${MV} and exile (?:that card|it)$`, 'i').exec(clauses[1]!.trim());
   const chose = choseExiled === null ? new RegExp(`^you choose an? (.*?)card${MV} from it${MV}$`, 'i').exec(clauses[1]!.trim()) : null;
   const third = clauses[2]?.trim() ?? '';
+  /*
+    And a random one after it (D1962, Tourach's Canticle): "That player discards that card, then
+    discards a card at random", from the target's hand as it is once the chosen card is gone.
+  */
+  // `clausesOf` cuts it at ", then", so the random half is the next clause.
   const discards = chose !== null && /^that player discards that card$/i.test(third);
+  const randomly = discards ? /^(?:then )?discards (a|one|two) cards? at random$/i.exec(clauses[3]?.trim() ?? '') : null;
+  const atRandom = randomly === null ? 0 : randomly[1]!.toLowerCase() === 'two' ? 2 : 1;
   const exiles = choseExiled !== null || (chose !== null && /^exile (?:that card|it)$/i.test(third));
   // And into the library (D1675, Perish the Thought): "That player shuffles that card into their library".
   const shuffles = chose !== null && /^that player shuffles (?:that card|it) into their library$/i.test(third);
@@ -41071,9 +41163,15 @@ function chosenDiscardPrefix(
           }, c.state)
           : depth !== null
             ? chosenCards(c).reduce((state, id) => putIntoLibraryFromTop(state, id, depth), c.state)
-            : moveToGraveyard(c.state, chosenCards(c))),
+            : atRandom > 0
+              ? (() => {
+                const target = c.targets[0];
+                const after = moveToGraveyard(c.state, chosenCards(c));
+                return target === undefined || target.kind !== 'player' ? after : discardAtRandom(after, target.seat, atRandom);
+              })()
+              : moveToGraveyard(c.state, chosenCards(c))),
     },
-    rest: clauses.slice(choseExiled !== null ? 2 : 3),
+    rest: clauses.slice(choseExiled !== null ? 2 : atRandom > 0 ? 4 : 3),
   };
 }
 
@@ -41449,6 +41547,8 @@ function withChosenType(clauses: readonly string[], type: string): readonly stri
       .replace(new RegExp(`\\b(creature cards?) of ${ref}`, 'gi'), (_m, w: string) => `${type} ${w.toLowerCase()}`)
       .replace(new RegExp(`\\b(permanents?|creatures?) you control of ${ref}`, 'gi'), (_m, w: string) => `${kind(w)} you control`)
       .replace(new RegExp(`\\b(permanents?|creatures?) of ${ref} you control`, 'gi'), (_m, w: string) => `${kind(w)} you control`)
+      // And another player's (D1964, Pact of the Serpent): "creatures they control of the chosen type".
+      .replace(new RegExp(`\\b(permanents?|creatures?) (they|that player) controls? of ${ref}`, 'gi'), (_m, w: string, who: string) => `${kind(w)} ${who.toLowerCase()} control${who.toLowerCase() === 'they' ? '' : 's'}`)
       // And "creatures of the chosen type" alone (D1889): "Creatures of the chosen type get +1/+1 until end of turn".
       .replace(new RegExp(`\\b(creatures?) of ${ref}`, 'gi'), (_m, w: string) => kind(w));
     if (next !== clause) named = true;
@@ -41504,14 +41604,24 @@ function chosenTypeSpell(clauses: readonly string[], name: string, where: Subjec
  */
 function revealUntil(clauses: readonly string[], name: string): ReadEffect | null {
   const text = clauses.map((c) => c.trim().replace(/\.$/, '')).join('. ').replace(/\s+/g, ' ');
-  const m = /^reveal cards from the top of your library until you reveal (an? .+? card)\. put that card (into your hand|onto the battlefield( tapped)?(?: under your control)?) and (?:the rest|all other cards revealed this way) (into your graveyard|on the bottom of your library in a random order)\.?$/i.exec(text);
+  /*
+    And three more endings (D1964): "tapped and attacking" (Fireflux Squad, Raph & Mikey: attacking
+    whom the trigger's creature attacks, as D1903's dig does); "the rest on the bottom of your library
+    in any order" (Recross the Paths: the order is the player's, and the engine keeps the order they
+    were revealed in); and "[and|, then] shuffle the rest into your library" (Aspiring Champion,
+    Riptide Shapeshifter: the rest never left, and the library is shuffled).
+  */
+  const m = /^reveal cards from the top of your library until you reveal (an? .+? card)\. put that card (into your hand|onto the battlefield( tapped)?( and attacking)?(?: under your control)?)(?: and|, then) (?:(?:put )?(?:the rest|all other cards revealed this way) (into your graveyard|on the bottom of your library in (?:a random|any) order)|(shuffle) (?:the rest|all other cards revealed this way) into your library)\.?$/i.exec(text);
   if (m === null) return null;
   const read = libraryFilter(m[1]!, name);
   if (read === null || read.xBound === true) return null;
   const filter = read.filter;
   const toHand = /^into your hand$/i.test(m[2]!);
   const tapped = m[3] !== undefined;
-  const toGraveyard = /graveyard/i.test(m[4]!);
+  const attacking = m[4] !== undefined;
+  const toGraveyard = /graveyard/i.test(m[5] ?? '');
+  const inOrder = /any order/i.test(m[5] ?? '');
+  const shuffled = m[6] !== undefined;
   return {
     effect: (c) => {
       let state = c.state;
@@ -41525,8 +41635,12 @@ function revealUntil(clauses: readonly string[], name: string): ReadEffect | nul
         rest.push(id);
       }
       if (hit !== undefined) {
-        state = toHand ? moveToHand(state, [hit]) : putOntoBattlefield(state, hit, c.controller, tapped ? { tapped: true } : {});
+        state = toHand ? moveToHand(state, [hit])
+          : attacking && c.attacked !== undefined && state.combat.attacks.length > 0 ? enterAttacking(state, hit, c.controller, c.attacked)
+            : putOntoBattlefield(state, hit, c.controller, tapped ? { tapped: true } : {});
       }
+      if (shuffled) return shuffleLibrary(state, c.controller);
+      if (inOrder) return rest.reduce((next, id) => putOnBottomOfLibrary(next, id), state);
       return toGraveyard ? moveToGraveyard(state, rest) : bottomPile(state, rest);
     },
   };

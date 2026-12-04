@@ -1011,7 +1011,9 @@ export function addEnergy(state: GameState, seat: SeatIndex, amount: number): Ga
   const counters: Record<string, number> = { ...s.counters };
   if (next === 0) delete counters[ENERGY];
   else counters[ENERGY] = next;
-  return replaceSeat(state, seat, { counters });
+  const paid = replaceSeat(state, seat, { counters });
+  // "Whenever you get one or more {E}" (D1961): an energy got, not one paid.
+  return next > (s.counters[ENERGY] ?? 0) ? { ...paid, energyGot: [...(state.energyGot ?? []), seat] } : paid;
 }
 
 /**
@@ -3123,8 +3125,9 @@ export const echoSettled = (state: GameState, id: string): GameState =>
  * same answer paper gives and the thing people most often expect of this keyword. And poison is
  * read off its own field rather than the counters record, because that is where a seat keeps it.
  */
-export function proliferate(state: GameState, chosen: readonly string[]): GameState {
-  let next = state;
+export function proliferate(state: GameState, chosen: readonly string[], by?: SeatIndex): GameState {
+  // "Whenever you proliferate" (D1961): the act, whatever it was chosen for (CR 701.27a).
+  let next = by === undefined ? state : { ...state, proliferated: [...(state.proliferated ?? []), by] };
   for (const id of chosen) {
     if (id.startsWith(SEAT_CHOICE)) {
       const seat = Number(id.slice(SEAT_CHOICE.length)) as SeatIndex;
@@ -3230,7 +3233,7 @@ export function addCounters(state: GameState, id: string, key: string, amount: n
   if (amount > 0 && inst.zone === 'battlefield' && (!MARKERS.has(key) || key === MONSTROUS)) {
     return {
       ...placed,
-      countersPut: [...(placed.countersPut ?? []), { card: id, counter: key, amount, ...(state.countersBy === undefined ? {} : { by: state.countersBy }) }],
+      countersPut: [...(placed.countersPut ?? []), { card: id, counter: key, amount, total: value, ...(state.countersBy === undefined ? {} : { by: state.countersBy }) }],
     };
   }
   return placed;

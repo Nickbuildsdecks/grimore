@@ -2430,6 +2430,11 @@ function hasRestrictedMana(state: GameState, seat: SeatIndex): boolean {
 
 function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources): Castable {
   const restrictedMana = hasRestrictedMana(state, seat);
+  // Whether any permanent taxes a spell for what it targets (D1965), so the candidates are priced only then.
+  const aimedTaxes = state.seats.some((other) => listAt(state, zoneKey(other.index, 'battlefield')).some((pid) => {
+    const inst = state.instances[pid];
+    return inst !== undefined && (scriptForCard(state.cardDefs[inst.defKey])?.costModifiers ?? []).some((mod) => mod.whenAimedAt !== undefined);
+  }));
   const out: LegalPlay[] = [];
   const blocked: { card: string; reason: string }[] = [];
   /** Records the first reason a card gave, so a later one does not overwrite the real cause. */
@@ -3564,6 +3569,28 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
           : sources));
       const at = fullAffordable ? -1 : open.findIndex((list) => list.some((t) => earns(state, seat, t, id)));
       if (at >= 0) candidates = open.map((list, i) => (i === at ? list.filter((t) => earns(state, seat, t, id)) : list));
+    }
+    /*
+      And a target that makes the cast dearer (D1965): "Spells your opponents cast that target ~ cost
+      {2} more to cast" (Syr Elenora, Boreal Elemental, Kopala's Merfolk). Affordability above was
+      judged without it, so a candidate whose tax the seat cannot also pay is taken off; a spec left
+      with fewer than it needs is not offered. Each candidate is priced alone: two taxed targets on
+      one spell are rarer than the case this is for (sweep 166101, seed 166150: Study Break aimed
+      at Syr Elenora with four lands for {4}{W}).
+    */
+    if (aimedTaxes && !offered && script?.delve !== true && tapRule === null) {
+      const payWith = restrictedMana ? manaSources(state, seat, payingFor(state, id, def)) : sources;
+      const pool = poolOf(state, seat);
+      const base = costValue(withCostChange(taxed, change));
+      const affordableAt = (t: Target): boolean => {
+        const dear = withCostChange(taxed, costChangeFor(state, seat, def, id, [t]));
+        return costValue(dear) <= base || canAfford(pool, dear, payWith);
+      };
+      candidates = candidates.map((list) => list.filter(affordableAt));
+      if (!specs.every((spec, i) => (candidates[i]?.length ?? 0) >= (spec.optional ? spec.min ?? 0 : 1))) {
+        why(id, 'not enough mana to pay what targeting any of its targets would cost');
+        continue;
+      }
     }
 
     /*

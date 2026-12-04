@@ -1324,6 +1324,8 @@ export interface AutomationState {
     readonly by?: SeatIndex;
     /** How many (D1300), after Hardened Scales and its kin: "that many". */
     readonly amount?: number;
+    /** How many of that kind it has once these are on (D1963), for "When the fourth plan counter is put on". */
+    readonly total?: number;
   }[];
   /**
    * Who is putting counters right now (D1300): the controller of the stack object resolving, set by
@@ -1339,6 +1341,12 @@ export interface AutomationState {
   readonly explored?: readonly string[];
   /** The creatures exerted (D1830, CR 701.39), raised by `settle` as `exerts` events. */
   readonly exerted?: readonly string[];
+  /**
+   * The seats that proliferated, and that got energy (D1961), raised by `settle` as one
+   * `proliferates` or `energy-gained` event per seat a pass. Optional, so a game saved before loads.
+   */
+  readonly proliferated?: readonly SeatIndex[];
+  readonly energyGot?: readonly SeatIndex[];
   /**
    * Cards that left a graveyard and were not yet announced (D634): whose graveyard, and whether the
    * card was a creature card. `settle` announces them as **one** `leaves-graveyard` event per

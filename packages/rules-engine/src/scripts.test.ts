@@ -8254,6 +8254,10 @@ describe('deck coverage', () => {
       // others); driven by "an opponent's spell at you gains the life; your own does not". No pool
       // deck plays one.
       'trigger player-targeted',
+      // D1961: "Whenever you proliferate" and "Whenever you get one or more {E}" (Scheming Aspirant,
+      // Voidwing Hybrid, Territorial Gorger read whole); driven by "you proliferate (choosing nothing):
+      // the opponent loses 2" and "you get {E}{E}: the Gorger gets +2/+2 once". No pool deck plays one.
+      'trigger proliferates', 'trigger energy-gained',
     ]);
 
     const declared = [
@@ -116447,5 +116451,276 @@ describe('"you may X. If you do, Y" when both ask: Y held back on X\'s answer (D
     const { asked, theirLost } = play([], yes);
     expect(asked).not.toContain(1);
     expect(theirLost).toBe(0);
+  });
+});
+
+describe('"Whenever you proliferate" and "Whenever you get one or more {E}" (D1961)', () => {
+  const card = (name: string, type: string, oracle_text: string, extra: object = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text, ...extra });
+  const ROWS = [
+    card('Test Aspirant', 'Creature — Human', 'Whenever you proliferate, each opponent loses 2 life and you gain 2 life.', { power: '2', toughness: '1' }),
+    card('Test Gorger', 'Creature — Beast', 'Whenever you get one or more {E}, Test Gorger gets +2/+2 until end of turn.', { power: '2', toughness: '2' }),
+    card('Test Spread', 'Sorcery', 'Proliferate.'),
+    card('Test Charge', 'Sorcery', 'You get {E}{E}.'),
+  ];
+  const deck = customDeck({ id: 'd1961', name: 'Proliferate', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 44 }], data: ROWS as never[] });
+  /** Seat 0's `watcher` out; `who` casts `spell` on its own turn, answering any question with nothing. */
+  const play = (watcher: string, spell: string, who: 0 | 1) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1961', 1: 'd1961' }, deckSpecs: { d1961: deck.deck }, battlefield: { 0: [watcher] }, hands: { [who]: [spell] }, turn: 3, firstSeat: who } as never), 'precombat-main');
+    const life = [s.seats[0]!.life, s.seats[1]!.life];
+    s = apply(s, { type: 'auto:cast', by: who, card: find(s, who, 'hand', spell) } as Action);
+    for (let i = 0; i < 10 && (s.stackOrder.length > 0 || s.pendingDecision !== null); i++) {
+      s = s.pendingDecision !== null ? drain(apply(s, { type: 'auto:decide', by: s.pendingDecision.seat, cards: [] } as Action), 20) : drain(passBoth(s), 20);
+    }
+    return { s, life };
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS.slice(0, 2)) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('you proliferate (choosing nothing): the opponent loses 2 and you gain 2; the opponent proliferating does nothing', () => {
+    const mine = play('Test Aspirant', 'Test Spread', 0);
+    expect([mine.s.seats[0]!.life - mine.life[0]!, mine.life[1]! - mine.s.seats[1]!.life]).toEqual([2, 2]);
+    const theirs = play('Test Aspirant', 'Test Spread', 1);
+    expect([theirs.s.seats[0]!.life, theirs.s.seats[1]!.life]).toEqual(theirs.life);
+  });
+
+  it('you get {E}{E}: the Gorger gets +2/+2 once; the opponent getting energy does nothing', () => {
+    const mine = play('Test Gorger', 'Test Charge', 0);
+    const gorger = find(mine.s, 0, 'battlefield', 'Test Gorger');
+    expect(characteristicsOf(mine.s, mine.s.instances[gorger]!).power).toBe(4);
+    const theirs = play('Test Gorger', 'Test Charge', 1);
+    expect(characteristicsOf(theirs.s, theirs.s.instances[find(theirs.s, 0, 'battlefield', 'Test Gorger')]!).power).toBe(2);
+  });
+});
+
+describe('After "Target opponent reveals their hand": hand or graveyard, exile all, and a random discard (D1962)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const REMORSE = R('Test Remorse', 'Sorcery', 'Target opponent reveals their hand. You choose a nonland card from it or a card from their graveyard. Exile that card. You lose 1 life.');
+  const DISTORT = R('Test Distortion', 'Sorcery', "Target opponent reveals their hand. Exile all noncreature, nonland cards from that player's hand and graveyard.");
+  const CANTICLE = R('Test Canticle', 'Sorcery', 'Target opponent reveals their hand. You choose a card from it. That player discards that card, then discards a card at random.');
+  const BOLT = R('Test Bolt', 'Instant', 'Test Bolt deals 3 damage to any target.', { colors: ['R'] });
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2', colors: ['G'] });
+  const ROWS = [REMORSE, DISTORT, CANTICLE, BOLT, BEAR];
+  const deck = customDeck({ id: 'd1962', name: 'Reveal', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 45 }], data: ROWS as never[] });
+  const cast = (spell: string, pick: string | null, hand: string[] = ['Test Bolt', 'Test Bear', 'Swamp']) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1962', 1: 'd1962' }, deckSpecs: { d1962: deck.deck },
+      hands: { 0: [spell], 1: hand }, graveyard: { 1: ['Test Bolt', 'Test Bear', 'Swamp'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const life = s.seats[0]!.life;
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'player', seat: 1 }] } as Action);
+    let offered: string[] = [];
+    let asked = 0;
+    for (let i = 0; i < 8; i++) {
+      if (s.pendingDecision !== null) {
+        const d = s.pendingDecision;
+        asked++;
+        offered = d.candidates.map((id) => `${s.instances[id]!.zone}:${s.cardDefs[s.instances[id]!.defKey]!.name}`).sort();
+        const want = d.candidates.find((id) => `${s.instances[id]!.zone}:${s.cardDefs[s.instances[id]!.defKey]!.name}` === pick)!;
+        s = drain(apply(s, { type: 'auto:decide', by: d.seat, cards: [want] } as Action), 20);
+        continue;
+      }
+      if (s.stackOrder.length === 0) break;
+      s = drain(passBoth(s), 20);
+    }
+    return { s, offered, asked, lost: life - s.seats[0]!.life };
+  };
+
+  it('reads all three whole', () => {
+    for (const r of [REMORSE, DISTORT, CANTICLE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Remorse offers the hand\'s nonland cards and every graveyard card; the one picked is exiled and 1 life lost', () => {
+    const hand = cast('Test Remorse', 'hand:Test Bear');
+    expect(hand.offered).toEqual(['graveyard:Swamp', 'graveyard:Test Bear', 'graveyard:Test Bolt', 'hand:Test Bear', 'hand:Test Bolt']);
+    expect(namesIn(hand.s, 1, 'exile')).toEqual(['Test Bear']);
+    expect(namesIn(hand.s, 1, 'hand').sort()).toEqual(['Swamp', 'Test Bolt']);
+    expect(hand.lost).toBe(1);
+    const grave = cast('Test Remorse', 'graveyard:Swamp');
+    expect(namesIn(grave.s, 1, 'exile')).toEqual(['Swamp']);
+    expect(namesIn(grave.s, 1, 'hand').sort()).toEqual(['Swamp', 'Test Bear', 'Test Bolt']);
+  });
+
+  it('Distortion exiles the Bolts from hand and graveyard, asking nothing; creatures and lands stay', () => {
+    const { s, asked } = cast('Test Distortion', null);
+    expect(asked).toBe(0);
+    expect(namesIn(s, 1, 'exile')).toEqual(['Test Bolt', 'Test Bolt']);
+    expect(namesIn(s, 1, 'hand').sort()).toEqual(['Swamp', 'Test Bear']);
+    expect(namesIn(s, 1, 'graveyard').sort()).toEqual(['Swamp', 'Test Bear']);
+  });
+
+  it('Canticle discards the card chosen and then one more; with only the chosen card, just that one', () => {
+    const { s } = cast('Test Canticle', 'hand:Test Bolt');
+    expect(namesIn(s, 1, 'hand')).toHaveLength(1);
+    expect(namesIn(s, 1, 'hand')).not.toContain('Test Bolt');
+    expect(namesIn(s, 1, 'graveyard')).toHaveLength(5);
+    const alone = cast('Test Canticle', 'hand:Test Bolt', ['Test Bolt']);
+    expect(namesIn(alone.s, 1, 'hand')).toEqual([]);
+    expect(namesIn(alone.s, 1, 'graveyard')).toHaveLength(4);
+  });
+});
+
+describe('"When the third plan counter is put on this enchantment" (D1963)', () => {
+  const R = (name: string, text: string) => ({ name, type_line: 'Enchantment', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' });
+  const ONE = R('Test Scheme', '{0}: Put a plan counter on Test Scheme.\nWhen the third plan counter is put on this enchantment, sacrifice it. When you do, you gain 5 life.');
+  const TWO = R('Test Design', '{0}: Put two plan counters on Test Design.\nWhen the third plan counter is put on this enchantment, you gain 5 life.');
+  const ROWS = [ONE, TWO];
+  const deck = customDeck({ id: 'd1963', name: 'Plans', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 52 }], data: ROWS as never[] });
+  /** Seat 0 activates `card`'s first ability `times` times, everything resolving between; the life each time. */
+  const run = (card: string, times: number) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1963', 1: 'd1963' }, deckSpecs: { d1963: deck.deck }, battlefield: { 0: [card] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const life: number[] = [];
+    for (let k = 0; k < times; k++) {
+      const id = (s.zones[zoneKey(0, 'battlefield')] ?? []).find((x) => s.cardDefs[s.instances[x]!.defKey]!.name === card);
+      if (id === undefined) { life.push(s.seats[0]!.life); continue; }
+      s = apply(s, { type: 'auto:activate', by: 0, card: id, abilityIndex: 0 } as Action);
+      for (let i = 0; i < 10 && (s.stackOrder.length > 0 || s.pendingDecision !== null); i++) {
+        s = s.pendingDecision !== null ? drain(apply(s, { type: 'auto:decide', by: s.pendingDecision.seat, cards: [] } as Action), 20) : drain(passBoth(s), 20);
+      }
+      life.push(s.seats[0]!.life);
+    }
+    return { s, life };
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('one at a time: nothing on the first two, then the Scheme is sacrificed and 5 life gained on the third', () => {
+    const { s, life } = run('Test Scheme', 3);
+    expect(life).toEqual([20, 20, 25]);
+    expect(namesIn(s, 0, 'graveyard')).toContain('Test Scheme');
+  });
+
+  it('two at a time: 0 to 2 nothing, 2 to 4 crosses three and gains 5, 4 to 6 does not again', () => {
+    const { s, life } = run('Test Design', 3);
+    expect(life).toEqual([20, 25, 25]);
+    const id = find(s, 0, 'battlefield', 'Test Design');
+    expect(s.instances[id]!.counters['plan']).toBe(6);
+  });
+});
+
+describe('"Reveal cards … until you reveal …" after another sentence, and three more endings (D1964)', () => {
+  const S = (name: string, text: string, type = 'Sorcery', extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const ECHO = S('Test Echo', 'Exile target creature you control. Reveal cards from the top of your library until you reveal a creature card. Put that card onto the battlefield and the rest on the bottom of your library in a random order.');
+  const PATHS = S('Test Paths', 'Reveal cards from the top of your library until you reveal a creature card. Put that card onto the battlefield and the rest on the bottom of your library in any order.');
+  const CHAMP = S('Test Champ', 'You gain 1 life. Reveal cards from the top of your library until you reveal a creature card. Put that card onto the battlefield, then shuffle the rest into your library.');
+  const RAIDER = S('Test Raider', 'Whenever Test Raider attacks, reveal cards from the top of your library until you reveal a creature card. Put that card onto the battlefield tapped and attacking and the rest on the bottom of your library in a random order.', 'Creature — Human', { power: '1', toughness: '1', keywords: ['Haste'], oracle_text: 'Haste\nWhenever Test Raider attacks, reveal cards from the top of your library until you reveal a creature card. Put that card onto the battlefield tapped and attacking and the rest on the bottom of your library in a random order.' });
+  const SHIFTER = S('Test Shifter', 'Choose a creature type. Reveal cards from the top of your library until you reveal a creature card of that type. Put that card onto the battlefield and shuffle the rest into your library.');
+  const PACT = S('Test Pact', 'Choose a creature type. Target player draws X cards and loses X life, where X is the number of creatures they control of the chosen type.');
+  const CHAFF = S('Test Chaff', 'Draw a card.');
+  const BEAR = S('Test Bear', '', 'Creature — Bear', { power: '2', toughness: '2' });
+  const ROWS = [ECHO, PATHS, CHAMP, RAIDER, SHIFTER, PACT, CHAFF, BEAR];
+  const deck = customDeck({ id: 'd1964', name: 'Until', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 28 }], data: ROWS as never[] });
+  /** Seat 0's library laid out as `top` from the top. */
+  const table = (hand: string, top: string[], battlefield: Record<number, string[]> = {}) => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd1964', 1: 'd1964' }, deckSpecs: { d1964: deck.deck }, hands: { 0: [hand] },
+      battlefield, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    const lib = [...ids(s, 0, 'library')];
+    const nameOf = (id: string) => s.cardDefs[s.instances[id]!.defKey]?.name;
+    const first: string[] = [];
+    for (const n of top) first.push(...lib.splice(lib.findIndex((id) => nameOf(id) === n), 1));
+    return { s: { ...s, zones: { ...s.zones, '0:library': [...first, ...lib] } } as GameState, first };
+  };
+  const resolve = (s: GameState) => {
+    for (let i = 0; i < 10 && (s.stackOrder.length > 0 || s.pendingDecision !== null); i++) {
+      s = s.pendingDecision !== null
+        ? drain(apply(s, { type: 'auto:decide', by: s.pendingDecision.seat, ...(s.pendingDecision.options === undefined ? { cards: [] } : { option: 'Bear' }) } as Action), 20)
+        : drain(passBoth(s), 20);
+    }
+    return s;
+  };
+
+  it('reads all six whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const row of ROWS.slice(0, 6)) expect(compileCard(row as never), row.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('after an exile: the target is exiled, the Bear found enters, the two before it go under', () => {
+    const { s, first } = table('Test Echo', ['Test Chaff', 'Test Chaff', 'Test Bear'], { 0: ['Test Bear'] });
+    const mine = find(s, 0, 'battlefield', 'Test Bear');
+    const t = resolve(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Echo'), targets: [{ kind: 'card', id: mine }] } as Action));
+    expect(t.instances[mine]!.zone).toBe('exile');
+    expect(t.instances[first[2]!]!.zone).toBe('battlefield');
+    expect(ids(t, 0, 'library').slice(-2).sort()).toEqual([first[0]!, first[1]!].sort());
+  });
+
+  it('"in any order": the five revealed go under in the order they were revealed', () => {
+    const { s, first } = table('Test Paths', ['Test Chaff', 'Forest', 'Test Chaff', 'Forest', 'Test Chaff', 'Test Bear']);
+    const t = resolve(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Paths'), targets: [] } as Action));
+    expect(t.instances[first[5]!]!.zone).toBe('battlefield');
+    expect(ids(t, 0, 'library').slice(-5)).toEqual(first.slice(0, 5));
+  });
+
+  it('", then shuffle the rest": the life first, the Bear enters, the rest stay in the library', () => {
+    const { s, first } = table('Test Champ', ['Test Chaff', 'Forest', 'Test Bear']);
+    const before = ids(s, 0, 'library').length;
+    const life = s.seats[0]!.life;
+    const t = resolve(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Champ'), targets: [] } as Action));
+    expect(t.seats[0]!.life).toBe(life + 1);
+    expect(t.instances[first[2]!]!.zone).toBe('battlefield');
+    expect(ids(t, 0, 'library')).toHaveLength(before - 1);
+    expect(ids(t, 0, 'library')).toEqual(expect.arrayContaining([first[0]!, first[1]!]));
+    // Shuffled: neither the order it had nor the two revealed put at the bottom.
+    const unshuffled = ids(s, 0, 'library').filter((id) => id !== first[2]);
+    expect(ids(t, 0, 'library')).not.toEqual(unshuffled);
+    expect(ids(t, 0, 'library')).not.toEqual([...unshuffled.slice(2), first[0]!, first[1]!]);
+    expect(ids(t, 0, 'library')).not.toEqual([...unshuffled.slice(2), first[1]!, first[0]!]);
+  });
+
+  it('"tapped and attacking": the Bear found joins the attack on the same player', () => {
+    const { s: s0, first } = table('Test Chaff', ['Test Chaff', 'Test Bear'], { 0: ['Test Raider'] });
+    let s = advanceTo(s0, 'declare-attackers');
+    const raider = find(s, 0, 'battlefield', 'Test Raider');
+    s = resolve(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: raider, defender: 1 }] } as Action));
+    const bear = first[1]!;
+    expect(s.instances[bear]!.zone).toBe('battlefield');
+    expect(s.instances[bear]!.tapped).toBe(true);
+    expect(s.combat.attacks.map((a) => [a.attacker, a.defender])).toEqual([[raider, 1], [bear, 1]]);
+  });
+
+  it('a chosen type: the Shifter finds the Bear past a Human; the Pact counts the target\'s Bears', () => {
+    const { s, first } = table('Test Shifter', ['Test Chaff', 'Test Raider', 'Test Bear']);
+    const t = resolve(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Shifter'), targets: [] } as Action));
+    expect(t.instances[first[2]!]!.zone).toBe('battlefield');
+    expect(t.instances[first[1]!]!.zone).toBe('library');
+    const { s: p } = table('Test Pact', [], { 1: ['Test Bear', 'Test Bear', 'Test Raider'] });
+    const hand = ids(p, 1, 'hand').length;
+    const q = resolve(apply(p, { type: 'auto:cast', by: 0, card: find(p, 0, 'hand', 'Test Pact'), targets: [{ kind: 'player', seat: 1 }] } as Action));
+    expect([ids(q, 1, 'hand').length - hand, p.seats[1]!.life - q.seats[1]!.life]).toEqual([2, 2]);
+  });
+});
+
+describe('A target that makes the cast dearer is offered only when its tax can be paid too (D1965)', () => {
+  const row = (name: string, type: string, text: string, pt?: string) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: text, ...(pt === undefined ? {} : { power: pt[0], toughness: pt[2] }) });
+  const BOREAL = row('Test Boreal', 'Creature — Elemental', 'Spells your opponents cast that target Test Boreal cost {2} more to cast.', '3/4');
+  const BEAR = row('Test Bear', 'Creature — Bear', '', '2/2');
+  const TAP = { ...row('Test Tap', 'Instant', 'Tap target creature.'), mana_cost: '{U}', cmc: 1 };
+  const ROWS = [BOREAL, BEAR, TAP];
+  const deck = customDeck({ id: 'd1965', name: 'Dearer', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 51 }], data: ROWS as never[] });
+  const table = (islands: number, theirs: string[]) => advanceTo(arena({ decks: { 0: 'd1965', 1: 'd1965' }, deckSpecs: { d1965: deck.deck },
+    hands: { 0: ['Test Tap'] }, battlefield: { 0: Array.from({ length: islands }, () => 'Island'), 1: theirs }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const offered = (s: GameState) => legalActions(s, 0).plays.find((p) => p.card === find(s, 0, 'hand', 'Test Tap'))?.candidates.flat()
+    .map((t) => (t.kind === 'card' ? s.cardDefs[s.instances[t.id]!.defKey]!.name : t.kind)).sort();
+
+  it('one Island: the Bear is offered and the Boreal is not', () => {
+    expect(offered(table(1, ['Test Boreal', 'Test Bear']))).toEqual(['Test Bear']);
+  });
+
+  it('one Island and only the Boreal: the spell is not offered at all', () => {
+    expect(offered(table(1, ['Test Boreal']))).toBeUndefined();
+  });
+
+  it('three Islands: both are offered, and the Boreal can be tapped for {2}{U}', () => {
+    let s = table(3, ['Test Boreal', 'Test Bear']);
+    expect(offered(s)).toEqual(['Test Bear', 'Test Boreal']);
+    const boreal = find(s, 1, 'battlefield', 'Test Boreal');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Tap'), targets: [{ kind: 'card', id: boreal }] } as Action)), 10);
+    expect(s.instances[boreal]!.tapped).toBe(true);
   });
 });
