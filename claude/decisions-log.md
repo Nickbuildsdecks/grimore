@@ -88918,3 +88918,116 @@ Crescendo, Massacre Girl, Origin of the Hidden Ones, Origin of Thor, Rediscover 
 the Skalds, The Bloodsky Massacre, The Revelations of Ezio), none lost.
 
 Coverage: 20,887 of 31,906 cards (+10 over D2034's 20,877), 45,565 of 59,887 lines (+14).
+
+## D2037 — Skyclave Apparition
+
+"When Skyclave Apparition enters, exile up to one target nonland, nontoken permanent you don't
+control with mana value 4 or less. When Skyclave Apparition leaves the battlefield, the exiled card's
+owner creates an X/X blue Illusion creature token, where X is the mana value of the exiled card."
+D575's exile-until-it-leaves pair, with the second half changed: the exile is held as the pair holds
+it (the card points at the source, `exiledBy`), and the leave trigger lets go of each card pointing
+at it, which stays in exile, and gives that card's owner the token, sized by the card's mana value
+(`exileUntilLeavesShapeFor`).
+
+**Tests.** 2 engine tests (the Apparition's text on a 2/2; an opposing {3} artifact):
+- It reads whole.
+- The artifact is exiled. When the Apparition is destroyed the artifact stays exiled, its owner gets
+  a 3/3 blue Illusion, and the Apparition's controller gets none.
+
+**Faults injected by hand,** caught and restored: the token given to the Apparition's controller (1
+test), the card returned instead (1 test), the token the wrong size (1 test).
+
+Compared before and after on the 41 cards that print a leave trigger about "the exiled card":
+Skyclave Apparition gained, none lost.
+
+## D2038 — "Whenever you copy an instant spell"
+
+Kalamax, the Stormsire's third line: "Whenever you copy an instant spell, put a +1/+1 counter on
+Kalamax." The cast prologue read "cast" and magecraft's "cast or copy" (`how: 'any'`); "copy" alone
+was unread. It is now the same trigger with `how: 'copied'`, which the engine already raises for each
+copy made (D231), so casting a spell does not count.
+
+**Tests.** 2 engine tests (a 1/1 with the line; a Bolt and "Copy target instant or sorcery spell"):
+- It reads whole, as a cast trigger on copies.
+- Casting the Bolt and the copy spell adds no counter; the copy resolving makes one counter, and the
+  opponent takes 6.
+
+**Faults injected by hand,** caught and restored: the copy filter dropped (2 tests), read as "cast or
+copy" (2 tests).
+
+Compared before and after on the 37 cards that print "you copy", "a player copies" or "cast or copy":
+Kalamax, the Stormsire gained, none lost.
+
+## D2039 — "As long as ~ is renowned", "if it's monstrous": the designation as a condition
+
+Goblin Glory Chaser's "As long as Goblin Glory Chaser is renowned, it has menace", Consul's
+Lieutenant's "Whenever Consul's Lieutenant attacks, if it's renowned, …", Scab-Clan Berserker's "if
+Scab-Clan Berserker is renowned", Polis Crusher's "if Polis Crusher is monstrous". Renowned and
+monstrous are marker counters on the creature (D549, D992), so `staticCondition` reads "~ is
+renowned" / "it's monstrous" as `source-has-counter` on the marker. Before this only "As long as ~ is
+monstrous, it has <keywords>" was read, by a reader of its own.
+
+**Tests.** 2 engine tests (a Renown 1 Goblin with "As long as ~ is renowned, it has menace" and
+"Whenever ~ attacks, if it's renowned, you gain 2 life"):
+- It reads whole, and "As long as ~ is monstrous, it gets +1/+0" reads.
+- Before connecting: no menace, and its attack gains nothing. After: menace, and the next attack
+  gains 2.
+
+**Faults injected by hand,** caught and restored: the condition unread (2 tests), renowned read as
+monstrous (1 test).
+
+Compared before and after on the 66 cards that print "renown" or "monstrous": 4 gained (Consul's
+Lieutenant, Goblin Glory Chaser, Polis Crusher, Scab-Clan Berserker), none lost.
+
+## D2040 — "When ~ enters from a graveyard", "Whenever a creature enters from your graveyard"
+
+Treacherous Pit-Dweller's "When Treacherous Pit-Dweller enters from a graveyard, target opponent gains
+control of it", Triarch Praetorian's and Canoptek Tomb Sentinel's own entries from a graveyard,
+Dredging Claw's "Whenever a creature enters from your graveyard, you may attach Dredging Claw to it",
+Flayer of the Hatebound's "Whenever Flayer of the Hatebound or another creature enters from your
+graveyard, …", River Kelpie's "… or another permanent enters from a graveyard". The entry event had no
+origin. It now carries the seat whose graveyard the permanent left (`enteredFromGraveyard`), read off
+the state the action began from (a card keeps its id from zone to zone), and the trigger asks for any
+graveyard or its controller's (`fromGraveyard: 'any' | 'yours'`).
+
+**Tests.** 3 engine tests (a 2/2 with "When ~ enters from a graveyard, you gain 3 life"; an enchantment
+with "Whenever a creature enters from your graveyard, draw a card"; "Return target creature card from
+a graveyard to the battlefield under your control"):
+- They read whole.
+- Cast from hand: no life and no card. Returned from my graveyard: 3 life and a card.
+- Returned from the opponent's graveyard: the 3 life (any graveyard), and no card (not mine).
+
+**Faults injected by hand,** caught and restored: the origin not recorded (2 tests), "your" ignored
+(1 test), the filter ignored (2 tests).
+
+Compared before and after on the 13 cards that print "enters from": 6 gained (Canoptek Tomb Sentinel,
+Dredging Claw, Flayer of the Hatebound, River Kelpie, Treacherous Pit-Dweller, Triarch Praetorian),
+none lost.
+
+## D2041 — "With a counter on it" is a real counter, not a designation
+
+Found reading D2039. The engine keeps renowned, monstrous, kicked and the other designations as
+marker counters (`MARKERS`), and "a creature with a counter on it" asked whether any counter at all
+was there. A creature that was only renowned or kicked qualified: Metropolis Angel-style attack
+triggers, "Whenever a creature you control with a counter on it dies" and "Destroy target creature
+with a counter on it" all counted it. The trigger filters (attacks, deaths, the board's tapped,
+damaged and leaves events, an attachment's host) and the target filter now leave the markers out, as
+proliferate and the characteristics already did.
+
+**Tests.** 4 engine tests (an enchantment with "Whenever a creature you control with a counter on it
+attacks, you gain 1 life", one with "… dies, you gain 3 life", "Destroy target creature with a
+counter on it", a 2/2):
+- They read whole.
+- An attacker that is only renowned gains nothing; one with a +1/+1 counter gains 1.
+- A creature that was only kicked dies: nothing. One with a +1/+1 counter: 3 life.
+- A creature that is only monstrous is not a legal target; one with a +1/+1 counter is.
+
+**Faults injected by hand,** caught and restored: the attack and death filter counting markers (2
+tests), the target filter counting them (1 test). Masked: the board events' filter and an
+attachment's host, since no card the compiler reads asks "with a counter on it" of a tapped, damaged
+or leaving creature or of a host; they are fixed the same way so a reader that adds one inherits it.
+
+Compared before and after on the 50 cards that print "with a counter on it" or "with counters on
+them": the same 21 read, none gained or lost (the change is in play, not in reading).
+
+Coverage: 20,899 of 31,906 cards (+12 over D2036's 20,887), 45,579 of 59,887 lines (+14).
