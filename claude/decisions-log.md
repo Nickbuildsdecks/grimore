@@ -87458,3 +87458,95 @@ Compared before and after on all 345 planeswalkers in the corpus: 3 gained (Chan
 Flamecaller; Dyfed, the Guiding Hand), none lost. The other "−X" walkers have other unread lines.
 
 Coverage: 20,678 of 31,902 cards (+7 over D1970's 20,671), 45,188 of 59,874 lines (+16).
+
+## D1974 — "Whenever you cast an instant or sorcery spell from your hand"
+
+A cast trigger's zone, beside D1120's "from exile" and D1947's "from a graveyard": "from your hand"
+(Harness the Storm, Cryptic Pursuit, Goliath Daydreamer, Gale, Waterdeep Prodigy). The cast event
+already carries the zone the spell was cast from; the trigger now asks for the hand
+(`fromZone: 'hand'`), so a flashback cast from the graveyard does not count.
+
+**Tests.** 2 engine tests:
+- It reads whole.
+- A sorcery cast from the hand gains its own 1 and the trigger's 2; the same card cast again by
+  flashback from the graveyard gains only its own 1.
+
+**Faults injected by hand,** caught and restored: the zone ignored (1 test), the suffix unread (2
+tests).
+
+## D1975 — Anyone's first spell each turn, and "a spell that's white, blue, black, or red"
+
+Two cast-trigger heads from the tally:
+- **"Whenever a player / an opponent casts their first spell each turn"** (Pain Distributor, The
+  Lord of Pain, Mind's Dilation): D1003's "second" rows with "first" beside it, counted per caster.
+- **"Whenever you cast a spell that's white, blue, black, or red"** (Quirion Dryad, Questing Druid),
+  and "a spell that's white": D1120's colours any-of (`ofColours`) in the "that's" spelling. The
+  cast head stopped at its first comma, so a colour list after "that's" is now taken as its own.
+
+**Tests.** 3 engine tests:
+- Both read whole.
+- The opponent's first spell of the turn gains 3; their second does not.
+- A red spell grows the Dryad; a green one does not.
+
+**Faults injected by hand,** caught and restored: "first" read as "second", the list head dropped (2
+tests), the colours read wrong (1 test).
+
+D734's emblem test pinned Jace, Unraveler of Secrets's "Whenever an opponent casts their first spell
+each turn, counter that spell" as unread; it reads now, and the pin is a head that still does not.
+
+## D1976 — "Roll a six-sided die" is a d6
+
+D1684's die with its result ("Roll a d20. You create a number of Treasure tokens equal to the result")
+and D1154's die table ("Roll a d20." followed by "1-9 | …" rows) read the die as "a dN". 61 legal
+cards print it as "a six-sided die" (CR 706.1: a d6), and 58 of them were unread: Adorable Kitten,
+Big Boa Constrictor, Box of Free-Range Goblins, Dissatisfied Customer's kin. Both readers now take
+"a four-, six-, eight-, ten-, twelve- or twenty-sided die" as the same die (`dieSides`).
+
+**Tests.** 3 engine tests (thirty seeds each):
+- All three read whole: an enters trigger, a spell, and a d6 table.
+- The Kitten gains 1 to 6, and more than two different amounts over thirty rolls.
+- The Box makes 1 to 6 Goblins; the table gains 1 or 10, and both are seen.
+
+**Faults injected by hand,** caught and restored: six sides read as twenty (3 tests), the sided
+spelling unread (3 tests).
+
+## D1977 — A die whose result decides
+
+D1684's "Roll a d20. <… equal to the result>" with a condition in place of the count: "If the result
+is 3 or less, you lose that much life" (Dissatisfied Customer), "If you roll a 6, sacrifice ~ and
+create a 4/4 red Giant Bird creature token" (Chicken Egg), "If the result is 10 or higher, …". The
+die is rolled as the ability resolves; the sentence after the comma runs only when the roll is in
+range ("N or less/lower", "N or greater/more/higher", or exactly N), with "that much" and "the
+result" as X.
+
+**Tests.** 3 engine tests (forty seeds each):
+- All three read whole.
+- The Customer loses 1 to 3 on a low roll and nothing on 4 to 6; both are seen.
+- "10 or higher" on a d20 gains 5 or nothing; "a 6" on a d6 gains 6 or nothing; both outcomes seen.
+
+**Faults injected by hand,** caught and restored: the comparisons turned round (1 test), the sentence
+run whatever the roll (2 tests).
+
+## D1978 — "Whenever you roll one or more dice"
+
+A trigger event the engine did not raise, beside D1961's two: `rollDie` now records the seat that
+rolled (`diceRolled`), and the pass raises `dice-rolled` once per seat however many dice were rolled,
+which is what "one or more dice" asks. Brazen Dwarf, Feywild Trickster, Vexing Puzzlebox, Barbarian
+Class's level line. Matched to the watcher's controller only. No built-in deck plays one; the
+declared-mechanics test lists it with the others driven by their own tests.
+
+**Tests.** 2 engine tests (a roll that changes no life total):
+- It reads whole.
+- You roll: the opponent takes 1; the opponent rolling does nothing.
+
+**Faults injected by hand,** caught and restored: the roll not recorded, any seat's roll matched (1
+test each).
+
+Compared before and after, D1974 to D1978 together, on the 2,410 cards that print a roll, a die, "from
+your hand", "first spell each turn" or "spell that's": 15 gained (Adorable Kitten; Big Boa
+Constrictor; Box of Free-Range Goblins; Brazen Dwarf; Chicken Egg; Dissatisfied Customer; Feisty
+Stegosaurus; Feywild Trickster; Jace, Unraveler of Secrets; Mother Kangaroo; Non-Human Cannonball;
+Pain Distributor; Questing Druid; Quirion Dryad; Vegetation Abomination), none lost.
+
+
+Coverage: 20,684 of 31,902 cards (+6 over D1973's 20,678), 45,203 of 59,874 lines (+15).
