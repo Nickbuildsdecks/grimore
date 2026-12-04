@@ -3304,6 +3304,18 @@ export interface AbilityCost {
    */
   readonly mill?: number;
   /**
+   * D1939: "Exile the top card of your library" as a cost (Royal Herbalist, Thought Lash, Storm
+   * Elemental): that many cards from the top of the controller's library to exile as the cost is
+   * paid. Not offered with fewer, as `mill`.
+   */
+  readonly exileTopOfLibrary?: number;
+  /**
+   * D1939: "{T}, Exert ~" (Pride Sovereign, Basri, Tomorrow's Champion, Steward of Solidarity): the
+   * source is exerted as the cost is paid (CR 701.39), so it won't untap during its controller's
+   * next untap step, and "whenever you exert a creature" hears it.
+   */
+  readonly exertSelf?: true;
+  /**
    * Waterbend (D1421): "While paying a waterbend cost, you can tap your artifacts and creatures to
    * help. Each one pays for {1}." The whole of `mana` is the waterbend cost, generic only. Which
    * permanents are tapped is the engine's choice, as convoke's is (`tapToPayPlan`): mana first,

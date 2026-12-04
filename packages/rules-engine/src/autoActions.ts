@@ -39,6 +39,7 @@ import {
   sacrifice,
   untapPermanent,
   playFromExileOpen, scheduleDelayed, declinedOffer,
+  exileCard as exileCardFromLibrary, exertCreature,
 } from './effects.js';
 import { actionSeed, assertSeatIndex, mulberry32, replaceSeat, seatName } from './internal.js';
 import { costColors, reducedCostText, canPay, parseManaCost, type ManaCost, type ManaType } from './mana.js';
@@ -2567,6 +2568,10 @@ function activate(
       `you do not have ${ability.cost.energy} energy to pay`);
   }
   // "Mill a card" (D1644): not with fewer cards in the library than that (CR 118.3).
+  // D1939: as many cards in the library as the cost exiles.
+  if (ability.cost.exileTopOfLibrary !== undefined && (state.zones[zoneKey(action.by, 'library')] ?? []).length < ability.cost.exileTopOfLibrary) {
+    throw new EngineError('RULE_NOT_APPLICABLE', `you do not have ${ability.cost.exileTopOfLibrary} cards in your library to exile`);
+  }
   if (ability.cost.mill !== undefined && (state.zones[zoneKey(action.by, 'library')] ?? []).length < ability.cost.mill) {
     throw new EngineError('RULE_NOT_APPLICABLE', `you do not have ${ability.cost.mill} cards in your library to mill`);
   }
@@ -2823,6 +2828,11 @@ function activate(
   if (ability.cost.energy !== undefined) next = spendEnergy(next, action.by, ability.cost.energy);
   // And the mill (D1644), from the top as the cost is paid.
   if (ability.cost.mill !== undefined) next = mill(next, action.by, ability.cost.mill);
+  // D1939: the top of the library exiled, and the source exerted, as the cost is paid.
+  if (ability.cost.exileTopOfLibrary !== undefined) {
+    for (const id of listAt(next, zoneKey(action.by, 'library')).slice(0, ability.cost.exileTopOfLibrary)) next = exileCardFromLibrary(next, id);
+  }
+  if (ability.cost.exertSelf === true) next = exertCreature(next, inst.id);
   /*
     The counter comes off as the cost is paid, before the ability is on the stack.
 

@@ -2091,6 +2091,8 @@ export function manaSources(
       if (ability.cost.discardHand === true) continue;
       // Nor one that mills (D1644): Millikin's card is the player's to spend.
       if (ability.cost.mill !== undefined) continue;
+      // Nor one that exiles from the library or exerts (D1939).
+      if (ability.cost.exileTopOfLibrary !== undefined || ability.cost.exertSelf === true) continue;
       if (ch.isCreature && inst.enteredTurn >= state.turn && !ch.keywords.has('haste') && !ch.activateAsHaste) continue;
       // A cost you cannot pay is not a cost you may pay (CR 118.4) — and paying down to nothing
       // is a legal way to lose the game, so the engine stops one short of it.
@@ -4054,6 +4056,7 @@ function activatablePlays(state: GameState, seat: SeatIndex, sources: ManaSource
       if (ability.cost.energy !== undefined && energyOf(state, seat) < ability.cost.energy) continue;
       // And a mill (D1644), with too few cards in the library to pay it.
       if (ability.cost.mill !== undefined && (state.zones[zoneKey(seat, 'library')] ?? []).length < ability.cost.mill) continue;
+      if (ability.cost.exileTopOfLibrary !== undefined && (state.zones[zoneKey(seat, 'library')] ?? []).length < ability.cost.exileTopOfLibrary) continue;
       // What it costs now (D781): a channel land's "costs {1} less for each legendary creature".
       const manaNow = abilityManaText(state, seat, ability, id);
       const paySources = restrictedMana

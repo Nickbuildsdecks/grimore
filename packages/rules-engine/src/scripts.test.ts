@@ -115471,3 +115471,44 @@ describe('"Remove three quest counters from ~ and sacrifice it", "Remove a count
     expect(t.seats[0]!.counters['energy'] ?? 0).toBe(0);
   });
 });
+
+describe('"Exile the top card of your library" and "Exert ~" as costs (D1939)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const HERBALIST = R('Test Herbalist', 'Artifact', '{0}, Exile the top card of your library: You gain 1 life.');
+  const SOVEREIGN = R('Test Sovereign', 'Creature — Cat', '{0}, {T}, Exert Test Sovereign: You gain 2 life.', { power: '2', toughness: '2' });
+  const ROWS = [HERBALIST, SOVEREIGN];
+  const deck = customDeck({ id: 'd1939', name: 'Costs 1939', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 54 }], data: ROWS as never[] });
+  const table = (board: readonly string[]) => advanceTo(arena({
+    decks: { 0: 'd1939', 1: 'd1939' }, deckSpecs: { d1939: deck.deck }, battlefield: { 0: [...board] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const activate = (s: GameState, card: string): GameState | null => {
+    try {
+      return drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', card), abilityIndex: 0 } as Action)));
+    } catch {
+      return null;
+    }
+  };
+
+  it('reads both whole', () => {
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the top card of the library is exiled as the cost; refused with an empty library', () => {
+    const s = table(['Test Herbalist']);
+    const top = ids(s, 0, 'library')[0]!;
+    const t = activate(s, 'Test Herbalist')!;
+    expect(t.instances[top]!.zone).toBe('exile');
+    expect(t.seats[0]!.life).toBe(s.seats[0]!.life + 1);
+    const empty = { ...s, zones: { ...s.zones, '0:library': [] } };
+    expect(activate(empty, 'Test Herbalist')).toBeNull();
+  });
+
+  it('exerted as the cost: it does not untap in its controller\'s next untap step', () => {
+    const s = table(['Test Sovereign']);
+    const t = activate(s, 'Test Sovereign')!;
+    const id = find(t, 0, 'battlefield', 'Test Sovereign');
+    expect(t.instances[id]!.tapped).toBe(true);
+    expect(t.instances[id]!.frozen).toBe(true);
+    expect(t.seats[0]!.life).toBe(s.seats[0]!.life + 2);
+  });
+});

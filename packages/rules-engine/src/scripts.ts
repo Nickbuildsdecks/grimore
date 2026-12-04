@@ -45043,6 +45043,8 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
   let discardKind: NonNullable<AbilityCost['discardKind']> | null = null;
   let discardsAtRandom = false;
   let mills = 0;
+  let exilesLibraryTop = 0;
+  let exertsSelf = false;
   let returnsSelf = false;
   let returnsOthers: NonNullable<AbilityCost['returnToHand']> | null = null;
   let sacrificedSubtype: string | null = null;
@@ -45180,6 +45182,18 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     if (/^Discard a card at random$/i.test(component)) {
       if (discardsACard || discardKind !== null || discardsAtRandom) return null;
       discardsAtRandom = true;
+      continue;
+    }
+    // D1939: "Exile the top card of your library", "Exert ~". See `AbilityCost.exileTopOfLibrary`, `exertSelf`.
+    const exiledTop = /^Exile the top (card|two cards|three cards) of your library$/i.exec(component);
+    if (exiledTop !== null) {
+      if (exilesLibraryTop > 0) return null;
+      exilesLibraryTop = /^card$/i.test(exiledTop[1]!) ? 1 : WORD_NUMBERS[exiledTop[1]!.split(' ')[0]!.toLowerCase()]!;
+      continue;
+    }
+    if (new RegExp(`^Exert ${self}$`, 'i').test(component)) {
+      if (exertsSelf) return null;
+      exertsSelf = true;
       continue;
     }
     // "Mill a card", "Mill two cards" (D1644): see `AbilityCost.mill`.
@@ -45551,7 +45565,8 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
   const anything = taps > 0 || untaps > 0 || mana.length > 0 || life > 0
     || sacrificesSelf || discardsSelf || discardsACard || sacrifices !== null
     || exilesSelf || energy > 0 || removes !== null || puts !== null || tapsOthers !== null || exilesCards !== null
-    || discardsAtRandom || returnsSelf || returnsOthers !== null || exilesSelfFromHand || mills > 0;
+    || discardsAtRandom || returnsSelf || returnsOthers !== null || exilesSelfFromHand || mills > 0
+    || exilesLibraryTop > 0 || exertsSelf;
   // `{T}` and `{Q}` together is no printing, and each is one symbol at most.
   if (taps > 1 || untaps > 1 || (taps > 0 && untaps > 0) || !anything) return null;
   /*
@@ -45602,6 +45617,8 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     ...(discardKind === null ? {} : { discardKind }),
     ...(discardsAtRandom ? { discardAtRandom: true as const } : {}),
     ...(mills === 0 ? {} : { mill: mills }),
+    ...(exilesLibraryTop === 0 ? {} : { exileTopOfLibrary: exilesLibraryTop }),
+    ...(exertsSelf ? { exertSelf: true as const } : {}),
     ...(returnsSelf ? { returnSelf: true as const } : {}),
     ...(returnsOthers === null ? {} : { returnToHand: returnsOthers }),
   };
