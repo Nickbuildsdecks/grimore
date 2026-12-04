@@ -2261,6 +2261,9 @@ function triggerMatches(
       if (want.kind === 'dies' && want.what === 'artifact-or-creature'
         && e.subjectIsCreature !== true && !(e.subjectTypes ?? []).includes('artifact')) return false;
       if (want.kind === 'dies' && want.what === 'nonland' && (e.subjectTypes ?? ['land']).includes('land')) return false;
+      // D1935: "an artifact or enchantment", either type, off the same.
+      if (want.kind === 'dies' && want.what === 'artifact-or-enchantment'
+        && !(e.subjectTypes ?? []).includes('artifact') && !(e.subjectTypes ?? []).includes('enchantment')) return false;
       // "A creature or planeswalker dies" (D576): either type, off the same live type line.
       if (want.kind === 'dies' && want.what === 'creature-or-planeswalker'
         && e.subjectIsCreature !== true && !(e.subjectTypes ?? []).includes('planeswalker')) return false;

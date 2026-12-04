@@ -23494,8 +23494,9 @@ const TRIGGER_SHAPES: readonly ({
   {
     prologue: (self) => new RegExp(
       `^When(?:ever)? (?<self>${self} or )?(?<who>a|an|another) (?<qual>nontoken )?`
-      + `(?<what>creature or artifact|artifact or creature|nonland permanent|creature|artifact|enchantment|land|permanent|[A-Z][A-Za-z'-]*)`
-      + `(?<of> you control| an opponent controls)? is put into (?<whose>a|your) graveyard from the battlefield, (?<clause>.+)$`,
+      + `(?<what>creature or artifact|artifact or creature|artifact or enchantment|nonland permanent|creature|artifact|enchantment|land|permanent|[A-Z][A-Za-z'-]*)`
+      // D1935: "an opponent's" and "a player's" graveyard, and a power or toughness filter.
+      + `(?<of> you control| an opponent controls)?(?<filter> with [^,]+?)? is put into (?<whose>a|your|an opponent's|a player's) graveyard from the battlefield, (?<clause>.+)$`,
       'i',
     ),
     from: (matched) => {
@@ -23507,14 +23508,19 @@ const TRIGGER_SHAPES: readonly ({
       const kinds: Record<string, BoardEvent['what']> = {
         'creature or artifact': 'artifact-or-creature', 'artifact or creature': 'artifact-or-creature',
         'nonland permanent': 'nonland', creature: 'creature', artifact: 'artifact', enchantment: 'enchantment',
-        land: 'land', permanent: 'permanent',
+        land: 'land', permanent: 'permanent', 'artifact or enchantment': 'artifact-or-enchantment',
       };
       const what = kinds[printed.toLowerCase()];
       const tribe = what === undefined && /^[A-Z]/.test(printed) && isCreatureType(printed) ? printed : undefined;
       if (what === undefined && tribe === undefined) return null;
       const whose = /your/i.test(g.whose!);
+      const theirs = /opponent/i.test(g.whose!);
       // Both "you control" and "your graveyard" is a stolen creature's question twice; not printed.
-      if (whose && g.of !== undefined) return null;
+      if ((whose || theirs) && g.of !== undefined) return null;
+      // A size filter (D1935) is a creature's: "a creature with toughness 4 or greater" (Ashes of the Fallen's kin).
+      const filter = g.filter === undefined ? {} : boardFilter(g.filter);
+      if (filter === null || (g.filter !== undefined && (what !== 'creature'
+        || Object.keys(filter).some((key) => !['powerAtLeast', 'powerAtMost', 'toughnessAtLeast', 'toughnessAtMost'].includes(key))))) return null;
       return [{
         kind: 'dies' as const,
         who: self ? 'any' as const : BOARD_WHO[g.who!.toLowerCase() as keyof typeof BOARD_WHO],
@@ -23522,7 +23528,8 @@ const TRIGGER_SHAPES: readonly ({
         what: what ?? 'permanent',
         ...(tribe === undefined ? {} : { ofSubtypes: [tribe] }),
         ...(g.qual === undefined ? {} : { nontoken: true as const }),
-        ...(whose ? { owner: 'you' as const } : {}),
+        ...(whose ? { owner: 'you' as const } : theirs ? { owner: 'opponent' as const } : {}),
+        ...filter,
       } as BoardEvent];
     },
   },

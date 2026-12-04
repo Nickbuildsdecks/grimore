@@ -115251,3 +115251,48 @@ describe('"Whenever you become the target of a spell or ability an opponent cont
     expect(bolt('Test Mage', 1, 'bear')).toBe(0);
   });
 });
+
+describe('"Whenever an artifact or enchantment is put into your graveyard / an artifact into an opponent\'s / a creature with toughness 4 or greater …" (D1935)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const SCRAP = R('Test Scrapheap', 'Artifact', 'Whenever an artifact or enchantment is put into your graveyard from the battlefield, you gain 1 life.');
+  const REVEL = R('Test Revel', 'Enchantment', "Whenever an artifact is put into an opponent's graveyard from the battlefield, you gain 3 life.");
+  const ASHES = R('Test Ashes', 'Enchantment', 'Whenever a creature with toughness 4 or greater is put into your graveyard from the battlefield, you gain 10 life.');
+  const RUIN = R('Test Ruin', 'Sorcery', 'Destroy target permanent.');
+  const GLOW = R('Test Glow', 'Enchantment', '');
+  const ROCK = R('Test Rock', 'Artifact', '');
+  const WALL = R('Test Wall', 'Creature — Wall', 'Defender', { power: '0', toughness: '4' });
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [SCRAP, REVEL, ASHES, RUIN, GLOW, ROCK, WALL, BEAR];
+  const deck = customDeck({ id: 'd1935', name: 'Graveyard watchers', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 36 }], data: ROWS as never[] });
+  /** Seat 0 destroys `victim` (its own, or seat 1's Rock); seat 0's life change. */
+  const ruin = (victim: string, whose: 0 | 1 = 0) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1935', 1: 'd1935' }, deckSpecs: { d1935: deck.deck },
+      hands: { 0: ['Test Ruin'] },
+      battlefield: { 0: ['Test Scrapheap', 'Test Revel', 'Test Ashes', 'Test Glow', 'Test Rock', 'Test Wall', 'Test Bear'], 1: ['Test Rock'] },
+      turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const life = s.seats[0]!.life;
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Ruin'), targets: [{ kind: 'card', id: find(s, whose, 'battlefield', victim) }] } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    return s.seats[0]!.life - life;
+  };
+
+  it('reads all three whole', () => {
+    for (const r of [SCRAP, REVEL, ASHES]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('"an artifact or enchantment … your graveyard": your enchantment and your artifact, each once', () => {
+    expect(ruin('Test Glow')).toBe(1);
+    expect(ruin('Test Rock')).toBe(1);
+  });
+
+  it('"an artifact … an opponent\'s graveyard": their artifact, not yours', () => {
+    expect(ruin('Test Rock', 1)).toBe(3);
+  });
+
+  it('"a creature with toughness 4 or greater": the Wall, not the Bear', () => {
+    expect(ruin('Test Wall')).toBe(10);
+    expect(ruin('Test Bear')).toBe(0);
+  });
+});

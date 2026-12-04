@@ -480,7 +480,9 @@ export type TriggerEvent =
       readonly what?: 'creature' | 'permanent' | 'artifact' | 'enchantment' | 'land' | 'creature-or-planeswalker'
         // D1122: "another creature or artifact you control is put into a graveyard from the
         // battlefield" (Marionette Apprentice) and "~ or another nonland permanent you control".
-        | 'artifact-or-creature' | 'nonland';
+        | 'artifact-or-creature' | 'nonland'
+        // D1935: "an artifact or enchantment is put into your graveyard from the battlefield" (Scrapheap).
+        | 'artifact-or-enchantment';
       /**
        * Set by the engine when it raises the event: what was attached to the dying permanent as it
        * left the battlefield, which is what `who: 'attached'` is answered from.
