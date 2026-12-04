@@ -86451,3 +86451,39 @@ Compared before and after on the 186 cards that print "graveyard from the battle
 (Liability; Scrapheap; Viridian Revel), none lost.
 
 Coverage: 20,500 of 31,902 cards (+3 over D1934's 20,497), 44,958 of 59,874 lines (+4).
+
+## D1936 — Reveal and keep: "from among them", onto the battlefield, the rest in a random order or into your hand
+
+D683 read "Reveal the top four cards of your library. Put all Elf cards revealed this way into your
+hand and the rest on the bottom of your library in any order". The same two sentences now also read:
+- **"From among them"** in place of "revealed this way".
+- **"Onto the battlefield"** in place of "into your hand", under the caster's control ("Put all land
+  cards revealed this way onto the battlefield and the rest into your hand", Nissa, Nature's
+  Artisan's −7).
+- **The rest "into your hand"** (only after "onto the battlefield") and **"on the bottom of your
+  library in a random order"** (`bottomPile`, the engine's seeded shuffle, as the dig's random
+  bottom is).
+- **"And/or"** between two card types ("creature and/or land cards").
+
+**Tests.** 4 engine tests (the library stacked):
+- All three read whole.
+- "Enchantment cards from among them … in a random order": both enchantments kept; the other two at
+  the bottom.
+- "Lands onto the battlefield and the rest into your hand": two Forests enter; the Ogre and the
+  Instant are drawn.
+- "Creature and/or land cards … the rest into your graveyard": the Forest and the Ogre kept; the
+  enchantment and the Instant in the graveyard.
+
+**Faults injected by hand:**
+- "onto the battlefield" read as the hand (1 test), caught;
+- the rest into the hand dropped (1 test), caught;
+- "and/or" misread (2 tests), caught;
+- the random order dropped: not caught. Without it the rest go to the bottom in their revealed
+  order, and one seeded game cannot tell a random order from that one. The cards still end up on
+  the bottom either way.
+
+Compared before and after on the 93 cards that print "Reveal the top N cards of your library": 1
+gained (Nissa, Nature's Artisan), none lost. The rest that print these words have another line
+unread (a cast restriction, a pile choice, "of the chosen type").
+
+Coverage: 20,500 of 31,902 cards (+0 over D1935's 20,500), 44,959 of 59,874 lines (+1).
