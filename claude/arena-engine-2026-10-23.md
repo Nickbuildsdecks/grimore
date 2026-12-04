@@ -68958,3 +68958,30 @@ Compared before and after on the 210 cards that print "become(s) the target of":
 Gomazoa; Leovold, Emissary of Trest), none lost.
 
 Coverage: 20,497 of 31,902 cards (+2 over D1933's 20,495), 44,954 of 59,874 lines (+2).
+
+## D1935 — "Whenever an artifact or enchantment is put into your graveyard from the battlefield", "… into an opponent's graveyard", "… a creature with toughness 4 or greater"
+
+D1014 and D1122 read "Whenever a [nontoken] creature / artifact / land / Elf is put into a / your
+graveyard from the battlefield". The same row now reads:
+- **"An opponent's graveyard"** (Viridian Revel's "an artifact") and **"a player's graveyard"**
+  (Liability's "a nontoken permanent"): the owner's side, or anyone's.
+- **"An artifact or enchantment"** (Scrapheap): either type, a new kind on the death event,
+  answered off the live type line as "an artifact or creature" is.
+- **A creature's size**: "a creature with toughness 4 or greater / power 1 or less is put into your
+  graveyard", the board filter's power and toughness fields. Only on a creature; any other filter
+  refuses.
+Not read: "an attacking Kithkin or Elf", "another creature you control or a land you control".
+
+**Tests.** 4 engine tests (a "destroy target permanent" sorcery as the cause):
+- All three read whole.
+- "An artifact or enchantment … your graveyard": your enchantment gains 1, your artifact gains 1.
+- "An artifact … an opponent's graveyard": theirs gains 3; yours (above) does not.
+- "A creature with toughness 4 or greater": the Wall gains 10, the Bear nothing.
+
+**Faults injected by hand,** caught and restored (one test each): the enchantment half dropped,
+"an opponent's" ignored, the size filter ignored.
+
+Compared before and after on the 186 cards that print "graveyard from the battlefield": 3 gained
+(Liability; Scrapheap; Viridian Revel), none lost.
+
+Coverage: 20,500 of 31,902 cards (+3 over D1934's 20,497), 44,958 of 59,874 lines (+4).
