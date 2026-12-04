@@ -68763,3 +68763,51 @@ Compared before and after on the 147 cards that print "unless its controller pay
 Rebuff), none lost.
 
 Coverage: 20,449 of 31,902 cards (+7 over D1928's 20,442), 44,894 of 59,874 lines (+7).
+
+## D1930 — "Remove a counter from a nonland permanent you control", "Remove three counters from among creatures you control"
+
+D1849 read "Remove a +1/+1 counter from a creature you control" as a cost: one counter of a named
+kind, off one of a few kinds of permanent. Now the rest of that family:
+- **"A counter" of any kind**: "{T}, Remove a counter from a nonland permanent you control" (O'aka,
+  Traveling Merchant), "… from a creature you control" (Fain, the Broker), "… from another
+  creature you control" (Hexavus), "… from another permanent you control" (Xavier Sal), "… from a
+  permanent you control" (Power Conduit).
+- **Either of two kinds**: "a +1/+1 counter or a charge counter" (Ion Storm).
+- **A list of card types**: "from an artifact, creature, land, or planeswalker you control" (Soul
+  Diviner). The cost reader cut costs at every comma; a part that is only a card type is now put back
+  on the part before it.
+- **N counters spread over several permanents**: "Remove three counters from among creatures you
+  control" (Lieutenant Commander Data, Tayam), "two +1/+1 counters from among creatures you control"
+  (Novijen Sages, Hopeful Initiate), "… from among artifacts you control" (Iron Spider). Not offered
+  while fewer are there.
+
+**Which counters come off.** The permanent the player names (D1849's `counterFrom`) first, then the
+others with the most counters first. When the kind is the player's to choose, the engine takes the
+one that costs least: a -1/-1 counter, then any kind but +1/+1 and loyalty, then +1/+1, then
+loyalty. The player cannot yet name the kind; that is noted as a gap for the UI.
+
+**Tests.** 7 engine tests:
+- All six forms read whole.
+- "A counter from a nonland permanent": a land's counter does not pay; an artifact's charge counter
+  does, and a card is drawn.
+- "An artifact, creature, land, or planeswalker": a land's counter pays.
+- "Another permanent": not off the source.
+- "A +1/+1 counter or a charge counter": a charge counter pays and the damage is dealt; a time
+  counter does not.
+- "Three counters from among creatures": refused with two; with four, three come off two creatures,
+  the -1/-1 counter among them.
+- "Two +1/+1 counters from among creatures": other kinds do not count; one off each of two creatures.
+
+**Faults injected by hand,** caught and restored:
+- any kind read as a kind named "*" (3 tests);
+- the amount read as one (2 tests);
+- the type list ignored (1 test);
+- the -1/-1 counter not taken first (1 test);
+- "another permanent" allowed to take off the source (1 test).
+
+Compared before and after on the 354 cards that print a counter-removal cost or a type list in a
+cost: 10 gained (Fain, the Broker; Hexavus; Hopeful Initiate; Ion Storm; Lieutenant Commander Data;
+Novijen Sages; O'aka, Traveling Merchant; Power Conduit; Soul Diviner; Xavier Sal, Infested Captain),
+none lost. Tayam, Ensign Harry Kim and Iron Spider read the cost and still have another line unread.
+
+Coverage: 20,459 of 31,902 cards (+10 over D1929's 20,449), 44,909 of 59,874 lines (+15).
