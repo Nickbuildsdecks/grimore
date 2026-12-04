@@ -8277,6 +8277,8 @@ describe('deck coverage', () => {
       'trigger time-removed',
       // D1990: "Whenever you activate an exhaust ability"; driven by its own test.
       'trigger exhaust-activated',
+      // D2020: a Class's level-gated statics; driven by its own test. No pool deck plays a Class.
+      'script classLevelKeys',
     ]);
 
     const declared = [
@@ -91758,10 +91760,10 @@ describe('a sacrifice the controller chooses (D471)', () => {
     expect(refused('sacrifice a non-Zombie creature')).toEqual([]);
     // A subtype as the noun reads since D1173, off the printed capital ("a Goblin", "a Vehicle";
     // the D1173 tests pin that only that subtype is offered). A keyword filter reads since D1932
-    // ("a creature with flying"); a power filter still refuses.
+    // ("a creature with flying"), and a power filter since D2018 ("with power 4 or greater").
     expect(refused('sacrifice a Goblin')).toEqual([]);
     expect(refused('sacrifice a creature with flying')).toEqual([]);
-    expect(refused('sacrifice a creature with power 4 or greater')).toHaveLength(1);
+    expect(refused('sacrifice a creature with power 4 or greater')).toEqual([]);
     // And the shapes it does read, so the refusal above is narrow rather than a reader that is off.
     expect(refused('sacrifice a creature')).toEqual([]);
     expect(refused('sacrifice two creatures')).toEqual([]);
@@ -118675,5 +118677,196 @@ describe('a blight or a graveyard exile in a choice of additional costs (D2015)'
     s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Glider'), costOption: 0 } as Action);
     expect(ids(s, 0, 'exile')).toHaveLength(2);
     expect(options(table('Test Glider', [], ['Plains']), 'Test Glider')).toEqual([]);
+  });
+});
+
+describe('"behold a Goblin and exile it" with "return the exiled card to its owner\'s hand" (D2016)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra });
+  const CHAMPION = R('Test Champion', 'Creature — Goblin Warrior', "As an additional cost to cast this spell, behold a Goblin and exile it. (Exile a Goblin you control or a Goblin card from your hand.)\nWhen this creature leaves the battlefield, return the exiled card to its owner's hand.", { power: '3', toughness: '3' });
+  const GOBLIN = R('Test Goblin', 'Creature — Goblin', '', { power: '1', toughness: '1' });
+  const DOOM = R('Test Doom', 'Instant', 'Destroy target creature.', { colors: ['B'] });
+  const ROWS = [CHAMPION, GOBLIN, DOOM];
+  const deck = customDeck({ id: 'd2016', name: 'Champion', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 51 }], data: ROWS as never[] });
+  const table = (hand: string[], mine: string[]) => advanceTo(arena({ decks: { 0: 'd2016', 1: 'd2016' }, deckSpecs: { d2016: deck.deck }, hands: { 0: ['Test Champion', ...hand], 1: ['Test Doom'] }, battlefield: { 0: mine }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+  const cast = (s0: GameState) => {
+    const champion = find(s0, 0, 'hand', 'Test Champion');
+    return { s: drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: champion } as Action)), 20), champion };
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(CHAMPION as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a Goblin card in hand is exiled as it is cast, and comes back to the hand when the Champion dies', () => {
+    const start = table(['Test Goblin'], ['Test Goblin']);
+    const inHand = find(start, 0, 'hand', 'Test Goblin');
+    const onBoard = find(start, 0, 'battlefield', 'Test Goblin');
+    let { s, champion } = cast(start);
+    // The card in hand goes first; the Goblin on the battlefield stays.
+    expect(s.instances[inHand]!.zone).toBe('exile');
+    expect(s.instances[onBoard]!.zone).toBe('battlefield');
+    expect(s.instances[champion]!.zone).toBe('battlefield');
+    s = apply(s, { type: 'auto:pass', by: s.priority! } as Action);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Doom'), targets: [{ kind: 'card', id: champion }] } as Action)), 20);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(s.instances[champion]!.zone).toBe('graveyard');
+    expect(s.instances[inHand]!.zone).toBe('hand');
+  });
+
+  it('with no Goblin card in hand a Goblin on the battlefield is exiled; with neither it is not offered', () => {
+    const start = table([], ['Test Goblin']);
+    const onBoard = find(start, 0, 'battlefield', 'Test Goblin');
+    expect(cast(start).s.instances[onBoard]!.zone).toBe('exile');
+    const bare = table([], []);
+    expect(legalActions(bare, 0).plays.some((p) => p.card === find(bare, 0, 'hand', 'Test Champion'))).toBe(false);
+  });
+});
+
+describe('"Whenever this creature enters or becomes tapped" (D2016)', () => {
+  const SHOAL = { name: 'Test Shoal', type_line: 'Creature — Merfolk', oracle_text: 'Whenever this creature enters or becomes tapped, you gain 1 life.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '2', toughness: '2' };
+  const deck = customDeck({ id: 'd2016b', name: 'Shoal', entries: [{ name: 'Test Shoal', count: 3 }, { name: 'Island', count: 57 }], data: [SHOAL] as never[] });
+
+  it('reads whole; gains on entering, and again on attacking (it becomes tapped)', () => {
+    expect(compileCard(SHOAL as never)).toMatchObject({ ok: true, unread: [] });
+    let s = advanceTo(arena({ decks: { 0: 'd2016b', 1: 'd2016b' }, deckSpecs: { d2016b: deck.deck }, hands: { 0: ['Test Shoal'] }, battlefield: { 0: ['Test Shoal'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const life = s.seats[0]!.life;
+    const veteran = find(s, 0, 'battlefield', 'Test Shoal');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Shoal') } as Action)), 20);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(s.seats[0]!.life).toBe(life + 1);
+    s = advanceTo(s, 'declare-attackers');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: veteran, defender: 1 }] });
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(s.seats[0]!.life).toBe(life + 2);
+  });
+});
+
+describe('"As an additional cost to cast this spell, reveal a creature card from your hand." (D2017)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const CHARGE = R('Test Charge', 'Instant', "As an additional cost to cast this spell, reveal a creature card from your hand.\nTest Charge deals damage to target creature or planeswalker equal to the revealed card's power.");
+  const DESTINY = R('Test Destiny', 'Instant', "As an additional cost to cast this spell, reveal a creature card from your hand.\nYou gain life equal to the revealed card's mana value.");
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { mana_cost: '{5}{G}', cmc: 6, power: '2', toughness: '2' });
+  const OGRE = R('Test Ogre', 'Creature — Ogre', '', { mana_cost: '{2}{R}', cmc: 3, colors: ['R'], power: '3', toughness: '3' });
+  const ROWS = [CHARGE, DESTINY, BEAR, OGRE];
+  const deck = customDeck({ id: 'd2017', name: 'Charge', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  const table = (hand: string[]) => advanceTo(arena({ decks: { 0: 'd2017', 1: 'd2017' }, deckSpecs: { d2017: deck.deck }, hands: { 0: hand }, battlefield: { 1: ['Test Ogre'] }, turn: 3, firstSeat: 0 } as never), 'upkeep');
+
+  it('reads both whole', () => {
+    for (const r of [CHARGE, DESTINY]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('"the revealed card\'s power": the Ogre (3) is revealed rather than the Bear (2), and the 3/3 dies', () => {
+    let s = table(['Test Charge', 'Test Bear', 'Test Ogre']);
+    const target = find(s, 1, 'battlefield', 'Test Ogre');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Charge'), targets: [{ kind: 'card', id: target }] } as Action)), 20);
+    expect(s.instances[target]!.zone).toBe('graveyard');
+    // Revealed, not spent: both stay in hand.
+    expect(namesIn(s, 0, 'hand').sort()).toEqual(['Test Bear', 'Test Ogre']);
+  });
+
+  it('"the revealed card\'s mana value": the Bear (6) is revealed rather than the Ogre (3); with no creature card it is not offered', () => {
+    let s = table(['Test Destiny', 'Test Bear', 'Test Ogre']);
+    const life = s.seats[0]!.life;
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Destiny') } as Action)), 20);
+    expect(s.seats[0]!.life).toBe(life + 6);
+    const bare = table(['Test Destiny', 'Forest']);
+    expect(legalActions(bare, 0).plays.some((p) => p.card === find(bare, 0, 'hand', 'Test Destiny'))).toBe(false);
+  });
+});
+
+describe('any described sacrifice as an additional cost: "a creature or land", "a blue permanent" (D2018)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', ...extra });
+  const RESOLVE = R('Test Resolve', 'Sorcery', 'As an additional cost to cast this spell, sacrifice a creature or land.\nDraw a card.', { colors: ['B'] });
+  const ABJURE = R('Test Abjure', 'Sorcery', 'As an additional cost to cast this spell, sacrifice a blue permanent.\nDraw a card.');
+  const MERFOLK = R('Test Merfolk', 'Creature — Merfolk', '', { power: '1', toughness: '1' });
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const RELIC = R('Test Relic', 'Artifact', '', { colors: [] });
+  const ROWS = [RESOLVE, ABJURE, MERFOLK, BEAR, RELIC];
+  const deck = customDeck({ id: 'd2018', name: 'Resolve', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 45 }], data: ROWS as never[] });
+  const table = (card: string) => advanceTo(arena({ decks: { 0: 'd2018', 1: 'd2018' }, deckSpecs: { d2018: deck.deck }, hands: { 0: [card] }, battlefield: { 0: ['Test Merfolk', 'Test Bear', 'Test Relic', 'Island'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+  const offered = (s: GameState, card: string) => legalActions(s, 0).plays
+    .find((p) => p.card === find(s, 0, 'hand', card))!.sacrificeOptions.map((id) => nameOf(s, id)).sort();
+
+  it('reads both whole', () => {
+    for (const r of [RESOLVE, ABJURE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('"a creature or land": the two creatures and the land are offered, not the artifact', () => {
+    expect(offered(table('Test Resolve'), 'Test Resolve')).toEqual(['Island', 'Test Bear', 'Test Merfolk']);
+  });
+
+  it('"a blue permanent": only the Merfolk, which is sacrificed as it is cast', () => {
+    let s = table('Test Abjure');
+    expect(offered(s, 'Test Abjure')).toEqual(['Test Merfolk']);
+    const merfolk = find(s, 0, 'battlefield', 'Test Merfolk');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Abjure'), sacrifice: merfolk } as Action);
+    expect(s.instances[merfolk]!.zone).toBe('graveyard');
+    expect(refusal(table('Test Abjure'), { type: 'auto:cast', by: 0, card: find(table('Test Abjure'), 0, 'hand', 'Test Abjure'), sacrifice: find(table('Test Abjure'), 0, 'battlefield', 'Test Bear') } as Action)).not.toBeNull();
+  });
+});
+
+describe('"a legendary creature" and "a creature with power 4 or greater" in a description (D2018)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const NULL = R('Test Null', 'Sorcery', 'As an additional cost to cast this spell, sacrifice a legendary creature.\nDraw a card.');
+  const ORDER = R('Test Order', 'Sorcery', 'As an additional cost to cast this spell, sacrifice a creature with power 4 or greater.\nDraw a card.');
+  const KING = R('Test King', 'Legendary Creature — Human', '', { power: '2', toughness: '2' });
+  const WURM = R('Test Wurm', 'Creature — Wurm', '', { power: '4', toughness: '4' });
+  const OGRE = R('Test Ogre', 'Creature — Ogre', '', { power: '3', toughness: '3' });
+  const ROWS = [NULL, ORDER, KING, WURM, OGRE];
+  const deck = customDeck({ id: 'd2018b', name: 'Order', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 45 }], data: ROWS as never[] });
+  const offered = (card: string) => {
+    const s = advanceTo(arena({ decks: { 0: 'd2018b', 1: 'd2018b' }, deckSpecs: { d2018b: deck.deck }, hands: { 0: [card] }, battlefield: { 0: ['Test King', 'Test Wurm', 'Test Ogre'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    return legalActions(s, 0).plays.find((p) => p.card === find(s, 0, 'hand', card))!.sacrificeOptions.map((id) => nameOf(s, id)).sort();
+  };
+
+  it('reads both whole, and offers only the legendary one, and only the one with power 4', () => {
+    for (const r of [NULL, ORDER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    expect(offered('Test Null')).toEqual(['Test King']);
+    expect(offered('Test Order')).toEqual(['Test Wurm']);
+  });
+});
+
+describe('"As an additional cost to cast this spell, sacrifice X lands." (D2019)', () => {
+  const SUMMONS = { name: 'Test Summons', type_line: 'Sorcery', oracle_text: 'As an additional cost to cast this spell, sacrifice X lands.\nCreate two X/X red Elemental creature tokens.', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal' };
+  const deck = customDeck({ id: 'd2019', name: 'Summons', entries: [{ name: 'Test Summons', count: 3 }, { name: 'Mountain', count: 57 }], data: [SUMMONS] as never[] });
+
+  it('reads whole; X of 2 sacrifices two Mountains and makes two 2/2s', () => {
+    expect(compileCard(SUMMONS as never)).toMatchObject({ ok: true, unread: [] });
+    let s = advanceTo(arena({ decks: { 0: 'd2019', 1: 'd2019' }, deckSpecs: { d2019: deck.deck }, hands: { 0: ['Test Summons'] }, battlefield: { 0: ['Mountain', 'Mountain', 'Mountain'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const lands = ids(s, 0, 'battlefield').slice(0, 2);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Summons'), x: 2, sacrifices: lands } as Action)), 20);
+    expect(lands.every((id) => s.instances[id]!.zone === 'graveyard')).toBe(true);
+    const tokens = ids(s, 0, 'battlefield').filter((id) => s.instances[id]!.isToken === true);
+    expect(tokens).toHaveLength(2);
+    expect(tokens.map((id) => characteristicsOf(s, s.instances[id]!).power)).toEqual([2, 2]);
+  });
+});
+
+describe('a Class level that grants a land drop or a cost reduction (D2020)', () => {
+  const CLASS = { name: 'Test Class', type_line: 'Enchantment — Class', oracle_text: '(Gain the next level as a sorcery to add its ability.)\nYou may look at the top card of your library any time.\n{0}: Level 2\nYou may play an additional land on each of your turns.\n{0}: Level 3\nCreature spells you cast cost {1} less to cast.', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal' };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{1}', cmc: 1, colors: ['G'], layout: 'normal', power: '2', toughness: '2' };
+  const deck = customDeck({ id: 'd2020', name: 'Class', entries: [{ name: 'Test Class', count: 3 }, { name: 'Test Bear', count: 3 }, { name: 'Forest', count: 54 }], data: [CLASS, BEAR] as never[] });
+  const lands = (s: GameState) => legalActions(s, 0).plays.filter((p) => p.kind === 'land').length;
+  const bearCastable = (s: GameState) => legalActions(s, 0).plays.some((p) => p.card === find(s, 0, 'hand', 'Test Bear'));
+  const level = (s0: GameState) => {
+    const id = find(s0, 0, 'battlefield', 'Test Class');
+    const i = legalActions(s0, 0).plays.find((p) => p.card === id && p.kind === 'activate')!.abilityIndex!;
+    return drain(passBoth(apply(s0, { type: 'auto:activate', by: 0, card: id, abilityIndex: i } as Action)), 20);
+  };
+
+  it('reads whole; one land drop at level 1, two at level 2; the Bear costs nothing only at level 3', () => {
+    expect(compileCard(CLASS as never)).toMatchObject({ ok: true, unread: [] });
+    let s = advanceTo(arena({ decks: { 0: 'd2020', 1: 'd2020' }, deckSpecs: { d2020: deck.deck }, hands: { 0: ['Forest', 'Forest', 'Forest', 'Test Bear'] }, battlefield: { 0: ['Test Class'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    s = apply(s, { type: 'auto:playLand', by: 0, card: find(s, 0, 'hand', 'Forest') } as Action);
+    // The Forest just played is tapped by nothing yet, so tap it away: the Bear must cost {0} to be cast.
+    s = apply(s, { type: 'card:tap', by: 0, card: find(s, 0, 'battlefield', 'Forest') } as Action);
+    expect(lands(s)).toBe(0);
+    expect(bearCastable(s)).toBe(false);
+    s = level(s);
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Class')]!.classLevel).toBe(2);
+    expect(lands(s)).toBeGreaterThan(0);
+    expect(bearCastable(s)).toBe(false);
+    s = level(s);
+    expect(bearCastable(s)).toBe(true);
   });
 });

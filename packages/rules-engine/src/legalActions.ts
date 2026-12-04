@@ -1131,7 +1131,14 @@ function staticsOf(state: GameState, seat: SeatIndex): readonly CardScript[] {
     const inst = state.instances[id];
     if (inst === undefined || inst.faceDown === true || allAbilitiesLost(state, inst)) continue;
     const script = scriptForCard(state.cardDefs[inst.defKey]);
-    if (script !== undefined) out.push(script);
+    if (script === undefined) continue;
+    // A Class's level-gated statics (D2020): left out below their level. See `CardScript.classLevelKeys`.
+    const gated = script.classLevelKeys;
+    if (gated === undefined) { out.push(script); continue; }
+    const level = inst.classLevel ?? 1;
+    const shown: Record<string, unknown> = { ...script };
+    for (const [key, at] of Object.entries(gated)) if (at !== undefined && level < at) delete shown[key];
+    out.push(shown as unknown as CardScript);
   }
   return out;
 }
@@ -1597,6 +1604,49 @@ export function canBehold(
     const ch = characteristicsOf(state, inst);
     return hasSubtype(ch.typeLine, behold.subtype) && (behold.creature !== true || ch.isCreature);
   });
+}
+
+/**
+ * Which creature card "reveal a creature card from your hand" reveals (D2017,
+ * `additionalCost.reveal`): one other than the spell, colorless if it says so, with the greatest
+ * power when the spell reads "the revealed card's power" and otherwise the greatest mana value, which
+ * is what every printed one measures. Null when there is none.
+ */
+export function revealPlan(state: GameState, seat: SeatIndex, card: string, colorless: boolean): string | null {
+  const byPower = /revealed card's power/i.test(state.cardDefs[state.instances[card]?.defKey ?? '']?.oracleText ?? '');
+  const measure = (id: string): number => {
+    const inst = state.instances[id];
+    if (inst === undefined) return -1;
+    return byPower ? characteristicsOf(state, inst).power : state.cardDefs[inst.defKey]?.cmc ?? 0;
+  };
+  const fits = listAt(state, zoneKey(seat, 'hand')).filter((id) => {
+    if (id === card) return false;
+    const inst = state.instances[id];
+    const def = inst === undefined ? undefined : state.cardDefs[inst.defKey];
+    if (def === undefined || !hasType(parseTypeLine(def.typeLine), 'creature')) return false;
+    return !colorless || (def.colors ?? []).length === 0;
+  }).sort((a, b) => measure(b) - measure(a));
+  return fits[0] ?? null;
+}
+
+/**
+ * What "behold a Goblin and exile it" exiles (D2016, `additionalCost.beholdExile`): a card of the
+ * type in hand other than the one being cast, the cheapest, and failing one the cheapest permanent of
+ * it you control. Null when there is neither.
+ */
+export function beholdExilePlan(state: GameState, seat: SeatIndex, card: string, subtype: string): string | null {
+  const cmc = (id: string) => state.cardDefs[state.instances[id]?.defKey ?? '']?.cmc ?? 0;
+  const inHand = listAt(state, zoneKey(seat, 'hand')).filter((id) => {
+    if (id === card) return false;
+    const inst = state.instances[id];
+    return hasSubtype(parseTypeLine(inst === undefined ? undefined : state.cardDefs[inst.defKey]?.typeLine), subtype);
+  }).sort((a, b) => cmc(a) - cmc(b));
+  if (inHand.length > 0) return inHand[0]!;
+  const mine = listAt(state, zoneKey(seat, 'battlefield')).filter((id) => {
+    const inst = state.instances[id];
+    return inst !== undefined && hasSubtype(characteristicsOf(state, inst).typeLine, subtype);
+  }).sort((a, b) => cmc(a) - cmc(b));
+  return mine[0] ?? null;
 }
 
 /**
@@ -3302,6 +3352,18 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
     if (script?.additionalCost !== undefined && 'tapUntapped' in script.additionalCost
       && tapCostPlan(state, seat, script.additionalCost.tapUntapped, id) === null) {
       why(id, 'it asks you to tap untapped permanents you control, and you have too few');
+      continue;
+    }
+    // And a creature card to reveal (D2017).
+    if (script?.additionalCost !== undefined && 'reveal' in script.additionalCost
+      && revealPlan(state, seat, id, script.additionalCost.reveal.colorless === true) === null) {
+      why(id, 'it asks you to reveal a creature card from your hand, and you have none');
+      continue;
+    }
+    // And something to behold and exile (D2016).
+    if (script?.additionalCost !== undefined && 'beholdExile' in script.additionalCost
+      && beholdExilePlan(state, seat, id, script.additionalCost.beholdExile.subtype) === null) {
+      why(id, `it asks you to behold a ${script.additionalCost.beholdExile.subtype} and exile it, and you have none`);
       continue;
     }
     // And a creature to blight (D2014).

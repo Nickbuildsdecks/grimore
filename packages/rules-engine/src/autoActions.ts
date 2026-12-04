@@ -39,7 +39,7 @@ import {
   sacrifice,
   untapPermanent,
   playFromExileOpen, scheduleDelayed, declinedOffer,
-  exileCard as exileCardFromLibrary, exertCreature, processableExiled, moveToGraveyard, pickAtRandom,
+  exileCard as exileCardFromLibrary, exertCreature, processableExiled, moveToGraveyard, pickAtRandom, exileUntilLeaves,
 } from './effects.js';
 import { actionSeed, assertSeatIndex, mulberry32, replaceSeat, seatName } from './internal.js';
 import { costColors, reducedCostText, canPay, parseManaCost, type ManaCost, type ManaType } from './mana.js';
@@ -59,7 +59,7 @@ import { BESTOW_TARGET, MUTATE_TARGET, checkDivision, hasAnyLegalTargets, legalT
 import { markPactsBroken, pactLine, pactsBrokenBy } from './pacts.js';
 import {
   abilityManaText, abilityProhibition, turnUpCostOf, attackTaxFor, attackTaxCostFor, tapManaAnyExtras, tapManaEchoes, tapManaExtras, tapManaMultiplier, bouncePlan, castProhibition, escapeOf, flashGranted, costChangeFor, crewPlan, delvePlan, harmonizePlan, graveyardCostPlan, blightPlan, controlsACommander, castsFreeFromHand, altCostFor, spectacleRefusal, usesLeftThisTurn, pitchOptions, altCostOpen, landCostPlan, flashbackCostOf, hasRetrace, abilityLifeCost, entrySacrificeFits, entrySacrificeSets, graveyardFodder, landDropsFor, landsFromGraveyardFor, landsFromTopFor, spellsFromTopFor, legalActions, manaSources, tapCostPlan, tapToPayPlan,
-  aftermathHalf, altSacrificePlan, altTapPlan, canBehold, counterCostPlan, removableCounters, withCostChange, yardPermission, yardSlotFor, type TapToPayRule,
+  aftermathHalf, altSacrificePlan, altTapPlan, canBehold, beholdExilePlan, revealPlan, counterCostPlan, removableCounters, withCostChange, yardPermission, yardSlotFor, type TapToPayRule,
 } from './legalActions.js';
 import {
   EMPTY_COMBAT, MAIN_STEPS, targetKey, type CombatAttack, type SacrificedStats, type StackObject, type Target,
@@ -1361,6 +1361,24 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
       for (const id of returned) next = removeFromCombat(next, id);
     }
     next = moveToHand(next, returned);
+  }
+  // And the creature card revealed (D2017): its numbers carried as a sacrificed creature's are.
+  if (script?.additionalCost !== undefined && 'reveal' in script.additionalCost && !offered) {
+    const revealed = revealPlan(next, action.by, inst.id, script.additionalCost.reveal.colorless === true);
+    if (revealed === null) {
+      throw new EngineError('RULE_NOT_APPLICABLE', `you have no creature card to reveal for ${characteristics.name}`);
+    }
+    sacrificedStats = statsAsItLeaves(next, requireInstance(next, revealed));
+    next = withInstance(next, revealed, { revealed: true });
+  }
+  // And the card beheld and exiled (D2016), linked to the spell for its leave trigger.
+  if (script?.additionalCost !== undefined && 'beholdExile' in script.additionalCost && !offered) {
+    const beheld = beholdExilePlan(next, action.by, inst.id, script.additionalCost.beholdExile.subtype);
+    if (beheld === null) {
+      throw new EngineError('RULE_NOT_APPLICABLE', `you have no ${script.additionalCost.beholdExile.subtype} to behold for ${characteristics.name}`);
+    }
+    if (next.instances[beheld]?.zone === 'battlefield') next = removeFromCombat(next, beheld);
+    next = exileUntilLeaves(next, beheld, inst.id);
   }
   // And a required blight (D2014), as D1885's optional one is paid.
   if (script?.additionalCost !== undefined && 'blight' in script.additionalCost && !offered) {

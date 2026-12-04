@@ -426,6 +426,11 @@ function readClassLevels(lines: readonly string[], first: number, name: string):
   const triggers: TriggerDef[] = [];
   const statics: unknown[] = [];
   const equipCosts: NonNullable<CardScript['equipCosts']>[number][] = [];
+  // D2020: cost changes, gated by their source's level, and the statics `staticsOf` reads, by key.
+  const costModifiers: NonNullable<CardScript['costModifiers']>[number][] = [];
+  const gatedKeys: Record<string, unknown> = {};
+  const classLevelKeys: Record<string, number> = {};
+  const GATED = ['additionalLands', 'lookAtTop', 'landsFromTop', 'spellsFromTop'];
   let index = first;
   while (index < lines.length) {
     const header = /^((?:\{[^}]+\})+): Level (\d+)$/i.exec(lines[index]!.trim());
@@ -443,7 +448,16 @@ function readClassLevels(lines: readonly string[], first: number, name: string):
       if (read === null) return null;
       // A grant (`grantedTriggers`, `grantedAbilities`) cannot be scoped, so it refuses, as in a band.
       for (const key of Object.keys(read)) {
-        if (!['abilities', 'triggers', 'statics', 'equipCosts'].includes(key)) return null;
+        if (!['abilities', 'triggers', 'statics', 'equipCosts', 'costModifiers', ...GATED].includes(key)) return null;
+        // One level for each such key: a second would need two gates on one field.
+        if (GATED.includes(key)) {
+          if (key in gatedKeys) return null;
+          gatedKeys[key] = (read as Record<string, unknown>)[key];
+          classLevelKeys[key] = level;
+        }
+      }
+      for (const mod of read.costModifiers ?? []) {
+        costModifiers.push({ ...mod, applies: (state, caster, card, source) => source !== undefined && reached(state, source) && mod.applies(state, caster, card, source) });
       }
       // An equip cost change (D1461) is asked as it applies, so it is scoped there.
       for (const change of read.equipCosts ?? []) {
@@ -471,6 +485,9 @@ function readClassLevels(lines: readonly string[], first: number, name: string):
       ...(triggers.length === 0 ? {} : { triggers }),
       ...(statics.length === 0 ? {} : { statics }),
       ...(equipCosts.length === 0 ? {} : { equipCosts }),
+      ...(costModifiers.length === 0 ? {} : { costModifiers }),
+      ...gatedKeys,
+      ...(Object.keys(classLevelKeys).length === 0 ? {} : { classLevelKeys }),
     },
     claimed: lines.slice(first),
   };
@@ -624,7 +641,9 @@ export function compileCard(row: CardDataRow): Compilation {
   const undotted = undottedRow(row);
   const read = undotted ?? row;
   // And a card with "Monstrosity X" (D2000): its "becomes monstrous" trigger's X is that one.
-  const raw = withXPayable(/\{X\}/i.test(read.mana_cost ?? '') || /^(?:\{[^}]+\})+: Monstrosity X\b/m.test(String(read.oracle_text ?? '')), () => withEpithetAlias(
+  // And a spell whose additional cost sacrifices X (D2019): the X announced with the sacrifice.
+  const raw = withXPayable(/\{X\}/i.test(read.mana_cost ?? '') || /^(?:\{[^}]+\})+: Monstrosity X\b/m.test(String(read.oracle_text ?? ''))
+    || /^As an additional cost to cast this spell, sacrifice X /m.test(String(read.oracle_text ?? '')), () => withEpithetAlias(
     read.name ?? '', epithetAliasOf(read.name ?? '', read.type_line ?? ''), () => compileUncached(read)));
   const built = hauntOnSpellUnread(undotted === null ? raw : redotted(raw, row), row);
   if (key !== null) {

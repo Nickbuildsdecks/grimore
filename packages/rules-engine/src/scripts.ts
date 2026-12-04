@@ -14014,9 +14014,18 @@ const permanentDescribedOne = (
     D1932: "a creature with defender" (Portcullis Vine, Flamewright), "a creature with flying": one
     keyword after the noun, read off the live keywords.
   */
-  const withKeyword = /^(.+?) with (flying|defender|deathtouch|haste|trample|vigilance|reach|first strike|double strike|lifelink|menace|hexproof|indestructible|flash|shroud|ward)$/i.exec(printedPhrase.trim());
+  /*
+    D2018: "a creature with power 4 or greater" (Savage Order), "… toughness 2 or less": a bound on
+    the live power or toughness after the noun.
+  */
+  const withSize = /^(.+?) with (power|toughness) (\d+) or (greater|less)$/i.exec(printedPhrase.trim());
+  const sizeBound = withSize === null ? undefined : {
+    of: withSize[2]!.toLowerCase() as 'power' | 'toughness', n: Number(withSize[3]), least: withSize[4]!.toLowerCase() === 'greater',
+  };
+  const sized = withSize === null ? printedPhrase : withSize[1]!;
+  const withKeyword = /^(.+?) with (flying|defender|deathtouch|haste|trample|vigilance|reach|first strike|double strike|lifelink|menace|hexproof|indestructible|flash|shroud|ward)$/i.exec(sized.trim());
   const keyword = withKeyword?.[2]!.toLowerCase();
-  const phrase = withKeyword === null ? printedPhrase : withKeyword[1]!;
+  const phrase = withKeyword === null ? sized : withKeyword[1]!;
   const printedWords = phrase.trim().split(/\s+/).filter((word) => word.toLowerCase() !== 'or');
   const words = printedWords.map((word) => word.toLowerCase());
   // A basic land type as the noun (D741): "an untapped Island", "two Forests", "a Swamp".
@@ -14067,8 +14076,11 @@ const permanentDescribedOne = (
   let inCombat: 'attacking' | 'blocking' | undefined;
   // D1932: a second card type before the noun, "an artifact creature", "an enchantment creature".
   const alsoTypes: string[] = [];
+  // D2018: "a legendary creature" (Ultimate Nullification, Louisoix's Sacrifice), by its supertype.
+  let legendary = false;
   for (const [i, word] of words.entries()) {
     if (word === 'nonland') { nonland = true; continue; }
+    if (word === 'legendary') { legendary = true; continue; }
     if (PERMANENT_TYPES.includes(word) && word !== type && !alsoTypes.includes(word)) { alsoTypes.push(word); continue; }
     if ((word === 'attacking' || word === 'blocking') && inCombat === undefined) { inCombat = word; continue; }
     if (word === 'nontoken') { token = false; continue; }
@@ -14100,6 +14112,11 @@ const permanentDescribedOne = (
     if (tapped !== undefined && inst.tapped !== tapped) return false;
     if (basic !== undefined && live.typeLine.supertypes.some((t) => t.toLowerCase() === 'basic') !== basic) return false;
     if (notSubtypes.some((sub) => hasSubtype(live.typeLine, sub))) return false;
+    if (legendary && !live.typeLine.supertypes.some((t) => t.toLowerCase() === 'legendary')) return false;
+    if (sizeBound !== undefined) {
+      const size = sizeBound.of === 'power' ? live.power : live.toughness;
+      if (sizeBound.least ? size < sizeBound.n : size > sizeBound.n) return false;
+    }
     if (colours.length > 0 && !colours.some((colour) => live.colors.includes(colour))) return false;
     if (inCombat === 'attacking' && !state.combat.attacks.some((attack) => attack.attacker === id)) return false;
     if (inCombat === 'blocking' && !state.combat.attacks.some((attack) => attack.blockers.includes(id))) return false;
@@ -21509,6 +21526,36 @@ function chosenExileUntilLeavesShapeFor(
   };
 }
 
+/**
+ * "As an additional cost to cast this spell, behold a Goblin and exile it." with "When this creature
+ * leaves the battlefield, return the exiled card to its owner's hand." (D2016, the Lorwyn Eclipsed
+ * Champions). The two lines are one card's link: the cost exiles a card of the type from hand or a
+ * permanent of it (`additionalCost.beholdExile`), pointing at the spell (`exiledBy`), and the leave
+ * trigger hands back what points at it, as D2002's pair does. A spell countered keeps its card in
+ * exile, since the permanent it was linked to never existed.
+ */
+function beholdExileShapeFor(def: CardDef, lines: readonly string[]): WholeCardReading | null {
+  const self = selfRef(def.name);
+  const cost = /^As an additional cost to cast this spell, behold an? ([A-Z][A-Za-z'-]*) and exile it\.?$/;
+  const give = new RegExp(`^When (?:${self}|this creature) leaves the battlefield, return the exiled card to its owner's hand\\.?$`, 'i');
+  const take = lines.find((line) => cost.test(plain(line).trim()));
+  const back = lines.find((line) => give.test(plain(line).trim()));
+  if (take === undefined || back === undefined) return null;
+  const subtype = cost.exec(plain(take).trim())![1]!;
+  if (!isCreatureType(subtype)) return null;
+  return {
+    fragment: {
+      additionalCost: { beholdExile: { subtype } },
+      triggers: [{
+        on: { kind: 'leaves' },
+        description: 'return the exiled card to its owner\u2019s hand',
+        effect: (c) => returnExiledBy(c.state, c.source, 'hand'),
+      }] as TriggerDef[],
+    },
+    claimed: [take, back],
+  };
+}
+
 function exileUntilLeavesShapeFor(
   def: CardDef, lines: readonly string[],
 ): WholeCardReading | null {
@@ -22031,6 +22078,8 @@ export function wholeCardShapeFor(
   return exileUntilLeavesShapeFor(def, lines)
     ?? handExileUntilLeavesShapeFor(def, lines)
     ?? chosenExileUntilLeavesShapeFor(def, lines)
+    // The Champions' beheld card (D2016): see `beholdExileShapeFor`.
+    ?? beholdExileShapeFor(def, lines)
     ?? soulbondShapeFor(def, lines)
     ?? bestowShapeFor(def, lines)
     ?? evokeShapeFor(lines)
@@ -23223,6 +23272,11 @@ const TRIGGER_SHAPES: readonly ({
   {
     prologue: (self) => new RegExp(`^Whenever ${self} becomes tapped, (.+)$`, 'i'),
     on: [{ kind: 'becomes-tapped' }],
+  },
+  // And "enters or becomes tapped" (D2016): Champions of the Shoal, the two events of one trigger.
+  {
+    prologue: (self) => new RegExp(`^Whenever ${self} ${ENTERS} or becomes tapped, (.+)$`, 'i'),
+    on: [{ kind: 'etb', who: 'self' }, { kind: 'becomes-tapped' }],
   },
   /*
     "Whenever ~ becomes untapped" (D1124): inspired (its ability word is stripped before this),
@@ -26075,6 +26129,8 @@ const SPELL_MEASURE = "that spell's mana value|the mana value of that spell|the 
  */
 const SACRIFICED_MEASURE = "the sacrificed (?:creature|artifact|permanent)'s (?:power|toughness|mana value)"
   + '|the mana value of the sacrificed (?:creature|artifact|permanent)'
+  // And the card revealed as a cost (D2017), carried the same way: see `additionalCost.reveal`.
+  + "|the revealed card's (?:power|toughness|mana value)"
   + `|${SPELL_MEASURE}`;
 
 /**
@@ -26133,7 +26189,7 @@ function spellMeasure(phrase: string): ((c: EffectContext) => number) | null {
 function sacrificedMeasure(phrase: string): ((c: EffectContext) => number) | null {
   if (!sacrificeInCost) return null;
   const text = phrase.trim().toLowerCase();
-  if (!new RegExp(`^(?:${SACRIFICED_MEASURE})$`).test(text) || !text.includes('sacrificed')) return null;
+  if (!new RegExp(`^(?:${SACRIFICED_MEASURE})$`).test(text) || !(text.includes('sacrificed') || text.includes('revealed card'))) return null;
   if (text.includes('mana value')) return (c) => c.sacrificed?.manaValue ?? 0;
   if (text.endsWith('toughness')) return (c) => c.sacrificed?.toughness ?? 0;
   return (c) => c.sacrificed?.power ?? 0;
@@ -50919,6 +50975,8 @@ function additionalCostFromLine(line: string): Partial<CardScript> | null {
   if (/^discard X cards$/i.test(cost)) return { additionalCost: { discardX: true } };
   // And X of them (D1740): see `additionalCost.sacrificeX`.
   if (/^sacrifice X creatures$/i.test(cost)) return { additionalCost: { sacrifice: 'creature', sacrificeX: true } };
+  // And X lands (D2019): Devastating Summons.
+  if (/^sacrifice X lands$/i.test(cost)) return { additionalCost: { sacrifice: 'land', sacrificeX: true } };
   // Counted (D1454): "sacrifice three creatures", Dread Return's flashback.
   const counted = /^sacrifice (two|three|four|five) creatures$/i.exec(cost);
   if (counted !== null) {
@@ -50967,10 +51025,29 @@ function additionalCostFromLine(line: string): Partial<CardScript> | null {
   // A basic land type (D1434): Lava Dart's "Flashback—Sacrifice a Mountain".
   const basic = /^sacrifice an? (Plains|Island|Swamp|Mountain|Forest)$/.exec(cost);
   if (basic !== null) return { additionalCost: { sacrifice: 'land', sacrificeSubtypes: [basic[1]!] } };
+  /*
+    Any other single sacrifice the permanent reader reads (D2018): D1932's ability cost on a spell.
+    "Sacrifice a creature or planeswalker" (Heartfire), "a creature or land" (Merciless Resolve), "a
+    legendary creature" (Ultimate Nullification), "a creature with power 4 or greater" (Savage
+    Order), "a blue permanent" (Abjure). Refused as the ability's is: anything naming the card, a
+    choice, an X, or a second action.
+  */
+  const described = /^sacrifice an? (.+)$/i.exec(cost);
+  // A capitalised word must be a creature type or a known noncreature subtype (#341): "a Zzyzx" stays unread.
+  const KNOWN_SUBTYPES = ['Treasure', 'Food', 'Clue', 'Blood', 'Vehicle', 'Equipment', 'Aura', 'Gate', 'Plains', 'Island', 'Swamp', 'Mountain', 'Forest'];
+  const capitalsKnown = described === null || (described[1]!.match(/\b[A-Z][A-Za-z'-]*\b/g) ?? [])
+    .every((word) => isCreatureType(word.replace(/^non-/, '')) || KNOWN_SUBTYPES.includes(word));
+  if (described !== null && capitalsKnown && !/\b(?:attached|chosen|named|X|and|discard|this|it|pay)\b|~/i.test(described[1]!)) {
+    const matches = permanentDescribed(described[1]!.trim());
+    if (matches !== null) return { additionalCost: { sacrifice: 'permanent', sacrificeDescribed: { words: described[1]!.trim(), matches } } };
+  }
   if (/^discard a card$/i.test(cost)) return { additionalCost: { discard: true } };
   // Tapped permanents (D2012): see `additionalCost.tapUntapped`.
   const tapsOthers = /^tap /i.test(cost) ? tapOthersCost(`T${cost.slice(1)}`) : null;
   if (tapsOthers !== null && tapsOthers.other !== true) return { additionalCost: { tapUntapped: tapsOthers } };
+  // A creature card revealed (D2017): see `additionalCost.reveal`.
+  const reveals = /^reveal an? (colorless )?creature card from your hand$/i.exec(cost);
+  if (reveals !== null) return { additionalCost: { reveal: reveals[1] === undefined ? {} : { colorless: true } } };
   // A blight (D2014): see `additionalCost.blight`.
   const blights = /^blight (\d+)$/i.exec(cost) ?? /^put (an?|one|two|three) -1\/-1 counters? on a creature you control$/i.exec(cost);
   if (blights !== null) {
@@ -54987,7 +55064,8 @@ export function spellScriptFor(lines: readonly string[], name: string): SpellRea
     if (upgrade !== null) upgradedRead = upgrade;
   }
   const additional = (built as Partial<CardScript>).additionalCost;
-  const paidBySacrifice = additional !== undefined && 'sacrifice' in additional;
+  // And a card revealed (D2017), whose numbers are carried as a sacrificed creature's are.
+  const paidBySacrifice = additional !== undefined && ('sacrifice' in additional || 'reveal' in additional);
   /*
     A quoted ability granted until end of turn (D1062), when it is the whole resolution: the other of
     its two callers, and the only spell-side one, because this is where its table is merged below.

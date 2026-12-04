@@ -4502,6 +4502,13 @@ export interface CardScript {
    */
   readonly landsFromTop?: true;
   /**
+   * A Class's statics that `staticsOf` reads (D2020): the level each of these keys starts to apply
+   * at ("{1}{G}: Level 2 / You may play an additional land on each of your turns"). Below it the key
+   * is left out of the script `staticsOf` hands on. Only `additionalLands`, `lookAtTop`,
+   * `landsFromTop` and `spellsFromTop`, the keys that are read through it alone.
+   */
+  readonly classLevelKeys?: Readonly<Partial<Record<'additionalLands' | 'lookAtTop' | 'landsFromTop' | 'spellsFromTop', number>>>;
+  /**
    * "You may cast <kind> spells from the top of your library." (D731) — Future Sight, Mystic Forge,
    * Vizier of the Menagerie, Bolas's Citadel. The top card, when `applies` holds of it, is offered
    * as a cast at its ordinary timing. With `payLife`, Bolas's Citadel's "pay life equal to its mana
@@ -5770,6 +5777,8 @@ export interface CardScript {
          * Fumes, Soul Exchange): chosen the way the sacrifice is, and exiled instead. Nothing dies.
          */
         readonly exiles?: true;
+        /** "Sacrifice a creature or planeswalker", "a legendary creature" (D2018): D1932's description, on a spell. */
+        readonly sacrificeDescribed?: NonNullable<AbilityCost['sacrificeDescribed']>;
       }
     /**
      * "As an additional cost to cast this spell, discard a card" (D585).
@@ -5844,6 +5853,22 @@ export interface CardScript {
      * paid; with no creature the spell is not offered.
      */
     | { readonly blight: number }
+    /**
+     * "Behold a Goblin and exile it" (D2016, the Lorwyn Eclipsed Champions): a card of the type in
+     * hand other than this one, or a permanent of it you control, exiled as the spell is cast and
+     * linked to it (`exiledBy`), for its "When this creature leaves the battlefield, return the exiled
+     * card to its owner's hand". The engine picks (`beholdExilePlan`): a card in hand first, the
+     * cheapest, then the cheapest permanent.
+     */
+    | { readonly beholdExile: { readonly subtype: string } }
+    /**
+     * "Reveal a creature card from your hand" (D2017): Charge of the Forever-Beast, Induce Despair,
+     * Living Destiny, Disaster Radius, Titan's Presence and Calamity of the Titans ("a colorless
+     * creature card"). The card's power, toughness and mana value as it is revealed are carried as
+     * a sacrificed creature's are (`StackObject.sacrificedStats`), for "the revealed card's power".
+     * The engine picks (`revealPlan`): the card with the greatest number the spell reads.
+     */
+    | { readonly reveal: { readonly colorless?: true } }
     /**
      * A choice of additional costs (D1717, CR 601.2f): "As an additional cost to cast this spell,
      * sacrifice a creature or pay {3}" (Bayou Groff), "discard a card or pay 3 life" (Bitter

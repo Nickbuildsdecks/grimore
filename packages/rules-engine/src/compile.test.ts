@@ -4808,22 +4808,22 @@ describe('compileCard, against the cards a person wrote by hand', () => {
       ['discard a creature card'],
       // Kinds the sacrifice has no value for. ("Sacrifice a land" and "a permanent" read since D753,
       // "a creature or enchantment" since D1837.)
-      ['sacrifice a creature or planeswalker'],
+      // ("Sacrifice a creature or planeswalker" reads since D2018: any description the permanent reader reads.)
       // ("Sacrifice two creatures" reads since D1454: a counted sacrifice, as an ability's is.)
       // A capitalised word that is not a creature type is not read as one.
-      ['sacrifice a Treasure'],
+      // ("Sacrifice a Treasure" reads since D2018, a known artifact subtype.)
       ['sacrifice a Zzyzx'],
       // A choice between two costs where one option is not a shape of its own, and an optional one.
       // ("Sacrifice a creature or pay {3}{B}" and "discard a card or pay 3 life" read since D1717:
       // a choice of costs, every option of which reads alone.)
       // ("Sacrifice a creature or enchantment or pay {2}" reads since D1837.)
-      ['sacrifice a creature or planeswalker or pay {2}'],
+      // ("Sacrifice a creature or planeswalker or pay {2}" reads since D2018.)
       // ("Blight 1 or pay {3}" reads since D2015.)
       ['you may sacrifice an artifact'],
       // Nothing at all. ("Pay X life", D579's lifeX, reads since D753.)
       ['pay 0 life'],
       // Other verbs and other zones.
-      ['reveal a creature card from your hand'],
+      // ("Reveal a creature card from your hand" reads since D2017.)
       // ("Return a land you control to its owner's hand" reads since D2013.)
     ])('refuses an additional cost of "%s", which the engine cannot express', (cost) => {
       /*
