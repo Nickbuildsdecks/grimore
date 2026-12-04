@@ -88272,3 +88272,115 @@ Aethermage; Compost; Justice, Vance Astrovik; Master Symmetrist; Monstrosity of 
 Learning; Stinkdrinker Bandit; Stormfront Riders; Symmetry Matrix; Tattered Ratter), none lost.
 
 Coverage: 20,811 of 31,906 cards (+10 over D2005's 20,801), 45,429 of 59,887 lines (+10).
+
+## D2011 — "As an additional cost to cast this spell, discard a card at random."
+
+A spell is read all or nothing, so an additional cost the reader did not know left the whole spell
+unread: "Acceptable Losses deals 5 damage to target creature" was one of the 131 unread lines that
+open "~ deals N damage to", for its first line alone. The cost is now read
+(`additionalCost.discardRandom`): another card in hand, picked by the game's seeded generator as the
+cost is paid (`pickAtRandom`, as `discardAtRandom` picks), so nobody chooses it and a replay
+discards the same card. With no other card in hand the spell is not offered and a cast is refused.
+Acceptable Losses, Sonic Burst, Sonic Seizure. Not yet: "discard X cards at
+random" (Devastating Dreams).
+
+**Tests.** 3 engine tests (a sorcery that deals 5 to target creature for the random discard):
+- It reads whole.
+- Cast with two other cards in hand: one of them is in the graveyard as the spell goes on the stack,
+  and the opposing Bear dies as it resolves.
+- With the spell alone in hand it is not offered and a cast is refused.
+
+**Faults injected by hand,** caught and restored: nothing discarded (1 test), offered with no
+other card (1 test), cast with no other card (1 test).
+
+## D2012 — "As an additional cost to cast this spell, tap two untapped creatures you control."
+
+D610's "Tap an untapped creature you control:" as a spell's additional cost
+(`additionalCost.tapUntapped`, the ability cost's own shape and reader, `tapOthersCost`): "tap four
+untapped creatures you control" (Shared Discovery), "tap three untapped white creatures you control"
+(Gaze of Justice), "tap an untapped Vampire you control" (New Blood), "tap an untapped creature you
+control" (Swallow Whole), "tap two untapped creatures and/or lands" where the reader takes it. The
+engine picks them as it picks crew's (`tapCostPlan`, cheapest first) and taps them as the spell is
+cast, before its mana is paid, as conspire's are, so none of them can also tap for that mana. With
+too few the spell is not offered.
+
+**Tests.** 3 engine tests (a sorcery "tap two untapped creatures you control. Draw two cards"):
+- It reads whole.
+- With three Bears: two are tapped as it is cast, and it draws two.
+- With two Bears, one already tapped: it is not offered, and a cast is refused.
+
+**Faults injected by hand,** caught and restored: nothing tapped (1 test), offered with too few (1
+test). The refusal at the cast itself is not caught on its own: a cast the offer does not hold is
+refused before it, so the two checks mask each other. Both removed together: caught (1 test).
+
+## D2013 — "As an additional cost to cast this spell, return a land you control to its owner's hand."
+
+D615's "Return a land you control to its owner's hand:" as a spell's additional cost
+(`additionalCost.returnToHand`, the ability cost's shape and planner, `bouncePlan`, tapped ones
+first): Deprive's land, Familiar's Ruse's creature, and Disappearing Act's "a permanent you
+control", a kind the planner now takes (`returnToHand.kind: 'permanent'`). Returned after the
+spell's mana is paid, so a land can tap for the spell and then go back to the hand, which is the
+whole of Deprive. With too few the spell is not offered.
+
+**Tests.** 3 engine tests (a {U} sorcery returning a land, a {0} one returning a permanent, each
+drawing a card):
+- Both read whole.
+- With one Island: it taps for the spell and then goes back to the hand, and the spell resolves.
+- "A permanent": the Bear is returned; with nothing on the battlefield the spell is not offered and a
+  cast is refused.
+
+**Faults injected by hand,** caught and restored: nothing returned (2 tests), offered with too few
+(1 test), "permanent" matching nothing (1 test), the reader off (3 tests).
+
+## D2014 — A required blight, and "exile six cards from your graveyard", as additional costs
+
+Two more additional costs on a spell:
+- **"Blight N"** and its older wording **"put a -1/-1 counter on a creature you control"** (Lethal
+  Sting, Scarscale Ritual): D1885's optional blight made required (`additionalCost.blight`).
+  The caster's sturdiest creature takes the counters as the cost is paid (`blightPlan`, the same
+  creature the optional one picks); with no creature the spell is not offered.
+- **"Exile six cards from your graveyard"** (Abhorrent Oculus): D967's graveyard cost read counts
+  to five; it now reads to ten.
+The choice form, "blight 1 or pay {3}" (Bogslither's Embrace, Wild Unraveling), is D2015.
+
+**Tests.** 3 engine tests (a sorcery for each, drawing a card):
+- Both read whole.
+- With a Bear and an Ogre: the Ogre takes the -1/-1 counter as the spell is cast; with no creature
+  the spell is not offered.
+- With six cards in the graveyard all six are exiled as it is cast; with five it is not offered.
+
+**Faults injected by hand,** caught and restored: no counter put (1 test), offered with no creature
+(1 test), "six" unread (2 tests), "put a -1/-1 counter" unread (2 tests).
+
+## D2015 — A blight, a graveyard exile or a tap in a choice of additional costs
+
+D1717's choice of additional costs ("sacrifice a creature or pay {3}") takes the chosen option as
+the spell's whole additional cost, so every check and payment that cost has applies to it. Its
+reader took a sacrifice, a discard or life; it now also takes the costs D2012 and D2014 read and
+D967's graveyard exile: "blight 1 or pay {3}" (Bogslither's Embrace), "blight 2 or pay {1}" (Wild
+Unraveling), "exile two cards from your graveyard or pay {1}{W}" (Soaring Stoneglider), "tap an
+untapped artifact you control or pay {1}" (Disruption Protocol). Each option is offered only when it
+can be paid.
+
+**Tests.** 3 engine tests (a sorcery "blight 1 or pay {3}", one "exile two cards from your graveyard
+or pay {1}{W}", each drawing a card):
+- Both read whole.
+- With a Bear and no lands only the blight is offered, and it puts the counter on the Bear; with
+  three Plains and no creature only the mana is offered.
+- With two cards in the graveyard and no lands only the exile is offered, and both are exiled; with
+  one card and no lands nothing is offered.
+
+**Faults injected by hand,** caught and restored: the new options refused (3 tests). The option
+split was not widened: every printed choice ends with "or pay …", which it already splits.
+
+compile.test.ts listed "discard a card at random", "blight 1 or pay {3}" and "return a land you
+control to its owner's hand" among the additional costs the engine cannot express; D2011, D2015 and
+D2013 read them, and the list now says so.
+
+Compared before and after, D2011 to D2015 together, on the 346 cards that print "As an additional
+cost to cast this spell": 17 gained (Abhorrent Oculus; Acceptable Losses; Bogslither's Embrace;
+Deprive; Devour in Flames; Disappearing Act; Disruption Protocol; Familiar's Ruse; Fear of
+Isolation; Gaze of Justice; Lethal Sting; Scarscale Ritual; Shared Discovery; Soaring Stoneglider;
+Sonic Burst; Sonic Seizure; Wild Unraveling), none lost.
+
+Coverage: 20,828 of 31,906 cards (+17 over D2010's 20,811), 45,462 of 59,887 lines (+33).
