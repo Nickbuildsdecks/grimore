@@ -793,8 +793,11 @@ export type TriggerEvent =
        * "Whenever a creature attacks **you**" and "… attacks you **or a planeswalker you control**"
        * (D996), asked of the watcher's own seat against the event's `attacked`. `you` is the player
        * only; `you-or-planeswalker` is either. Absent asks nothing, which is every older row.
+       * D1940: `your-opponent` is "attacks one of your opponents" (Gahiji, Mazzy, Calculating Lich),
+       * a player who is an opponent of the watcher's controller; `your-opponent-or-planeswalker` adds
+       * "or a planeswalker an opponent controls".
        */
-      readonly at?: 'you' | 'you-or-planeswalker';
+      readonly at?: 'you' | 'you-or-planeswalker' | 'your-opponent' | 'your-opponent-or-planeswalker';
       /** "A creature **with flying** attacks you" (D996), off the attacker's live keywords. */
       readonly withKeyword?: Keyword;
       /** "A creature **with power 4 or greater** attacks you" (D996), off its live power. */

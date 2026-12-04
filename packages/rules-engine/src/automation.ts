@@ -2191,8 +2191,12 @@ function triggerMatches(
       // "A creature [with flying] attacks you [or a planeswalker you control]" (D996).
       if (want.kind === 'attacks' && want.at !== undefined) {
         const at = (event as { attacked?: AttackedTarget }).attacked;
-        if (at === undefined || at.defender !== sourceSeat) return false;
-        if (want.at === 'you' && at.planeswalker !== undefined) return false;
+        if (at === undefined) return false;
+        // D1940: "one of your opponents", the defending player an opponent of the watcher's controller.
+        const theirs = want.at === 'your-opponent' || want.at === 'your-opponent-or-planeswalker';
+        const opponent = state === undefined ? at.defender !== sourceSeat : opponentsOf(state, sourceSeat).includes(at.defender);
+        if (theirs ? !opponent : at.defender !== sourceSeat) return false;
+        if ((want.at === 'you' || want.at === 'your-opponent') && at.planeswalker !== undefined) return false;
       }
       // "Whenever a Dragon you control attacks" (D635), the tribe asked as the board events ask it.
       if (want.kind === 'attacks' && want.ofSubtypes !== undefined && !want.ofSubtypes.some((sub) => (

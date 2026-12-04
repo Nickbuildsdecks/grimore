@@ -25060,6 +25060,20 @@ const TRIGGER_SHAPES: readonly ({
     The filter is `boardFilter`'s, and only the two the attack event carries are kept: a keyword and
     a lower bound on power. Any other refuses the line.
   */
+  /*
+    And "attacks **one of your opponents**" (D1940): Calculating Lich, Genestealer Locus, Gahiji's "or a
+    planeswalker an opponent controls", Skyboon Evangelist's "a creature with a counter on it". Anyone's
+    creature, aimed at a player who is an opponent of the watcher's controller.
+  */
+  {
+    prologue: () => /^When(?:ever)? a creature(?<filter> with [^,]+?)? attacks one of your opponents(?<pw> or a planeswalker an opponent controls)?, (?<clause>.+)$/i,
+    from: (matched) => {
+      const filter = boardFilter(matched.groups?.filter ?? '');
+      if (filter === null || Object.keys(filter).some((key) => key !== 'withKeyword' && key !== 'powerAtLeast')) return null;
+      const at = matched.groups?.pw === undefined ? 'your-opponent' as const : 'your-opponent-or-planeswalker' as const;
+      return [{ kind: 'attacks' as const, who: 'any' as const, of: 'any' as const, at, ...filter } as TriggerDef['on']];
+    },
+  },
   {
     prologue: () => /^When(?:ever)? a creature(?<filter> with [^,]+?)? attacks you(?<pw> or a planeswalker you control)?, (?<clause>.+)$/i,
     from: (matched) => {

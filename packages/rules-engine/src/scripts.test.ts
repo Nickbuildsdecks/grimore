@@ -115512,3 +115512,44 @@ describe('"Exile the top card of your library" and "Exert ~" as costs (D1939)', 
     expect(t.seats[0]!.life).toBe(s.seats[0]!.life + 2);
   });
 });
+
+describe('"Whenever a creature attacks one of your opponents" (D1940)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const LOCUS = R('Test Locus', 'Enchantment', 'Whenever a creature attacks one of your opponents, it gets +0/+1 until end of turn.');
+  const TOLL = R('Test Toll', 'Enchantment', 'Whenever a creature attacks one of your opponents, defending player loses 1 life.');
+  const GAHIJI = R('Test Gahiji', 'Enchantment', 'Whenever a creature attacks one of your opponents or a planeswalker an opponent controls, that creature gets +2/+0 until end of turn.');
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [LOCUS, TOLL, GAHIJI, BEAR];
+  const deck = customDeck({ id: 'd1940', name: 'Attacks opponents', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  /** `attacker` attacks the other seat with its Bear; seat 0 holds `watcher`. */
+  const attack = (watcher: string, attacker: 0 | 1) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1940', 1: 'd1940' }, deckSpecs: { d1940: deck.deck },
+      battlefield: { 0: [watcher, 'Test Bear'], 1: ['Test Bear'] }, turn: 3, firstSeat: attacker,
+    }), 'declare-attackers');
+    const bear = find(s, attacker, 'battlefield', 'Test Bear');
+    const lives = [s.seats[0]!.life, s.seats[1]!.life];
+    s = drain(apply(s, { type: 'auto:attack', by: attacker, attackers: [{ attacker: bear, defender: attacker === 0 ? 1 : 0 }] } as Action), 40);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    const ch = characteristicsOf(s, s.instances[bear]!);
+    return { power: ch.power, toughness: ch.toughness, lost: [lives[0]! - s.seats[0]!.life, lives[1]! - s.seats[1]!.life] };
+  };
+
+  it('reads all three whole', () => {
+    for (const r of [LOCUS, TOLL, GAHIJI]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('your creature attacking your opponent gets +0/+1; theirs attacking you does not', () => {
+    expect(attack('Test Locus', 0).toughness).toBe(3);
+    expect(attack('Test Locus', 1).toughness).toBe(2);
+  });
+
+  it('"defending player" is the opponent attacked', () => {
+    expect(attack('Test Toll', 0).lost).toEqual([0, 1]);
+    expect(attack('Test Toll', 1).lost).toEqual([0, 0]);
+  });
+
+  it('"or a planeswalker an opponent controls": +2/+0 attacking the opponent', () => {
+    expect(attack('Test Gahiji', 0).power).toBe(4);
+  });
+});
