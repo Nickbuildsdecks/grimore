@@ -71389,3 +71389,66 @@ Numbing Jellyfish, Painiac, Pest Infestation, Procrastinate, Purphoros's Interve
 Underdark Rift), none lost.
 
 Coverage: 20,877 of 31,906 cards (+9 over D2030's 20,868), 45,551 of 59,887 lines (+18).
+
+## D2035 — "Whenever a creature dies this turn, …": a trigger made for the rest of the turn
+
+Massacre Girl: "When Massacre Girl enters, each other creature gets -1/-1 until end of turn. Whenever
+a creature dies this turn, each creature other than Massacre Girl gets -1/-1 until end of turn." The
+second sentence is a triggered ability the resolution creates (CR 603.7), watched until the turn
+ends, wherever the card that made it is by then. 55 printed lines have the shape ("Whenever a
+creature blocks this turn, …", "Whenever you cast a spell with mana value 5 or greater this turn,
+draw two cards, then discard a card", "Whenever a creature you control attacks this turn, …").
+
+- **The reading.** The sentence without "this turn" is read as a printed trigger would be, and the
+  trigger is carried out on the reading for the card (as D948 carries a reflexive trigger), marked
+  `TriggerDef.thisTurnKey`. The effect records `{ source, key, turn }` in `GameState.turnWatches`.
+- **The engine.** `raise` watches a trigger with `thisTurnKey` only while a watch for that card and
+  key was made this turn, and offers the card from wherever it is, through that trigger alone. Next
+  turn the record no longer counts and is dropped when the next one is made.
+- **Only in a triggered ability's effect for now** (`readingTriggerEffect`): an activated ability's
+  or a spell's script does not carry the trigger, so there it stays unread rather than reading and
+  doing nothing. The spells (Glimpse of Nature's kin, the sweepers that gain life per death) are the
+  next step.
+- **Found on the way:** `composeEffectsAsPrinted` dropped every part's carried triggers when it
+  merged the parts; it now keeps them. And "each creature other than ~" is read as "each other
+  creature".
+
+**Tests.** 4 engine tests (Massacre Girl's text on a 4/4; an opposing 1/1, 2/2, 4/4 and 0/5):
+- It reads whole.
+- The 1/1 dies to the first -1/-1, which takes the 2/2 with it; the 4/4 and the 0/5 are left with
+  toughness 1 and 2; Massacre Girl is untouched.
+- An activated ability that would make one ("{T}: Whenever a creature dies this turn, you gain 1
+  life") stays unread.
+- Next turn the watch is over: destroying the 4/4 shrinks nothing.
+
+**Faults injected by hand,** caught and restored: the trigger watched whatever the record (1 test),
+the watch not recorded (1 test), the merge dropping the trigger (1 test), read in any context (1
+test), "other than ~" unread (2 tests).
+
+Compared before and after on the 128 cards that print "Whenever … this turn," or "creature other
+than": 8 gained (Battle of Frost and Fire, Massacre Girl, Origin of the Hidden Ones, Origin of Thor,
+Rediscover the Way, Showdown of the Skalds, The Bloodsky Massacre, The Revelations of Ezio), none
+lost.
+
+## D2036 — A spell that makes a trigger for the rest of the turn
+
+D2035's turn-long trigger, on a spell: Death Frenzy's "All creatures get -2/-2 until end of turn.
+Whenever a creature dies this turn, you gain 1 life", Gnawing Crescendo's. The spell's main
+resolution is read where turn-long triggers are allowed (`withTurnTriggers`), and the triggers the
+reading carries are added to the spell's own script (`built['triggers']`). The card is watched from
+its graveyard for the rest of the turn, through that trigger alone (D2035's `raise`).
+
+**Tests.** 2 engine tests (a sorcery: "Creatures your opponents control get -1/-1 until end of turn.
+Whenever a creature dies this turn, you gain 1 life"; an opposing 1/1 and two 2/2s):
+- It reads whole.
+- The 1/1 dies to it: 1 life. A 2/2 destroyed later that turn: 1 more. Next turn a death gains
+  nothing.
+
+**Faults injected by hand,** caught and restored: the spell's script not given the trigger (1 test).
+
+Compared before and after, D2035 and D2036 together, on the 128 cards that print "Whenever … this
+turn," or "creature other than": 10 gained (Battle of Frost and Fire, Death Frenzy, Gnawing
+Crescendo, Massacre Girl, Origin of the Hidden Ones, Origin of Thor, Rediscover the Way, Showdown of
+the Skalds, The Bloodsky Massacre, The Revelations of Ezio), none lost.
+
+Coverage: 20,887 of 31,906 cards (+10 over D2034's 20,877), 45,565 of 59,887 lines (+14).
