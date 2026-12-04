@@ -58,7 +58,7 @@ import { BESTOW_TARGET, checkDivision, hasAnyLegalTargets, legalTargets, targetS
 import { markPactsBroken, pactLine, pactsBrokenBy } from './pacts.js';
 import {
   abilityManaText, abilityProhibition, turnUpCostOf, attackTaxFor, attackTaxCostFor, tapManaAnyExtras, tapManaEchoes, tapManaExtras, tapManaMultiplier, bouncePlan, castProhibition, escapeOf, flashGranted, costChangeFor, crewPlan, delvePlan, harmonizePlan, graveyardCostPlan, blightPlan, controlsACommander, castsFreeFromHand, altCostFor, spectacleRefusal, usesLeftThisTurn, pitchOptions, altCostOpen, landCostPlan, flashbackCostOf, hasRetrace, abilityLifeCost, entrySacrificeFits, entrySacrificeSets, graveyardFodder, landDropsFor, landsFromGraveyardFor, landsFromTopFor, spellsFromTopFor, legalActions, manaSources, tapCostPlan, tapToPayPlan,
-  aftermathHalf, altSacrificePlan, altTapPlan, canBehold, counterCostSources, withCostChange, yardPermission, yardSlotFor, type TapToPayRule,
+  aftermathHalf, altSacrificePlan, altTapPlan, canBehold, counterCostPlan, withCostChange, yardPermission, yardSlotFor, type TapToPayRule,
 } from './legalActions.js';
 import {
   EMPTY_COMBAT, MAIN_STEPS, targetKey, type CombatAttack, type SacrificedStats, type StackObject, type Target,
@@ -2535,13 +2535,14 @@ function activate(
     }
   }
   // D1849: off one of the activator's permanents, the one named or the planner's.
-  let counterFrom: string | undefined;
+  let counterPlan: ReturnType<typeof counterCostPlan> = null;
   if (ability.cost.removeCounterFromYours !== undefined) {
-    const sources = counterCostSources(state, action.by, inst.id, ability.cost.removeCounterFromYours);
-    counterFrom = action.counterFrom ?? sources[0];
-    if (counterFrom === undefined || !sources.includes(counterFrom)) {
+    // D1930: the named permanent first, then as many more as the cost asks for.
+    counterPlan = counterCostPlan(state, action.by, inst.id, ability.cost.removeCounterFromYours, action.counterFrom);
+    if (counterPlan === null) {
+      const kind = ability.cost.removeCounterFromYours.counter;
       throw new EngineError('RULE_NOT_APPLICABLE',
-        `there is no ${ability.cost.removeCounterFromYours.counter} counter to remove for ${ch.name}`);
+        `there ${kind === '*' ? 'are not enough counters' : `is no ${kind.split('|').join(' or ')} counter`} to remove for ${ch.name}`);
     }
   } else if (action.counterFrom !== undefined) {
     throw new EngineError('RULE_NOT_APPLICABLE', `${ch.name} removes no counter from another permanent`);
@@ -2834,8 +2835,8 @@ function activate(
     next = addCounters(next, inst.id,
       ability.cost.removeCounter.counter, -ability.cost.removeCounter.amount);
   }
-  if (ability.cost.removeCounterFromYours !== undefined && counterFrom !== undefined) {
-    next = addCounters(next, counterFrom, ability.cost.removeCounterFromYours.counter, -1);
+  if (counterPlan !== null) {
+    for (const step of counterPlan) next = addCounters(next, step.id, step.kind, -step.n);
   }
   // D1307: X of them.
   if (ability.cost.removeXCounters !== undefined && (xPaid ?? 0) > 0) {

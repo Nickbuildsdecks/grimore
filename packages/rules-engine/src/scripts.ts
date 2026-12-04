@@ -44920,7 +44920,16 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     which \`selfRef\` already answers to.
   */
   const costWords = name.includes(',') ? split[1]!.split(name).join(name.split(',')[0]!) : split[1]!;
-  for (const component of costWords.split(/,\s*/).map((part) => part.trim())) {
+  /*
+    A list of card types inside one component (D1930): Soul Diviner's "Remove a counter from an
+    artifact, creature, land, or planeswalker you control" is one cost, not four. A part that is a
+    bare card type, or "or <type> you control", is put back on the part before it.
+  */
+  const parts = costWords.split(/,\s*/).map((part) => part.trim()).reduce<string[]>((kept, part) => {
+    const typeOnly = /^(?:or )?(?:artifact|creature|enchantment|land|planeswalker|battle)(?: you control)?$/i.test(part);
+    return typeOnly && kept.length > 0 ? [...kept.slice(0, -1), `${kept[kept.length - 1]!}, ${part}`] : [...kept, part];
+  }, []);
+  for (const component of parts) {
     if (component === '') return null;
     if (/^\{T\}$/i.test(component)) { taps += 1; continue; }
     // The untap symbol (D627): Hateflayer, Farmstead Gleaner, Duergar Mine-Captain.
@@ -45087,11 +45096,37 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
       continue;
     }
     // D1849: "Remove a +1/+1 counter from a creature you control". See `AbilityCost.removeCounterFromYours`.
-    const removedYours = /^Remove an? (\+1\/\+1|-1\/-1|[a-z]+) counter from (a creature|another creature|a permanent|an artifact) you control$/i.exec(component);
+    /*
+      D1930: "a counter" of any kind (O'aka's "from a nonland permanent you control", Soul Diviner's
+      "from an artifact, creature, land, or planeswalker you control", Xavier Sal's "another
+      permanent"), "a +1/+1 counter or a charge counter" (Ion Storm), and N of them "from among
+      creatures / artifacts you control" (Tayam's "three counters", Novijen Sages' "two +1/+1
+      counters").
+    */
+    const KIND = '(?:\\+1/\\+1|-1/-1|[a-z]+)';
+    const removedYours = new RegExp(
+      `^Remove (?:(an?) (?:(${KIND}) counter(?: or an? (${KIND}) counter)?|counter)|(two|three|four|five) (?:(${KIND}) )?counters) from (?:(a creature|another creature|a permanent|another permanent|a nonland permanent|an artifact)|(an? [a-z]+(?:, [a-z]+)*,? or [a-z]+)|among (creatures|artifacts)) you control$`, 'i',
+    ).exec(component);
     if (removedYours !== null) {
       if (removes !== null || removesX !== null || removesYours !== null) return null;
-      const SCOPES = { 'a creature': 'creature', 'another creature': 'another-creature', 'a permanent': 'permanent', 'an artifact': 'artifact' } as const;
-      removesYours = { counter: removedYours[1]!.toLowerCase(), scope: SCOPES[removedYours[2]!.toLowerCase() as keyof typeof SCOPES] };
+      const single = removedYours[1] !== undefined;
+      const amount = single ? 1 : countFrom(removedYours[4]!);
+      const counter = single
+        ? (removedYours[2] === undefined ? '*' : [removedYours[2], removedYours[3]].filter((k) => k !== undefined).map((k) => k!.toLowerCase()).join('|'))
+        : (removedYours[5]?.toLowerCase() ?? '*');
+      const SCOPES = {
+        'a creature': 'creature', 'another creature': 'another-creature', 'a permanent': 'permanent', 'another permanent': 'another-permanent',
+        'a nonland permanent': 'nonland-permanent', 'an artifact': 'artifact',
+      } as const;
+      const listed = removedYours[7]?.replace(/^an? /i, '').split(/,\s*(?:or\s+)?|\s+or\s+/).map((t) => t.trim().toLowerCase()).filter((t) => t !== '');
+      const TYPES = ['artifact', 'creature', 'enchantment', 'land', 'planeswalker', 'battle'];
+      // "From among" is spread over several; a single one comes off one permanent, so it is not "among".
+      if (amount === null || amount <= 0 || (single === (removedYours[8] !== undefined))) return null;
+      if (listed !== undefined && !listed.every((t) => TYPES.includes(t))) return null;
+      const scope = removedYours[6] !== undefined ? SCOPES[removedYours[6].toLowerCase() as keyof typeof SCOPES]
+        : listed !== undefined ? 'typed' as const
+          : removedYours[8]!.toLowerCase() === 'creatures' ? 'creature' as const : 'artifact' as const;
+      removesYours = { counter, scope, ...(listed === undefined ? {} : { types: listed }), ...(amount === 1 ? {} : { amount }) };
       continue;
     }
     const removed = new RegExp(

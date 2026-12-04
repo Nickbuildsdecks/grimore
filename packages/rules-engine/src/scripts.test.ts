@@ -114931,3 +114931,88 @@ describe('Soft counters priced off the board (D1929)', () => {
     expect(owed('Test Denial', ['Test Bird'])).toEqual({ seat: 1, cost: '{4}' });
   });
 });
+
+describe('"Remove a counter from a nonland permanent you control", "… three counters from among creatures you control" (D1930)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const MERCHANT = R('Test Merchant', 'Artifact', '{T}, Remove a counter from a nonland permanent you control: Draw a card.');
+  const DIVINER = R('Test Diviner', 'Artifact', '{T}, Remove a counter from an artifact, creature, land, or planeswalker you control: Draw a card.');
+  const STORM = R('Test Storm', 'Enchantment', '{0}, Remove a +1/+1 counter or a charge counter from a permanent you control: Test Storm deals 2 damage to any target.', { colors: ['R'] });
+  const TAYAM = R('Test Tayam', 'Artifact', '{0}, Remove three counters from among creatures you control: Draw a card.');
+  const SAGES = R('Test Sages', 'Artifact', '{0}, Remove two +1/+1 counters from among creatures you control: Draw a card.');
+  const XAVIER = R('Test Xavier', 'Artifact', '{T}, Remove a counter from another permanent you control: Draw a card.');
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ELF = R('Test Elf', 'Creature — Elf', '', { power: '1', toughness: '1' });
+  const ROCK = R('Test Rock', 'Artifact', '');
+  const ROWS = [MERCHANT, DIVINER, STORM, TAYAM, SAGES, XAVIER, BEAR, ELF, ROCK];
+  const deck = customDeck({ id: 'd1930', name: 'Counter costs', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 33 }], data: ROWS as never[] });
+  /** Seat 0 controls `board`, with `counters` put on the named permanents; returns the state and a helper. */
+  const table = (board: readonly string[], counters: Record<string, Record<string, number>>) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1930', 1: 'd1930' }, deckSpecs: { d1930: deck.deck },
+      battlefield: { 0: [...board] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    for (const [card, put] of Object.entries(counters)) {
+      const id = find(s, 0, 'battlefield', card);
+      s = { ...s, instances: { ...s.instances, [id]: { ...s.instances[id]!, counters: { ...put } } } };
+    }
+    return s;
+  };
+  const activate = (s: GameState, card: string, extra: Record<string, unknown> = {}): GameState | null => {
+    try {
+      return drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', card), abilityIndex: 0, ...extra } as Action)));
+    } catch {
+      return null;
+    }
+  };
+  const countersOn = (s: GameState, card: string) => Object.fromEntries(Object.entries(s.instances[find(s, 0, 'battlefield', card)]!.counters).filter(([, n]) => n > 0));
+
+  it('reads all six whole', () => {
+    for (const r of [MERCHANT, DIVINER, STORM, TAYAM, SAGES, XAVIER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('"a counter from a nonland permanent": any kind, not off a land', () => {
+    expect(activate(table(['Test Merchant', 'Forest'], { Forest: { charge: 1 } }), 'Test Merchant')).toBeNull();
+    const s = table(['Test Merchant', 'Test Rock'], { 'Test Rock': { charge: 2 } });
+    const hand = namesIn(s, 0, 'hand').length;
+    const t = activate(s, 'Test Merchant')!;
+    expect(namesIn(t, 0, 'hand')).toHaveLength(hand + 1);
+    expect(countersOn(t, 'Test Rock')).toEqual({ charge: 1 });
+  });
+
+  it('"an artifact, creature, land, or planeswalker": a land counts here', () => {
+    const t = activate(table(['Test Diviner', 'Forest'], { Forest: { time: 1 } }), 'Test Diviner');
+    expect(t).not.toBeNull();
+    expect(countersOn(t!, 'Forest')).toEqual({});
+  });
+
+  it('"another permanent": not off the source itself', () => {
+    expect(activate(table(['Test Xavier'], { 'Test Xavier': { charge: 1 } }), 'Test Xavier')).toBeNull();
+  });
+
+  it('"a +1/+1 counter or a charge counter": either kind, and no other', () => {
+    expect(activate(table(['Test Storm', 'Test Rock'], { 'Test Rock': { time: 3 } }), 'Test Storm', { targets: [{ kind: 'player', seat: 1 }] })).toBeNull();
+    const s = table(['Test Storm', 'Test Rock'], { 'Test Rock': { charge: 1 } });
+    const life = s.seats[1]!.life;
+    const t = activate(s, 'Test Storm', { targets: [{ kind: 'player', seat: 1 }] })!;
+    expect(t.seats[1]!.life).toBe(life - 2);
+    expect(countersOn(t, 'Test Rock')).toEqual({});
+  });
+
+  it('"three counters from among creatures": spread over several, a -1/-1 counter first; not with two', () => {
+    expect(activate(table(['Test Tayam', 'Test Bear', 'Test Elf'], { 'Test Bear': { '+1/+1': 1 }, 'Test Elf': { '+1/+1': 1 } }), 'Test Tayam')).toBeNull();
+    const s = table(['Test Tayam', 'Test Bear', 'Test Elf'], { 'Test Bear': { '+1/+1': 2 }, 'Test Elf': { '-1/-1': 1, '+1/+1': 1 } });
+    const hand = namesIn(s, 0, 'hand').length;
+    const t = activate(s, 'Test Tayam')!;
+    expect(namesIn(t, 0, 'hand')).toHaveLength(hand + 1);
+    const left = [countersOn(t, 'Test Bear'), countersOn(t, 'Test Elf')];
+    expect(left.reduce((sum, on) => sum + Object.values(on).reduce((a, b) => a + b, 0), 0)).toBe(1);
+    expect(left.some((on) => on['-1/-1'] !== undefined)).toBe(false);
+  });
+
+  it('"two +1/+1 counters from among creatures": only +1/+1 counters count', () => {
+    expect(activate(table(['Test Sages', 'Test Bear'], { 'Test Bear': { '+1/+1': 1, charge: 3 } }), 'Test Sages')).toBeNull();
+    const t = activate(table(['Test Sages', 'Test Bear', 'Test Elf'], { 'Test Bear': { '+1/+1': 1 }, 'Test Elf': { '+1/+1': 1 } }), 'Test Sages')!;
+    expect(countersOn(t, 'Test Bear')).toEqual({});
+    expect(countersOn(t, 'Test Elf')).toEqual({});
+  });
+});

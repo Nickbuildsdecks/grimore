@@ -1597,14 +1597,57 @@ export function counterCostSources(
   state: GameState, seat: SeatIndex, source: string,
   cost: NonNullable<AbilityDef['cost']['removeCounterFromYours']>,
 ): string[] {
+  const held = (id: string): number => removableCounters(state.instances[id]?.counters ?? {}, cost.counter)
+    .reduce((sum, [, n]) => sum + n, 0);
   return listAt(state, zoneKey(seat, 'battlefield')).filter((id) => {
     const inst = state.instances[id];
-    if (inst === undefined || (inst.counters[cost.counter] ?? 0) <= 0) return false;
-    if (cost.scope === 'another-creature' && id === source) return false;
-    if (cost.scope === 'permanent') return true;
+    if (inst === undefined || held(id) <= 0) return false;
+    if ((cost.scope === 'another-creature' || cost.scope === 'another-permanent') && id === source) return false;
+    if (cost.scope === 'permanent' || cost.scope === 'another-permanent') return true;
     const ch = characteristicsOf(state, inst);
+    if (cost.scope === 'nonland-permanent') return !hasType(ch.typeLine, 'land');
+    if (cost.scope === 'typed') return (cost.types ?? []).some((type) => hasType(ch.typeLine, type));
     return cost.scope === 'artifact' ? hasType(ch.typeLine, 'artifact') : ch.isCreature;
-  }).sort((a, b) => (state.instances[b]!.counters[cost.counter] ?? 0) - (state.instances[a]!.counters[cost.counter] ?? 0));
+  }).sort((a, b) => held(b) - held(a));
+}
+
+/**
+ * The counters a cost of this kind may take off a permanent (D1930), in the order the engine takes
+ * them when the player does not say: a -1/-1 counter first, then any kind but +1/+1 and loyalty, then
+ * +1/+1, then loyalty, so the counter given up is the one that costs least.
+ */
+export function removableCounters(counters: Readonly<Record<string, number>>, kind: string): [string, number][] {
+  const kinds = kind === '*' ? null : kind.split('|');
+  const rank = (k: string): number => (k === '-1/-1' ? 0 : k === '+1/+1' ? 2 : k === 'loyalty' ? 3 : 1);
+  return Object.entries(counters)
+    .filter(([k, n]) => n > 0 && (kinds === null || kinds.includes(k)))
+    .sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b));
+}
+
+/**
+ * What a "Remove N counters from among …" cost takes off, and from where (D1930): the named permanent
+ * first, then the rest with the most first, until `amount` (default one) are gone. Null when not
+ * enough are there to pay it.
+ */
+export function counterCostPlan(
+  state: GameState, seat: SeatIndex, source: string,
+  cost: NonNullable<AbilityDef['cost']['removeCounterFromYours']>, first?: string,
+): { readonly id: string; readonly kind: string; readonly n: number }[] | null {
+  const sources = counterCostSources(state, seat, source, cost);
+  if (first !== undefined && !sources.includes(first)) return null;
+  const order = first === undefined ? sources : [first, ...sources.filter((id) => id !== first)];
+  let owed = cost.amount ?? 1;
+  const plan: { id: string; kind: string; n: number }[] = [];
+  for (const id of order) {
+    for (const [kind, n] of removableCounters(state.instances[id]!.counters, cost.counter)) {
+      if (owed <= 0) break;
+      const take = Math.min(n, owed);
+      plan.push({ id, kind, n: take });
+      owed -= take;
+    }
+    if (owed <= 0) break;
+  }
+  return owed > 0 ? null : plan;
 }
 
 export function abilityManaText(
@@ -3997,7 +4040,7 @@ function activatablePlays(state: GameState, seat: SeatIndex, sources: ManaSource
       }
       // And off another permanent of the activator's (D1849).
       if (ability.cost.removeCounterFromYours !== undefined
-        && counterCostSources(state, seat, id, ability.cost.removeCounterFromYours).length === 0) continue;
+        && counterCostPlan(state, seat, id, ability.cost.removeCounterFromYours) === null) continue;
       // Energy is the same rule again, one zone out: the counters are on the **player** rather
       // than on the permanent (CR 122.1), so a Longtusk Cub with one energy in the pool shows no
       // growth ability at all instead of one that would be refused.

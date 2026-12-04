@@ -3221,8 +3221,20 @@ export interface AbilityCost {
    * otherwise the one with the most of that kind (`counterCostSources`). Not offered while none has one.
    */
   readonly removeCounterFromYours?: {
+    /**
+     * The kind. D1930: `*` is "a counter" of any kind (O'aka, Traveling Merchant), and kinds joined
+     * by `|` are "a +1/+1 counter or a charge counter" (Ion Storm).
+     */
     readonly counter: string;
-    readonly scope: 'creature' | 'another-creature' | 'permanent' | 'artifact';
+    readonly scope: 'creature' | 'another-creature' | 'permanent' | 'another-permanent' | 'nonland-permanent' | 'artifact' | 'typed';
+    /** With `typed` (D1930): "an artifact, creature, land, or planeswalker you control" (Soul Diviner). */
+    readonly types?: readonly string[];
+    /**
+     * D1930: "Remove three counters from among creatures you control" (Tayam, Luminous Enigma), "two
+     * +1/+1 counters from among creatures you control" (Novijen Sages): this many in all, from one
+     * permanent or spread over several. Absent is one.
+     */
+    readonly amount?: number;
   };
   /**
    * "Put a -1/-1 counter on ~:" (D879, Devoted Druid): counters put on the source as the cost is paid,
