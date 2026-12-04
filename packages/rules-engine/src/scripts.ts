@@ -36187,6 +36187,18 @@ function readEffectCore(
   clause: string, name: string, where: SubjectZone | null,
 ): ReadEffect | null {
   /*
+    "Twice X" (D2034): Pest Infestation's "Create twice X 1/1 … Pest creature tokens", "deals twice X
+    damage to target creature", "you gain twice X life". The clause is read with X, and run with X
+    doubled, when "twice X" is its only X and it asks nothing: a question is planned off the stack
+    object's own X, which this does not double.
+  */
+  if (/\btwice X\b/i.test(clause) && !/\bX\b/.test(clause.replace(/\btwice X\b/gi, ''))) {
+    const once = readEffectCore(clause.replace(/\btwice X\b/gi, 'X'), name, where);
+    if (once === null || (once.decisions ?? []).length > 0 || once.beforeDecisions !== undefined) return null;
+    const doubled = (fn: EffectFn): EffectFn => (c) => fn({ ...c, x: c.x * 2 });
+    return { ...once, effect: doubled(once.effect), ...(once.immediate === undefined ? {} : { immediate: doubled(once.immediate) }) };
+  }
+  /*
     "Target player loses the game", "you lose the game" (D1382, CR 104.3a): Door to Nothingness,
     and through the hit-player swap Phage the Untouchable's "Whenever Phage deals combat damage to a
     player, that player loses the game". `loseTheGame` keeps Platinum Angel's rule (CR 104.3a's
@@ -38146,13 +38158,26 @@ function readEffectCore(
   const topKind = /^(?:look at|reveal) the top card of your library and if it's (an? [a-z ]+? card), (.+)$/i.exec(clause.trim());
   if (topKind !== null && !/^(?:you may )?(?:reveal it and )?put (?:it|that card) /i.test(topKind[2]!)) {
     const kind = cardFilterBody(topKind[1]!, name);
-    const rest = composeEffects(clausesOf(topKind[2]!), name, where);
-    if (kind !== null && rest !== null && rest.decisions === undefined && rest.beforeDecisions === undefined) {
+    const rest = composeEffects(clausesOf(topKind[2]!), name, where)
+      ?? (/^you may /i.test(topKind[2]!.trim()) ? optionalEffect(topKind[2]!.trim(), (text) => readEffect(text, name, where)) : null);
+    /*
+      And one "you may" (D2033): "If it's an instant or sorcery card, you may transform ~". The
+      yes-or-no is asked only when the top card is of the kind (`askOnlyIf`), so a player is not asked
+      about a card that cannot qualify, and the effect runs only on a yes to a card that does.
+    */
+    const asks = rest?.decisions ?? [];
+    const oneMay = asks.length === 1 && typeof asks[0] !== 'function' && 'options' in asks[0]!
+      && (asks[0] as ChoiceDecisionSpec).askOnlyIf === undefined && /^you may /i.test(topKind[2]!.trim());
+    if (kind !== null && rest !== null && (rest.decisions === undefined || oneMay) && rest.beforeDecisions === undefined) {
       const isKind = (state: GameState, seat: SeatIndex): boolean => {
         const top = listAt(state, zoneKey(seat, 'library'))[0];
         return top !== undefined && (kind.filter === null || kind.filter === undefined || kind.filter(state, top, seat));
       };
-      return { ...rest, effect: (c) => (isKind(c.state, c.controller) ? rest.effect(c) : c.state) };
+      return {
+        ...rest,
+        ...(oneMay ? { decisions: [{ ...(asks[0] as ChoiceDecisionSpec), askOnlyIf: (state: GameState, seat: SeatIndex) => isKind(state, seat) }] } : {}),
+        effect: (c) => (isKind(c.state, c.controller) ? rest.effect(c) : c.state),
+      };
     }
   }
   const topIf = /^(look at|reveal) the top card of your library and if it's (an? .+? card(?: of the chosen type)?), (you may )?(?:reveal it and )?put (?:it|that card) (into your hand|onto the battlefield)( tapped)?(?:\u0015(you may )?put it (into your hand|on the bottom of your library|into your graveyard))?(?:\u0017(draw a card|put (?:it|that card) (?:into your hand|into your graveyard|on the bottom of your library)))?$/i.exec(clause.trim());
@@ -39604,6 +39629,14 @@ function clausesOf(line: string): readonly string[] {
     .replace(/\breveal the top card of your library and put (?:that card|it) into your hand\.\s+You gain life equal to (?:its|that card's|the card's) mana value/gi, 'reveal the top card of your library and put it into your hand and gain life equal to its mana value')
     .replace(/\breveal the top card of your library and put (?:that card|it) into your hand\.\s+Each opponent loses life equal to (?:its|that card's|the card's) mana value/gi, 'reveal the top card of your library and put it into your hand and each opponent loses life equal to its mana value')
     // And the top card's condition (D1036): "If it's a land card, …" is about the card just looked at.
+    /*
+      Delver of Secrets (D2033): "Look at the top card of your library. You may reveal that card. If an
+      instant or sorcery card is revealed this way, transform ~." Revealing is how the card is shown to
+      be of the kind, and the transform follows only from a reveal, so it is "if it's <kind>, you may
+      <effect>": the question is asked only when the top card is of that kind.
+    */
+    .replace(/(look at the top card of your library)\.\s+You may reveal (?:that card|it)\.\s+If (an? [^,.]+? card) is revealed this way, ([^.]+)/gi,
+      (_m, look: string, kind: string, effect: string) => `${look}. If it's ${kind}, you may ${effect.charAt(0).toLowerCase()}${effect.slice(1)}`)
     .replace(/((?:look at|reveal) the top card of your library)\.\s+If it's (an? [^,.]+? card(?: of the chosen type)?), ([^.]+)/gi, "$1 and if it's $2, $3")
     // And where it goes otherwise (D1073): "If you don't put the card onto the battlefield, put it into your hand."
     .replace(/(and if it's an? [^,.]+? card, [^.]+)\.\s+If you don't put (?:the card|it) (?:into your hand|onto the battlefield), ((?:you may )?put it (?:into your hand|on the bottom of your library|into your graveyard))/gi, '$1\u0015$2')
@@ -44144,7 +44177,9 @@ function dieResultGroup(clauses: readonly string[], name: string, where: Subject
     };
   }
   if (!/\bthe result\b/i.test(trimmed[1]!)) return null;
+  // And "…, where X is the result" (D2032): Underdark Rift, Bag of Devouring. The sentence's X is the roll.
   const rewritten = trimmed[1]!
+    .replace(/^(.+\bX\b.*), where X is the result$/i, '$1')
     .replace(/\ba number of (.+?) equal to the result\b/i, 'X $1')
     .replace(/\bdraw cards equal to the result\b/i, 'draw X cards')
     .replace(/\bdeals damage equal to the result to (.+)$/i, 'deals X damage to $1')
@@ -44363,7 +44398,8 @@ function composeEffectsAsPrinted(
     return out;
   }, []);
   // A group whose X is announced in any clause (D1055): every X in it is that count. See `xAnnounced`.
-  if (xAnnounced === 0 && printedClauses.some((clause) => /\bwhere X is\b/i.test(clause))) {
+  // Not "where X is the result" (D2032): a die's X, which `dieResultGroup` below supplies.
+  if (xAnnounced === 0 && printedClauses.some((clause) => /\bwhere X is\b(?! the result\b)/i.test(clause))) {
     xAnnounced += 1;
     try { return composeEffectsAsPrinted(printedClauses, name, where); } finally { xAnnounced -= 1; }
   }

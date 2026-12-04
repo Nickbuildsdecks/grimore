@@ -119259,3 +119259,151 @@ describe('"When a player casts a spell, sacrifice ~ and counter that spell" (D20
     expect(namesIn(s, 0, 'battlefield')).toContain('Grizzly Bears');
   });
 });
+
+describe('An {X} in the mana cost and "exile X cards from your graveyard": one X, bounded by both (D2031)', () => {
+  const SCRY = { name: 'Test Scrying', type_line: 'Instant', mana_cost: '{X}{B}', cmc: 1, colors: ['B'], layout: 'normal',
+    oracle_text: 'As an additional cost to cast this spell, exile X cards from your graveyard.\nYou draw X cards and you lose X life.' };
+  const deck = customDeck({ id: 'd2031', name: 'Scrying', entries: [{ name: 'Test Scrying', count: 4 }, { name: 'Grizzly Bears', count: 10 }, { name: 'Swamp', count: 46 }], data: [SCRY] as never[] });
+  const table = (graveyard: string[], swamps: number) => advanceTo(arena({
+    decks: { 0: 'd2031', 1: 'd2031' }, deckSpecs: { d2031: deck.deck }, hands: { 0: ['Test Scrying'] },
+    graveyard: { 0: graveyard }, battlefield: { 0: Array.from({ length: swamps }, () => 'Swamp') }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const play = (s: GameState) => legalActions(s, 0).plays.find((p) => p.kind === 'cast' && p.card === find(s, 0, 'hand', 'Test Scrying'));
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(SCRY as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('six Swamps and two cards in the graveyard: X up to two; two Swamps and four cards: X up to one', () => {
+    expect(play(table(['Grizzly Bears', 'Grizzly Bears'], 6))?.xMax).toBe(2);
+    expect(play(table(['Grizzly Bears', 'Grizzly Bears', 'Grizzly Bears', 'Grizzly Bears'], 2))?.xMax).toBe(1);
+  });
+
+  it('the offered most is castable: two cards exiled, two drawn, two life lost', () => {
+    const s = table(['Grizzly Bears', 'Grizzly Bears'], 6);
+    const hand = namesIn(s, 0, 'hand').length;
+    const after = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Scrying'), x: play(s)!.xMax } as Action)), 20);
+    expect(ids(after, 0, 'exile')).toHaveLength(2);
+    expect(namesIn(after, 0, 'hand')).toHaveLength(hand - 1 + 2);
+    expect(life(after, 0)).toBe(life(s, 0) - 2);
+  });
+});
+
+describe('"Roll a d10. … X …, where X is the result" (D2032)', () => {
+  const R = (name: string, type: string, text: string) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' });
+  const BOON = R('Test Boon', 'Sorcery', 'Roll a d10. You gain X life, where X is the result.');
+  const RIFT = R('Test Rift', 'Sorcery', 'Roll a d10. Put target creature into its owner\'s library just beneath the top X cards of that library, where X is the result.');
+  const ROWS = [BOON, RIFT];
+  const deck = customDeck({ id: 'd2032', name: 'Rift', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Grizzly Bears', count: 10 }, { name: 'Swamp', count: 44 }], data: ROWS as never[] });
+  const table = (hand: string) => advanceTo(arena({
+    decks: { 0: 'd2032', 1: 'd2032' }, deckSpecs: { d2032: deck.deck }, hands: { 0: [hand] }, battlefield: { 1: ['Grizzly Bears'] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const lastRoll = (s: GameState): number => s.dieRolls![s.dieRolls!.length - 1]!.result;
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the life gained is the roll', () => {
+    const s = table('Test Boon');
+    const t = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Boon') } as Action)));
+    expect(life(t, 0) - life(s, 0)).toBe(lastRoll(t));
+    expect(lastRoll(t)).toBeGreaterThanOrEqual(1);
+  });
+
+  it('the Bears goes beneath as many cards as the roll', () => {
+    const s = table('Test Rift');
+    const bears = find(s, 1, 'battlefield', 'Grizzly Bears');
+    const t = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Rift'), targets: [{ kind: 'card', id: bears }] } as Action)));
+    expect(t.instances[bears]!.zone).toBe('library');
+    expect(ids(t, 1, 'library').indexOf(bears)).toBe(lastRoll(t));
+  });
+});
+
+describe('Delver of Secrets: "look at the top card … you may reveal … if an instant or sorcery card is revealed this way, transform" (D2033)', () => {
+  const DELVER = {
+    name: 'Test Delver // Test Aberration', layout: 'transform', type_line: 'Creature — Human Wizard // Creature — Human Insect', mana_cost: '{U}', cmc: 1, colors: ['U'],
+    card_faces: [
+      { name: 'Test Delver', type_line: 'Creature — Human Wizard', mana_cost: '{U}', colors: ['U'], power: '1', toughness: '1',
+        oracle_text: 'At the beginning of your upkeep, look at the top card of your library. You may reveal that card. If an instant or sorcery card is revealed this way, transform Test Delver.' },
+      { name: 'Test Aberration', type_line: 'Creature — Human Insect', mana_cost: '', colors: ['U'], power: '3', toughness: '2', oracle_text: 'Flying' },
+    ],
+  };
+  const OPT = { name: 'Test Opt', type_line: 'Instant', mana_cost: '{U}', cmc: 1, colors: ['U'], layout: 'normal', oracle_text: 'Draw a card.' };
+  const deck = customDeck({ id: 'd2033', name: 'Delver', entries: [{ name: DELVER.name, count: 2 }, { name: 'Test Opt', count: 10 }, { name: 'Island', count: 48 }], data: [DELVER, OPT] as never[] });
+  // Seat 0's next upkeep with a card of that name on top of its library: stops at the question, or at the draw.
+  const upkeepWith = (topName: string): { s: GameState; delver: string } => {
+    let s = advanceTo(arena({ decks: { 0: 'd2033', 1: 'd2033' }, deckSpecs: { d2033: deck.deck }, battlefield: { 0: ['Test Delver'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const delver = find(s, 0, 'battlefield', 'Test Delver');
+    s = nextTurn(s);
+    const library = ids(s, 0, 'library');
+    const top = library.find((id) => nameOf(s, id) === topName)!;
+    s = { ...s, zones: { ...s.zones, ['0:library']: [top, ...library.filter((id) => id !== top)] } };
+    s = nextTurn(s);
+    for (let i = 0; i < 20 && s.pendingDecision === null && s.step !== 'draw'; i++) s = apply(s, { type: 'auto:pass', by: s.priority ?? 0 } as Action);
+    return { s, delver };
+  };
+
+  it('the front face reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(DELVER as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('an instant on top: asked, and on a yes it transforms into a 3/2', () => {
+    const { s, delver } = upkeepWith('Test Opt');
+    expect(s.pendingDecision?.seat).toBe(0);
+    const t = drain(apply(s, { type: 'auto:decide', by: 0, cards: [], option: 'Yes' } as Action), 20);
+    const ch = characteristicsOf(t, t.instances[delver]!);
+    expect(ch.name).toBe('Test Aberration');
+    expect([ch.power, ch.toughness]).toEqual([3, 2]);
+  });
+
+  it('declined, it stays; a land on top: not asked, and it stays', () => {
+    const { s, delver } = upkeepWith('Test Opt');
+    expect(s.pendingDecision?.options).toEqual(['Yes', 'No']);
+    const t = drain(apply(s, { type: 'auto:decide', by: 0, cards: [], option: 'No' } as Action), 20);
+    expect(characteristicsOf(t, t.instances[delver]!).name).toBe('Test Delver');
+    const land = upkeepWith('Island');
+    expect(land.s.pendingDecision).toBeNull();
+    expect(characteristicsOf(land.s, land.s.instances[land.delver]!).name).toBe('Test Delver');
+  });
+});
+
+describe('"twice X" on a spell with {X} (D2034)', () => {
+  const R = (name: string, text: string) => ({ name, type_line: 'Sorcery', mana_cost: '{X}{B}', cmc: 1, colors: ['B'], layout: 'normal', oracle_text: text });
+  const PESTS = R('Test Pests', 'Create twice X 1/1 black Pest creature tokens.');
+  const FEAST = R('Test Feast', 'You gain twice X life.');
+  const ROWS = [PESTS, FEAST];
+  const deck = customDeck({ id: 'd2034', name: 'Twice', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 54 }], data: ROWS as never[] });
+  const table = (hand: string) => advanceTo(arena({
+    decks: { 0: 'd2034', 1: 'd2034' }, deckSpecs: { d2034: deck.deck }, hands: { 0: [hand] },
+    battlefield: { 0: ['Swamp', 'Swamp', 'Swamp', 'Swamp'] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const cast = (s: GameState, name: string, x: number) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), x } as Action)), 20);
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('X of 2: four Pests; X of 3: six life', () => {
+    const pests = cast(table('Test Pests'), 'Test Pests', 2);
+    expect(ids(pests, 0, 'battlefield').filter((id) => nameOf(pests, id) === 'Pest')).toHaveLength(4);
+    const s = table('Test Feast');
+    expect(life(cast(s, 'Test Feast', 3), 0)).toBe(life(s, 0) + 6);
+  });
+
+  it('"each opponent loses X life and you gain twice X life": X of 2 is 2 lost and 4 gained', () => {
+    const MIXED = R('Test Mixed', 'Each opponent loses X life and you gain twice X life.');
+    expect(compileCard(MIXED as never)).toMatchObject({ ok: true, unread: [] });
+    const mixed = customDeck({ id: 'd2034m', name: 'Mixed', entries: [{ name: 'Test Mixed', count: 3 }, { name: 'Swamp', count: 57 }], data: [MIXED] as never[] });
+    const s = advanceTo(arena({
+      decks: { 0: 'd2034m', 1: 'd2034m' }, deckSpecs: { d2034m: mixed.deck }, hands: { 0: ['Test Mixed'] },
+      battlefield: { 0: ['Swamp', 'Swamp', 'Swamp'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const t = cast(s, 'Test Mixed', 2);
+    expect([life(t, 0), life(t, 1)]).toEqual([life(s, 0) + 4, life(s, 1) - 2]);
+  });
+});

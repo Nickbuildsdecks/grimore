@@ -3557,16 +3557,24 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
     // And an X paid in graveyard cards (D1734): as many as there are of the kind, never the spell.
     const graveX = script?.additionalCost !== undefined && 'exileFromGraveyardX' in script.additionalCost
       ? script.additionalCost.exileFromGraveyardX : undefined;
+    const costX = lifeX ? Math.max(0, (state.seats[seat]?.life ?? 1) - 1)
+      // "Sacrifice X creatures" (D1740): as many as there are to give up.
+      : castSacrificeX ? victims.length
+      // "Discard X cards" (D1741): the other cards in hand.
+      : castDiscardX ? pitches.length
+      : graveX !== undefined ? listAt(state, zoneKey(seat, 'graveyard')).filter((card) => card !== id
+        && graveX.matches(state.cardDefs[state.instances[card]?.defKey ?? '']?.typeLine ?? '')).length
+        : null;
+    /*
+      An {X} in the mana cost and an additional cost paid in X too (D2031, Skeletal Scrying's
+      "{X}{B}, As an additional cost to cast this spell, exile X cards from your graveyard"): one X
+      pays both, so it is at most the smaller of what the mana and the cost allow. It was the mana's
+      alone, and a sweep game cast it for ten with fewer cards in the graveyard, which the cast then
+      refused.
+    */
     const xLimit = payable.x
-      ? maxAffordableX(poolOf(state, seat), payable, sources)
-      : lifeX ? Math.max(0, (state.seats[seat]?.life ?? 1) - 1)
-        // "Sacrifice X creatures" (D1740): as many as there are to give up.
-        : castSacrificeX ? victims.length
-        // "Discard X cards" (D1741): the other cards in hand.
-        : castDiscardX ? pitches.length
-        : graveX !== undefined ? listAt(state, zoneKey(seat, 'graveyard')).filter((card) => card !== id
-          && graveX.matches(state.cardDefs[state.instances[card]?.defKey ?? '']?.typeLine ?? '')).length
-          : null;
+      ? Math.min(maxAffordableX(poolOf(state, seat), payable, sources), costX ?? Infinity)
+      : costX;
     const xHint = xLimit === null || script?.bestX === undefined
       ? null
       : Math.max(0, Math.min(xLimit, Math.trunc(script.bestX(state, seat, xLimit))));

@@ -679,3 +679,7 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D2028 (this session): "double the number of +1/+1 counters on it" on a permanent's trigger (`subject`, else source). Files: rules-engine scripts.ts, scripts.test.ts.
 - D2029 (this session): "… while this creature has a … counter on it, …" read as an intervening "if". Files: rules-engine scripts.ts, scripts.test.ts.
 - D2030 (this session): "sacrifice ~ and counter that spell" on a cast trigger; checkpoint claude/checkpoint-2026-12-04-d2030.md. Files: rules-engine scripts.ts, scripts.test.ts.
+- D2031 (this session): an {X} in the mana cost and an additional cost paid in X share one bound, the smaller (`legalActions` `xLimit`); found by sweep 171101 seed 171124 (Skeletal Scrying). Files: rules-engine legalActions.ts, scripts.test.ts.
+- D2032 (this session): "Roll a dN. …, where X is the result" (the announced-X branch leaves it to `dieResultGroup`). Files: rules-engine scripts.ts, scripts.test.ts.
+- D2033 (this session): Delver of Secrets; D1036's top-card "if it's <kind>" takes one "you may", asked only for that kind. Files: rules-engine scripts.ts, scripts.test.ts.
+- D2034 (this session): "twice X" in a clause, run with X doubled (`readEffectCore`). Files: rules-engine scripts.ts, scripts.test.ts.
