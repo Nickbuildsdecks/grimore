@@ -68722,3 +68722,44 @@ Compared before and after on the 7 cards that print "exiles a … they control":
 Bala Ged; Debt to the Kami; Doomfall; Early Winter), none lost.
 
 Coverage: 20,442 of 31,902 cards (+4 over D1927's 20,438), 44,887 of 59,874 lines (+10).
+
+## D1929 — Soft counters priced off the board
+
+D489 read "Counter target spell unless its controller pays {N}"; D739 and D1874 read "{X}" (the
+counterspell's own), "{1} for each …" and "{X}, where X is its mana value". Other prices are read off
+the board as the counterspell resolves:
+- **"{X}, where X is <a count>"**: "the greatest power among creatures you control" (Spell
+  Rupture), "your devotion to blue" (Thassa's Rebuff).
+- **"{N} plus an additional {M} for each <count>"**: "{2} plus an additional {1} for each Faerie
+  you control" (Spell Stutter), "… for each creature in your party" (Concerted Defense), "{2} plus an
+  additional {2} for each card named Rune Snag in each graveyard" (Rune Snag).
+- **A second, higher price when a condition holds**: "Counter target spell unless its controller
+  pays {2}. If you control a Bird, counter that spell unless its controller pays {4} instead."
+  (Dazzling Denial; Lofty Denial's "a creature with flying"). The two sentences are read as one
+  counter, and the condition is any the intervening-if reader reads.
+
+Refused: a count of the card itself, Lilting Refrain's "the number of verse counters on Lilting
+Refrain" and Mausoleum Wanderer's "its power". Each is paid for by sacrificing the card, so the
+counters and power are gone when the ability resolves, and last known information records neither.
+The first version read both and asked for {0}; a test caught it and they stay unread. Also not read:
+"If they do, <effect>" after the payment (Don't Make a Sound, Divert Disaster), which needs the
+pending payment to carry an effect.
+
+**Tests.** 5 engine tests:
+- All three read whole.
+- Spell Rupture's price follows the greatest power: {4} beside a 4-power creature, {1} with only a
+  1-power one.
+- Spell Stutter: {4} with two Faeries, {2} with none.
+- Dazzling Denial: {2} without a Bird, {4} with one.
+- Lilting Refrain's and Mausoleum Wanderer's self-counts stay unread.
+
+**Faults injected by hand,** caught and restored:
+- the count ignored (2 tests);
+- the "instead" price ignored (1 test);
+- a count of the card itself allowed (1 test).
+
+Compared before and after on the 147 cards that print "unless its controller pays": 7 gained
+(Concerted Defense; Dazzling Denial; Lofty Denial; Rune Snag; Spell Rupture; Spell Stutter; Thassa's
+Rebuff), none lost.
+
+Coverage: 20,449 of 31,902 cards (+7 over D1928's 20,442), 44,894 of 59,874 lines (+7).
