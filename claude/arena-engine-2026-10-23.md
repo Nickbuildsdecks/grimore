@@ -70084,3 +70084,104 @@ Pain Distributor; Questing Druid; Quirion Dryad; Vegetation Abomination), none l
 
 
 Coverage: 20,684 of 31,902 cards (+6 over D1973's 20,678), 45,203 of 59,874 lines (+15).
+
+## D1979 — Haunt on a creature
+
+Haunt (CR 702.55) on the creatures that print it: Absolver Thrull, Belfry Spirit, Blind Hunter,
+Exhumer Thrull, Graven Dominator, Orzhov Euthanist's kin. Three pieces:
+- **The keyword**: "When this creature dies, exile it haunting target creature." A death trigger that
+  moves the card from its graveyard to exile, linked to the target (`CardInstance.haunting`,
+  `exileHaunting`). Nothing happens if the card has left the graveyard.
+- **The haunted creature's death**: as a creature dies, the cards in exile haunting it are offered
+  the event, and only their "dies, `who: 'haunted'`" trigger answers; that trigger never answers from
+  anywhere else.
+- **The heads**: "When ~ enters or the creature it haunts dies" (two triggers, the entry and the
+  haunted death) and "When the creature ~ haunts dies".
+
+Haunt on an instant or sorcery is a different event ("When this spell card is put into a graveyard
+after resolving") and is not read: the compiler moves a non-creature's "Haunt" line back to unread,
+with the trigger it gave, since the reminder text that tells them apart is gone by the time the
+keyword is read.
+
+**Tests.** 2 engine tests (a Hunter that drains 2, three opposing Bears):
+- The creature reads whole; a sorcery's Haunt stays unread.
+- A Bear dying while the Hunter is alive drains nothing; the Hunter dies and is exiled haunting the
+  first Bear; another Bear dying drains nothing; the haunted Bear dying drains 2.
+
+**Faults injected by hand,** caught and restored: the link not kept, the haunted trigger also
+answering from the battlefield, any death counted, a spell's Haunt read (1 test each).
+
+## D1980 — "Whenever you face a dilemma"
+
+"You face a dilemma as you choose one or more modes for a spell or ability" (the reminder on Seven of
+Nine, Elim Garak, Simple Tailor, Melkotian Adjudicator, Obsidian Order Operative, Jett Reno, Gabriel
+Lorca, Tell Me What You See). A new trigger event, `dilemma`: recorded as a modal spell is cast with
+its modes chosen (`GameState.dilemmas`), and raised once per seat a pass, for the watcher's
+controller only. Modes chosen for a modal triggered or activated ability are not counted yet. No
+built-in deck plays one; the declared-mechanics test lists it.
+
+D734's emblem pin (moved by D1975 to "Whenever you face a dilemma, counter that spell.") still holds:
+the head reads now, and "counter that spell" has no spell to name there, so the line stays unread.
+
+**Tests.** 2 engine tests:
+- It reads whole.
+- A modal spell gains 3; a plain spell, or the opponent's modal spell, gains nothing.
+
+**Faults injected by hand,** caught and restored: every spell counted, the event never raised, any
+seat's dilemma matched (1 test each).
+
+## D1981 — "Whenever you become the monarch", "Whenever an opponent becomes the monarch"
+
+A new trigger event, `becomes-monarch`, for the seat crowned: recorded where the crown changes hands,
+by an effect (`becomeMonarch`, which records nothing when the seat already wears it) and by combat
+damage to the monarch (CR 720.5), and raised in the order crowned. "You" is the watcher's
+controller; "an opponent" any other seat. Custodi Lich, Starscream, Garland, Royal Kidnapper's kin,
+Knights of the Black Rose. No built-in deck plays one; the declared-mechanics test lists it.
+
+**Tests.** 2 engine tests:
+- Both read whole.
+- You become the monarch: 3 life; an opponent does: 5.
+
+**Faults injected by hand,** caught and restored: the crowning not recorded, "an opponent" read as
+"you" (1 test each). The combat path is not covered by a test of its own.
+
+## D1982 — "Whenever you win a coin flip", "Whenever you lose a coin flip"
+
+D1152's coin (`flipCoin`) now also records each flip for the next pass (`coinsFlipped`), and `settle`
+raises a `coin-flip` event per flip, won or lost, in the order flipped. The trigger asks for the
+watcher's controller's flips, won or lost as printed: Tavern Scoundrel, Chance Encounter, Setzer,
+Wandering Gambler, Toothy and Zndrsplt's counter line, Karplusan Minotaur's win line. No built-in deck
+plays one; the declared-mechanics test lists it.
+
+**Tests.** 2 engine tests (thirty seeds):
+- Both read whole.
+- Your flip gains 3 when won and 10 when lost, and both are seen; the opponent's flips gain nothing.
+
+**Faults injected by hand,** caught and restored: won and lost not told apart, any seat's flip
+matched, the flip not recorded (1 test each).
+
+## D1983 — "Whenever ~ crews a Vehicle"
+
+The creatures tapped for a crew cost (CR 702.122a) are recorded as the cost is paid
+(`crewedVehicles`, apart from a "tap an untapped creature" cost's), and `settle` raises a `crews`
+event about each crewer, carrying the Vehicle. The trigger answers for the watcher itself, and its
+"that Vehicle" is the Vehicle crewed: the stack object's subject, which "it" already names. Gearshift
+Ace, Speedway Fanatic, Veteran Motorist. Not yet: "~ or another legendary creature you control crews
+a Vehicle" (Tiana), "saddles a Mount or crews a Vehicle during your main phase" (Canyon Vaulter),
+Goblin Crash Pilot's sacrifice. No built-in deck plays one; the declared-mechanics test lists it.
+
+**Tests.** 2 engine tests:
+- It reads whole.
+- The Motorist crewing makes the Vehicle 4/4; an Ogre crewing a Vehicle beside it (crew taps the
+  weakest first) leaves that one 3/3.
+
+**Faults injected by hand,** caught and restored: any crewer matched, "that Vehicle" read as the
+crewer, the crew not recorded (1 test each).
+
+Compared before and after, D1979 to D1983 together, on the 134 cards that print haunt, a dilemma, the
+monarch, a coin flip or "crews a Vehicle": 15 gained (Absolver Thrull; Belfry Spirit; Blind Hunter;
+Chance Encounter; Custodi Lich; Elim Garak, Simple Tailor; Exhumer Thrull; Gabriel Lorca, Mirror
+Menace; Gearshift Ace; Melkotian Adjudicator; Obsidian Order Operative; Orzhov Euthanist; Seven of
+Nine; Speedway Fanatic; Veteran Motorist), none lost.
+
+Coverage: 20,699 of 31,902 cards (+15 over D1978's 20,684), 45,230 of 59,874 lines (+27).
