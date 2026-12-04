@@ -86487,3 +86487,43 @@ gained (Nissa, Nature's Artisan), none lost. The rest that print these words hav
 unread (a cast restriction, a pile choice, "of the chosen type").
 
 Coverage: 20,500 of 31,902 cards (+0 over D1935's 20,500), 44,959 of 59,874 lines (+1).
+
+## D1937 — "Target opponent reveals a card at random from their hand" and its mana value
+
+No card that reveals a card at random from a hand read. The Planeswalker's cycle, Ignite Memories and
+Singe-Mind Ogre each follow the reveal with an effect sized by the revealed card's mana value:
+- "Planeswalker's Fury deals damage equal to that card's mana value to that player" (and Ignite
+  Memories' "deals damage to that player equal to that card's mana value");
+- "You gain life equal to that card's mana value" (Planeswalker's Mirth);
+- "Target creature gets +X/+X / -X/-X until end of turn, where X is the revealed card's mana value"
+  (Planeswalker's Favor, Planeswalker's Scorn): the pump reader's X, given the mana value;
+- "…, then loses life equal to that card's mana value" (Singe-Mind Ogre).
+
+The two sentences are read as one effect. The card is picked with the game's seeded generator, as a
+random discard is (`revealAtRandom`, beside `discardAtRandom`), and stays in the hand marked revealed.
+An empty hand reveals nothing and the size is nought. "That player" is the player targeted.
+Not read: Planeswalker's Mischief (exile it and cast it), Friendly Fire (a creature's controller),
+Wand of Ith and Dementia Sliver (a discard decided by the card).
+
+The coverage line after D1936 read +0 cards, though D1936 gained Nissa, Nature's Artisan. A full
+comparison of every card between the two builds found no card lost: Nissa's row has no legality data,
+so the legal-pool measure does not count it.
+
+**Tests.** 5 engine tests (the opponent's hand holds one card of mana value 3):
+- All four read whole.
+- The Fury deals 3 to the opponent; the card stays in hand, revealed.
+- The Mirth gains 3; with an empty hand, nothing.
+- The Scorn makes a 5/5 a 2/2.
+- Singe-Mind's one sentence takes 3 life.
+
+**Faults injected by hand,** caught and restored:
+- the mana value ignored (4 tests);
+- the damage dealt to the controller instead (1 test);
+- the split "then loses life" ignored (1 test);
+- the card not marked revealed (1 test).
+
+Compared before and after on the 20 cards that print "at random from their hand": 6 gained (Ignite
+Memories; Planeswalker's Favor; Planeswalker's Fury; Planeswalker's Mirth; Planeswalker's Scorn;
+Singe-Mind Ogre), none lost.
+
+Coverage: 20,506 of 31,902 cards (+6 over D1936's 20,500), 44,965 of 59,874 lines (+6).
