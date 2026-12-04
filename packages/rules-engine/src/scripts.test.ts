@@ -116724,3 +116724,294 @@ describe('A target that makes the cast dearer is offered only when its tax can b
     expect(s.instances[boreal]!.tapped).toBe(true);
   });
 });
+
+describe('Parley: each player reveals the top card; for each nonland card revealed, …; then each player draws (D1966)', () => {
+  const S = (name: string, text: string, type = 'Sorcery', extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const CHARGE = S('Test Charge', 'Parley — Each player reveals the top card of their library. For each nonland card revealed this way, you create a 3/3 green Elephant creature token. Then each player draws a card.');
+  const ENFORCER = S('Test Enforcer', "Parley — When Test Enforcer enters, each player reveals the top card of their library. For each nonland card revealed this way, put a +1/+1 counter on Test Enforcer. Then each player draws a card.", 'Creature — Elf', { power: '1', toughness: '1' });
+  const AMBASSADOR = S('Test Ambassador', 'Parley — At the beginning of combat on your turn, each player reveals the top card of their library, then draws a card. For each nonland card revealed this way, put a +1/+1 counter on Test Ambassador.', 'Creature — Human', { power: '1', toughness: '1' });
+  const NEGOTIATOR = S('Test Negotiator', 'Parley — Whenever Test Negotiator attacks, each player reveals the top card of their library. For each nonland card revealed this way, you create a tapped Treasure token. Then each player draws a card.', 'Creature — Human', { power: '1', toughness: '1' });
+  const CHAFF = S('Test Chaff', 'Draw a card.');
+  const ROWS = [CHARGE, ENFORCER, AMBASSADOR, NEGOTIATOR, CHAFF];
+  const deck = customDeck({ id: 'd1966', name: 'Parley', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 40 }], data: ROWS as never[] });
+  /** Each seat's library topped with `tops[seat]`. */
+  const table = (hand: string, tops: [string, string], battlefield: Record<number, string[]> = {}) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1966', 1: 'd1966' }, deckSpecs: { d1966: deck.deck }, hands: { 0: [hand] }, battlefield, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    for (const seat of [0, 1] as const) {
+      const lib = [...ids(s, seat, 'library')];
+      const at = lib.findIndex((id) => s.cardDefs[s.instances[id]!.defKey]!.name === tops[seat]);
+      const [top] = lib.splice(at, 1);
+      s = { ...s, zones: { ...s.zones, [`${seat}:library`]: [top!, ...lib] } };
+    }
+    return s;
+  };
+  const settle = (s: GameState) => {
+    for (let i = 0; i < 12 && (s.stackOrder.length > 0 || s.pendingDecision !== null); i++) {
+      s = s.pendingDecision !== null ? drain(apply(s, { type: 'auto:decide', by: s.pendingDecision.seat, cards: [] } as Action), 20) : drain(passBoth(s), 20);
+    }
+    return s;
+  };
+  const elephants = (s: GameState) => namesIn(s, 0, 'battlefield').filter((n) => /Elephant/.test(n)).length;
+
+  it('reads all four whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const row of ROWS.slice(0, 4)) expect(compileCard(row as never), row.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('two nonland tops: two Elephants, then each player draws the card revealed', () => {
+    const s = table('Test Charge', ['Test Chaff', 'Test Chaff']);
+    const hands = [ids(s, 0, 'hand').length, ids(s, 1, 'hand').length];
+    const tops = [ids(s, 0, 'library')[0]!, ids(s, 1, 'library')[0]!];
+    const t = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Charge'), targets: [] } as Action));
+    expect(elephants(t)).toBe(2);
+    expect([ids(t, 0, 'hand').length, ids(t, 1, 'hand').length]).toEqual([hands[0]! - 1 + 1, hands[1]! + 1]);
+    expect([t.instances[tops[0]!]!.zone, t.instances[tops[1]!]!.zone]).toEqual(['hand', 'hand']);
+  });
+
+  it('one nonland and one land: one Elephant; two lands: none, and the draws still happen', () => {
+    expect(elephants(settle(apply(table('Test Charge', ['Forest', 'Test Chaff']), { type: 'auto:cast', by: 0, card: find(table('Test Charge', ['Forest', 'Test Chaff']), 0, 'hand', 'Test Charge'), targets: [] } as Action)))).toBe(1);
+    const s = table('Test Charge', ['Forest', 'Forest']);
+    const theirs = ids(s, 1, 'hand').length;
+    const t = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Charge'), targets: [] } as Action));
+    expect(elephants(t)).toBe(0);
+    expect(ids(t, 1, 'hand').length).toBe(theirs + 1);
+  });
+
+  it('the Enforcer counts as it enters; the Ambassador counts what it revealed although the draw came first', () => {
+    const s = table('Test Enforcer', ['Test Chaff', 'Test Chaff']);
+    const t = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Enforcer'), targets: [] } as Action));
+    expect(t.instances[find(t, 0, 'battlefield', 'Test Enforcer')]!.counters['+1/+1']).toBe(2);
+    let a = table('Test Chaff', ['Test Chaff', 'Forest'], { 0: ['Test Ambassador'] });
+    const theirs = ids(a, 1, 'hand').length;
+    a = settle(advanceTo(a, 'begin-combat'));
+    expect(a.instances[find(a, 0, 'battlefield', 'Test Ambassador')]!.counters['+1/+1']).toBe(1);
+    expect(ids(a, 1, 'hand').length).toBe(theirs + 1);
+  });
+});
+
+describe('"Lands you control don\'t untap during your next untap step" (D1967)', () => {
+  const S = (name: string, text: string, type = 'Sorcery', extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const RECKONING = S('Test Reckoning', "You gain 1 life. Lands you control don't untap during your next untap step.");
+  const EXHAUST = S('Test Exhaustion', "Creatures and lands target opponent controls don't untap during their next untap step.");
+  const BEAR = S('Test Bear', '', 'Creature — Bear', { power: '2', toughness: '2' });
+  const ROCK = S('Test Rock', '{T}: You gain 1 life.', 'Artifact');
+  const ROWS = [RECKONING, EXHAUST, BEAR, ROCK];
+  const deck = customDeck({ id: 'd1967', name: 'Held', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 44 }], data: ROWS as never[] });
+  /** Seat 0 casts `spell` with everything on the board tapped; then turns pass to each untap step. */
+  const cast = (spell: string) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1967', 1: 'd1967' }, deckSpecs: { d1967: deck.deck }, hands: { 0: [spell] },
+      battlefield: { 0: ['Swamp', 'Swamp', 'Test Bear', 'Test Rock'], 1: ['Swamp', 'Test Bear', 'Test Rock'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    for (const seat of [0, 1] as const) for (const id of ids(s, seat, 'battlefield')) s = { ...s, instances: { ...s.instances, [id]: { ...s.instances[id]!, tapped: true } } };
+    const targets = spell === 'Test Exhaustion' ? [{ kind: 'player', seat: 1 }] : [];
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets } as Action)), 20);
+    return s;
+  };
+  const tappedNames = (s: GameState, seat: 0 | 1) => ids(s, seat, 'battlefield').filter((id) => s.instances[id]!.tapped).map((id) => s.cardDefs[s.instances[id]!.defKey]!.name).sort();
+  /** To `seat`'s next precombat main. */
+  const toMain = (s: GameState, seat: 0 | 1) => {
+    for (let i = 0; i < 6 && !(s.activeSeat === seat && s.step === 'precombat-main' && s.turn > 3); i++) s = advanceTo(nextTurn(s), 'precombat-main');
+    return s;
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [RECKONING, EXHAUST]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('your lands stay tapped through your next untap step and untap at the one after; the rest untaps', () => {
+    // The opponent's untap step comes first, and is not held.
+    expect(tappedNames(toMain(cast('Test Reckoning'), 1), 1)).toEqual([]);
+    let s = toMain(cast('Test Reckoning'), 0);
+    expect(tappedNames(s, 0)).toEqual(['Swamp', 'Swamp']);
+    s = toMain(advanceTo(nextTurn(s), 'precombat-main'), 0);
+    expect(tappedNames(s, 0)).toEqual([]);
+  });
+
+  it('a land that arrives tapped after the spell is held too', () => {
+    let s = cast('Test Reckoning');
+    s = { ...s, zones: { ...s.zones } };
+    const extra = ids(s, 0, 'library').find((id) => s.cardDefs[s.instances[id]!.defKey]!.name === 'Swamp')!;
+    s = apply(s, { type: 'card:move', by: 0, card: extra, toZone: 'battlefield' } as Action);
+    s = { ...s, instances: { ...s.instances, [extra]: { ...s.instances[extra]!, tapped: true } } };
+    s = toMain(s, 0);
+    expect(tappedNames(s, 0)).toEqual(['Swamp', 'Swamp', 'Swamp']);
+  });
+
+  it('Exhaustion: the opponent\'s creatures and lands stay tapped in their untap step, their artifact untaps; yours untap', () => {
+    const s = toMain(cast('Test Exhaustion'), 1);
+    expect(tappedNames(s, 1)).toEqual(['Swamp', 'Test Bear']);
+    expect(tappedNames(toMain(s, 0), 0)).toEqual([]);
+  });
+});
+
+describe('"Target opponent chooses a creature they control." and what is done with it or the rest (D1968)', () => {
+  const S = (name: string, text: string, type = 'Sorcery', extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const EDICT = S('Test Edict', 'Target opponent chooses a creature they control. Destroy that creature.');
+  const CRY = S('Test Cry', "Target opponent chooses a creature they control. Other creatures they control can't block this turn.");
+  const RECKON = S('Test Reckon', 'Each player chooses a creature they control. Destroy the rest.');
+  const COMBAT = S('Test Combat', 'Each opponent chooses a creature they control, then sacrifices the rest.');
+  const WILL = S('Test Will', 'Target opponent chooses a creature they control. You gain control of it.');
+  const BEAR = S('Test Bear', '', 'Creature — Bear', { power: '2', toughness: '2' });
+  const GIANT = S('Test Giant', '', 'Creature — Giant', { power: '5', toughness: '5', cmc: 5 });
+  const ROWS = [EDICT, CRY, RECKON, COMBAT, WILL, BEAR, GIANT];
+  const deck = customDeck({ id: 'd1968', name: 'Choose', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 39 }], data: ROWS as never[] });
+  /** Seat 0 casts `spell`; seat 1 answers with `pick` (or the bot's answer when undefined). */
+  const cast = (spell: string, pick?: string) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1968', 1: 'd1968' }, deckSpecs: { d1968: deck.deck }, hands: { 0: [spell] },
+      battlefield: { 0: ['Test Bear', 'Test Giant'], 1: ['Test Bear', 'Test Giant', 'Swamp'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const targets = /Edict|Cry|Will/.test(spell) ? [{ kind: 'player', seat: 1 }] : [];
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets } as Action);
+    const asked: number[] = [];
+    for (let i = 0; i < 12 && (s.stackOrder.length > 0 || s.pendingDecision !== null); i++) {
+      if (s.pendingDecision === null) { s = drain(passBoth(s), 20); continue; }
+      const d = s.pendingDecision;
+      asked.push(d.seat);
+      const want = pick !== undefined && d.seat === 1 ? d.candidates.filter((id) => s.cardDefs[s.instances[id]!.defKey]!.name === pick).slice(0, 1) : null;
+      s = drain(apply(s, want === null ? botAction(s, d.seat)! : { type: 'auto:decide', by: d.seat, cards: want } as Action), 20);
+    }
+    return { s, asked };
+  };
+  const board = (s: GameState, seat: 0 | 1) => namesIn(s, seat, 'battlefield').filter((n) => n !== 'Swamp').sort();
+
+  it('reads all five whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [EDICT, CRY, RECKON, COMBAT, WILL]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Edict: the opponent chooses, and that one is destroyed; the bot gives up the Bear', () => {
+    const { s, asked } = cast('Test Edict', 'Test Giant');
+    expect(asked).toEqual([1]);
+    expect(board(s, 1)).toEqual(['Test Bear']);
+    expect(board(cast('Test Edict').s, 1)).toEqual(['Test Giant']);
+  });
+
+  it('War Cry: only the chosen one may block this turn', () => {
+    const { s } = cast('Test Cry', 'Test Bear');
+    const cant = (n: string) => characteristicsOf(s, s.instances[find(s, 1, 'battlefield', n)]!).cantBlock === true;
+    expect([cant('Test Bear'), cant('Test Giant')]).toEqual([false, true]);
+  });
+
+  it('Reckoning: each player keeps one and the rest are destroyed; the bot keeps the Giant', () => {
+    const { s, asked } = cast('Test Reckon', 'Test Bear');
+    expect(asked.sort()).toEqual([0, 1]);
+    expect(board(s, 1)).toEqual(['Test Bear']);
+    expect(board(s, 0)).toEqual(['Test Giant']);
+  });
+
+  it('Single Combat: only the opponent is asked and sacrifices the rest; the caster keeps both', () => {
+    const { s, asked } = cast('Test Combat', 'Test Bear');
+    expect(asked).toEqual([1]);
+    expect(board(s, 1)).toEqual(['Test Bear']);
+    expect(board(s, 0)).toEqual(['Test Bear', 'Test Giant']);
+  });
+
+  it('Will: the chosen creature changes control', () => {
+    const { s } = cast('Test Will', 'Test Giant');
+    expect(board(s, 0)).toEqual(['Test Bear', 'Test Giant', 'Test Giant']);
+    expect(board(s, 1)).toEqual(['Test Bear']);
+  });
+});
+
+describe('"Any player may have ~ deal N damage to them. If no one does, …" (D1969)', () => {
+  const S = (name: string, text: string, type = 'Sorcery', extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra });
+  const BEAT = S('Test Beat', 'Any player may have Test Beat deal 5 damage to them. If no one does, target player draws three cards.');
+  const POINT = S('Test Point', "Any player may have Test Point deal 6 damage to them. If no one does, destroy all creatures. Creatures destroyed this way can't be regenerated.");
+  const BEAST = S('Test Beast', 'When Test Beast enters, any opponent may have it deal 5 damage to them. If a player does, sacrifice Test Beast.', 'Creature — Beast', { power: '5', toughness: '5' });
+  const TOLL = S('Test Toll', 'Any player may pay 3 life. If no one does, draw two cards.');
+  const BEAR = S('Test Bear', '', 'Creature — Bear', { power: '2', toughness: '2' });
+  const ROWS = [BEAT, POINT, BEAST, TOLL, BEAR];
+  const deck = customDeck({ id: 'd1969', name: 'Any', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 45 }], data: ROWS as never[] });
+  /** Seat 0 casts `spell` with the opponent at `theirLife`; `answers` by seat, else the bot's. */
+  const cast = (spell: string, theirLife: number, answers: Partial<Record<0 | 1, string>> = {}) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1969', 1: 'd1969' }, deckSpecs: { d1969: deck.deck }, hands: { 0: [spell] },
+      battlefield: { 0: ['Test Bear'], 1: ['Test Bear'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    s = { ...s, seats: s.seats.map((seat) => (seat.index === 1 ? { ...seat, life: theirLife } : seat)) };
+    const hand = ids(s, 0, 'hand').length;
+    const targets = spell === 'Test Beat' ? [{ kind: 'player', seat: 0 }] : [];
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets } as Action);
+    const asked: number[] = [];
+    for (let i = 0; i < 12 && (s.stackOrder.length > 0 || s.pendingDecision !== null); i++) {
+      if (s.pendingDecision === null) { s = drain(passBoth(s), 20); continue; }
+      const d = s.pendingDecision;
+      asked.push(d.seat);
+      const mine = answers[d.seat as 0 | 1];
+      s = drain(apply(s, mine === undefined ? botAction(s, d.seat)! : { type: 'auto:decide', by: d.seat, cards: [], option: mine } as Action), 20);
+    }
+    return { s, asked, drew: ids(s, 0, 'hand').length - (hand - 1) };
+  };
+
+  it('reads all four whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [BEAT, POINT, BEAST, TOLL]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the caster declines, the opponent at 20 takes the 5, and nobody draws', () => {
+    const { s, asked, drew } = cast('Test Beat', 20);
+    expect(asked).toEqual([0, 1]);
+    expect(s.seats[1]!.life).toBe(15);
+    expect(drew).toBe(0);
+  });
+
+  it('the opponent at 12 declines too: the target draws three', () => {
+    const { s, drew } = cast('Test Beat', 12);
+    expect(s.seats[1]!.life).toBe(12);
+    expect(drew).toBe(3);
+  });
+
+  it('the first who accepts is the one: the caster taking it means the opponent is never asked', () => {
+    const { s, asked } = cast('Test Beat', 20, { 0: 'Take 5 damage' });
+    expect(asked).toEqual([0]);
+    expect([s.seats[0]!.life, s.seats[1]!.life]).toEqual([15, 20]);
+  });
+
+  it('Breaking Point declined by all: every creature is destroyed', () => {
+    const { s } = cast('Test Point', 12);
+    expect([namesIn(s, 0, 'battlefield'), namesIn(s, 1, 'battlefield')]).toEqual([[], []]);
+  });
+
+  it('the Beast: the opponent takes 5 and it is sacrificed; at 12 they decline and it stays', () => {
+    expect(namesIn(cast('Test Beast', 20).s, 0, 'graveyard')).toContain('Test Beast');
+    const kept = cast('Test Beast', 12);
+    expect(namesIn(kept.s, 0, 'battlefield')).toContain('Test Beast');
+    expect(kept.asked).toEqual([1]);
+  });
+
+  it('paying life: the opponent who pays loses 3 and the caster draws nothing', () => {
+    const { s, drew } = cast('Test Toll', 20, { 1: 'Pay 3 life' });
+    expect(s.seats[1]!.life).toBe(17);
+    expect(drew).toBe(0);
+  });
+});
+
+describe('Attack triggers: "enchantment creatures", and "you attack a player or planeswalker with" (D1970)', () => {
+  const S = (name: string, text: string, type: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const NYMPH = S('Test Nymph', 'Haste\nWhenever one or more enchantment creatures you control attack, you gain 2 life.', 'Enchantment Creature — Nymph', { power: '2', toughness: '2', keywords: ['Haste'] });
+  const RIGO = S('Test Rigo', 'Haste\nWhenever you attack a player or planeswalker with one or more creatures with power 1 or less, you gain 1 life.', 'Creature — Human', { power: '1', toughness: '3', keywords: ['Haste'] });
+  const BEAR = S('Test Bear', 'Haste', 'Creature — Bear', { power: '2', toughness: '2', keywords: ['Haste'] });
+  const ROWS = [NYMPH, RIGO, BEAR];
+  const deck = customDeck({ id: 'd1970', name: 'Attack', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  /** Seat 0 has `board` out and attacks with `attackers`; the life gained. */
+  const attack = (board: string[], attackers: string[]) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1970', 1: 'd1970' }, deckSpecs: { d1970: deck.deck }, battlefield: { 0: board }, turn: 3, firstSeat: 0 } as never), 'declare-attackers');
+    const life = s.seats[0]!.life;
+    const ids0 = attackers.map((n) => find(s, 0, 'battlefield', n));
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: ids0.map((attacker) => ({ attacker, defender: 1 })) } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    return s.seats[0]!.life - life;
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [NYMPH, RIGO]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('an enchantment creature attacking gains 2; a Bear alone gains nothing', () => {
+    expect(attack(['Test Nymph', 'Test Bear'], ['Test Nymph', 'Test Bear'])).toBe(2);
+    expect(attack(['Test Nymph', 'Test Bear'], ['Test Bear'])).toBe(0);
+  });
+
+  it('a 1-power attacker gains 1; a 2-power one alone gains nothing', () => {
+    expect(attack(['Test Rigo', 'Test Bear'], ['Test Rigo'])).toBe(1);
+    expect(attack(['Test Rigo', 'Test Bear'], ['Test Bear'])).toBe(0);
+  });
+});

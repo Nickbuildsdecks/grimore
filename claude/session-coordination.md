@@ -613,3 +613,8 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1963 (this session): `counters-put` carries `total`; trigger field `reaches` for "When the Nth plan counter is put on". Files: rules-engine turnTypes.ts, effects.ts, scriptTypes.ts, automation.ts, scripts.ts, scripts.test.ts.
 - D1964 (this session): "reveal cards until …" held as one clause by `clausesOf` and read as a clause; "tapped and attacking", "in any order", "shuffle the rest"; chosen type "creatures they control". Files: rules-engine scripts.ts, scripts.test.ts.
 - D1965 (this session): cast offer drops a target whose aimed tax (D1602) cannot be paid. Files: rules-engine legalActions.ts, scripts.test.ts.
+- D1966 (this session): Parley group reader `parleyPrefix`. Files: rules-engine scripts.ts, scripts.test.ts.
+- D1967 (this session): GameState `untapHeld`, `holdUntap`, held lands/creatures in `untapAll`. Files: rules-engine turnTypes.ts, effects.ts, scripts.ts, scripts.test.ts.
+- D1968 (this session): "<player> chooses a <kind> they control" group reader `chosenPermanentPrefix`. Files: rules-engine scripts.ts, scripts.test.ts.
+- D1969 (this session): choice gate `askUntilChosen`; "any player may have ~ deal N damage …" reader; plural no-regeneration rider. Files: rules-engine scriptTypes.ts, automation.ts, scripts.ts, scripts.test.ts.
+- D1970 (this session): attacker phrases "enchantment creatures", "you attack a player or planeswalker with". Files: rules-engine scripts.ts, scripts.test.ts.

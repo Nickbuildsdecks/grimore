@@ -1348,6 +1348,12 @@ export interface AutomationState {
   readonly proliferated?: readonly SeatIndex[];
   readonly energyGot?: readonly SeatIndex[];
   /**
+   * "Lands you control don't untap during your next untap step" (D1967): a player's next untap step,
+   * in which their lands (and creatures, for Exhaustion) stay tapped, whichever they are then. Spent
+   * by that step. Optional, so a game saved before loads.
+   */
+  readonly untapHeld?: readonly { readonly seat: SeatIndex; readonly lands: boolean; readonly creatures: boolean }[];
+  /**
    * Cards that left a graveyard and were not yet announced (D634): whose graveyard, and whether the
    * card was a creature card. `settle` announces them as **one** `leaves-graveyard` event per
    * graveyard, which is the "one or more cards leave your graveyard" every printing says.

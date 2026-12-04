@@ -2583,6 +2583,11 @@ export interface ChoiceDecisionSpec {
    * empty answer is what every other unasked question already produces — an eliminated seat, a
    * zone with nothing in it — so nothing downstream needed teaching.
    */
+  /**
+   * "Any player may …" (D1969): a question put to several players in turn, asked of each only while
+   * no earlier player has answered it with this word, so the first who accepts is the one who does.
+   */
+  readonly askUntilChosen?: string;
   readonly askOnlyIfChosen?: string;
   readonly who: 'controller' | 'target-player' | 'each-player' | 'each-opponent'
   | 'hit-player' | 'acting-player' | 'referent-player' | 'target-or-its-controller' | 'an-opponent'

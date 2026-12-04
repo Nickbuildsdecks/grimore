@@ -3039,7 +3039,8 @@ export function untapAll(
   state: GameState, seat: SeatIndex,
   opts: { readonly othersStep?: boolean; readonly keep?: ReadonlySet<string> } = {},
 ): GameState {
-  let next = state;
+  const held = opts.othersStep === true ? [] : (state.untapHeld ?? []).filter((h) => h.seat === seat);
+  let next = held.length === 0 ? state : { ...state, untapHeld: (state.untapHeld ?? []).filter((h) => h.seat !== seat) };
   for (const id of listAt(state, zoneKey(seat, 'battlefield'))) {
     const inst = next.instances[id];
     if (inst === undefined) continue;
@@ -3064,6 +3065,11 @@ export function untapAll(
     if (inst.tapped && characteristicsOf(next, inst).doesntUntap) continue;
     // And one its controller chose to keep tapped (D1041, CR 502.3): see `CardScript.mayStayTapped`.
     if (opts.keep?.has(id) === true) continue;
+    // And the player's lands or creatures held for this step (D1967): see `GameState.untapHeld`.
+    if (opts.othersStep !== true && inst.tapped && held.length > 0) {
+      const ch = characteristicsOf(next, inst);
+      if (held.some((h) => (h.lands && hasType(ch.typeLine, 'land')) || (h.creatures && ch.isCreature))) continue;
+    }
     // Through the stun counter's replacement (D723, CR 122.1d).
     if (inst.tapped) next = untapPermanent(next, id);
   }
@@ -3084,6 +3090,17 @@ export function untapAll(
 export function exertCreature(state: GameState, id: string): GameState {
   if (state.instances[id] === undefined) return state;
   return { ...freezeNextUntap(state, id), exerted: [...(state.exerted ?? []), id] };
+}
+
+/**
+ * "Lands you control don't untap during your next untap step" (D1967): Bontu's Last Reckoning and
+ * its cycle; "Lands target player controls …" (Mana Vapors); "Creatures and lands target opponent
+ * controls …" (Exhaustion). Held for the player rather than frozen on each permanent, because it is
+ * the lands they control in that step, a land that arrives in between included.
+ */
+export function holdUntap(state: GameState, seat: SeatIndex, kinds: { readonly lands: boolean; readonly creatures: boolean }): GameState {
+  if (state.seats[seat] === undefined) return state;
+  return { ...state, untapHeld: [...(state.untapHeld ?? []), { seat, ...kinds }] };
 }
 
 export function freezeNextUntap(state: GameState, id: string): GameState {

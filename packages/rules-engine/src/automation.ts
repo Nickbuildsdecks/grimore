@@ -7019,6 +7019,13 @@ function askOrFinish(
         continue;
       }
     }
+    // And one put to several players until one accepts (D1969): see `ChoiceDecisionSpec.askUntilChosen`.
+    const untilChosen = 'askUntilChosen' in spec ? spec.askUntilChosen : undefined;
+    if (untilChosen !== undefined
+      && answers.some((answer, j) => plan[j]?.specIndex === entry.specIndex && answer.option === untilChosen)) {
+      answers = [...answers, { seat: entry.seat, ids: [] }];
+      continue;
+    }
     // And one asked only if the question before it took nothing (D1074): see `askOnlyIfNonePicked`.
     if ('askOnlyIfNonePicked' in spec && spec.askOnlyIfNonePicked === true
       && (answers[answers.length - 1]?.ids.length ?? 0) > 0) {

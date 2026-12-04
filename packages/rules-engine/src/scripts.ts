@@ -38,7 +38,7 @@ import {
   IMPENDED, REGENERATION, dealDamage, destroy, discardAtRandom, revealAtRandom, returnAtRandomToHand, draw, sacrifice, drawLater, exileCard, exileTopToPlay, exileTopCastOffer, firstCardTarget, stealWhile,
   firstPlayerTarget,
   chosenOption, CHOSEN_COLOR, CHOSEN_NAME, CHOSEN_TYPE, shuffleLibrary, ENTERS_COUNTER_OPTION, turnFacts, firstAbilityTarget, dividedAmong, copyAbilityOnStack, copySpellOnStack,
-  allowExtraLand, echoSettled, proliferate,
+  allowExtraLand, echoSettled, proliferate, holdUntap,
   createEmblem, addSeatCounters, canPayLife, exchangeControl, temptWithRing, amass, flipCoin, manifestTop, rollDie, incubate, collectEvidence, ventureInto, takeInitiative, completeDungeon, nextRooms, inDungeon, DUNGEONS, VENTURE_DUNGEONS, THE_INITIATIVE, INITIATIVE_TEXT, UNDERCITY, createTappedTokens, gainControl, gainLife, givePoison, goad, lockLife, loseLife, phaseOut, protectPlayer, mill, moveCounter, moveToGraveyard, moveToHand, opponentsOf, pump, grantSorceriesAsFlash, removeFromCombat, untapPermanent, drawnThisTurn,
   stealUntilEndOfTurn,
   pumpTeam,
@@ -22773,7 +22773,8 @@ function attackerFilterFrom(phrase: string): { kinds?: CreatureKindWord[]; claus
   if (text === 'tokens') return { kinds: ['token'] };
   if (text === 'creatures') return { kinds: ['creature'] };
   // And modified (D1738): see `isModified`. And equipped and enchanted (D1743), D1411's words.
-  const kind = /^(legendary|artifact|nontoken|snow|colorless|multicolored|modified|equipped|enchanted) creatures$/.exec(text);
+  // And enchantment creatures (D1970): Kestia's and the constellation creatures' own kind.
+  const kind = /^(legendary|artifact|enchantment|nontoken|snow|colorless|multicolored|modified|equipped|enchanted) creatures$/.exec(text);
   if (kind !== null) return { kinds: [kind[1] as CreatureKindWord] };
   const nontoken = /^nontoken (.+)$/.exec(text);
   if (nontoken !== null) {
@@ -24703,9 +24704,10 @@ const TRIGGER_SHAPES: readonly ({
   */
   {
     // And "you attack a player with one or more …" (D1743), the player before the attackers.
-    prologue: () => /^Whenever (?:one or more (?<a>.+?) you control attack|you attack with one or more (?<b>.+?)|you attack(?<player2> a player) with one or more (?<c>.+?))(?<player> a player)?, (?<clause>.+)$/,
+    // And "you attack a player or planeswalker with one or more …" (D1970, Rigo): any attack.
+    prologue: () => /^Whenever (?:one or more (?<a>.+?) you control attack|you attack with one or more (?<b>.+?)|you attack(?<player2> a player) with one or more (?<c>.+?)|you attack a player or planeswalker with one or more (?<d>.+?))(?<player> a player)?, (?<clause>.+)$/,
     from: (m: RegExpExecArray) => {
-      const filter = attackerFilterFrom(m.groups?.a ?? m.groups?.b ?? m.groups?.c ?? '');
+      const filter = attackerFilterFrom(m.groups?.a ?? m.groups?.b ?? m.groups?.c ?? m.groups?.d ?? '');
       const player = m.groups?.player !== undefined || m.groups?.player2 !== undefined;
       if (filter === null || (filter.kinds?.length === 1 && filter.kinds[0] === 'creature' && !player)) return [];
       return [{ kind: 'attack-declared' as const, by: 'you' as const, withAttacker: { ...filter, ...(player ? { atAPlayer: true as const } : {}) } }];
@@ -38256,6 +38258,8 @@ function readEffectCore(
     ?? voidPlay(clause)
     ?? processExiled(clause)
     ?? eachTypeLook(clause)
+    // "Lands you control don't untap during your next untap step" (D1967): see `heldUntapClause`.
+    ?? heldUntapClause(clause)
     // "Reveal cards … until you reveal …" after another sentence (D1964): `clausesOf` holds it whole.
     ?? (/^reveal cards from the top of your library until you reveal /i.test(clause) ? revealUntil([clause], name) : null)
     // Last, and the docblock on `conjoinedEffect` is about why: a conjunction any reader above
@@ -38330,6 +38334,28 @@ function voidPlay(clause: string): ReadEffect | null {
  * the controller owns; the card goes to its owner's graveyard. With none to choose, nothing is put
  * there, and "if you do" reads that.
  */
+/**
+ * "Lands you control don't untap during your next untap step" (D1967): the Last Reckoning cycle
+ * (Bontu's, Hazoret's, Kefnet's, Oketra's, Rhonas's); "Lands target player controls don't untap
+ * during their next untap step" (Mana Vapors); "Creatures and lands target opponent controls …"
+ * (Exhaustion). The player's next untap step is held (`holdUntap`), not each permanent now.
+ */
+function heldUntapClause(clause: string): ReadEffect | null {
+  const m = /^(lands|creatures and lands) (you control|target (player|opponent) controls) don['’]t untap during (your|their) next untap step$/i.exec(clause.trim());
+  if (m === null) return null;
+  const kinds = { lands: true, creatures: /^creatures/i.test(m[1]!) };
+  const aimed = m[3]?.toLowerCase();
+  if ((aimed === undefined) !== (m[4]!.toLowerCase() === 'your')) return null;
+  if (aimed === undefined) return { effect: (c) => holdUntap(c.state, c.controller, kinds) };
+  return {
+    targets: [aimed === 'opponent' ? TARGET_OPPONENT : TARGET_PLAYER],
+    effect: (c) => {
+      const target = c.targets[0];
+      return target === undefined || target.kind !== 'player' ? c.state : holdUntap(c.state, target.seat, kinds);
+    },
+  };
+}
+
 function processExiled(clause: string): ReadEffect | null {
   if (!/^put a card an opponent owns from exile into that player's graveyard$/i.test(clause.trim().replace(/\.$/, ''))) return null;
   return {
@@ -40845,6 +40871,189 @@ function lookedDiscardPrefix(
  * prompt and the answer is the confirmation that it was seen. Nothing changes on the board.
  */
 /**
+ * "Any player may have ~ deal N damage to them. If no one does, <effect>." (D1969): Browbeat, Book
+ * Burning, Breaking Point; "any opponent may have it deal N damage to them. If a player does, …"
+ * (Longhorn Firebeast); "any player may pay N life. If a player does, …" (Dash Hopes). One yes-or-no
+ * put to each player (each opponent) in turn order, asked only until somebody accepts
+ * (`askUntilChosen`): the first who does takes the damage or pays the life, and the effect after
+ * "If no one does" happens only if nobody did ("If a player does": only if somebody did). The bot
+ * never accepts against its own spell, and as an opponent takes the damage while it would keep ten
+ * life or more.
+ */
+function anyPlayerMayPrefix(
+  clauses: readonly string[], name: string, where: SubjectZone | null,
+): { readonly read: ReadEffect; readonly rest: readonly string[] } | null {
+  if (clauses.length < 2) return null;
+  const self = selfRef(name);
+  const m = new RegExp(`^any (player|opponent) may (?:have (?:${self}|it) deal (\\d+) damage to them|pay (\\d+) life)$`, 'i').exec(clauses[0]!.trim());
+  if (m === null) return null;
+  const outcome = /^if (no one|a player) does, (.+)$/i.exec(clauses[1]!.trim());
+  if (outcome === null) return null;
+  const damage = m[2] === undefined ? null : Number(m[2]);
+  const life = m[3] === undefined ? null : Number(m[3]);
+  const amount = (damage ?? life)!;
+  const noOne = outcome[1]!.toLowerCase() === 'no one';
+  // "If no one does, destroy all creatures. Creatures destroyed this way can't be regenerated.": the
+  // rest of the ability belongs to the outcome.
+  const tail = [outcome[2]!, ...clauses.slice(2)];
+  const then = composeEffects(tail, name, where);
+  if (then === null || (then.decisions ?? []).length > 0 || then.beforeDecisions !== undefined || then.reflexive !== undefined) return null;
+  const ACCEPT = damage !== null ? `Take ${amount} damage` : `Pay ${amount} life`;
+  const DECLINE = 'Decline';
+  return {
+    read: {
+      ...(then.targets === undefined ? {} : { targets: then.targets }),
+      decisions: [{
+        who: m[1]!.toLowerCase() === 'opponent' ? 'each-opponent' : 'each-player',
+        prompt: damage !== null ? `Have ${name} deal ${amount} damage to you?` : `Pay ${amount} life?`,
+        options: [DECLINE, ACCEPT],
+        askUntilChosen: ACCEPT,
+        ...(life === null ? {} : { payIfChosen: { option: ACCEPT, life } }),
+        best: (state: GameState, chooser: SeatIndex) => {
+          const asking = state.pendingDecision?.stackId;
+          if (asking !== undefined && state.stackObjects[asking]?.controller === chooser) return DECLINE;
+          return (state.seats[chooser]?.life ?? 0) - amount >= 10 ? ACCEPT : DECLINE;
+        },
+      } as ChoiceDecisionSpec],
+      effect: (c) => {
+        const accepted = c.decisions.find((answer) => answer.option === ACCEPT && answer.seat !== undefined);
+        let state = c.state;
+        if (accepted !== undefined && damage !== null) {
+          state = dealDamage(state, { kind: 'player', seat: accepted.seat! }, damage, { controller: c.controller, source: c.source });
+        }
+        return (accepted === undefined) === noOne ? then.effect({ ...c, state, decisions: [] }) : state;
+      },
+    },
+    rest: [],
+  };
+}
+
+/**
+ * "<Target opponent | Each opponent | Each player> chooses a <kind> they control." and what is done
+ * with the chosen ones or the rest (D1968): "Destroy that creature" (Imperial Edict, Wei Assassins),
+ * "You gain control of it" (Sakashima's Will), "Other creatures they control can't block this turn"
+ * (Goblin War Cry, Eunuchs' Intrigues), "Destroy the rest" (Divine Reckoning), "[then] sacrifices the
+ * rest" (Single Combat, No One Will Hear Your Cries), "Tap and goad the chosen creatures" (Fell
+ * Beast's Shriek), "Return all nonland permanents not chosen this way to their owners' hands"
+ * (Consuming Tide). Each chooser answers from their own battlefield, in turn order (CR 101.4); the bot
+ * keeps the one worth most where the rest are what go, and gives up the one worth least otherwise.
+ */
+function chosenPermanentPrefix(
+  clauses: readonly string[],
+): { readonly read: ReadEffect; readonly rest: readonly string[] } | null {
+  if (clauses.length < 2) return null;
+  const m = /^(target opponent|target player|each opponent|each player) chooses an? (creature|creature or planeswalker|nonland permanent|permanent|artifact|land) they control$/i.exec(clauses[0]!.trim());
+  if (m === null) return null;
+  const subject = m[1]!.toLowerCase();
+  const noun = m[2]!.toLowerCase();
+  const fits = (state: GameState, id: string): boolean => {
+    const inst = state.instances[id];
+    if (inst === undefined || inst.zone !== 'battlefield') return false;
+    const ch = characteristicsOf(state, inst);
+    if (noun === 'creature') return ch.isCreature;
+    if (noun === 'creature or planeswalker') return ch.isCreature || hasType(ch.typeLine, 'planeswalker');
+    if (noun === 'nonland permanent') return !hasType(ch.typeLine, 'land');
+    if (noun === 'permanent') return true;
+    return hasType(ch.typeLine, noun);
+  };
+  const then = clauses[1]!.trim().replace(/^then /i, '');
+  const kinds = [
+    ['destroy', /^destroy (?:that (?:creature|permanent)|it|the chosen (?:creature|permanent)s?)$/i],
+    ['steal', /^you gain control of (?:it|that (?:creature|permanent))$/i],
+    ['others-cant-block', /^other creatures they control can['’]t block this turn$/i],
+    ['destroy-rest', /^destroy the rest$/i],
+    ['sacrifice-rest', /^sacrifices? the rest$/i],
+    ['tap-goad', /^tap and goad the chosen creatures$/i],
+    ['bounce-rest', /^return all nonland permanents not chosen this way to their owners['’] hands$/i],
+  ] as const;
+  const kind = kinds.find(([, re]) => re.test(then))?.[0];
+  if (kind === undefined) return null;
+  // "The rest" reads over every chooser, so it is only for the forms where every player who has any
+  // was asked: "each …", or a target alone.
+  if (kind === 'bounce-rest' && noun !== 'nonland permanent') return null;
+  const keeps = kind === 'others-cant-block' || kind === 'destroy-rest' || kind === 'sacrifice-rest' || kind === 'bounce-rest';
+  const worth = (state: GameState, id: string): number => {
+    const inst = state.instances[id]!;
+    const ch = characteristicsOf(state, inst);
+    return (state.cardDefs[inst.defKey]?.cmc ?? 0) + (ch.isCreature ? ch.power + ch.toughness : 0);
+  };
+  const who = subject.startsWith('target') ? 'target-player' as const : subject === 'each opponent' ? 'each-opponent' as const : 'each-player' as const;
+  const spec = who === 'target-player' ? targetSpecFrom(subject, false) : null;
+  if (who === 'target-player' && spec === null) return null;
+  return {
+    read: {
+      ...(spec === null ? {} : { targets: [spec] }),
+      decisions: [{
+        who, from: 'battlefield', prompt: `Choose a ${noun} you control`, min: 1, max: 1, filter: fits,
+        pick: (state, _chooser, ids) => [...ids].sort((a, b) => (keeps ? worth(state, b) - worth(state, a) : worth(state, a) - worth(state, b))).slice(0, 1),
+      }],
+      effect: (c) => {
+        const answers = c.decisions.filter((answer) => answer.seat !== undefined);
+        const chosen = new Set(answers.flatMap((answer) => answer.ids));
+        const restOf = (state: GameState, seat: SeatIndex): string[] => listAt(state, zoneKey(seat, 'battlefield'))
+          .filter((id) => fits(state, id) && !chosen.has(id));
+        const seats = [...new Set(answers.map((answer) => answer.seat!))];
+        switch (kind) {
+          case 'destroy': return [...chosen].reduce((state, id) => destroy(state, id), c.state);
+          case 'steal': return [...chosen].reduce((state, id) => gainControl(state, id, c.controller), c.state);
+          case 'tap-goad': return goad([...chosen].reduce((state, id) => tap(state, id, true), c.state), [...chosen], c.source, c.controller);
+          case 'others-cant-block': return seats.reduce((state, seat) => pump(state, restOf(state, seat), c.source, c.controller, CANNOT_BLOCK), c.state);
+          case 'destroy-rest': return seats.reduce((state, seat) => restOf(state, seat).reduce((next, id) => destroy(next, id), state), c.state);
+          case 'sacrifice-rest': return seats.reduce((state, seat) => sacrifice(state, restOf(state, seat)), c.state);
+          case 'bounce-rest': return moveToHand(c.state, seats.flatMap((seat) => restOf(c.state, seat)));
+        }
+        return c.state;
+      },
+    },
+    rest: clauses.slice(2),
+  };
+}
+
+/**
+ * Parley (D1966): "Each player reveals the top card of their library[, then draws a card]. For each
+ * nonland card revealed this way, <effect>. [Then each player draws a card.]" (Cutthroat Negotiator,
+ * Storm Fleet Negotiator, Innocuous Researcher, Woodvine Elemental, Rousing of Souls, Selvala's Charge
+ * and Enforcer, Ambassador K'Ehleyr). The tops are counted as they are revealed, by the printed kind
+ * ("nonland", "land", "creature"), and the effect is done that many times; a draw printed in the
+ * first sentence ("…, then draws a card") comes before it, the count already taken. The effect is read on its
+ * own and refused if it asks a question or takes a target, since one reading is repeated. A last
+ * "Then each player draws a card" is an ordinary sentence and is left to the clause loop.
+ */
+function parleyPrefix(
+  clauses: readonly string[], name: string, where: SubjectZone | null,
+): { readonly read: ReadEffect; readonly rest: readonly string[] } | null {
+  if (clauses.length < 2 || !/^each player reveals the top card of their library$/i.test(clauses[0]!.trim())) return null;
+  let at = 1;
+  const drawsFirst = /^(?:then )?draws a card$/i.test(clauses[at]?.trim() ?? '');
+  if (drawsFirst) at++;
+  const each = /^for each (.+?) cards? revealed this way, (.+)$/i.exec(clauses[at]?.trim() ?? '');
+  if (each === null) return null;
+  const kind = handCardTypeTest(each[1]!.trim());
+  const body = composeEffects(clausesOf(each[2]!), name, where);
+  if (kind === null || body === null || body.targets !== undefined || (body.decisions ?? []).length > 0
+    || body.beforeDecisions !== undefined || body.reflexive !== undefined) return null;
+  at++;
+  // "Then each player draws a card" after it is an ordinary sentence, read by the loop as the rest.
+  const drawAll = (state: GameState): GameState => state.seats.filter((seat) => !seat.eliminated)
+    .reduce((next, seat) => draw(next, seat.index, 1), state);
+  return {
+    read: {
+      effect: (c) => {
+        const count = c.state.seats.filter((seat) => !seat.eliminated).filter((seat) => {
+          const top = listAt(c.state, zoneKey(seat.index, 'library'))[0];
+          const def = top === undefined ? undefined : c.state.cardDefs[c.state.instances[top]?.defKey ?? ''];
+          return def !== undefined && kind(parseTypeLine(def.typeLine), def);
+        }).length;
+        let state = drawsFirst ? drawAll(c.state) : c.state;
+        for (let i = 0; i < count; i++) state = body.effect({ ...c, state });
+        return state;
+      },
+    },
+    rest: clauses.slice(at),
+  };
+}
+
+/**
  * "Search target player's library for a card and exile it. Then that player shuffles." (D1798,
  * Bitter Ordeal; Jester's Cap's "three cards … exile them"; Supreme Inquisitor's kin): the caster
  * searches the target's library (`fromSeat: 'target-player'`), as for a hand above. A search may
@@ -41184,7 +41393,8 @@ function chosenDiscardPrefix(
  */
 // And "A creature destroyed this way can't be regenerated" (D3013, Damn, Soul Rend), the same rider
 // with its referent spelt out once more.
-const NO_REGENERATION = /^(?:it|they|that creature|those creatures|a creature destroyed this way) can['’]t be regenerated$/i;
+// And the plural (D1969, Breaking Point): "Creatures destroyed this way can't be regenerated".
+const NO_REGENERATION = /^(?:it|they|that creature|those creatures|(?:a creature|creatures) destroyed this way) can['’]t be regenerated$/i;
 
 /**
  * A composition whose last sentence is "It can't be regenerated", read as the rider it is (D535).
@@ -43817,7 +44027,13 @@ function composeEffectsAsPrinted(
     does consumes its own clauses and the loop below reads the tail.
   */
   const grouped = stealPrefix(clauses) ?? chosenDiscardPrefix(clauses, name, where) ?? lookedDiscardPrefix(clauses) ?? handLookPrefix(clauses)
-    ?? targetLibrarySearchPrefix(clauses);
+    ?? targetLibrarySearchPrefix(clauses)
+    // Parley (D1966): see `parleyPrefix`.
+    ?? parleyPrefix(clauses, name, where)
+    // "Target opponent chooses a creature they control. Destroy that creature." (D1968).
+    ?? chosenPermanentPrefix(clauses)
+    // "Any player may have ~ deal N damage to them. If no one does, …" (D1969).
+    ?? anyPlayerMayPrefix(clauses, name, where);
   const rest = grouped === null ? clauses : grouped.rest;
   const parts: ReadEffect[] = grouped === null ? [] : [grouped.read];
   // Which referent kinds the loop below borrowed an earlier clause's target for (D530); the
