@@ -32285,6 +32285,42 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     }
   }
 
+  /*
+    The cost read off the board (D1929): "… pays {X}, where X is the greatest power among creatures
+    you control" (Spell Rupture), "… where X is your devotion to blue" (Thassa's Rebuff), and a base
+    with a count on top, "… pays {2} plus an additional {1} for each Faerie you control" (Spell
+    Stutter), "{2} plus an additional {2} for each card named Rune Snag in each graveyard". Counted as
+    the counterspell resolves; nothing owed asks nothing. "Its mana value" is the countered spell's
+    (D1874, above), not a count of the counterspell's.
+    A count of the card itself is refused: Lilting Refrain's "the number of verse counters on
+    Lilting Refrain" and Mausoleum Wanderer's "its power" are paid for by sacrificing it, and the
+    counters and power it had are gone by the time this resolves (last known information records
+    neither for a resolving ability). Rune Snag's "for each card named Rune Snag in each graveyard"
+    counts cards by name, not the card itself, and reads.
+  */
+  const unlessPaidCounted = new RegExp(
+    `^counter (${TARGET_QUANTIFIER_PREFIX}target .+?) unless its controller pays (?:\\{X\\}, where X is (.+)|\\{(\\d+)\\} plus an additional \\{(\\d+)\\} for each (.+))$`, 'i',
+  ).exec(text);
+  const countsItself = unlessPaidCounted !== null && new RegExp(
+    `(?:^|\\s)(?:${selfRef(name)})(?=$|[\\s'’])|\\bthis (?:creature|enchantment|artifact|permanent)\\b`, 'i',
+  ).test(unlessPaidCounted[2] ?? '');
+  if (unlessPaidCounted !== null && !countsItself && !/^its mana value$/i.test(unlessPaidCounted[2] ?? '')) {
+    const spec = targetSpecFrom(unlessPaidCounted[1]!.trim(), false);
+    const base = unlessPaidCounted[3] === undefined ? 0 : Number(unlessPaidCounted[3]);
+    const per = unlessPaidCounted[4] === undefined ? 1 : Number(unlessPaidCounted[4]);
+    const count = unlessPaidCounted[2] !== undefined
+      ? whereXCount(unlessPaidCounted[2].trim(), name)
+      : forEachCount(unlessPaidCounted[5]!.trim(), name);
+    if (spec !== null && pointsAtTheStack(spec) && count !== null) {
+      return {
+        targets: [spec],
+        effect: (c) => {
+          const owed = base + per * count(c);
+          return owed <= 0 ? c.state : counterUnlessPaid(c, `{${owed}}`, name);
+        },
+      };
+    }
+  }
   const countering = new RegExp(`^counter (${TARGET_QUANTIFIER_PREFIX}target .+)$`, 'i').exec(text);
   if (countering !== null) {
     const phrase = countering[1]!.trim();
@@ -38988,6 +39024,32 @@ const IMPULSE_PLAY = [
  * sentences; "this turn" and the other deadlines are the impulse draw's (D583), whose permission is
  * "play".
  */
+/**
+ * "Counter target spell unless its controller pays {2}. If you control a Bird, counter that spell
+ * unless its controller pays {4} instead." (D1929, Dazzling Denial; Lofty Denial's "a creature with
+ * flying"): one soft counter whose price is the second when the condition holds as it resolves.
+ * The condition is any the intervening-if reader reads.
+ */
+function softCounterInstead(clauses: readonly string[], at: number, name: string): ReadEffect | null {
+  const plainOf = (i: number): string => plain(clauses[i] ?? '').trim().replace(/\.$/, '');
+  const first = new RegExp(`^counter (${TARGET_QUANTIFIER_PREFIX}target .+?) unless its controller pays \\{(\\d+)\\}$`, 'i').exec(plainOf(at));
+  if (first === null) return null;
+  const second = /^if (.+?), counter that spell unless its controller pays \{(\d+)\} instead$/i.exec(plainOf(at + 1));
+  if (second === null) return null;
+  const spec = targetSpecFrom(first[1]!.trim(), false);
+  const holds = interveningConditionFor(second[1]!, name);
+  if (spec === null || !pointsAtTheStack(spec) || holds === null) return null;
+  const low = Number(first[2]);
+  const high = Number(second[2]);
+  return {
+    targets: [spec],
+    effect: (c) => {
+      const owed = holds(c) ? high : low;
+      return owed <= 0 ? c.state : counterUnlessPaid(c, `{${owed}}`, name);
+    },
+  };
+}
+
 function exileTopCastNow(clauses: readonly string[], at: number, name: string): { read: ReadEffect; consumed: number } | null {
   const plainOf = (i: number): string => plain(clauses[i] ?? '').trim().replace(/\.$/, '');
   if (!/^exile the top card of your library$/i.test(plainOf(at))) return null;
@@ -43224,6 +43286,9 @@ function composeEffectsAsPrinted(
       at++;
       continue;
     }
+    // "Counter target spell unless its controller pays {2}. If you control a Bird, … {4} instead." (D1929).
+    const raisedPrice = softCounterInstead(rest, at, name);
+    if (raisedPrice !== null) { parts.push(raisedPrice); at++; continue; }
     // "Exile the top card of your library. You may cast that card. [If you don't, …]" (D1919).
     const castNow = exileTopCastNow(rest, at, name);
     if (castNow !== null) { parts.push(castNow.read); at += castNow.consumed - 1; continue; }

@@ -114873,3 +114873,61 @@ describe('"Target opponent exiles a creature they control": the edict that exile
     expect(namesIn(s, 1, 'battlefield').sort()).toEqual(['Test Bear', 'Test Elf']);
   });
 });
+
+describe('Soft counters priced off the board (D1929)', () => {
+  const I = (name: string, text: string) => ({ name, type_line: 'Instant', oracle_text: text, mana_cost: '{U}', cmc: 1, colors: ['U'], layout: 'normal' });
+  const P = (name: string, type: string, power: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: '', mana_cost: '{1}', cmc: 1, colors: ['G'], layout: 'normal', power, toughness: '1', ...extra });
+  const ROWS = [
+    I('Test Rupture', 'Counter target spell unless its controller pays {X}, where X is the greatest power among creatures you control.'),
+    I('Test Stutter', 'Counter target spell unless its controller pays {2} plus an additional {1} for each Faerie you control.'),
+    I('Test Denial', 'Counter target spell unless its controller pays {2}. If you control a Bird, counter that spell unless its controller pays {4} instead.'),
+    P('Test Bear', 'Creature — Bear', '2'),
+    P('Test Ogre', 'Creature — Ogre', '4'),
+    P('Test Faerie', 'Creature — Faerie', '1'),
+    P('Test Bird', 'Creature — Bird', '1'),
+  ];
+  const deck = customDeck({ id: 'd1929', name: 'Soft counters', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 39 }], data: ROWS as never[] });
+  /** Seat 1 casts a Bear; seat 0, controlling `board`, answers with `counter`. What is asked of seat 1. */
+  const owed = (counter: string, board: readonly string[]) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1929', 1: 'd1929' }, deckSpecs: { d1929: deck.deck },
+      hands: { 0: [counter], 1: ['Test Bear'] },
+      battlefield: { 0: ['Island', 'Island', ...board], 1: ['Island', 'Island', 'Island', 'Island', 'Island', 'Island'] },
+      turn: 3, firstSeat: 1,
+    }), 'precombat-main');
+    const card = find(s, 1, 'hand', 'Test Bear');
+    s = apply(s, { type: 'auto:cast', by: 1, card } as Action);
+    s = apply(s, { type: 'auto:pass', by: 1 });
+    const t = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', counter), targets: [{ kind: 'card', id: card }] } as Action)));
+    return t.pendingPayment === null ? null : { seat: t.pendingPayment.seat, cost: t.pendingPayment.cost };
+  };
+
+  it('reads all three whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS.slice(0, 3)) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('"{X}, where X is the greatest power among creatures you control"', () => {
+    expect(owed('Test Rupture', ['Test Ogre', 'Test Faerie'])).toEqual({ seat: 1, cost: '{4}' });
+    expect(owed('Test Rupture', ['Test Faerie'])).toEqual({ seat: 1, cost: '{1}' });
+  });
+
+  it('"{2} plus an additional {1} for each Faerie you control"', () => {
+    expect(owed('Test Stutter', ['Test Faerie', 'Test Faerie'])).toEqual({ seat: 1, cost: '{4}' });
+    expect(owed('Test Stutter', ['Test Ogre'])).toEqual({ seat: 1, cost: '{2}' });
+  });
+
+  it('a count of the card itself stays unread: it is sacrificed to pay, and its counters go with it', () => {
+    const REFRAIN = { name: 'Test Refrain', type_line: 'Enchantment', oracle_text: 'Sacrifice Test Refrain: Counter target spell unless its controller pays {X}, where X is the number of verse counters on Test Refrain.', mana_cost: '{1}{U}', cmc: 2, colors: ['U'], layout: 'normal' };
+    const WANDERER = { name: 'Test Wanderer', type_line: 'Creature — Spirit', oracle_text: "Sacrifice Test Wanderer: Counter target instant or sorcery spell unless its controller pays {X}, where X is Test Wanderer's power.", mana_cost: '{W}', cmc: 1, colors: ['W'], layout: 'normal', power: '1', toughness: '1' };
+    for (const r of [REFRAIN, WANDERER]) {
+      const read = compileCard(r as never);
+      expect(read.ok && read.unread.length, r.name).toBe(1);
+    }
+  });
+
+  it('"If you control a Bird, … {4} instead": the higher price only with a Bird', () => {
+    expect(owed('Test Denial', ['Test Ogre'])).toEqual({ seat: 1, cost: '{2}' });
+    expect(owed('Test Denial', ['Test Bird'])).toEqual({ seat: 1, cost: '{4}' });
+  });
+});
