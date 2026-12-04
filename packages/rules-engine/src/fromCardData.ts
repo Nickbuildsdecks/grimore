@@ -505,6 +505,20 @@ export function tapOthersCost(component: string): NonNullable<AbilityDef['cost']
   if (count === undefined) return null;
   const other = m[1]!.toLowerCase() === 'another' ? { other: true as const } : {};
   const word = m[2]!;
+  /*
+    D1931: "permanent", "tokens", "nontoken artifacts", "artifact creatures", "red creatures", "lands",
+    "snow lands". See `AbilityCost.tapUntapped`.
+  */
+  const COLOURS_BY_WORD: Readonly<Record<string, 'W' | 'U' | 'B' | 'R' | 'G'>> = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
+  if (/^permanents?$/.test(word)) return { count, kind: 'permanent', ...other };
+  if (/^tokens?$/.test(word)) return { count, kind: 'permanent', token: true, ...other };
+  if (/^nontoken artifacts?$/.test(word)) return { count, kind: 'artifact', nontoken: true, ...other };
+  if (/^nontoken creatures?$/.test(word)) return { count, kind: 'creature', nontoken: true, ...other };
+  if (/^artifact creatures?$/.test(word)) return { count, kind: 'creature', alsoArtifact: true, ...other };
+  if (/^lands?$/.test(word)) return { count, kind: 'land', ...other };
+  if (/^snow lands?$/.test(word)) return { count, kind: 'land', snow: true, ...other };
+  const coloured = /^(white|blue|black|red|green) creatures?$/.exec(word);
+  if (coloured !== null) return { count, kind: 'creature', colour: COLOURS_BY_WORD[coloured[1]!]!, ...other };
   if (/^creatures?$/.test(word)) return { count, kind: 'creature', ...other };
   if (/^artifacts?$/.test(word)) return { count, kind: 'artifact', ...other };
   if (/^artifacts? (?:and\/or|or) creatures?$/.test(word)) return { count, kind: 'artifact-or-creature', ...other };

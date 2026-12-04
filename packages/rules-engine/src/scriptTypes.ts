@@ -3336,10 +3336,21 @@ export interface AbilityCost {
      * `artifact-or-creature` is "artifacts and/or creatures" (Adaptive Gemguard); `permanent` with a
      * `subtype` is a noncreature one, "an untapped Gate you control" (Crackling Perimeter) — D645.
      */
-    readonly kind: 'creature' | 'artifact' | 'artifact-or-creature' | 'permanent';
+    readonly kind: 'creature' | 'artifact' | 'artifact-or-creature' | 'permanent' | 'land';
     readonly subtype?: string;
     /** "Tap **another** untapped creature you control" (D645): never the source itself. */
     readonly other?: true;
+    /**
+     * D1931: narrower kinds. "two untapped red creatures" (Crackleburr) and "three untapped white
+     * creatures" (Hand of Justice) are `colour`; "tokens" (Baylen) is `token`; "nontoken artifacts"
+     * (Meria) is `nontoken`; "artifact creatures" (Collation Trimatrix) is a creature that is also
+     * an artifact; "snow land" (Karplusan Giant) is a land with the snow supertype.
+     */
+    readonly colour?: Color;
+    readonly token?: true;
+    readonly nontoken?: true;
+    readonly alsoArtifact?: true;
+    readonly snow?: true;
   };
 }
 

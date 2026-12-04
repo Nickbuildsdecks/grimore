@@ -115016,3 +115016,70 @@ describe('"Remove a counter from a nonland permanent you control", "… three co
     expect(countersOn(t, 'Test Elf')).toEqual({});
   });
 });
+
+describe('"Tap two untapped red creatures / tokens / an untapped snow land you control" as a cost (D1931)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', ...extra });
+  const CRACKLE = R('Test Crackle', 'Artifact', '{0}, Tap two untapped red creatures you control: Test Crackle deals 3 damage to any target.');
+  const GIANT = R('Test Giant', 'Artifact', 'Tap an untapped snow land you control: Draw a card.');
+  const POLLINATOR = R('Test Pollinator', 'Artifact', '{T}, Tap an untapped permanent you control: Add one mana of any color.');
+  const BAYLEN = R('Test Baylen', 'Artifact', 'Tap two untapped tokens you control: Draw a card.');
+  const MERIA = R('Test Meria', 'Artifact', 'Tap an untapped nontoken artifact you control: Draw a card.');
+  const TRIMATRIX = R('Test Trimatrix', 'Artifact', 'Tap an untapped artifact creature you control: Draw a card.');
+  const RED = R('Test Red', 'Creature — Goblin', '', { power: '1', toughness: '1', colors: ['R'] });
+  const GREEN = R('Test Green', 'Creature — Elf', '', { power: '1', toughness: '1', colors: ['G'] });
+  const GOLEM = R('Test Golem', 'Artifact Creature — Golem', '', { power: '1', toughness: '1' });
+  const SNOW = R('Test Snowfield', 'Snow Land', '');
+  const ROCK = R('Test Rock', 'Artifact', '');
+  const ROWS = [CRACKLE, GIANT, POLLINATOR, BAYLEN, MERIA, TRIMATRIX, RED, GREEN, GOLEM, SNOW, ROCK];
+  const deck = customDeck({ id: 'd1931', name: 'Tap costs', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 27 }], data: ROWS as never[] });
+  const table = (board: readonly string[], tokens: readonly string[] = []) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1931', 1: 'd1931' }, deckSpecs: { d1931: deck.deck },
+      battlefield: { 0: [...board] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    for (const id of listAt(s, zoneKey(0, 'battlefield'))) {
+      const card = s.cardDefs[s.instances[id]!.defKey]!.name;
+      if (tokens.includes(card)) s = { ...s, instances: { ...s.instances, [id]: { ...s.instances[id]!, isToken: true } } };
+    }
+    return s;
+  };
+  const activate = (s: GameState, card: string, extra: Record<string, unknown> = {}): GameState | null => {
+    try {
+      return drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', card), abilityIndex: 0, ...extra } as Action)));
+    } catch {
+      return null;
+    }
+  };
+  const tappedNames = (s: GameState) => listAt(s, zoneKey(0, 'battlefield')).filter((id) => s.instances[id]!.tapped).map((id) => s.cardDefs[s.instances[id]!.defKey]!.name).sort();
+
+  it('reads all six whole', () => {
+    for (const r of [CRACKLE, GIANT, POLLINATOR, BAYLEN, MERIA, TRIMATRIX]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('"two untapped red creatures": a green one does not pay; two red ones do', () => {
+    const target = { targets: [{ kind: 'player', seat: 1 }] };
+    expect(activate(table(['Test Crackle', 'Test Red', 'Test Green']), 'Test Crackle', target)).toBeNull();
+    const s = table(['Test Crackle', 'Test Red', 'Test Red', 'Test Green']);
+    const life = s.seats[1]!.life;
+    const t = activate(s, 'Test Crackle', target)!;
+    expect(t.seats[1]!.life).toBe(life - 3);
+    expect(tappedNames(t)).toEqual(['Test Red', 'Test Red']);
+  });
+
+  it('"an untapped snow land": a Forest does not pay', () => {
+    expect(activate(table(['Test Giant', 'Forest']), 'Test Giant')).toBeNull();
+    expect(tappedNames(activate(table(['Test Giant', 'Forest', 'Test Snowfield']), 'Test Giant')!)).toEqual(['Test Snowfield']);
+  });
+
+  it('"two untapped tokens" and "a nontoken artifact": tokens count for the one and not the other', () => {
+    expect(activate(table(['Test Baylen', 'Test Rock', 'Test Rock'], []), 'Test Baylen')).toBeNull();
+    expect(tappedNames(activate(table(['Test Baylen', 'Test Rock', 'Test Rock'], ['Test Rock']), 'Test Baylen')!)).toEqual(['Test Rock', 'Test Rock']);
+    expect(activate(table(['Test Meria', 'Test Rock'], ['Test Rock', 'Test Meria']), 'Test Meria')).toBeNull();
+    expect(activate(table(['Test Meria', 'Test Rock'], ['Test Meria']), 'Test Meria')).not.toBeNull();
+  });
+
+  it('"an untapped artifact creature": a plain creature does not pay', () => {
+    expect(activate(table(['Test Trimatrix', 'Test Green']), 'Test Trimatrix')).toBeNull();
+    expect(tappedNames(activate(table(['Test Trimatrix', 'Test Green', 'Test Golem']), 'Test Trimatrix')!)).toEqual(['Test Golem']);
+  });
+});

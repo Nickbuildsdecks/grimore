@@ -1249,8 +1249,15 @@ export function tapCostPlan(
     const kind = cost.kind === 'creature' ? ch.isCreature
       : cost.kind === 'artifact' ? hasType(ch.typeLine, 'artifact')
         : cost.kind === 'artifact-or-creature' ? ch.isCreature || hasType(ch.typeLine, 'artifact')
-          : true;
+          : cost.kind === 'land' ? hasType(ch.typeLine, 'land')
+            : true;
     if (!kind) continue;
+    // D1931: the narrower kinds. See `AbilityCost.tapUntapped`.
+    if (cost.colour !== undefined && !ch.colors.includes(cost.colour)) continue;
+    if (cost.token === true && inst.isToken !== true) continue;
+    if (cost.nontoken === true && inst.isToken === true) continue;
+    if (cost.alsoArtifact === true && !hasType(ch.typeLine, 'artifact')) continue;
+    if (cost.snow === true && !ch.typeLine.supertypes.some((t) => t.toLowerCase() === 'snow')) continue;
     if (cost.subtype !== undefined && !hasSubtype(ch.typeLine, cost.subtype.toLowerCase())) continue;
     available.push({ id, rank: (id === source ? 1000 : 0) + (ch.isCreature ? ch.power : 0) });
   }
