@@ -35,7 +35,7 @@ import {
   chosenCards,
   counterSpell, returnSpellToHand, exileSpell, putSpellIntoLibrary, putOnTopOfLibrary, putIntoLibraryFromTop,
   counterUnlessPaid, createToken, createAttachedToken, earthbend, putAuraOntoBattlefield, putAuraOntoBattlefieldAttached,
-  IMPENDED, REGENERATION, dealDamage, destroy, discardAtRandom, returnAtRandomToHand, draw, sacrifice, drawLater, exileCard, exileTopToPlay, exileTopCastOffer, firstCardTarget, stealWhile,
+  IMPENDED, REGENERATION, dealDamage, destroy, discardAtRandom, revealAtRandom, returnAtRandomToHand, draw, sacrifice, drawLater, exileCard, exileTopToPlay, exileTopCastOffer, firstCardTarget, stealWhile,
   firstPlayerTarget,
   chosenOption, CHOSEN_COLOR, CHOSEN_NAME, CHOSEN_TYPE, shuffleLibrary, ENTERS_COUNTER_OPTION, turnFacts, firstAbilityTarget, dividedAmong, copyAbilityOnStack, copySpellOnStack,
   allowExtraLand, echoSettled, proliferate,
@@ -39082,6 +39082,68 @@ const IMPULSE_PLAY = [
  * "play".
  */
 /**
+ * "Target opponent reveals a card at random from their hand" and an effect sized by that card's mana
+ * value (D1937): the Planeswalker's cycle ("Planeswalker's Fury deals damage equal to that card's mana
+ * value to that player", "You gain life equal to that card's mana value", "Target creature gets
+ * +X/+X until end of turn, where X is the revealed card's mana value"), Ignite Memories ("deals damage
+ * to that player equal to that card's mana value"), and Singe-Mind Ogre's one sentence ("…, then
+ * loses life equal to that card's mana value"). The card is picked at random and stays in the hand,
+ * revealed. An empty hand reveals nothing and the size is nought.
+ */
+function randomRevealGroup(
+  clauses: readonly string[], at: number, name: string, where: SubjectZone | null,
+): { readonly read: ReadEffect; readonly consumed: number } | null {
+  const plainOf = (i: number): string => plain(clauses[i] ?? '').trim().replace(/\.$/, '');
+  const head = /^(target (?:player|opponent)) reveals a card at random from their hand(, then loses life equal to that card's mana value)?$/i.exec(plainOf(at));
+  if (head === null) return null;
+  const spec = targetSpecFrom(head[1]!, false);
+  if (spec === null) return null;
+  const VALUE = "(?:that|the revealed) card's mana value";
+  type Follow = (state: GameState, c: EffectContext, seat: SeatIndex, value: number) => GameState;
+  let follow: Follow | null = null;
+  let extra: readonly TargetSpec[] = [];
+  let consumed = 2;
+  if (head[2] !== undefined) {
+    follow = (state, _c, seat, value) => (value > 0 ? loseLife(state, seat, value) : state);
+    consumed = 1;
+  } else {
+    const next = plainOf(at + 1);
+    const damage = new RegExp(`^(?:${selfRef(name)}) deals damage (?:equal to ${VALUE} to that player|to that player equal to ${VALUE})$`, 'i').exec(next);
+    const life = new RegExp(`^you gain life equal to ${VALUE}$`, 'i').exec(next);
+    const pump = new RegExp(`^(target creature gets [+-]X/[+-]X until end of turn), where X is ${VALUE}$`, 'i').exec(next);
+    // Singe-Mind Ogre's ", then loses life …", which the clause splitter hands over as its own clause.
+    const loses = new RegExp(`^(?:then )?(?:that player )?loses life equal to ${VALUE}$`, 'i').exec(next);
+    if (loses !== null) {
+      follow = (state, _c, seat, value) => (value > 0 ? loseLife(state, seat, value) : state);
+    } else if (damage !== null) {
+      follow = (state, c, seat, value) => (value > 0 ? dealDamage(state, { kind: 'player', seat }, value, { controller: c.controller, source: c.source }) : state);
+    } else if (life !== null) {
+      follow = (state, c, _seat, value) => (value > 0 ? gainLife(state, c.controller, value) : state);
+    } else if (pump !== null) {
+      const read = readEffect(`${pump[1]!.charAt(0).toUpperCase()}${pump[1]!.slice(1)}`, name, where);
+      if (read === null || (read.decisions ?? []).length > 0 || read.beforeDecisions !== undefined || (read.targets ?? []).length !== 1) return null;
+      extra = read.targets!;
+      follow = (state, c, _seat, value) => read.effect({ ...c, state, x: value, targets: c.targets.slice(1) });
+    }
+  }
+  if (follow === null) return null;
+  return {
+    read: {
+      targets: [spec, ...extra],
+      effect: (c) => {
+        const target = c.targets[0];
+        if (target === undefined || target.kind !== 'player') return c.state;
+        const shown = revealAtRandom(c.state, target.seat);
+        if (shown === null) return follow!(c.state, c, target.seat, 0);
+        const value = shown.state.cardDefs[shown.state.instances[shown.id]?.defKey ?? '']?.cmc ?? 0;
+        return follow!(shown.state, c, target.seat, value);
+      },
+    },
+    consumed,
+  };
+}
+
+/**
  * "Counter target spell unless its controller pays {2}. If you control a Bird, counter that spell
  * unless its controller pays {4} instead." (D1929, Dazzling Denial; Lofty Denial's "a creature with
  * flying"): one soft counter whose price is the second when the condition holds as it resolves.
@@ -43358,6 +43420,9 @@ function composeEffectsAsPrinted(
       at++;
       continue;
     }
+    // "Target opponent reveals a card at random from their hand. <sized by its mana value>" (D1937).
+    const atRandom = randomRevealGroup(rest, at, name, where);
+    if (atRandom !== null) { parts.push(atRandom.read); at += atRandom.consumed - 1; continue; }
     // "Counter target spell unless its controller pays {2}. If you control a Bird, … {4} instead." (D1929).
     const raisedPrice = softCounterInstead(rest, at, name);
     if (raisedPrice !== null) { parts.push(raisedPrice); at++; continue; }

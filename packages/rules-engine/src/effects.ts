@@ -2576,6 +2576,20 @@ export function returnAtRandomToHand(state: GameState, seat: SeatIndex, matches:
   return moveToHand({ ...state, autoSeq: seq }, [pick]);
 }
 
+/**
+ * "Target opponent reveals a card at random from their hand" (D1937): one card of `seat`'s hand,
+ * picked with the game's seeded generator as `discardAtRandom` picks, marked revealed. Null with an
+ * empty hand.
+ */
+export function revealAtRandom(state: GameState, seat: SeatIndex): { readonly state: GameState; readonly id: string } | null {
+  const hand = listAt(state, zoneKey(seat, 'hand'));
+  if (hand.length === 0) return null;
+  const seq = state.autoSeq + 1;
+  const roll = mulberry32(actionSeed(state.rngSeed, state.stateVersion + seq))();
+  const id = hand[Math.min(hand.length - 1, Math.floor(roll * hand.length))]!;
+  return { state: withInstance({ ...state, autoSeq: seq }, id, { revealed: true }), id };
+}
+
 export function discardAtRandom(state: GameState, seat: SeatIndex, count: number): GameState {
   let next = state;
   for (let i = 0; i < Math.max(0, count); i++) {

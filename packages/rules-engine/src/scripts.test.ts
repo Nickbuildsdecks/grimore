@@ -115352,3 +115352,60 @@ describe('reveal and keep: "from among them", onto the battlefield, the rest in 
     expect(namesIn(s, 0, 'graveyard').filter((n) => n !== 'Test Harvest').sort()).toEqual(['Test Glow', 'Test Spell']);
   });
 });
+
+describe('"Target opponent reveals a card at random from their hand" and its mana value (D1937)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra });
+  const REVEAL = 'Target opponent reveals a card at random from their hand.';
+  const FURY = R('Test Fury', 'Enchantment', `{0}: ${REVEAL} Test Fury deals damage equal to that card's mana value to that player.`);
+  const MIRTH = R('Test Mirth', 'Enchantment', `{0}: ${REVEAL} You gain life equal to that card's mana value.`);
+  const SCORN = R('Test Scorn', 'Enchantment', `{0}: ${REVEAL} Target creature gets -X/-X until end of turn, where X is the revealed card's mana value.`);
+  const OGRE = R('Test Singe', 'Sorcery', "Target player reveals a card at random from their hand, then loses life equal to that card's mana value.");
+  const BIG = R('Test Big', 'Sorcery', 'You gain 1 life.', { mana_cost: '{2}{R}', cmc: 3 });
+  const GIANT = R('Test Giant', 'Creature — Giant', '', { power: '5', toughness: '5' });
+  const ROWS = [FURY, MIRTH, SCORN, OGRE, BIG, GIANT];
+  const deck = customDeck({ id: 'd1937', name: 'At random', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 42 }], data: ROWS as never[] });
+  const table = (board: readonly string[], theirHand: readonly string[], ourHand: readonly string[] = []) => advanceTo(arena({
+    decks: { 0: 'd1937', 1: 'd1937' }, deckSpecs: { d1937: deck.deck },
+    hands: { 0: [...ourHand], 1: [...theirHand] }, battlefield: { 0: [...board] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const activate = (s: GameState, card: string, targets: readonly unknown[]) => {
+    let t = apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', card), abilityIndex: 0, targets } as Action);
+    for (let i = 0; i < 6 && t.stackOrder.length > 0; i++) t = drain(passBoth(t), 20);
+    return t;
+  };
+  const opponent = { kind: 'player', seat: 1 };
+
+  it('reads all four whole', () => {
+    for (const r of [FURY, MIRTH, SCORN, OGRE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the damage is the revealed card\'s mana value, to that player; the card stays in hand, revealed', () => {
+    const s = table(['Test Fury'], ['Test Big']);
+    const t = activate(s, 'Test Fury', [opponent]);
+    expect(t.seats[1]!.life).toBe(s.seats[1]!.life - 3);
+    const big = find(t, 1, 'hand', 'Test Big');
+    expect(t.instances[big]!.revealed).toBe(true);
+  });
+
+  it('the life gained is the mana value; an empty hand gives nothing', () => {
+    const s = table(['Test Mirth'], ['Test Big']);
+    expect(activate(s, 'Test Mirth', [opponent]).seats[0]!.life).toBe(s.seats[0]!.life + 3);
+    const empty = table(['Test Mirth'], []);
+    expect(activate(empty, 'Test Mirth', [opponent]).seats[0]!.life).toBe(empty.seats[0]!.life);
+  });
+
+  it('-X/-X is the mana value, on the creature targeted', () => {
+    const s = table(['Test Scorn', 'Test Giant'], ['Test Big']);
+    const giant = find(s, 0, 'battlefield', 'Test Giant');
+    const t = activate(s, 'Test Scorn', [opponent, { kind: 'card', id: giant }]);
+    expect(characteristicsOf(t, t.instances[giant]!).power).toBe(2);
+  });
+
+  it('"…, then loses life equal to that card\'s mana value" in one sentence', () => {
+    let s = table([], ['Test Big'], ['Test Singe']);
+    const life = s.seats[1]!.life;
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Singe'), targets: [opponent] } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(s.seats[1]!.life).toBe(life - 3);
+  });
+});
