@@ -39613,14 +39613,22 @@ function revealKeepGroup(
   clauses: readonly string[], at: number,
 ): { readonly read: ReadEffect; readonly consumed: number } | null {
   const reveals = /^reveal the top ([a-z]+) cards of your library$/i.exec(clauses[at]!.trim());
-  const keeps = /^put all (.+?) cards revealed this way into your hand and the rest (.+)$/i.exec(clauses[at + 1]?.trim() ?? '');
+  /*
+    D1936: "from among them" as well as "revealed this way"; "onto the battlefield" as well as "into
+    your hand" (Hazezon's kin: "Put all land cards revealed this way onto the battlefield and the rest
+    into your hand"); the rest "on the bottom of your library in a random order" (`bottomPile`) or
+    "into your hand"; and "and/or" between two card types.
+  */
+  const keeps = /^put all (.+?) cards (?:revealed this way|from among them) (into your hand|onto the battlefield) and the rest (.+)$/i.exec(clauses[at + 1]?.trim() ?? '');
   if (reveals === null || keeps === null) return null;
   const count = WORD_NUMBERS[reveals[1]!.toLowerCase()];
   if (count === undefined || count < 2) return null;
-  const restGoTo = digRest(keeps[2]!);
-  if (restGoTo === null || restGoTo === 'bottom-random') return null;
+  const toBattlefield = /battlefield/i.test(keeps[2]!);
+  const restWords = keeps[3]!.trim().toLowerCase();
+  const restGoTo = restWords === 'into your hand' ? (toBattlefield ? 'hand' as const : null) : digRest(keeps[3]!);
+  if (restGoTo === null) return null;
   const words = keeps[1]!.trim();
-  const typed = graveyardTypeTest(words.replace(/\s+and\s+/gi, ' or '));
+  const typed = graveyardTypeTest(words.replace(/\s+and\/or\s+/gi, ' or ').replace(/\s+and\s+/gi, ' or '));
   const subtype = /^[A-Z][a-z]+$/.test(words) && (isCreatureType(words) || LAND_SUBTYPE_WORDS.includes(words)) ? words : null;
   if (typed === null && subtype === null) return null;
   const matches = (def: CardDef | undefined): boolean => (typed !== null
@@ -39633,10 +39641,17 @@ function revealKeepGroup(
         const top = listAt(c.state, key).slice(0, count);
         const kept = top.filter((id) => matches(c.state.cardDefs[c.state.instances[id]?.defKey ?? '']));
         const rest = top.filter((id) => !kept.includes(id));
-        let next = moveToHand(c.state, kept);
-        for (const id of kept) next = withInstance(next, id, { revealed: true });
+        let next = c.state;
+        if (toBattlefield) {
+          for (const id of kept) next = putOntoBattlefield(next, id, c.controller);
+        } else {
+          next = moveToHand(next, kept);
+          for (const id of kept) next = withInstance(next, id, { revealed: true });
+        }
         if (rest.length === 0) return next;
         if (restGoTo === 'graveyard') return moveToGraveyard(next, rest);
+        if (restGoTo === 'hand') return moveToHand(next, rest);
+        if (restGoTo === 'bottom-random') return bottomPile(next, rest);
         const staying = listAt(next, key).filter((id) => !rest.includes(id));
         return withZones(next, { [key]: [...staying, ...rest] });
       },

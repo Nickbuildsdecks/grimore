@@ -115296,3 +115296,59 @@ describe('"Whenever an artifact or enchantment is put into your graveyard / an a
     expect(ruin('Test Bear')).toBe(0);
   });
 });
+
+describe('reveal and keep: "from among them", onto the battlefield, the rest in a random order or into your hand (D1936)', () => {
+  const S = (name: string, text: string) => ({ name, type_line: 'Sorcery', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal' });
+  const ROWS = [
+    S('Test Search', 'Reveal the top four cards of your library. Put all enchantment cards from among them into your hand and the rest on the bottom of your library in a random order.'),
+    S('Test Ground', 'Reveal the top four cards of your library. Put all land cards revealed this way onto the battlefield and the rest into your hand.'),
+    S('Test Harvest', 'Reveal the top four cards of your library. Put all creature and/or land cards revealed this way into your hand and the rest into your graveyard.'),
+    { name: 'Test Glow', type_line: 'Enchantment', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal' },
+    { name: 'Test Ogre', type_line: 'Creature — Ogre', oracle_text: '', mana_cost: '{R}', cmc: 1, colors: ['R'], layout: 'normal', power: '2', toughness: '2' },
+    { name: 'Test Spell', type_line: 'Instant', oracle_text: 'You gain 1 life.', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal' },
+  ];
+  const deck = customDeck({ id: 'd1936', name: 'Reveal and keep 2', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 42 }], data: ROWS as never[] });
+  const nameOfId = (s: GameState, id: string) => s.cardDefs[s.instances[id]!.defKey]!.name;
+  const stacked = (s: GameState, top: readonly string[]): GameState => {
+    const lib = [...ids(s, 0, 'library')];
+    const chosen: string[] = [];
+    for (const name of top) {
+      const i = lib.findIndex((id) => nameOfId(s, id) === name && !chosen.includes(id));
+      chosen.push(lib.splice(i, 1)[0]!);
+    }
+    return { ...s, zones: { ...s.zones, '0:library': [...chosen, ...lib] } };
+  };
+  const cast = (spell: string, top: readonly string[]) => {
+    const s0 = stacked(advanceTo(arena({
+      decks: { 0: 'd1936', 1: 'd1936' }, deckSpecs: { d1936: deck.deck }, hands: { 0: [spell] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main'), top);
+    const hand0 = ids(s0, 0, 'hand').filter((id) => nameOfId(s0, id) !== spell).map((id) => nameOfId(s0, id));
+    const s = drain(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', spell) } as Action));
+    const gained = ids(s, 0, 'hand').map((id) => nameOfId(s, id));
+    for (const name of hand0) gained.splice(gained.indexOf(name), 1);
+    return { s, gained: gained.sort(), lib: ids(s, 0, 'library').map((id) => nameOfId(s, id)) };
+  };
+
+  it('reads all three whole', () => {
+    for (const row of ROWS.slice(0, 3)) expect(compileCard(row as never), row.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('"from among them … the rest in a random order": the enchantments kept, the other three at the bottom', () => {
+    const { gained, lib } = cast('Test Search', ['Test Glow', 'Test Ogre', 'Test Glow', 'Test Spell']);
+    expect(gained).toEqual(['Test Glow', 'Test Glow']);
+    expect(lib.slice(-2).sort()).toEqual(['Test Ogre', 'Test Spell']);
+    expect(lib.slice(0, 2)).not.toContain('Test Ogre');
+  });
+
+  it('"lands onto the battlefield and the rest into your hand"', () => {
+    const { s, gained } = cast('Test Ground', ['Forest', 'Test Ogre', 'Forest', 'Test Spell']);
+    expect(gained).toEqual(['Test Ogre', 'Test Spell']);
+    expect(namesIn(s, 0, 'battlefield').filter((n) => n === 'Forest')).toHaveLength(2);
+  });
+
+  it('"creature and/or land cards": either kind kept, the rest to the graveyard', () => {
+    const { s, gained } = cast('Test Harvest', ['Forest', 'Test Ogre', 'Test Glow', 'Test Spell']);
+    expect(gained).toEqual(['Forest', 'Test Ogre']);
+    expect(namesIn(s, 0, 'graveyard').filter((n) => n !== 'Test Harvest').sort()).toEqual(['Test Glow', 'Test Spell']);
+  });
+});
