@@ -30986,7 +30986,8 @@ describe('entering with counters of its own (D1078)', () => {
     expect(deck.unknown).toEqual([]);
     for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
     // Not "a finality counter" since D1276: the engine applies its rule, so entering with one reads.
-    for (const counter of ['three time counters', 'a +1/+0 counter', 'a lore counter']) {
+    // Nor "a +1/+0 counter" since D2003: `characteristicsOf` sums it (D1270), so it reads too.
+    for (const counter of ['three time counters', 'a lore counter']) {
       const odd = compileCard(C('Test Odd', `Test Odd enters with ${counter} on it.`, ['1', '1']) as never);
       expect(odd.ok && odd.unread.length, counter).toBe(1);
     }
@@ -40900,10 +40901,10 @@ describe('an Aura that exiles its host, and "target opponent gains control of ~"
     hands: { 0: hand }, battlefield: { 0: mine, 1: ['Test Cub'] }, turn: 3, firstSeat: 0,
   }), 'precombat-main');
 
-  it('reads the Aura and the Idol whole, and leaves the Aura that sacrifices itself unread', () => {
-    for (const row of [ROWS[0], ROWS[2]]) expect(compileCard(row as never), row!.name).toMatchObject({ ok: true, unread: [] });
-    const restraints = compileCard(ROWS[1] as never);
-    expect(restraints.ok && restraints.unread.length).toBe(1);
+  // The Aura that sacrifices itself was left unread here until D2004, which reads it through
+  // `hostWas` (D1521); D2004's own tests play it.
+  it('reads both Auras and the Idol whole', () => {
+    for (const row of ROWS.slice(0, 3)) expect(compileCard(row as never), row!.name).toMatchObject({ ok: true, unread: [] });
   });
 
   it('"{0}: Exile enchanted creature": the creature it is on is exiled', () => {
@@ -118101,5 +118102,219 @@ describe('"Monstrosity X" (D2000)', () => {
     expect(s.instances[hydra]!.counters['+1/+1']).toBe(3);
     expect(s.seats[0]!.life - life).toBe(3);
     expect(legalActions(s, 0).plays.some((p) => p.card === hydra)).toBe(false);
+  });
+});
+
+describe('"target creature that dealt damage to you this turn" (D2001)', () => {
+  const SPEAR = { name: 'Test Spear', type_line: 'Artifact', oracle_text: '{0}: Destroy target creature that dealt damage to you this turn.', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal' };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2' };
+  const deck = customDeck({ id: 'd2001', name: 'Spear', entries: [{ name: 'Test Spear', count: 3 }, { name: 'Test Bear', count: 3 }, { name: 'Plains', count: 54 }], data: [SPEAR, BEAR] as never[] });
+
+  it('reads whole', () => {
+    expect(compileCard(SPEAR as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('after one of two Bears hits you, only that one is a target, and it is destroyed', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd2001', 1: 'd2001' }, deckSpecs: { d2001: deck.deck }, battlefield: { 0: ['Test Spear'], 1: ['Test Bear', 'Test Bear'] }, turn: 3, firstSeat: 1 } as never), 'declare-attackers');
+    const [hitter, home] = ids(s, 1, 'battlefield').filter((id) => nameOf(s, id) === 'Test Bear');
+    s = advanceTo(apply(s, { type: 'auto:attack', by: 1, attackers: [{ attacker: hitter!, defender: 0 }] }), 'postcombat-main');
+    expect(s.seats[0]!.life).toBe(18);
+    s = apply(s, { type: 'auto:pass', by: s.priority! } as Action);
+    expect(s.priority).toBe(0);
+    const spear = find(s, 0, 'battlefield', 'Test Spear');
+    const aim = (id: string) => ({ type: 'auto:activate', by: 0, card: spear, abilityIndex: 0, targets: [{ kind: 'card', id }] } as Action);
+    expect(refusal(s, aim(home!))).not.toBeNull();
+    expect(refusal(s, aim(hitter!))).toBeNull();
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: spear, abilityIndex: 0, targets: [{ kind: 'card', id: hitter! }] } as Action)), 20);
+    expect(s.instances[hitter!]!.zone).toBe('graveyard');
+  });
+});
+
+describe('the chosen linked exile: "exile a land you control" and "exile all cards from your hand" (D2002)', () => {
+  const S = (name: string, text: string, type: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', ...extra });
+  const NEWT = S('Test Newt', "When Test Newt enters, exile a land you control.\nWhen Test Newt leaves the battlefield, return the exiled card to the battlefield under its owner's control.", 'Creature — Salamander', { power: '4', toughness: '4' });
+  const BEHEMOTH = S('Test Behemoth', "When Test Behemoth enters, exile all cards from your hand.\nWhen Test Behemoth leaves the battlefield, return the exiled cards to their owner's hand.", 'Creature — Nightmare', { power: '7', toughness: '7' });
+  const DOOM = S('Test Doom', 'Destroy target creature.', 'Instant', { colors: ['B'] });
+  const ROWS = [NEWT, BEHEMOTH, DOOM];
+  const deck = customDeck({ id: 'd2002', name: 'Wormfang', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 51 }], data: ROWS as never[] });
+  const offered: string[][] = [];
+  const resolve = (s0: GameState) => {
+    let s = s0;
+    for (let i = 0; i < 10 && (s.stackOrder.length > 0 || s.pendingDecision); i++) {
+      const ask = s.pendingDecision;
+      if (ask) offered.push((ask.candidates ?? []).map((id) => nameOf(s, id)));
+      s = ask ? drain(apply(s, { type: 'auto:decide', by: ask.seat, cards: [...(ask.candidates ?? [])].slice(0, 1) } as Action), 20) : drain(passBoth(s), 20);
+    }
+    return s;
+  };
+  const play = (card: string, hand: readonly string[]) => {
+    let s = advanceTo(arena({ decks: { 0: 'd2002', 1: 'd2002' }, deckSpecs: { d2002: deck.deck }, hands: { 0: [card, 'Test Doom', ...hand] }, battlefield: { 0: ['Test Behemoth', 'Island', 'Island'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const id = find(s, 0, 'hand', card);
+    const doom = find(s, 0, 'hand', 'Test Doom');
+    s = resolve(apply(s, { type: 'auto:cast', by: 0, card: id } as Action));
+    const after = { battlefield: namesIn(s, 0, 'battlefield').sort(), hand: namesIn(s, 0, 'hand').sort() };
+    if (s.instances[doom]!.zone === 'hand') s = resolve(apply(s, { type: 'auto:cast', by: 0, card: doom, targets: [{ kind: 'card', id }] } as Action));
+    return { after, end: { battlefield: namesIn(s, 0, 'battlefield').sort(), hand: namesIn(s, 0, 'hand').sort(), exile: namesIn(s, 0, 'exile') } };
+  };
+
+  it('reads both whole', () => {
+    for (const r of [NEWT, BEHEMOTH]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Newt exiles one of your two lands, and it comes back when the Newt dies', () => {
+    offered.length = 0;
+    const r = play('Test Newt', []);
+    // Only the lands are offered: not the Behemoth beside them, and not the Newt itself.
+    expect(offered[0]).toEqual(['Island', 'Island']);
+    expect(r.after.battlefield.filter((n) => n === 'Island')).toHaveLength(1);
+    expect(r.end.battlefield.filter((n) => n === 'Island')).toHaveLength(2);
+    expect(r.end.exile).toEqual([]);
+  });
+
+  it('the Behemoth exiles the rest of your hand, and it comes back to your hand when the Behemoth dies', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd2002', 1: 'd2002' }, deckSpecs: { d2002: deck.deck }, hands: { 0: ['Test Behemoth', 'Island', 'Test Newt'], 1: ['Test Doom'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const behemoth = find(s, 0, 'hand', 'Test Behemoth');
+    const kept = ids(s, 0, 'hand').filter((id) => id !== behemoth);
+    s = resolve(apply(s, { type: 'auto:cast', by: 0, card: behemoth } as Action));
+    expect(ids(s, 0, 'hand')).toEqual([]);
+    expect(kept.every((id) => s.instances[id]!.zone === 'exile')).toBe(true);
+    s = apply(s, { type: 'auto:pass', by: s.priority! } as Action);
+    s = resolve(apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Doom'), targets: [{ kind: 'card', id: behemoth }] } as Action));
+    expect(s.instances[behemoth]!.zone).toBe('graveyard');
+    expect(kept.every((id) => s.instances[id]!.zone === 'hand')).toBe(true);
+  });
+});
+
+describe('the Clockworks: +1/+0 counters, "at end of combat, if ~ attacked or blocked", the capped winding (D2003)', () => {
+  const BEAST = { name: 'Test Clockwork', type_line: 'Artifact Creature — Beast', oracle_text: "Test Clockwork enters with seven +1/+0 counters on it.\nAt end of combat, if Test Clockwork attacked or blocked this combat, remove a +1/+0 counter from it.\n{X}, {T}: Put up to X +1/+0 counters on Test Clockwork. This ability can't cause the total number of +1/+0 counters on Test Clockwork to be greater than seven. Activate only during your upkeep.", mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', power: '0', toughness: '4' };
+  const deck = customDeck({ id: 'd2003', name: 'Clockwork', entries: [{ name: 'Test Clockwork', count: 3 }, { name: 'Plains', count: 57 }], data: [BEAST] as never[] });
+  const setup = (extra: Record<string, unknown>) => arena({ decks: { 0: 'd2003', 1: 'd2003' }, deckSpecs: { d2003: deck.deck }, turn: 3, ...extra } as never);
+  const power = (s: GameState, id: string) => characteristicsOf(s, s.instances[id]!).power;
+
+  it('reads whole', () => {
+    expect(compileCard(BEAST as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('enters with seven +1/+0 counters, a 7/4', () => {
+    let s = advanceTo(setup({ hands: { 0: ['Test Clockwork'] }, firstSeat: 0 }), 'precombat-main');
+    const id = find(s, 0, 'hand', 'Test Clockwork');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: id } as Action)), 20);
+    expect(s.instances[id]!.counters['+1/+0']).toBe(7);
+    expect(characteristicsOf(s, s.instances[id]!)).toMatchObject({ power: 7, toughness: 4 });
+  });
+
+  it('loses a counter at end of combat after it attacks, and not after a combat it sat out', () => {
+    let s = advanceTo(setup({ battlefield: { 0: ['Test Clockwork', 'Test Clockwork'] }, firstSeat: 0 }), 'declare-attackers');
+    const [attacker, idle] = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Clockwork');
+    for (const id of [attacker!, idle!]) (s.instances[id]!.counters as Record<string, number>)['+1/+0'] = 4;
+    s = advanceTo(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: attacker!, defender: 1 }] }), 'postcombat-main');
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(s.seats[1]!.life).toBe(16);
+    expect(s.instances[attacker!]!.counters['+1/+0']).toBe(3);
+    expect(s.instances[idle!]!.counters['+1/+0']).toBe(4);
+    expect(power(s, attacker!)).toBe(3);
+  });
+
+  it('loses a counter after it blocks', () => {
+    let s = advanceTo(setup({ battlefield: { 0: ['Test Clockwork'], 1: ['Test Clockwork'] }, firstSeat: 0 }), 'declare-attackers');
+    const mine = find(s, 0, 'battlefield', 'Test Clockwork');
+    const clock = find(s, 1, 'battlefield', 'Test Clockwork');
+    (s.instances[mine]!.counters as Record<string, number>)['+1/+0'] = 1;
+    (s.instances[clock]!.counters as Record<string, number>)['+1/+0'] = 4;
+    s = advanceTo(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: mine, defender: 1 }] }), 'declare-blockers');
+    s = apply(drain(s, 40), { type: 'auto:block', by: 1, blocks: [{ blocker: clock, attacker: mine }] } as Action);
+    s = advanceTo(s, 'postcombat-main');
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(s.instances[clock]!.counters['+1/+0']).toBe(3);
+    expect(s.instances[mine]!.counters['+1/+0'] ?? 0).toBe(0);
+  });
+
+  it('winds in the upkeep up to seven, whatever X is paid, and not in the main phase', () => {
+    let s = advanceTo(setup({ battlefield: { 0: ['Test Clockwork', 'Plains', 'Plains', 'Plains', 'Plains'] }, firstSeat: 0 }), 'upkeep');
+    const clock = find(s, 0, 'battlefield', 'Test Clockwork');
+    (s.instances[clock]!.counters as Record<string, number>)['+1/+0'] = 5;
+    expect(s.priority).toBe(0);
+    s = apply(s, { type: 'auto:activate', by: 0, card: clock, abilityIndex: 0, x: 4 } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(s.instances[clock]!.counters['+1/+0']).toBe(7);
+    s = advanceTo(s, 'precombat-main');
+    // Untapped, so only "Activate only during your upkeep" keeps it from being offered.
+    (s.instances[clock] as { tapped: boolean }).tapped = false;
+    (s.instances[clock]!.counters as Record<string, number>)['+1/+0'] = 2;
+    expect(legalActions(s, 0).plays.some((p) => p.card === clock)).toBe(false);
+  });
+});
+
+describe('"Sacrifice this Aura: Exile enchanted creature" (D2004)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const SPIRAL = R('Test Spiral', 'Enchantment — Aura', "Enchant creature\nEnchanted creature can't attack or block.\nBlight 1, Sacrifice this Aura: Exile enchanted creature.");
+  const SNARE = R('Test Snare', 'Enchantment — Aura', 'Enchant creature\nSacrifice Test Snare: Destroy enchanted creature.');
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const OGRE = R('Test Ogre', 'Creature — Ogre', '', { power: '3', toughness: '3' });
+  const ROWS = [SPIRAL, SNARE, BEAR, OGRE];
+  const deck = customDeck({ id: 'd2004', name: 'Spiral', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 48 }], data: ROWS as never[] });
+  const enchant = (aura: string) => {
+    let s = advanceTo(arena({ decks: { 0: 'd2004', 1: 'd2004' }, deckSpecs: { d2004: deck.deck }, hands: { 0: [aura] }, battlefield: { 0: ['Test Ogre'], 1: ['Test Bear'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    const id = find(s, 0, 'hand', aura);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: id, targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    expect(s.instances[id]!.attachedTo).toBe(bear);
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: id, abilityIndex: 0 } as Action)), 20);
+    return { s, bear, id };
+  };
+
+  it('reads both whole', () => {
+    for (const r of [SPIRAL, SNARE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Aura is gone as the cost is paid, and the creature it was on is exiled', () => {
+    const { s, bear, id } = enchant('Test Spiral');
+    expect(s.instances[id]!.zone).toBe('graveyard');
+    expect(s.instances[bear]!.zone).toBe('exile');
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Ogre')]!.counters['-1/-1']).toBe(1);
+  });
+
+  it('"Sacrifice ~: Destroy enchanted creature" the same way', () => {
+    const { s, bear, id } = enchant('Test Snare');
+    expect(s.instances[id]!.zone).toBe('graveyard');
+    expect(s.instances[bear]!.zone).toBe('graveyard');
+  });
+});
+
+describe('"Discard a card. If you do, draw a card." without a "may" (D2005)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra });
+  const WHEEL = R('Test Wheel', 'Artifact', '{T}: Discard a card. If you do, you gain 3 life.');
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [WHEEL, BEAR];
+  const deck = customDeck({ id: 'd2005', name: 'Wheel', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 54 }], data: ROWS as never[] });
+  // In the upkeep, before the draw step, so the hand is exactly the one given.
+  const run = (hand: string[]) => {
+    let s = advanceTo(arena({ decks: { 0: 'd2005', 1: 'd2005' }, deckSpecs: { d2005: deck.deck }, hands: { 0: hand }, battlefield: { 0: ['Test Wheel'] }, turn: 3, firstSeat: 0 } as never), 'upkeep');
+    const handNow = ids(s, 0, 'hand');
+    const life = s.seats[0]!.life;
+    s = apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Wheel'), abilityIndex: 0 } as Action);
+    const asked: string[][] = [];
+    for (let i = 0; i < 8 && (s.stackOrder.length > 0 || s.pendingDecision); i++) {
+      const ask = s.pendingDecision;
+      if (ask) asked.push([...(ask.candidates ?? [])]);
+      s = ask ? drain(apply(s, { type: 'auto:decide', by: ask.seat, cards: [...(ask.candidates ?? [])].slice(0, 1) } as Action), 20) : drain(passBoth(s), 20);
+    }
+    return { s, handNow, gained: s.seats[0]!.life - life, asked };
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(WHEEL as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('with a card in hand: one is discarded, and the life is gained', () => {
+    const { s, handNow, gained } = run(['Test Bear']);
+    expect(handNow.some((id) => s.instances[id]!.zone === 'graveyard')).toBe(true);
+    expect(gained).toBe(3);
+  });
+
+  it('with an empty hand: nothing is discarded, so no life', () => {
+    const { handNow, gained } = run([]);
+    expect(handNow).toEqual([]);
+    expect(gained).toBe(0);
   });
 });

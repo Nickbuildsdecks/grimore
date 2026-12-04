@@ -1746,6 +1746,13 @@ export interface AutomationState {
    */
   readonly attackersThisTurn?: readonly string[];
   /**
+   * The attacks of the combat whose end-of-combat step this is (D2003). The engine empties `combat`
+   * as that step begins, so a trigger of the step ("At end of combat, if ~ attacked or blocked this
+   * combat", the Clockworks, Daredevil Dragster) reads them here. Written as each end-of-combat step
+   * begins, so a second combat phase replaces the first's; cleared with the other turn facts.
+   */
+  readonly endedCombat?: readonly CombatAttack[];
+  /**
    * Which players each seat attacked this turn (D1589), attacking seat → defending seats in the
    * order first attacked: "the number of opponents you attacked this turn" (battlefront, Kurn, Son
    * of Mogh). A planeswalker's controller is the seat the attack is recorded against

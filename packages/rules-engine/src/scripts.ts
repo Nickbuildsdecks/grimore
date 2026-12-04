@@ -47,7 +47,7 @@ import {
   copyAsToken,
   becomeMonarch, exertCreature, freezeNextUntap, loseUnspentMana, scheduleDelayed, scriptOfCard, loseTheGame, EVOKED, KICKED, KICKED_FIRST, KICKED_SECOND, UNEARTHED, EXILED_ON_LEAVING, RENOWNED, MONSTROUS,
   becomeCopyOf, wardAsks, staticEffect, manaValueOnStack, cascadeFrom, rippleFrom,
-  addEnergy, energyOf, spendEnergy, bottomPile, putOnBottomOfLibrary, wasDealtDamageThisTurn, reboundOffer, graveyardCastOffer, FADE, TIME, enterAttacking,
+  addEnergy, energyOf, spendEnergy, bottomPile, putOnBottomOfLibrary, wasDealtDamageThisTurn, dealtDamageToSeatThisTurn, reboundOffer, graveyardCastOffer, FADE, TIME, enterAttacking,
   transformPermanent, flipPermanent, recordExpiry, pairCreatures,
   answersFrom, type EffectContext, type PumpOptions,
 } from './effects.js';
@@ -19352,10 +19352,12 @@ function selfEffect(
     "Exile enchanted creature" (D1217): the Pacifism upgrades' second half, "{2}{W}: Exile enchanted
     creature" (Dreadful Apathy, Cooped Up, Redemption Arc, Sigarda's Imprisonment), and "destroy" or
     "return … to its owner's hand" the same way. The host is the source's `attachedTo`, as for the
-    tap above. Not when the cost sacrifices the Aura: it would be attached to nothing by then.
+    tap above. And when the cost sacrifices the Aura (D2004): "{1}{W}, Blight 1, Sacrifice this Aura:
+    Exile enchanted creature" (Spiral into Solitude, Path to Redemption, Uneasy Alliance), the
+    creature it was attached to as the cost was paid, which D1521's `hostWas` keeps (CR 608.2h).
   */
   const hostGone = /^(destroy|exile) (?:enchanted|equipped) (?:creature|permanent|artifact|land)$|^(return) (?:enchanted|equipped) (?:creature|permanent) to its owner's hand$/i.exec(text);
-  if (hostGone !== null && !costSacrificesSource) {
+  if (hostGone !== null) {
     const verb = (hostGone[1] ?? hostGone[2])!.toLowerCase();
     return {
       effect: (c) => {
@@ -21449,6 +21451,64 @@ function handExileUntilLeavesShapeFor(
   };
 }
 
+/**
+ * The chosen forms of the linked exile (D2002): "When Wormfang Newt enters, exile a land you
+ * control." with "When ~ leaves the battlefield, return the exiled card to the battlefield under its
+ * owner's control" (Wormfang Newt, Wormfang Turtle), and "When Wormfang Behemoth enters, exile all
+ * cards from your hand." with "… return the exiled cards to their owner's hand". No target: the
+ * controller chooses the permanent as the trigger resolves (one of its own, of that kind, never the
+ * source), or the whole hand goes. Each card carries `exiledBy`, and the leave trigger hands back
+ * what points at it, as `exileUntilLeavesShapeFor`'s pair does.
+ */
+function chosenExileUntilLeavesShapeFor(
+  def: CardDef, lines: readonly string[],
+): WholeCardReading | null {
+  const self = selfRef(def.name);
+  const one = new RegExp(`^When ${self} ${ENTERS}, exile an? (land|creature|artifact|enchantment|permanent) you control(?: other than ${self})?\\.?$`, 'i');
+  const hand = new RegExp(`^When ${self} ${ENTERS}, exile all cards from your hand\\.?$`, 'i');
+  const toBattlefield = new RegExp(`^When ${self} leaves the battlefield, return the exiled card to the battlefield under its owner's control\\.?$`, 'i');
+  const toHand = new RegExp(`^When ${self} leaves the battlefield, return the exiled cards to their owner's hand\\.?$`, 'i');
+  const take = lines.find((line) => one.test(plain(line).trim()) || hand.test(plain(line).trim()));
+  if (take === undefined) return null;
+  const wholeHand = hand.test(plain(take).trim());
+  const give = lines.find((line) => (wholeHand ? toHand : toBattlefield).test(plain(line).trim()));
+  if (give === undefined) return null;
+  const kind = wholeHand ? null : one.exec(plain(take).trim())![1]!.toLowerCase();
+  const fits = (state: GameState, id: string, source: string): boolean => {
+    if (id === source) return false;
+    const inst = state.instances[id];
+    if (inst === undefined) return false;
+    const line = characteristicsOf(state, inst).typeLine;
+    return kind === 'permanent' || hasType(line, kind!);
+  };
+  return {
+    fragment: {
+      triggers: [
+        wholeHand ? {
+          on: { kind: 'etb' },
+          description: `exile all cards from your hand until ${def.name} leaves the battlefield`,
+          effect: (c) => listAt(c.state, zoneKey(c.controller, 'hand'))
+            .reduce((state, id) => exileUntilLeaves(state, id, c.source), c.state),
+        } : {
+          on: { kind: 'etb' },
+          description: `exile a ${kind} you control until ${def.name} leaves the battlefield`,
+          decisions: [(state, source) => ({
+            who: 'controller' as const, from: 'battlefield' as const, prompt: `Exile a ${kind} you control`, min: 1, max: 1,
+            filter: (s: GameState, id: string) => fits(s, id, source),
+          })],
+          effect: (c) => chosenCards(c).reduce((state, id) => exileUntilLeaves(state, id, c.source), c.state),
+        },
+        {
+          on: { kind: 'leaves' },
+          description: wholeHand ? 'return the exiled cards to their owner\u2019s hand' : 'return the exiled card to the battlefield under its owner\u2019s control',
+          effect: (c) => returnExiledBy(c.state, c.source, wholeHand ? 'hand' : 'battlefield'),
+        },
+      ] as TriggerDef[],
+    },
+    claimed: [take, give],
+  };
+}
+
 function exileUntilLeavesShapeFor(
   def: CardDef, lines: readonly string[],
 ): WholeCardReading | null {
@@ -21970,6 +22030,7 @@ export function wholeCardShapeFor(
   }
   return exileUntilLeavesShapeFor(def, lines)
     ?? handExileUntilLeavesShapeFor(def, lines)
+    ?? chosenExileUntilLeavesShapeFor(def, lines)
     ?? soulbondShapeFor(def, lines)
     ?? bestowShapeFor(def, lines)
     ?? evokeShapeFor(lines)
@@ -28291,6 +28352,32 @@ function eventRelativeEffect(
 }
 
 /**
+ * "Discard a card. If you do, draw a card." (D2005): the discard is not a "may", so there is no
+ * yes-or-no, but "if you do" still asks whether it happened, and with an empty hand it did not
+ * (CR 608.2c). Gristle Glutton's "{T}, Blight 1: Discard a card. If you do, draw a card", Akoum
+ * Flameseeker, Territorial Kavu's mode. Read as `optionalEffect`'s sequence reads an X that asks
+ * once: Y happens only if the one question named a card. Only a Y that asks nothing, so that no
+ * question of Y's is put to a player who discarded nothing.
+ */
+function discardThenEffect(clause: string, reader: (text: string) => ReadEffect | null): ReadEffect | null {
+  const m = /^(discard a card)\.\s*If you do, (.+)$/i.exec(clause.trim());
+  if (m === null) return null;
+  const x = reader(m[1]!);
+  const y = reader(m[2]!.trim());
+  if (x === null || y === null || x.beforeDecisions !== undefined || y.beforeDecisions !== undefined) return null;
+  if ((x.targets ?? []).length > 0 || (x.decisions ?? []).length !== 1 || (y.decisions ?? []).length > 0) return null;
+  const xEffect = x.immediate ?? x.effect;
+  return {
+    ...(y.targets === undefined ? {} : { targets: y.targets }),
+    decisions: x.decisions!,
+    effect: (c) => {
+      const after = xEffect(c);
+      return chosenCards(c).length > 0 ? y.effect({ ...c, state: after }) : after;
+    },
+  };
+}
+
+/**
  * **"You may"** — a printed clause the controller is offered rather than made to do (D447, D525).
  *
  * The commonest two words in all of Magic's effect text, and before D447 they made the whole line
@@ -30575,6 +30662,17 @@ function targetSpecFrom(
       return ok && (inner.filter === undefined || inner.filter(state, candidate, controller, source));
     };
     return { ...inner, description: printed, filter: paired };
+  }
+  // "… that dealt damage to you this turn" (D2001): Spear of Heliod, Giltspire Avenger, Otherworldly Escort.
+  const hitYou = /^(.*?) that dealt damage to you this turn$/i.exec(printed);
+  if (hitYou !== null && parsed) {
+    const inner = targetSpecFrom(hitYou[1]!.trim(), friendly, parsed);
+    if (inner === null || !pointsAtAPermanent(inner)) return null;
+    const struck: NonNullable<TargetSpec['filter']> = (state, candidate, controller, source) => {
+      if (candidate.kind !== 'card' || !dealtDamageToSeatThisTurn(state, candidate.id, controller)) return false;
+      return inner.filter === undefined || inner.filter(state, candidate, controller, source);
+    };
+    return { ...inner, description: printed, filter: struck };
   }
   const hurt = /^(.*?) that was dealt damage this turn$/i.exec(printed);
   if (hurt !== null && parsed) {
@@ -35504,14 +35602,6 @@ let xAnnounced = 0;
  */
 let xPayable = false;
 
-/**
- * Whether the ability being read sacrifices its own source as a cost (D1217): "{3}{W}{W}, Sacrifice
- * ~: Exile enchanted creature". The Aura is in the graveyard by the time the ability resolves and
- * attached to nothing, so a reader that finds the host through `attachedTo` would find none and do
- * nothing; such a reader refuses while this is set. `abilityFromLine` sets it from the cost.
- */
-let costSacrificesSource = false;
-
 /** Runs `read` with `xPayable` set, for `compileCard`. */
 export function withXPayable<T>(payable: boolean, read: () => T): T {
   const was = xPayable;
@@ -39454,6 +39544,8 @@ function clausesOf(line: string): readonly string[] {
     .replace(/(\breveal cards from the top of your library until you reveal [^.;]+ card)\.\s+(Put that card [^.;]+)/gi,
       (_m, until: string, put: string) => `${until}\u0009${put.replace(/,\s+then\s+/gi, '\u0006')}`)
     .replace(/(^|\.\s+)(you may [^.;]+)\.\s+(If you do, [^.]+)/gi, (_m, lead: string, may: string, then: string) => `${lead}${may}\u0009${then}`)
+    // And the discard that is not a "may" (D2005): "Discard a card. If you do, draw a card." See `discardThenEffect`.
+    .replace(/(^|\.\s+)(discard a card)\.\s+(If you do, [^.]+)/gi, (_m, lead: string, discard: string, then: string) => `${lead}${discard}\u0009${then}`)
     // Final Fortune (D1493): the extra turn and the loss that ends it are one clause.
     .replace(/(take an extra turn after this one)\.\s+(At the beginning of that turn's end step, you lose the game)/gi, '$1\u0009$2')
     // "Clash with an opponent. If you win, Y. [Otherwise, Z.]" (D1071): one clash and its outcome.
@@ -44045,6 +44137,34 @@ function composeEffects(
   try { return composeEffectsAsPrinted(clausesOf(distributed), name, where); } finally { distributing -= 1; }
 }
 
+/**
+ * "Put up to X +1/+0 counters on Clockwork Beast. This ability can't cause the total number of +1/+0
+ * counters on Clockwork Beast to be greater than seven." (D2003): the Clockworks' winding, two
+ * sentences that are one effect. The X paid, but never past the cap counting what is already
+ * there; "up to" is never fewer than that, since more of these counters is only ever better for
+ * the creature that winds itself.
+ */
+function cappedSelfCounters(clauses: readonly string[], name: string): ReadEffect | null {
+  if (clauses.length !== 2) return null;
+  const self = selfRef(name);
+  const put = new RegExp(`^put up to x (${PT_COUNTER}) counters on (?:(${self})|it)$`, 'i').exec(plain(clauses[0]!).trim().replace(/\.$/, ''));
+  if (put === null) return null;
+  const kind = put[1]!.toLowerCase();
+  const capped = new RegExp(`^this ability can't cause the total number of ${kind.replace(/[+/]/g, (ch) => `\\${ch}`)} counters on (?:${self}|it) to be greater than (\\w+)$`, 'i')
+    .exec(plain(clauses[1]!).trim().replace(/\.$/, ''));
+  const cap = capped === null ? null : countFrom(capped[1]!);
+  if (cap === null || cap === undefined) return null;
+  const named = put[2];
+  return {
+    effect: (c) => {
+      const id = itMeans(named, c);
+      const there = c.state.instances[id]?.counters[kind] ?? 0;
+      const n = Math.min(c.x, cap - there);
+      return n > 0 ? addCounters(c.state, id, kind, n) : c.state;
+    },
+  };
+}
+
 function composeEffectsAsPrinted(
   unjoinedClauses: readonly string[], name: string, where: SubjectZone | null,
 ): ReadEffect | null {
@@ -44121,6 +44241,9 @@ function composeEffectsAsPrinted(
   // And keywords the tokens gain until end of turn (D1795): see `tokenKeywordRider`.
   const hasted = tokenKeywordRider(clauses, name);
   if (hasted !== null) return hasted;
+  // The Clockworks' capped winding (D2003): see `cappedSelfCounters`.
+  const wound = cappedSelfCounters(clauses, name);
+  if (wound !== null) return wound;
   // And Twincast's two sentences (D755): see `copyTargetSpell`.
   const copied = copyTargetSpell(clauses);
   if (copied !== null) return copied;
@@ -44658,6 +44781,11 @@ function composeEffectsAsPrinted(
     if (/^you may [^.]+\. If you do, /i.test(clause)) {
       const optional = optionalEffect(clause, (text) => readEffect(text, name, where));
       if (optional !== null) { parts.push(optional); continue; }
+    }
+    // And "Discard a card. If you do, Y", held together the same way (D2005).
+    if (/^discard a card\. If you do, /i.test(clause)) {
+      const discarded = discardThenEffect(clause, (text) => readEffect(text, name, where));
+      if (discarded !== null) { parts.push(discarded); continue; }
     }
     let borrowed: ReadEffect | null = null;
     /*
@@ -46051,13 +46179,10 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     xPayable = paysX;
     try { return abilityFromLine(line, name); } finally { xPayable = was; }
   }
-  // And whether the cost sacrifices the source itself (D1217). See `costSacrificesSource`.
-  const sacrificesItsSource = new RegExp(`\\bsacrifice (?:${selfRef(name)}|this (?:aura|enchantment|equipment|artifact|creature|permanent))\\b`, 'i').test(split[1]!);
-  if (costSacrificesSource !== sacrificesItsSource) {
-    const was = costSacrificesSource;
-    costSacrificesSource = sacrificesItsSource;
-    try { return abilityFromLine(line, name); } finally { costSacrificesSource = was; }
-  }
+  /*
+    D1217 refused "exile enchanted creature" when the cost sacrificed the Aura, through a flag set
+    here; D2004 removed both, since D1521's `hostWas` keeps the creature the Aura was attached to.
+  */
   /*
     "Activate only as a sorcery." — a timing restriction, taken off the end before the effect is
     read (D445).
@@ -50561,10 +50686,15 @@ function entersWithFromLine(line: string, name: string): Partial<CardScript> | n
     another line of the same card ("Remove an oil counter from ~: …"), exactly as charge is, so that
     line decides whether the card is read. Refused: a counter with a rule of its own the engine
     applies by name (`RULES_COUNTERS`: time, fade, loyalty, lore, finality …), and any size counter
-    but +1/+1 and -1/-1, which `characteristicsOf` reads.
+    but +1/+1 and -1/-1 until D2003 (below).
   */
   const ownCounter = /^[a-z]+$/.test(kind) && !RULES_COUNTERS.includes(kind);
-  if (!SENTENCE_COUNTERS.includes(kind) && kind !== '-1/-1' && !isKeyword(kind) && !ownCounter) return null;
+  /*
+    And the older size counters (D2003), which `characteristicsOf` has summed since D1270: "Clockwork
+    Beast enters with seven +1/+0 counters on it", "Clockwork Swarm … four +1/+0 counters".
+  */
+  const sizeCounter = new RegExp(`^${PT_COUNTER}$`).test(kind);
+  if (!SENTENCE_COUNTERS.includes(kind) && kind !== '-1/-1' && !isKeyword(kind) && !ownCounter && !sizeCounter) return null;
 
   const printed = matched[2]!;
   const amount = printed.toLowerCase() === 'x' ? 'x' as const : countFrom(printed);
@@ -51344,6 +51474,15 @@ function interveningConditionFor(
     Hellraiser). An attack on your planeswalker is not an attack on you (CR 506.3).
   */
   const fact = printed.trim().replace(/\.$/, '');
+  /*
+    "If ~ attacked or blocked this combat" (D2003): the Clockworks' end-of-combat counter, asked of the
+    combat whose end of combat step it is.
+  */
+  if (new RegExp(`^(?:${selfRef(name)}|it) attacked or blocked this combat$`, 'i').test(fact)) {
+    // The step empties `combat` as it begins, so the attacks are read from `endedCombat` as well.
+    return (c) => [...c.state.combat.attacks, ...(c.state.endedCombat ?? [])]
+      .some((attack) => attack.attacker === c.source || attack.blockers.includes(c.source));
+  }
   /*
     "If you have at least 7 life more than your starting life total" (D1896), D1894's condition where
     an "if" asks it: Speaker of the Heavens's and Ayli's "Activate only if …", Angel of Destiny's and
@@ -52186,7 +52325,8 @@ function interveningIfFromLine(line: string, name: string): Partial<CardScript> 
   */
   const masked = name.includes(',') ? name.replace(/,/g, '\u0011') : null;
   const unmask = (part: string): string => (masked === null ? part : part.split(masked).join(name));
-  const split = /^((?:When|Whenever|At the beginning of) [^,]+), if ([^,]+), (.+)$/i
+  // And "At end of combat, if …" (D2003): the Clockworks.
+  const split = /^((?:When|Whenever|At the beginning of) [^,]+|At end of combat(?: on your turn)?), if ([^,]+), (.+)$/i
     .exec(masked === null ? text : text.split(name).join(masked));
   if (split === null) return null;
   const clause = [split[0], unmask(split[1]!), unmask(split[2]!), unmask(split[3]!)] as const;

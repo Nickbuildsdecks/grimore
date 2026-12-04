@@ -848,6 +848,16 @@ export function dealDamage(
  * with a bite its previous self took. `objectSeq` moves on every zone change, which is the whole
  * distinction. See `AutomationState.damagedBy`.
  */
+/** The `damagedBy` key for a player (D2001): instance ids never start with a colon. */
+export function playerDamageKey(seat: SeatIndex): string {
+  return `:player${seat}`;
+}
+
+/** Whether this permanent, as the object it is now, dealt damage to the seat this turn (D2001). */
+export function dealtDamageToSeatThisTurn(state: GameState, id: string, seat: SeatIndex): boolean {
+  return (state.damagedBy?.[playerDamageKey(seat)] ?? []).includes(damageSourceRef(state, id));
+}
+
 export function damageSourceRef(state: GameState, id: string): string {
   return `${id}#${state.instances[id]?.objectSeq ?? 0}`;
 }
@@ -897,6 +907,13 @@ function recordDamage(
     if (!(next.permanentsDamagedThisTurn ?? []).includes(self)) {
       next = { ...next, permanentsDamagedThisTurn: [...(next.permanentsDamagedThisTurn ?? []), self] };
     }
+  }
+  // And a player hit (D2001): "target creature that dealt damage to you this turn", under the seat's key.
+  if (to.kind === 'player' && source !== null && sourceInPlay && amount > 0) {
+    const ref = damageSourceRef(next, source);
+    const key = playerDamageKey(to.seat);
+    const before = next.damagedBy?.[key] ?? [];
+    if (!before.includes(ref)) next = { ...next, damagedBy: { ...(next.damagedBy ?? {}), [key]: [...before, ref] } };
   }
   if (to.kind === 'card' && source !== null && sourceInPlay) {
     const ref = damageSourceRef(next, source);

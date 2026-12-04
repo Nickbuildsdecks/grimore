@@ -1358,7 +1358,8 @@ function onEnterStep(state: GameState, step: Step): GameState {
       // "Until end of combat" is a duration the engine declared and nothing expired, which meant
       // an effect using it would have lasted the rest of the game. The step the name points at is
       // the only place it could ever have been dropped.
-      return { ...next, combat: EMPTY_COMBAT, effects: expireEffects(next, 'end-of-combat') };
+      // Kept for the step's own triggers (D2003, `GameState.endedCombat`).
+      return { ...next, combat: EMPTY_COMBAT, endedCombat: next.combat.attacks, effects: expireEffects(next, 'end-of-combat') };
 
     case 'end': {
       /*
@@ -1527,6 +1528,8 @@ export function endTurnCleanup(state: GameState): GameState {
     attackedThisTurn: {},
     attackersThisTurn: [],
     playersAttackedThisTurn: {},
+    // And the last combat's attacks (D2003).
+    endedCombat: [],
     // And the combat phases begun (D885).
     combatsThisTurn: 0,
     // And which permanents were dealt damage (D759).

@@ -649,3 +649,8 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1998 (this session): "~ loses <keyword> until end of turn". Files: rules-engine scripts.ts, scripts.test.ts.
 - D1999 (this session): "~ / enchanted creature / target creature gets +N/-N or -N/+N until end of turn" (a two-option question). Files: rules-engine scripts.ts, scripts.test.ts.
 - D2000 (this session): Monstrosity X (`CardInstance.monstrousX`, read by `triggerX`; `withXPayable` for such cards); D630's pin narrowed. Files: rules-engine cards.ts, cardActions.ts, automation.ts, compile.ts, scripts.ts, scripts.test.ts.
+- D2001 (this session): "target creature that dealt damage to you this turn" (`damagedBy` under `playerDamageKey`, `dealtDamageToSeatThisTurn`). Files: rules-engine effects.ts, scripts.ts, scripts.test.ts.
+- D2002 (this session): the chosen linked exile, "exile a land you control" / "exile all cards from your hand" with the leave-the-battlefield return (`chosenExileUntilLeavesShapeFor`). Files: rules-engine scripts.ts, scripts.test.ts.
+- D2003 (this session): the Clockworks: size counters on arrival, "At end of combat, if ~ attacked or blocked this combat" (`GameState.endedCombat`), the capped winding (`cappedSelfCounters`); D1078's pin narrowed. Files: rules-engine automation.ts, turnTypes.ts, scripts.ts, scripts.test.ts.
+- D2004 (this session): "Sacrifice this Aura: Exile enchanted creature" through `hostWas`; D1217's refusal and `costSacrificesSource` removed, its pin updated. Files: rules-engine scripts.ts, scripts.test.ts.
+- D2005 (this session): "Discard a card. If you do, Y" without a "may" (`discardThenEffect`). Files: rules-engine scripts.ts, scripts.test.ts.
