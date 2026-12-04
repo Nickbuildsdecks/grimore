@@ -68844,3 +68844,52 @@ Haymaker; Collation Trimatrix; Coral Reef; Gene Pollinator; Grand Architect; Han
 Karplusan Giant; Meria, Scholar of Antiquity; Tangle Tumbler), none lost.
 
 Coverage: 20,468 of 31,902 cards (+9 over D1930's 20,459), 44,922 of 59,874 lines (+13).
+
+## D1932 — "Sacrifice a creature with defender", "Sacrifice another creature or enchantment" as a cost
+
+The sacrifice cost is a fixed list of kinds (D609, D1343 and others): "a creature", "an artifact",
+"a land", "a token", "a nontoken creature" and so on. Any other description refused the line. Now:
+- **Any single sacrifice the permanent reader reads**: "Sacrifice another creature or enchantment"
+  (Popular Egotist), "a creature or enchantment" (Ertai, the Corrupted), "another Vampire or Zombie"
+  (Kalitas, Traitor of Ghet), "another Orc or Goblin" (Orc General), "a non-Ooze creature" (Ooze
+  Garden), "a Caribou token", "a Prism token". It is a permanent sacrifice narrowed by the
+  description (`AbilityCost.sacrificeDescribed`). Refused: anything naming the card itself, "the
+  chosen type", an X, or a second action joined by "or" or "and". Two creature types ("another
+  Vampire or Zombie") are read as the creature sacrifice with both subtypes, exactly as Kalitas's
+  hand-written script has it, so the compiled-against-written check agrees on it.
+- The first gate failed on D471's pin "sacrifice a creature with flying" stays unread, which now
+  reads correctly; the pin moved to "a creature with power 4 or greater", still refused. Nothing
+  was committed from that run.
+- compile.test.ts's partly-read example card moves off Kalitas, now read whole, onto Jace, Memory
+  Adept, whose −7 is still unread (the constant's comment records each move).
+- **The permanent reader** (`permanentDescribed`, used across the compiler) reads two more things:
+  - a second card type before the noun, "an artifact creature" (Reclamation Specialist);
+  - one keyword after it, "a creature with defender" (Portcullis Vine, Flamewright, Towering Titan),
+    "Target opponent sacrifices a creature with flying" (Run Afoul).
+  "A black or artifact creature" (Soldevi Adnate) is either, not both, so a second card type in a
+  phrase with "or" is refused. The first version read it as both; a check of the newly read lines
+  caught it, and a test holds it.
+
+**Tests.** 5 engine tests:
+- All three read whole.
+- "A creature with defender": a Bear does not pay; the Wall is sacrificed and a card drawn.
+- "Another creature or enchantment": not the source, not an artifact; an enchantment pays, and so
+  does a creature.
+- "An artifact creature": neither a plain artifact nor a plain creature pays; the Golem does.
+- Soldevi Adnate's "a black or artifact creature" stays unread.
+
+**Faults injected by hand,** caught and restored:
+- the second card type ignored (1 test);
+- the keyword ignored (1 test);
+- the description ignored by the sacrifice options (3 tests);
+- the "or" guard removed (1 test).
+
+Compared before and after on the 6,583 cards that print "sacrifice", a two-type noun or "with
+<keyword>": 25 gained (Blood Aspirant; Caribou Range; Diamond Kaleidoscope; Diversion Specialist;
+Dreadmalkin; Edgar, Ancient Bloodlord; Ertai, the Corrupted; Extricator of Sin; Flamewright; Gas
+Guzzler; Geralf, Visionary Stitcher; Ice Cream Kitty; Jan Jansen, Chaos Crafter; Kalitas, Traitor of
+Ghet; Knight of the Last Breath; Ooze Garden; Orc General; Popular Egotist; Portcullis Vine;
+Ragamuffyn; Reclamation Specialist; Run Afoul; Sophia, Dogged Detective; Spark Reaper; Towering
+Titan), none lost.
+
+Coverage: 20,493 of 31,902 cards (+25 over D1931's 20,468), 44,950 of 59,874 lines (+28).
