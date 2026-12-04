@@ -88025,3 +88025,131 @@ Talon; Tidewater Minion; Torpid Moloch; Track Down; Vintara Elephant; Vitality H
 Bloom), none lost.
 
 Coverage: 20,777 of 31,906 cards (+24 over D1995's 20,753), 45,376 of 59,887 lines (+34).
+
+## D2001 — "Target creature that dealt damage to you this turn"
+
+D566's `damagedBy` (who hit which permanent this turn, as `id#objectSeq`) now also records the
+sources that dealt damage to a player, under the player's own key (`playerDamageKey`, which no
+instance id can equal), cleared with the rest in the cleanup step. The target phrase "… that dealt
+damage to you this turn" is peeled as D759's "… that was dealt damage this turn" is, and asks the
+record for the controller's seat (`dealtDamageToSeatThisTurn`), so a creature blinked since is a new
+object that hit nobody. Spear of Heliod, Giltspire Avenger, Otherworldly Escort.
+
+**Tests.** 2 engine tests (an artifact with "{0}: Destroy target creature that dealt damage to you
+this turn", two opposing Bears):
+- It reads whole.
+- One Bear attacks and deals 2; aiming at the other is refused, aiming at the attacker is accepted,
+  and it is destroyed.
+
+**Faults injected by hand,** caught and restored: the damage to a player not recorded, any creature
+accepted (1 test each).
+
+## D2002 — The chosen linked exile: "exile a land you control", "exile all cards from your hand"
+
+The linked exile of Banisher Priest and Tidehollow Sculler (`exileUntilLeaves`, `returnExiledBy`)
+with nothing targeted, as a whole-card shape beside theirs (`chosenExileUntilLeavesShapeFor`):
+- "When Wormfang Newt enters, exile a land you control." with "When ~ leaves the battlefield, return
+  the exiled card to the battlefield under its owner's control" (Wormfang Newt, Wormfang Turtle): the
+  controller chooses one of their own permanents of that kind as the trigger resolves, never the
+  source itself.
+- "When Wormfang Behemoth enters, exile all cards from your hand." with "… return the exiled cards to
+  their owner's hand": the whole hand.
+Each card exiled points at the source (`exiledBy`), and the leave trigger hands back what points at
+it. Not yet: Wormfang Drake's "sacrifice it unless you exile a creature you control", Wormfang Crab's
+"an opponent chooses …", Hypnox's "if you cast it from your hand, exile all cards from target
+opponent's hand".
+
+**Tests.** 3 engine tests (a Newt and a Behemoth, a Doom to kill them):
+- Both read whole.
+- The Newt is offered only the two lands (not a creature beside them, not itself), exiles one, and it
+  comes back when the Newt dies.
+- The Behemoth exiles the rest of the hand; when the opponent kills it the cards come back to the
+  hand.
+
+**Faults injected by hand,** caught and restored: no return (2 tests), the link lost (1 test), any
+permanent offered (1 test).
+
+## D2003 — The Clockworks: +1/+0 counters, "at end of combat, if ~ attacked or blocked", the capped winding
+
+Three readings for Clockwork Beast, Clockwork Avian, Clockwork Steed and Clockwork Swarm:
+- **"~ enters with seven +1/+0 counters on it."** The arrival reader refused every size counter
+  but +1/+1 and -1/-1, although `characteristicsOf` has summed the older ones since D1270; it now
+  takes any of them (Balduvian Hydra's "X +1/+0 counters" too).
+- **"At end of combat, if ~ attacked or blocked this combat, remove a +1/+0 counter from it."**
+  The intervening "if" reader only split heads that open "When", "Whenever" or "At the beginning
+  of"; it now splits "At end of combat" too, and the condition "~ attacked or blocked this combat"
+  is read. The engine empties `combat` as the end of combat step begins, before that step's
+  triggers are put on the stack, so the attacks of that combat are kept as the step begins
+  (`GameState.endedCombat`, cleared with the other turn facts) and the condition reads them.
+- **"{X}, {T}: Put up to X +1/+0 counters on ~. This ability can't cause the total number of +1/+0
+  counters on ~ to be greater than seven. Activate only during your upkeep."** The two sentences
+  are one effect (`cappedSelfCounters`): the X paid, never past the cap counting the counters
+  already there. "Up to" is never fewer, since these counters only help the creature that winds
+  itself.
+
+**Tests.** 5 engine tests (a 0/4 Clockwork with all three lines):
+- It reads whole.
+- Cast, it is a 7/4 with seven +1/+0 counters.
+- Of two Clockworks with four counters, the one that attacked has three after combat and the one
+  that did not still has four.
+- An opposing Clockwork that blocks loses one too.
+- In the upkeep, X of 4 on five counters makes seven; in the main phase, untapped, it is not
+  offered.
+
+**Faults injected by hand,** caught and restored: the ended combat not kept (2 tests), the cap
+ignored (1 test), the size counter refused on arrival (2 tests), any creature counted as having
+attacked (1 test), blockers ignored (1 test), the upkeep restriction dropped (1 test).
+
+## D2004 — "Sacrifice this Aura: Exile enchanted creature"
+
+D1217 read "{2}{W}: Exile enchanted creature" and refused the same effect when the cost sacrificed
+the Aura, since the Aura is attached to nothing by the time the ability resolves; a flag set while
+reading such a cost (`costSacrificesSource`) told the reader so. D1521 then kept the creature the
+source was attached to as a cost moved the source away (`hostWas`, CR 608.2h), which the reader
+already asks through `hostOf`, so the refusal had nothing left to guard. Both the refusal and the
+flag are removed. "Blight 1, Sacrifice this Aura: Exile enchanted creature" (Spiral into Solitude),
+"Sacrifice ~: Exile enchanted creature" (Path to Redemption, Uneasy Alliance), and "destroy" or
+"return … to its owner's hand" the same way.
+
+**Tests.** 3 engine tests (an Aura with "Blight 1, Sacrifice this Aura: Exile enchanted creature",
+another with "Sacrifice ~: Destroy enchanted creature", each cast on an opposing Bear):
+- Both read whole.
+- The Aura is in the graveyard, the Bear in exile, and the Ogre has the -1/-1 counter blight put
+  on it.
+- The second destroys the Bear.
+
+**Faults injected by hand,** caught and restored: the host read from the Aura as it is now (2
+tests), the reader off (3 tests).
+
+## D2005 — "Discard a card. If you do, draw a card." without a "may"
+
+D952 held "You may X. If you do, Y" together and `optionalEffect` read it; the same sentences with
+no "may" were cut apart, and "If you do" alone has nothing to refer to. The discard is now held
+together too (`clausesOf`) and read by `discardThenEffect`: no yes-or-no, but Y happens only if the
+discard's one question named a card, so with an empty hand nothing is discarded and Y does not
+happen (CR 608.2c). Gristle Glutton's "{T}, Blight 1: Discard a card. If you do, draw a card",
+Akoum Flameseeker, Territorial Kavu's first mode. Only a Y that asks nothing, so no question of
+Y's is put to a player who discarded nothing.
+
+**Tests.** 3 engine tests (an artifact with "{T}: Discard a card. If you do, you gain 3 life",
+activated in the upkeep so the hand is exactly the one given):
+- It reads whole.
+- With a card in hand: it is discarded and the life is gained.
+- With an empty hand: nothing is discarded and no life is gained.
+
+**Faults injected by hand,** caught and restored: Y run whether or not a card was discarded (1
+test), the two sentences not held together (3 tests).
+
+D1078's test pinned "enters with a +1/+0 counter" as unread and D1217's the Aura that sacrifices
+itself; D2003 and D2004 read both, and the pins now say so.
+
+Compared before and after, D2001 to D2005 together, on the 578 cards that print damage dealt to you
+this turn, a chosen linked exile, a size counter on arrival, "attacked or blocked this combat", "At
+end of combat, if", "Put up to X", a sacrifice-and-exile of the host, "Sacrifice this Aura" or
+"Discard a card. If you do": 23 gained (Akoum Flameseeker; Candletrap; Choking Restraints;
+Clockwork Avian; Clockwork Beast; Clockwork Steed; Clockwork Swarm; Daredevil Dragster; Giltspire
+Avenger; Gristle Glutton; Kjeldoran Home Guard; Lightning Serpent; Path to Redemption; Phantom
+Wings; Reciprocate; Spear of Heliod; Spiral into Solitude; Territorial Kavu; Test of Identity;
+Uneasy Alliance; Wormfang Behemoth; Wormfang Newt; Wormfang Turtle), none lost.
+
+Coverage: 20,801 of 31,906 cards (+24 over D2000's 20,777), 45,419 of 59,887 lines (+43).
