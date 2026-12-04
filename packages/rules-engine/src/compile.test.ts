@@ -49,10 +49,12 @@ for (const deck of Object.values(STARTER_DECKS)) {
 value equal to the number of charge counters on ~" was read, onto **Terminus**; and D1588 moved it
  * off Terminus, when "put all creatures on the bottom of their owners' libraries" was read, onto
  * **Kalitas, Traitor of Ghet**, whose exile replacement reads and whose "Sacrifice another Vampire or
- * Zombie" ability does not. Each time the test failed loudly, which is the right failure:
+ * Zombie" ability does not; and D1932 moved it off Kalitas, when that sacrifice was read, onto
+ * **Jace, Memory Adept**, whose +1 and −X read and whose "−7: Any number of target players each
+ * draw twenty cards" does not. Each time the test failed loudly, which is the right failure:
  * whoever reads the line moves this constant to another partly-read card and says so.
  */
-const PARTLY_READ_CARD = 'Kalitas, Traitor of Ghet';
+const PARTLY_READ_CARD = 'Jace, Memory Adept';
 
 /** A card's own printed data, as the row an importer would hand over. */
 function rowFor(name: string): CardDataRow {

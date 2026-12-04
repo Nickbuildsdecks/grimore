@@ -13909,8 +13909,15 @@ const permanentDescribed = (
 };
 
 const permanentDescribedOne = (
-  phrase: string,
+  printedPhrase: string,
 ): ((state: GameState, id: string) => boolean) | null => {
+  /*
+    D1932: "a creature with defender" (Portcullis Vine, Flamewright), "a creature with flying": one
+    keyword after the noun, read off the live keywords.
+  */
+  const withKeyword = /^(.+?) with (flying|defender|deathtouch|haste|trample|vigilance|reach|first strike|double strike|lifelink|menace|hexproof|indestructible|flash|shroud|ward)$/i.exec(printedPhrase.trim());
+  const keyword = withKeyword?.[2]!.toLowerCase();
+  const phrase = withKeyword === null ? printedPhrase : withKeyword[1]!;
   const printedWords = phrase.trim().split(/\s+/).filter((word) => word.toLowerCase() !== 'or');
   const words = printedWords.map((word) => word.toLowerCase());
   // A basic land type as the noun (D741): "an untapped Island", "two Forests", "a Swamp".
@@ -13959,8 +13966,11 @@ const permanentDescribedOne = (
   const notSubtypes: string[] = [];
   // D1845: "an attacking creature" (Blessed Alliance), "a blocking creature": its place in combat now.
   let inCombat: 'attacking' | 'blocking' | undefined;
+  // D1932: a second card type before the noun, "an artifact creature", "an enchantment creature".
+  const alsoTypes: string[] = [];
   for (const [i, word] of words.entries()) {
     if (word === 'nonland') { nonland = true; continue; }
+    if (PERMANENT_TYPES.includes(word) && word !== type && !alsoTypes.includes(word)) { alsoTypes.push(word); continue; }
     if ((word === 'attacking' || word === 'blocking') && inCombat === undefined) { inCombat = word; continue; }
     if (word === 'nontoken') { token = false; continue; }
     if (word === 'untapped' || word === 'tapped') { tapped = word === 'tapped'; continue; }
@@ -13971,11 +13981,19 @@ const permanentDescribedOne = (
     if (colour === undefined) return null;
     colours.push(colour);
   }
+  /*
+    "A black or artifact creature" (Soldevi Adnate) is a black creature or an artifact creature, not
+    one that is both; with an "or" in the phrase, a second card type is refused rather than read as
+    both.
+  */
+  if (alsoTypes.length > 0 && /\bor\b/i.test(phrase)) return null;
   return (state: GameState, id: string): boolean => {
     const inst = state.instances[id];
     if (inst === undefined) return false;
     const live = characteristicsOf(state, inst);
     if (type !== null && !hasType(live.typeLine, type)) return false;
+    if (alsoTypes.some((also) => !hasType(live.typeLine, also))) return false;
+    if (keyword !== undefined && !(live.keywords as ReadonlySet<string>).has(keyword)) return false;
     if (nonland && hasType(live.typeLine, 'land')) return false;
     if (basicNoun !== undefined && !hasSubtype(live.typeLine, basicNoun)) return false;
     if (subtypeNoun !== undefined && !hasSubtype(live.typeLine, subtypeNoun.toLowerCase())) return false;
@@ -44909,7 +44927,10 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
   let returnsSelf = false;
   let returnsOthers: NonNullable<AbilityCost['returnToHand']> | null = null;
   let sacrificedSubtype: string | null = null;
+  // D1932: "another Vampire or Zombie", two creature types, as Kalitas's hand-written script has it.
+  let sacrificedSubtypeList: readonly string[] | null = null;
   let sacrificedColours: readonly Color[] | null = null;
+  let sacrificedDescribed: NonNullable<AbilityCost['sacrificeDescribed']> | null = null;
   let sacrificeCount = 1;
   let sacrificedX = false;
   const mana: string[] = [];
@@ -45308,6 +45329,31 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
       continue;
     }
     /*
+      Any other single sacrifice the permanent reader reads (D1932): "Sacrifice another creature or
+      enchantment", "… an artifact creature", "… a creature with defender", "… another nontoken
+      creature", "… a non-Spirit creature". A permanent sacrifice narrowed by the description
+      (`AbilityCost.sacrificeDescribed`). Refused: anything naming the card itself, "the chosen
+      type", an X, or a second action joined by "or" or "and".
+    */
+    const twoTypes = /^Sacrifice (an?|another) ([A-Z][a-z]+) or ([A-Z][a-z]+)$/.exec(component);
+    if (twoTypes !== null && sacrifices === null && isCreatureType(twoTypes[2]!) && isCreatureType(twoTypes[3]!)) {
+      sacrifices = twoTypes[1]!.toLowerCase() === 'another' ? 'another-creature' : 'creature';
+      sacrificedSubtypeList = [twoTypes[2]!, twoTypes[3]!];
+      continue;
+    }
+    const describedSacrifice = /^Sacrifice (an?|another) (.+)$/.exec(component);
+    if (describedSacrifice !== null && sacrifices === null
+      && !/\b(?:attached|chosen|named|X|and|discard|this|it)\b|~/i.test(describedSacrifice[2]!)
+      && !new RegExp(`(?:^|\\s)(?:${selfRef(name)})(?=$|[\\s'’])`, 'i').test(describedSacrifice[2]!)) {
+      const words = describedSacrifice[2]!.trim();
+      const matches = permanentDescribed(words);
+      if (matches !== null) {
+        sacrifices = describedSacrifice[1]!.toLowerCase() === 'another' ? 'another-permanent' : 'permanent';
+        sacrificedDescribed = { words, matches };
+        continue;
+      }
+    }
+    /*
       "Tap an untapped creature you control", "Tap two untapped artifacts you control", "Tap an
       untapped Ally you control" (D610): see `AbilityCost.tapUntapped`. One per cost.
     */
@@ -45405,8 +45451,10 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     ...(sacrifices === null ? {} : { sacrifice: sacrifices }),
     ...(exilesInstead ? { exileInsteadOfSacrifice: true as const } : {}),
     ...(exilesSelfFromHand ? { exileSelfFromHand: true as const } : {}),
-    ...(sacrificedSubtype === null ? {} : { sacrificeSubtypes: [sacrificedSubtype] }),
+    ...(sacrificedSubtypeList !== null ? { sacrificeSubtypes: sacrificedSubtypeList }
+      : sacrificedSubtype === null ? {} : { sacrificeSubtypes: [sacrificedSubtype] }),
     ...(sacrificedColours === null ? {} : { sacrificeColours: sacrificedColours }),
+    ...(sacrificedDescribed === null ? {} : { sacrificeDescribed: sacrificedDescribed }),
     ...(sacrificeCount === 1 ? {} : { sacrificeCount }),
     ...(sacrificedX ? { sacrificeX: true as const } : {}),
     ...(removes === null ? {} : { removeCounter: removes }),

@@ -91727,9 +91727,11 @@ describe('a sacrifice the controller chooses (D471)', () => {
     expect(refused('sacrifice a Forest')).toEqual([]);
     expect(refused('sacrifice a non-Zombie creature')).toEqual([]);
     // A subtype as the noun reads since D1173, off the printed capital ("a Goblin", "a Vehicle";
-    // the D1173 tests pin that only that subtype is offered). A keyword filter still refuses.
+    // the D1173 tests pin that only that subtype is offered). A keyword filter reads since D1932
+    // ("a creature with flying"); a power filter still refuses.
     expect(refused('sacrifice a Goblin')).toEqual([]);
-    expect(refused('sacrifice a creature with flying')).toHaveLength(1);
+    expect(refused('sacrifice a creature with flying')).toEqual([]);
+    expect(refused('sacrifice a creature with power 4 or greater')).toHaveLength(1);
     // And the shapes it does read, so the refusal above is narrow rather than a reader that is off.
     expect(refused('sacrifice a creature')).toEqual([]);
     expect(refused('sacrifice two creatures')).toEqual([]);
@@ -115081,5 +115083,64 @@ describe('"Tap two untapped red creatures / tokens / an untapped snow land you c
   it('"an untapped artifact creature": a plain creature does not pay', () => {
     expect(activate(table(['Test Trimatrix', 'Test Green']), 'Test Trimatrix')).toBeNull();
     expect(tappedNames(activate(table(['Test Trimatrix', 'Test Green', 'Test Golem']), 'Test Trimatrix')!)).toEqual(['Test Golem']);
+  });
+});
+
+describe('"Sacrifice a creature with defender", "Sacrifice another creature or enchantment" as a cost (D1932)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', ...extra });
+  const VINE = R('Test Vine', 'Artifact', '{0}, Sacrifice a creature with defender: Draw a card.');
+  const ALTAR = R('Test Altar', 'Enchantment', 'Sacrifice another creature or enchantment: Draw a card.');
+  const PRESS = R('Test Press', 'Artifact', 'Sacrifice an artifact creature: Draw a card.');
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2', colors: ['G'] });
+  const WALL = R('Test Wall', 'Creature — Wall', 'Defender', { power: '0', toughness: '4', colors: ['W'] });
+  const GLOW = R('Test Glow', 'Enchantment', '');
+  const ROCK = R('Test Rock', 'Artifact', '');
+  const GOLEM = R('Test Golem', 'Artifact Creature — Golem', '', { power: '1', toughness: '1' });
+  const ROWS = [VINE, ALTAR, PRESS, BEAR, WALL, GLOW, ROCK, GOLEM];
+  const deck = customDeck({ id: 'd1932', name: 'Described sacrifice', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 36 }], data: ROWS as never[] });
+  const table = (board: readonly string[]) => advanceTo(arena({
+    decks: { 0: 'd1932', 1: 'd1932' }, deckSpecs: { d1932: deck.deck }, battlefield: { 0: [...board] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const activate = (s: GameState, card: string, victim?: string): GameState | null => {
+    try {
+      const sacrifice = victim === undefined ? {} : { sacrifice: find(s, 0, 'battlefield', victim) };
+      return drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', card), abilityIndex: 0, ...sacrifice } as Action)));
+    } catch {
+      return null;
+    }
+  };
+
+  it('reads all three whole', () => {
+    for (const r of [VINE, ALTAR, PRESS]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('"a creature with defender": a Bear does not pay; the Wall does', () => {
+    expect(activate(table(['Test Vine', 'Test Bear']), 'Test Vine', 'Test Bear')).toBeNull();
+    const s = table(['Test Vine', 'Test Bear', 'Test Wall']);
+    const hand = namesIn(s, 0, 'hand').length;
+    const t = activate(s, 'Test Vine', 'Test Wall')!;
+    expect(namesIn(t, 0, 'graveyard')).toEqual(['Test Wall']);
+    expect(namesIn(t, 0, 'hand')).toHaveLength(hand + 1);
+  });
+
+  it('"another creature or enchantment": not itself, not an artifact; an enchantment or a creature pays', () => {
+    expect(activate(table(['Test Altar', 'Test Rock']), 'Test Altar', 'Test Altar')).toBeNull();
+    expect(activate(table(['Test Altar', 'Test Rock']), 'Test Altar', 'Test Rock')).toBeNull();
+    expect(namesIn(activate(table(['Test Altar', 'Test Glow']), 'Test Altar', 'Test Glow')!, 0, 'graveyard')).toEqual(['Test Glow']);
+    expect(namesIn(activate(table(['Test Altar', 'Test Bear']), 'Test Altar', 'Test Bear')!, 0, 'graveyard')).toEqual(['Test Bear']);
+  });
+
+  it('"an artifact creature": neither a plain artifact nor a plain creature pays', () => {
+    expect(activate(table(['Test Press', 'Test Rock', 'Test Bear']), 'Test Press', 'Test Rock')).toBeNull();
+    expect(activate(table(['Test Press', 'Test Rock', 'Test Bear']), 'Test Press', 'Test Bear')).toBeNull();
+    expect(namesIn(activate(table(['Test Press', 'Test Golem']), 'Test Press', 'Test Golem')!, 0, 'graveyard')).toEqual(['Test Golem']);
+  });
+});
+
+describe('"a black or artifact creature" is either, so a second card type with an "or" stays unread (D1932)', () => {
+  it('Soldevi Adnate\'s cost is not read as a black artifact creature', () => {
+    const ADNATE = { name: 'Test Adnate', type_line: 'Creature — Human Cleric', oracle_text: '{T}, Sacrifice a black or artifact creature: Add an amount of {B} equal to the sacrificed creature\'s mana value.', mana_cost: '{1}{B}', cmc: 2, colors: ['B'], layout: 'normal', power: '1', toughness: '2' };
+    const read = compileCard(ADNATE as never);
+    expect(read.ok && read.unread.length).toBe(1);
   });
 });

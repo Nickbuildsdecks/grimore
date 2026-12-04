@@ -423,7 +423,7 @@ export function sacrificeOptions(
         : kind === 'land' ? land
           : kind === 'artifact-or-land' || kind === 'another-artifact-or-land' ? artifact || land
             : kind === 'token' ? inst.isToken
-              : kind === 'permanent' ? true
+              : kind === 'permanent' || kind === 'another-permanent' ? true
                 : kind === 'nontoken-permanent' ? !inst.isToken
                   : kind === 'nonland-permanent' ? !land
                   // D1343's three.
@@ -439,6 +439,8 @@ export function sacrificeOptions(
                   : kind === 'creature-or-enchantment' ? ch.isCreature || hasType(ch.typeLine, 'enchantment')
                     : ch.isCreature;
     if (!rightKind) return false;
+    // D1932: a printed description, read as the permanent reader reads it.
+    if (cost.sacrificeDescribed !== undefined && !cost.sacrificeDescribed.matches(state, id)) return false;
     // "Sacrifice a green creature" (D686): one of the named colours, live.
     if (cost.sacrificeColours !== undefined && !cost.sacrificeColours.some((colour) => ch.colors.includes(colour))) {
       return false;
@@ -457,8 +459,10 @@ export function sacrificeWords(
   cost: {
     readonly sacrifice?: AbilityCost['sacrifice']; readonly sacrificeSubtypes?: readonly string[];
     readonly sacrificeColours?: readonly string[];
+    readonly sacrificeDescribed?: { readonly words: string };
   },
 ): string {
+  if (cost.sacrificeDescribed !== undefined) return cost.sacrificeDescribed.words;
   if (cost.sacrificeColours !== undefined && cost.sacrificeColours.length > 0) {
     const words: Record<string, string> = { W: 'white', U: 'blue', B: 'black', R: 'red', G: 'green' };
     return `${cost.sacrificeColours.map((c) => words[c] ?? c).join(' or ')} ${sacrificeWords({ ...cost, sacrificeColours: undefined })}`;

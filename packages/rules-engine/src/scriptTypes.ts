@@ -2991,6 +2991,8 @@ export interface AbilityCost {
     | 'nonland-permanent'
     // "Sacrifice a nontoken creature", "… a nontoken artifact", "… a noncreature artifact" (D1343).
     | 'nontoken-creature' | 'nontoken-artifact' | 'noncreature-artifact'
+    // D1932: any permanent other than the source, narrowed by `sacrificeDescribed`.
+    | 'another-permanent'
     // "Sacrifice an artifact, enchantment, or token" (D1471): bargain's cost.
     | 'artifact-enchantment-or-token'
     // "Sacrifice another creature or a Treasure" (D1822, Skullport Merchant).
@@ -3035,6 +3037,13 @@ export interface AbilityCost {
    * green creature". Read live off `characteristicsOf`, as the subtypes are.
    */
   readonly sacrificeColours?: readonly Color[];
+  /**
+   * D1932: any other description the permanent reader reads, on a `permanent` or `another-permanent`
+   * sacrifice: "Sacrifice another creature or enchantment" (Bastion of Remembrance's kin), "… an
+   * artifact creature", "… a creature with defender" (Portcullis Vine), "… another nontoken
+   * creature". `words` is the printed description, for the prompt and a refusal.
+   */
+  readonly sacrificeDescribed?: { readonly words: string; readonly matches: (state: GameState, id: string) => boolean };
   /**
    * `'artifact'` is the fourth member and the first that is not about creatures at all.
    *
