@@ -572,3 +572,4 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1922 (this session): a trigger line printed "When you <act>" that refuses is read again as "Whenever you <act>" (Curious Cadaver, Deathless Knight, Legion's Landing). Files: rules-engine scripts.ts, scripts.test.ts.
 - D1923 (this session): "create a 1/1 blue Faerie token" (P/T token without "creature") read as a creature token in clausesOf. Files: rules-engine scripts.ts, scripts.test.ts.
 - D1924 (this session): "Whenever you discard one or more <kind> cards" (batch carries each card's types), "When you discard this card", "Whenever you sacrifice an enchantment". Files: rules-engine scripts.ts, scripts.test.ts, automation.ts, scriptTypes.ts, compile.test.ts.
+- D1925 (this session): "{T}: Add {G}. If <condition>, add {G}{G} instead" (producesFromBoard with the intervening-if reader; compile.ts mana-line gate). Files: rules-engine scripts.ts, scripts.test.ts, compile.ts.

@@ -114724,3 +114724,28 @@ describe('"Whenever you discard one or more land cards", "When you discard this 
     expect([sacrificing('Test Charm'), sacrificing('Test Rod')]).toEqual([4, 0]);
   });
 });
+
+describe('"{T}: Add {G}. If you control four or more creatures, add {G}{G} instead" (D1925)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const SAGE = row('Test Sage', 'Artifact', '{T}: Add {G}. If you control four or more creatures, add {G}{G} instead.');
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [SAGE, BEAR];
+  const deck = customDeck({ id: 'd1925', name: 'Sage', entries: [{ name: 'Test Sage', count: 4 }, { name: 'Test Bear', count: 8 }, { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  const tapped = (bears: number): number => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1925', 1: 'd1925' }, deckSpecs: { d1925: deck.deck },
+      battlefield: { 0: ['Test Sage', ...Array.from({ length: bears }, () => 'Test Bear')], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Sage'), abilityIndex: 0 } as Action);
+    return poolOf(s, 0).G ?? 0;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(SAGE as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('three creatures: one {G}; four: {G}{G}', () => {
+    expect([tapped(3), tapped(4)]).toEqual([1, 2]);
+  });
+});

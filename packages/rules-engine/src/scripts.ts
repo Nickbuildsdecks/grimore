@@ -45401,6 +45401,31 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     }
   }
   /*
+    "Add {G}. If you control four or more creatures, add {G}{G} instead" (D1925): the mana made,
+    or the "instead" while a condition holds as the ability resolves, the condition read as an
+    intervening "if" is (Thriving … kin, Sylvan Caryatid's cousins: "If you played a land this turn,
+    add {B} instead", "If you have the initiative, add {C}{C} instead", "If you control a creature
+    with power 4 or greater, add {G}{G} instead"). The Urza lands above are the same shape with a
+    condition of their own.
+  */
+  const instead = /^add ((?:\{[WUBRGC]\})+)\. If (.+?), add ((?:\{[WUBRGC]\})+) instead$/i.exec(manaClause);
+  if (instead !== null) {
+    const symbols = (printed: string): ManaType[] => (printed.match(/\{([WUBRGC])\}/gi) ?? []).map((sym) => sym.slice(1, -1).toUpperCase() as ManaType);
+    const usual = symbols(instead[1]!);
+    const more = symbols(instead[3]!);
+    const holds = interveningConditionFor(instead[2]!, name);
+    if (holds !== null) {
+      return {
+        abilities: [{
+          ...timing, cost, description: text, produces: usual, ...only,
+          producesFromBoard: (state, source, controller) => (holds({
+            state, source, controller, targets: [], x: 0, decisions: [], kicked: false,
+          } as EffectContext) ? more : usual),
+        }],
+      };
+    }
+  }
+  /*
     "For each color among permanents you control, add one mana of that color" (D1860, Bloom Tender,
     Faeburrow Elder): one of each colour among the scope as the ability resolves, from one
     activation (`AbilityDef.producesFromBoard`). Colorless is not a colour (CR 105.2c), so a board

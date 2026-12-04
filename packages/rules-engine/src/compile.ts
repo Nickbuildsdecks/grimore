@@ -1697,6 +1697,9 @@ function compileSingle(row: CardDataRow): Compilation {
       // And the Urza lands' "If you control an Urza's Mine and an Urza's Power-Plant, add {C}{C}{C}
       // instead" (D867), which the general reader makes as a counted mana ability (`producesTimes`).
       const urza = /^\{T\}: Add \{[WUBRGC]\}\. If you control an? [^,]+ and an? [^,]+, add (?:\{[WUBRGC]\})+ instead\.?$/i.test(line.trim());
+      // And any other condition (D1925): "Add {G}. If you control four or more creatures, add {G}{G}
+      // instead", made from the board as the ability resolves (`producesFromBoard`).
+      const instead = !urza && /^\{T\}: Add (?:\{[WUBRGC]\})+\. If [^,]+, add (?:\{[WUBRGC]\})+ instead\.?$/i.test(line.trim());
       /*
         And the storage lands and mana batteries (D1307): an X of counters the mana parser does not
         take. Dwarven Hold and Bottomless Vault, which charge only while kept tapped, were held back
@@ -1712,12 +1715,13 @@ function compileSingle(row: CardDataRow): Compilation {
         Deranged Assistant) is the same again: `AbilityCost.mill`.
       */
       const paidFor = /^\{T\},\s*(?:Pay (?:\{E\})+|Remove an? [^:,]+ counter from [^:,]+|Mill (?:a|two|three) cards?):/i.test(line.trim());
-      const sacrificing = urza || storage || paidFor || /^\{T\},\s*Sacrifice (?:an?|another) [^:,]+:/i.test(line.trim())
+      const sacrificing = urza || instead || storage || paidFor || /^\{T\},\s*Sacrifice (?:an?|another) [^:,]+:/i.test(line.trim())
         ? lineScriptFor(line, def.name) : null;
       const makesMana = sacrificing !== null && Object.keys(sacrificing).every((key) => key === 'abilities')
         && (sacrificing.abilities ?? []).length > 0
         && (sacrificing.abilities ?? []).every((ability) => (ability.produces ?? []).length > 0
           && (ability.cost.sacrifice !== undefined || (urza && ability.producesTimes !== undefined)
+            || (instead && ability.producesFromBoard !== undefined)
             || (storage && ability.cost.removeXCounters !== undefined && ability.producesPerX !== undefined)
             || (paidFor && (ability.cost.energy !== undefined || ability.cost.removeCounter !== undefined || ability.cost.mill !== undefined))));
       if (!makesMana) { unread.push({ line, why: 'no-reader' }); continue; }
