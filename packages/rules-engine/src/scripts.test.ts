@@ -116136,3 +116136,149 @@ describe('"that player flips a coin. If the player loses the flip, counter that 
     expect(wins > 0 && losses > 0).toBe(true);
   });
 });
+
+describe('"Look at the top X cards of your library, where X is …" (D1955)', () => {
+  const instant = (name: string, oracle_text: string) => ({ name, type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text });
+  const ROWS = [
+    instant('Test Sense', 'Look at the top X cards of your library, where X is the number of lands you control. You may reveal a creature or land card from among them and put it into your hand. Put the rest on the bottom of your library in a random order.'),
+    instant('Test Bog', 'Look at the top X cards of your library, where X is twice the number of lands you control. Put one of them into your hand and the rest on the bottom of your library in a random order.'),
+    { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{1}{G}', cmc: 2, colors: ['G'], layout: 'normal', power: '2', toughness: '2', oracle_text: '' },
+  ];
+  const deck = customDeck({ id: 'd1955', name: 'Dig X', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 48 }], data: ROWS as never[] });
+  /** Seat 0 with `lands` Islands out casts `spell`; the question it is then asked. */
+  const ask = (spell: string, lands: number) => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd1955', 1: 'd1955' }, deckSpecs: { d1955: deck.deck },
+      battlefield: { 0: Array.from({ length: lands }, () => 'Island') }, hands: { 0: [spell] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    return drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell) } as Action)), 20);
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS.slice(0, 2)) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('three lands: the top three are looked at; twice that: six', () => {
+    const three = ask('Test Sense', 3);
+    expect(three.pendingDecision?.looked).toHaveLength(3);
+    const six = ask('Test Bog', 3);
+    expect(six.pendingDecision?.looked).toHaveLength(6);
+    expect(six.pendingDecision).toMatchObject({ min: 1, max: 1 });
+  });
+
+  it('the card taken goes to the hand, and the rest to the bottom', () => {
+    const s = ask('Test Bog', 2);
+    const looked = s.pendingDecision!.looked!;
+    const hand = ids(s, 0, 'hand').length;
+    const after = drain(apply(s, { type: 'auto:decide', by: 0, cards: [looked[0]!] } as Action), 20);
+    expect(after.instances[looked[0]!]!.zone).toBe('hand');
+    expect(ids(after, 0, 'hand').length).toBe(hand + 1);
+    const library = ids(after, 0, 'library');
+    expect(library.slice(-3).sort()).toEqual(looked.slice(1).sort());
+  });
+});
+
+describe('the pick and the rest in one sentence, after a reveal (D1956)', () => {
+  const sorcery = (name: string, oracle_text: string) => ({ name, type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text });
+  const ROWS = [
+    sorcery('Test Instincts', 'Reveal the top four cards of your library. Put a creature card from among them into your hand and the rest into your graveyard.'),
+    sorcery('Test Cavalier', 'Reveal the top five cards of your library. Put a land card from among them onto the battlefield and the rest into your graveyard.'),
+    sorcery('Test Pieces', 'Reveal the top five cards of your library. Put up to two instant and/or sorcery cards from among them into your hand and the rest into your graveyard.'),
+    { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{1}{G}', cmc: 2, colors: ['G'], layout: 'normal', power: '2', toughness: '2', oracle_text: '' },
+    { name: 'Test Opt', type_line: 'Instant', mana_cost: '{U}', cmc: 1, colors: ['U'], layout: 'normal', oracle_text: 'Scry 1.' },
+  ];
+  const deck = customDeck({ id: 'd1956', name: 'Reveal and keep', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 40 }], data: ROWS as never[] });
+  /** Seat 0 casts `spell` with its library topped Bear, Forest, Opt, Bear, Opt. */
+  const cast = (spell: string) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1956', 1: 'd1956' }, deckSpecs: { d1956: deck.deck }, hands: { 0: [spell] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const library = ids(s, 0, 'library');
+    const of = (n: string) => library.filter((id) => nameOf(s, id) === n);
+    const top = [of('Test Bear')[0]!, of('Forest')[0]!, of('Test Opt')[0]!, of('Test Bear')[1]!, of('Test Opt')[1]!];
+    s = { ...s, zones: { ...s.zones, '0:library': [...top, ...library.filter((id) => !top.includes(id))] } } as GameState;
+    return { s: drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell) } as Action)), 20), top };
+  };
+  const decide = (s: GameState, cards: readonly string[]) => drain(apply(s, { type: 'auto:decide', by: 0, cards } as Action), 20);
+
+  it('reads every row whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS.slice(0, 3)) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('"Put a creature card … into your hand and the rest into your graveyard": one Bear must be taken', () => {
+    const { s, top } = cast('Test Instincts');
+    expect(s.pendingDecision).toMatchObject({ min: 1, max: 1 });
+    const after = decide(s, [top[3]!]);
+    expect(after.instances[top[3]!]!.zone).toBe('hand');
+    expect([top[0], top[1], top[2]].map((id) => after.instances[id!]!.zone)).toEqual(['graveyard', 'graveyard', 'graveyard']);
+  });
+
+  it('"onto the battlefield": the Forest enters, the rest go to the graveyard', () => {
+    const { s, top } = cast('Test Cavalier');
+    // One land among them and one must be taken: the engine answers that itself.
+    expect(s.pendingDecision).toBeNull();
+    const after = s;
+    expect(after.instances[top[1]!]).toMatchObject({ zone: 'battlefield', zoneSeat: 0 });
+    expect(after.instances[top[0]!]!.zone).toBe('graveyard');
+  });
+
+  it('"up to two instant and/or sorcery cards": both Opts may be taken, or none', () => {
+    const { s, top } = cast('Test Pieces');
+    expect(s.pendingDecision).toMatchObject({ min: 0, max: 2 });
+    const both = decide(s, [top[2]!, top[4]!]);
+    expect([top[2], top[4]].map((id) => both.instances[id!]!.zone)).toEqual(['hand', 'hand']);
+    const none = decide(s, []);
+    expect(none.instances[top[2]!]!.zone).toBe('graveyard');
+  });
+});
+
+describe('an opponent chooses from your reveal: one card, or a pile (D1957)', () => {
+  const instant = (name: string, oracle_text: string) => ({ name, type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text });
+  const ROWS = [
+    instant('Test Murmurs', 'Reveal the top three cards of your library. An opponent chooses one of them. Put that card into your graveyard and the rest into your hand.'),
+    instant('Test Augury', 'Reveal the top five cards of your library and separate them into two piles. An opponent chooses one of those piles. Put that pile into your hand and the other into your graveyard.'),
+    instant('Test Intrude', 'Reveal the top five cards of your library and separate them into two piles. An opponent chooses one of those piles. Put that pile into your hand and the other into your graveyard. You gain 1 life.'),
+  ];
+  const deck = customDeck({ id: 'd1957', name: 'They choose', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 48 }], data: ROWS as never[] });
+  const cast = (spell: string) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1957', 1: 'd1957' }, deckSpecs: { d1957: deck.deck }, hands: { 0: [spell] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const n = spell === 'Test Murmurs' ? 3 : 5;
+    const top = ids(s, 0, 'library').slice(0, n);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell) } as Action);
+    for (let i = 0; i < 6 && s.pendingDecision === null && s.stackOrder.length > 0; i++) s = passBoth(s);
+    return { s, top };
+  };
+
+  it('reads every row whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Murmurs: the opponent picks one of the three; it goes to the graveyard, the other two to the hand', () => {
+    const { s, top } = cast('Test Murmurs');
+    expect(s.pendingDecision).toMatchObject({ seat: 1, from: 'revealed', min: 1, max: 1 });
+    expect([...s.pendingDecision!.candidates].sort()).toEqual([...top].sort());
+    const after = drain(apply(s, { type: 'auto:decide', by: 1, cards: [top[1]!] } as Action), 20);
+    expect(top.map((id) => after.instances[id]!.zone)).toEqual(['hand', 'graveyard', 'hand']);
+  });
+
+  it('Augury: the caster splits, the opponent names the pile for the hand; the other pile is binned', () => {
+    const { s, top } = cast('Test Augury');
+    expect(s.pendingDecision).toMatchObject({ seat: 0, from: 'revealed' });
+    let t = apply(s, { type: 'auto:decide', by: 0, cards: [top[0]!, top[1]!] } as Action);
+    expect(t.pendingDecision?.seat).toBe(1);
+    t = drain(apply(t, { type: 'auto:decide', by: 1, cards: [], option: t.pendingDecision!.options![1]! } as Action), 20);
+    expect(top.map((id) => t.instances[id]!.zone)).toEqual(['graveyard', 'graveyard', 'hand', 'hand', 'hand']);
+    expect(t.revealed).toBeUndefined();
+  });
+
+  it('with a sentence after it (Intrude on the Mind\'s shape), the reveal still comes first and the life after', () => {
+    const { s, top } = cast('Test Intrude');
+    const life = s.seats[0]!.life;
+    let t = apply(s, { type: 'auto:decide', by: 0, cards: [top[0]!] } as Action);
+    t = drain(apply(t, { type: 'auto:decide', by: 1, cards: [], option: t.pendingDecision!.options![0]! } as Action), 20);
+    expect(t.instances[top[0]!]!.zone).toBe('hand');
+    expect(t.instances[top[1]!]!.zone).toBe('graveyard');
+    expect(t.seats[0]!.life).toBe(life + 1);
+  });
+});

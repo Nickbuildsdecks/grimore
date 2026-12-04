@@ -602,3 +602,6 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1952 (this session): damage destination "itself". Files: rules-engine scripts.ts, scripts.test.ts.
 - D1953 (this session): "remove ~ from combat [and tap it]". Files: rules-engine scripts.ts, scripts.test.ts.
 - D1954 (this session): a coin flip that decides "counter that spell" on a cast trigger. Files: rules-engine scripts.ts, scripts.test.ts.
+- D1955 (this session): dig "look at the top X cards, where X is …" (`lookCount` from `whereXCount`). Files: rules-engine scripts.ts, scripts.test.ts.
+- D1956 (this session): dig pick and rest in one sentence after a reveal. Files: rules-engine scripts.ts, scripts.test.ts.
+- D1957 (this session): reveals where an opponent chooses one card or a pile (`opponentChoosesRevealed`). Files: rules-engine scripts.ts, scripts.test.ts.

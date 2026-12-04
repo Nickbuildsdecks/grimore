@@ -36900,6 +36900,12 @@ function readEffectCore(
     const n = WORD_NUMBERS[split[1]!.toLowerCase()];
     if (n !== undefined && n > 0) return factOrFiction(n);
   }
+  // Murmurs from Beyond and Steam Augury (D1957): see `opponentChoosesRevealed`.
+  const theyChoose = /^reveal the top (\w+) cards of your library for (an opponent to choose one for your graveyard and the rest for your hand|you to split into two piles and an opponent to choose the pile for your hand)$/i.exec(clause.trim());
+  if (theyChoose !== null) {
+    const n = WORD_NUMBERS[theyChoose[1]!.toLowerCase()];
+    if (n !== undefined && n > 1) return opponentChoosesRevealed(n, /^an opponent/i.test(theyChoose[2]!) ? 'one' : 'pile');
+  }
   /*
     "Draw that many cards" after a damage trigger (D903): the trigger reader marks the words, and the
     clause is read with X in their place and run with X as the damage that landed. Not a clause that
@@ -39087,6 +39093,9 @@ function clausesOf(line: string): readonly string[] {
     .replace(/Repeat the following process X times\.\s+(Each opponent loses)/gi, 'repeat the following process X times: $1')
     // Fact or Fiction (D728): three sentences, one reveal and two questions. See `factOrFiction`.
     .replace(/reveal the top (\w+) cards of your library\.\s+An opponent separates those cards into two piles\.\s+Put one pile into your hand and the other into your graveyard/gi, 'reveal the top $1 cards of your library for an opponent to split into a pile for your hand and a pile for your graveyard')
+    // Murmurs from Beyond and Steam Augury (D1957): the same reveal with the roles changed. See `opponentChoosesRevealed`.
+    .replace(/reveal the top (\w+) cards of your library\.\s+An opponent chooses one of them\.\s+Put that card into your graveyard and the rest into your hand/gi, 'reveal the top $1 cards of your library for an opponent to choose one for your graveyard and the rest for your hand')
+    .replace(/reveal the top (\w+) cards of your library and separate them into two piles\.\s+An opponent chooses one of those piles\.\s+Put that pile into your hand and the other into your graveyard/gi, 'reveal the top $1 cards of your library for you to split into two piles and an opponent to choose the pile for your hand')
     // Sylvan Library (D721): three sentences, one question chain. See `sylvanLibrary`.
     .replace(/you may draw two additional cards\.\s+If you do, choose two cards in your hand drawn this turn\.\s+For each of those cards, pay 4 life or put the card on top of your library/gi, 'you may draw two additional cards and put back two cards drawn this turn unless you pay 4 life for each')
     // Gamble (D682): the random discard is printed between the search and its shuffle; it is the
@@ -39801,6 +39810,86 @@ function factOrFiction(n: number): ReadEffect {
 }
 
 /**
+ * Fact or Fiction's reveal with the roles changed (D1957).
+ *
+ * - **"An opponent chooses one of them. Put that card into your graveyard and the rest into your
+ *   hand"** (Murmurs from Beyond): the opponent picks one revealed card (`who: 'an-opponent'`, from
+ *   `revealed`); it goes to the graveyard and the rest to the hand. The bot, as that opponent, bins
+ *   the card worth most.
+ * - **"… and separate them into two piles. An opponent chooses one of those piles. Put that pile into
+ *   your hand and the other into your graveyard"** (Steam Augury, Intrude on the Mind): the caster
+ *   makes the first pile, and the opponent names the pile for the caster's hand. The bot, as the
+ *   caster, puts the card worth most alone; as the opponent, it gives the pile worth less.
+ *
+ * Worth is D728's: one plus the mana value. The reveal ends with the effect.
+ */
+function opponentChoosesRevealed(n: number, how: 'one' | 'pile'): ReadEffect {
+  const worthOf = (state: GameState, id: string) => 1 + costValue(parseManaCost(state.cardDefs[state.instances[id]?.defKey ?? '']?.manaCost));
+  const reveal = (c: EffectContext): GameState => ({ ...c.state, revealed: listAt(c.state, zoneKey(c.controller, 'library')).slice(0, n) });
+  const finish = (c: EffectContext, toHand: readonly string[], toGraveyard: readonly string[]): GameState => {
+    let next = moveToHand(c.state, toHand.filter((id) => c.state.instances[id]?.zone === 'library'));
+    next = moveToGraveyard(next, toGraveyard.filter((id) => next.instances[id]?.zone === 'library'));
+    return { ...next, revealed: undefined, piles: undefined };
+  };
+  if (how === 'one') {
+    return {
+      beforeDecisions: reveal,
+      decisions: [{
+        who: 'an-opponent', from: 'revealed', prompt: 'Choose a revealed card to put into their graveyard; the rest go to their hand',
+        min: 1, max: 1,
+        pick: (state, _chooser, candidates) => {
+          const best = [...candidates].sort((a, b) => worthOf(state, b) - worthOf(state, a))[0];
+          return best === undefined ? [] : [best];
+        },
+      }],
+      effect: (c) => {
+        const revealed = c.state.revealed ?? [];
+        const binned = (c.decisions[0]?.ids ?? []).filter((id) => revealed.includes(id)).slice(0, 1);
+        return finish(c, revealed.filter((id) => !binned.includes(id)), binned);
+      },
+    };
+  }
+  const nameOf = (state: GameState, id: string) => state.cardDefs[state.instances[id]?.defKey ?? '']?.name ?? 'a card';
+  const labels = (state: GameState): [string, string] => {
+    const [first = [], second = []] = state.piles ?? [];
+    const words = (pile: readonly string[]) => (pile.length === 0 ? 'nothing' : pile.map((id) => nameOf(state, id)).join(', '));
+    return [`First pile: ${words(first)}`, `Second pile: ${words(second)}`];
+  };
+  return {
+    beforeDecisions: reveal,
+    decisions: [
+      {
+        who: 'controller', from: 'revealed', prompt: 'Separate the revealed cards: choose the first pile',
+        min: 0, max: n,
+        pick: (state, _chooser, candidates) => {
+          const best = [...candidates].sort((a, b) => worthOf(state, b) - worthOf(state, a))[0];
+          return best === undefined ? [] : [best];
+        },
+      },
+      {
+        who: 'an-opponent', prompt: 'Which pile goes to their hand? The other goes to their graveyard.', options: ['First pile', 'Second pile'],
+        optionsFor: (state) => labels(state),
+        onReach: (state, _controller, _source, answers) => {
+          const first = [...(answers[0]?.ids ?? [])].filter((id) => (state.revealed ?? []).includes(id));
+          const second = (state.revealed ?? []).filter((id) => !first.includes(id));
+          return { ...state, piles: [first, second] };
+        },
+        best: (state) => {
+          const [first = [], second = []] = state.piles ?? [];
+          const total = (pile: readonly string[]) => pile.reduce((sum, id) => sum + worthOf(state, id), 0);
+          return labels(state)[total(first) <= total(second) ? 0 : 1];
+        },
+      },
+    ],
+    effect: (c) => {
+      const [first = [], second = []] = c.state.piles ?? [];
+      const firstToHand = c.decisions[1]?.option === labels(c.state)[0];
+      return finish(c, firstToHand ? first : second, firstToHand ? second : first);
+    },
+  };
+}
+
+/**
  * Sylvan Library (D721): "You may draw two additional cards. If you do, choose two cards in your
  * hand drawn this turn. For each of those cards, pay 4 life or put the card on top of your library."
  *
@@ -40249,6 +40338,37 @@ function digGroup(
       consumed: wins ? 3 : 2,
     };
   }
+  /*
+    "Look at the top X cards of your library, where X is <a count>" (D1955): Machinate, Pillage the
+    Bog, Seismic Sense, Stirring Honormancer, Shrine of Piercing Vision. Read as the same sentences
+    with a printed number would be, and the number then replaced by the count, taken as the question
+    is asked (`lookCount`, D853's field), off the source and its controller. Only the shapes whose
+    every question looks at the whole of the top: the ones that ask twice over what is left (Diabolic
+    Vision's, Telling Time's) count the cards one question leaves, which an unknown X cannot say.
+  */
+  const xLook = /^(look at|reveal) the top x cards of your library, where x is (.+)$/i.exec(clauses[at]!.trim().replace(/\.$/, ''));
+  if (xLook !== null) {
+    const count = whereXCount(xLook[2]!, name);
+    if (count === null) return null;
+    const SENTINEL = 20;
+    const inner = digGroup([...clauses.slice(0, at), `${xLook[1]!} the top twenty cards of your library`, ...clauses.slice(at + 1)], at, name);
+    const asked = inner?.read.decisions ?? [];
+    if (inner === null || asked.length === 0 || !asked.every((d) => typeof d === 'object' && (d as CardsDecisionSpec).look === SENTINEL)) return null;
+    return {
+      ...inner,
+      read: {
+        ...inner.read,
+        decisions: asked.map((d) => {
+          const { look: _look, ...spec } = d as CardsDecisionSpec;
+          return (_state: GameState, source: string): CardsDecisionSpec => ({
+            ...spec,
+            ...(spec.max === SENTINEL ? { max: 999 } : {}),
+            lookCount: (state, seat) => Math.max(0, count({ state, controller: seat, source, targets: [], x: 0, decisions: [], kicked: false } as unknown as EffectContext)),
+          });
+        }),
+      },
+    };
+  }
   // "Reveal" as well as "look at" (D1075): Grisly Salvage, Commune with the Gods. The cards are seen
   // by everyone instead of one player; what is chosen from them, and where the rest go, is the same.
   const looks = /^(?:look at|reveal) the top ([a-z]+) cards of your library$/i.exec(clauses[at]!.trim());
@@ -40447,6 +40567,27 @@ function digGroup(
     "A creature card and/or a land card" is one of each, which a single question with one filter
     cannot hold; it stays unread because `kindTest` does not read "card and/or a land" as a kind.
   */
+  /*
+    The pick and the rest in one sentence (D1956): "Put a creature card from among them into your
+    hand and the rest into your graveyard" (Tracker's Instincts), "Put a land card from among them
+    onto the battlefield and the rest into your graveyard" (Cavalier of Thorns, Hit It!'s "tapped"),
+    "Put up to two instant and/or sorcery cards …" (Pieces of the Puzzle), "Put any number of …".
+    Without "up to" or "any number" one must be taken if one fits.
+  */
+  const oneSentence = /^put (an?|up to (?:one|two|three)|any number of) (.+?) cards? from among them (into your hand|onto the battlefield( tapped)?) and the rest (.+)$/i.exec(second);
+  if (oneSentence !== null) {
+    const how = oneSentence[1]!.toLowerCase();
+    const most = /^an?$/.test(how) ? 1 : how === 'any number of' ? look : WORD_NUMBERS[how.replace(/^up to /, '')];
+    const fits = kindTest(oneSentence[2]!, undefined);
+    const restGoTo = digRest(oneSentence[5]!);
+    if (most === undefined || (how !== 'any number of' && most >= look) || fits === null || restGoTo === null) return null;
+    const field = /battlefield/i.test(oneSentence[3]!);
+    return asks({
+      prompt: `${name}: choose ${how} ${oneSentence[2]!} card${most === 1 ? '' : 's'} to put ${oneSentence[3]!.toLowerCase()}`,
+      min: /^an?$/.test(how) ? 1 : 0, max: most, restGoTo, revealPicked: true, filter: fits,
+      ...(field ? { chosenGoTo: oneSentence[4] === undefined ? 'battlefield' : 'battlefield-tapped' } : {}),
+    }, 2);
+  }
   const putsOne = /^you may put an? (.+?) card from among them into your hand$/i.exec(second);
   if (putsOne !== null && theRest !== null) {
     const fits = kindTest(putsOne[1]!, undefined);
