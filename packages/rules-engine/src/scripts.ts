@@ -22677,6 +22677,11 @@ function castBound(printed: string, self: string): Partial<CastEvent> | null {
   if (/^with mana value equal to the chosen number$/i.test(text)) return { manaValueEqualsChosen: true };
   // D1770: "with mana value, power, or toughness equal to the chosen number" (Talion).
   if (/^with mana value, power, or toughness equal to the chosen number$/i.test(text)) return { manaValueEqualsChosen: 'or-power-toughness' };
+  // D1975: "a spell that's white, blue, black, or red" (Quirion Dryad, Questing Druid): any of them.
+  const thats = /^that's ((?:white|blue|black|red|green)(?:(?:,\s*(?:or\s+)?|\s+or\s+)(?:white|blue|black|red|green))*)$/i.exec(text);
+  if (thats !== null) {
+    return { ofColours: thats[1]!.split(/,\s*(?:or\s+)?|\s+or\s+/i).map((word) => CAST_COLOURS[word.trim().toLowerCase() as keyof typeof CAST_COLOURS]) as Color[] };
+  }
   // D988: "that's both red and white".
   const both = /^that's both (white|blue|black|red|green) and (white|blue|black|red|green)$/i.exec(text);
   if (both !== null) {
@@ -22703,6 +22708,8 @@ function castBound(printed: string, self: string): Partial<CastEvent> | null {
   if (/^from anywhere other than (?:your|their|his or her) hand$/i.test(text)) return { fromZone: 'not-hand' };
   // D1120: "from exile", and "with {X} in its mana cost".
   if (/^from exile$/i.test(text)) return { fromZone: 'exile' };
+  // And from the hand (D1974): Harness the Storm, Cryptic Pursuit, Goliath Daydreamer.
+  if (/^from your hand$/i.test(text)) return { fromZone: 'hand' };
   if (/^with \{X\} in its mana cost$/i.test(text)) return { withX: true };
   /*
     D1892: "that has an Adventure" (Edgewall Innkeeper, Wandermare, Garenbrig Squire). The card
@@ -23686,7 +23693,8 @@ const TRIGGER_SHAPES: readonly ({
       // And heroic's "that targets ~" whole (D1754), whose name may print a comma: "Brigone, Soldier of Meletis".
       // And without the serial comma (D1848, Jin-Gitaxias, Progress Tyrant): "an artifact, instant or sorcery spell".
       + "(?<copy> or (?:copy|copies))? (?:(?<another>another) |an? )(?<what>(?:[A-Za-z'-]+, )+or [A-Za-z'-]+ |(?:[A-Za-z'-]+, )+[A-Za-z'-]+ or [A-Za-z'-]+ |[^,]*?)spell"
-      + `(?<tail> that targets (?:${self})| with mana value, power, or toughness equal to the chosen number|[^,]*), (?<clause>.+)$`,
+      // And a list of colours after "that's" (D1975, Quirion Dryad), whose commas are its own.
+      + `(?<tail> that targets (?:${self})| with mana value, power, or toughness equal to the chosen number| that's (?:white|blue|black|red|green)(?:,? (?:or )?(?:white|blue|black|red|green))+|[^,]*), (?<clause>.+)$`,
       'i',
     ),
     from: castTrigger,
@@ -23875,13 +23883,14 @@ const TRIGGER_SHAPES: readonly ({
     }],
   },
   // Anybody's second (D1003): "Whenever a player casts their second spell each turn", counted per caster.
+  // And first (D1975): Pain Distributor, The Lord of Pain, Mind's Dilation.
   {
-    prologue: () => /^Whenever a player casts their second spell each turn, (.+)$/i,
-    on: [{ kind: 'spell-cast', by: 'any', onNth: 2 }],
+    prologue: () => /^Whenever a player casts their (?<n>first|second) spell each turn, (?<clause>.+)$/i,
+    from: (matched) => [{ kind: 'spell-cast' as const, by: 'any' as const, onNth: /first/i.test(matched.groups!.n!) ? 1 : 2 }],
   },
   {
-    prologue: () => /^Whenever an opponent casts their second spell each turn, (.+)$/i,
-    on: [{ kind: 'spell-cast', by: 'opponent', onNth: 2 }],
+    prologue: () => /^Whenever an opponent casts their (?<n>first|second) spell each turn, (?<clause>.+)$/i,
+    from: (matched) => [{ kind: 'spell-cast' as const, by: 'opponent' as const, onNth: /first/i.test(matched.groups!.n!) ? 1 : 2 }],
   },
   // Esper Sentinel (D678): the opponent's first noncreature spell, counted among their noncreature
   // spells only — a creature cast first does not use it up.
@@ -25094,6 +25103,11 @@ const TRIGGER_SHAPES: readonly ({
   {
     prologue: () => /^Whenever you get one or more \{E\}(?: \(energy counters?\))?, (?<clause>.+)$/i,
     on: [{ kind: 'energy-gained' }],
+  },
+  // "Whenever you roll one or more dice" (D1978): Brazen Dwarf, Feywild Trickster, Barbarian Class.
+  {
+    prologue: () => /^Whenever you roll one or more dice, (?<clause>.+)$/i,
+    on: [{ kind: 'dice-rolled' }],
   },
   // "Whenever a creature you control explores" and "Whenever ~ explores" (D1119).
   {
@@ -43610,12 +43624,47 @@ function alsoGroup(clauses: readonly string[], name: string, where: SubjectZone 
  * cards equal to the result" is "draw X cards", "damage equal to the result" is "X damage". Refused
  * when that sentence asks a question or anything else follows.
  */
+/**
+ * A die's sides as printed (D1976): "a d20", and "a six-sided die", which is a d6 (CR 706.1).
+ * `null` when the words are not a die.
+ */
+const SIDED: Readonly<Record<string, number>> = { four: 4, six: 6, eight: 8, ten: 10, twelve: 12, twenty: 20 };
+function dieSides(words: string): number | null {
+  const m = /^an? (?:d(\d+)|(four|six|eight|ten|twelve|twenty)-sided die)$/i.exec(words.trim());
+  if (m === null) return null;
+  return m[1] !== undefined ? Number(m[1]) : SIDED[m[2]!.toLowerCase()]!;
+}
+
 function dieResultGroup(clauses: readonly string[], name: string, where: SubjectZone | null): ReadEffect | null {
   const trimmed = clauses.map((c) => c.trim().replace(/\.$/, ''));
   if (trimmed.length !== 2) return null;
-  const die = /^roll a d(\d+)$/i.exec(trimmed[0]!);
-  if (die === null || !/\bthe result\b/i.test(trimmed[1]!)) return null;
-  const sides = Number(die[1]);
+  const die = /^roll (an? .+)$/i.exec(trimmed[0]!);
+  const sidesRead = die === null ? null : dieSides(die[1]!);
+  if (sidesRead === null) return null;
+  const sides = sidesRead;
+  /*
+    And a result that decides (D1977): "If the result is 3 or less, you lose that much life"
+    (Dissatisfied Customer), "If you roll a 6, sacrifice ~ and create …" (Chicken Egg). The sentence
+    after the comma runs only when the roll is in range, with "that much" (and "the result") as X.
+  */
+  const when = /^if (?:the result is|you roll) (?:an? )?(\d+)(?: or (less|lower|greater|more|higher))?, (.+)$/i.exec(trimmed[1]!);
+  if (when !== null) {
+    const n = Number(when[1]);
+    const how = when[2]?.toLowerCase();
+    const fits = (roll: number): boolean => (how === undefined ? roll === n : how === 'less' || how === 'lower' ? roll <= n : roll >= n);
+    const body = when[3]!.replace(/\bthat much life\b/gi, 'X life').replace(/\bthat much damage\b/gi, 'X damage')
+      .replace(/\bequal to the result\b/gi, 'equal to X');
+    const read = /\bthat much\b|\bthe result\b/i.test(body) || xAnnounced > 0 ? null : withXPayable(true, () => composeEffects(clausesOf(body), name, where));
+    if (read === null || (read.decisions ?? []).length > 0 || read.beforeDecisions !== undefined || read.reflexive !== undefined) return null;
+    return {
+      ...((read.targets ?? []).length > 0 ? { targets: read.targets } : {}),
+      effect: (c) => {
+        const roll = rollDie(c.state, c.controller, sides);
+        return fits(roll.result) ? read.effect({ ...c, state: roll.state, x: roll.result }) : roll.state;
+      },
+    };
+  }
+  if (!/\bthe result\b/i.test(trimmed[1]!)) return null;
   const rewritten = trimmed[1]!
     .replace(/\ba number of (.+?) equal to the result\b/i, 'X $1')
     .replace(/\bdraw cards equal to the result\b/i, 'draw X cards')
@@ -53118,9 +53167,10 @@ const DIE_TABLE_IDS = new Map<string, number>();
 export function dieTableFor(
   lines: readonly string[],
 ): { readonly synthetic: string; readonly roll: string; readonly claimed: readonly string[] } | null {
-  const at = lines.findIndex((line) => /\broll a d(\d+)\.?$/i.test(plain(line).trim()));
+  // And "a six-sided die" (D1976), a d6.
+  const at = lines.findIndex((line) => /\broll (?:a d(\d+)|a (?:four|six|eight|ten|twelve|twenty)-sided die)\.?$/i.test(plain(line).trim()));
   if (at < 0) return null;
-  const sides = Number(/\broll a d(\d+)\.?$/i.exec(plain(lines[at]!).trim())![1]);
+  const sides = dieSides(/\broll (a d\d+|a \w+-sided die)\.?$/i.exec(plain(lines[at]!).trim())![1]!)!;
   const rows: { low: number; high: number; text: string }[] = [];
   const claimed = [lines[at]!];
   for (let i = at + 1; i < lines.length; i++) {
@@ -53141,7 +53191,7 @@ export function dieTableFor(
   const id = known ?? ++dieTableSeq;
   if (known === undefined) { DIE_TABLE_IDS.set(key, id); DIE_TABLES.set(id, { sides, rows }); }
   const roll = plain(lines[at]!).trim();
-  return { synthetic: roll.replace(/\b([Rr])oll a d\d+\.?$/, (_m, r: string) => `${r}oll a die for table ${id}.`), roll: lines[at]!, claimed };
+  return { synthetic: roll.replace(/\b([Rr])oll (?:a d\d+|a \w+-sided die)\.?$/, (_m, r: string) => `${r}oll a die for table ${id}.`), roll: lines[at]!, claimed };
 }
 
 export function modalTriggerFor(

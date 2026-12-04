@@ -2573,7 +2573,8 @@ export function rollDie(state: GameState, seat: SeatIndex, sides: number): { rea
   const seq = state.autoSeq + 1;
   const result = 1 + Math.floor(mulberry32(actionSeed(state.rngSeed, state.stateVersion + seq))() * sides);
   const rolls = [...(state.dieRolls ?? []), { seat, sides, result }].slice(-20);
-  return { state: { ...state, autoSeq: seq, dieRolls: rolls }, result };
+  // And who rolled (D1978), for "Whenever you roll one or more dice".
+  return { state: { ...state, autoSeq: seq, dieRolls: rolls, diceRolled: [...(state.diceRolled ?? []), seat] }, result };
 }
 
 /**

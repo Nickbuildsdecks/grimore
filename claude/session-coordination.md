@@ -621,3 +621,8 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1971 (this session): question gate `askOnlyIfSeatChose`; "any player/opponent may sacrifice a <kind>" in `anyPlayerMayPrefix`. Files: rules-engine scriptTypes.ts, automation.ts, scripts.ts, scripts.test.ts.
 - D1972 (this session): attack trigger word `attackerIs: 'enchantment'`; "a token creature you control attacks". Files: rules-engine scriptTypes.ts, automation.ts, scripts.ts, scripts.test.ts.
 - D1973 (this session): "−X" loyalty abilities (`loyalty: 0` + `removeXCounters: 'loyalty'`), offer `xDefault` for them, bot activations send `xDefault ?? xMax`. Files: rules-engine scripts.ts, legalActions.ts, bot.ts, scripts.test.ts.
+- D1974 (this session): cast trigger `fromZone: 'hand'` ("from your hand"). Files: rules-engine scriptTypes.ts, automation.ts, scripts.ts, scripts.test.ts.
+- D1975 (this session): "a player / an opponent casts their first spell each turn"; "a spell that's <colours>" (cast head takes a colour list). Files: rules-engine scripts.ts, scripts.test.ts.
+- D1976 (this session): `dieSides` ("a six-sided die" = d6) in the die readers. Files: rules-engine scripts.ts, scripts.test.ts.
+- D1977 (this session): die result conditions ("If the result is N or less", "If you roll a N"). Files: rules-engine scripts.ts, scripts.test.ts.
+- D1978 (this session): trigger event `dice-rolled` (GameState `diceRolled`, recorded by `rollDie`). Files: rules-engine scriptTypes.ts, turnTypes.ts, effects.ts, automation.ts, scripts.ts, scripts.test.ts.

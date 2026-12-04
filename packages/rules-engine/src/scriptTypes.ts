@@ -1478,7 +1478,8 @@ export type TriggerEvent =
        */
       readonly duringYourTurn?: true;
       readonly notFirst?: true;
-      readonly fromZone?: 'graveyard' | 'not-hand' | 'exile';
+      // And 'hand' (D1974): "Whenever you cast an instant or sorcery spell from your hand".
+      readonly fromZone?: 'graveyard' | 'not-hand' | 'exile' | 'hand';
       /** "Whenever you cast **another** Vampire spell" (D1260, Edgar Markov): not the watcher's own cast. */
       readonly another?: true;
       /**
@@ -1699,6 +1700,8 @@ export type TriggerEvent =
   /** "Whenever you proliferate" and "Whenever you get one or more {E}" (D1961): the seat's act. */
   | { readonly kind: 'proliferates' }
   | { readonly kind: 'energy-gained' }
+  /** "Whenever you roll one or more dice" (D1978): once per seat a pass, however many dice. */
+  | { readonly kind: 'dice-rolled' }
   | {
       readonly kind: 'explores';
       readonly who?: 'self' | 'another' | 'any';

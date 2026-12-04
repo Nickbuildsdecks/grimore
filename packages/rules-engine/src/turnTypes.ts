@@ -1347,6 +1347,8 @@ export interface AutomationState {
    */
   readonly proliferated?: readonly SeatIndex[];
   readonly energyGot?: readonly SeatIndex[];
+  /** The seats that rolled a die (D1978), raised by `settle` as one `dice-rolled` event per seat a pass. */
+  readonly diceRolled?: readonly SeatIndex[];
   /**
    * "Lands you control don't untap during your next untap step" (D1967): a player's next untap step,
    * in which their lands (and creatures, for Exhaustion) stay tapped, whichever they are then. Spent

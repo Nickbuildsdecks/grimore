@@ -8258,6 +8258,9 @@ describe('deck coverage', () => {
       // Voidwing Hybrid, Territorial Gorger read whole); driven by "you proliferate (choosing nothing):
       // the opponent loses 2" and "you get {E}{E}: the Gorger gets +2/+2 once". No pool deck plays one.
       'trigger proliferates', 'trigger energy-gained',
+      // D1978: "Whenever you roll one or more dice" (Brazen Dwarf); driven by "you roll: the opponent takes 1;
+      // the opponent rolling does nothing". No pool deck plays one.
+      'trigger dice-rolled',
     ]);
 
     const declared = [
@@ -22324,7 +22327,9 @@ describe('emblems: "You get an emblem with …" (D734)', () => {
   it('reads an emblem whose abilities read, and leaves one that does not unread', () => {
     expect(deck.unknown).toEqual([]);
     for (const r of ROWS.slice(0, 3)) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
-    const odd = compileCard(pw('Test Oddwalker', '-1: You get an emblem with "Whenever an opponent casts their first spell each turn, counter that spell."') as never);
+    // (Jace, Unraveler of Secrets's "Whenever an opponent casts their first spell each turn, counter that
+    // spell" reads since D1975; a head that still does not is pinned in its place.)
+    const odd = compileCard(pw('Test Oddwalker', '-1: You get an emblem with "Whenever you face a dilemma, counter that spell."') as never);
     expect(odd.ok && odd.unread.length).toBe(1);
     // An emblem's own ", then": one clause inside the quote, not two outside it.
     const soldiers = compileCard(pw('Test Soldierwalker', '-6: You get an emblem with "At the beginning of combat on your turn, create a 1/1 white Soldier creature token, then put a +1/+1 counter on each creature you control."') as never);
@@ -117161,5 +117166,161 @@ describe('"−X" loyalty abilities (D1973)', () => {
     // Nothing in hand, so the walker's abilities are what the bot weighs.
     const only = { ...s, zones: { ...s.zones, '0:hand': [] } } as GameState;
     expect(botAction(only, 0)).toMatchObject({ type: 'auto:activate', card: walker, abilityIndex: 1, x: 5 });
+  });
+});
+
+describe('"Whenever you cast an instant or sorcery spell from your hand" (D1974)', () => {
+  const S = (name: string, text: string, type: string) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' });
+  const STORM = S('Test Storm', 'Whenever you cast an instant or sorcery spell from your hand, you gain 2 life.', 'Enchantment');
+  const THINK = S('Test Think', 'You gain 1 life.\nFlashback {0}', 'Sorcery');
+  const ROWS = [STORM, THINK];
+  const deck = customDeck({ id: 'd1974', name: 'Hand', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 52 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(STORM as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('from the hand: 1 and 2 life; the same card flashed back from the graveyard: only its own 1', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1974', 1: 'd1974' }, deckSpecs: { d1974: deck.deck }, hands: { 0: ['Test Think'] }, battlefield: { 0: ['Test Storm'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const life = s.seats[0]!.life;
+    const card = find(s, 0, 'hand', 'Test Think');
+    const settle = (t: GameState) => { for (let i = 0; i < 8 && t.stackOrder.length > 0; i++) t = drain(passBoth(t), 20); return t; };
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card } as Action));
+    expect(s.seats[0]!.life - life).toBe(3);
+    const again = s.seats[0]!.life;
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card, flashback: true } as Action));
+    expect(s.seats[0]!.life - again).toBe(1);
+  });
+});
+
+describe('"casts their first spell each turn" for any player, and "a spell that\'s white, blue, black, or red" (D1975)', () => {
+  const S = (name: string, text: string, type: string, colors: string[], extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors, layout: 'normal', ...extra });
+  const DILATION = S('Test Dilation', 'Whenever an opponent casts their first spell each turn, you gain 3 life.', 'Enchantment', ['U']);
+  const DRYAD = S('Test Dryad', "Whenever you cast a spell that's white, blue, black, or red, put a +1/+1 counter on Test Dryad.", 'Creature — Dryad', ['G'], { power: '1', toughness: '1' });
+  const RED = S('Test Red', 'You gain 1 life.', 'Sorcery', ['R']);
+  const GREEN = S('Test Green', 'You gain 1 life.', 'Sorcery', ['G']);
+  const ROWS = [DILATION, DRYAD, RED, GREEN];
+  const deck = customDeck({ id: 'd1975', name: 'First', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 44 }], data: ROWS as never[] });
+  const settle = (t: GameState) => { for (let i = 0; i < 8 && t.stackOrder.length > 0; i++) t = drain(passBoth(t), 20); return t; };
+  const cast = (s: GameState, seat: 0 | 1, name: string) => settle(apply(s, { type: 'auto:cast', by: seat, card: find(s, seat, 'hand', name) } as Action));
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [DILATION, DRYAD]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the opponent\'s first spell of the turn gains 3; their second does not', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1975', 1: 'd1975' }, deckSpecs: { d1975: deck.deck }, hands: { 1: ['Test Red', 'Test Green'] }, battlefield: { 0: ['Test Dilation'] }, turn: 3, firstSeat: 1 } as never), 'precombat-main');
+    const life = s.seats[0]!.life;
+    s = cast(s, 1, 'Test Red');
+    expect(s.seats[0]!.life - life).toBe(3);
+    s = cast(s, 1, 'Test Green');
+    expect(s.seats[0]!.life - life).toBe(3);
+  });
+
+  it('a red spell grows the Dryad; a green one does not', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1975', 1: 'd1975' }, deckSpecs: { d1975: deck.deck }, hands: { 0: ['Test Red', 'Test Green'] }, battlefield: { 0: ['Test Dryad'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const dryad = find(s, 0, 'battlefield', 'Test Dryad');
+    s = cast(s, 0, 'Test Green');
+    expect(s.instances[dryad]!.counters['+1/+1'] ?? 0).toBe(0);
+    s = cast(s, 0, 'Test Red');
+    expect(s.instances[dryad]!.counters['+1/+1']).toBe(1);
+  });
+});
+
+describe('"Roll a six-sided die" is a d6 (D1976)', () => {
+  const S = (name: string, text: string, type: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra });
+  const KITTEN = S('Test Kitten', 'When Test Kitten enters, roll a six-sided die. You gain life equal to the result.', 'Creature — Cat', { power: '1', toughness: '1' });
+  const BOX = S('Test Box', 'Roll a six-sided die. Create a number of 1/1 red Goblin creature tokens equal to the result.', 'Sorcery');
+  const TABLE = S('Test Table', 'Roll a six-sided die.\n1-3 | You gain 1 life.\n4-6 | You gain 10 life.', 'Sorcery');
+  const ROWS = [KITTEN, BOX, TABLE];
+  const deck = customDeck({ id: 'd1976', name: 'Dice', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  /** Casts `name` with the table's seed moved by `seed`; the life gained and the Goblins made. */
+  const cast = (name: string, seed: number) => {
+    const base = advanceTo(arena({ decks: { 0: 'd1976', 1: 'd1976' }, deckSpecs: { d1976: deck.deck }, hands: { 0: [name] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    let s = { ...base, rngSeed: base.rngSeed + seed * 7919 } as GameState;
+    const life = s.seats[0]!.life;
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name) } as Action);
+    for (let i = 0; i < 8 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    return { gained: s.seats[0]!.life - life, goblins: namesIn(s, 0, 'battlefield').filter((n) => /Goblin/.test(n)).length };
+  };
+  const seeds = Array.from({ length: 30 }, (_, i) => i);
+
+  it('reads all three whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Kitten gains 1 to 6 over thirty rolls, and more than one value', () => {
+    const results = seeds.map((seed) => cast('Test Kitten', seed).gained);
+    expect(results.every((n) => n >= 1 && n <= 6)).toBe(true);
+    expect(new Set(results).size).toBeGreaterThan(2);
+  });
+
+  it('the Box makes 1 to 6 Goblins; the table gains 1 or 10, both seen', () => {
+    expect(seeds.map((seed) => cast('Test Box', seed).goblins).every((n) => n >= 1 && n <= 6)).toBe(true);
+    expect(new Set(seeds.map((seed) => cast('Test Table', seed).gained))).toEqual(new Set([1, 10]));
+  });
+});
+
+describe('A die whose result decides: "If the result is 3 or less, …", "If you roll a 6, …" (D1977)', () => {
+  const S = (name: string, text: string, type: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra });
+  const CUSTOMER = S('Test Customer', 'When Test Customer enters, roll a six-sided die. If the result is 3 or less, you lose that much life.', 'Creature — Human', { power: '2', toughness: '2' });
+  const STUDY = S('Test Study', 'Roll a d20. If the result is 10 or higher, you gain 5 life.', 'Sorcery');
+  const EXACT = S('Test Exact', 'Roll a six-sided die. If you roll a 6, you gain 6 life.', 'Sorcery');
+  const ROWS = [CUSTOMER, STUDY, EXACT];
+  const deck = customDeck({ id: 'd1977', name: 'Result', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  const lifeChange = (name: string, seed: number) => {
+    const base = advanceTo(arena({ decks: { 0: 'd1977', 1: 'd1977' }, deckSpecs: { d1977: deck.deck }, hands: { 0: [name] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    let s = { ...base, rngSeed: base.rngSeed + seed * 7919 } as GameState;
+    const life = s.seats[0]!.life;
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name) } as Action);
+    for (let i = 0; i < 8 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    return s.seats[0]!.life - life;
+  };
+  const over = (name: string) => new Set(Array.from({ length: 40 }, (_, i) => lifeChange(name, i)));
+
+  it('reads all three whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Customer loses 1 to 3 on a low roll and nothing on 4 to 6', () => {
+    const seen = over('Test Customer');
+    expect([...seen].every((n) => [0, -1, -2, -3].includes(n))).toBe(true);
+    expect(seen.has(0)).toBe(true);
+    expect([...seen].some((n) => n < 0)).toBe(true);
+  });
+
+  it('10 or higher on a d20 gains 5, else nothing; exactly a 6 gains 6, else nothing', () => {
+    expect(over('Test Study')).toEqual(new Set([0, 5]));
+    expect(over('Test Exact')).toEqual(new Set([0, 6]));
+  });
+});
+
+describe('"Whenever you roll one or more dice" (D1978)', () => {
+  const S = (name: string, text: string, type: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra });
+  const DWARF = S('Test Dwarf', 'Whenever you roll one or more dice, Test Dwarf deals 1 damage to each opponent.', 'Creature — Dwarf', { power: '1', toughness: '1' });
+  // A roll that changes nothing, so only the Dwarf moves a life total.
+  const ROLL = S('Test Roll', 'Roll a six-sided die. If you roll a 7, you gain 1 life.', 'Sorcery');
+  const ROWS = [DWARF, ROLL];
+  const deck = customDeck({ id: 'd1978', name: 'Dwarf', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Mountain', count: 52 }], data: ROWS as never[] });
+  /** `who` rolls with seat 0's Dwarf out; how much life seat 1 lost. */
+  const roll = (who: 0 | 1) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1978', 1: 'd1978' }, deckSpecs: { d1978: deck.deck }, hands: { [who]: ['Test Roll'] }, battlefield: { 0: ['Test Dwarf'] }, turn: 3, firstSeat: who } as never), 'precombat-main');
+    const life = s.seats[1]!.life;
+    s = apply(s, { type: 'auto:cast', by: who, card: find(s, who, 'hand', 'Test Roll') } as Action);
+    for (let i = 0; i < 8 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    return { lost: life - s.seats[1]!.life, s };
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(DWARF as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('you roll: the opponent takes 1; the opponent rolling does nothing', () => {
+    expect(roll(0).lost).toBe(1);
+    expect(roll(1).lost).toBe(0);
   });
 });
