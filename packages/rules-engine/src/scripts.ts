@@ -45269,15 +45269,24 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
       removesYours = { counter, scope, ...(listed === undefined ? {} : { types: listed }), ...(amount === 1 ? {} : { amount }) };
       continue;
     }
+    /*
+      D1938: "a counter" of any kind off the source (`*`, Brambleback Brute's "Remove a counter from
+      this creature"), and "… and sacrifice it" on the same component (the Expeditions and Quests:
+      "Remove three quest counters from Khalni Heart Expedition and sacrifice it").
+    */
     const removed = new RegExp(
-      `^Remove (an?|[a-z]+) (\\+1/\\+1|-1/-1|[a-z]+) counters? from ${self}$`, 'i',
+      `^Remove (an?|[a-z]+) (?:(\\+1/\\+1|-1/-1|[a-z]+) )?counters? from ${self}( and sacrifice it)?$`, 'i',
     ).exec(component);
     if (removed !== null) {
       // One removal per cost, for the reason there is one sacrifice: the field holds one.
       if (removes !== null || removesX !== null) return null;
       const amount = /^an?$/i.test(removed[1]!) ? 1 : countFrom(removed[1]!);
       if (amount === null || amount <= 0) return null;
-      removes = { counter: removed[2]!.toLowerCase(), amount };
+      removes = { counter: removed[2]?.toLowerCase() ?? '*', amount };
+      if (removed[3] !== undefined) {
+        if (sacrificesSelf) return null;
+        sacrificesSelf = true;
+      }
       continue;
     }
     /*
@@ -45303,6 +45312,9 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     }
     const charged = /^Pay ((?:\{E\})+)$/i.exec(component);
     if (charged !== null) { energy += charged[1]!.length / 3; continue; }
+    // D1938: "Pay eight {E}" (Aethersquall Ancient), the count in words.
+    const chargedWords = /^Pay (two|three|four|five|six|seven|eight|nine|ten) \{E\}$/i.exec(component);
+    if (chargedWords !== null) { energy += countFrom(chargedWords[1]!) ?? 0; continue; }
     /*
       "Sacrifice a Goblin", "Sacrifice another Zombie", "Sacrifice a Food".
 

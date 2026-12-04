@@ -4042,7 +4042,7 @@ function activatablePlays(state: GameState, seat: SeatIndex, sources: ManaSource
       // A counter is a cost like the life and the loyalty above: with none left to remove, the
       // ability is not offered at all rather than offered and then refused.
       if (ability.cost.removeCounter !== undefined) {
-        const held = inst.counters[ability.cost.removeCounter.counter] ?? 0;
+        const held = removableCounters(inst.counters, ability.cost.removeCounter.counter).reduce((sum, [, n]) => sum + n, 0);
         if (held < ability.cost.removeCounter.amount) continue;
       }
       // And off another permanent of the activator's (D1849).

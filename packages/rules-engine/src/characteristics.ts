@@ -422,6 +422,8 @@ export const SELF_TYPE_WORDS = [
   'Room',
   // D1395: "III — This Saga deals X damage to target opponent", a Saga's own chapter.
   'Saga',
+  // D1938: "Sacrifice this Case", the Cases' own word for themselves.
+  'Case',
 ] as const;
 
 /**

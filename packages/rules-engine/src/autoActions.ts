@@ -58,7 +58,7 @@ import { BESTOW_TARGET, checkDivision, hasAnyLegalTargets, legalTargets, targetS
 import { markPactsBroken, pactLine, pactsBrokenBy } from './pacts.js';
 import {
   abilityManaText, abilityProhibition, turnUpCostOf, attackTaxFor, attackTaxCostFor, tapManaAnyExtras, tapManaEchoes, tapManaExtras, tapManaMultiplier, bouncePlan, castProhibition, escapeOf, flashGranted, costChangeFor, crewPlan, delvePlan, harmonizePlan, graveyardCostPlan, blightPlan, controlsACommander, castsFreeFromHand, altCostFor, spectacleRefusal, usesLeftThisTurn, pitchOptions, altCostOpen, landCostPlan, flashbackCostOf, hasRetrace, abilityLifeCost, entrySacrificeFits, entrySacrificeSets, graveyardFodder, landDropsFor, landsFromGraveyardFor, landsFromTopFor, spellsFromTopFor, legalActions, manaSources, tapCostPlan, tapToPayPlan,
-  aftermathHalf, altSacrificePlan, altTapPlan, canBehold, counterCostPlan, withCostChange, yardPermission, yardSlotFor, type TapToPayRule,
+  aftermathHalf, altSacrificePlan, altTapPlan, canBehold, counterCostPlan, removableCounters, withCostChange, yardPermission, yardSlotFor, type TapToPayRule,
 } from './legalActions.js';
 import {
   EMPTY_COMBAT, MAIN_STEPS, targetKey, type CombatAttack, type SacrificedStats, type StackObject, type Target,
@@ -2529,7 +2529,8 @@ function activate(
     // The same rule as the life and the loyalty: a cost you cannot pay is not one you may choose
     // to pay (CR 118.4), so this is refused before anything else is spent.
     const { counter, amount } = ability.cost.removeCounter;
-    if ((inst.counters[counter] ?? 0) < amount) {
+    // D1938: `*` is a counter of any kind; `removableCounters` reads both.
+    if (removableCounters(inst.counters, counter).reduce((sum, [, n]) => sum + n, 0) < amount) {
       throw new EngineError('RULE_NOT_APPLICABLE',
         `${ch.name} does not have ${amount === 1 ? 'a' : amount} ${counter} counter${amount === 1 ? '' : 's'} to remove`);
     }
@@ -2832,8 +2833,14 @@ function activate(
     the same reason.
   */
   if (ability.cost.removeCounter !== undefined) {
-    next = addCounters(next, inst.id,
-      ability.cost.removeCounter.counter, -ability.cost.removeCounter.amount);
+    // D1938: of the kind named, or of any kind (`*`), the least costly first (`removableCounters`).
+    let owed = ability.cost.removeCounter.amount;
+    for (const [kind, n] of removableCounters(next.instances[inst.id]?.counters ?? inst.counters, ability.cost.removeCounter.counter)) {
+      if (owed <= 0) break;
+      const take = Math.min(n, owed);
+      next = addCounters(next, inst.id, kind, -take);
+      owed -= take;
+    }
   }
   if (counterPlan !== null) {
     for (const step of counterPlan) next = addCounters(next, step.id, step.kind, -step.n);

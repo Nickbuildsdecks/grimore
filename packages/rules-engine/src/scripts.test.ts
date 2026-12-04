@@ -115409,3 +115409,65 @@ describe('"Target opponent reveals a card at random from their hand" and its man
     expect(s.seats[1]!.life).toBe(life - 3);
   });
 });
+
+describe('"Remove three quest counters from ~ and sacrifice it", "Remove a counter from this creature", "Pay eight {E}", "Sacrifice this Case" (D1938)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const QUEST = R('Test Quest', 'Enchantment', 'Remove three quest counters from Test Quest and sacrifice it: Draw two cards.');
+  const BRUTE = R('Test Brute', 'Creature — Beast', 'Remove a counter from this creature: Draw a card.', { power: '3', toughness: '3' });
+  const CASE = R('Test Case', 'Enchantment — Case', '{0}, Sacrifice this Case: Draw a card.');
+  const ANCIENT = R('Test Ancient', 'Artifact', 'Pay eight {E}: Draw a card.');
+  const ROWS = [QUEST, BRUTE, CASE, ANCIENT];
+  const deck = customDeck({ id: 'd1938', name: 'Costs 1938', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  const table = (board: readonly string[], counters: Record<string, Record<string, number>> = {}, energy = 0) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1938', 1: 'd1938' }, deckSpecs: { d1938: deck.deck }, battlefield: { 0: [...board] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    for (const [card, put] of Object.entries(counters)) {
+      const id = find(s, 0, 'battlefield', card);
+      s = { ...s, instances: { ...s.instances, [id]: { ...s.instances[id]!, counters: { ...put } } } };
+    }
+    if (energy > 0) s = { ...s, seats: s.seats.map((seat) => (seat.index === 0 ? { ...seat, counters: { ...seat.counters, energy } } : seat)) };
+    return s;
+  };
+  const activate = (s: GameState, card: string): GameState | null => {
+    try {
+      return drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', card), abilityIndex: 0 } as Action)));
+    } catch {
+      return null;
+    }
+  };
+  const drew = (before: GameState, after: GameState) => namesIn(after, 0, 'hand').length - namesIn(before, 0, 'hand').length;
+
+  it('reads all four whole', () => {
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Quest: refused with two counters; with three, the counters go, it is sacrificed, two cards drawn', () => {
+    expect(activate(table(['Test Quest'], { 'Test Quest': { quest: 2 } }), 'Test Quest')).toBeNull();
+    const s = table(['Test Quest'], { 'Test Quest': { quest: 3 } });
+    const t = activate(s, 'Test Quest')!;
+    expect(namesIn(t, 0, 'graveyard')).toEqual(['Test Quest']);
+    expect(drew(s, t)).toBe(2);
+  });
+
+  it('"a counter from this creature": any kind, the -1/-1 counter first; refused with none', () => {
+    expect(activate(table(['Test Brute']), 'Test Brute')).toBeNull();
+    const s = table(['Test Brute'], { 'Test Brute': { '+1/+1': 1, '-1/-1': 1 } });
+    const t = activate(s, 'Test Brute')!;
+    const brute = find(t, 0, 'battlefield', 'Test Brute');
+    expect(t.instances[brute]!.counters['-1/-1'] ?? 0).toBe(0);
+    expect(t.instances[brute]!.counters['+1/+1']).toBe(1);
+    expect(drew(s, t)).toBe(1);
+  });
+
+  it('"Sacrifice this Case" sacrifices the Case', () => {
+    const t = activate(table(['Test Case']), 'Test Case')!;
+    expect(namesIn(t, 0, 'graveyard')).toEqual(['Test Case']);
+  });
+
+  it('"Pay eight {E}": refused with seven; with eight, all eight are spent', () => {
+    expect(activate(table(['Test Ancient'], {}, 7), 'Test Ancient')).toBeNull();
+    const t = activate(table(['Test Ancient'], {}, 8), 'Test Ancient')!;
+    expect(t.seats[0]!.counters['energy'] ?? 0).toBe(0);
+  });
+});
