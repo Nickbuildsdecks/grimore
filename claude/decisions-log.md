@@ -86946,3 +86946,87 @@ Goblin Bangchuckers; Mijae Djinn; Planar Chaos; Psionic Entity; Psionic Sliver; 
 none lost.
 
 Coverage: 20,587 of 31,902 cards (+9 over D1949's 20,578), 45,077 of 59,874 lines (+11).
+
+## D1955 — "Look at the top X cards of your library, where X is …"
+
+D584's dig read "the top N cards" with a printed number, and D853 Thassa's Oracle's devotion. A count
+in words refused: "where X is the number of artifacts you control" (Machinate, Fomori Vault), "twice
+the number of lands you control" (Pillage the Bog), "the number of lands you control" (Seismic
+Sense), "the number of creatures you control" (Stirring Honormancer). The sentences are read as they
+would be with a printed number, and the number is then replaced by the count, taken as the question
+is asked (`lookCount`), off the source and its controller; "reveal the top X cards" the same way.
+Only the shapes whose every question looks at the whole of the top: those that ask twice over what
+the first question left (Diabolic Vision's, Telling Time's) count cards an unknown X cannot say, and
+are refused.
+
+**Tests.** 3 engine tests:
+- Both read whole.
+- With three lands, "the number of lands you control" looks at three cards, and "twice the number"
+  at six, taking exactly one.
+- The card taken goes to the hand and the rest to the bottom.
+
+**Faults injected by hand,** caught and restored: the count fixed at three (2 tests), the most
+taken left at the stand-in number (1 test).
+
+## D1956 — The pick and the rest in one sentence, after a reveal
+
+D584's dig and D973's battlefield form read the pick and "the rest" as two sentences, or with "you
+may reveal". One sentence for both refused: "Put a creature card from among them into your hand and
+the rest into your graveyard" (Tracker's Instincts), "Put a land card from among them onto the
+battlefield [tapped] and the rest into your graveyard" (Cavalier of Thorns, Hit It!), "Put up to two
+instant and/or sorcery cards …" (Pieces of the Puzzle), "Put any number of …". The same question
+(`library-top`), with the card revealed; without "up to" or "any number" one must be taken if one
+fits, and with one fitting card the engine takes it without asking.
+
+**Tests.** 4 engine tests (the library topped Bear, Forest, Opt, Bear, Opt):
+- All three read whole.
+- "A creature card … into your hand": exactly one is asked for; the Bear taken goes to the hand, the
+  others to the graveyard.
+- "A land card … onto the battlefield": the Forest, the only land, enters without a question; the
+  rest go to the graveyard.
+- "Up to two instant and/or sorcery cards": both Opts may be taken, or none.
+
+**Faults injected by hand,** caught and restored: a required pick made optional (2 tests), the
+battlefield read as the hand (1 test), any card fitting (refused, 4 tests).
+
+Compared before and after, D1955 and D1956 together, on the 681 cards that print "look at" or
+"reveal" "the top N cards of": 19 gained (Adéwalé, Breaker of Chains; Cavalier of Thorns; Fomori
+Vault; Hit It!; Inscribed Tablet; Machinate; Memory Deluge; Muzzio, Visionary Architect; Nessian Game
+Warden; Pieces of the Puzzle; Pillage the Bog; Seismic Sense; Shrine of Piercing Vision; Skyclave
+Plunder; Stirring Honormancer; Torsten, Founder of Benalia; Tracker's Instincts; Wilfred Mott;
+Worldly Counsel), none lost. Inscribed Tablet's "If you didn't put a card into your hand this way,
+draw a card" was already read (D1192) and now has its pick to ask about.
+
+## D1957 — An opponent chooses from your reveal: one card, or a pile
+
+D728 read Fact or Fiction (an opponent splits, you take a pile). Two printings with the roles changed
+refused:
+- **"Reveal the top three cards of your library. An opponent chooses one of them. Put that card into
+  your graveyard and the rest into your hand"** (Murmurs from Beyond): the opponent picks one revealed
+  card (`who: 'an-opponent'`, from `revealed`); it goes to the graveyard and the rest to the hand.
+  The bot, as that opponent, bins the card worth most.
+- **"Reveal the top five cards of your library and separate them into two piles. An opponent chooses
+  one of those piles. Put that pile into your hand and the other into your graveyard"** (Steam
+  Augury, and Intrude on the Mind with its Thopter after it): the caster makes the first pile and the
+  opponent names the pile for the caster's hand. The bot, as the caster, puts the card worth most
+  alone; as the opponent, it gives the pile worth less.
+The sentences are joined in `clausesOf` as Fact or Fiction's are. Not read: the face-down piles of
+Curator of Destinies and Riddles in the Dark, and Truth or Tale's "put a card from the chosen pile".
+
+**Tests.** 4 engine tests:
+- All three read whole.
+- Murmurs: the opponent is asked about exactly the three revealed; the one picked goes to the
+  graveyard and the other two to the hand.
+- Augury: the caster splits two from five, the opponent names the other pile for the hand; the two
+  are binned and the reveal ends.
+- With "You gain 1 life." after it, the reveal and the piles come first and the life after.
+
+**Faults injected by hand,** caught and restored: hand and graveyard swapped, the piles swapped (2
+tests), the caster choosing in place of the opponent.
+
+Compared before and after on the 312 cards that print "opponent chooses", "two piles" or "reveal the
+top": 2 gained from this decision (Murmurs from Beyond; Steam Augury), none lost. Intrude on the Mind
+stays unread for its Thopter's "put a +1/+1 counter on it for each card put into your graveyard this
+way".
+
+Coverage: 20,608 of 31,902 cards (+21 over D1954's 20,587), 45,098 of 59,874 lines (+21).
