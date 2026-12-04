@@ -114782,3 +114782,40 @@ describe('a mana ability tapped by the payment does the rest of what it says (D1
     expect(paid('Test Henge', 'Test Growth')).toBe(2);
   });
 });
+
+describe('"{T}: Add {B}. You get a poison counter.": a tap mana ability with a second effect (D1927)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const BOG = row('Test Bog', 'Artifact', '{T}: Add {B}. You get a poison counter.');
+  const STATUE = row('Test Statue', 'Artifact', '{T}: Add one mana of any color. Put an omen counter on Test Statue.');
+  const RITE = row('Test Rite', 'Sorcery', 'Draw a card.', { colors: ['B'], mana_cost: '{B}', cmc: 1 });
+  const ROWS = [BOG, STATUE, RITE];
+  const deck = customDeck({ id: 'd1927', name: 'Bog', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 48 }], data: ROWS as never[] });
+  const cast = (board: string[]): GameState => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd1927', 1: 'd1927' }, deckSpecs: { d1927: deck.deck }, hands: { 0: ['Test Rite'] },
+      battlefield: { 0: board, 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    return drain(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0 as SeatIndex, 'hand', 'Test Rite') } as Action), 30);
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [BOG, STATUE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('tapped by the payment, it does the rest: a poison counter; an omen counter on the Statue', () => {
+    expect(cast(['Test Bog']).seats[0]!.poison).toBe(1);
+    const s = cast(['Test Statue']);
+    expect(s.instances[find(s, 0 as SeatIndex, 'battlefield', 'Test Statue')]!.counters['omen']).toBe(1);
+  });
+
+  it('beside a Swamp, the payment taps the Swamp and gives no poison', () => {
+    const s = cast(['Test Bog', 'Swamp']);
+    expect(s.seats[0]!.poison).toBe(0);
+    expect(s.instances[find(s, 0 as SeatIndex, 'battlefield', 'Test Bog')]!.tapped).toBe(false);
+  });
+
+  it('"Target player draws a card" after the mana is not read: a mana ability does not target', () => {
+    expect(compileCard(row('Test Other', 'Artifact', '{T}: Add {G}. Target player draws a card.') as never)).not.toMatchObject({ ok: true, unread: [] });
+  });
+});

@@ -1715,13 +1715,17 @@ function compileSingle(row: CardDataRow): Compilation {
         Deranged Assistant) is the same again: `AbilityCost.mill`.
       */
       const paidFor = /^\{T\},\s*(?:Pay (?:\{E\})+|Remove an? [^:,]+ counter from [^:,]+|Mill (?:a|two|three) cards?):/i.test(line.trim());
-      const sacrificing = urza || instead || storage || paidFor || /^\{T\},\s*Sacrifice (?:an?|another) [^:,]+:/i.test(line.trim())
+      // And "{T}: Add …. <one more sentence>" (D1927): D1311's mana ability with a second effect, beside a
+      // bare {T}. Kept only when every ability that comes back makes mana and carries that effect.
+      const rider = !urza && !instead && /^\{T\}: Add (?:(?:\{[WUBRGC]\})+|one mana of any colou?r)\.\s+(?!Spend this mana|This mana|Activate only|If\b)[^.]+\.?$/i.test(line.trim());
+      const sacrificing = urza || instead || rider || storage || paidFor || /^\{T\},\s*Sacrifice (?:an?|another) [^:,]+:/i.test(line.trim())
         ? lineScriptFor(line, def.name) : null;
       const makesMana = sacrificing !== null && Object.keys(sacrificing).every((key) => key === 'abilities')
         && (sacrificing.abilities ?? []).length > 0
         && (sacrificing.abilities ?? []).every((ability) => (ability.produces ?? []).length > 0
           && (ability.cost.sacrifice !== undefined || (urza && ability.producesTimes !== undefined)
             || (instead && ability.producesFromBoard !== undefined)
+            || (rider && ability.effect !== undefined)
             || (storage && ability.cost.removeXCounters !== undefined && ability.producesPerX !== undefined)
             || (paidFor && (ability.cost.energy !== undefined || ability.cost.removeCounter !== undefined || ability.cost.mill !== undefined))));
       if (!makesMana) { unread.push({ line, why: 'no-reader' }); continue; }

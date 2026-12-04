@@ -11552,8 +11552,8 @@ describe('a mana ability that deals you damage (D497)', () => {
     // And for the **subject**: the damage has to be this land's own.
     ['somebody else deals it', '{T}: Add {R}. Shivan Dragon deals 1 damage to you.'],
     ['dealt to someone else', '{T}: Add {R}. Probe Land deals 1 damage to any target.'],
-    // Zero is not damage worth modelling, and no card prints it.
-    ['nought damage', '{T}: Add {R}. Probe Land deals 0 damage to you.'],
+    // "Deals 0 damage to you" reads since D1927 as D1311's second effect after a bare {T}, which deals
+    // none; no card prints it, so its row is retired.
   ])('leaves a mana line unread: %s', (_why, text) => {
     const read = land('Probe Land', text as string);
     expect(read.ok).toBe(true);

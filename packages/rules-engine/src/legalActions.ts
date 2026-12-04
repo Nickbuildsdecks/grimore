@@ -1974,6 +1974,8 @@ export function manaSources(
     let usable: {
       index: number; produces: readonly ManaType[]; life: number; energy: number; sacrifices: boolean;
       grantedBy?: GrantedTriggerRef; restricted?: true; taps: boolean;
+      /** The row does more than make mana (D1927): a poison counter, a life lost, a counter on it. */
+      rider?: true;
     }[] = [];
     for (const { ability, index: i, grantedBy } of abilities) {
       if (ability.produces === undefined || ability.produces.length === 0) continue;
@@ -2077,6 +2079,7 @@ export function manaSources(
         // index is a position in the grantor's table. See `ManaSourceEntry.grantedBy`.
         ...(grantedBy === undefined ? {} : { grantedBy }),
         ...(ability.spendOnly === undefined ? {} : { restricted: true as const }),
+        ...(ability.effect === undefined ? {} : { rider: true as const }),
       });
     }
     /*
@@ -2138,7 +2141,12 @@ export function manaSources(
     if (usable.length === 0) continue;
     const cost = usable[0]!.life;
     const eats = usable[0]!.sacrifices;
-    const bucket = eats ? spent : cost > 0 ? painful : free;
+    /*
+      And a source whose every row does something more (D1927) is tapped last, with the life costs: a
+      land that gives you a poison counter or costs a life is the source a player saves. A pain land
+      has its free {C} row, so it stays where it was.
+    */
+    const bucket = eats ? spent : cost > 0 || usable.every((u) => u.rider === true) ? painful : free;
     // A snow permanent's mana may pay `{S}` (D769).
     const snowy = characteristicsOf(state, inst).typeLine.supertypes.some((t) => t.toLowerCase() === 'snow')
       ? { snow: true as const } : {};

@@ -45567,7 +45567,13 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
   const emptied: ReadEffect | null = depleted === null || cost.removeCounter === undefined ? null : {
     effect: (c) => ((c.state.instances[c.source]?.counters[depleted[1]!.toLowerCase()] ?? 0) === 0 ? sacrificeSelf(c) : c.state),
   };
-  if (withMore !== null && restrictedTo === null && (cost.mana !== undefined || emptied !== null) && cost.loyalty === undefined) {
+  /*
+    And beside a bare {T} (D1927): "{T}: Add one mana of any color. Put an omen counter on Foreboding
+    Statue", "{T}: Add {B} or {G}. You get a poison counter". The reason for the mana cost above was
+    the auto-payer, which tapped without running the rest; since D1926 it runs it, so a tap ability
+    is as safe as a paid one.
+  */
+  if (withMore !== null && restrictedTo === null && (cost.mana !== undefined || emptied !== null || cost.tap === true) && cost.loyalty === undefined) {
     const more = emptied ?? composeEffects(clausesOf(withMore[3]!), name, 'battlefield');
     // `immediate` is the same clause done now, for a clause something comes after; this one is last.
     if (more !== null && Object.keys(more).every((key) => key === 'effect' || key === 'immediate') && more.effect !== undefined) {
