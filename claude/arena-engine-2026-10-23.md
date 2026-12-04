@@ -69096,3 +69096,31 @@ Reaping Willow; Reconnaissance Partition; Roil Cartographer; Soul Stair Expediti
 Generator; Sunspring Expedition; The Duke, Rebel Sentry; Zektar Shrine Expedition), none lost.
 
 Coverage: 20,531 of 31,902 cards (+25 over D1937's 20,506), 45,003 of 59,874 lines (+38).
+
+## D1939 — "Exile the top card of your library" and "Exert ~" as costs
+
+Two activation costs, each beside the mill cost (D1644) it is shaped like:
+- **"Exile the top card / two cards of your library"** (Royal Herbalist, Whirling Catapult, Thought
+  Lash): exiled from the top as the cost is paid (`AbilityCost.exileTopOfLibrary`). Not offered, and
+  refused, with fewer cards in the library.
+- **"{T}, Exert ~"** (Basri, Tomorrow's Champion; Steward of Solidarity; Hope Tender; Fervent
+  Paincaster): the source is exerted as the cost is paid (`AbilityCost.exertSelf`, D1830's
+  `exertCreature`), so it won't untap during its controller's next untap step and "whenever you
+  exert a creature" hears it.
+Neither is offered to the auto-payer as a mana source; the player presses them.
+Not read: Phyrexian Devourer's and Storm Elemental's "the exiled card", which the effect would have to
+see.
+
+**Tests.** 3 engine tests:
+- Both read whole.
+- The library's top card is in exile and the life is gained; with an empty library, refused.
+- The exerted creature is tapped and will not untap next turn; the life is gained.
+
+**Faults injected by hand,** caught and restored (one test each): the exile skipped, the exert
+skipped, an empty library allowed.
+
+Compared before and after on the 14 cards that print either cost: 6 gained (Basri, Tomorrow's
+Champion; Fervent Paincaster; Hope Tender; Royal Herbalist; Steward of Solidarity; Whirling
+Catapult), none lost.
+
+Coverage: 20,537 of 31,902 cards (+6 over D1938's 20,531), 45,012 of 59,874 lines (+9).
