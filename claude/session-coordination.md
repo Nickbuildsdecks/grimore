@@ -597,3 +597,8 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1947 (this session): "casts a spell from a graveyard". Files: rules-engine scripts.ts, scripts.test.ts, compile.test.ts.
 - D1948 (this session): Curse triggers on the enchanted player's actions; trigger conditions receive the actor (`EffectContext.actor`). Files: rules-engine automation.ts, scripts.ts, scripts.test.ts.
 - D1949 (this session): static scope `enchanted-player-creatures`. Files: rules-engine characteristics.ts, scriptTypes.ts, automation.ts, scripts.ts, scripts.test.ts.
+- D1950 (this session): `everyonesKind` takes "creatures enchanted player controls". Files: rules-engine scripts.ts, scripts.test.ts.
+- D1951 (this session): Curse triggers on combat damage to and lands entering for the enchanted player; a condition's first ask is told the player hit. Files: rules-engine automation.ts, scripts.ts, scripts.test.ts.
+- D1952 (this session): damage destination "itself". Files: rules-engine scripts.ts, scripts.test.ts.
+- D1953 (this session): "remove ~ from combat [and tap it]". Files: rules-engine scripts.ts, scripts.test.ts.
+- D1954 (this session): a coin flip that decides "counter that spell" on a cast trigger. Files: rules-engine scripts.ts, scripts.test.ts.

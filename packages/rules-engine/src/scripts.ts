@@ -18792,6 +18792,26 @@ function selfEffect(
     };
   }
   /*
+    And out of combat on its own, or tapped as well (D1953): "If you lose the flip, remove Mijae Djinn
+    from combat and tap it", "tap enchanted creature and remove it from combat" (Stunning Strike),
+    "remove enchanted creature from combat" (Observed Stasis). The source, the creature the trigger
+    is about, or the creature the Aura enchants.
+  */
+  const outOfCombat = new RegExp(`^(?:remove (${self}|this creature|it|that creature|enchanted creature) from combat( and tap it)?|tap (${self}|this creature|it|that creature|enchanted creature) and remove it from combat)$`, 'i').exec(text);
+  if (outOfCombat !== null) {
+    const who = (outOfCombat[1] ?? outOfCombat[3]!).toLowerCase();
+    const tapToo = outOfCombat[2] !== undefined || outOfCombat[3] !== undefined;
+    return {
+      effect: (c) => {
+        const id = who === 'enchanted creature' ? c.state.instances[c.source]?.attachedTo ?? ''
+          : who === 'it' || who === 'that creature' ? itMeans(undefined, c) : c.source;
+        if (c.state.instances[id]?.zone !== 'battlefield') return c.state;
+        const out = removeFromCombat(c.state, id);
+        return tapToo ? tap(out, id) : out;
+      },
+    };
+  }
+  /*
     "Remove a +1/+1 counter from it at end of combat" (D1320): Clockwork Beetle, Condor, Dragon,
     Steed. After "whenever ~ attacks or blocks", "it" is the Clockwork; the engine-known delayed
     ability takes one off at this combat's end, from the object as it is now (CR 400.7).
@@ -27542,6 +27562,22 @@ function eventRelativeEffect(
   }
   // "Counter that spell" / "counter it" on a cast trigger (D893, Vexing Bauble, Boromir): the spell the
   // trigger answers, if it is still on the stack.
+  /*
+    And on a lost flip (D1954): "that player flips a coin. If the player loses the flip, counter that
+    spell" (Planar Chaos, Mirrored Depths), and "flip a coin. If you lose the flip, counter it". The
+    caster flips in the first form, the trigger's controller in the second.
+  */
+  const flipCounter = /^(that player flips|flip) a coin\.\s+if (?:the player|that player|they|you) loses? the flip, counter (?:it|that spell)$/i.exec(text);
+  if (events.length > 0 && events.every((one) => one.kind === 'spell-cast') && flipCounter !== null) {
+    const theirs = /^that player/i.test(flipCounter[1]!);
+    return {
+      effect: (c) => {
+        const flip = flipCoin(c.state, theirs ? c.actor ?? c.controller : c.controller);
+        const id = c.answering;
+        return flip.won || id === undefined || flip.state.stackObjects[id]?.kind !== 'spell' ? flip.state : counterSpell(flip.state, id);
+      },
+    };
+  }
   if (events.length > 0 && events.every((one) => one.kind === 'spell-cast') && /^counter (?:it|that spell)$/i.test(text)) {
     return {
       effect: (c) => {
@@ -28899,6 +28935,47 @@ function triggerFromLineAsPrinted(line: string, name: string): Partial<CardScrip
         ...trigger,
         description: `whenever enchanted player ${cursedAct[1]!}, ${cursedAct[2]!}`,
         condition: (c) => (c.actor ?? c.controller) === enchantedSeatOf(c.state, c.source) && (own === undefined || own(c)),
+      }],
+    };
+  }
+  /*
+    Combat damage to the enchanted player (D1951): "Whenever a creature deals combat damage to
+    enchanted player, put a +1/+1 counter on that creature" (Curse of Stalked Prey). The trigger "…
+    to a player", when the player hit is the enchanted one.
+  */
+  const hitCursed = /^Whenever a creature deals combat damage to enchanted player, (.+)$/i.exec(cursed);
+  if (hitCursed !== null) {
+    const read = triggerFromLine(`Whenever a creature deals combat damage to a player, ${hitCursed[1]!}`, name);
+    const trigger = read?.triggers?.length === 1 && Object.keys(read).length === 1 ? read.triggers[0]! : null;
+    if (trigger === null) return null;
+    const own = trigger.condition;
+    return {
+      triggers: [{
+        ...trigger,
+        description: `whenever a creature deals combat damage to enchanted player, ${hitCursed[1]!}`,
+        condition: (c) => c.attacked !== undefined && c.attacked.defender === enchantedSeatOf(c.state, c.source) && (own === undefined || own(c)),
+      }],
+    };
+  }
+  /*
+    A permanent of the enchanted player's entering (D1951): "Whenever a land enchanted player controls
+    enters, you create a 2/2 black Zombie creature token with decayed" (Curse of the Restless Dead),
+    and "… enters under enchanted player's control". The trigger "Whenever a land enters", when the
+    land is that player's. Only when the sentence says nothing of "that player", which the enters
+    trigger has no reading for.
+  */
+  const entersCursed = /^Whenever (an? (?:[a-z]+ )*?(?:land|creature|artifact|enchantment|permanent)) (?:enchanted player controls enters|enters under enchanted player's control), (.+)$/i.exec(cursed);
+  if (entersCursed !== null && !/\b(?:that player|they|their|them)\b/i.test(entersCursed[2]!)) {
+    const read = triggerFromLine(`Whenever ${entersCursed[1]!} enters, ${entersCursed[2]!}`, name);
+    const trigger = read?.triggers?.length === 1 && Object.keys(read).length === 1 ? read.triggers[0]! : null;
+    if (trigger === null) return null;
+    const own = trigger.condition;
+    return {
+      triggers: [{
+        ...trigger,
+        description: `whenever ${entersCursed[1]!} enchanted player controls enters, ${entersCursed[2]!}`,
+        condition: (c) => c.subject !== undefined && c.state.instances[c.subject]?.zoneSeat === enchantedSeatOf(c.state, c.source)
+          && (own === undefined || own(c)),
       }],
     };
   }
@@ -31777,7 +31854,19 @@ function damageDestination(where: string): {
 } | null {
   const text = where.trim().replace(/\.\s*$/, '');
 
-  // The two destinations nobody chooses.
+  // The destinations nobody chooses.
+  /*
+    "Itself" (D1952): the source dealing the damage, Stuffy Doll's "~ deals 1 damage to itself" and
+    the "… and 3 damage to itself" of Psionic Entity and Reckless Embermage. `c.source` is the dealer
+    here, as `damageEffect` hands it ("it" included).
+  */
+  if (/^itself$/i.test(text)) {
+    return {
+      apply: (c, n) => (n <= 0 || c.state.instances[c.source]?.zone !== 'battlefield'
+        ? c.state
+        : dealDamage(c.state, { kind: 'card', id: c.source }, n, { controller: c.controller, source: c.source })),
+    };
+  }
   if (/^you$/i.test(text)) {
     // No `controller` in the options, matching City of Brass: damage to your own face is not damage
     // "dealt by" a source you are trying to credit, and the hand-written card is the ground truth.
@@ -47908,6 +47997,8 @@ function everyonesKind(who: string): {
   if (lower === 'creatures') return { scope: 'all-creatures', filter: {}, creatures: true };
   if (lower === 'creatures you control') return { scope: 'controller-creatures', filter: {}, creatures: true };
   if (lower === 'creatures your opponents control') return { scope: 'opponent-creatures', filter: {}, creatures: true };
+  // A Curse's player's (D1950): Curse of the Nightly Hunt's "attack each combat if able".
+  if (lower === 'creatures enchanted player controls') return { scope: 'enchanted-player-creatures', filter: {}, creatures: true };
   if (lower === 'lands') return { scope: 'all-lands', filter: {}, creatures: false };
   if (lower === 'artifacts') return { scope: 'all-artifacts', filter: {}, creatures: false };
   if (lower === 'nonbasic lands') return { scope: 'nonbasic-lands', filter: {}, creatures: false };

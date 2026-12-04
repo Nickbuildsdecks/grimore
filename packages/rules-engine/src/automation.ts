@@ -2801,6 +2801,11 @@ function fireTrigger(
     ...((event.kind === 'attacks' || event.kind === 'attacks-unblocked' || event.kind === 'blocked-creature'
       || event.kind === 'becomes-blocked') && event.attacked !== undefined
       ? { attacked: event.attacked } : {}),
+    // And the player a creature's damage hit (D1951), as the stack object carries it: "deals combat
+    // damage to enchanted player" is a condition on who was hit.
+    ...((event.kind === 'deals-damage' || event.kind === 'combat-damage' || event.kind === 'combat-damage-dealt')
+      && (event as { defender?: SeatIndex }).defender !== undefined
+      ? { attacked: { defender: (event as { defender: SeatIndex }).defender } } : {}),
     // And the other creature of a block (D1660), which the second ask reads off the stack object:
     // "becomes blocked by a white creature" is a condition on it.
     // And the creature damaged (D1881): "deals damage to a Dinosaur" is a condition on it.
