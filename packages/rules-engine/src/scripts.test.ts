@@ -119068,3 +119068,194 @@ describe('"Whenever equipped creature dies, if it was a Human, …" (D2025)', ()
     expect(read.ok && read.unread.length).toBe(1);
   });
 });
+
+describe('"A and B, where X is its power": two halves with one measured amount (D2026)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const FAE = R('Test Fae', 'Creature — Faerie', 'When Test Fae dies, each opponent loses X life and you gain X life, where X is its power.', { power: '3', toughness: '1' });
+  const OMEN = R('Test Omen', 'Enchantment — Aura', 'Enchant creature\nWhen enchanted creature dies, you gain X life and draw X cards, where X is its toughness.');
+  const IMP = R('Test Imp', 'Creature — Imp', 'When Test Imp dies, you draw X cards and lose X life, where X is its power.', { power: '2', toughness: '1' });
+  const ROWS = [FAE, OMEN, IMP];
+  const deck = customDeck({ id: 'd2026', name: 'Halves', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Grizzly Bears', count: 6 }, { name: 'Swamp', count: 45 }], data: ROWS as never[] });
+  const table = (board: Record<number, string[]>, hand: string[] = []): GameState => advanceTo(arena({
+    decks: { 0: 'd2026', 1: 'd2026' }, deckSpecs: { d2026: deck.deck }, battlefield: board, hands: { 0: hand }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const dies = (s: GameState, id: string): GameState => drain(apply(destroy(s, id), { type: 'auto:pass', by: s.priority ?? 0 } as Action), 30);
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the 3/1 dies: the opponent loses 3 and its controller gains 3', () => {
+    const s = table({ 0: ['Test Fae'] });
+    const t = dies(s, find(s, 0, 'battlefield', 'Test Fae'));
+    expect([life(t, 0), life(t, 1)]).toEqual([life(s, 0) + 3, life(s, 1) - 3]);
+  });
+
+  it('"you draw X cards and lose X life": the second half borrows the "you"; the 2/1 dies, 2 cards and 2 life', () => {
+    const s = table({ 0: ['Test Imp'] });
+    const hand = namesIn(s, 0, 'hand').length;
+    const t = dies(s, find(s, 0, 'battlefield', 'Test Imp'));
+    expect(namesIn(t, 0, 'hand')).toHaveLength(hand + 2);
+    expect(life(t, 0)).toBe(life(s, 0) - 2);
+  });
+
+  it('the enchanted 2/2 dies: 2 life and 2 cards', () => {
+    let s = table({ 0: ['Grizzly Bears'] }, ['Test Omen']);
+    const bears = find(s, 0, 'battlefield', 'Grizzly Bears');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Omen'), targets: [{ kind: 'card', id: bears }] } as Action)));
+    const hand = namesIn(s, 0, 'hand').length;
+    const t = dies(s, bears);
+    expect(life(t, 0)).toBe(life(s, 0) + 2);
+    expect(namesIn(t, 0, 'hand')).toHaveLength(hand + 2);
+  });
+});
+
+describe('"Whenever enchanted creature blocks", and "Tap an untapped Swamp you control" (D2027)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const FAVOR = R('Test Favor', 'Enchantment — Aura', 'Enchant creature\nWhenever enchanted creature blocks, you gain 3 life.');
+  const PIT = R('Test Pit', 'Enchantment', 'Tap an untapped Swamp you control: Test Pit deals 1 damage to any target.', { colors: ['B'] });
+  const ROWS = [FAVOR, PIT];
+  const deck = customDeck({ id: 'd2027', name: 'Favor', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Grizzly Bears', count: 10 }, { name: 'Swamp', count: 24 }, { name: 'Forest', count: 20 }], data: ROWS as never[] });
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the enchanted Bear blocks: its controller gains 3', () => {
+    let s = arena({
+      decks: { 0: 'd2027', 1: 'd2027' }, deckSpecs: { d2027: deck.deck },
+      battlefield: { 0: ['Grizzly Bears'], 1: ['Grizzly Bears'] }, hands: { 1: ['Test Favor'] }, turn: 2, firstSeat: 0,
+    });
+    const host = find(s, 1, 'battlefield', 'Grizzly Bears');
+    // Onto the battlefield already attached, as an Aura that resolved would be.
+    const favor = find(s, 1, 'hand', 'Test Favor');
+    s = {
+      ...s,
+      zones: { ...s.zones, ['1:hand']: ids(s, 1, 'hand').filter((id) => id !== favor), ['1:battlefield']: [...ids(s, 1, 'battlefield'), favor] },
+      instances: { ...s.instances, [favor]: { ...s.instances[favor]!, zone: 'battlefield', zoneSeat: 1, attachedTo: host } },
+    };
+    s = advanceTo(s, 'declare-attackers');
+    const attacker = find(s, 0, 'battlefield', 'Grizzly Bears');
+    const theirs = life(s, 1);
+    s = passBoth(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker, defender: 1 }] }));
+    s = apply(s, { type: 'auto:block', by: 1, blocks: [{ blocker: host, attacker }] });
+    for (let i = 0; i < 8 && s.step !== 'postcombat-main'; i++) s = passBoth(s);
+    expect(life(s, 1)).toBe(theirs + 3);
+  });
+
+  it('the Swamp pays, and a Forest does not', () => {
+    const table = (land: string) => advanceTo(arena({
+      decks: { 0: 'd2027', 1: 'd2027' }, deckSpecs: { d2027: deck.deck }, battlefield: { 0: ['Test Pit', land] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const offered = (s: GameState) => legalActions(s, 0).plays.some((p) => p.kind === 'activate' && p.card === find(s, 0, 'battlefield', 'Test Pit'));
+    expect(offered(table('Forest'))).toBe(false);
+    let s = table('Swamp');
+    expect(offered(s)).toBe(true);
+    const theirs = life(s, 1);
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Pit'), abilityIndex: 0, targets: [{ kind: 'player', seat: 1 }] } as Action)));
+    expect(life(s, 1)).toBe(theirs - 1);
+    expect(s.instances[find(s, 0, 'battlefield', 'Swamp')]!.tapped).toBe(true);
+  });
+});
+
+describe('"double the number of +1/+1 counters on it" on a permanent\'s trigger (D2028)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const MOUSER = R('Test Mouser', 'Creature — Cat', 'Whenever Test Mouser attacks, double the number of +1/+1 counters on it.', { power: '1', toughness: '1' });
+  const HARNESS = R('Test Harness', 'Artifact — Equipment', 'Whenever equipped creature attacks, double the number of +1/+1 counters on it.\nEquip {0}');
+  const VISION = R('Test Vision', 'Sorcery', 'Put a +1/+1 counter on target creature, then double the number of +1/+1 counters on it.');
+  const ROWS = [MOUSER, HARNESS, VISION];
+  const deck = customDeck({ id: 'd2028', name: 'Double', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Grizzly Bears', count: 6 }, { name: 'Forest', count: 45 }], data: ROWS as never[] });
+  const withCounters = (s: GameState, id: string, n: number): GameState => ({ ...s, instances: { ...s.instances, [id]: { ...s.instances[id]!, counters: { ...s.instances[id]!.counters, '+1/+1': n } } } });
+  const plus = (s: GameState, id: string): number => s.instances[id]!.counters['+1/+1'] ?? 0;
+  const attackWith = (s: GameState, id: string): GameState => {
+    let t = advanceTo(s, 'declare-attackers');
+    t = apply(t, { type: 'auto:attack', by: 0, attackers: [{ attacker: id, defender: 1 }] } as Action);
+    for (let i = 0; i < 4 && t.stackOrder.length > 0; i++) t = passBoth(t);
+    return t;
+  };
+
+  it('all three read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the creature attacks with two counters: four', () => {
+    let s = arena({ decks: { 0: 'd2028', 1: 'd2028' }, deckSpecs: { d2028: deck.deck }, battlefield: { 0: ['Test Mouser'] }, turn: 3, firstSeat: 0 });
+    const mouser = find(s, 0, 'battlefield', 'Test Mouser');
+    s = attackWith(withCounters(s, mouser, 2), mouser);
+    expect(plus(s, mouser)).toBe(4);
+  });
+
+  it('the equipped Bear attacks with one counter: two, on the Bear', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd2028', 1: 'd2028' }, deckSpecs: { d2028: deck.deck }, battlefield: { 0: ['Test Harness', 'Grizzly Bears'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const bears = find(s, 0, 'battlefield', 'Grizzly Bears');
+    const harness = find(s, 0, 'battlefield', 'Test Harness');
+    const equip = legalActions(s, 0).plays.find((p) => p.kind === 'activate' && p.card === harness)!;
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: harness, abilityIndex: equip.abilityIndex ?? 0, targets: [{ kind: 'card', id: bears }] } as Action)));
+    s = attackWith(withCounters(s, bears, 1), bears);
+    expect(plus(s, bears)).toBe(2);
+  });
+
+  it('on a spell "it" is still the target: one counter, then doubled to four from a Bear with one', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd2028', 1: 'd2028' }, deckSpecs: { d2028: deck.deck }, battlefield: { 0: ['Grizzly Bears'] }, hands: { 0: ['Test Vision'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const bears = find(s, 0, 'battlefield', 'Grizzly Bears');
+    s = withCounters(s, bears, 1);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Vision'), targets: [{ kind: 'card', id: bears }] } as Action)));
+    expect(plus(s, bears)).toBe(4);
+  });
+});
+
+describe('"Whenever another creature you control enters while this creature has a -1/-1 counter on it" (D2029)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const BATTLER = R('Test Battler', 'Creature — Goblin', 'Whenever another creature you control enters while this creature has a -1/-1 counter on it, remove a -1/-1 counter from this creature.', { power: '4', toughness: '4' });
+  const REEJEREY = R('Test Reejerey', 'Creature — Merfolk', 'Whenever this creature becomes tapped while it has a -1/-1 counter on it, remove a -1/-1 counter from it.', { power: '4', toughness: '4' });
+  const ROWS = [BATTLER, REEJEREY];
+  const deck = customDeck({ id: 'd2029', name: 'Shrug', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Grizzly Bears', count: 10 }, { name: 'Forest', count: 44 }], data: ROWS as never[] });
+  const minus = (s: GameState, id: string): number => s.instances[id]!.counters['-1/-1'] ?? 0;
+  const table = (counters: number): { s: GameState; battler: string } => {
+    const s = advanceTo(arena({ decks: { 0: 'd2029', 1: 'd2029' }, deckSpecs: { d2029: deck.deck }, battlefield: { 0: ['Test Battler', 'Forest', 'Forest'] }, hands: { 0: ['Grizzly Bears'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const battler = find(s, 0, 'battlefield', 'Test Battler');
+    return { s: counters === 0 ? s : { ...s, instances: { ...s.instances, [battler]: { ...s.instances[battler]!, counters: { '-1/-1': counters } } } }, battler };
+  };
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('with two -1/-1 counters, a Bear entering takes one off; with none, nothing is asked or removed', () => {
+    const cast = (s: GameState) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Grizzly Bears') } as Action)));
+    const two = table(2);
+    expect(minus(cast(two.s), two.battler)).toBe(1);
+    const none = table(0);
+    const after = cast(none.s);
+    expect(minus(after, none.battler)).toBe(0);
+    expect(after.log.some((entry) => /remove a -1\/-1 counter/i.test(JSON.stringify(entry)))).toBe(false);
+  });
+});
+
+describe('"When a player casts a spell, sacrifice ~ and counter that spell" (D2030)', () => {
+  const PAUSE = { name: 'Test Pause', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal',
+    oracle_text: 'When a player casts a spell, sacrifice Test Pause and counter that spell.' };
+  const deck = customDeck({ id: 'd2030', name: 'Pause', entries: [{ name: 'Test Pause', count: 4 }, { name: 'Grizzly Bears', count: 10 }, { name: 'Forest', count: 46 }], data: [PAUSE] as never[] });
+  const table = (): GameState => advanceTo(arena({
+    decks: { 0: 'd2030', 1: 'd2030' }, deckSpecs: { d2030: deck.deck },
+    battlefield: { 0: ['Test Pause', 'Forest', 'Forest', 'Forest', 'Forest'] }, hands: { 0: ['Grizzly Bears', 'Grizzly Bears'] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const castBears = (s: GameState): GameState => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Grizzly Bears') } as Action)));
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(PAUSE as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the first spell is countered and the enchantment is sacrificed; the second resolves', () => {
+    let s = castBears(table());
+    expect(namesIn(s, 0, 'graveyard').sort()).toEqual(['Grizzly Bears', 'Test Pause']);
+    expect(namesIn(s, 0, 'battlefield')).not.toContain('Grizzly Bears');
+    s = castBears(s);
+    expect(namesIn(s, 0, 'battlefield')).toContain('Grizzly Bears');
+  });
+});

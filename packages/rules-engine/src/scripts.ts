@@ -23023,6 +23023,11 @@ const TRIGGER_SHAPES: readonly ({
     prologue: () => /^Whenever (?:equipped|enchanted) creature blocks or becomes blocked(?: by a creature)?, (.+)$/i,
     on: [{ kind: 'blocks', who: 'attached' }, { kind: 'becomes-blocked', who: 'attached' }],
   },
+  // And "blocks" alone (D2027): Favor of the Woods, Gift of the Woods, Ferocity.
+  {
+    prologue: () => /^Whenever (?:equipped|enchanted) creature blocks, (.+)$/i,
+    on: [{ kind: 'blocks', who: 'attached' }],
+  },
   {
     prologue: () => /^Whenever (?:equipped|enchanted) creature deals combat damage to a player, (.+)$/i,
     on: [{ kind: 'combat-damage', who: 'attached' }],
@@ -27924,11 +27929,18 @@ function eventRelativeEffect(
       },
     };
   }
-  if (events.length > 0 && events.every((one) => one.kind === 'spell-cast') && /^counter (?:it|that spell)$/i.test(text)) {
+  /*
+    And "sacrifice ~ and counter that spell" (D2030): Hesitation, Lunar Force. The permanent goes
+    first, then the spell, both as the trigger resolves; with the permanent already gone, the spell
+    is still countered (the sacrifice is not a cost here).
+  */
+  const sacrificedFirst = new RegExp(`^sacrifice (?:${self}|this (?:enchantment|artifact|creature|permanent)) and counter that spell$`, 'i').test(text);
+  if (events.length > 0 && events.every((one) => one.kind === 'spell-cast') && (sacrificedFirst || /^counter (?:it|that spell)$/i.test(text))) {
     return {
       effect: (c) => {
+        const state = sacrificedFirst && c.state.instances[c.source]?.zone === 'battlefield' ? sacrifice(c.state, [c.source]) : c.state;
         const id = c.answering;
-        return id === undefined || c.state.stackObjects[id]?.kind !== 'spell' ? c.state : counterSpell(c.state, id);
+        return id === undefined || state.stackObjects[id]?.kind !== 'spell' ? state : counterSpell(state, id);
       },
     };
   }
@@ -36731,7 +36743,15 @@ function readEffectCore(
     (CR 122.7), so it goes through `addCounters` and anything that changes how many are put.
   */
   // And "on enchanted creature" (D1817, Hydra's Growth): the creature the Aura is on as it resolves.
-  const doubledCounters = new RegExp(`^double the number of \\+1/\\+1 counters on (each creature you control|target creature(?: you control)?|enchanted creature|this creature|${selfRef(name)})$`, 'i').exec(clause.trim());
+  /*
+    And "on it" (D2028) on a permanent's trigger: "Whenever this creature attacks, double the number
+    of +1/+1 counters on it" (Big Mother Mouser), "Whenever equipped / enchanted creature attacks, …"
+    (Fractal Harness, Seismic Tutelage), "Whenever a renowned creature you control deals combat
+    damage to a player, …" (Aragorn, Hornburg Hero). "It" is the creature the event is about; with
+    none, the permanent the ability is on. Not on a spell, where "it" is an earlier clause's target
+    (Visions of Dominance), which the referent borrow reads.
+  */
+  const doubledCounters = new RegExp(`^double the number of \\+1/\\+1 counters on (each creature you control|target creature(?: you control)?|enchanted creature|this creature|it|${selfRef(name)})$`, 'i').exec(clause.trim());
   if (doubledCounters !== null) {
     const which = doubledCounters[1]!.toLowerCase();
     const more = (state: GameState, id: string): GameState => {
@@ -36743,6 +36763,10 @@ function readEffectCore(
     }
     if (which === 'enchanted creature') {
       return { effect: (c) => { const host = c.state.instances[c.source]?.attachedTo; return host === undefined || host === null ? c.state : more(c.state, host); } };
+    }
+    if (which === 'it') {
+      if (where !== 'battlefield') return null;
+      return { effect: (c) => more(c.state, c.subject ?? c.source) };
     }
     if (which.startsWith('target ')) {
       const spec = targetSpecFrom(which, true);
@@ -37561,6 +37585,25 @@ function readEffectCore(
           effect: (c) => (n(c) <= 0 ? c.state : cardTargets(c).reduce((state, id) => addCounters(state, id, kind, n(c)), c.state)),
         };
       }
+    }
+    /*
+      Two marked clauses joined by "and" (D2026): "each opponent loses X life and you gain X life,
+      where X is its power" (Faerie Bladecrafter), "you gain X life and draw X cards, where X is its
+      toughness". Each half is read on its own and run in the printed order, both with the one
+      amount, which was taken once. A second half with no subject borrows the first half's "you".
+      Neither half may ask a question or aim: those belong to the trigger, which this is not.
+    */
+    for (const at of [...text.matchAll(/ and /g)].map((m) => m.index!)) {
+      const left = text.slice(0, at);
+      const right = text.slice(at + 5);
+      if (!/\u000e/.test(left) || !/\u000e/.test(right)) continue;
+      const first = readEffectCore(left, name, where);
+      const second = readEffectCore(right, name, where)
+        ?? (/^you /i.test(left) && !/^you /i.test(right) ? readEffectCore(`you ${right}`, name, where) : null);
+      if (first === null || second === null) continue;
+      if ([first, second].some((half) => (half.decisions ?? []).length > 0 || half.targets !== undefined
+        || half.beforeDecisions !== undefined)) return null;
+      return { effect: (c) => second.effect({ ...c, state: first.effect(c) }) };
     }
     return null;
   }
@@ -52500,8 +52543,19 @@ function interveningIfFromLine(line: string, name: string): Partial<CardScript> 
     Ravening Warg, Wargling, Nighthowl Pursuer, Ruby): the same reading, with the same difference,
     for a single attacker. Not "while saddled", which `whileSaddled` reads as the state it is.
   */
+  /*
+    And "… while this creature has a -1/-1 counter on it, remove a -1/-1 counter from this creature"
+    (D2029: Bristlebane Battler, Reluctant Dounguard, Moonshadow, and Encumbered Reejerey's "becomes
+    tapped while it has …"). The same reading: the counter is asked as it triggers and again as it
+    resolves, and with none left by then the removal had nothing to remove either way. "It" in the
+    condition is the permanent itself only when the trigger is about it.
+  */
+  const selfTrigger = new RegExp(`^Whenever (?:${selfRef(name)}|this creature) `, 'i');
   const text = plain(withoutAbilityWord(line)).trim().replace(/^(Whenever you attack) while /i, '$1, if ')
-    .replace(new RegExp(`^(Whenever (?:${selfRef(name)}|this creature) attacks) while (?!saddled\\b)`, 'i'), '$1, if ');
+    .replace(new RegExp(`^(Whenever (?:${selfRef(name)}|this creature) attacks) while (?!saddled\\b)`, 'i'), '$1, if ')
+    .replace(new RegExp(`^((?:When|Whenever) [^,]+?) while (this creature|${selfRef(name)}|it) has ([^,]+? counters? on it), `, 'i'),
+      (whole, head: string, who: string, what: string) => (/^it$/i.test(who) && !selfTrigger.test(head)
+        ? whole : `${head}, if ${/^it$/i.test(who) ? 'this creature' : who} has ${what}, `));
   /*
     A name with a comma in it (D1145): "Whenever the Ring tempts you, if you chose a creature other
     than Gandalf, Friend of the Shire as your Ring-bearer, draw a card", and "When Tymna, the Weaver

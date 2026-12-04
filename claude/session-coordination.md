@@ -674,3 +674,8 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D2023 (this session): "Sacrifice another permanent / enchantment / nonland permanent" falls through to the described reader; "the sacrificed enchantment's …". Files: rules-engine scripts.ts, scripts.test.ts.
 - D2024 (this session): `LastKnown.controller`; a death's actor is the controller as it died (was the graveyard's seat); "When enchanted creature dies, its controller …"; `rulesLines` drops the space before reminder text. Files: rules-engine turnTypes.ts, cardActions.ts, automation.ts, fromCardData.ts, scripts.ts, scripts.test.ts.
 - D2025 (this session): "dies, if it was a <creature type>" as the death's `ofSubtypes`. Files: rules-engine scripts.ts, scripts.test.ts.
+- D2026 (this session): two marked "that many" halves joined by "and" (`readEffectCore`), so "A and B, where X is its power" reads. Files: rules-engine scripts.ts, scripts.test.ts.
+- D2027 (this session): "Whenever enchanted/equipped creature blocks" row; basic land types in `tapOthersCost`. Files: rules-engine scripts.ts, fromCardData.ts, scripts.test.ts.
+- D2028 (this session): "double the number of +1/+1 counters on it" on a permanent's trigger (`subject`, else source). Files: rules-engine scripts.ts, scripts.test.ts.
+- D2029 (this session): "… while this creature has a … counter on it, …" read as an intervening "if". Files: rules-engine scripts.ts, scripts.test.ts.
+- D2030 (this session): "sacrifice ~ and counter that spell" on a cast trigger; checkpoint claude/checkpoint-2026-12-04-d2030.md. Files: rules-engine scripts.ts, scripts.test.ts.

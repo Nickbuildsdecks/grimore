@@ -534,6 +534,9 @@ export function tapOthersCost(component: string): NonNullable<AbilityDef['cost']
   // A noncreature subtype a permanent can carry: Gate, Desert, Equipment, Vehicle, Food.
   const noncreature = singulars.find((s) => ['Gate', 'Desert', 'Equipment', 'Vehicle', 'Food', 'Treasure', 'Clue'].includes(s));
   if (noncreature !== undefined) return { count, kind: 'permanent', subtype: noncreature, ...other };
+  // A basic land type (D2027): Hecatomb's "Tap an untapped Swamp you control".
+  const basicType = singulars.find((s) => ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest'].includes(s));
+  if (basicType !== undefined) return { count, kind: 'land', subtype: basicType, ...other };
   return null;
 }
 
