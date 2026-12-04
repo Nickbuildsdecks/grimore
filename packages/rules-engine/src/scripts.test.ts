@@ -8249,6 +8249,11 @@ describe('deck coverage', () => {
       // read whole); driven by "an artifact's ability costs its activator 1; a Mountain's mana ability
       // nothing" and "a loyalty ability gains 1 beside its own 2". No pool deck plays one.
       'trigger ability-activated',
+      // D1934: "Whenever you become the target of a spell or ability an opponent controls", "Whenever
+      // you or a permanent you control becomes the target of …" (Leovold, Emissary of Trest and
+      // others); driven by "an opponent's spell at you gains the life; your own does not". No pool
+      // deck plays one.
+      'trigger player-targeted',
     ]);
 
     const declared = [
@@ -115189,5 +115194,60 @@ describe('"Whenever ~ and at least one other creature attack", "Whenever equippe
   it('the Lens: its creature with another draws one; alone, or without its creature, none', () => {
     expect(attack(['Test Lens', 'Test Bear', 'Test Bear'], ['Test Bear', 'Test Bear'], 'Test Bear')).toBe(1);
     expect(attack(['Test Lens', 'Test Bear', 'Test Bear'], ['Test Bear'], 'Test Bear')).toBe(0);
+  });
+});
+
+describe('"Whenever you become the target of a spell or ability an opponent controls" (D1934)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const LEOVOLD = R('Test Leovold', 'Enchantment', 'Whenever you or a permanent you control becomes the target of a spell or ability an opponent controls, you gain 2 life.');
+  const MAGE = R('Test Mage', 'Enchantment', 'Whenever you become the target of a spell, you gain 5 life.');
+  const BOLT = R('Test Bolt', 'Instant', 'Test Bolt deals 3 damage to any target.', { colors: ['R'] });
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '4' });
+  const PINGER = R('Test Pinger', 'Artifact', '{T}: Test Pinger deals 1 damage to any target.');
+  const ROWS = [LEOVOLD, MAGE, BOLT, BEAR, PINGER];
+  const deck = customDeck({ id: 'd1934', name: 'Targeted', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  /** `caster` casts a Bolt at `target` with seat 0 holding `watcher` and a Bear; seat 0's life change. */
+  const bolt = (watcher: string, caster: 0 | 1, target: 'player0' | 'bear') => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1934', 1: 'd1934' }, deckSpecs: { d1934: deck.deck },
+      hands: { [caster]: ['Test Bolt'] }, battlefield: { 0: [watcher, 'Test Bear'] }, turn: 3, firstSeat: caster,
+    }), 'precombat-main');
+    const life = s.seats[0]!.life;
+    const aim = target === 'player0' ? { kind: 'player', seat: 0 } : { kind: 'card', id: find(s, 0, 'battlefield', 'Test Bear') };
+    s = apply(s, { type: 'auto:cast', by: caster, card: find(s, caster, 'hand', 'Test Bolt'), targets: [aim] } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    return s.seats[0]!.life - life;
+  };
+
+  it('reads both whole', () => {
+    for (const r of [LEOVOLD, MAGE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('another player targeted is not you; an ability is not a spell', () => {
+    // The opponent aims at themselves: seat 0 was not the target.
+    let s = advanceTo(arena({
+      decks: { 0: 'd1934', 1: 'd1934' }, deckSpecs: { d1934: deck.deck },
+      hands: { 1: ['Test Bolt'] }, battlefield: { 0: ['Test Mage', 'Test Leovold'], 1: ['Test Pinger'] }, turn: 3, firstSeat: 1,
+    }), 'precombat-main');
+    const life = s.seats[0]!.life;
+    let t = apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Bolt'), targets: [{ kind: 'player', seat: 1 }] } as Action);
+    for (let i = 0; i < 6 && t.stackOrder.length > 0; i++) t = drain(passBoth(t), 20);
+    expect(t.seats[0]!.life).toBe(life);
+    // The Pinger's ability at seat 0: Leovold's "spell or ability" gains 2, the Mage's "a spell" nothing.
+    s = apply(s, { type: 'auto:activate', by: 1, card: find(s, 1, 'battlefield', 'Test Pinger'), abilityIndex: 0, targets: [{ kind: 'player', seat: 0 }] } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(s.seats[0]!.life).toBe(life - 1 + 2);
+  });
+
+  it('an opponent\'s spell at you or at your permanent gains the life; your own spell does not', () => {
+    expect(bolt('Test Leovold', 1, 'player0')).toBe(-3 + 2);
+    expect(bolt('Test Leovold', 1, 'bear')).toBe(2);
+    expect(bolt('Test Leovold', 0, 'player0')).toBe(-3);
+  });
+
+  it('"you become the target of a spell": anybody\'s spell at you, not at your permanent', () => {
+    expect(bolt('Test Mage', 1, 'player0')).toBe(-3 + 5);
+    expect(bolt('Test Mage', 0, 'player0')).toBe(-3 + 5);
+    expect(bolt('Test Mage', 1, 'bear')).toBe(0);
   });
 });

@@ -331,6 +331,8 @@ const PLAYER_ACTION_EVENTS: ReadonlySet<string> = new Set([
   'land-played',
   // And the seat that activated an ability (D1917): Burning-Tree Shaman's "that player".
   'ability-activated',
+  // And the controller of what targeted a player (D1934).
+  'player-targeted',
   /*
     And the controller of the spell or ability that targeted (D1021): Thunderbreak Regent's "Whenever
     a Dragon you control becomes the target of a spell or ability an opponent controls, Thunderbreak
@@ -23276,6 +23278,25 @@ const TRIGGER_SHAPES: readonly ({
       by: matched.groups?.opp === undefined ? 'any' as const : 'opponent' as const,
       ...(/^spell$/i.test(matched.groups?.what ?? '') ? { spellOnly: true } : {}),
     }],
+  },
+  /*
+    **You becoming a target** (D1934): "Whenever you become the target of a spell or ability an
+    opponent controls" (Wandering Mage's kin), "When you become the target of a spell", and with your
+    permanents, "Whenever you or a permanent you control becomes the target of a spell or ability an
+    opponent controls" (Leovold, Emissary of Trest): two events, so a spell aimed at you and at a
+    permanent of yours triggers it once for each.
+  */
+  {
+    prologue: () => /^When(?:ever)? you (?<perm>or a permanent you control )?(?:become|becomes) the target of (?<what>a spell or ability|a spell)(?<by> an opponent controls| you control)?, (?<clause>.+)$/i,
+    from: (m) => {
+      const g = m.groups ?? {};
+      const by = g.by === undefined ? 'any' as const : / opponent/i.test(g.by) ? 'opponent' as const : 'you' as const;
+      const spellOnly = /^a spell$/i.test(g.what ?? '') ? { spellOnly: true } : {};
+      return [
+        { kind: 'player-targeted' as const, by, ...spellOnly },
+        ...(g.perm === undefined ? [] : [{ kind: 'targeted' as const, who: 'any' as const, of: 'you' as const, by, ...spellOnly }]),
+      ];
+    },
   },
   /*
     **One of yours becoming a target** (D1021): "Whenever a creature you control becomes the target

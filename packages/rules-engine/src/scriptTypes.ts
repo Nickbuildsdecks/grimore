@@ -1083,6 +1083,22 @@ export type TriggerEvent =
    */
   | { readonly kind: 'room-fully-unlocked' }
   /**
+   * "Whenever you become the target of a spell or ability an opponent controls" (D1934), "… of a
+   * spell", and the player half of "Whenever you or a permanent you control becomes the target of …"
+   * (Leovold, Emissary of Trest). Raised for each player a spell or ability targets, with the
+   * targeting object's controller as the actor, so "that player" is that controller. `targetedSeat`
+   * is the player targeted, asked against the watcher's controller.
+   */
+  | {
+      readonly kind: 'player-targeted';
+      readonly by?: 'you' | 'opponent' | 'any';
+      readonly spellOnly?: boolean;
+      /** Set by the engine: the seat targeted, whether a spell did it, and the targeting object. */
+      readonly targetedSeat?: SeatIndex;
+      readonly bySpell?: boolean;
+      readonly object?: string;
+    }
+  /**
    * "Whenever a player activates an ability that isn't a mana ability" (D1917, Burning-Tree Shaman),
    * "… an ability of an artifact, creature, or land …" (Harsh Mentor), "Whenever you activate a
    * loyalty ability" (Way of the Paradox), "… of a Chandra planeswalker" (Keral Keep Disciples). Raised

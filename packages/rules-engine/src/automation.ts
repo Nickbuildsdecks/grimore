@@ -2441,6 +2441,17 @@ function triggerMatches(
     // "Whenever you fully unlock a Room" (D1299): yours, which is whoever unlocked it.
     case 'room-fully-unlocked':
       return actorSeat === sourceSeat;
+    // A player targeted (D1934): the watcher's controller, by whom, and a spell only.
+    case 'player-targeted': {
+      const e = event as Extract<TriggerEvent, { kind: 'player-targeted' }>;
+      const w = want as Extract<TriggerEvent, { kind: 'player-targeted' }>;
+      if (e.targetedSeat !== sourceSeat) return false;
+      if (w.spellOnly === true && e.bySpell !== true) return false;
+      const by = w.by ?? 'opponent';
+      if (by === 'any') return true;
+      if (actorSeat === undefined) return false;
+      return by === 'you' ? actorSeat === sourceSeat : actorSeat !== sourceSeat;
+    }
     // An ability activated (D1917): whose, of what, and a loyalty ability.
     case 'ability-activated': {
       const e = event as Extract<TriggerEvent, { kind: 'ability-activated' }>;
@@ -4041,6 +4052,11 @@ export function raiseTargeted(state: GameState, objectId: string): GameState {
   if (object === undefined) return state;
   let next = state;
   for (const target of object.targets) {
+    // A player targeted (D1934): "whenever you become the target of a spell or ability".
+    if (target.kind === 'player') {
+      next = raise(next, { kind: 'player-targeted', object: objectId, bySpell: object.kind === 'spell', targetedSeat: target.seat }, object.controller);
+      continue;
+    }
     if (target.kind !== 'card') continue;
     const inst = next.instances[target.id];
     if (inst === undefined || inst.zone !== 'battlefield') continue;
