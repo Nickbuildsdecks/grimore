@@ -86042,3 +86042,36 @@ Compared before and after on the 2,604 cards that print a token with power and t
 (Infestation Sage; Knightfisher; Mischievous Mystic; Slash, Reptile Rampager), none lost.
 
 Coverage: 20,428 of 31,902 cards (+4 over D1922's 20,424), 44,859 of 59,874 lines (+4).
+
+## D1924 — "Whenever you discard one or more land cards", "When you discard this card", "Whenever you sacrifice an enchantment"
+
+Three discard and sacrifice prologues:
+- **"Whenever you discard one or more <kind> cards"** (Urza, Powerstone Prodigy's and Mishra's
+  "artifact cards", Doctor Doom's "land cards", Veronica's "nonland cards"): D993's batch, once per
+  discard, when one card in it is of the kind. The batch event now carries each card's types, and
+  "that many" counts the cards of the kind. Mishra's "add {R}{R}" goes on the stack: it triggers off
+  a discard, not a mana ability, so it is not a mana ability (CR 605.1b).
+- **"When you discard this card / ~"** (Titanbones, Towering Heart; Calim): the card's own discard,
+  heard from where it went, as D1811's opponent-caused discard is, whoever caused it.
+- **"Whenever you sacrifice an enchantment"** (Narci, Fable Singer): D570's sacrifice with the
+  enchantment card type, alone or in an "or" list.
+
+compile.test.ts's D570 pin of "a type the event has no answer for" used "an enchantment"; it now
+uses "a planeswalker", which still refuses, with a note.
+
+**Tests.** 4 engine tests:
+- All four read whole.
+- Two lands discarded at once: the land batch once, the nonland batch not at all.
+- A land and the Titanbones: the land batch, the nonland batch and the card's own discard.
+- An enchantment sacrificed gains; an artifact does not.
+
+**Faults injected by hand,** caught and restored:
+- the batch's kind ignored (1 test);
+- "enchantment" ignored (1 test);
+- the card's own discard read as any discard of yours (1 test).
+
+Compared before and after on the 6,509 cards that print "sacrifice" or "discard": 4 gained (Mishra,
+Excavation Prodigy; Titanbones, Towering Heart; Urza, Powerstone Prodigy; Veronica, Dissident
+Scribe), none lost.
+
+Coverage: 20,432 of 31,902 cards (+4 over D1923's 20,428), 44,864 of 59,874 lines (+5).
