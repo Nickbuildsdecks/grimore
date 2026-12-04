@@ -86075,3 +86075,29 @@ Excavation Prodigy; Titanbones, Towering Heart; Urza, Powerstone Prodigy; Veroni
 Scribe), none lost.
 
 Coverage: 20,432 of 31,902 cards (+4 over D1923's 20,428), 44,864 of 59,874 lines (+5).
+
+## D1925 — "{T}: Add {G}. If you control four or more creatures, add {G}{G} instead"
+
+D867 read the Urza lands' "If you control an Urza's Mine and an Urza's Power-Plant, add {C}{C}{C}
+instead"; any other condition refused. Now the same shape with any condition the intervening-if
+reader reads: "If you control four or more creatures" (Leafkin Druid), "If you control a creature
+with power 4 or greater" (Raucous Audience), "If you have the initiative" (Sarevok's Tome).
+- **The mana made is read from the board as the ability resolves** (D1860's `producesFromBoard`):
+  the "instead" while the condition holds, the first mana otherwise.
+- `compile.ts` sends a {T} mana line to its own parser and lets only named shapes through to the
+  general reader; this shape is added to them, kept only when the ability comes back reading the
+  board.
+Not read: "If you played a land this turn", a condition the reader does not have.
+
+**Tests.** 2 engine tests:
+- It reads whole.
+- With three creatures it makes {G}; with four, {G}{G}.
+
+**Faults injected by hand,** caught and restored:
+- the "instead" never made (1 test);
+- the compile gate shut for this shape (2 tests).
+
+Compared before and after on the 12 cards that print "Add …. If …, add … instead": 3 gained
+(Leafkin Druid; Raucous Audience; Sarevok's Tome), none lost.
+
+Coverage: 20,434 of 31,902 cards (+2 over D1924's 20,432), 44,866 of 59,874 lines (+2).
