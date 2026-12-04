@@ -1445,7 +1445,7 @@ export function bouncePlan(
     const inst = state.instances[id];
     if (inst === undefined || isFaceDownPermanent(inst)) return false;
     const ch = characteristicsOf(state, inst);
-    const kind = cost.kind === 'creature' ? ch.isCreature : hasType(ch.typeLine, cost.kind);
+    const kind = cost.kind === 'creature' ? ch.isCreature : cost.kind === 'permanent' ? true : hasType(ch.typeLine, cost.kind);
     return kind && (cost.subtype === undefined || cost.subtype === '' || hasSubtype(ch.typeLine, cost.subtype.toLowerCase()))
       // A basic one (D1329), by its supertype.
       && (cost.basic !== true || ch.typeLine.supertypes.some((t) => /^basic$/i.test(t)))
@@ -3296,6 +3296,29 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
     if (retrace && yardBy === undefined && pitches.length === 0) continue;
     if (discardAsked && pitches.length === 0) {
       why(id, 'it asks you to discard a card, and you have no other card in hand');
+      continue;
+    }
+    // And permanents to tap (D2012): enough untapped ones of the kind.
+    if (script?.additionalCost !== undefined && 'tapUntapped' in script.additionalCost
+      && tapCostPlan(state, seat, script.additionalCost.tapUntapped, id) === null) {
+      why(id, 'it asks you to tap untapped permanents you control, and you have too few');
+      continue;
+    }
+    // And a creature to blight (D2014).
+    if (script?.additionalCost !== undefined && 'blight' in script.additionalCost && blightPlan(state, seat) === null) {
+      why(id, 'it asks you to put -1/-1 counters on a creature you control, and you control none');
+      continue;
+    }
+    // And permanents to return (D2013): enough of the kind.
+    if (script?.additionalCost !== undefined && 'returnToHand' in script.additionalCost
+      && bouncePlan(state, seat, script.additionalCost.returnToHand, id) === null) {
+      why(id, 'it asks you to return permanents you control to your hand, and you have too few');
+      continue;
+    }
+    // And at random (D2011): nothing to choose, but another card must be there.
+    if (script?.additionalCost !== undefined && 'discardRandom' in script.additionalCost
+      && discardOptions(state, seat, id).length === 0) {
+      why(id, 'it asks you to discard a card at random, and you have no other card in hand');
       continue;
     }
     // And which half of the board a sacrifice eats, where it is not simply creatures — the same

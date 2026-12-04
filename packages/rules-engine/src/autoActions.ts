@@ -39,7 +39,7 @@ import {
   sacrifice,
   untapPermanent,
   playFromExileOpen, scheduleDelayed, declinedOffer,
-  exileCard as exileCardFromLibrary, exertCreature, processableExiled, moveToGraveyard,
+  exileCard as exileCardFromLibrary, exertCreature, processableExiled, moveToGraveyard, pickAtRandom,
 } from './effects.js';
 import { actionSeed, assertSeatIndex, mulberry32, replaceSeat, seatName } from './internal.js';
 import { costColors, reducedCostText, canPay, parseManaCost, type ManaCost, type ManaType } from './mana.js';
@@ -961,6 +961,11 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
   } else if (action.discards !== undefined) {
     throw new EngineError('RULE_NOT_APPLICABLE', `${characteristics.name} does not ask for several discards`);
   }
+  // "Discard a card at random" (D2011): another card in hand to discard, picked as the cost is paid.
+  const discardRandom = script?.additionalCost !== undefined && 'discardRandom' in script.additionalCost;
+  if (discardRandom && discardOptions(state, action.by, inst.id).length === 0) {
+    throw new EngineError('RULE_NOT_APPLICABLE', `you have no other card to discard at random for ${characteristics.name}`);
+  }
   let pitchedForCost: string | null = null;
   if (retrace) {
     // A land card, and only a land card (CR 702.81a) — the offer listed exactly these.
@@ -1262,6 +1267,14 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
   }
   let beforePay = state;
   for (const id of convoked) beforePay = withInstance(beforePay, id, { tapped: true });
+  // "Tap N untapped creatures you control" as an additional cost (D2012), tapped before the mana.
+  if (script?.additionalCost !== undefined && 'tapUntapped' in script.additionalCost && !offered) {
+    const plan = tapCostPlan(beforePay, action.by, script.additionalCost.tapUntapped, inst.id);
+    if (plan === null) {
+      throw new EngineError('RULE_NOT_APPLICABLE', `you have too few untapped permanents to tap for ${characteristics.name}`);
+    }
+    for (const id of plan) beforePay = withInstance(beforePay, id, { tapped: true });
+  }
   /*
     Conspire (D926): two untapped creatures sharing a colour with the spell, tapped as it is cast and
     before the mana is paid, so neither can also tap for it. The engine picks the two weakest.
@@ -1349,6 +1362,23 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     }
     next = moveToHand(next, returned);
   }
+  // And a required blight (D2014), as D1885's optional one is paid.
+  if (script?.additionalCost !== undefined && 'blight' in script.additionalCost && !offered) {
+    const creature = blightPlan(next, action.by);
+    if (creature === null) {
+      throw new EngineError('RULE_NOT_APPLICABLE', `you control no creature to blight for ${characteristics.name}`);
+    }
+    next = addCounters(next, creature, '-1/-1', script.additionalCost.blight);
+  }
+  // And permanents returned as an additional cost (D2013), after the mana: a land may tap for it first.
+  if (script?.additionalCost !== undefined && 'returnToHand' in script.additionalCost && !offered) {
+    const returned = bouncePlan(next, action.by, script.additionalCost.returnToHand, inst.id);
+    if (returned === null) {
+      throw new EngineError('RULE_NOT_APPLICABLE', `you control too few permanents to return for ${characteristics.name}`);
+    }
+    for (const id of returned) next = removeFromCombat(next, id);
+    next = moveToHand(next, returned);
+  }
   // And a creature tapped for it (D1828): Orim's Cure's "tap an untapped creature you control".
   if (altCast && script?.altCost?.tapsCreature === true) {
     const tapped = altTapPlan(next, action.by);
@@ -1370,6 +1400,15 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
   if (discardedForCost !== null) {
     const card = requireInstance(next, discardedForCost);
     next = relocate(next, card, 'graveyard', card.owner, 'bottom');
+  }
+  // And the one at random (D2011), picked now from what is left in hand.
+  if (discardRandom) {
+    const picked = pickAtRandom(next, discardOptions(next, action.by, inst.id));
+    if (picked !== null) {
+      next = picked.state;
+      const card = requireInstance(next, picked.id);
+      next = relocate(next, card, 'graveyard', card.owner, 'bottom');
+    }
   }
   // And X of them (D1741), each a discard like the one above.
   for (const id of discardedManyForCost) {

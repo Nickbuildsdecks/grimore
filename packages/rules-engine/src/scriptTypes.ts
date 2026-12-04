@@ -3266,7 +3266,8 @@ export interface AbilityCost {
    */
   readonly returnToHand?: {
     readonly count: number;
-    readonly kind: 'land' | 'artifact' | 'creature' | 'enchantment';
+    /** `permanent` (D2013): Disappearing Act's "return a permanent you control", any of them. */
+    readonly kind: 'land' | 'artifact' | 'creature' | 'enchantment' | 'permanent';
     readonly subtype?: string;
     /** A basic one (D1329): the Borderposts' "return a basic land you control". */
     readonly basic?: true;
@@ -3999,7 +4000,11 @@ export type EitherCostOption =
   | Extract<NonNullable<CardScript['additionalCost']>, { readonly sacrifice: unknown }>
   | { readonly discard: true }
   | { readonly life: number }
-  | { readonly mana: string };
+  | { readonly mana: string }
+  // D2015: "blight 1 or pay {3}", "exile two cards from your graveyard or pay {1}{W}", "tap an untapped artifact you control or pay {1}".
+  | { readonly blight: number }
+  | { readonly exileFromGraveyard: NonNullable<AbilityCost['exileFromGraveyard']> }
+  | { readonly tapUntapped: NonNullable<AbilityCost['tapUntapped']> };
 
 export interface CardScript {
   /** Matched case-insensitively against the card's printed name. */
@@ -5815,6 +5820,30 @@ export interface CardScript {
      * the other cards in hand. X of 0 discards nothing.
      */
     | { readonly discardX: true }
+    /**
+     * "Discard a card at random" (D2011): Acceptable Losses, Pyrokinesis's kin. One of the other
+     * cards in hand, picked by the game's seeded generator as the cost is paid; nothing is chosen.
+     */
+    | { readonly discardRandom: true }
+    /**
+     * "Tap four untapped creatures you control" (D2012): Shared Discovery, Gaze of Justice, New
+     * Blood, Swallow Whole. `AbilityCost.tapUntapped`'s shape, planned by `tapCostPlan` (the engine
+     * picks, cheapest first) and tapped as the spell is cast, before its mana is paid, so none of
+     * them can also tap for that mana.
+     */
+    | { readonly tapUntapped: NonNullable<AbilityCost['tapUntapped']> }
+    /**
+     * "Return a land you control to its owner's hand" (D2013): Deprive, Familiar's Ruse,
+     * Disappearing Act. `AbilityCost.returnToHand`'s shape and planner (`bouncePlan`, tapped ones
+     * first), returned after the spell's mana is paid, so a land can tap for it first.
+     */
+    | { readonly returnToHand: NonNullable<AbilityCost['returnToHand']> }
+    /**
+     * "Blight 1" and "put a -1/-1 counter on a creature you control" (D2014): D1885's optional blight
+     * made required. The caster's sturdiest creature (`blightPlan`) takes the counters as the cost is
+     * paid; with no creature the spell is not offered.
+     */
+    | { readonly blight: number }
     /**
      * A choice of additional costs (D1717, CR 601.2f): "As an additional cost to cast this spell,
      * sacrifice a creature or pay {3}" (Bayou Groff), "discard a card or pay 3 life" (Bitter

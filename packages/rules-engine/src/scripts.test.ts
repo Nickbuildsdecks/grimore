@@ -118515,3 +118515,165 @@ describe('a tribe on "becomes blocked" and "attacks and isn\'t blocked" (D2010)'
     expect(fight('Test Bandit', 'Test Bear', false).gained).toBe(0);
   });
 });
+
+describe('"As an additional cost to cast this spell, discard a card at random." (D2011)', () => {
+  const LOSSES = { name: 'Test Losses', type_line: 'Sorcery', oracle_text: 'As an additional cost to cast this spell, discard a card at random.\nTest Losses deals 5 damage to target creature.', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal' };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2' };
+  const deck = customDeck({ id: 'd2011', name: 'Losses', entries: [{ name: 'Test Losses', count: 3 }, { name: 'Test Bear', count: 3 }, { name: 'Mountain', count: 54 }], data: [LOSSES, BEAR] as never[] });
+  const table = (hand: string[]) => advanceTo(arena({ decks: { 0: 'd2011', 1: 'd2011' }, deckSpecs: { d2011: deck.deck }, hands: { 0: hand }, battlefield: { 1: ['Test Bear'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+
+  it('reads whole', () => {
+    expect(compileCard(LOSSES as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('one other card leaves the hand for the graveyard as it is cast, and the Bear is dealt 5', () => {
+    let s = table(['Test Losses', 'Test Bear', 'Mountain']);
+    const losses = find(s, 0, 'hand', 'Test Losses');
+    const others = ids(s, 0, 'hand').filter((id) => id !== losses);
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    s = apply(s, { type: 'auto:cast', by: 0, card: losses, targets: [{ kind: 'card', id: bear }] } as Action);
+    // Paid as it is cast, before anything resolves.
+    expect(others.filter((id) => s.instances[id]!.zone === 'graveyard')).toHaveLength(1);
+    s = drain(passBoth(s), 20);
+    expect(s.instances[bear]!.zone).toBe('graveyard');
+  });
+
+  it('with no other card in hand it is not offered, and cannot be cast', () => {
+    // The draw step's card is moved out, so the hand is the spell alone.
+    let s = table(['Test Losses']);
+    const losses = find(s, 0, 'hand', 'Test Losses');
+    for (const id of ids(s, 0, 'hand').filter((x) => x !== losses)) s = apply(s, { type: 'card:move', by: 0, card: id, toZone: 'graveyard' } as Action);
+    expect(ids(s, 0, 'hand')).toEqual([losses]);
+    expect(legalActions(s, 0).plays.some((p) => p.card === losses)).toBe(false);
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    expect(refusal(s, { type: 'auto:cast', by: 0, card: losses, targets: [{ kind: 'card', id: bear }] } as Action)).not.toBeNull();
+  });
+});
+
+describe('"As an additional cost to cast this spell, tap two untapped creatures you control." (D2012)', () => {
+  const DISCOVERY = { name: 'Test Discovery', type_line: 'Sorcery', oracle_text: 'As an additional cost to cast this spell, tap two untapped creatures you control.\nDraw two cards.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2' };
+  const deck = customDeck({ id: 'd2012', name: 'Discovery', entries: [{ name: 'Test Discovery', count: 3 }, { name: 'Test Bear', count: 3 }, { name: 'Island', count: 54 }], data: [DISCOVERY, BEAR] as never[] });
+  const table = (bears: number) => advanceTo(arena({ decks: { 0: 'd2012', 1: 'd2012' }, deckSpecs: { d2012: deck.deck }, hands: { 0: ['Test Discovery'] }, battlefield: { 0: Array(bears).fill('Test Bear') }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+  const bearsOf = (s: GameState) => ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Bear');
+
+  it('reads whole', () => {
+    expect(compileCard(DISCOVERY as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('with three Bears: two are tapped as it is cast, and it draws two', () => {
+    let s = table(3);
+    const hand = ids(s, 0, 'hand').length;
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Discovery') } as Action);
+    expect(bearsOf(s).filter((id) => s.instances[id]!.tapped)).toHaveLength(2);
+    s = drain(passBoth(s), 20);
+    expect(ids(s, 0, 'hand').length).toBe(hand - 1 + 2);
+  });
+
+  it('with one untapped Bear (the other tapped) it is not offered, and cannot be cast', () => {
+    let s = table(2);
+    s = apply(s, { type: 'card:tap', by: 0, card: bearsOf(s)[0]! } as Action);
+    const card = find(s, 0, 'hand', 'Test Discovery');
+    expect(legalActions(s, 0).plays.some((p) => p.card === card)).toBe(false);
+    expect(refusal(s, { type: 'auto:cast', by: 0, card } as Action)).not.toBeNull();
+  });
+});
+
+describe('"As an additional cost to cast this spell, return a land you control to its owner\'s hand." (D2013)', () => {
+  const R = (name: string, type: string, text: string, cost: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: cost, cmc: cost === '{0}' ? 0 : 1, colors: ['U'], layout: 'normal', ...extra });
+  const DEPRIVE = R('Test Deprive', 'Sorcery', "As an additional cost to cast this spell, return a land you control to its owner's hand.\nDraw a card.", '{U}');
+  const ACT = R('Test Act', 'Sorcery', "As an additional cost to cast this spell, return a permanent you control to its owner's hand.\nDraw a card.", '{0}');
+  const BEAR = R('Test Bear', 'Creature — Bear', '', '{0}', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [DEPRIVE, ACT, BEAR];
+  const deck = customDeck({ id: 'd2013', name: 'Deprive', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 51 }], data: ROWS as never[] });
+  const table = (card: string, mine: string[]) => advanceTo(arena({ decks: { 0: 'd2013', 1: 'd2013' }, deckSpecs: { d2013: deck.deck }, hands: { 0: [card] }, battlefield: { 0: mine }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+
+  it('reads both whole', () => {
+    for (const r of [DEPRIVE, ACT]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the one Island taps for the spell and then goes back to the hand', () => {
+    let s = table('Test Deprive', ['Island']);
+    const island = find(s, 0, 'battlefield', 'Island');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Deprive') } as Action)), 20);
+    expect(s.instances[island]!.zone).toBe('hand');
+    expect(s.instances[find(s, 0, 'graveyard', 'Test Deprive')]).toBeDefined();
+  });
+
+  it('"a permanent": a Bear returned; with nothing on the battlefield it is not offered and is refused', () => {
+    let s = table('Test Act', ['Test Bear']);
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Act') } as Action)), 20);
+    expect(s.instances[bear]!.zone).toBe('hand');
+    const bare = table('Test Act', []);
+    const act = find(bare, 0, 'hand', 'Test Act');
+    expect(legalActions(bare, 0).plays.some((p) => p.card === act)).toBe(false);
+    expect(refusal(bare, { type: 'auto:cast', by: 0, card: act } as Action)).not.toBeNull();
+  });
+});
+
+describe('a required blight, and "exile six cards from your graveyard", as additional costs (D2014)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const STING = R('Test Sting', 'Sorcery', 'As an additional cost to cast this spell, put a -1/-1 counter on a creature you control.\nDraw a card.');
+  const OCULUS = R('Test Oculus', 'Sorcery', 'As an additional cost to cast this spell, exile six cards from your graveyard.\nDraw a card.');
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const OGRE = R('Test Ogre', 'Creature — Ogre', '', { colors: ['R'], power: '3', toughness: '3' });
+  const ROWS = [STING, OCULUS, BEAR, OGRE];
+  const deck = customDeck({ id: 'd2014', name: 'Sting', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 48 }], data: ROWS as never[] });
+  const table = (card: string, mine: string[], yard: string[] = []) => advanceTo(arena({ decks: { 0: 'd2014', 1: 'd2014' }, deckSpecs: { d2014: deck.deck }, hands: { 0: [card] }, battlefield: { 0: mine }, graveyard: { 0: yard }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+
+  it('reads both whole', () => {
+    for (const r of [STING, OCULUS]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the counter goes on the sturdiest creature as it is cast; with no creature it is not offered', () => {
+    let s = table('Test Sting', ['Test Bear', 'Test Ogre']);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Sting') } as Action);
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Ogre')]!.counters['-1/-1']).toBe(1);
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Bear')]!.counters['-1/-1'] ?? 0).toBe(0);
+    const bare = table('Test Sting', []);
+    expect(legalActions(bare, 0).plays.some((p) => p.card === find(bare, 0, 'hand', 'Test Sting'))).toBe(false);
+  });
+
+  it('six cards in the graveyard: all six exiled; five: not offered', () => {
+    const six = Array(6).fill('Swamp') as string[];
+    let s = table('Test Oculus', [], six);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Oculus') } as Action);
+    expect(ids(s, 0, 'graveyard')).toHaveLength(0);
+    expect(ids(s, 0, 'exile')).toHaveLength(6);
+    const five = table('Test Oculus', [], six.slice(1));
+    expect(legalActions(five, 0).plays.some((p) => p.card === find(five, 0, 'hand', 'Test Oculus'))).toBe(false);
+  });
+});
+
+describe('a blight or a graveyard exile in a choice of additional costs (D2015)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const EMBRACE = R('Test Embrace', 'Sorcery', 'As an additional cost to cast this spell, blight 1 or pay {3}.\nDraw a card.');
+  const GLIDER = R('Test Glider', 'Sorcery', 'As an additional cost to cast this spell, exile two cards from your graveyard or pay {1}{W}.\nDraw a card.');
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [EMBRACE, GLIDER, BEAR];
+  const deck = customDeck({ id: 'd2015', name: 'Embrace', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 51 }], data: ROWS as never[] });
+  const table = (card: string, mine: string[], yard: string[] = []) => advanceTo(arena({ decks: { 0: 'd2015', 1: 'd2015' }, deckSpecs: { d2015: deck.deck }, hands: { 0: [card] }, battlefield: { 0: mine }, graveyard: { 0: yard }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+  const options = (s: GameState, card: string) => legalActions(s, 0).plays
+    .filter((p) => p.card === find(s, 0, 'hand', card)).map((p) => (p as { costOption?: number }).costOption).sort();
+
+  it('reads both whole', () => {
+    for (const r of [EMBRACE, GLIDER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('blight or {3}: a Bear and no lands offers the blight alone; three lands and no creature, the mana alone', () => {
+    let s = table('Test Embrace', ['Test Bear']);
+    expect(options(s, 'Test Embrace')).toEqual([0]);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Embrace'), costOption: 0 } as Action);
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Bear')]!.counters['-1/-1']).toBe(1);
+    expect(options(table('Test Embrace', ['Plains', 'Plains', 'Plains']), 'Test Embrace')).toEqual([1]);
+  });
+
+  it('two graveyard cards or {1}{W}: with two cards in the graveyard and no lands, they are exiled', () => {
+    let s = table('Test Glider', [], ['Plains', 'Plains']);
+    expect(options(s, 'Test Glider')).toEqual([0]);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Glider'), costOption: 0 } as Action);
+    expect(ids(s, 0, 'exile')).toHaveLength(2);
+    expect(options(table('Test Glider', [], ['Plains']), 'Test Glider')).toEqual([]);
+  });
+});

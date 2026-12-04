@@ -4804,7 +4804,7 @@ describe('compileCard, against the cards a person wrote by hand', () => {
     it.each([
       // A count, and a pick the player does not make.
       ['discard two cards'],
-      ['discard a card at random'],
+      // ("Discard a card at random" reads since D2011: the engine picks it, as a replay would.)
       ['discard a creature card'],
       // Kinds the sacrifice has no value for. ("Sacrifice a land" and "a permanent" read since D753,
       // "a creature or enchantment" since D1837.)
@@ -4818,13 +4818,13 @@ describe('compileCard, against the cards a person wrote by hand', () => {
       // a choice of costs, every option of which reads alone.)
       // ("Sacrifice a creature or enchantment or pay {2}" reads since D1837.)
       ['sacrifice a creature or planeswalker or pay {2}'],
-      ['blight 1 or pay {3}'],
+      // ("Blight 1 or pay {3}" reads since D2015.)
       ['you may sacrifice an artifact'],
       // Nothing at all. ("Pay X life", D579's lifeX, reads since D753.)
       ['pay 0 life'],
       // Other verbs and other zones.
       ['reveal a creature card from your hand'],
-      ['return a land you control to its owner\'s hand'],
+      // ("Return a land you control to its owner's hand" reads since D2013.)
     ])('refuses an additional cost of "%s", which the engine cannot express', (cost) => {
       /*
         `additionalCost` has a shape for a sacrifice, a discard and a life payment (D585), and for

@@ -50906,7 +50906,9 @@ function additionalCostFromLine(line: string): Partial<CardScript> | null {
         continue;
       }
       const read = additionalCostFromLine(`As an additional cost to cast this spell, ${option}.`)?.additionalCost;
-      if (read === undefined || !('sacrifice' in read || 'discard' in read || 'life' in read)) return null;
+      // And a blight, a graveyard exile or a tap (D2015), each the whole additional cost when chosen.
+      if (read === undefined || !('sacrifice' in read || 'discard' in read || 'life' in read
+        || 'blight' in read || 'exileFromGraveyard' in read || 'tapUntapped' in read)) return null;
       if ('sacrifice' in read && (read.sacrificeCount ?? 1) > 1) return null;
       if ('sacrifice' in read && read.exiles === true) return null;
       either.push(read);
@@ -50966,8 +50968,25 @@ function additionalCostFromLine(line: string): Partial<CardScript> | null {
   const basic = /^sacrifice an? (Plains|Island|Swamp|Mountain|Forest)$/.exec(cost);
   if (basic !== null) return { additionalCost: { sacrifice: 'land', sacrificeSubtypes: [basic[1]!] } };
   if (/^discard a card$/i.test(cost)) return { additionalCost: { discard: true } };
+  // Tapped permanents (D2012): see `additionalCost.tapUntapped`.
+  const tapsOthers = /^tap /i.test(cost) ? tapOthersCost(`T${cost.slice(1)}`) : null;
+  if (tapsOthers !== null && tapsOthers.other !== true) return { additionalCost: { tapUntapped: tapsOthers } };
+  // A blight (D2014): see `additionalCost.blight`.
+  const blights = /^blight (\d+)$/i.exec(cost) ?? /^put (an?|one|two|three) -1\/-1 counters? on a creature you control$/i.exec(cost);
+  if (blights !== null) {
+    const n = /^an?$/i.test(blights[1]!) ? 1 : countFrom(blights[1]!);
+    if (n !== null && n > 0) return { additionalCost: { blight: n } };
+  }
+  // Permanents returned (D2013): see `additionalCost.returnToHand`.
+  const returned = /^return (an?|two) (land|creature|artifact|enchantment|permanent)s? you control to (?:its|their) owner's hand$/i.exec(cost);
+  if (returned !== null) {
+    return { additionalCost: { returnToHand: { count: /^an?$/i.test(returned[1]!) ? 1 : 2, kind: returned[2]!.toLowerCase() as 'land' } } };
+  }
+  // At random (D2011): see `additionalCost.discardRandom`.
+  if (/^discard a card at random$/i.test(cost)) return { additionalCost: { discardRandom: true } };
   // "Exile a creature card from your graveyard" (D967): D613's ability cost, on a spell.
-  const exiles = /^exile (an?|one|two|three|four|five) (?:(.+?) )?cards? from your graveyard$/i.exec(cost);
+  // Up to ten (D2014): Abhorrent Oculus's "exile six cards from your graveyard".
+  const exiles = /^exile (an?|one|two|three|four|five|six|seven|eight|nine|ten) (?:(.+?) )?cards? from your graveyard$/i.exec(cost);
   if (exiles !== null) {
     const count = /^an?$/i.test(exiles[1]!) ? 1 : countFrom(exiles[1]!);
     const matches = graveyardKind(exiles[2]);

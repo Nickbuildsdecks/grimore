@@ -2635,6 +2635,17 @@ export function revealAtRandom(state: GameState, seat: SeatIndex): { readonly st
   return { state: withInstance({ ...state, autoSeq: seq }, id, { revealed: true }), id };
 }
 
+/**
+ * One of `pool`, picked by the game's seeded generator as `discardAtRandom` picks (D2011), with the
+ * state that roll leaves. Null for an empty pool.
+ */
+export function pickAtRandom(state: GameState, pool: readonly string[]): { readonly state: GameState; readonly id: string } | null {
+  if (pool.length === 0) return null;
+  const seq = state.autoSeq + 1;
+  const roll = mulberry32(actionSeed(state.rngSeed, state.stateVersion + seq))();
+  return { state: { ...state, autoSeq: seq }, id: pool[Math.min(pool.length - 1, Math.floor(roll * pool.length))]! };
+}
+
 export function discardAtRandom(state: GameState, seat: SeatIndex, count: number): GameState {
   let next = state;
   for (let i = 0; i < Math.max(0, count); i++) {
