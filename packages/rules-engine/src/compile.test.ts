@@ -14524,8 +14524,10 @@ describe('"you may" outside a trigger (D525)', () => {
     // that half; the "if you do" is then the answer naming a card, which the sequence reader checks.
     ['a sequence whose first half does not read',
       'You may exile a creature card from your hand. If you do, draw a card.'],
+    // Its second half read since D1960 ("put a creature card from your hand onto the battlefield",
+    // held back on the discard); a half that does not read at all is the row now.
     ['a sequence whose second half does not read',
-      'You may discard a card. If you do, put a creature card from your hand onto the battlefield.'],
+      'You may discard a card. If you do, you control target player during that player\'s next turn.'],
   ])('refuses %s', (_why, text) => {
     const read = sorcery(text as string);
     expect(read.ok).toBe(true);

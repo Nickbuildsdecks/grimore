@@ -39,7 +39,7 @@ import {
   sacrifice,
   untapPermanent,
   playFromExileOpen, scheduleDelayed, declinedOffer,
-  exileCard as exileCardFromLibrary, exertCreature,
+  exileCard as exileCardFromLibrary, exertCreature, processableExiled, moveToGraveyard,
 } from './effects.js';
 import { actionSeed, assertSeatIndex, mulberry32, replaceSeat, seatName } from './internal.js';
 import { costColors, reducedCostText, canPay, parseManaCost, type ManaCost, type ManaType } from './mana.js';
@@ -2572,6 +2572,10 @@ function activate(
   if (ability.cost.exileTopOfLibrary !== undefined && (state.zones[zoneKey(action.by, 'library')] ?? []).length < ability.cost.exileTopOfLibrary) {
     throw new EngineError('RULE_NOT_APPLICABLE', `you do not have ${ability.cost.exileTopOfLibrary} cards in your library to exile`);
   }
+  // D1959: a card an opponent owns in exile, to put into their graveyard.
+  if (ability.cost.processExiled === true && processableExiled(state, action.by).length === 0) {
+    throw new EngineError('RULE_NOT_APPLICABLE', 'no card an opponent owns is in exile to put into their graveyard');
+  }
   if (ability.cost.mill !== undefined && (state.zones[zoneKey(action.by, 'library')] ?? []).length < ability.cost.mill) {
     throw new EngineError('RULE_NOT_APPLICABLE', `you do not have ${ability.cost.mill} cards in your library to mill`);
   }
@@ -2833,6 +2837,11 @@ function activate(
     for (const id of listAt(next, zoneKey(action.by, 'library')).slice(0, ability.cost.exileTopOfLibrary)) next = exileCardFromLibrary(next, id);
   }
   if (ability.cost.exertSelf === true) next = exertCreature(next, inst.id);
+  // D1959: the exiled card worth least goes to its owner's graveyard.
+  if (ability.cost.processExiled === true) {
+    const put = processableExiled(next, action.by)[0];
+    if (put !== undefined) next = moveToGraveyard(next, [put]);
+  }
   /*
     The counter comes off as the cost is paid, before the ability is on the stack.
 

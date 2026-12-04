@@ -2276,6 +2276,15 @@ export interface CardsDecisionSpec {
    */
   readonly askOnlyIfNonePicked?: true;
   /**
+   * Ask this question **only if the question this many places earlier in the card's list picked
+   * something** (D1960): "you may sacrifice a creature. If you do, search your library for …"
+   * (Blood Speaker), "you may discard a card. If you do, each opponent discards a card". Counted in
+   * the card's own list of questions rather than in answers, so an `each-opponent` question before
+   * it, which expands into one answer per seat, does not move it; the latest answer to that earlier
+   * question is the one read. Skipped as `askOnlyIfChosen` skips: an empty answer in its place.
+   */
+  readonly askOnlyIfPickedBack?: number;
+  /**
    * The cards chosen must have **different names** (D1340): Gifts Ungiven's "up to four cards with
    * different names". Checked when the answer is given, since no one card is wrong on its own.
    */
@@ -3323,6 +3332,12 @@ export interface AbilityCost {
    * paid. Not offered with fewer, as `mill`.
    */
   readonly exileTopOfLibrary?: number;
+  /**
+   * D1959: "Put a card an opponent owns from exile into that player's graveyard" as a cost (the
+   * processors: Oracle of Dust, Void Attendant, Cryptic Cruiser). Not offered with no such card;
+   * paid with the one worth least (`processableExiled`).
+   */
+  readonly processExiled?: true;
   /**
    * D1939: "{T}, Exert ~" (Pride Sovereign, Basri, Tomorrow's Champion, Steward of Solidarity): the
    * source is exerted as the cost is paid (CR 701.39), so it won't untap during its controller's

@@ -23,7 +23,7 @@ import { emergeOptions, conspireOptions, casualtyOptions,
 import {
   canBlock, damageOrdersOwed, forcedAttackers, legalAttackers, legalBlockers, legalDefenders,
 } from './combat.js';
-import { BOUND_MANA_KEY, canPayLife, energyOf, evidencePlan, lifeLocked, paymentWords, poolOf, preparedCopyOf, playFromExileOpen } from './effects.js';
+import { BOUND_MANA_KEY, canPayLife, energyOf, evidencePlan, lifeLocked, paymentWords, poolOf, preparedCopyOf, playFromExileOpen, processableExiled } from './effects.js';
 import { spendRestriction } from './spending.js';
 import {
   addMana, canAfford, costValue, maxAffordableX, parseManaCost, reducedByManaCost, reducedCostText,
@@ -2093,6 +2093,8 @@ export function manaSources(
       if (ability.cost.mill !== undefined) continue;
       // Nor one that exiles from the library or exerts (D1939).
       if (ability.cost.exileTopOfLibrary !== undefined || ability.cost.exertSelf === true) continue;
+      // Nor one that processes an exiled card (D1959).
+      if (ability.cost.processExiled === true) continue;
       if (ch.isCreature && inst.enteredTurn >= state.turn && !ch.keywords.has('haste') && !ch.activateAsHaste) continue;
       // A cost you cannot pay is not a cost you may pay (CR 118.4) — and paying down to nothing
       // is a legal way to lose the game, so the engine stops one short of it.
@@ -4057,6 +4059,8 @@ function activatablePlays(state: GameState, seat: SeatIndex, sources: ManaSource
       // And a mill (D1644), with too few cards in the library to pay it.
       if (ability.cost.mill !== undefined && (state.zones[zoneKey(seat, 'library')] ?? []).length < ability.cost.mill) continue;
       if (ability.cost.exileTopOfLibrary !== undefined && (state.zones[zoneKey(seat, 'library')] ?? []).length < ability.cost.exileTopOfLibrary) continue;
+      // D1959: an opponent's card in exile to put back.
+      if (ability.cost.processExiled === true && processableExiled(state, seat).length === 0) continue;
       // What it costs now (D781): a channel land's "costs {1} less for each legendary creature".
       const manaNow = abilityManaText(state, seat, ability, id);
       const paySources = restrictedMana

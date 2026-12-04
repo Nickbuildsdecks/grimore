@@ -28454,17 +28454,50 @@ function optionalEffect(
       ? { ...climbed, decisions: climbed.decisions!.map((d) => (typeof d === 'function' || !isCardsDecision(d) ? d : { ...d, climbFromFirstAnswer: true as const })) }
       : reader(yText);
     if (x === null || y === null) return null;
+    /*
+      A half that acts before its own question (D1960): the reading below has no place for a
+      pre-question half, and dropping it would ask about cards it never put there. Bristlebud
+      Farmer's "If you do, mill three cards. You may put a permanent card from among them into your
+      hand" is that Y: the mill runs before the pick (D1038), so it is refused here.
+    */
+    if (x.beforeDecisions !== undefined || y.beforeDecisions !== undefined) return null;
     const xAsks = (x.decisions ?? []).length;
     const yAsks = (y.decisions ?? []).length;
     /*
       Y may point at something (D951) when X asks nothing: the targets of the whole ability are
       chosen as it goes on the stack (CR 603.3d), whatever the yes-or-no turns out to be, which is
       exactly when a trigger chooses them here. With X asking a question the order of the two could
-      not be stated, so that stays refused.
+      not be stated, so that stayed refused.
+
+      It can be (D1958): the targets are chosen as the ability goes on the stack (CR 603.3d, 601.2c),
+      before anything resolves, and the yes-or-no and X's one question are asked as it resolves, in
+      that order; Y then acts on the target only if X's answer named something. "You may sacrifice
+      an artifact. If you do, destroy target artifact or creature" (Daretti), "you may discard a
+      card. If you do, return target instant or sorcery card …" (Toph), the processors' "you may put
+      a card an opponent owns from exile into that player's graveyard. If you do, return target
+      creature to its owner's hand" (Murk Strider). A target gone by then stops the ability whole
+      (CR 608.2b), X included, which the engine's fizzle already does. Y asking a question too is
+      still refused, below.
     */
-    if ((y.targets ?? []).length > 0 && xAsks > 0) return null;
     if (xAsks > 1) return null;
-    if (xAsks === 1 && yAsks > 0 && !climbs) return null;
+    /*
+      Y asking too, after an X that asked (D1960): Y's questions are held back on X's answer
+      (`askOnlyIfPickedBack`, counted in places from each of Y's questions back to X's), so a player
+      who sacrificed or discarded nothing is not asked Y's question at all. Blood Speaker's "you may
+      sacrifice ~. If you do, search your library for a Demon card …", "you may discard a card. If
+      you do, each opponent discards a card".
+    */
+    const heldBack = (d: DecisionSpecOf, j: number): DecisionSpecOf | null => {
+      if (typeof d === 'function') {
+        return ((st: GameState, source: string) => {
+          const made = d(st, source);
+          return made === null || made === undefined || !('from' in made || 'options' in made) ? made : { ...made, askOnlyIfPickedBack: j + 1 };
+        }) as DecisionSpecOf;
+      }
+      return 'from' in d || 'options' in d ? { ...d, askOnlyIfPickedBack: j + 1 } as DecisionSpecOf : null;
+    };
+    const yHeld = xAsks === 1 && yAsks > 0 && !climbs ? (y.decisions ?? []).map(heldBack) : null;
+    if (yHeld !== null && yHeld.some((d) => d === null)) return null;
     const xEffect = x.immediate ?? x.effect;
     // How many cards X's one question needs (D1304): its `min`, or one when it does not say.
     const asked = (x.decisions ?? [])[0];
@@ -28474,7 +28507,7 @@ function optionalEffect(
       prompt: `${xText} — ${yText}`,
       read: {
         ...(y.targets === undefined ? {} : { targets: y.targets }),
-        decisions: [...(x.decisions ?? []), ...(y.decisions ?? [])],
+        decisions: [...(x.decisions ?? []), ...(yHeld === null ? y.decisions ?? [] : yHeld as DecisionSpecOf[])],
         effect: (c) => {
           const after = xEffect(c);
           /*
@@ -38197,6 +38230,7 @@ function readEffectCore(
     ?? spellToLibrary(clause)
     ?? permanentToLibrary(clause)
     ?? voidPlay(clause)
+    ?? processExiled(clause)
     ?? eachTypeLook(clause)
     // Last, and the docblock on `conjoinedEffect` is about why: a conjunction any reader above
     // understands as one clause must keep that reading.
@@ -38258,6 +38292,32 @@ function voidPlay(clause: string): ReadEffect | null {
       const inst = id === undefined ? undefined : c.state.instances[id];
       if (inst === undefined || inst.zone !== 'exile') return c.state;
       return withInstance(c.state, inst.id, { playFromExile: { by: c.controller, grantedTurn: c.state.turn, through: 'this-turn', free: true } });
+    },
+  };
+}
+
+/**
+ * The Eldrazi processors (D1958): "put a card an opponent owns from exile into that player's
+ * graveyard", as the clause after "you may" (Mind Raker, Murk Strider, Wasteland Strangler, Ruin
+ * Processor, Ulamog's Reclaimer: "When ~ enters, you may put … If you do, <effect>"). Chosen from
+ * every exile (`any-exile`, D1547's question) as the ability resolves, among the cards an opponent of
+ * the controller owns; the card goes to its owner's graveyard. With none to choose, nothing is put
+ * there, and "if you do" reads that.
+ */
+function processExiled(clause: string): ReadEffect | null {
+  if (!/^put a card an opponent owns from exile into that player's graveyard$/i.test(clause.trim().replace(/\.$/, ''))) return null;
+  return {
+    decisions: [{
+      who: 'controller', from: 'any-exile', min: 1, max: 1,
+      prompt: "Put a card an opponent owns from exile into that player's graveyard",
+      filter: (state: GameState, id: string, chooser: SeatIndex) => {
+        const inst = state.instances[id];
+        return inst !== undefined && inst.zone === 'exile' && opponentsOf(state, chooser).includes(inst.owner);
+      },
+    }],
+    effect: (c) => {
+      const id = chosenCards(c)[0];
+      return id === undefined || c.state.instances[id]?.zone !== 'exile' ? c.state : moveToGraveyard(c.state, [id]);
     },
   };
 }
@@ -45476,6 +45536,7 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
   let discardsAtRandom = false;
   let mills = 0;
   let exilesLibraryTop = 0;
+  let processesExile = false;
   let exertsSelf = false;
   let returnsSelf = false;
   let returnsOthers: NonNullable<AbilityCost['returnToHand']> | null = null;
@@ -45621,6 +45682,12 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     if (exiledTop !== null) {
       if (exilesLibraryTop > 0) return null;
       exilesLibraryTop = /^card$/i.test(exiledTop[1]!) ? 1 : WORD_NUMBERS[exiledTop[1]!.split(' ')[0]!.toLowerCase()]!;
+      continue;
+    }
+    // D1959: the processors' cost. See `AbilityCost.processExiled`.
+    if (/^Put a card an opponent owns from exile into that player's graveyard$/i.test(component)) {
+      if (processesExile) return null;
+      processesExile = true;
       continue;
     }
     if (new RegExp(`^Exert ${self}$`, 'i').test(component)) {
@@ -45998,7 +46065,7 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     || sacrificesSelf || discardsSelf || discardsACard || sacrifices !== null
     || exilesSelf || energy > 0 || removes !== null || puts !== null || tapsOthers !== null || exilesCards !== null
     || discardsAtRandom || returnsSelf || returnsOthers !== null || exilesSelfFromHand || mills > 0
-    || exilesLibraryTop > 0 || exertsSelf;
+    || exilesLibraryTop > 0 || exertsSelf || processesExile;
   // `{T}` and `{Q}` together is no printing, and each is one symbol at most.
   if (taps > 1 || untaps > 1 || (taps > 0 && untaps > 0) || !anything) return null;
   /*
@@ -46050,6 +46117,7 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     ...(discardsAtRandom ? { discardAtRandom: true as const } : {}),
     ...(mills === 0 ? {} : { mill: mills }),
     ...(exilesLibraryTop === 0 ? {} : { exileTopOfLibrary: exilesLibraryTop }),
+    ...(processesExile ? { processExiled: true as const } : {}),
     ...(exertsSelf ? { exertSelf: true as const } : {}),
     ...(returnsSelf ? { returnSelf: true as const } : {}),
     ...(returnsOthers === null ? {} : { returnToHand: returnsOthers }),

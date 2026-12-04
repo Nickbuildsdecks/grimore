@@ -91812,10 +91812,15 @@ describe('you may X. If you do, Y — the construct, read as what it means (D472
       - **a half that points at something.** A target is chosen when the ability goes on the stack,
         before anybody has said yes, which is a different machine from a question (D465).
     */
-    expect(unreadOf('you may discard a card. If you do, discard a card')).toHaveLength(1);
+    /*
+      Two of these rows read now, and the reasons moved with them. Both halves asking reads since
+      D1960, Y's question held back on X's answer (`askOnlyIfPickedBack`); a half pointing at
+      something reads since D1958, the target chosen as the ability goes on the stack and acted on
+      only if X's answer named something. A half that does not read stays refused.
+    */
+    expect(unreadOf('you may discard a card. If you do, discard a card')).toEqual([]);
     expect(unreadOf('you may pay X life. If you do, draw a card')).toHaveLength(1);
-    expect(unreadOf('you may sacrifice a creature. If you do, destroy target creature'))
-      .toHaveLength(1);
+    expect(unreadOf('you may sacrifice a creature. If you do, destroy target creature')).toEqual([]);
     // The priced form is **not** affected: it was read before this increment and still is (D448).
     expect(unreadOf('you may pay {2}. If you do, draw a card')).toEqual([]);
   });
@@ -116280,5 +116285,167 @@ describe('an opponent chooses from your reveal: one card, or a pile (D1957)', ()
     expect(t.instances[top[0]!]!.zone).toBe('hand');
     expect(t.instances[top[1]!]!.zone).toBe('graveyard');
     expect(t.seats[0]!.life).toBe(life + 1);
+  });
+});
+
+describe('processors, and "you may X. If you do, <a target>" when X asks (D1958)', () => {
+  const STRIDER = { name: 'Test Strider', type_line: 'Creature — Eldrazi Processor', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', power: '3', toughness: '2', oracle_text: "When Test Strider enters, you may put a card an opponent owns from exile into that player's graveyard. If you do, return target creature to its owner's hand." };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2', oracle_text: '' };
+  const ROWS = [STRIDER, BEAR];
+  const deck = customDeck({ id: 'd1958', name: 'Processors', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 52 }], data: ROWS as never[] });
+  /** Seat 1's Bear out and, if `exiled`, a Bear of seat 1's in exile; seat 0 casts Test Strider at the Bear out. */
+  const cast = (exiled: boolean, whose: 0 | 1 = 1) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1958', 1: 'd1958' }, deckSpecs: { d1958: deck.deck }, battlefield: { 1: ['Test Bear'] }, hands: { 0: ['Test Strider', 'Test Bear'], 1: ['Test Bear'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const away = find(s, whose, 'hand', 'Test Bear');
+    if (exiled) {
+      s = {
+        ...s,
+        instances: { ...s.instances, [away]: { ...s.instances[away]!, zone: 'exile' } },
+        zones: { ...s.zones, [`${whose}:hand`]: s.zones[`${whose}:hand`]!.filter((x) => x !== away), [`${whose}:exile`]: [...(s.zones[`${whose}:exile`] ?? []), away] },
+      } as GameState;
+    }
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Strider') } as Action);
+    // The Strider resolves; its trigger waits to be aimed, at the Bear; then it resolves to its question.
+    for (let i = 0; i < 8 && s.pendingDecision === null && (s.stackOrder.length > 0 || s.pendingChoice !== null); i++) {
+      s = s.pendingChoice !== null ? apply(s, { type: 'auto:choose', by: 0, targets: [{ kind: 'card', id: bear }] } as Action) : passBoth(s);
+    }
+    return { s, bear, away };
+  };
+  const answer = (s: GameState, yes: boolean, card?: string) => {
+    let t = s;
+    for (let i = 0; i < 6 && t.pendingDecision !== null; i++) {
+      const p = t.pendingDecision;
+      t = drain(p.options !== undefined
+        ? apply(t, { type: 'auto:decide', by: p.seat, cards: [], option: yes ? p.options[0]! : p.options[p.options.length - 1]! } as Action)
+        : apply(t, { type: 'auto:decide', by: p.seat, cards: card === undefined ? [] : [card] } as Action), 20);
+    }
+    for (let i = 0; i < 6 && t.stackOrder.length > 0; i++) t = drain(passBoth(t), 20);
+    return t;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(STRIDER as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('yes, with an exiled card of theirs: it goes to their graveyard and the target Bear to its owner\'s hand', () => {
+    const { s, bear, away } = cast(true);
+    const t = answer(s, true, away);
+    expect(t.instances[away]!.zone).toBe('graveyard');
+    expect(t.instances[bear]!.zone).toBe('hand');
+  });
+
+  it('no, or nothing in exile: the Bear stays', () => {
+    const declined = cast(true);
+    const no = answer(declined.s, false);
+    expect(no.instances[declined.bear]!.zone).toBe('battlefield');
+    expect(no.instances[declined.away]!.zone).toBe('exile');
+    const empty = cast(false);
+    expect(answer(empty.s, true).instances[empty.bear]!.zone).toBe('battlefield');
+    // Only the caster's own card in exile: not an opponent's, so nothing to put, and the Bear stays.
+    const own = cast(true, 0);
+    const mine = answer(own.s, true, own.away);
+    expect(mine.instances[own.away]!.zone).toBe('exile');
+    expect(mine.instances[own.bear]!.zone).toBe('battlefield');
+  });
+});
+
+describe('"Put a card an opponent owns from exile into that player\'s graveyard" as a cost (D1959)', () => {
+  const ORACLE = { name: 'Test Oracle', type_line: 'Creature — Eldrazi Processor', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', power: '2', toughness: '2', oracle_text: "{T}, Put a card an opponent owns from exile into that player's graveyard: You gain 2 life." };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{1}{G}', cmc: 2, colors: ['G'], layout: 'normal', power: '2', toughness: '2', oracle_text: '' };
+  const deck = customDeck({ id: 'd1959', name: 'Process', entries: [{ name: 'Test Oracle', count: 4 }, { name: 'Test Bear', count: 4 }, { name: 'Island', count: 52 }], data: [ORACLE, BEAR] as never[] });
+  /** Seat 0's Oracle out; a Bear of `whose` in exile, or none. */
+  const table = (whose: 0 | 1 | null) => {
+    let s = arena({ decks: { 0: 'd1959', 1: 'd1959' }, deckSpecs: { d1959: deck.deck }, battlefield: { 0: ['Test Oracle'] }, hands: { 0: ['Test Bear'], 1: ['Test Bear'] }, turn: 3, firstSeat: 0 } as never);
+    for (const id of Object.keys(s.instances)) s = { ...s, instances: { ...s.instances, [id]: { ...s.instances[id]!, summoningSick: false } as never } };
+    let away: string | undefined;
+    if (whose !== null) {
+      away = find(s, whose, 'hand', 'Test Bear');
+      s = {
+        ...s,
+        instances: { ...s.instances, [away]: { ...s.instances[away]!, zone: 'exile' } },
+        zones: { ...s.zones, [`${whose}:hand`]: s.zones[`${whose}:hand`]!.filter((x) => x !== away), [`${whose}:exile`]: [...(s.zones[`${whose}:exile`] ?? []), away] },
+      } as GameState;
+    }
+    return { s: advanceTo(s, 'precombat-main'), away };
+  };
+  const activate = (s: GameState) => ({ type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Oracle'), abilityIndex: 0 }) as unknown as Action;
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ORACLE as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it("with an opponent's card in exile: it goes to their graveyard as the cost, and the life is gained", () => {
+    const { s, away } = table(1);
+    let t = apply(s, activate(s));
+    expect(t.instances[away!]!.zone).toBe('graveyard');
+    for (let i = 0; i < 6 && t.stackOrder.length > 0; i++) t = drain(passBoth(t), 20);
+    expect(t.seats[0]!.life).toBe(s.seats[0]!.life + 2);
+  });
+
+  it('with none, or only your own card in exile: refused', () => {
+    const none = table(null).s;
+    expect(refusal(none, activate(none))).not.toBeNull();
+    const own = table(0).s;
+    expect(refusal(own, activate(own))).not.toBeNull();
+  });
+});
+
+describe('"you may X. If you do, Y" when both ask: Y held back on X\'s answer (D1960)', () => {
+  const SPEAKER = { name: 'Test Speaker', type_line: 'Creature — Horror', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', power: '2', toughness: '2', oracle_text: 'When Test Speaker enters, you may discard a card. If you do, each opponent discards a card.' };
+  const SALVE = { name: 'Test Salve', type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: 'You gain 1 life.' };
+  const deck = customDeck({ id: 'd1960', name: 'Held back', entries: [{ name: 'Test Speaker', count: 4 }, { name: 'Test Salve', count: 8 }, { name: 'Swamp', count: 48 }], data: [SPEAKER, SALVE] as never[] });
+  /** Seat 0 casts Test Speaker holding `mine` besides it; seat 1 holds two Salves. Every question is answered by `answer`. */
+  const play = (mine: string[], answer: (seat: SeatIndex, options: readonly string[] | undefined, candidates: readonly string[]) => { option?: string; cards: string[] }) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1960', 1: 'd1960' }, deckSpecs: { d1960: deck.deck }, hands: { 0: ['Test Speaker', ...mine], 1: ['Test Salve', 'Test Salve'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    // Only the Speaker and `mine` in hand: the card drawn this turn is set aside to the library.
+    const speaker = find(s, 0, 'hand', 'Test Speaker');
+    const keep = [speaker, ...ids(s, 0, 'hand').filter((id) => id !== speaker && mine.includes(nameOf(s, id))).slice(0, mine.length)];
+    const extra = ids(s, 0, 'hand').filter((id) => !keep.includes(id));
+    s = {
+      ...s,
+      instances: { ...s.instances, ...Object.fromEntries(extra.map((id) => [id, { ...s.instances[id]!, zone: 'library' }])) },
+      zones: { ...s.zones, '0:hand': keep, '0:library': [...ids(s, 0, 'library'), ...extra] },
+    } as GameState;
+    const theirs = ids(s, 1, 'hand').length;
+    s = apply(s, { type: 'auto:cast', by: 0, card: speaker } as Action);
+    const asked: SeatIndex[] = [];
+    for (let i = 0; i < 12 && (s.stackOrder.length > 0 || s.pendingDecision !== null); i++) {
+      const p = s.pendingDecision;
+      if (p === null) { s = drain(passBoth(s), 20); continue; }
+      asked.push(p.seat);
+      const a = answer(p.seat, p.options, p.candidates);
+      s = drain(apply(s, { type: 'auto:decide', by: p.seat, cards: a.cards, ...(a.option === undefined ? {} : { option: a.option }) } as Action), 20);
+    }
+    return { s, asked, theirLost: theirs - ids(s, 1, 'hand').length };
+  };
+  const yes = (_seat: SeatIndex, options: readonly string[] | undefined, candidates: readonly string[]) => (options !== undefined ? { option: options[0]!, cards: [] } : { cards: candidates.slice(0, 1) });
+
+  it('reads whole; a Y that acts before its own question is still refused', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(SPEAKER as never)).toMatchObject({ ok: true, unread: [] });
+    // Bristlebud Farmer's shape: the mill runs before the pick, and nothing here can hold that back.
+    const farmer = compileCard({ ...SPEAKER, name: 'Test Farmer', oracle_text: 'Whenever Test Farmer attacks, you may discard a card. If you do, mill three cards. You may put a permanent card from among them into your hand.' } as never);
+    expect(farmer.ok && farmer.unread.length > 0).toBe(true);
+  });
+
+  it('yes, and a card discarded: the opponent is asked and discards one', () => {
+    const { asked, theirLost } = play(['Test Salve'], yes);
+    expect(asked).toContain(1);
+    expect(theirLost).toBe(1);
+  });
+
+  it('no: the opponent is never asked', () => {
+    const { asked, theirLost } = play(['Test Salve'], (seat, options, candidates) => (options !== undefined ? { option: options[options.length - 1]!, cards: [] } : { cards: candidates.slice(0, 1) }));
+    expect(asked).not.toContain(1);
+    expect(theirLost).toBe(0);
+  });
+
+  it('yes with an empty hand: nothing discarded, so the opponent is not asked', () => {
+    const { asked, theirLost } = play([], yes);
+    expect(asked).not.toContain(1);
+    expect(theirLost).toBe(0);
   });
 });

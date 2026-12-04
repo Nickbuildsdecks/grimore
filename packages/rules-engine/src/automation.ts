@@ -7010,6 +7010,17 @@ function askOrFinish(
       answers = [...answers, { seat: entry.seat, ids: [] }];
       continue;
     }
+    // And one asked only if an earlier question of the card picked something (D1960): see `askOnlyIfPickedBack`.
+    const pickedBack = 'askOnlyIfPickedBack' in spec ? spec.askOnlyIfPickedBack : undefined;
+    if (pickedBack !== undefined) {
+      const earlier = entry.specIndex - pickedBack;
+      let at = -1;
+      for (let j = Math.min(i, answers.length) - 1; j >= 0; j--) if (plan[j]?.specIndex === earlier) { at = j; break; }
+      if (at < 0 || (answers[at]?.ids.length ?? 0) === 0) {
+        answers = [...answers, { seat: entry.seat, ids: [] }];
+        continue;
+      }
+    }
     // And one asked only if the board says so (D590): explore's question about a nonland card.
     const askOnlyIf = 'askOnlyIf' in spec ? spec.askOnlyIf : undefined;
     if (askOnlyIf !== undefined && !askOnlyIf(state, object.controller, object.source)) {

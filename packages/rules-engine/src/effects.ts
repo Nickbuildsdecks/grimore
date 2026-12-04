@@ -2510,6 +2510,18 @@ export function exileTopToPlay(
 }
 
 /** Puts the top `count` cards of a library into its owner's graveyard. */
+/**
+ * The cards a processor's cost may put back (D1959): every card in exile that an opponent of `seat`
+ * owns, least costly first, so a cost the engine pays takes the card worth least to its owner.
+ */
+export function processableExiled(state: GameState, seat: SeatIndex): readonly string[] {
+  const opponents = opponentsOf(state, seat);
+  return Object.values(state.instances)
+    .filter((inst) => inst.zone === 'exile' && opponents.includes(inst.owner))
+    .map((inst) => inst.id)
+    .sort((a, b) => (state.cardDefs[state.instances[a]!.defKey]?.cmc ?? 0) - (state.cardDefs[state.instances[b]!.defKey]?.cmc ?? 0));
+}
+
 export function mill(state: GameState, seat: SeatIndex, count: number): GameState {
   let next = state;
   for (let i = 0; i < Math.max(0, count); i++) {

@@ -605,3 +605,6 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1955 (this session): dig "look at the top X cards, where X is …" (`lookCount` from `whereXCount`). Files: rules-engine scripts.ts, scripts.test.ts.
 - D1956 (this session): dig pick and rest in one sentence after a reveal. Files: rules-engine scripts.ts, scripts.test.ts.
 - D1957 (this session): reveals where an opponent chooses one card or a pile (`opponentChoosesRevealed`). Files: rules-engine scripts.ts, scripts.test.ts.
+- D1958 (this session): processors' "put a card an opponent owns from exile into that player's graveyard" clause; "you may X. If you do, <target>" with X asking. Files: rules-engine scripts.ts, scripts.test.ts.
+- D1959 (this session): cost `AbilityCost.processExiled` (`processableExiled` in effects.ts). Files: rules-engine scriptTypes.ts, scripts.ts, effects.ts, legalActions.ts, autoActions.ts, scripts.test.ts.
+- D1960 (this session): question gate `askOnlyIfPickedBack`; "you may X. If you do, Y" with both asking; a half with beforeDecisions refused. Files: rules-engine scriptTypes.ts, automation.ts, scripts.ts, scripts.test.ts, compile.test.ts.
