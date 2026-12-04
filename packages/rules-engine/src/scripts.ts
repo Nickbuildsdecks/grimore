@@ -29369,7 +29369,17 @@ function triggerFromLineAsPrinted(line: string, name: string): Partial<CardScrip
       controller …" (Poisonbelly Ogre). The event's creature's controller, which the clause reader
       reads as "that creature's controller"; on the same events as "that creature" above.
     */
-    const asRead = aboutAnother ? tapForManaClause(swapped.replace(/^its controller\b/i, "that creature's controller"), on) : swapped;
+    const controllerRead = aboutAnother ? tapForManaClause(swapped.replace(/^its controller\b/i, "that creature's controller"), on) : swapped;
+    /*
+      And "that player" on an attack at one of your opponents (D1941): Calculating Lich's "Whenever a
+      creature attacks one of your opponents, that player loses 1 life". The opponent attacked, which
+      the clause reader reads as "defending player" (D1940's test pins that reading).
+    */
+    const atYourOpponent = on.length > 0 && on.every((event) => event.kind === 'attacks'
+      && ((event as { readonly at?: string }).at === 'your-opponent' || (event as { readonly at?: string }).at === 'your-opponent-or-planeswalker'));
+    const asRead = atYourOpponent
+      ? controllerRead.split(/("[^"]*")/).map((part) => (part.startsWith('"') ? part : part.replace(/\bthat player\b/gi, 'defending player'))).join('')
+      : controllerRead;
     const read = reader(asRead) ?? optionalEffect(asRead, reader, true, name) ?? punisherEffect(asRead, reader, on, name);
     if (read === null) return null;
     /*

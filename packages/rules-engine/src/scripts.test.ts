@@ -115553,3 +115553,31 @@ describe('"Whenever a creature attacks one of your opponents" (D1940)', () => {
     expect(attack('Test Gahiji', 0).power).toBe(4);
   });
 });
+
+describe('"that player" on an attack at one of your opponents is the opponent attacked (D1941)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const LICH = R('Test Lich', 'Enchantment', 'Whenever a creature attacks one of your opponents, that player loses 1 life.');
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [LICH, BEAR];
+  const deck = customDeck({ id: 'd1941', name: 'Lich', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 54 }], data: ROWS as never[] });
+  const attack = (attacker: 0 | 1) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1941', 1: 'd1941' }, deckSpecs: { d1941: deck.deck },
+      battlefield: { 0: ['Test Lich', 'Test Bear'], 1: ['Test Bear'] }, turn: 3, firstSeat: attacker,
+    }), 'declare-attackers');
+    const bear = find(s, attacker, 'battlefield', 'Test Bear');
+    const lives = [s.seats[0]!.life, s.seats[1]!.life];
+    s = drain(apply(s, { type: 'auto:attack', by: attacker, attackers: [{ attacker: bear, defender: attacker === 0 ? 1 : 0 }] } as Action), 40);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    return [lives[0]! - s.seats[0]!.life, lives[1]! - s.seats[1]!.life];
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(LICH as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the opponent attacked loses 1; the attacker\'s controller nothing', () => {
+    expect(attack(0)).toEqual([0, 1]);
+    expect(attack(1)).toEqual([0, 0]);
+  });
+});
