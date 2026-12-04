@@ -69153,3 +69153,22 @@ Compared before and after on the 114 cards that print "attacks you" or "attacks 
 opponents": 2 gained (Gahiji, Honored One; Genestealer Locus), none lost.
 
 Coverage: 20,539 of 31,902 cards (+2 over D1939's 20,537), 45,014 of 59,874 lines (+2).
+
+## D1941 — "that player" on an attack at one of your opponents
+
+D1940 read "Whenever a creature attacks one of your opponents", but Calculating Lich's "that player
+loses 1 life" stayed unread: on this event "that player" is the opponent attacked. When every event
+of the trigger is an attack at one of your opponents, "that player" in the effect (outside quotation
+marks) is read as "defending player", which the clause reader already takes from the attack (D1940's
+test pins it).
+
+**Tests.** 2 engine tests:
+- It reads whole.
+- Your Bear attacking: the opponent loses 1. Their Bear attacking you: nobody loses anything.
+
+**Fault injected by hand,** caught and restored: "that player" read as "you" (2 tests).
+
+Compared before and after on the 114 cards that print "attacks you" or "attacks one of your
+opponents": 1 gained (Calculating Lich), none lost.
+
+Coverage: 20,540 of 31,902 cards (+1 over D1940's 20,539), 45,015 of 59,874 lines (+1).
