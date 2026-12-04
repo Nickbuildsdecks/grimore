@@ -69648,3 +69648,136 @@ Aether Ascetic; Ruin Processor; Springbloom Druid; The Huntsman's Redemption; Ul
 Attendant; Wasteland Strangler), none lost.
 
 Coverage: 20,631 of 31,902 cards (+23 over D1957's 20,608), 45,129 of 59,874 lines (+31).
+
+## D1961 — "Whenever you proliferate" and "Whenever you get one or more {E}"
+
+Two trigger events the engine did not raise:
+- **"Whenever you proliferate, …"** (Scheming Aspirant, Ichor Aberration, Corpse Puppet's family):
+  `proliferate` now records the seat that did it (`proliferated`), whatever was chosen, nothing
+  included, since the act is proliferating (CR 701.27a); the pass raises `proliferates` once per seat.
+- **"Whenever you get one or more {E}, …"** (Territorial Gorger, Brotherhood Scribe's family):
+  `addEnergy` records the seat when its energy went up (`energyGot`), never when energy was paid;
+  the pass raises `energy-gained` once per seat, so "{E}{E}" triggers once.
+Both match only the watcher's controller.
+
+**Tests.** 3 engine tests:
+- Both read whole.
+- You proliferate, choosing nothing: the opponent loses 2 and you gain 2. The opponent proliferating
+  does nothing.
+- You get {E}{E}: the Gorger gets +2/+2 once. The opponent getting energy does nothing.
+
+**Faults injected by hand,** caught and restored: any seat matched (2 tests), the proliferate not
+recorded, energy recorded when it went down, the energy event raised from the proliferate list (one
+test each).
+
+No built-in deck plays either; both are added to the declared-mechanics test's list of mechanics
+driven by their own tests.
+
+## D1962 — After "Target opponent reveals their hand": hand or graveyard, exile all, a random discard
+
+Three more sentences after D531's reveal:
+- **"You choose a nonland card from it or a card from their graveyard. Exile that card."** (Agonizing
+  Remorse): D1886's one question over the target's hand and graveyard, each zone tested against its
+  own printed words (the hand's "nonland", the graveyard's "a card"), and the card chosen is exiled.
+- **"Exile all noncreature, nonland cards from that player's hand and graveyard."** (Thought
+  Distortion): no question; every card of those types in both of the target's zones is exiled.
+- **"That player discards that card, then discards a card at random."** (Tourach's Canticle): the
+  chosen card is discarded, then `discardAtRandom` from what is left of the target's hand.
+
+**Tests.** 4 engine tests:
+- All three read whole.
+- Remorse offers the hand's nonland cards and every graveyard card, the land in the graveyard
+  included; the card picked is exiled, from either zone, and its caster loses 1 life.
+- Distortion asks nothing and exiles the instants from both zones; creatures and lands stay.
+- Canticle discards the card chosen and then one more; with only the chosen card in hand, just that
+  one.
+
+**Faults injected by hand,** caught and restored: the two zones' words swapped, the life loss
+dropped, the graveyard skipped, the random discard dropped, every card exiled (one test each).
+
+## D1963 — "When the fourth plan counter is put on this enchantment"
+
+The Villain plans (Claim the Kingdom, Construct a Cosmic Cube, Death to Our Enemies, Doom Reigns
+Supreme, Villainous Syndication) put a plan counter on themselves and pay off on the Nth. The
+`counters-put` event on the permanent itself, now carrying the count once the counters are on
+(`total`, recorded by `addCounters`), and a trigger that wants a number (`reaches`) matches only the
+placement that takes the count from below it to it or past it: two at once from three to five
+counts, and a sixth does not count again. "Sacrifice it. When you do, …" was already read (D949),
+"it" being the enchantment. Ordinals first to tenth, any counter kind.
+
+**Tests.** 3 engine tests:
+- Both read whole.
+- One at a time: nothing on the first two; on the third the enchantment is sacrificed and 5 life
+  gained.
+- Two at a time: 0 to 2 nothing, 2 to 4 crosses three and gains 5, 4 to 6 does not gain again.
+
+**Faults injected by hand,** caught and restored: every placement at or past the number (1 test),
+only a placement landing exactly on it (1 test), the number ignored (2 tests), the amount recorded
+as the total (2 tests).
+
+## D1964 — "Reveal cards … until you reveal …" inside a longer ability, and three more endings
+
+D1254 read "Reveal cards from the top of your library until you reveal a <kind> card. Put that card
+… and the rest …" only as the whole of an ability. After another sentence it refused: Identity
+Echo's and Jace, Multiverse Architect's "Exile target creature or planeswalker you control. Reveal
+…", Lukka's, Janice Rand's. `clausesOf` now holds the two sentences as one clause (and the ", then"
+inside it), and the clause readers read it there. Three more endings:
+- **"tapped and attacking"** (Fireflux Squad, Raph & Mikey): attacking whom the trigger's creature
+  attacks, as D1903's dig does; tapped and not attacking with no attack to join.
+- **"the rest on the bottom of your library in any order"** (Recross the Paths): the order is the
+  player's; the engine keeps the order they were revealed in.
+- **"[and|, then] shuffle the rest into your library"** (Aspiring Champion, Riptide Shapeshifter):
+  the rest never left, and the library is shuffled.
+And D1142's chosen type in another player's words, "creatures they control of the chosen type"
+(Pact of the Serpent), so a "Choose a creature type." spell can count the target's.
+
+**Tests.** 6 engine tests:
+- All six read whole.
+- After an exile: the target is exiled, the creature found enters, the two before it go under.
+- "In any order": the five revealed go under in the order revealed.
+- ", then shuffle the rest": the life is gained first, the creature enters, the rest stay in the
+  library, which is shuffled.
+- "Tapped and attacking": the creature found joins the attack on the same player, tapped.
+- A chosen type: the Shifter skips a Human to find a Bear; the Pact draws and loses 2 for the
+  target's two Bears.
+
+**Faults injected by hand,** caught and restored: the clause reader removed (3 tests), "any order"
+put in a random order, the shuffle replaced by a random bottom, the shuffle dropped, the attack not
+joined, the ", then" split apart again (2 tests), "they control" read as "you control" (one test
+each otherwise).
+
+## D1965 — A target that makes the cast dearer is offered only when its tax can be paid
+
+Sweep 166101 (on 69d9a51), seed 166150, threw: a seat cast Study Break ({1}{W}) under an opponent's
+Dovin, Hand of Control ({1} more) at Syr Elenora, the Discerning ("Spells your opponents cast that
+target Syr Elenora cost {2} more to cast"), with four lands for {4}{W}. The cast offer judged
+affordability without D1602's aimed tax, which only the chosen target can bring in, and the payment
+then could not be made.
+
+The offer now prices each candidate target alone with `costChangeFor` (the function the cast uses),
+and a candidate whose cost the seat cannot pay is taken off; a spec left with fewer candidates than
+it needs means the spell is not offered, with the reason given. Only while some permanent on the
+battlefield has such a tax, so the offer is not slowed otherwise. Not for delve, convoke or improvise
+spells, whose payment plans are worked out separately (as D611's narrowing). Two taxed targets on one
+spell are priced one at a time.
+
+**Tests.** 3 engine tests (a Boreal that taxes {2}, a Bear that does not, "Tap target creature" for
+{U}):
+- One Island: the Bear is offered and the Boreal is not.
+- One Island and only the Boreal: the spell is not offered.
+- Three Islands: both are offered, and the Boreal is tapped for {2}{U}.
+
+**Faults injected by hand,** caught and restored: no narrowing (2 tests), every candidate called
+affordable (2 tests), a spec left empty still offered (1 test).
+
+From the position the seed threw in, the offer no longer includes Syr Elenora, the bot casts Study
+Break at two other creatures, and that applies; the seed, re-run from the start, finishes (56 turns).
+
+Compared before and after, D1961 to D1964 together, on every card in the corpus: 16 gained (Agonizing
+Remorse; Claim the Kingdom; Fireflux Squad; Gamekeeper; Identity Echo; Nissa, Leyline Tamer; Nissa,
+Resurgent Animist; Pact of the Serpent; Raph & Mikey, Troublemakers; Recross the Paths; Riptide
+Shapeshifter; Scheming Aspirant; Thought Distortion; Tourach's Canticle; Villainous Syndication;
+Voidwing Hybrid), none lost. The other Villain plans, Jace, Multiverse Architect and Lukka stay unread
+for other lines.
+
+Coverage: 20,647 of 31,902 cards (+16 over D1960's 20,631), 45,148 of 59,874 lines (+19).
