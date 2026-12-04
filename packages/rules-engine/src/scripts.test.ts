@@ -115144,3 +115144,50 @@ describe('"a black or artifact creature" is either, so a second card type with a
     expect(read.ok && read.unread.length).toBe(1);
   });
 });
+
+describe('"Whenever ~ and at least one other creature attack", "Whenever equipped creature and at least one other creature attack" (D1933)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', ...extra });
+  const SOKKA = R('Test Sokka', 'Legendary Creature — Human Warrior', 'Whenever Test Sokka and at least one other creature attack, draw a card.', { power: '2', toughness: '2' });
+  const LENS = R('Test Lens', 'Artifact — Equipment', 'Whenever equipped creature and at least one other creature attack, draw a card.\nEquip {0}');
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2', colors: ['G'] });
+  const ROWS = [SOKKA, LENS, BEAR];
+  const deck = customDeck({ id: 'd1933', name: 'Pairs', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 51 }], data: ROWS as never[] });
+  /** Seat 0 attacks with `attackers`, the Lens on `equipped`; how many cards seat 0 drew. */
+  const attack = (board: readonly string[], attackers: readonly string[], equipped?: string) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1933', 1: 'd1933' }, deckSpecs: { d1933: deck.deck }, battlefield: { 0: [...board] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    if (equipped !== undefined) {
+      const lens = find(s, 0, 'battlefield', 'Test Lens');
+      const host = find(s, 0, 'battlefield', equipped);
+      s = { ...s, instances: { ...s.instances, [lens]: { ...s.instances[lens]!, attachedTo: host } } };
+    }
+    const hand = namesIn(s, 0, 'hand').length;
+    s = advanceTo(s, 'declare-attackers');
+    // One permanent per name listed, the equipped one first, so "one Bear" is the equipped Bear.
+    const host = equipped === undefined ? undefined : s.instances[find(s, 0, 'battlefield', 'Test Lens')]!.attachedTo;
+    const pool = [...listAt(s, zoneKey(0, 'battlefield'))].sort((a, b) => (a === host ? -1 : b === host ? 1 : 0));
+    const ids: string[] = [];
+    for (const want of attackers) {
+      const id = pool.find((one) => !ids.includes(one) && s.cardDefs[s.instances[one]!.defKey]!.name === want);
+      if (id !== undefined) ids.push(id);
+    }
+    s = drain(apply(s, { type: 'auto:attack', by: 0, attackers: ids.map((id) => ({ attacker: id, defender: 1 })) } as Action), 40);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    return namesIn(s, 0, 'hand').length - hand;
+  };
+
+  it('reads both whole', () => {
+    for (const r of [SOKKA, LENS]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Sokka alone draws nothing; Sokka and a Bear draw one', () => {
+    expect(attack(['Test Sokka', 'Test Bear'], ['Test Sokka'])).toBe(0);
+    expect(attack(['Test Sokka', 'Test Bear'], ['Test Sokka', 'Test Bear'])).toBe(1);
+  });
+
+  it('the Lens: its creature with another draws one; alone, or without its creature, none', () => {
+    expect(attack(['Test Lens', 'Test Bear', 'Test Bear'], ['Test Bear', 'Test Bear'], 'Test Bear')).toBe(1);
+    expect(attack(['Test Lens', 'Test Bear', 'Test Bear'], ['Test Bear'], 'Test Bear')).toBe(0);
+  });
+});

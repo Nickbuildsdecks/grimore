@@ -22765,6 +22765,11 @@ const TRIGGER_SHAPES: readonly ({
     prologue: () => /^Whenever (?:equipped|enchanted) creature attacks alone, (.+)$/i,
     on: [{ kind: 'attacks', who: 'attached', alone: true }],
   },
+  // D1933: "Whenever equipped creature and at least one other creature attack" (Glimmer Lens).
+  {
+    prologue: () => /^Whenever (?:equipped|enchanted) creature and at least (one|two) other creatures? attack, (?<clause>.+)$/i,
+    from: (m) => [{ kind: 'attacks', who: 'attached', withAtLeast: m[1]!.toLowerCase() === 'one' ? 2 : 3 }],
+  },
   {
     prologue: () => /^Whenever (?:equipped|enchanted) creature blocks or becomes blocked(?: by a creature)?, (.+)$/i,
     on: [{ kind: 'blocks', who: 'attached' }, { kind: 'becomes-blocked', who: 'attached' }],
@@ -24699,6 +24704,12 @@ const TRIGGER_SHAPES: readonly ({
     prologue: (self) =>
       new RegExp(`^Whenever ${self} and at least two other creatures attack, (.+)$`, 'i'),
     on: [{ kind: 'attacks', withAtLeast: 3 }],
+  },
+  // And "at least one other creature" (D1933): Sokka, Lateral Strategist; Arthur, Marigold Knight.
+  {
+    prologue: (self) =>
+      new RegExp(`^Whenever ${self} and at least one other creature attack, (.+)$`, 'i'),
+    on: [{ kind: 'attacks', withAtLeast: 2 }],
   },
   /*
     Hellrider: "Whenever a creature you control attacks". `who: 'any'` includes Hellrider's own
