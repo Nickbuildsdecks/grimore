@@ -87381,3 +87381,80 @@ none lost. D1970 on the 212 cards that print an attack trigger on several attack
 Streetwise Mentor), none lost.
 
 Coverage: 20,671 of 31,902 cards (+24 over D1965's 20,647), 45,172 of 59,874 lines (+24).
+
+## D1971 — "Any opponent may sacrifice a creature. If a player does, …"
+
+D1969's reader, with a sacrifice as the thing a player may do: "At the beginning of each combat, any
+opponent may sacrifice a creature. If a player does, tap ~ and put a +1/+1 counter on it" (Desecration
+Demon), "any player may sacrifice a land. If a player does, put ~ on top of its owner's library"
+(Argothian Wurm), Clackbridge Troll, Brain Gorgers, Innocent Traveler's "If no one does". The yes is
+offered only to a player who controls something of that kind (`optionsFor`), and a second question,
+asked only of the seat that said yes, chooses what goes: a new gate, `askOnlyIfSeatChose`, asks a
+seat only if that same seat answered an earlier question with the word. The outcome follows what was
+sacrificed; a yes with nothing then chosen is no sacrifice.
+
+The bot never accepts against its own source; it gives up a token or a one-drop, never anything
+dearer, and a land only with seven.
+
+**Tests.** 4 engine tests:
+- Both read whole.
+- The opponent with a 1/1 and a 5/5 sacrifices the 1/1: the Demon is tapped and gets a counter; only
+  the opponent is asked, the yes-or-no and then the creature.
+- With only the 5/5 the bot declines; with no creature the opponent is not asked at all.
+- The Wurm: the caster, with a land, declines; the opponent gives up a land; the Wurm goes on top of
+  its owner's library.
+
+**Faults injected by hand,** caught and restored: any seat's yes opening the choice, the yes offered
+with nothing to sacrifice, nothing sacrificed (2 tests), the bot giving up anything (one test each
+otherwise).
+
+## D1972 — "Whenever an enchantment creature / a token creature you control attacks"
+
+D1899's one attacker of a kind ("a white / legendary / artifact / historic creature you control
+attacks") with one word more, `enchantment`, read off the attacker's live type line. The plural form
+came with D1970. Kestia's "an enchanted creature or enchantment creature" (either of two kinds) is
+still not read. And D899's token attacker in the other word order, "a token creature you control"
+beside "a creature token you control".
+
+**Tests.** 3 engine tests:
+- It reads whole.
+- One life for each enchantment creature attacking (two Nymphs: 2), none for the Bear.
+- "A token creature" reads whole, to the same trigger as "a creature token".
+
+**Faults injected by hand,** caught and restored: any creature counted as an enchantment, the new
+word order dropped (1 test each).
+
+Compared before and after, D1971 and D1972 together, on the 174 cards that print "any player may",
+"any opponent may" or an attack trigger on one creature you control: 4 gained (Argothian Wurm;
+Desecration Demon; Innocent Traveler; Shivan Wumpus), none lost.
+
+## D1973 — "−X" loyalty abilities
+
+The largest blocking cost in a new tally of unread lines (`headtally.mjs`: each unread trigger or
+activated line paired with a body known to read, to tell a blocking head or cost from a blocking
+effect): "−X", on 18 planeswalkers (Chandra Nalaar's "−X: ~ deals X damage to target creature",
+Ashiok, Nightmare Weaver's, Nissa, Steward of Elements's, Ugin's). Read as a loyalty ability
+(`loyalty: 0`, which carries the loyalty rules: sorcery speed, once a turn, its controller only)
+whose X is announced and paid as that many loyalty counters, D1307's `removeXCounters`: offered up to
+the planeswalker's loyalty, refused above it, and handed to the effect as X. Printed "−X" or, in some
+data, bracketed "[-X]"; both read. "+X" is not read.
+
+The bot sent the most X it could for every activated ability (D789), which for "−X" spends the
+planeswalker's last loyalty every time. The offer now suggests one less than its loyalty
+(`xDefault`, which only this sets on an activation), and the bot sends the suggestion where there is
+one.
+
+**Tests.** 4 engine tests (a six-loyalty walker, an opposing 4/4):
+- It reads whole, bracketed too; "+X" does not.
+- −3: three loyalty removed and three damage dealt; −4 destroys the 4/4.
+- X of 7 refused; offered up to 6 with 5 suggested; once a turn like any loyalty ability.
+- The bot, with nothing in hand, uses the ability with X = 5.
+
+**Faults injected by hand,** caught and restored: not a loyalty ability (1 test), the loyalty not
+paid (2 tests), no suggestion, the bot sending the most X (1 test each), the X not payable (3
+tests).
+
+Compared before and after on all 345 planeswalkers in the corpus: 3 gained (Chandra Nalaar; Chandra,
+Flamecaller; Dyfed, the Guiding Hand), none lost. The other "−X" walkers have other unread lines.
+
+Coverage: 20,678 of 31,902 cards (+7 over D1970's 20,671), 45,188 of 59,874 lines (+16).
