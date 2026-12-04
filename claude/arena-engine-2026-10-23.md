@@ -70457,3 +70457,105 @@ gained (Dungeon Descent; Earthlore; Korlash, Heir to Blackblade; Leashling; Leyl
 Loose Leaf; Penance; Plumes of Peace; Relic of Legends; Spirit en-Dal; Tarox Bladewing), none lost.
 
 Coverage: 20,753 of 31,906 cards (+11 over D1990's 20,742), 45,342 of 59,887 lines (+16).
+
+## D1996 — An activated ability a spell has in its graveyard
+
+An instant or sorcery's line was only ever read as part of its resolution or as a keyword, so "{1}{B},
+Exile Wither and Bloom from your graveyard: Put a +1/+1 counter on target creature you control.
+Activate only as a sorcery." was unread although the same line on a creature reads. The spell's
+lines are now tried as an activated ability first when the cost is paid from the graveyard, and kept
+only then, since that is the one zone a spell's ability can be used from; the engine offers it there
+as it does unearth's. Ten legal spells print one: Wither and Bloom, Gollum's Bite, Revive the Shire,
+Geistblast, Say Its Name, Late to Dinner's kin.
+
+**Tests.** 3 engine tests (an instant whose graveyard ability puts a counter on a creature you
+control):
+- It reads whole.
+- In the main phase it is offered from the graveyard; the card is exiled as the cost and the Bear
+  gets its counter.
+- In the upkeep ("Activate only as a sorcery") it is not offered.
+
+**Faults injected by hand,** caught and restored: the reader off (2 tests).
+
+## D1997 — The Deceivers: looking at and revealing the top card
+
+Two readings, beside D1812's and D1036's:
+- **"Look at the top card of your library."** on its own: D1812's look at a target player's top card
+  (Mishra's Bauble) with the controller's own library, a `library-top` question shown to the
+  controller alone; taking it or not leaves the card where it is.
+- **"Reveal the top card of your library. If it's a land card, <effect>."** where the effect is not
+  a move: D1036 read only "put it into your hand / onto the battlefield". The card stays on top, and
+  the effect after the comma (any effect the clause reader reads, with its targets) runs only when
+  the card is of that kind, as the ability resolves. Feral Deceiver, Brutal Deceiver, Callous
+  Deceiver, Harsh Deceiver. Not yet: Cruel Deceiver's quoted grant.
+
+**Tests.** 2 engine tests (a Deceiver with both lines, its library stacked):
+- It reads whole.
+- A land on top: +2/+2; anything else: nothing; the card stays on top either way.
+
+**Faults injected by hand,** caught and restored: the kind ignored (1 test), the look line unread (2
+tests: the card no longer reads, and its abilities shift). The look's question itself is not played
+by a test of its own; D1812's tests cover the question.
+
+## D1998 — "~ loses defender until end of turn"
+
+D1031's "target creature loses <keywords> until end of turn" with the source itself as the subject:
+"Grozoth loses defender until end of turn", "Loyal Gyrfalcon loses defender …", "~ loses flying …".
+`removeKeywords` on the source alone, until end of turn. Grozoth, Loyal Gyrfalcon, Tidewater Minion,
+Torpid Moloch.
+
+**Tests.** 2 engine tests (a 3/3 with defender and "{0}: ~ loses defender until end of turn"):
+- It reads whole.
+- Before: it can't attack; after the ability resolves it has no defender and can attack.
+
+**Faults injected by hand,** caught and restored: the effect doing nothing (1 test).
+
+## D1999 — "~ gets +1/-1 or -1/+1 until end of turn"
+
+A pump with two printed choices: "Brightling gets +1/-1 or -1/+1 until end of turn" (Endling,
+Shorecrasher Elemental, Multiform Wonder's +2/-2), Pemmin's Aura's "Enchanted creature …" and Shaper
+Parasite's "target creature …". Asked of the controller as the ability resolves, with the two sizes
+as options; the bot takes toughness away only while that leaves the creature alive, and otherwise
+gives it.
+
+**Tests.** 2 engine tests (a 2/2 with "{0}: ~ gets +1/-1 or -1/+1 until end of turn"):
+- It reads whole, and so does the Aura form.
+- "+1/-1" makes it 3/1; "-1/+1" makes it 1/3.
+
+**Faults injected by hand,** caught and restored: the answer ignored (1 test). The bot's own choice
+is not tested.
+
+## D2000 — "Monstrosity X"
+
+D630's printed "{cost}: Monstrosity N." with X (CR 701.32c): "{X}{X}{G}: Monstrosity X." The X paid is
+the number of +1/+1 counters, and it is kept on the creature (`CardInstance.monstrousX`, cleared as
+it changes zones), where a "When ~ becomes monstrous" trigger reads its X: "create X X/X green Hydra
+creature tokens" (Hydra Broodmaster), "deals X damage divided …" (Polukranos, World Eater), "… up to
+X target creatures" (Vitality Hunter). A card with the line is read as one whose triggers have an X
+to read (`withXPayable`), as a card with {X} in its mana cost is. Domesticated Hydra, Death Kiss.
+Not yet: "Monstrosity X, where X is …" (Clay Golem's die, Maester Seymour's count).
+
+This is the first decision numbered past D1999. This session's range was D14xx to D19xx; nothing in
+the log or the coordination file uses D2000 to D2999, and the other session counts up from D3000
+(at D3016), so this session continues at D2000.
+
+D630's test pinned "{X}: Monstrosity X." as unread; that line now reads, and the pin keeps only "{1}, {T}:
+Monstrosity 2.".
+
+**Tests.** 2 engine tests (a 0/1 with "{X}: Monstrosity X" and "When ~ becomes monstrous, you gain X
+life"):
+- It reads whole.
+- X of 3: three counters, monstrous, the trigger gains 3; then the ability is not offered again.
+
+**Faults injected by hand,** caught and restored: the trigger's X not kept (1 test), the X paid
+ignored (1 test), the trigger's X unread (2 tests).
+
+Compared before and after, D1996 to D2000 together, on the 1,001 cards that print a graveyard ability,
+the top card of the library, "loses <keyword> until end of turn", "+N/-N or -N/+N" or Monstrosity X:
+23 gained (Brightling; Brutal Deceiver; Callous Deceiver; Domesticated Hydra; Feral Deceiver;
+Geistblast; Gollum's Bite; Harsh Deceiver; Hydra Broodmaster; Iron Lad, Diverging Destiny; Loyal
+Gyrfalcon; Multiform Wonder; Pemmin's Aura; Ribbon Snake; Shaper Parasite; Shoal Serpent; Swooping
+Talon; Tidewater Minion; Torpid Moloch; Track Down; Vintara Elephant; Vitality Hunter; Wither and
+Bloom), none lost.
+
+Coverage: 20,777 of 31,906 cards (+24 over D1995's 20,753), 45,376 of 59,887 lines (+34).
