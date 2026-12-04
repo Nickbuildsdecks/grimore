@@ -87030,3 +87030,87 @@ stays unread for its Thopter's "put a +1/+1 counter on it for each card put into
 way".
 
 Coverage: 20,608 of 31,902 cards (+21 over D1954's 20,587), 45,098 of 59,874 lines (+21).
+
+## D1958 — The processors, and "you may X. If you do, <a target>" when X asks
+
+Two changes, the second general:
+- **"Put a card an opponent owns from exile into that player's graveyard"** (the Eldrazi
+  processors: Mind Raker, Murk Strider, Wasteland Strangler, Ruin Processor, Ulamog's Reclaimer) as a
+  clause: one card chosen from every exile (`any-exile`, D1547's question) among those an opponent of
+  the controller owns, moved to its owner's graveyard. With none, nothing is put there, and "if you
+  do" reads that.
+- **"You may X. If you do, Y"** (D472) refused a Y with a target when X asks a question, "the order
+  of the two could not be stated". It can: the targets are chosen as the ability goes on the stack
+  (CR 603.3d, 601.2c), and the yes-or-no and X's one question are asked as it resolves; Y then acts
+  on the target only if X's answer named something. Daretti's "-1: You may sacrifice an artifact. If
+  you do, destroy target artifact or creature", Toph's discard, Wasp of the Bitter End, Murk Strider.
+  A Y that asks a question of its own is still refused.
+Not read: the processors' costs ("{2}, Put a card an opponent owns from exile into that player's
+graveyard: …", Oracle of Dust, Void Attendant, Processor Assault's additional cost).
+
+**Tests.** 3 engine tests (a processor whose "if you do" bounces a target creature):
+- It reads whole.
+- Yes, with an opponent's card in exile: the card goes to that player's graveyard and the target
+  to its owner's hand.
+- No: nothing moves. Nothing in exile, or only the caster's own card there: the target stays.
+
+**Faults injected by hand,** caught and restored: the caster's own exile offered, the card not moved,
+the old refusal put back (2 tests).
+
+## D1959 — "Put a card an opponent owns from exile into that player's graveyard" as a cost
+
+The processors' activation cost (Oracle of Dust, Void Attendant, Cryptic Cruiser), beside D1939's
+exile from the library (`AbilityCost.processExiled`): an ability with it is offered only while a card
+an opponent of its controller owns is in exile, refused otherwise, and paid by putting the one worth
+least (`processableExiled`, by mana value) into its owner's graveyard. Not offered to the auto-payer
+as a mana source. Processor Assault's additional cost to cast is not read.
+
+**Tests.** 3 engine tests:
+- It reads whole.
+- With an opponent's card in exile: the card goes to their graveyard as the cost is paid, and the
+  life is gained when the ability resolves.
+- With none, or only the controller's own card in exile: refused.
+
+**Faults injected by hand,** caught and restored: the cost not paid, not refused with none, the
+controller's own card counted (one test each).
+
+## D1960 — "You may X. If you do, Y" when both ask: Y held back on X's answer
+
+D472 read "you may X. If you do, Y" with X asking one question only when Y asked none, because the
+engine could hold a question back on an earlier word ("Yes", D450) or on an earlier pick being empty
+(D1074), and not on an earlier pick being made. A new gate does (`askOnlyIfPickedBack`): a question
+asked only if the question that many places earlier in the card's list picked something, read from
+its latest answer, so an `each-opponent` question in between, which expands into one answer per
+seat, does not move it. Each of Y's questions is held back on X's. "You may discard a card. If you
+do, each opponent discards a card", "you may sacrifice a creature. If you do, search your library
+for …" (Blood Speaker's family), and the processors' "If you do, each opponent discards a card"
+(Mind Raker).
+
+**Found on the way.** The sequence reader had no place for a half that acts before its own question
+(`beforeDecisions`) and dropped it: with D1960, Bristlebud Farmer's "If you do, mill three cards. You
+may put a permanent card from among them into your hand" read, and would have asked about cards it
+never milled. A half with one is now refused, with a test; no card read before this decision
+depended on the drop (compared on all 1,412 cards that print "you may … If you do").
+
+**Tests.** 4 engine tests ("you may discard a card. If you do, each opponent discards a card"):
+- It reads whole; Bristlebud's shape still refuses.
+- Yes, with a card to discard: the opponent is asked and discards one.
+- No: the opponent is never asked.
+- Yes, with an empty hand: nothing is discarded, so the opponent is not asked.
+
+**Faults injected by hand,** caught and restored: the gate ignored, Y not held back, the wrong
+earlier question read, the pre-question half dropped again (one test each).
+
+**Two older pins moved.** scripts.test held "you may discard a card. If you do, discard a card" and
+"you may sacrifice a creature. If you do, destroy target creature" as refused; both read now and are
+pinned as read, beside "pay X life", which still refuses. compile.test's "a sequence whose second
+half does not read" used a Y that reads now; its row is a Y that does not.
+
+Compared before and after, D1958 to D1960 together, on every card in the corpus: 23 gained (Cryptic
+Cruiser; Dream Seizer; Entrust the Spark; Forgotten Harvest; Formidable Speaker; Gert and Old Lace,
+Runaways; Green Goblin, Back for More; Kuldotha Flamefiend; Larval Scoutlander; Lord Skitter's
+Butcher; Masked Vandal; Master Skald; Mind Raker; Murk Strider; Namazu Trader; Oracle of Dust; Pia,
+Aether Ascetic; Ruin Processor; Springbloom Druid; The Huntsman's Redemption; Ulamog's Reclaimer; Void
+Attendant; Wasteland Strangler), none lost.
+
+Coverage: 20,631 of 31,902 cards (+23 over D1957's 20,608), 45,129 of 59,874 lines (+31).
