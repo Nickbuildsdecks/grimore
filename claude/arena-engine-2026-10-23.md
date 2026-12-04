@@ -70687,3 +70687,122 @@ Wings; Reciprocate; Spear of Heliod; Spiral into Solitude; Territorial Kavu; Tes
 Uneasy Alliance; Wormfang Behemoth; Wormfang Newt; Wormfang Turtle), none lost.
 
 Coverage: 20,801 of 31,906 cards (+24 over D2000's 20,777), 45,419 of 59,887 lines (+43).
+
+## D2006 — "Whenever a black card is put into an opponent's graveyard", "… a land card … from your library"
+
+D1116's per-card graveyard row ("Whenever a land card is put into your graveyard from anywhere")
+with two more words:
+- **A colour.** "Whenever a black card is put into an opponent's graveyard from anywhere, you may
+  draw a card." (Compost). The trigger keeps the colour (`ofColour`), and the matcher asks the
+  card's printed colours, as the card is in the graveyard.
+- **"From your library"**, one card at a time: "Whenever a land card is put into your graveyard
+  from your library, you may pay {1}. If you do, draw a card." (Pedantic Learning). The event has
+  told a milled card apart since D1786 (`cameFrom: 'library'`, Narcomoeba's own line); the row now
+  sets `from: 'library'` for it. Only into "your" graveyard, since "your library" is that
+  graveyard's owner's. D1508's batch ("one or more … cards") is unchanged.
+Not yet: Grolnok's "a permanent card … exile it with a croak counter on it" and its cast from
+exile.
+
+**Tests.** 4 engine tests (two watching enchantments, a "Target player mills three cards" with the
+library's top three stacked, an instant "Discard a card"):
+- Both read whole.
+- A black card: two black of three milled from the opponent gain 2; three black milled from your
+  own library gain none.
+- A land card from your library: two lands of three gain 2; lands milled from the opponent's
+  library gain none.
+- A land discarded from your hand is not from your library: no life.
+
+**Faults injected by hand,** caught and restored: the colour ignored by the matcher (1 test), the
+colour not read (1 test), "from your library" dropped (1 test).
+
+## D2007 — "Whenever a permanent is returned to your hand"
+
+D1121's board leave, narrowed to one destination. The leave event now says where the card went and
+whose it is (`wentToHand`, `subjectOwner`), and the board filter takes three more words:
+- `toHand`: "is returned to … hand", only a leave whose card is now in a hand.
+- `ownedBy: 'you'`: "to **your** hand", the owner (a card always goes to its owner's hand), where
+  "you control" (`of`) is the controller as it left.
+- `nonland`: "another **nonland** permanent you control".
+Azorius Aethermage ("Whenever a permanent is returned to your hand, you may pay {1}. If you do,
+draw a card"), Stormfront Riders ("Whenever ~ or another creature is returned to your hand from the
+battlefield, create a 1/1 white Soldier creature token"), Justice, Vance Astrovik ("another nonland
+permanent you control is returned to its owner's hand").
+
+"~ or another creature" watches its own return too, but `raise` only enriched a leave for the board
+when something on the battlefield watched one (`boardWatched`), and the leaving card is not there
+any more. Its own board trigger now counts.
+
+**Tests.** 4 engine tests (an enchantment for "your hand", a creature for "~ or another creature",
+a creature for "another nonland permanent you control", a bounce and a Doom):
+- All three read whole.
+- "To your hand": your Bear returned gains 1; the opponent's Bear returned gains none; your Bear
+  destroyed gains none.
+- "~ or another creature": the Riders returned themselves gain 2, a Bear returned gains 2, a land
+  returned gains none.
+- "Another nonland permanent you control": a Bear returned puts a counter on Justice; a land
+  returned does not.
+
+**Faults injected by hand,** caught and restored: any leave counted (1 test), any owner (1 test),
+lands too (1 test), the leaving card not watching its own leave (1 test), "creature" dropped (1
+test).
+
+## D2008 — "A creature you control with power equal to its toughness"
+
+D478's characteristic filters on the board's entry, death, combat damage and attack read bounds on
+power or toughness, a counter and a keyword. The two numbers compared is one more
+(`powerEqualsToughness`), asked of the power and toughness the event already carries:
+"Whenever a creature you control with power equal to its toughness enters, you may pay {1}. If you
+do, draw a card." (Symmetry Matrix), "… attacks, it gains trample until end of turn." (Master
+Symmetrist).
+
+**Tests.** 3 engine tests (an artifact watching entries, one watching attacks, a 2/2 and a 1/3):
+- Both read whole.
+- A 2/2 entering gains 1; a 1/3 none.
+- A 2/2 attacking gains 2; a 1/3 none.
+
+**Faults injected by hand,** caught and restored: the filter ignored by the matcher (2 tests), the
+reader off (3 tests).
+
+## D2009 — "Tap all creatures your opponents control, then put a stun counter on each of those creatures"
+
+Monstrosity of the Lake: "those creatures" are the ones just tapped, which is every creature of
+that scope, so `clausesOf` names the scope again in the second clause ("… put a stun counter on
+each creature your opponents control"), which D723's stun and the "on each" counter reader already
+read. Only for "your opponents control" and "you don't control", which choose nothing.
+
+**Tests.** 2 engine tests (a creature with the line on entry, two opposing Bears and one of the
+controller's):
+- It reads whole.
+- Both opposing Bears are tapped with a stun counter each; the controller's Bear is untouched.
+
+**Faults injected by hand,** caught and restored: the scope dropped from the second clause, so it
+stuns every creature (1 test).
+
+## D2010 — A tribe on "becomes blocked" and "attacks and isn't blocked"
+
+D635 read "Whenever a creature you control becomes blocked" and "Whenever a Dragon you control
+attacks". The tribe on the other two attack events, asked of the attacker as it is now
+(`ofSubtypes`): "Whenever a Rat you control becomes blocked, it gets +2/+0 until end of turn"
+(Tattered Ratter), "Whenever a Rogue you control attacks and isn't blocked, it gets +2/+1 until end
+of turn" (Stinkdrinker Bandit), and "Whenever a creature you control attacks and isn't blocked"
+with no tribe. A capitalised word is a tribe only if it is a creature type.
+
+**Tests.** 3 engine tests (an artifact watching each, a Rat Rogue, a Bear, an opposing Wall that
+blocks or does not):
+- Both read whole.
+- A Rat blocked gets +2/+0; a Bear blocked does not; a Rat unblocked does not.
+- A Rogue unblocked gains 2; a Rogue blocked gains none; a Bear unblocked gains none.
+
+**Faults injected by hand,** caught and restored: the tribe ignored by the matcher (2 tests), the
+tribe not read (2 tests).
+
+Two tests pinned "with power equal to its toughness" as unread (the board trigger table in
+compile.test.ts, and D1008's attack filters); D2008 reads it, and both pins now say so.
+
+Compared before and after, D2006 to D2010 together, on the 317 cards that print a card put into a
+graveyard from somewhere, a return to a hand, "power equal to its toughness", "a … counter on each
+of those creatures", "becomes blocked" or "attacks and isn't blocked": 10 gained (Azorius
+Aethermage; Compost; Justice, Vance Astrovik; Master Symmetrist; Monstrosity of the Lake; Pedantic
+Learning; Stinkdrinker Bandit; Stormfront Riders; Symmetry Matrix; Tattered Ratter), none lost.
+
+Coverage: 20,811 of 31,906 cards (+10 over D2005's 20,801), 45,429 of 59,887 lines (+10).
