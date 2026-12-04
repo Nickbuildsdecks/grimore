@@ -166,6 +166,45 @@ export function relocate(
   toSeat: SeatIndex,
   position: 'top' | 'bottom',
 ): GameState {
+  if (inst.merged === undefined || inst.merged.length === 0 || inst.zone !== 'battlefield' || toZone === 'battlefield') {
+    return relocateOne(state, inst, toZone, toSeat, position);
+  }
+  /*
+    A merged permanent leaving the battlefield (D1987, CR 721.3): every card in it goes to the same
+    zone. The permanent moves as itself — so what it was as it left, its last known abilities among
+    them, is the merged permanent's — and is its own card again where it lands; each other card is
+    placed beside it in its owner's zone of that name. A token in the merge ceases to exist.
+  */
+  let next = relocateOne(state, inst, toZone, toSeat, position);
+  const moved = next.instances[inst.id];
+  if (moved !== undefined) {
+    next = {
+      ...next,
+      instances: {
+        ...next.instances,
+        [inst.id]: {
+          ...moved, defKey: inst.mergedOwnKey ?? inst.defKey,
+          merged: undefined, mergedTop: undefined, mergedOwnKey: undefined, mergedKeys: undefined, timesMutated: undefined,
+        },
+      },
+    };
+  }
+  for (const part of inst.merged) {
+    if (part.isToken) continue;
+    const key = zoneKey(part.owner, toZone);
+    next = { ...next, instances: { ...next.instances, [part.id]: { ...part, zone: toZone, zoneSeat: part.owner, tapped: false } } };
+    next = withZones(next, { [key]: position === 'top' ? [part.id, ...listAt(next, key)] : [...listAt(next, key), part.id] });
+  }
+  return next;
+}
+
+function relocateOne(
+  state: GameState,
+  inst: CardInstance,
+  toZone: ZoneId,
+  toSeat: SeatIndex,
+  position: 'top' | 'bottom',
+): GameState {
   /**
    * A commander on its way to a graveyard or to exile goes to the command zone instead (CR 903.9).
    *

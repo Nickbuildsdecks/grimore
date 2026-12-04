@@ -633,7 +633,10 @@ function redact(state: GameState, inst: CardInstance, viewer: SeatIndex | null):
   */
   const ch = characteristicsOf(state, inst);
   const granted = grantedTriggersOn(state, inst)
-    .map((ref) => scriptFor(ref.card)?.grantedTriggers?.[ref.index]?.description)
+    .map((ref) => (ref.own === true
+      // A merged card's own trigger (D1987).
+      ? scriptForCard(state.cardDefs[ref.defKey ?? ''])?.triggers?.[ref.index]?.description
+      : scriptFor(ref.card)?.grantedTriggers?.[ref.index]?.description))
     .filter((text): text is string => text !== undefined);
   return {
     ...identified,

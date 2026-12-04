@@ -7655,6 +7655,12 @@ function printedAbilityTargetSpecs(
       ?? scriptFor(object.grantedBy.card);
     // The object's kind picks the table, exactly as `abilityOrTrigger` does: a granted **activated**
     // ability aims from `grantedAbilities` and a granted trigger from `grantedTriggers`.
+    // A merged card's own (D1987) reads its own tables.
+    if (object.grantedBy.own === true) {
+      return (object.kind === 'activated'
+        ? grantor?.abilities?.[object.grantedBy.index]?.targets
+        : grantor?.triggers?.[object.grantedBy.index]?.targets) ?? [];
+    }
     return (object.kind === 'activated'
       ? grantor?.grantedAbilities?.[object.grantedBy.index]?.targets
       : grantor?.grantedTriggers?.[object.grantedBy.index]?.targets) ?? [];
@@ -12530,6 +12536,9 @@ export function keywordScriptFor(line: string, name: string): Partial<CardScript
   if (warp !== null) return { dash: { cost: warp[1]!, warp: true }, triggers: [warpExile()] };
   // Blitz (D933): dash's path with haste, a granted dies draw, and a sacrifice. See `CardScript.dash.blitz`.
   const blitz = /^blitz ((?:\{[^}]+\})+)$/i.exec(text);
+  // Mutate (D1987): an alternative cost onto a non-Human creature you own. See `CardScript.mutate`.
+  const mutate = /^mutate ((?:\{[^}]+\})+)$/i.exec(text);
+  if (mutate !== null) return { mutate: { cost: mutate[1]! } };
   if (blitz !== null) return { dash: { cost: blitz[1]!, blitz: true }, triggers: [blitzSacrifice(), BLITZ_DIES_DRAW] };
   /*
     Impending N—{cost} (D1097): see `CardScript.impending`. The static that takes the creature type
@@ -15047,12 +15056,21 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
     };
   }
   // X (D753) is the X the spell was cast with: Bond of Agony's "each other player loses X life".
-  const drained = /^each opponent loses (\d+|X) life(?: and you gain (\d+) life)?$/.exec(text.replace(/^Each/, 'each'));
-  if (drained !== null) {
-    const lost = (c: EffectContext) => (drained[1] === 'X' ? c.x : Number(drained[1]));
-    const gained = drained[2] === undefined ? 0 : Number(drained[2]);
+  /*
+    And "… and you gain X life, where X is <a count>" (D1988): Insatiable Hemophage, Gray Merchant's
+    kin. The count is any `boardCount`, read once as it resolves, for both halves; without a "where X
+    is", X is the X the spell was cast with. The untargeted half of D1735's drain.
+  */
+  const drained = /^each opponent loses (\d+|X) life(?: and you gain (\d+|X) life)?(?:, where X is (.+))?$/.exec(text.replace(/^Each/, 'each'));
+  const drainedX = drained === null ? null : drained[3] === undefined ? (c: EffectContext) => c.x : boardCount(drained[3], name);
+  if (drained !== null && drainedX !== null && (drained[3] === undefined || drained[1] === 'X' || drained[2] === 'X')) {
+    const amount = (printed: string | undefined) => (c: EffectContext) => (printed === undefined ? 0
+      : printed === 'X' ? Math.max(0, drainedX(c)) : Number(printed));
+    const lost = amount(drained[1]);
+    const gainedBy = amount(drained[2]);
     return {
       effect: (c) => {
+        const gained = gainedBy(c);
         const after = opponentsOf(c.state, c.controller)
           .reduce((state, seat) => loseLife(state, seat, lost(c)), c.state);
         return gained === 0 ? after : gainLife(after, c.controller, gained);
@@ -25187,6 +25205,21 @@ const TRIGGER_SHAPES: readonly ({
       ];
     },
   },
+  // "Whenever a time counter is removed from ~ while it's exiled" (D1989): Aeon Chronicler, Benalish Commander.
+  {
+    prologue: (self) => new RegExp(`^(?<when>Whenever a|When the last) time counter is removed from (?:${self}|this card) while it['\u2019]s exiled, (?<clause>.+)$`, 'i'),
+    from: (matched) => [{ kind: 'time-removed' as const, ...(/^When the last/i.test(matched.groups!.when!) ? { last: true } : {}) }],
+  },
+  // "Whenever you activate an exhaust ability" (D1990): Rangers' Refueler, Adrenaline Jockey, Afterburner Expert.
+  {
+    prologue: () => /^Whenever you activate an exhaust ability, (?<clause>.+)$/i,
+    on: [{ kind: 'exhaust-activated' }],
+  },
+  // "Whenever this creature mutates" (D1987): Gemrazer, Dreamtail Heron, Cubwarden.
+  {
+    prologue: (self) => new RegExp(`^Whenever (?:this creature|${self}) mutates, (?<clause>.+)$`, 'i'),
+    on: [{ kind: 'mutates' }],
+  },
   // "Whenever ~ crews a Vehicle" (D1983): Gearshift Ace, Speedway Fanatic, Veteran Motorist.
   {
     prologue: (self) => new RegExp(`^Whenever (?:${self}|this creature) crews a Vehicle, (?<clause>.+)$`, 'i'),
@@ -25461,6 +25494,10 @@ manaCountHook.reader = (phrase, name) => {
 };
 
 function boardCount(phrase: string, name: string): ((c: EffectContext) => number) | null {
+  // "The number of times this creature has mutated" (D1988, CR 702.140d): the merged permanent's own count.
+  if (new RegExp(`^the number of times (?:this creature|${selfRef(name)}) has mutated$`, 'i').test(plain(phrase).trim().replace(/\.$/, ''))) {
+    return (c) => c.state.instances[c.source]?.timesMutated ?? 0;
+  }
   // "The number of experience counters you have" (D1814, Ezuri, Claw of Progress): the player's own.
   if (/^the number of experience counters you have$/i.test(plain(phrase).trim().replace(/\.$/, ''))) {
     return (c) => c.state.seats[c.controller]?.counters['experience'] ?? 0;
@@ -45766,7 +45803,7 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     const inner = abilityFromLine(exhaust[1]!, name);
     const abilities = inner?.abilities ?? [];
     if (inner === null || abilities.length !== 1) return null;
-    return { ...inner, abilities: [{ ...abilities[0]!, onceEver: true }] };
+    return { ...inner, abilities: [{ ...abilities[0]!, onceEver: true, exhaust: true }] };
   }
   /*
     "… This ability costs {1} less to activate for each legendary creature you control." (D781):

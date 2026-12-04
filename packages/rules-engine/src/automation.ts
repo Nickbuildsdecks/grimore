@@ -23,7 +23,7 @@
  */
 import {
   allAbilitiesLost, graveyardSilenced, characteristicsOf, countersAfterReplacement, countersPrevented, ringBearerOf, ringLevel, expireEffects, grantedTriggersOn, hasSubtype, hasType,
-  hasAttached, hasKeyword, isLegendary, isModified, parseTypeLine, permanentFits, grantedAbilitiesOn,
+  hasAttached, hasKeyword, isLegendary, isModified, parseTypeLine, permanentFits, grantedAbilitiesOn, setAbilityCounts,
   type ContinuousEffect, type GrantedTriggerRef,
 } from './characteristics.js';
 import {
@@ -74,7 +74,7 @@ import {
   targetCount,
 } from './scriptTypes.js';
 import {
-  BESTOW_TARGET, boundToX, checkTargets, hasAnyLegalTargets, isLegalAttachment, legalTargets, liveTargets,
+  BESTOW_TARGET, MUTATE_TARGET, boundToX, checkTargets, hasAnyLegalTargets, isLegalAttachment, legalTargets, liveTargets,
   stillHasLegalTarget, stillTheObject, targetSeqsFor,
 } from './targeting.js';
 import {
@@ -789,6 +789,8 @@ export function grantedAbilityFor(
   state: GameState, ref: GrantedTriggerRef,
 ): AbilityDef | undefined {
   const def = ref.defKey === undefined ? undefined : state.cardDefs[ref.defKey];
+  // A merged card's own (D1987).
+  if (ref.own === true) return (def === undefined ? undefined : scriptForCard(def))?.abilities?.[ref.index];
   return (def === undefined ? undefined : scriptForCard(def))?.grantedAbilities?.[ref.index]
     ?? scriptFor(ref.card)?.grantedAbilities?.[ref.index];
 }
@@ -1170,6 +1172,8 @@ function tickSuspended(state: GameState, seat: SeatIndex): GameState {
     const inst = next.instances[id];
     if (inst === undefined || (inst.counters[TIME] ?? 0) <= 0) continue;
     next = addCounters(next, id, TIME, -1);
+    // "Whenever a time counter is removed from ~ while it's exiled" (D1989), and "the last".
+    next = raise(next, { kind: 'time-removed', last: (next.instances[id]?.counters[TIME] ?? 0) === 0 }, inst.zoneSeat, id);
     if ((next.instances[id]?.counters[TIME] ?? 0) === 0) {
       // Recorded for the log, because the cast that follows moves the card out of exile and takes
       // the evidence with it — see `GameState.expired`. Every card that finishes is recorded, not
@@ -1765,7 +1769,15 @@ function triggerMatches(
       return want.who === 'opponent' ? actorSeat !== undefined && actorSeat !== sourceSeat : actorSeat === sourceSeat;
     // A creature crewed a Vehicle (D1983): the watcher itself.
     case 'crews':
+    // And the merged permanent that mutated (D1987).
+    case 'mutates':
       return isSubject;
+    // An exhaust ability its controller activated (D1990).
+    case 'exhaust-activated':
+      return actorSeat === sourceSeat;
+    // A time counter off the suspended card itself (D1989); "the last" only when none are left.
+    case 'time-removed':
+      return isSubject && (want.last !== true || (event as Extract<TriggerEvent, { kind: 'time-removed' }>).last === true);
     // A coin flip (D1982): the watcher's controller's, won or lost as asked.
     case 'coin-flip':
       return actorSeat === sourceSeat
@@ -3221,6 +3233,47 @@ function fireNextCastWatches(state: GameState, event: Extract<TriggerEvent, { ki
  * a creature's death fires none, over every live permanent that says so. `null` when nothing does,
  * which is nearly always, so `raise` pays one board walk and no characteristics for it.
  */
+// How many abilities a merged card has (D1987), for `characteristics`, which cannot read scripts.
+setAbilityCounts((state, defKey) => {
+  const script = scriptForCard(state.cardDefs[defKey]);
+  return { triggers: script?.triggers?.length ?? 0, abilities: script?.abilities?.length ?? 0 };
+});
+
+/** Mutate's question (D1987, CR 702.140c): which card is on top of the merged permanent. */
+export const MUTATE_OVER = 'Over';
+export const MUTATE_UNDER = 'Under';
+
+/**
+ * Merges a resolving mutating creature spell with the creature it targeted (D1987, CR 721.2): the
+ * card leaves the stack and becomes part of that permanent, over or under it. The permanent is the
+ * same object it was — not a new one, so nothing enters and nothing is summoning sick that was not
+ * — and shows its topmost card with every card's abilities (`CardInstance.merged`). The merging
+ * card's statics are installed with the permanent as their source, and it has mutated once more.
+ */
+function mutateOnto(state: GameState, cardId: string, hostId: string, over: boolean): GameState {
+  const card = state.instances[cardId];
+  const host = state.instances[hostId];
+  if (card === undefined || host === undefined) return state;
+  const fromKey = zoneKey(card.zoneSeat, card.zone);
+  const instances = { ...state.instances };
+  delete instances[cardId];
+  const merged = [...(host.merged ?? []), { ...card }];
+  const top = over ? cardId : host.mergedTop;
+  const ownKey = host.mergedOwnKey ?? host.defKey;
+  const keys = [...(top === undefined ? [] : [ownKey]), ...merged.filter((part) => part.id !== top).map((part) => part.defKey)];
+  instances[hostId] = {
+    ...host,
+    defKey: over ? card.defKey : host.defKey,
+    merged,
+    ...(top === undefined ? {} : { mergedTop: top, mergedOwnKey: ownKey }),
+    mergedKeys: keys,
+    timesMutated: (host.timesMutated ?? 0) + 1,
+  };
+  let next: GameState = { ...state, instances, zones: { ...state.zones, [fromKey]: listAt(state, fromKey).filter((id) => id !== cardId) } };
+  next = applyStatics(next, hostId, host.zoneSeat, scriptForCard(state.cardDefs[card.defKey]));
+  return raise(next, { kind: 'mutates' }, host.zoneSeat, hostId);
+}
+
 /*
   Grafdigger's Cage and Containment Priest (D1241), asked by `relocate` of every card arriving on the
   battlefield. Printed types, because the card is not on the battlefield yet to have any other.
@@ -3660,9 +3713,11 @@ function raise(
   const haunters = event.kind === 'dies' && subject !== undefined
     ? next.seats.flatMap((seat) => listAt(next, zoneKey(seat.index, 'exile')).filter((id) => next.instances[id]?.haunting === subject))
     : [];
-  const everyBattlefieldAndAttached = attachedWatchers.length === 0 && diedAlongside.length === 0 && haunters.length === 0
+  // And a suspended card whose time counter came off (D1989): it watches its own, from exile.
+  const ticked = event.kind === 'time-removed' && subject !== undefined ? [subject] : [];
+  const everyBattlefieldAndAttached = attachedWatchers.length === 0 && diedAlongside.length === 0 && haunters.length === 0 && ticked.length === 0
     ? everyBattlefield
-    : [...new Set([...everyBattlefield, ...attachedWatchers, ...diedAlongside, ...haunters])];
+    : [...new Set([...everyBattlefield, ...attachedWatchers, ...diedAlongside, ...haunters, ...ticked])];
   /*
     The seats with a live "permanents entering don't cause abilities of permanents your opponents
     control to trigger" (D1228), for an entry; `null` for any other event or when nobody has one.
@@ -3788,7 +3843,9 @@ function raise(
     const fromEmblem = inst.zone === 'command' && inst.emblem === true;
     // A haunting card, from exile (D1979): only its "the creature it haunts dies" trigger.
     const fromHaunt = haunters.includes(id) && inst.zone === 'exile';
-    if (!fromGraveyard && !fromStack && !lastKnown && !ownCycle && !ownDiscard && !fromEmblem && !fromHaunt && inst.zone !== 'battlefield') continue;
+    // A suspended card, from exile (D1989): only its own "time counter is removed" trigger.
+    const fromSuspend = ticked.includes(id) && inst.zone === 'exile';
+    if (!fromGraveyard && !fromStack && !lastKnown && !ownCycle && !ownDiscard && !fromEmblem && !fromHaunt && !fromSuspend && inst.zone !== 'battlefield') continue;
     // From the instance resolved above rather than by id, so a vanished token's own script is
     // still found: `scriptOf` reads `instances`, and a token that ceased to exist is not in it.
     /*
@@ -3829,6 +3886,8 @@ function raise(
       // Haunt (D1979): from exile, only "the creature it haunts dies"; and that one only from there.
       const hauntTrigger = trigger.on.kind === 'dies' && trigger.on.who === 'haunted';
       if (fromHaunt !== hauntTrigger) continue;
+      // And suspend's (D1989): from exile, only "a time counter is removed"; and that one only from there.
+      if (fromSuspend !== (trigger.on.kind === 'time-removed')) continue;
       // A graveyard ability does nothing anywhere else (D632); the loop below offers it.
       if (trigger.inGraveyard === true) continue;
       const before = next.stackOrder.length;
@@ -3869,8 +3928,10 @@ function raise(
         did not reach, found by a runtime test on Commander's Authority.
       */
       const grantorDef = ref.defKey === undefined ? undefined : state.cardDefs[ref.defKey];
-      const granted = (grantorDef === undefined ? undefined : scriptForCard(grantorDef))
-        ?.grantedTriggers?.[ref.index]
+      const grantorScript = grantorDef === undefined ? undefined : scriptForCard(grantorDef);
+      // A merged card's own trigger (D1987).
+      const granted = ref.own === true ? grantorScript?.triggers?.[ref.index]
+        : grantorScript?.grantedTriggers?.[ref.index]
         ?? scriptFor(ref.card)?.grantedTriggers?.[ref.index];
       if (granted === undefined) continue;
       next = fireTrigger(next, granted, id, inst, ref.index, event, actor, subject, fromStack, ref);
@@ -5288,7 +5349,7 @@ function settle(state: GameState, before: GameState): GameState {
       || (next.sacrificed ?? []).length > 0 || (next.countersPut ?? []).length > 0
       || (next.explored ?? []).length > 0 || (next.exerted ?? []).length > 0 || (next.classLevelsGained ?? []).length > 0
       || (next.proliferated ?? []).length > 0 || (next.energyGot ?? []).length > 0 || (next.diceRolled ?? []).length > 0 || (next.dilemmas ?? []).length > 0 || (next.crowned ?? []).length > 0
-      || (next.coinsFlipped ?? []).length > 0 || (next.crewedVehicles ?? []).length > 0
+      || (next.coinsFlipped ?? []).length > 0 || (next.crewedVehicles ?? []).length > 0 || (next.exhaustsActivated ?? []).length > 0
       || (next.leftGraveyard ?? []).length > 0
       /*
         And the two lists drained below that were missing from this guard until D592: a transform
@@ -5370,6 +5431,7 @@ function settle(state: GameState, before: GameState): GameState {
     const crownedNow = next.crowned ?? [];
     const flipsNow = next.coinsFlipped ?? [];
     const crewsNow = next.crewedVehicles ?? [];
+    const exhaustsNow = next.exhaustsActivated ?? [];
     // And the cards that left a graveyard (D634).
     const exhumed = next.leftGraveyard ?? [];
     // And the permanents sacrificed (D570).
@@ -5424,7 +5486,7 @@ function settle(state: GameState, before: GameState): GameState {
       reflexive: [],
       died: [], left: [], entered: [], dealtCombatDamage: [], drew: [], toGraveyard: [], exiled: [], graveyardFaces: undefined,
       copied: [], transformed: [], phased: [], detached: {}, unattached: [], damageDealt: [], cycled: [], sacrificed: [], countersPut: [], leftGraveyard: [],
-      explored: [], exerted: [], classLevelsGained: [], proliferated: [], energyGot: [], diceRolled: [], dilemmas: [], crowned: [], coinsFlipped: [], crewedVehicles: [],
+      explored: [], exerted: [], classLevelsGained: [], proliferated: [], energyGot: [], diceRolled: [], dilemmas: [], crowned: [], coinsFlipped: [], crewedVehicles: [], exhaustsActivated: [],
       // Drained here with the rest, and *after* the replacement passes above have read it: a
       // discard is a fact about a move that has already happened, and madness is the one thing
       // that asks about it.
@@ -5782,6 +5844,8 @@ function settle(state: GameState, before: GameState): GameState {
     for (const seat of crownedNow) next = raise(next, { kind: 'becomes-monarch' }, seat);
     // "Whenever you win / lose a coin flip" (D1982): one event per flip, in the order flipped.
     for (const { seat, won } of flipsNow) next = raise(next, { kind: 'coin-flip', won }, seat);
+    // "Whenever you activate an exhaust ability" (D1990): one per activation.
+    for (const seat of exhaustsNow) next = raise(next, { kind: 'exhaust-activated' }, seat);
     // "Whenever ~ crews a Vehicle" (D1983): about the crewer, carrying the Vehicle for "that Vehicle".
     for (const { crewer, vehicle } of crewsNow) {
       const inst = next.instances[crewer];
@@ -6775,7 +6839,25 @@ function decisionSpecsFor(
   // And the questions of what was spliced onto it (D1483), after its own.
   const spliced = splicedScripts(state, object).flatMap((s) => [...(s.decisions ?? [])]);
   if (modes.length > 0) return asked([...modes.flatMap((mode) => [...(mode.decisions ?? [])]), ...spliced]);
-  return asked([...(script?.decisions ?? []), ...spliced]);
+  // A mutating spell's last question (D1987, CR 702.140c): over or under. See `mutateQuestion`.
+  return asked([...(script?.decisions ?? []), ...spliced, ...(object.mutating === true ? [mutateQuestion(state, object)] : [])]);
+}
+
+/**
+ * Over or under (D1987): asked of the caster as the mutating spell resolves. The bot puts the
+ * bigger body on top, which is the merged creature's size; a tie keeps the creature it has.
+ */
+function mutateQuestion(state: GameState, object: StackObject): DecisionSpec {
+  const size = (defKey: string | undefined) => {
+    const def = defKey === undefined ? undefined : state.cardDefs[defKey];
+    return Number(def?.power ?? 0) + Number(def?.toughness ?? 0);
+  };
+  const host = object.targets.find((t) => t.kind === 'card');
+  const hostKey = host?.kind === 'card' ? state.instances[host.id]?.defKey : undefined;
+  return {
+    who: 'controller', prompt: 'Put it over or under the creature it mutates onto?', options: [MUTATE_OVER, MUTATE_UNDER],
+    best: () => (size(object.cardKey) > size(hostKey) ? MUTATE_OVER : MUTATE_UNDER),
+  };
 }
 
 /**
@@ -8078,6 +8160,21 @@ function resolveObject(
         replacedArrival = true;
       }
     }
+    /*
+      Mutate (D1987, CR 702.140b): a mutating creature spell whose target is still a non-Human
+      creature its caster owns merges with it rather than entering; with the target gone or no
+      longer legal it is an ordinary creature spell and enters on its own.
+    */
+    if (isPermanent && inst !== undefined && !replacedArrival && object.mutating === true) {
+      const host = object.targets.find((t) => t.kind === 'card');
+      const hostInst = host?.kind === 'card' ? next.instances[host.id] : undefined;
+      if (host !== undefined && hostInst?.zone === 'battlefield' && characteristicsOf(next, hostInst).isCreature
+        && MUTATE_TARGET.filter!(next, host, object.controller)) {
+        const answer = ctx.decisions[ctx.decisions.length - 1]?.option;
+        next = mutateOnto(next, inst.id, hostInst.id, answer !== MUTATE_UNDER);
+        replacedArrival = true;
+      }
+    }
     if (isPermanent && inst !== undefined && !replacedArrival) {
       // A Room cast as one door arrives with that door unlocked (D1298, CR 709.5c).
       const roomFaces = next.cardDefs[inst.defKey]?.faces;
@@ -8656,6 +8753,10 @@ function abilityOrTrigger(
       out of `grantedTriggers`, and index 1 of one is a different ability from index 1 of the other.
       Asking the kind is what lets the two share this reference and this lookup.
     */
+    // A merged card's own (D1987) reads its own tables.
+    if (object.grantedBy.own === true) {
+      return object.kind === 'activated' ? grantor?.abilities?.[object.grantedBy.index] : grantor?.triggers?.[object.grantedBy.index];
+    }
     return object.kind === 'activated'
       ? grantor?.grantedAbilities?.[object.grantedBy.index]
       : grantor?.grantedTriggers?.[object.grantedBy.index];

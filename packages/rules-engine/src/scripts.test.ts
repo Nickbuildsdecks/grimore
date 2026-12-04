@@ -8270,6 +8270,13 @@ describe('deck coverage', () => {
       'trigger coin-flip',
       // D1983: "Whenever ~ crews a Vehicle" (Gearshift Ace); driven by its own test. No pool deck plays one.
       'trigger crews',
+      // D1987: mutate (the alternative cost) and "Whenever this creature mutates"; driven by their own tests.
+      // No pool deck plays one.
+      'script mutate', 'trigger mutates',
+      // D1989: suspend's "a time counter is removed from ~ while it's exiled"; driven by its own test.
+      'trigger time-removed',
+      // D1990: "Whenever you activate an exhaust ability"; driven by its own test.
+      'trigger exhaust-activated',
     ]);
 
     const declared = [
@@ -117636,5 +117643,192 @@ describe('"the chosen player\'s hand", "creatures the chosen player controls" (D
   it('counts the opponent chosen, not the caster: 1 plus one Bear is 2/2, four cards in hand is 4/4', () => {
     expect(size('Test Order')).toEqual([2, 2]);
     expect(size('Test Specter')).toEqual([4, 4]);
+  });
+});
+
+describe('mutate (D1987)', () => {
+  const S = (name: string, text: string, type: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', ...extra });
+  const HERON = S('Test Heron', 'Mutate {1}{U} (If you cast this spell for its mutate cost, put it over or under target non-Human creature you own. They mutate into the creature on top plus all abilities from under it.)\nFlying\nWhenever this creature mutates, draw a card.', 'Creature — Elemental Bird', { power: '3', toughness: '4', mana_cost: '{3}{U}', cmc: 4 });
+  const APE = S('Test Ape', '{T}: You gain 1 life.', 'Creature — Ape', { power: '2', toughness: '2', colors: ['G'] });
+  const KNIGHT = S('Test Knight', '', 'Creature — Human Knight', { power: '2', toughness: '2', colors: ['W'] });
+  const DOOM = S('Test Doom', 'Destroy target creature.', 'Instant', { colors: ['B'] });
+  const ROWS = [HERON, APE, KNIGHT, DOOM];
+  const deck = customDeck({ id: 'd1987', name: 'Mutate', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 48 }], data: ROWS as never[] });
+  const passOne = (s: GameState) => apply(s, { type: 'auto:pass', by: s.priority! } as Action);
+  const seat = (host: string) => advanceTo(arena({
+    decks: { 0: 'd1987', 1: 'd1987' }, deckSpecs: { d1987: deck.deck },
+    hands: { 0: ['Test Heron'], 1: ['Test Doom'] }, battlefield: { 0: ['Island', 'Island', host] }, turn: 3, firstSeat: 0,
+  } as never), 'precombat-main');
+  /** Seat 0 mutates the Heron onto `host`, answering `answer`; the board after, and the hand size before. */
+  const mutate = (answer: 'Over' | 'Under', respond?: (s: GameState, host: string) => GameState) => {
+    let s = seat('Test Ape');
+    const heron = find(s, 0, 'hand', 'Test Heron');
+    const ape = find(s, 0, 'battlefield', 'Test Ape');
+    const hand = ids(s, 0, 'hand').length - 1;
+    s = apply(s, { type: 'auto:cast', by: 0, card: heron, mutated: true, targets: [{ kind: 'card', id: ape }] } as Action);
+    if (respond !== undefined) s = respond(s, ape);
+    for (let i = 0; i < 10 && (s.stackOrder.length > 0 || s.pendingDecision); i++) {
+      const ask = s.pendingDecision;
+      if (ask) s = drain(apply(s, { type: 'auto:decide', by: ask.seat, cards: [], option: ask.options?.includes(answer) ? answer : ask.options![0]! } as Action), 20);
+      else s = drain(passBoth(s), 20);
+    }
+    return { s, heron, ape, hand };
+  };
+
+  it('reads whole, and offers the mutate cast only onto a non-Human creature', () => {
+    expect(compileCard(HERON as never)).toMatchObject({ ok: true, unread: [] });
+    const onApe = legalActions(seat('Test Ape'), 0).plays.filter((p) => p.mutated === true);
+    expect(onApe.length).toBe(1);
+    expect(legalActions(seat('Test Knight'), 0).plays.filter((p) => p.mutated === true)).toEqual([]);
+  });
+
+  it('over: one permanent, the Heron on top with the Ape\'s ability, and the mutate trigger draws', () => {
+    const { s, heron, ape, hand } = mutate('Over');
+    expect(namesIn(s, 0, 'battlefield').filter((n) => n.startsWith('Test'))).toEqual(['Test Heron']);
+    expect(s.instances[heron]).toBeUndefined();
+    const ch = characteristicsOf(s, s.instances[ape]!);
+    expect([ch.name, ch.power, ch.toughness, ch.keywords.has('flying')]).toEqual(['Test Heron', 3, 4, true]);
+    expect(legalActions(s, 0).plays.some((p) => p.card === ape && p.kind !== 'cast')).toBe(true);
+    expect(ids(s, 0, 'hand').length).toBe(hand + 1);
+  });
+
+  it('under: the Ape on top, with flying and the mutate trigger from the Heron beneath', () => {
+    const { s, ape, hand } = mutate('Under');
+    const ch = characteristicsOf(s, s.instances[ape]!);
+    expect([ch.name, ch.power, ch.toughness, ch.keywords.has('flying')]).toEqual(['Test Ape', 2, 2, true]);
+    expect(ids(s, 0, 'hand').length).toBe(hand + 1);
+  });
+
+  it('the merged creature dies and both cards go to the graveyard', () => {
+    let { s, ape } = mutate('Over');
+    s = passOne(s);
+    const doom = find(s, 1, 'hand', 'Test Doom');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 1, card: doom, targets: [{ kind: 'card', id: ape }] } as Action)), 20);
+    expect(namesIn(s, 0, 'graveyard').filter((n) => n.startsWith('Test')).sort()).toEqual(['Test Ape', 'Test Heron']);
+    expect(namesIn(s, 0, 'battlefield').filter((n) => n.startsWith('Test'))).toEqual([]);
+  });
+
+  it('with its target gone, the Heron enters as a creature of its own and nothing mutated', () => {
+    const killed = (s: GameState, ape: string) => {
+      const doom = find(s, 1, 'hand', 'Test Doom');
+      return drain(apply(passOne(s), { type: 'auto:cast', by: 1, card: doom, targets: [{ kind: 'card', id: ape }] } as Action), 20);
+    };
+    const { s, heron, hand } = mutate('Over', killed);
+    expect(s.instances[heron]?.zone).toBe('battlefield');
+    expect(namesIn(s, 0, 'battlefield').filter((n) => n.startsWith('Test'))).toEqual(['Test Heron']);
+    expect(ids(s, 0, 'hand').length).toBe(hand);
+  });
+});
+
+describe('"the number of times this creature has mutated" (D1988)', () => {
+  const S = (name: string, text: string, type: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{3}{U}', cmc: 4, colors: ['U'], layout: 'normal', ...extra });
+  const LEECH = S('Test Leech', 'Mutate {1}{U}\nWhenever this creature mutates, each opponent loses X life and you gain X life, where X is the number of times this creature has mutated.', 'Creature — Nightmare', { power: '3', toughness: '3' });
+  const HERON = S('Test Heron', 'Mutate {1}{U}\nFlying', 'Creature — Bird', { power: '1', toughness: '1' });
+  const APE = S('Test Ape', '', 'Creature — Ape', { power: '2', toughness: '2', mana_cost: '{0}', cmc: 0 });
+  const ROWS = [LEECH, HERON, APE];
+  const deck = customDeck({ id: 'd1988', name: 'Times', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 51 }], data: ROWS as never[] });
+  const resolve = (s0: GameState) => {
+    let s = s0;
+    for (let i = 0; i < 10 && (s.stackOrder.length > 0 || s.pendingDecision); i++) {
+      const ask = s.pendingDecision;
+      s = ask ? drain(apply(s, { type: 'auto:decide', by: ask.seat, cards: [], option: 'Under' } as Action), 20) : drain(passBoth(s), 20);
+    }
+    return s;
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(LEECH as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('"each opponent loses X life and you gain X life, where X is …" does both halves (an entry with three creatures: 3 each way)', () => {
+    const BAT = S('Test Bat', 'When Test Bat enters, each opponent loses X life and you gain X life, where X is the number of creatures you control.', 'Creature — Bat', { power: '1', toughness: '1', mana_cost: '{0}', cmc: 0 });
+    const bats = customDeck({ id: 'd1988b', name: 'Bats', entries: [{ name: 'Test Bat', count: 3 }, { name: 'Test Ape', count: 3 }, { name: 'Island', count: 54 }], data: [BAT, APE] as never[] });
+    expect(compileCard(BAT as never)).toMatchObject({ ok: true, unread: [] });
+    let s = advanceTo(arena({ decks: { 0: 'd1988b', 1: 'd1988b' }, deckSpecs: { d1988b: bats.deck }, hands: { 0: ['Test Bat'] }, battlefield: { 0: ['Test Ape', 'Test Ape'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const before = s.seats.map((seat) => seat.life);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bat') } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect([s.seats[0]!.life - before[0]!, before[1]! - s.seats[1]!.life]).toEqual([3, 3]);
+  });
+
+  it('the first mutation drains 1, the second (another card onto it) 2', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1988', 1: 'd1988' }, deckSpecs: { d1988: deck.deck },
+      hands: { 0: ['Test Leech', 'Test Heron'] }, battlefield: { 0: ['Island', 'Island', 'Island', 'Island', 'Test Ape'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    const ape = find(s, 0, 'battlefield', 'Test Ape');
+    const theirs = s.seats[1]!.life;
+    s = resolve(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Leech'), mutated: true, targets: [{ kind: 'card', id: ape }] } as Action));
+    expect(theirs - s.seats[1]!.life).toBe(1);
+    expect(s.instances[ape]!.timesMutated).toBe(1);
+    s = resolve(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Heron'), mutated: true, targets: [{ kind: 'card', id: ape }] } as Action));
+    expect(theirs - s.seats[1]!.life).toBe(3);
+  });
+});
+
+describe('"Whenever a time counter is removed from ~ while it\'s exiled" (D1989)', () => {
+  const S = (name: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: 'Creature — Wizard', oracle_text: text, mana_cost: '{3}{U}', cmc: 4, colors: ['U'], layout: 'normal', power: '1', toughness: '1', ...extra });
+  const CHRONICLER = S('Test Chronicler', "Suspend 3—{0}\nWhenever a time counter is removed from Test Chronicler while it's exiled, you gain 1 life.");
+  const KNIGHT = S('Test Knight', "Suspend 2—{0}\nWhen the last time counter is removed from Test Knight while it's exiled, you gain 5 life.");
+  const WATCHER = S('Test Watcher', "Whenever a time counter is removed from Test Watcher while it's exiled, you gain 100 life.", { mana_cost: '{0}', cmc: 0 });
+  const ROWS = [CHRONICLER, KNIGHT, WATCHER];
+  const deck = customDeck({ id: 'd1989', name: 'Time', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 51 }], data: ROWS as never[] });
+  /** Seat 0's upkeep after the next: the triggers resolved (an offer, if one stands, left standing). */
+  const upkeep = (start: GameState) => {
+    let s = advanceTo(nextTurn(nextTurn(start)), 'upkeep');
+    for (let i = 0; i < 8 && s.stackOrder.length > 0 && s.pendingOfferedCast === null; i++) s = drain(passBoth(s), 20);
+    return s;
+  };
+
+  it('reads all three whole', () => {
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('each counter off the Chronicler gains 1; the Knight gains 5 only for its last; a card on the battlefield gains nothing', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1989', 1: 'd1989' }, deckSpecs: { d1989: deck.deck },
+      hands: { 0: ['Test Chronicler', 'Test Knight'] }, battlefield: { 0: ['Test Watcher'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    s = apply(s, { type: 'auto:suspend', by: 0, card: find(s, 0, 'hand', 'Test Chronicler') } as Action);
+    s = apply(s, { type: 'auto:suspend', by: 0, card: find(s, 0, 'hand', 'Test Knight') } as Action);
+    const start = s.seats[0]!.life;
+    s = upkeep(s);
+    // 3 → 2 and 2 → 1: the Chronicler's 1 only.
+    expect(s.seats[0]!.life - start).toBe(1);
+    const second = s.seats[0]!.life;
+    s = upkeep(s);
+    // 2 → 1 and 1 → 0: the Chronicler's 1 and the Knight's 5, with the Knight's cast offered.
+    expect(s.pendingOfferedCast?.card).toBe(find(s, 0, 'exile', 'Test Knight'));
+    const knight = s.pendingOfferedCast!.card;
+    s = drain(apply(s, { type: 'auto:cast', by: 0, card: knight, offered: true } as Action), 40);
+    for (let i = 0; i < 8 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(s.seats[0]!.life - second).toBe(6);
+  });
+});
+
+describe('"Whenever you activate an exhaust ability" (D1990)', () => {
+  const S = (name: string, text: string, type: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const REFUELER = S('Test Refueler', 'Whenever you activate an exhaust ability, you gain 2 life.', 'Enchantment');
+  const RACER = S('Test Racer', 'Exhaust — {0}: Put a +1/+1 counter on this creature. (Activate each exhaust ability only once.)', 'Creature — Elf', { power: '1', toughness: '1' });
+  const ONCE = S('Test Once', '{0}: Put a +1/+1 counter on this creature. Activate only once.', 'Creature — Elf', { power: '1', toughness: '1' });
+  const ROWS = [REFUELER, RACER, ONCE];
+  const deck = customDeck({ id: 'd1990', name: 'Exhaust', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 51 }], data: ROWS as never[] });
+  /** Seat 0 activates `card`'s only ability with the Refueler out; life gained once it resolves. */
+  const activate = (card: string) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1990', 1: 'd1990' }, deckSpecs: { d1990: deck.deck }, battlefield: { 0: ['Test Refueler', card] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const life = s.seats[0]!.life;
+    const id = find(s, 0, 'battlefield', card);
+    s = apply(s, { type: 'auto:activate', by: 0, card: id, abilityIndex: 0 } as Action);
+    for (let i = 0; i < 8 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    return { gained: s.seats[0]!.life - life, counters: s.instances[id]!.counters['+1/+1'] ?? 0 };
+  };
+
+  it('reads all three whole', () => {
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('an exhaust ability gains 2; an "activate only once" ability, which is not exhaust, gains nothing', () => {
+    expect(activate('Test Racer')).toEqual({ gained: 2, counters: 1 });
+    expect(activate('Test Once')).toEqual({ gained: 0, counters: 1 });
   });
 });

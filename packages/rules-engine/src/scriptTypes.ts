@@ -1716,6 +1716,15 @@ export type TriggerEvent =
   | { readonly kind: 'becomes-monarch'; readonly who?: 'you' | 'opponent' }
   /** "Whenever you win a coin flip", "Whenever you lose a coin flip" (D1982): one per flip. */
   | { readonly kind: 'coin-flip'; readonly won?: boolean }
+  /** "Whenever this creature mutates" (D1987, CR 702.140d): raised for the merged permanent. */
+  | { readonly kind: 'mutates' }
+  /**
+   * "Whenever a time counter is removed from ~ while it's exiled" (D1989), and "When the last time
+   * counter is removed …" (`last`): raised as suspend takes one off; answered by the card, from exile.
+   */
+  | { readonly kind: 'time-removed'; readonly last?: boolean }
+  /** "Whenever you activate an exhaust ability" (D1990): one per activation, for the seat that activated. */
+  | { readonly kind: 'exhaust-activated' }
   /** "Whenever ~ crews a Vehicle" (D1983): about the crewer; `vehicle` is the Vehicle crewed. */
   | { readonly kind: 'crews'; readonly vehicle?: string }
   | {
@@ -3636,6 +3645,8 @@ export interface AbilityDef {
    * returns is a new object that may activate it again (CR 400.7).
    */
   readonly onceEver?: true;
+  /** An exhaust ability (D1990, CR 702.177a), which "Whenever you activate an exhaust ability" watches. */
+  readonly exhaust?: true;
   /**
    * Power-up (D1618): "Reduce the cost by its mana cost if it entered this turn." The permanent's
    * printed mana cost comes off this ability's mana cost while `enteredTurn` is this turn: each
@@ -6288,6 +6299,11 @@ export interface CardScript {
    * own, in `triggers`.
    */
   readonly impending?: { readonly cost: string; readonly n: number };
+  /**
+   * Mutate (D1987, CR 702.140): an alternative cost that casts the creature onto a non-Human
+   * creature its caster owns, to merge with it. See `CardInstance.merged`.
+   */
+  readonly mutate?: { readonly cost: string };
   /**
    * Cipher (D936, CR 702.99): as the spell resolves its controller may exile it **encoded** on a
    * creature they control, and whenever that creature deals combat damage to a player its

@@ -485,6 +485,22 @@ export interface CardInstance {
    */
   readonly prototype?: { readonly power: number; readonly toughness: number; readonly colors: readonly Color[] };
   /**
+   * A merged permanent's other cards (D1987, mutate, CR 721): each a snapshot of the card as it was
+   * when it merged, kept off `instances` while it is part of this permanent. The permanent shows its
+   * topmost card (`defKey`) and has the abilities of all of them (`mergedKeys`). When it leaves the
+   * battlefield every card goes to the same zone (CR 721.3): the permanent's own card as this
+   * instance, the others recreated from these snapshots.
+   */
+  readonly merged?: readonly CardInstance[];
+  /** The snapshot on top, when it is one of `merged`; absent, the permanent's own card is on top. */
+  readonly mergedTop?: string;
+  /** The permanent's own card's key while another card covers it, to restore as it leaves. */
+  readonly mergedOwnKey?: string;
+  /** The keys of every card in the merge but the one on top: the abilities it has besides the top's. */
+  readonly mergedKeys?: readonly string[];
+  /** How many times this permanent has mutated (CR 702.140d's "the number of times"). */
+  readonly timesMutated?: number;
+  /**
    * Set while this card is being cast — and then while it is on the battlefield — **as an Aura
    * rather than as a creature**, because its bestow cost was paid (CR 702.103b).
    *

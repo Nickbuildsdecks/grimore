@@ -6,7 +6,7 @@
  * makes killing the creature in response to a bolt work. Doing the check in one place means both
  * moments agree about what "legal" means, which is the only way that rule stays correct.
  */
-import { characteristicsOf, hasType, parseTypeLine, playerProtected, protectionApplies } from './characteristics.js';
+import { characteristicsOf, hasSubtype, hasType, parseTypeLine, playerProtected, protectionApplies } from './characteristics.js';
 import { listAt } from './cardActions.js';
 import { zoneKey } from './cards.js';
 import type { TargetSpec } from './scriptTypes.js';
@@ -31,6 +31,19 @@ import type { GameState, SeatIndex } from './types.js';
  */
 export const BESTOW_TARGET: TargetSpec = {
   kind: 'creature', description: 'enchant creature', friendly: true,
+};
+
+/**
+ * Mutate's target (D1987, CR 702.140a): "target non-Human creature you own". Owned, not controlled:
+ * a creature of yours an opponent has taken is still one to mutate onto.
+ */
+export const MUTATE_TARGET: TargetSpec = {
+  kind: 'creature', description: 'non-Human creature you own', friendly: true,
+  filter: (state, candidate, controller) => {
+    if (candidate.kind !== 'card') return false;
+    const inst = state.instances[candidate.id];
+    return inst !== undefined && inst.owner === controller && !hasSubtype(characteristicsOf(state, inst).typeLine, 'human');
+  },
 };
 
 /**

@@ -35,7 +35,7 @@ import { modeExtraCost, spliceFits, AWAKEN_LAND,
   FORETELL_COST, MORPH_COST, isChoiceDecision, morphCostText, producedBy,
   type AbilityCost, type AbilityDef, type CardScript, type CastLimit, type PaymentFor, type TargetSpec,
 } from './scriptTypes.js';
-import { BESTOW_TARGET, legalTargets } from './targeting.js';
+import { BESTOW_TARGET, MUTATE_TARGET, legalTargets } from './targeting.js';
 import { PACT_KINDS } from './pacts.js';
 import { MAIN_STEPS, type DecisionZone, type Step, type Target } from './turnTypes.js';
 import type { GameState, PactKind, SeatIndex } from './types.js';
@@ -279,6 +279,8 @@ export interface LegalPlay {
    * through choosing a creature before the cast is sent.
    */
   readonly bestowed?: boolean;
+  /** Set on the play that casts the card for its mutate cost, onto a non-Human creature you own (D1987). */
+  readonly mutated?: boolean;
   /**
    * Set on the play that casts the card for its spectacle cost, which the board had to earn
    * (CR 702.137a).
@@ -3008,6 +3010,13 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
           cost: script.bestow.cost,
           note: `bestow cost (${script.bestow.cost}, as an Aura)`,
           specs: [BESTOW_TARGET] as readonly TargetSpec[],
+        }]),
+        // And mutate (D1987), which points at a non-Human creature its caster owns.
+        ...(script?.mutate === undefined ? [] : [{
+          flag: 'mutated' as const,
+          cost: script.mutate.cost,
+          note: `mutate cost (${script.mutate.cost}, onto a non-Human creature you own)`,
+          specs: [MUTATE_TARGET] as readonly TargetSpec[],
         }]),
         /*
           And spectacle, which is the first of the four that the board has to **earn**.

@@ -4390,6 +4390,8 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
   const band = bandNow;
   const keywords = new Set<Keyword>([
     ...printedKeywords(def?.oracleText),
+    // A merged permanent has every card's keywords (D1987, CR 721.2).
+    ...(instance.mergedKeys ?? []).flatMap((key) => [...printedKeywords(state.cardDefs[key]?.oracleText)]),
     ...(band?.keywords ?? []).filter(isKeyword),
     /*
       Keyword counters (D1032, CR 122.1b): "a flying counter", "a lifelink counter". A permanent with
@@ -4900,6 +4902,34 @@ export interface GrantedTriggerRef {
    * whose key is not in `cardDefs`.
    */
   readonly defKey?: string;
+  /**
+   * A merged permanent's card's **own** ability (D1987, mutate): `index` is into that card's
+   * `triggers` or `abilities`, not its granted tables. See `CardInstance.mergedKeys`.
+   */
+  readonly own?: true;
+}
+
+/**
+ * How many triggered and activated abilities a card's script has (D1987), for the cards merged
+ * under a permanent's top. Set by `automation`, which can read scripts; this module cannot.
+ */
+type AbilityCounts = (state: GameState, defKey: string) => { readonly triggers: number; readonly abilities: number };
+let abilityCounts: AbilityCounts | undefined;
+export function setAbilityCounts(fn: AbilityCounts): void {
+  abilityCounts = fn;
+}
+
+/** The merged cards' own abilities (D1987), as references, before any effect's. */
+function mergedRefs(state: GameState, instance: CardInstance, which: 'triggers' | 'abilities'): GrantedTriggerRef[] | null {
+  if (instance.mergedKeys === undefined || instance.mergedKeys.length === 0 || abilityCounts === undefined) return null;
+  const out: GrantedTriggerRef[] = [];
+  for (const defKey of instance.mergedKeys) {
+    const name = state.cardDefs[defKey]?.name;
+    if (name === undefined) continue;
+    const n = abilityCounts(state, defKey)[which];
+    for (let index = 0; index < n; index++) out.push({ card: name, index, defKey, own: true });
+  }
+  return out.length === 0 ? null : out;
 }
 
 /**
@@ -4947,7 +4977,8 @@ export function grantedTriggersOn(
   const def = state.cardDefs[instance.defKey];
   const line = parseTypeLine(def?.typeLine);
   const creature = hasType(line, 'creature');
-  let out: GrantedTriggerRef[] | null = null;
+  // A merged permanent's other cards' triggers (D1987), at the printed abilities' timestamp.
+  let out: GrantedTriggerRef[] | null = mergedRefs(state, instance, 'triggers');
   for (const effect of state.effects ?? []) {
     if (effect.grants === undefined && effect.losesAllAbilities !== true) continue;
     if (!effectApplies(state, effect, instance, creature, line)) continue;
@@ -4990,7 +5021,8 @@ export function grantedAbilitiesOn(
   const def = state.cardDefs[instance.defKey];
   const line = parseTypeLine(def?.typeLine);
   const creature = hasType(line, 'creature');
-  let out: GrantedTriggerRef[] | null = null;
+  // And their activated abilities (D1987).
+  let out: GrantedTriggerRef[] | null = mergedRefs(state, instance, 'abilities');
   for (const effect of state.effects ?? []) {
     if (effect.grantsAbilities === undefined && effect.losesAllAbilities !== true) continue;
     if (!effectApplies(state, effect, instance, creature, line)) continue;

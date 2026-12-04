@@ -2681,6 +2681,8 @@ function candidateActions(
             // And bestow, the third of the family: without it the bot is told to cast a creature
             // spell that has a creature targeted, which is a cast the engine refuses.
             ...(play.bestowed === true ? { bestowed: true } : {}),
+            // And mutate (D1987): without it the cast is the printed one, with a target it refuses.
+            ...(play.mutated === true ? { mutated: true } : {}),
             // And spectacle, the fourth: the row only exists on a turn an opponent has lost life,
             // and a cast sent without the flag is the printed cost on a card the bot had priced
             // at one mana.
@@ -5236,7 +5238,7 @@ const playKey = (play: LegalPlay): string =>
   // plays, and a key that could not tell them apart would read the expensive one as still on
   // offer after the cheap one had been cast.
   + `${play.evoked === true ? 'e' : ''}${play.dashed === true ? 'd' : ''}`
-  + `${play.bestowed === true ? 'b' : ''}${play.spectacled === true ? 's' : ''}`
+  + `${play.bestowed === true ? 'b' : ''}${play.mutated === true ? 'u' : ''}${play.spectacled === true ? 's' : ''}`
   + `${play.overloaded === true ? 'o' : ''}`
   + `${play.commanderFree === true ? 'f' : ''}${play.pitchCast === true ? 'p' : ''}${play.payLifeFromTop === true ? 'l' : ''}${play.altCast === true ? 'x' : ''}`
   // And casualty (D923): the cast that sacrifices and copies is a different play from the one that does not.

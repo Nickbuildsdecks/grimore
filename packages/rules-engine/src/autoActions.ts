@@ -55,7 +55,7 @@ import { aloneIssue, attackLimitIssue, blockLimitIssue, blockRequirementIssue } 
 */
 import { scriptForCard } from './derive.js';
 import { AWAKEN_LAND, FORETELL_COST, MORPH_COST, isChoiceDecision, modeExtraCost, producedBy, spliceFits, type CardScript, type TargetSpec } from './scriptTypes.js';
-import { BESTOW_TARGET, checkDivision, hasAnyLegalTargets, legalTargets, targetSeqsFor, withAnnouncedX } from './targeting.js';
+import { BESTOW_TARGET, MUTATE_TARGET, checkDivision, hasAnyLegalTargets, legalTargets, targetSeqsFor, withAnnouncedX } from './targeting.js';
 import { markPactsBroken, pactLine, pactsBrokenBy } from './pacts.js';
 import {
   abilityManaText, abilityProhibition, turnUpCostOf, attackTaxFor, attackTaxCostFor, tapManaAnyExtras, tapManaEchoes, tapManaExtras, tapManaMultiplier, bouncePlan, castProhibition, escapeOf, flashGranted, costChangeFor, crewPlan, delvePlan, harmonizePlan, graveyardCostPlan, blightPlan, controlsACommander, castsFreeFromHand, altCostFor, spectacleRefusal, usesLeftThisTurn, pitchOptions, altCostOpen, landCostPlan, flashbackCostOf, hasRetrace, abilityLifeCost, entrySacrificeFits, entrySacrificeSets, graveyardFodder, landDropsFor, landsFromGraveyardFor, landsFromTopFor, spellsFromTopFor, legalActions, manaSources, tapCostPlan, tapToPayPlan,
@@ -712,12 +712,14 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
   const impended = action.impended === true;
   // And a printed mana or life alternative (D1251).
   const altCast = action.altCast === true;
+  // And mutate (D1987, CR 702.140a): cast onto a non-Human creature its caster owns.
+  const mutated = action.mutated === true;
   // The card's own, or Fist of Suns's for any spell (D1804): see `altCostFor`.
   const altCostEff = altCast ? altCostFor(state, action.by, inst, script) : undefined;
-  if (evoked || dashed || bestowed || spectacled || overloaded || commanderFree || pitchCast || awakened || prototyped || impended || altCast) {
+  if (evoked || dashed || bestowed || spectacled || overloaded || commanderFree || pitchCast || awakened || prototyped || impended || altCast || mutated) {
     const word = evoked ? 'evoke' : dashed ? 'dash' : bestowed ? 'bestow'
       : spectacled ? 'spectacle' : overloaded ? 'overload' : pitchCast ? 'pitch cost' : awakened ? 'awaken'
-        : prototyped ? 'prototype' : impended ? 'impending' : altCast ? 'alternative cost' : 'free cast';
+        : prototyped ? 'prototype' : impended ? 'impending' : altCast ? 'alternative cost' : mutated ? 'mutate' : 'free cast';
     /*
       An alternative cost is paid *instead of* another (CR 601.2f), which includes the other one
       here: a card printed with both is cast for one of them.
@@ -727,13 +729,13 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
       keyword it does not have rather than for the two it was sent.
     */
     if (flashback || escape || retrace || yardBy !== undefined || foretold || offered || kicked || boughtBack
-      || [evoked, dashed, bestowed, spectacled, overloaded, commanderFree, pitchCast, awakened, prototyped, impended, altCast].filter(Boolean).length > 1) {
+      || [evoked, dashed, bestowed, spectacled, overloaded, commanderFree, pitchCast, awakened, prototyped, impended, altCast, mutated].filter(Boolean).length > 1) {
       throw new EngineError('RULE_NOT_APPLICABLE', `${word} is an alternative cost: it is paid instead of another, not beside one`);
     }
     if ((evoked ? script?.evoke : dashed ? script?.dash
       : bestowed ? script?.bestow : spectacled ? script?.spectacle
         : overloaded ? script?.overload : pitchCast ? script?.pitch : awakened ? script?.awaken
-          : prototyped ? script?.prototype : impended ? script?.impending : altCast ? altCostEff
+          : prototyped ? script?.prototype : impended ? script?.impending : altCast ? altCostEff : mutated ? script?.mutate
             // Omniscience's free cast (D1785) is the caster's, not the card's.
             : (script?.freeWithCommander ?? (inst.zone === 'hand' && castsFreeFromHand(state, action.by) ? true : undefined))) === undefined) {
       throw new EngineError('RULE_NOT_APPLICABLE', `${characteristics.name} has no ${word}`);
@@ -794,6 +796,8 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
   const splicedScriptsNow = splicing.map((id) => scriptForCard(state.cardDefs[state.instances[id]!.defKey])!);
   const specs = [...(bestowed
     ? [BESTOW_TARGET]
+    // Mutate's one target (D1987), in place of the card's own.
+    : mutated ? [MUTATE_TARGET]
     // And an overloaded one points at nothing at all: "change each instance of 'target' to 'each'"
     // (CR 702.96a). An empty spec list is also what refuses targets sent with it, through the same
     // `checkTargets` every other cast goes through.
@@ -1058,6 +1062,8 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
             : awakened ? script?.awaken?.cost
             : prototyped ? script?.prototype?.cost
             : impended ? script?.impending?.cost
+            // And mutate (D1987).
+            : mutated ? script?.mutate?.cost
               // And spectacle, the fifth and last of the chain: cheaper again, and the only one
               // whose availability is a fact about the turn rather than about the card.
               : spectacled ? script?.spectacle?.cost
@@ -1654,6 +1660,8 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     // And bestow's, which the resolution reads to attach the permanent rather than simply putting
     // a creature onto the battlefield.
     ...(bestowed ? { bestowed: true as const } : {}),
+    // And mutate's (D1987), which the resolution reads to merge rather than enter.
+    ...(mutated ? { mutating: true as const } : {}),
     ...(spectacled ? { spectacled: true as const } : {}),
     // And overload's, which the resolution reads to run the card's other effect.
     ...(overloaded ? { overloaded: true as const } : {}),
@@ -2908,6 +2916,8 @@ function activate(
     const now = requireInstance(next, inst.id);
     next = withInstance(next, inst.id, { abilityExhausted: { ...now.abilityExhausted, [useKey]: now.objectSeq ?? 0 } });
   }
+  // And an exhaust ability's activation (D1990), for "Whenever you activate an exhaust ability".
+  if (ability.exhaust === true) next = { ...next, exhaustsActivated: [...(next.exhaustsActivated ?? []), action.by] };
   if (ability.cost.loyalty !== undefined) {
     // Paid as the ability is activated (CR 606.2), so the counters move before it is on the
     // stack: a planeswalker that goes to zero this way is already dying while its own ability

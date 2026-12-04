@@ -595,6 +595,12 @@ export interface StackObject {
    */
   readonly bestowed?: true;
   /**
+   * Cast for its mutate cost (D1987, CR 702.140a): a mutating creature spell, which on resolution
+   * merges with the non-Human creature it targets rather than entering on its own, and enters as an
+   * ordinary creature if that target has become illegal (CR 702.140b).
+   */
+  readonly mutating?: true;
+  /**
    * Whether this spell was cast for its spectacle cost (CR 702.137a).
    *
    * On the stack object with the other three for the same reason: both players can read what a
@@ -1357,6 +1363,8 @@ export interface AutomationState {
   readonly coinsFlipped?: readonly { readonly seat: SeatIndex; readonly won: boolean }[];
   /** The creatures that crewed a Vehicle (D1983), raised by `settle` as `crews` events about the crewer. */
   readonly crewedVehicles?: readonly { readonly crewer: string; readonly vehicle: string }[];
+  /** The seats that activated an exhaust ability (D1990), one entry per activation, raised by `settle`. */
+  readonly exhaustsActivated?: readonly SeatIndex[];
   /**
    * "Lands you control don't untap during your next untap step" (D1967): a player's next untap step,
    * in which their lands (and creatures, for Exhaustion) stay tapped, whichever they are then. Spent
@@ -2356,6 +2364,8 @@ export interface AutoCastAction {
    * bestowed cast **must** have one, because an Aura spell with no target is not a legal cast.
    */
   readonly bestowed?: boolean;
+  /** Cast it for its mutate cost, targeting a non-Human creature you own (D1987, CR 702.140a). */
+  readonly mutated?: boolean;
   /**
    * Cast it for its spectacle cost, which is legal only if an opponent lost life this turn
    * (CR 702.137a). Refused on a card with no spectacle, refused beside another alternative cost,
