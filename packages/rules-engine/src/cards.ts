@@ -314,6 +314,11 @@ export interface CardInstance {
    */
   readonly exiledBy?: string;
   /**
+   * The creature this card haunts (D1979, CR 702.55): set as a haunt card is exiled "haunting target
+   * creature", and read when that creature dies, for "When the creature ~ haunts dies".
+   */
+  readonly haunting?: string;
+  /**
    * The permanent this card was exiled with by an imprint (D717; linked abilities, CR 607.2a):
    * Chrome Mox's "you may exile a nonartifact, nonland card from your hand", read later by "the
    * exiled card's colors". Unlike `exiledBy` nothing gives it back. Keyed to the permanent's

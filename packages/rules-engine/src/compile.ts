@@ -584,6 +584,26 @@ const COMPILED_CAP = 10_000;
  *
  * Memoised on the row — see `COMPILED` above for why that is both necessary and safe.
  */
+/**
+ * Haunt on a spell (D1979): the keyword is read as a creature's death trigger ("When this creature
+ * dies, exile it haunting target creature"), and a spell's haunt is a different event ("When this
+ * spell card is put into a graveyard after resolving"), not read yet. So on a card that is not a
+ * creature the "Haunt" line is moved back to unread, and with it the trigger it gave.
+ */
+function hauntOnSpellUnread(built: Compilation, row: CardDataRow): Compilation {
+  if (!built.ok || /\bcreature\b/i.test(row.type_line ?? '') || !built.compiled.some((line) => /^haunt$/i.test(line.trim()))) return built;
+  const script = built.script === null || built.script === undefined ? built.script : {
+    ...built.script,
+    triggers: (built.script.triggers ?? []).filter((trigger) => trigger.description !== 'exile it haunting target creature'),
+  };
+  return {
+    ...built,
+    script,
+    compiled: built.compiled.filter((line) => !/^haunt$/i.test(line.trim())),
+    unread: [...built.unread, { line: 'Haunt', why: 'no-reader' }],
+  } as Compilation;
+}
+
 export function compileCard(row: CardDataRow): Compilation {
   let key: string | null;
   try {
@@ -605,7 +625,7 @@ export function compileCard(row: CardDataRow): Compilation {
   const read = undotted ?? row;
   const raw = withXPayable(/\{X\}/i.test(read.mana_cost ?? ''), () => withEpithetAlias(
     read.name ?? '', epithetAliasOf(read.name ?? '', read.type_line ?? ''), () => compileUncached(read)));
-  const built = undotted === null ? raw : redotted(raw, row);
+  const built = hauntOnSpellUnread(undotted === null ? raw : redotted(raw, row), row);
   if (key !== null) {
     if (COMPILED.size >= COMPILED_CAP) COMPILED.clear();
     COMPILED.set(key, built);

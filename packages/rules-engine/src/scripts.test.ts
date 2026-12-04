@@ -8261,6 +8261,15 @@ describe('deck coverage', () => {
       // D1978: "Whenever you roll one or more dice" (Brazen Dwarf); driven by "you roll: the opponent takes 1;
       // the opponent rolling does nothing". No pool deck plays one.
       'trigger dice-rolled',
+      // D1980: "Whenever you face a dilemma" (Seven of Nine); driven by "a modal spell: 3 life; a plain one or
+      // the opponent's modal spell: none". No pool deck plays one.
+      'trigger dilemma',
+      // D1981: "Whenever you / an opponent becomes the monarch"; driven by its own test. No pool deck plays one.
+      'trigger becomes-monarch',
+      // D1982: "Whenever you win / lose a coin flip" (Tavern Scoundrel); driven by its own test. No pool deck plays one.
+      'trigger coin-flip',
+      // D1983: "Whenever ~ crews a Vehicle" (Gearshift Ace); driven by its own test. No pool deck plays one.
+      'trigger crews',
     ]);
 
     const declared = [
@@ -117322,5 +117331,166 @@ describe('"Whenever you roll one or more dice" (D1978)', () => {
   it('you roll: the opponent takes 1; the opponent rolling does nothing', () => {
     expect(roll(0).lost).toBe(1);
     expect(roll(1).lost).toBe(0);
+  });
+});
+
+describe('Haunt on a creature (D1979)', () => {
+  const S = (name: string, text: string, type: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const HUNTER = S('Test Hunter', 'Haunt (When this creature dies, exile it haunting target creature.)\nWhen Test Hunter enters or the creature it haunts dies, target player loses 2 life and you gain 2 life.', 'Creature — Spirit', { power: '1', toughness: '1' });
+  const BEAR = S('Test Bear', '', 'Creature — Bear', { power: '2', toughness: '2' });
+  const DOOM = S('Test Doom', 'Destroy target creature.', 'Instant');
+  const CRY = S('Test Cry', 'Target player discards a card.\nHaunt (When this spell card is put into a graveyard after resolving, exile it haunting target creature.)\nWhen the creature Test Cry haunts dies, target player discards a card.', 'Sorcery');
+  const ROWS = [HUNTER, BEAR, DOOM, CRY];
+  const deck = customDeck({ id: 'd1979', name: 'Haunt', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 44 }], data: ROWS as never[] });
+  /** Resolves everything, answering any target choice with `pick(choice)`. */
+  const settle = (s: GameState, pick: (s: GameState) => Target[]) => {
+    for (let i = 0; i < 16 && (s.stackOrder.length > 0 || s.pendingChoice !== null || s.pendingDecision !== null); i++) {
+      if (s.pendingChoice !== null) { s = drain(apply(s, { type: 'auto:choose', by: s.pendingChoice.seat, targets: pick(s) } as Action), 20); continue; }
+      if (s.pendingDecision !== null) { s = drain(apply(s, botAction(s, s.pendingDecision.seat)!), 20); continue; }
+      s = drain(passBoth(s), 20);
+    }
+    return s;
+  };
+  const kill = (s: GameState, id: string, pick: (s: GameState) => Target[]) =>
+    settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Doom'), targets: [{ kind: 'card', id }] } as Action), pick);
+
+  it('reads the creature whole; a spell\'s haunt stays unread', () => {
+    expect(compileCard(HUNTER as never)).toMatchObject({ ok: true, unread: [] });
+    expect((compileCard(CRY as never) as unknown as { unread: { line: string }[] }).unread.map((u) => u.line)).toContain('Haunt');
+  });
+
+  it('dies, haunts the opponent\'s Bear from exile, and drains again when the Bear dies; another death does nothing', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1979', 1: 'd1979' }, deckSpecs: { d1979: deck.deck }, hands: { 0: ['Test Doom', 'Test Doom', 'Test Doom', 'Test Doom'] },
+      battlefield: { 0: ['Test Hunter'], 1: ['Test Bear', 'Test Bear', 'Test Bear'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const hunter = find(s, 0, 'battlefield', 'Test Hunter');
+    const [haunted, other, third] = ids(s, 1, 'battlefield').filter((id) => s.cardDefs[s.instances[id]!.defKey]!.name === 'Test Bear');
+    // The haunt asks for a creature (the first Bear); the drain for a player (the opponent).
+    const pick = (t: GameState): Target[] => (/haunting/.test(t.pendingChoice!.description)
+      ? [{ kind: 'card', id: haunted! }] : [{ kind: 'player', seat: 1 }]);
+    // A death while the Hunter is still on the battlefield is not "the creature it haunts".
+    const before = s.seats[1]!.life;
+    s = kill(s, other!, pick);
+    expect(s.seats[1]!.life).toBe(before);
+    s = kill(s, hunter, pick);
+    expect(s.instances[hunter]!.zone).toBe('exile');
+    expect(s.instances[hunter]!.haunting).toBe(haunted);
+    const life = s.seats[1]!.life;
+    s = kill(s, third!, pick);
+    expect(s.seats[1]!.life).toBe(life);
+    s = kill(s, haunted!, pick);
+    expect(s.seats[1]!.life).toBe(life - 2);
+  });
+});
+
+describe('"Whenever you face a dilemma" (D1980)', () => {
+  const S = (name: string, text: string, type: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const SEVEN = S('Test Seven', 'Whenever you face a dilemma, you gain 3 life.', 'Creature — Human', { power: '2', toughness: '2' });
+  const CHARM = S('Test Charm', 'Choose one —\n• You gain 1 life.\n• Each opponent loses 1 life.', 'Instant');
+  const PLAIN = S('Test Plain', 'You gain 1 life.', 'Instant');
+  const ROWS = [SEVEN, CHARM, PLAIN];
+  const deck = customDeck({ id: 'd1980', name: 'Dilemma', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 48 }], data: ROWS as never[] });
+  /** `who` casts `spell` (mode 0 if modal) with seat 0's Seven out; seat 0's life change. */
+  const cast = (who: 0 | 1, spell: string) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1980', 1: 'd1980' }, deckSpecs: { d1980: deck.deck }, hands: { [who]: [spell] }, battlefield: { 0: ['Test Seven'] }, turn: 3, firstSeat: who } as never), 'precombat-main');
+    const life = s.seats[0]!.life;
+    s = apply(s, { type: 'auto:cast', by: who, card: find(s, who, 'hand', spell), ...(spell === 'Test Charm' ? { modes: [1] } : {}) } as Action);
+    for (let i = 0; i < 8 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    return s.seats[0]!.life - life;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(SEVEN as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a modal spell gains 3; a plain spell, or the opponent\'s modal one, gains nothing', () => {
+    expect(cast(0, 'Test Charm')).toBe(3);
+    expect(cast(0, 'Test Plain')).toBe(1);
+    expect(cast(1, 'Test Charm')).toBe(-1);
+  });
+});
+
+describe('"Whenever you become the monarch" and "an opponent becomes the monarch" (D1981)', () => {
+  const S = (name: string, text: string, type: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const LICH = S('Test Lich', 'Whenever you become the monarch, you gain 3 life.', 'Enchantment');
+  const KNIGHTS = S('Test Knights', 'Whenever an opponent becomes the monarch, you gain 5 life.', 'Enchantment');
+  const CROWN = S('Test Crown', 'You become the monarch.', 'Sorcery');
+  const ROWS = [LICH, KNIGHTS, CROWN];
+  const deck = customDeck({ id: 'd1981', name: 'Monarch', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 48 }], data: ROWS as never[] });
+  const crown = (who: 0 | 1) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1981', 1: 'd1981' }, deckSpecs: { d1981: deck.deck }, hands: { [who]: ['Test Crown'] }, battlefield: { 0: ['Test Lich', 'Test Knights'] }, turn: 3, firstSeat: who } as never), 'precombat-main');
+    const life = s.seats[0]!.life;
+    s = apply(s, { type: 'auto:cast', by: who, card: find(s, who, 'hand', 'Test Crown') } as Action);
+    for (let i = 0; i < 8 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    return s.seats[0]!.life - life;
+  };
+
+  it('reads both whole', () => {
+    for (const r of [LICH, KNIGHTS]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('you become the monarch: 3; an opponent does: 5', () => {
+    expect(crown(0)).toBe(3);
+    expect(crown(1)).toBe(5);
+  });
+});
+
+describe('"Whenever you win a coin flip" and "Whenever you lose a coin flip" (D1982)', () => {
+  const S = (name: string, text: string, type: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra });
+  const LUCK = S('Test Luck', 'Whenever you win a coin flip, you gain 3 life.', 'Enchantment');
+  const WOE = S('Test Woe', 'Whenever you lose a coin flip, you gain 10 life.', 'Enchantment');
+  // A flip that changes no life total, so only the two watchers move one.
+  const FLIP = S('Test Flip', 'Flip a coin. If you win the flip, draw a card.', 'Sorcery');
+  const ROWS = [LUCK, WOE, FLIP];
+  const deck = customDeck({ id: 'd1982', name: 'Coins', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  /** `who` flips with seat 0's watchers out, the table's seed moved by `seed`; seat 0's life gained. */
+  const flip = (who: 0 | 1, seed: number) => {
+    const base = advanceTo(arena({ decks: { 0: 'd1982', 1: 'd1982' }, deckSpecs: { d1982: deck.deck }, hands: { [who]: ['Test Flip'] }, battlefield: { 0: ['Test Luck', 'Test Woe'] }, turn: 3, firstSeat: who } as never), 'precombat-main');
+    let s = { ...base, rngSeed: base.rngSeed + seed * 7919 } as GameState;
+    const life = s.seats[0]!.life;
+    s = apply(s, { type: 'auto:cast', by: who, card: find(s, who, 'hand', 'Test Flip') } as Action);
+    for (let i = 0; i < 8 && (s.stackOrder.length > 0 || s.pendingChoice !== undefined); i++) s = drain(passBoth(s), 20);
+    return s.seats[0]!.life - life;
+  };
+  const seeds = Array.from({ length: 30 }, (_, i) => i);
+
+  it('reads both whole', () => {
+    for (const r of [LUCK, WOE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('your flip gains 3 when won and 10 when lost, both seen; the opponent flipping gains nothing', () => {
+    const mine = seeds.map((seed) => flip(0, seed));
+    expect(new Set(mine)).toEqual(new Set([3, 10]));
+    expect(seeds.slice(0, 10).map((seed) => flip(1, seed))).toEqual(Array(10).fill(0));
+  });
+});
+
+describe('"Whenever ~ crews a Vehicle" (D1983)', () => {
+  const S = (name: string, text: string, type: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra });
+  const MOTORIST = S('Test Motorist', 'Whenever Test Motorist crews a Vehicle, that Vehicle gets +1/+1 until end of turn.', 'Creature — Dwarf Pilot', { power: '4', toughness: '4' });
+  // Crew taps the weakest first, so the Ogre alone pays the Wagon's crew 3 and the Motorist stands.
+  const OGRE = S('Test Ogre', '', 'Creature — Ogre', { power: '3', toughness: '3' });
+  const CART = S('Test Cart', 'Crew 1', 'Artifact — Vehicle', { power: '3', toughness: '3', colors: [] });
+  const WAGON = S('Test Wagon', 'Crew 3', 'Artifact — Vehicle', { power: '3', toughness: '3', colors: [] });
+  const ROWS = [MOTORIST, OGRE, CART, WAGON];
+  const deck = customDeck({ id: 'd1983', name: 'Pilots', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  /** Seat 0 crews `vehicle` with the creatures named out; the Vehicle's power and toughness after. */
+  const crew = (vehicle: string, crew: readonly string[]) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1983', 1: 'd1983' }, deckSpecs: { d1983: deck.deck }, battlefield: { 0: [vehicle, ...crew] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const id = find(s, 0, 'battlefield', vehicle);
+    s = apply(s, { type: 'auto:activate', by: 0, card: id, abilityIndex: 0 } as Action);
+    for (let i = 0; i < 8 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    const ch = characteristicsOf(s, s.instances[id]!);
+    return [ch.power, ch.toughness, ch.isCreature];
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(MOTORIST as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Motorist crewing makes the Vehicle 4/4; the Ogre crewing beside it does not', () => {
+    expect(crew('Test Cart', ['Test Motorist'])).toEqual([4, 4, true]);
+    expect(crew('Test Wagon', ['Test Motorist', 'Test Ogre'])).toEqual([3, 3, true]);
   });
 });

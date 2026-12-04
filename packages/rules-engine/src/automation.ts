@@ -1749,7 +1749,19 @@ function triggerMatches(
     case 'energy-gained':
     // And dice (D1978).
     case 'dice-rolled':
+    // And a dilemma (D1980).
+    case 'dilemma':
       return actorSeat === sourceSeat;
+    // The monarch (D1981): the crowned seat, as the watcher's controller or an opponent of it.
+    case 'becomes-monarch':
+      return want.who === 'opponent' ? actorSeat !== undefined && actorSeat !== sourceSeat : actorSeat === sourceSeat;
+    // A creature crewed a Vehicle (D1983): the watcher itself.
+    case 'crews':
+      return isSubject;
+    // A coin flip (D1982): the watcher's controller's, won or lost as asked.
+    case 'coin-flip':
+      return actorSeat === sourceSeat
+        && (want.won === undefined || (event as Extract<TriggerEvent, { kind: 'coin-flip' }>).won === want.won);
     // A creature explored (D1119): which one, and whose.
     case 'explores': {
       const who = want.who ?? 'self';
@@ -2110,6 +2122,8 @@ function triggerMatches(
       // `self` is the default, which is why every script written before this one still means what
       // it meant: a trigger that says nothing about `who` watches only its own permanent.
       const who = want.who ?? 'self';
+      // The haunted creature (D1979): `raise` offers the event to a haunting card and to nothing else.
+      if (want.kind === 'dies' && who === 'haunted') return true;
       if (who === 'self' && !isSubject) return false;
       if (who === 'another' && isSubject) return false;
       /*
@@ -2963,6 +2977,8 @@ function fireTrigger(
       && event.blocked !== undefined
       ? { blocked: event.blocked }
       : {}),
+    // The Vehicle crewed (D1983), which "that Vehicle" names and "it" is read as.
+    ...(event.kind === 'crews' ? { subject: event.vehicle } : {}),
     // What it had on it before the event, for a trigger that counts counters that are gone by
     // the time it resolves. See `StackObject.subjectCounters`.
     ...(event.kind === 'dies' && event.subjectCounters !== undefined
@@ -3627,9 +3643,13 @@ function raise(
     : [];
   // And what died alongside the subject (D1113): a Blood Artist in the same wipe still watches.
   const diedAlongside = event.kind === 'dies' ? event.alongside ?? [] : [];
-  const everyBattlefieldAndAttached = attachedWatchers.length === 0 && diedAlongside.length === 0
+  // And the cards in exile haunting the creature that died (D1979, CR 702.55c).
+  const haunters = event.kind === 'dies' && subject !== undefined
+    ? next.seats.flatMap((seat) => listAt(next, zoneKey(seat.index, 'exile')).filter((id) => next.instances[id]?.haunting === subject))
+    : [];
+  const everyBattlefieldAndAttached = attachedWatchers.length === 0 && diedAlongside.length === 0 && haunters.length === 0
     ? everyBattlefield
-    : [...new Set([...everyBattlefield, ...attachedWatchers, ...diedAlongside])];
+    : [...new Set([...everyBattlefield, ...attachedWatchers, ...diedAlongside, ...haunters])];
   /*
     The seats with a live "permanents entering don't cause abilities of permanents your opponents
     control to trigger" (D1228), for an entry; `null` for any other event or when nobody has one.
@@ -3753,7 +3773,9 @@ function raise(
     */
     const fromStack = event.kind === 'spell-cast' && id === subject && inst.zone === 'stack';
     const fromEmblem = inst.zone === 'command' && inst.emblem === true;
-    if (!fromGraveyard && !fromStack && !lastKnown && !ownCycle && !ownDiscard && !fromEmblem && inst.zone !== 'battlefield') continue;
+    // A haunting card, from exile (D1979): only its "the creature it haunts dies" trigger.
+    const fromHaunt = haunters.includes(id) && inst.zone === 'exile';
+    if (!fromGraveyard && !fromStack && !lastKnown && !ownCycle && !ownDiscard && !fromEmblem && !fromHaunt && inst.zone !== 'battlefield') continue;
     // From the instance resolved above rather than by id, so a vanished token's own script is
     // still found: `scriptOf` reads `instances`, and a token that ceased to exist is not in it.
     /*
@@ -3791,6 +3813,9 @@ function raise(
       // (D567): a Drannith Healer in a graveyard does not gain life for the next card cycled.
       if (ownCycle && !(trigger.on.kind === 'cycles' && trigger.on.self === true)) continue;
       if (ownDiscard && !(trigger.on.kind === 'discards' && trigger.on.self === true)) continue;
+      // Haunt (D1979): from exile, only "the creature it haunts dies"; and that one only from there.
+      const hauntTrigger = trigger.on.kind === 'dies' && trigger.on.who === 'haunted';
+      if (fromHaunt !== hauntTrigger) continue;
       // A graveyard ability does nothing anywhere else (D632); the loop below offers it.
       if (trigger.inGraveyard === true) continue;
       const before = next.stackOrder.length;
@@ -5249,7 +5274,8 @@ function settle(state: GameState, before: GameState): GameState {
       || (next.damageDealt ?? []).length > 0 || (next.cycled ?? []).length > 0
       || (next.sacrificed ?? []).length > 0 || (next.countersPut ?? []).length > 0
       || (next.explored ?? []).length > 0 || (next.exerted ?? []).length > 0 || (next.classLevelsGained ?? []).length > 0
-      || (next.proliferated ?? []).length > 0 || (next.energyGot ?? []).length > 0 || (next.diceRolled ?? []).length > 0
+      || (next.proliferated ?? []).length > 0 || (next.energyGot ?? []).length > 0 || (next.diceRolled ?? []).length > 0 || (next.dilemmas ?? []).length > 0 || (next.crowned ?? []).length > 0
+      || (next.coinsFlipped ?? []).length > 0 || (next.crewedVehicles ?? []).length > 0
       || (next.leftGraveyard ?? []).length > 0
       /*
         And the two lists drained below that were missing from this guard until D592: a transform
@@ -5327,6 +5353,10 @@ function settle(state: GameState, before: GameState): GameState {
     const proliferatedNow = next.proliferated ?? [];
     const energyNow = next.energyGot ?? [];
     const diceNow = next.diceRolled ?? [];
+    const dilemmasNow = next.dilemmas ?? [];
+    const crownedNow = next.crowned ?? [];
+    const flipsNow = next.coinsFlipped ?? [];
+    const crewsNow = next.crewedVehicles ?? [];
     // And the cards that left a graveyard (D634).
     const exhumed = next.leftGraveyard ?? [];
     // And the permanents sacrificed (D570).
@@ -5381,7 +5411,7 @@ function settle(state: GameState, before: GameState): GameState {
       reflexive: [],
       died: [], left: [], entered: [], dealtCombatDamage: [], drew: [], toGraveyard: [], exiled: [], graveyardFaces: undefined,
       copied: [], transformed: [], phased: [], detached: {}, unattached: [], damageDealt: [], cycled: [], sacrificed: [], countersPut: [], leftGraveyard: [],
-      explored: [], exerted: [], classLevelsGained: [], proliferated: [], energyGot: [], diceRolled: [],
+      explored: [], exerted: [], classLevelsGained: [], proliferated: [], energyGot: [], diceRolled: [], dilemmas: [], crowned: [], coinsFlipped: [], crewedVehicles: [],
       // Drained here with the rest, and *after* the replacement passes above have read it: a
       // discard is a fact about a move that has already happened, and madness is the one thing
       // that asks about it.
@@ -5436,7 +5466,7 @@ function settle(state: GameState, before: GameState): GameState {
       const taker = next.instances[creature]?.zoneSeat;
       if (planeswalker !== true && next.monarch !== null && defender === next.monarch && taker !== undefined
         && taker !== next.monarch && next.seats[taker]?.eliminated === false) {
-        next = { ...next, monarch: taker };
+        next = { ...next, monarch: taker, crowned: [...(next.crowned ?? []), taker] };
       }
       /*
         And the initiative (D1160, CR 722.4): the same hit takes it, and taking it is a venture into
@@ -5733,6 +5763,18 @@ function settle(state: GameState, before: GameState): GameState {
     for (const seat of [...new Set(energyNow)]) next = raise(next, { kind: 'energy-gained' }, seat);
     // "Whenever you roll one or more dice" (D1978): once per seat a pass.
     for (const seat of [...new Set(diceNow)]) next = raise(next, { kind: 'dice-rolled' }, seat);
+    // "Whenever you face a dilemma" (D1980).
+    for (const seat of [...new Set(dilemmasNow)]) next = raise(next, { kind: 'dilemma' }, seat);
+    // "Whenever you / an opponent becomes the monarch" (D1981), in the order crowned.
+    for (const seat of crownedNow) next = raise(next, { kind: 'becomes-monarch' }, seat);
+    // "Whenever you win / lose a coin flip" (D1982): one event per flip, in the order flipped.
+    for (const { seat, won } of flipsNow) next = raise(next, { kind: 'coin-flip', won }, seat);
+    // "Whenever ~ crews a Vehicle" (D1983): about the crewer, carrying the Vehicle for "that Vehicle".
+    for (const { crewer, vehicle } of crewsNow) {
+      const inst = next.instances[crewer];
+      if (inst === undefined) continue;
+      next = raise(next, { kind: 'crews', vehicle }, inst.zoneSeat, crewer);
+    }
     for (const { card, level } of levelled) {
       const inst = next.instances[card];
       if (inst === undefined || inst.zone !== 'battlefield') continue;

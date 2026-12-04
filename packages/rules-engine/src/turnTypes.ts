@@ -1349,6 +1349,14 @@ export interface AutomationState {
   readonly energyGot?: readonly SeatIndex[];
   /** The seats that rolled a die (D1978), raised by `settle` as one `dice-rolled` event per seat a pass. */
   readonly diceRolled?: readonly SeatIndex[];
+  /** The seats that chose modes for a spell (D1980), raised by `settle` as `dilemma` events. */
+  readonly dilemmas?: readonly SeatIndex[];
+  /** The seats that became the monarch (D1981), raised by `settle` as `becomes-monarch`. */
+  readonly crowned?: readonly SeatIndex[];
+  /** The coins flipped since the last pass (D1982), raised by `settle` as `coin-flip` events, won or lost. */
+  readonly coinsFlipped?: readonly { readonly seat: SeatIndex; readonly won: boolean }[];
+  /** The creatures that crewed a Vehicle (D1983), raised by `settle` as `crews` events about the crewer. */
+  readonly crewedVehicles?: readonly { readonly crewer: string; readonly vehicle: string }[];
   /**
    * "Lands you control don't untap during your next untap step" (D1967): a player's next untap step,
    * in which their lands (and creatures, for Exhaustion) stay tapped, whichever they are then. Spent

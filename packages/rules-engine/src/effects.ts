@@ -1932,6 +1932,18 @@ export function exileCard(state: GameState, id: string): GameState {
  * between them is the only reason the card is fair. Kept on the exiled card — see
  * `CardInstance.exiledBy` — and read by `returnExiledBy` when the exiler leaves.
  */
+/**
+ * Haunt (D1979, CR 702.55a): "exile it haunting target creature". The card goes from its graveyard
+ * to exile, linked to the creature, so "When the creature ~ haunts dies" can find it. Nothing
+ * happens if the card has left the graveyard.
+ */
+export function exileHaunting(state: GameState, id: string, haunted: string): GameState {
+  const inst = state.instances[id];
+  if (inst === undefined || inst.zone !== 'graveyard') return state;
+  const next = relocate(state, inst, 'exile', inst.owner, 'bottom');
+  return next.instances[id] === undefined ? next : withInstance(next, id, { haunting: haunted });
+}
+
 export function exileUntilLeaves(state: GameState, id: string, exiledBy: string): GameState {
   const inst = state.instances[id];
   if (inst === undefined) return state;
@@ -2565,7 +2577,8 @@ export function flipCoin(state: GameState, seat: SeatIndex): { readonly state: G
   const seq = state.autoSeq + 1;
   const won = mulberry32(actionSeed(state.rngSeed, state.stateVersion + seq))() < 0.5;
   const flips = [...(state.coinFlips ?? []), { seat, won }].slice(-20);
-  return { state: { ...state, autoSeq: seq, coinFlips: flips }, won };
+  // And for "Whenever you win a coin flip" (D1982).
+  return { state: { ...state, autoSeq: seq, coinFlips: flips, coinsFlipped: [...(state.coinsFlipped ?? []), { seat, won }] }, won };
 }
 
 /** "Roll a d20" (D1154, CR 706.1): 1 to `sides`, off the game's seeded generator, recorded in `dieRolls`. */
@@ -3033,7 +3046,8 @@ export function scheduleDelayed(
 export function becomeMonarch(state: GameState, seat: SeatIndex): GameState {
   if (state.seats[seat] === undefined || state.seats[seat]?.eliminated === true) return state;
   if (state.monarch === seat) return state;
-  return { ...state, monarch: seat };
+  // And who was crowned (D1981), for "Whenever you become the monarch".
+  return { ...state, monarch: seat, crowned: [...(state.crowned ?? []), seat] };
 }
 
 export function untapAll(

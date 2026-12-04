@@ -38,7 +38,7 @@ import {
   IMPENDED, REGENERATION, dealDamage, destroy, discardAtRandom, revealAtRandom, returnAtRandomToHand, draw, sacrifice, drawLater, exileCard, exileTopToPlay, exileTopCastOffer, firstCardTarget, stealWhile,
   firstPlayerTarget,
   chosenOption, CHOSEN_COLOR, CHOSEN_NAME, CHOSEN_TYPE, shuffleLibrary, ENTERS_COUNTER_OPTION, turnFacts, firstAbilityTarget, dividedAmong, copyAbilityOnStack, copySpellOnStack,
-  allowExtraLand, echoSettled, proliferate, holdUntap,
+  allowExtraLand, echoSettled, proliferate, holdUntap, exileHaunting,
   createEmblem, addSeatCounters, canPayLife, exchangeControl, temptWithRing, amass, flipCoin, manifestTop, rollDie, incubate, collectEvidence, ventureInto, takeInitiative, completeDungeon, nextRooms, inDungeon, DUNGEONS, VENTURE_DUNGEONS, THE_INITIATIVE, INITIATIVE_TEXT, UNDERCITY, createTappedTokens, gainControl, gainLife, givePoison, goad, lockLife, loseLife, phaseOut, protectPlayer, mill, moveCounter, moveToGraveyard, moveToHand, opponentsOf, pump, grantSorceriesAsFlash, removeFromCombat, untapPermanent, drawnThisTurn,
   stealUntilEndOfTurn,
   pumpTeam,
@@ -7064,6 +7064,21 @@ const FOG_BANK: CardScript = {
  * Planar Void, a Scavenging Ooze) stays where it is, because an ability does as much as it can and
  * no more (CR 608.2).
  */
+/**
+ * Haunt on a creature (D1979, CR 702.55a): "When this creature dies, exile it haunting target
+ * creature." The card goes from its graveyard to exile linked to the target (`exileHaunting`), where
+ * its "When the creature it haunts dies" trigger watches that creature.
+ */
+const hauntOnDeath = (): TriggerDef => ({
+  on: { kind: 'dies', who: 'self' },
+  description: 'exile it haunting target creature',
+  targets: [TARGET_CREATURE],
+  effect: (c) => {
+    const target = c.targets[0];
+    return target === undefined || target.kind !== 'card' ? c.state : exileHaunting(c.state, c.source, target.id);
+  },
+});
+
 const comesBackWithACounter = (kind: 'undying' | 'persist'): readonly TriggerDef[] => {
   const counter = kind === 'undying' ? '+1/+1' : '-1/-1';
   return [{
@@ -12445,6 +12460,8 @@ export function keywordScriptFor(line: string, name: string): Partial<CardScript
   if (word === 'gravestorm') return { triggers: [gravestorm()] };
   if (word === 'demonstrate') return { triggers: [demonstrate()] };
   if (word === 'extort') return { triggers: [extort()] };
+  // Haunt (D1979, CR 702.55a) on a creature: see `hauntOnDeath`.
+  if (word === 'haunt') return { triggers: [hauntOnDeath()] };
   if (word === 'undying') return { triggers: comesBackWithACounter('undying') };
   if (word === 'persist') return { triggers: comesBackWithACounter('persist') };
   if (word === 'split second') return { splitSecond: true };
@@ -22960,6 +22977,20 @@ const TRIGGER_SHAPES: readonly ({
     on: [{ kind: 'etb', who: 'self' }],
   },
   /*
+    Haunt's two triggers (D1979, CR 702.55c): "When ~ enters or the creature it haunts dies"
+    (Absolver Thrull, Blind Hunter, Belfry Spirit), and "When the creature ~ haunts dies" (the spell
+    printings, whose own Haunt is not read yet, and Orzhov Pontiff's kin). The second is the card in
+    exile watching the creature it haunts: see `CardInstance.haunting`.
+  */
+  {
+    prologue: (self) => new RegExp(`^When ${self} ${ENTERS} or the creature it haunts dies, (.+)$`, 'i'),
+    on: [{ kind: 'etb', who: 'self' }, { kind: 'dies', who: 'haunted' }],
+  },
+  {
+    prologue: (self) => new RegExp(`^When the creature ${self} haunts dies, (.+)$`, 'i'),
+    on: [{ kind: 'dies', who: 'haunted' }],
+  },
+  /*
     "When ~ enters and at the beginning of your upkeep, …" (D1694): Unshakable Tail, Obsessive
     Pursuit, Old Rutstein's "enters or at the beginning of your upkeep", Crack in Time's "… your first
     main phase", Quantum Entanglement's "… your end step". One trigger on two events, as "When you
@@ -25108,6 +25139,26 @@ const TRIGGER_SHAPES: readonly ({
   {
     prologue: () => /^Whenever you roll one or more dice, (?<clause>.+)$/i,
     on: [{ kind: 'dice-rolled' }],
+  },
+  // "Whenever you face a dilemma" (D1980): Seven of Nine, Elim Garak, Melkotian Adjudicator.
+  {
+    prologue: () => /^Whenever you face a dilemma, (?<clause>.+)$/i,
+    on: [{ kind: 'dilemma' }],
+  },
+  // "Whenever you become the monarch", "Whenever an opponent becomes the monarch" (D1981).
+  {
+    prologue: () => /^Whenever (?<who>you become|an opponent becomes) the monarch, (?<clause>.+)$/i,
+    from: (matched) => [{ kind: 'becomes-monarch' as const, who: /^you/i.test(matched.groups!.who!) ? 'you' as const : 'opponent' as const }],
+  },
+  // "Whenever ~ crews a Vehicle" (D1983): Gearshift Ace, Speedway Fanatic, Veteran Motorist.
+  {
+    prologue: (self) => new RegExp(`^Whenever (?:${self}|this creature) crews a Vehicle, (?<clause>.+)$`, 'i'),
+    on: [{ kind: 'crews' }],
+  },
+  // "Whenever you win a coin flip", "Whenever you lose a coin flip" (D1982): Tavern Scoundrel, Chance Encounter.
+  {
+    prologue: () => /^Whenever you (?<how>win|lose) a coin flip, (?<clause>.+)$/i,
+    from: (matched) => [{ kind: 'coin-flip' as const, won: /^win$/i.test(matched.groups!.how!) }],
   },
   // "Whenever a creature you control explores" and "Whenever ~ explores" (D1119).
   {
@@ -29629,9 +29680,13 @@ function triggerFromLineAsPrinted(line: string, name: string): Partial<CardScrip
       creature" is about its own event. Mesmerizing Benthid's Illusions ("Whenever this token blocks
       a creature, that creature doesn't untap …") were made with "it" there, which is the token.
     */
-    const swapped = aboutAnother && thatCreature >= 0
+    const swappedSubject = aboutAnother && thatCreature >= 0
       ? clause.split(/("[^"]*")/).map((part) => (part.startsWith('"') ? part : part.replace(THAT_SUBJECT, 'it'))).join('')
       : clause;
+    // And "that Vehicle" on a crew trigger (D1983): the Vehicle crewed is the event's subject there.
+    const swapped = on.length > 0 && on.every((event) => event.kind === 'crews')
+      ? swappedSubject.replace(/\bthat Vehicle\b/gi, 'it')
+      : swappedSubject;
     /*
       And "its controller" at the head of the effect (D1910): "Whenever a creature attacks you, its
       controller loses 1 life" (Hissing Miasma), "Whenever a creature an opponent controls dies, its

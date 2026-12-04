@@ -626,3 +626,8 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1976 (this session): `dieSides` ("a six-sided die" = d6) in the die readers. Files: rules-engine scripts.ts, scripts.test.ts.
 - D1977 (this session): die result conditions ("If the result is N or less", "If you roll a N"). Files: rules-engine scripts.ts, scripts.test.ts.
 - D1978 (this session): trigger event `dice-rolled` (GameState `diceRolled`, recorded by `rollDie`). Files: rules-engine scriptTypes.ts, turnTypes.ts, effects.ts, automation.ts, scripts.ts, scripts.test.ts.
+- D1979 (this session): haunt on a creature (`CardInstance.haunting`, `exileHaunting`, dies `who: 'haunted'`); a spell's Haunt moved to unread by `compileCard`. Files: rules-engine cards.ts, effects.ts, scriptTypes.ts, automation.ts, scripts.ts, compile.ts, scripts.test.ts.
+- D1980 (this session): trigger event `dilemma` (GameState `dilemmas`, recorded as a modal spell is cast). Files: rules-engine scriptTypes.ts, turnTypes.ts, autoActions.ts, automation.ts, scripts.ts, scripts.test.ts.
+- D1981 (this session): trigger event `becomes-monarch` (GameState `crowned`, recorded by `becomeMonarch` and the combat steal). Files: rules-engine scriptTypes.ts, turnTypes.ts, effects.ts, automation.ts, scripts.ts, scripts.test.ts.
+- D1982 (this session): trigger event `coin-flip` won/lost (GameState `coinsFlipped`, recorded by `flipCoin`). Files: rules-engine scriptTypes.ts, turnTypes.ts, effects.ts, automation.ts, scripts.ts, scripts.test.ts.
+- D1983 (this session): trigger event `crews` (GameState `crewedVehicles`, recorded as a crew cost is paid; "that Vehicle" is the stack subject). Files: rules-engine scriptTypes.ts, turnTypes.ts, autoActions.ts, automation.ts, scripts.ts, scripts.test.ts.

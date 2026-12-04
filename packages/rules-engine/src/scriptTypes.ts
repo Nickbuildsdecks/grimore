@@ -454,7 +454,8 @@ export type TriggerEvent =
        * matched the attachment is gone. The event carries the hosts it had as it left (D437) — the
        * third reader in three increments to need a fact the state no longer holds.
        */
-      readonly who?: 'self' | 'another' | 'any' | 'attached';
+      // And `haunted` (D1979): the creature this card, in exile, haunts.
+      readonly who?: 'self' | 'another' | 'any' | 'attached' | 'haunted';
       readonly of?: 'you' | 'opponent' | 'any';
       /**
        * "Whenever a creature **dealt damage by ~ this turn** dies" — Sengir Vampire's sentence
@@ -1702,6 +1703,17 @@ export type TriggerEvent =
   | { readonly kind: 'energy-gained' }
   /** "Whenever you roll one or more dice" (D1978): once per seat a pass, however many dice. */
   | { readonly kind: 'dice-rolled' }
+  /**
+   * "Whenever you face a dilemma" (D1980): "You face a dilemma as you choose one or more modes for a
+   * spell or ability." Raised as a modal spell is cast with its modes chosen; once per seat a pass.
+   */
+  | { readonly kind: 'dilemma' }
+  /** "Whenever you / an opponent becomes the monarch" (D1981): raised for the seat crowned. */
+  | { readonly kind: 'becomes-monarch'; readonly who?: 'you' | 'opponent' }
+  /** "Whenever you win a coin flip", "Whenever you lose a coin flip" (D1982): one per flip. */
+  | { readonly kind: 'coin-flip'; readonly won?: boolean }
+  /** "Whenever ~ crews a Vehicle" (D1983): about the crewer; `vehicle` is the Vehicle crewed. */
+  | { readonly kind: 'crews'; readonly vehicle?: string }
   | {
       readonly kind: 'explores';
       readonly who?: 'self' | 'another' | 'any';

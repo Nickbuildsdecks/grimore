@@ -1289,6 +1289,8 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
   const paid = payFrom(beforePay, action.by, toPay, action.x ?? 0, taxToPay, undefined,
     { spell: characteristics.typeLine, commander: inst.isCommander === true, spellColors: characteristics.colors }, sacrificed === null ? undefined : new Set([sacrificed]));
   let next = paid.state;
+  // A dilemma faced (D1980): the caster chose one or more modes for this spell.
+  if (modes !== undefined && modes.length > 0) next = { ...next, dilemmas: [...(next.dilemmas ?? []), action.by] };
   // The permission is spent (D1287): one spell a turn through each permanent.
   if (yardBy !== undefined) {
     // The key is asked of the state before the cast, where the card was still in the graveyard (D1288).
@@ -2729,6 +2731,8 @@ function activate(
     creatures would be a client choosing which of its permanents the engine taps.
   */
   let crewed: readonly string[] = [];
+  // The creatures that crewed, apart from a `tapUntapped` cost's (D1983): "Whenever ~ crews a Vehicle".
+  let crewers: readonly string[] = [];
   if (ability.cost.crew !== undefined) {
     const plan = crewPlan(state, action.by, ability.cost.crew, inst.id);
     if (plan === null) {
@@ -2736,6 +2740,7 @@ function activate(
         `you have no creatures untapped with total power ${ability.cost.crew} to crew ${ch.name}`);
     }
     crewed = plan;
+    crewers = plan;
   }
 
   // And "tap an untapped creature you control" (D610), planned the same way crew is.
@@ -2826,6 +2831,7 @@ function activate(
   const tappedPower = ability.cost.tapUntapped === undefined ? null
     : crewed.reduce((sum, id) => sum + (state.instances[id] === undefined ? 0 : characteristicsOf(state, state.instances[id]!).power), 0);
   for (const id of crewed) next = withInstance(next, id, { tapped: true });
+  if (crewers.length > 0) next = { ...next, crewedVehicles: [...(next.crewedVehicles ?? []), ...crewers.map((crewer) => ({ crewer, vehicle: inst.id }))] };
   if (lifeCost > 0) next = loseLife(next, action.by, lifeCost);
   // And the energy, spent as the ability is activated rather than as it resolves — so it is gone
   // whether or not the ability is countered, and an opponent cannot drain it in response.
