@@ -86160,3 +86160,31 @@ gained (Foreboding Statue; Glittering Stockpile; Mox Poison; Twitching Doll; Vul
 lost.
 
 Coverage: 20,438 of 31,902 cards (+4 over D1926's 20,434), 44,877 of 59,874 lines (+11).
+
+## D1928 — "Target opponent exiles a creature they control": the edict that exiles
+
+The sacrifice edict has read "target opponent sacrifices a creature" and its kin since D531 and
+D1174, and D1807 read the exiling form of the "greatest mana value" edict (Blot Out). The plain
+exiling edict stayed unread: "Target opponent exiles a creature they control" (Doomfall's mode, Debt
+to the Kami), "… an enchantment they control" (Early Winter, Debt to the Kami), "defending player
+exiles two permanents they control" (Bane of Bala Ged).
+- **The player chooses as for the sacrifice** (target opponent, each player, each opponent or the
+  defending player), from their own permanents of the kind, and the chosen permanents are exiled:
+  nothing is sacrificed and nothing dies, so no "dies" or "sacrificed" trigger hears it.
+Not read: Azula's "…, then they exile a nonland card from their graveyard" and Strategic Betrayal's
+"… and their graveyard", each a second action in the same sentence.
+
+**Tests.** 3 engine tests:
+- All four forms read whole (the creature, the enchantment, Doomfall's two modes, the attack
+  trigger).
+- The target chooses among their creatures; the one chosen is in exile, not the graveyard.
+- "An enchantment" takes the enchantment and leaves the creatures.
+
+**Faults injected by hand,** caught and restored:
+- the chosen permanent put into the graveyard (2 tests);
+- the kind ignored (2 tests).
+
+Compared before and after on the 7 cards that print "exiles a … they control": 4 gained (Bane of
+Bala Ged; Debt to the Kami; Doomfall; Early Winter), none lost.
+
+Coverage: 20,442 of 31,902 cards (+4 over D1927's 20,438), 44,887 of 59,874 lines (+10).
