@@ -2897,6 +2897,12 @@ export interface ContinuousEffect {
      */
     /** `toughness` (D976) is the mirror of `power`: "~'s toughness is equal to …", the printed power kept. */
     readonly applies?: 'both' | 'power' | 'toughness';
+    /**
+     * Counted as the chosen player would count it (D1986): "the number of cards in **the chosen
+     * player's** hand", "creatures **the chosen player** controls" — the seat the source chose as it
+     * entered (`chosen.player`) stands where "you" would. No seat chosen counts nothing.
+     */
+    readonly ofChosen?: true;
     readonly powerPlus?: number;
     readonly toughnessPlus?: number;
   };
@@ -4543,7 +4549,8 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
     // Layer 7a before 7b, which is the whole of the ordering: a defined size is a *base*, and a
     // setting effect replaces it however early the definition was installed (CR 613.4a, 613.4c).
     if (effect.definesSize !== undefined) {
-      const counted = cdaCount(state, effect.definesSize.count, effect.controller, effect.source);
+      const counter = effect.definesSize.ofChosen === true ? state.instances[effect.source]?.chosen?.player : effect.controller;
+      const counted = counter === undefined ? 0 : cdaCount(state, effect.definesSize.count, counter, effect.source);
       if (effect.definesSize.applies !== 'toughness') definedPower = counted + (effect.definesSize.powerPlus ?? 0);
       if (effect.definesSize.applies !== 'power') {
         definedToughness = counted + (effect.definesSize.toughnessPlus ?? 0);

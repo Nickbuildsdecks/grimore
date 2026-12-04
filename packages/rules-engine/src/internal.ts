@@ -168,3 +168,12 @@ export function seatName(state: GameState, index: SeatIndex): string {
   const s = state.seats[index];
   return s === undefined ? `seat ${index}` : s.name;
 }
+
+/**
+ * A seat as an option to choose (D1985, "choose an opponent"): its name, with its seat number when
+ * another seat has the same name, so every option names one seat.
+ */
+export function seatLabel(state: GameState, index: SeatIndex): string {
+  const name = seatName(state, index);
+  return state.seats.some((s) => s.index !== index && s.name === name) ? `${name} (seat ${index + 1})` : name;
+}

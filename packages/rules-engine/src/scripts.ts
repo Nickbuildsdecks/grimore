@@ -52,6 +52,7 @@ import {
   answersFrom, type EffectContext, type PumpOptions,
 } from './effects.js';
 import { spendRestriction } from './spending.js';
+import { seatLabel } from './internal.js';
 import type {
   AbilityCost, AbilityDef, BoardSubjectFilter, CardScript, CardsDecisionSpec, CastLimit, ChoiceDecisionSpec,
   CountersDecisionSpec, DecisionSpec, DecisionSpecOf, ModalDef, ModeDef, NumberDecisionSpec, TargetDecisionSpec,
@@ -8281,8 +8282,28 @@ export function numberDecision(low: number, high: number, noncreature = false): 
   };
 }
 
+/**
+ * "As ~ enters, choose an opponent" (D1985): the opponents still in the game, by seat label. The bot
+ * takes the next one in turn order, which in a duel is the only one.
+ */
+export function opponentDecision(): ChoiceDecisionSpec {
+  const opponents = (state: GameState, chooser: SeatIndex) => {
+    const n = state.seats.length;
+    return Array.from({ length: n - 1 }, (_, i) => state.seats[(chooser + 1 + i) % n]!)
+      .filter((seat) => !seat.eliminated)
+      .map((seat) => seatLabel(state, seat.index));
+  };
+  return {
+    who: 'controller', prompt: 'Choose an opponent', options: [],
+    optionsFor: opponents,
+    best: (state, chooser) => opponents(state, chooser)[0] ?? '',
+  };
+}
+
 function chooseAsEntersFromLine(line: string, name: string): Partial<CardScript> | null {
   const text = plain(line).trim().replace(/\.\s*$/, '');
+  const opponent = new RegExp(`^As (?:${selfRef(name)}|it|this creature) ${ENTERS}, choose an opponent$`, 'i').exec(text);
+  if (opponent !== null) return { entersChoice: 'opponent', decisions: [opponentDecision()] };
   const numbered = new RegExp(`^As (?:${selfRef(name)}|it) ${ENTERS}, choose a number(?: between (\\d+) and (\\d+))?$`, 'i').exec(text);
   if (numbered !== null) {
     const low = numbered[1] === undefined ? 0 : Number(numbered[1]);
@@ -24051,6 +24072,11 @@ const TRIGGER_SHAPES: readonly ({
     prologue: () => /^At the beginning of each opponent's end step, (.+)$/i,
     on: [{ kind: 'step', step: 'end', of: 'opponent' }],
   },
+  // "At the beginning of the chosen player's upkeep" (D1985): Black Vise, The Rack, Energy Vortex.
+  {
+    prologue: () => /^At the beginning of the chosen player['’]s upkeep, (.+)$/i,
+    on: [{ kind: 'step', step: 'upkeep', of: 'chosen-player' }],
+  },
   /*
     D619: the rest of D434's table, each a step the engine has always had with an `of` that now
     exists. "Each of your postcombat main phases" is plural on cards that also grant extra combats;
@@ -25149,6 +25175,17 @@ const TRIGGER_SHAPES: readonly ({
   {
     prologue: () => /^Whenever (?<who>you become|an opponent becomes) the monarch, (?<clause>.+)$/i,
     from: (matched) => [{ kind: 'becomes-monarch' as const, who: /^you/i.test(matched.groups!.who!) ? 'you' as const : 'opponent' as const }],
+  },
+  // "Whenever your commander enters or attacks" (D1984): Tome of Legends, Search for Dagger, Vivi's Persistence.
+  {
+    prologue: () => /^Whenever your commander (?<what>enters or attacks|enters|attacks), (?<clause>.+)$/i,
+    from: (matched) => {
+      const what = matched.groups!.what!.toLowerCase();
+      return [
+        ...(what === 'attacks' ? [] : [{ kind: 'etb' as const, who: 'any' as const, of: 'any' as const, commander: true as const }]),
+        ...(what === 'enters' ? [] : [{ kind: 'attacks' as const, who: 'any' as const, of: 'any' as const, commander: true as const }]),
+      ];
+    },
   },
   // "Whenever ~ crews a Vehicle" (D1983): Gearshift Ace, Speedway Fanatic, Veteran Motorist.
   {
@@ -47574,6 +47611,18 @@ function definesSizeFromLine(line: string, name: string): Partial<CardScript> | 
   const self = selfRef(name);
   // An ability word in front ("Domain —", D976) is a label, not part of the sentence.
   const text = withoutAbilityWord(plain(line).trim()).replace(/\.\s*$/, '');
+  /*
+    "… the chosen player's hand", "… the chosen player controls" (D1986): Entropic Specter, Lost Order
+    of Jarkeld, Skyshroud War Beast. The same count read with "your" and "you control", counted for
+    the seat chosen as the card entered (`definesSize.ofChosen`).
+  */
+  if (/\bthe chosen player(?:['\u2019]s| controls)\b/i.test(text)) {
+    const mine = definesSizeFromLine(
+      text.replace(/\bthe chosen player['\u2019]s\b/gi, 'your').replace(/\bthe chosen player controls\b/gi, 'you control'), name);
+    const statics = mine?.statics;
+    if (statics === undefined || statics.length === 0 || statics.some((s) => s.effect.definesSize === undefined)) return null;
+    return { ...mine, statics: statics.map((s) => ({ ...s, effect: { ...s.effect, definesSize: { ...s.effect.definesSize!, ofChosen: true as const } } })) };
+  }
   /*
     The measure a `*` names (D975): "the number of …" (D902), "N plus the number of …", "your life
     total", "your devotion to red" or "… to white and blue". `plus` is added to the count.

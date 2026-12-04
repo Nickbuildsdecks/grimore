@@ -117494,3 +117494,147 @@ describe('"Whenever ~ crews a Vehicle" (D1983)', () => {
     expect(crew('Test Wagon', ['Test Motorist', 'Test Ogre'])).toEqual([3, 3, true]);
   });
 });
+
+describe('"Whenever your commander enters or attacks" (D1984)', () => {
+  const S = (name: string, text: string, type: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const TOME = S('Test Tome', 'Whenever your commander enters or attacks, you gain 2 life.', 'Artifact');
+  const BEAR = S('Test Bear', '', 'Creature — Bear', { power: '2', toughness: '2' });
+  const PERSIST = S('Test Persistence', 'You gain 1 life.\nWhenever your commander enters or attacks, you may pay {0}. If you do, return this card from your graveyard to your hand.', 'Instant');
+  const ROWS = [TOME, BEAR, PERSIST];
+  const deck = customDeck({ id: 'd1984', name: 'Tome', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  const commander = (s: GameState, id: string, owner: 0 | 1 = 0) => ({ ...s, instances: { ...s.instances, [id]: { ...s.instances[id]!, isCommander: true, owner } } }) as GameState;
+  /** Seat `who` casts a Bear (a commander of seat 0's if `isCommander`) with seat 0's Tome out; seat 0's life gained. */
+  const enter = (who: 0 | 1, isCommander: boolean) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1984', 1: 'd1984' }, deckSpecs: { d1984: deck.deck }, hands: { [who]: ['Test Bear'] }, battlefield: { 0: ['Test Tome'] }, turn: 3, firstSeat: who } as never), 'precombat-main');
+    const bear = find(s, who, 'hand', 'Test Bear');
+    if (isCommander) s = commander(s, bear, who);
+    const life = s.seats[0]!.life;
+    s = apply(s, { type: 'auto:cast', by: who, card: bear } as Action);
+    for (let i = 0; i < 8 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    return s.seats[0]!.life - life;
+  };
+  /** Seat 0 attacks with a Bear (a commander if `isCommander`); seat 0's life gained by the end of combat. */
+  const attack = (isCommander: boolean, extra: readonly string[] = ['Test Tome']) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1984', 1: 'd1984' }, deckSpecs: { d1984: deck.deck }, battlefield: { 0: [...extra, 'Test Bear'] }, turn: 3, firstSeat: 0 } as never), 'declare-attackers');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    if (isCommander) s = commander(s, bear);
+    const life = s.seats[0]!.life;
+    s = advanceTo(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: bear, defender: 1 }] }), 'postcombat-main');
+    return { gained: s.seats[0]!.life - life, s };
+  };
+
+  it('reads both whole', () => {
+    for (const r of [TOME, PERSIST]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('your commander entering gains 2; another creature, or the opponent\'s commander, gains nothing', () => {
+    expect(enter(0, true)).toBe(2);
+    expect(enter(0, false)).toBe(0);
+    expect(enter(1, true)).toBe(0);
+  });
+
+  it('your commander attacking gains 2; another creature attacking gains nothing', () => {
+    expect(attack(true).gained).toBe(2);
+    expect(attack(false).gained).toBe(0);
+  });
+
+  it('the instant returns from the graveyard to the hand when your commander attacks', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1984', 1: 'd1984' }, deckSpecs: { d1984: deck.deck }, battlefield: { 0: ['Test Bear'] }, graveyard: { 0: ['Test Persistence'] }, turn: 3, firstSeat: 0 } as never), 'declare-attackers');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    const card = find(s, 0, 'graveyard', 'Test Persistence');
+    s = commander(s, bear);
+    s = drain(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: bear, defender: 1 }] }), 30);
+    expect(s.pendingDecision?.prompt).toMatch(/Return this card from your graveyard to your hand\?/);
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [], option: 'Pay {0}' } as Action), 30);
+    expect(s.instances[card]!.zone).toBe('hand');
+  });
+});
+
+describe('"As ~ enters, choose an opponent" and "the chosen player\'s upkeep" (D1985)', () => {
+  const C = (name: string, text: string) => ({ name, type_line: 'Artifact', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal' });
+  const RACK = C('Test Rack', "As Test Rack enters, choose an opponent.\nAt the beginning of the chosen player's upkeep, Test Rack deals X damage to that player, where X is 3 minus the number of cards in their hand.");
+  const ROWS = [RACK];
+  const deck = customDeck({ id: 'd1985', name: 'Rack', entries: [{ name: 'Test Rack', count: 3 }, { name: 'Island', count: 57 }], data: ROWS as never[] });
+  /**
+   * Seat 0 casts the Rack, answering its question with option `pick`, in a duel or a three-seat pod;
+   * then each seat's next upkeep in turn. The options asked, the seat chosen, and each seat's life lost.
+   */
+  const play = (seats: 2 | 3, pick: number) => {
+    const others = seats === 3 ? { 1: ['Island'], 2: ['Island'] } : { 1: ['Island'] };
+    let s = advanceTo(arena({
+      ...(seats === 3 ? { format: 'pod', seats: 3, decks: { 0: 'd1985', 1: 'd1985', 2: 'd1985' } } : { decks: { 0: 'd1985', 1: 'd1985' } }),
+      deckSpecs: { d1985: deck.deck }, hands: { 0: ['Test Rack'], ...others }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    const rack = find(s, 0, 'hand', 'Test Rack');
+    s = apply(s, { type: 'auto:cast', by: 0, card: rack } as Action);
+    const asked: string[][] = [];
+    for (let i = 0; i < 8 && (s.stackOrder.length > 0 || s.pendingDecision); i++) {
+      const ask = s.pendingDecision;
+      if (ask) {
+        asked.push([...(ask.options ?? [])]);
+        s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [], option: ask.options![pick]! } as Action), 20);
+      } else s = drain(passBoth(s), 20);
+    }
+    const chosen = s.instances[rack]!.chosen?.player;
+    const lost: number[] = [];
+    for (let turn = 0; turn < seats; turn++) {
+      const before = s.seats.map((seat) => seat.life);
+      s = advanceTo(nextTurn(s), 'draw');
+      for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+      lost.push(before[s.activeSeat]! - s.seats[s.activeSeat]!.life);
+    }
+    return { asked, chosen, lost };
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(RACK as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('in a duel the one opponent is chosen without a question, and only their upkeep hurts', () => {
+    const r = play(2, 0);
+    expect(r.asked).toEqual([]);
+    expect(r.chosen).toBe(1);
+    // Seat 1's upkeep with one card in hand: 2; seat 0's own, with none: nothing.
+    expect(r.lost).toEqual([2, 0]);
+  });
+
+  it('in a pod both opponents are offered, and the one chosen is the one hit', () => {
+    const r = play(3, 1);
+    expect(r.asked).toHaveLength(1);
+    expect(r.asked[0]).toHaveLength(2);
+    expect(r.chosen).toBe(2);
+    expect(r.lost).toEqual([0, 2, 0]);
+  });
+});
+
+describe('"the chosen player\'s hand", "creatures the chosen player controls" (D1986)', () => {
+  const C = (name: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: 'Creature — Knight', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: '*', toughness: '*', ...extra });
+  const ORDER = C('Test Order', "As Test Order enters, choose an opponent.\nTest Order's power and toughness are each equal to 1 plus the number of creatures the chosen player controls.");
+  const SPECTER = C('Test Specter', "As Test Specter enters, choose an opponent.\nTest Specter's power and toughness are each equal to the number of cards in the chosen player's hand.");
+  const BEAR = C('Test Bear', '', { power: '2', toughness: '2', type_line: 'Creature — Bear' });
+  const ROWS = [ORDER, SPECTER, BEAR];
+  const deck = customDeck({ id: 'd1986', name: 'Chosen', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 51 }], data: ROWS as never[] });
+  /** Seat 0 (three Bears, two cards besides) casts `card`; seat 1 has one Bear and four cards. Its size. */
+  const size = (card: string) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1986', 1: 'd1986' }, deckSpecs: { d1986: deck.deck },
+      hands: { 0: [card, 'Plains', 'Plains'], 1: ['Plains', 'Plains', 'Plains', 'Plains'] },
+      battlefield: { 0: ['Test Bear', 'Test Bear', 'Test Bear'], 1: ['Test Bear'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    const id = find(s, 0, 'hand', card);
+    s = apply(s, { type: 'auto:cast', by: 0, card: id } as Action);
+    for (let i = 0; i < 8 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    const ch = characteristicsOf(s, s.instances[id]!);
+    return [ch.power, ch.toughness];
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [ORDER, SPECTER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('counts the opponent chosen, not the caster: 1 plus one Bear is 2/2, four cards in hand is 4/4', () => {
+    expect(size('Test Order')).toEqual([2, 2]);
+    expect(size('Test Specter')).toEqual([4, 4]);
+  });
+});

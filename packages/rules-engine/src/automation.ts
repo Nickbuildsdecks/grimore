@@ -62,7 +62,7 @@ import { reducedCostText,
   type ManaCost, type ManaPick, type ManaPool, type ManaType,
   phyrexianPayment, snowAsColours,
 } from './mana.js';
-import { actionSeed, mulberry32, replaceSeat, seatName, shuffled } from './internal.js';
+import { actionSeed, mulberry32, replaceSeat, seatLabel, seatName, shuffled } from './internal.js';
 import { DISGUISE_GRANT, DISGUISED_FACE_DOWN, NEW_TARGETS_FOR_THE_ANSWERED_COPY, RIOT, scriptFor, soleTargetSpecOf } from './scripts.js';
 import { scriptForCard } from './derive.js';
 import type {
@@ -1626,6 +1626,14 @@ function triggerMatches(
   state?: GameState,
 ): boolean {
   if (event.kind !== want.kind) return false;
+  /*
+    "Whenever your commander enters or attacks" (D1984): the permanent the event is about is a
+    commander its watcher's controller owns, whoever controls it now (CR 903.3).
+  */
+  if ((want.kind === 'etb' || want.kind === 'attacks') && want.commander === true) {
+    const about = state?.instances[(event as { subject?: string }).subject ?? ''];
+    if (about?.isCommander !== true || about.owner !== sourceSeat) return false;
+  }
   switch (want.kind) {
     case 'spell-cast': {
       const e = event as Extract<TriggerEvent, { kind: 'spell-cast' }>;
@@ -2088,7 +2096,7 @@ function triggerMatches(
       const of = want.of ?? 'you';
       // D618: an opponent's step; the host's controller is answered in `fireTrigger`, which knows it.
       if (of === 'opponent') return actorSeat !== undefined && actorSeat !== sourceSeat;
-      if (of === 'enchanted-controller') return true;
+      if (of === 'enchanted-controller' || of === 'chosen-player') return true;
       return of === 'any' || actorSeat === sourceSeat;
     }
     /*
@@ -2724,6 +2732,11 @@ function fireTrigger(
   if (trigger.on.kind === 'step' && trigger.on.of === 'enchanted-controller') {
     const host = next.instances[next.instances[holder]?.attachedTo ?? ''];
     if (host === undefined || host.zone !== 'battlefield' || host.zoneSeat !== actor) return next;
+  }
+  // "At the beginning of the chosen player's upkeep" (D1985): the seat chosen as the watcher entered.
+  if (trigger.on.kind === 'step' && trigger.on.of === 'chosen-player') {
+    const chosen = next.instances[holder]?.chosen?.player;
+    if (chosen === undefined || chosen !== actor) return next;
   }
   // "One or more [other] [nontoken] creatures [you control] die" (D1000): at least one in the batch
   // has to be what the trigger names, and "other" is asked of the watcher itself.
@@ -5249,7 +5262,7 @@ function arrivalStatics(state: GameState): GameState {
     const script = scriptForCard(next.cardDefs[arrival.defKey]);
     if ((script?.statics ?? []).length === 0) continue;
     const chooses = script?.entersChoice === 'creature-type' || script?.entersChoice === 'color' || script?.entersChoice === 'card-name'
-      || script?.entersChoice === 'number';
+      || script?.entersChoice === 'number' || script?.entersChoice === 'opponent';
     if (chooses && arrival.chosen === undefined) continue;
     next = applyStatics(next, id, arrival.zoneSeat, script);
   }
@@ -6058,13 +6071,14 @@ function settle(state: GameState, before: GameState): GameState {
         player guide. A cast one already has its answer and keeps it.
       */
       if ((arrivalScript?.entersChoice === 'creature-type' || arrivalScript?.entersChoice === 'color'
-        || arrivalScript?.entersChoice === 'card-name' || arrivalScript?.entersChoice === 'number')
+        || arrivalScript?.entersChoice === 'card-name' || arrivalScript?.entersChoice === 'number'
+        || arrivalScript?.entersChoice === 'opponent')
         && next.instances[id]?.chosen === undefined) {
         const spec = arrivalScript.decisions
           ?.flatMap((d) => (typeof d === 'function' ? [] : [d])).find(isChoiceDecision);
         const word = spec === undefined ? undefined
           : spec.best?.(next, arrival.zoneSeat) ?? (spec.optionsFor?.(next, arrival.zoneSeat) ?? spec.options)[0];
-        const chosen = word === undefined ? undefined : chosenRecord(arrivalScript.entersChoice, word);
+        const chosen = word === undefined ? undefined : chosenRecord(arrivalScript.entersChoice, word, next, arrival.zoneSeat);
         if (chosen !== undefined) next = withInstance(next, id, { chosen });
       }
       // Its own statics, once (D1832): an Aura's grant to its host, installed as it resolved, is not one.
@@ -8322,9 +8336,9 @@ function resolveObject(
         after this — are filled in with it. Nothing installs them here.
       */
       if (script?.entersChoice === 'creature-type' || script?.entersChoice === 'color' || script?.entersChoice === 'card-name'
-        || script?.entersChoice === 'number') {
+        || script?.entersChoice === 'number' || script?.entersChoice === 'opponent') {
         const answer = chosenOption(ctx);
-        const chosen = answer === null ? undefined : chosenRecord(script.entersChoice, answer);
+        const chosen = answer === null ? undefined : chosenRecord(script.entersChoice, answer, next, object.controller);
         if (chosen !== undefined) next = withInstance(next, inst.id, { chosen });
       } else if (script?.entersChoice === 'read-ahead') {
         /*
@@ -8750,8 +8764,15 @@ function addBestowEffect(
 }
 
 /** A word answer as the record a permanent keeps (D641): a creature type, or a colour word as its letter. */
-function chosenRecord(kind: 'creature-type' | 'color' | 'card-name' | 'number', word: string): CardInstance['chosen'] {
+function chosenRecord(
+  kind: 'creature-type' | 'color' | 'card-name' | 'number' | 'opponent', word: string, state?: GameState, chooser?: SeatIndex,
+): CardInstance['chosen'] {
   if (kind === 'creature-type') return { type: word };
+  // An opponent (D1985), offered by seat name: the seat of that name other than the chooser's.
+  if (kind === 'opponent') {
+    const seat = state?.seats.find((s) => s.index !== chooser && seatLabel(state!, s.index) === word);
+    return seat === undefined ? undefined : { player: seat.index };
+  }
   // A number (D1766), as the digits offered.
   if (kind === 'number') return /^\d+$/.test(word) ? { number: Number(word) } : undefined;
   // A card name (D1237), as printed.

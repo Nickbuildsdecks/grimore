@@ -301,6 +301,8 @@ export type TriggerEvent =
       readonly who?: 'self' | 'another' | 'any';
       /** Who controls the permanent entering. Ignored for `who: 'self'`. */
       readonly of?: 'you' | 'opponent' | 'any';
+      /** "Whenever your commander enters" (D1984): a commander the watcher's controller owns. */
+      readonly commander?: true;
       /**
        * What kind of permanent. `permanent` is the default because a `who: 'self'` trigger already
        * knows what its own card is — but a trigger watching the *board* almost always says
@@ -723,6 +725,8 @@ export type TriggerEvent =
        */
       readonly who?: 'self' | 'another' | 'any' | 'attached';
       readonly of?: 'you' | 'opponent' | 'any';
+      /** "Whenever your commander attacks" (D1984): a commander the watcher's controller owns. */
+      readonly commander?: true;
       /** Set by the engine: the seat that controls the attacking creature. */
       readonly subjectSeat?: SeatIndex;
       /**
@@ -2232,8 +2236,9 @@ export type TriggerEvent =
    * `of` (D618): 'you', 'any', 'opponent' — an opponent of the watcher's controller is the active
    * player — and 'enchanted-controller' — the active player controls the permanent this Aura or
    * Equipment is attached to ("At the beginning of the upkeep of enchanted creature's controller").
+   * And 'chosen-player' (D1985): the active player is the one the watcher chose as it entered.
    */
-  | { readonly kind: 'step'; readonly step: Step; readonly of?: 'you' | 'any' | 'opponent' | 'enchanted-controller' }
+  | { readonly kind: 'step'; readonly step: Step; readonly of?: 'you' | 'any' | 'opponent' | 'enchanted-controller' | 'chosen-player' }
   /**
    * A Saga's chapter, which fires when its lore counter *reaches* this number (CR 714.2b).
    *
@@ -4695,7 +4700,9 @@ export interface CardScript {
    * answer being "Chapter I" to its last. It starts with that many lore counters, and only that
    * chapter triggers; the ones before it are skipped.
    */
-  readonly entersChoice?: 'riot' | 'unleash' | 'creature-type' | 'color' | 'card-name' | 'number' | 'tribute' | 'read-ahead';
+  readonly entersChoice?: 'riot' | 'unleash' | 'creature-type' | 'color' | 'card-name' | 'number' | 'tribute' | 'read-ahead'
+    /** "As ~ enters, choose an opponent" (D1985): kept as `chosen.player`. */
+    | 'opponent';
   /**
    * Tribute N (D1374, CR 702.104a): "As this creature enters, an opponent of your choice may put N
    * +1/+1 counters on it." The number, with `entersChoice: 'tribute'` and the opponent's yes-or-no
