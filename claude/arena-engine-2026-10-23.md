@@ -69385,3 +69385,98 @@ Compared before and after on the 111 cards that print "enchanted player" or "you
 get / have / lose": 2 gained (Curse of Death's Hold; Curse of Fool's Wisdom, from D1948), none lost.
 
 Coverage: 20,578 of 31,902 cards (+13 over D1943's 20,565), 45,066 of 59,874 lines (+17).
+
+## D1950 — "Creatures enchanted player controls attack each combat if able"
+
+D1949's scope for a Curse's player's creatures, given to the statics that name whose creatures in
+words (`everyonesKind`, D1612's "attack / block each combat if able" and the bans beside it): Curse
+of the Nightly Hunt.
+
+**Tests.** 2 engine tests:
+- It reads whole.
+- Cast at seat 0: on seat 0's turn its Bear must attack (declaring none is refused). Cast at seat 1:
+  seat 0 may declare none.
+
+**Fault injected by hand,** caught and restored: read as the opponents' creatures (1 test).
+
+## D1951 — Curses: combat damage to the enchanted player, and its lands entering
+
+Two more Curse triggers, each the plain trigger with a condition on the enchanted player
+(`enchantedSeat`):
+- **"Whenever a creature deals combat damage to enchanted player, <effect>"** (Curse of Stalked
+  Prey): "… to a player", when the player hit is the enchanted one.
+- **"Whenever a land enchanted player controls enters, <effect>"** and "… enters under enchanted
+  player's control" (Curse of the Restless Dead): "Whenever a land enters", when the land is that
+  player's. Only when the sentence says nothing of "that player", which the enters trigger has no
+  reading for (Trespasser's Curse stays unread).
+- **The engine**: the first ask of an intervening-if condition (CR 603.4) is now handed the player a
+  creature's damage hit, as the stack object already carried it for the second ask (D1115's
+  `attacked`). Without it, a condition on who was hit read nothing as the trigger was raised.
+Not read: Curse of Hospitality's "may play that card", Curse of Clinging Webs' "nontoken creature
+enchanted player controls dies".
+
+**Tests.** 3 engine tests (a Curse of seat 0's, cast at a player):
+- Both read whole.
+- Seat 0's Bear hitting seat 1: with the Curse on seat 1, a +1/+1 counter; on seat 0, none.
+- Seat 1 playing a Forest: with the Curse on seat 1, seat 0 gets a Zombie; on seat 0, nothing.
+
+**Faults injected by hand,** caught and restored: any player hit, the player hit not handed to the
+first ask, any player's land (one test each).
+
+## D1952 — "~ deals N damage to itself"
+
+A damage destination nobody chooses, beside "you" (D629): **"itself"**, the source that deals it
+(Stuffy Doll, Psionic Entity's and Reckless Embermage's "… and 3 damage to itself", Goblin
+Bangchuckers' lost flip, Sunflare Shaman). The "and N damage to itself" half needed nothing more: the
+clause splitter already makes it a second sentence with the same source. Damage to a source no
+longer on the battlefield is dealt to nothing.
+Not read: "Target creature deals damage to itself equal to its power" (Cut Propulsion), "Each
+creature deals damage to itself …" (Solar Blaze).
+
+**Tests.** 3 engine tests:
+- Both read whole.
+- "1 damage to any target and 1 damage to itself": the opponent loses 1 and the Embermage is dealt 1.
+- "Deals 1 damage to itself": the Doll is dealt 1, and no player anything.
+
+**Fault injected by hand,** caught and restored: "itself" read as "you" (2 tests).
+
+## D1953 — "Remove ~ from combat and tap it"
+
+D1322 read "untap it and remove it from combat" (the Gustcloaks). The plain removal, and with a tap,
+refused: "If you lose the flip, remove Mijae Djinn from combat and tap it", "tap enchanted creature
+and remove it from combat" (Stunning Strike), "remove enchanted creature from combat" (Observed
+Stasis). The source, the creature the trigger is about ("it", "that creature"), or the creature the
+Aura enchants; out of combat (CR 506.4), so it deals and is dealt no combat damage, then tapped where
+printed.
+
+**Tests.** 2 engine tests:
+- Both read whole.
+- A Djinn with vigilance attacks: its trigger takes it out of combat and taps it, and the defender
+  loses no life.
+
+**Faults injected by hand,** caught and restored: not removed, not tapped (one test each).
+
+## D1954 — "That player flips a coin. If the player loses the flip, counter that spell"
+
+D893 read "counter that spell" on a cast trigger, and D1152 a coin flip; a flip that decides the
+counter refused, because the spell the trigger answers is known only to the cast trigger's own
+reader. That reader now takes "that player flips a coin. If the player loses the flip, counter that
+spell" (Planar Chaos, Mirrored Depths), where the caster flips, and "flip a coin. If you lose the
+flip, counter it", where the trigger's controller does. A won flip, or a spell already gone, counters
+nothing.
+
+**Tests.** 2 engine tests:
+- It reads whole.
+- Over twelve casts by the opponent, both outcomes come up; each time the flip is the caster's, and
+  the spell resolves exactly when they win.
+
+**Faults injected by hand,** caught and restored: the controller flips, the spell countered on a win
+(one test each).
+
+Compared before and after, D1950 to D1954 together, on the 512 cards that print "enchanted player",
+"damage to itself", "from combat", a coin flip, "counter that spell" or "counter it", or "each combat
+if able": 9 gained (Curse of Stalked Prey; Curse of the Nightly Hunt; Curse of the Restless Dead;
+Goblin Bangchuckers; Mijae Djinn; Planar Chaos; Psionic Entity; Psionic Sliver; Reckless Embermage),
+none lost.
+
+Coverage: 20,587 of 31,902 cards (+9 over D1949's 20,578), 45,077 of 59,874 lines (+11).
