@@ -86020,3 +86020,25 @@ Compared before and after on the 391 cards that print a line starting "When you"
 Cadaver; Daring Sleuth; Deathless Knight; Green Goblin, Nemesis; Legion's Landing), none lost.
 
 Coverage: 20,424 of 31,902 cards (+5 over D1921's 20,419), 44,855 of 59,874 lines (+6).
+
+## D1923 — "Create a 1/1 blue Faerie token with flying": a token with power and toughness is a creature token
+
+Four recent cards print a token with power and toughness and a creature type but without the word
+"creature": "create a 1/1 blue Faerie token with flying" (Mischievous Mystic), "a 1/1 black and green
+Insect token with flying" (Infestation Sage), "a 1/1 blue Fish token" (Knightfisher), "a 2/2 red
+Mutant token" (Slash, Reptile Rampager). Only a creature has power and toughness (CR 208.3), so it is
+the creature token the usual wording names.
+- **Read as that wording:** the clause splitter puts "creature" in before "token" for a count, a P/T,
+  colours and capitalised types, and leaves a wording that already names Creature, Artifact or
+  Enchantment alone.
+
+**Tests.** 2 engine tests:
+- It reads whole.
+- The token made is a black and green 1/1 Insect creature with flying.
+
+**Faults injected by hand,** caught and restored: the rewrite switched off (2 tests).
+
+Compared before and after on the 2,604 cards that print a token with power and toughness: 4 gained
+(Infestation Sage; Knightfisher; Mischievous Mystic; Slash, Reptile Rampager), none lost.
+
+Coverage: 20,428 of 31,902 cards (+4 over D1922's 20,424), 44,859 of 59,874 lines (+4).
