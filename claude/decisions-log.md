@@ -87834,3 +87834,92 @@ of the Hunt; Souvenir Snatcher; Trumpeting Gnarr; Valley Rotcaller; Veiling Oddi
 lost. The whole rules-engine suite (16 files, 9,439 tests) passed with the batch.
 
 Coverage: 20,742 of 31,906 cards (+32 over D1986's 20,710), 45,326 of 59,887 lines (+70).
+
+## D1991 — Grandeur: "Discard another card named ~"
+
+D614's discard-a-kind cost (`AbilityCost.discardKind`) with a name in place of a type
+(`discardKind.named`): a card in hand with the source's name, chosen by the player and offered only
+when there is one. Grandeur's label is an ability word and comes off as any other does. Baru, Fist
+of Krosa; Korlash, Heir to Blackblade; Linessa, Zephyr Mage; Oriss, Samite Guardian; Tarox
+Bladewing; Leviathan's kin.
+
+**Tests.** 4 engine tests (a Baru that gains 5, with a Bear beside the second Baru in hand):
+- It reads whole.
+- Only the second Baru is offered to discard; discarding it gains 5 and the Bear stays in hand.
+- With no second Baru in hand the ability is not offered.
+- The Bear sent as the discard is refused.
+
+**Faults injected by hand,** caught and restored: the offer ignoring the name (2 tests), the
+activation ignoring it (1 test), the cost unread (2 tests).
+
+## D1992 — Forecast
+
+Forecast (CR 702.57): "Forecast — <cost>, Reveal ~ from your hand: <effect>", activated from the hand
+only during its controller's upkeep and only once each turn. A new cost component, "Reveal ~ from
+your hand" (`AbilityCost.revealSelfFromHand`), makes the hand the zone the ability is used from and
+leaves the card there, as ninjutsu's does; the label marks the ability (`AbilityDef.forecast`),
+offered and accepted only in its controller's upkeep, with D532's once-each-turn record. Paladin of
+Prahv, Piercing Rays, Proclamation of Rebirth, Spirit en-Dal, Govern the Guildless, Skyscribing,
+Writ of Passage. Whether each reads whole also depends on its effect.
+
+**Tests.** 3 engine tests (a Paladin whose forecast gains 2):
+- It reads whole.
+- In your upkeep it is offered, gains 2, the card stays in hand, and it is neither offered nor
+  accepted a second time that upkeep.
+- In the main phase it is neither offered nor accepted.
+
+**Faults injected by hand,** caught and restored: twice a turn, offered at any time, accepted at any
+time (1 test each), not used from the hand (2 tests).
+
+## D1993 — "Tap enchanted creature" and "Tap enchanted land" as a cost
+
+An Aura's activated ability paid by tapping what it enchants (`AbilityCost.tapAttached`): offered
+while the Aura is attached to an untapped permanent, refused otherwise, and the host is tapped with
+the rest of the cost. It is not the host's own {T}, so a creature that arrived this turn can pay it.
+"Activate only if enchanted creature is untapped", which says again what the cost asks, reads as an
+`activateOnlyIf`. Krovikan Plague, Veteran's Voice, Earthlore, Tourach's Gate; whether each reads
+whole also depends on its effect. Not yet: Nature's Chosen's "is white and untapped".
+
+**Tests.** 2 engine tests (an Aura whose ability gains 2):
+- It reads whole, with and without the printed restriction.
+- Attached to a Bear: offered; activating taps the Bear and gains 2; then neither offered nor
+  accepted while the Bear is tapped. The tested Aura leaves the restriction sentence off, so the
+  cost's own check is the one tested.
+
+**Faults injected by hand,** caught and restored: the host not tapped, offered while tapped,
+accepted while tapped, the restriction sentence unread (1 test each).
+
+## D1994 — "Put a card from your hand on top of your library" as a cost
+
+D579's discard-a-card cost, with the chosen card going to the top of its owner's library instead of a
+graveyard (`AbilityCost.handToTop`): the same choice, sent on the action as `discarded`, offered only
+to a hand with a card in it; it is not a discard, so madness and "whenever you discard" do not see
+it. Leashling, Hidden Retreat, Penance; whether each reads whole also depends on its effect.
+
+**Tests.** 3 engine tests (a creature whose ability gains 2):
+- It reads whole.
+- The card chosen is on top of the library and the graveyard is unchanged; 2 life is gained.
+- With an empty hand (in the upkeep, before the draw) it is not offered.
+
+**Faults injected by hand,** caught and restored: the card sent to the graveyard (1 test), the flag
+dropped (1 test), the cost unread (2 tests).
+
+## D1995 — "Tap an untapped legendary creature you control" as a cost
+
+D610's tap-others cost (`AbilityCost.tapUntapped`) with a supertype among D1931's narrower kinds
+(`legendary`): only a legendary creature its controller controls can pay it. Leyline Dowser, Relic of
+Legends, Dungeon Descent's kin.
+
+**Tests.** 2 engine tests (an artifact whose ability gains 2):
+- It reads whole.
+- With a Bear and a legendary Hero, the Hero is tapped and the Bear is not; with only the Bear the
+  ability is not offered.
+
+**Faults injected by hand,** caught and restored: any creature accepted (1 test), the kind unread (2
+tests).
+
+Compared before and after, D1991 to D1995 together, on the 90 cards that print these costs: 11
+gained (Dungeon Descent; Earthlore; Korlash, Heir to Blackblade; Leashling; Leyline Dowser; Page,
+Loose Leaf; Penance; Plumes of Peace; Relic of Legends; Spirit en-Dal; Tarox Bladewing), none lost.
+
+Coverage: 20,753 of 31,906 cards (+11 over D1990's 20,742), 45,342 of 59,887 lines (+16).
