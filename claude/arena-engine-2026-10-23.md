@@ -68893,3 +68893,28 @@ Ragamuffyn; Reclamation Specialist; Run Afoul; Sophia, Dogged Detective; Spark R
 Titan), none lost.
 
 Coverage: 20,493 of 31,902 cards (+25 over D1931's 20,468), 44,950 of 59,874 lines (+28).
+
+## D1933 — "Whenever ~ and at least one other creature attack", "Whenever equipped creature and at least one other creature attack"
+
+Battalion (D188) reads "Whenever ~ and at least two other creatures attack" as an attack with at
+least three creatures in the declaration. Two more forms of the same count:
+- **"At least one other creature"**: Sokka, Lateral Strategist; Arthur, Marigold Knight. At least
+  two in the declaration.
+- **The host of an Equipment or Aura**: "Whenever equipped creature and at least one other creature
+  attack" (Glimmer Lens), D433's `who: 'attached'` with the same count, "one" or "two" others.
+Not read: "at least one other Warrior" (Paired Tactician), which counts a kind of attacker, and
+"Whenever you attack with Merry and another legendary creature".
+
+**Tests.** 3 engine tests:
+- Both read whole.
+- Sokka alone draws nothing; Sokka and a Bear draw one.
+- The Lens: its creature and another draw one; its creature alone, none.
+
+**Faults injected by hand,** caught and restored:
+- the count ignored on the creature's own attack (1 test);
+- the count ignored on the host's attack (1 test).
+
+Compared before and after on the 27 cards that print "and at least one/two other": 2 gained (Glimmer
+Lens; Sokka, Lateral Strategist), none lost. Arthur reads the prologue and still has its body unread.
+
+Coverage: 20,495 of 31,902 cards (+2 over D1932's 20,493), 44,952 of 59,874 lines (+2).
