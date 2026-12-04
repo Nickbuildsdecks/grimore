@@ -69172,3 +69172,75 @@ Compared before and after on the 114 cards that print "attacks you" or "attacks 
 opponents": 1 gained (Calculating Lich), none lost.
 
 Coverage: 20,540 of 31,902 cards (+1 over D1940's 20,539), 45,015 of 59,874 lines (+1).
+
+## D1942 — More picks from what was just milled, and a sentence after one
+
+D1038 read "Mill three cards. You may put a land card from among them into your hand" when it was the
+whole effect. Two gaps:
+- **A sentence beside it refused the line.** The reader mills before its question
+  (`beforeDecisions`), and a composition refuses a part carrying one, so Seed of Hope's "… You gain 2
+  life", Scout the City's and Something Worth Saving's went unread. When nothing before that clause
+  asks anything, its pre-question half now becomes a part of its own in front of it; the split at the
+  first question (D418) then runs it before the questions are planned, as before. With a question
+  earlier the half would run after the planning, so that stays refused (a test pins it).
+- **More wordings**: ", then you may put …" (T'Chaka), "up to two artifact cards" (Transwarp Hub),
+  "up to one enchantment milled this way" (Terra), "any number of creature cards milled this way"
+  (Vivien on the Hunt), "all Elf cards" (Cantankerous Keepers, which asks nothing), "from among those
+  cards" (Rick Jones), "on top of your library" (Lluwen) and "onto the battlefield" under your control
+  (Mole Module).
+Not read: "a creature card and/or a land card" (Sludge Titan, one of each), "a historic card", "a card
+with X in its mana cost", and the lines with "If you don't" or "If you can't" after the pick.
+
+**Tests.** 5 engine tests:
+- All six wordings read whole; "You may discard a card." before the mill still refuses.
+- A sentence after the pick: only the milled land is offered, and the life is gained either way.
+- "Up to two" offers both creatures and takes both; "up to one … milled this way" asks for at most one.
+- "All creature cards" asks nothing and takes both Bears, not the Forest.
+- On top of the library; onto the battlefield under seat 0's control.
+
+**Faults injected by hand,** caught and restored: the split skipped (2 tests), the battlefield read as
+the hand, "all" ignoring the kind, "up to two" read as one, any graveyard card offered (one test each).
+
+**An older pin moved.** compile.test held "You gain 2 life and scry 2. Draw a card." as refused (a
+nested pre-question half would have been dropped). It now reads, the life gained before the scry is
+planned; the test pins that, and that "Scry 1." in front still refuses (a fault removing the guard
+fails it).
+
+Compared before and after on every card in the corpus: 18 gained (Bad Deal; Cantankerous Keepers;
+Enter the Unknown; Lluwen, Imperfect Naturalist; Mole Module; Most Decrepit Old Bird; Picklock
+Prankster; Rapid Rescue; Rick Jones, Destined Sidekick; Scout the City; Seed of Hope; Something Worth
+Saving; T'Chaka, Venerable King; Temporal Anomaly; Thranduil, Sindarin Liege; Transwarp Hub;
+Vastlands Scavenger; Vivien on the Hunt), none lost. Bad Deal ("You draw two cards and each opponent
+discards two cards. Each player loses 2 life.") and Enter the Unknown (an explore, then "You may play
+an additional land this turn") are the split on readers other than the mill; both keep their order.
+
+## D1943 — Cards leaving your graveyard: card types, one at a time, during your turn
+
+D634 read "Whenever one or more cards leave your graveyard" and "… creature cards …", and D1780
+Murktide Regent's "an instant or sorcery card", once for each. The rest refused:
+- **Card types**: "one or more artifact and/or creature cards" (Dredger's Insight, Thran Vigil), "one
+  or more artifact cards" (Imotekh the Stormlord). Each card leaving a graveyard is now recorded with
+  its card types, and the one event per graveyard carries the types among them.
+- **"A card", "a creature card"**, once for each card (Hologram Stalker, Vash, Along the Crooked
+  Way): the one-card events D1780 raised for instants and sorceries are now raised for every card,
+  with its types. A watcher of the batch still hears one event a pass.
+- **"… during your turn"** (Attuned Hunter, Kishla Skimmer, Kheru Goldkeeper): the events carry whose
+  turn it is, and the watcher's controller's turn is asked.
+Not read: Oasis of Renewal's "a land card / a nonland card" beside "seek", and Syr Konrad's three
+events in one trigger.
+
+**Tests.** 4 engine tests (a graveyard exiled by an instant):
+- All four watchers read whole.
+- "Artifact and/or creature cards": once with two Bears and an instant leaving, never with instants
+  alone.
+- "A card" three times for three cards; "a creature card" twice for two Bears and an instant.
+- "During your turn": once on its controller's turn, nothing when the opponent exiles it on theirs.
+
+**Faults injected by hand,** caught and restored: the card types ignored (2 tests), any turn counted,
+one-card events for instants and sorceries only, the types not recorded (2 tests).
+
+Compared before and after on the 46 cards that print a card leaving a graveyard: 7 gained (Attuned
+Hunter; Dredger's Insight; Hologram Stalker; Imotekh the Stormlord; Kishla Skimmer; Thran Vigil;
+Vash, Freelance Archaeologist), none lost.
+
+Coverage: 20,565 of 31,902 cards (+25 over D1941's 20,540), 45,049 of 59,874 lines (+34).
