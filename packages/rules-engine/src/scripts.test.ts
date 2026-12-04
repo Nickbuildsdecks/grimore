@@ -115581,3 +115581,128 @@ describe('"that player" on an attack at one of your opponents is the opponent at
     expect(attack(1)).toEqual([0, 0]);
   });
 });
+
+describe('a pick from what was just milled, more wordings (D1942)', () => {
+  const sorcery = (name: string, oracle_text: string) => ({ name, type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text });
+  const ROWS = [
+    sorcery('Test Seed', 'Mill three cards. You may put a land card from among the milled cards into your hand. You gain 2 life.'),
+    sorcery('Test Hub', 'Mill three cards. You may put up to two creature cards from among them into your hand.'),
+    sorcery('Test Keepers', 'Mill three cards, then put all creature cards from among them into your hand.'),
+    sorcery('Test Lluwen', 'Mill three cards, then you may put a land card from among the milled cards on top of your library.'),
+    sorcery('Test Module', 'Mill three cards. You may put a creature card from among them onto the battlefield.'),
+    sorcery('Test Terra', 'Mill three cards. Put up to one creature milled this way into your hand.'),
+    { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{1}{G}', cmc: 2, colors: ['G'], layout: 'normal', power: '2', toughness: '2', oracle_text: '' },
+  ];
+  const deck = customDeck({ id: 'd1942', name: 'Milled pick 2', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 40 }], data: ROWS as never[] });
+  /** Seat 0 with `spell` in hand, a Forest already in its graveyard, and its library topped Bear, Forest, Bear. */
+  const table = (spell: string) => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd1942', 1: 'd1942' }, deckSpecs: { d1942: deck.deck },
+      battlefield: { 0: ['Forest'], 1: ['Forest'] }, hands: { 0: [spell] }, graveyard: { 0: ['Forest'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const library = ids(s, 0, 'library');
+    const bears = library.filter((id) => nameOf(s, id) === 'Test Bear').slice(0, 2);
+    const forest = library.find((id) => nameOf(s, id) === 'Forest')!;
+    const top = [bears[0]!, forest, bears[1]!];
+    return { s: { ...s, zones: { ...s.zones, '0:library': [...top, ...library.filter((id) => !top.includes(id))] } } as GameState, top };
+  };
+  const cast = (s: GameState, card: string) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', card) } as Action)), 30);
+  const decide = (s: GameState, cards: readonly string[]) => drain(apply(s, { type: 'auto:decide', by: 0, cards } as Action), 30);
+
+  it('reads every row whole; a question before the mill still refuses', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const late = compileCard(sorcery('Test Late', 'You may discard a card. Mill three cards. You may put a land card from among them into your hand.') as never);
+    expect(late.ok && late.unread.length > 0).toBe(true);
+  });
+
+  it('a sentence after the pick: the milled land is offered, and the life is gained either way', () => {
+    let { s, top } = table('Test Seed');
+    const life = s.seats[0]!.life;
+    s = cast(s, 'Test Seed');
+    expect(top.map((id) => s.instances[id]!.zone)).toEqual(['graveyard', 'graveyard', 'graveyard']);
+    expect(s.pendingDecision?.candidates).toEqual([top[1]]);
+    const yes = decide(s, [top[1]!]);
+    expect(yes.instances[top[1]!]!.zone).toBe('hand');
+    expect(yes.seats[0]!.life).toBe(life + 2);
+    const no = decide(s, []);
+    expect(no.instances[top[1]!]!.zone).toBe('graveyard');
+    expect(no.seats[0]!.life).toBe(life + 2);
+  });
+
+  it('"up to two" takes both creatures; "up to one … milled this way" takes one', () => {
+    let { s, top } = table('Test Hub');
+    s = cast(s, 'Test Hub');
+    expect(s.pendingDecision).toMatchObject({ min: 0, max: 2 });
+    expect([...(s.pendingDecision?.candidates ?? [])].sort()).toEqual([top[0]!, top[2]!].sort());
+    s = decide(s, [top[0]!, top[2]!]);
+    expect([top[0], top[2]].map((id) => s.instances[id!]!.zone)).toEqual(['hand', 'hand']);
+    let terra = table('Test Terra');
+    terra = { ...terra, s: cast(terra.s, 'Test Terra') };
+    expect(terra.s.pendingDecision).toMatchObject({ min: 0, max: 1 });
+  });
+
+  it('"all creature cards" asks nothing and takes both Bears, not the Forest', () => {
+    let { s, top } = table('Test Keepers');
+    s = cast(s, 'Test Keepers');
+    expect(s.pendingDecision).toBeNull();
+    expect(top.map((id) => s.instances[id]!.zone)).toEqual(['hand', 'graveyard', 'hand']);
+  });
+
+  it('on top of your library, and onto the battlefield under your control', () => {
+    let { s, top } = table('Test Lluwen');
+    s = decide(cast(s, 'Test Lluwen'), [top[1]!]);
+    expect(ids(s, 0, 'library')[0]).toBe(top[1]);
+    let mod = table('Test Module');
+    const put = decide(cast(mod.s, 'Test Module'), [mod.top[2]!]);
+    expect(put.instances[mod.top[2]!]).toMatchObject({ zone: 'battlefield', zoneSeat: 0 });
+    expect(put.instances[mod.top[0]!]!.zone).toBe('graveyard');
+  });
+});
+
+describe('cards leaving your graveyard: card types, one at a time, during your turn (D1943)', () => {
+  const ench = (name: string, oracle_text: string) => ({ name, type_line: 'Enchantment', oracle_text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' });
+  const ROWS = [
+    ench('Test Insight', 'Whenever one or more artifact and/or creature cards leave your graveyard, you gain 1 life.'),
+    ench('Test Stalker', 'Whenever a card leaves your graveyard, you gain 1 life.'),
+    ench('Test Crooked', 'Whenever a creature card leaves your graveyard, you gain 1 life.'),
+    ench('Test Hunter', 'Whenever one or more cards leave your graveyard during your turn, you gain 1 life.'),
+    { name: 'Test Bear', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{1}{G}', cmc: 2, colors: ['G'], layout: 'normal', power: '2', toughness: '2' },
+    { name: 'Test Opt', type_line: 'Instant', oracle_text: 'Scry 1.', mana_cost: '{U}', cmc: 1, colors: ['U'], layout: 'normal' },
+    { name: 'Test Bog', type_line: 'Instant', oracle_text: "Exile all cards from target player's graveyard.", mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' },
+  ];
+  const deck = customDeck({ id: 'd1943', name: 'Leaving the yard', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 32 }], data: ROWS as never[] });
+  /** Seat 0's `watcher` on the battlefield and `yard` in its graveyard; `caster` exiles that graveyard on `active`'s turn. Seat 0's life gained. */
+  const gained = (watcher: string, yard: string[], caster: 0 | 1 = 0, active: 0 | 1 = 0) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1943', 1: 'd1943' }, deckSpecs: { d1943: deck.deck }, hands: { [caster]: ['Test Bog'] },
+      graveyard: { 0: yard }, battlefield: { 0: [watcher] }, turn: 3, firstSeat: active,
+    } as never), 'precombat-main');
+    const life = s.seats[0]!.life;
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: caster, card: find(s, caster, 'hand', 'Test Bog'), targets: [{ kind: 'player', seat: 0 }] } as Action)), 30);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    // Everything that was there is gone; the Bog itself lands there after.
+    expect(namesIn(s, 0, 'graveyard').filter((n) => n !== 'Test Bog')).toEqual([]);
+    return s.seats[0]!.life - life;
+  };
+
+  it('reads every watcher whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('"one or more artifact and/or creature cards": once with two Bears among them, never with an instant alone', () => {
+    expect(gained('Test Insight', ['Test Bear', 'Test Opt', 'Test Bear'])).toBe(1);
+    expect(gained('Test Insight', ['Test Opt', 'Test Opt'])).toBe(0);
+  });
+
+  it('"a card" once for each card; "a creature card" once for each creature card', () => {
+    expect(gained('Test Stalker', ['Test Bear', 'Test Opt', 'Test Bear'])).toBe(3);
+    expect(gained('Test Crooked', ['Test Bear', 'Test Opt', 'Test Bear'])).toBe(2);
+  });
+
+  it('"during your turn": on its controller\'s turn, not on the opponent\'s', () => {
+    expect(gained('Test Hunter', ['Test Opt', 'Test Opt'], 0, 0)).toBe(1);
+    expect(gained('Test Hunter', ['Test Opt', 'Test Opt'], 1, 1)).toBe(0);
+  });
+});

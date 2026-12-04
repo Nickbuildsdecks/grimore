@@ -23125,6 +23125,26 @@ const TRIGGER_SHAPES: readonly ({
     prologue: () => /^Whenever an instant or sorcery card leaves your graveyard, (.+)$/i,
     on: [{ kind: 'leaves-graveyard', of: 'you', eachCard: 'instant-or-sorcery' }],
   },
+  /*
+    And the rest (D1943): "one or more artifact and/or creature cards" (Dredger's Insight, Thran
+    Vigil), "one or more artifact cards" (Imotekh), "a card" and "a creature card", once for each
+    (Hologram Stalker, Vash, Along the Crooked Way), and "… during your turn" (Attuned Hunter, Kishla
+    Skimmer, Kheru Goldkeeper).
+  */
+  {
+    prologue: () => /^Whenever (?<how>one or more|an?) (?:(?<kinds>[a-z]+(?:,? (?:and\/or|or) [a-z]+)*) )?cards? leaves? your graveyard(?<turn> during your turn)?, (?<clause>.+)$/i,
+    from: (matched) => {
+      const g = matched.groups ?? {};
+      const kinds = g.kinds === undefined ? [] : g.kinds.toLowerCase().split(/,? (?:and\/or|or) /);
+      if (!kinds.every((kind) => GRAVEYARD_CARD_TYPES.includes(kind))) return null;
+      return [{
+        kind: 'leaves-graveyard' as const, of: 'you' as const,
+        ...(/^an?$/i.test(g.how!) ? { eachCard: 'any' as const } : {}),
+        ...(kinds.length === 0 ? {} : { kinds }),
+        ...(g.turn === undefined ? {} : { duringYourTurn: true as const }),
+      }];
+    },
+  },
   {
     prologue: () => /^Whenever one or more -1\/-1 counters are put on a creature, (.+)$/i,
     on: [{ kind: 'counters-put', counter: '-1/-1', countersOn: 'any', what: 'creature' }],
@@ -37332,13 +37352,41 @@ function readEffectCore(
       };
     }
   }
-  const milledPick = /^mill (a card|(\w+) cards) and (you may )?put (an? .+?) from among them into your hand$/i.exec(clause.trim());
-  if (milledPick !== null) {
+  /*
+    And since D1942: "then you may put …" (T'Chaka), "up to two artifact cards" (Transwarp Hub), "up to
+    one enchantment milled this way" (Terra), "any number of creature cards milled this way" (Vivien
+    on the Hunt), "all Elf cards" (Cantankerous Keepers, which asks nothing), "on top of your library"
+    (Lluwen) and "onto the battlefield" (Mole Module, under your control). "A creature card and/or a
+    land card" (Sludge Titan) is a pick of one of each and stays unread.
+  */
+  const milledPick = /^mill (a card|(\w+) cards) and (you may )?put (.+?) from among them (into your hand|on top of your library|onto the battlefield)$/i.exec(clause.trim());
+  const milledHow = milledPick === null ? null : /^(an?|up to (one|two|three)|all|any number of) (.+)$/i.exec(milledPick[4]!.trim());
+  if (milledPick !== null && milledHow !== null) {
     const n = milledPick[2] === undefined ? 1 : countFrom(milledPick[2]);
-    const kind = libraryFilter(milledPick[4]!, name);
-    if (n !== null && n > 0 && kind !== null && kind.xBound !== true) {
-      const may = milledPick[3] !== undefined;
+    const how = milledHow[1]!.toLowerCase();
+    const single = /^an?$/.test(how);
+    // The kind as the search vocabulary reads one card of it: "up to two artifact cards" is "an artifact card".
+    const body = single ? milledHow[3]!.trim() : milledHow[3]!.trim().replace(/\bcards$/i, 'card').replace(/^(?!.*\bcard$)(.+)$/i, '$1 card');
+    const kind = libraryFilter(single ? milledPick[4]!.trim() : `${/^[aeiou]/i.test(body) ? 'an' : 'a'} ${body}`, name);
+    const dest = milledPick[5]!.toLowerCase();
+    const upTo = milledHow[2] === undefined ? null : countFrom(milledHow[2]);
+    const max = single ? 1 : upTo ?? n ?? 0;
+    // A card put on top is one card; more would need an order nobody printed.
+    if (n !== null && n > 0 && kind !== null && kind.xBound !== true && !(dest === 'on top of your library' && max !== 1)) {
+      const may = milledPick[3] !== undefined || !single;
       const test = kind.filter;
+      const fits = (state: GameState, id: string, seat: SeatIndex) => test === null || test === undefined || test(state, id, seat);
+      const put = (state: GameState, ids: readonly string[], seat: SeatIndex): GameState => (dest === 'into your hand' ? moveToHand(state, ids)
+        : ids.reduce((next, id) => (dest === 'onto the battlefield' ? putOntoBattlefield(next, id, seat) : putOnTopOfLibrary(next, id)), state));
+      if (how === 'all') {
+        return {
+          effect: (c) => {
+            const top = listAt(c.state, zoneKey(c.controller, 'library')).slice(0, n);
+            const next = mill(c.state, c.controller, n);
+            return put(next, top.filter((id) => next.instances[id]?.zone === 'graveyard' && fits(next, id, c.controller)), c.controller);
+          },
+        };
+      }
       return {
         beforeDecisions: (c) => {
           const top = listAt(c.state, zoneKey(c.controller, 'library')).slice(0, n);
@@ -37347,15 +37395,15 @@ function readEffectCore(
           return { ...next, milledThisWay: { ...(next.milledThisWay ?? {}), [c.source]: top } };
         },
         decisions: [(_state: GameState, source: string): CardsDecisionSpec => ({
-          who: 'controller', from: 'graveyard', min: may ? 0 : 1, max: 1,
-          prompt: `Put ${milledPick[4]!.toLowerCase()} from among the milled cards into your hand`,
-          filter: (state: GameState, id: string, chooser: SeatIndex) => (state.milledThisWay?.[source] ?? []).includes(id)
-            && (test === null || test === undefined || test(state, id, chooser)),
+          who: 'controller', from: 'graveyard', min: may ? 0 : 1, max,
+          prompt: `Put ${milledPick[4]!.toLowerCase()} from among the milled cards ${dest}`,
+          filter: (state: GameState, id: string, chooser: SeatIndex) => (state.milledThisWay?.[source] ?? []).includes(id) && fits(state, id, chooser),
         })],
         effect: (c) => {
           const rest = { ...(c.state.milledThisWay ?? {}) };
           delete rest[c.source];
-          return { ...moveToHand(c.state, chosenCards(c)), milledThisWay: rest };
+          const chosen = chosenCards(c).filter((id) => c.state.instances[id]?.zone === 'graveyard');
+          return { ...put(c.state, chosen, c.controller), milledThisWay: rest };
         },
       };
     }
@@ -38689,7 +38737,9 @@ function clausesOf(line: string): readonly string[] {
     // And ", then you gain …" (D1908, Chancellor of the Dross).
     .replace(/(?:\.\s+|,\s+then\s+)You gain life equal to the life lost this way/gi, '\u0004')
     // And a pick from what was just milled (D1038): "Mill three cards. You may put a land card from among them …".
-    .replace(/(mill (?:a card|\w+ cards))\.\s+(you may )?put (an? [^.]+?) from among (?:them|the milled cards|the cards milled this way) into your hand/gi, '$1 and $2put $3 from among them into your hand')
+    // And ", then", "up to two", "all", "any number of", "milled this way", "those cards", on top of
+    // the library or onto the battlefield (D1942).
+    .replace(/(mill (?:a card|\w+ cards))(?:\.\s+(?:then\s+)?|,\s+then\s+)(you may )?put ((?:an?|up to (?:one|two|three)|all|any number of) [^.]+?) (?:from among (?:them|the milled cards|the cards milled this way|those cards)|milled this way) (into your hand|on top of your library|onto the battlefield)/gi, '$1 and $2put $3 from among them $4')
     // Kinship (D1072): the look, the reveal and its payoff are one ability's three sentences.
     .replace(/(?:you may )?look at the top card of your library\.\s+If it shares a creature type with [^,.]+, you may reveal it\.\s+If you do, ([^.]+)/gi, '\u0014$1')
     /*
@@ -43747,6 +43797,25 @@ function composeEffectsAsPrinted(
     parts.push(borrowed);
   }
   if (parts.length === 0) return null;
+  /*
+    **A clause's own pre-question half, as a part of its own** (D1942). A clause reader that asks
+    about what it has just done sets `beforeDecisions` (the mill before "you may put a land card from
+    among them into your hand", D1038), and a composition refuses those below, so "Mill two cards.
+    You may put a permanent card from among the milled cards into your hand. You gain 2 life." (Seed
+    of Hope) went unread. When nothing before that clause asks anything, its pre-question half is
+    the same thing as a part before it: the split at the first question (D418) runs it before the
+    questions are planned. So it becomes one. With a question earlier, the half would run after the
+    planning, and it stays refused.
+  */
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]!;
+    if (part.beforeDecisions === undefined || (part.decisions ?? []).length === 0) continue;
+    if (parts.slice(0, i).some((earlier) => (earlier.decisions ?? []).length > 0 || earlier.beforeDecisions !== undefined)) break;
+    const pre = part.beforeDecisions;
+    const { beforeDecisions: _pre, ...asked } = part;
+    parts.splice(i, 1, { effect: pre, immediate: pre }, asked);
+    break;
+  }
 
   const targeted = parts.filter((part) => part.targets !== undefined);
   /*

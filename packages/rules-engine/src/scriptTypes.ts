@@ -1977,7 +1977,18 @@ export type TriggerEvent =
        * "Whenever an instant or sorcery card leaves your graveyard" (D1780, Murktide Regent): once
        * for each such card, on the one-card events, where the batch form fires once a pass.
        */
-      readonly eachCard?: 'instant-or-sorcery';
+      readonly eachCard?: 'instant-or-sorcery' | 'any';
+      /**
+       * D1943: "one or more artifact and/or creature cards" (Dredger's Insight), "a creature card"
+       * (Along the Crooked Way): any of these card types, lower case, among the cards (on a batch
+       * event) or the card's (on a one-card event, `eachCard: 'any'`).
+       */
+      readonly kinds?: readonly string[];
+      /** D1943: "… during your turn" (Attuned Hunter, Kishla Skimmer): the watcher's controller's turn. */
+      readonly duringYourTurn?: true;
+      /** Set by the engine (D1943): the card types among the cards, and whose turn it was. */
+      readonly types?: readonly string[];
+      readonly activeSeat?: SeatIndex;
       /** Set by the engine: whose graveyard, and whether any creature card was among them. */
       readonly subjectSeat?: SeatIndex;
       readonly anyCreature?: boolean;

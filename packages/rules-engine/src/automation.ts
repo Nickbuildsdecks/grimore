@@ -1884,6 +1884,9 @@ function triggerMatches(
       if ((want.eachCard !== undefined) !== (e.single === true)) return false;
       if (want.eachCard === 'instant-or-sorcery' && e.instantOrSorcery !== true) return false;
       if (want.creatures === true && e.anyCreature !== true) return false;
+      // D1943: of one of these card types (any among a batch), and only on the watcher's own turn.
+      if (want.kinds !== undefined && !(e.types ?? []).some((type) => want.kinds!.includes(type))) return false;
+      if (want.duringYourTurn === true && e.activeSeat !== sourceSeat) return false;
       return true;
     }
     case 'counters-put': {
@@ -5669,16 +5672,23 @@ function settle(state: GameState, before: GameState): GameState {
       read now, as the trigger sees it (CR 603.2).
     */
     // One event per graveyard, however many cards left it in this pass (D634).
+    // With the card types among them and whose turn it is (D1943).
     for (const seat of [...new Set(exhumed.map((left) => left.seat))]) {
       next = raise(next, {
         kind: 'leaves-graveyard', subjectSeat: seat,
         anyCreature: exhumed.some((left) => left.seat === seat && left.creature),
+        types: [...new Set(exhumed.filter((left) => left.seat === seat).flatMap((left) => left.types ?? []))],
+        activeSeat: next.activeSeat,
       }, seat);
     }
-    // And one event per card (D1780), for "whenever an instant or sorcery card leaves your graveyard".
+    // And one event per card (D1780), for "whenever an instant or sorcery card leaves your graveyard",
+    // and since D1943 for any card, "whenever a creature card leaves your graveyard".
     for (const left of exhumed) {
-      if (left.instantOrSorcery !== true) continue;
-      next = raise(next, { kind: 'leaves-graveyard', subjectSeat: left.seat, single: true, instantOrSorcery: true }, left.seat);
+      next = raise(next, {
+        kind: 'leaves-graveyard', subjectSeat: left.seat, single: true,
+        ...(left.instantOrSorcery === true ? { instantOrSorcery: true } : {}),
+        types: left.types ?? [], activeSeat: next.activeSeat,
+      }, left.seat);
     }
     // "Whenever a creature you control explores" (D1119): one event per explore, wherever the creature is.
     for (const card of explorers) {

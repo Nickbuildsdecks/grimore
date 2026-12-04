@@ -5650,7 +5650,7 @@ describe('compileCard, against the cards a person wrote by hand', () => {
       expect(ids(after, 1 as SeatIndex, 'graveyard')).toContain(victimHand[0]!);
     });
 
-    it('refuses a composition whose part already has a pre-question half', () => {
+    it("places a part's pre-question half when nothing asks before it, and refuses it otherwise", () => {
       /*
         A composition cannot carry two pre-question halves, and `conjoinedEffect` composes too, so a
         nested one is reachable — a `beforeDecisions` buried inside would be silently dropped.
@@ -5665,12 +5665,27 @@ describe('compileCard, against the cards a person wrote by hand', () => {
         makes that inner reading one part of an outer composition, which is exactly the case the
         guard is for.
       */
+      /*
+        Since D1942 that inner half is not dropped but placed: with nothing before it that asks, it
+        becomes a part of its own in front of the question, so the life is gained before the scry is
+        planned and the draw comes after it. With a question before it, the half would run after the
+        planning, and the guard still refuses.
+      */
       const card = compileCard({
         name: 'Nested Ask', type_line: 'Instant', mana_cost: '{U}', cmc: 1, colors: ['U'],
         oracle_text: 'You gain 2 life and scry 2. Draw a card.',
       });
       expect(card.ok).toBe(true);
-      if (card.ok) expect(card.script).toBeUndefined();
+      if (card.ok) {
+        expect(card.unread).toEqual([]);
+        expect(field(card.script, 'beforeDecisions')).toBeTypeOf('function');
+      }
+      const late = compileCard({
+        name: 'Nested Ask Late', type_line: 'Instant', mana_cost: '{U}', cmc: 1, colors: ['U'],
+        oracle_text: 'Scry 1. You gain 2 life and scry 2. Draw a card.',
+      });
+      expect(late.ok).toBe(true);
+      if (late.ok) expect(late.script).toBeUndefined();
     });
   });
 

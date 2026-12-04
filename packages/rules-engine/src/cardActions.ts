@@ -80,6 +80,9 @@ function exileCameFrom(state: GameState, inst: CardInstance): ZoneId {
   return inst.zone === 'graveyard' && state.left.includes(inst.id) ? 'battlefield' : inst.zone;
 }
 
+/** The card types a card leaving a graveyard is announced with (D1943). */
+const CARD_TYPE_WORDS = ['artifact', 'battle', 'creature', 'enchantment', 'instant', 'kindred', 'land', 'planeswalker', 'sorcery'] as const;
+
 export function withZones(state: GameState, patch: Record<string, readonly string[]>): GameState {
   return { ...state, zones: { ...state.zones, ...patch } };
 }
@@ -318,6 +321,8 @@ export function relocate(
         seat: inst.zoneSeat, creature: /\bcreature\b/.test(front),
         // And whether it was an instant or sorcery card (D1780): Murktide Regent counts each.
         ...(/\b(?:instant|sorcery)\b/.test(front) ? { instantOrSorcery: true } : {}),
+        // And its card types (D1943): "one or more artifact and/or creature cards", "a land card".
+        types: CARD_TYPE_WORDS.filter((type) => new RegExp(`\\b${type}\\b`).test(front)),
       }],
       // And for the rest of the turn (D1701).
       ...((next.graveyardLeftThisTurn ?? []).includes(inst.zoneSeat) ? {}

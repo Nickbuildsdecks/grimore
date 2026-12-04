@@ -1345,7 +1345,11 @@ export interface AutomationState {
    * graveyard, which is the "one or more cards leave your graveyard" every printing says.
    * Optional, so a game saved before it existed loads.
    */
-  readonly leftGraveyard?: readonly { readonly seat: SeatIndex; readonly creature: boolean; readonly instantOrSorcery?: boolean }[];
+  readonly leftGraveyard?: readonly {
+    readonly seat: SeatIndex; readonly creature: boolean; readonly instantOrSorcery?: boolean;
+    /** Its card types, lower case (D1943). Optional, so a game saved before it existed loads. */
+    readonly types?: readonly string[];
+  }[];
   /**
    * Permanents **sacrificed** since the last `settle`, with the seat that sacrificed each (D570).
    *
