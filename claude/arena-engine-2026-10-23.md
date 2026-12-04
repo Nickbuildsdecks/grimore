@@ -70185,3 +70185,70 @@ Menace; Gearshift Ace; Melkotian Adjudicator; Obsidian Order Operative; Orzhov E
 Nine; Speedway Fanatic; Veteran Motorist), none lost.
 
 Coverage: 20,699 of 31,902 cards (+15 over D1978's 20,684), 45,230 of 59,874 lines (+27).
+
+## D1984 — "Whenever your commander enters or attacks"
+
+An entry or attack filter, `commander: true`: the permanent the event is about is a commander that
+the watcher's controller owns, whoever controls it now (CR 903.3). Read in three spellings ("enters
+or attacks", "enters", "attacks"): Tome of Legends, Search for Dagger, and the two cards that return
+themselves from the graveyard (Vivi's Persistence, Endless Ranks of HYDRA), which D632's graveyard
+self-return reads once the head does. Not yet: "Whenever your commander deals combat damage to a
+player", "is put into the command zone from anywhere".
+
+**Tests.** 4 engine tests (a Tome that gains 2, and an instant that pays {0} to return itself):
+- Both read whole.
+- Your commander entering gains 2; another creature, or the opponent's commander, gains nothing.
+- Your commander attacking gains 2; another creature attacking gains nothing.
+- The instant returns from the graveyard to the hand when your commander attacks.
+
+**Faults injected by hand,** caught and restored: the filter gone (2 tests), any owner's commander
+(1 test), the attack event dropped (2 tests).
+
+## D1985 — "As ~ enters, choose an opponent" and "At the beginning of the chosen player's upkeep"
+
+D641's choice as a permanent enters (CR 614.12) with a seat for its answer: `entersChoice:
+'opponent'`, asked of the controller with the opponents still in the game as options (by name, with
+a seat number when two seats share a name, `seatLabel`), kept as `chosen.player`. In a duel the one
+opponent is the only option and nothing is asked; a permanent put onto the battlefield without being
+cast takes the next opponent in turn order, as D641's fallback does. The step trigger has a new `of`,
+`'chosen-player'`, answered in `fireTrigger` like D618's `'enchanted-controller'`: the active player
+must be the seat chosen. Black Vise and The Rack read whole; their bodies were D1867's. The chosen
+player in a size is D1986's. Not yet: Cursed Rack's hand size, Booby Trap, and Energy Vortex's
+"unless they pay {1} for each vortex counter".
+
+**Tests.** 3 engine tests (a Rack that deals 3 minus the hand size):
+- It reads whole.
+- In a duel the one opponent is chosen without a question; their upkeep with one card deals 2, and
+  the caster's own upkeep nothing.
+- In a three-seat pod both opponents are offered; the second is chosen, and only that seat's upkeep
+  deals 2.
+
+**Faults injected by hand,** caught and restored: every upkeep matched (2 tests), the answer ignored
+for the first opponent (1 test), the cast answer not kept (1 test).
+
+## D1986 — A size counted for the chosen player
+
+D902's defined size (`definesSize`) with "the chosen player's" or "the chosen player controls" in
+place of "your" and "you control": Entropic Specter ("the number of cards in the chosen player's
+hand"), Lost Order of Jarkeld ("1 plus the number of creatures the chosen player controls"),
+Skyshroud War Beast, Haunting Apparition's kin. The line is read as the "your" sentence and marked
+`ofChosen`, and the count is taken with the seat D1985 recorded as the card entered standing where
+"you" would; no seat chosen counts nothing. Not yet: Nyxathid's "-1/-1 for each card in the chosen
+player's hand" (a pump per count, which does not read with "each opponent's hand" either) and
+Pallimud's "tapped lands".
+
+**Tests.** 2 engine tests (the caster with three Bears and two other cards, the opponent with one
+Bear and four cards):
+- Both read whole.
+- The Order is 2/2 (1 plus one Bear) and the Specter 4/4 (four cards), the opponent's counts and
+  not the caster's.
+
+**Faults injected by hand,** caught and restored: counted as the caster (1 test), the mark dropped
+(1 test), the reader off (2 tests).
+
+Compared before and after, D1984 to D1986 together, on the 111 cards that print "your commander
+enters / attacks", "choose an opponent" or "the chosen player": 11 gained (Black Vise; Endless Ranks
+of HYDRA; Entropic Specter; Haunting Apparition; Lost Order of Jarkeld; Nakia, Wakandan Operative;
+Search for Dagger; Skyshroud War Beast; The Rack; Tome of Legends; Vivi's Persistence), none lost.
+
+Coverage: 20,710 of 31,906 cards (+11 over D1983's 20,699), 45,256 of 59,887 lines (+26).
