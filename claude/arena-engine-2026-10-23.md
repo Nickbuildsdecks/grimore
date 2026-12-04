@@ -69124,3 +69124,32 @@ Champion; Fervent Paincaster; Hope Tender; Royal Herbalist; Steward of Solidarit
 Catapult), none lost.
 
 Coverage: 20,537 of 31,902 cards (+6 over D1938's 20,531), 45,012 of 59,874 lines (+9).
+
+## D1940 — "Whenever a creature attacks one of your opponents"
+
+D996 read "Whenever a creature attacks **you** [or a planeswalker you control]". The multiplayer
+printing the other way round, "attacks **one of your opponents**", refused. It now reads as the same
+attack event, asked of anyone's creature aimed at a player who is an opponent of the watcher's
+controller (`at: 'your-opponent'`), and Gahiji's "or a planeswalker an opponent controls"
+(`your-opponent-or-planeswalker`). "It" and "that creature" are the attacker; "defending player" is
+the opponent attacked.
+Not read: Calculating Lich's "that player" (the defending player, which the clause reader does not
+yet take from this prologue), "a creature with a counter on it" (Skyboon Evangelist, Soulblade
+Corrupter: the attack event does not carry counters), "a creature an opponent controls" (Death
+Kiss), "an enchanted / face-down creature", and "Whenever a player attacks one of your opponents"
+(Breena, Combat Calligrapher).
+
+**Tests.** 4 engine tests:
+- All three read whole.
+- Your Bear attacking the opponent gets +0/+1; their Bear attacking you does not.
+- "Defending player loses 1 life": the opponent attacked loses 1; nothing when you are attacked.
+- Gahiji's form: +2/+0 attacking the opponent.
+
+**Faults injected by hand,** caught and restored:
+- read as "attacks you" (3 tests);
+- any player attacked counted (2 tests).
+
+Compared before and after on the 114 cards that print "attacks you" or "attacks one of your
+opponents": 2 gained (Gahiji, Honored One; Genestealer Locus), none lost.
+
+Coverage: 20,539 of 31,902 cards (+2 over D1939's 20,537), 45,014 of 59,874 lines (+2).
