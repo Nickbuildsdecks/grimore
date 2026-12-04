@@ -33153,6 +33153,37 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
       };
     }
   }
+  /*
+    The edict that exiles (D1928): "Target opponent exiles a creature they control" (Doomfall, Debt to
+    the Kami), "… an enchantment they control" (Early Winter), "defending player exiles two permanents
+    they control" (Bane of Bala Ged). The player chooses as for the sacrifice, and the chosen
+    permanents are exiled: nothing is sacrificed and nothing dies.
+  */
+  const exileEdict = /^(target player|target opponent|each player|each opponent|defending player) exiles (an?|one|two|three) (.+?) they control$/i.exec(text);
+  if (exileEdict !== null) {
+    const subject = exileEdict[1]!.toLowerCase();
+    const n = /^an?$/i.test(exileEdict[2]!) ? 1 : countFrom(exileEdict[2]!);
+    const noun = n !== null && n > 1 ? exileEdict[3]!.replace(/s$/i, '') : exileEdict[3]!;
+    const describes = permanentDescribed(noun);
+    const aimed = subject.startsWith('target');
+    const spec = aimed ? targetSpecFrom(exileEdict[1]!, false) : null;
+    if (n !== null && describes !== null && (!aimed || spec !== null)) {
+      return {
+        ...(spec === null ? {} : { targets: [spec] }),
+        decisions: [{
+          who: aimed ? 'target-player' as const : subject === 'each player' ? 'each-player' as const
+            : subject === 'each opponent' ? 'each-opponent' as const : 'hit-player' as const,
+          from: 'battlefield',
+          prompt: `Exile ${exileEdict[2]!.toLowerCase()} ${exileEdict[3]!} you control`,
+          min: n,
+          max: n,
+          filter: (state: GameState, id: string) => describes(state, id),
+        }],
+        effect: (c) => c.decisions.reduce((state, answer) => answer.ids.reduce(
+          (next, id) => (next.instances[id]?.zone === 'battlefield' ? exileCard(next, id) : next), state), c.state),
+      };
+    }
+  }
   const aimedEdict = /^(target player|target opponent) sacrifices (an? (.+))$/i.exec(text);
   if (aimedEdict !== null) {
     const spec = targetSpecFrom(aimedEdict[1]!, false);

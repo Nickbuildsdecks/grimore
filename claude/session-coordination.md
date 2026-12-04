@@ -575,3 +575,4 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1925 (this session): "{T}: Add {G}. If <condition>, add {G}{G} instead" (producesFromBoard with the intervening-if reader; compile.ts mana-line gate). Files: rules-engine scripts.ts, scripts.test.ts, compile.ts.
 - D1926 (this session): fix: a mana ability tapped by the payment (tapSources) now runs its effect (pain land damage, Henge life, freeze). Files: rules-engine automation.ts, scripts.test.ts.
 - D1927 (this session): "{T}: Add …. <second effect>" mana abilities beside a bare {T} (D1311 extended; compile rider gate; rider-only sources tapped last). Files: rules-engine scripts.ts, scripts.test.ts, compile.ts, compile.test.ts, legalActions.ts.
+- D1928 (this session): "Target opponent / defending player exiles a <kind> they control" (the exiling edict, beside D531/D1174's sacrifice). Files: rules-engine scripts.ts, scripts.test.ts.

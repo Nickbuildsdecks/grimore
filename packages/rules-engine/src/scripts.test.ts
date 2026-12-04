@@ -114819,3 +114819,57 @@ describe('"{T}: Add {B}. You get a poison counter.": a tap mana ability with a s
     expect(compileCard(row('Test Other', 'Artifact', '{T}: Add {G}. Target player draws a card.') as never)).not.toMatchObject({ ok: true, unread: [] });
   });
 });
+
+describe('"Target opponent exiles a creature they control": the edict that exiles (D1928)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const EXILE = R('Test Exile Edict', 'Sorcery', 'Target opponent exiles a creature they control.');
+  const WINTER = R('Test Winter', 'Instant', 'Target opponent exiles an enchantment they control.');
+  const DOOM = R('Test Doom', 'Sorcery', 'Choose one —\n• Target opponent exiles a creature they control.\n• Target opponent reveals their hand. You choose a nonland card from it. Exile that card.');
+  const BANE = R('Test Bane', 'Creature — Eldrazi', 'Whenever Test Bane attacks, defending player exiles two permanents they control.', { power: '7', toughness: '5' });
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2', colors: ['G'] });
+  const ELF = R('Test Elf', 'Creature — Elf', '', { power: '1', toughness: '1', colors: ['G'] });
+  const GLOW = R('Test Glow', 'Enchantment', '', { colors: ['W'] });
+  const ROWS = [EXILE, WINTER, DOOM, BANE, BEAR, ELF, GLOW];
+  const deck = customDeck({ id: 'd1928', name: 'Exile edict', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 39 }], data: ROWS as never[] });
+  const cast = (spell: string, pick: string) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1928', 1: 'd1928' }, deckSpecs: { d1928: deck.deck },
+      hands: { 0: [spell] }, battlefield: { 1: ['Test Bear', 'Test Elf', 'Test Glow'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'player', seat: 1 }] } as Action);
+    let offered: string[] = [];
+    let chooser = -1;
+    for (let i = 0; i < 8; i++) {
+      if (s.pendingDecision !== null) {
+        const d = s.pendingDecision;
+        chooser = d.seat;
+        offered = d.candidates.map((id) => s.cardDefs[s.instances[id]!.defKey]!.name).sort();
+        const want = d.candidates.filter((id) => s.cardDefs[s.instances[id]!.defKey]!.name === pick).slice(0, 1);
+        s = drain(apply(s, { type: 'auto:decide', by: d.seat, cards: want } as Action), 20);
+        continue;
+      }
+      if (s.stackOrder.length === 0) break;
+      s = drain(passBoth(s), 20);
+    }
+    return { s, offered, chooser };
+  };
+
+  it('reads all four whole', () => {
+    for (const r of [EXILE, WINTER, DOOM, BANE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the target chooses among their creatures, and the one chosen is exiled, not put into the graveyard', () => {
+    const { s, offered, chooser } = cast('Test Exile Edict', 'Test Elf');
+    expect(chooser).toBe(1);
+    expect(offered).toEqual(['Test Bear', 'Test Elf']);
+    expect(namesIn(s, 1, 'exile')).toEqual(['Test Elf']);
+    expect(namesIn(s, 1, 'graveyard')).toEqual([]);
+    expect(namesIn(s, 1, 'battlefield').sort()).toEqual(['Test Bear', 'Test Glow']);
+  });
+
+  it('"an enchantment" takes the enchantment and leaves the creatures (one candidate: answered without asking)', () => {
+    const { s } = cast('Test Winter', 'Test Bear');
+    expect(namesIn(s, 1, 'exile')).toEqual(['Test Glow']);
+    expect(namesIn(s, 1, 'battlefield').sort()).toEqual(['Test Bear', 'Test Elf']);
+  });
+});
