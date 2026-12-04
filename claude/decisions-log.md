@@ -87718,3 +87718,119 @@ of HYDRA; Entropic Specter; Haunting Apparition; Lost Order of Jarkeld; Nakia, W
 Search for Dagger; Skyshroud War Beast; The Rack; Tome of Legends; Vivi's Persistence), none lost.
 
 Coverage: 20,710 of 31,906 cards (+11 over D1983's 20,699), 45,256 of 59,887 lines (+26).
+
+## D1987 — Mutate
+
+Mutate (CR 702.140, 721), the 34 Ikoria creatures and the largest blocked trigger head in the tally
+("Whenever this creature mutates", 31 lines). Five pieces:
+- **The cast.** "Mutate {cost}" is an alternative cost (`CardScript.mutate`) on bestow's pattern: a
+  play with `mutated: true`, offered only while there is a non-Human creature its caster **owns**
+  (`MUTATE_TARGET`), and that creature is the spell's one target. The stack object is `mutating`.
+- **The merge.** As the spell resolves, if its target is still a non-Human creature its caster owns,
+  the caster is asked "over or under" (the bot puts the bigger body on top) and the card leaves the
+  stack to become part of that permanent (`mutateOnto`): the same object as before, so nothing enters
+  and nothing becomes summoning sick. Its other cards are kept on it as snapshots
+  (`CardInstance.merged`); it shows its topmost card (`defKey`) and remembers its own
+  (`mergedOwnKey`). With the target gone the spell is an ordinary creature spell and enters on its
+  own (CR 702.140b).
+- **Every card's abilities** (CR 721.2): the cards beneath the top give their keywords
+  (`characteristicsOf`), their triggered and activated abilities (references to the card's own
+  tables, `GrantedTriggerRef.own`, seeded before any effect's so "loses all abilities" takes them),
+  and their statics (installed with the permanent as their source as it merges). The counts come
+  from `automation` through an injected hook (`setAbilityCounts`), as `setArrivalBan` does, because
+  `characteristics` cannot read scripts.
+- **"Whenever this creature mutates"**: a `mutates` event raised for the permanent after each merge.
+- **Leaving** (CR 721.3): every card goes to the same zone. The permanent moves as itself, so its
+  last known abilities are the merged permanent's, and is its own card again where it lands; the
+  other cards are placed beside it in their owners' zones; a token in the merge ceases to exist.
+
+Not yet: casting from the graveyard with mutate (Brokkos), a copy of a merged permanent (it copies
+the top card only), and a merged token's status (it keeps the status of the permanent it merged
+onto). No built-in deck plays one; the declared-mechanics test lists both.
+
+**Tests.** 5 engine tests (a Heron with flying and "draw a card", onto an Ape with a tap ability):
+- It reads whole, and the mutate cast is offered onto the Ape and not onto a Human.
+- Over: one permanent, the Heron on top as a 3/4 flier with the Ape's ability; the trigger draws.
+- Under: the Ape on top as a 2/2 with flying, and the Heron's trigger from beneath draws.
+- The merged creature is destroyed and both cards are in the graveyard.
+- With the Ape destroyed in response, the Heron enters on its own and nothing is drawn.
+
+**Faults injected by hand,** caught and restored: no merge (3 tests), keywords not merged, activated
+abilities not merged, triggers not merged, no split on leaving, Humans allowed, the trigger never
+matched, the answer ignored for "over" (1 test each). Not caught: the battlefield check on the
+target at resolution, which the engine's own rule already covers — a target that changed zones is a
+new object and is dropped before this code runs (CR 400.7).
+
+Compared on the 34 legal mutate cards: 22 read whole.
+
+## D1988 — "The number of times this creature has mutated", and the untargeted drain with X
+
+Two pieces:
+- **The count** (CR 702.140d): "where X is the number of times this creature has mutated" is a
+  `boardCount`, the permanent's `timesMutated`, which each merge adds one to. Archipelagore, Huntmaster
+  Liger, Insatiable Hemophage, Porcuparrot.
+- **A fix found on the way**: "Each opponent loses X life and you gain X life, where X is …" was read
+  as two clauses, and only the gain was given X; the loss used the X the spell was cast with, which
+  for a triggered ability is nothing. The untargeted drain reader (D753) now reads "and you gain X
+  life" and "where X is <a count>" itself, as D1735 did for the targeted form, so both halves use the
+  count.
+
+**Tests.** 3 engine tests:
+- It reads whole.
+- An entry with three creatures drains 3 and gains 3.
+- The first mutation drains 1; another card mutating onto the same permanent drains 2 more.
+
+**Faults injected by hand,** caught and restored: "where X is" ignored (2 tests), the count always
+1 (1 test), the count not kept between merges (1 test).
+
+Compared on the 34 legal mutate cards with D1987: 25 read whole.
+
+## D1989 — "Whenever a time counter is removed from ~ while it's exiled"
+
+Suspend's upkeep tick (`tickSuspended`, CR 702.62b) now raises a `time-removed` event for each card it
+takes a counter off, marked `last` when none are left. The card is offered the event from exile, and
+only its own `time-removed` trigger answers there; that trigger answers nowhere else. "When the last
+time counter is removed …" asks for `last`. Aeon Chronicler, Benalish Commander, Detritivore,
+Dinosaurs on a Spaceship, Fungal Behemoth, Riftmarked Knight. No built-in deck plays one; the
+declared-mechanics test lists it.
+
+**Tests.** 2 engine tests (a Chronicler with suspend 3, a Knight with suspend 2, and the same
+trigger on a card on the battlefield):
+- All three read whole.
+- The first upkeep gains 1 (the Chronicler; the Knight still has a counter); the second gains 6 (the
+  Chronicler's 1 and the Knight's 5 for its last counter, its cast offered); the battlefield card
+  never gains its 100.
+
+**Faults injected by hand,** caught and restored: "the last" ignored (1 test), the exiled card not
+offered the event (1 test), and the two guards that keep another card out removed together (1
+test). Each of those two alone is masked by the other: a card on the battlefield is neither the
+event's subject nor in exile.
+
+## D1990 — "Whenever you activate an exhaust ability"
+
+An exhaust ability (D1133, CR 702.177a) was only an "activate only once" ability (`onceEver`), which
+"Activate only once." also is. It is now marked as exhaust (`AbilityDef.exhaust`), each activation
+is recorded for its seat (`exhaustsActivated`), and `settle` raises an `exhaust-activated` event per
+activation, matched to the watcher's controller. Rangers' Refueler, Rangers' Aetherhive, Adrenaline
+Jockey, and Afterburner Expert's graveyard return (D632's reader once the head reads). Not yet: "that
+isn't a mana ability, copy it" (Sala, Pit Automaton). No built-in deck plays one; the
+declared-mechanics test lists it.
+
+**Tests.** 2 engine tests:
+- All three read whole.
+- Activating an exhaust ability gains 2; an "Activate only once." ability, which is not exhaust,
+  gains nothing.
+
+**Faults injected by hand,** caught and restored: every once-only ability counted, exhaust not
+marked, the opponent's activations matched instead (1 test each).
+
+Compared before and after, D1987 to D1990 together, on the 110 cards that print mutate, a time
+counter removed, an exhaust ability or the drain with X: 30 gained (Afterburner Expert; Boneyard
+Lurker; Cavern Whisperer; Chittering Harvester; Cloudpiercer; Cubwarden; Dinosaurs on a Spaceship;
+Dirge Bat; Dreamtail Heron; Gemrazer; Glowstone Recluse; Huntmaster Liger; Insatiable Hemophage; Lore
+Drakkis; Majestic Auricorn; Migratory Greathorn; Necropanther; Parcelbeast; Porcuparrot; Pouncing
+Shoreshark; Rangers' Aetherhive; Regal Leosaur; Sawtusk Demolisher; Sea-Dasher Octopus; Snapdax, Apex
+of the Hunt; Souvenir Snatcher; Trumpeting Gnarr; Valley Rotcaller; Veiling Oddity; Vulpikeet), none
+lost. The whole rules-engine suite (16 files, 9,439 tests) passed with the batch.
+
+Coverage: 20,742 of 31,906 cards (+32 over D1986's 20,710), 45,326 of 59,887 lines (+70).
