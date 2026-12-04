@@ -114641,3 +114641,31 @@ describe('"When you gain life for the first time each turn", "When you sacrifice
     }
   });
 });
+
+describe('"Create a 1/1 blue Faerie token with flying": a token with power and toughness is a creature token (D1923)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const MYSTIC = row('Test Mystic', 'Creature — Faerie Wizard', 'When this creature enters, create a 1/1 black and green Insect token with flying.', { colors: ['U'], power: '1', toughness: '1' });
+  const ROWS = [MYSTIC];
+  const deck = customDeck({ id: 'd1923', name: 'Mystic', entries: [{ name: 'Test Mystic', count: 4 }, { name: 'Island', count: 56 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(MYSTIC as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the token is a black and green 1/1 Insect creature with flying', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd1923', 1: 'd1923' }, deckSpecs: { d1923: deck.deck }, hands: { 0: ['Test Mystic'] },
+      battlefield: { 0: [], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = drain(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Mystic') } as Action), 40);
+    const token = ids(s, 0, 'battlefield').find((id) => s.instances[id]!.isToken === true);
+    expect(token).toBeDefined();
+    const ch = characteristicsOf(s, s.instances[token!]!);
+    expect(ch.isCreature).toBe(true);
+    expect(ch.typeLine.subtypes).toContain('Insect');
+    expect([ch.power, ch.toughness]).toEqual([1, 1]);
+    expect([...ch.colors].sort()).toEqual(['B', 'G']);
+    expect(ch.keywords.has('flying')).toBe(true);
+  });
+});

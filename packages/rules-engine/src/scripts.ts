@@ -38404,6 +38404,14 @@ function clausesOf(line: string): readonly string[] {
   const BACK = ', then put them back in any order';
   const LIFE_LOST = ', and you gain life equal to the life lost this way';
   return plain(line)
+    /*
+      "Create a 1/1 blue Faerie token with flying" (D1923, Mischievous Mystic, Infestation Sage,
+      Knightfisher, Slash): a token printed with power and toughness and a creature type but not
+      the word "creature". Only a creature has power and toughness (CR 208.3), so it is the creature
+      token the usual wording names, and is read as that wording.
+    */
+    .replace(/(\bcreate (?:an?|one|two|three|four|five|X) (?:tapped )?\d+\/\d+ (?:(?:white|blue|black|red|green|colorless)(?:,? and |, | ))+)((?:[A-Z][a-z]+ )+)(tokens?)\b/g,
+      (whole, head: string, types: string, noun: string) => (/\b(?:Creature|Artifact|Enchantment)\b/.test(types) ? whole : `${head}${types}creature ${noun}`))
     // A copied ability and its retarget (D1225) are one question: see `abilityCopyEffect`.
     .replace(/(copy target (?:activated or triggered|triggered|activated) ability you control[^.]*?)\.\s+You may choose new targets for the copy(?=\.|$)/gi, '$1\u0016')
     /*
