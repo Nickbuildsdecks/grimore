@@ -812,6 +812,11 @@ export interface LastKnown {
   readonly supertypes: readonly string[];
   readonly colors: readonly Color[];
   readonly isCreature: boolean;
+  /**
+   * Who controlled it as it left (D2024, CR 608.2h): "When enchanted creature dies, its controller
+   * draws a card" means that player, though the card goes to its owner's graveyard.
+   */
+  readonly controller?: SeatIndex;
   /** The triggered abilities continuous effects were granting it, in `grantedTriggersOn`'s order. */
   readonly grants: readonly GrantedTriggerRef[];
 }

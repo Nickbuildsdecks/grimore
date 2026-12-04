@@ -322,12 +322,14 @@ function list(value: readonly string[] | string | null | undefined): string[] {
  * Oracle text split into the lines that are rules.
  *
  * Reminder text in brackets is dropped, which is what makes a basic land's `({T}: Add {G}.)`
- * correctly read as a card with no written abilities rather than as a card with one.
+ * correctly read as a card with no written abilities rather than as a card with one. The space in
+ * front of a bracket goes with it (D2023): "you get {E} (an energy counter), …" is "you get {E}, …",
+ * not "{E} , …", and a bracket in mid-sentence leaves one space, not two.
  */
 function rulesLines(oracleText: string | null | undefined): string[] {
   return (oracleText ?? '')
     .split('\n')
-    .map((line) => line.replace(/\([^)]*\)/g, '').trim())
+    .map((line) => line.replace(/\s*\([^)]*\)/g, '').trim())
     .filter((line) => line.length > 0);
 }
 

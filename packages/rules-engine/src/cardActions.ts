@@ -309,6 +309,7 @@ function relocateOne(
           keywords: [...was.keywords], power: was.power, toughness: was.toughness,
           types: was.typeLine.types.map((t) => t.toLowerCase()), subtypes: was.typeLine.subtypes,
           supertypes: was.typeLine.supertypes, colors: [...was.colors], isCreature: was.isCreature,
+          controller: inst.zoneSeat,
           grants: grantedTriggersOn(state, inst),
         },
       },

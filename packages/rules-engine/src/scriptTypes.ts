@@ -2559,6 +2559,13 @@ export interface CardsDecisionSpec {
    */
   readonly manaValueAtMostX?: true;
   /**
+   * And that X is the one a "you may pay {X}" of the same resolution just paid (D2022, Taj-Nar
+   * Swordsmith's "you may pay {X}. If you do, search your library for an Equipment card with mana
+   * value X or less"): a triggered ability has no X of its own, so the engine reads the amount of
+   * the latest number answer instead.
+   */
+  readonly xFromPaidAnswer?: true;
+  /**
    * "…with mana value equal to 1 plus the sacrificed creature's mana value" (D1265): Birthing Pod.
    * Only a card whose printed mana value is exactly this much more than the permanent sacrificed to
    * pay for the spell or ability qualifies; the engine reads that off the stack object as it asks,

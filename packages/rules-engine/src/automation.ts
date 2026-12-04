@@ -5948,7 +5948,9 @@ function settle(state: GameState, before: GameState): GameState {
           // What died with it (D1113, CR 603.10a): each still sees this death.
           ...(dead.length > 1 ? { alongside: dead.filter((other) => other !== id) } : {}),
         },
-        next.instances[id]?.zoneSeat,
+        // The seat that controlled it as it died (D2024, CR 608.2h), not the graveyard it went to,
+        // which is its owner's: they differ for a stolen creature.
+        next.lastKnown?.[id]?.controller ?? next.instances[id]?.zoneSeat,
         id,
       );
     }
@@ -7413,12 +7415,16 @@ function askOrFinish(
     const climbBase = !isCountersDecision(spec) && spec.climbFromFirstAnswer === true
       ? (firstNamed === undefined ? undefined : state.cardDefs[state.instances[firstNamed]?.defKey ?? '']?.cmc)
       : object.sacrificedStats?.manaValue;
+    // The X paid by an earlier answer of this resolution (D2022), when the spec says so.
+    const boundX = !isCountersDecision(spec) && spec.xFromPaidAnswer === true
+      ? [...answers].reverse().find((a) => a.amount !== undefined)?.amount ?? 0
+      : object.x ?? 0;
     const bounded = !isCountersDecision(spec) && (spec.manaValueAtMostX === true || climb !== undefined)
       ? {
         ...spec,
         filter: (s: GameState, id: string, chooser: SeatIndex) => (spec.filter === undefined || spec.filter(s, id, chooser))
           && (spec.manaValueAtMostX !== true
-            || (s.cardDefs[s.instances[id]?.defKey ?? '']?.cmc ?? Infinity) <= Math.max(0, object.x ?? 0))
+            || (s.cardDefs[s.instances[id]?.defKey ?? '']?.cmc ?? Infinity) <= Math.max(0, boundX))
           && (climb === undefined || (climbBase !== undefined
             && s.cardDefs[s.instances[id]?.defKey ?? '']?.cmc === climbBase + climb)),
       }

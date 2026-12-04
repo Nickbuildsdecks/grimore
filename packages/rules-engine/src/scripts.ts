@@ -26127,8 +26127,9 @@ const SPELL_MEASURE = "that spell's mana value|the mana value of that spell|the 
  * D1171 it also carries `SPELL_MEASURE`, so every "equal to" and "where X is" reader that takes
  * the one takes the other; `boardCount` tells them apart.
  */
-const SACRIFICED_MEASURE = "the sacrificed (?:creature|artifact|permanent)'s (?:power|toughness|mana value)"
-  + '|the mana value of the sacrificed (?:creature|artifact|permanent)'
+// "Enchantment" too (D2023): Demon of Fate's Design, Enigmatic Incarnation, Faith Healer.
+const SACRIFICED_MEASURE = "the sacrificed (?:creature|artifact|enchantment|permanent)'s (?:power|toughness|mana value)"
+  + '|the mana value of the sacrificed (?:creature|artifact|enchantment|permanent)'
   // And the card revealed as a cost (D2017), carried the same way: see `additionalCost.reveal`.
   + "|the revealed card's (?:power|toughness|mana value)"
   + `|${SPELL_MEASURE}`;
@@ -28094,17 +28095,21 @@ function eventRelativeEffect(
     resolves; a host that has left is read where it went, as D1069's damage is. And "destroy it" on
     the host's tap (Blight, Brink of Disaster), whose event carries no subject of its own.
 
-    Only on events that leave the host on the battlefield. Fate Foretold's "When enchanted creature
-    dies, its controller draws a card" asks for the controller as the creature last existed (CR
-    608.2h), which `lastKnown` does not record, and a stolen creature is where it differs: refused,
-    as D1069 refuses the death.
+    And the host's death (D2024): Fate Foretold's "When enchanted creature dies, its controller
+    draws a card" means the controller as the creature last existed (CR 608.2h), which differs from
+    where the card went when the creature was stolen. The death is raised with that seat as its
+    actor (`lastKnown`'s controller), which the trigger carries; with no actor on it the seat was
+    the watcher's own.
   */
   const hostStays = ['becomes-tapped', 'attacks', 'blocks', 'becomes-blocked', 'damaged', 'deals-damage'];
-  if (events.length > 0 && events.every((one) => (one as { readonly who?: string }).who === 'attached' && hostStays.includes(one.kind))) {
-    const host = (c: EffectContext): string | undefined => hostOf(c) ?? c.subject;
+  const onHost = (one: (typeof events)[number]): boolean => (one as { readonly who?: string }).who === 'attached';
+  const hostDies = events.length > 0 && events.every((one) => onHost(one) && one.kind === 'dies');
+  if (events.length > 0 && (hostDies || events.every((one) => onHost(one) && hostStays.includes(one.kind)))) {
+    const host = (c: EffectContext): string | undefined => (hostDies ? c.subject ?? hostOf(c) : hostOf(c) ?? c.subject);
     const hostSeat = (c: EffectContext): Target | null => {
       const about = host(c);
-      const seat = about === undefined ? undefined : c.state.instances[about]?.zoneSeat;
+      const seat = hostDies ? c.actor ?? c.controller
+        : about === undefined ? undefined : c.state.instances[about]?.zoneSeat;
       return seat === undefined ? null : { kind: 'player', seat };
     };
     const spoken = text.replace(/^(?:enchanted|equipped) (?:creature|land|artifact|permanent)'s controller\b/i, 'its controller');
@@ -29099,8 +29104,19 @@ function optionalEffect(
     stack, before X is.
   */
   if (pricedCost !== null && /\{X\}/i.test(pricedCost)) {
-    if ((read.decisions ?? []).length > 0) return null;
-    if (!/\bX\b/.test(inner) || /\b(?:mana value|power|toughness) X\b|\bX or (?:less|greater|more)\b/i.test(inner)) return null;
+    /*
+      A search bounded by the X (D2022): "search your library for an Equipment card with mana value
+      X or less" (Taj-Nar Swordsmith). The search's question is asked after X, and only on a yes,
+      and bounded by the amount just paid (`xFromPaidAnswer`). Only when that phrase is the one X.
+    */
+    const ownQuestions = read.decisions ?? [];
+    const search = ownQuestions.length === 1 && typeof ownQuestions[0] !== 'function' && 'from' in ownQuestions[0]!
+      ? ownQuestions[0] as CardsDecisionSpec
+      : null;
+    const paidSearch = search !== null && search.askOnlyIfChosen === undefined && search.manaValueAtMostX === true
+      && !/\bX\b/.test(inner.replace(/\bwith mana value X or less\b/i, ''));
+    if (ownQuestions.length > 0 && !paidSearch) return null;
+    if (!paidSearch && (!/\bX\b/.test(inner) || /\b(?:mana value|power|toughness) X\b|\bX or (?:less|greater|more)\b/i.test(inner))) return null;
     const perX = (pricedCost.match(/\{X\}/gi) ?? []).length;
     const fixed = pricedCost.replace(/\{X\}/gi, '');
     const word = `Pay ${pricedCost}`;
@@ -29117,7 +29133,7 @@ function optionalEffect(
         prompt: `Choose X for ${pricedCost}`,
         range: () => ({ min: 0, max: X_PAID_AT_MOST }),
         payX: { perX, ...(fixed === '' ? {} : { alsoDue: fixed }) },
-      }],
+      }, ...(paidSearch && search !== null ? [{ ...search, askOnlyIfChosen: word, xFromPaidAnswer: true as const }] : [])],
       effect: (c) => (chosenOption(c) === word
         ? read.effect({ ...c, decisions: c.decisions.slice(2), x: c.decisions[1]?.amount ?? 0, eventAmount: c.decisions[1]?.amount ?? 0 })
         : c.state),
@@ -46833,8 +46849,12 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
       type or Desert/Gate as a land narrowed by its subtype ("Sacrifice a Forest").
     */
     const wider = /^Sacrifice (an?|another) (land|artifact or land|token|permanent|nontoken permanent|nonland permanent|enchantment|artifact|creature or artifact|artifact or creature|Plains|Island|Swamp|Mountain|Forest|Desert|Gate)$/.exec(component);
-    // "An artifact" alone is the older row below and keeps its reading.
-    if (wider !== null && !(wider[1] !== 'another' && wider[2] === 'artifact')) {
+    // "An artifact" alone is the older row below and keeps its reading. And "another" before a kind
+    // with no "another" of its own here ("another permanent", "another enchantment", "another
+    // nonland permanent") is the described reader's below (D2023), which keeps the source out.
+    const anotherUnlisted = wider !== null && wider[1] === 'another'
+      && ['land', 'token', 'permanent', 'nontoken permanent', 'nonland permanent', 'enchantment'].includes(wider[2]!);
+    if (wider !== null && !anotherUnlisted && !(wider[1] !== 'another' && wider[2] === 'artifact')) {
       if (sacrifices !== null) return null;
       const another = wider[1] === 'another';
       const what = wider[2]!;
@@ -49333,7 +49353,8 @@ function costModifierFromLine(line: string, name: string): Partial<CardScript> |
     caster's spells of that kind this turn before this one, which the cost is asked before it is
     taken (`countCast` runs as the spell goes on the stack). Only the kinds the turn keeps a count of.
   */
-  const nth = /^The (first|second) (creature |noncreature |instant or sorcery )?spell you cast each turn costs \{(\d+)\} less to cast$/i.exec(printed);
+  // And a card type (D2021): "The first artifact spell you cast each turn" (Artificer Class), off D1913's `type:` tally.
+  const nth = /^The (first|second) (creature |noncreature |instant or sorcery |artifact |enchantment |planeswalker |battle )?spell you cast each turn costs \{(\d+)\} less to cast$/i.exec(printed);
   if (nth !== null) {
     const before = nth[1]!.toLowerCase() === 'first' ? 0 : 1;
     const kindWord = (nth[2] ?? '').trim().toLowerCase();
@@ -49343,10 +49364,14 @@ function costModifierFromLine(line: string, name: string): Partial<CardScript> |
       if (kindWord === 'creature') return hasType(line, 'creature');
       if (kindWord === 'noncreature') return !hasType(line, 'creature');
       if (kindWord === 'instant or sorcery') return hasType(line, 'instant') || hasType(line, 'sorcery');
+      if (kindWord !== '') return hasType(line, kindWord);
       return true;
     };
     const counted = (state: GameState, caster: SeatIndex): number => {
       if (kindWord === '') return state.spellsCastThisTurnBy[String(caster)] ?? 0;
+      if (!['creature', 'noncreature', 'instant or sorcery'].includes(kindWord)) {
+        return state.spellsCastThisTurnByKind?.[`${caster}:type:${kindWord}`] ?? 0;
+      }
       const key = kindWord === 'instant or sorcery' ? 'instant-or-sorcery' : kindWord;
       return state.spellsCastThisTurnByKind?.[`${caster}:${key}`] ?? 0;
     };
@@ -52490,6 +52515,21 @@ function interveningIfFromLine(line: string, name: string): Partial<CardScript> 
     .exec(masked === null ? text : text.split(name).join(masked));
   if (split === null) return null;
   const clause = [split[0], unmask(split[1]!), unmask(split[2]!), unmask(split[3]!)] as const;
+  /*
+    "Whenever equipped creature dies, if it was a Human, …" (D2025: Avacyn's Collar, Slayer's Plate;
+    Endless Evil's "if that creature was a Horror"). What a creature was as it died cannot change
+    between the trigger and its resolution, so the condition is the death's own filter: the tribe
+    as it last existed, which the death event carries (`ofSubtypes`, D479). Only on deaths.
+  */
+  const wasOf = /^(?:it|that creature) was an? ([A-Z][a-z]+)$/.exec(clause[2]!.trim());
+  if (wasOf !== null) {
+    if (!isCreatureType(wasOf[1]!)) return null;
+    const read = triggerFromLine(`${clause[1]}, ${clause[3]}`, name);
+    const only = read?.triggers?.length === 1 ? read.triggers[0]! : undefined;
+    if (read === null || only === undefined) return null;
+    if (only.on.kind !== 'dies' || only.on.ofSubtypes !== undefined) return null;
+    return { ...read, triggers: [{ ...only, on: { ...only.on, ofSubtypes: [wasOf[1]!] } }] };
+  }
   /*
     "At the beginning of each opponent's / each player's upkeep, if that player has two or fewer cards
     in hand, …" (D1017): Hellfire Mongrel, Lavaborn Muse, Paupers' Cage, Ghirapur Orrery. "That

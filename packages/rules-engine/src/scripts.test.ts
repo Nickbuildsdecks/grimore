@@ -64297,11 +64297,10 @@ describe('"its controller loses 2 life" and "destroy it" on an Aura\'s host even
     return settle(apply(passed, { type: 'auto:cast', by: 1, card: find(passed, 1, 'hand', 'Test Shock'), targets: [target] } as Action));
   };
 
-  it('reads whole, and the death is refused', () => {
+  // The death reads since D2024, off the controller as the creature died: see its own test.
+  it('reads whole, the death too', () => {
     expect(deck.unknown).toEqual([]);
-    for (const r of [GROUND, BLIGHT, BOND, AGONY]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
-    const foretold = compileCard(FORETOLD as never);
-    expect(foretold.ok && foretold.unread.length).toBe(1);
+    for (const r of [GROUND, BLIGHT, BOND, AGONY, FORETOLD]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
   });
 
   it('the land\'s controller loses 2 when they tap it for mana, not the Aura\'s', () => {
@@ -118868,5 +118867,204 @@ describe('a Class level that grants a land drop or a cost reduction (D2020)', ()
     expect(bearCastable(s)).toBe(false);
     s = level(s);
     expect(bearCastable(s)).toBe(true);
+  });
+});
+
+describe('"The first artifact spell you cast each turn costs {1} less to cast." (D2021)', () => {
+  const R = (name: string, type: string, text: string, cost: string, cmc: number) => ({ name, type_line: type, oracle_text: text, mana_cost: cost, cmc, colors: [], layout: 'normal' });
+  const ARTIFICER = R('Test Artificer', 'Enchantment', 'The first artifact spell you cast each turn costs {1} less to cast.', '{0}', 0);
+  const TRINKET = R('Test Trinket', 'Artifact', '', '{1}', 1);
+  const BEAR = { ...R('Test Bear', 'Creature — Bear', '', '{1}', 1), power: '2', toughness: '2' };
+  const deck = customDeck({ id: 'd2021', name: 'Artificer', entries: [{ name: 'Test Artificer', count: 3 }, { name: 'Test Trinket', count: 6 }, { name: 'Test Bear', count: 3 }, { name: 'Island', count: 48 }], data: [ARTIFICER, TRINKET, BEAR] as never[] });
+
+  it('reads whole; the first Trinket is free and the second costs {1}', () => {
+    expect(compileCard(ARTIFICER as never)).toMatchObject({ ok: true, unread: [] });
+    let s = advanceTo(arena({ decks: { 0: 'd2021', 1: 'd2021' }, deckSpecs: { d2021: deck.deck }, hands: { 0: ['Test Trinket', 'Test Trinket', 'Test Bear'] }, battlefield: { 0: ['Test Artificer'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const castable = (st: GameState) => legalActions(st, 0).plays.some((p) => p.kind === 'cast' && nameOf(st, p.card) === 'Test Trinket');
+    expect(castable(s)).toBe(true);
+    // Not a creature spell: the Bear still costs {1}, and there is no mana.
+    expect(legalActions(s, 0).plays.some((p) => p.kind === 'cast' && nameOf(s, p.card) === 'Test Bear')).toBe(false);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Trinket') } as Action)), 20);
+    expect(countOf(s, 0, 'battlefield', 'Test Trinket')).toBe(1);
+    // No mana, and the reduction is spent: the second one cannot be cast.
+    expect(castable(s)).toBe(false);
+  });
+});
+
+describe('"You may pay {X}. If you do, search your library for … with mana value X or less" (D2022)', () => {
+  const SMITH = { name: 'Test Smith', type_line: 'Creature — Human Artificer', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: '1', toughness: '1',
+    oracle_text: 'When Test Smith enters, you may pay {X}. If you do, search your library for an Equipment card with mana value X or less, put that card onto the battlefield, then shuffle.' };
+  const BLADE = { name: 'Test Blade', type_line: 'Artifact — Equipment', mana_cost: '{2}', cmc: 2, colors: [], layout: 'normal',
+    oracle_text: 'Equipped creature gets +1/+0.\nEquip {1}' };
+  const HAMMER = { name: 'Test Hammer', type_line: 'Artifact — Equipment', mana_cost: '{3}', cmc: 3, colors: [], layout: 'normal',
+    oracle_text: 'Equipped creature gets +3/+0.\nEquip {3}' };
+  const BAUBLE = { name: 'Test Bauble', type_line: 'Artifact — Equipment', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal',
+    oracle_text: 'Equipped creature gets +0/+1.\nEquip {1}' };
+  const ROWS = [SMITH, BLADE, HAMMER, BAUBLE];
+  const deck = customDeck({ id: 'd2022', name: 'Smith', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Mountain', count: 52 }], data: ROWS as never[] });
+  const table = (): GameState => advanceTo(arena({
+    decks: { 0: 'd2022', 1: 'd2022' }, deckSpecs: { d2022: deck.deck }, hands: { 0: ['Test Smith'] },
+    battlefield: { 0: ['Mountain', 'Mountain', 'Mountain'] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const settle = (s: GameState, until: (s: GameState) => boolean): GameState => {
+    for (let i = 0; i < 6 && !until(s) && s.stackOrder.length > 0; i++) s = passBoth(s);
+    return s;
+  };
+  const asked = (t: GameState): boolean => t.pendingDecision !== null || t.pendingChoice !== null;
+  const start = (): GameState => {
+    const s = table();
+    return settle(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Smith') } as Action)), asked);
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('X of two offers the {2} Equipment and not the {3} one, and puts it onto the battlefield', () => {
+    let s = start();
+    expect(s.pendingDecision?.options).toEqual(['Decline', 'Pay {X}']);
+    s = apply(s, { type: 'auto:decide', by: 0, cards: [], option: 'Pay {X}' } as Action);
+    s = apply(s, { type: 'auto:decide', by: 0, cards: [], amount: 2 } as Action);
+    const offered = (s.pendingDecision?.candidates ?? []).map((id) => nameOf(s, id));
+    expect(offered).toContain('Test Blade');
+    expect(offered).not.toContain('Test Hammer');
+    const blade = s.pendingDecision!.candidates.find((id) => nameOf(s, id) === 'Test Blade')!;
+    s = settle(apply(s, { type: 'auto:decide', by: 0, cards: [blade] } as Action), () => false);
+    expect(s.instances[blade]!.zone).toBe('battlefield');
+    expect(ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Mountain' && !s.instances[id]!.tapped)).toHaveLength(1);
+  });
+
+  it('declined, the library is not opened', () => {
+    let s = start();
+    s = settle(apply(s, { type: 'auto:decide', by: 0, cards: [], option: 'Decline' } as Action), () => false);
+    expect(s.pendingDecision).toBeNull();
+    expect(ids(s, 0, 'battlefield').filter((id) => /^Test (Blade|Hammer|Bauble)$/.test(nameOf(s, id)))).toEqual([]);
+  });
+});
+
+describe('"Sacrifice another nonland permanent", "… another enchantment" as a cost, and "the sacrificed enchantment\'s mana value" (D2023)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', ...extra });
+  const TROLL = R('Test Troll', 'Creature — Troll', 'Sacrifice another nonland permanent: Test Troll gets +2/+2 until end of turn.', { power: '2', toughness: '2', colors: ['G'] });
+  const SHRINE = R('Test Shrine', 'Enchantment', 'Sacrifice another enchantment: You gain life equal to the sacrificed enchantment\'s mana value.');
+  const GLOW = R('Test Glow', 'Enchantment', '', { mana_cost: '{3}', cmc: 3 });
+  const ROCK = R('Test Rock', 'Artifact', '');
+  const ROWS = [TROLL, SHRINE, GLOW, ROCK];
+  const deck = customDeck({ id: 'd2023', name: 'Another', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  const table = (board: readonly string[]) => advanceTo(arena({
+    decks: { 0: 'd2023', 1: 'd2023' }, deckSpecs: { d2023: deck.deck }, battlefield: { 0: [...board] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const activate = (s: GameState, card: string, victim: string): GameState | null => {
+    try {
+      return drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', card), abilityIndex: 0, sacrifice: find(s, 0, 'battlefield', victim) } as Action)));
+    } catch {
+      return null;
+    }
+  };
+
+  it('both read whole', () => {
+    for (const r of [TROLL, SHRINE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('"another nonland permanent": not itself, not a land; an artifact pays and the Troll grows', () => {
+    expect(activate(table(['Test Troll', 'Forest']), 'Test Troll', 'Test Troll')).toBeNull();
+    expect(activate(table(['Test Troll', 'Forest']), 'Test Troll', 'Forest')).toBeNull();
+    const t = activate(table(['Test Troll', 'Test Rock']), 'Test Troll', 'Test Rock')!;
+    expect(namesIn(t, 0, 'graveyard')).toEqual(['Test Rock']);
+    const troll = find(t, 0, 'battlefield', 'Test Troll');
+    expect(characteristicsOf(t, t.instances[troll]!).power).toBe(4);
+  });
+
+  it('"another enchantment": not itself; a {3} enchantment pays and 3 life is gained', () => {
+    expect(activate(table(['Test Shrine', 'Test Glow']), 'Test Shrine', 'Test Shrine')).toBeNull();
+    const s = table(['Test Shrine', 'Test Glow']);
+    const t = activate(s, 'Test Shrine', 'Test Glow')!;
+    expect(namesIn(t, 0, 'graveyard')).toEqual(['Test Glow']);
+    expect(life(t, 0)).toBe(life(s, 0) + 3);
+  });
+});
+
+describe('"When enchanted creature dies, its controller draws a card" names the controller as it died (D2024)', () => {
+  const OMEN = { name: 'Test Omen', type_line: 'Enchantment — Aura', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal',
+    oracle_text: 'Enchant creature\nWhen enchanted creature dies, its controller draws a card.' };
+  const deck = customDeck({ id: 'd2024', name: 'Omen', entries: [{ name: 'Test Omen', count: 4 }, { name: 'Grizzly Bears', count: 10 }, { name: 'Island', count: 46 }], data: [OMEN] as never[] });
+  const table = (): { s: GameState; bears: string } => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd2024', 1: 'd2024' }, deckSpecs: { d2024: deck.deck }, hands: { 0: ['Test Omen'] },
+      battlefield: { 1: ['Grizzly Bears'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const bears = find(s, 1, 'battlefield', 'Grizzly Bears');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Omen'), targets: [{ kind: 'card', id: bears }] } as Action)));
+    return { s, bears };
+  };
+  const dies = (s: GameState, bears: string): GameState => drain(apply(destroy(s, bears), { type: 'auto:pass', by: s.priority ?? 0 } as Action), 30);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(OMEN as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it("on the opponent's creature, the opponent draws, not the Aura's controller", () => {
+    const { s, bears } = table();
+    expect(ids(s, 0, 'battlefield').some((id) => s.instances[id]!.attachedTo === bears)).toBe(true);
+    const hands = [namesIn(s, 0, 'hand').length, namesIn(s, 1, 'hand').length];
+    const t = dies(s, bears);
+    expect(t.instances[bears]!.zone).toBe('graveyard');
+    expect([namesIn(t, 0, 'hand').length, namesIn(t, 1, 'hand').length]).toEqual([hands[0], hands[1]! + 1]);
+  });
+
+  it('on a creature stolen from its owner, the player who controlled it draws, though the card goes to its owner', () => {
+    const { s: before, bears } = table();
+    const s = gainControl(before, bears, 0);
+    expect(s.instances[bears]!.zoneSeat).toBe(0);
+    const hands = [namesIn(s, 0, 'hand').length, namesIn(s, 1, 'hand').length];
+    const t = dies(s, bears);
+    expect(t.instances[bears]!.zoneSeat).toBe(1);
+    expect([namesIn(t, 0, 'hand').length, namesIn(t, 1, 'hand').length]).toEqual([hands[0]! + 1, hands[1]]);
+  });
+});
+
+describe('Reminder text in mid-sentence takes the space before it (D2024)', () => {
+  it('"Whenever you get one or more {E} (energy counters), …" reads, and fires on energy', () => {
+    const GORGER = { name: 'Test Gorger', type_line: 'Creature — Lizard', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', power: '2', toughness: '2',
+      oracle_text: 'Whenever you get one or more {E} (energy counters), Test Gorger gets +2/+2 until end of turn.' };
+    expect(compileCard(GORGER as never)).toMatchObject({ ok: true, unread: [] });
+  });
+});
+
+describe('"Whenever equipped creature dies, if it was a Human, …" (D2025)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', ...extra });
+  const COLLAR = R('Test Collar', 'Artifact — Equipment', 'Equipped creature gets +1/+0.\nWhenever equipped creature dies, if it was a Human, create a 1/1 white Spirit creature token with flying.\nEquip {0}');
+  const MONK = R('Test Monk', 'Creature — Human Monk', '', { power: '1', toughness: '1', colors: ['W'] });
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2', colors: ['G'] });
+  const ROWS = [COLLAR, MONK, BEAR];
+  const deck = customDeck({ id: 'd2025', name: 'Collar', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 51 }], data: ROWS as never[] });
+  const equippedDies = (wearer: string): GameState => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd2025', 1: 'd2025' }, deckSpecs: { d2025: deck.deck }, battlefield: { 0: ['Test Collar', wearer] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const collar = find(s, 0, 'battlefield', 'Test Collar');
+    const who = find(s, 0, 'battlefield', wearer);
+    const equip = legalActions(s, 0).plays.find((p) => p.kind === 'activate' && p.card === collar)!;
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: collar, abilityIndex: equip.abilityIndex ?? 0, targets: [{ kind: 'card', id: who }] } as Action)));
+    expect(s.instances[collar]!.attachedTo).toBe(who);
+    return drain(apply(destroy(s, who), { type: 'auto:pass', by: s.priority ?? 0 } as Action), 30);
+  };
+  const spirits = (s: GameState): number => ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Spirit').length;
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(COLLAR as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a Human dies wearing it: a Spirit; a Bear: none', () => {
+    expect(spirits(equippedDies('Test Monk'))).toBe(1);
+    expect(spirits(equippedDies('Test Bear'))).toBe(0);
+  });
+
+  it('"if it was a Zzyzx" names no creature type and stays unread', () => {
+    const ODD = R('Test Odd', 'Artifact — Equipment', 'Whenever equipped creature dies, if it was a Zzyzx, draw a card.\nEquip {0}');
+    const read = compileCard(ODD as never);
+    expect(read.ok && read.unread.length).toBe(1);
   });
 });
