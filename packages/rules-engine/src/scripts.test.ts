@@ -117015,3 +117015,151 @@ describe('Attack triggers: "enchantment creatures", and "you attack a player or 
     expect(attack(['Test Rigo', 'Test Bear'], ['Test Bear'])).toBe(0);
   });
 });
+
+describe('"Any opponent may sacrifice a creature. If a player does, …" (D1971)', () => {
+  const S = (name: string, text: string, type: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const DEMON = S('Test Demon', 'At the beginning of each combat, any opponent may sacrifice a creature. If a player does, tap Test Demon and put a +1/+1 counter on it.', 'Creature — Demon', { power: '6', toughness: '6' });
+  const WURM = S('Test Wurm', "When Test Wurm enters, any player may sacrifice a land. If a player does, put Test Wurm on top of its owner's library.", 'Creature — Wurm', { power: '6', toughness: '6' });
+  const RAT = S('Test Rat', '', 'Creature — Rat', { power: '1', toughness: '1' });
+  const GIANT = S('Test Giant', '', 'Creature — Giant', { power: '5', toughness: '5', cmc: 5 });
+  const ROWS = [DEMON, WURM, RAT, GIANT];
+  const deck = customDeck({ id: 'd1971', name: 'Sacrifice', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 48 }], data: ROWS as never[] });
+  const settle = (s: GameState, answers: Partial<Record<0 | 1, string>>, picks: Partial<Record<0 | 1, string>> = {}) => {
+    const asked: string[] = [];
+    for (let i = 0; i < 12 && (s.stackOrder.length > 0 || s.pendingDecision !== null); i++) {
+      if (s.pendingDecision === null) { s = drain(passBoth(s), 20); continue; }
+      const d = s.pendingDecision;
+      const seat = d.seat as 0 | 1;
+      asked.push(`${seat}:${d.options === undefined ? 'pick' : 'choice'}`);
+      const pick = picks[seat];
+      const action = d.options !== undefined && answers[seat] !== undefined
+        ? { type: 'auto:decide', by: seat, cards: [], option: answers[seat] }
+        : d.options === undefined && pick !== undefined
+          ? { type: 'auto:decide', by: seat, cards: d.candidates.filter((id) => s.cardDefs[s.instances[id]!.defKey]!.name === pick).slice(0, 1) }
+          : botAction(s, seat)!;
+      s = drain(apply(s, action as Action), 20);
+    }
+    return { s, asked };
+  };
+  /** Seat 0's Demon at the beginning of seat 0's combat, the opponent with `theirs`. */
+  const demon = (theirs: string[], answers: Partial<Record<0 | 1, string>> = {}) => {
+    const s = advanceTo(arena({ decks: { 0: 'd1971', 1: 'd1971' }, deckSpecs: { d1971: deck.deck }, battlefield: { 0: ['Test Demon'], 1: theirs }, turn: 3, firstSeat: 0 } as never), 'begin-combat');
+    return settle(s, answers);
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [DEMON, WURM]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the opponent with a 1/1 sacrifices it: the Demon is tapped and grows; only they are asked', () => {
+    const { s, asked } = demon(['Test Rat', 'Test Giant']);
+    expect(asked).toEqual(['1:choice', '1:pick']);
+    expect(namesIn(s, 1, 'battlefield')).toEqual(['Test Giant']);
+    const d = s.instances[find(s, 0, 'battlefield', 'Test Demon')]!;
+    expect([d.tapped, d.counters['+1/+1']]).toEqual([true, 1]);
+  });
+
+  it('with only a Giant the bot declines; with no creature the yes is not even offered', () => {
+    const kept = demon(['Test Giant']);
+    expect(namesIn(kept.s, 1, 'battlefield')).toEqual(['Test Giant']);
+    expect(kept.s.instances[find(kept.s, 0, 'battlefield', 'Test Demon')]!.tapped).toBe(false);
+    const none = demon(['Swamp'], { 1: 'Sacrifice a creature' });
+    expect(none.asked).toEqual([]);
+    expect(none.s.instances[find(none.s, 0, 'battlefield', 'Test Demon')]!.tapped).toBe(false);
+  });
+
+  it('the Wurm: the caster declines, the opponent gives up a land, and the Wurm goes on top of the library', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1971', 1: 'd1971' }, deckSpecs: { d1971: deck.deck }, hands: { 0: ['Test Wurm'] }, battlefield: { 0: ['Swamp'], 1: ['Swamp', 'Swamp'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Wurm') } as Action);
+    const r = settle(s, { 0: 'Decline', 1: 'Sacrifice a land' }, { 1: 'Swamp' });
+    expect(r.asked).toEqual(['0:choice', '1:choice', '1:pick']);
+    expect(namesIn(r.s, 1, 'battlefield')).toEqual(['Swamp']);
+    expect(namesIn(r.s, 0, 'battlefield')).toEqual(['Swamp']);
+    const top = ids(r.s, 0, 'library')[0]!;
+    expect(r.s.cardDefs[r.s.instances[top]!.defKey]!.name).toBe('Test Wurm');
+  });
+});
+
+describe('"Whenever an enchantment creature you control attacks" (D1972)', () => {
+  const S = (name: string, text: string, type: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const WATCH = S('Test Watch', 'Whenever an enchantment creature you control attacks, you gain 1 life.', 'Enchantment');
+  const NYMPH = S('Test Nymph', 'Haste', 'Enchantment Creature — Nymph', { power: '2', toughness: '2', keywords: ['Haste'] });
+  const BEAR = S('Test Bear', 'Haste', 'Creature — Bear', { power: '2', toughness: '2', keywords: ['Haste'] });
+  const ROWS = [WATCH, NYMPH, BEAR];
+  const deck = customDeck({ id: 'd1972', name: 'Watch', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Plains', count: 48 }], data: ROWS as never[] });
+  const attack = (attackers: string[]) => {
+    let s = advanceTo(arena({ decks: { 0: 'd1972', 1: 'd1972' }, deckSpecs: { d1972: deck.deck }, battlefield: { 0: ['Test Watch', 'Test Nymph', 'Test Nymph', 'Test Bear'] }, turn: 3, firstSeat: 0 } as never), 'declare-attackers');
+    const life = s.seats[0]!.life;
+    const chosen = attackers.map((n, i) => ids(s, 0, 'battlefield').filter((id) => s.cardDefs[s.instances[id]!.defKey]!.name === n)[attackers.slice(0, i).filter((m) => m === n).length]!);
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: chosen.map((attacker) => ({ attacker, defender: 1 })) } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    return s.seats[0]!.life - life;
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(WATCH as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('one life for each enchantment creature attacking, none for the Bear', () => {
+    expect(attack(['Test Nymph', 'Test Nymph', 'Test Bear'])).toBe(2);
+    expect(attack(['Test Bear'])).toBe(0);
+  });
+});
+
+describe('"Whenever a token creature you control attacks" (D1972)', () => {
+  const ROW = { name: 'Test Banner', type_line: 'Enchantment', oracle_text: 'Whenever a token creature you control attacks, you gain 1 life.', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal' };
+
+  it('reads whole, as "a creature token" does', () => {
+    expect(compileCard(ROW as never)).toMatchObject({ ok: true, unread: [] });
+    const other = compileCard({ ...ROW, oracle_text: 'Whenever a creature token you control attacks, you gain 1 life.' } as never) as { def?: unknown; script?: { triggers?: { on: unknown }[] } };
+    const mine = compileCard(ROW as never) as { script?: { triggers?: { on: unknown }[] } };
+    expect(mine.script?.triggers?.map((t) => t.on)).toEqual(other.script?.triggers?.map((t) => t.on));
+  });
+});
+
+describe('"−X" loyalty abilities (D1973)', () => {
+  const WALKER = { name: 'Test Chandra', type_line: 'Legendary Planeswalker — Chandra', oracle_text: '+1: You gain 1 life.\n−X: Test Chandra deals X damage to target creature.', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', power: null, toughness: null, loyalty: '6' };
+  const GIANT = { name: 'Test Giant', type_line: 'Creature — Giant', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', power: '4', toughness: '4' };
+  const ROWS = [WALKER, GIANT];
+  const deck = customDeck({ id: 'd1973', name: 'MinusX', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Mountain', count: 52 }], data: ROWS as never[] });
+  /** Seat 0 casts the walker (six loyalty) with a Giant across the table. */
+  const table = () => {
+    let s = advanceTo(arena({ decks: { 0: 'd1973', 1: 'd1973' }, deckSpecs: { d1973: deck.deck }, hands: { 0: ['Test Chandra'] }, battlefield: { 1: ['Test Giant'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Chandra') } as Action)), 20);
+    return { s, walker: find(s, 0, 'battlefield', 'Test Chandra'), giant: find(s, 1, 'battlefield', 'Test Giant') };
+  };
+  const minus = (s: GameState, walker: string, giant: string, x: number) =>
+    drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: walker, abilityIndex: 1, x, targets: [{ kind: 'card', id: giant }] } as Action)), 20);
+
+  it('reads whole, bracketed too; "+X" is not read', () => {
+    expect(compileCard(WALKER as never)).toMatchObject({ ok: true, unread: [] });
+    expect(compileCard({ ...WALKER, oracle_text: '[-X]: Test Chandra deals X damage to target creature.' } as never)).toMatchObject({ ok: true, unread: [] });
+    expect((compileCard({ ...WALKER, oracle_text: '+X: You gain X life.' } as never) as unknown as { unread: unknown[] }).unread).toHaveLength(1);
+  });
+
+  it('−3: three loyalty removed and three damage dealt; −4 kills the Giant', () => {
+    const { s, walker, giant } = table();
+    expect(s.instances[walker]!.counters['loyalty']).toBe(6);
+    const t = minus(s, walker, giant, 3);
+    expect(t.instances[walker]!.counters['loyalty']).toBe(3);
+    expect(t.instances[giant]!.damage).toBe(3);
+    expect(minus(s, walker, giant, 4).instances[giant]!.zone).toBe('graveyard');
+  });
+
+  it('no more X than its loyalty, offered up to six, with five suggested; once a turn like any loyalty ability', () => {
+    const { s, walker, giant } = table();
+    expect(refusal(s, { type: 'auto:activate', by: 0, card: walker, abilityIndex: 1, x: 7, targets: [{ kind: 'card', id: giant }] } as Action)).not.toBeNull();
+    const play = legalActions(s, 0).plays.find((p) => p.card === walker && p.abilityIndex === 1)!;
+    expect([play.xMax, play.xDefault]).toEqual([6, 5]);
+    const t = minus(s, walker, giant, 1);
+    expect(legalActions(t, 0).plays.some((p) => p.card === walker)).toBe(false);
+  });
+
+  it('the bot, using the ability, sends the suggested X and keeps its planeswalker', () => {
+    const { s, walker } = table();
+    // Nothing in hand, so the walker's abilities are what the bot weighs.
+    const only = { ...s, zones: { ...s.zones, '0:hand': [] } } as GameState;
+    expect(botAction(only, 0)).toMatchObject({ type: 'auto:activate', card: walker, abilityIndex: 1, x: 5 });
+  });
+});

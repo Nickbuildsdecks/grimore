@@ -24492,7 +24492,8 @@ const TRIGGER_SHAPES: readonly ({
     \`boardFilter\`'s filters.
   */
   {
-    prologue: () => /^Whenever an? (?:(?<sub>[A-Z][a-z]+) )?(?:creature )?token you control(?<filter> with [^,]+?)? attacks, (?<clause>.+)$/,
+    // And "a token creature" (D1972), the other order.
+    prologue: () => /^Whenever an? (?:(?<sub>[A-Z][a-z]+) )?(?:creature token|token creature|token) you control(?<filter> with [^,]+?)? attacks, (?<clause>.+)$/,
     from: (matched) => {
       const sub = matched.groups?.sub;
       if (sub !== undefined && !isCreatureType(sub)) return null;
@@ -24516,9 +24517,10 @@ const TRIGGER_SHAPES: readonly ({
   // "Whenever a white / legendary / artifact / historic creature you control attacks" (D1899): Linden,
   // the Steadfast Queen; Assaultron Dominator; New Argive.
   {
-    prologue: () => /^Whenever an? (?<word>white|blue|black|red|green|legendary|artifact|historic) creature you control attacks, (?<clause>.+)$/i,
+    // And "an enchantment creature" (D1972).
+    prologue: () => /^Whenever an? (?<word>white|blue|black|red|green|legendary|artifact|historic|enchantment) creature you control attacks, (?<clause>.+)$/i,
     from: (matched) => [{ kind: 'attacks' as const, who: 'any' as const, of: 'you' as const,
-      attackerIs: matched.groups!.word!.toLowerCase() as 'white' | 'blue' | 'black' | 'red' | 'green' | 'legendary' | 'artifact' | 'historic' }],
+      attackerIs: matched.groups!.word!.toLowerCase() as 'white' | 'blue' | 'black' | 'red' | 'green' | 'legendary' | 'artifact' | 'historic' | 'enchantment' }],
   },
   // "Whenever a creature you control that's enchanted or equipped attacks" (D1898): Dogmeat, Reyav.
   {
@@ -40885,41 +40887,78 @@ function anyPlayerMayPrefix(
 ): { readonly read: ReadEffect; readonly rest: readonly string[] } | null {
   if (clauses.length < 2) return null;
   const self = selfRef(name);
-  const m = new RegExp(`^any (player|opponent) may (?:have (?:${self}|it) deal (\\d+) damage to them|pay (\\d+) life)$`, 'i').exec(clauses[0]!.trim());
+  // And "sacrifice a creature" (D1971): Desecration Demon, Argothian Wurm, Clackbridge Troll.
+  const m = new RegExp(`^any (player|opponent) may (?:have (?:${self}|it) deal (\\d+) damage to them|pay (\\d+) life|sacrifice an? (creature|land|artifact|enchantment|nonland permanent|permanent))$`, 'i').exec(clauses[0]!.trim());
   if (m === null) return null;
   const outcome = /^if (no one|a player) does, (.+)$/i.exec(clauses[1]!.trim());
   if (outcome === null) return null;
   const damage = m[2] === undefined ? null : Number(m[2]);
   const life = m[3] === undefined ? null : Number(m[3]);
-  const amount = (damage ?? life)!;
+  const sacrificed = m[4]?.toLowerCase();
+  const amount = damage ?? life ?? 0;
+  const ofKind = (state: GameState, id: string): boolean => {
+    const inst = state.instances[id];
+    if (sacrificed === undefined || inst === undefined || inst.zone !== 'battlefield') return false;
+    const ch = characteristicsOf(state, inst);
+    if (sacrificed === 'creature') return ch.isCreature;
+    if (sacrificed === 'nonland permanent') return !hasType(ch.typeLine, 'land');
+    return sacrificed === 'permanent' || hasType(ch.typeLine, sacrificed);
+  };
+  const worth = (state: GameState, id: string): number => {
+    const inst = state.instances[id]!;
+    const ch = characteristicsOf(state, inst);
+    return (inst.isToken === true ? 0 : 1 + (state.cardDefs[inst.defKey]?.cmc ?? 0)) + (ch.isCreature ? ch.power : 0);
+  };
   const noOne = outcome[1]!.toLowerCase() === 'no one';
   // "If no one does, destroy all creatures. Creatures destroyed this way can't be regenerated.": the
   // rest of the ability belongs to the outcome.
   const tail = [outcome[2]!, ...clauses.slice(2)];
   const then = composeEffects(tail, name, where);
   if (then === null || (then.decisions ?? []).length > 0 || then.beforeDecisions !== undefined || then.reflexive !== undefined) return null;
-  const ACCEPT = damage !== null ? `Take ${amount} damage` : `Pay ${amount} life`;
+  const ACCEPT = damage !== null ? `Take ${amount} damage` : life !== null ? `Pay ${amount} life` : `Sacrifice a ${sacrificed!}`;
   const DECLINE = 'Decline';
+  const who = m[1]!.toLowerCase() === 'opponent' ? 'each-opponent' as const : 'each-player' as const;
+  const mine = (state: GameState, seat: SeatIndex): string[] => listAt(state, zoneKey(seat, 'battlefield')).filter((id) => ofKind(state, id));
   return {
     read: {
       ...(then.targets === undefined ? {} : { targets: then.targets }),
       decisions: [{
-        who: m[1]!.toLowerCase() === 'opponent' ? 'each-opponent' : 'each-player',
-        prompt: damage !== null ? `Have ${name} deal ${amount} damage to you?` : `Pay ${amount} life?`,
+        who,
+        prompt: damage !== null ? `Have ${name} deal ${amount} damage to you?` : life !== null ? `Pay ${amount} life?` : `Sacrifice a ${sacrificed!}?`,
         options: [DECLINE, ACCEPT],
         askUntilChosen: ACCEPT,
         ...(life === null ? {} : { payIfChosen: { option: ACCEPT, life } }),
+        // A sacrifice is offered only to a player with something to give up.
+        ...(sacrificed === undefined ? {} : { optionsFor: (state: GameState, chooser: SeatIndex) => (mine(state, chooser).length > 0 ? [DECLINE, ACCEPT] : [DECLINE]) }),
         best: (state: GameState, chooser: SeatIndex) => {
           const asking = state.pendingDecision?.stackId;
           if (asking !== undefined && state.stackObjects[asking]?.controller === chooser) return DECLINE;
+          // A sacrifice the bot makes only of a token or a one-drop, and a land only with seven.
+          if (sacrificed !== undefined) {
+            const own = mine(state, chooser);
+            if (sacrificed === 'land') return own.length >= 7 ? ACCEPT : DECLINE;
+            return own.some((id) => worth(state, id) <= 2) ? ACCEPT : DECLINE;
+          }
           return (state.seats[chooser]?.life ?? 0) - amount >= 10 ? ACCEPT : DECLINE;
         },
-      } as ChoiceDecisionSpec],
+      } as ChoiceDecisionSpec,
+      // The one who said yes, and nobody else, chooses what goes (D1971).
+      ...(sacrificed === undefined ? [] : [{
+        who, from: 'battlefield' as const, prompt: `Sacrifice a ${sacrificed}`, min: 1, max: 1, filter: ofKind,
+        askOnlyIfSeatChose: ACCEPT,
+        pick: (state: GameState, _chooser: SeatIndex, ids: readonly string[]) => [...ids].sort((a, b) => worth(state, a) - worth(state, b)).slice(0, 1),
+      } as CardsDecisionSpec])],
       effect: (c) => {
-        const accepted = c.decisions.find((answer) => answer.option === ACCEPT && answer.seat !== undefined);
+        let accepted = c.decisions.find((answer) => answer.option === ACCEPT && answer.seat !== undefined);
         let state = c.state;
         if (accepted !== undefined && damage !== null) {
           state = dealDamage(state, { kind: 'player', seat: accepted.seat! }, damage, { controller: c.controller, source: c.source });
+        }
+        // The sacrifice is what was done; a yes with nothing then chosen is no sacrifice.
+        if (sacrificed !== undefined) {
+          const given = c.decisions.flatMap((answer) => answer.ids).filter((id) => ofKind(state, id));
+          if (given.length === 0) accepted = undefined;
+          else state = sacrifice(state, given);
         }
         return (accepted === undefined) === noOne ? then.effect({ ...c, state, decisions: [] }) : state;
       },
@@ -45732,7 +45771,9 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
   // An X in an activated ability is the one its own cost pays, or none (D1055). See `xPayable`.
   // Or removes X counters (D1307): Brain in a Jar's "Remove X charge counters from ~: Scry X".
   // Or sacrifices X (D1622): Krav's "Sacrifice X creatures: Target player draws X cards".
-  const paysX = /\{X\}/i.test(split[1]!) || /\bRemove X \S+ counters from\b/i.test(split[1]!) || /\bSacrifice X\b/.test(split[1]!);
+  // Or is "−X" (D1973): X loyalty counters, the loyalty ability's own X.
+  const paysX = /\{X\}/i.test(split[1]!) || /\bRemove X \S+ counters from\b/i.test(split[1]!) || /\bSacrifice X\b/.test(split[1]!)
+    || /^\[?[\u2212-]X\]?$/.test(split[1]!.trim());
   if (xPayable !== paysX) {
     const was = xPayable;
     xPayable = paysX;
@@ -45775,7 +45816,15 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     is why it is a field rather than a cost component, and a planeswalker's line has no `{T}` or
     mana in it to classify.
   */
-  const loyalty = /^([+\u2212-]?)(\d+)$/.exec(split[1]!.trim());
+  /*
+    And "−X" (D1973): Chandra Nalaar's "−X: Chandra Nalaar deals X damage to target creature",
+    Ashiok, Nightmare Weaver's, Nissa, Steward of Elements's. A loyalty ability (`loyalty: 0`, for its
+    rules) whose X is announced and paid as that many loyalty counters (D1307's `removeXCounters`), so
+    no more than the planeswalker has, and the effect reads the X. "+X" is not read.
+  */
+  // Some printings bracket it: "[-X]".
+  const loyalty = /^\[?([+\u2212-]?)(\d+|X)\]?$/.exec(split[1]!.trim());
+  if (loyalty !== null && loyalty[2] === 'X' && loyalty[1] !== '\u2212' && loyalty[1] !== '-') return null;
   if (loyalty !== null) {
     // A loyalty ability is activated from the battlefield, so that is where its subject is.
     /*
@@ -45806,11 +45855,12 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     const read = loyaltyReader(gideon) ?? optionalEffect(gideon, loyaltyReader);
     if (read === null) return null;
     // Ral, Caller of Storms and Samut, the Tested divide damage on a -2, read since D1378.
-    const amount = loyalty[1] === '+' || loyalty[1] === '' ? Number(loyalty[2]) : -Number(loyalty[2]);
+    const minusX = loyalty[2] === 'X';
+    const amount = minusX ? 0 : loyalty[1] === '+' || loyalty[1] === '' ? Number(loyalty[2]) : -Number(loyalty[2]);
     return {
       abilities: [{
         ...timing,
-        cost: { loyalty: amount },
+        cost: minusX ? { loyalty: 0, removeXCounters: 'loyalty' } : { loyalty: amount },
         description: text,
         ...(read.targets === undefined ? {} : { targets: read.targets }),
         ...(read.decisions === undefined ? {} : { decisions: read.decisions }),

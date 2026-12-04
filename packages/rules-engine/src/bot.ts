@@ -2788,8 +2788,9 @@ function candidateActions(
         out.push({
           action: {
             type: 'auto:activate', by: seat, card: play.card, abilityIndex: play.abilityIndex ?? 0,
-            // The most X it can pay (D789), as a Fireball is cast for everything available.
-            ...(play.xMax === undefined ? {} : { x: xSent(play, aim, play.xMax) }),
+            // The most X it can pay (D789), as a Fireball is cast for everything available; or the X
+            // the offer suggests, where it does (D1973: a "−X" that keeps its planeswalker).
+            ...(play.xMax === undefined ? {} : { x: xSent(play, aim, play.xDefault ?? play.xMax) }),
             // Which card defines the ability, when this permanent did not print it (CR 113.6) —
             // copied from the play unchanged, because `abilityIndex` means nothing without it.
             ...(play.grantedBy === undefined ? {} : { grantedBy: play.grantedBy }),
@@ -2836,8 +2837,9 @@ function candidateActions(
         out.push({
           action: {
             type: 'auto:activate', by: seat, card: play.card, abilityIndex: play.abilityIndex ?? 0,
-            // The most X it can pay (D789), as a Fireball is cast for everything available.
-            ...(play.xMax === undefined ? {} : { x: xSent(play, aim, play.xMax) }),
+            // The most X it can pay (D789), as a Fireball is cast for everything available; or the X
+            // the offer suggests, where it does (D1973: a "−X" that keeps its planeswalker).
+            ...(play.xMax === undefined ? {} : { x: xSent(play, aim, play.xDefault ?? play.xMax) }),
             ...(play.grantedBy === undefined ? {} : { grantedBy: play.grantedBy }),
             discarded: pitch,
             ...(targets.length > 0 ? { targets: [...targets] } : {}),
@@ -2864,8 +2866,9 @@ function candidateActions(
         out.push({
           action: {
             type: 'auto:activate', by: seat, card: play.card, abilityIndex: play.abilityIndex ?? 0,
-            // The most X it can pay (D789), as a Fireball is cast for everything available.
-            ...(play.xMax === undefined ? {} : { x: xSent(play, aim, play.xMax) }),
+            // The most X it can pay (D789), as a Fireball is cast for everything available; or the X
+            // the offer suggests, where it does (D1973: a "−X" that keeps its planeswalker).
+            ...(play.xMax === undefined ? {} : { x: xSent(play, aim, play.xDefault ?? play.xMax) }),
             // Which card defines the ability, when this permanent did not print it (CR 113.6) —
             // copied from the play unchanged, because `abilityIndex` means nothing without it.
             ...(play.grantedBy === undefined ? {} : { grantedBy: play.grantedBy }),
@@ -2887,8 +2890,9 @@ function candidateActions(
         out.push({
           action: {
             type: 'auto:activate', by: seat, card: play.card, abilityIndex: play.abilityIndex ?? 0,
-            // The most X it can pay (D789), as a Fireball is cast for everything available.
-            ...(play.xMax === undefined ? {} : { x: xSent(play, aim, play.xMax) }),
+            // The most X it can pay (D789), as a Fireball is cast for everything available; or the X
+            // the offer suggests, where it does (D1973: a "−X" that keeps its planeswalker).
+            ...(play.xMax === undefined ? {} : { x: xSent(play, aim, play.xDefault ?? play.xMax) }),
             // Which card defines the ability, when this permanent did not print it (CR 113.6) —
             // copied from the play unchanged, because `abilityIndex` means nothing without it.
             ...(play.grantedBy === undefined ? {} : { grantedBy: play.grantedBy }),
@@ -2902,8 +2906,9 @@ function candidateActions(
       out.push({
         action: {
           type: 'auto:activate', by: seat, card: play.card, abilityIndex: play.abilityIndex ?? 0,
-            // The most X it can pay (D789), as a Fireball is cast for everything available.
-            ...(play.xMax === undefined ? {} : { x: xSent(play, aim, play.xMax) }),
+            // The most X it can pay (D789), as a Fireball is cast for everything available; or the X
+            // the offer suggests, where it does (D1973: a "−X" that keeps its planeswalker).
+            ...(play.xMax === undefined ? {} : { x: xSent(play, aim, play.xDefault ?? play.xMax) }),
           ...(play.grantedBy === undefined ? {} : { grantedBy: play.grantedBy }),
           ...(targets.length > 0 ? { targets: [...targets] } : {}),
           // And the division (D1378), for an ability that divides a quantity among its targets.

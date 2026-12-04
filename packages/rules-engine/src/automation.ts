@@ -2165,6 +2165,8 @@ function triggerMatches(
         const fits = colour !== undefined ? ch.colors.includes(colour)
           : word === 'legendary' ? legendary
             : word === 'artifact' ? artifact
+              // An enchantment creature (D1972).
+              : word === 'enchantment' ? hasType(ch.typeLine, 'enchantment')
               // Historic (CR 700.6): legendary, an artifact, or a Saga.
               : legendary || artifact || hasSubtype(ch.typeLine, 'saga');
         if (!fits) return false;
@@ -7018,6 +7020,12 @@ function askOrFinish(
         answers = [...answers, { seat: entry.seat, ids: [] }];
         continue;
       }
+    }
+    // And one asked only of the seat that said a word before (D1971): see `askOnlyIfSeatChose`.
+    const seatChose = 'askOnlyIfSeatChose' in spec ? spec.askOnlyIfSeatChose : undefined;
+    if (seatChose !== undefined && !answers.some((answer) => answer.seat === entry.seat && answer.option === seatChose)) {
+      answers = [...answers, { seat: entry.seat, ids: [] }];
+      continue;
     }
     // And one put to several players until one accepts (D1969): see `ChoiceDecisionSpec.askUntilChosen`.
     const untilChosen = 'askUntilChosen' in spec ? spec.askUntilChosen : undefined;

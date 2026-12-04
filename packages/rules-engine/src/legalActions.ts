@@ -4213,7 +4213,12 @@ function activatablePlays(state: GameState, seat: SeatIndex, sources: ManaSource
               .filter((source) => !(ability.cost.tap === true && source.key === id) && !(crew ?? []).includes(source.key) && !(tapped ?? []).includes(source.key))),
           // And no more than the counters an X of them removes (D1307): Talon of Pain.
           ability.cost.removeXCounters === undefined ? Infinity : inst.counters[ability.cost.removeXCounters] ?? 0),
-        } : ability.cost.removeXCounters !== undefined ? { xMax: inst.counters[ability.cost.removeXCounters] ?? 0 }
+        } : ability.cost.removeXCounters !== undefined ? {
+          xMax: inst.counters[ability.cost.removeXCounters] ?? 0,
+          // A "−X" loyalty ability (D1973): the X suggested keeps the planeswalker, one loyalty left.
+          ...(ability.cost.loyalty !== undefined && ability.cost.removeXCounters === 'loyalty' && (inst.counters['loyalty'] ?? 0) > 1
+            ? { xDefault: (inst.counters['loyalty'] ?? 0) - 1 } : {}),
+        }
           // "Sacrifice X artifacts" (D1622): no more than there are to sacrifice.
           : ability.cost.sacrificeX === true ? { xMax: fodder.length, sacrificeX: true as const } : {}),
         // "X can't be 0" (D1661).

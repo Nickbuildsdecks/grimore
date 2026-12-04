@@ -695,7 +695,7 @@ export type TriggerEvent =
        * "Whenever a white / legendary / artifact / historic creature you control attacks" (D1899): a
        * word about the attacker, asked of its characteristics as it attacks.
        */
-      readonly attackerIs?: 'white' | 'blue' | 'black' | 'red' | 'green' | 'legendary' | 'artifact' | 'historic';
+      readonly attackerIs?: 'white' | 'blue' | 'black' | 'red' | 'green' | 'legendary' | 'artifact' | 'historic' | 'enchantment';
       readonly nontoken?: boolean;
       readonly subjectIsToken?: boolean;
       /**
@@ -2294,6 +2294,12 @@ export interface CardsDecisionSpec {
    * question is the one read. Skipped as `askOnlyIfChosen` skips: an empty answer in its place.
    */
   readonly askOnlyIfPickedBack?: number;
+  /**
+   * Asked of a seat **only if that same seat** answered an earlier question with this word (D1971):
+   * "any opponent may sacrifice a creature" asks each opponent yes or no, and the one who said yes,
+   * and nobody else, then chooses the creature. Skipped as `askOnlyIfChosen` skips.
+   */
+  readonly askOnlyIfSeatChose?: string;
   /**
    * The cards chosen must have **different names** (D1340): Gifts Ungiven's "up to four cards with
    * different names". Checked when the answer is given, since no one card is wrong on its own.

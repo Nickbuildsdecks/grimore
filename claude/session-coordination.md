@@ -618,3 +618,6 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D1968 (this session): "<player> chooses a <kind> they control" group reader `chosenPermanentPrefix`. Files: rules-engine scripts.ts, scripts.test.ts.
 - D1969 (this session): choice gate `askUntilChosen`; "any player may have ~ deal N damage …" reader; plural no-regeneration rider. Files: rules-engine scriptTypes.ts, automation.ts, scripts.ts, scripts.test.ts.
 - D1970 (this session): attacker phrases "enchantment creatures", "you attack a player or planeswalker with". Files: rules-engine scripts.ts, scripts.test.ts.
+- D1971 (this session): question gate `askOnlyIfSeatChose`; "any player/opponent may sacrifice a <kind>" in `anyPlayerMayPrefix`. Files: rules-engine scriptTypes.ts, automation.ts, scripts.ts, scripts.test.ts.
+- D1972 (this session): attack trigger word `attackerIs: 'enchantment'`; "a token creature you control attacks". Files: rules-engine scriptTypes.ts, automation.ts, scripts.ts, scripts.test.ts.
+- D1973 (this session): "−X" loyalty abilities (`loyalty: 0` + `removeXCounters: 'loyalty'`), offer `xDefault` for them, bot activations send `xDefault ?? xMax`. Files: rules-engine scripts.ts, legalActions.ts, bot.ts, scripts.test.ts.
