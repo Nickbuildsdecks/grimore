@@ -71186,3 +71186,112 @@ Fabrication Module; Faith Healer; Fate Foretold; Gluttonous Troll; Nyxborn Behem
 Slayer's Plate; Taj-Nar Swordsmith; Territorial Gorger), none lost.
 
 Coverage: 20,855 of 31,906 cards (+9 over D2020's 20,846), 45,519 of 59,887 lines (+11).
+
+## D2026 — "Each opponent loses X life and you gain X life, where X is its power"
+
+D1387 read a sentence sized "where X is its power" (or "… that creature's power") on a creature's
+own event by marking X as "that many" (D903) and handing the effect the size as that amount. The
+"that many" readers each take one clause, so two clauses joined by "and" stayed unread: Faerie
+Bladecrafter's "each opponent loses X life and you gain X life, where X is its power", Fruit of the
+First Tree's "you gain X life and draw X cards, where X is its toughness", Disciple of Freyalise's
+"you gain X life and draw X cards, where X is that creature's power". Now two marked halves joined
+by "and" are each read on their own and run in the printed order, both with the one amount, taken
+once. A second half with no subject borrows the first half's "you" ("you draw X cards and lose X
+life"). Neither half may ask a question or aim, as before.
+
+**Tests.** 4 engine tests (a 3/1 with the drain, an Aura with "gain X life and draw X cards, where X
+is its toughness", a 2/1 with "you draw X cards and lose X life"):
+- All three read whole.
+- The 3/1 dies: the opponent loses 3 and its controller gains 3.
+- The 2/1 dies: 2 cards drawn and 2 life lost.
+- The enchanted 2/2 dies: 2 life and 2 cards.
+
+**Faults injected by hand,** caught and restored: the second half dropped (2 tests), the "you" not
+borrowed (2 tests). The second was masked at first ("draw X cards" reads without a subject), so the
+test gained the "lose X life" card.
+
+## D2027 — "Whenever enchanted creature blocks", and "Tap an untapped Swamp you control"
+
+D1125 read the host's "attacks or blocks" and "blocks or becomes blocked", but not "blocks" alone:
+Favor of the Woods, Gift of the Woods and Ferocity print it. It is now a row of its own, the host's
+block (`blocks`, `who: 'attached'`).
+
+And D610's "Tap an untapped <type> you control" took creature types and a few noncreature subtypes
+(Gate, Equipment, Food…), not the basic land types: Hecatomb's "Tap an untapped Swamp you control:
+~ deals 1 damage to any target". A basic land type is now a land of that subtype (`kind: 'land'`,
+`subtype`), which `tapCostPlan` already narrows by.
+
+**Tests.** 3 engine tests (an Aura with "Whenever enchanted creature blocks, you gain 3 life", an
+enchantment with Hecatomb's ability):
+- Both read whole.
+- The enchanted Bear blocks an attacking Bear: its controller gains 3.
+- With only a Forest the ability is not offered; with a Swamp it is, and the Swamp is tapped and
+  the opponent loses 1.
+
+**Faults injected by hand,** caught and restored: the "blocks" row off (2 tests), any land paying
+the Swamp cost (1 test).
+
+## D2028 — "Double the number of +1/+1 counters on it" on a permanent's trigger
+
+D836 read "double the number of +1/+1 counters on" each creature you control, a target, this
+creature, the card's name, and (D1817) enchanted creature, but not "on it": Big Mother Mouser's
+"Whenever this creature attacks, …", Fractal Harness's and Seismic Tutelage's "Whenever equipped /
+enchanted creature attacks, …", Byrke's "Whenever a creature you control with a +1/+1 counter on it
+attacks, …". On a permanent's ability "it" is the creature the event is about (`subject`), and with
+none the permanent the ability is on. On a spell "it" is an earlier clause's target (Visions of
+Dominance, Study the Classics), which the referent borrow reads, so the new reading is for
+permanents only. Aragorn, Hornburg Hero's line stops on "a renowned creature".
+
+**Tests.** 4 engine tests (a creature with the line, an Equipment with it, a sorcery that puts a
+counter on a target and doubles "it"):
+- All three read whole.
+- The creature attacks with two counters: four.
+- The equipped Bear attacks with one counter: two, on the Bear.
+- The sorcery on a Bear with one counter: four (the target, not the spell).
+
+**Faults injected by hand,** caught and restored: "it" taken as the source (1 test), "on it" unread
+(3 tests). Masked: letting a spell's "it" through this reader changes nothing, because the referent
+borrow reads a spell's "it" first; the guard stays as the statement of what "it" means here.
+
+## D2029 — "… while this creature has a -1/-1 counter on it, remove a -1/-1 counter from this creature"
+
+The Lorwyn Eclipsed creatures that shrug off -1/-1 counters: Bristlebane Battler and Reluctant
+Dounguard ("Whenever another creature you control enters while this creature has a -1/-1 counter on
+it, …"), Encumbered Reejerey ("Whenever this creature becomes tapped while it has a -1/-1 counter on
+it, remove a -1/-1 counter from it"), Moonshadow. Read as the intervening "if" it is closest to, as
+D1148 reads "attacks while": the counter is asked as the ability triggers and again as it resolves,
+and with none left by then the removal had nothing to remove either way. "It" in the condition is
+taken as the permanent itself only when the trigger is about it. Moonshadow stops on its event
+("one or more permanent cards are put into your graveyard from anywhere").
+
+**Tests.** 2 engine tests (a 4/4 with the line, two Forests, a Grizzly Bears in hand):
+- Both cards read whole (the "becomes tapped while it has" one too).
+- With two -1/-1 counters, the Bears entering takes one off; with none, nothing triggers and
+  nothing is removed.
+
+**Faults injected by hand,** caught and restored: the condition dropped (2 tests), the rewrite off
+(2 tests).
+
+## D2030 — "When a player casts a spell, sacrifice ~ and counter that spell"
+
+D1450's cast trigger read "counter that spell" (or "counter it") only as the whole effect. Hesitation
+("When a player casts a spell, sacrifice Hesitation and counter that spell") and Lunar Force ("When an
+opponent casts a spell, …") put the sacrifice in front. Now read as one effect: the permanent is
+sacrificed, then the spell is countered, both as the trigger resolves. With the permanent already
+gone (it was removed in response), the spell is still countered: the sacrifice is part of the
+effect, not a cost.
+
+**Tests.** 2 engine tests (the enchantment, four Forests, two Grizzly Bears in hand):
+- It reads whole.
+- The first Bears is countered and the enchantment is sacrificed; the second Bears resolves.
+
+**Faults injected by hand,** caught and restored: not sacrificed (1 test), not countered (1 test).
+
+Compared before and after, D2026 to D2030 together, on the 330 cards that print "where X is its
+power / toughness" in two clauses, an attached "blocks", "Tap an untapped <type> you control",
+"double the number of +1/+1 counters", "while … has … counter on it", or a cast trigger that counters
+the spell: 14 gained (Big Mother Mouser; Bristlebane Battler; Byrke, Long Ear of the Law; Disciple of
+Freyalise; Encumbered Reejerey; Faerie Bladecrafter; Favor of the Woods; Fractal Harness; Fruit of
+the First Tree; Hecatomb; Hesitation; Lunar Force; Reluctant Dounguard; Seismic Tutelage), none lost.
+
+Coverage: 20,868 of 31,906 cards (+13 over D2025's 20,855), 45,533 of 59,887 lines (+14).
