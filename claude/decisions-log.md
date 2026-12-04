@@ -86527,3 +86527,38 @@ Memories; Planeswalker's Favor; Planeswalker's Fury; Planeswalker's Mirth; Plane
 Singe-Mind Ogre), none lost.
 
 Coverage: 20,506 of 31,902 cards (+6 over D1936's 20,500), 44,965 of 59,874 lines (+6).
+
+## D1938 — "Remove three quest counters from ~ and sacrifice it", "Remove a counter from this creature", "Pay eight {E}", "Sacrifice this Case"
+
+Four activation costs that refused their lines:
+- **"Remove N <kind> counters from ~ and sacrifice it"**, one component: the Expeditions and Quests
+  (Khalni Heart Expedition, Ior Ruin Expedition, Soul Stair Expedition, Quest for Ancient Secrets,
+  Quest for the Gravelord). The counters come off, then the source is sacrificed, both as the cost.
+- **"Remove a counter from this creature"**, any kind (Brambleback Brute, Burdened Stoneback, Loch
+  Mare): `*` on the source's counter cost, read by D1930's `removableCounters`, so the one that costs
+  least comes off first (a -1/-1 counter before a +1/+1 counter). Not offered while it has none.
+- **"Pay eight {E}"**, energy counted in words (Aethersquall Ancient, Aethertorch Renegade, Architect
+  of the Untamed).
+- **"Sacrifice this Case"**: "Case" joins the words a card uses for itself (`SELF_TYPE_WORDS`),
+  beside Saga, Class and Room.
+
+**Tests.** 5 engine tests:
+- All four read whole.
+- The Quest: refused with two counters; with three, it is sacrificed and two cards are drawn.
+- "A counter from this creature": refused with none; with a -1/-1 and a +1/+1 counter, the -1/-1
+  comes off.
+- "Sacrifice this Case" sacrifices it.
+- "Pay eight {E}": refused with seven; with eight, all eight are spent.
+
+**Faults injected by hand,** caught and restored (one test each): the sacrifice dropped, any kind
+refused, the energy count read as one.
+
+Compared before and after on the 357 cards that print a counter-removal cost, energy in words or
+"this Case": 26 gained (Aethersquall Ancient; Aethertorch Renegade; Architect of the Untamed;
+Brambleback Brute; Burdened Stoneback; Glen Elendra Guardian; Gnarlbark Elm; Goblin Bomb; Gonti's
+Aether Heart; Hellion Crucible; Hovel Hurler; Ior Ruin Expedition; Khalni Heart Expedition; Loch
+Mare; Moonlit Lamenter; Peema Trailblazer; Quest for Ancient Secrets; Quest for the Gravelord;
+Reaping Willow; Reconnaissance Partition; Roil Cartographer; Soul Stair Expedition; Stone Idol
+Generator; Sunspring Expedition; The Duke, Rebel Sentry; Zektar Shrine Expedition), none lost.
+
+Coverage: 20,531 of 31,902 cards (+25 over D1937's 20,506), 45,003 of 59,874 lines (+38).
