@@ -86101,3 +86101,29 @@ Compared before and after on the 12 cards that print "Add …. If …, add … i
 (Leafkin Druid; Raucous Audience; Sarevok's Tome), none lost.
 
 Coverage: 20,434 of 31,902 cards (+2 over D1924's 20,432), 44,866 of 59,874 lines (+2).
+
+## D1926 — A mana ability tapped by the payment does the rest of what it says (a fix)
+
+Found while reading the mana-line parser for the next family: a pain land tapped **by the payment**
+for a spell dealt no damage. "{T}: Add {W} or {U}. Adarkar Wastes deals 1 damage to you" is one mana
+ability whose damage is part of its effect (CR 605.1a), and pressing it by hand did the damage
+(D497's tests), but the auto-payer (`tapSources`) only tapped the land and added the mana. The same
+for The Great Henge's "You gain 2 life" and the depletion-free duals' "doesn't untap during your
+next untap step" (D920). Every game with a pain land was paying for free.
+- **The payment now runs the ability's effect:** the pick says which permanent and which mana, so
+  the ability is the {T} mana ability that makes exactly that mana; when more than one does and one
+  has nothing more to do, nothing more is done. A pain land tapped for {C} still hurts nobody, and
+  the solver already prefers it for generic mana.
+
+**Tests.** 3 engine tests (the land the only source, a spell cast through the auto-payer):
+- A pain land tapped for {W} deals its 1 damage.
+- A pain land paying generic mana uses its free {C} and costs no life.
+- "Add {G}{G}. You gain 2 life." gains the life.
+
+**Faults injected by hand,** caught and restored:
+- the effect never run (2 tests);
+- any mana row's effect run, not the one that made the mana (1 test).
+
+No change to what the compiler reads; the coverage line is the same as D1925's.
+
+Coverage: 20,434 of 31,902 cards (+0 over D1925's 20,434), 44,866 of 59,874 lines (+0).
