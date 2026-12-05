@@ -73239,3 +73239,97 @@ War Zone, Edric and Synapse Sliver gained (and Creepy Doll from D2111), none los
 Sweep 185101 (four-player, 50 games, build 3c60d82, before this batch): 49 finished, no throw and no stall; seed 185124 stopped at the runaway-board guard with 1,002 Troubling Tribbles. The card is a 0/1 that can't block and copies itself each upkeep, so the board doubles with no way to win; the game was legal and the guard is the harness's, not an engine fault.
 
 Coverage: 21,102 of 31,906 cards (+44 over D2101's 21,058), 45,832 of 59,887 lines (+50).
+
+## D2114 — "… with highest power among creatures they control", no "the"
+
+Gix's Command's fourth mode prints "Each opponent sacrifices a creature with highest power among
+creatures they control", without the "the" that Crackling Doom and the rest print. D1025's edict
+reader now takes the phrase with or without it; the reading is D1025's, each opponent choosing among
+their own creatures of the greatest power.
+
+**Tests.** 3 engine tests (an instant with Gix's wording; the opponent's Bear and one or two Oxen; my
+own Ox):
+- It reads whole.
+- With one Ox, the opponent's Ox is sacrificed, the Bear stays, and my Ox stays.
+- With two Oxen tied, only the two Oxen are offered to the opponent, and the one chosen goes.
+
+**Faults injected by hand,** caught and restored: "the" required again (3 tests).
+
+The first version of this entry was a second edict reader. Two of its faults survived because
+D1025's reader was the one reading the test's card; the duplicate was removed and D1025 widened
+instead.
+
+## D2115 — "Put two +1/+1 counters on up to one creature. It gains lifelink until end of turn"
+
+Gix's Command's first mode. There is no "target": the creature is chosen as the spell resolves, from
+any battlefield, so a creature with hexproof can be chosen and nothing makes the mode fizzle.
+`countersOnUpToOneCreature` reads the two sentences as one question of up to one creature
+(`any-battlefield`), then puts the counters on the one chosen and gives it the keywords until end of
+turn. With D2114, Gix's Command reads whole.
+
+**Tests.** 2 engine tests (a sorcery with the mode's text; the opponent's 1/1 with hexproof):
+- It reads whole, with no target.
+- The hexproof creature is offered; chosen, it has two +1/+1 counters and lifelink. With none chosen,
+  nothing happens.
+
+**Faults injected by hand,** caught and restored: no lifelink (1 test), one counter instead of two
+(1 test).
+
+Compared before and after on the 149 cards that print "highest power", "greatest power" or "up to one
+creature": Gix's Command gained, none lost.
+
+## D2116 — Withdrawn: four and five mana in any combination of colours
+
+Reading "Add four / five mana in any combination of colors" as D1209's runs (70 and 126 of them)
+was written and tested, and then withdrawn before it was gated. The batch's suite found the compile
+pin that records why D1209 stopped at three: five of five colours is 126 runs for the mana solver to
+weigh on every payment. For one card gained (Cascading Cataracts), that decision stands. The X forms
+(Axebane Guardian, Selvala, Prismatic Geoscope) stay unread with it: they need a mana ability whose
+answers are counted as it is activated, not listed in advance.
+
+## D2117 — "Whenever another creature enters, its controller draws a card"
+
+Tainted Aether's and Seed the Land's kin. D2113's reading of "that creature's controller" as the
+event's actor (the controller of what the event is about) now also covers anybody's creature
+entering: the entry event is raised with the entering permanent's controller as its actor (D811).
+"Loses life" already read through the damage and life readers' own referents; draws and other player
+effects did not.
+
+**Tests.** 2 engine tests (an enchantment with the trigger; a Bear in each player's hand, cast in
+turn):
+- It reads whole.
+- My Bear entering: I draw (my hand is back to its size, the Bear having left it) and the opponent
+  does not. The opponent's Bear: they draw and I do not.
+
+**Faults injected by hand,** caught and restored: entries not covered (2 tests), the trigger's
+controller drawing instead (1 test).
+
+Compared before and after on the 10 cards that print "enters …, its controller": Seed the Land and
+Tainted Aether gained, none lost.
+
+## D2118 — "Whenever ~ or equipped creature attacks", and "enchanted creature becomes blocked"
+
+Two trigger rows beside D1125's host combat rows:
+- "When(ever) equipped / enchanted creature becomes blocked" (Bestial Fury, Pretender's Claim,
+  Infiltration Lens, Tormentor's Helm): the host's `becomes-blocked`. D1125 read it only together
+  with "blocks".
+- "Whenever ~ or equipped creature attacks" (Chainflail Centipede and the other reconfigure
+  creatures): the trigger fires on the permanent's own attack or on the attack of the creature it is
+  attached to, and "it" is the attacker either way.
+
+**Tests.** 3 engine tests (a 1/1 creature with the attack trigger; an Equipment with the same
+trigger; an Aura with Bestial Fury's text; a Bear; the opponent's 0/8 Wall):
+- All three read whole.
+- The creature attacking is a 3/1; the Bear the Equipment is on attacks as a 4/2; a Bear without it
+  stays 2/2.
+- The enchanted Bear blocked by the Wall is a 6/2 with trample; unblocked it stays a 2/2 without.
+
+**Faults injected by hand,** caught and restored: the Equipment's host not covered (1 test), the
+Aura's trigger on the attack instead of the block (1 test).
+
+Compared before and after on the 118 cards that print these heads: Bestial Fury, Chainflail
+Centipede, Infiltration Lens, Pretender's Claim and Tormentor's Helm gained, none lost.
+
+Sweeps on 4183bcc (D2113): 186101, four-player, 50 games: every game finished, no throw and no stall, 52.2 turns a game. 187101, two-player 60-card, 100 games: see the coordination line.
+
+Coverage: 21,111 of 31,906 cards (+9 over D2113's 21,102), 45,845 of 59,887 lines (+13).
