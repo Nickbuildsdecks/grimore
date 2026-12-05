@@ -14737,6 +14737,21 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
       effect: (c) => proliferate(c.state, chosenCards(c), c.controller),
     };
   }
+  /*
+    "Proliferate twice" / "three times" (D2164): Contagion Engine, Ezuri, War of the Spark. One
+    question per proliferation, each applied in turn. The questions are asked together, before the
+    first is applied, and that changes nothing: a proliferation only adds to kinds of counter already
+    there (CR 701.34a), so the second has exactly the first's candidates.
+  */
+  const proliferations = /^proliferate (twice|three times)$/i.exec(clause.trim());
+  if (proliferations !== null) {
+    const n = proliferations[1]!.toLowerCase() === 'twice' ? 2 : 3;
+    return {
+      // Each after the first may choose what the first chose (`again`).
+      decisions: Array.from({ length: n }, (_, i) => (i === 0 ? PROLIFERATE : { ...PROLIFERATE, again: true as const })),
+      effect: (c) => Array.from({ length: n }, (_, i) => i).reduce((state, i) => proliferate(state, chosenCards(c, i), c.controller), c.state),
+    };
+  }
   const text = clause.trim();
 
   /*
@@ -36493,6 +36508,13 @@ function conjoinedEffect(
     and you draw a card". The name is set aside before the split and put back in each part, so the
     split is at the sentence's "and", not the name's.
   */
+  /*
+    Not an "and" inside a consequence (D2165): "you may pay {1}. If you do, draw a card and you gain 2
+    life" split here was "you may pay {1}. If you do, draw a card" and "you gain 2 life", which gained
+    the life when the payment was declined. Everything after "If you do," is the consequence; the
+    clause is left to the readers that take it whole, or unread.
+  */
+  if (/\bif you do,\s/i.test(clause)) return null;
   const shield = '\u0010';
   const named = name.includes(' and ') ? clause.split(name).join(shield) : clause;
   const parts = named.trim().split(/\s+and\s+/i).map((part) => part.split(shield).join(name).trim())
@@ -40829,6 +40851,25 @@ function clausesOf(line: string): readonly string[] {
     .replace(/(deals damage equal to its power to target creature)\.\s+That creature deals damage equal to its power to (?=[^.]+?(?:\.|$))/gi, '$1\u001c')
     // Awaken's animation after "If you do" (D2103): see `awakenTargetEffect`.
     .replace(/(put \w+ \+1\/\+1 counters? on target land you control)\.\s+If you do, that land becomes a 0\/0 Elemental creature with haste that['’]s still a land/gi, '$1\u001b')
+    /*
+      "An additional" (D2163): "Target creature gets +3/+3 until end of turn. It gets an
+      additional +2/+2 until end of turn for each card named Growth Cycle in your graveyard." The word
+      only says the second bonus adds to the first, which every pump does (CR 613.4c), so the
+      sentence is read as "It gets +2/+2 …".
+    */
+    .replace(/\b(it|that creature) gets an additional (?=[-+]\d+\/[-+]\d+ )/gi, '$1 gets ')
+    /*
+      Two subjects with one duration (D2165): "Moku gets +2/+1 and creatures you control gain haste
+      until end of turn", "until end of turn, this creature gets +1/+0 and creatures you control gain
+      trample" (Wargling). The duration is said for each subject, in the one sentence: two sentences
+      would take the second out from under Moku's "If you do" (a sentence after "If you do, …" is
+      not conditional). Not "other creatures you control" (Sigil Blessing), whose "other" is other
+      than the first subject.
+    */
+    .replace(/(^|[.:,]\s+|\bIf you do, )(until end of turn, )?([^.,]+?) gets ([-+]\d+\/[-+]\d+) and creatures you control gain ([a-z ]+?)( until end of turn)?(?=\.|$)/gi,
+      (m: string, lead: string, before: string | undefined, who: string, size: string, words: string, after: string | undefined) =>
+        ((before === undefined) === (after === undefined) ? m
+          : `${lead}${who} gets ${size} until end of turn and creatures you control gain ${words} until end of turn`))
     // A land becoming a creature and "It's still a land." (D1048) are one reading: see `animateSelf`.
     // And an X size (D1818): "becomes an X/X Elemental creature …, where X is …".
     .replace(/(becomes an? (?:\d+\/\d+|X\/X) [^.]*?creature[^.]*?)\.\s+It['’]s still a land/gi, '$1\u0010')

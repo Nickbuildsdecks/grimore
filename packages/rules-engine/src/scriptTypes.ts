@@ -2997,6 +2997,12 @@ export interface CountersDecisionSpec {
   readonly prompt: string;
   /** The discriminator. The shapes are told apart by which of these fields is present. */
   readonly counters: true;
+  /**
+   * May choose what an earlier question of the same resolution chose (D2164): the second and third
+   * of "proliferate twice", which choose among the same permanents and players again. See
+   * `CardsDecisionSpec.again`.
+   */
+  readonly again?: true;
   /** Both default to "any number", which is what the keyword says: 0 to everything. */
   readonly min?: number;
   readonly max?: number;

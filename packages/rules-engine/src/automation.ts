@@ -7571,7 +7571,7 @@ function askOrFinish(
       : decisionCandidates(
         state, bounded, entry.seat,
         poolSeat !== undefined && poolSeat.kind === 'player' ? poolSeat.seat : undefined,
-      )).filter((id) => (!isCountersDecision(spec) && spec.again === true) || !taken.has(id))
+      )).filter((id) => spec.again === true || !taken.has(id))
       .filter((id) => {
         /*
           Sigarda, Host of Herons (D1782): an opponent's edict offers its protected player nothing.

@@ -124678,3 +124678,152 @@ describe('"Destroy target creature with power or toughness 4 or greater" (D2162)
     expect(done.instances[wall]?.zone).toBe('exile');
   });
 });
+
+describe('"It gets an additional +2/+2 until end of turn for each …" (D2163)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra,
+  });
+  const ROWS = [
+    R('Test Growth', 'Instant', 'Target creature gets +3/+3 until end of turn. It gets an additional +2/+2 until end of turn for each card named Test Growth in your graveyard.'),
+    R('Test Due', 'Instant', 'Target creature gets -2/-2 until end of turn. That creature gets an additional -1/-1 until end of turn for each Desert you control.'),
+    R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' }),
+    R('Test Wurm', 'Creature — Wurm', '', { power: '6', toughness: '6' }),
+    R('Test Desert', 'Land — Desert', ''),
+  ];
+  const deck = customDeck({ id: 'd2163', name: 'Additional', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 40 }], data: ROWS as never[] });
+  const cast = (spell: string, target: { seat: 0 | 1; name: string }, setup: Record<string, unknown>) => {
+    let s = advanceTo(arena({ decks: { 0: 'd2163', 1: 'd2163' }, deckSpecs: { d2163: deck.deck }, turn: 3, firstSeat: 0, ...setup } as never), 'precombat-main');
+    const id = find(s, target.seat, 'battlefield', target.name);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'card', id }] } as Action)), 30);
+    const ch = characteristicsOf(s, s.instances[id]!);
+    return `${ch.power}/${ch.toughness}`;
+  };
+
+  it('reads them', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS.slice(0, 2)) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('two named copies in the graveyard: +3/+3 and +4/+4 more; none: +3/+3 only', () => {
+    expect(cast('Test Growth', { seat: 0, name: 'Test Bear' }, { hands: { 0: ['Test Growth'] }, battlefield: { 0: ['Test Bear'] }, graveyard: { 0: ['Test Growth', 'Test Growth'] } })).toBe('9/9');
+    expect(cast('Test Growth', { seat: 0, name: 'Test Bear' }, { hands: { 0: ['Test Growth'] }, battlefield: { 0: ['Test Bear'] } })).toBe('5/5');
+  });
+
+  it('three Deserts: -2/-2 and -3/-3 more on a 6/6', () => {
+    expect(cast('Test Due', { seat: 1, name: 'Test Wurm' }, { hands: { 0: ['Test Due'] }, battlefield: { 0: ['Test Desert', 'Test Desert', 'Test Desert'], 1: ['Test Wurm'] } })).toBe('1/1');
+  });
+});
+
+describe('"Proliferate twice" / "three times" (D2164)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra,
+  });
+  const ROWS = [
+    R('Test Twice', 'Sorcery', 'Proliferate twice.'),
+    R('Test Thrice', 'Sorcery', 'Proliferate three times.'),
+    R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' }),
+  ];
+  const deck = customDeck({ id: 'd2164', name: 'Proliferations', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  /** Seat 0 casts `spell` with a Bear that has one +1/+1 counter; `picks[i]` says whether the Bear is chosen at the i-th question. */
+  const play = (spell: string, picks: boolean[]) => {
+    let s = advanceTo(arena({ decks: { 0: 'd2164', 1: 'd2164' }, deckSpecs: { d2164: deck.deck }, battlefield: { 0: ['Test Bear'] }, hands: { 0: [spell] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = { ...s, instances: { ...s.instances, [bear]: { ...s.instances[bear]!, counters: { '+1/+1': 1 } } } };
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell) } as Action);
+    let asked = 0;
+    for (let i = 0; i < 12 && (s.stackOrder.length > 0 || s.pendingDecision !== null); i++) {
+      if (s.pendingDecision !== null) {
+        s = drain(apply(s, { type: 'auto:decide', by: s.pendingDecision.seat, cards: picks[asked] === true ? [bear] : [] } as Action), 20);
+        asked += 1;
+        continue;
+      }
+      s = drain(passBoth(s), 20);
+    }
+    return { counters: s.instances[bear]!.counters['+1/+1'] ?? 0, asked };
+  };
+
+  it('reads them', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS.slice(0, 2)) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('twice: two questions; chosen both times, 1 becomes 3; chosen once, 2', () => {
+    expect(play('Test Twice', [true, true])).toEqual({ counters: 3, asked: 2 });
+    expect(play('Test Twice', [false, true])).toEqual({ counters: 2, asked: 2 });
+  });
+
+  it('three times: three questions, 1 becomes 4', () => {
+    expect(play('Test Thrice', [true, true, true])).toEqual({ counters: 4, asked: 3 });
+  });
+});
+
+describe('"~ gets +2/+1 and creatures you control gain haste until end of turn": two subjects, one duration (D2165)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra,
+  });
+  const ROWS = [
+    R('Test Drummer', 'Creature — Bird Bard', 'Whenever you cast a noncreature spell, you may pay {1}. If you do, Test Drummer gets +2/+1 and creatures you control gain haste until end of turn.', { power: '1', toughness: '1' }),
+    R('Test Wargling', 'Creature — Wolf', 'Whenever this creature attacks, until end of turn, this creature gets +1/+0 and creatures you control gain trample.', { power: '2', toughness: '2' }),
+    R('Test Opt', 'Instant', 'Draw a card.'),
+    R('Test Payer', 'Creature — Bird', 'Whenever you cast a noncreature spell, you may pay {1}. If you do, draw a card and you gain 2 life.', { power: '1', toughness: '1' }),
+    R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' }),
+  ];
+  const deck = customDeck({ id: 'd2165', name: 'Two subjects', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 44 }], data: ROWS as never[] });
+  const look = (s: GameState, name: string, keyword: string) => {
+    const ch = characteristicsOf(s, s.instances[find(s, 0, 'battlefield', name)]!);
+    return `${ch.power}/${ch.toughness}${ch.keywords.has(keyword as never) ? ` ${keyword}` : ''}`;
+  };
+
+  it('reads them', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [...ROWS.slice(0, 2), ROWS[4]!]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  for (const pay of [true, false]) {
+    it(`the Drummer, ${pay ? 'paid: +2/+1, and every creature of yours has haste' : 'not paid: nothing'}`, () => {
+      let s = advanceTo(arena({
+        decks: { 0: 'd2165', 1: 'd2165' }, deckSpecs: { d2165: deck.deck },
+        hands: { 0: ['Test Opt'] }, battlefield: { 0: ['Test Drummer', 'Test Bear', 'Forest', 'Forest'] }, turn: 3, firstSeat: 0,
+      } as never), 'precombat-main');
+      s = drain(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Opt') } as Action), 30);
+      for (let i = 0; i < 8; i++) {
+        const d = s.pendingDecision;
+        if (d !== null) { s = drain(apply(s, { type: 'auto:decide', by: d.seat, cards: [], option: (d.options ?? []).find((o) => /^(?:Pay|Yes)/.test(o) === pay) ?? d.options?.[0] } as Action), 30); continue; }
+        if (s.stackOrder.length === 0) break;
+        s = drain(passBoth(s), 30);
+      }
+      expect([look(s, 'Test Drummer', 'haste'), look(s, 'Test Bear', 'haste')]).toEqual(pay ? ['3/2 haste', '2/2 haste'] : ['1/1', '2/2']);
+    });
+  }
+
+  for (const pay of [true, false]) {
+    it(`"If you do, draw a card and you gain 2 life", ${pay ? 'paid: both' : 'declined: neither'}`, () => {
+      let s = advanceTo(arena({
+        decks: { 0: 'd2165', 1: 'd2165' }, deckSpecs: { d2165: deck.deck },
+        hands: { 0: ['Test Opt'] }, battlefield: { 0: ['Test Payer', 'Forest', 'Forest'] }, turn: 3, firstSeat: 0,
+      } as never), 'precombat-main');
+      const hand = ids(s, 0, 'hand').length - 1;
+      s = drain(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Opt') } as Action), 30);
+      for (let i = 0; i < 8; i++) {
+        const d = s.pendingDecision;
+        if (d !== null) { s = drain(apply(s, { type: 'auto:decide', by: d.seat, cards: [], option: (d.options ?? []).find((o) => /^(?:Pay|Yes)/.test(o) === pay) ?? d.options?.[0] } as Action), 30); continue; }
+        if (s.stackOrder.length === 0) break;
+        s = drain(passBoth(s), 30);
+      }
+      // The Opt draws one either way; the payment draws one more and gains 2.
+      expect([life(s, 0), ids(s, 0, 'hand').length - hand]).toEqual(pay ? [22, 2] : [20, 1]);
+    });
+  }
+
+  it('Wargling attacking: +1/+0 on it, trample on it and the Bear, until end of turn', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd2165', 1: 'd2165' }, deckSpecs: { d2165: deck.deck },
+      battlefield: { 0: ['Test Wargling', 'Test Bear'] }, turn: 3, firstSeat: 0,
+    } as never), 'declare-attackers');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: find(s, 0, 'battlefield', 'Test Wargling'), defender: 1 }] });
+    s = drain(drain(s, 20), 20);
+    expect([look(s, 'Test Wargling', 'trample'), look(s, 'Test Bear', 'trample')]).toEqual(['3/2 trample', '2/2 trample']);
+    s = nextTurn(s);
+    expect(look(s, 'Test Bear', 'trample')).toBe('2/2');
+  });
+});
