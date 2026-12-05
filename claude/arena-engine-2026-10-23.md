@@ -74443,3 +74443,36 @@ Compared before and after on the 1,605 cards that print "if you do": Moku gained
 D2164), none lost.
 
 Coverage: 21,266 of 31,906 cards (+7 over D2162's 21,259), 46,031 of 59,887 lines (+9).
+
+## D2166 — "If a source would deal damage to equipped creature, prevent 2 of that damage", and on your permanents
+
+D1308 read the Spheres' reduction only for damage to you. A permanent's damage can now be reduced too:
+
+- **Engine.** `ContinuousEffect.damageReduced` (and `PumpOptions.damageReduced`): damage to each
+  permanent in scope is reduced by that much, with the other preventions and before anything is
+  marked (CR 615.1). Damage that can't be prevented ignores it, and several add up.
+- **Reading.**
+  - An attachment's line: "If a source would deal damage to equipped creature, prevent 2 of that
+    damage" (Shield of the Realm); the same for "enchanted creature".
+  - A static on your permanents: "… to a planeswalker you control, prevent 1 of that damage" (Djeru,
+    With Eyes Open), "… to a Cleric creature you control …" (Daunting Defender), "… to a creature
+    you control …".
+
+"Prevent X of that damage, where X is …" (Shield of the Avatar) and "all but 1" (Temple Altisaur)
+stay unread.
+
+**Tests.** 4 engine tests:
+- All three read whole.
+- An equipped 3/3: a Shock marks nothing and a 4-damage spell marks 2.
+- Your Clerics: a Shock marks 1 on your 2/2 Cleric, your Ogre takes the full 2, and the opponent's
+  Cleric dies to it.
+- Your planeswalker loses 1 loyalty to a Shock, not 2.
+
+**Faults injected by hand,** caught and restored: the amount always 1 (1 test), the scope ignored (1
+test), the creature type ignored (1 test, after the test gained a non-Cleric of yours: it first let
+this fault through), the field not carried onto the effect (3 tests).
+
+Compared before and after on the 28 cards that print "prevent N of that damage": Daunting Defender,
+Djeru and Shield of the Realm gained, none lost.
+
+Coverage: 21,269 of 31,906 cards (+3 over D2165's 21,266), 46,034 of 59,887 lines (+3).
