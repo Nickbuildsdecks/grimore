@@ -1963,6 +1963,9 @@ function triggerMatches(
     case 'counters-put': {
       const e = event as Extract<TriggerEvent, { kind: 'counters-put' }>;
       if (want.counter !== undefined && e.counter !== want.counter) return false;
+      // A designation kept as a marker (monstrous, renowned) is not a counter (D2145): only a row
+      // that names it hears it, never "whenever one or more counters are put on …".
+      if (want.counter === undefined && MARKERS.has(e.counter ?? '')) return false;
       const on = want.countersOn ?? 'self';
       if (on === 'self' && !isSubject) return false;
       if (on === 'another' && isSubject) return false;
@@ -2343,13 +2346,23 @@ function triggerMatches(
       // And of a death (D1113): a colour, colorless, legendary, a token.
       if (want.kind === 'dies' && event.kind === 'dies') {
         if (want.colour !== undefined && !(event.subjectColours ?? []).includes(want.colour)) return false;
+        // "Nonblack", "multicolored" (D2142), asked of the same colours.
+        if (want.notColour !== undefined && (event.subjectColours ?? [want.notColour]).includes(want.notColour)) return false;
+        if (want.multicoloured === true && (event.subjectColours ?? []).length < 2) return false;
         if (want.colorless === true && (event.subjectColours ?? ['?']).length > 0) return false;
         if (want.legendary === true && event.subjectLegendary !== true) return false;
         if (want.token === true && event.subjectIsToken !== true) return false;
+        // "An equipped creature" (D2143): an Equipment among what was attached to it as it died.
+        if (want.equipped === true && !(event.attachments ?? []).some((id) => {
+          const def = state?.cardDefs[state.instances[id]?.defKey ?? ''];
+          return def !== undefined && parseTypeLine(def.typeLine).subtypes.includes('Equipment');
+        })) return false;
       }
       // The subject words of an entry (D1112): a colour, colorless, legendary, a mana value.
       if (want.kind === 'etb' && event.kind === 'etb') {
         if (want.colour !== undefined && !(event.subjectColours ?? []).includes(want.colour)) return false;
+        if (want.notColour !== undefined && (event.subjectColours ?? [want.notColour]).includes(want.notColour)) return false;
+        if (want.multicoloured === true && (event.subjectColours ?? []).length < 2) return false;
         if (want.colorless === true && (event.subjectColours ?? ['?']).length > 0) return false;
         if (want.legendary === true && event.subjectLegendary !== true) return false;
         if (want.manaValueAtLeast !== undefined && !((event.subjectManaValue ?? -1) >= want.manaValueAtLeast)) return false;
@@ -4774,8 +4787,14 @@ export function stateBasedActions(state: GameState): GameState {
             Equipment stops being a creature as it attaches.
           */
           const selfCreature = ch.isCreature && !/^reconfigure\b/im.test(next.cardDefs[inst.defKey]?.oracleText ?? '');
+          /*
+            Any creature, whoever controls it (D2144, CR 301.5d): "An Equipment's controller is
+            separate from the equipped creature's controller; the two need not be the same."
+            Stealing an equipped creature leaves the Equipment on it, as D618 left an Aura on it.
+            "Creature you control" is only the equip ability's target (CR 702.6a).
+          */
           const stillLegal = host !== undefined && host.zone === 'battlefield' && !selfCreature
-            && host.zoneSeat === inst.zoneSeat && characteristicsOf(next, host).isCreature;
+            && characteristicsOf(next, host).isCreature;
           // Checked on the *effect* as well as on the attachment, and that is the whole trick:
           // `relocate` detaches everything pointing at a card as it leaves, so by the time this
           // runs the Equipment is attached to nothing rather than to something dead. Reading only

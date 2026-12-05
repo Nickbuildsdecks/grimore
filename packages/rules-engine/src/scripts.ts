@@ -22811,6 +22811,19 @@ function graveyardFromPlayTrigger(matched: RegExpExecArray): readonly BoardEvent
 }
 
 /**
+ * "Nonwhite" (any "non-" colour) and "multicolored" among a board trigger's subject words (D2142):
+ * Agyrem, Necropolis of Azar, Grave Peril, Rienne. One "non-" colour at most; with a colour word
+ * too, or two of them, the words are left to the caller's refusal.
+ */
+function subjectColourWords(words: readonly string[]): { notColour?: Color; multicoloured?: true } {
+  const nots = words.filter((w) => /^non(?:white|blue|black|red|green)$/.test(w));
+  return {
+    ...(nots.length === 1 ? { notColour: COLOUR_WORDS[nots[0]!.slice(3)]! } : {}),
+    ...(words.includes('multicolored') ? { multicoloured: true as const } : {}),
+  };
+}
+
+/**
  * An entry named with subject words (D1112): "Whenever another **white** creature you control
  * enters" (the Denizens), "a **colorless** creature", "a **legendary** creature you control", "a
  * creature **token** you control", "a creature **with mana value 6 or greater** enters" (Dragon
@@ -22824,12 +22837,15 @@ function richEntryTrigger(matched: RegExpExecArray): readonly BoardEvent[] | nul
   const words = (g.qual ?? '').trim().toLowerCase().split(/\s+/).filter((w) => w !== '');
   const colourWords = words.filter((w) => COLOUR_WORDS[w] !== undefined);
   if (colourWords.length > 1) return null;
+  // D2142: one colour word of any kind.
+  if (colourWords.length + words.filter((w) => /^non(?:white|blue|black|red|green)$|^multicolored$|^colorless$/.test(w)).length > 1) return null;
   const of = g.of === undefined ? 'any' as const : /you control/i.test(g.of) ? 'you' as const : 'opponent' as const;
   const mv = g.mv === undefined ? {} : g.cmp!.toLowerCase() === 'greater'
     ? { manaValueAtLeast: Number(g.mv) } : { manaValueAtMost: Number(g.mv) };
   return [{
     kind: 'etb', who, of, what: g.what!.toLowerCase() as BoardEvent['what'],
     ...(colourWords.length === 1 ? { colour: COLOUR_WORDS[colourWords[0]!]! } : {}),
+    ...subjectColourWords(words),
     ...(words.includes('colorless') ? { colorless: true as const } : {}),
     ...(words.includes('legendary') ? { legendary: true as const } : {}),
     ...(words.includes('nontoken') ? { nontoken: true as const } : {}),
@@ -22852,6 +22868,8 @@ function richDeathTrigger(matched: RegExpExecArray): readonly BoardEvent[] | nul
   const words = (g.qual ?? '').trim().toLowerCase().split(/\s+/).filter((w) => w !== '');
   const colourWords = words.filter((w) => COLOUR_WORDS[w] !== undefined);
   if (colourWords.length > 1) return null;
+  // D2142: one colour word of any kind.
+  if (colourWords.length + words.filter((w) => /^non(?:white|blue|black|red|green)$|^multicolored$|^colorless$/.test(w)).length > 1) return null;
   // Nothing but "a creature" or "another creature": the plainer rows' (D565), with their shapes.
   if (words.length === 0 && g.token === undefined && g.of === undefined && g.filter === undefined) return null;
   const filter = boardFilter(g.filter ?? '');
@@ -22864,9 +22882,11 @@ function richDeathTrigger(matched: RegExpExecArray): readonly BoardEvent[] | nul
     kind: 'dies', who, ...(of === 'any' ? {} : { of }), what: g.what!.toLowerCase() as BoardEvent['what'],
     ...(whose === 'you own' ? { owner: 'you' as const } : {}),
     ...(colourWords.length === 1 ? { colour: COLOUR_WORDS[colourWords[0]!]! } : {}),
+    ...subjectColourWords(words),
     ...(words.includes('colorless') ? { colorless: true as const } : {}),
     ...(words.includes('legendary') ? { legendary: true as const } : {}),
     ...(words.includes('nontoken') ? { nontoken: true as const } : {}),
+    ...(words.includes('equipped') ? { equipped: true as const } : {}),
     ...(g.token === undefined ? {} : { token: true as const }),
     ...filter,
   } as BoardEvent];
@@ -24241,7 +24261,7 @@ const TRIGGER_SHAPES: readonly ({
   // Subject words on an entry (D1112): see `richEntryTrigger`. After the plainer rows.
   {
     prologue: () => new RegExp(
-      `^When(?:ever)? (?<who>a|an|another) (?<qual>(?:(?:white|blue|black|red|green|colorless|legendary|nontoken) )+)?`
+      `^When(?:ever)? (?<who>a|an|another) (?<qual>(?:(?:white|blue|black|red|green|non(?:white|blue|black|red|green)|multicolored|colorless|legendary|nontoken) )+)?`
       + `(?<what>creature|artifact|enchantment|land|permanent)(?<token> token)?(?<of> you control| an opponent controls)?`
       + `(?: with mana value (?<mv>\\d+) or (?<cmp>greater|less))? ${ENTERS}, (?<clause>.+)$`,
       'i',
@@ -24251,7 +24271,7 @@ const TRIGGER_SHAPES: readonly ({
   // Subject words on a death (D1113): see `richDeathTrigger`. After the plainer rows.
   {
     prologue: () => new RegExp(
-      `^When(?:ever)? (?<who>a|an|another) (?<qual>(?:(?:white|blue|black|red|green|colorless|legendary|nontoken) )+)?`
+      `^When(?:ever)? (?<who>a|an|another) (?<qual>(?:(?:white|blue|black|red|green|non(?:white|blue|black|red|green)|multicolored|colorless|legendary|nontoken|equipped) )+)?`
       + `(?<what>creature)(?<token> token)?(?<of> you control| an opponent controls| you own)?(?<filter> with [^,]+?)? dies, (?<clause>.+)$`,
       'i',
     ),
@@ -25631,6 +25651,19 @@ const TRIGGER_SHAPES: readonly ({
   {
     prologue: (self) => new RegExp(`^When(?:ever)? ${self} becomes monstrous, (.+)$`, 'i'),
     on: [{ kind: 'counters-put', counter: MONSTROUS }],
+  },
+  /*
+    "When ~ becomes renowned" (D2145, Relic Seeker) and "Whenever a creature you control becomes
+    renowned" (Valeron Wardens): the `RENOWNED` marker renown puts on the creature (D549), read as
+    monstrous is (D992). Renown puts it once; a creature that leaves and returns is new and may again.
+  */
+  {
+    prologue: (self) => new RegExp(`^When(?:ever)? ${self} becomes renowned, (.+)$`, 'i'),
+    on: [{ kind: 'counters-put', counter: RENOWNED }],
+  },
+  {
+    prologue: () => /^Whenever a creature you control becomes renowned, (.+)$/i,
+    on: [{ kind: 'counters-put', counter: RENOWNED, of: 'you', countersOn: 'any', what: 'creature' }],
   },
   // "Whenever a creature [you control] is exiled from the battlefield" (D3008): Soulherder's event, read.
   {
@@ -43824,9 +43857,13 @@ function counterExileRider(
   if (!rest.some((clause) => /\bcounter\b/i.test(clause))) return null;
   const read = composeEffects(rest, name, where);
   if (read === null) return null;
-  // `beforeDecisions` stays refused, for `noRegenerationRider`'s reason: a half the wrapper cannot
-  // see through is a question moved in front of an effect that was meant to come first.
-  if (read.beforeDecisions !== undefined) return null;
+  /*
+    `beforeDecisions` (D2146): No Escape's "Counter target creature or planeswalker spell. If that
+    spell is countered this way, exile it … Scry 1." The scry's reading counters first and asks
+    after, so the counter is in `beforeDecisions`, and the flag is set around it as around the
+    effect. Refused only beside the top-or-bottom question, whose answer is not known until after.
+  */
+  if (read.beforeDecisions !== undefined && either) return null;
   /*
     "On the top or bottom" (D1877, Hinder): the caster's choice, asked as the spell resolves, after the
     questions the counter itself asks. The bot puts it on top, where it is the card its owner draws
@@ -43850,6 +43887,7 @@ function counterExileRider(
     } : {}),
     effect: exiling(read.effect),
     ...(read.immediate === undefined ? {} : { immediate: exiling(read.immediate) }),
+    ...(read.beforeDecisions === undefined ? {} : { beforeDecisions: exiling(read.beforeDecisions) }),
   };
 }
 

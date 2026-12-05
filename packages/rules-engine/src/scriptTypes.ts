@@ -464,6 +464,13 @@ export type TriggerEvent =
        * greater**" (Dragon Breath's cycle). Asked of what the event carries, as the size filters are.
        */
       readonly colour?: string;
+      /**
+       * And (D2142) "a **nonwhite** creature dies" (Agyrem), "a **nonblack** creature enters" (Grave
+       * Peril): not of that colour. "Another **multicolored** creature you control dies" (Rienne): two
+       * colours or more.
+       */
+      readonly notColour?: string;
+      readonly multicoloured?: true;
       readonly colorless?: true;
       readonly legendary?: true;
       readonly manaValueAtLeast?: number;
@@ -612,9 +619,21 @@ export type TriggerEvent =
        * was as it died.
        */
       readonly colour?: string;
+      /**
+       * And (D2142) "a **nonwhite** creature dies" (Agyrem), "a **nonblack** creature enters" (Grave
+       * Peril): not of that colour. "Another **multicolored** creature you control dies" (Rienne): two
+       * colours or more.
+       */
+      readonly notColour?: string;
+      readonly multicoloured?: true;
       readonly colorless?: true;
       readonly legendary?: true;
       readonly token?: true;
+      /**
+       * "Whenever an **equipped** creature you control dies" (D2143, Stone Haven Outfitter): an
+       * Equipment was attached to it as it died, asked of `attachments`.
+       */
+      readonly equipped?: true;
       /** Set by the engine: the subject's colours as it died, and whether it was legendary. */
       readonly subjectColours?: readonly string[];
       readonly subjectLegendary?: boolean;

@@ -3290,7 +3290,8 @@ export function addCounters(state: GameState, id: string, key: string, amount: n
     And every other kind a card can name (D1300): "Whenever you put one or more counters on a
     creature" is any kind, and Kate Stewart's are time counters. Not the engine's own markers.
   */
-  if (amount > 0 && inst.zone === 'battlefield' && (!MARKERS.has(key) || key === MONSTROUS)) {
+  // And becoming renowned (D2145), for "When ~ becomes renowned".
+  if (amount > 0 && inst.zone === 'battlefield' && (!MARKERS.has(key) || key === MONSTROUS || key === RENOWNED)) {
     return {
       ...placed,
       countersPut: [...(placed.countersPut ?? []), { card: id, counter: key, amount, total: value, ...(state.countersBy === undefined ? {} : { by: state.countersBy }) }],
