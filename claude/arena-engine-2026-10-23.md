@@ -73333,3 +73333,180 @@ Centipede, Infiltration Lens, Pretender's Claim and Tormentor's Helm gained, non
 Sweeps on 4183bcc (D2113): 186101, four-player, 50 games: every game finished, no throw and no stall, 52.2 turns a game. 187101, two-player 60-card, 100 games: see the coordination line.
 
 Coverage: 21,111 of 31,906 cards (+9 over D2113's 21,102), 45,845 of 59,887 lines (+13).
+
+## D2119 — "Your team" read as "you", and "enters under your control"
+
+Battlebond's cards say "your team" for Two-Headed Giant. In a game without teams, which is every game
+this engine plays, a player's team is that player alone (the set's release notes). `teamlessRow`
+reads a card's text with "your team controls", "under your team's control", "if your team gained",
+"Your team may" and "whenever your team attacks" said of you, and `reteamed` puts the printed text
+back on the result, as D1438's names with full stops are handled. Lines about teammates are left as
+printed and stay unread.
+
+"Enters under your control", the older words for "you control enters", which Decorated Champion
+prints once "your team" is you: a trigger line that refuses as printed is read again with "X you
+control enters" (CR 603.6a, the same event), as D1922's "When you" is.
+
+**Tests.** 4 engine tests (a Warrior with Decorated Champion's trigger; one with "Warriors your team
+controls have haste"; an enchantment with "Whenever a creature enters under an opponent's control,
+you gain 1 life"; a plain Warrior):
+- All three read whole, and each keeps its printed text.
+- My Warrior entering puts a counter on the Champion; the opponent's does not.
+- The opponent's Warrior entering gains me 1 life; mine does not. (This wording already read as
+  printed; the test pins it.)
+- My Warriors have haste; the opponent's do not.
+
+**Faults injected by hand,** caught and restored: no rewrite (3 tests), the printed text not put
+back (1 test), the "under your control" retry not made (2 tests). A branch for "under an opponent's
+control" was written and removed: its fault survived because that wording already read.
+
+Compared before and after on the 59 cards that print "your team" or "enters under … control": Aurora
+Champion, Bull-Rush Bruiser, Decorated Champion, Dwarven Lightsmith, Khorvath Brightflame, Pir,
+Imaginative Rascal, Regna, the Redeemer, Rushblade Commander, Sickle Dancer, Sylvia Brightspear, The
+Alright Henge and Thrasher Brute gained, none lost.
+
+## D2120 — "Whenever a creature you control connives" and "Whenever ~ connives"
+
+Ultron, Unlimited and Iron Monger, Sadistic Tycoon. Connive is now an event, as D1119 made explore
+one. Each connive (D971's on the creature the effect names, and D1141's on a target creature) is
+recorded as its discard resolves, and the creatures that connived are raised as `connives` events
+once the effect settles, each with its controller as the actor; the list is then cleared. The
+trigger rows read "Whenever a creature you control connives", "Whenever another creature you
+control connives" and "Whenever ~ connives", matched as explores are: the creature itself, another,
+or any, and for "you control" only a creature whose controller is the watcher's.
+
+**Tests.** 4 engine tests (a 1/1 that connives as it enters; an enchantment gaining 2 when a creature
+its controller controls connives; a 1/1 gaining 3 when it connives itself; an artifact making a
+target creature connive at {0}):
+- They read whole.
+- My creature conniving gains me 2; the opponent's creature conniving gains me nothing; nothing
+  without the enchantment.
+- The self trigger gains 3 on its own connive.
+- A target creature I control conniving through the artifact gains me 2.
+
+**Faults injected by hand,** caught and restored: the targeted connive not recorded (1 test), the
+entering creature's connive not recorded (2 tests), "you control" ignored (1 test).
+
+Compared before and after on the 51 cards that print "connive": Iron Monger and Ultron gained, none
+lost.
+
+## D2121 — "Whenever you gain (or lose) life during your turn"; one "only once each turn" across two events
+
+Vampire Scrivener, Wax-Wane Witness and Moonstone Harbinger. The life-gained event (Ajani's
+Pridemate's) and D999's life-lost event take `duringYourTurn`: they match only while the watcher's
+controller is the active player. "Gain or lose" is both events, so an effect that does both triggers
+it twice, as the rules have it.
+
+Moonstone Harbinger adds "This ability triggers only once each turn." D532 refused that sentence on
+a line read as several events, because each event is its own trigger with its own record and the
+ability would fire once per event. The events after the first now say how far back the first is
+(`onceEachTurnWith`), and all of them record under the first's key, so the printed ability fires once
+a turn whichever event comes first.
+
+**Tests.** 3 engine tests (seat 0 with an artifact gaining 1 life at {0}, another losing 1 at {0}):
+- They read whole.
+- Scrivener's two lines: a gain on my turn, a loss on my turn and both give 1, 1 and 2 counters; a
+  gain or a loss on the opponent's turn gives none.
+- "Gain or lose": both on my turn give 2 and on the opponent's turn 0; with "only once each turn", a
+  loss, a gain then a loss, and a loss then two gains each give 1.
+
+**Faults injected by hand,** caught and restored: the turn ignored for a gain (2 tests) and for a loss
+(2 tests), each event keeping its own record (1 test), "gain or lose" read as gain only (1 test).
+
+Compared before and after on the 468 cards that print "only once each turn", "only once per turn"
+or "during your turn": Moonstone Harbinger, Vampire Scrivener and Wax-Wane Witness gained, none lost.
+
+## D2122 — "You may pay {1}{W} any number of times. When you pay this cost one or more times, …"
+
+Intrepid Adversary and Tainted Adversary. One number question, how many times, offered up to what the
+seat can pay and paid by the engine: D1379's paid number (`payX`) takes `perUnit`, a mana cost paid
+once per unit in place of generic mana, so colour counts ({1}{W} twice needs two white sources). If
+it was paid at least once, each part of the body runs in order with "that many" as the number of
+times, and "twice that many" as twice it. Tainted Adversary prints the colour before the size
+("black 2/2"); the reader puts the size first, as the token reader takes it.
+
+The reflexive trigger ("When you pay …") is resolved in place, which is the same game while nothing
+in the body is targeted. Primal and Spectral Adversary ("then up to that many target …") stay unread:
+their targets are chosen with the reflexive trigger, after the payment and up to the number paid. The
+bot pays as many times as it can.
+
+**Tests.** 4 engine tests (a 1/1 with the {1}{W} line and the {2}{B} line with tokens, both at {0}):
+- They read whole.
+- With five Plains, two times are offered; paid twice, two counters and four lands tapped. With one
+  Plains and four Swamps, once.
+- Paid no times: nothing happens and nothing is tapped.
+- Paid {2}{B} twice from six Swamps: two counters and four Zombie tokens with decayed, all lands
+  tapped.
+
+**Faults injected by hand,** caught and restored: the cost charged as generic (2 tests), nothing
+charged (2 tests), "twice" dropped (1 test), the body run on no payment (1 test), "that many" read as
+a fixed two (1 test).
+
+Compared before and after on the 627 cards that print "any number of times" or "you may pay {":
+Intrepid Adversary and Tainted Adversary gained (and Ultron from D2120), none lost.
+
+## D2123 — Pack tactics; "Double ~'s power and toughness until end of turn"
+
+Pack tactics: "Whenever ~ attacks, if you attacked with creatures with total power 6 or greater this
+combat, …" (Gnoll Hunter, Werewolf Pack Leader, Targ Nar, Hobgoblin Captain, Minion of the Mighty and
+others). The declaration now records the total power of the creatures declared as attackers, as they
+were declared (`CombatState.declaredPower`), and the intervening "if" reads that number on both of
+its asks (CR 603.4). As the pack tactics rulings say, power changed after the declaration does not
+matter, and a creature put onto the battlefield attacking was never declared (CR 508.4) and is not
+counted. Every printing is on "Whenever ~ attacks", so the attacking player is always the trigger's
+controller.
+
+Also "Double ~'s power and toughness until end of turn" on the source itself (Targ Nar, Reckless
+Amplimancer; Casey Jones's "Double ~'s power"), D825's doubling read for the card's own name: the
+pump is its power and toughness as the ability resolves.
+
+**Tests.** 4 engine tests (a 2/2 Gnoll with pack tactics, a 4/4, a 3/3; a 3/2 with the doubling at
+{0}):
+- They read whole.
+- The Gnoll and the 4/4 attacking (6 power) give a counter, on either player's turn; with the 3/3
+  (5 power), or the Gnoll alone, none.
+- The 4/4 given a -1/-1 counter after the declaration and before the trigger resolves: still a
+  counter.
+- The doubling makes the 3/2 a 6/4 and leaves the 4/4 alone.
+
+**Faults injected by hand,** caught and restored: the live power read in place of the declared one
+(1 test), "6 or greater" read as greater than 6 (2 tests), a fixed power counted for each attacker
+(1 test), the doubling leaving toughness alone (1 test). A check that the attacking player is the
+controller let its fault through, since no printing can tell; it was removed as dead code.
+
+Compared before and after on the 261 cards that print "this combat", "Double " or "Pack tactics":
+Battle Cry Goblin, Casey Jones, Gnoll Hunter, Hobgoblin Captain, Intrepid Outlander, Minion of the
+Mighty, Reckless Amplimancer, Targ Nar, Tiger-Tribe Hunter gained (and Sylvia Brightspear from D2119),
+none lost.
+
+## D2124 — "… this combat" and "… until end of combat"
+
+Yuan Shao's Infantry ("can't be blocked this combat"), Murk Dwellers ("gets +2/+0 until end of
+combat"), Forgestoker Dragon ("That creature can't block this combat"), Jade Statue ("becomes a 3/6
+Golem artifact creature until end of combat"). The sentence is read as the turn's restriction ("…
+this turn") or the turn's size ("… until end of turn"), as D1107 reads "until your next turn", and the
+effects it makes are then given the `end-of-combat` duration, which the engine already expired as the
+end of combat step begins. An effect made after combat, with no end of combat left in the turn, ends
+with the turn at the latest. "Attacks this combat if able" and the other requirement shapes are not
+read here.
+
+D2121 also retargets two compile pins, D532's and D565's, which asserted the refusal of "triggers
+only once each turn" on a line read as several events: the line now reads, the second event sharing
+the first's record. The pins check that sharing.
+
+**Tests.** 4 engine tests (a 1/1 unblockable when it attacks alone, a 1/1 with +2/+0 when unblocked,
+a 0/5 Wall; a 1/1 defender pumping itself +3/+3 until end of combat at {0}):
+- They read whole.
+- Attacking alone, the Wall has no block to make, the effect lasts until end of combat, 1 damage is
+  dealt, and the effect is gone by the second main phase.
+- Unblocked, the 1/1 deals 3 and is a 1/1 again after combat.
+- Pumped in the second main phase, it is a 4/4 then and a 1/1 the next turn.
+
+**Faults injected by hand,** caught and restored: the effect lasting the turn (2 tests), never expired
+at end of combat (2 tests), "can't" read as a size (2 tests), the end of turn not ending it (1 test).
+
+Compared before and after on the 261 cards that print "this combat" or "end of combat": Forgestoker
+Dragon, Jade Statue, Murk Dwellers and Yuan Shao's Infantry gained (and the D2122 and D2123 cards),
+none lost.
+
+Coverage: 21,145 of 31,906 cards (+34 over D2118's 21,111), 45,883 of 59,887 lines (+38).
