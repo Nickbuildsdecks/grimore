@@ -73645,3 +73645,78 @@ The seed, rerun on the fix, finishes in 43 turns. Compared before and after on t
 print "cast it": the same 246 read, none gained or lost; the change is in play, not in reading.
 
 Coverage: 21,164 of 31,906 cards (+19 over D2124's 21,145), 45,909 of 59,887 lines (+26).
+
+## D2131 — "{T}, Sacrifice a Forest: Add three mana in any combination of {R} and/or {G}"
+
+Goblin Clearcutter and Orcish Lumberjack. A mana ability with a cost beyond {T} is read by D1306's
+reader as one ability per choice of colour, and it now takes "two or three mana in any combination of
+{R} and/or {G}" too: one ability per mix of the named colours (for three mana of two colours, {R}{R}{R},
+{R}{R}{G}, {R}{G}{G} and {G}{G}{G}), each with the printed cost. "Any combination of colors" with such a
+cost stays unread, as D2116 left it: five colours make too many mixes for the mana solver (D1209).
+
+**Tests.** 2 engine tests (a 1/1 with the line; a Forest):
+- It reads whole, as the four abilities.
+- Activated for {R}{R}{G}, sacrificing the Forest: the Forest is in the graveyard and the pool holds
+  two red and one green.
+
+**Faults injected by hand,** caught and restored: no colour repeated within a mix (2 tests), one mana
+made instead of three (2 tests).
+
+Compared before and after on the 50 cards that print "any combination of": Goblin Clearcutter and
+Orcish Lumberjack gained, none lost.
+
+## D2132 — "Each creature deals damage to itself equal to its power"
+
+Solar Blaze and Wave of Reckoning, and The Akroan War's chapter III ("Each tapped creature …", whose
+chapter II is still unread). Each creature is the source of its own damage, so lifelink, deathtouch,
+infect and wither apply as its own, and every power is read before any of the damage is dealt.
+
+D546 had kept "Each creature deals damage to itself …" unread so that the targeted reader (Inner
+Struggle's "Target creature deals damage to itself …") would not ask for a target the card does not
+offer; its compile pin now checks the sweep reads with no target.
+
+**Tests.** 3 engine tests (a sorcery and an artifact at {0}; a 3/3, a 2/4, a 2/5 with lifelink):
+- They read whole.
+- The sorcery: the 3/3 dies, the 2/4 lives with 2 damage, and the lifelinker's controller gains 2.
+- "Each tapped creature": only the tapped 3/3 is dealt damage.
+
+**Faults injected by hand,** caught and restored: the spell as the source in place of the creature
+(1 test), "tapped" ignored (1 test), one damage short (2 tests).
+
+Compared before and after on the 404 cards that print "damage to itself" or "equal to its power":
+Solar Blaze and Wave of Reckoning gained, none lost.
+
+## D2133 — "Sacrifice a snow land", "Sacrifice a snow Mountain"
+
+Sunstone and Glacial Crevasses (and Whiteout's graveyard ability, whose other line is still unread).
+D1932's described sacrifice (`permanentDescribed`) takes "snow" beside "legendary" as a supertype
+word, read off the live type line, so "a snow land" is any snow land and "a snow Mountain" a land
+that is both.
+
+**Tests.** 2 engine tests (an artifact and an enchantment, each "Sacrifice a snow …: Draw a card";
+a basic snow Mountain; a Mountain):
+- They read whole.
+- The snow Mountain pays either cost and a card is drawn; the plain Mountain pays neither.
+
+**Faults injected by hand,** caught and restored: "snow" ignored (1 test).
+
+Compared before and after on the 1,029 cards that print "snow" or "Sacrifice a": Glacial Crevasses and
+Sunstone gained (and the two D2131 cards), none lost.
+
+## D2134 — "Whenever you play a legendary land or cast a legendary spell"
+
+Shanid, Sleepers' Scourge. D1187's land-played event takes `legendary`: the land played is legendary,
+read as it is now on the battlefield. The row pairs it with the legendary spell cast (D1120), each
+event its own trigger, as "Whenever you play a land or cast a spell" is.
+
+**Tests.** 2 engine tests (an enchantment gaining 2 life on the line; a legendary land, a Plains, a
+legendary 2/2 and a 2/2 at {0}):
+- It reads whole.
+- Playing the legendary land gains 2, the Plains nothing; casting the legendary 2/2 gains 2, the
+  other 2/2 nothing.
+
+**Faults injected by hand,** caught and restored: "legendary" ignored on the land (1 test).
+
+Compared before and after on the 72 cards that print "play a" and "land": Shanid gained, none lost.
+
+Coverage: 21,171 of 31,906 cards (+7 over D2130's 21,164), 45,917 of 59,887 lines (+8).
