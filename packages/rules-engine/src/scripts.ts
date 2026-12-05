@@ -16193,6 +16193,7 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
           ...(words.protectionFrom.length === 0 ? {} : { protectionFrom: words.protectionFrom }),
           ...(words.protectionQualities === undefined ? {} : { protectionQualities: words.protectionQualities }),
           ...(words.landwalk === undefined ? {} : { landwalk: words.landwalk }),
+          ...(words.allCreatureTypes === true ? { allCreatureTypes: true } : {}),
         }),
       };
     }
@@ -17833,6 +17834,7 @@ function pumpAndGrant(
     ...(grant.protectionFrom.length === 0 ? {} : { protectionFrom: grant.protectionFrom }),
     ...(grant.protectionQualities === undefined ? {} : { protectionQualities: grant.protectionQualities }),
     ...(grant.landwalk === undefined ? {} : { landwalk: grant.landwalk }),
+    ...(grant.allCreatureTypes === true ? { allCreatureTypes: true } : {}),
   };
 }
 
@@ -17857,6 +17859,8 @@ interface GrantedWords {
   readonly landwalk?: readonly string[];
   /** Protection from a quality that is not a colour (D1649): "gains protection from artifacts". */
   readonly protectionQualities?: readonly string[];
+  /** "Gain all creature types" (D2097): `PumpOptions.allCreatureTypes`, Mutavault's field. */
+  readonly allCreatureTypes?: true;
 }
 
 /**
@@ -17866,6 +17870,13 @@ interface GrantedWords {
  * "From creatures", "from instants" and "from the chosen color" stay unread here.
  */
 function grantedWithProtection(granted: string): GrantedWords | null {
+  // "All creature types" among them (D2097): "get +2/+0 and gain all creature types" (Blades of Velis Vel).
+  const typed = /^(.*?)(?:,?\s*(?:and\s+)?)?all creature types$/i.exec(granted.trim());
+  if (typed !== null) {
+    const head = typed[1]!.trim();
+    const others = head === '' ? { keywords: [] as Keyword[], protectionFrom: [] as Color[] } : grantedWithProtection(head);
+    return others === null ? null : { ...others, allCreatureTypes: true };
+  }
   /*
     Landwalk among them (D1475): "gains swampwalk", "gain forestwalk and trample". Not a keyword
     here but its own field, as the printed line's is (`Characteristics.landwalk`), so the words are
@@ -19564,6 +19575,33 @@ function selfEffect(
       Enslaved Scout's mountainwalk. Not a keyword but its own field (`PumpOptions.landwalk`, D1475).
       Until end of turn only, and the bot told what it grants as for a keyword (D1231).
     */
+    /*
+      Protection from a colour granted to itself (D2096): "{W}: Hell-Bent Raider gains protection
+      from white until end of turn", the Knights' and Clerics' "~ gains protection from black". Until
+      end of turn only; told to the bot as a keyword grant is (D1231), so it is not activated again.
+    */
+    // And a quality (D1649's): "~ gains protection from creatures / artifacts until end of turn".
+    const shield = /\bprotection from\b/.test(word) && gained[3] !== undefined ? grantedWithProtection(word) : null;
+    if (shield !== null && (shield.protectionFrom.length > 0 || (shield.protectionQualities ?? []).length > 0) && shield.landwalk === undefined && shield.allCreatureTypes === undefined) {
+      const named = gained[1];
+      const colours = shield.protectionFrom;
+      const qualities = shield.protectionQualities ?? [];
+      return {
+        effect: (c) => {
+          const id = named === undefined ? firstCardTarget(c) ?? itMeans(named, c) : itMeans(named, c);
+          return pump(c.state, [id], c.source, c.controller, {
+            ...(shield.keywords.length === 0 ? {} : { keywords: shield.keywords }),
+            ...(colours.length === 0 ? {} : { protectionFrom: colours }),
+            ...(qualities.length === 0 ? {} : { protectionQualities: qualities }),
+          });
+        },
+        ...(named === undefined ? {} : { abilityFlags: { selfShrink: {
+          grants: shield.keywords,
+          ...(colours.length === 0 ? {} : { protectionFrom: colours }),
+          ...(qualities.length === 0 ? {} : { protectionQualities: qualities }),
+        } } }),
+      };
+    }
     const walk = /^(plains|island|swamp|mountain|forest)walk$/.exec(word);
     if (walk !== null && gained[3] !== undefined) {
       const named = gained[1];
@@ -22873,8 +22911,9 @@ function boardTrigger(matched: RegExpExecArray): readonly BoardEvent[] | null {
     }
     const either = /^(?:creature or artifact|artifact or creature)$/.test(what) ? 'artifact-or-creature'
       : /^creature or planeswalker$/.test(what) ? 'creature-or-planeswalker' : null;
-    if (either === null || !dies) return null;
-    return [{ kind: 'dies', who, of: 'you', what: either, ...nonToken, ...filter } as BoardEvent];
+    // And on an entry, the artifact-or-creature pair (D2091, Weftstalker Ardent).
+    if (either === null || (!dies && either !== 'artifact-or-creature')) return null;
+    return [{ kind: dies ? 'dies' : 'etb', who, of: 'you', what: either, ...nonToken, ...filter } as BoardEvent];
   }
   if (/^[A-Z][A-Za-z'-]*$/.test(printed)) {
     const dying = /dies$/i.test(groups.event ?? '');
@@ -22960,7 +22999,7 @@ function orAnotherTrigger(matched: RegExpExecArray): readonly BoardEvent[] | nul
   if (filter === null) return null;
   // "Another creature or artifact you control dies" (D1125, Al Bhed Salvagers): D1122's either-type.
   const pair = /^(?:creature or artifact|artifact or creature)$/i.test(printed);
-  if (pair && !dies) return null;
+  // And on an entry (D2091, Haliya): the entry event answers the pair too now.
   // A tribe optionally followed by the type it is a tribe of: "another Human creature you control".
   const parts = pair ? null : /^([A-Z][A-Za-z'-]*)(?: (creature|permanent|artifact|enchantment))?$/.exec(printed);
   const bare = pair ? null : /^(creature|permanent|artifact|enchantment|land)$/i.exec(printed);
@@ -23056,6 +23095,9 @@ function castDescriptor(printed: string): Partial<CastEvent> | null {
   const words = text.split(/,\s*(?:or\s+)?|\s+or\s+/i).map((word) => word.trim()).filter(Boolean);
   const colours = words.map((word) => CAST_COLOURS[word.toLowerCase() as keyof typeof CAST_COLOURS]);
   if (colours.every((colour) => colour !== undefined)) return { ofColours: colours as Color[] };
+  // "A nonblack spell" (D2090, Soot Imp, Dwarven Patrol): not of that colour.
+  const nonColour = /^non(white|blue|black|red|green)$/i.exec(text.trim());
+  if (nonColour !== null) return { notColours: [CAST_COLOURS[nonColour[1]!.toLowerCase() as keyof typeof CAST_COLOURS] as Color] };
   // A subtype is capitalised where it is printed; nothing else in this position is.
   if (words.every((word) => /^[A-Z][A-Za-z'-]*$/.test(word))) return { ofSubtypes: words };
   /*
@@ -23069,7 +23111,7 @@ function castDescriptor(printed: string): Partial<CastEvent> | null {
   if (pair !== null) {
     const colour = castDescriptor(pair[1]!);
     const kind = castDescriptor(pair[2]!);
-    const colourOnly = colour !== null && Object.keys(colour).every((key) => key === 'ofColours' || key === 'multicoloured' || key === 'colorless');
+    const colourOnly = colour !== null && Object.keys(colour).every((key) => key === 'ofColours' || key === 'notColours' || key === 'multicoloured' || key === 'colorless');
     if (colourOnly && kind !== null && Object.keys(kind).every((key) => !(key in colour!))) return { ...colour, ...kind };
   }
   return null;
@@ -23658,6 +23700,11 @@ const TRIGGER_SHAPES: readonly ({
   {
     prologue: (self) => new RegExp(`^Whenever one or more \\+1/\\+1 counters are put on ${self}, (.+)$`, 'i'),
     on: [{ kind: 'counters-put', counter: '+1/+1' }],
+  },
+  // "Whenever **a** +1/+1 counter is put on ~" (D2089, Fathom Mage): the same event, once per counter.
+  {
+    prologue: (self) => new RegExp(`^Whenever a \\+1/\\+1 counter is put on ${self}, (.+)$`, 'i'),
+    on: [{ kind: 'counters-put', counter: '+1/+1', perCounter: true }],
   },
   /*
     "Whenever you put one or more +1/+1 counters on this creature" (D881, Exemplar of Light): the same
@@ -32821,6 +32868,7 @@ function newBodyFrom(predicates: string): { readonly opts: PumpOptions; readonly
         ...(words.protectionFrom.length === 0 ? {} : { protectionFrom: words.protectionFrom }),
         ...(words.protectionQualities === undefined ? {} : { protectionQualities: words.protectionQualities }),
         ...(words.landwalk === undefined ? {} : { landwalk: words.landwalk }),
+        ...(words.allCreatureTypes === true ? { allCreatureTypes: true } : {}),
       };
     } else if (becomes !== null && opts.setCreatureTypes === undefined && opts.addSubtypes === undefined) {
       const types = becomes[2]!.split(' ');
@@ -35562,6 +35610,7 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
       const shielded = {
         ...(shield.length === 0 ? {} : { protectionFrom: shield }),
         ...(qualities.length === 0 ? {} : { protectionQualities: qualities }),
+        ...(grant?.allCreatureTypes === true ? { allCreatureTypes: true } : {}),
         ...(grant?.landwalk === undefined ? {} : { landwalk: grant.landwalk }),
       };
       const options: PumpOptions = becomes === undefined || becomes === null
@@ -37373,6 +37422,52 @@ function readEffectCore(
     }
   }
   /*
+    "Put those counters on target creature you control" (D2094): Iron Apprentice, Scolding
+    Administrator, Resourceful Defense, The Ozolith ("put those counters on The Ozolith"), after
+    "if it had counters on it": the counters the permanent the trigger is about had as it left
+    (`subjectCounters`, D1015's), not the markers the engine keeps, each kind in its number.
+    And "Move all counters from ~ onto target creature" (The Ozolith): every counter on the source,
+    markers apart, moved to the target.
+  */
+  const those = new RegExp(`^put those counters on (?:(${selfRef(name)})|(.+))$`, 'i').exec(clause.trim().replace(/\.$/, ''));
+  if (those !== null) {
+    const real = (counters: Readonly<Record<string, number>> | undefined) => Object.entries(counters ?? {}).filter(([kind, n]) => n > 0 && !MARKERS.has(kind));
+    const placeOn = (state: GameState, id: string, counters: Readonly<Record<string, number>> | undefined) => (state.instances[id]?.zone === 'battlefield'
+      ? real(counters).reduce((next, [kind, n]) => addCounters(next, id, kind, n), state)
+      : state);
+    if (those[1] !== undefined) return { effect: (c) => placeOn(c.state, c.source, c.subjectCounters) };
+    const spec = parsedTargetPhrase(those[2]!.toLowerCase());
+    if (spec !== null && (spec.count ?? 1) === 1) {
+      return {
+        targets: [{ ...spec, description: those[2]!.toLowerCase() } as TargetSpec],
+        effect: (c) => {
+          const aim = c.targets[0];
+          return aim?.kind === 'card' ? placeOn(c.state, aim.id, c.subjectCounters) : c.state;
+        },
+      };
+    }
+  }
+  const moveAll = new RegExp(`^move all counters from (?:${selfRef(name)}) onto (target .+)$`, 'i').exec(clause.trim().replace(/\.$/, ''));
+  if (moveAll !== null) {
+    const spec = parsedTargetPhrase(moveAll[1]!.toLowerCase());
+    if (spec !== null && (spec.count ?? 1) === 1) {
+      return {
+        targets: [{ ...spec, description: moveAll[1]!.toLowerCase() } as TargetSpec],
+        effect: (c) => {
+          const aim = c.targets[0];
+          const from = c.state.instances[c.source];
+          if (aim?.kind !== 'card' || aim.id === c.source || from?.zone !== 'battlefield' || c.state.instances[aim.id]?.zone !== 'battlefield') return c.state;
+          let state = c.state;
+          for (const [kind, n] of Object.entries(from.counters)) {
+            if ((n ?? 0) <= 0 || MARKERS.has(kind)) continue;
+            for (let i = 0; i < n!; i++) state = moveCounter(state, c.source, aim.id, kind);
+          }
+          return state;
+        },
+      };
+    }
+  }
+  /*
     "Target opponent puts a card from their hand on top of their library" (D2077): Chittering Rats,
     Chimney Imp; and "Put a card from your hand on top of your library". The player named chooses the
     card from their own hand (Ravenous Rats' question), and it goes on top. Nothing with an empty hand.
@@ -37971,6 +38066,19 @@ function readEffectCore(
   if (split !== null) {
     const n = WORD_NUMBERS[split[1]!.toLowerCase()];
     if (n !== undefined && n > 0) return factOrFiction(n);
+  }
+  // Patriarch's Bidding (D2093): see `patriarchsBidding`.
+  if (/^each player chooses a creature type for all creature cards of a chosen type to return from each graveyard to the battlefield$/i.test(clause.trim().replace(/\.$/, ''))) {
+    return patriarchsBidding();
+  }
+  // Animation Module and Powerful Broker (D2092): see `anotherCounterOfKind`.
+  const kindOf = /^give (target .+?) another counter of (a|each) kind it has$/i.exec(clause.trim().replace(/\.$/, ''));
+  if (kindOf !== null) {
+    const aim = kindOf[1]!.toLowerCase();
+    const parsed = aim === 'target permanent or player' ? { kind: 'permanent-or-player' as const } : parsedTargetPhrase(aim);
+    if (parsed !== null && (parsed.count ?? 1) === 1 && parsed.optional !== true) {
+      return anotherCounterOfKind({ ...parsed, description: aim } as TargetSpec, kindOf[2]!.toLowerCase() === 'each');
+    }
   }
   // Seasons Past (D2088): see `distinctValuesToHand`.
   if (/^return any number of cards with different mana values from your graveyard to your hand$/i.test(clause.trim().replace(/\.$/, ''))) {
@@ -40308,6 +40416,19 @@ function clausesOf(line: string): readonly string[] {
     .replace(/then that player or that permanent's controller may pay ((?:\{[^}]+\})+)\.\s+If the player does, they may copy this spell and may choose a new target for that copy/gi, 'then that player or that permanent\'s controller may pay $1 and if they do they may copy this spell and may choose a new target for that copy')
     // Torment of Hailfire (D730): "Repeat the following process X times." is said of the next sentence.
     .replace(/Repeat the following process X times\.\s+(Each opponent loses)/gi, 'repeat the following process X times: $1')
+    // Winds of Abandon (D2095): one exiled creature's controller searches, Path to Exile's shape
+    // without "may"; overloaded, each exiled creature's controller does (`eachOfTheTarget`).
+    .replace(/For each creature exiled this way, its controller searches their library for a basic land card\.\s+Those players put those cards onto the battlefield tapped, then shuffle/gi,
+      'Its controller searches their library for a basic land card, put that card onto the battlefield tapped, then shuffle')
+    // Patriarch's Bidding (D2093): the choices and the return are one effect. See `patriarchsBidding`.
+    .replace(/Each player chooses a creature type\.\s+Each player returns all creature cards of a type chosen this way from their graveyard to the battlefield/gi,
+      'each player chooses a creature type for all creature cards of a chosen type to return from each graveyard to the battlefield')
+    // Animation Module, Dathon, Ichormoon Gauntlet (D2092): one choice and one counter. See `anotherCounterOfKind`.
+    .replace(/choose a counter on (target (?:permanent or player|permanent|[a-z]+ you control))\.\s+(?:Give that permanent or player another counter of that kind|Put (?:another|an additional) counter of that kind on (?:it|that permanent))(?=\.|$)/gi,
+      (_m, aim: string) => `give ${aim} another counter of a kind it has`)
+    // Powerful Broker, Maulfist Revolutionary, Skyship Plunderer (D2092): each kind.
+    .replace(/for each kind of counter on (target (?:permanent or player|permanent)), give that permanent or player another counter of that kind/gi,
+      (_m, aim: string) => `give ${aim} another counter of each kind it has`)
     // Galvanic Discharge and Die Young (D2084): three sentences, one energy payment. See `energyBolt`.
     .replace(/Choose target (creature|creature or planeswalker)\.\s+You get ((?:\{E\})+), then you may pay any amount of \{E\}\.\s+(?:[^.]+? deals that much damage to that (?:creature|permanent)|The creature gets -1\/-1 until end of turn for each \{E\} paid this way)(?=\.|$)/gi,
       (m: string, what: string, energy: string) => `get ${energy.length / 3} energy then pay any amount of energy for ${/deals that much damage/i.test(m) ? 'that much damage' : '-1/-1 until end of turn for each energy paid'} to target ${what.toLowerCase()}`)
@@ -41057,6 +41178,94 @@ function factOrFiction(n: number): ReadEffect {
  * The bot, as the separator, puts the permanent worth most alone in the first pile. As the player
  * choosing, it sacrifices the pile worth less, counting each permanent as one plus its mana value.
  */
+/**
+ * Patriarch's Bidding (D2093): "Each player chooses a creature type. Each player returns all creature
+ * cards of a type chosen this way from their graveyard to the battlefield." Every player is asked for
+ * a type, starting with the caster; then each player's creature cards with any chosen type come back
+ * under their owner's control, all at once. The bot names the type most common among the creature
+ * cards in its own graveyard, or its deck's own tribe when it has none.
+ */
+function patriarchsBidding(): ReadEffect {
+  const creatureCards = (state: GameState, seat: SeatIndex) => listAt(state, zoneKey(seat, 'graveyard')).filter((id) => {
+    const def = state.cardDefs[state.instances[id]?.defKey ?? ''];
+    return def !== undefined && hasType(parseTypeLine(def.typeLine), 'creature');
+  });
+  return {
+    decisions: [{
+      who: 'each-player', prompt: 'Choose a creature type', options: CHOOSABLE_TYPES,
+      optionsFor: creatureTypeOptions,
+      best: (state: GameState, chooser: SeatIndex) => {
+        const counts = new Map<string, number>();
+        for (const id of creatureCards(state, chooser)) {
+          for (const type of parseTypeLine(state.cardDefs[state.instances[id]!.defKey]!.typeLine).subtypes) {
+            if (isCreatureType(type)) counts.set(type, (counts.get(type) ?? 0) + 1);
+          }
+        }
+        let best: string | undefined;
+        let most = 0;
+        for (const [type, n] of counts) if (n > most) { best = type; most = n; }
+        return best ?? creatureTypeOptions(state, chooser)[0];
+      },
+    }],
+    effect: (c) => {
+      const chosen = new Set(c.decisions.map((answer) => answer.option?.toLowerCase()).filter((word): word is string => word !== undefined));
+      let state = c.state;
+      for (const seat of state.seats) {
+        if (seat.eliminated) continue;
+        for (const id of creatureCards(state, seat.index)) {
+          const subtypes = parseTypeLine(state.cardDefs[state.instances[id]!.defKey]!.typeLine).subtypes;
+          if (subtypes.some((type) => chosen.has(type.toLowerCase()))) state = putOntoBattlefield(state, id, state.instances[id]!.owner);
+        }
+      }
+      return state;
+    },
+  };
+}
+
+/**
+ * "Choose a counter on target permanent or player. Give that permanent or player another counter of
+ * that kind" (D2092, Animation Module; Dathon's and Ichormoon Gauntlet's "put another / an
+ * additional counter of that kind on it"), and "For each kind of counter on target permanent or
+ * player, give that permanent or player another counter of that kind" (Powerful Broker, Maulfist
+ * Revolutionary, Skyship Plunderer). The kinds are the ones the target has as the ability resolves:
+ * a permanent's counters, not the markers the engine keeps (D2041), or a player's (poison, energy,
+ * experience). With one kind to choose the controller is asked which; the bot adds a +1/+1 or a
+ * loyalty counter to its own and poison to an opponent, where it can.
+ */
+function anotherCounterOfKind(target: TargetSpec, each: boolean): ReadEffect {
+  const kindsOn = (state: GameState, aim: Target | undefined): readonly string[] => {
+    if (aim?.kind === 'player') {
+      return Object.entries(state.seats[aim.seat]?.counters ?? {}).filter(([, n]) => (n ?? 0) > 0).map(([kind]) => kind);
+    }
+    if (aim?.kind !== 'card' || state.instances[aim.id]?.zone !== 'battlefield') return [];
+    return Object.entries(state.instances[aim.id]!.counters).filter(([kind, n]) => (n ?? 0) > 0 && !MARKERS.has(kind)).map(([kind]) => kind);
+  };
+  const give = (state: GameState, aim: Target, kind: string): GameState => (aim.kind === 'player'
+    ? addSeatCounters(state, aim.seat, kind, 1)
+    : aim.kind === 'card' ? addCounters(state, aim.id, kind, 1) : state);
+  return {
+    targets: [target],
+    ...(each ? {} : {
+      decisions: [(state: GameState, _source: string, at?: EffectContext): DecisionSpec => {
+        const aim = at?.targets[0];
+        const kinds = kindsOn(state, aim);
+        const mine = aim?.kind === 'player' ? aim.seat === at?.controller : aim?.kind === 'card' && state.instances[aim.id]?.zoneSeat === at?.controller;
+        return {
+          who: 'controller', prompt: 'Choose a kind of counter to add', options: kinds.length === 0 ? ['None'] : kinds,
+          best: () => (mine ? kinds.find((k) => k === '+1/+1' || k === 'loyalty') : kinds.find((k) => k === 'poison' || k === '-1/-1')) ?? kinds[0] ?? 'None',
+        };
+      }],
+    }),
+    effect: (c) => {
+      const aim = c.targets[0];
+      if (aim === undefined) return c.state;
+      const kinds = kindsOn(c.state, aim);
+      const chosen = each ? kinds : kinds.filter((k) => k === c.decisions[0]?.option);
+      return chosen.reduce((state, kind) => give(state, aim, kind), c.state);
+    },
+  };
+}
+
 /**
  * Seasons Past's "Return any number of cards with different mana values from your graveyard to your
  * hand" (D2088): one question from the graveyard, any number, answered only with cards whose mana
@@ -46069,7 +46278,7 @@ function composeEffectsAsPrinted(
       asks the first player among the targets, so the question is safe when the first part aims at
       players alone and nothing after it could be one.
     */
-    const PLAYERISH = new Set<TargetSpec['kind']>(['player', 'any', 'player-or-planeswalker']);
+    const PLAYERISH = new Set<TargetSpec['kind']>(['player', 'any', 'player-or-planeswalker', 'permanent-or-player']);
     const ownPlayer = (part: ReadEffect, i: number): boolean => i === 0
       && (part.targets ?? []).every((spec) => spec.kind === 'player')
       && specs.slice((part.targets ?? []).length).every((spec) => !PLAYERISH.has(spec.kind));
@@ -52868,6 +53077,10 @@ function interveningConditionRows(
     "If it has three or more +1/+1 counters on it" (D1314): the Ordeals. Live, on "it" as the clause
     reads it (`itMeans`): the creature the trigger is about, else the source.
   */
+  // "If ~ has counters on it" (D2094, The Ozolith): any counter on the source, live, markers apart.
+  if (new RegExp(`^(?:${selfRef(name)}) has (?:one or more )?counters on it$`, 'i').test(text)) {
+    return (c) => Object.entries(c.state.instances[c.source]?.counters ?? {}).some(([kind, n]) => (n ?? 0) > 0 && !MARKERS.has(kind));
+  }
   const has = /^it has (\w+) or more ([+-]\d+\/[+-]\d+|[a-z]+) counters on it$/i.exec(text);
   if (has !== null) {
     const least = countFrom(has[1]!);

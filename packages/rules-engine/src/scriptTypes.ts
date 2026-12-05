@@ -53,6 +53,8 @@ export interface TargetSpec {
     // A spell on the stack or a permanent (D1339): Venser's "target spell or permanent". The
     // permanent half is narrowed by `filter` ("or creature", "or nonland permanent").
     | 'spell-or-permanent'
+    // Any permanent or any player (D2092): Animation Module's "target permanent or player".
+    | 'permanent-or-player'
     | 'graveyard-creature' | 'graveyard-land' | 'graveyard-card';
   /** Shown to the player choosing, e.g. "target creature an opponent controls". */
   readonly description: string;
@@ -334,7 +336,8 @@ export type TriggerEvent =
        * constellation and eerie. They are answered from `subjectTypes` below rather than from a
        * boolean of their own.
        */
-      readonly what?: 'creature' | 'permanent' | 'land' | 'artifact' | 'enchantment';
+      // D2091: "another creature or artifact you control enters" (Haliya, Weftstalker Ardent).
+      readonly what?: 'creature' | 'permanent' | 'land' | 'artifact' | 'enchantment' | 'artifact-or-creature';
       /**
        * "Whenever a **nonartifact** permanent you control enters" (D1538, Cloudstone Curio), "a
        * nonland / noncreature permanent": the card type it must not have, asked of the live type line
@@ -1469,6 +1472,8 @@ export type TriggerEvent =
       readonly ofColours?: readonly Color[];
       /** "A spell that's both red and white" (D988): every one of these colours, not any. */
       readonly allColours?: readonly Color[];
+      /** "A **nonblack** spell" (D2090, Soot Imp): none of these colours. */
+      readonly notColours?: readonly Color[];
       /**
        * "Whenever a player casts a **multicolored** spell" — two or more colours (CR 105.1).
        *
@@ -2103,6 +2108,11 @@ export type TriggerEvent =
       readonly subjectIsPlaneswalker?: boolean;
       /** Set by the engine (D1300): how many were put, for "that many". */
       readonly amount?: number;
+      /**
+       * "Whenever **a** +1/+1 counter is put on ~" (D2089, Fathom Mage): once for each counter put,
+       * not once for the placement (the card's ruling). The engine fires it `amount` times.
+       */
+      readonly perCounter?: true;
       /**
        * "When the fourth plan counter is put on this enchantment" (D1963): only the placement that
        * takes the count from below this number to it or past it. The engine sets `total`, the count
@@ -3879,7 +3889,10 @@ export interface AbilityDef {
    * is somebody else's creature and `TargetSpec` carries that; a shrink that also drains a life is a
    * real play.
    */
-  readonly selfShrink?: { readonly grants: readonly Keyword[]; readonly landwalk?: readonly string[] };
+  readonly selfShrink?: {
+    readonly grants: readonly Keyword[]; readonly landwalk?: readonly string[];
+    readonly protectionFrom?: readonly Color[]; readonly protectionQualities?: readonly string[];
+  };
 }
 
 /** An Aura: what it may enchant, and what it does to the thing it is attached to. */

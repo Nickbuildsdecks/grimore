@@ -4386,8 +4386,11 @@ function shrinksItselfForNothing(state: GameState, action: Action): boolean {
   )) return true;
   const ch = characteristicsOf(state, inst);
   // And landwalk (D1572), which is not a keyword: "{U}: ~ gains islandwalk until end of turn".
+  // And protection from a colour (D2096): "{W}: ~ gains protection from black until end of turn".
   return shrink.grants.every((word) => ch.keywords.has(word))
-    && (shrink.landwalk ?? []).every((land) => (ch.landwalk ?? []).includes(land));
+    && (shrink.landwalk ?? []).every((land) => (ch.landwalk ?? []).includes(land))
+    && (shrink.protectionFrom ?? []).every((colour) => ch.protectionFrom.includes(colour))
+    && (shrink.protectionQualities ?? []).every((quality) => ch.protectionQualities.includes(quality));
 }
 
 /**

@@ -135,7 +135,7 @@ function satisfies(
 ): boolean {
   if (candidate.kind === 'player') {
     if (spec.kind !== 'player' && spec.kind !== 'any'
-      && spec.kind !== 'player-or-planeswalker') return false;
+      && spec.kind !== 'player-or-planeswalker' && spec.kind !== 'permanent-or-player') return false;
     const seat = state.seats[candidate.seat];
     if (seat === undefined || seat.eliminated) return false;
     // Protection from everything (D718): no spell or ability may target them, their own included.
@@ -247,7 +247,7 @@ export function legalTargets(
 ): Target[] {
   const out: Target[] = [];
   if (spec.kind === 'player' || spec.kind === 'any'
-    || spec.kind === 'player-or-planeswalker') {
+    || spec.kind === 'player-or-planeswalker' || spec.kind === 'permanent-or-player') {
     for (const seat of state.seats) {
       const candidate: Target = { kind: 'player', seat: seat.index };
       if (isLegalTarget(state, spec, candidate, controller, source)) out.push(candidate);
@@ -575,7 +575,13 @@ export function stillHasLegalTarget(
 export function hasAnyLegalTargets(
   state: GameState, specs: readonly TargetSpec[], controller: SeatIndex, source?: string,
 ): boolean {
+  /*
+    A required spec of more than one ("two target creatures") needs that many different legal
+    objects (CR 115.3, 601.2c, 603.3d): with one creature on the battlefield it cannot be cast, and a
+    trigger asking for two is not put on the stack (D2098). Found by sweep 182101 (seed 182136): The
+    Trickster-God's Heist's chapter with one creature out asked a question nobody could answer.
+  */
   return specs.every((spec) => (spec.optional
     ? (spec.min ?? 0) === 0 || legalTargets(state, spec, controller, source).length >= spec.min!
-    : legalTargets(state, spec, controller, source).length > 0));
+    : legalTargets(state, spec, controller, source).length >= Math.max(1, spec.countFromX === undefined ? spec.count ?? 1 : 1)));
 }

@@ -2441,7 +2441,9 @@ function playableTargets(
     creature to target is not castable, and offering it had the bot cast Wind Sail at nothing, which
     the cast then refused (sweep 61301, seed 61396).
   */
-  const ok = specs.every((spec, i) => (candidates[i]?.length ?? 0) >= (spec.optional ? spec.min ?? 0 : 1));
+  // And a required count of more than one (D2098, CR 115.3): "two target creatures" needs two.
+  const ok = specs.every((spec, i) => (candidates[i]?.length ?? 0)
+    >= (spec.optional ? spec.min ?? 0 : Math.max(1, spec.countFromX === undefined ? spec.count ?? 1 : 1)));
   return { ok, candidates };
 }
 

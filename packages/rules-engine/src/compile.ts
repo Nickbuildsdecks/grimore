@@ -939,7 +939,7 @@ function roomScript(name: string, scripts: readonly (CardScript | undefined)[]):
 /** The script fields a fused half may have: a spell's targets, questions and effect, and two hints. */
 const FUSABLE_FIELDS = new Set(['name', 'targets', 'decisions', 'onResolve', 'expiresAtEndOfTurn', 'removesACreature']);
 /** The target kinds that can be a player, which a "target player" question would look for. */
-const PLAYER_KINDS = new Set(['player', 'any', 'player-or-planeswalker']);
+const PLAYER_KINDS = new Set(['player', 'any', 'player-or-planeswalker', 'permanent-or-player']);
 
 /**
  * Two halves' scripts as one fused spell (D1295, CR 702.102d): the left half's targets, then the

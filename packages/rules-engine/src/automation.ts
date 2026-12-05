@@ -1725,6 +1725,9 @@ function triggerMatches(
       */
       if (want.ofColours !== undefined
         && !want.ofColours.some((colour) => (e.colors ?? []).includes(colour))) return false;
+      // "A nonblack spell" (D2090): none of them.
+      if (want.notColours !== undefined
+        && want.notColours.some((colour) => (e.colors ?? []).includes(colour))) return false;
       if (want.allColours !== undefined
         && !want.allColours.every((colour) => (e.colors ?? []).includes(colour))) return false;
       if (want.multicoloured === true && (e.colors ?? []).length < 2) return false;
@@ -2346,7 +2349,7 @@ function triggerMatches(
       // "A land is put into a graveyard from the battlefield" (D995), off the same live type line.
       if (want.kind === 'dies' && want.what === 'land' && !(e.subjectTypes ?? []).includes('land')) return false;
       // "Another creature or artifact you control" and "a nonland permanent" (D1122), off the same.
-      if (want.kind === 'dies' && want.what === 'artifact-or-creature'
+      if ((want.kind === 'dies' || want.kind === 'etb') && want.what === 'artifact-or-creature'
         && e.subjectIsCreature !== true && !(e.subjectTypes ?? []).includes('artifact')) return false;
       if (want.kind === 'dies' && want.what === 'nonland' && (e.subjectTypes ?? ['land']).includes('land')) return false;
       // D1935: "an artifact or enchantment", either type, off the same.
@@ -3058,7 +3061,8 @@ function fireTrigger(
     ...(event.kind === 'crews' ? { subject: event.vehicle } : {}),
     // What it had on it before the event, for a trigger that counts counters that are gone by
     // the time it resolves. See `StackObject.subjectCounters`.
-    ...(event.kind === 'dies' && event.subjectCounters !== undefined
+    // And on a leave (D2094): The Ozolith's "put those counters on ~" after "leaves the battlefield".
+    ...((event.kind === 'dies' || event.kind === 'leaves') && event.subjectCounters !== undefined
       ? { subjectCounters: event.subjectCounters }
       : {}),
     /*
@@ -3978,6 +3982,12 @@ function raise(
       if (next.stackOrder.length > before && trigger.modal === undefined) {
         for (let extra = extraTriggerCount(next, event, inst, subject); extra > 0; extra -= 1) {
           next = fireTrigger(next, trigger, id, inst, i, event, actor, subject, fromStack);
+        }
+        // "Whenever a +1/+1 counter is put on ~" (D2089): once more for each counter after the first.
+        if (trigger.on.kind === 'counters-put' && trigger.on.perCounter === true && event.kind === 'counters-put') {
+          for (let more = (event.amount ?? 1) - 1; more > 0; more -= 1) {
+            next = fireTrigger(next, trigger, id, inst, i, event, actor, subject, fromStack);
+          }
         }
       }
     }
