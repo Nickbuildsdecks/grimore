@@ -2925,6 +2925,12 @@ export interface ContinuousEffect {
    */
   readonly setColors?: readonly Color[];
   /**
+   * Colours added to the ones it has (D2066): "is a white Angel in addition to its other colors and
+   * types" (Angelic Armaments, Blade of the Oni). Layer 5 like `setColors`, and in the same effect
+   * order, so a later "becomes red" replaces what this added and an earlier one is added to.
+   */
+  readonly addColors?: readonly Color[];
+  /**
    * A colour every object has in addition to its others, wherever it is (D1768, Painter's Servant):
    * "All cards that aren't on the battlefield, spells, and permanents are the chosen color in
    * addition to their other colors." Read by `characteristicsOf` for every instance, whatever the
@@ -3439,16 +3445,22 @@ function conditionMet(state: GameState, effect: ContinuousEffect): boolean {
  * one winning — what `characteristicsOf` computes, without the rest of it. A colour-scoped effect
  * never sets a colour, so asking only the colour-setting effects cannot come back here.
  */
+/** The colours with `added` put in, each once, in the printed WUBRG order (D2066). */
+function addedColours(colours: readonly Color[], added: readonly Color[]): readonly Color[] {
+  const all = new Set<Color>([...colours, ...added]);
+  return (['W', 'U', 'B', 'R', 'G'] as const).filter((c) => all.has(c));
+}
+
 function layerFiveColours(
   state: GameState, instance: CardInstance, creature: boolean, typeLine: TypeLine,
 ): readonly Color[] {
   const def = isFaceDownObject(instance) ? FACE_DOWN : state.cardDefs[instance.castAs ?? instance.defKey];
   let colours: readonly Color[] = printedColors(def);
   for (const effect of state.effects ?? []) {
-    if (effect.setColors === undefined || effect.scope.kind === 'controller-color') continue;
+    if ((effect.setColors === undefined && effect.addColors === undefined) || effect.scope.kind === 'controller-color') continue;
     if (silenced(state, effect.source)) continue;
     if (!effectApplies(state, effect, instance, creature, typeLine)) continue;
-    colours = effect.setColors;
+    colours = effect.setColors ?? addedColours(colours, effect.addColors ?? []);
   }
   // And Painter's Servant's colour (D1768), so "white creatures you control" counts a painted one.
   return paintedColours(state, colours);
@@ -4693,6 +4705,8 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
     // Layer 5 (CR 613.1d), which only has to be in effect order to be right: two effects that both
     // set a colour resolve last-one-wins, the same way two that set power do.
     if (effect.setColors !== undefined) setColors = effect.setColors;
+    // And an added colour (D2066), on whatever the colours are by then.
+    if (effect.addColors !== undefined) setColors = addedColours(setColors ?? instance.prototype?.colors ?? printedColors(def), effect.addColors);
   }
 
   // 7b, then 7c, then 7d: the base is whatever the last setting effect said (or the printed

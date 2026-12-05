@@ -713,3 +713,11 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D2062 (this session): an Aura moved onto the creature that entered (`eventRelativeEffect`); `moveAura` no longer re-points a control effect, so a moved Control Magic gives the old host back. Files: rules-engine effects.ts, scripts.ts, scripts.test.ts.
 - D2063 (this session): "… to the battlefield and attach ~ to it" (Pre-War Formalwear, Deathrender). Files: rules-engine scripts.ts, scripts.test.ts.
 - D2064 (this session): "Whenever ~ attacks or blocks / blocks / becomes blocked while …" as the intervening if. Files: rules-engine scripts.ts, scripts.test.ts.
+- D2065 (this session): an attachment's predicate list cut at its commas outside quotation marks and read part by part (`predicateList`): ward or a quoted ability in the middle (the job-select Equipment). Files: rules-engine scripts.ts, scripts.test.ts.
+- D2066 (this session): layer-5 `addColors` ("is a white Angel in addition to its other colors and types"), in effect order with `setColors`. Files: rules-engine characteristics.ts, effects.ts, scripts.ts, scripts.test.ts.
+- D2067 (this session): attachment rider "is a (black) Zombie" replacing types and colour; two predicates joined by "and". Files: rules-engine scripts.ts, scripts.test.ts.
+- D2068 (this session): "That creature is / It's a <colour> <type> in addition to its other …" after a return, sourced on the creature. Files: rules-engine scripts.ts, scripts.test.ts.
+- D2069 (this session): "Whenever ~ or another <kind> you control leaves the battlefield" (board leave, self counted). Files: rules-engine scripts.ts, scripts.test.ts.
+- D2070 (this session): batched event `permanents-left` ("one or more … leave the battlefield [without dying]"), raised once per settle. Files: rules-engine automation.ts, scriptTypes.ts, scripts.ts, scripts.test.ts.
+- D2071 (this session): `commander: 'controlled'` ("a commander you control") on etb/attacks, and the commander filter on combat damage; `triggerMatches` takes the subject id. Files: rules-engine automation.ts, scriptTypes.ts, scripts.ts, scripts.test.ts.
+- D2072 (this session): "Add two mana of different colors" as runs of distinct colours (Firemind Vessel, Guild Globe). Files: rules-engine fromCardData.ts, scripts.test.ts.

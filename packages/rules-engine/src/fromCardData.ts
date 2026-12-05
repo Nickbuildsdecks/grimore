@@ -877,6 +877,21 @@ function parseManaLine(line: string, name: string, chosenOk = false): ManaLine |
     build(0, []);
     return { mode: 'runs', produces: palette, runs, cost, printed, damage, ...(freezes ? { freezes: true as const } : {}), ...(gains === undefined ? {} : { gains }), ...(onlyIf === null ? {} : { onlyIf, onlyIfWords: rest.replace(/\.$/, '') }), ...(spendOnly === undefined ? {} : { spendOnly }) };
   }
+  /*
+    "Two mana of different colors" (D2072): Firemind Vessel, Guild Globe, Component Pouch. Every pair
+    of two distinct colours is one run, as D1209's combinations are, with no colour twice.
+  */
+  const different = /^(two|three) mana of different colou?rs$/i.exec(body);
+  if (different !== null) {
+    const n = WORDS[different[1]!.toLowerCase()]!;
+    const runs: ManaType[][] = [];
+    const build = (from: number, run: ManaType[]): void => {
+      if (run.length === n) { runs.push(run); return; }
+      for (let i = from; i < COLOURS.length; i++) build(i + 1, [...run, COLOURS[i]!]);
+    };
+    build(0, []);
+    return { mode: 'runs', produces: [...COLOURS], runs, cost, printed, damage, ...(freezes ? { freezes: true as const } : {}), ...(gains === undefined ? {} : { gains }), ...(onlyIf === null ? {} : { onlyIf, onlyIfWords: rest.replace(/\.$/, '') }), ...(spendOnly === undefined ? {} : { spendOnly }) };
+  }
   // "An amount of {G} equal to your devotion to green" (D713): Karametra's Acolyte's count.
   const devoted = /^an amount of (\{[WUBRG]\}) equal to your devotion to (white|blue|black|red|green)$/i.exec(body);
   if (devoted !== null) {

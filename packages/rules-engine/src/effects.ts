@@ -4231,6 +4231,8 @@ export interface PumpOptions {
   readonly allCreatureTypes?: boolean;
   /** See `ContinuousEffect.setColors` — layer 5, "becomes red". */
   readonly setColors?: readonly Color[];
+  /** See `ContinuousEffect.addColors` (D2066). */
+  readonly addColors?: readonly Color[];
   /** See `ContinuousEffect.paintsColour` (D1768). */
   readonly paintsColour?: Color;
   /** See `ContinuousEffect.graveyardsLoseAbilities` (D1771). */
@@ -4380,6 +4382,7 @@ export function modsFrom(opts: PumpOptions): Omit<ContinuousEffect, 'id' | 'crea
     ...(opts.setLandTypes ? { setLandTypes: opts.setLandTypes } : {}),
     ...(opts.allCreatureTypes ? { allCreatureTypes: true } : {}),
     ...(opts.setColors ? { setColors: opts.setColors } : {}),
+    ...(opts.addColors ? { addColors: opts.addColors } : {}),
     ...(opts.paintsColour ? { paintsColour: opts.paintsColour } : {}),
     ...(opts.graveyardsLoseAbilities ? { graveyardsLoseAbilities: true as const } : {}),
     ...(opts.definesSize ? { definesSize: opts.definesSize } : {}),

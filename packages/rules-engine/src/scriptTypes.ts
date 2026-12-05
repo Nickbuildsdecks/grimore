@@ -312,8 +312,12 @@ export type TriggerEvent =
       readonly who?: 'self' | 'another' | 'any';
       /** Who controls the permanent entering. Ignored for `who: 'self'`. */
       readonly of?: 'you' | 'opponent' | 'any';
-      /** "Whenever your commander enters" (D1984): a commander the watcher's controller owns. */
-      readonly commander?: true;
+      /**
+       * "Whenever your commander enters" (D1984): a commander the watcher's controller owns.
+       * `controlled` (D2071): "a commander you control", one the watcher's controller controls,
+       * whoever owns it.
+       */
+      readonly commander?: true | 'controlled';
       /**
        * What kind of permanent. `permanent` is the default because a `who: 'self'` trigger already
        * knows what its own card is — but a trigger watching the *board* almost always says
@@ -750,8 +754,8 @@ export type TriggerEvent =
        */
       readonly who?: 'self' | 'another' | 'any' | 'attached';
       readonly of?: 'you' | 'opponent' | 'any';
-      /** "Whenever your commander attacks" (D1984): a commander the watcher's controller owns. */
-      readonly commander?: true;
+      /** "Whenever your commander attacks" (D1984): a commander the watcher's controller owns; `controlled` as on `etb` (D2071). */
+      readonly commander?: true | 'controlled';
       /** Set by the engine: the seat that controls the attacking creature. */
       readonly subjectSeat?: SeatIndex;
       /**
@@ -1226,6 +1230,8 @@ export type TriggerEvent =
   | {
       readonly kind: 'combat-damage';
       readonly defender?: SeatIndex;
+      /** "Whenever your commander deals combat damage to a player" (D2071): as `attacks`' `commander`. */
+      readonly commander?: true | 'controlled';
       /**
        * Set by the engine on a hit that landed on a planeswalker (D961); `defender` is then its
        * controller. Only a trigger with `orPlaneswalker` hears such an event.
@@ -1785,6 +1791,23 @@ export type TriggerEvent =
       readonly amount?: number;
       readonly combat?: true;
       readonly sourceSeat?: SeatIndex;
+    }
+  /**
+   * "Whenever **one or more** [other] creatures / artifacts / permanents [you control] **leave the
+   * battlefield** [without dying]" (D2070): Nefarious Imp, Dour Port-Mage, Minthara of the Absolute,
+   * Oni-Cult Anvil. One event per settle for everything that left in it, as `creatures-died` is for
+   * deaths (CR 603.2c, 603.10a). Asked in `fireTrigger` against the watcher: `other` leaves it out,
+   * `of` is who controlled each as it left, `withoutDying` leaves out the ones that died.
+   */
+  | {
+      readonly kind: 'permanents-left';
+      readonly what?: 'creature' | 'artifact' | 'enchantment' | 'land';
+      readonly nontoken?: true;
+      readonly other?: true;
+      readonly of?: 'you' | 'opponent' | 'any';
+      readonly withoutDying?: true;
+      /** Set by the engine: the permanents that left, as they last were. */
+      readonly left?: readonly LeftPermanent[];
     }
   /**
    * "Whenever **one or more** [other] [nontoken] creatures [you control] **enter**" (D1108), and
@@ -6516,6 +6539,11 @@ export interface DiedCreature {
   readonly seat: SeatIndex;
   readonly token: boolean;
   readonly types: readonly string[];
+}
+
+/** A permanent in a batch of departures (D2070), read as it last existed, and whether it died. */
+export interface LeftPermanent extends DiedCreature {
+  readonly died: boolean;
 }
 
 /** A permanent in a batch of arrivals (D1108), read as it is on the battlefield. */

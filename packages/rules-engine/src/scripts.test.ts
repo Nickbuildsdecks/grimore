@@ -8047,6 +8047,9 @@ describe('deck coverage', () => {
       'trigger expend',
       // D1108: "whenever one or more … enter", batched; no pool deck plays one.
       'trigger permanents-entered',
+      // D2070: "whenever one or more … leave the battlefield", batched (Nefarious Imp, Dour Port-Mage);
+      // driven at runtime by the D2070 block; no pool deck plays one.
+      'trigger permanents-left',
       // D1124: "whenever ~ becomes untapped"; no pool deck plays one.
       'trigger becomes-untapped',
       // D1115: "a source you control deals noncombat damage to an opponent"; no pool deck plays one.
@@ -120921,5 +120924,299 @@ describe('"Whenever ~ attacks or blocks while you control a Dinosaur, …" (D206
     expect([power(withDino.s, withDino.cavalry), toughness(withDino.s, withDino.cavalry)]).toEqual([3, 3]);
     const without = attack('Hill Giant');
     expect([power(without.s, without.cavalry), toughness(without.s, without.cavalry)]).toEqual([2, 2]);
+  });
+});
+
+describe('an attachment\'s predicate list with ward or a quoted ability in it (D2065)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: text, ...extra });
+  const aura = (name: string, text: string) => row(name, 'Enchantment — Aura', `Enchant creature\n${text}`);
+  const KNIFE = aura('Test Knife', 'Enchanted creature gets +2/+1, has ward {1}, and is a Knight in addition to its other types.');
+  const STAFF = aura('Test Staff', 'Enchanted creature gets +1/+1, has "Whenever this creature attacks, you gain 1 life," and is a Cleric in addition to its other types.');
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [KNIFE, STAFF, BEAR];
+  const deck = customDeck({ id: 'd2065', name: 'Knife', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 51 }], data: ROWS as never[] });
+  const wearing = (name: string): { s: GameState; bear: string } => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd2065', 1: 'd2065' }, deckSpecs: { d2065: deck.deck }, hands: { 0: [name] },
+      battlefield: { 0: ['Test Bear'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    expect(s.instances[find(s, 0, 'battlefield', name)]!.attachedTo).toBe(bear);
+    return { s, bear };
+  };
+
+  it('reads both whole, each with the one granted ability', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [KNIFE, STAFF]) {
+      const read = compileCard(r as never);
+      expect(read, r.name).toMatchObject({ ok: true, unread: [] });
+      expect(read.ok && read.script?.grantedTriggers?.length, r.name).toBe(1);
+    }
+  });
+
+  it('the Knife: a 4/3 Bear Knight', () => {
+    const { s, bear } = wearing('Test Knife');
+    const ch = characteristicsOf(s, s.instances[bear]!);
+    expect([ch.power, ch.toughness]).toEqual([4, 3]);
+    expect(ch.typeLine.subtypes).toEqual(expect.arrayContaining(['Bear', 'Knight']));
+  });
+
+  it('the Staff: a 3/3 Bear Cleric that gains 1 life when it attacks', () => {
+    let { s, bear } = wearing('Test Staff');
+    const ch = characteristicsOf(s, s.instances[bear]!);
+    expect([ch.power, ch.toughness]).toEqual([3, 3]);
+    expect(ch.typeLine.subtypes).toEqual(expect.arrayContaining(['Bear', 'Cleric']));
+    s = advanceTo(s, 'declare-attackers');
+    s = drain(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: bear, defender: 1 }] } as Action), 10);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 10);
+    expect(life(s, 0)).toBe(21);
+  });
+});
+
+describe('"is a black Zombie in addition to its other colors and types" (D2066)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: text, ...extra });
+  const FLESH = row('Test Flesh', 'Enchantment — Aura', 'Enchant creature\nEnchanted creature gets -1/-1 and is a black Zombie in addition to its other colors and types.');
+  const PAINT = row('Test Paint', 'Instant', 'Target creature becomes red until end of turn.', { colors: ['R'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [FLESH, PAINT, BEAR];
+  const deck = customDeck({ id: 'd2066', name: 'Flesh', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 51 }], data: ROWS as never[] });
+  const table = (hand: readonly string[]): { s: GameState; bear: string } => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd2066', 1: 'd2066' }, deckSpecs: { d2066: deck.deck }, hands: { 0: [...hand] },
+      battlefield: { 0: ['Test Bear'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    return { s, bear: find(s, 0, 'battlefield', 'Test Bear') };
+  };
+  const castOn = (s: GameState, name: string, bear: string): GameState => {
+    let t = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), targets: [{ kind: 'card', id: bear }] } as Action);
+    for (let i = 0; i < 4 && t.stackOrder.length > 0; i++) t = drain(passBoth(t), 20);
+    return t;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(FLESH as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Bear is a black and green 1/1 Bear Zombie', () => {
+    const { s: s0, bear } = table(['Test Flesh']);
+    const s = castOn(s0, 'Test Flesh', bear);
+    const ch = characteristicsOf(s, s.instances[bear]!);
+    expect([ch.power, ch.toughness]).toEqual([1, 1]);
+    expect(ch.colors).toEqual(['B', 'G']);
+    expect(ch.typeLine.subtypes).toEqual(expect.arrayContaining(['Bear', 'Zombie']));
+  });
+
+  it('layer 5 in order: "becomes red" after it leaves red alone; the colour added after "becomes red" is added to red', () => {
+    const { s: s0, bear } = table(['Test Flesh', 'Test Paint']);
+    const later = castOn(castOn(s0, 'Test Flesh', bear), 'Test Paint', bear);
+    expect(characteristicsOf(later, later.instances[bear]!).colors).toEqual(['R']);
+    const earlier = castOn(castOn(s0, 'Test Paint', bear), 'Test Flesh', bear);
+    expect(characteristicsOf(earlier, earlier.instances[bear]!).colors).toEqual(['B', 'R']);
+  });
+});
+
+describe('"is a Spirit", "is a black Zombie": creature types and colour replaced, and two predicates joined by "and" (D2067)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: text, ...extra });
+  const FOG = row('Test Fog', 'Enchantment — Aura', "Enchant creature\nEnchanted creature is a Spirit and can't attack or block.");
+  const MANTLE = row('Test Mantle', 'Enchantment — Aura', 'Enchant creature\nEnchanted creature gets +2/+2, has intimidate, and is a black Zombie.');
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [FOG, MANTLE, BEAR];
+  const deck = customDeck({ id: 'd2067', name: 'Fog', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 51 }], data: ROWS as never[] });
+  const wearing = (name: string) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd2067', 1: 'd2067' }, deckSpecs: { d2067: deck.deck }, hands: { 0: [name] },
+      battlefield: { 0: ['Test Bear'], 1: [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    expect(s.instances[find(s, 0, 'battlefield', name)]!.attachedTo).toBe(bear);
+    return { s, bear, ch: characteristicsOf(s, s.instances[bear]!) };
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [FOG, MANTLE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Fog: a Spirit and no longer a Bear, and it cannot attack', () => {
+    const { ch } = wearing('Test Fog');
+    expect(ch.typeLine.subtypes).toEqual(['Spirit']);
+    expect(ch.cantAttack).toBe(true);
+  });
+
+  it('Mantle: a black 4/4 Zombie with intimidate, no longer green or a Bear', () => {
+    const { ch } = wearing('Test Mantle');
+    expect([ch.power, ch.toughness]).toEqual([4, 4]);
+    expect(ch.keywords.has('intimidate')).toBe(true);
+    expect(ch.colors).toEqual(['B']);
+    expect(ch.typeLine.subtypes).toEqual(['Zombie']);
+  });
+});
+
+describe('"That creature is a black Zombie in addition to its other colors and types" after a return (D2068)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: text, ...extra });
+  const RISE = row('Test Rise', 'Sorcery', 'Put target creature card from a graveyard onto the battlefield under your control. That creature is a black Zombie in addition to its other colors and types.');
+  const WITNESS = row('Test Witness', 'Sorcery', "Return target creature card from your graveyard to the battlefield. It's a Spirit in addition to its other types.", { colors: ['W'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [RISE, WITNESS, BEAR];
+  const deck = customDeck({ id: 'd2068', name: 'Rise', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 51 }], data: ROWS as never[] });
+  const raise = (spell: string, seat: SeatIndex) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd2068', 1: 'd2068' }, deckSpecs: { d2068: deck.deck }, hands: { 0: [spell] },
+      graveyard: { [seat]: ['Test Bear'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const bear = find(s, seat, 'graveyard', 'Test Bear');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'card', id: bear }] } as Action);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    return { s, bear };
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [RISE, WITNESS]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the opponent\'s Bear comes back as mine, a black and green Bear Zombie', () => {
+    const { s, bear } = raise('Test Rise', 1);
+    expect(s.instances[bear]!.zone).toBe('battlefield');
+    expect(s.instances[bear]!.zoneSeat).toBe(0);
+    const ch = characteristicsOf(s, s.instances[bear]!);
+    expect(ch.colors).toEqual(['B', 'G']);
+    expect(ch.typeLine.subtypes).toEqual(expect.arrayContaining(['Bear', 'Zombie']));
+  });
+
+  it('"It\'s a Spirit in addition to its other types": a green Bear Spirit, the effect its own source (it lasts as long as the creature)', () => {
+    const { s, bear } = raise('Test Witness', 0);
+    const ch = characteristicsOf(s, s.instances[bear]!);
+    expect(ch.colors).toEqual(['G']);
+    expect(ch.typeLine.subtypes).toEqual(expect.arrayContaining(['Bear', 'Spirit']));
+    expect(s.effects.some((e) => e.source === bear && e.addSubtypes?.includes('Spirit'))).toBe(true);
+  });
+});
+
+describe('"Whenever ~ or another creature you control leaves the battlefield" (D2069)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: text, ...extra });
+  const VELA = row('Test Vela', 'Creature — Human Wizard', 'Whenever Test Vela or another creature you control leaves the battlefield, each opponent loses 1 life.', { power: '2', toughness: '2' });
+  const KILL = row('Test Kill', 'Instant', 'Destroy target creature.');
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [VELA, KILL, BEAR];
+  const deck = customDeck({ id: 'd2069', name: 'Vela', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 51 }], data: ROWS as never[] });
+  const kill = (victim: (s: GameState) => string): GameState => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd2069', 1: 'd2069' }, deckSpecs: { d2069: deck.deck }, hands: { 0: ['Test Kill'] },
+      battlefield: { 0: ['Test Vela', 'Test Bear'], 1: ['Test Bear'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Kill'), targets: [{ kind: 'card', id: victim(s) }] } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    return s;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(VELA as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('my Bear leaving costs the opponent 1 life; so does Vela itself; the opponent\'s Bear does not', () => {
+    expect(life(kill((s) => find(s, 0, 'battlefield', 'Test Bear')), 1)).toBe(19);
+    expect(life(kill((s) => find(s, 0, 'battlefield', 'Test Vela')), 1)).toBe(19);
+    expect(life(kill((s) => find(s, 1, 'battlefield', 'Test Bear')), 1)).toBe(20);
+  });
+});
+
+describe('"Whenever one or more … you control leave the battlefield [without dying]": once per batch (D2070)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: text, ...extra });
+  const IMP = row('Test Imp', 'Enchantment', 'Whenever one or more creatures you control leave the battlefield, you gain 1 life.');
+  const MAGE = row('Test Mage', 'Enchantment', 'Whenever one or more creatures you control leave the battlefield without dying, you gain 3 life.', { colors: ['U'] });
+  const EVAC = row('Test Evacuation', 'Instant', "Return all creatures to their owners' hands.", { colors: ['U'] });
+  const WRATH = row('Test Wrath', 'Sorcery', 'Destroy all creatures.', { colors: ['W'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [IMP, MAGE, EVAC, WRATH, BEAR];
+  const deck = customDeck({ id: 'd2070', name: 'Imp', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 45 }], data: ROWS as never[] });
+  const sweep = (spell: string, watcher: string, mine = 3): GameState => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd2070', 1: 'd2070' }, deckSpecs: { d2070: deck.deck }, hands: { 0: [spell] },
+      battlefield: { 0: [watcher, ...Array.from({ length: mine }, () => 'Test Bear')], 1: ['Test Bear'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [] } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    return s;
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [IMP, MAGE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('three of my creatures bounced at once: 1 life, once; the opponent\'s Bear does not count', () => {
+    expect(life(sweep('Test Evacuation', 'Test Imp'), 0)).toBe(21);
+    // With none of mine on the battlefield, only the opponent's Bear leaves: nothing.
+    expect(life(sweep('Test Evacuation', 'Test Imp', 0), 0)).toBe(20);
+  });
+
+  it('"without dying": a bounce gains 3, a wrath nothing; the Imp gains 1 from the wrath', () => {
+    expect(life(sweep('Test Evacuation', 'Test Mage'), 0)).toBe(23);
+    expect(life(sweep('Test Wrath', 'Test Mage'), 0)).toBe(20);
+    expect(life(sweep('Test Wrath', 'Test Imp'), 0)).toBe(21);
+  });
+});
+
+describe('"Whenever a commander you control attacks", "Whenever your commander deals combat damage to a player" (D2071)', () => {
+  const S = (name: string, text: string, type: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const KELETH = S('Test Keleth', 'Whenever a commander you control attacks, you gain 2 life.', 'Enchantment');
+  const JOCASTA = S('Test Jocasta', 'Whenever your commander deals combat damage to a player, you gain 3 life.', 'Enchantment');
+  const BEAR = S('Test Bear', '', 'Creature — Bear', { power: '2', toughness: '2', colors: ['G'] });
+  const ROWS = [KELETH, JOCASTA, BEAR];
+  const deck = customDeck({ id: 'd2071', name: 'Keleth', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Plains', count: 48 }], data: ROWS as never[] });
+  /** Seat 0 attacks with a Bear that is a commander owned by `owner` (none if null); seat 0's life gained by the end of combat. */
+  const attack = (watcher: string, owner: 0 | 1 | null): number => {
+    let s = advanceTo(arena({ decks: { 0: 'd2071', 1: 'd2071' }, deckSpecs: { d2071: deck.deck }, battlefield: { 0: [watcher, 'Test Bear'] }, turn: 3, firstSeat: 0 } as never), 'declare-attackers');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    if (owner !== null) s = { ...s, instances: { ...s.instances, [bear]: { ...s.instances[bear]!, isCommander: true, owner } } } as GameState;
+    const before = s.seats[0]!.life;
+    s = advanceTo(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: bear, defender: 1 }] }), 'postcombat-main');
+    return s.seats[0]!.life - before;
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [KELETH, JOCASTA]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a commander I control attacks, mine or someone else\'s: 2 life; a plain Bear, nothing', () => {
+    expect(attack('Test Keleth', 0)).toBe(2);
+    expect(attack('Test Keleth', 1)).toBe(2);
+    expect(attack('Test Keleth', null)).toBe(0);
+  });
+
+  it('my commander\'s combat damage to a player: 3 life; someone else\'s commander that I control, or a plain Bear, nothing', () => {
+    expect(attack('Test Jocasta', 0)).toBe(3);
+    expect(attack('Test Jocasta', 1)).toBe(0);
+    expect(attack('Test Jocasta', null)).toBe(0);
+  });
+});
+
+describe('"Add two mana of different colors" (D2072)', () => {
+  const row = (name: string, type: string, text: string) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal' });
+  const VESSEL = row('Test Vessel', 'Artifact', '{T}: Add two mana of different colors.');
+  const deck = customDeck({ id: 'd2072', name: 'Vessel', entries: [{ name: 'Test Vessel', count: 2 }, { name: 'Forest', count: 58 }], data: [VESSEL] as never[] }).deck;
+  const table = () => advanceTo(arena({ decks: { 0: 'd2072', 1: 'd2072' }, deckSpecs: { d2072: deck }, battlefield: { 0: ['Test Vessel'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const abilities = (s: GameState, id: string) => scriptForCard(s.cardDefs[s.instances[id]!.defKey])?.abilities ?? [];
+
+  it('reads whole', () => {
+    expect(compileCard(VESSEL as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('ten answers, every pair of two different colours and none twice; a tap makes the one picked', () => {
+    let s = table();
+    const vessel = find(s, 0, 'battlefield', 'Test Vessel');
+    const offered = abilities(s, vessel).map((a) => (a.produces ?? []).join(''));
+    expect(offered).toHaveLength(10);
+    expect(offered).toContain('WU');
+    expect(offered).toContain('RG');
+    expect(offered.some((run) => run[0] === run[1])).toBe(false);
+    s = apply(s, { type: 'auto:activate', by: 0, card: vessel, abilityIndex: offered.indexOf('UB') });
+    expect([s.pools['0']!.U, s.pools['0']!.B]).toEqual([1, 1]);
   });
 });

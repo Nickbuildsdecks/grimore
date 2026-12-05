@@ -1636,15 +1636,19 @@ function triggerMatches(
   isSubject = true, isAttachedSubject = false,
   /** The board, for a filter on the permanents an event names (D1700). */
   state?: GameState,
+  /** The permanent the event is about, which not every event carries itself (D2071). */
+  subjectId?: string,
 ): boolean {
   if (event.kind !== want.kind) return false;
   /*
     "Whenever your commander enters or attacks" (D1984): the permanent the event is about is a
     commander its watcher's controller owns, whoever controls it now (CR 903.3).
   */
-  if ((want.kind === 'etb' || want.kind === 'attacks') && want.commander === true) {
-    const about = state?.instances[(event as { subject?: string }).subject ?? ''];
-    if (about?.isCommander !== true || about.owner !== sourceSeat) return false;
+  // And "a commander you control" (D2071): controlled rather than owned; and its combat damage.
+  if ((want.kind === 'etb' || want.kind === 'attacks' || want.kind === 'combat-damage') && want.commander !== undefined) {
+    const about = state?.instances[(event as { subject?: string }).subject ?? subjectId ?? ''];
+    if (about?.isCommander !== true) return false;
+    if (want.commander === true ? about.owner !== sourceSeat : about.zoneSeat !== sourceSeat) return false;
   }
   switch (want.kind) {
     case 'spell-cast': {
@@ -1751,8 +1755,9 @@ function triggerMatches(
       }
       return e.spell === spell;
     }
-    // Asked in `fireTrigger`, which knows the watcher (D1000).
+    // Asked in `fireTrigger`, which knows the watcher (D1000), and the batch of departures (D2070).
     case 'creatures-died':
+    case 'permanents-left':
       return true;
     // Asked in \`fireTrigger\`, which knows the watcher and the state (D1004).
     case 'state':
@@ -2784,7 +2789,7 @@ function fireTrigger(
   }
   // "One or more [other] [nontoken] creatures [you control] die" (D1000): at least one in the batch
   // has to be what the trigger names, and "other" is asked of the watcher itself.
-  if (trigger.on.kind === 'creatures-died') {
+  if (trigger.on.kind === 'creatures-died' || trigger.on.kind === 'permanents-left') {
     if (batchCount(trigger.on, event, holder, inst.zoneSeat) === 0) return next;
   }
   // A player dealt damage (D1115): asked from the watcher's side.
@@ -2845,7 +2850,7 @@ function fireTrigger(
   }
   if (!triggerMatches(
     event, trigger.on, inst.zoneSeat, actor, holder === subject,
-    wasAttached ?? (attachedHost !== null && attachedHost === subject), next,
+    wasAttached ?? (attachedHost !== null && attachedHost === subject), next, subject,
   )) return next;
   /*
     The intervening-if clause, asked the first of its two times (CR 603.4).
@@ -2999,8 +3004,8 @@ function fireTrigger(
     ...(event.kind === 'attacks' && event.opponentsAttacked !== undefined
       ? { eventAmount: event.opponentsAttacked } : {}),
     // And a batch, how many of it the trigger names (D1110): Woodland Champion's "that many".
-    ...((trigger.on.kind === 'creatures-died' || trigger.on.kind === 'permanents-entered')
-      && (event.kind === 'creatures-died' || event.kind === 'permanents-entered')
+    ...((trigger.on.kind === 'creatures-died' || trigger.on.kind === 'permanents-entered' || trigger.on.kind === 'permanents-left')
+      && (event.kind === 'creatures-died' || event.kind === 'permanents-entered' || event.kind === 'permanents-left')
       ? { eventAmount: batchCount(trigger.on, event, holder, inst.zoneSeat) } : {}),
     ...(answering === undefined ? {} : { answering }),
     ...(subject === undefined
@@ -3176,11 +3181,19 @@ export function nextTargetQuestion(state: GameState, answered: NonNullable<GameS
  * trigger; the number is what "that many" counts.
  */
 function batchCount(
-  want: Extract<TriggerEvent, { readonly kind: 'creatures-died' | 'permanents-entered' }>,
+  want: Extract<TriggerEvent, { readonly kind: 'creatures-died' | 'permanents-entered' | 'permanents-left' }>,
   event: TriggerEvent, holder: string, seat: SeatIndex,
 ): number {
   const of = want.of ?? 'any';
   const whose = (d: { readonly seat: SeatIndex }) => of === 'any' || (of === 'you' ? d.seat === seat : d.seat !== seat);
+  if (want.kind === 'permanents-left') {
+    const left = event.kind === 'permanents-left' ? event.left ?? [] : [];
+    return left.filter((d) => (want.other !== true || d.id !== holder)
+      && (want.nontoken !== true || !d.token)
+      && (want.what === undefined || d.types.includes(want.what))
+      && (want.withoutDying !== true || !d.died)
+      && whose(d)).length;
+  }
   if (want.kind === 'creatures-died') {
     const died = event.kind === 'creatures-died' ? event.died ?? [] : [];
     return died.filter((d) => (want.other !== true || d.id !== holder)
@@ -5999,6 +6012,21 @@ function settle(state: GameState, before: GameState): GameState {
         wentToHand: now?.zone === 'hand', ...(now === undefined ? {} : { subjectOwner: now.owner }),
       }, now?.zoneSeat, id);
     }
+    /*
+      And the batch (D2070): "whenever one or more … leave the battlefield", once for everything
+      that left in this pass, each read as it last was on the battlefield, with who controlled it
+      and whether it died.
+    */
+    const leftPermanents = gone.flatMap((id) => {
+      const was = next.vanished[id] ?? next.instances[id];
+      if (was === undefined) return [];
+      const ch = characteristicsOf(next, was);
+      return [{
+        id, seat: next.lastKnown?.[id]?.controller ?? was.zoneSeat, token: was.isToken === true,
+        types: ch.typeLine.types.map((t) => t.toLowerCase()), died: dead.includes(id),
+      }];
+    });
+    if (leftPermanents.length > 0) next = raise(next, { kind: 'permanents-left', left: leftPermanents }, undefined);
     /*
       And the card arriving in a graveyard, which is a different event from the death that often
       caused it and is raised after it.

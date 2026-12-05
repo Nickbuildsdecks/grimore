@@ -19513,6 +19513,30 @@ function selfEffect(
       },
     };
   }
+  /*
+    "That creature is a black Zombie in addition to its other colors and types" (D2068): Rise from the
+    Grave, Liliana, Death's Majesty's -3, Dread Slaver, after the creature is put onto the battlefield.
+    The card the earlier clause aimed at (D1131's "it"), or the creature the trigger is about, made
+    that type and that colour as well for as long as it is on the battlefield (CR 611.2a: the
+    creature is the effect's own source). "It's a Zombie in addition to its other types" is the same
+    without a colour.
+  */
+  // A sentence of its own, capitalised as printed (D2068): "except it's 1/1 and it's a Nightmare in
+  // addition to its other types" is a token copy's exception (Nightmare Shepherd, `copyExceptions`),
+  // and the half after its "and" must not be read here as an effect on the creature that died.
+  const zombified = /^(?:It|That creature)(?:'s| is) an? ((?:white|blue|black|red|green) )?([A-Z][a-z]+) in addition to its other (colors and )?(?:creature )?types$/.exec(text);
+  if (zombified !== null && isCreatureType(zombified[2]!) && (zombified[1] === undefined) === (zombified[3] === undefined)) {
+    const colour = zombified[1] === undefined ? undefined : COLOUR_WORDS[zombified[1].trim().toLowerCase()]!;
+    const type = zombified[2]!.charAt(0).toUpperCase() + zombified[2]!.slice(1).toLowerCase();
+    return {
+      effect: (c) => {
+        const id = firstCardTarget(c) ?? c.subject;
+        if (id === undefined || c.state.instances[id]?.zone !== 'battlefield') return c.state;
+        return pump(c.state, [id], id, c.controller,
+          { addSubtypes: [type], ...(colour === undefined ? {} : { addColors: [colour] }), duration: 'permanent' as const });
+      },
+    };
+  }
   // And with no duration (D1131): "It gains haste." after a return (Grave Upheaval, Whip of Erebos).
   // It lasts as long as the object (CR 611.2a): the creature is the effect's own source, so the
   // `permanent` duration ends as it leaves.
@@ -19970,6 +19994,46 @@ function wardAsQuoted(predicate: string): string {
 }
 
 /** `Equipped creature gets +2/+0 and has trample.` as the bonus, and whether it harms its host. */
+/**
+ * A list of three or more predicates on an attached creature, cut at its commas outside quotation
+ * marks (D2065): "gets +2/+1, has ward {1}, and is a Knight …" is three. The last begins with "and",
+ * which is taken off; a quoted ability's closing comma ("… you gain 1 life,"") is the list's, and the
+ * ability ends in a full stop.
+ * Null for fewer than three, or for a list that is not written that way.
+ */
+function predicateList(tail: string): string[] | null {
+  // The quoted ability's closing comma is the list's: `life," and` is `life.", and`.
+  const text = tail.replace(/,"(?=\s)/g, '.",');
+  const parts: string[] = [];
+  let depth = false;
+  let current = '';
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]!;
+    if (ch === '"') depth = !depth;
+    if (ch === ',' && !depth) { parts.push(current.trim()); current = ''; continue; }
+    current += ch;
+  }
+  parts.push(current.trim());
+  /*
+    And two predicates joined by "and" (D2067): "is a Spirit and can't attack or block". Only when the
+    one "and" outside the quotation marks has a predicate's verb after it, so "has flying and trample"
+    stays one predicate.
+  */
+  if (parts.length === 1) {
+    const joined = / and (?=(?:gets|has|is|can|can't|attacks|must|loses|doesn't)\b)/i.exec(parts[0]!);
+    if (joined === null || parts[0]!.includes('"')) return null;
+    const pair = [parts[0]!.slice(0, joined.index).trim(), parts[0]!.slice(joined.index + joined[0].length).trim()];
+    if (pair[1]!.includes(' and ')) return null;
+    return pair.every((item) => /^(?:gets|has|is|can|can't|attacks|must|loses|doesn't)\b/i.test(item)) ? pair : null;
+  }
+  if (parts.length < 3) return null;
+  const last = /^and (.+)$/i.exec(parts[parts.length - 1]!);
+  if (last === null) return null;
+  parts[parts.length - 1] = last[1]!;
+  const items = parts.map((part) => part.trim());
+  return items.every((item) => /^(?:gets|has|is|can|can't|attacks|must|loses|doesn't)\b/i.test(item)) ? items : null;
+}
+
 function attachmentBonus(
   line: string, name: string,
 ): {
@@ -20095,6 +20159,37 @@ function attachmentBonus(
         bonus: { ...first.bonus, ...last.bonus, ...(keywords.length === 0 ? {} : { keywords }) },
         harmful: first.harmful || last.harmful,
       };
+    }
+  }
+
+  /*
+    Any list of predicates (D2065): "gets +2/+1, has ward {1}, and is a Knight in addition to its
+    other types" (ward is a granted trigger, which the reading above refuses in its first half), "gets
+    +1/+1, has "Whenever this creature attacks, you gain 1 life," and is a Cleric in addition to its
+    other types" (a quoted ability in the middle, its closing comma inside the quotes), "gets +0/+2, is
+    a Wizard in addition to its other types, and has "…"". The list is cut at its commas outside the
+    quotes, each predicate read alone by this reader, and the readings joined. Nothing when any part
+    does not read, when two parts set the same thing other than keywords, or when more than one part
+    grants an ability.
+  */
+  const items = predicateList(tail);
+  if (items !== null) {
+    const reads = items.map((item) => attachmentBonus(`${host} creature ${item}`, name));
+    if (reads.every((one) => one !== null)) {
+      const all = reads as NonNullable<ReturnType<typeof attachmentBonus>>[];
+      const granting = all.filter((one) => one.grantedTriggers !== undefined || one.grantedAbilities !== undefined);
+      const keys = all.flatMap((one) => Object.keys(one.bonus).filter((key) => key !== 'keywords'));
+      if (granting.length <= 1 && new Set(keys).size === keys.length) {
+        const keywords = all.flatMap((one) => one.bonus.keywords ?? []);
+        const bonus = Object.assign({}, ...all.map((one) => one.bonus), keywords.length === 0 ? {} : { keywords }) as PumpOptions;
+        const granted = granting[0];
+        return {
+          bonus,
+          harmful: all.some((one) => one.harmful),
+          ...(granted?.grantedTriggers === undefined ? {} : { grantedTriggers: granted.grantedTriggers }),
+          ...(granted?.grantedAbilities === undefined ? {} : { grantedAbilities: granted.grantedAbilities }),
+        };
+      }
     }
   }
 
@@ -20497,6 +20592,34 @@ export function attachmentRider(text: string): { bonus: PumpOptions; harmful: bo
     ("is a legendary Soldier"). Only words that are creature types, so a colour or card type in the
     phrase ("a white Angel in addition to its other colors and types") is left unread.
   */
+  /*
+    "Is a white Angel in addition to its other colors and types" (D2066): Angelic Armaments, Blade of
+    the Oni's black Demon, Ghoulflesh's black Zombie. The colour added in layer 5 (`addColors`) and
+    the creature type in layer 4, both kept beside what the host already is.
+  */
+  const painted = /^is an? ((?:white|blue|black|red|green)(?: and (?:white|blue|black|red|green))?) ([A-Z][a-z]+(?: [A-Z][a-z]+)?) in addition to its other colors and types$/.exec(rider);
+  if (painted !== null && painted[2]!.split(' ').every((word) => isCreatureType(word))) {
+    return {
+      bonus: { addSubtypes: painted[2]!.split(' '), addColors: painted[1]!.split(' and ').map((w) => COLOUR_WORDS[w.toLowerCase()]!) },
+      harmful: false,
+    };
+  }
+  /*
+    "Is a Demon Spirit", "is a black Zombie" (D2067): Nim Deathmantle, Cursed Totem's kin, the Auras
+    that make a creature a Spirit or a Flagbearer. With no "in addition", the creature types are
+    replaced (layer 4, `setCreatureTypes`) and a colour printed with them replaces the colours (layer
+    5, `setColors`).
+  */
+  const retyped = /^is an? ((?:white|blue|black|red|green) )?([A-Z][a-z]+(?: [A-Z][a-z]+)?)$/.exec(rider);
+  if (retyped !== null && retyped[2]!.split(' ').every((word) => isCreatureType(word))) {
+    return {
+      bonus: {
+        setCreatureTypes: retyped[2]!.split(' '),
+        ...(retyped[1] === undefined ? {} : { setColors: [COLOUR_WORDS[retyped[1].trim().toLowerCase()]!] }),
+      },
+      harmful: false,
+    };
+  }
   const typed = /^is an? (legendary )?([A-Z][a-z]+(?: [A-Z][a-z]+)?) in addition to its other (?:creature )?types$/.exec(rider);
   if (typed !== null) {
     const words = typed[2]!.split(' ');
@@ -23478,6 +23601,24 @@ const TRIGGER_SHAPES: readonly ({
       }];
     },
   },
+  /*
+    "Whenever ~ or another creature you control leaves the battlefield" (D2069): Vela the Night-Clad,
+    Sludge Strider ("~ or another artifact you control"), Three Tree Scribe. D1121's board leave with
+    the watcher itself counted, as "~ or another creature you control dies" is the death of any
+    creature of yours (`who: 'any'`).
+  */
+  {
+    prologue: (self) => new RegExp(
+      `^When(?:ever)? ${self} or (?<who>another) (?<qual>nontoken )?`
+      + `(?<what>creature|artifact|land|permanent|[A-Z][A-Za-z'-]*)(?<token> token)?`
+      + `(?<of> you control)? (?<event>leaves the battlefield)(?<without> without dying)?, (?<clause>.+)$`,
+      'i',
+    ),
+    from: (matched) => {
+      const groups = { ...(matched.groups ?? {}), who: 'a' };
+      return boardSubjectTrigger(Object.assign([...matched], { index: matched.index, input: matched.input, groups }) as unknown as RegExpExecArray);
+    },
+  },
   // The board's taps and leaves (D1121): see `boardSubjectTrigger`.
   {
     prologue: () => new RegExp(
@@ -25381,6 +25522,27 @@ const TRIGGER_SHAPES: readonly ({
       }];
     },
   },
+  /*
+    "Whenever one or more [other] [nontoken] creatures / artifacts / permanents [you control] leave
+    the battlefield [without dying]" (D2070): Nefarious Imp ("permanents you control"), Dour Port-Mage
+    ("other creatures you control … without dying"), Oni-Cult Anvil ("artifacts you control"). Once
+    for each batch (`permanents-left`).
+  */
+  {
+    prologue: () => /^Whenever one or more (?<other>other )?(?<nontoken>nontoken )?(?<what>creatures|artifacts|enchantments|lands|permanents)(?<of> you control| your opponents control)? leave the battlefield(?<without> without dying)?, (?<clause>.+)$/i,
+    from: (matched) => {
+      const g = matched.groups ?? {};
+      const what = g.what!.toLowerCase().replace(/s$/, '');
+      return [{
+        kind: 'permanents-left' as const,
+        ...(what === 'permanent' ? {} : { what: what as 'creature' | 'artifact' | 'enchantment' | 'land' }),
+        ...(g.other === undefined ? {} : { other: true as const }),
+        ...(g.nontoken === undefined ? {} : { nontoken: true as const }),
+        ...(g.without === undefined ? {} : { withoutDying: true as const }),
+        of: g.of === undefined ? 'any' as const : /you control/i.test(g.of) ? 'you' as const : 'opponent' as const,
+      }];
+    },
+  },
   // "Whenever one or more [other] [nontoken] [artifact] creatures [you control] die" (D1000).
   {
     prologue: () => /^Whenever one or more (?<other>other )?(?<nontoken>nontoken )?(?<artifact>artifact )?creatures(?<of> you control| your opponents control)? die, (?<clause>.+)$/i,
@@ -25509,12 +25671,16 @@ const TRIGGER_SHAPES: readonly ({
   },
   // "Whenever your commander enters or attacks" (D1984): Tome of Legends, Search for Dagger, Vivi's Persistence.
   {
-    prologue: () => /^Whenever your commander (?<what>enters or attacks|enters|attacks), (?<clause>.+)$/i,
+    // And "a commander you control" (D2071, Norn's Choirmaster, Keleth), and "deals combat damage to
+    // a player" (Jocasta, Automaton Avenger).
+    prologue: () => /^Whenever (?<whose>your commander|a commander you control) (?<what>enters or attacks|enters|attacks|deals combat damage to a player), (?<clause>.+)$/i,
     from: (matched) => {
       const what = matched.groups!.what!.toLowerCase();
+      const commander = /^your/i.test(matched.groups!.whose!) ? true as const : 'controlled' as const;
+      if (what === 'deals combat damage to a player') return [{ kind: 'combat-damage' as const, who: 'any' as const, of: 'any' as const, commander }];
       return [
-        ...(what === 'attacks' ? [] : [{ kind: 'etb' as const, who: 'any' as const, of: 'any' as const, commander: true as const }]),
-        ...(what === 'enters' ? [] : [{ kind: 'attacks' as const, who: 'any' as const, of: 'any' as const, commander: true as const }]),
+        ...(what === 'attacks' ? [] : [{ kind: 'etb' as const, who: 'any' as const, of: 'any' as const, commander }]),
+        ...(what === 'enters' ? [] : [{ kind: 'attacks' as const, who: 'any' as const, of: 'any' as const, commander }]),
       ];
     },
   },
