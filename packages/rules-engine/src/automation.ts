@@ -49,7 +49,7 @@ import {
   suspendedCast,
   madnessOffer, miracleOffer, declinedOffer,
   bounceToHand, gainControl, controlTermsHold, loseTheGame, modsFrom, poolOf, pump, removeEffectsFrom, scheduleDelayed, copySpellOnStack, setPool, spellLeavesStack,
-  spendRegeneration, spendUmbraArmor, untapAll, phaseIn, phaseOut, emblemsOf, putOnTopOfLibrary, shuffleLibrary,
+  spendRegeneration, spendUmbraArmor, untapAll, phaseIn, phaseOut, emblemsOf, putOnTopOfLibrary, putOnBottomOfLibrary, shuffleLibrary,
   type EffectContext, type EffectFn, type PumpOptions, damageSourceRef, damagedThisTurn,
   chosenOption, CHOSEN_COLOR, CHOSEN_NAME, CHOSEN_TYPE, ENTERS_COUNTER_OPTION, dayNightAfter, establishDayNight, matchDayNight,
   staticEffect, takeInitiative, initiativeCard, cantLoseTheGame, legendRuleExempt, unspentManaRule,
@@ -7590,6 +7590,7 @@ function askOrFinish(
         candidates, min, max, from: spec.from,
         ...(!isCountersDecision(spec) && spec.distinctNames === true ? { distinctNames: true as const } : {}),
         ...(!isCountersDecision(spec) && spec.distinctTypes === true ? { distinctTypes: true as const } : {}),
+        ...(!isCountersDecision(spec) && spec.distinctManaValues === true ? { distinctManaValues: true as const } : {}),
         ...(!isCountersDecision(spec) && spec.totalManaValueAtMost !== undefined ? { totalManaValueAtMost: spec.totalManaValueAtMost } : {}),
         ...(looked === undefined ? {} : { looked }),
         ...(!isCountersDecision(spec) && spec.from === 'library-top'
@@ -8682,6 +8683,9 @@ function resolveObject(
         // "Return ~ to its owner's hand" as it resolved (D1443): buyback's ending.
         const { returnsToHandAsItResolves: _done, ...card } = next.instances[inst.id]!;
         next = moveToHand({ ...next, instances: { ...next.instances, [inst.id]: card } }, [inst.id]);
+      } else if (script?.bottomsItselfAsItResolves === true && object.flashback !== true) {
+        // "Put ~ on the bottom of its owner's library" (D2087): only on resolving, and not past flashback.
+        next = putOnBottomOfLibrary(next, inst.id);
       } else if (script?.shufflesIntoLibrary === true && object.flashback !== true) {
         // "Shuffle ~ into its owner's library" (D687): only on resolving, and not past flashback.
         next = shuffleLibrary(putOnTopOfLibrary(next, inst.id), inst.owner);

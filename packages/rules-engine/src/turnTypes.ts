@@ -2039,6 +2039,8 @@ export interface AutomationState {
     readonly distinctNames?: true;
     /** One card for each card type (D1549). See `CardsDecisionSpec.distinctTypes`. */
     readonly distinctTypes?: true;
+    /** The cards chosen must have different mana values (D2088). See `CardsDecisionSpec.distinctManaValues`. */
+    readonly distinctManaValues?: true;
     /** The cards chosen must total this mana value or less (D1352). See `CardsDecisionSpec.totalManaValueAtMost`. */
     readonly totalManaValueAtMost?: number;
     /**

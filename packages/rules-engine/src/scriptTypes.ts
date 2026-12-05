@@ -2407,6 +2407,11 @@ export interface CardsDecisionSpec {
    */
   readonly distinctTypes?: true;
   /**
+   * The cards chosen must have **different mana values** (D2088): Seasons Past's "any number of
+   * cards with different mana values". Checked when the answer is given, as `distinctNames` is.
+   */
+  readonly distinctManaValues?: true;
+  /**
    * The cards chosen must have a **total mana value** of at most this (D1352): Protean Hulk's "any
    * number of creature cards with total mana value 6 or less". Checked as the answer is given.
    */
@@ -5510,6 +5515,11 @@ export interface CardScript {
    * still wins (CR 702.33a).
    */
   readonly shufflesIntoLibrary?: true;
+  /**
+   * "Put ~ on the bottom of its owner's library." as the spell's last sentence (D2087, Seasons Past):
+   * where it goes as it resolves, as `shufflesIntoLibrary`. Not past flashback, nor when countered.
+   */
+  readonly bottomsItselfAsItResolves?: true;
   /**
    * "Creature spells you control can't be countered" (D688): Rhythm of the Wild, Prowling
    * Serpopard, Cavern-style statics on a permanent. `whose` is "you control" or everybody's ("Creature

@@ -8050,6 +8050,9 @@ describe('deck coverage', () => {
       // D2070: "whenever one or more … leave the battlefield", batched (Nefarious Imp, Dour Port-Mage);
       // driven at runtime by the D2070 block; no pool deck plays one.
       'trigger permanents-left',
+      // D2087: "Put ~ on the bottom of its owner's library" as a spell ends (Seasons Past, Sanguine
+      // Sacrament); driven at runtime by the D2087 block; no pool deck plays one.
+      'script bottomsItselfAsItResolves',
       // D1124: "whenever ~ becomes untapped"; no pool deck plays one.
       'trigger becomes-untapped',
       // D1115: "a source you control deals noncombat damage to an opponent"; no pool deck plays one.
@@ -121629,5 +121632,135 @@ describe('Energy paid in any amount for damage or a shrink, read from the text (
   it('Young shrinks the Ox by what is paid, and keeps the rest', () => {
     expect(cast('Test Young', 0, 2)).toMatchObject({ offered: { min: 0, max: 2 }, energy: 0, size: [1, 2] });
     expect(cast('Test Young', 3, 1)).toMatchObject({ offered: { min: 0, max: 5 }, energy: 4, size: [2, 3] });
+  });
+});
+
+describe('"Exile the top ten cards of your library" as a cost (D2085)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra });
+  const SLOGGER = R('Test Slogger', 'Artifact', '{0}, Exile the top ten cards of your library: You gain 2 life.');
+  const ROWS = [SLOGGER];
+  const deck = customDeck({ id: 'd2085', name: 'Costs 2085', entries: [{ name: 'Test Slogger', count: 3 }, { name: 'Mountain', count: 57 }], data: ROWS as never[] });
+  const table = () => advanceTo(arena({
+    decks: { 0: 'd2085', 1: 'd2085' }, deckSpecs: { d2085: deck.deck }, battlefield: { 0: ['Test Slogger'] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const activate = (s: GameState): GameState | null => {
+    try {
+      return drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Slogger'), abilityIndex: 0 } as Action)));
+    } catch {
+      return null;
+    }
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(SLOGGER as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the top ten are exiled as the cost and the eleventh stays; refused with nine', () => {
+    const s = table();
+    const library = ids(s, 0, 'library');
+    const t = activate(s)!;
+    expect(library.slice(0, 11).map((id) => t.instances[id]!.zone)).toEqual([...Array(10).fill('exile'), 'library']);
+    expect(t.seats[0]!.life).toBe(s.seats[0]!.life + 2);
+    const nine = { ...s, zones: { ...s.zones, '0:library': library.slice(0, 9) } };
+    expect(activate(nine)).toBeNull();
+  });
+});
+
+describe('"Whenever a non-Human creature enters / dies", anybody\'s (D2086)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const LINGUIST = row('Test Linguist', 'Enchantment', 'Whenever a non-Human creature enters, you gain 2 life.');
+  const MOURNER = row('Test Mourner', 'Enchantment', 'Whenever a non-Human creature dies, you gain 3 life.');
+  const ELF = row('Test Elf', 'Creature — Elf', '', { colors: ['G'], power: '1', toughness: '1' });
+  const SQUIRE = row('Test Squire', 'Creature — Human Soldier', '', { colors: ['W'], power: '1', toughness: '1' });
+  const BOLT = row('Test Zap', 'Instant', 'Test Zap deals 1 damage to target creature.');
+  const ROWS = [LINGUIST, MOURNER, ELF, SQUIRE, BOLT];
+  const deck = customDeck({ id: 'd2086', name: 'Linguist', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 45 }], data: ROWS as never[] });
+  const table = (mine: string[], hand: string[], theirs: string[] = []) => advanceTo(arena({
+    decks: { 0: 'd2086', 1: 'd2086' }, deckSpecs: { d2086: deck.deck },
+    battlefield: { 0: mine, 1: theirs }, hands: { 0: hand }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const cast = (s: GameState, name: string, targets?: unknown[]) => drain(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), ...(targets === undefined ? {} : { targets }) } as Action), 40);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [LINGUIST, MOURNER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('an Elf entering gains 2; a Human nothing', () => {
+    const elf = table(['Test Linguist'], ['Test Elf']);
+    const squire = table(['Test Linguist'], ['Test Squire']);
+    expect([cast(elf, 'Test Elf').seats[0]!.life - elf.seats[0]!.life, cast(squire, 'Test Squire').seats[0]!.life - squire.seats[0]!.life]).toEqual([2, 0]);
+  });
+
+  it("the opponent's Elf entering on their turn gains 2 too", () => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd2086', 1: 'd2086' }, deckSpecs: { d2086: deck.deck },
+      battlefield: { 0: ['Test Linguist'], 1: [] }, hands: { 1: ['Test Elf'] }, turn: 3, firstSeat: 1,
+    }), 'precombat-main');
+    const t = drain(apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Elf') } as Action), 40);
+    expect(ids(t, 1, 'battlefield').some((id) => nameOf(t, id) === 'Test Elf')).toBe(true);
+    expect(t.seats[0]!.life - s.seats[0]!.life).toBe(2);
+  });
+
+  it("the opponent's Elf dying gains 3; their Human nothing", () => {
+    const gain = (victim: string) => {
+      const s = table(['Test Mourner'], ['Test Zap'], [victim]);
+      return cast(s, 'Test Zap', [{ kind: 'card', id: find(s, 1, 'battlefield', victim) }]).seats[0]!.life - s.seats[0]!.life;
+    };
+    expect([gain('Test Elf'), gain('Test Squire')]).toEqual([3, 0]);
+  });
+});
+
+describe('"Put ~ on the bottom of its owner\'s library" as a spell ends (D2087), and "any number of cards with different mana values" (D2088)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: text, ...extra });
+  const SACRAMENT = row('Test Sacrament', 'Instant', 'You gain 3 life. Put Test Sacrament on the bottom of its owner\'s library.');
+  const SEASONS = row('Test Seasons', 'Sorcery', 'Return any number of cards with different mana values from your graveyard to your hand. Put Test Seasons on the bottom of its owner\'s library.');
+  const ONE = row('Test One', 'Sorcery', 'You gain 1 life.', { mana_cost: '{G}', cmc: 1 });
+  const UNO = row('Test Uno', 'Sorcery', 'You gain 1 life.', { mana_cost: '{G}', cmc: 1 });
+  const TWO = row('Test Two', 'Sorcery', 'You gain 1 life.', { mana_cost: '{1}{G}', cmc: 2 });
+  const ROWS = [SACRAMENT, SEASONS, ONE, UNO, TWO];
+  const deck = customDeck({ id: 'd2087', name: 'Seasons', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 50 }], data: ROWS as never[] });
+  const table = (hand: string, graveyard: string[] = []) => advanceTo(arena({
+    decks: { 0: 'd2087', 1: 'd2087' }, deckSpecs: { d2087: deck.deck }, hands: { 0: [hand] },
+    ...(graveyard.length === 0 ? {} : { graveyard: { 0: graveyard } }), turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const cast = (s: GameState, name: string) => {
+    let t = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name) } as Action);
+    for (let i = 0; i < 6 && t.pendingDecision === null && t.stackOrder.length > 0; i++) t = passBoth(t);
+    return t;
+  };
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [SACRAMENT, SEASONS]) {
+      expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [], script: { bottomsItselfAsItResolves: true } });
+    }
+  });
+
+  it('the Sacrament gains 3 and ends on the bottom of the library, not in the graveyard', () => {
+    const s = table('Test Sacrament');
+    const card = find(s, 0, 'hand', 'Test Sacrament');
+    const t = drain(cast(s, 'Test Sacrament'), 20);
+    expect(t.seats[0]!.life).toBe(s.seats[0]!.life + 3);
+    expect(t.instances[card]!.zone).toBe('library');
+    expect(ids(t, 0, 'library').at(-1)).toBe(card);
+  });
+
+  it('Seasons refuses two cards of mana value 1 together, and returns one of each value', () => {
+    const s = cast(table('Test Seasons', ['Test One', 'Test Uno', 'Test Two']), 'Test Seasons');
+    const one = find(s, 0, 'graveyard', 'Test One');
+    const uno = find(s, 0, 'graveyard', 'Test Uno');
+    const two = find(s, 0, 'graveyard', 'Test Two');
+    expect(() => apply(s, { type: 'auto:decide', by: 0, cards: [one, uno] } as Action)).toThrow(/different mana values/);
+    const t = drain(apply(s, { type: 'auto:decide', by: 0, cards: [uno, two] } as Action), 20);
+    expect([one, uno, two].map((id) => t.instances[id]!.zone)).toEqual(['graveyard', 'hand', 'hand']);
+    expect(ids(t, 0, 'library').at(-1)).toBe(find(s, 0, 'stack', 'Test Seasons'));
+  });
+
+  it("the bot's pick takes one card of each mana value", () => {
+    const s = cast(table('Test Seasons', ['Test One', 'Test Uno', 'Test Two']), 'Test Seasons');
+    const action = botAction(s, 0) as { cards?: readonly string[] };
+    const values = (action.cards ?? []).map((id) => s.cardDefs[s.instances[id]!.defKey]!.cmc);
+    expect([...values].sort()).toEqual([1, 2]);
   });
 });

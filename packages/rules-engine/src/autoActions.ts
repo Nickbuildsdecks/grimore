@@ -4522,6 +4522,11 @@ function decide(
     const names = chosen.map((id) => state.cardDefs[requireInstance(state, id).defKey]?.name ?? id);
     if (new Set(names).size !== names.length) throw new EngineError('RULE_NOT_APPLICABLE', 'the cards chosen must have different names');
   }
+  // "With different mana values" (D2088): Seasons Past's return.
+  if (pending.distinctManaValues === true) {
+    const values = chosen.map((id) => state.cardDefs[requireInstance(state, id).defKey]?.cmc ?? 0);
+    if (new Set(values).size !== values.length) throw new EngineError('RULE_NOT_APPLICABLE', 'the cards chosen must have different mana values');
+  }
   // "For each card type, … a card of that type" (D1549): each card given a type of its own, a matching.
   if (pending.distinctTypes === true && !typesMatchEach(state, chosen)) {
     throw new EngineError('RULE_NOT_APPLICABLE', 'each card chosen must stand for a different card type');

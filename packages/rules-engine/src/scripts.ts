@@ -24079,17 +24079,20 @@ const TRIGGER_SHAPES: readonly ({
   */
   {
     prologue: () => new RegExp(
-      `^When(?:ever)? (?<who>a|an|another) (?<tribe>[A-Z][A-Za-z'-]*)(?<creature> creature)? (?<event>${ENTERS}|dies), (?<clause>.+)$`,
+      // And "a non-Human creature" (D2086, Uhura): anybody's creature not of that type, D1905's `notSubtypes`.
+      `^When(?:ever)? (?<who>a|an|another) (?<non>non-)?(?<tribe>[A-Z][A-Za-z'-]*)(?<creature> creature)? (?<event>${ENTERS}|dies), (?<clause>.+)$`,
     ),
     from: (matched: RegExpExecArray): readonly BoardEvent[] | null => {
       const g = matched.groups ?? {};
       const who = BOARD_WHO[(g.who ?? '').toLowerCase() as keyof typeof BOARD_WHO];
       if (who === undefined || !isCreatureType(g.tribe!)) return null;
+      if (g.non !== undefined && g.creature === undefined) return null;
       const dying = /dies$/i.test(g.event ?? '');
       const what = g.creature === undefined ? 'permanent' : 'creature';
+      const types = g.non !== undefined ? { notSubtypes: [g.tribe!] } : { ofSubtypes: [g.tribe!] };
       return [(dying
-        ? { kind: 'dies', who, what, ofSubtypes: [g.tribe!] }
-        : { kind: 'etb', who, of: 'any', what, ofSubtypes: [g.tribe!] }) as BoardEvent];
+        ? { kind: 'dies', who, what, ...types }
+        : { kind: 'etb', who, of: 'any', what, ...types }) as BoardEvent];
     },
   },
   // Subject words on an entry (D1112): see `richEntryTrigger`. After the plainer rows.
@@ -37969,6 +37972,10 @@ function readEffectCore(
     const n = WORD_NUMBERS[split[1]!.toLowerCase()];
     if (n !== undefined && n > 0) return factOrFiction(n);
   }
+  // Seasons Past (D2088): see `distinctValuesToHand`.
+  if (/^return any number of cards with different mana values from your graveyard to your hand$/i.test(clause.trim().replace(/\.$/, ''))) {
+    return distinctValuesToHand();
+  }
   // Galvanic Discharge and Die Young (D2084): see `energyBolt`.
   const bolt = /^get (\d+) energy then pay any amount of energy for (that much damage|-1\/-1 until end of turn for each energy paid) to target (creature|creature or planeswalker)$/i.exec(clause.trim().replace(/\.$/, ''));
   if (bolt !== null) return energyBolt(Number(bolt[1]!), /damage/i.test(bolt[2]!), bolt[3]!.toLowerCase() !== 'creature');
@@ -41050,6 +41057,35 @@ function factOrFiction(n: number): ReadEffect {
  * The bot, as the separator, puts the permanent worth most alone in the first pile. As the player
  * choosing, it sacrifices the pile worth less, counting each permanent as one plus its mana value.
  */
+/**
+ * Seasons Past's "Return any number of cards with different mana values from your graveyard to your
+ * hand" (D2088): one question from the graveyard, any number, answered only with cards whose mana
+ * values all differ (`distinctManaValues`, checked as it is answered). The bot takes the card worth
+ * most at each mana value.
+ */
+function distinctValuesToHand(): ReadEffect {
+  const valueOf = (state: GameState, id: string) => state.cardDefs[state.instances[id]?.defKey ?? '']?.cmc ?? 0;
+  return {
+    decisions: [{
+      who: 'controller', from: 'graveyard', prompt: 'Return any number of cards with different mana values',
+      min: 0, max: 99, distinctManaValues: true,
+      pick: (state: GameState, _chooser: SeatIndex, candidates: readonly string[]) => {
+        const seen = new Set<number>();
+        return [...candidates].sort((a, b) => valueOf(state, b) - valueOf(state, a)).filter((id) => {
+          const value = valueOf(state, id);
+          if (seen.has(value)) return false;
+          seen.add(value);
+          return true;
+        });
+      },
+    }],
+    effect: (c) => {
+      const ids = chosenCards(c).filter((id) => c.state.instances[id]?.zone === 'graveyard' && c.state.instances[id]?.owner === c.controller);
+      return ids.length === 0 ? c.state : moveToHand(c.state, ids);
+    },
+  };
+}
+
 /**
  * Harnessed Lightning's family read from its text (D2084): Galvanic Discharge's "Choose target
  * creature or planeswalker. You get {E}{E}{E}, then you may pay any amount of {E}. ~ deals that much
@@ -47494,7 +47530,8 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
       continue;
     }
     // D1939: "Exile the top card of your library", "Exert ~". See `AbilityCost.exileTopOfLibrary`, `exertSelf`.
-    const exiledTop = /^Exile the top (card|two cards|three cards) of your library$/i.exec(component);
+    // And any count written as a word (D2085): Arc-Slogger's ten, Whirling Catapult's two.
+    const exiledTop = /^Exile the top (card|(?:two|three|four|five|six|seven|eight|nine|ten) cards) of your library$/i.exec(component);
     if (exiledTop !== null) {
       if (exilesLibraryTop > 0) return null;
       exilesLibraryTop = /^card$/i.test(exiledTop[1]!) ? 1 : WORD_NUMBERS[exiledTop[1]!.split(' ')[0]!.toLowerCase()]!;
@@ -55997,9 +56034,12 @@ export function spellScriptFor(lines: readonly string[], name: string): SpellRea
   // And "Exile ~." the same way (D733): Teferi's Protection, and 24 more spells.
   // And "Exile ~ with three time counters on it." (D1130): back to suspended, as it resolves.
   const exiled = new RegExp(`(?:^|\\.\\s+)Exile (?:${selfRef(name)})(?: with (one|two|three|four|five|\\d+) time counters? on it)?\\.?$`, 'i');
+  // And "Put ~ on the bottom of its owner's library." (D2087): Seasons Past, Sanguine Sacrament, Ever After.
+  const bottomed = new RegExp(`(?:^|\\.\\s+)Put (?:${selfRef(name)}) on the bottom of its owner's library\\.?$`, 'i');
   const last = resolution.length - 1;
   const exilesItself = last >= 0 && exiled.test(plain(resolution[last]!).trim());
-  const recycled = exilesItself ? exiled : shuffled;
+  const bottomsItself = !exilesItself && last >= 0 && bottomed.test(plain(resolution[last]!).trim());
+  const recycled = exilesItself ? exiled : bottomsItself ? bottomed : shuffled;
   const recycles = last >= 0 && recycled.test(plain(resolution[last]!).trim());
   // What the readers see; `resolution` stays the printed lines, which is what is reported.
   /*
@@ -56181,7 +56221,7 @@ export function spellScriptFor(lines: readonly string[], name: string): SpellRea
   if (read !== null && laters.length > 0) {
     built['triggers'] = [...((built['triggers'] ?? []) as readonly TriggerDef[]), ...laters.map((l) => l.trigger)];
   }
-  if (read !== null && recycles) built[exilesItself ? 'exilesItselfAsItResolves' : 'shufflesIntoLibrary'] = true;
+  if (read !== null && recycles) built[exilesItself ? 'exilesItselfAsItResolves' : bottomsItself ? 'bottomsItselfAsItResolves' : 'shufflesIntoLibrary'] = true;
   if (read !== null && exilesItself) {
     const timed = exiled.exec(plain(resolution[last]!).trim())?.[1];
     if (timed !== undefined) {
