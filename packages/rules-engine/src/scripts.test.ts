@@ -123362,3 +123362,108 @@ describe('"Whenever a creature you control enters, if you cast it, …" asks of 
     expect(tokens(t)[0]).not.toMatch(/Zombie/);
   });
 });
+
+describe('"{T}, Sacrifice a Forest: Add three mana in any combination of {R} and/or {G}" (D2131)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const JACK = row('Test Jack', 'Creature — Orc', '{T}, Sacrifice a Forest: Add three mana in any combination of {R} and/or {G}.', { colors: ['R'], power: '1', toughness: '1' });
+  const deck = customDeck({ id: 'd2131', name: 'Jack', entries: [{ name: 'Test Jack', count: 3 }, { name: 'Forest', count: 57 }], data: [JACK] as never[] });
+
+  it('reads whole, as four abilities: {R}{R}{R}, {R}{R}{G}, {R}{G}{G}, {G}{G}{G}', () => {
+    expect(deck.unknown).toEqual([]);
+    const got = compileCard(JACK as never);
+    expect(got).toMatchObject({ ok: true, unread: [] });
+    if (!got.ok) return;
+    expect((got.script?.abilities ?? []).map((a) => (a.produces ?? []).join(''))).toEqual(['RRR', 'RRG', 'RGG', 'GGG']);
+  });
+
+  it('activated for {R}{R}{G}: a Forest sacrificed, two red and one green in the pool', () => {
+    const s = advanceTo(arena({ decks: { 0: 'd2131', 1: 'd2131' }, deckSpecs: { d2131: deck.deck }, battlefield: { 0: ['Test Jack', 'Forest'], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const jack = find(s, 0, 'battlefield', 'Test Jack');
+    const forest = find(s, 0, 'battlefield', 'Forest');
+    const t = apply(s, { type: 'auto:activate', by: 0, card: jack, abilityIndex: 1, sacrifice: forest } as Action);
+    expect([poolOf(t, 0).R ?? 0, poolOf(t, 0).G ?? 0, t.instances[forest]!.zone]).toEqual([2, 1, 'graveyard']);
+  });
+});
+
+describe('"Each creature deals damage to itself equal to its power" (D2132)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const BLAZE = row('Test Blaze', 'Sorcery', 'Each creature deals damage to itself equal to its power.', { colors: ['R'] });
+  const WAR = row('Test War', 'Artifact', '{0}: Each tapped creature deals damage to itself equal to its power.');
+  const OX = row('Test Ox', 'Creature — Ox', '', { colors: ['G'], power: '3', toughness: '3' });
+  const WALL = row('Test Wall', 'Creature — Wall', '', { colors: ['W'], power: '2', toughness: '4' });
+  const LINK = row('Test Link', 'Creature — Cleric', 'Lifelink', { colors: ['W'], power: '2', toughness: '5' });
+  const ROWS = [BLAZE, WAR, OX, WALL, LINK];
+  const deck = customDeck({ id: 'd2132', name: 'Blaze', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 45 }], data: ROWS as never[] });
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [BLAZE, WAR]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the 3/3 dies, the 2/4 lives with 2 damage, the lifelinker gains its controller 2', () => {
+    const s = advanceTo(arena({ decks: { 0: 'd2132', 1: 'd2132' }, deckSpecs: { d2132: deck.deck }, hands: { 0: ['Test Blaze'] }, battlefield: { 0: ['Test Ox'], 1: ['Test Wall', 'Test Link'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const [ox, wall] = [find(s, 0, 'battlefield', 'Test Ox'), find(s, 1, 'battlefield', 'Test Wall')];
+    const t = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Blaze') } as Action)), 20);
+    expect([t.instances[ox]!.zone, t.instances[wall]!.zone, t.instances[wall]!.damage ?? 0, t.seats[1]!.life - s.seats[1]!.life, t.seats[0]!.life - s.seats[0]!.life])
+      .toEqual(['graveyard', 'battlefield', 2, 2, 0]);
+  });
+
+  it('"each tapped creature": only the tapped one is dealt damage', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd2132', 1: 'd2132' }, deckSpecs: { d2132: deck.deck }, battlefield: { 0: ['Test War', 'Test Ox'], 1: ['Test Ox'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const mine = find(s, 0, 'battlefield', 'Test Ox');
+    const theirs = find(s, 1, 'battlefield', 'Test Ox');
+    s = { ...s, instances: { ...s.instances, [theirs]: { ...s.instances[theirs]!, tapped: true } } };
+    const t = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test War'), abilityIndex: 0 } as Action)), 20);
+    expect([t.instances[mine]!.zone, t.instances[theirs]!.zone]).toEqual(['battlefield', 'graveyard']);
+  });
+});
+
+describe('"Sacrifice a snow land", "Sacrifice a snow Mountain" (D2133)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const STONE = row('Test Stone', 'Artifact', 'Sacrifice a snow land: Draw a card.');
+  const CREV = row('Test Crevasse', 'Enchantment', 'Sacrifice a snow Mountain: Draw a card.', { colors: ['R'] });
+  const SNOW = row('Test Snowpeak', 'Basic Snow Land — Mountain', '({T}: Add {R}.)');
+  const ROWS = [STONE, CREV, SNOW];
+  const deck = customDeck({ id: 'd2133', name: 'Snow', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 51 }], data: ROWS as never[] });
+  const sac = (card: string, land: string) => {
+    const s = advanceTo(arena({ decks: { 0: 'd2133', 1: 'd2133' }, deckSpecs: { d2133: deck.deck }, battlefield: { 0: [card, land], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const t = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', card), abilityIndex: 0, sacrifice: find(s, 0, 'battlefield', land) } as Action)), 20);
+    return t.zones[Object.keys(t.zones).find((k) => k.startsWith('0') && k.endsWith('hand'))!]!.length - s.zones[Object.keys(s.zones).find((k) => k.startsWith('0') && k.endsWith('hand'))!]!.length;
+  };
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [STONE, CREV]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a snow Mountain pays either; a Mountain that is not snow pays neither', () => {
+    expect([sac('Test Stone', 'Test Snowpeak'), sac('Test Crevasse', 'Test Snowpeak')]).toEqual([1, 1]);
+    expect(() => sac('Test Stone', 'Mountain')).toThrow();
+    expect(() => sac('Test Crevasse', 'Mountain')).toThrow();
+  });
+});
+
+describe('"Whenever you play a legendary land or cast a legendary spell" (D2134)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const SAGE = row('Test Sage', 'Enchantment', 'Whenever you play a legendary land or cast a legendary spell, you gain 2 life.', { colors: ['B'] });
+  const KEEP = row('Test Keep', 'Legendary Land', '{T}: Add {C}.');
+  const HERO = row('Test Hero', 'Legendary Creature — Human', '', { colors: ['W'], power: '2', toughness: '2' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [SAGE, KEEP, HERO, BEAR];
+  const deck = customDeck({ id: 'd2134', name: 'Legends', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 48 }], data: ROWS as never[] });
+  const gain = (card: string, land: boolean) => {
+    const s = advanceTo(arena({ decks: { 0: 'd2134', 1: 'd2134' }, deckSpecs: { d2134: deck.deck }, hands: { 0: [card] }, battlefield: { 0: ['Test Sage'], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const id = find(s, 0, 'hand', card);
+    const t = drain(passBoth(apply(s, (land ? { type: 'auto:playLand', by: 0, card: id } : { type: 'auto:cast', by: 0, card: id }) as Action)), 20);
+    return t.seats[0]!.life - s.seats[0]!.life;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(SAGE as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a legendary land or a legendary spell gains 2; a Plains or a nonlegendary spell, nothing', () => {
+    expect([gain('Test Keep', true), gain('Plains', true), gain('Test Hero', false), gain('Test Bear', false)]).toEqual([2, 0, 2, 0]);
+  });
+});

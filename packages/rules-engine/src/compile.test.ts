@@ -17096,14 +17096,16 @@ describe('two clauses the engine already had the primitive for (D546)', () => {
     }
 
     /*
-      **The sweeper is refused**, and it is the bigger half of the family by printings — Solar Blaze
-      and The Akroan War's third chapter say "**Each** creature deals damage to itself equal to its
-      power", which is a destination with no target and belongs with the sweep readers rather than
-      here. Reading it through a target phrase would ask for a choice the card does not offer.
+      **The sweeper is not this reading**: Solar Blaze and The Akroan War's third chapter say "**Each**
+      creature deals damage to itself equal to its power", a destination with no target. Retargeted by
+      D2132, which reads it as the sweep it is: no target is asked for.
     */
     const sweeper = row('Each creature deals damage to itself equal to its power.');
     expect(sweeper.ok).toBe(true);
-    if (sweeper.ok) expect(sweeper.unread.length).toBe(1);
+    if (sweeper.ok) {
+      expect(sweeper.unread.length).toBe(0);
+      expect(sweeper.script?.targets ?? []).toEqual([]);
+    }
 
     // And a quantifier asking for two, which the effect cannot honour: `firstCardTarget` bites one
     // of them (D469). A probe — the printed plural says "creatures deal", not "deals".

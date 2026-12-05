@@ -786,3 +786,8 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D2128 (this session): "The owner of target … puts it on the top or bottom of their library" and "… second from the top or on the bottom" (8 cards). Files: rules-engine scripts.ts, scripts.test.ts.
 - D2129 (this session): "Non-<type> creatures you control" as a static subject (`notSubtypes`; the Evil Eyes). Files: rules-engine scripts.ts, scripts.test.ts.
 - D2130 (this session): "if you cast it" asks of the trigger's creature (`itMeans`), not its own permanent; sweep 189101's loop. Files: rules-engine scripts.ts, scripts.test.ts.
+- D2131 (this session): "{T}, Sacrifice a Forest: Add three mana in any combination of {R} and/or {G}", one mana ability per mix of the named colours (Goblin Clearcutter, Orcish Lumberjack). Files: rules-engine scripts.ts, scripts.test.ts.
+- D2132 (this session): "Each (tapped) creature deals damage to itself equal to its power" (Solar Blaze, Wave of Reckoning). Files: rules-engine scripts.ts, scripts.test.ts.
+- D2133 (this session): "snow" as a supertype word in described sacrifices (Sunstone, Glacial Crevasses). Files: rules-engine scripts.ts, scripts.test.ts.
+- D2134 (this session): "Whenever you play a legendary land or cast a legendary spell" (`land-played` `legendary`; Shanid). Files: rules-engine scriptTypes.ts, automation.ts, scripts.ts, scripts.test.ts.
+- Sweep 190101 (this session; four-player, 50 games on ad62883): every game finished, no throw and no stall.

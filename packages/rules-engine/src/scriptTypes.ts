@@ -2061,6 +2061,8 @@ export type TriggerEvent =
        */
       readonly fromExile?: true;
       readonly playedFromExile?: boolean;
+      /** "Whenever you play a legendary land" (D2134, Shanid): the land played is legendary. */
+      readonly legendary?: true;
       /** Set by the engine (D835): the land that was played. */
       readonly subject?: string;
     }

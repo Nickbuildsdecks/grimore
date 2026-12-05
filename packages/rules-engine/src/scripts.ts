@@ -14078,12 +14078,15 @@ const permanentDescribedOne = (
   const alsoTypes: string[] = [];
   // D2018: "a legendary creature" (Ultimate Nullification, Louisoix's Sacrifice), by its supertype.
   let legendary = false;
+  // D2133: "a snow land", "a snow Mountain" (Sunstone, Glacial Crevasses, Whiteout), by its supertype.
+  let snow = false;
   // D2054: "a colored permanent", one or more colours read live.
   let colored = false;
   for (const [i, word] of words.entries()) {
     if (word === 'nonland') { nonland = true; continue; }
     if (word === 'colored') { colored = true; continue; }
     if (word === 'legendary') { legendary = true; continue; }
+    if (word === 'snow') { snow = true; continue; }
     if (PERMANENT_TYPES.includes(word) && word !== type && !alsoTypes.includes(word)) { alsoTypes.push(word); continue; }
     if ((word === 'attacking' || word === 'blocking') && inCombat === undefined) { inCombat = word; continue; }
     if (word === 'nontoken') { token = false; continue; }
@@ -14116,6 +14119,7 @@ const permanentDescribedOne = (
     if (basic !== undefined && live.typeLine.supertypes.some((t) => t.toLowerCase() === 'basic') !== basic) return false;
     if (notSubtypes.some((sub) => hasSubtype(live.typeLine, sub))) return false;
     if (legendary && !live.typeLine.supertypes.some((t) => t.toLowerCase() === 'legendary')) return false;
+    if (snow && !live.typeLine.supertypes.some((t) => t.toLowerCase() === 'snow')) return false;
     if (sizeBound !== undefined) {
       const size = sizeBound.of === 'power' ? live.power : live.toughness;
       if (sizeBound.least ? size < sizeBound.n : size > sizeBound.n) return false;
@@ -18705,6 +18709,27 @@ function selfEffect(
         },
       };
     }
+  }
+  /*
+    "Each creature deals damage to itself equal to its power" (D2132): Solar Blaze, Wave of Reckoning,
+    The Akroan War's "Each tapped creature …". Each creature is the source of its own damage (so
+    lifelink, deathtouch, infect and wither apply as its own), and all of it is dealt at once: every
+    power is read before any damage is dealt.
+  */
+  const selfHit = /^each (tapped )?creature deals damage to itself equal to its power$/i.exec(text);
+  if (selfHit !== null) {
+    const tappedOnly = selfHit[1] !== undefined;
+    return {
+      effect: (c) => {
+        const hits = Object.values(c.state.instances)
+          .filter((inst) => inst.zone === 'battlefield' && (!tappedOnly || inst.tapped === true))
+          .map((inst) => ({ inst, ch: characteristicsOf(c.state, inst) }))
+          .filter(({ ch }) => ch.isCreature && ch.power > 0)
+          .map(({ inst, ch }) => ({ id: inst.id, seat: inst.zoneSeat, power: ch.power }));
+        return hits.reduce((state, hit) => (state.instances[hit.id]?.zone === 'battlefield'
+          ? dealDamage(state, { kind: 'card', id: hit.id }, hit.power, { controller: hit.seat, source: hit.id }) : state), c.state);
+      },
+    };
   }
   const fightsItself = new RegExp(`^(?:(${self})|it) fights (${TARGET_QUANTIFIER_PREFIX}target .+?)$`, 'i').exec(text);
   if (fightsItself !== null && where === 'battlefield') {
@@ -25135,6 +25160,11 @@ const TRIGGER_SHAPES: readonly ({
   {
     prologue: () => /^Whenever you play a land or cast a spell, (.+)$/i,
     on: [{ kind: 'land-played', by: 'you' }, { kind: 'spell-cast', by: 'you' }],
+  },
+  // And "Whenever you play a legendary land or cast a legendary spell" (D2134, Shanid, Sleepers' Scourge).
+  {
+    prologue: () => /^Whenever you play a legendary land or cast a legendary spell, (.+)$/i,
+    on: [{ kind: 'land-played', by: 'you', legendary: true }, { kind: 'spell-cast', by: 'you', legendary: true }],
   },
   // "Whenever a non-Human creature you control attacks" (D1518): Winota.
   {
@@ -49066,6 +49096,32 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     for: `cardFromData`'s land path reads it on a land, and a granted ability is read here. One
     ability per colour, as above, each making that many.
   */
+  /*
+    And "Add three mana in any combination of {R} and/or {G}" (D2131): Goblin Clearcutter and Orcish
+    Lumberjack, whose cost sacrifices a Forest. One ability per mix of the named colours, as the
+    choices above are one ability per colour; two colours make n + 1 of them.
+  */
+  const mixed = /^add (two|three) mana in any combination of ((?:\{[WUBRG]\},? )+and\/or \{[WUBRG]\})$/i.exec(manaClause);
+  if (mixed !== null) {
+    const n = countFrom(mixed[1]!) ?? 0;
+    const palette = [...new Set((mixed[2]!.match(/\{[WUBRG]\}/gi) ?? []).map((sym) => sym.slice(1, 2).toUpperCase() as ManaType))];
+    if (n < 2 || palette.length < 2) return null;
+    const runs: ManaType[][] = [];
+    const build = (from: number, run: ManaType[]): void => {
+      if (run.length === n) { runs.push(run); return; }
+      for (let i = from; i < palette.length; i++) build(i, [...run, palette[i]!]);
+    };
+    build(0, []);
+    return {
+      abilities: runs.map((run) => ({
+        ...timing,
+        cost,
+        description: `${split[1]!.trim()}: Add ${run.map((colour) => `{${colour}}`).join('')}.${spendOnly ? ` Spend this mana only ${spendOnly.words}.` : ''}`,
+        produces: run,
+        ...only,
+      })),
+    };
+  }
   const runOf = /^add (two|three|four|five) mana of any one colou?r$/i.exec(manaClause);
   const many = runOf === null ? 1 : countFrom(runOf[1]!) ?? 0;
   if (choice !== null || anyColour || (runOf !== null && many > 1)) {
