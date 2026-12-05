@@ -124561,3 +124561,120 @@ describe('toxic granted by an Equipment, an Aura and a pump (D2159)', () => {
     expect(characteristicsOf(s, s.instances[id]!).toxic).toBe(0);
   });
 });
+
+describe('"Servos and Thopters you control get +1/+1": two creature types (D2160)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: '1', toughness: '1', ...extra,
+  });
+  const ROWS = [
+    R('Test Trinketeer', 'Creature — Dwarf Artificer', 'Servos and Thopters you control get +1/+1.'),
+    R('Test Kirri', 'Creature — Plant', 'Other Plants and Treefolk you control get +2/+0.'),
+    R('Test Servo', 'Artifact Creature — Servo', ''),
+    R('Test Thopter', 'Artifact Creature — Thopter', ''),
+    R('Test Hybrid', 'Artifact Creature — Servo Thopter', ''),
+    R('Test Bear', 'Creature — Bear', ''),
+    R('Test Plant', 'Creature — Plant', ''),
+    R('Test Treefolk', 'Creature — Treefolk', ''),
+  ];
+  const deck = customDeck({ id: 'd2160', name: 'Two types', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Plains', count: 44 }], data: ROWS as never[] });
+  const size = (s: GameState, seat: 0 | 1, name: string) => {
+    const ch = characteristicsOf(s, s.instances[find(s, seat, 'battlefield', name)]!);
+    return `${ch.power}/${ch.toughness}`;
+  };
+
+  it('reads them', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS.slice(0, 2)) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    // A land type is not a creature type: the Forests would be dropped, so the line stays unread.
+    const lands = compileCard(R('Test Protector', 'Creature — Treefolk', 'Other Treefolk and Forests you control have indestructible.') as never);
+    expect(lands.ok && lands.unread.length).toBe(1);
+  });
+
+  it('your Servos and Thopters, a Servo Thopter once, not a Bear and not an opponent\'s Servo', () => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd2160', 1: 'd2160' }, deckSpecs: { d2160: deck.deck },
+      battlefield: { 0: ['Test Trinketeer', 'Test Servo', 'Test Thopter', 'Test Hybrid', 'Test Bear'], 1: ['Test Servo'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    expect(['Test Servo', 'Test Thopter', 'Test Hybrid', 'Test Bear', 'Test Trinketeer'].map((n) => size(s, 0, n))).toEqual(['2/2', '2/2', '2/2', '1/1', '1/1']);
+    expect(size(s, 1, 'Test Servo')).toBe('1/1');
+  });
+
+  it('"Other": the Plant lord leaves itself out', () => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd2160', 1: 'd2160' }, deckSpecs: { d2160: deck.deck },
+      battlefield: { 0: ['Test Kirri', 'Test Plant', 'Test Treefolk', 'Test Bear'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    expect(['Test Kirri', 'Test Plant', 'Test Treefolk', 'Test Bear'].map((n) => size(s, 0, n))).toEqual(['1/1', '3/1', '3/1', '1/1']);
+  });
+});
+
+describe('"Each other Human you control gets +1/+0 and has vigilance": a type after "each" (D2161)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: '1', toughness: '1', ...extra,
+  });
+  const ROWS = [
+    R('Test Vanguard', 'Creature — Human Soldier', 'Each other Human you control gets +1/+0 and has vigilance.'),
+    R('Test Banner', 'Artifact', 'Each Elf creature you control gets +0/+2.', { power: undefined, toughness: undefined }),
+    R('Test Human', 'Creature — Human', ''),
+    R('Test Elf', 'Creature — Elf', ''),
+  ];
+  const deck = customDeck({ id: 'd2161', name: 'Each type', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Plains', count: 52 }], data: ROWS as never[] });
+  const look = (s: GameState, seat: 0 | 1, name: string) => {
+    const ch = characteristicsOf(s, s.instances[find(s, seat, 'battlefield', name)]!);
+    return `${ch.power}/${ch.toughness}${ch.keywords.has('vigilance') ? ' V' : ''}`;
+  };
+
+  it('reads them', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS.slice(0, 2)) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    // Not a creature type: unread.
+    const gear = compileCard(R('Test Rack', 'Artifact', 'Each Equipment you control has flying.') as never);
+    expect(gear.ok && gear.unread.length).toBe(1);
+  });
+
+  it('your other Humans only, and "Each Elf creature" your Elves only', () => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd2161', 1: 'd2161' }, deckSpecs: { d2161: deck.deck },
+      battlefield: { 0: ['Test Vanguard', 'Test Banner', 'Test Human', 'Test Elf'], 1: ['Test Human', 'Test Elf'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    expect(['Test Vanguard', 'Test Human', 'Test Elf'].map((n) => look(s, 0, n))).toEqual(['1/1', '2/1 V', '1/3']);
+    expect(['Test Human', 'Test Elf'].map((n) => look(s, 1, n))).toEqual(['1/1', '1/1']);
+  });
+});
+
+describe('"Destroy target creature with power or toughness 4 or greater" (D2162)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra,
+  });
+  const ROWS = [
+    R('Test Repel', 'Instant', 'Destroy target creature with power or toughness 4 or greater.'),
+    R('Test Wail', 'Instant', 'Exile target creature with power or toughness 1 or less.'),
+    R('Test Ogre', 'Creature — Ogre', '', { power: '4', toughness: '1' }),
+    R('Test Wall', 'Creature — Wall', '', { power: '0', toughness: '4' }),
+    R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' }),
+  ];
+  const deck = customDeck({ id: 'd2162', name: 'Either bound', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Plains', count: 50 }], data: ROWS as never[] });
+  const table = (spell: string) => advanceTo(arena({
+    decks: { 0: 'd2162', 1: 'd2162' }, deckSpecs: { d2162: deck.deck },
+    hands: { 0: [spell] }, battlefield: { 1: ['Test Ogre', 'Test Wall', 'Test Bear'] }, turn: 3, firstSeat: 0,
+  } as never), 'precombat-main');
+  const allowed = (s: GameState, spell: string) => ['Test Ogre', 'Test Wall', 'Test Bear'].map((n) =>
+    refusal(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'card', id: find(s, 1, 'battlefield', n) }] } as Action) === null);
+
+  it('reads them', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS.slice(0, 2)) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('4 or greater: the 4/1 by its power and the 0/4 by its toughness, not the 2/2', () => {
+    expect(allowed(table('Test Repel'), 'Test Repel')).toEqual([true, true, false]);
+  });
+
+  it('1 or less: the 4/1 by its toughness and the 0/4 by its power, not the 2/2', () => {
+    const s = table('Test Wail');
+    expect(allowed(s, 'Test Wail')).toEqual([true, true, false]);
+    const wall = find(s, 1, 'battlefield', 'Test Wall');
+    const done = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Wail'), targets: [{ kind: 'card', id: wall }] } as Action)), 30);
+    expect(done.instances[wall]?.zone).toBe('exile');
+  });
+});

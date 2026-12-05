@@ -12482,7 +12482,8 @@ describe('Bushido N (D503)', () => {
     */
     ['a count instead of a number', 'Fumiko the Lowblood has bushido X, where X is the number of'
       + ' attacking creatures.'],
-    ['bushido granted to somebody else', 'Each other Samurai creature you control has bushido 1.'],
+    // Granted with a number reads since D1667, and in this singular wording since D2161; with X it does not.
+    ['bushido X granted to somebody else', 'Each other Samurai creature you control has bushido X.'],
     ['a payoff that reads how much bushido a creature has', 'Each other Samurai creature you'
       + ' control gets +1/+1 for each point of bushido it has.'],
     // And a number this reader will not invent: no printing says "bushido" with no number at all.
@@ -14851,9 +14852,9 @@ describe('four clauses naming mechanics the engine already had (D528)', () => {
     ['"it", whose referent no clause reader is handed', "It can't be blocked this turn."],
     // "Creatures without flying can't block this turn" was this row until D1208 read a group's scope.
     ['an untargeted board scope with a price', "Creatures can't block this turn unless their controller sacrifices a land."],
-    // D625 reads "with power 2 or less"; an or across two bounds is still refused.
-    ['a power-or-toughness clause in the target phrase',
-      "Target creature with power or toughness 2 or less can't be blocked this turn."],
+    // D625 reads "with power 2 or less", and D2162 "with power or toughness 2 or less"; with X it is still refused.
+    ['a power-or-toughness clause with X in the target phrase',
+      "Target creature with power or toughness X or less can't be blocked this turn."],
     ['a pump and a restriction in one sentence',
       "Target creature gets +1/+0 and can’t be blocked this turn."],
     /*

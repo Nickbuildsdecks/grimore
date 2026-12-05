@@ -31592,9 +31592,11 @@ function targetSpecFrom(
     unread.
   */
   // And X (D1577): "destroy target creature with power X or less", and "with power X" exactly.
-  const sized = /^(.*?) with (power|toughness) (\d+|X)(?: or (less|greater))?( an opponent controls| you control| you don't control)?$/i
+  // And either (D2162): "with power or toughness 4 or greater" (Repel Calamity), a number bound only.
+  const sized = /^(.*?) with (power or toughness|power|toughness) (\d+|X)(?: or (less|greater))?( an opponent controls| you control| you don't control)?$/i
     .exec(printed);
-  if (sized !== null && parsed && (sized[4] !== undefined || sized[3] === 'X')) {
+  const either = sized !== null && sized[2]!.toLowerCase() === 'power or toughness';
+  if (sized !== null && parsed && (sized[4] !== undefined || sized[3] === 'X') && !(either && (sized[4] === undefined || sized[3] === 'X'))) {
     const inner = targetSpecFrom(`${sized[1]!.trim()}${sized[5] ?? ''}`, friendly, parsed);
     // And a creature card in a graveyard (D1661): Ruthless Technomancer's "target creature card with
     // power X or less", its power as a card there (its characteristic-defining abilities apply).
@@ -31610,8 +31612,8 @@ function targetSpecFrom(
       const inst = state.instances[candidate.id];
       if (inst === undefined) return false;
       const live = characteristicsOf(state, inst);
-      const value = toughness ? live.toughness : live.power;
-      if (!(exact ? value === bound : atMost ? value <= bound : value >= bound)) return false;
+      const meets = (value: number) => (exact ? value === bound : atMost ? value <= bound : value >= bound);
+      if (!(either ? meets(live.power) || meets(live.toughness) : meets(toughness ? live.toughness : live.power))) return false;
       return inner.filter === undefined || inner.filter(state, candidate, controller, source);
     };
     if (ofX) return { ...inner, description: printed, filterX: within };
@@ -52545,6 +52547,17 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
     (_m, other: string | undefined, verb: string, rest: string) =>
       `${other === undefined ? 'Creatures' : 'Other creatures'} you control ${verb.toLowerCase() === 'gets' ? 'get' : 'have'} ${rest.replace(/ and has /g, ' and have ').replace(/, has /g, ', have ')}`,
   )
+    /*
+      And a creature type (D2161): "Each other Human you control gets +1/+0 and has ward {1}"
+      (Coppercoat Vanguard), "Each Human creature you control has …" (Titan of Eternal Fire): the
+      plural shape's "(Other) Human creatures you control get … and have …". Case-sensitive on the
+      type, which the plural reader then checks is a creature type.
+    */
+    .replace(
+      /^[Ee]ach (other )?([A-Z][A-Za-z'-]*)(?: creature)? you control (gets|has) (.+)$/,
+      (_m, other: string | undefined, type: string, verb: string, rest: string) =>
+        `${other === undefined ? '' : 'Other '}${type} creatures you control ${verb === 'gets' ? 'get' : 'have'} ${rest}`,
+    )
     // The Magemarks (D1832): "Creatures you control that are enchanted get +1/+1" is D1411's
     // "Enchanted creatures you control get +1/+1", the kind word after the noun.
     .replace(/^creatures you control that are (enchanted|equipped) (get|have) /i, (_m, kind: string, verb: string) =>
@@ -52661,9 +52674,26 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
   */
   // Case-sensitive on purpose, so the type keeps its capital: only the first word may be either.
   const nonTyped = /^([Oo]ther )?[Nn]on-([A-Z][a-z]+) creatures( you control| your opponents control)? (get|have) (.+)$/.exec(text);
+  /*
+    Two creature types (D2160): "Beasts and Birds you control have ward {1}" (Radagast), "Servos and
+    Thopters you control get +1/+1" (Master Trinketeer), "Other Plants and Treefolk you control get
+    +2/+0" (Kirri). Your creatures of either type, once each (`onlySubtypes` is any of them), so a
+    creature of both gets the bonus once. Both words must be creature types: "Mounts and Vehicles"
+    is not, and stays unread, as does "Treefolk and Forests".
+  */
+  const twoTypes = /^([Oo]ther )?([A-Z][A-Za-z'-]*) and ([A-Z][A-Za-z'-]*)(?: creatures)? you control (get|have) (.+)$/.exec(text);
+  // Each a creature type once singular: "Forests" (Timber Protector) or "Vehicles" (Kolodin) is not.
+  const pairTypes = twoTypes === null ? null : [twoTypes[2]!, twoTypes[3]!].map((word) => {
+    const sub = subtypeFromTribalPhrase(word, 'plural') ?? word;
+    return isCreatureType(sub) ? sub : null;
+  });
   let filter: PumpOptions = {};
   if (scope !== null) {
     // Read above: a chosen type.
+  } else if (twoTypes !== null && pairTypes!.every((sub): sub is string => sub !== null)) {
+    scope = twoTypes[1] !== undefined ? 'other-controller-creatures' : 'controller-creatures';
+    filter = { onlySubtypes: pairTypes as string[] };
+    predicate = `${twoTypes[4]!.toLowerCase()} ${twoTypes[5]}`;
   } else if (nonTyped !== null && isCreatureType(nonTyped[2]!) && (nonTyped[1] === undefined || nonTyped[3] === ' you control')) {
     const whose = nonTyped[3]?.trim();
     scope = whose === 'you control' ? (nonTyped[1] !== undefined ? 'other-controller-creatures' : 'controller-creatures')
