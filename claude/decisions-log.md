@@ -91752,3 +91752,75 @@ creature" or "gets +N/+N and gains": Aspirant's Ascent, Necrogen Communion and P
 gained, none lost.
 
 Coverage: 21,244 of 31,906 cards (+18 over D2156's 21,226), 46,001 of 59,887 lines (+19).
+
+## D2160 — "Servos and Thopters you control get +1/+1": two creature types in a team static
+
+D735's group statics now take two creature types joined by "and", with or without "Other" and
+"creatures": "Beasts and Birds you control have ward {1}" (Radagast), "Skeletons and Zombies you
+control get +1/+1 and have menace" (Gisa), "Other Plants and Treefolk you control get +2/+0"
+(Kirri). The scope is your creatures (or your other creatures) of either type, through D814's
+`onlySubtypes` (any one of them), so a creature of both types gets the bonus once.
+
+Both words must be creature types once made singular. "Other Treefolk and Forests you control have
+indestructible" (Timber Protector) would drop the Forests, and "Mounts and Vehicles" names a
+non-creature type, so both stay unread.
+
+**Tests.** 3 engine tests:
+- Both read whole; the Treefolk and Forests line stays unread.
+- Your Servo, Thopter and Servo Thopter are each 2/2, your Bear and the lord stay 1/1, and an
+  opponent's Servo stays 1/1.
+- "Other": the Plant lord stays 1/1 while your other Plant and Treefolk are 3/1.
+
+**Faults injected by hand,** caught and restored: "Other" ignored (1 test), only the first type
+read (2 tests), a land type accepted (1 test).
+
+Compared before and after on the 39 cards that print "<Type> and <Type> (creatures) you control get /
+have": Gisa, I.K.S. Negh'Var, Kirri, Master Trinketeer, Nightpack Ambusher, Orcish Siegemaster,
+Radagast, The Swarmweaver, Ultron and Warg Rider gained, none lost.
+## D2161 — "Each other Human you control gets +1/+0 and has ward {1}": a creature type after "each"
+
+D1716 read "Each (other) creature you control gets / has …" as the plural team static. A creature
+type in the same place is now read the same way: "Each other Human you control gets +1/+0 and has
+ward {1}" (Coppercoat Vanguard) is "Other Human creatures you control get +1/+0 and have ward {1}",
+and "Each Human creature you control has "{R}, {T}: …"" (Titan of Eternal Fire) is "Human creatures
+you control have …". The type is case-sensitive, and the plural reader checks that it is a creature
+type: "Each Equipment you control has flying" stays unread.
+
+The compile test that pinned "Each other Samurai creature you control has bushido 1" as unread
+(D503) was retargeted to "bushido X": bushido handed out by a lord reads since D1667, and this
+wording now reaches that reader. The batch's first run caught it.
+
+**Tests.** 2 engine tests:
+- Both read whole; the Equipment line stays unread.
+- Your other Human is 2/1 with vigilance, the lord itself stays 1/1, your Elf under "Each Elf creature
+  you control gets +0/+2" is 1/3, and the opponent's Human and Elf stay 1/1.
+
+**Faults injected by hand,** caught and restored: "other" dropped (1 test). A rewrite of "and has"
+to "and have" let both tests pass, because the predicate is made singular after, and was removed.
+
+Compared before and after on the 6 cards that print "Each (other) <Type> (creature) you control gets
+/ has": Coppercoat Vanguard and Titan of Eternal Fire gained, none lost.
+## D2162 — "Target creature with power or toughness 4 or greater"
+
+D625's power or toughness bound on a target now takes either: "Destroy target creature with power or
+toughness 4 or greater" (Repel Calamity), "Exile target creature with power or toughness 1 or less"
+(Warping Wail's mode). The creature qualifies if its live power or its live toughness meets the bound
+(CR 608.2b re-checks it on resolution, as D625's single bound is). A number bound only: "with power
+or toughness X or less" stays unread.
+
+The compile test that pinned "Target creature with power or toughness 2 or less can't be blocked
+this turn" as refused was retargeted to the X form, which still is.
+
+**Tests.** 3 engine tests (the opponent has a 4/1, a 0/4 and a 2/2):
+- Both read whole.
+- "4 or greater": the 4/1 (by power) and the 0/4 (by toughness) are legal targets, the 2/2 is not.
+- "1 or less": the 4/1 (by toughness) and the 0/4 (by power) are legal, the 2/2 is not; cast on the
+  0/4, it is exiled.
+
+**Faults injected by hand,** caught and restored: power only (2 tests), both bounds required (2
+tests).
+
+Compared before and after on the 525 cards that print "with power" or "with toughness": Repel
+Calamity and Warping Wail gained, none lost.
+
+Coverage: 21,259 of 31,906 cards (+15 over D2159's 21,244), 46,022 of 59,887 lines (+21).
