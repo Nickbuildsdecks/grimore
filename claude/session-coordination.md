@@ -791,3 +791,8 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D2133 (this session): "snow" as a supertype word in described sacrifices (Sunstone, Glacial Crevasses). Files: rules-engine scripts.ts, scripts.test.ts.
 - D2134 (this session): "Whenever you play a legendary land or cast a legendary spell" (`land-played` `legendary`; Shanid). Files: rules-engine scriptTypes.ts, automation.ts, scripts.ts, scripts.test.ts.
 - Sweep 190101 (this session; four-player, 50 games on ad62883): every game finished, no throw and no stall.
+- D2135 (this session): "investigate that many times" (Piper Wright, Lonis). Files: rules-engine scripts.ts, scripts.test.ts.
+- D2136 (this session): "that player untaps a land they control" at each player's upkeep (Hokori, Rising Waters). Files: rules-engine scripts.ts, scripts.test.ts.
+- D2137 (this session): "can't attack if defending player controls an untapped creature with power N or greater" (`cantAttackIfDefenderHasPower`; Goblin Mutant, Orgg). Files: rules-engine characteristics.ts, combat.ts, scripts.test.ts, compile.test.ts.
+- Sweep 191101 (this session; two-player, 100 games on 0253932): 99 finished; seed 191152 threw (Necron Overlord offered an X its "Tap X untapped artifacts" could not pay). Fixed in D2138; the seed finishes on the fix.
+- D2138 (this session): a mana X is also capped by a "Tap X untapped …" cost (`tapCostMost` beside D1307's and D2108's caps). Files: rules-engine legalActions.ts, scripts.test.ts.

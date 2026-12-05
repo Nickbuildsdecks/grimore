@@ -123467,3 +123467,114 @@ describe('"Whenever you play a legendary land or cast a legendary spell" (D2134)
     expect([gain('Test Keep', true), gain('Plains', true), gain('Test Hero', false), gain('Test Bear', false)]).toEqual([2, 0, 2, 0]);
   });
 });
+
+describe('"Investigate that many times" (D2135)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const SLEUTH = row('Test Sleuth', 'Creature — Human', 'Whenever Test Sleuth deals combat damage to a player, investigate that many times.', { colors: ['W'], power: '3', toughness: '3' });
+  const LONIS = row('Test Lonis', 'Creature — Elf', 'Whenever one or more +1/+1 counters are put on Test Lonis, investigate that many times.', { colors: ['G'], power: '1', toughness: '1' });
+  const ROD = row('Test Rod', 'Artifact', '{0}: Put two +1/+1 counters on target creature.');
+  const ROWS = [SLEUTH, LONIS, ROD];
+  const deck = customDeck({ id: 'd2135', name: 'Clues', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 51 }], data: ROWS as never[] });
+  const clues = (s: GameState) => Object.values(s.instances).filter((i) => i.zone === 'battlefield' && i.isToken === true && /Clue/.test(s.cardDefs[i.defKey]!.name)).length;
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [SLEUTH, LONIS]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('3 combat damage makes three Clues', () => {
+    let s = arena({ decks: { 0: 'd2135', 1: 'd2135' }, deckSpecs: { d2135: deck.deck }, battlefield: { 0: ['Test Sleuth'], 1: [] }, turn: 3, firstSeat: 0 });
+    s = advanceTo(s, 'declare-attackers');
+    s = advanceTo(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: find(s, 0, 'battlefield', 'Test Sleuth'), defender: 1 }] } as Action), 'postcombat-main');
+    expect(clues(s)).toBe(3);
+  });
+
+  it('two +1/+1 counters put on it make two Clues', () => {
+    const s = advanceTo(arena({ decks: { 0: 'd2135', 1: 'd2135' }, deckSpecs: { d2135: deck.deck }, battlefield: { 0: ['Test Lonis', 'Test Rod'], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const t = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Rod'), abilityIndex: 0, targets: [{ kind: 'card', id: find(s, 0, 'battlefield', 'Test Lonis') }] } as Action)), 20);
+    expect(clues(t)).toBe(2);
+  });
+});
+
+describe('"At the beginning of each player\'s upkeep, that player untaps a land they control" (D2136)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const TIDE = row('Test Tide', 'Enchantment', 'Lands don\'t untap during their controllers\' untap steps.\nAt the beginning of each player\'s upkeep, that player untaps a land they control.', { colors: ['U'] });
+  const deck = customDeck({ id: 'd2136', name: 'Tide', entries: [{ name: 'Test Tide', count: 3 }, { name: 'Island', count: 57 }], data: [TIDE] as never[] });
+  const tapped = (s: GameState, seat: number) => Object.values(s.instances).filter((i) => i.zone === 'battlefield' && i.zoneSeat === seat && i.tapped === true).length;
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(TIDE as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('at my upkeep I am asked, offered only my tapped lands, and one untaps', () => {
+    let s = arena({ decks: { 0: 'd2136', 1: 'd2136' }, deckSpecs: { d2136: deck.deck }, battlefield: { 0: ['Test Tide', 'Island', 'Island', 'Island'], 1: ['Island'] }, turn: 3, firstSeat: 1 });
+    const islands = Object.values(s.instances).filter((i) => i.zone === 'battlefield' && s.cardDefs[i.defKey]!.name === 'Island').map((i) => i.id);
+    const mine = islands.filter((id) => s.instances[id]!.zoneSeat === 0);
+    s = { ...s, instances: { ...s.instances, [mine[0]!]: { ...s.instances[mine[0]!]!, tapped: true }, [mine[1]!]: { ...s.instances[mine[1]!]!, tapped: true } } };
+    s = nextTurn(s);
+    for (let i = 0; i < 6 && s.pendingDecision === null && s.stackOrder.length > 0; i++) s = passBoth(s);
+    expect(s.activeSeat).toBe(0);
+    expect(s.pendingDecision?.seat).toBe(0);
+    expect([...(s.pendingDecision?.candidates ?? [])].sort()).toEqual([mine[0]!, mine[1]!].sort());
+    const t = drain(apply(s, { type: 'auto:decide', by: 0, cards: [mine[0]!] } as Action), 20);
+    expect([t.instances[mine[0]!]!.tapped, tapped(t, 0)]).toEqual([false, 1]);
+  });
+});
+
+describe('"~ can\'t attack if defending player controls an untapped creature with power 3 or greater" (D2137)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const ORGG = row('Test Orgg', 'Creature — Orgg', 'Trample\nTest Orgg can\'t attack if defending player controls an untapped creature with power 3 or greater.', { colors: ['R'], power: '6', toughness: '6' });
+  const OX = row('Test Ox', 'Creature — Ox', '', { colors: ['G'], power: '3', toughness: '3' });
+  const PUP = row('Test Pup', 'Creature — Dog', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [ORGG, OX, PUP];
+  const deck = customDeck({ id: 'd2137', name: 'Orgg', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 51 }], data: ROWS as never[] });
+  const swing = (theirs: string[], tapTheirs = false) => {
+    let s = arena({ decks: { 0: 'd2137', 1: 'd2137' }, deckSpecs: { d2137: deck.deck }, battlefield: { 0: ['Test Orgg'], 1: theirs }, turn: 3, firstSeat: 0 });
+    if (tapTheirs) for (const id of Object.values(s.instances).filter((i) => i.zone === 'battlefield' && i.zoneSeat === 1).map((i) => i.id)) s = { ...s, instances: { ...s.instances, [id]: { ...s.instances[id]!, tapped: true } } };
+    s = advanceTo(s, 'declare-attackers');
+    return apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: find(s, 0, 'battlefield', 'Test Orgg'), defender: 1 }] } as Action).combat.attacks.length;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ORGG as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('an untapped 3/3 stops it; a tapped one, or an untapped 2/2, does not', () => {
+    // Nobody it may attack: no declaration is owed, so the turn moves past declare attackers.
+    expect(() => swing(['Test Ox'])).toThrow();
+    // (With an attack possible, `advanceTo` would stop there, a declaration owed.)
+    const s = arena({ decks: { 0: 'd2137', 1: 'd2137' }, deckSpecs: { d2137: deck.deck }, battlefield: { 0: ['Test Orgg'], 1: ['Test Ox'] }, turn: 3, firstSeat: 0 });
+    expect(advanceTo(s, 'postcombat-main').step).toBe('postcombat-main');
+    expect([swing(['Test Ox'], true), swing(['Test Pup']), swing([])]).toEqual([1, 1, 1]);
+  });
+});
+
+describe('"{X}, {T}, Tap X untapped artifacts you control": the mana X capped by the artifacts too (D2138)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const LORD = row('Test Overlord', 'Artifact Creature — Necron', '{X}, {T}, Tap X untapped artifacts you control: Target opponent loses X life.', { colors: ['B'], power: '3', toughness: '3' });
+  const ROCK = row('Test Rock', 'Artifact', '');
+  const ROWS = [LORD, ROCK];
+  const deck = customDeck({ id: 'd2138', name: 'Overlord', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 54 }], data: ROWS as never[] });
+  const xMax = (mine: string[]) => {
+    const s = advanceTo(arena({ decks: { 0: 'd2138', 1: 'd2138' }, deckSpecs: { d2138: deck.deck }, battlefield: { 0: mine, 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    return legalActions(s, 0).plays.find((p) => p.kind === 'activate' && p.card === find(s, 0, 'battlefield', 'Test Overlord'))?.xMax;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(LORD as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('one other artifact and three Swamps: X up to 1, the Overlord (tapped for {T}) not counted; two artifacts: 2', () => {
+    expect(xMax(['Test Overlord', 'Test Rock', 'Swamp', 'Swamp', 'Swamp'])).toBe(1);
+    expect(xMax(['Test Overlord', 'Test Rock', 'Test Rock', 'Swamp', 'Swamp', 'Swamp'])).toBe(2);
+  });
+
+  it('activated at that X, it resolves: the opponent loses 1', () => {
+    const s = advanceTo(arena({ decks: { 0: 'd2138', 1: 'd2138' }, deckSpecs: { d2138: deck.deck }, battlefield: { 0: ['Test Overlord', 'Test Rock', 'Swamp', 'Swamp', 'Swamp'], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const t = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Overlord'), abilityIndex: 0, x: 1, targets: [{ kind: 'player', seat: 1 }] } as Action)), 20);
+    expect(s.seats[1]!.life - t.seats[1]!.life).toBe(1);
+  });
+});

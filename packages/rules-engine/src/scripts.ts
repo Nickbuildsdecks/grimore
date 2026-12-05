@@ -34615,6 +34615,32 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     }
   }
   /*
+    "That player untaps a land they control" (D2136): Hokori, Dust Drinker and Rising Waters, at the
+    beginning of each player's upkeep, read through the referent as D1846's "returns … they control"
+    is. Their choice, from their own; only one that is tapped can be untapped, so only those are offered.
+  */
+  const theirUntap = /^(target player|target opponent|each player|each opponent) untaps? (an? (.+?)) they control$/i.exec(text);
+  if (theirUntap !== null) {
+    const subject = theirUntap[1]!.toLowerCase();
+    const aimed = subject.startsWith('target');
+    const spec = aimed ? targetSpecFrom(subject, false) : null;
+    const describes = permanentDescribed(theirUntap[3]!);
+    if ((!aimed || spec !== null) && describes !== null) {
+      return {
+        ...(spec === null ? {} : { targets: [spec] }),
+        decisions: [{
+          who: aimed ? 'target-player' as const : subject === 'each player' ? 'each-player' as const : 'each-opponent' as const,
+          from: 'battlefield',
+          prompt: `Untap ${theirUntap[2]!.toLowerCase()} you control`,
+          min: 1,
+          max: 1,
+          filter: (state: GameState, id: string) => state.instances[id]?.tapped === true && describes(state, id),
+        }],
+        effect: (c) => c.decisions.reduce((state, answer) => answer.ids.reduce((next, id) => untapPermanent(next, id), state), c.state),
+      };
+    }
+  }
+  /*
     The edict that exiles (D1928): "Target opponent exiles a creature they control" (Doomfall, Debt to
     the Kami), "… an enchantment they control" (Early Winter), "defending player exiles two permanents
     they control" (Bane of Bala Ged). The player chooses as for the sacrifice, and the chosen
@@ -38468,6 +38494,10 @@ function readEffectCore(
     if (manyTokens !== null) {
       const made = tokenFrom(`create X ${manyTokens[1]!}`);
       if (made !== null) return { effect: (c) => (n(c) === 0 ? c.state : createToken(c.state, c.controller, made.token, n(c))) };
+    }
+    // "Investigate that many times" (D2135): Inquisitor Eisenhorn, Piper Wright, Lonis; one Clue each.
+    if (/^investigate \u000e many times$/i.test(text)) {
+      return { effect: (c) => (n(c) === 0 ? c.state : createToken(c.state, c.controller, CLUE_TOKEN, n(c))) };
     }
     // D1007: more of the same — the amount milled, drawn, lost or dealt again.
     if (/^you mill \u000e many cards$/i.test(text)) return { effect: (c) => mill(c.state, c.controller, n(c)) };

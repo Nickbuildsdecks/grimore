@@ -4371,7 +4371,9 @@ function activatablePlays(state: GameState, seat: SeatIndex, sources: ManaSource
           // And no more than the counters an X of them removes (D1307): Talon of Pain.
           ability.cost.removeXCounters === undefined ? Infinity : inst.counters[ability.cost.removeXCounters] ?? 0,
           // Nor the cards an X of them exiles from the graveyard (D2108): Necropolis Fiend.
-          ability.cost.exileFromGraveyard?.x === true ? graveyardCostMost(state, seat, ability.cost.exileFromGraveyard, id) : Infinity),
+          ability.cost.exileFromGraveyard?.x === true ? graveyardCostMost(state, seat, ability.cost.exileFromGraveyard, id) : Infinity,
+          // Nor the permanents an X of them taps (D2138, sweep 191101): Necron Overlord's "{X}, {T}, Tap X untapped artifacts".
+          ability.cost.tapUntapped?.x === true ? tapCostMost(state, seat, ability.cost.tapUntapped, id, ability.cost.tap === true) : Infinity),
         } : ability.cost.removeXCounters !== undefined ? {
           xMax: inst.counters[ability.cost.removeXCounters] ?? 0,
           // A "−X" loyalty ability (D1973): the X suggested keeps the planeswalker, one loyalty left.

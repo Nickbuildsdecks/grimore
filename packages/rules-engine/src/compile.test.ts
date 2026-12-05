@@ -11932,12 +11932,11 @@ describe('printed restrictions on what this creature may block (D500)', () => {
     expect(compiled.script?.triggers ?? []).toEqual([]);
   });
 
-  it('reads Orgg\'s ban and leaves its condition unread', () => {
+  // Retargeted by D2137: the attack condition reads now (`cantAttackIfDefenderHasPower`), so all three lines do.
+  it('reads Orgg\'s ban, and its attack condition since D2137', () => {
     /*
-      The half-answered card, and the reason the whole-line rule is per line rather than per card.
-      Orgg prints trample, a ban this reads, and an attack condition nothing does — so two lines
-      compile and one is reported, which is a more useful card than all-or-nothing in either
-      direction.
+      The card D500 half-answered: trample and a ban it read, and an attack condition nothing did,
+      reported per line. D2137 reads the condition, so the card is whole.
     */
     const compiled = compileCard({
       name: 'Orgg', type_line: 'Creature — Orgg', mana_cost: '{3}{R}{R}', cmc: 5,
@@ -11948,9 +11947,7 @@ describe('printed restrictions on what this creature may block (D500)', () => {
     });
     expect(compiled.ok).toBe(true);
     if (!compiled.ok) return;
-    expect(compiled.unread.map((u) => u.line)).toEqual([
-      "Orgg can't attack if defending player controls an untapped creature with power 3 or greater.",
-    ]);
+    expect(compiled.unread.map((u) => u.line)).toEqual([]);
   });
 
   it('is a base characteristic, so "loses all abilities" takes it away (CR 613.1f)', () => {

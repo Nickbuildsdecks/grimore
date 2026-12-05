@@ -509,6 +509,8 @@ type PrintedPart =
   | { readonly kind: 'combat-static'; readonly statics: readonly CombatStatic[] }
   /** "~ can't attack unless defending player controls an Island" (D937): a basic land type. */
   | { readonly kind: 'attack-unless'; readonly landType: string }
+  // D2137: "can't attack if defending player controls an untapped creature with power 3 or greater".
+  | { readonly kind: 'attack-if-not-power'; readonly power: number }
   /** "~ can block an additional creature each combat" / "… any number of creatures" (D942). */
   | { readonly kind: 'extra-blocks'; readonly count: number }
   | { readonly kind: 'blocker-ban'; readonly clauses: readonly BlockerClause[] }
@@ -702,6 +704,10 @@ function printedCombatLine(line: string, name: string | undefined): PrintedPart 
   if (unless !== null) {
     return { kind: 'attack-unless', landType: unless[1]!.charAt(0).toUpperCase() + unless[1]!.slice(1) };
   }
+  // Goblin Mutant and Orgg (D2137, CR 508.1c): not at a player with an untapped creature that big.
+  const ifBig = /^can't attack if defending player controls an untapped creature with power (\d+) or greater$/
+    .exec(low.slice(subject.length + 1).trim());
+  if (ifBig !== null) return { kind: 'attack-if-not-power', power: Number(ifBig[1]) };
   // Blocking more than one attacker (D942, CR 509.1a): one more, N more, or any number.
   const more = /^can block (?:an additional (creature|\w+(?:-\w+)? creatures) each combat|any number of creatures)$/
     .exec(low.slice(subject.length + 1).trim());
@@ -3044,6 +3050,8 @@ export interface Characteristics {
    * type a defending player must control for this creature to attack them, or null.
    */
   readonly attacksOnlyIfDefenderHas: string | null;
+  /** D2137: the power of an untapped creature that, if a defending player controls one, stops this attacking them; or null. */
+  readonly cantAttackIfDefenderHasPower: number | null;
   /**
    * How many attackers beyond the first this creature may block (D942, CR 509.1a): 1 for "can
    * block an additional creature each combat", Infinity for "any number of creatures". Its damage
@@ -4492,12 +4500,14 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
   let cantActivate = false;
   let cantActivateNonMana = false;
   let attacksOnlyIfDefenderHas: string | null = null;
+  let cantAttackIfDefenderHasPower: number | null = null;
   let extraBlocks = 0;
   let boastsTwice = false;
   let cantBeRegenerated = false;
   let activateAsHaste = false;
   for (const part of printedParts(def?.oracleText, def?.name)) {
     if (part.kind === 'attack-unless') attacksOnlyIfDefenderHas = part.landType;
+    if (part.kind === 'attack-if-not-power') cantAttackIfDefenderHasPower = part.power;
     if (part.kind === 'extra-blocks') extraBlocks += part.count;
   }
   const mustBlockAttackers: string[] = [];
@@ -4592,6 +4602,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
       weakerCantBlockYours = false;
       assignsAsUnblocked = false;
       attacksOnlyIfDefenderHas = null;
+      cantAttackIfDefenderHasPower = null;
       extraBlocks = 0;
       mustBlockAttackers.length = 0;
       cantBeBlockedByWalls = false;
@@ -4793,6 +4804,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
     cantActivate,
     cantActivateNonMana,
     attacksOnlyIfDefenderHas,
+    cantAttackIfDefenderHasPower,
     extraBlocks,
     boastsTwice,
     ...(cantBeRegenerated ? { cantBeRegenerated: true as const } : {}),

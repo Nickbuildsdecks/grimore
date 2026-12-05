@@ -57,6 +57,11 @@ export function canAttack(state: GameState, id: string, seat: SeatIndex): Combat
   if (inst.enteredTurn >= state.turn && !ch.keywords.has('haste')) {
     return { card: id, reason: `${ch.name} has summoning sickness` };
   }
+  // And nobody it may attack (D2137): every opponent controls an untapped creature that big.
+  if (ch.cantAttackIfDefenderHasPower !== null && !state.seats.some((s) => s.index !== seat && !s.eliminated
+    && !hasUntappedCreatureOfPower(state, s.index, ch.cantAttackIfDefenderHasPower!))) {
+    return { card: id, reason: `${ch.name} can't attack if defending player controls an untapped creature with power ${ch.cantAttackIfDefenderHasPower} or greater` };
+  }
   // And nobody it may attack (D937): no opponent controls the land its restriction names.
   if (ch.attacksOnlyIfDefenderHas !== null && !state.seats.some((s) => s.index !== seat && !s.eliminated
     && controlsLandType(state, s.index, ch.attacksOnlyIfDefenderHas!))) {
@@ -125,6 +130,10 @@ export function attackAimIssue(
   // "Can't attack unless defending player controls an Island" (D937, CR 508.1c).
   if (ch.attacksOnlyIfDefenderHas !== null && !controlsLandType(state, defender, ch.attacksOnlyIfDefenderHas)) {
     return { card: id, reason: `${ch.name} can't attack unless defending player controls ${anOf(ch.attacksOnlyIfDefenderHas)}` };
+  }
+  // "Can't attack if defending player controls an untapped creature with power 3 or greater" (D2137).
+  if (ch.cantAttackIfDefenderHasPower !== null && hasUntappedCreatureOfPower(state, defender, ch.cantAttackIfDefenderHasPower)) {
+    return { card: id, reason: `${ch.name} can't attack if defending player controls an untapped creature with power ${ch.cantAttackIfDefenderHasPower} or greater` };
   }
   // "Can't attack you or planeswalkers you control" (D1537): that player, and so their planeswalkers too.
   if (ch.cantAttackSeats.includes(defender)) {
@@ -1110,3 +1119,13 @@ export function legalBlockers(state: GameState, seat: SeatIndex): string[] {
 }
 
 export { gainLife };
+
+/** Whether a seat controls an untapped creature with at least this power (D2137), read live. */
+function hasUntappedCreatureOfPower(state: GameState, seat: SeatIndex, power: number): boolean {
+  return listAt(state, zoneKey(seat, 'battlefield')).some((id) => {
+    const inst = state.instances[id];
+    if (inst === undefined || inst.tapped) return false;
+    const ch = characteristicsOf(state, inst);
+    return ch.isCreature && ch.power >= power;
+  });
+}
