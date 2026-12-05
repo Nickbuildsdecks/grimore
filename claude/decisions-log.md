@@ -90976,3 +90976,138 @@ Dragon, Jade Statue, Murk Dwellers and Yuan Shao's Infantry gained (and the D212
 none lost.
 
 Coverage: 21,145 of 31,906 cards (+34 over D2118's 21,111), 45,883 of 59,887 lines (+38).
+
+## D2125 — "Target player shuffles their library"; "Vehicles you control have crew 1"
+
+"Target player shuffles their library" (Boggart Forager, Soldier of Fortune) and "Target player
+shuffles" (Lantern of Insight): D651's shuffle of one library, the targeted player's.
+
+"Vehicles you control have crew 1" (Astor, Bearer of Blades) and "… crew 2" (Kotori, Pilot Prodigy)
+give each of the controller's Vehicles a second crew ability. A crew is paid at the lower of the
+printed number and the least any of the seat's permanents grants (`CardScript.vehiclesCrew`, read by
+`crewPlan`), in the offer and in the payment alike. Only a Vehicle has a crew ability to pay, so the
+Vehicle is not asked about. A face-down grantor, or one that has lost its abilities, grants nothing.
+
+**Tests.** 3 engine tests (an artifact with the shuffle at {0}; a 0/1 Pilot granting crew 1, a 3/3
+Vehicle with crew 3, a 1/1):
+- They read whole.
+- The target opponent's library holds the same cards in a new order, and mine is untouched.
+- With my Pilot, the 1/1 crews the Vehicle; without it, or with the opponent's Pilot, the crew is
+  refused.
+
+**Faults injected by hand,** caught and restored: the controller's library shuffled instead of the
+target's (1 test), the grant ignored (1 test), any player's Pilot counted (1 test). A check that the
+crewed permanent is a Vehicle could not be told apart by any printing and was removed.
+
+Compared before and after on the 1,714 cards that print "shuffle" or "crew": Astor, Boggart Forager,
+Kotori, Lantern of Insight and Soldier of Fortune gained, none lost.
+
+## D2126 — "~ is all colors"
+
+Sphinx of the Guildpact and Transguild Courier, and Fallaji Wayfarer's line ("This ability doesn't
+affect its color identity", true of every such ability printed in rules text, CR 903.4). A
+characteristic-defining ability (CR 604.3), so it applies in every zone, not only on the battlefield.
+It is read where devoid is read (D515): `printedColors`, the one place the engine asks what colour a
+card is, gives all five colours when the card's own text says it. The line names the card, its
+first name for a legendary, or "this creature". A line about other permanents ("Each nonland
+permanent you control is all colors", Leyline of the Guildpact) is not this reading and stays
+unread. Colour identity is untouched.
+
+**Tests.** 3 engine tests (a 1/1 printed blue that is all colors; a legendary-named one with the
+identity sentence; a blue 1/1 control; an enchantment with Leyline's line):
+- They read whole.
+- Leyline's line stays unread, and the enchantment keeps its colour.
+- All five colours on the battlefield and in the hand, for both; the control stays blue; the
+  identity is the printed cost's.
+
+**Faults injected by hand,** caught and restored: no colours set (1 test), the first name not taken
+(2 tests), any subject taken for the card's own (1 test).
+
+Compared before and after on the 654 cards that print "all colors" or "colorless": Sphinx of the
+Guildpact and Transguild Courier gained (Fallaji Wayfarer still has its convoke line), none lost.
+
+## D2127 — "Target creature blocks target creature this turn if able"
+
+Hunt Down and Rimehorn Aurochs. Two targets, the blocker first. The first must block the second if
+it can (`mustBlockAttacker`, CR 509.1c), held to the declaration by `blockRequirementIssue` as
+D1491's "blocks ~" is. That asks nothing of it while the second is not attacking, and nothing if the
+second is gone.
+
+**Tests.** 2 engine tests (a sorcery at {0}; my two 2/2s; the opponent's 0/5 Wall):
+- It reads whole.
+- Cast on the Wall and my Bear, then both 2/2s attack. The opponent's blocking nothing, or blocking
+  the other 2/2, is refused; blocking the Bear is allowed.
+
+**Faults injected by hand,** caught and restored: "must block a creature" in place of "must block
+that creature" (1 test), the targets swapped (1 test), no requirement made (1 test).
+
+Compared before and after on the 366 cards that print "if able": Hunt Down and Rimehorn Aurochs
+gained, none lost.
+
+## D2128 — "The owner of target … puts it on the top or bottom of their library", and "… second from the top or on the bottom"
+
+Run Out of Town, Moonsnare Prototype, Riverwalk Technique, Run Ashore ("The owner of target nonland
+permanent puts it on the top or bottom of their library"): D1582's reading, the sentence put the
+other way round. Deem Inferior, Temporal Cleansing, Lost Days, Happy Hogan ("… puts it into their
+library second from the top or on the bottom"): the same choice, with the first place one card down
+(`putIntoLibraryFromTop`, depth 2). The question goes to the target's controller, the owner unless
+control of it changed, as D1582's does. The second-from-the-top form takes permanents only.
+
+**Tests.** 2 engine tests (two instants at {0}; the opponent's 2/2):
+- They read whole.
+- The opponent is asked. Top puts the 2/2 on top, bottom on the bottom; on the other spell, second
+  from the top puts it one card down, and bottom on the bottom.
+
+**Faults injected by hand,** caught and restored: second from the top read as the top (1 test), as
+third (1 test), "the owner of" not reread (2 tests), the answers swapped (1 test).
+
+Compared before and after on the 77 cards that print "top or bottom" or "second from the top": Deem
+Inferior, Happy Hogan, Lost Days, Moonsnare Prototype, Riverwalk Technique, Run Ashore, Run Out of
+Town and Temporal Cleansing gained, none lost.
+
+## D2129 — "Non-Eye creatures you control can't attack"
+
+Evil Eye of Orms-by-Gore and Evil Eye of Urborg. The subjects D1608's and D1574's statics take
+(`everyonesKind`) now include "Non-<creature type> creatures you control": the controller's
+creatures, less those of that type, through D828's `notSubtypes`. Read live, so a creature that
+becomes an Eye may attack. Other printings of "Non-<type> creatures" (Eyeblight Massacre, Harmonious
+Archon, Phyrexian Censor) are about everyone's creatures and go through other readers; this one is
+for "you control" only.
+
+**Tests.** 2 engine tests (a 6/3 Eye with the line; a 2/2 on each side):
+- It reads whole.
+- My 2/2 attacking is refused; the Eye attacking is allowed; the opponent's 2/2 attacks on their turn.
+
+**Faults injected by hand,** caught and restored: the type ignored (1 test), the opponent's
+creatures included (1 test).
+
+Compared before and after on the 450 cards that print "can't attack" or "Non-": Evil Eye of
+Orms-by-Gore and Evil Eye of Urborg gained, none lost.
+
+## D2130 — "If you cast it" asks of the creature the trigger is about
+
+Found by sweep 189101 (two-player, on 9e1b93b), seed 189183: 2,000 priority passes in a main phase
+with nothing moving. The Sibsig Ceremony prints "Whenever a creature you control enters, if you cast
+it, destroy that creature, then create a 2/2 black Zombie Druid creature token." D1382's condition
+read "it" as the trigger's own permanent, the Ceremony, which had been cast, so every creature
+entering triggered it. That included the Zombie token it made, which it destroyed while making
+another, without end. "It" is now the creature the trigger is about (`itMeans`): the creature
+entering here, and the permanent itself on its own "When ~ enters, if you cast it" (the Myojins,
+Phage).
+
+**Tests.** 3 engine tests (an enchantment with the Ceremony's line; a 2/2 cast at {0}; an artifact
+making a 1/1 token at {0}):
+- It reads whole.
+- The cast 2/2 is destroyed and one Zombie is made; the stack empties; the Zombie does not trigger
+  it again.
+- A token made by the artifact, not cast, does not trigger it.
+
+D607's, D1382's and D1492's tests (the permanent's own "if you cast it") pass unchanged.
+
+**Faults injected by hand,** caught and restored: the trigger's own permanent asked (1 test), no
+fallback to it when there is no event creature (3 tests, D607's and D1492's).
+
+The seed, rerun on the fix, finishes in 43 turns. Compared before and after on the 528 cards that
+print "cast it": the same 246 read, none gained or lost; the change is in play, not in reading.
+
+Coverage: 21,164 of 31,906 cards (+19 over D2124's 21,145), 45,909 of 59,887 lines (+26).
