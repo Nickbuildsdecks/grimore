@@ -27754,7 +27754,11 @@ function referentEffect(
         : { ...at, state, targets: object === null ? [] : [object] }));
     }
     : reaim(spec)));
-  if (kind !== 'player' && decisions.some((spec) => typeof spec !== 'function' && 'who' in spec && spec.who === 'target-player')) {
+  // And one asked of the target's controller (D2048, "destroy that creature unless its controller
+  // pays {2}"): the borrowed target is handed in only as the effect runs, so the question would find
+  // no one to ask. Refused for the same reason.
+  if (kind !== 'player' && decisions.some((spec) => typeof spec !== 'function' && 'who' in spec
+    && (spec.who === 'target-player' || (spec.who === 'target-or-its-controller' && asks === 'target-player')))) {
     return null;
   }
   const aimed = (fn: EffectFn): EffectFn => (c) => {
@@ -34118,12 +34122,17 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
       };
     }
   }
+  /*
+    And from any graveyard to its owner's hand (D2047): Pulse of Murasa's "Return target creature or
+    land card from a graveyard to its owner's hand", Disturbing Plot, Mine Excavation, Naya Charm.
+    The same move, aimed at every graveyard as D845's "to its owner's library" is.
+  */
   const raised = new RegExp(
-    `^return (${TARGET_QUANTIFIER_PREFIX}target .*?cards?(?: with mana value (?:\\d+(?: or (?:less|greater))?|X(?: or (?:less|greater))?))?) from your graveyard to your hand$`,
+    `^return (${TARGET_QUANTIFIER_PREFIX}target .*?cards?(?: with mana value (?:\\d+(?: or (?:less|greater))?|X(?: or (?:less|greater))?))?) from (your graveyard to your hand|a graveyard to its owner's hand)$`,
     'i',
   ).exec(text);
   if (raised !== null) {
-    const spec = targetSpecFrom(graveyardPhrase(raised[1]!, 'your'), false);
+    const spec = targetSpecFrom(graveyardPhrase(raised[1]!, /^a graveyard/i.test(raised[2]!) ? 'a' : 'your'), false);
     if (spec !== null && POINTS_AT_A_GRAVEYARD_CARD.has(spec.kind)) {
       return {
         targets: [spec],
@@ -36292,6 +36301,40 @@ function readEffectCore(
     if (once === null || (once.decisions ?? []).length > 0 || once.beforeDecisions !== undefined) return null;
     const doubled = (fn: EffectFn): EffectFn => (c) => fn({ ...c, x: c.x * 2 });
     return { ...once, effect: doubled(once.effect), ...(once.immediate === undefined ? {} : { immediate: doubled(once.immediate) }) };
+  }
+  /*
+    "Return target creature to its owner's hand unless its controller pays {1}" (D2048): Crystal Shard,
+    Erratic Portal, Rhystic Deluge's "Tap target creature …", Excise's "Exile target attacking creature
+    …", Vectis Dominator's "… unless its controller pays 2 life". The effect on its one target, and the
+    target's controller asked first (`target-or-its-controller`), as a counterspell's tax asks the
+    spell's. Not a counter, which has its own readers (D739), and only a clause that asks nothing else.
+  */
+  // And "{X}" (Excise's "Exile target attacking creature unless its controller pays {X}"): the X the
+  // spell or ability was cast or activated with, priced as the question is asked.
+  const taxed = /^(.+?\btarget\b.+?) unless its controller pays ((?:\{\d+\})+|\{X\}|\d+ life)$/i.exec(clause.trim().replace(/\.$/, ''));
+  if (taxed !== null && !/^counter\b/i.test(taxed[1]!)) {
+    const inner = readEffectCore(taxed[1]!, name, where);
+    if (inner === null || inner.beforeDecisions !== undefined || inner.immediate !== undefined
+      || (inner.decisions ?? []).length > 0 || (inner.targets ?? []).length !== 1) return null;
+    const printed = taxed[2]!;
+    const life = /^(\d+) life$/i.exec(printed);
+    const words = taxed[1]!.trim();
+    const question = (cost: string): ChoiceDecisionSpec => {
+      const pay = `Pay ${cost}`;
+      return {
+        who: 'target-or-its-controller',
+        prompt: `${pay}? If you do not, the spell or ability's controller will ${words.charAt(0).toLowerCase()}${words.slice(1)}.`,
+        options: [TAX_NOT_PAID, pay],
+        payIfChosen: life === null ? { option: pay, cost } : { option: pay, life: Number(life[1]) },
+      };
+    };
+    return {
+      ...inner,
+      decisions: [/^\{X\}$/i.test(printed)
+        ? (_state: GameState, _source: string, at?: EffectContext): ChoiceDecisionSpec => question(`{${Math.max(0, at?.x ?? 0)}}`)
+        : question(printed)],
+      effect: (c) => (chosenOption(c, 0) === TAX_NOT_PAID ? inner.effect({ ...c, decisions: c.decisions.slice(1) }) : c.state),
+    };
   }
   /*
     "Target player loses the game", "you lose the game" (D1382, CR 104.3a): Door to Nothingness,
@@ -53063,7 +53106,19 @@ export function lineScriptFor(line: string, name: string): Partial<CardScript> |
     Asked only when the printed line did not read, so no line that reads today changes.
   */
   const theirs = opponentsSide(asIt);
-  return theirs === asIt ? null : lineScriptForPrinted(theirs, name);
+  const sides = theirs === asIt ? null : lineScriptForPrinted(theirs, name);
+  if (sides !== null) return sides;
+  /*
+    Two costs for one effect (D2049): the Shards' "{3}, {T} or {U}, {T}: Return target creature …",
+    "{3}, {T} or {R}, {T}: Granite Shard deals 1 damage to any target". Two activated abilities with the
+    same effect, each line read on its own. Only when each reads as one activated ability and
+    nothing else.
+  */
+  const either = /^((?:\{[^}]+\})+, \{T\}) or ((?:\{[^}]+\})+, \{T\}): (.+)$/.exec(plainLine.trim());
+  if (either === null) return null;
+  const halves = [either[1]!, either[2]!].map((cost) => lineScriptForPrinted(`${cost}: ${either[3]!}`, name));
+  if (halves.some((half) => half === null || Object.keys(half).some((key) => key !== 'abilities') || (half.abilities ?? []).length !== 1)) return null;
+  return { abilities: halves.flatMap((half) => half!.abilities!) };
 }
 
 /**
@@ -54488,6 +54543,32 @@ function addendumPairFor(
         },
         claimed: [...lines],
       };
+    }
+    /*
+      Return to Dust (D2050): "Exile target artifact or enchantment. If you cast this spell during your
+      main phase, you may exile up to one other target artifact or enchantment." The extra half adds a
+      target of its own, so the two are read as one spell with both targets, the second "up to one";
+      cast outside a main phase, only the first is acted on. A stated deviation: there, the second
+      target can still be chosen, and is then ignored rather than refused at the cast.
+    */
+    const another = /^(?:you may )?(.+ up to one other target .+)$/i.exec(tail);
+    if (another !== null) {
+      const joined = spellScriptFor([`${baseText} ${sentence(another[1]!)}`], name);
+      const baseTargets = base.script.targets ?? [];
+      const allTargets = joined.script?.targets ?? [];
+      if (joined.script !== null && joined.unread.length === 0 && joined.script.onResolve !== undefined
+        && joined.script.decisions === undefined && joined.script.beforeDecisions === undefined && joined.script.modal === undefined
+        && allTargets.length === baseTargets.length + 1
+        && shape({ targets: allTargets.slice(0, baseTargets.length) }) === shape({ targets: baseTargets })) {
+        const joinedEffect = joined.script.onResolve;
+        return {
+          fragment: {
+            ...joined.script,
+            onResolve: (c) => (castInMainPhase(c) ? joinedEffect(c) : baseEffect({ ...c, targets: c.targets.slice(0, baseTargets.length) })),
+          },
+          claimed: [...lines],
+        };
+      }
     }
     // Read with the base it refers back to: "that creature gains flying" is the base's target.
     const both = sameShape(`${baseText} ${sentence(tail)}`);

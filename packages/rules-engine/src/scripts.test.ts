@@ -120017,3 +120017,206 @@ describe('Prized Amalgam: "if it entered from your graveyard or you cast it from
     expect(amalgam(toEnd(t))).toHaveLength(0);
   });
 });
+
+describe('"Return target creature card from a graveyard to its owner\'s hand" (D2047)', () => {
+  /*
+    Pulse of Murasa, Disturbing Plot, Mine Excavation, Naya Charm, Revive the Fallen: D527's
+    "from your graveyard to your hand" aimed at every graveyard, the card going to its owner's hand.
+  */
+  const card = (name: string, type: string, text: string, extra: object = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const ROWS = [
+    card('Test Pulse', 'Instant', 'Return target creature or land card from a graveyard to its owner\'s hand. You gain 6 life.'),
+    card('Test Lynx', 'Creature — Cat', '', { power: '2', toughness: '2' }),
+  ];
+  const deck = customDeck({
+    id: 'd2047', name: 'Pulse',
+    entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 50 }],
+    data: ROWS as never[],
+  });
+  const table = (graveyard: Record<number, string[]>) => advanceTo(arena({
+    decks: { 0: 'd2047', 1: 'd2047' }, deckSpecs: { d2047: deck.deck },
+    hands: { 0: ['Test Pulse'] }, graveyard, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const pulse = (s: GameState, id: string) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Pulse'), targets: [{ kind: 'card', id }] })));
+
+  it('reads whole, and "target card", "artifact or enchantment card" read', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+    for (const kind of ['card', 'artifact or enchantment card']) {
+      const text = `Return target ${kind} from a graveyard to its owner's hand.`;
+      expect(compileCard(card('Test Other', 'Sorcery', text) as never), kind).toMatchObject({ ok: true, unread: [] });
+    }
+  });
+
+  it('an opponent\'s creature card goes to their hand; my own to mine; 6 life either way', () => {
+    let s = table({ 1: ['Test Lynx'] });
+    const life = s.seats[0]!.life;
+    const theirs = find(s, 1, 'graveyard', 'Test Lynx');
+    s = pulse(s, theirs);
+    expect([s.instances[theirs]!.zone, s.instances[theirs]!.zoneSeat]).toEqual(['hand', 1]);
+    expect(s.seats[0]!.life).toBe(life + 6);
+    let t = table({ 0: ['Test Lynx'] });
+    const mine = find(t, 0, 'graveyard', 'Test Lynx');
+    t = pulse(t, mine);
+    expect([t.instances[mine]!.zone, t.instances[mine]!.zoneSeat]).toEqual(['hand', 0]);
+  });
+});
+
+describe('"<effect> target creature unless its controller pays {N}" (D2048)', () => {
+  /*
+    Erratic Portal, Rhystic Deluge, Vectis Dominator's "… unless its controller pays 2 life", Plague
+    Fiend's "destroy that creature unless its controller pays {2}". The effect on its one target, the
+    target's controller asked first (`target-or-its-controller`).
+  */
+  const card = (name: string, type: string, text: string, extra: object = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', ...extra });
+  const ROWS = [
+    card('Test Portal', 'Artifact', '{T}: Return target creature to its owner\'s hand unless its controller pays {1}.'),
+    card('Test Dominator', 'Artifact', '{T}: Tap target creature unless its controller pays 2 life.'),
+    card('Test Fiend', 'Creature — Insect Horror', 'Whenever Test Fiend deals combat damage to a creature, destroy that creature unless its controller pays {2}.', { power: '1', toughness: '1' }),
+    card('Test Ox', 'Creature — Ox', '', { power: '0', toughness: '4' }),
+    card('Test Excise', 'Instant', 'Exile target creature unless its controller pays {X}.', { mana_cost: '{X}{U}', cmc: 1 }),
+  ];
+  const deck = customDeck({
+    id: 'd2048', name: 'Taxes',
+    entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Island', count: 50 }],
+    data: ROWS as never[],
+  });
+  const table = (mine: string[], theirs: string[], step: 'precombat-main' | 'declare-attackers' = 'precombat-main') => advanceTo(arena({
+    decks: { 0: 'd2048', 1: 'd2048' }, deckSpecs: { d2048: deck.deck },
+    battlefield: { 0: mine, 1: theirs }, turn: 5, firstSeat: 0,
+  }), step);
+  const activate = (s: GameState, name: string) => drain(passBoth(apply(s, {
+    type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', name), abilityIndex: 0,
+    targets: [{ kind: 'card', id: find(s, 1, 'battlefield', 'Test Ox') }],
+  } as Action)));
+  const answer = (s: GameState, option: string) => {
+    expect(s.pendingDecision?.seat).toBe(1);
+    expect(s.pendingDecision?.options).toContain(option);
+    return drain(apply(s, { type: 'auto:decide', by: 1, cards: [], option } as Action));
+  };
+
+  it('reads them', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS.filter((row) => row.name !== 'Test Fiend')) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Portal: paid, the Ox stays and its controller\'s Island is tapped; not paid, it goes home', () => {
+    const s = activate(table(['Test Portal'], ['Test Ox', 'Island']), 'Test Portal');
+    const paid = answer(s, 'Pay {1}');
+    expect(paid.instances[find(paid, 1, 'battlefield', 'Test Ox')]).toBeDefined();
+    expect(paid.instances[find(paid, 1, 'battlefield', 'Island')]!.tapped).toBe(true);
+    const declined = answer(s, s.pendingDecision!.options![0]!);
+    expect(ids(declined, 1, 'hand').filter((id) => nameOf(declined, id) === 'Test Ox')).toHaveLength(1);
+  });
+
+  it('the Dominator: 2 life paid keeps it untapped; not paid, it is tapped', () => {
+    const s = activate(table(['Test Dominator'], ['Test Ox']), 'Test Dominator');
+    const life = s.seats[1]!.life;
+    const paid = answer(s, 'Pay 2 life');
+    expect([paid.seats[1]!.life, paid.instances[find(paid, 1, 'battlefield', 'Test Ox')]!.tapped]).toEqual([life - 2, false]);
+    const declined = answer(s, s.pendingDecision!.options![0]!);
+    expect([declined.seats[1]!.life, declined.instances[find(declined, 1, 'battlefield', 'Test Ox')]!.tapped]).toEqual([life, true]);
+  });
+
+  it('Excise\'s {X}: cast for X of 2, the question asks {2}; not paid, the Ox is exiled', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd2048', 1: 'd2048' }, deckSpecs: { d2048: deck.deck },
+      hands: { 0: ['Test Excise'] }, battlefield: { 0: ['Island', 'Island', 'Island'], 1: ['Test Ox', 'Island', 'Island'] }, turn: 5, firstSeat: 0,
+    }), 'precombat-main');
+    const ox = find(s, 1, 'battlefield', 'Test Ox');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Excise'), x: 2, targets: [{ kind: 'card', id: ox }] } as Action)));
+    expect(s.pendingDecision?.options).toContain('Pay {2}');
+    s = answer(s, s.pendingDecision!.options![0]!);
+    expect(s.instances[ox]!.zone).toBe('exile');
+  });
+
+  it('Plague Fiend\'s "destroy that creature unless its controller pays {2}" stays unread', () => {
+    // The creature is borrowed as a target only as the trigger resolves, so its controller cannot be
+    // asked; refused rather than read as a destroy nobody can pay to stop.
+    const line = 'Whenever Test Fiend deals combat damage to a creature, destroy that creature unless its controller pays {2}.';
+    const read = compileCard(ROWS[2] as never);
+    expect(read.ok && read.unread.map((u) => u.line)).toEqual([line]);
+  });
+});
+
+describe('Two costs for one effect: "{3}, {T} or {R}, {T}: …" (D2049)', () => {
+  /*
+    The Shards (Granite, Crystal, Heartwood, Pearl, Skeleton): two activated abilities with the same
+    effect, one for each cost.
+  */
+  const ROW = {
+    name: 'Test Shard', type_line: 'Artifact', mana_cost: '{3}', cmc: 3, colors: [], layout: 'normal',
+    oracle_text: '{3}, {T} or {R}, {T}: Test Shard deals 1 damage to any target.',
+  };
+  const deck = customDeck({
+    id: 'd2049', name: 'Shard',
+    entries: [{ name: 'Test Shard', count: 4 }, { name: 'Mountain', count: 28 }, { name: 'Island', count: 28 }],
+    data: [ROW] as never[],
+  });
+  const table = (lands: string[]) => advanceTo(arena({
+    decks: { 0: 'd2049', 1: 'd2049' }, deckSpecs: { d2049: deck.deck },
+    battlefield: { 0: ['Test Shard', ...lands] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const ping = (s: GameState, abilityIndex: number) => drain(passBoth(apply(s, {
+    type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Shard'), abilityIndex, targets: [{ kind: 'player', seat: 1 }],
+  } as Action)));
+
+  it('reads whole as two abilities', () => {
+    expect(deck.unknown).toEqual([]);
+    const read = compileCard(ROW as never);
+    expect(read).toMatchObject({ ok: true, unread: [] });
+    expect(read.ok && (read.script as { abilities?: unknown[] }).abilities).toHaveLength(2);
+  });
+
+  it('{R}, {T} with one Mountain; {3}, {T} with three Islands; each deals 1', () => {
+    const red = table(['Mountain']);
+    const life = red.seats[1]!.life;
+    expect(ping(red, 1).seats[1]!.life).toBe(life - 1);
+    expect(refusal(red, { type: 'auto:activate', by: 0, card: find(red, 0, 'battlefield', 'Test Shard'), abilityIndex: 0, targets: [{ kind: 'player', seat: 1 }] } as Action)).toBeTruthy();
+    const blue = table(['Island', 'Island', 'Island']);
+    expect(ping(blue, 0).seats[1]!.life).toBe(life - 1);
+    expect(refusal(blue, { type: 'auto:activate', by: 0, card: find(blue, 0, 'battlefield', 'Test Shard'), abilityIndex: 1, targets: [{ kind: 'player', seat: 1 }] } as Action)).toBeTruthy();
+  });
+});
+
+describe('Return to Dust: an addendum that adds a target (D2050)', () => {
+  /*
+    "Exile target artifact or enchantment. If you cast this spell during your main phase, you may exile
+    up to one other target artifact or enchantment." Read as one spell with both targets, the second
+    "up to one"; outside a main phase only the first is acted on.
+  */
+  const card = (name: string, type: string, text: string, extra: object = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const ROWS = [
+    card('Test Dust', 'Instant', 'Exile target artifact or enchantment. If you cast this spell during your main phase, you may exile up to one other target artifact or enchantment.'),
+    card('Test Relic', 'Artifact', ''),
+    card('Test Idol', 'Artifact', ''),
+  ];
+  const deck = customDeck({
+    id: 'd2050', name: 'Dust',
+    entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Plains', count: 50 }],
+    data: ROWS as never[],
+  });
+  const table = (firstSeat: 0 | 1) => advanceTo(arena({
+    decks: { 0: 'd2050', 1: 'd2050' }, deckSpecs: { d2050: deck.deck },
+    hands: { 0: ['Test Dust'] }, battlefield: { 1: ['Test Relic', 'Test Idol'] }, turn: 3, firstSeat,
+  }), 'precombat-main');
+  const dust = (s: GameState) => {
+    const relic = find(s, 1, 'battlefield', 'Test Relic');
+    const idol = find(s, 1, 'battlefield', 'Test Idol');
+    const next = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Dust'), targets: [{ kind: 'card', id: relic }, { kind: 'card', id: idol }] } as Action)));
+    return [next.instances[relic]!.zone, next.instances[idol]!.zone];
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('in my main phase both are exiled; on the opponent\'s turn only the first', () => {
+    expect(dust(table(0))).toEqual(['exile', 'exile']);
+    let s = table(1);
+    s = apply(s, { type: 'auto:pass', by: 1 });
+    expect(s.priority).toBe(0);
+    expect(dust(s)).toEqual(['exile', 'battlefield']);
+  });
+});
