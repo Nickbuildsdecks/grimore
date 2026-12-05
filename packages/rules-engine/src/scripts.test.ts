@@ -122152,3 +122152,118 @@ describe('"… and gain all creature types until end of turn" (D2097)', () => {
     expect(oxen.map((id) => kinds(s, id))).toEqual([{ power: 2, toughness: 3, elf: true, ox: true }, { power: 2, toughness: 3, elf: true, ox: true }]);
   });
 });
+
+describe('Join forces: "each player may pay any amount of mana … where X is the total" (D2099)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: text, ...extra });
+  const AGLOW = row('Test Aglow', 'Sorcery', 'Join forces — Starting with you, each player may pay any amount of mana. Each player draws X cards, where X is the total amount of mana paid this way.');
+  const ARMS = row('Test Arms', 'Sorcery', 'Join forces — Starting with you, each player may pay any amount of mana. Each player creates X 1/1 white Soldier creature tokens, where X is the total amount of mana paid this way.');
+  const ROWS = [AGLOW, ARMS];
+  const deck = customDeck({ id: 'd2099', name: 'Aglow', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 54 }], data: ROWS as never[] });
+  const table = (spell: string) => advanceTo(arena({
+    decks: { 0: 'd2099', 1: 'd2099' }, deckSpecs: { d2099: deck.deck }, hands: { 0: [spell] },
+    battlefield: { 0: ['Island', 'Island', 'Island'], 1: ['Island'] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const untapped = (s: GameState, seat: 0 | 1) => ids(s, seat, 'battlefield').filter((id) => nameOf(s, id) === 'Island' && !s.instances[id]!.tapped).length;
+  const cast = (spell: string, mine: number, theirs: number) => {
+    let s = table(spell);
+    const hands = [ids(s, 0, 'hand').length - 1, ids(s, 1, 'hand').length];
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell) } as Action);
+    for (let i = 0; i < 6 && s.pendingDecision === null && s.stackOrder.length > 0; i++) s = passBoth(s);
+    const offered = [s.pendingDecision?.seat, s.pendingDecision?.numbers];
+    s = apply(s, { type: 'auto:decide', by: 0, cards: [], amount: mine } as Action);
+    offered.push(s.pendingDecision?.seat, s.pendingDecision?.numbers);
+    s = drain(apply(s, { type: 'auto:decide', by: 1, cards: [], amount: theirs } as Action), 20);
+    return { s, hands, offered };
+  };
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('I pay 2 and the opponent 1: each player draws 3, and the mana is paid', () => {
+    const { s, hands, offered } = cast('Test Aglow', 2, 1);
+    expect(offered).toEqual([0, { min: 0, max: 3 }, 1, { min: 0, max: 1 }]);
+    expect([ids(s, 0, 'hand').length - hands[0]!, ids(s, 1, 'hand').length - hands[1]!]).toEqual([3, 3]);
+    expect([untapped(s, 0), untapped(s, 1)]).toEqual([1, 0]);
+  });
+
+  it('nobody pays: nothing happens', () => {
+    const { s, hands } = cast('Test Aglow', 0, 0);
+    expect([ids(s, 0, 'hand').length - hands[0]!, ids(s, 1, 'hand').length - hands[1]!]).toEqual([0, 0]);
+  });
+
+  it('Arms with 1 and 1 paid: each player makes two Soldiers', () => {
+    const { s } = cast('Test Arms', 1, 1);
+    const soldiers = (seat: 0 | 1) => ids(s, seat, 'battlefield').filter((id) => s.instances[id]!.isToken).length;
+    expect([soldiers(0), soldiers(1)]).toEqual([2, 2]);
+  });
+});
+
+describe('"This Vehicle becomes an artifact creature" for good, and with a keyword (D2100)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const REFUELER = row('Test Refueler', 'Artifact — Vehicle', 'Exhaust — {0}: This Vehicle becomes an artifact creature. Put a +1/+1 counter on it.\nCrew 3', { power: '2', toughness: '2' });
+  const GLIDER = row('Test Glider', 'Artifact — Vehicle', '{0}: Until end of turn, this Vehicle becomes an artifact creature and gains flying.\nCrew 1', { power: '3', toughness: '3' });
+  const ROWS = [REFUELER, GLIDER];
+  const deck = customDeck({ id: 'd2100', name: 'Refueler', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 54 }], data: ROWS as never[] });
+  const table = (vehicle: string) => advanceTo(arena({
+    decks: { 0: 'd2100', 1: 'd2100' }, deckSpecs: { d2100: deck.deck }, battlefield: { 0: [vehicle] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const activate = (s: GameState, id: string) => drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: id, abilityIndex: 0 } as Action)), 20);
+
+  it('both read whole', () => {
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Refueler is a 3/3 creature after its exhaust, and still one next turn', () => {
+    let s = table('Test Refueler');
+    const id = find(s, 0, 'battlefield', 'Test Refueler');
+    expect(characteristicsOf(s, s.instances[id]!).isCreature).toBe(false);
+    s = activate(s, id);
+    const ch = characteristicsOf(s, s.instances[id]!);
+    expect([ch.isCreature, ch.power, ch.toughness]).toEqual([true, 3, 3]);
+    s = advanceTo(nextTurn(nextTurn(s)), 'precombat-main');
+    expect(characteristicsOf(s, s.instances[id]!).isCreature).toBe(true);
+  });
+
+  it('the Glider is a flying creature until end of turn only', () => {
+    let s = table('Test Glider');
+    const id = find(s, 0, 'battlefield', 'Test Glider');
+    s = activate(s, id);
+    const ch = characteristicsOf(s, s.instances[id]!);
+    expect([ch.isCreature, ch.keywords.has('flying')]).toEqual([true, true]);
+    s = advanceTo(nextTurn(s), 'precombat-main');
+    const later = characteristicsOf(s, s.instances[id]!);
+    expect([later.isCreature, later.keywords.has('flying')]).toEqual([false, false]);
+  });
+});
+
+describe('"Tap two other untapped creatures you control" as a cost (D2101)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: text, ...extra });
+  const CAPTAIN = row('Test Captain', 'Creature — Human', 'Tap two other untapped creatures you control: Test Captain gains flying until end of turn.', { power: '2', toughness: '2' });
+  const PUP = row('Test Pup', 'Creature — Dog', '', { power: '1', toughness: '1' });
+  const ROWS = [CAPTAIN, PUP];
+  const deck = customDeck({ id: 'd2101', name: 'Captain', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 54 }], data: ROWS as never[] });
+  const table = (pups: number) => advanceTo(arena({
+    decks: { 0: 'd2101', 1: 'd2101' }, deckSpecs: { d2101: deck.deck },
+    battlefield: { 0: ['Test Captain', ...Array.from({ length: pups }, () => 'Test Pup')] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const offered = (s: GameState) => {
+    const captain = find(s, 0, 'battlefield', 'Test Captain');
+    return legalActions(s, 0).plays.some((p) => p.card === captain && p.kind === 'activate');
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(CAPTAIN as never)).toMatchObject({ ok: true, unread: [], script: { abilities: [{ cost: { tapUntapped: { count: 2, kind: 'creature', other: true } } }] } });
+  });
+
+  it('not offered with one other creature, offered with two; the Captain itself stays untapped', () => {
+    expect([offered(table(1)), offered(table(2))]).toEqual([false, true]);
+    let s = table(2);
+    const captain = find(s, 0, 'battlefield', 'Test Captain');
+    const pups = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Pup');
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: captain, abilityIndex: 0, tapped: pups } as Action)), 20);
+    expect([s.instances[captain]!.tapped, ...pups.map((id) => s.instances[id]!.tapped)]).toEqual([false, true, true]);
+    expect(characteristicsOf(s, s.instances[captain]!).keywords.has('flying')).toBe(true);
+  });
+});

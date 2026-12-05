@@ -8133,6 +8133,22 @@ function resolveObject(
   */
   {
     const specs = decisionSpecsFor(next, object, answers);
+    /*
+      And join forces' one question asked of every player (D2099): "Starting with you, each player
+      may pay any amount of mana". With that as the only question, every answer is one seat's, and
+      each seat pays for its own.
+    */
+    const only = specs.length === 1 ? specs[0]! : undefined;
+    if (only !== undefined && isNumberDecision(only) && only.payX !== undefined && only.who === 'each-player') {
+      answers = answers.map((answer) => {
+        const amount = answer.amount ?? 0;
+        if (amount <= 0) return answer;
+        const cost = `{${amount * only.payX!.perX}}`;
+        if (!canPayForAnswer(next, answer.seat, { cost })) return { ...answer, amount: 0 };
+        next = payFrom(next, answer.seat, parseManaCost(cost), 0).state;
+        return answer;
+      });
+    }
     for (let i = 0; i < specs.length; i++) {
       const spec = specs[i]!;
       if (!isNumberDecision(spec) || spec.payX === undefined) continue;

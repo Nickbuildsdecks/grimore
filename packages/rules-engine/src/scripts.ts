@@ -38067,6 +38067,20 @@ function readEffectCore(
     const n = WORD_NUMBERS[split[1]!.toLowerCase()];
     if (n !== undefined && n > 0) return factOrFiction(n);
   }
+  // Join forces (D2099): see `joinForces`.
+  const joined = /^join forces for each player to (.+)$/i.exec(clause.trim().replace(/\.$/, ''));
+  if (joined !== null) {
+    // Read once, for one card or one token, and done X times: "draws X cards", "mills X cards",
+    // "creates X 1/1 white Soldier creature tokens".
+    const rest = joined[1]!.trim();
+    const one = /^(draws|mills) X cards$/i.test(rest) ? rest.replace(/ X cards$/i, ' a card')
+      : /^creates X (.+?) tokens$/i.test(rest) ? rest.replace(/^creates X (.+?) tokens$/i, 'creates a $1 token')
+        : null;
+    const inner = one === null ? null : readEffect(`Each player ${one}`, name, where);
+    if (inner !== null && (inner.targets ?? []).length === 0 && (inner.decisions ?? []).length === 0 && inner.beforeDecisions === undefined) {
+      return joinForces(inner);
+    }
+  }
   // Patriarch's Bidding (D2093): see `patriarchsBidding`.
   if (/^each player chooses a creature type for all creature cards of a chosen type to return from each graveyard to the battlefield$/i.test(clause.trim().replace(/\.$/, ''))) {
     return patriarchsBidding();
@@ -40416,6 +40430,9 @@ function clausesOf(line: string): readonly string[] {
     .replace(/then that player or that permanent's controller may pay ((?:\{[^}]+\})+)\.\s+If the player does, they may copy this spell and may choose a new target for that copy/gi, 'then that player or that permanent\'s controller may pay $1 and if they do they may copy this spell and may choose a new target for that copy')
     // Torment of Hailfire (D730): "Repeat the following process X times." is said of the next sentence.
     .replace(/Repeat the following process X times\.\s+(Each opponent loses)/gi, 'repeat the following process X times: $1')
+    // Join forces (D2099): the payments and what they buy are one effect. See `joinForces`.
+    .replace(/(?:Join forces —\s*)?Starting with you, each player may pay any amount of mana\.\s+Each player ([^.]+?), where X is the total amount of mana paid this way/gi,
+      (_m, rest: string) => `join forces for each player to ${rest}`)
     // Winds of Abandon (D2095): one exiled creature's controller searches, Path to Exile's shape
     // without "may"; overloaded, each exiled creature's controller does (`eachOfTheTarget`).
     .replace(/For each creature exiled this way, its controller searches their library for a basic land card\.\s+Those players put those cards onto the battlefield tapped, then shuffle/gi,
@@ -41178,6 +41195,34 @@ function factOrFiction(n: number): ReadEffect {
  * The bot, as the separator, puts the permanent worth most alone in the first pile. As the player
  * choosing, it sacrifices the pile worth less, counting each permanent as one plus its mana value.
  */
+/**
+ * **Join forces** (D2099, CR 702 has no entry; the ability word's sentence): "Starting with you, each
+ * player may pay any amount of mana. Each player <effect>, where X is the total amount of mana paid
+ * this way" (Minds Aglow, Alliance of Arms, Shared Trauma). One number question for every player in
+ * turn order from the caster, each paid as the spell resolves (`payX`, per seat); the effect, read for
+ * one card or one token, is then done once for each mana paid in total. The bot as the caster pays everything it can; as anyone else, nothing.
+ */
+function joinForces(inner: ReadEffect): ReadEffect {
+  return {
+    decisions: [{
+      who: 'each-player', prompt: 'Join forces: pay any amount of mana',
+      range: () => ({ min: 0, max: 99 }),
+      payX: { perX: 1 },
+      // The engine stops the offer at what the seat can pay; the bot's 99 is that most, clamped there.
+      best: (state: GameState, chooser: SeatIndex) => {
+        const top = state.stackObjects[state.stackOrder[state.stackOrder.length - 1] ?? ''];
+        return top?.controller === chooser ? 99 : 0;
+      },
+    }],
+    effect: (c) => {
+      const total = c.decisions.reduce((sum, answer) => sum + Math.max(0, answer.amount ?? 0), 0);
+      let state = c.state;
+      for (let i = 0; i < total; i++) state = inner.effect({ ...c, state, decisions: [] });
+      return state;
+    },
+  };
+}
+
 /**
  * Patriarch's Bidding (D2093): "Each player chooses a creature type. Each player returns all creature
  * cards of a type chosen this way from their graveyard to the battlefield." Every player is asked for
@@ -46909,6 +46954,27 @@ function animateArtifactSelf(clause: string, name: string): ReadEffect | null {
       effect: (c) => pump(c.state, [c.source], c.source, c.controller, { addTypes: ['Creature'] }),
     };
   }
+  /*
+    And for good (D2100): the Exhaust Vehicles' "This Vehicle becomes an artifact creature" (Rangers'
+    Refueler, Marshals' Pathcruiser), which ends only as the Vehicle leaves; and Voyager Glidecar's
+    "Until end of turn, this Vehicle becomes an artifact creature and gains flying". Not crew's hint
+    for the permanent one, which is not a cost paid again each turn.
+  */
+  const vehicle = new RegExp(`^(until end of turn, )?(?:${selfRef(name)}|this vehicle) becomes an artifact creature(?: and gains ([a-z][a-z, ]*?))?( until end of turn)?$`, 'i').exec(text);
+  if (vehicle !== null && !(vehicle[1] !== undefined && vehicle[3] !== undefined)) {
+    const turn = vehicle[1] !== undefined || vehicle[3] !== undefined;
+    const keywords = vehicle[2] === undefined ? [] : grantedKeywordList(vehicle[2]);
+    if (keywords !== null) {
+      return {
+        ...(turn ? { abilityFlags: { animates: true } } : {}),
+        effect: (c) => pump(c.state, [c.source], c.source, c.controller, {
+          addTypes: ['Creature'],
+          ...(keywords.length === 0 ? {} : { keywords }),
+          ...(turn ? {} : { duration: 'permanent' as const }),
+        }),
+      };
+    }
+  }
   if (/still a land/i.test(text) || !/ artifact creature(?: with [^."]+?)?(?: until end of turn)?$/i.test(text)) return null;
   // The land reader aims only at a land phrase, so an artifact it is handed is always the card itself.
   return animateSelf(`${text}. It's still a land`, name);
@@ -48067,7 +48133,7 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
       "Tap an untapped creature you control", "Tap two untapped artifacts you control", "Tap an
       untapped Ally you control" (D610): see `AbilityCost.tapUntapped`. One per cost.
     */
-    if (/^Tap (an|one|another|two|three|four|five|six|seven|eight|nine|ten) untapped /.test(component)) {
+    if (/^Tap (an|one|another|two|three|four|five|six|seven|eight|nine|ten)(?: other)? untapped /.test(component)) {
       const tapOthers = tapOthersCost(component);
       if (tapOthers === null || tapsOthers !== null) return null;
       tapsOthers = tapOthers;
