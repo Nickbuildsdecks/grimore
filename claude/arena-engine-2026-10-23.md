@@ -72081,3 +72081,205 @@ Compared before and after on the 42 cards that print "Whenever … attacks/block
 none lost.
 
 Coverage: 20,962 of 31,906 cards (+27 over D2055's 20,935), 45,665 of 59,887 lines (+37).
+
+## D2065 — An attachment's predicate list with ward or a quoted ability in it
+
+D1536 read "gets +2/+2, has flying, and is a Demon in addition to its other types": the size and the
+keyword read together, the last predicate alone. Its first half refused a granted ability, so "gets
++2/+1, has ward {1}, and is a Knight in addition to its other types" (ward is a granted trigger) stayed
+unread, and its middle could not hold quotation marks, so "gets +1/+1, has "Whenever this creature
+attacks, you gain 1 life," and is a Cleric in addition to its other types" did too: the job-select
+Equipment (Black Mage's Rod, White Mage's Staff, Thief's Knife, Paladin's Arms, Sage's Nouliths),
+Brotherhood Regalia, Coerced to Kill.
+
+Now any list of three or more predicates is cut at its commas outside the quotation marks
+(`predicateList`; a quoted ability's closing comma is the list's), each predicate is read alone by the
+same reader, and the readings are joined. Nothing is read when any part does not read, when two parts
+set the same thing other than keywords, or when more than one part grants an ability.
+
+**Tests.** 3 engine tests (a Knife and a Staff of the printed shapes, as Auras; a 2/2 Bear):
+- Both read whole, each granting the one ability.
+- The Knife: a 4/3 Bear Knight.
+- The Staff: a 3/3 Bear Cleric, and its attack gains 1 life.
+
+**Faults injected by hand,** caught and restored: the list reader off (3 tests), the quoted comma not
+cut (2 tests).
+
+Compared before and after on the 95 cards that print an "Equipped/Enchanted creature …, … and …" list:
+7 gained (Black Mage's Rod, Brotherhood Regalia, Coerced to Kill, Paladin's Arms, Sage's Nouliths,
+Thief's Knife, White Mage's Staff), none lost.
+
+## D2066 — "Is a white Angel in addition to its other colors and types": an added colour
+
+Angelic Armaments ("Equipped creature gets +2/+2, has flying, and is a white Angel in addition to its
+other colors and types"), Blade of the Oni's black Demon, Ghoulflesh's black Zombie. D1536 read the
+creature type alone and left the colour out, so these stayed unread.
+
+- **The engine.** A new layer-5 effect, `ContinuousEffect.addColors`: the colours added to the ones
+  the permanent has, applied in the same effect order as `setColors` ("becomes red"), so a later
+  "becomes red" replaces what this added and an earlier one is added to (CR 613.1d, 613.7). Both the
+  characteristics and the layer-5 colour count (`layerFiveColours`) take it.
+- **The reading.** The rider "is a(n) <colour> [and <colour>] <creature type> in addition to its other
+  colors and types": the colour added and the type added.
+
+**Tests.** 3 engine tests (Ghoulflesh's text as an Aura; a "becomes red until end of turn" instant; a
+green 2/2 Bear):
+- It reads whole.
+- The Bear is a black and green 1/1 Bear Zombie.
+- The red spell after the Aura leaves it red only; the Aura after the red spell makes it black and
+  red.
+
+**Faults injected by hand,** caught and restored: the added colour ignored (2 tests), the added colour
+replacing the others (2 tests), the rider unread (3 tests).
+
+Compared before and after on the 27 cards that print "in addition to its other colors and types" or
+"is a <colour> <type>": 3 gained (Angelic Armaments, Blade of the Oni, Ghoulflesh), none lost.
+
+## D2067 — "Is a Spirit", "is a black Zombie": types and colour replaced; two predicates joined by "and"
+
+- **The rider.** "Is a Demon Spirit" (Oni Possession), "is a Salamander" (De-evolve), "is a black
+  Zombie" (Nim Deathmantle): with no "in addition", the creature types are replaced (layer 4,
+  `setCreatureTypes`, CR 205.1b), and a colour printed with them replaces the colours (layer 5,
+  `setColors`).
+- **The list.** D2065's `predicateList` also takes two predicates joined by one "and" outside the
+  quotation marks, when the word after it is a predicate's verb: "is a Spirit and can't attack or
+  block" (Fog on the Barrow-Downs), "gets +2/+2 for each artifact you control and is an Artificer in
+  addition to its other types" (Machinist's Arsenal), "has base power and toughness 7/7 and can't be
+  blocked by creatures with power 2 or less" (Wrecking Ball Arm). "Has flying and trample" stays one
+  predicate.
+
+**Tests.** 3 engine tests (Fog on the Barrow-Downs's line and Nim Deathmantle's bonus, as Auras; a
+green 2/2 Bear):
+- Both read whole.
+- Fog: the Bear is a Spirit and no longer a Bear, and can't attack.
+- The Mantle's bonus: a black 4/4 Zombie with intimidate, no longer green or a Bear.
+
+**Faults injected by hand,** caught and restored: the rider unread (3 tests), the two-predicate split
+off (2 tests), the types added rather than replaced (2 tests).
+
+Compared before and after, D2061 to D2067 together, on the 705 cards that print an "Equipped/Enchanted
+… and / is" line: 21 gained (Angelic Armaments, Auxiliary Boosters, Black Mage's Rod, Blade of the Oni,
+Brilliant Wings, Brotherhood Regalia, Coerced to Kill, Cori-Steel Cutter, De-evolve, Fog on the
+Barrow-Downs, Ghoulflesh, Machinist's Arsenal, Nim Deathmantle, Oni Possession, Paladin's Arms, Pre-War
+Formalwear, Prison Term, Sage's Nouliths, Thief's Knife, White Mage's Staff, Wrecking Ball Arm), none
+lost.
+
+## D2068 — "That creature is a black Zombie in addition to its other colors and types" after a return
+
+Rise from the Grave, Liliana, Death's Majesty's -3: the creature put onto the battlefield is a black
+Zombie as well. Call a Surprise Witness, Portal to Phyrexia and Terror of
+Towashi print "It's a Spirit / Phyrexian in addition to its other types". The card the earlier clause
+aimed at (D1131's "it"), or the creature the trigger is about, gets the type, and with "colors and
+types" the colour (D2066's `addColors`), for as long as it is on the battlefield: the creature is the
+effect's own source (CR 611.2a), as D1131's "It gains haste" is.
+
+Only a sentence of its own, as printed, with its capital ("It's", "That creature"): the gate's suite
+found that a token copy's exception, Nightmare Shepherd's "except it's 1/1 and it's a Nightmare in
+addition to its other types", was split at its "and" and the half after it read here, so the creature
+that died became the Nightmare and the token did not. That exception stays `copyExceptions`'. Dread
+Slaver, whose "That creature" follows "return it to the battlefield under your control" in the same
+trigger, stays unread for now.
+
+**Tests.** 3 engine tests (Rise from the Grave's text; Call a Surprise Witness's sentence; a green 2/2
+Bear in a graveyard):
+- Both read whole.
+- The opponent's Bear comes back as mine, a black and green Bear Zombie.
+- "It's a Spirit …": a green Bear Spirit, the effect's source the Bear itself.
+
+**Faults injected by hand,** caught and restored: the effect sourced on the spell (2 tests), the
+colour dropped (1 test), the reader off (3 tests).
+
+Compared before and after on the 100 cards that print "It's / It is / That creature is a … in
+addition to its other …": 5 gained (Call a Surprise Witness, Liliana, Death's Majesty, Portal to
+Phyrexia, Rise from the Grave, Terror of Towashi), none lost; and on the 69 that print a token copy's
+"except … it's a … in addition", no change either way.
+
+## D2069 — "Whenever ~ or another creature you control leaves the battlefield"
+
+Vela the Night-Clad, Three Tree Scribe, Rat King, Pale Piper, Splinter, the Mentor; Sludge Strider's
+"~ or another artifact you control". D1121's board leave trigger (`boardSubjectTrigger`), with the
+watcher itself counted (`who: 'any'`), as "~ or another creature you control dies" is any creature of
+yours dying.
+
+**Tests.** 2 engine tests (Vela's text on a 2/2; a Bear on each side; "Destroy target creature"):
+- It reads whole.
+- My Bear destroyed: the opponent loses 1. Vela destroyed: the same. The opponent's Bear destroyed:
+  nothing.
+
+**Faults injected by hand,** caught and restored: the watcher itself not counted (1 test).
+
+Compared before and after on the 5 cards that print "or another … leaves the battlefield": 4 gained
+(Rat King, Pale Piper, Splinter, the Mentor, Three Tree Scribe, Vela the Night-Clad), none lost.
+
+## D2070 — "Whenever one or more … you control leave the battlefield [without dying]": once per batch
+
+Nefarious Imp ("one or more permanents you control"), Dour Port-Mage and Aang, Airbending Master
+("one or more other creatures you control … without dying"), Sally Sparrow. A new batched event,
+`permanents-left`, raised once per settle for everything that left the battlefield in it, as
+`creatures-died` (D1000) is for deaths (CR 603.2c, 603.10a). Each departure is recorded as it last
+was: its card types, who controlled it, whether it was a token, and whether it died. The trigger asks
+of the batch, against the watcher: `other` leaves the watcher out, `of` is whose they were,
+`withoutDying` leaves out the ones that died, and a kind (creatures, artifacts, enchantments, lands)
+or none for permanents. `eventAmount` carries how many it names, as for the other batches.
+
+No built-in deck plays such a card, so the deck-coverage test lists the event among the compiler's
+mechanics, with this block as its evidence, as it does `creatures-died` and `permanents-entered`.
+
+**Tests.** 3 engine tests (an enchantment "Whenever one or more creatures you control leave the
+battlefield, you gain 1 life"; one with "without dying" and 3 life; three Bears of mine and one of the
+opponent's; a "Return all creatures to their owners' hands"; a "Destroy all creatures"):
+- Both read whole.
+- The bounce: 1 life, once, for my three; with none of mine there, the opponent's Bear leaving gains
+  nothing.
+- "Without dying": the bounce gains 3, the wrath nothing; the plain watcher gains 1 from the wrath.
+
+**Faults injected by hand,** caught and restored: the batch never raised (2 tests), "without dying"
+ignored (1 test), whose they were ignored (1 test; it survived the first version of the test, which
+was changed to have only the opponent's creature leave).
+
+Compared before and after on the 6 cards that print "one or more … leave the battlefield": 4 gained
+(Aang, Airbending Master, Dour Port-Mage, Nefarious Imp, Sally Sparrow), none lost.
+
+## D2071 — "Whenever a commander you control attacks"; "Whenever your commander deals combat damage to a player"
+
+D1984 read "Whenever your commander enters or attacks": a commander its watcher's controller owns
+(CR 903.3). Norn's Choirmaster, Keleth, Sunmane Familiar and Janice Rand print "a commander you
+control", which is any commander its watcher's controller controls, whoever owns it
+(`commander: 'controlled'`). And Jocasta, Automaton Avenger's "Whenever your commander deals combat
+damage to a player": the same filter on the combat damage trigger.
+
+**Tests.** 3 engine tests (an enchantment for each wording, gaining 2 or 3 life; a 2/2 Bear made a
+commander of either seat):
+- Both read whole.
+- "A commander you control": my commander attacking gains 2, the opponent's commander that I control
+  gains 2, a plain Bear nothing.
+- "Your commander … combat damage to a player": mine gains 3; the opponent's commander that I control
+  and a plain Bear, nothing.
+
+- **Found on the way.** The commander filter looked for the permanent on the event itself, and a
+  combat damage event does not carry it: the matcher is now handed the permanent the event is about
+  (`triggerMatches`' `subjectId`).
+
+**Faults injected by hand,** caught and restored: "a commander you control" read as owned (1 test),
+the permanent not handed to the matcher (1 test).
+
+Compared before and after on the 110 cards that print "your commander" or "a commander you control":
+3 gained (Janice Rand, Essential Aide, Keleth, Sunmane Familiar, Norn's Choirmaster), none lost.
+
+## D2072 — "Add two mana of different colors"
+
+Firemind Vessel, Guild Globe, Component Pouch. Read as D1209's combinations are, one run for each
+answer, with no colour twice: every pair of two distinct colours, ten in all (and every three of
+three, for "three mana of different colors").
+
+**Tests.** 2 engine tests (an artifact "{T}: Add two mana of different colors."):
+- It reads whole.
+- Ten answers, every pair of different colours and none twice; tapped for blue and black, the pool
+  holds one of each.
+
+**Faults injected by hand,** caught and restored: the same colour allowed twice (1 test).
+
+Compared before and after on the 4 cards that print "mana of different colors": 2 gained (Firemind
+Vessel, Guild Globe), none lost. Component Pouch's other lines keep it unread.
+
+Coverage: 20,994 of 31,906 cards (+32 over D2064's 20,962), 45,703 of 59,887 lines (+38).
