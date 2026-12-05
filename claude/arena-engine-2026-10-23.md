@@ -72621,3 +72621,241 @@ Compared before and after on the 75 cards that print "different mana values" or 
 cards": Seasons Past gained, none lost.
 
 Coverage: 21,028 of 31,906 cards (+6 over D2084's 21,022), 45,742 of 59,887 lines (+6).
+
+## D2089 — "Whenever a +1/+1 counter is put on ~", once per counter
+
+Fathom Mage, Bloodcrazed Hoplite. D633 read "one or more +1/+1 counters are put on ~" as one trigger
+for the placement, and left "a +1/+1 counter" unread because the card's ruling has it trigger once for
+each counter. The `counters-put` event already carries how many were put (`amount`, D1300); a trigger
+marked `perCounter` now fires that many times. Panharmonicon-style copies are unaffected (they do not
+apply to this event).
+
+**Tests.** 2 engine tests (a 1/1 with "Whenever a +1/+1 counter is put on ~, you gain 1 life", one with
+"one or more"; a sorcery putting three +1/+1 counters on target creature):
+- It reads whole.
+- Three counters at once: 3 life for "a counter", 1 for "one or more".
+
+**Faults injected by hand,** caught and restored: fired once only (1 test), every `counters-put`
+trigger fired per counter (1 test).
+
+Compared before and after on the 73 cards that print counters "is/are put on": Bloodcrazed Hoplite and
+Fathom Mage gained, none lost.
+
+## D2090 — "Whenever a player casts a nonblack spell"
+
+Soot Imp's "Whenever a player casts a nonblack spell, that player loses 1 life", Dwarven Patrol's
+"nonred". The cast descriptor read colour words as any-of (`ofColours`, D474) and "a spell that's both"
+(D988), but not "non<colour>". It now reads as `notColours`: the spell must have none of them, so a
+colourless spell counts. It combines with a kind as the colour words do ("a nonblack creature spell").
+
+**Tests.** 2 engine tests (the Imp's text on seat 1's enchantment; three sorceries gaining 2 life, one
+green, one black, one colourless):
+- It reads whole, and so does "an opponent casts a nonblack creature spell".
+- The green spell nets its caster 1 (2 gained, 1 lost), the black one 2, the colourless one 1.
+
+**Faults injected by hand,** caught and restored: the colour test inverted (1 test), ignored (1 test).
+
+Compared before and after on the 147 cards that print a cast trigger with a colour word: Dwarven
+Patrol and Soot Imp gained, none lost.
+
+## D2091 — "~ or another creature or artifact you control enters"
+
+Haliya, Guided by Light; Weftstalker Ardent's "Whenever another creature or artifact you control
+enters". The either-type `artifact-or-creature` (D1122) was answered on a death only; the entry event
+now answers it too (a creature, or anything with the artifact type on its live type line), and both
+board rows, the plain one and "~ or another", take it on an entry.
+
+**Tests.** 3 engine tests (Haliya's text on a 2/2; an enchantment with the plain row gaining 2; an
+artifact, a creature and an enchantment with no text):
+- Both read whole.
+- Haliya entering gains 1; with Haliya out, the artifact and the creature each gain 1, the
+  enchantment nothing.
+- The plain row: my artifact gains 2; the opponent's artifact and my enchantment nothing.
+
+**Faults injected by hand,** caught and restored: the pair not checked on an entry (2 tests).
+
+Compared before and after on the 15 cards that print "creature or artifact" entering or dying: Haliya
+and Weftstalker Ardent gained, none lost.
+
+The batch's suite found D1893's pin that "another creature or artifact you control enters" stays
+unread ("the entry event has no either-type"); it now reads, and the pin was turned to say so.
+
+## D2092 — "Choose a counter on target permanent or player. Give … another counter of that kind"
+
+Animation Module; Powerful Broker's, Maulfist Revolutionary's and Skyship Plunderer's "For each kind
+of counter on target permanent or player, give that permanent or player another counter of that
+kind"; the same sentence pair with "put another / an additional counter of that kind on it" (Dathon,
+Ichormoon Gauntlet, whose other lines are still unread). The two sentences are joined and read by
+`anotherCounterOfKind()`. A new target kind, `permanent-or-player`: any permanent or any player. The
+kinds are the ones the target has as the ability resolves: a permanent's counters without the markers
+the engine keeps (renowned, kicked; D2041), or a player's (poison, energy, experience). With one kind
+to choose, the controller is asked which (a single kind is answered for them); the bot adds a +1/+1 or
+loyalty counter to its own and poison or -1/-1 to an opponent's.
+
+**Tests.** 4 engine tests (an artifact with each ability; a 2/2 carrying two +1/+1 counters, a shield
+counter and the renowned marker; an opponent with 2 poison):
+- Both read whole.
+- The Module on the 2/2 offers "+1/+1" and "shield", not the marker; shield chosen makes it 2.
+- The Module on the opponent gives a third poison counter.
+- The Broker on the 2/2 makes it three +1/+1 and two shield counters, the marker untouched.
+
+**Faults injected by hand,** caught and restored: markers counted as kinds (2 tests), every kind added
+by the Module (1 test), the player's counters ignored (1 test), players not targetable by the new kind
+(1 test).
+
+Compared before and after on the 76 cards that print "counter of that/each kind" or "permanent or
+player": Animation Module, Maulfist Revolutionary, Powerful Broker and Skyship Plunderer gained, none
+lost.
+
+## D2093 — Patriarch's Bidding
+
+"Each player chooses a creature type. Each player returns all creature cards of a type chosen this way
+from their graveyard to the battlefield." The two sentences are joined and read by
+`patriarchsBidding()`: one creature-type question for each player, starting with the caster, offered
+as every "choose a creature type" card offers it (`creatureTypeOptions`); then every player's creature
+cards with any chosen type return to the battlefield under their owner's control. The bot names the
+type most common among the creature cards in its own graveyard, or its deck's tribe when it has none.
+
+**Tests.** 3 engine tests (the Bidding's text; vanilla Elf, Goblin and Zombie creatures):
+- It reads whole.
+- With an Elf and a Zombie in my graveyard and a Goblin, an Elf and a Zombie in the opponent's, I
+  choose Elf and the opponent Goblin: I get my Elf back, they get their Goblin and Elf, and both
+  Zombies stay.
+- The bot, with an Elf and two Zombies in its graveyard, names Zombie.
+
+**Faults injected by hand,** caught and restored: the creatures returned under the caster's control
+(1 test), only the first choice counted (1 test), the bot naming the first type it sees (1 test; the
+graveyard order was changed when this fault first survived).
+
+Compared before and after on the 4 cards that print "chooses a creature type" or "creature type
+chosen this way": Patriarch's Bidding gained, none lost.
+
+## D2094 — "Put those counters on …" after a creature leaves; The Ozolith
+
+The Ozolith's "Whenever a creature you control leaves the battlefield, if it had counters on it, put
+those counters on The Ozolith" and "At the beginning of combat on your turn, if The Ozolith has
+counters on it, you may move all counters from The Ozolith onto target creature"; Iron Apprentice's
+and Scolding Administrator's "When ~ dies, if it had counters on it, put those counters on target
+creature …". "Those counters" are the ones the permanent had as it left (`subjectCounters`, D1015's),
+each kind in its number, without the markers the engine keeps (renowned, kicked; D2041). "Move all
+counters from ~ onto target …" moves every counter on the source, markers apart. "If ~ has counters on
+it" is read live on the source.
+
+**Found while testing:** a leave trigger did not carry the counters the permanent had onto the stack
+(only a death trigger did), so the Ozolith's condition was asked with nothing to count. A leave
+trigger now carries them too.
+
+**Tests.** 4 engine tests (The Ozolith's text; Iron Apprentice's on a 1/1; a 2/2 Bear and a 1/1 Dog; a
+"Destroy target creature" instant):
+- Both read whole.
+- The Bear with two +1/+1 counters and the renowned marker destroyed: the Ozolith has two +1/+1
+  counters and no marker.
+- At the beginning of combat, the Ozolith with two +1/+1 counters and a charge counter moves all three
+  onto the Dog, and has none left.
+- The Apprentice with three +1/+1 counters destroyed: the Dog it targets gets them.
+
+**Faults injected by hand,** caught and restored: the leave trigger's counters dropped (1 test),
+markers moved too (1 test), one counter of each kind moved (1 test), "has counters on it" never true
+(1 test).
+
+Compared before and after on the 37 cards that print "those counters", "move all counters", or "has /
+had counters on it": Iron Apprentice, Scolding Administrator and The Ozolith gained, none lost.
+
+## D2095 — Winds of Abandon's single target
+
+"Exile target creature you don't control. For each creature exiled this way, its controller searches
+their library for a basic land card. Those players put those cards onto the battlefield tapped, then
+shuffle." With one target, this is Path to Exile without "may", so the last two sentences are rewritten
+to that form ("Its controller searches their library for a basic land card, put that card onto the
+battlefield tapped, then shuffle") and read by D647's search for somebody else.
+
+The overloaded version stays unread. It asks one search of each player for as many lands as
+creatures of theirs were exiled, and the "each of the target" fallback for overload (D1596) refuses a
+spell that asks a question. So the card is playable at its printed cost with its resolution
+automated, but not overloaded.
+
+**Tests.** 2 engine tests (the main line on a sorcery; the opponent's 3/3):
+- It reads whole.
+- Cast at the 3/3: it is exiled, its controller is asked, and the Plains they pick enters tapped
+  under their control.
+
+**Faults injected by hand,** caught and restored: the land put into the hand instead (1 test).
+
+Compared before and after on the 26 cards that print "its controller (may) search" or "exiled this
+way, its controller": no card gained or lost; Winds of Abandon's main line now reads, and only its
+Overload line is left.
+
+## D2096 — "~ gains protection from <colour / quality> until end of turn"
+
+Hell-Bent Raider's "Discard a card at random: Hell-Bent Raider gains protection from white until end
+of turn", Keeper of Kookus, Questing Phelddagrif. The self-grant reader (D1131) read keywords and
+landwalk (D1572) granted to the card itself; a grant ending in protection is now read through D1205's
+`grantedWithProtection`: protection from colours, from a quality ("protection from creatures", D1649),
+with keywords before it ("gains first strike and protection from creatures"), until end of turn only.
+The bot is told what it grants (`selfShrink.protectionFrom` and `protectionQualities`, beside D1231's
+keywords), so it does not activate the ability again once the creature has all of it.
+
+**Tests.** 3 engine tests (a 2/2 with "{0}: ~ gains protection from black until end of turn"; a 1/1 with
+"{0}: ~ gains first strike and protection from creatures until end of turn"):
+- The first reads whole, and the ability carries the bot's hint.
+- Activated, it has protection from black; the bot does not activate it again; on the next turn the
+  protection is gone.
+- The second reads whole with its hint, and activated has first strike and one protection quality.
+
+**Faults injected by hand,** caught and restored: the protection made permanent (1 test), the bot's
+hint dropped (1 test), the quality not granted (1 test; the activation check was added when this fault
+first survived). A fault in the bot's own check survived (with nothing to gain, the bot did not
+activate the ability anyway); the hint is pinned on the compiled ability instead.
+
+Compared before and after on the 82 cards that print "gain(s) protection from": Hell-Bent Raider,
+Keeper of Kookus and Questing Phelddagrif gained, none lost.
+
+## D2097 — "… and gain all creature types until end of turn"
+
+Blades of Velis Vel's "Up to two target creatures each get +2/+0 and gain all creature types until end
+of turn", Shields of Velis Vel's "Creatures target player controls get +0/+1 and gain all creature
+types until end of turn", Oko, Lorwyn Liege's "+2: Up to one target creature gains all creature
+types." The grant list (D1205's `grantedWithProtection`) now takes "all creature types" as its last
+word, as Mutavault's `allCreatureTypes` (D577), and the four readers built on it (a target's grant, a
+pump with a grant, a team's grant, a new body) pass it on.
+
+**Tests.** 5 engine tests (instants with "Target creature gets +2/+0 and gains all creature types",
+"Creatures target player controls get +0/+1 and gain …", "Target creature gains all creature types",
+"Creatures you control gain all creature types"; two 2/2 Oxen):
+- All four read whole.
+- The pump: one Ox is a 4/2 Elf (and still an Ox) until end of turn, the other untouched; next turn
+  it is a 2/2 Ox again.
+- The team pump: both Oxen 2/3 and Elves.
+- The team grant: both Oxen Elves.
+- The target grant: the Ox is an Elf.
+
+**Faults injected by hand,** caught and restored: the field dropped on the pump path (2 tests), on the
+target-grant path (1 test), on the team-grant path (1 test). The target and team cases were added when
+those faults first survived, the pump test reaching only the pump path.
+
+Compared before and after on the 9,821 cards that print "gain(s)" or "get(s)": Blades of Velis Vel,
+Oko, Lorwyn Liege and Shields of Velis Vel gained (with the cards D2091 and D2096 gained), none lost.
+
+## D2098 — "Two target creatures" needs two different creatures
+
+Found by sweep 182101 (seed 182136, on df4dd15): The Trickster-God's Heist's chapter "You may exchange
+control of two target creatures" triggered with one creature on the battlefield. The check that keeps
+a targeted trigger off the stack when it has no legal targets (CR 603.3c) asked only for one legal
+object per target phrase, so the trigger went on the stack and asked its controller to choose two
+creatures from one, and the engine refused the only answer there was. The same check decided whether
+a spell was castable, and the offer of a cast had a second copy of it.
+
+A required target phrase of more than one ("two target creatures") now needs that many different legal
+objects (CR 115.3, 601.2c, 603.3d): the trigger is not put on the stack, and the spell is not offered.
+"Up to two" and other optional counts are unchanged, as is a count set by X.
+
+**Tests.** 2 engine tests (a sorcery and an enters trigger, each "tap two target creatures"; 2/2 Oxen):
+- The sorcery is offered with two Oxen out and not with one.
+- The trigger with one Ox out is not put on the stack, asks nothing, and taps nothing.
+
+**Faults injected by hand,** caught and restored: the count ignored by the cast offer (1 test), by the
+trigger check (1 test).
+
+The seed's replay on the fixed build finishes, in 69 turns, with no throw.
+
+Coverage: 21,050 of 31,906 cards (+22 over D2088's 21,028), 45,773 of 59,887 lines (+31).
