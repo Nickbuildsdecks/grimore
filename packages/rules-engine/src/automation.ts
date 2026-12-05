@@ -1991,7 +1991,7 @@ function triggerMatches(
         const filter = want.withAttacker;
         // And at least so many of them (D1916): "two or more creatures with flying".
         if (state === undefined || (declared.attackerIds ?? []).filter((id, i) => (filter.atAPlayer !== true || declared.attackerAtPlayer?.[i] === true)
-          && permanentFits(state, id, filter.kinds, filter.clauses)).length < (filter.atLeast ?? 1)) return false;
+          && attackerFits(state, id, filter)).length < (filter.atLeast ?? 1)) return false;
       }
       // "You attack a player" (D1118): a player, not only planeswalkers.
       if (want.atAPlayer === true
@@ -2661,7 +2661,17 @@ function attackersFitting(
 ): number {
   if (event.kind !== 'attack-declared') return 0;
   return (event.attackerIds ?? []).filter((id, i) => (filter.atAPlayer !== true || event.attackerAtPlayer?.[i] === true)
-    && permanentFits(state, id, filter.kinds, filter.clauses)).length;
+    && attackerFits(state, id, filter)).length;
+}
+
+/** Whether one attacker fits a `withAttacker` filter: its kinds and clauses, and a real counter where named (D2083). */
+function attackerFits(
+  state: GameState, id: string,
+  filter: NonNullable<Extract<TriggerEvent, { kind: 'attack-declared' }>['withAttacker']>,
+): boolean {
+  if (!permanentFits(state, id, filter.kinds, filter.clauses)) return false;
+  return filter.withCounters !== true
+    || Object.entries(state.instances[id]?.counters ?? {}).some(([kind, n]) => (n ?? 0) > 0 && !MARKERS.has(kind));
 }
 
 /** How many of a declaration's attackers had this creature type (D1261). */

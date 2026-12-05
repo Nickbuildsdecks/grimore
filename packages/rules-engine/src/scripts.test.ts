@@ -121443,3 +121443,191 @@ describe('"You have no maximum hand size for the rest of the game" (D2079)', () 
     expect(maxHandSize(s, 0)).toBe(Number.POSITIVE_INFINITY);
   });
 });
+
+describe('Power Artifact: "Enchanted artifact\'s activated abilities cost {2} less to activate" (D2080)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const POWER = row('Test Power', 'Enchantment — Aura', "Enchant artifact\nEnchanted artifact's activated abilities cost {2} less to activate. This effect can't reduce the mana in that cost to less than one mana.", { colors: ['U'] });
+  const ROD = row('Test Rod', 'Artifact', '{3}, {T}: You gain 1 life.');
+  const WAND = row('Test Wand', 'Artifact', '{2}, {T}: You gain 1 life.');
+  const ROWS = [POWER, ROD, WAND];
+  const deck = customDeck({ id: 'd2080', name: 'Power', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 51 }], data: ROWS as never[] });
+  const costs = (on: string) => {
+    let s = advanceTo(arena({ decks: { 0: 'd2080', 1: 'd2080' }, deckSpecs: { d2080: deck.deck }, hands: { 0: ['Test Power'] }, battlefield: { 0: ['Test Rod', 'Test Wand'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const host = find(s, 0, 'battlefield', on);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Power'), targets: [{ kind: 'card', id: host }] } as Action)), 20);
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Power')]!.attachedTo).toBe(host);
+    const costOf = (name: string) => {
+      const id = find(s, 0, 'battlefield', name);
+      const ability = (compileCard(ROWS.find((r) => r.name === name) as never) as unknown as { script: { abilities: AbilityDef[] } }).script.abilities[0]!;
+      return abilityManaText(s, 0, ability, id);
+    };
+    return { rod: costOf('Test Rod'), wand: costOf('Test Wand') };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(POWER as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('on the Rod its {3} is {1} and the Wand pays in full; on the Wand its {2} is {1}, not {0}', () => {
+    expect(costs('Test Rod')).toEqual({ rod: '{1}', wand: '{2}' });
+    expect(costs('Test Wand')).toEqual({ rod: '{3}', wand: '{1}' });
+  });
+});
+
+describe('Tangle Wire: "that player taps an untapped artifact, creature, or land they control for each fade counter" (D2081)', () => {
+  const WIRE = { name: 'Test Wire', type_line: 'Artifact', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: "Fading 4\nAt the beginning of each player's upkeep, that player taps an untapped artifact, creature, or land they control for each fade counter on Test Wire." };
+  const deck = customDeck({ id: 'd2081', name: 'Wire', entries: [{ name: 'Test Wire', count: 4 }, { name: 'Forest', count: 56 }], data: [WIRE] as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(WIRE as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('with one fade counter and three untapped lands, the opponent chooses which one to tap', () => {
+    let s = arena({ decks: { 0: 'd2081', 1: 'd2081' }, deckSpecs: { d2081: deck.deck }, battlefield: { 0: ['Test Wire'], 1: ['Forest', 'Forest', 'Forest'] }, turn: 3, firstSeat: 1 });
+    const wire = find(s, 0, 'battlefield', 'Test Wire');
+    s = { ...s, instances: { ...s.instances, [wire]: { ...s.instances[wire]!, counters: { ...s.instances[wire]!.counters, fade: 1 } } } };
+    const lands = ids(s, 1, 'battlefield');
+    for (let i = 0; i < 12 && s.pendingDecision === null && s.step !== 'precombat-main'; i++) s = s.stackOrder.length > 0 ? passBoth(s) : apply(s, { type: 'auto:pass', by: s.priority! });
+    expect(s.pendingDecision?.seat).toBe(1);
+    expect([s.pendingDecision?.min, s.pendingDecision?.max]).toEqual([1, 1]);
+    s = drain(apply(s, { type: 'auto:decide', by: 1, cards: [lands[2]!] } as Action), 20);
+    expect(lands.map((id) => s.instances[id]!.tapped)).toEqual([false, false, true]);
+  });
+
+  it('with two fade counters, the opponent taps two of their untapped lands at their upkeep, of their choice', () => {
+    // The opponent's turn from the start: the Wire's fading is its controller's upkeep, not this one.
+    let s = arena({ decks: { 0: 'd2081', 1: 'd2081' }, deckSpecs: { d2081: deck.deck }, battlefield: { 0: ['Test Wire'], 1: ['Forest', 'Forest', 'Forest'] }, turn: 3, firstSeat: 1 });
+    const wire = find(s, 0, 'battlefield', 'Test Wire');
+    s = { ...s, instances: { ...s.instances, [wire]: { ...s.instances[wire]!, counters: { ...s.instances[wire]!.counters, fade: 2 } } } };
+    const lands = ids(s, 1, 'battlefield');
+    // To the upkeep with the Wire's trigger on the stack, then one land tapped before it resolves:
+    // that land is not one they can choose.
+    for (let i = 0; i < 12 && s.stackOrder.length === 0 && s.step !== 'precombat-main'; i++) s = apply(s, { type: 'auto:pass', by: s.priority! });
+    expect(s.stackOrder.length).toBe(1);
+    s = { ...s, instances: { ...s.instances, [lands[1]!]: { ...s.instances[lands[1]!]!, tapped: true } } };
+    for (let i = 0; i < 6 && s.pendingDecision === null && s.stackOrder.length > 0; i++) s = passBoth(s);
+    // Two untapped lands and two to tap: the answer is forced, so nobody is asked, and both are tapped.
+    expect(s.pendingDecision).toBeNull();
+    expect(lands.map((id) => s.instances[id]!.tapped)).toEqual([true, true, true]);
+  });
+});
+
+describe('Liliana of the Veil -6: "Separate all permanents target player controls into two piles …" (D2082)', () => {
+  const LILI = { name: 'Test Liliana', type_line: 'Legendary Planeswalker — Liliana', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', loyalty: '7',
+    oracle_text: '+1: Each player discards a card.\n−2: Target player sacrifices a creature.\n−6: Separate all permanents target player controls into two piles. That player sacrifices all permanents in the pile of their choice.' };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2', oracle_text: '' };
+  const ROWS = [LILI, BEAR];
+  const deck = customDeck({ id: 'd2082', name: 'Liliana', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 54 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(LILI as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('I split the opponent\'s Bear from their two Forests; they choose, and only that pile is sacrificed', () => {
+    for (const choice of [0, 1] as const) {
+      let s = advanceTo(arena({ decks: { 0: 'd2082', 1: 'd2082' }, deckSpecs: { d2082: deck.deck }, battlefield: { 0: ['Test Liliana'], 1: ['Test Bear', 'Forest', 'Forest'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+      const lili = find(s, 0, 'battlefield', 'Test Liliana');
+      s = { ...s, instances: { ...s.instances, [lili]: { ...s.instances[lili]!, counters: { ...s.instances[lili]!.counters, loyalty: 7 } } } };
+      const bear = find(s, 1, 'battlefield', 'Test Bear');
+      const forests = ids(s, 1, 'battlefield').filter((id) => id !== bear);
+      s = apply(s, { type: 'auto:activate', by: 0, card: lili, abilityIndex: 2, targets: [{ kind: 'player', seat: 1 }] } as Action);
+      for (let i = 0; i < 6 && s.pendingDecision === null && s.stackOrder.length > 0; i++) s = passBoth(s);
+      expect(s.pendingDecision?.seat).toBe(0);
+      s = apply(s, { type: 'auto:decide', by: 0, cards: [bear] } as Action);
+      expect(s.pendingDecision?.seat).toBe(1);
+      const option = s.pendingDecision!.options![choice]!;
+      expect(option).toMatch(choice === 0 ? /^First pile: Test Bear$/ : /^Second pile: Forest, Forest$/);
+      s = drain(apply(s, { type: 'auto:decide', by: 1, option } as Action), 20);
+      expect(s.instances[bear]!.zone).toBe(choice === 0 ? 'graveyard' : 'battlefield');
+      expect(forests.map((id) => s.instances[id]!.zone)).toEqual(choice === 0 ? ['battlefield', 'battlefield'] : ['graveyard', 'graveyard']);
+      expect(s.instances[lili]!.counters['loyalty']).toBe(1);
+    }
+  });
+});
+
+describe('"Whenever you attack with one or more creatures with counters on them", and the singular mass grant (D2083)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const ANGEL = row('Test Angel', 'Enchantment', 'Whenever you attack with one or more creatures with counters on them, you gain 3 life.');
+  const FLY = row('Test Fly', 'Creature — Insect', 'Whenever Test Fly attacks, each creature you control with a counter on it gains flying until end of turn.', { colors: ['U'], power: '1', toughness: '1' });
+  const PUP = row('Test Pup', 'Creature — Dog', '', { colors: ['G'], power: '1', toughness: '1' });
+  const ROWS = [ANGEL, FLY, PUP];
+  const deck = customDeck({ id: 'd2083', name: 'Angel', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 51 }], data: ROWS as never[] });
+  // Seat 0 attacks seat 1 with `attackers`; `counted` of them (in order) carry the given counter.
+  const attack = (mine: string[], attackers: string[], counted: number, kind = '+1/+1') => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd2083', 1: 'd2083' }, deckSpecs: { d2083: deck.deck },
+      battlefield: { 0: mine, 1: [] }, turn: 3, firstSeat: 0,
+    }), 'declare-attackers');
+    const used = new Set<string>();
+    const picks = attackers.map((name) => {
+      const id = ids(s, 0, 'battlefield').find((i) => nameOf(s, i) === name && !used.has(i))!;
+      used.add(id);
+      return id;
+    });
+    for (const id of picks.slice(0, counted)) s = { ...s, instances: { ...s.instances, [id]: { ...s.instances[id]!, counters: { [kind]: 1 } } } };
+    const before = s.seats[0]!.life;
+    s = drain(apply(s, { type: 'auto:attack', by: 0, attackers: picks.map((attacker) => ({ attacker, defender: 1 as const })) } as Action), 40);
+    return { s, picks, gained: s.seats[0]!.life - before };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [ANGEL, FLY]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('an attacker with a counter gains 3; none with one, or only a marker, gains nothing', () => {
+    expect([
+      attack(['Test Angel', 'Test Pup', 'Test Pup'], ['Test Pup', 'Test Pup'], 1).gained,
+      attack(['Test Angel', 'Test Pup', 'Test Pup'], ['Test Pup', 'Test Pup'], 0).gained,
+      attack(['Test Angel', 'Test Pup'], ['Test Pup'], 1, 'renowned').gained,
+    ]).toEqual([3, 0, 0]);
+  });
+
+  it('the Fly attacking gives flying to the creature with a counter and not to the one without', () => {
+    const { s, picks } = attack(['Test Fly', 'Test Pup', 'Test Pup'], ['Test Pup', 'Test Pup', 'Test Fly'], 1);
+    expect(picks.map((id) => characteristicsOf(s, s.instances[id]!).keywords.has('flying'))).toEqual([true, false, false]);
+  });
+});
+
+describe('Energy paid in any amount for damage or a shrink, read from the text (D2084)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{R}', cmc: 1, colors: ['R'], layout: 'normal', oracle_text: text, ...extra });
+  const DISCHARGE = row('Test Discharge', 'Instant', 'Choose target creature or planeswalker. You get {E}{E}{E}, then you may pay any amount of {E}. Test Discharge deals that much damage to that permanent.');
+  const YOUNG = row('Test Young', 'Instant', 'Choose target creature. You get {E}{E}, then you may pay any amount of {E}. The creature gets -1/-1 until end of turn for each {E} paid this way.');
+  const OX = row('Test Ox', 'Creature — Ox', '', { mana_cost: '{3}', cmc: 3, colors: [], power: '3', toughness: '4' });
+  const ROWS = [DISCHARGE, YOUNG, OX];
+  const deck = customDeck({ id: 'd2084', name: 'Discharge', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 51 }], data: ROWS as never[] });
+  const energy = (s: GameState): number => s.seats[0]!.counters['energy'] ?? 0;
+  // Seat 0 (with `saved` energy) casts `spell` at seat 1's Ox and answers `paid`.
+  const cast = (spell: string, saved: number, paid: number) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd2084', 1: 'd2084' }, deckSpecs: { d2084: deck.deck }, hands: { 0: [spell] },
+      battlefield: { 0: ['Mountain'], 1: ['Test Ox'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = { ...s, seats: s.seats.map((seat, i) => (i === 0 ? { ...seat, counters: { ...seat.counters, energy: saved } } : seat)) } as GameState;
+    const ox = find(s, 1, 'battlefield', 'Test Ox');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'card', id: ox }] } as Action);
+    for (let i = 0; i < 6 && s.pendingDecision === null && s.stackOrder.length > 0; i++) s = passBoth(s);
+    const offered = s.pendingDecision?.numbers;
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [], amount: paid } as Action), 20);
+    const inst = s.instances[ox]!;
+    return { offered, energy: energy(s), zone: inst.zone, damage: inst.damage ?? 0, size: inst.zone === 'battlefield' ? [characteristicsOf(s, inst).power, characteristicsOf(s, inst).toughness] : null };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [DISCHARGE, YOUNG]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Discharge offers what is saved plus three; four kills the Ox, one marks one damage', () => {
+    expect(cast('Test Discharge', 1, 4)).toMatchObject({ offered: { min: 0, max: 4 }, energy: 0, zone: 'graveyard' });
+    expect(cast('Test Discharge', 0, 1)).toMatchObject({ offered: { min: 0, max: 3 }, energy: 2, zone: 'battlefield', damage: 1 });
+  });
+
+  it('Young shrinks the Ox by what is paid, and keeps the rest', () => {
+    expect(cast('Test Young', 0, 2)).toMatchObject({ offered: { min: 0, max: 2 }, energy: 0, size: [1, 2] });
+    expect(cast('Test Young', 3, 1)).toMatchObject({ offered: { min: 0, max: 5 }, energy: 4, size: [2, 3] });
+  });
+});

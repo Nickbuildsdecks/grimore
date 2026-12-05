@@ -1748,6 +1748,8 @@ export function abilityManaText(
       const inst = state.instances[id];
       if (inst === undefined || isFaceDownPermanent(inst) || allAbilitiesLost(state, inst)) continue;
       for (const change of scriptForCard(state.cardDefs[inst.defKey])?.abilityCostChanges ?? []) {
+        // An attachment's own host only (D2080), whoever controls either.
+        if (change.attached === true && inst.attachedTo !== source) continue;
         if (change.whose === 'you' && from.zoneSeat !== holder) continue;
         if (change.types.length > 0 && !change.types.some((type) => hasType(ch.typeLine, type))) continue;
         if (change.subtype !== undefined && !hasSubtype(ch.typeLine, change.subtype)) continue;

@@ -697,6 +697,8 @@ export type TriggerEvent =
         readonly atAPlayer?: true;
         /** At least this many attackers that fit (D1916): "you attack with two or more Spiders". One by default. */
         readonly atLeast?: number;
+        /** "With counters on them" (D2083, Metropolis Angel): a counter of any kind, not a marker. */
+        readonly withCounters?: true;
       };
       readonly attackerIds?: readonly string[];
       readonly attackerAtPlayer?: readonly boolean[];
@@ -6147,6 +6149,8 @@ export interface CardScript {
     readonly colour?: Color;
     readonly delta: number;
     readonly floorOne?: true;
+    /** Only the permanent this Aura or Equipment is attached to (D2080, Power Artifact's "Enchanted artifact's …"). */
+    readonly attached?: true;
   }[];
   readonly equipCosts?: readonly {
     readonly less?: number;

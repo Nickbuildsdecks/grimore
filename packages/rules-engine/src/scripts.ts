@@ -23204,11 +23204,13 @@ function castTrigger(matched: RegExpExecArray, self: string): readonly CastEvent
  * The attackers "one or more … you control attack" names (D1700): "tokens", "nontoken Vampires",
  * "legendary / artifact creatures", "creatures" (only with "a player"), or D498's blocker words
  * ("creatures with power 4 or greater", "Goblins and/or Orcs", "green creatures"). Null otherwise:
- * "modified creatures", "suspected creatures", "creatures with counters on them" stay unread.
+ * "suspected creatures" stays unread; "creatures with counters on them" reads since D2083.
  */
-function attackerFilterFrom(phrase: string): { kinds?: CreatureKindWord[]; clauses?: readonly BlockerClause[] } | null {
+function attackerFilterFrom(phrase: string): { kinds?: CreatureKindWord[]; clauses?: readonly BlockerClause[]; withCounters?: true } | null {
   const text = phrase.trim().toLowerCase();
   if (text === 'tokens') return { kinds: ['token'] };
+  // "Creatures with counters on them" (D2083, Metropolis Angel): a real counter, as D2041 counts one.
+  if (text === 'creatures with counters on them') return { kinds: ['creature'], withCounters: true };
   if (text === 'creatures') return { kinds: ['creature'] };
   // And modified (D1738): see `isModified`. And equipped and enchanted (D1743), D1411's words.
   // And enchantment creatures (D1970): Kestia's and the constellation creatures' own kind.
@@ -25265,7 +25267,7 @@ const TRIGGER_SHAPES: readonly ({
     from: (m: RegExpExecArray) => {
       const filter = attackerFilterFrom(m.groups?.a ?? m.groups?.b ?? m.groups?.c ?? m.groups?.d ?? '');
       const player = m.groups?.player !== undefined || m.groups?.player2 !== undefined;
-      if (filter === null || (filter.kinds?.length === 1 && filter.kinds[0] === 'creature' && !player)) return [];
+      if (filter === null || (filter.kinds?.length === 1 && filter.kinds[0] === 'creature' && filter.withCounters !== true && !player)) return [];
       return [{ kind: 'attack-declared' as const, by: 'you' as const, withAttacker: { ...filter, ...(player ? { atAPlayer: true as const } : {}) } }];
     },
   },
@@ -34277,6 +34279,38 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     }
   }
   /*
+    "That player taps an untapped artifact, creature, or land they control for each fade counter on
+    Tangle Wire" (D2081), through the "that player" swap on its each-upkeep trigger; and the same
+    without a count ("target player taps an untapped creature they control"). Their choice, from
+    their own untapped permanents of the kinds named, as the edicts above are; the count read as it
+    resolves, and no more than they have.
+  */
+  const theirTap = /^(target player|target opponent|each player|each opponent) taps an untapped (.+?) they control(?: for each (.+))?$/i.exec(text);
+  if (theirTap !== null) {
+    const subject = theirTap[1]!.toLowerCase();
+    const aimed = subject.startsWith('target');
+    const spec = aimed ? targetSpecFrom(subject, false) : null;
+    const describes = permanentDescribed(theirTap[2]!);
+    const count = theirTap[3] === undefined ? null : forEachCount(theirTap[3]!, name);
+    const relative = theirTap[3] !== undefined && /\b(?:they|their|them|that player)\b/i.test(theirTap[3]!);
+    if ((!aimed || spec !== null) && describes !== null && (theirTap[3] === undefined || (count !== null && !relative))) {
+      const who = aimed ? 'target-player' as const : subject === 'each opponent' ? 'each-opponent' as const : 'each-player' as const;
+      const noun = theirTap[2]!;
+      return {
+        ...(spec === null ? {} : { targets: [spec] }),
+        decisions: [(state: GameState, _source: string, at?: EffectContext): DecisionSpec => {
+          const n = count === null ? 1 : at === undefined ? 0 : Math.max(0, count({ ...at, state }));
+          return {
+            who, from: 'battlefield', prompt: `Tap ${n === 1 ? 'an untapped' : `${n} untapped`} ${noun} you control`,
+            min: n, max: n,
+            filter: (st: GameState, id: string) => st.instances[id]?.tapped === false && describes(st, id),
+          };
+        }],
+        effect: (c) => c.decisions.reduce((state, answer) => answer.ids.reduce((next, id) => tap(next, id), state), c.state),
+      };
+    }
+  }
+  /*
     "Target player returns a permanent they control to its owner's hand" (D1846): Blizzard Specter's
     "That player returns …", read through the hit player's referent; "each player / each opponent
     returns a creature they control …". Their choice, from their own, as the edicts are.
@@ -37935,6 +37969,13 @@ function readEffectCore(
     const n = WORD_NUMBERS[split[1]!.toLowerCase()];
     if (n !== undefined && n > 0) return factOrFiction(n);
   }
+  // Galvanic Discharge and Die Young (D2084): see `energyBolt`.
+  const bolt = /^get (\d+) energy then pay any amount of energy for (that much damage|-1\/-1 until end of turn for each energy paid) to target (creature|creature or planeswalker)$/i.exec(clause.trim().replace(/\.$/, ''));
+  if (bolt !== null) return energyBolt(Number(bolt[1]!), /damage/i.test(bolt[2]!), bolt[3]!.toLowerCase() !== 'creature');
+  // Liliana of the Veil's -6 (D2082): see `sacrificePiles`.
+  if (/^separate all permanents target player controls into two piles for that player to sacrifice the pile of their choice$/i.test(clause.trim().replace(/\.$/, ''))) {
+    return sacrificePiles();
+  }
   // Murmurs from Beyond and Steam Augury (D1957): see `opponentChoosesRevealed`.
   const theyChoose = /^reveal the top (\w+) cards of your library for (an opponent to choose one for your graveyard and the rest for your hand|you to split into two piles and an opponent to choose the pile for your hand)$/i.exec(clause.trim());
   if (theyChoose !== null) {
@@ -40123,6 +40164,10 @@ function clausesOf(line: string): readonly string[] {
     // spelt out again. The draw moves no counters, so the group is the same set when it is granted.
     .replace(/(for each creature you control with an? ([+\-\w/]+) counter on it)\.\s+Those creatures gain ([^.]+?) until end of turn/gi,
       (_m, head: string, kind: string, kw: string) => `${head}. Creatures you control with ${kind} counters on them gain ${kw} until end of turn`)
+    // "Each creature you control with a counter on it gains flying until end of turn" (D2083, Baxter,
+    // Iroh): the plural that D1914's mass grant reads, the same group in the singular.
+    .replace(/\beach creature you control with an? (\+1\/\+1 )?counter on it gains ((?:(?! gets\b)[^.])+?) until end of turn/gi,
+      (_m, kind: string | undefined, kw: string) => `creatures you control with ${kind ?? ''}counters on them gain ${kw} until end of turn`)
     // Felidar Retreat (D1814): "Put a +1/+1 counter on each creature you control. Those creatures gain
     // vigilance until end of turn." The same group, and the counters change nothing about who is in it.
     .replace(/(put an? [+\-\w/]+ counter on each creature you control)\.\s+Those creatures gain ([^.]+?) until end of turn/gi,
@@ -40256,6 +40301,11 @@ function clausesOf(line: string): readonly string[] {
     .replace(/then that player or that permanent's controller may pay ((?:\{[^}]+\})+)\.\s+If the player does, they may copy this spell and may choose a new target for that copy/gi, 'then that player or that permanent\'s controller may pay $1 and if they do they may copy this spell and may choose a new target for that copy')
     // Torment of Hailfire (D730): "Repeat the following process X times." is said of the next sentence.
     .replace(/Repeat the following process X times\.\s+(Each opponent loses)/gi, 'repeat the following process X times: $1')
+    // Galvanic Discharge and Die Young (D2084): three sentences, one energy payment. See `energyBolt`.
+    .replace(/Choose target (creature|creature or planeswalker)\.\s+You get ((?:\{E\})+), then you may pay any amount of \{E\}\.\s+(?:[^.]+? deals that much damage to that (?:creature|permanent)|The creature gets -1\/-1 until end of turn for each \{E\} paid this way)(?=\.|$)/gi,
+      (m: string, what: string, energy: string) => `get ${energy.length / 3} energy then pay any amount of energy for ${/deals that much damage/i.test(m) ? 'that much damage' : '-1/-1 until end of turn for each energy paid'} to target ${what.toLowerCase()}`)
+    // Liliana of the Veil's -6 (D2082): two sentences, one split and one choice. See `sacrificePiles`.
+    .replace(/Separate all permanents target player controls into two piles\.\s+That player sacrifices all permanents in the pile of their choice/gi, 'separate all permanents target player controls into two piles for that player to sacrifice the pile of their choice')
     // Fact or Fiction (D728): three sentences, one reveal and two questions. See `factOrFiction`.
     .replace(/reveal the top (\w+) cards of your library\.\s+An opponent separates those cards into two piles\.\s+Put one pile into your hand and the other into your graveyard/gi, 'reveal the top $1 cards of your library for an opponent to split into a pile for your hand and a pile for your graveyard')
     // Murmurs from Beyond and Steam Augury (D1957): the same reveal with the roles changed. See `opponentChoosesRevealed`.
@@ -40982,6 +41032,118 @@ function factOrFiction(n: number): ReadEffect {
       let next = moveToHand(c.state, kept.filter((id) => c.state.instances[id]?.zone === 'library'));
       next = moveToGraveyard(next, binned.filter((id) => next.instances[id]?.zone === 'library'));
       return { ...next, revealed: undefined, piles: undefined };
+    },
+  };
+}
+
+/**
+ * Liliana of the Veil's -6 (D2082): "Separate all permanents target player controls into two piles.
+ * That player sacrifices all permanents in the pile of their choice."
+ *
+ * Fact or Fiction's machinery (D728) with the roles and the cards changed. The target player's
+ * permanents are shown to the table (`AutomationState.revealed`) before anything is asked; the
+ * controller chooses the first pile from them and the rest are the second, either of which may be
+ * empty; the two piles are recorded as the target player's question is reached (`onReach`), and
+ * that player sacrifices the pile they choose. Only what is still theirs on the battlefield is
+ * sacrificed.
+ *
+ * The bot, as the separator, puts the permanent worth most alone in the first pile. As the player
+ * choosing, it sacrifices the pile worth less, counting each permanent as one plus its mana value.
+ */
+/**
+ * Harnessed Lightning's family read from its text (D2084): Galvanic Discharge's "Choose target
+ * creature or planeswalker. You get {E}{E}{E}, then you may pay any amount of {E}. ~ deals that much
+ * damage to that permanent", and Die Young's "… The creature gets -1/-1 until end of turn for each
+ * {E} paid this way". The hand-written Harnessed Lightning's shape: the energy arrives first
+ * (`beforeDecisions`), the amount is a number up to what the controller then has, and it is spent as
+ * the spell resolves, whether or not the target is still there.
+ *
+ * The bot pays the least that kills the target (its toughness less marked damage, or its loyalty),
+ * or nothing when it cannot.
+ */
+function energyBolt(n: number, damage: boolean, orPlaneswalker: boolean): ReadEffect {
+  const target: TargetSpec = orPlaneswalker
+    ? { ...parsedTargetPhrase('target creature or planeswalker')!, description: 'target creature or planeswalker' }
+    : TARGET_CREATURE;
+  return {
+    targets: [target],
+    // The hand-written Harnessed Lightning's bot hint: removal, not cast with nothing of theirs to aim at.
+    spellFlags: { removesACreature: true },
+    beforeDecisions: (c) => addEnergy(c.state, c.controller, n),
+    decisions: [{
+      who: 'controller',
+      prompt: 'Pay how much energy?',
+      range: (state, chooser) => ({ min: 0, max: energyOf(state, chooser) }),
+      best: (state, chooser) => {
+        const max = energyOf(state, chooser);
+        for (const id of battlefield(state)) {
+          const inst = state.instances[id];
+          if (inst === undefined || inst.zoneSeat === chooser) continue;
+          const ch = characteristicsOf(state, inst);
+          const needed = ch.isCreature ? ch.toughness - (damage ? (inst.damage ?? 0) : 0)
+            : damage && hasType(ch.typeLine, 'planeswalker') ? (inst.counters['loyalty'] ?? 0) : 0;
+          if (needed > 0 && needed <= max) return needed;
+        }
+        return 0;
+      },
+    }],
+    effect: (c) => {
+      const paid = Math.min(c.decisions[0]?.amount ?? 0, energyOf(c.state, c.controller));
+      if (paid <= 0) return c.state;
+      const state = spendEnergy(c.state, c.controller, paid);
+      if (damage) return damageFirstTarget({ ...c, state }, paid);
+      const aim = c.targets[0];
+      return aim?.kind === 'card' && state.instances[aim.id]?.zone === 'battlefield'
+        ? pump(state, [aim.id], c.source, c.controller, { power: -paid, toughness: -paid, duration: 'end-of-turn' })
+        : state;
+    },
+  };
+}
+
+function sacrificePiles(): ReadEffect {
+  const worthOf = (state: GameState, id: string) => 1 + costValue(parseManaCost(state.cardDefs[state.instances[id]?.defKey ?? '']?.manaCost));
+  const nameOf = (state: GameState, id: string) => state.cardDefs[state.instances[id]?.defKey ?? '']?.name ?? 'a permanent';
+  const labels = (state: GameState): [string, string] => {
+    const [first = [], second = []] = state.piles ?? [];
+    const words = (pile: readonly string[]) => (pile.length === 0 ? 'nothing' : pile.map((id) => nameOf(state, id)).join(', '));
+    return [`First pile: ${words(first)}`, `Second pile: ${words(second)}`];
+  };
+  return {
+    targets: [TARGET_PLAYER],
+    beforeDecisions: (c) => {
+      const seat = firstPlayerTarget(c);
+      return seat === null ? c.state : { ...c.state, revealed: listAt(c.state, zoneKey(seat, 'battlefield')) };
+    },
+    decisions: [
+      (state: GameState): DecisionSpec => ({
+        who: 'controller', from: 'revealed', prompt: 'Separate their permanents: choose the first pile',
+        min: 0, max: (state.revealed ?? []).length,
+        pick: (st: GameState, _chooser: SeatIndex, candidates: readonly string[]) => {
+          const best = [...candidates].sort((a, b) => worthOf(st, b) - worthOf(st, a))[0];
+          return best === undefined ? [] : [best];
+        },
+      }),
+      {
+        who: 'target-player', prompt: 'Which pile do you sacrifice?', options: ['First pile', 'Second pile'],
+        optionsFor: (state) => labels(state),
+        onReach: (state, _controller, _source, answers) => {
+          const first = [...(answers[0]?.ids ?? [])].filter((id) => (state.revealed ?? []).includes(id));
+          const second = (state.revealed ?? []).filter((id) => !first.includes(id));
+          return { ...state, piles: [first, second] };
+        },
+        best: (state) => {
+          const [first = [], second = []] = state.piles ?? [];
+          const total = (pile: readonly string[]) => pile.reduce((sum, id) => sum + worthOf(state, id), 0);
+          return labels(state)[total(first) <= total(second) ? 0 : 1];
+        },
+      },
+    ],
+    effect: (c) => {
+      const seat = firstPlayerTarget(c);
+      const [first = [], second = []] = c.state.piles ?? [];
+      const pile = c.decisions[1]?.option === labels(c.state)[0] ? first : second;
+      const gone = seat === null ? [] : pile.filter((id) => c.state.instances[id]?.zone === 'battlefield' && c.state.instances[id]?.zoneSeat === seat);
+      return { ...sacrifice(c.state, gone), revealed: undefined, piles: undefined };
     },
   };
 }
@@ -50364,6 +50526,26 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
       merged[key] = Array.isArray(prior) && Array.isArray(value) ? [...value, ...prior] : value;
     }
     return merged as Partial<CardScript>;
+  }
+  /*
+    "Enchanted artifact's activated abilities cost {2} less to activate. This effect can't reduce the
+    mana in that cost to less than one mana." (D2080, Power Artifact): D1842's change, on the
+    attached permanent alone (`attached`), whoever controls it.
+  */
+  {
+    const hosted = /^(?:enchanted|equipped) (artifact|creature|permanent|land)'s activated abilities cost \{(\d+)\} (less|more) to activate(\. This effect can't reduce the mana in that cost to less than one mana)?\.?$/i
+      .exec(plain(line).trim());
+    if (hosted !== null) {
+      const n = Number(hosted[2]);
+      const kind = hosted[1]!.toLowerCase();
+      return {
+        abilityCostChanges: [{
+          types: kind === 'permanent' ? [] : [kind], whose: 'all', attached: true,
+          delta: hosted[3]!.toLowerCase() === 'less' ? -n : n,
+          ...(hosted[4] === undefined ? {} : { floorOne: true as const }),
+        }],
+      };
+    }
   }
   // D1842: "Activated abilities of creatures you control cost {2} less to activate". See `CardScript.abilityCostChanges`.
   {
