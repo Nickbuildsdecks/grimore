@@ -90325,3 +90325,76 @@ trigger check (1 test).
 The seed's replay on the fixed build finishes, in 69 turns, with no throw.
 
 Coverage: 21,050 of 31,906 cards (+22 over D2088's 21,028), 45,773 of 59,887 lines (+31).
+
+## D2099 — Join forces
+
+Minds Aglow, Alliance of Arms, Shared Trauma: "Join forces — Starting with you, each player may pay any
+amount of mana. Each player draws X cards / creates X 1/1 white Soldier creature tokens / mills X
+cards, where X is the total amount of mana paid this way." The two sentences are joined and read by
+`joinForces()`: one number question asked of every player in turn order from the caster, offering up
+to what that player can pay (D1379's `payX`), and each player pays for their own answer as the spell
+resolves. The effect is read for one card or one token and done once for each mana paid in total. The
+bot pays everything it can for its own spell and nothing for anyone else's.
+
+The engine paid a "you may pay {X}" answer only when every question was the caster's, since an answer's
+position is otherwise not its question's. With one question asked of each player, every answer is that
+question's, so each seat now pays for its own.
+
+Collective Voyage (a search for up to X lands) and Mana-Charged Dragon (on a trigger) stay unread.
+
+**Tests.** 4 engine tests (the two spells' text; three Islands for me and one for the opponent):
+- Both read whole.
+- I pay 2 (offered 0 to 3) and the opponent 1 (offered 0 to 1): each player draws 3; I have one
+  Island untapped and the opponent none.
+- Nobody pays: nobody draws.
+- Arms with 1 and 1 paid: each player makes two Soldiers.
+
+**Faults injected by hand,** caught and restored: the mana not paid (1 test), only the caster's payment
+counted (2 tests), only the caster asked (3 tests).
+
+Compared before and after on the 7 cards that print "each player may pay any amount" or "total amount
+of mana paid": Alliance of Arms, Minds Aglow and Shared Trauma gained, none lost.
+
+## D2100 — "This Vehicle becomes an artifact creature", for good or with a keyword
+
+The Exhaust Vehicles: Rangers' Refueler's "Exhaust — {4}: This Vehicle becomes an artifact creature.
+Put a +1/+1 counter on it.", Rocketeer Boostbuggy, Marshals' Pathcruiser, Invasion Submersible. D1904
+read the Vehicle's own "becomes an artifact creature until end of turn" (crew's effect). With no
+duration it lasts as long as the Vehicle does (CR 611.2a): the creature type is added by an effect
+whose source is the Vehicle itself, ending as it leaves. "Until end of turn, this Vehicle becomes an
+artifact creature and gains flying" (Voyager Glidecar) adds keywords to the end-of-turn form.
+
+**Tests.** 3 engine tests (a 2/2 Vehicle with "Exhaust — {0}: This Vehicle becomes an artifact creature.
+Put a +1/+1 counter on it."; a 3/3 Vehicle with "{0}: Until end of turn, this Vehicle becomes an
+artifact creature and gains flying"):
+- Both read whole.
+- The first is a 3/3 creature after its exhaust, and still a creature two turns later.
+- The second is a flying creature, and on the next turn neither.
+
+**Faults injected by hand,** caught and restored: the permanent form lasting until end of turn (1 test),
+the keyword dropped (1 test).
+
+Compared before and after on the 141 cards that print "becomes an artifact creature": Invasion
+Submersible, Marshals' Pathcruiser, Rangers' Refueler and Rocketeer Boostbuggy gained, none lost.
+Voyager Glidecar's cost ("Tap three other untapped creatures you control") and Spire Mechcycle's count
+stay unread.
+
+## D2101 — "Tap two other untapped creatures you control" as a cost
+
+Voyager Glidecar's "Tap three other untapped creatures you control: Until end of turn, this Vehicle
+becomes an artifact creature and gains flying. Put a +1/+1 counter on it.", Saradoc, Master of
+Buckland's "Tap two other untapped Halflings you control". D610's `tapUntapped` cost read "another"
+for one; a count of two or more with "other" now reads too, never counting the source itself.
+
+**Tests.** 2 engine tests (a 2/2 with "Tap two other untapped creatures you control: ~ gains flying until
+end of turn"; 1/1 Dogs):
+- It reads whole, as a cost of two creatures other than itself.
+- With one Dog it is not offered; with two it is, the two Dogs are tapped, the source stays untapped,
+  and it gains flying.
+
+**Faults injected by hand,** caught and restored: "other" dropped from the cost (1 test).
+
+Compared before and after on the 3 cards that print "Tap N other untapped": Saradoc and Voyager
+Glidecar gained, none lost.
+
+Coverage: 21,058 of 31,906 cards (+8 over D2098's 21,050), 45,782 of 59,887 lines (+9).
