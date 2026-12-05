@@ -73798,3 +73798,69 @@ source left out when it taps itself for {T}.
 The seed, rerun on the fix, finishes in 21 turns.
 
 Coverage: 21,177 of 31,906 cards (+6 over D2134's 21,171), 45,924 of 59,887 lines (+7).
+
+## D2139 — "Return it to its owner's hand at the beginning of your next end step", and "that creature" after a target
+
+Greasefang, Okiba Boss; Alora, Merry Thief; Barbarian Guides. D1494's delayed return to hand read "the
+next end step" only. "Your next end step" now waits for the controller's own end step (`of: 'you'`,
+as D1131's exile). "Return that creature …" is read as "it" when an earlier clause of the ability
+targeted a card. After an event, "that creature" can mean the other creature of a block (D980's
+referent), so this reader does not claim it there. The returned card is the same object or nothing
+(`subjectSeq`): a creature that left the battlefield in the meantime is not fetched from the graveyard.
+
+Spells are not in it: D1494's reader is a permanent's ability only, as before.
+
+**Tests.** 5 engine tests (two artifacts with "{0}:" abilities):
+- Both read whole.
+- After a block, "that creature" is not claimed: a Wall's "return that creature … at the beginning of
+  the next end step" stays unread, where reading it here would return the Wall itself.
+- Greasefang's shape on its controller's turn: the Bear comes back with haste and is in its owner's
+  hand after the end step.
+- Cast on the opponent's turn: the Bear is still on the battlefield after that turn's end step and
+  returns after the controller's own.
+- Alora's shape: the targeted creature can't be blocked and goes back to hand at the next end step.
+
+**Faults injected by hand,** caught and restored: "your" read as "the" (1 test), the "that creature"
+guard removed (1 test).
+
+Compared before and after on the 641 cards that print "next end step", "this combat if able" or
+"doesn't untap during its controller's next untap step" (D2139 to D2141 together): Alora, Greasefang,
+Legion Warboss, Mercurial Kite, Queen of Ice and Vertigo Spawn gained, none lost.
+
+## D2140 — "Tap that creature. It doesn't untap during its controller's next untap step."
+
+Queen of Ice, Mercurial Kite, Vertigo Spawn. D980 read the one-sentence form "tap that creature and it
+doesn't untap …" on a creature dealt damage or a block. D980's event reader now also takes the two
+sentences ("It …", "That creature …"): it reads an effect whole before the effect is split into
+clauses, and split, the second sentence would lose the event's creature. The referent and the events
+it is limited to are D980's.
+
+**Tests.** 3 engine tests:
+- Both cards read whole.
+- The Queen's combat damage taps and freezes its blocker, not the Queen.
+- The Spawn blocking taps and freezes the attacker, which is still tapped after its controller's next
+  untap step.
+
+**Fault injected by hand,** caught and restored: the two-sentence form not tapping (1 test).
+
+## D2141 — "That token gains haste until end of turn and attacks this combat if able"
+
+Legion Warboss, and Howlsquad Heavy without the haste. The token sentence is joined to the creation
+before reading. The new creature tokens get haste until end of turn, and D736's `mustAttack` until the
+end of this combat (D2124's duration). The requirement covers this combat only (CR 508.1d). A token
+without haste is summoning sick and cannot attack, so the requirement asks nothing of it.
+
+Howlsquad Heavy itself stays unread for its other lines.
+
+**Tests.** 4 engine tests:
+- Both read whole.
+- The Warboss's token has haste and must attack: an empty declaration is refused, attacking with it is
+  accepted.
+- After the combat the requirement is gone, and the haste is gone the next turn.
+- The Heavy's token must attack but is summoning sick: an empty declaration stands, and one with the
+  token is refused.
+
+**Faults injected by hand,** caught and restored: the requirement lasting the whole turn (1 test), no
+haste (2 tests), no requirement (2 tests).
+
+Coverage: 21,184 of 31,906 cards (+7 over D2138's 21,177), 45,932 of 59,887 lines (+8).
