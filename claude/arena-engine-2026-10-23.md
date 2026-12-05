@@ -74189,3 +74189,100 @@ creature chosen, and none when none is.
 Compared before and after on the 531 cards that print "prevent": Redeem gained, none lost.
 
 Coverage: 21,226 of 31,906 cards (+9 over D2152's 21,217), 45,982 of 59,887 lines (+10).
+
+## D2157 — A threaten that also adds a creature type for the turn
+
+D516's steal ("Gain control of target creature until end of turn. Untap that creature. … haste")
+now takes a creature type in the haste sentence, in either order:
+
+- "Until end of turn, it becomes a Villain in addition to its other types and gains haste" (Loki's
+  Scepter).
+- "Until end of turn, it gains haste and becomes a Pirate in addition to its other types" (Coercive
+  Recruiter).
+
+The type is added with the haste, for the turn, through the pump's `addSubtypes` (D1103's layer 4
+type), and ends with it.
+
+**Tests.** 3 engine tests:
+- Both read whole.
+- For each order: the opponent's tapped Bear is taken, untapped, has haste and is both a Bear and
+  the named type this turn; next turn it is back with its owner and no longer that type.
+
+**Faults injected by hand,** caught and restored: the type not added (2 tests), the second order's
+type not read (1 test).
+
+Compared before and after on the 266 cards that print "gain control": Coercive Recruiter and Loki's
+Scepter gained, none lost.
+## D2158 — A permanent that becomes a creature "in addition to its other types" for the turn; "you may have ~ become …"
+
+Two changes, which together read 13 more cards:
+
+- **Animation that keeps the card's types.** D754's creature-land reading (`animateSelf`) now takes
+  the words other permanents print for "It's still a land":
+  - "~ becomes a 3/3 Sphinx creature with flying in addition to its other types until end of turn"
+    (Riddleform, Still Life, Halcyon Glaze, Daxos's Torment, Reverberating Summons, Reptilian
+    Reflection, Testament of Faith's X/X with the X paid);
+  - "Until end of turn, ~ becomes a … creature. It's still an enchantment." (or an artifact), held
+    to its animation as the land sentence is (D1048).
+
+  The permanent itself only, and for the turn only. One that becomes a creature with neither phrase
+  keeps being refused, because the new types replace the old (CR 205.1a; D1468's Opal cycle is the
+  lasting form).
+- **"You may have ~ become …".** D957's causative verbs now take "become", read as "~ becomes …"
+  with the yes-or-no in front. Riddleform, Reptilian Reflection, Sanguine Statuette, Angel's Tomb,
+  Glint Hawk Idol, Embodiment of Fury and Embodiment of Insight (a land), and Artisan of Forms
+  ("become a copy of target creature, except it has this ability", whose indicative D1457 already
+  read) gained by it.
+
+**Tests.** 5 engine tests:
+- All four read whole.
+- The optional trigger answered yes: the enchantment is a 3/3 flying Sphinx creature and still an
+  enchantment, and not a creature next turn. Answered no: nothing changes.
+- An activated "in addition to its other types" (4/3) and "It's still an enchantment" (2/5 with
+  defender): both creatures and still enchantments.
+- "{X}: … becomes an X/X …" activated for 3: a 3/3.
+
+**Faults injected by hand,** caught and restored: "become" not a causative verb (2 tests), the
+"still an enchantment" sentence not held to its animation (2 tests), "in addition to its other
+types" not read (4 tests).
+
+Compared before and after on the 770 cards that print "become(s) a": Angel's Tomb, Artisan of Forms,
+Daxos's Torment, Embodiment of Fury, Embodiment of Insight, Glint Hawk Idol, Halcyon Glaze,
+Reptilian Reflection, Reverberating Summons, Riddleform, Sanguine Statuette, Still Life and Testament
+of Faith gained (and Coercive Recruiter and Loki's Scepter from D2157), none lost.
+## D2159 — Toxic granted: by an Equipment, an Aura and a pump
+
+Toxic was printed only (D1517's `printedToxic`). It can now be granted:
+
+- **Engine.** `ContinuousEffect.toxic` (and `PumpOptions.toxic`): a number added to the creature's
+  printed toxic in layer 6 (CR 702.164b: the total of all its toxic abilities), and lost with the
+  rest when the creature loses all abilities.
+- **Reading.**
+  - An attachment's rider "has toxic N" (D604's `attachmentRider`): "Equipped creature gets +0/+2 and
+    has toxic 1" (Prosthetic Injector), "Enchanted creature has toxic 2" (Necrogen Communion).
+  - A pump's granted words (D1205's `grantedWithProtection`) take "toxic N" beside keywords, only for
+    the pump reader that passes it on; any other caller still refuses the grant rather than drop the
+    toxic. The targeted pump's word list now allows a digit for it: "Until end of turn, target
+    creature gets +1/+3 and gains flying and toxic 1" (Aspirant's Ascent).
+
+"Creatures you control have toxic 1" and the other team grants stay unread, as compile tests D1517
+pin (Karumonix, Plague Nurse).
+
+**Tests.** 6 engine tests (a 2/2 attacks unblocked):
+- All three read whole.
+- Nothing granted: no poison.
+- Equipped: 1 poison and 2 damage.
+- Enchanted: 2 poison.
+- A printed toxic 1 Rat enchanted: 3 poison.
+- The pump: 1 poison and 3 damage, and no toxic a turn later.
+
+**Faults injected by hand,** caught and restored: the grant replacing the printed toxic (1 test), the
+field not carried onto the effect (4 tests), the pump dropping it (1 test). A fallback for a bare
+"has toxic N" let every test pass, because the Aura already reads through the rider, and was
+removed; so was the team grant's, which no reader reaches.
+
+Compared before and after on the 2,259 cards that print "toxic", "equipped creature", "enchanted
+creature" or "gets +N/+N and gains": Aspirant's Ascent, Necrogen Communion and Prosthetic Injector
+gained, none lost.
+
+Coverage: 21,244 of 31,906 cards (+18 over D2156's 21,226), 46,001 of 59,887 lines (+19).
