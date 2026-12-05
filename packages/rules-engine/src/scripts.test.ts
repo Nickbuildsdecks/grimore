@@ -86,7 +86,7 @@ import { REGENERATION, cantLoseTheGame, emblemsOf, temptWithRing, becomeCopyOf, 
 import { hasAnyLegalTargets, modeCombinations, preferredCards, preferredOption, settle as engineSettle } from './automation.js';
 import { abilityManaText, attackTaxCostFor, attackTaxFor, costChangeFor, turnUpCostOf, tapManaEchoes, tapManaExtras } from './legalActions.js';
 import { canAfford, reducedByManaCost, reducedCostText, solveTap } from './mana.js';
-import { ringBearerOf, ringLevel, colourIdentity, commanderIdentity, grantedAbilitiesOn, grantedTriggersOn, hasSubtype, playerProtected } from './characteristics.js';
+import { printedColors, ringBearerOf, ringLevel, colourIdentity, commanderIdentity, grantedAbilitiesOn, grantedTriggersOn, hasSubtype, playerProtected } from './characteristics.js';
 import { opponentLandColours, ownLandTypes, legendaryColours } from './fromCardData.js';
 import { scriptForCard, unreadLines } from './derive.js';
 import type { Action, GameState, SeatIndex } from './types.js';
@@ -8062,6 +8062,8 @@ describe('deck coverage', () => {
       // D2120: "whenever a creature you control connives" (Ultron, Iron Monger); driven at runtime
       // by the D2120 event; no pool deck plays one.
       'trigger connives',
+      // D2125: "Vehicles you control have crew 1" (Astor, Kotori); read by `crewPlan`; no pool deck plays one.
+      'script vehiclesCrew',
       // D1004: state triggers ("When you control no Islands, sacrifice ~"); no pool deck plays one.
       'trigger state',
       // D762: ascend, 29 legal lines; the compiler reads them, no pool deck plays one.
@@ -123161,5 +123163,202 @@ describe('"… this combat" and "… until end of combat" (D2124)', () => {
     const t = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: me, abilityIndex: 0 } as Action)), 20);
     const u = nextTurn(t);
     expect([characteristicsOf(t, t.instances[me]!).power, characteristicsOf(u, u.instances[me]!).power]).toEqual([4, 1]);
+  });
+});
+
+describe('"Target player shuffles their library"; "Vehicles you control have crew 1" (D2125)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const SHUFFLER = row('Test Shuffler', 'Artifact', '{0}: Target player shuffles their library.');
+  const PILOT = row('Test Pilot', 'Creature — Human Pilot', 'Vehicles you control have crew 1.', { colors: ['W'], power: '0', toughness: '1' });
+  const CART = row('Test Cart', 'Artifact — Vehicle', 'Crew 3', { power: '3', toughness: '3' });
+  const ELF = row('Test Elf', 'Creature — Elf', '', { colors: ['G'], power: '1', toughness: '1' });
+  const ROWS = [SHUFFLER, PILOT, CART, ELF];
+  const deck = customDeck({ id: 'd2125', name: 'Crew', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 48 }], data: ROWS as never[] });
+  const board = (mine: string[], theirs: string[] = []) => advanceTo(arena({ decks: { 0: 'd2125', 1: 'd2125' }, deckSpecs: { d2125: deck.deck }, battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0 }), 'precombat-main');
+
+  it('all read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [SHUFFLER, PILOT]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the target player\'s library is shuffled and nobody else\'s', () => {
+    const s = board(['Test Shuffler']);
+    const t = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Shuffler'), abilityIndex: 0, targets: [{ kind: 'player', seat: 1 }] } as Action)), 20);
+    const key = (seat: number) => Object.keys(s.zones).find((k) => k.includes(String(seat)) && k.endsWith('library'))!;
+    expect([...t.zones[key(1)]!].sort()).toEqual([...s.zones[key(1)]!].sort());
+    expect(t.zones[key(1)]).not.toEqual(s.zones[key(1)]);
+    expect(t.zones[key(0)]).toEqual(s.zones[key(0)]);
+  });
+
+  it('crew 3 paid by a 1/1 with the Pilot; not without it, nor with the opponent\'s', () => {
+    const crew = (mine: string[], theirs: string[] = []) => {
+      const s = board(mine, theirs);
+      const cart = find(s, 0, 'battlefield', 'Test Cart');
+      const t = apply(s, { type: 'auto:activate', by: 0, card: cart, abilityIndex: 0 } as Action);
+      const u = drain(passBoth(t), 20);
+      return characteristicsOf(u, u.instances[cart]!).isCreature;
+    };
+    expect(crew(['Test Cart', 'Test Elf', 'Test Pilot'])).toBe(true);
+    expect(() => crew(['Test Cart', 'Test Elf'])).toThrow(/crew/);
+    expect(() => crew(['Test Cart', 'Test Elf'], ['Test Pilot'])).toThrow(/crew/);
+  });
+});
+
+describe('"~ is all colors" (D2126)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const PRISM = row('Test Prism', 'Creature — Shapeshifter', 'Test Prism is all colors.', { colors: ['U'], power: '1', toughness: '1' });
+  const WAY = row('Test Wayfarer, Strider', 'Creature — Construct', 'Test Wayfarer is all colors. This ability doesn\'t affect its color identity.', { colors: [], power: '1', toughness: '1' });
+  const PLAIN = row('Test Plain', 'Creature — Shapeshifter', 'Flying', { colors: ['U'], power: '1', toughness: '1' });
+  const ROWS = [PRISM, WAY, PLAIN];
+  const deck = customDeck({ id: 'd2126', name: 'Prism', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 51 }], data: ROWS as never[] });
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [PRISM, WAY]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a line about other permanents is not this reading: unread, and the card keeps its colour', () => {
+    const LEY = row('Test Leyline', 'Enchantment', 'Each nonland permanent you control is all colors.', { colors: ['G'] });
+    expect(compileCard(LEY as never)).toMatchObject({ ok: true, unread: [{ line: 'Each nonland permanent you control is all colors.' }] });
+    expect(printedColors({ name: 'Test Leyline', oracleText: LEY.oracle_text, colors: ['G'] } as never)).toEqual(['G']);
+  });
+
+  it('all five colours on the battlefield and in the hand; the control stays blue', () => {
+    const s = advanceTo(arena({ decks: { 0: 'd2126', 1: 'd2126' }, deckSpecs: { d2126: deck.deck }, hands: { 0: ['Test Prism'] }, battlefield: { 0: ['Test Prism', 'Test Wayfarer, Strider', 'Test Plain'], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const colours = (zone: 'hand' | 'battlefield', name: string) => [...characteristicsOf(s, s.instances[find(s, 0, zone, name)]!).colors].sort();
+    const all = ['B', 'G', 'R', 'U', 'W'];
+    expect([colours('battlefield', 'Test Prism'), colours('hand', 'Test Prism'), colours('battlefield', 'Test Wayfarer, Strider'), colours('battlefield', 'Test Plain')])
+      .toEqual([all, all, all, ['U']]);
+    // Identity is untouched (CR 903.4): the printed cost's colours, none here.
+    expect(colourIdentity(s.cardDefs[s.instances[find(s, 0, 'battlefield', 'Test Wayfarer, Strider')]!.defKey]!)).toEqual([]);
+  });
+});
+
+describe('"Target creature blocks target creature this turn if able" (D2127)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const HUNT = row('Test Hunt', 'Sorcery', 'Target creature blocks target creature this turn if able.', { colors: ['G'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ELK = row('Test Elk', 'Creature — Elk', '', { colors: ['G'], power: '2', toughness: '2' });
+  const WALL = row('Test Wall', 'Creature — Wall', 'Defender', { colors: ['W'], power: '0', toughness: '5' });
+  const ROWS = [HUNT, BEAR, ELK, WALL];
+  const deck = customDeck({ id: 'd2127', name: 'Hunt', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  const combat = () => {
+    let s = advanceTo(arena({ decks: { 0: 'd2127', 1: 'd2127' }, deckSpecs: { d2127: deck.deck }, hands: { 0: ['Test Hunt'] }, battlefield: { 0: ['Test Bear', 'Test Elk'], 1: ['Test Wall'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const [bear, elk, wall] = [find(s, 0, 'battlefield', 'Test Bear'), find(s, 0, 'battlefield', 'Test Elk'), find(s, 1, 'battlefield', 'Test Wall')];
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Hunt'), targets: [{ kind: 'card', id: wall }, { kind: 'card', id: bear }] } as Action)), 20);
+    s = advanceTo(s, 'declare-attackers');
+    s = passBoth(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: bear, defender: 1 }, { attacker: elk, defender: 1 }] } as Action));
+    return { s, bear, elk, wall };
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(HUNT as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Wall must block the Bear: blocking nothing or the Elk is refused, blocking the Bear is allowed', () => {
+    const { s, bear, elk, wall } = combat();
+    expect(s.step).toBe('declare-blockers');
+    expect(() => apply(s, { type: 'auto:block', by: 1, blocks: [] } as Action)).toThrow();
+    expect(() => apply(s, { type: 'auto:block', by: 1, blocks: [{ blocker: wall, attacker: elk }] } as Action)).toThrow();
+    const t = apply(s, { type: 'auto:block', by: 1, blocks: [{ blocker: wall, attacker: bear }] } as Action);
+    expect(t.combat.attacks.find((a) => a.attacker === bear)!.blockers).toEqual([wall]);
+  });
+});
+
+describe('"The owner of target nonland permanent puts it on the top or bottom …", "… second from the top or on the bottom" (D2128)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const RUN = row('Test Run', 'Instant', 'The owner of target nonland permanent puts it on the top or bottom of their library.', { colors: ['W'] });
+  const DEEM = row('Test Deem', 'Instant', 'The owner of target nonland permanent puts it into their library second from the top or on the bottom.', { colors: ['U'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [RUN, DEEM, BEAR];
+  const deck = customDeck({ id: 'd2128', name: 'Tuck', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 51 }], data: ROWS as never[] });
+  /** Where the Bear ends up in its owner's library, counted from the top (0 is the top). */
+  const tuck = (spell: string, option: string) => {
+    const s = advanceTo(arena({ decks: { 0: 'd2128', 1: 'd2128' }, deckSpecs: { d2128: deck.deck }, hands: { 0: [spell] }, battlefield: { 0: [], 1: ['Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    const t = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    expect(t.pendingDecision?.seat).toBe(1);
+    const u = drain(apply(t, { type: 'auto:decide', by: 1, cards: [], option } as Action), 20);
+    const key = Object.keys(u.zones).find((k) => k.includes('1') && k.endsWith('library'))!;
+    const lib = u.zones[key]!;
+    const at = lib.indexOf(bear);
+    // The top is the end `putOnTopOfLibrary` adds to; measured from the Run test's top answer.
+    return { at, size: lib.length, options: t.pendingDecision?.options };
+  };
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [RUN, DEEM]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the owner chooses: top, bottom; second from the top, bottom', () => {
+    const top = tuck('Test Run', 'Top of the library');
+    const fromTop = (r: { at: number; size: number }) => (top.at === 0 ? r.at : r.size - 1 - r.at);
+    expect(top.options).toEqual(['Top of the library', 'Bottom of the library']);
+    expect(fromTop(top)).toBe(0);
+    const bottom = tuck('Test Run', 'Bottom of the library');
+    expect(fromTop(bottom)).toBe(bottom.size - 1);
+    const second = tuck('Test Deem', 'Second from the top');
+    expect(second.options).toEqual(['Second from the top', 'Bottom of the library']);
+    expect(fromTop(second)).toBe(1);
+    const deemBottom = tuck('Test Deem', 'Bottom of the library');
+    expect(fromTop(deemBottom)).toBe(deemBottom.size - 1);
+  });
+});
+
+describe('"Non-Eye creatures you control can\'t attack" (D2129)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const EYE = row('Test Eye', 'Creature — Eye', 'Non-Eye creatures you control can\'t attack.', { colors: ['B'], power: '6', toughness: '3' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [EYE, BEAR];
+  const deck = customDeck({ id: 'd2129', name: 'Eye', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 54 }], data: ROWS as never[] });
+  const swing = (by: 0 | 1, who: string) => {
+    let s = arena({ decks: { 0: 'd2129', 1: 'd2129' }, deckSpecs: { d2129: deck.deck }, battlefield: { 0: ['Test Eye', 'Test Bear'], 1: ['Test Bear'] }, turn: 3, firstSeat: by });
+    s = advanceTo(s, 'declare-attackers');
+    return apply(s, { type: 'auto:attack', by, attackers: [{ attacker: find(s, by, 'battlefield', who), defender: by === 0 ? 1 : 0 }] } as Action);
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(EYE as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('my Bear cannot attack, the Eye can, and the opponent\'s Bear can', () => {
+    expect(() => swing(0, 'Test Bear')).toThrow();
+    expect(swing(0, 'Test Eye').combat.attacks).toHaveLength(1);
+    expect(swing(1, 'Test Bear').combat.attacks).toHaveLength(1);
+  });
+});
+
+describe('"Whenever a creature you control enters, if you cast it, …" asks of that creature (D2130)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const RITE = row('Test Rite', 'Enchantment', 'Whenever a creature you control enters, if you cast it, destroy that creature, then create a 2/2 black Zombie Druid creature token.', { colors: ['B'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const MAKER = row('Test Maker', 'Artifact', '{0}: Create a 1/1 white Soldier creature token.');
+  const ROWS = [RITE, BEAR, MAKER];
+  const deck = customDeck({ id: 'd2130', name: 'Rite', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 51 }], data: ROWS as never[] });
+  const table = () => advanceTo(arena({ decks: { 0: 'd2130', 1: 'd2130' }, deckSpecs: { d2130: deck.deck }, hands: { 0: ['Test Bear'] }, battlefield: { 0: ['Test Rite', 'Test Maker'], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const tokens = (s: ReturnType<typeof table>) => Object.values(s.instances).filter((i) => i.zone === 'battlefield' && i.isToken === true).map((i) => s.cardDefs[i.defKey]!.name).sort();
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(RITE as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the cast Bear is destroyed and makes one Zombie, which does not trigger it again', () => {
+    const s = table();
+    const t = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bear') } as Action)), 30);
+    expect(t.stackOrder).toEqual([]);
+    expect(Object.values(t.instances).filter((i) => i.zone === 'graveyard' && t.cardDefs[i.defKey]!.name === 'Test Bear')).toHaveLength(1);
+    expect(tokens(t)).toHaveLength(1);
+  });
+
+  it('a creature that was not cast does not trigger it', () => {
+    const s = table();
+    const t = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Maker'), abilityIndex: 0 } as Action)), 30);
+    expect(t.stackOrder).toEqual([]);
+    expect(tokens(t)).toHaveLength(1);
+    expect(tokens(t)[0]).not.toMatch(/Zombie/);
   });
 });

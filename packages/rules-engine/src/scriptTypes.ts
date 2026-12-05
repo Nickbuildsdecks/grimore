@@ -6205,6 +6205,8 @@ export interface CardScript {
     /** Only the permanent this Aura or Equipment is attached to (D2080, Power Artifact's "Enchanted artifact's …"). */
     readonly attached?: true;
   }[];
+  /** "Vehicles you control have crew N" (D2125): see `grantedCrew` in legalActions. */
+  readonly vehiclesCrew?: number;
   readonly equipCosts?: readonly {
     readonly less?: number;
     readonly setTo?: number;

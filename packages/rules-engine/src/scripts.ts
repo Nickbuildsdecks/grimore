@@ -19,7 +19,7 @@
  */
 import {
   blockerFilter, cardHasSubtype, commanderCastsOf, characteristicsOf, conditionHolds, isModified, devotionTo, hasSubtype, hasType, isCounterMarker, isCreatureType, isDevoidLine, isKeyword, isPrintedAbilityLine,
-  isLegendary,
+  isAllColoursLine, isLegendary,
   parseTypeLine, ringBearerOf, ringLevel, THE_RING,
   printedKeywords,
   type StaticCountable,
@@ -19040,6 +19040,16 @@ function selfEffect(
     at, which is how Reality Shift's "Its controller manifests the top card of their library" reads
     once the referent has been swapped for a target.
   */
+  // "Target player shuffles their library" (D2125): Boggart Forager, Soldier of Fortune.
+  if (/^target player shuffles(?: their library)?$/i.test(text)) {
+    return {
+      targets: [TARGET_PLAYER],
+      effect: (c) => {
+        const seat = firstPlayerTarget(c);
+        return seat === null ? c.state : shuffleLibrary(c.state, seat);
+      },
+    };
+  }
   if (/^target player manifests the top card of their library$/i.test(text)) {
     return {
       targets: [TARGET_PLAYER],
@@ -35163,6 +35173,27 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
       effect: (c) => pump(c.state, cardTargets(c), c.source, c.controller, { mustBlockAttacker: c.subject ?? c.source }),
     };
   }
+  /*
+    "Target creature blocks target creature this turn if able" (D2127): Hunt Down, Rimehorn Aurochs.
+    Two targets, the blocker first; the first must block the second if it can (`mustBlockAttacker`,
+    CR 509.1c), which asks nothing of it while the second is not attacking.
+  */
+  const pair = /^(target creature(?: [^.]+?)?) blocks (target creature(?: [^.]+?)?) this (?:turn|combat) if able$/i.exec(text);
+  if (pair !== null) {
+    const blocker = targetSpecFrom(pair[1]!, false);
+    const attacker = targetSpecFrom(pair[2]!, true);
+    if (blocker !== null && attacker !== null && blocker.kind === 'creature' && attacker.kind === 'creature') {
+      return {
+        targets: [blocker, { ...attacker, helpsInCombat: true }],
+        effect: (c) => {
+          const [first, second] = [c.targets[0], c.targets[1]];
+          // A second target gone is a requirement nothing can meet, so it is left to ask nothing.
+          if (first?.kind !== 'card' || second?.kind !== 'card') return c.state;
+          return pump(c.state, [first.id], c.source, c.controller, { mustBlockAttacker: second.id });
+        },
+      };
+    }
+  }
   const required = blocksMe ?? blocksAny ?? blockedBy ?? lures;
   if (required !== null) {
     const helps = required === blockedBy || required === lures;
@@ -39847,21 +39878,30 @@ function processExiled(clause: string): ReadEffect | null {
  */
 function permanentToLibrary(clause: string): ReadEffect | null {
   const text = clause.trim().replace(/\.$/, '');
-  const read = /^(target .+?)'s owner puts it on (?:their choice of )?the top or bottom of their library$/i.exec(text)
-    ?? /^put (target .+?) on the top or bottom of its owner's library$/i.exec(text);
-  if (read === null) return null;
-  const spec = targetSpecFrom(read[1]!, false);
-  if (spec === null || !(pointsAtAPermanent(spec) || spec.kind === 'spell-or-permanent')) return null;
-  const TOP = 'Top of the library';
+  // And "The owner of target nonland permanent puts it …" (D2128, Run Out of Town, Moonsnare Prototype).
+  const owned = text.replace(/^the owner of (target .+?) puts it /i, "$1's owner puts it ");
+  const read = /^(target .+?)'s owner puts it on (?:their choice of )?the top or bottom of their library$/i.exec(owned)
+    ?? /^put (target .+?) on the top or bottom of its owner's library$/i.exec(owned);
+  /*
+    And "… puts it into their library second from the top or on the bottom" (D2128, Deem Inferior,
+    Temporal Cleansing): the same choice, the first place one card down (`putIntoLibraryFromTop`).
+  */
+  const second = read === null ? /^(target .+?)'s owner puts it into their library second from the top or on the bottom$/i.exec(owned) : null;
+  const aimed = read ?? second;
+  if (aimed === null) return null;
+  const spec = targetSpecFrom(aimed[1]!, false);
+  if (spec === null || !(pointsAtAPermanent(spec) || (second === null && spec.kind === 'spell-or-permanent'))) return null;
+  const TOP = second === null ? 'Top of the library' : 'Second from the top';
   return {
     targets: [spec],
-    decisions: [{ who: 'target-or-its-controller', prompt: 'Put it on the top or the bottom of your library?', options: [TOP, 'Bottom of the library'] }],
+    decisions: [{ who: 'target-or-its-controller', prompt: second === null ? 'Put it on the top or the bottom of your library?' : 'Put it second from the top or on the bottom of your library?', options: [TOP, 'Bottom of the library'] }],
     effect: (c) => {
       const id = firstCardTarget(c);
       if (id === null) return c.state;
       const top = chosenOption(c, 0) === TOP;
       if (c.state.stackObjects[id]?.kind === 'spell') return putSpellIntoLibrary(c.state, id, top ? 'top' : 'bottom');
       if (c.state.instances[id]?.zone !== 'battlefield') return c.state;
+      if (second !== null) return top ? putIntoLibraryFromTop(c.state, id, 2) : putOnBottomOfLibrary(c.state, id);
       return top ? putOnTopOfLibrary(c.state, id) : putOnBottomOfLibrary(c.state, id);
     },
   };
@@ -50941,6 +50981,12 @@ function everyonesKind(who: string): {
   const withKeyword = /^creatures with(out)? ([a-z]+)$/i.exec(who);
   if (lower === 'creatures') return { scope: 'all-creatures', filter: {}, creatures: true };
   if (lower === 'creatures you control') return { scope: 'controller-creatures', filter: {}, creatures: true };
+  // "Non-Eye creatures you control" (D2129, the Evil Eyes): D828's `notSubtypes`.
+  const nonType = /^non-([a-z]+) creatures you control$/i.exec(who);
+  if (nonType !== null) {
+    const type = nonType[1]!.charAt(0).toUpperCase() + nonType[1]!.slice(1).toLowerCase();
+    if (isCreatureType(type)) return { scope: 'controller-creatures', filter: { notSubtypes: [type] }, creatures: true };
+  }
   if (lower === 'creatures your opponents control') return { scope: 'opponent-creatures', filter: {}, creatures: true };
   // A Curse's player's (D1950): Curse of the Nightly Hunt's "attack each combat if able".
   if (lower === 'creatures enchanted player controls') return { scope: 'enchanted-player-creatures', filter: {}, creatures: true };
@@ -50964,6 +51010,11 @@ function everyonesKind(who: string): {
   return null;
 }
 
+/** "~ is all colors" (D2126): read by `printedColors`, which every zone asks; nothing to build here. */
+function allColoursFromLine(line: string, name: string): Partial<CardScript> | null {
+  return isAllColoursLine(plain(line).trim(), name) ? {} : null;
+}
+
 /** "~ can't attack or block alone" (D1128): see `CardScript.cantAlone`. */
 function cantAloneFromLine(line: string, name: string): Partial<CardScript> | null {
   const m = new RegExp(`^(?:${selfRef(name)}|this creature) can't (attack or block|attack|block) alone\\.?$`, 'i').exec(plain(line).trim());
@@ -50978,6 +51029,9 @@ function cantAloneFromLine(line: string, name: string): Partial<CardScript> | nu
  */
 function equipCostFromLine(line: string, name: string): Partial<CardScript> | null {
   const printed = withoutAbilityWord(plain(line).trim()).replace(/\.$/, '');
+  // And "Vehicles you control have crew 1" (D2125, Astor, Kotori): see `CardScript.vehiclesCrew`.
+  const crewed = /^Vehicles you control have crew (\d+)$/i.exec(printed);
+  if (crewed !== null) return { vehiclesCrew: Number(crewed[1]) };
   const given = /^Equipment you control have equip \{(\d+)\}( as long as you control three or more artifacts)?$/i.exec(printed);
   if (given !== null) {
     const metalcraft = given[2] !== undefined;
@@ -53838,9 +53892,16 @@ function interveningConditionRows(
   if (castIt !== null) {
     const fromHand = castIt[2] !== undefined;
     const negated = castIt[1]!.toLowerCase() !== 'cast';
+    /*
+      "It" is the creature the trigger is about (D2130): The Sibsig Ceremony's "Whenever a creature
+      you control enters, if you cast it" asks of the creature entering, not of the Ceremony, which
+      was cast; read of the Ceremony, every creature entering, its own Zombie token included,
+      triggered it, without end (sweep 189101, seed 189183). The source when there is no subject.
+    */
     const wasCast = (c: EffectContext): boolean => {
-      const record = c.state.castPermanents?.[c.source];
-      const inst = c.state.instances[c.source];
+      const it = itMeans(undefined, c);
+      const record = c.state.castPermanents?.[it];
+      const inst = c.state.instances[it];
       if (record === undefined || inst === undefined || record.seq !== (inst.objectSeq ?? 0)) return false;
       return !fromHand || record.from === 'hand';
     };
@@ -55477,6 +55538,8 @@ function lineScriptForWhole(line: string, name: string): Partial<CardScript> | n
     ?? costModifierFromLine(line, name)
     ?? equipCostFromLine(line, name)
     ?? cantAloneFromLine(line, name)
+    // "~ is all colors" (D2126): see `allColoursFromLine`.
+    ?? allColoursFromLine(line, name)
     ?? targetTaxFromLine(line, name)
     ?? groupStaticFromLine(line, name)
     ?? conditionalStaticFromLine(line, name)

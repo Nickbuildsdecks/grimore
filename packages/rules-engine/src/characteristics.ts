@@ -1760,6 +1760,19 @@ export function printedLandwalk(oracleText: string | null | undefined): string[]
 }
 
 /**
+ * "~ is all colors" (D2126): Sphinx of the Guildpact, Transguild Courier, Fallaji Wayfarer, whose
+ * "This ability doesn't affect its color identity" is true of every such ability printed in rules
+ * text (CR 903.4) and reads as nothing more. The name or "this creature"; the first word of a
+ * legendary name too.
+ */
+export function isAllColoursLine(line: string, name: string): boolean {
+  const m = /^(.+?) is all colors\.?(?: This ability doesn't affect its color identity\.?)?$/i.exec(line.trim());
+  if (m === null || name === '') return false;
+  const who = m[1]!.toLowerCase();
+  return who === name.toLowerCase() || who === 'this creature' || who === name.split(',')[0]!.toLowerCase();
+}
+
+/**
  * Colours a card is, from its mana cost's colour requirements plus any colour indicator — **unless
  * it prints Devoid, in which case it has none** (CR 702.114a).
  *
@@ -1783,6 +1796,10 @@ export function printedLandwalk(oracleText: string | null | undefined): string[]
  */
 export function printedColors(def: CardDef | undefined): Color[] {
   if (printedParts(def?.oracleText).some((part) => part.kind === 'devoid')) return [];
+  // "~ is all colors" (D2126): a characteristic-defining ability, so in every zone (CR 604.3).
+  if ((def?.oracleText ?? '').split('\n').some((line) => isAllColoursLine(line, def?.name ?? ''))) {
+    return ['W', 'U', 'B', 'R', 'G'];
+  }
   const declared = (def?.colors ?? []).map((c) => String(c).toUpperCase());
   return (['W', 'U', 'B', 'R', 'G'] as Color[]).filter((c) => declared.includes(c));
 }

@@ -701,9 +701,27 @@ interface ManaSourceEntry {
  * same as that creature activating a {T} ability, so a creature that arrived this turn may crew —
  * which is most of what makes a Vehicle castable and crewable on the same turn.
  */
+/**
+ * "Vehicles you control have crew 1" (D2125, Astor and Kotori): a second crew ability on each of the
+ * controller's Vehicles, so a crew is paid at the lower of the two numbers. The least any of the
+ * seat's permanents grants, or `null` when none does.
+ */
+function grantedCrew(state: GameState, seat: SeatIndex): number | null {
+  // Only a Vehicle has a crew ability to be paid, so the Vehicle is not asked about.
+  let least: number | null = null;
+  for (const id of listAt(state, zoneKey(seat, 'battlefield'))) {
+    const inst = state.instances[id];
+    if (inst === undefined || isFaceDownPermanent(inst) || allAbilitiesLost(state, inst)) continue;
+    const granted = scriptForCard(state.cardDefs[inst.defKey])?.vehiclesCrew;
+    if (granted !== undefined && (least === null || granted < least)) least = granted;
+  }
+  return least;
+}
+
 export function crewPlan(
-  state: GameState, seat: SeatIndex, need: number, vehicle: string,
+  state: GameState, seat: SeatIndex, printedNeed: number, vehicle: string,
 ): readonly string[] | null {
+  const need = Math.min(printedNeed, grantedCrew(state, seat) ?? printedNeed);
   if (need <= 0) return [];
   const available: { id: string; power: number }[] = [];
   for (const id of listAt(state, zoneKey(seat, 'battlefield'))) {
