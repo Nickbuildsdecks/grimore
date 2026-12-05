@@ -89749,3 +89749,150 @@ Compared before and after on the 4 cards that print "mana of different colors": 
 Vessel, Guild Globe), none lost. Component Pouch's other lines keep it unread.
 
 Coverage: 20,994 of 31,906 cards (+32 over D2064's 20,962), 45,703 of 59,887 lines (+38).
+
+## D2073 — "You may put one of those cards back on top of your library. Put the rest into your graveyard."
+
+Gurmag Nightwatch, Sage of Days, Gutless Plunderer: "look at the top three cards of your library. You
+may put one of those cards back on top of your library. Put the rest into your graveyard." Thassa's
+Oracle's keep-one question (D853) over the top three, up to one card kept on top and the rest put
+into the graveyard; and the one-sentence "Put one of them on top of your library and the rest into
+your graveyard", where one must be kept.
+
+**Tests.** 2 engine tests (Sage of Days's text on a 2/2):
+- It reads whole.
+- Asked up to one of three: the one kept is on top and the other two are in the graveyard; with none
+  kept, all three are.
+
+**Faults injected by hand,** caught and restored: the rest put on the bottom (1 test), the "may"
+ignored (1 test).
+
+Compared before and after on the 283 cards that print "look at the top" and "into your graveyard": 3
+gained (Gurmag Nightwatch, Gutless Plunderer, Sage of Days), none lost.
+
+## D2074 — "Whenever you [or a permanent you control] become the target …, counter that spell or ability unless its controller pays {N}"
+
+Amulet of Safekeeping ("Whenever you become the target of a spell or ability an opponent controls"),
+Unsettled Mariner ("you or a permanent you control"), Diffusion Sliver ("a Sliver creature you
+control"). D1617 read the counter only on a permanent's trigger about itself. It now reads on any
+targeted trigger, and on the player-targeted one: the engine hands that event's targeting object down
+too (`answeringFor`), as it already did for a permanent targeted.
+
+**Tests.** 3 engine tests (the Amulet; the Mariner on a 2/2 with a Bear beside it; an opponent's
+"deals 2 damage to any target"):
+- Both read whole.
+- The Amulet: the opponent's spell at me asks them for {1}; unpaid, it is countered and I take
+  nothing; paid, I take 2.
+- The Mariner: the spell at my Bear, with no mana left to pay, is countered; the Bear is unhurt.
+
+**Faults injected by hand,** caught and restored: the player-targeted event not handing down its
+object (1 test), the reader back to a permanent's own trigger only (2 tests).
+
+Compared before and after on the 10 cards that print "becomes the target … counter that spell": 3
+gained (Amulet of Safekeeping, Diffusion Sliver, Unsettled Mariner), none lost.
+
+## D2075 — "When enchanted creature attacks / blocks, …"
+
+Dwindle's "When enchanted creature blocks, destroy it", Primal Cocoon's "When enchanted creature
+attacks or blocks, sacrifice ~", Mystery Key. The host's combat rows (D1125) read only "Whenever";
+"When" begins the same triggered ability (CR 603.1), and the rows for "attacks", "attacks or blocks",
+"blocks", "blocks or becomes blocked" and "deals combat damage to a player" now take either.
+
+**Tests.** 2 engine tests (an Aura "When enchanted creature attacks, destroy it."; a 2/2 Bear):
+- It reads whole.
+- The enchanted Bear attacks and is destroyed.
+
+**Faults injected by hand,** caught and restored: "When" not accepted on the attack row (2 tests).
+
+Compared before and after on the 7 cards that print "When enchanted/equipped creature attacks,
+blocks or deals combat damage": 3 gained (Dwindle, Mystery Key, Primal Cocoon), none lost.
+
+## D2076 — "Whenever a creature enters / is dealt damage, destroy it"
+
+Lethal Vapors ("Whenever a creature enters, destroy it"), Death Pits of Rath ("Whenever a creature is
+dealt damage, destroy it. It can't be regenerated"), and with D2075's "When" Dwindle. "It" is the
+creature the trigger is about (D1131's `itMeans`), destroyed if it is still on the battlefield. Every
+legal trigger that prints "destroy it" means its own subject. "That creature" is not read here: on a
+creature's own damage trigger it is the creature damaged (Creepy Doll), not the subject.
+
+**Found on the way, an engine gap.** A watcher of any creature's damage ("Whenever a creature is dealt
+damage") was not handed the creature dealt damage as its subject, so "it" fell back to the watcher:
+the first build of Death Pits destroyed itself and left the creature alone. The damaged creature is
+now the subject, as it already was for the other board events.
+
+A compile pin used "Whenever Probe Card attacks, destroy it. Tap target creature." as a pronoun with no
+reading of its own, to show the forward borrow refused (D533). It reads now, as the attacker, which
+is the card's meaning; the pin uses "goad it", which still has none.
+
+**Tests.** 4 engine tests (Lethal Vapors's and Death Pits's text; Teysa's "Whenever a creature deals
+combat damage to you, destroy that creature"; a 1-damage ping; 2/2 Bears):
+- Both read whole.
+- Vapors: the Bear I cast is destroyed as it enters; Vapors stays.
+- Pits: 1 damage to the opponent's 2/2 destroys it; without Pits it lives.
+- Teysa: the opponent's attacking Bear is destroyed after it hits me, and the enchantment stays.
+
+**Faults injected by hand,** caught and restored: the damaged creature not handed down (1 test), the
+watcher destroyed instead (2 tests).
+
+Compared before and after on the 64 cards that print ", destroy it." or ", destroy that creature.": 4
+gained (Death Pits of Rath, Dwindle, Lethal Vapors, Teysa, Envoy of Ghosts), none lost.
+
+## D2077 — "Target opponent puts a card from their hand on top of their library"
+
+Chittering Rats, Chimney Imp, Chimney Goyf; and "Put a card from your hand on top of your library",
+which Survivor of the Unseen and Conch Horn print after "Draw two cards, then". The player named
+chooses the card from their own hand (Ravenous Rats' question, D576) and it goes on top of their
+library; with an empty hand, nothing. After a draw the composition runs the draw before the question,
+so a card just drawn can be the one put back.
+
+A compile pin used "Draw two cards, then put a card from your hand on top of your library." as a spell
+whose second half has no reader, to show a spell is read whole or not at all. It reads now; the pin
+uses "Draw two cards, then forage."
+
+**Tests.** 3 engine tests (Chittering Rats's text on a 2/2; Survivor of the Unseen's ability on a 1/1):
+- Both read whole.
+- The Rats: the opponent is asked, and the card they choose is on top of their library.
+- The Survivor: both cards are drawn before the question, and the one chosen goes on top.
+
+**Faults injected by hand,** caught and restored: the card put on the bottom (2 tests), the controller
+asked instead of the opponent (1 test).
+
+Compared before and after on the 15 cards that print "a card from their/your hand on top of
+their/your library": 5 gained (Chimney Goyf, Chimney Imp, Chittering Rats, Conch Horn, Survivor of the
+Unseen), none lost.
+
+## D2078 — Condemn: "… on the bottom of its owner's library. Its controller gains life equal to its toughness."
+
+Condemn, and Avenger en-Dal's "Exile target attacking creature. Its controller gains life equal to
+its toughness". D1377's Solitude reading ("exile … That creature's controller gains life equal to its
+power") now takes either move, exile or the bottom of its owner's library, either size, power or
+toughness, and "target attacking (or blocking) creature". The size is read before the move, and a
+negative one gains nothing (CR 119.4).
+
+**Tests.** 2 engine tests (Condemn's text; an opposing attacking 2/5):
+- It reads whole.
+- The attacker goes to the bottom of its owner's library and that player gains 5; I gain nothing.
+
+**Faults injected by hand,** caught and restored: power read for toughness (1 test), exiled rather
+than put on the bottom (1 test).
+
+Compared before and after on the 6 cards that print "controller gains life equal to its power /
+toughness": 2 gained (Avenger en-Dal, Condemn), none lost.
+
+## D2079 — "You have no maximum hand size for the rest of the game"
+
+Wisdom of Ages, Praetor's Counsel, Ancient Silver Dragon. An effect for the rest of the game that
+belongs to no permanent (CR 611.2), kept as an emblem with "You have no maximum hand size." in its
+controller's command zone, which the hand-size rule already reads (D734's emblems, `maxHandSize`).
+
+**Tests.** 2 engine tests (a sorcery "Draw two cards. You have no maximum hand size for the rest of the
+game."):
+- It reads whole.
+- Seven before; no maximum after it resolves, still none two turns later; the opponent keeps seven.
+
+**Faults injected by hand,** caught and restored: no emblem made (1 test).
+
+Compared before and after on the 62 cards that print "for the rest of the game": 1 gained (Wisdom of
+Ages), none lost. Praetor's Counsel's "Exile Praetor's Counsel" and the Dragon's die roll keep them
+unread.
+
+Coverage: 21,014 of 31,906 cards (+20 over D2072's 20,994), 45,728 of 59,887 lines (+25).
