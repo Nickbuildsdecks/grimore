@@ -74095,3 +74095,97 @@ Compared before and after on the 138 cards that print "to the battlefield … wi
 Metamorphosis Fanatic and Unbreakable Bond gained, none lost.
 
 Coverage: 21,217 of 31,906 cards (+13 over D2149's 21,204), 45,972 of 59,887 lines (+14).
+
+## D2153 — "Each attacking creature [and each blocking creature] doesn't untap during its controller's next untap step"
+
+Tangle, Spore Cloud. The creatures in the combat as the spell resolves, attacking ones and, when
+printed, blocking ones. Each is frozen for its own controller's next untap step (D980's
+`freezeNextUntap`, CR 502.3). Every printing names the attacking creatures first, so that is the only
+shape read.
+
+**Tests.** 3 engine tests (my Bear attacks, a second Bear stays home, the opponent's Wall blocks, and I
+cast the spell):
+- Both read whole.
+- Tangle: the attacker is frozen; the Wall and the Bear at home are not.
+- "And each blocking creature": the Wall too.
+
+**Faults injected by hand,** caught and restored: blockers ignored (1 test), blockers always frozen (1
+test). Before them, a fault that froze the attackers unconditionally survived, because no printing
+names blocking creatures alone; that condition was removed.
+
+Compared before and after: Spore Cloud and Tangle gained, none lost.
+## D2154 — "… by creatures target opponent controls"; "… to you and permanents you control this turn"
+
+Two more subjects on D738's "Prevent all (combat) damage that would be dealt this turn (to|by) …"
+reader.
+
+- **Encircling Fissure**: "Prevent all combat damage that would be dealt this turn by creatures
+  target opponent controls." The player is the spell's one target (as D1431 reads "Destroy all
+  creatures target opponent controls"); the group before "target opponent controls" is read by
+  `massScope`, and the creatures prevented are that player's creatures of the group as the spell
+  resolves, as D1219 reads the untargeted groups. A group that already names a controller ("creatures
+  you control target player controls") is refused.
+- **Endure**: "Prevent all damage that would be dealt to you and permanents you control this turn."
+  The "you and creatures you control" row, with every permanent of the controller's
+  (`permanents-you-control`), planeswalkers included.
+
+**Tests.** 3 engine tests (seat 0 attacks with a 2/2 and two 3/3s: the 2/2 is blocked by seat 1's
+2/2, one 3/3 attacks seat 1 and the other seat 1's planeswalker):
+- Both read whole.
+- Fissure aimed at seat 0: seat 1 takes nothing, its planeswalker keeps 5 loyalty and its blocker
+  survives; the blocker's damage still kills seat 0's 2/2.
+- Endure: seat 1 takes nothing, its planeswalker and blocker are untouched; seat 0's blocked 2/2
+  still dies.
+
+**Faults injected by hand,** caught and restored: the target player's seat ignored (1 test), Endure
+read as creatures only (1 test), Endure without the player (1 test).
+
+Compared before and after on the 531 cards that print "prevent": Encircling Fissure and Endure
+gained (Spore Cloud and Tangle from D2153), none lost.
+## D2155 — "Prevent all (combat) damage <a group> would deal this turn"; "… creatures would deal to players this turn"
+
+The group as the subject of "would deal" is the same prevention as "… that would be dealt this turn
+by <the group>" (D1219), and is now read as that:
+
+- Haze Frog: "prevent all combat damage that other creatures would deal this turn" (the Frog's own
+  damage still lands).
+- Frontline Strategist: "… non-Soldier creatures would deal this turn".
+- Radiant Kavu: "… blue creatures and black creatures would deal this turn".
+
+A target ("target creature would deal", D1391) and "a source of your choice" (D1797) keep their own
+readers and are not restated. "It would deal" is left unread.
+
+Chameleon Blur's "Prevent all damage that creatures would deal to players this turn" is the
+creatures' damage to every player and only that: D1678's `preventsDamageBy` on the players, with no
+permanent covered.
+
+**Tests.** 4 engine tests (seat 0 attacks seat 1 with a blue 2/2, a black 1/1 and a red 3/3):
+- All three read whole.
+- The Frog flashed in and blocking the 2/2: seat 1 takes nothing, the Frog survives and the 2/2 dies
+  to the Frog's damage.
+- Blue and black creatures: seat 1 loses only the red 3/3's 3.
+- Blur cast by the attacking player: seat 1 loses nothing, the blocked 2/2 and its blocker trade,
+  and a burn spell afterwards still deals its 2.
+
+**Faults injected by hand,** caught and restored: Blur covering only its controller (1 test), Blur
+covering every source (1 test), "other" not read (2 tests), the group dropped to "creatures" (2
+tests).
+
+Compared before and after on the 531 cards that print "prevent": Chameleon Blur, Frontline
+Strategist, Haze Frog and Radiant Kavu gained, none lost.
+## D2156 — "Prevent all damage that would be dealt this turn to up to two target creatures"
+
+Redeem. D738's targeted row ("… to target creature") now takes "up to one/two/three target
+creatures", with the target count `targetSpecFrom` already reads for them: the prevention covers each
+creature chosen, and none when none is.
+
+**Tests.** 3 engine tests (three 2/2s, then 3 damage to each creature):
+- It reads whole.
+- One chosen: only that one survives.
+- Two chosen: those two survive and the third dies.
+
+**Fault injected by hand,** caught and restored: the phrase read as a single target (1 test).
+
+Compared before and after on the 531 cards that print "prevent": Redeem gained, none lost.
+
+Coverage: 21,226 of 31,906 cards (+9 over D2152's 21,217), 45,982 of 59,887 lines (+10).
