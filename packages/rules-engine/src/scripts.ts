@@ -19250,6 +19250,20 @@ function selfEffect(
       };
     }
   }
+  /*
+    "Whenever a creature enters, destroy it" (D2076, Lethal Vapors), "When enchanted creature becomes
+    tapped or is dealt damage, destroy it" (Cryoshatter): the creature the trigger is about, as
+    D1131's "it" is, destroyed if it is still on the battlefield. Every legal trigger that prints
+    "destroy it" means its own subject. Not "that creature", which on a creature's own damage trigger
+    is the creature it damaged (Creepy Doll) rather than the subject, and would destroy the wrong one.
+  */
+  const destroysIt = new RegExp(`^destroy (?:(${self})|it)$`, 'i').exec(text);
+  if (destroysIt !== null && where === 'battlefield') {
+    const named = destroysIt[1];
+    return {
+      effect: (c) => destroy(c.state, named !== undefined ? c.source : itMeans(undefined, c)),
+    };
+  }
   const eatsItself = new RegExp(`^sacrifice (?:(${self})|it)$`, 'i').exec(text);
   if (eatsItself !== null && where !== null) {
     const named = eatsItself[1];
@@ -23243,7 +23257,9 @@ const TRIGGER_SHAPES: readonly ({
     the same script, which is what `compiled-vs-written.test.ts` checks on every run.
   */
   {
-    prologue: () => /^Whenever (?:equipped|enchanted) creature attacks, (.+)$/i,
+    // "When" as well as "Whenever" (D2075): Dwindle's "When enchanted creature blocks, destroy it",
+    // the same trigger in older wording; here and in the host's other combat rows below.
+    prologue: () => /^When(?:ever)? (?:equipped|enchanted) creature attacks, (.+)$/i,
     on: [{ kind: 'attacks', who: 'attached' }],
   },
   /*
@@ -23252,7 +23268,7 @@ const TRIGGER_SHAPES: readonly ({
     creature]" (Barrow-Blade, Dead-Iron Sledge) — each event the host's own, `who: 'attached'`.
   */
   {
-    prologue: () => /^Whenever (?:equipped|enchanted) creature attacks or blocks, (.+)$/i,
+    prologue: () => /^When(?:ever)? (?:equipped|enchanted) creature attacks or blocks, (.+)$/i,
     on: [{ kind: 'attacks', who: 'attached' }, { kind: 'blocks', who: 'attached' }],
   },
   {
@@ -23265,16 +23281,16 @@ const TRIGGER_SHAPES: readonly ({
     from: (m) => [{ kind: 'attacks', who: 'attached', withAtLeast: m[1]!.toLowerCase() === 'one' ? 2 : 3 }],
   },
   {
-    prologue: () => /^Whenever (?:equipped|enchanted) creature blocks or becomes blocked(?: by a creature)?, (.+)$/i,
+    prologue: () => /^When(?:ever)? (?:equipped|enchanted) creature blocks or becomes blocked(?: by a creature)?, (.+)$/i,
     on: [{ kind: 'blocks', who: 'attached' }, { kind: 'becomes-blocked', who: 'attached' }],
   },
   // And "blocks" alone (D2027): Favor of the Woods, Gift of the Woods, Ferocity.
   {
-    prologue: () => /^Whenever (?:equipped|enchanted) creature blocks, (.+)$/i,
+    prologue: () => /^When(?:ever)? (?:equipped|enchanted) creature blocks, (.+)$/i,
     on: [{ kind: 'blocks', who: 'attached' }],
   },
   {
-    prologue: () => /^Whenever (?:equipped|enchanted) creature deals combat damage to a player, (.+)$/i,
+    prologue: () => /^When(?:ever)? (?:equipped|enchanted) creature deals combat damage to a player, (.+)$/i,
     on: [{ kind: 'combat-damage', who: 'attached' }],
   },
   /*
@@ -28095,8 +28111,10 @@ function eventRelativeEffect(
     ward; the payment is ward's question (`wardAsks`).
   */
   const answered = /^counter that (?:spell or ability|spell|ability)(?: unless its controller (?:pays ((?:\{[^}]+\})+)|(discards a card)))?$/i.exec(text);
-  if (answered !== null && events.length > 0 && events.every((one) => one.kind === 'targeted'
-    && ((one as { readonly who?: string }).who ?? 'self') === 'self')) {
+  // And on a trigger about you or a permanent of yours (D2074): Amulet of Safekeeping's "Whenever you
+  // become the target …", Unsettled Mariner's "you or a permanent you control", Diffusion Sliver's
+  // "a Sliver creature you control". Every targeted event hands down what targeted (`answeringFor`).
+  if (answered !== null && events.length > 0 && events.every((one) => one.kind === 'targeted' || one.kind === 'player-targeted')) {
     const cost = answered[1];
     const discard = answered[2] !== undefined;
     return {
@@ -37318,6 +37336,27 @@ function readEffectCore(
     }
   }
   /*
+    "Target opponent puts a card from their hand on top of their library" (D2077): Chittering Rats,
+    Chimney Imp; and "Put a card from your hand on top of your library". The player named chooses the
+    card from their own hand (Ravenous Rats' question), and it goes on top. Nothing with an empty hand.
+  */
+  const handTop = /^(?:(target opponent|target player) puts|put) a card from (their|your) hand on top of (?:their|your) library$/i.exec(clause.trim().replace(/\.$/, ''));
+  if (handTop !== null && (handTop[1] === undefined) === /^your$/i.test(handTop[2]!)) {
+    const aimed = handTop[1]?.toLowerCase();
+    const onTop = (c: EffectContext) => chosenCards(c).reduce((state, id) => putOnTopOfLibrary(state, id), c.state);
+    if (aimed === undefined) {
+      return {
+        decisions: [{ who: 'controller', from: 'hand', prompt: 'Put a card from your hand on top of your library', min: 1, max: 1 }],
+        effect: onTop,
+      };
+    }
+    return {
+      targets: [aimed === 'target opponent' ? TARGET_OPPONENT : TARGET_PLAYER],
+      decisions: [{ who: 'target-player', from: 'hand', prompt: 'Put a card from your hand on top of your library', min: 1, max: 1 }],
+      effect: onTop,
+    };
+  }
+  /*
     "Target creature attacks this turn if able" (D846), "Creatures your opponents control attack this
     turn if able" (Bident of Thassa), "All creatures attack this turn if able": D736's `mustAttack`
     until end of turn, on the creatures there as it resolves (CR 611.2c).
@@ -39859,6 +39898,15 @@ function chosenCounterClause(clause: string): ReadEffect | null {
 }
 
 function emblemClause(clause: string, name: string): ReadEffect | null {
+  /*
+    "You have no maximum hand size for the rest of the game" (D2079): Praetor's Counsel, Ancient
+    Silver Dragon. An effect that lasts the rest of the game and belongs to no permanent (CR 611.2),
+    kept as an emblem with that sentence in its controller's command zone, which `maxHandSize`
+    already reads (D734).
+  */
+  if (/^you have no maximum hand size for the rest of the game$/i.test(clause.trim().replace(/\.$/, ''))) {
+    return { effect: (c) => createEmblem(c.state, c.controller, 'You have no maximum hand size.', name) };
+  }
   const m = /^you get an emblem with (.+)$/i.exec(clause.trim());
   if (m === null) return null;
   const parts = /^"([^"]+)"(?: and "([^"]+)")?$/.exec(showEmblemText(m[1]!).trim());
@@ -41514,6 +41562,31 @@ function digGroup(
         ...(wins ? {} : { appliesNothing: true as const }),
       },
       consumed: wins ? 3 : 2,
+    };
+  }
+  /*
+    "Look at the top three cards of your library. You may put one of those cards back on top of your
+    library. Put the rest into your graveyard." (D2073, Gurmag Nightwatch, Sage of Days), and the one
+    sentence "Put one of them on top of your library and the rest into your graveyard": Thassa's
+    keep-one question, the rest going to the graveyard. "You may" lets the player keep none.
+  */
+  const lookN = /^look at the top (two|three|four|five|six) cards of your library$/i.exec(clauses[at]!.trim().replace(/\.$/, ''));
+  const keepBack = clauses[at + 1]?.trim().replace(/\.$/, '') ?? '';
+  const mayKeep = /^you may put one of (?:them|those cards) back on top of your library$/i.test(keepBack)
+    && /^put the rest into your graveyard$/i.test((clauses[at + 2] ?? '').trim().replace(/\.$/, ''));
+  const mustKeep = /^put one of (?:them|those cards) (?:back )?on top of your library and the rest into your graveyard$/i.test(keepBack);
+  if (lookN !== null && (mayKeep || mustKeep)) {
+    const look = WORD_NUMBERS[lookN[1]!.toLowerCase()]!;
+    return {
+      read: {
+        decisions: [{
+          who: 'controller', from: 'library-top', look, min: mayKeep ? 0 : 1, max: 1, chosenGoTo: 'top', restGoTo: 'graveyard',
+          prompt: `${name}: choose ${mayKeep ? 'up to one card' : 'a card'} to keep on top of your library; the rest go to your graveyard`,
+        } as CardsDecisionSpec],
+        effect: (c: EffectContext) => c.state,
+        appliesNothing: true as const,
+      },
+      consumed: mayKeep ? 3 : 2,
     };
   }
   /*
@@ -45069,18 +45142,30 @@ function composeEffectsAsPrinted(
     trigger, with "up to one other" and either spelling of the controller. The power is read before
     the exile, as there.
   */
+  /*
+    And Condemn (D2078): "Put target attacking creature on the bottom of its owner's library. Its
+    controller gains life equal to its toughness", Avenger en-Dal's "Exile target attacking creature.
+    Its controller gains life equal to its toughness". Either move, and power or toughness, read
+    before the move as above.
+  */
   if (clauses.length === 2) {
-    const first = /^exile ((?:up to one other |up to one |another )?target creature)$/i.exec(plain(clauses[0]!).trim().replace(/\.$/, ''));
-    const second = /^(?:its|that creature's) controller gains life equal to its power$/i.test(plain(clauses[1]!).trim().replace(/\.$/, ''));
-    const spec = first === null || !second ? null : targetSpecFrom(first[1]!, false);
+    const firstText = plain(clauses[0]!).trim().replace(/\.$/, '');
+    const first = /^exile ((?:up to one other |up to one |another )?target (?:attacking |blocking )?creature)$/i.exec(firstText)
+      ?? /^put (target (?:attacking |blocking )?creature) on the bottom of its owner's library$/i.exec(firstText);
+    const bottom = /^put /i.test(firstText);
+    const second = /^(?:its|that creature's) controller gains life equal to its (power|toughness)$/i.exec(plain(clauses[1]!).trim().replace(/\.$/, ''));
+    const spec = first === null || second === null ? null : targetSpecFrom(first[1]!, false);
     if (spec !== null) {
+      const toughness = /^toughness$/i.test(second![1]!);
       return {
         targets: [spec],
         effect: (c) => {
           const id = firstCardTarget(c);
           const inst = id === null ? undefined : c.state.instances[id];
           if (id === null || inst === undefined || inst.zone !== 'battlefield') return c.state;
-          return gainLife(exileCard(c.state, id), inst.zoneSeat, characteristicsOf(c.state, inst).power);
+          const ch = characteristicsOf(c.state, inst);
+          const moved = bottom ? putOnBottomOfLibrary(c.state, id) : exileCard(c.state, id);
+          return gainLife(moved, inst.zoneSeat, Math.max(0, toughness ? ch.toughness : ch.power));
         },
       };
     }

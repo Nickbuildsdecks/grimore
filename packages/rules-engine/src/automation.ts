@@ -2630,7 +2630,8 @@ function apnapSeats(state: GameState): SeatIndex[] {
  * question the resolution will ask it later.
  */
 function answeringFor(event: TriggerEvent): string | undefined {
-  if (event.kind === 'targeted' || event.kind === 'spell-cast' || event.kind === 'unattached') return event.object;
+  // And a player targeted (D2074): "Whenever you become the target of a spell or ability …".
+  if (event.kind === 'targeted' || event.kind === 'player-targeted' || event.kind === 'spell-cast' || event.kind === 'unattached') return event.object;
   return undefined;
 }
 
@@ -3027,7 +3028,11 @@ function fireTrigger(
         || (event.kind === 'targeted' && trigger.on.kind === 'targeted'
           && (trigger.on.who === 'any' || trigger.on.who === 'another'))
         // And the permanent that untapped or tapped (D884), for "that permanent's controller".
-        || event.kind === 'becomes-untapped' || event.kind === 'becomes-tapped')
+        || event.kind === 'becomes-untapped' || event.kind === 'becomes-tapped'
+        // And the creature dealt damage, on a watcher of any creature's (D2076): Death Pits of Rath's
+        // "Whenever a creature is dealt damage, destroy it". Its own permanent's event kept the
+        // watcher as the subject, which it is.
+        || event.kind === 'damaged')
       ? {}
       : { subject }),
     // The attacker a block was against, for "that creature". Its own field rather than the

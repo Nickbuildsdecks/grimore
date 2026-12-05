@@ -121220,3 +121220,226 @@ describe('"Add two mana of different colors" (D2072)', () => {
     expect([s.pools['0']!.U, s.pools['0']!.B]).toEqual([1, 1]);
   });
 });
+
+describe('"look at the top three … you may put one of those cards back on top … the rest into your graveyard" (D2073)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const SAGE = row('Test Sage', 'Creature — Human Wizard', 'When Test Sage enters, look at the top three cards of your library. You may put one of those cards back on top of your library. Put the rest into your graveyard.', { power: '2', toughness: '2' });
+  const deck = customDeck({ id: 'd2073', name: 'Sage', entries: [{ name: 'Test Sage', count: 4 }, { name: 'Swamp', count: 56 }], data: [SAGE] as never[] });
+  const enter = (keep: boolean) => {
+    let s = advanceTo(arena({ decks: { 0: 'd2073', 1: 'd2073' }, deckSpecs: { d2073: deck.deck }, hands: { 0: ['Test Sage'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const top3 = listAt(s, zoneKey(0, 'library')).slice(0, 3);
+    const yard = ids(s, 0, 'graveyard').length;
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Sage') } as Action);
+    for (let i = 0; i < 8 && s.pendingDecision === null && s.stackOrder.length > 0; i++) s = passBoth(s);
+    expect(s.pendingDecision?.max).toBe(1);
+    expect(s.pendingDecision?.min).toBe(0);
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: keep ? [top3[1]!] : [] } as Action), 20);
+    return { s, top3, yard };
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(SAGE as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('kept: that card on top, the other two in the graveyard; none kept: all three in the graveyard', () => {
+    const kept = enter(true);
+    expect(listAt(kept.s, zoneKey(0, 'library'))[0]).toBe(kept.top3[1]);
+    expect(ids(kept.s, 0, 'graveyard').length - kept.yard).toBe(2);
+    expect(kept.s.instances[kept.top3[0]!]!.zone).toBe('graveyard');
+    const none = enter(false);
+    expect(ids(none.s, 0, 'graveyard').length - none.yard).toBe(3);
+  });
+});
+
+describe('"Whenever you [or a permanent you control] become the target …, counter that spell or ability unless its controller pays" (D2074)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: text, ...extra });
+  const AMULET = R('Test Amulet', 'Artifact', 'Whenever you become the target of a spell or ability an opponent controls, counter that spell or ability unless its controller pays {1}.');
+  const MARINER = R('Test Mariner', 'Creature — Spirit', 'Whenever you or a permanent you control becomes the target of a spell or ability an opponent controls, counter that spell or ability unless its controller pays {1}.', { power: '2', toughness: '2' });
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2', colors: ['G'] });
+  const SHOCK = { name: 'Test Shock', type_line: 'Instant', mana_cost: '{R}', cmc: 1, colors: ['R'], layout: 'normal', oracle_text: 'Test Shock deals 2 damage to any target.' };
+  const ROWS = [AMULET, MARINER, BEAR, SHOCK];
+  const deck = customDeck({ id: 'd2074', name: 'Amulet', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  const settle = (s: GameState) => { let t = drain(s, 30); for (let i = 0; i < 6 && t.stackOrder.length > 0 && t.pendingPayment == null; i++) t = drain(passBoth(t), 30); return t; };
+  const table = (mine: string[], mountains: number) => advanceTo(arena({
+    decks: { 0: 'd2074', 1: 'd2074' }, deckSpecs: { d2074: deck.deck },
+    hands: { 1: ['Test Shock'] }, battlefield: { 0: mine, 1: Array(mountains).fill('Mountain') }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const shockAt = (s: GameState, target: Target) => {
+    const passed = apply(s, { type: 'auto:pass', by: 0 });
+    return settle(apply(passed, { type: 'auto:cast', by: 1, card: find(passed, 1, 'hand', 'Test Shock'), targets: [target] } as Action));
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [AMULET, MARINER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Amulet: a Shock at me is asked for {1}; unpaid, countered; paid, I take 2', () => {
+    const s = shockAt(table(['Test Amulet'], 2), { kind: 'player', seat: 0 });
+    expect(s.pendingPayment).toMatchObject({ seat: 1, cost: '{1}' });
+    expect(life(settle(drain(apply(s, { type: 'auto:pay', by: 1, pay: false } as Action))), 0)).toBe(20);
+    expect(life(settle(drain(apply(s, { type: 'auto:pay', by: 1, pay: true } as Action))), 0)).toBe(18);
+  });
+
+  it('the Mariner: a Shock at my Bear is asked for {1} too; with no mana left to pay, it is countered', () => {
+    let s = table(['Test Mariner', 'Test Bear'], 1);
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = shockAt(s, { kind: 'card', id: bear });
+    if (s.pendingPayment != null) s = settle(drain(apply(s, { type: 'auto:pay', by: 1, pay: false } as Action)));
+    expect(s.instances[bear]!.zone).toBe('battlefield');
+    expect(s.instances[bear]!.damage ?? 0).toBe(0);
+  });
+});
+
+describe('"When enchanted creature attacks / blocks, …": "When" as "Whenever" on the host\'s combat (D2075)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: text, ...extra });
+  const DOOM = row('Test Doom', 'Enchantment — Aura', 'Enchant creature\nWhen enchanted creature attacks, destroy it.');
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [DOOM, BEAR];
+  const deck = customDeck({ id: 'd2075', name: 'Doom', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 52 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(DOOM as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the enchanted Bear attacks and is destroyed', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd2075', 1: 'd2075' }, deckSpecs: { d2075: deck.deck }, hands: { 0: ['Test Doom'] }, battlefield: { 0: ['Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Doom'), targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Doom')]!.attachedTo).toBe(bear);
+    s = advanceTo(s, 'declare-attackers');
+    s = drain(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: bear, defender: 1 }] } as Action), 10);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 10);
+    expect(s.instances[bear]!.zone).toBe('graveyard');
+  });
+});
+
+describe('"Whenever a creature enters / is dealt damage, destroy it" (D2076)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: text, ...extra });
+  const VAPORS = R('Test Vapors', 'Enchantment', 'Whenever a creature enters, destroy it.');
+  const PITS = R('Test Pits', 'Enchantment', "Whenever a creature is dealt damage, destroy it. It can't be regenerated.");
+  const PING = R('Test Ping', 'Instant', 'Test Ping deals 1 damage to target creature.', { colors: ['R'] });
+  const BEAR = R('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [VAPORS, PITS, PING, BEAR];
+  const deck = customDeck({ id: 'd2076', name: 'Vapors', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 48 }], data: ROWS as never[] });
+  const table = (hand: string[], mine: string[]) => advanceTo(arena({ decks: { 0: 'd2076', 1: 'd2076' }, deckSpecs: { d2076: deck.deck }, hands: { 0: hand }, battlefield: { 0: mine, 1: ['Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const settle = (s: GameState) => { let t = drain(s, 20); for (let i = 0; i < 6 && t.stackOrder.length > 0; i++) t = drain(passBoth(t), 20); return t; };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [VAPORS, PITS]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Vapors: the Bear I cast is destroyed as it enters; Vapors itself stays', () => {
+    let s = table(['Test Bear'], ['Test Vapors']);
+    const bear = find(s, 0, 'hand', 'Test Bear');
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: bear } as Action));
+    expect(s.instances[bear]!.zone).toBe('graveyard');
+    expect(find(s, 0, 'battlefield', 'Test Vapors')).toBeDefined();
+  });
+
+  it('Teysa\'s "Whenever a creature deals combat damage to you, destroy that creature": the attacker, not the watcher', () => {
+    const TEYSA = R('Test Teysa', 'Enchantment', 'Whenever a creature deals combat damage to you, destroy that creature. Create a 1/1 white and black Spirit creature token with flying.');
+    const d = customDeck({ id: 'd2076t', name: 'Teysa', entries: [{ name: 'Test Teysa', count: 3 }, { name: 'Test Bear', count: 6 }, { name: 'Swamp', count: 51 }], data: [TEYSA, BEAR] as never[] });
+    expect(compileCard(TEYSA as never)).toMatchObject({ ok: true, unread: [] });
+    let s = advanceTo(arena({ decks: { 0: 'd2076t', 1: 'd2076t' }, deckSpecs: { d2076t: d.deck }, battlefield: { 0: ['Test Teysa'], 1: ['Test Bear'] }, turn: 3, firstSeat: 1 }), 'declare-attackers');
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    s = apply(s, { type: 'auto:attack', by: 1, attackers: [{ attacker: bear, defender: 0 }] } as Action);
+    s = advanceTo(s, 'postcombat-main');
+    expect(life(s, 0)).toBe(18);
+    expect(s.instances[bear]!.zone).toBe('graveyard');
+    expect(find(s, 0, 'battlefield', 'Test Teysa')).toBeDefined();
+  });
+
+  it('Pits: 1 damage to the opponent\'s 2/2 Bear destroys it; without Pits it lives', () => {
+    for (const pits of [true, false]) {
+      let s = table(['Test Ping'], pits ? ['Test Pits'] : []);
+      const bear = find(s, 1, 'battlefield', 'Test Bear');
+      s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Ping'), targets: [{ kind: 'card', id: bear }] } as Action));
+      expect(s.instances[bear]!.zone).toBe(pits ? 'graveyard' : 'battlefield');
+    }
+  });
+});
+
+describe('"target opponent puts a card from their hand on top of their library", and "draw two cards, then put a card from your hand on top" (D2077)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: text, ...extra });
+  const RATS = R('Test Rats', 'Creature — Rat', 'When Test Rats enters, target opponent puts a card from their hand on top of their library.', { power: '2', toughness: '2' });
+  const SURVIVOR = R('Test Survivor', 'Creature — Human', '{T}: Draw two cards, then put a card from your hand on top of your library.', { power: '1', toughness: '1', colors: ['U'] });
+  const ROWS = [RATS, SURVIVOR];
+  const deck = customDeck({ id: 'd2077', name: 'Rats', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 52 }], data: ROWS as never[] });
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Rats: the opponent chooses a card from their own hand, and it goes on top of their library', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd2077', 1: 'd2077' }, deckSpecs: { d2077: deck.deck }, hands: { 0: ['Test Rats'], 1: ['Swamp', 'Test Survivor'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const theirs = find(s, 1, 'hand', 'Test Survivor');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Rats') } as Action);
+    for (let i = 0; i < 8 && s.pendingDecision === null && s.stackOrder.length > 0; i++) s = passBoth(s);
+    expect(s.pendingDecision?.seat).toBe(1);
+    s = drain(apply(s, { type: 'auto:decide', by: 1, cards: [theirs] } as Action), 20);
+    expect(listAt(s, zoneKey(1, 'library'))[0]).toBe(theirs);
+  });
+
+  it('the Survivor draws first, so a card it just drew can be the one put back', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd2077', 1: 'd2077' }, deckSpecs: { d2077: deck.deck }, battlefield: { 0: ['Test Survivor'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const survivor = find(s, 0, 'battlefield', 'Test Survivor');
+    s = { ...s, instances: { ...s.instances, [survivor]: { ...s.instances[survivor]!, summoningSick: false } as never } };
+    const top2 = listAt(s, zoneKey(0, 'library')).slice(0, 2);
+    s = apply(s, { type: 'auto:activate', by: 0, card: survivor, abilityIndex: 0 } as Action);
+    for (let i = 0; i < 8 && s.pendingDecision === null && s.stackOrder.length > 0; i++) s = passBoth(s);
+    expect(s.pendingDecision?.seat).toBe(0);
+    expect(top2.every((id) => s.instances[id]!.zone === 'hand')).toBe(true);
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [top2[1]!] } as Action), 20);
+    expect(listAt(s, zoneKey(0, 'library'))[0]).toBe(top2[1]);
+  });
+});
+
+describe('Condemn: "Put target attacking creature on the bottom of its owner\'s library. Its controller gains life equal to its toughness." (D2078)', () => {
+  const CONDEMN = { name: 'Test Condemn', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: "Put target attacking creature on the bottom of its owner's library. Its controller gains life equal to its toughness." };
+  const OX = { name: 'Test Ox', type_line: 'Creature — Ox', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: '', power: '2', toughness: '5' };
+  const ROWS = [CONDEMN, OX];
+  const deck = customDeck({ id: 'd2078', name: 'Condemn', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Plains', count: 52 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(CONDEMN as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the attacking 2/5 goes to the bottom of its owner\'s library, and its controller gains 5', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd2078', 1: 'd2078' }, deckSpecs: { d2078: deck.deck }, hands: { 0: ['Test Condemn'] }, battlefield: { 1: ['Test Ox'] }, turn: 3, firstSeat: 1 }), 'declare-attackers');
+    const ox = find(s, 1, 'battlefield', 'Test Ox');
+    s = drain(apply(s, { type: 'auto:attack', by: 1, attackers: [{ attacker: ox, defender: 0 }] } as Action), 10);
+    if (s.priority !== 0) s = apply(s, { type: 'auto:pass', by: s.priority! });
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Condemn'), targets: [{ kind: 'card', id: ox }] } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 10);
+    const library = listAt(s, zoneKey(1, 'library'));
+    expect(library[library.length - 1]).toBe(ox);
+    expect(life(s, 1)).toBe(25);
+    expect(life(s, 0)).toBe(20);
+  });
+});
+
+describe('"You have no maximum hand size for the rest of the game" (D2079)', () => {
+  const WISDOM = { name: 'Test Wisdom', type_line: 'Sorcery', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: 'Draw two cards. You have no maximum hand size for the rest of the game.' };
+  const deck = customDeck({ id: 'd2079', name: 'Wisdom', entries: [{ name: 'Test Wisdom', count: 4 }, { name: 'Island', count: 56 }], data: [WISDOM] as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(WISDOM as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('seven before; after it resolves, no maximum, still so next turn; the opponent keeps seven', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd2079', 1: 'd2079' }, deckSpecs: { d2079: deck.deck }, hands: { 0: ['Test Wisdom'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    expect(maxHandSize(s, 0)).toBe(7);
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Wisdom') } as Action);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(maxHandSize(s, 0)).toBe(Number.POSITIVE_INFINITY);
+    expect(maxHandSize(s, 1)).toBe(7);
+    s = nextTurn(nextTurn(s));
+    expect(maxHandSize(s, 0)).toBe(Number.POSITIVE_INFINITY);
+  });
+});

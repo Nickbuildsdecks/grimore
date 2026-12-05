@@ -532,12 +532,14 @@ describe('compileCard, against the cards a person wrote by hand', () => {
         closed. The invariant is what matters and it has not moved: **all of a spell's resolution,
         or none of it.**
 
-        "Draw two cards, then put a card from your hand on top of your library." is the same shape
-        with a second clause this module genuinely cannot read. A compiler that drew the cards and
-        skipped the rest would be a strictly better Divination — a wrong card rather than an unread
-        one, and wrong in a way nothing at the table would flag.
+        "Draw two cards, then put a card from your hand on top of your library." was the next
+        example, and D2077 reads it whole (Survivor of the Unseen, the draw before the question).
+        "Draw two cards, then forage." is the same shape with a second clause this module genuinely
+        cannot read: forage is a choice between two costs (D2073's note). A compiler that drew the
+        cards and skipped the rest would be a strictly better Divination — a wrong card rather than
+        an unread one, and wrong in a way nothing at the table would flag.
       */
-      const text = 'Draw two cards, then put a card from your hand on top of your library.';
+      const text = 'Draw two cards, then forage.';
       const half = compileCard({
         name: 'Half Reader', type_line: 'Instant', mana_cost: '{U}', cmc: 1, colors: ['U'],
         oracle_text: text,
@@ -15445,9 +15447,9 @@ describe('the pronoun "it", and a referent anywhere in its clause (D533)', () =>
       name: 'Probe Card', type_line: 'Creature — Human', mana_cost: '{1}{R}', cmc: 2,
       colors: ['R'], layout: 'normal', power: '2', toughness: '2',
       // "Untap it" read here until D777 gave it a self-reading (the attacker, which is the card's
-      // meaning), and "tap it" until D1595 did the same. "Destroy it" has none on a trigger, and
-      // "destroy target creature" reads, so the borrow is still the only way this could compile.
-      oracle_text: 'Whenever Probe Card attacks, destroy it. Tap target creature.',
+      // meaning), "tap it" until D1595 did the same, and "destroy it" until D2076. "Goad it" has
+      // none, and "goad target creature" reads, so the borrow is still the only way this could compile.
+      oracle_text: 'Whenever Probe Card attacks, goad it. Tap target creature.',
     });
     expect(read.ok).toBe(true);
     if (read.ok) expect(read.unread.length).toBe(1);
