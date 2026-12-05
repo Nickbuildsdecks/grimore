@@ -91942,3 +91942,31 @@ Compared before and after on the 28 cards that print "prevent N of that damage":
 Djeru and Shield of the Realm gained, none lost.
 
 Coverage: 21,269 of 31,906 cards (+3 over D2165's 21,266), 46,034 of 59,887 lines (+3).
+
+## D2167 — "Whenever a land enters during your turn, …": a trigger only on your own turn
+
+A trigger whose event ends in "during your turn" is now read as the same event without the words,
+on the condition that it is the trigger controller's turn. The condition is asked as the event would
+trigger it and again as it resolves (as an intervening if is, CR 603.4); the turn cannot change in
+between, so the second asking only repeats the first. Only after the printed line has refused: the
+readers that take the words themselves (D1921's casts, D2121's life) answer first.
+
+Gained: Foe-liage ("Whenever a land enters during your turn"), Troi, Winging It ("Whenever an
+opponent draws a card during your turn"), Tolls of War ("Whenever you sacrifice a permanent during
+your turn", once each turn), Suki, Courageous Rescuer, Crawling Infestation, Oni-Cult Anvil,
+Overzealous Muscle (a crime), Brotherhood Scribe (energy), Starfleet Security ("When this creature
+dies during your turn") and Dionus, Elvish Archdruid (granted to Elves in quotes).
+
+**Tests.** 3 engine tests:
+- Both read whole.
+- A land you play on your turn puts a counter on the Plant; a land the opponent plays on their turn
+  does not.
+- An opponent drawing on your turn makes a Faerie; drawing on their own turn does not.
+
+**Faults injected by hand,** caught and restored: no turn check (2 tests), the opponent's turn
+instead (2 tests).
+
+Compared before and after on the 300 cards that print "during your turn": the ten above gained, none
+lost.
+
+Coverage: 21,279 of 31,906 cards (+10 over D2166's 21,269), 46,047 of 59,887 lines (+13).
