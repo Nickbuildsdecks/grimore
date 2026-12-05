@@ -2307,7 +2307,10 @@ function triggerMatches(
       // And "enters from a graveyard" / "from your graveyard" (D2040).
       if (want.kind === 'etb' && want.fromGraveyard !== undefined) {
         const left = (event as { enteredFromGraveyard?: SeatIndex }).enteredFromGraveyard;
-        if (left === undefined || (want.fromGraveyard === 'yours' && left !== sourceSeat)) return false;
+        const subject = (event as { subject?: string }).subject;
+        const castFromYard = want.fromGraveyard === 'yours-or-cast' && subject !== undefined
+          && state?.castPermanents?.[subject]?.from === 'graveyard' && state.instances[subject]?.zoneSeat === sourceSeat;
+        if (!castFromYard && (left === undefined || (want.fromGraveyard !== 'any' && left !== sourceSeat))) return false;
       }
       // And of a death (D1113): a colour, colorless, legendary, a token.
       if (want.kind === 'dies' && event.kind === 'dies') {
@@ -7257,6 +7260,11 @@ function askOrFinish(
         answers = [...answers, { seat: entry.seat, ids: [] }];
         continue;
       }
+    }
+    // And one asked only of a kicked spell (D2045): see `askOnlyIfKicked`.
+    if ('askOnlyIfKicked' in spec && spec.askOnlyIfKicked === true && object.kicked !== true) {
+      answers = [...answers, { seat: entry.seat, ids: [] }];
+      continue;
     }
     // And one asked only if the board says so (D590): explore's question about a nonland card.
     const askOnlyIf = 'askOnlyIf' in spec ? spec.askOnlyIf : undefined;

@@ -39748,6 +39748,17 @@ function clausesOf(line: string): readonly string[] {
     .replace(/(gain control of all [^.]+? until end of turn)\.\s+Untap (?:them|those (?:creatures|permanents|artifacts))\.\s+They gain haste until end of turn/gi, '$1, untap them\u0005')
     // Fabled Passage (D685): "that land" is the one the search found, so the untap goes with it.
     .replace(/(put it onto the battlefield tapped),\s+then shuffle\.\s+Then if you control (\w+) or more lands, untap that land/gi, '$1 and untap it if you control $2 or more lands, then shuffle')
+    /*
+      And the copy that carries its own end-step sacrifice (D2044): Kindle the Inner Flame's "create a
+      token that's a copy of target creature you control, except it has haste and "At the beginning of
+      the end step, sacrifice this token."", Minion Reflector's "… sacrifice this permanent.". Read as
+      Kiki-Jiki's "… except it has haste. Sacrifice it at the beginning of the next end step". A stated
+      deviation: the printed sacrifice is the token's own ability, so a token that lost its abilities
+      would stay and a copy of the token would carry it; here the sacrifice is a delayed trigger of the
+      effect that made it.
+    */
+    .replace(/(create (?:a|one) token that's a copy of [^.;"]+?), except (?:it|the token) has haste and "At the beginning of the end step, sacrifice this (?:token|permanent|creature)\.?"/gi,
+      '$1, except it has haste. Sacrifice it at the beginning of the next end step')
     // Kiki-Jiki and Sneak Attack (D696): what the first sentence put onto the battlefield is what the
     // rider sacrifices or exiles, so the two (and a haste sentence between them) are one clause.
     // And "return" (D1131): Haunted House, Postmortem Lunge, Kami of Industry; and "your next end
@@ -46193,9 +46204,20 @@ function graveyardSelfReturn(clause: string, name: string): ReadEffect | null {
   const matched = new RegExp(
     `^return (?:${selfRef(name)}|this card) from your graveyard to (your hand|the battlefield)( tapped)?( and attacking)?`
     // And a counter it comes back with (D1276): "… with a finality counter on it" (Grim Repriser).
-    + `(?: with an? (finality|\\+1/\\+1|-1/-1) counter on it)?$`, 'i',
+    + `(?: with an? (finality|\\+1/\\+1|-1/-1) counter on it)?`
+    // And later (D2046, Prized Amalgam): "… tapped at the beginning of the next end step".
+    + `( at the beginning of the next end step)?$`, 'i',
   ).exec(plain(clause).trim());
   if (matched === null) return null;
+  if (matched[5] !== undefined) {
+    if (matched[1]!.toLowerCase() !== 'the battlefield' || matched[2] === undefined || matched[3] !== undefined || matched[4] !== undefined) return null;
+    return {
+      effect: (c) => (c.state.instances[c.source]?.zone !== 'graveyard' ? c.state : scheduleDelayed(c.state, {
+        source: c.source, controller: c.controller, abilityIndex: -1, step: 'end', of: 'any',
+        subject: c.source, builtin: 'return-tapped', description: `return ${nameOfCard(c.state, c.source)} to the battlefield tapped`,
+      })),
+    };
+  }
   if (matched[1]!.toLowerCase() === 'your hand') {
     return matched[2] === undefined && matched[3] === undefined && matched[4] === undefined ? { effect: (c) => bounceToHand(c.state, c.source) } : null;
   }
@@ -48579,7 +48601,11 @@ function thresholdEffect(predicate: string, name: string): {
   readonly grantedTriggers?: readonly TriggerDef[];
   readonly grantedAbilities?: readonly AbilityDef[];
 } | null {
-  const quoted = /^(?:(.*?)\s+and\s+)?has\s+"([^"]+)"$/i.exec(predicate.trim());
+  /*
+    And one "has" for a keyword and a quoted ability (D2042, Honored Hierarch's "it has vigilance and
+    "{T}: Add one mana of any color.""): the same as "has vigilance and has "…"".
+  */
+  const quoted = /^(?:(.*?)\s+and\s+)?has\s+"([^"]+)"$/i.exec(predicate.trim().replace(/^has\s+([a-z ,]+?)\s+and\s+"/i, 'has $1 and has "'));
   if (quoted === null) {
     const effect = thresholdPredicate(predicate);
     return effect === null ? null : { effect };
@@ -49001,6 +49027,23 @@ function staticCondition(printed: string, name: string): NonNullable<PumpOptions
     return { kind: 'controller-cast', atLeast, ...(key === undefined ? {} : { key }) };
   }
   if (/^you haven't cast a spell this turn$/i.test(text)) return { kind: 'not', of: { kind: 'controller-cast', atLeast: 1 } };
+  // "The top card of your library is a creature card", "… is black" (D2043): kinds joined by "or".
+  const topCard = /^the top card of your library is (?:an? )?(.+?)(?: card)?$/i.exec(text);
+  if (topCard !== null) {
+    const types: string[] = []; const subtypes: string[] = []; let colour: Color | undefined;
+    for (const word of topCard[1]!.split(/,? or |, /)) {
+      const w = word.trim();
+      if (/^(?:artifact|creature|land|enchantment|planeswalker|instant|sorcery|battle)$/i.test(w)) types.push(w.toLowerCase());
+      else if (COLOUR_WORDS[w.toLowerCase()] !== undefined && colour === undefined) colour = COLOUR_WORDS[w.toLowerCase()];
+      else if (/^[A-Z][a-z]+$/.test(w) && isCreatureType(w)) subtypes.push(w);
+      else return null;
+    }
+    return {
+      kind: 'controller-top-card',
+      ...(types.length === 0 ? {} : { types }), ...(subtypes.length === 0 ? {} : { subtypes }),
+      ...(colour === undefined ? {} : { colour }),
+    };
+  }
   // "~ is renowned", "it's monstrous" (D2039): the designation, which this engine keeps as a marker counter (D549, D992).
   const designated = new RegExp(`^(?:${self} is|it's) (renowned|monstrous)$`, 'i').exec(text);
   if (designated !== null) {
@@ -52713,6 +52756,17 @@ function interveningIfFromLine(line: string, name: string): Partial<CardScript> 
     between the trigger and its resolution, so the condition is the death's own filter: the tribe
     as it last existed, which the death event carries (`ofSubtypes`, D479). Only on deaths.
   */
+  /*
+    Prized Amalgam's "if it entered from your graveyard or you cast it from your graveyard" (D2046):
+    a fact about the arrival, which cannot change between the trigger and its resolution, so the
+    entry's own filter (`fromGraveyard: 'yours-or-cast'`).
+  */
+  if (/^it entered from your graveyard or you cast it from your graveyard$/i.test(clause[2]!.trim())) {
+    const read = triggerFromLine(`${clause[1]}, ${clause[3]}`, name);
+    const only = read?.triggers?.length === 1 ? read.triggers[0]! : undefined;
+    if (read === null || only === undefined || only.on.kind !== 'etb' || only.on.fromGraveyard !== undefined) return null;
+    return { ...read, triggers: [{ ...only, on: { ...only.on, fromGraveyard: 'yours-or-cast' } }] };
+  }
   const wasOf = /^(?:it|that creature) was an? ([A-Z][a-z]+)$/.exec(clause[2]!.trim());
   if (wasOf !== null) {
     if (!isCreatureType(wasOf[1]!)) return null;
@@ -54629,6 +54683,24 @@ function kickerClausePairFor(
     if (extra.script !== null && extra.unread.length === 0 && extra.script.targets !== undefined) {
       const modal = kickedModal(extra.script, tail, 'also');
       if (modal !== null) return modal;
+    }
+    /*
+      A kicked half that is only a question (D2045): "If this spell was kicked, scry 2", the Exhales'
+      "If a Dragon was beheld, surveil 2". The base, then the question asked only of a kicked spell
+      (`askOnlyIfKicked`), which the engine answers by its keyword as it would a printed "then scry 2".
+    */
+    const extraQuestions = extra.script?.decisions;
+    if (extra.script !== null && extra.unread.length === 0 && keys.length === 1 && extraQuestions !== undefined
+      && base.script.decisions === undefined && base.script.beforeDecisions === undefined
+      && extraQuestions.every((d) => typeof d !== 'function' && 'from' in d && !('options' in d))) {
+      return {
+        fragment: {
+          ...base.script,
+          kicker,
+          decisions: extraQuestions.map((d) => ({ ...(d as CardsDecisionSpec), askOnlyIfKicked: true as const })),
+        },
+        claimed: [...lines],
+      };
     }
     if (extra.unread.length > 0 || keys.length !== 1 || extraEffect === undefined) {
       const both = together(`${baseText} ${sentence(added)}`);

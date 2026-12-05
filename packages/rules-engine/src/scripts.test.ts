@@ -119758,3 +119758,262 @@ describe('"With a counter on it" is a real counter, not a designation (D2041)', 
     expect(refusal(countered, cast(countered))).toBeFalsy();
   });
 });
+
+describe('"~ has vigilance and "<ability>"": one "has" for a keyword and a quoted ability (D2042)', () => {
+  /*
+    Honored Hierarch: "As long as Honored Hierarch is renowned, it has vigilance and "{T}: Add one mana
+    of any color."". The predicate reader took "has X and has "…"" and "gets … and has "…"", not one
+    "has" over both; it now reads that as the two.
+  */
+  const ROW = {
+    name: 'Test Hierarch', type_line: 'Creature — Human Druid', mana_cost: '{G}', cmc: 1,
+    colors: ['G'], power: '1', toughness: '1', layout: 'normal',
+    oracle_text: "Renown 1 (When this creature deals combat damage to a player, if it isn't renowned, put a +1/+1 counter on it and it becomes renowned.)\n"
+      + 'As long as Test Hierarch is renowned, it has vigilance and "{T}: You gain 2 life."',
+  };
+  const deck = customDeck({
+    id: 'd2042', name: 'Hierarch',
+    entries: [{ name: 'Test Hierarch', count: 4 }, { name: 'Forest', count: 56 }],
+    data: [ROW] as never[],
+  });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROW as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('not renowned: neither; renowned: vigilance and the ability', () => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd2042', 1: 'd2042' }, deckSpecs: { d2042: deck.deck },
+      battlefield: { 0: ['Test Hierarch'] }, turn: 5, firstSeat: 0,
+    }), 'precombat-main');
+    const druid = find(s, 0, 'battlefield', 'Test Hierarch');
+    expect([...characteristicsOf(s, s.instances[druid]!).keywords]).not.toContain('vigilance');
+    expect(grantedAbilitiesOn(s, s.instances[druid]!)).toHaveLength(0);
+    s = { ...s, instances: { ...s.instances, [druid]: { ...s.instances[druid]!, counters: { renowned: 1, '+1/+1': 1 } } } };
+    expect([...characteristicsOf(s, s.instances[druid]!).keywords]).toContain('vigilance');
+    expect(grantedAbilitiesOn(s, s.instances[druid]!)).toHaveLength(1);
+  });
+});
+
+describe('"As long as the top card of your library is a creature card": a condition on the top card (D2043)', () => {
+  /*
+    Mul Daya Channelers: "As long as the top card of your library is a creature card, Mul Daya
+    Channelers gets +3/+3. As long as the top card of your library is a land card, Mul Daya
+    Channelers has "{T}: Add two mana of any one color."". A condition of its own
+    (`controller-top-card`): the controller's top card is one of the types, one of the creature
+    types, or the colour, asked live as the top card changes.
+  */
+  const DATA = [{
+    name: 'Test Channelers', type_line: 'Creature — Elf Druid', mana_cost: '{1}{G}{G}', cmc: 3,
+    colors: ['G'], power: '2', toughness: '2', layout: 'normal',
+    oracle_text: 'As long as the top card of your library is a creature card, Test Channelers gets +3/+3.\n'
+      + 'As long as the top card of your library is black, Test Channelers has "{T}: You gain 2 life."',
+  }];
+  const deck = customDeck({
+    id: 'd2043', name: 'Top card',
+    entries: [{ name: 'Test Channelers', count: 4 }, { name: 'Grizzly Bears', count: 10 }, { name: 'Dark Ritual', count: 4 }, { name: 'Swamp', count: 21 }, { name: 'Forest', count: 21 }],
+    data: DATA as never[],
+  });
+  const withTop = (s: GameState, name: string): GameState => {
+    const key = zoneKey(0 as SeatIndex, 'library');
+    const library = s.zones[key] ?? [];
+    const id = library.find((card) => nameOf(s, card) === name)!;
+    return { ...s, zones: { ...s.zones, [key]: [id, ...library.filter((card) => card !== id)] } };
+  };
+
+  it('reads whole, and "an artifact or creature card", "a Goblin card" read', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(DATA[0] as never)).toMatchObject({ ok: true, unread: [] });
+    for (const kind of ['an artifact or creature card', 'a Goblin card']) {
+      const text = `As long as the top card of your library is ${kind}, Test Channelers gets +1/+1.`;
+      expect(compileCard({ ...DATA[0], oracle_text: text } as never), kind).toMatchObject({ ok: true, unread: [] });
+    }
+  });
+
+  it('a creature on top: 5/5; a black instant on top: 2/2 with the ability; a Swamp (colourless): neither', () => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd2043', 1: 'd2043' }, deckSpecs: { d2043: deck.deck },
+      battlefield: { 0: ['Test Channelers'] }, turn: 5, firstSeat: 0,
+    }), 'precombat-main');
+    const elf = find(s, 0, 'battlefield', 'Test Channelers');
+    const bears = withTop(s, 'Grizzly Bears');
+    expect([power(bears, elf), toughness(bears, elf)]).toEqual([5, 5]);
+    expect(grantedAbilitiesOn(bears, bears.instances[elf]!)).toHaveLength(0);
+    const ritual = withTop(s, 'Dark Ritual');
+    expect([power(ritual, elf), toughness(ritual, elf)]).toEqual([2, 2]);
+    expect(grantedAbilitiesOn(ritual, ritual.instances[elf]!)).toHaveLength(1);
+    const swamp = withTop(s, 'Swamp');
+    expect([power(swamp, elf), grantedAbilitiesOn(swamp, swamp.instances[elf]!).length]).toEqual([2, 0]);
+  });
+});
+
+describe('A token copy "except it has haste and "At the beginning of the end step, sacrifice this token."" (D2044)', () => {
+  /*
+    Minion Reflector, Kindle the Inner Flame: read as Kiki-Jiki's "… except it has haste. Sacrifice
+    it at the beginning of the next end step".
+  */
+  const card = (name: string, type: string, text: string, extra: object = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra });
+  const ROWS = [
+    card('Test Reflector', 'Enchantment', 'Whenever a nontoken creature you control enters, create a token that\'s a copy of that creature, except it has haste and "At the beginning of the end step, sacrifice this permanent."'),
+    card('Test Kindle', 'Sorcery', 'Create a token that\'s a copy of target creature you control, except it has haste and "At the beginning of the end step, sacrifice this token."'),
+    card('Test Hound', 'Creature — Dog', '', { power: '2', toughness: '2' }),
+  ];
+  const deck = customDeck({
+    id: 'd2044', name: 'Echoes',
+    entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Mountain', count: 50 }],
+    data: ROWS as never[],
+  });
+  const table = (hand: string[], battlefield: string[]) => advanceTo(arena({
+    decks: { 0: 'd2044', 1: 'd2044' }, deckSpecs: { d2044: deck.deck },
+    hands: { 0: hand }, battlefield: { 0: battlefield }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const hounds = (s: GameState) => ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Hound');
+  const toEnd = (s: GameState) => {
+    let next = advanceTo(apply(advanceTo(s, 'declare-attackers'), { type: 'auto:attack', by: 0, attackers: [] }), 'end');
+    while (next.stackOrder.length > 0) next = passBoth(next);
+    return next;
+  };
+
+  it('reads them', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Reflector: a hasty copy that is gone at the end step, the original staying', () => {
+    let s = table(['Test Hound'], ['Test Reflector']);
+    s = drain(passBoth(drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Hound') })))));
+    expect(hounds(s)).toHaveLength(2);
+    const token = hounds(s).find((id) => s.instances[id]!.isToken === true)!;
+    expect([...characteristicsOf(s, s.instances[token]!).keywords]).toContain('haste');
+    s = toEnd(s);
+    expect(hounds(s)).toHaveLength(1);
+    expect(s.instances[hounds(s)[0]!]!.isToken).not.toBe(true);
+  });
+
+  it('the sorcery: the same, on a creature already there', () => {
+    let s = table(['Test Kindle'], ['Test Hound']);
+    const hound = find(s, 0, 'battlefield', 'Test Hound');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Kindle'), targets: [{ kind: 'card', id: hound }] })));
+    expect(hounds(s)).toHaveLength(2);
+    s = toEnd(s);
+    expect(hounds(s)).toEqual([hound]);
+  });
+});
+
+describe('A kicked half that is only a question: "If this spell was kicked, scry 2", "If a Dragon was beheld, …" (D2045)', () => {
+  /*
+    Piercing Exhale's "… If a Dragon was beheld, surveil 2.", Hyperion's Atomic Vision's "If a Hero
+    was beheld, scry 2." A behold reads as a free kicker (D1827); the kicked half is a question with
+    no effect of its own, which the kicker reader refused. It is now the base, then the question
+    asked only of a kicked spell (`askOnlyIfKicked`).
+  */
+  const card = (name: string, type: string, text: string, extra: object = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra });
+  const ROWS = [
+    card('Test Kicked Bolt', 'Instant', 'Kicker {1}\nDestroy target creature. If this spell was kicked, scry 2.'),
+    card('Test Exhale', 'Instant', 'As an additional cost to cast this spell, you may behold a Dragon.\nDestroy target creature. If a Dragon was beheld, surveil 2.'),
+    card('Test Wyrm', 'Creature — Dragon', '', { power: '4', toughness: '4' }),
+    card('Test Pup', 'Creature — Dog', '', { power: '1', toughness: '1' }),
+  ];
+  const deck = customDeck({
+    id: 'd2045', name: 'Kicked questions',
+    entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Mountain', count: 50 }],
+    data: ROWS as never[],
+  });
+  const table = (hand: string[], mine: string[] = []) => advanceTo(arena({
+    decks: { 0: 'd2045', 1: 'd2045' }, deckSpecs: { d2045: deck.deck },
+    hands: { 0: hand }, battlefield: { 0: ['Mountain', 'Mountain', ...mine], 1: ['Test Pup'] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const castOn = (s: GameState, name: string, kicked: boolean) => drain(passBoth(apply(s, {
+    type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), targets: [{ kind: 'card', id: find(s, 1, 'battlefield', 'Test Pup') }],
+    ...(kicked ? { kicked: true } : {}),
+  } as Action)));
+  const pups = (s: GameState) => ids(s, 1, 'battlefield').filter((id) => nameOf(s, id) === 'Test Pup');
+
+  it('reads them', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('kicked: the creature is destroyed and scry 2 is asked; not kicked: destroyed, and nothing asked', () => {
+    let kicked = castOn(table(['Test Kicked Bolt']), 'Test Kicked Bolt', true);
+    expect(kicked.pendingDecision?.prompt).toMatch(/Scry 2/);
+    kicked = drain(apply(kicked, { type: 'auto:decide', by: 0, cards: [] }));
+    expect(pups(kicked)).toHaveLength(0);
+    const plain = castOn(table(['Test Kicked Bolt']), 'Test Kicked Bolt', false);
+    expect(pups(plain)).toHaveLength(0);
+    expect(plain.pendingDecision).toBeNull();
+  });
+
+  it('beheld with a Dragon on the battlefield: surveil 2 is asked; not beheld: nothing', () => {
+    let beheld = castOn(table(['Test Exhale'], ['Test Wyrm']), 'Test Exhale', true);
+    expect(beheld.pendingDecision?.prompt).toMatch(/Surveil 2/);
+    beheld = drain(apply(beheld, { type: 'auto:decide', by: 0, cards: [] }));
+    expect(pups(beheld)).toHaveLength(0);
+    const plain = castOn(table(['Test Exhale'], ['Test Wyrm']), 'Test Exhale', false);
+    expect(plain.pendingDecision).toBeNull();
+    expect(pups(plain)).toHaveLength(0);
+  });
+});
+
+describe('Prized Amalgam: "if it entered from your graveyard or you cast it from your graveyard" (D2046)', () => {
+  /*
+    The arrival's origin as the entry's filter (`fromGraveyard: 'yours-or-cast'`, on D2040's
+    `enteredFromGraveyard` and D607's `castPermanents`), and the return from the graveyard at the
+    beginning of the next end step (`graveyardSelfReturn`, a delayed `return-tapped`).
+  */
+  const card = (name: string, type: string, text: string, extra: object = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const ROWS = [
+    card('Test Amalgam', 'Creature — Zombie', 'Whenever a creature enters, if it entered from your graveyard or you cast it from your graveyard, return Test Amalgam from your graveyard to the battlefield tapped at the beginning of the next end step.', { power: '3', toughness: '3' }),
+    card('Test Ghoul', 'Creature — Zombie', 'You may cast Test Ghoul from your graveyard.', { power: '1', toughness: '1' }),
+    card('Test Raise', 'Sorcery', 'Return target creature card from your graveyard to the battlefield.'),
+  ];
+  const deck = customDeck({
+    id: 'd2046', name: 'Amalgam',
+    entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Swamp', count: 50 }],
+    data: ROWS as never[],
+  });
+  const table = (hand: string[], graveyard: string[]) => advanceTo(arena({
+    decks: { 0: 'd2046', 1: 'd2046' }, deckSpecs: { d2046: deck.deck },
+    hands: { 0: hand }, graveyard: { 0: graveyard }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const settle = (s: GameState) => drain(passBoth(s));
+  // On to this turn's end step, declaring no attack if one is owed, its delayed abilities resolved.
+  const toEnd = (s: GameState) => {
+    let next = s;
+    const turn = s.turn;
+    for (let i = 0; i < 40 && next.step !== 'end'; i++) {
+      next = next.priority === null
+        ? apply(next, { type: 'auto:attack', by: next.activeSeat, attackers: [] } as Action)
+        : apply(next, { type: 'auto:pass', by: next.priority });
+    }
+    expect([next.turn, next.step]).toEqual([turn, 'end']);
+    while (next.stackOrder.length > 0) next = passBoth(next);
+    return next;
+  };
+  const amalgam = (s: GameState) => ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Amalgam');
+
+  it('reads them', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a creature returned from my graveyard: the Amalgam comes back tapped at the end step, not before', () => {
+    let s = table(['Test Raise'], ['Test Amalgam', 'Test Ghoul']);
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Raise'), targets: [{ kind: 'card', id: find(s, 0, 'graveyard', 'Test Ghoul') }] }));
+    expect(amalgam(s)).toHaveLength(0);
+    s = toEnd(s);
+    expect(amalgam(s)).toHaveLength(1);
+    expect(s.instances[amalgam(s)[0]!]!.tapped).toBe(true);
+  });
+
+  it('a creature cast from my graveyard brings it back; one cast from my hand does not', () => {
+    let s = table([], ['Test Amalgam', 'Test Ghoul']);
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'graveyard', 'Test Ghoul'), yardBy: find(s, 0, 'graveyard', 'Test Ghoul') } as Action));
+    expect(ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Ghoul')).toHaveLength(1);
+    expect(amalgam(toEnd(s))).toHaveLength(1);
+    let t = table(['Test Ghoul'], ['Test Amalgam']);
+    t = settle(apply(t, { type: 'auto:cast', by: 0, card: find(t, 0, 'hand', 'Test Ghoul') }));
+    expect(amalgam(toEnd(t))).toHaveLength(0);
+  });
+});

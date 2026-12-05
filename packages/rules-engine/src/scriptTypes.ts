@@ -445,9 +445,11 @@ export type TriggerEvent =
        * "When ~ enters **from a graveyard**" (D2040: Treacherous Pit-Dweller, Triarch Praetorian),
        * "Whenever a creature enters **from your graveyard**" (Dredging Claw): `'any'` for any
        * graveyard, `'yours'` for the watcher's controller's. Asked of `enteredFromGraveyard`, the
-       * seat whose graveyard it left, which the engine sets as it raises the event.
+       * seat whose graveyard it left, which the engine sets as it raises the event. And
+       * `'yours-or-cast'` (D2046, Prized Amalgam's "if it entered from your graveyard or you cast it
+       * from your graveyard"): either that, or it was cast from its controller's graveyard.
        */
-      readonly fromGraveyard?: 'any' | 'yours';
+      readonly fromGraveyard?: 'any' | 'yours' | 'yours-or-cast';
       readonly enteredFromGraveyard?: SeatIndex;
       /**
        * The subject words of an entry (D1112): "a **white** creature you control enters", "a
@@ -2340,6 +2342,12 @@ export interface CardsDecisionSpec {
    * zone with nothing in it — so nothing downstream needed teaching.
    */
   readonly askOnlyIfChosen?: string;
+  /**
+   * Ask this question **only if the spell was kicked** (D2045): a kicked half that is a question,
+   * "If this spell was kicked, scry 2", and the Exhales' "If a Dragon was beheld, surveil 2" (a
+   * behold reads as a free kicker, D1827). Skipped as `askOnlyIfChosen` skips: an empty answer.
+   */
+  readonly askOnlyIfKicked?: true;
   /**
    * Ask this question **only if the one before it picked nothing** (D1074): "If you don't put the
    * card into your hand, you may put it into your graveyard" (Territory Culler, Sarinth Steelseeker).

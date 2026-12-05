@@ -2703,6 +2703,12 @@ export interface ContinuousEffect {
     | { readonly kind: 'opponent-life-at-most'; readonly atMost: number }
     /** "An opponent has no cards in hand" (D1730, Guul Draz Specter): any one opponent. */
     | { readonly kind: 'opponent-hand-empty' }
+    /**
+     * "As long as the top card of your library is a creature card" (D2043: Mul Daya Channelers,
+     * Vampire Nocturnus's "is black"): the controller's top card is one of the types, one of the
+     * subtypes, or the colour. Any of the listed kinds ("an artifact or creature card").
+     */
+    | { readonly kind: 'controller-top-card'; readonly types?: readonly string[]; readonly subtypes?: readonly string[]; readonly colour?: string }
     /** Lieutenant (D1753): "as long as you control your commander", on the battlefield under your control. */
     | { readonly kind: 'controller-controls-commander' }
     /** "An opponent is poisoned" (D1730, Viridian Betrayers): any opponent with a poison counter. */
@@ -3342,6 +3348,15 @@ function conditionMet(state: GameState, effect: ContinuousEffect): boolean {
   if (cond.kind === 'controller-controls-commander') {
     return Object.values(state.instances).some((inst) => inst.isCommander === true
       && inst.owner === effect.controller && inst.zone === 'battlefield' && inst.zoneSeat === effect.controller);
+  }
+  if (cond.kind === 'controller-top-card') {
+    const top = (state.zones[zoneKey(effect.controller, 'library')] ?? [])[0];
+    const def = top === undefined ? undefined : state.cardDefs[state.instances[top]?.defKey ?? ''];
+    if (def === undefined) return false;
+    const line = parseTypeLine(def.typeLine);
+    return (cond.types ?? []).some((type) => hasType(line, type))
+      || (cond.subtypes ?? []).some((sub) => hasSubtype(line, sub))
+      || (cond.colour !== undefined && (def.colors ?? []).includes(cond.colour));
   }
   if (cond.kind === 'opponent-hand-empty') {
     return state.seats.some((seat) => seat.index !== effect.controller && !seat.eliminated

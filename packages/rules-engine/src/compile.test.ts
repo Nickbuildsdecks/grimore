@@ -18158,6 +18158,8 @@ describe('a kicked spell with a second clause: also, or instead (D562)', () => {
     ['Target creature gets +2/+2 until end of turn. If this spell was kicked, that creature gets +5/+5 until end of turn instead.', 1],
     ['Draw two cards. If this spell was kicked, draw three cards instead.', 0],
     ['Creatures you control get +1/+1 until end of turn. If this spell was kicked, instead creatures you control get +2/+2 and gain first strike until end of turn.', 0],
+    // D2045: a kicked half that is only a question.
+    ['Destroy target tapped creature. If this spell was kicked, scry 2.', 1],
   ])('reads %s', (body, targets) => {
     const got = read(body);
     expect(got.unread.map((u) => u.line)).toEqual([]);
@@ -18177,8 +18179,8 @@ describe('a kicked spell with a second clause: also, or instead (D562)', () => {
   it.each([
     // Retired by D1789: "a kicked half with a target of its own, chosen only when kicked" (Jilt) is
     // D1095's "also" mode, read now that a half's `removesACreature` hint no longer refuses it.
-    ['a kicked half that asks a question',
-      'Destroy target tapped creature. If this spell was kicked, scry 2.'],
+    // Retired by D2045: "a kicked half that asks a question" (scry 2) reads, asked only of a kicked
+    // spell (`askOnlyIfKicked`); it is a row of the "reads" list above.
     ['a referent the base never named',
       'Draw two cards. If this spell was kicked, that creature gets +5/+5 until end of turn instead.'],
     // Retargeted by D1102: "a kicked half that refers back without replacing" reads now, with the base it names.
