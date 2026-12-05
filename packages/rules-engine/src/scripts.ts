@@ -16785,7 +16785,8 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
     spell's or the ability's X (Mind into Matter, Evershrike), and Aether Vial's "with mana value
     equal to the number of charge counters on Aether Vial", counted on the source as it asks.
   */
-  const fromHandMatch = /^(you may )?put (a|an|up to one|up to two|any number of) (.+?) cards?( with mana value (?:\d+(?: or (?:less|greater))?|X or less|equal to the number of \w+ counters on [^,]+?))? from your hand onto the battlefield( tapped)?( and attacking(?: that (?:player|opponent))?)?$/i.exec(text);
+  // And any "up to N" (D2058, Ugin, the Spirit Dragon's "put up to seven permanent cards").
+  const fromHandMatch = /^(you may )?put (a|an|up to (?:one|two|three|four|five|six|seven|eight|nine|ten)|any number of) (.+?) cards?( with mana value (?:\d+(?: or (?:less|greater))?|X or less|equal to the number of \w+ counters on [^,]+?))? from your hand onto the battlefield( tapped)?( and attacking(?: that (?:player|opponent))?)?$/i.exec(text);
   const handBound = fromHandMatch?.[4]?.trim();
   const fromHand = fromHandMatch === null ? null
     : [fromHandMatch[0], fromHandMatch[1], fromHandMatch[2], fromHandMatch[3], fromHandMatch[5], fromHandMatch[6]] as const;
@@ -16805,7 +16806,8 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
       }
       : libraryFilter(`a ${fromHand[3]!} card${handBound === undefined || countedBound !== null ? '' : ` ${handBound}`}`, name);
     if (filter !== null && (tribeList === null || handBound === undefined)) {
-      const max = quantity === 'up to two' ? 2 : quantity === 'any number of' ? ANY_NUMBER : 1;
+      const upTo = /^up to (\w+)$/.exec(quantity);
+      const max = quantity === 'any number of' ? ANY_NUMBER : upTo !== null ? countFrom(upTo[1]!) ?? 1 : 1;
       const optional = fromHand[1] !== undefined || quantity.startsWith('up to') || quantity === 'any number of';
       const attacking = fromHand[5] !== undefined;
       const tapped = fromHand[4] !== undefined || attacking;
@@ -21138,7 +21140,10 @@ export function attachmentScriptFor(
       */
       const madeAttached = new RegExp(
         `^When (?:${selfName}|this Equipment) ${ENTERS}, (?:you may pay ((?:\\{[^}]+\\})+)\\. If you do, )?`
-        + `(create .+? token), then attach (?:it|this Equipment|${selfName}) to it$`,
+        // D2061: the token's keywords ("… token with flying, then attach …", Barbed Spike,
+        // Headsplitter, Valkyrie's Sword), and "… token and attach this Equipment to it" (Auxiliary
+        // Boosters).
+        + `(create .+? token(?: with [^,]+?)?)(?:, then|,? and) attach (?:it|this Equipment|${selfName}) to it$`,
         'i',
       ).exec(flat);
       const printedToken = madeAttached === null ? null : tokenFrom(madeAttached[2]!);
@@ -21161,6 +21166,38 @@ export function attachmentScriptFor(
               decisions: [{ who: 'controller' as const, prompt: `Pay ${price} to create the token and attach this to it?`, options: [pay, 'No'], payIfChosen: { option: pay, cost: price! }, best: () => pay }],
             }),
             effect: make,
+          },
+        };
+      }
+      /*
+        "Flurry — Whenever you cast your second spell each turn, create a 1/1 white Monk creature
+        token with prowess. You may attach this Equipment to it." (D2061, Cori-Steel Cutter): the
+        same token and attach under any trigger the trigger reader reads, the attach asked first
+        when it is "you may". Only while the Equipment is still on the battlefield.
+      */
+      const madeOnEvent = new RegExp(
+        `^(?:[A-Z][\\w' -]+? — )?(Whenever .+?), (create .+? token(?: with [^,.]+?)?)(?:\\. (You may )attach|, then attach|,? and attach) (?:it|this Equipment|${selfName}) to it$`,
+        'i',
+      ).exec(flat);
+      const eventToken = madeOnEvent === null ? null : tokenFrom(madeOnEvent[2]!);
+      if (madeOnEvent !== null && eventToken !== null && WORD_NUMBERS[eventToken.printed.toLowerCase()] === 1) {
+        const base = triggerFromLine(`${madeOnEvent[1]!}, you gain 1 life.`, def.name);
+        const one = base?.triggers?.length === 1 && Object.keys(base).length === 1 ? base.triggers[0]! : null;
+        if (one === null || one.decisions !== undefined || one.targets !== undefined) continue;
+        const may = madeOnEvent[3] !== undefined;
+        return {
+          line,
+          trigger: {
+            ...one,
+            description: flat,
+            ...(may ? { decisions: [{ who: 'controller' as const, prompt: `Attach ${def.name} to the token?`, options: ['Attach', 'No'], best: () => 'Attach' }] } : {}),
+            effect: (c: EffectContext) => {
+              const { state, created } = addTokens(c.state, c.controller, eventToken.token, 1);
+              const body = created[0];
+              if (body === undefined || (may && chosenOption(c) !== 'Attach')
+                || state.instances[c.source]?.zone !== 'battlefield') return state;
+              return equipTo(state, c.source, body, c.controller, equipBonus);
+            },
           },
         };
       }
@@ -21239,6 +21276,38 @@ export function attachmentScriptFor(
               if (c.state.instances[c.source]?.zone !== 'battlefield' || c.subject === undefined
                 || c.state.instances[c.subject]?.zone !== 'battlefield') return c.state;
               return equipTo(c.state, c.source, c.subject, c.controller, equipBonus);
+            },
+          },
+        };
+      }
+      /*
+        "When ~ enters, return target creature card with mana value 3 or less from your graveyard to
+        the battlefield and attach ~ to it" (D2063): Pre-War Formalwear, Nim Deathmantle ("you may pay
+        {4}. If you do, return that card to the battlefield and attach ~ to it"), Deathrender ("you
+        may put a creature card from your hand onto the battlefield and attach ~ to it"). The line
+        without its attach is read as the trigger reader reads it, targets and questions included;
+        the Equipment is then attached to the one creature that resolution put onto the
+        battlefield, found as the creature there now that was not before. None, or more than one,
+        attaches nothing.
+      */
+      const putThenAttach = new RegExp(`^((?:When|Whenever) .+? (?:to|onto) the battlefield(?: under your control)?)(?:,? and|, then) attach (?:it|this Equipment|${selfName}) to it$`, 'i').exec(flat);
+      if (putThenAttach !== null) {
+        const base = triggerFromLine(`${putThenAttach[1]!}.`, def.name);
+        const one = base?.triggers?.length === 1 && Object.keys(base).length === 1 ? base.triggers[0]! : null;
+        if (one === null) continue;
+        return {
+          line,
+          trigger: {
+            ...one,
+            description: flat,
+            effect: (c: EffectContext) => {
+              const back = one.effect(c);
+              if (back.instances[c.source]?.zone !== 'battlefield') return back;
+              const arrived = Object.entries(back.instances).filter(([id, inst]) => inst.zone === 'battlefield'
+                && c.state.instances[id]?.zone !== 'battlefield'
+                && hasType(characteristicsOf(back, inst).typeLine, 'creature'));
+              if (arrived.length !== 1) return back;
+              return equipTo(back, c.source, arrived[0]![0], c.controller, equipBonus);
             },
           },
         };
@@ -23188,6 +23257,12 @@ const TRIGGER_SHAPES: readonly ({
   {
     prologue: (self) => new RegExp(`^When ${self} ${ENTERS}, (.+)$`, 'i'),
     on: [{ kind: 'etb', who: 'self' }],
+  },
+  // Dethrone's event in other words (D2056, Preacher of the Schism): the attack declared against the
+  // player with the most life or tied for it (`mostLife`, D911).
+  {
+    prologue: (self) => new RegExp(`^Whenever ${self} attacks the player with the most life or tied for most life, (.+)$`, 'i'),
+    on: [{ kind: 'attacks', mostLife: true }],
   },
   /*
     "When ~ enters from a graveyard" (D2040): Treacherous Pit-Dweller, Triarch Praetorian, Canoptek
@@ -27884,6 +27959,29 @@ function eventRelativeEffect(
         : dealDamage(c.state, { kind: 'card', id: c.subject }, amount, { controller: c.controller, source: c.source })),
     };
   }
+  /*
+    "Whenever a creature an opponent controls enters, attach Illusory Gains to that creature" (D2062):
+    Illusory Gains, Prison Term ("you may attach"), Shielded by Faith, Brilliant Wings ("you may pay
+    {1}. If you do, attach this Aura to that creature"). D1657's creature that entered, and this
+    Aura moved onto it with what it grants (`moveAura`), as D3015 moves one onto a target. Only an
+    Aura still on the battlefield, onto a creature that still is.
+  */
+  const auraOnto = new RegExp(`^attach (?:${self}|this aura) to (?:it|that creature)$`, 'i').test(text);
+  if (auraOnto && events.length > 0 && events.every((one) => one.kind === 'etb'
+    && ((one as { readonly who?: string }).who ?? 'self') !== 'self')) {
+    return {
+      effect: (c) => {
+        const host = c.subject;
+        const inst = c.state.instances[c.source];
+        if (host === undefined || host === c.source || inst === undefined || inst.zone !== 'battlefield') return c.state;
+        const hostInst = c.state.instances[host];
+        if (hostInst === undefined || hostInst.zone !== 'battlefield') return c.state;
+        if (!hasSubtype(parseTypeLine(c.state.cardDefs[inst.defKey]?.typeLine), 'aura')) return c.state;
+        if (!hasType(characteristicsOf(c.state, hostInst).typeLine, 'creature')) return c.state;
+        return moveAura(c.state, c.source, host);
+      },
+    };
+  }
   const theyAdd = /^that player adds ((?:\{[WUBRGC]\})+)$/i.exec(text);
   if (theyAdd !== null && events.length > 0 && events.every((one) => one.kind === 'step')) {
     const symbols = [...theyAdd[1]!.toUpperCase().matchAll(/\{([WUBRGC])\}/g)].map((m) => m[1]!);
@@ -31321,6 +31419,12 @@ const TARGET_QUANTIFIERS: Readonly<Record<string, {
   // D1806: "up to four / five target cards from their graveyard".
   'up to four': { optional: true, count: 4 },
   'up to five': { optional: true, count: 5 },
+  // D2060: Lord Windgrace's "-11: Destroy up to six target nonland permanents", and the rest to ten.
+  'up to six': { optional: true, count: 6 },
+  'up to seven': { optional: true, count: 7 },
+  'up to eight': { optional: true, count: 8 },
+  'up to nine': { optional: true, count: 9 },
+  'up to ten': { optional: true, count: 10 },
   'each of up to two': { optional: true, count: 2 },
   // "Each of two target creatures" (D962): exactly two, the same amount to each.
   'each of two': { count: 2 },
@@ -31454,7 +31558,7 @@ function parsedTargetPhrase(printed: string): Omit<TargetSpec, 'description'> | 
     capital is a subtype (CR 205.3) and lower case is a card type off an allow-list.
   */
   const whole = printed.trim();
-  const opened = /^(any number of|one or more|one, two, or three|one or two other|one or two|another|up to one other|up to one|up to two other|up to two|up to three other|up to three|each of up to two other|each of up to two|each of up to three other|each of up to three|each of two|each of three|two|three|each of up to X|each of X|up to X|X)?\s*target\s+(.+)$/i
+  const opened = /^(any number of|one or more|one, two, or three|one or two other|one or two|another|up to one other|up to one|up to two other|up to two|up to three other|up to three|up to four|up to five|up to six|up to seven|up to eight|up to nine|up to ten|each of up to two other|each of up to two|each of up to three other|each of up to three|each of two|each of three|two|three|each of up to X|each of X|up to X|X)?\s*target\s+(.+)$/i
     .exec(whole);
   if (opened === null) return null;
   const quantifier = TARGET_QUANTIFIERS[(opened[1] ?? '').trim().toLowerCase()];
@@ -41057,6 +41161,55 @@ const CHAOS_WARP_TAIL = ', and reveals the top card of their library, putting it
 const LAND_SUBTYPE_WORDS: readonly string[] = ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest'];
 
 /**
+ * Your own discard, counted by the sentence after it (D2059): Seasoned Pyromancer's "discard two cards,
+ * then draw two cards. For each nonland card discarded this way, create a 1/1 red Elemental creature
+ * token", Lord Windgrace's "+2: Discard a card, then draw a card. If a land card is discarded this
+ * way, draw an additional card", Psychic Miasma's kin. The cards are chosen from your hand, discarded,
+ * the draw made, and the rider run once for each discarded card of the kind ("for each"), or once if
+ * any was ("if a … card is discarded"). Only a rider that asks nothing and has no targets.
+ */
+function discardThisWay(clause: string, next: string | undefined, name: string, where: SubjectZone | null): ReadEffect | null {
+  if (next === undefined) return null;
+  const first = /^(?:you )?discard (a|one|two|three) cards?(?:,? (?:and|then) draw (a|one|two|three) cards?)?$/i.exec(clause.trim().replace(/\.$/, ''));
+  if (first === null) return null;
+  const nextText = next.trim().replace(/\.$/, '');
+  // Either word order: "For each nonland card discarded this way, create …" and, as it reaches here,
+  // "Create … for each nonland card discarded this way".
+  const trailing = /^(.+) for each (?:(nonland|land|creature|noncreature|artifact) )?card discarded this way$/i.exec(nextText);
+  const rider = trailing !== null ? ['for each', trailing[2], undefined, trailing[1]] as const
+    : /^(?:for each (?:(nonland|land|creature|noncreature|artifact) )?card discarded this way|if an? (nonland|land|creature|noncreature|artifact) card (?:is|was) discarded this way), (.+)$/i.exec(nextText);
+  if (rider === null) return null;
+  const each = rider[0]!.toLowerCase().startsWith('for each');
+  const kind = (rider[1] ?? rider[2])?.toLowerCase();
+  const tail = `${rider[3]!.charAt(0).toUpperCase()}${rider[3]!.slice(1)}`;
+  const inner = readEffectCore(rider[3]!, name, where) ?? composeEffects(clausesOf(`${tail}.`), name, where);
+  // The rider is the last thing done, so a draw in it may be the owed one (`effect`, not `immediate`).
+  if (inner === null || (inner.targets ?? []).length > 0 || (inner.decisions ?? []).length > 0
+    || inner.beforeDecisions !== undefined) return null;
+  const n = countFrom(first[1]!) ?? 1;
+  const drawn = first[2] === undefined ? 0 : countFrom(first[2]) ?? 1;
+  const isKind = (state: GameState, id: string): boolean => {
+    if (kind === undefined) return true;
+    const line = parseTypeLine(state.cardDefs[state.instances[id]?.defKey ?? '']?.typeLine);
+    const negated = kind.startsWith('non');
+    const type = negated ? kind.slice(3) : kind;
+    return hasType(line, type) !== negated;
+  };
+  return {
+    decisions: [{ who: 'controller', from: 'hand', prompt: `Discard ${n === 1 ? 'a card' : `${first[1]} cards`}`, min: n, max: n }],
+    effect: (c) => {
+      const discarded = (c.decisions[0]?.ids ?? []).filter((id) => c.state.instances[id]?.zone === 'hand');
+      let state = moveToGraveyard(c.state, discarded);
+      if (drawn > 0) state = draw(state, c.controller, drawn);
+      const matching = discarded.filter((id) => isKind(state, id)).length;
+      const times = each ? matching : matching > 0 ? 1 : 0;
+      for (let i = 0; i < times; i += 1) state = inner.effect({ ...c, state, decisions: [] });
+      return state;
+    },
+  };
+}
+
+/**
  * "Each other player discards a card. You draw a card for each card discarded this way." (D876, Syphon
  * Mind.) The discard round as `each player discards a card` asks it, each discarding player choosing
  * from their own hand, and then one draw for each card that was discarded, which a player with an
@@ -45052,6 +45205,14 @@ function composeEffectsAsPrinted(
       at++;
       continue;
     }
+    // Your own discard counted afterwards (D2059): see `discardThisWay`.
+    const counted = discardThisWay(clause, rest[at + 1], name, where);
+    if (counted !== null) { parts.push(counted); at++; continue; }
+    // And with the draw printed between them, "discard two cards, then draw two cards. For each …".
+    const drawBetween = /^(?:then )?draw (a|one|two|three) cards?$/i.exec((rest[at + 1] ?? '').trim().replace(/\.$/, ''));
+    const countedAfterDraw = drawBetween === null ? null
+      : discardThisWay(`${clause.trim().replace(/\.$/, '')}, then draw ${drawBetween[1]!} card${/^(a|one)$/i.test(drawBetween[1]!) ? '' : 's'}`, rest[at + 2], name, where);
+    if (countedAfterDraw !== null) { parts.push(countedAfterDraw); at += 2; continue; }
     // A discard round paid back in cards (D876): see `discardThenDraw`.
     const syphon = discardThenDraw(clause, rest[at + 1]);
     if (syphon !== null) { parts.push(syphon); at++; continue; }
@@ -49215,6 +49376,17 @@ function staticCondition(printed: string, name: string): NonNullable<PumpOptions
     if (least !== null && least > 0) return { kind: 'controller-gained-life', atLeast: least };
   }
   if (/^you have more cards in hand than each opponent$/i.test(text)) return { kind: 'controller-most-cards-in-hand' };
+  // D2057: "you control a creature named Darkstar", and "you don't control …" of any condition read above
+  // ("you don't control another Dinosaur").
+  const named = /^you control a creature named (.+)$/i.exec(text);
+  if (named !== null) return { kind: 'controller-controls-named', name: named[1]!.trim() };
+  const notControl = /^you don't control (.+)$/i.exec(text);
+  if (notControl !== null) {
+    const positive = staticCondition(`you control ${notControl[1]!}`, name);
+    if (positive !== null) return { kind: 'not', of: positive };
+  }
+  // D2056: "you have the most life or are tied for most life" (Preacher of the Schism).
+  if (/^you have the most life or are tied for most life$/i.test(text)) return { kind: 'controller-most-life' };
   if (new RegExp(`^${self} entered (?:the battlefield )?this turn$`, 'i').test(text)) return { kind: 'source-entered-this-turn' };
   const creatureCards = /^there are (\S+) or more creature cards in your graveyard$/i.exec(text);
   if (creatureCards !== null) {
@@ -52853,7 +53025,8 @@ function interveningIfFromLine(line: string, name: string): Partial<CardScript> 
   */
   const selfTrigger = new RegExp(`^Whenever (?:${selfRef(name)}|this creature) `, 'i');
   const text = plain(withoutAbilityWord(line)).trim().replace(/^(Whenever you attack) while /i, '$1, if ')
-    .replace(new RegExp(`^(Whenever (?:${selfRef(name)}|this creature) attacks) while (?!saddled\\b)`, 'i'), '$1, if ')
+    // D2064: and "attacks or blocks", "blocks", "becomes blocked" while … (Burning Sun Cavalry).
+    .replace(new RegExp(`^(Whenever (?:${selfRef(name)}|this creature) (?:attacks or blocks|attacks|blocks|becomes blocked)) while (?!saddled\\b)`, 'i'), '$1, if ')
     .replace(new RegExp(`^((?:When|Whenever) [^,]+?) while (this creature|${selfRef(name)}|it) has ([^,]+? counters? on it), `, 'i'),
       (whole, head: string, who: string, what: string) => (/^it$/i.test(who) && !selfTrigger.test(head)
         ? whole : `${head}, if ${/^it$/i.test(who) ? 'this creature' : who} has ${what}, `));

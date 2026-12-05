@@ -704,3 +704,12 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D2053 (this session): a mass effect "with mana value X or less", read with the resolving X (Pernicious Deed, Gaze of Granite); otherwise left to the X readers (a first build that refused lost 26 cards, caught by the compare). Files: rules-engine scripts.ts, scripts.test.ts.
 - D2054 (this session): "that's one or more colors" read as "colored" in target, mass and describer filters (Reach of Shadows, the Ugins). Files: rules-engine scripts.ts, scripts.test.ts.
 - D2055 (this session): "Each player / each opponent sacrifices all … they control"; All Is Dust and Ugin's Construct. Files: rules-engine scripts.ts, scripts.test.ts.
+- D2056 (this session): condition `controller-most-life` ("you have the most life or are tied for most life"), and "attacks the player with the most life or tied for most life" (Preacher of the Schism). Files: rules-engine characteristics.ts, scripts.ts, scripts.test.ts.
+- D2057 (this session): condition `controller-controls-named` ("you control a creature named X", and "you don't control …"). Files: rules-engine characteristics.ts, scripts.ts, scripts.test.ts.
+- D2058 (this session): "put up to one … ten … cards from your hand onto the battlefield". Files: rules-engine scripts.ts, scripts.test.ts.
+- D2059 (this session): "draw/discard …, then <effect> for each card discarded this way" (`discardThisWay`). Files: rules-engine scripts.ts, scripts.test.ts.
+- D2060 (this session): "up to four" to "up to ten" target in `parsedTargetPhrase` (Lord Windgrace's -11). Files: rules-engine scripts.ts, scripts.test.ts.
+- D2061 (this session): Equipment token-and-attach with keywords on the token, "and attach", and under any trigger (Cori-Steel Cutter). Files: rules-engine scripts.ts, scripts.test.ts.
+- D2062 (this session): an Aura moved onto the creature that entered (`eventRelativeEffect`); `moveAura` no longer re-points a control effect, so a moved Control Magic gives the old host back. Files: rules-engine effects.ts, scripts.ts, scripts.test.ts.
+- D2063 (this session): "… to the battlefield and attach ~ to it" (Pre-War Formalwear, Deathrender). Files: rules-engine scripts.ts, scripts.test.ts.
+- D2064 (this session): "Whenever ~ attacks or blocks / blocks / becomes blocked while …" as the intervening if. Files: rules-engine scripts.ts, scripts.test.ts.

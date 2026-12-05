@@ -4064,8 +4064,15 @@ export function moveAura(state: GameState, auraId: string, hostId: string): Game
   if (aura === undefined || host === undefined || host.zone !== 'battlefield') return state;
   const old = aura.attachedTo;
   if (old === hostId) return state;
+  /*
+    Not a control effect (D2062): "You control enchanted creature" holds the old host only while it
+    is enchanted by this Aura, so that effect stays where it is, lapses, and gives the old host back
+    to the controller it records (`controlRevertTo`); the new host is taken by its own effect, made
+    with its own controller to return to. Re-pointed, it kept the old host and recorded the wrong
+    controller for the new one.
+  */
   const effects = old === null ? state.effects : state.effects.map((e) => (
-    e.source === auraId && e.scope.kind === 'cards' && e.scope.ids.includes(old)
+    e.source === auraId && e.scope.kind === 'cards' && e.scope.ids.includes(old) && e.controlRevertTo === undefined
       ? { ...e, scope: { ...e.scope, ids: e.scope.ids.map((id) => (id === old ? hostId : id)) } }
       : e));
   return withInstance({ ...state, effects }, auraId, { attachedTo: hostId });

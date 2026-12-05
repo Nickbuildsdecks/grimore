@@ -2645,6 +2645,10 @@ export interface ContinuousEffect {
     | { readonly kind: 'controller-entered'; readonly what: 'land' | 'nonland' | 'creature' | 'artifact' | 'planeswalker' | 'enchantment'; readonly atLeast: number }
     | { readonly kind: 'controller-monarch' }
     | { readonly kind: 'controller-most-cards-in-hand' }
+    /** "You have the most life or are tied for most life" (D2056, Preacher of the Schism): no living player has more. */
+    | { readonly kind: 'controller-most-life' }
+    /** "You control a creature named Darkstar" (D2057, Rufus Shinra, Jiang Yanggu): by the live name. */
+    | { readonly kind: 'controller-controls-named'; readonly name: string }
     | { readonly kind: 'source-entered-this-turn' }
     /*
       The general "as long as" family (D604/D605), each answered without a live characteristic: a
@@ -3255,6 +3259,19 @@ function conditionMet(state: GameState, effect: ContinuousEffect): boolean {
   if (cond.kind === 'controller-gained-life') return (state.lifeGainedThisTurn?.[String(effect.controller)] ?? 0) >= (cond.atLeast ?? 1);
   if (cond.kind === 'controller-committed-crime') return (state.crimesThisTurn?.[String(effect.controller)] ?? 0) > 0;
   if (cond.kind === 'controller-monarch') return state.monarch === effect.controller;
+  if (cond.kind === 'controller-controls-named') {
+    const wanted = cond.name.toLowerCase();
+    return (state.zones[zoneKey(effect.controller, 'battlefield')] ?? []).some((id) => {
+      const inst = state.instances[id];
+      if (inst === undefined || isFaceDownPermanent(inst)) return false;
+      const live = characteristicsOf(state, inst);
+      return live.isCreature && live.name.toLowerCase() === wanted;
+    });
+  }
+  if (cond.kind === 'controller-most-life') {
+    const mine = state.seats[effect.controller]?.life ?? 0;
+    return state.seats.every((seat) => seat.eliminated || seat.life <= mine);
+  }
   if (cond.kind === 'controller-most-cards-in-hand') {
     const mine = (state.zones[zoneKey(effect.controller, 'hand')] ?? []).length;
     return state.seats.every((seat) => seat.index === effect.controller || seat.eliminated
