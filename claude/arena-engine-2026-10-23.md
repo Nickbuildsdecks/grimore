@@ -74031,3 +74031,67 @@ Compared before and after on the 279 cards that print "gets +N/+N for each": Cho
 of Flame, Get a Leg Up, Gold Rush and King Harald's Revenge gained, none lost.
 
 Coverage: 21,204 of 31,906 cards (+14 over D2146's 21,190), 45,958 of 59,887 lines (+19).
+
+## D2150 — Colour words in a library search: "colorless", "multicolored", and after "nonlegendary"
+
+Conduit of Ruin ("a colorless creature card with mana value 7 or greater"), Woodland Bellower ("a
+nonlegendary green creature card with mana value 3 or less"), Eye of Ugin, Sanctum of Ugin, Supply.
+D686 read one colour word at the front of a searched card's description. Now it also reads
+"colorless" (no colour) and "multicolored" (two or more), and a colour word after one supertype word
+("nonlegendary", "legendary", "snow", "basic"), which is read with the rest of the description. Asked
+of the card's printed colours, as D686's colour is.
+
+**Tests.** 4 engine tests (which library cards the search offers):
+- All three read whole.
+- Colorless, mana value 7 or greater: the 7-mana Golem only, not the small Golem or the green 7-mana
+  Wurm.
+- Nonlegendary green creature, mana value 3 or less: the Elf and the green-white Elf, not the
+  legendary Elf or the 5-mana Beast.
+- Multicolored: the green-white Elf only.
+
+**Pins retargeted.** D491's compile test listed both lines as refusals ("the vocabulary still missing").
+The batch's first run caught them. They are now pinned as read, with their prompts.
+
+**Faults injected by hand,** caught and restored: colorless not checked (1 test), multicolored not
+checked (1 test), "nonlegendary" dropped (1 test).
+
+Compared before and after on the 1,019 cards that print a library search: Conduit of Ruin, Eye of
+Ugin, Sanctum of Ugin, Supply and Woodland Bellower gained, none lost.
+
+## D2151 — "Search your library for up to two basic land cards and/or Gate cards"
+
+Circuitous Route, Explore the Underdark's search, Map the Frontier ("… and/or Desert cards"), Reach
+the Horizon ("… and/or Town cards with different names", D1542's distinct names), Navigation Orb.
+Two fixes in D455's search reader:
+- A counted search singularises every "cards" in its phrase, not only the first, so "basic land cards
+  and/or Gate cards" is two of "a basic land card and/or Gate card".
+- D1054's two card phrases joined by "or" also take "and/or". Each card found is one or the other.
+
+**Tests.** 2 engine tests:
+- It reads whole.
+- The search offers the basic Forests and the Gates, not another nonbasic land, up to two. A Gate
+  and a Forest chosen both enter tapped.
+
+**Faults injected by hand,** caught and restored: only the first "cards" singularised (2 tests),
+"and/or" not read (2 tests).
+
+Compared before and after (D2150 and D2151 together) on the 1,019 cards that print a library search:
+Circuitous Route, Map the Frontier, Navigation Orb and Reach the Horizon gained here, none lost.
+
+## D2152 — "… to the battlefield with a lifelink counter on it"
+
+Unbreakable Bond, Metamorphosis Fanatic. D894's return with a counter read "+1/+1", "-1/-1" and
+"finality". It now also reads the keyword counters (D1032, CR 122.1b): flying, first strike, double
+strike, deathtouch, hexproof, indestructible, lifelink, menace, reach, trample, vigilance, haste. The
+counter goes on the card the return put on the battlefield, and the keyword comes with it.
+
+**Tests.** 2 engine tests:
+- It reads whole.
+- The Bear comes back from the graveyard with a lifelink counter, and has lifelink.
+
+**Fault injected by hand,** caught and restored: the keyword counters not read (2 tests).
+
+Compared before and after on the 138 cards that print "to the battlefield … with a … counter on it":
+Metamorphosis Fanatic and Unbreakable Bond gained, none lost.
+
+Coverage: 21,217 of 31,906 cards (+13 over D2149's 21,204), 45,972 of 59,887 lines (+14).
