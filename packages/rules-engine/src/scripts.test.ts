@@ -124127,3 +124127,90 @@ describe('"Target creature gets +1/+1 for each creature you control and gains tr
     expect([ch.power, ch.toughness, ch.keywords.has('reach')]).toEqual([5, 2, true]);
   });
 });
+
+describe('colour words in a library search: "colorless", "multicolored", and after "nonlegendary" (D2150)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const RUIN = row('Test Ruin', 'Sorcery', 'Search your library for a colorless creature card with mana value 7 or greater, reveal it, put it into your hand, then shuffle.');
+  const BELLOW = row('Test Bellow', 'Sorcery', 'Search your library for a nonlegendary green creature card with mana value 3 or less, put it onto the battlefield, then shuffle.');
+  const GOLD = row('Test Gold', 'Sorcery', 'Search your library for a multicolored card, reveal it, put it into your hand, then shuffle.');
+  const GOLEM = row('Test Golem', 'Artifact Creature — Golem', '', { cmc: 7, mana_cost: '{7}', power: '7', toughness: '7' });
+  const SMALL = row('Test Small Golem', 'Artifact Creature — Golem', '', { cmc: 2, mana_cost: '{2}', power: '2', toughness: '2' });
+  const ELF = row('Test Elf', 'Creature — Elf', '', { colors: ['G'], cmc: 2, mana_cost: '{1}{G}', power: '2', toughness: '2' });
+  const LEGEND = row('Test Legend', 'Legendary Creature — Elf', '', { colors: ['G'], cmc: 2, mana_cost: '{1}{G}', power: '2', toughness: '2' });
+  const BIG = row('Test Big', 'Creature — Beast', '', { colors: ['G'], cmc: 5, mana_cost: '{4}{G}', power: '5', toughness: '5' });
+  const HYBRID = row('Test Hybrid', 'Creature — Elf', '', { colors: ['G', 'W'], cmc: 2, mana_cost: '{G}{W}', power: '2', toughness: '2' });
+  const WURM = row('Test Wurm', 'Creature — Wurm', '', { colors: ['G'], cmc: 7, mana_cost: '{6}{G}', power: '7', toughness: '7' });
+  const ROWS = [RUIN, BELLOW, GOLD, GOLEM, SMALL, ELF, LEGEND, BIG, HYBRID, WURM];
+  const deck = customDeck({ id: 'd2150', name: 'Search', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 40 }], data: ROWS as never[] });
+  /** The names a search offers. */
+  const offered = (spell: string): string[] => {
+    let s = advanceTo(arena({ decks: { 0: 'd2150', 1: 'd2150' }, deckSpecs: { d2150: deck.deck }, hands: { 0: [spell] }, battlefield: { 0: [], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    s = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell) } as Action));
+    return [...new Set((s.pendingDecision?.candidates ?? []).map((id) => nameOf(s, id)))].sort();
+  };
+
+  it('reads all three whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [RUIN, BELLOW, GOLD]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('colorless, mana value 7 or greater: the big Golem only, not the green Wurm', () => {
+    expect(offered('Test Ruin')).toEqual(['Test Golem']);
+  });
+
+  it('nonlegendary green creature with mana value 3 or less: the Elf and the green-white Elf, not the legend or the Beast', () => {
+    expect(offered('Test Bellow')).toEqual(['Test Elf', 'Test Hybrid']);
+  });
+
+  it('multicolored: the green-white Elf only', () => {
+    expect(offered('Test Gold')).toEqual(['Test Hybrid']);
+  });
+});
+
+describe('"up to two basic land cards and/or Gate cards" (D2151)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const ROUTE = row('Test Route', 'Sorcery', 'Search your library for up to two basic land cards and/or Gate cards, put them onto the battlefield tapped, then shuffle.');
+  const GATE = row('Test Gate', 'Land — Gate', '{T}: Add {C}.');
+  const WASTE = row('Test Waste', 'Land', '{T}: Add {C}.');
+  const ROWS = [ROUTE, GATE, WASTE];
+  const deck = customDeck({ id: 'd2151', name: 'Route', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 51 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROUTE as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('offers the basic Forests and the Gates, not the other nonbasic land; up to two', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd2151', 1: 'd2151' }, deckSpecs: { d2151: deck.deck }, hands: { 0: ['Test Route'] }, battlefield: { 0: [], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    s = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Route') } as Action));
+    const d = s.pendingDecision!;
+    expect([...new Set(d.candidates.map((id) => nameOf(s, id)))].sort()).toEqual(['Forest', 'Test Gate']);
+    expect(d.max).toBe(2);
+    const gate = d.candidates.find((id) => nameOf(s, id) === 'Test Gate')!;
+    const forest = d.candidates.find((id) => nameOf(s, id) === 'Forest')!;
+    const t = drain(apply(s, { type: 'auto:decide', by: 0, cards: [gate, forest] } as Action), 20);
+    expect([t.instances[gate]!.zone, t.instances[gate]!.tapped, t.instances[forest]!.zone]).toEqual(['battlefield', true, 'battlefield']);
+  });
+});
+
+describe('"Return target creature card from your graveyard to the battlefield with a lifelink counter on it" (D2152)', () => {
+  const BOND = { name: 'Test Bond', type_line: 'Sorcery', oracle_text: 'Return target creature card from your graveyard to the battlefield with a lifelink counter on it.', mana_cost: '{B}', cmc: 1, colors: ['B'], layout: 'normal' };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{B}', cmc: 1, colors: ['B'], layout: 'normal', power: '2', toughness: '2', oracle_text: '' };
+  const ROWS = [BOND, BEAR];
+  const deck = customDeck({ id: 'd2152', name: 'Bond', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 54 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(BOND as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Bear comes back with a lifelink counter, and so with lifelink', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd2152', 1: 'd2152' }, deckSpecs: { d2152: deck.deck }, hands: { 0: ['Test Bond', 'Test Bear'] }, battlefield: { 0: ['Swamp'], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const bear = find(s, 0, 'hand', 'Test Bear');
+    s = apply(s, { type: 'card:move', by: 0, card: bear, toZone: 'graveyard' } as Action);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bond'), targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    expect(s.instances[bear]!.zone).toBe('battlefield');
+    expect(s.instances[bear]!.counters['lifelink']).toBe(1);
+    expect(characteristicsOf(s, s.instances[bear]!).keywords.has('lifelink')).toBe(true);
+  });
+});

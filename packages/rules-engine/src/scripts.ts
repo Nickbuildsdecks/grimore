@@ -2267,7 +2267,9 @@ const ANY_NUMBER = 1000;
 function searchQuantity(
   phrase: string,
 ): { readonly max: number; readonly singular: string } | null {
-  const singularise = (rest: string): string => `a ${rest.trim().replace(/\bcards\b/i, 'card')}`;
+  // Every "cards" (D2151): "up to two basic land cards and/or Gate cards" is two of "a basic land card
+  // and/or Gate card".
+  const singularise = (rest: string): string => `a ${rest.trim().replace(/\bcards\b/gi, 'card')}`;
   const one = /^an? (.+)$/i.exec(phrase);
   if (one !== null) return { max: 1, singular: `a ${one[1]!.trim()}` };
   const counted = /^up to (\w+) (.+)$/i.exec(phrase);
@@ -2721,11 +2723,30 @@ function libraryFilter(
     Order). The printed colours of the card, as a card in a library has; the rest of the phrase is
     read as before.
   */
-  const coloured = /^(an?) (white|blue|black|red|green) (.+)$/i.exec(phrase.trim());
+  /*
+    And after a supertype word (D2150): "a nonlegendary green creature card with mana value 3 or less"
+    (Woodland Bellower). And "colorless" (Conduit of Ruin's "a colorless creature card with mana value
+    7 or greater") and "multicolored": no colour, or two or more, as printed.
+  */
+  const coloured = /^(an?) ((?:(?:non)?(?:legendary|snow|basic) )?)(white|blue|black|red|green|colorless|multicolored) (.+)$/i.exec(phrase.trim());
   if (coloured !== null) {
-    const colour = COLOUR_WORDS[coloured[2]!.toLowerCase()]!;
-    const rest = libraryFilter(`${/^[aeiou]/i.test(coloured[3]!) ? 'an' : 'a'} ${coloured[3]!}`, name);
-    return rest === null ? null : { ...rest, phrase: phrase.trim(), filter: withColour(rest.filter, colour) };
+    const word = coloured[3]!.toLowerCase();
+    const restPhrase = `${coloured[2]!}${coloured[4]!}`;
+    const rest = libraryFilter(`${/^[aeiou]/i.test(restPhrase) ? 'an' : 'a'} ${restPhrase}`, name);
+    if (rest === null) return null;
+    if (word === 'colorless' || word === 'multicolored') {
+      const inner = rest.filter;
+      return {
+        ...rest,
+        phrase: phrase.trim(),
+        filter: (state, id, seat) => {
+          const colours = state.cardDefs[state.instances[id]?.defKey ?? '']?.colors ?? [];
+          if (word === 'colorless' ? colours.length > 0 : colours.length < 2) return false;
+          return inner === null || inner === undefined || inner(state, id, seat);
+        },
+      };
+    }
+    return { ...rest, phrase: phrase.trim(), filter: withColour(rest.filter, COLOUR_WORDS[word]!) };
   }
   const whole = phrase.trim();
   /*
@@ -2797,7 +2818,8 @@ function libraryFilter(
     creature card" — one phrase whose type words take the "or" — is not split here.
   */
   // The second may carry a keyword (D1402): Mystical Teachings' "an instant card or a card with flash".
-  const eitherRead = /^(an? .+? card) or (?:(an?) )?((?:.+? )?card(?: with ([a-z]+(?: [a-z]+)?))?)$/i.exec(whole);
+  // And "and/or" (D2151): Circuitous Route's "basic land cards and/or Gate cards", each card one or the other.
+  const eitherRead = /^(an? .+? card) (?:or|and\/or) (?:(an?) )?((?:.+? )?card(?: with ([a-z]+(?: [a-z]+)?))?)$/i.exec(whole);
   // Only a keyword after the second: "… or a sorcery card with mana value 3 or less" reads as it did.
   const either = eitherRead !== null && (eitherRead[4] === undefined || isKeyword(eitherRead[4])) ? eitherRead : null;
   if (either !== null) {
@@ -37398,7 +37420,8 @@ function readEffectCore(
     Break, Evil Reawakened): "additional" says nothing more for a card arriving from a graveyard,
     which has none on it to add to; the number is how many go on.
   */
-  const withCounter = /^(return .+? to the battlefield(?: tapped)?(?: under your control)?) with (an?|two|three)(?: additional)? (\+1\/\+1|-1\/-1|finality) counters? on it$/i.exec(clause.trim().replace(/\.$/, ''));
+  // And a keyword counter (D2152, CR 122.1b): Unbreakable Bond's "with a lifelink counter on it".
+  const withCounter = new RegExp(`^(return .+? to the battlefield(?: tapped)?(?: under your control)?) with (an?|two|three)(?: additional)? (\\+1\\/\\+1|-1\\/-1|finality|${KEYWORD_COUNTER_WORDS}) counters? on it$`, 'i').exec(clause.trim().replace(/\.$/, ''));
   if (withCounter !== null && (/^an?$/i.test(withCounter[2]!) === !/counters on it$/i.test(clause.trim().replace(/\.$/, '')))) {
     const inner = readEffect(withCounter[1]!, name, where);
     if (inner !== null && (inner.targets ?? []).length === 1 && inner.decisions === undefined && inner.beforeDecisions === undefined) {

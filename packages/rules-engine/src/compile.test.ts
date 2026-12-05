@@ -10925,10 +10925,9 @@ describe('a mana-value clause, and the word permanent, in a search filter (D491)
       And the vocabulary still missing, each a real printing, each left unread rather than read
       loosely. These are the next increment in this family, not oversights.
     */
-    ['Search your library for a colorless creature card with mana value 7 or greater, put it into your hand, then shuffle',
-      'Conduit of Ruin: a colour word in a card filter'],
-    ['Search your library for a nonlegendary green creature card with mana value 3 or less, put it onto the battlefield, then shuffle',
-      'Woodland Bellower: both of the above at once'],
+    // Conduit of Ruin's "a colorless creature card with mana value 7 or greater" and Woodland Bellower's
+    // "a nonlegendary green creature card with mana value 3 or less" were rows here until D2150, which
+    // reads them (pinned below).
     ['Search your library for a permanent card with the same name as target nontoken creature, put it onto the battlefield, then shuffle',
       'Bifurcate: a filter that reads another object entirely'],
   ])('leaves "%s" unread: %s', (text) => {
@@ -10936,6 +10935,13 @@ describe('a mana-value clause, and the word permanent, in a search filter (D491)
     expect(read.ok).toBe(true);
     if (!read.ok) return;
     expect(read.unread).toHaveLength(1);
+  });
+
+  it('reads the colour words since D2150: "colorless", and a colour after "nonlegendary"', () => {
+    expect(found('Search your library for a colorless creature card with mana value 7 or greater, put it into your hand, then shuffle')?.prompt)
+      .toBe('Search your library for a colorless creature card with mana value 7 or greater');
+    expect(found('Search your library for a nonlegendary green creature card with mana value 3 or less, put it onto the battlefield, then shuffle')?.prompt)
+      .toBe('Search your library for a nonlegendary green creature card with mana value 3 or less');
   });
 
   it('did not widen the two searches that already read', () => {
