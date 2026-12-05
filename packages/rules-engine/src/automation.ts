@@ -2250,6 +2250,11 @@ function triggerMatches(
       // A hit on a planeswalker is already refused above (D961), so this asks only whose seat.
       if ((want.kind === 'combat-damage' || want.kind === 'deals-damage') && want.toYou === true
         && (event as { defender?: SeatIndex }).defender !== sourceSeat) return false;
+      // "… to one of your opponents" (D2113): the player hit is another seat than the watcher's.
+      if (want.kind === 'combat-damage' && want.toOpponent === true) {
+        const defender = (event as { defender?: SeatIndex }).defender;
+        if (defender === undefined || defender === sourceSeat) return false;
+      }
       // "Whenever a Human deals damage to you" (D1456): a creature, of one of these types.
       if (want.kind === 'deals-damage' && want.fromCreatureOf !== undefined) {
         if (!(e.subjectTypes ?? []).includes('creature')) return false;

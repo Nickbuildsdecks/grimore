@@ -1276,6 +1276,19 @@ export function tapCostPlan(
 }
 
 /**
+ * How many permanents a "Tap X untapped …" cost (D2106) could tap: the most X may be. The planner's
+ * own count, asked for every candidate it would accept.
+ */
+export function tapCostMost(
+  state: GameState, seat: SeatIndex, cost: NonNullable<AbilityCost['tapUntapped']>, source: string,
+  sourceTapsItself = false,
+): number {
+  let most = 0;
+  while (tapCostPlan(state, seat, { ...cost, count: most + 1 }, source, sourceTapsItself) !== null) most += 1;
+  return most;
+}
+
+/**
  * Convoke (CR 702.51) and improvise (CR 702.126): which permanents to tap for a cost, and what is
  * left of it to pay.
  *
@@ -1512,6 +1525,15 @@ export function graveyardCostPlan(
   if (cost.totalManaValue !== undefined) return evidencePlan(state, seat, cost.totalManaValue, source, (id) => useful.includes(id));
   const plan = [...spare, ...useful].slice(0, cost.count);
   return plan.length < cost.count ? null : plan;
+}
+
+/** How many cards an "Exile X cards from your graveyard" cost (D2108) could exile: the most X may be. */
+export function graveyardCostMost(
+  state: GameState, seat: SeatIndex, cost: NonNullable<AbilityCost['exileFromGraveyard']>, source: string,
+): number {
+  let most = 0;
+  while (graveyardCostPlan(state, seat, { ...cost, count: most + 1 }, source) !== null) most += 1;
+  return most;
 }
 
 export function graveyardFodder(
@@ -3293,7 +3315,8 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
         : escape ? escapeOf(state, id)?.cost ?? ''
           : foretold ? script?.foretell?.cost ?? ''
             // The flash premium (D1499) on the printed cost.
-            : `${def?.manaCost ?? ''}${flashPremium}`;
+            // And "costs {2} more" from exile (D2112).
+            : `${def?.manaCost ?? ''}${flashPremium}${impulse ? inst.playFromExile?.extraCost ?? '' : ''}`;
     const printed = parseManaCost(costShown);
     if (printed.unsupported !== undefined) {
       why(id, 'this cost is not one the engine can pay — move it by hand');
@@ -4328,7 +4351,9 @@ function activatablePlays(state: GameState, seat: SeatIndex, sources: ManaSource
             (restrictedMana ? manaSources(state, seat, { abilityOf: ch.typeLine, abilityColors: ch.colors }) : sources)
               .filter((source) => !(ability.cost.tap === true && source.key === id) && !(crew ?? []).includes(source.key) && !(tapped ?? []).includes(source.key))),
           // And no more than the counters an X of them removes (D1307): Talon of Pain.
-          ability.cost.removeXCounters === undefined ? Infinity : inst.counters[ability.cost.removeXCounters] ?? 0),
+          ability.cost.removeXCounters === undefined ? Infinity : inst.counters[ability.cost.removeXCounters] ?? 0,
+          // Nor the cards an X of them exiles from the graveyard (D2108): Necropolis Fiend.
+          ability.cost.exileFromGraveyard?.x === true ? graveyardCostMost(state, seat, ability.cost.exileFromGraveyard, id) : Infinity),
         } : ability.cost.removeXCounters !== undefined ? {
           xMax: inst.counters[ability.cost.removeXCounters] ?? 0,
           // A "−X" loyalty ability (D1973): the X suggested keeps the planeswalker, one loyalty left.
@@ -4336,7 +4361,11 @@ function activatablePlays(state: GameState, seat: SeatIndex, sources: ManaSource
             ? { xDefault: (inst.counters['loyalty'] ?? 0) - 1 } : {}),
         }
           // "Sacrifice X artifacts" (D1622): no more than there are to sacrifice.
-          : ability.cost.sacrificeX === true ? { xMax: fodder.length, sacrificeX: true as const } : {}),
+          : ability.cost.sacrificeX === true ? { xMax: fodder.length, sacrificeX: true as const }
+            // "Tap X untapped …" (D2106): no more than there are to tap.
+            : ability.cost.tapUntapped?.x === true ? { xMax: tapCostMost(state, seat, ability.cost.tapUntapped, id, ability.cost.tap === true) }
+              // "Exile X cards from your graveyard" (D2108): no more than there are.
+              : ability.cost.exileFromGraveyard?.x === true ? { xMax: graveyardCostMost(state, seat, ability.cost.exileFromGraveyard, id) } : {}),
         // "X can't be 0" (D1661).
         ...(ability.xAtLeastOne === true ? { xMin: 1 } : {}),
         // Which card defines it, when this permanent did not print it. See `LegalPlay.grantedBy`.

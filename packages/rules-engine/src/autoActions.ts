@@ -1115,7 +1115,9 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
     || flashGranted(state, action.by, characteristics);
   const flashPremium = script?.flashForCost !== undefined && !offered && !flashFree && !atSorcerySpeed(state, action.by)
     && chainCost === def?.manaCost ? script.flashForCost : '';
-  const costText = spreeExtra === '' && spliceExtra === '' && flashPremium === '' ? chainCost : `${chainCost ?? ''}${spreeExtra}${spliceExtra}${flashPremium}`;
+  // And "a spell cast this way costs {2} more" (D2112): see `playFromExile.extraCost`.
+  const exileExtra = inst.zone === 'exile' && inst.playFromExile?.by === action.by && !offered ? inst.playFromExile.extraCost ?? '' : '';
+  const costText = spreeExtra === '' && spliceExtra === '' && flashPremium === '' && exileExtra === '' ? chainCost : `${chainCost ?? ''}${spreeExtra}${spliceExtra}${flashPremium}${exileExtra}`;
   /*
     **X, checked against the cost being paid** (CR 601.2b, CR 107.3b, D481).
 
@@ -2826,7 +2828,9 @@ function activate(
 
   // And "tap an untapped creature you control" (D610), planned the same way crew is.
   if (ability.cost.tapUntapped !== undefined) {
-    const plan = tapCostPlan(state, action.by, ability.cost.tapUntapped, inst.id, ability.cost.tap === true);
+    // "Tap X untapped …" (D2106): X of them, the X announced with the ability.
+    const tapCost = ability.cost.tapUntapped.x === true ? { ...ability.cost.tapUntapped, count: action.x ?? 0 } : ability.cost.tapUntapped;
+    const plan = tapCostPlan(state, action.by, tapCost, inst.id, ability.cost.tap === true);
     if (plan === null) {
       const want = ability.cost.tapUntapped;
       const what = want.subtype !== undefined ? `${want.subtype}s`
@@ -2846,7 +2850,9 @@ function activate(
   // And the graveyard cards (D613), chosen before anything is spent so a refusal changes nothing.
   const exiledForCost = ability.cost.exileFromGraveyard === undefined
     ? []
-    : graveyardCostPlan(state, action.by, ability.cost.exileFromGraveyard, inst.id);
+    // "Exile X cards …" (D2108): X of them, the X announced with the ability.
+    : graveyardCostPlan(state, action.by, ability.cost.exileFromGraveyard.x === true
+      ? { ...ability.cost.exileFromGraveyard, count: action.x ?? 0 } : ability.cost.exileFromGraveyard, inst.id);
   if (exiledForCost === null) {
     const want = ability.cost.exileFromGraveyard!;
     if (want.totalManaValue !== undefined) {
@@ -2876,7 +2882,8 @@ function activate(
     with the rest. Absent on a cost with one, it is zero, as a spell's is.
   */
   // Or an X of counters removed (D1307), which is the ability's X as well.
-  const paysX = parseManaCost(manaText).x || ability.cost.removeXCounters !== undefined || ability.cost.sacrificeX === true;
+  const paysX = parseManaCost(manaText).x || ability.cost.removeXCounters !== undefined || ability.cost.sacrificeX === true
+    || ability.cost.tapUntapped?.x === true || ability.cost.exileFromGraveyard?.x === true;
   if (action.x !== undefined && !paysX) {
     throw new EngineError('RULE_NOT_APPLICABLE', 'that ability has no X in its cost');
   }

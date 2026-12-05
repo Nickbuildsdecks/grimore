@@ -1246,6 +1246,8 @@ export type TriggerEvent =
       readonly orPlaneswalker?: true;
       /** "Whenever a creature deals combat damage **to you**" (D1001): the hit landed on the watcher's own seat, as a player. */
       readonly toYou?: true;
+      /** "… to **one of your opponents**" (D2113, Edric): the hit landed on another seat, as a player. */
+      readonly toOpponent?: true;
       /** Set by the engine: how much damage landed (D903). */
       readonly amount?: number;
       /**
@@ -3542,6 +3544,11 @@ export interface AbilityCost {
      * with none, or when it is the source.
      */
     readonly top?: true;
+    /**
+     * "Exile X cards from your graveyard" (D2108, Necropolis Fiend, Taigam): the count is the
+     * ability's X, announced with it, and `count` is 0.
+     */
+    readonly x?: true;
   };
   readonly crew?: number;
   /**
@@ -3580,6 +3587,11 @@ export interface AbilityCost {
     readonly snow?: true;
     /** "an untapped legendary creature you control" (D1995): Leyline Dowser, Relic of Legends. */
     readonly legendary?: true;
+    /**
+     * "Tap X untapped Knights you control" (D2106): the count is the ability's X, announced with it
+     * (CR 601.2b), and `count` is 0. Aryel, Apothecary White.
+     */
+    readonly x?: true;
   };
 }
 

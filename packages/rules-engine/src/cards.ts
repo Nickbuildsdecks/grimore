@@ -473,6 +473,11 @@ export interface CardInstance {
      * the spell costs in mana while it is cast from exile under this permission.
      */
     readonly cost?: string;
+    /**
+     * "A spell cast this way costs {2} more to cast" (D2112, Elite Spellbinder): added to whatever
+     * the spell costs while it is cast from exile under this permission.
+     */
+    readonly extraCost?: string;
   };
   /**
    * The life was paid for a shock land as it was played (D587), so it enters untapped. Set by the

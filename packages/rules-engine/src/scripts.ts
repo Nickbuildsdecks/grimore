@@ -16477,6 +16477,8 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
   if (role !== null) return role;
   const bent = earthbendEffect(text, name);
   if (bent !== null) return bent;
+  const awoken = awakenTargetEffect(text);
+  if (awoken !== null) return awoken;
   const blown = airbendEffect(text);
   if (blown !== null) return blown;
   const token = tokenEffect(text, name);
@@ -18476,10 +18478,17 @@ function selfEffect(
     dies, return that card to its owner's hand". The card the event put in the graveyard, as "that
     card" is for `backFromTheGrave` above; only from a graveyard, where the words have one meaning.
   */
+  /*
+    And "to your hand" (D2104): Sigil of the New Dawn's "Whenever a creature is put into your
+    graveyard from the battlefield, you may pay {1}{W}. If you do, return that card to your hand",
+    Unquenchable Fury's "return it to your hand". Only from your own graveyard, where the card is
+    yours and "your hand" is its owner's.
+  */
   const picksItselfUp = new RegExp(
-    `^return (?:(${self})|it|(that card)) to its owner's hand$`, 'i',
+    `^return (?:(${self})|it|(that card)) to (its owner's|your) hand$`, 'i',
   ).exec(text);
-  if (picksItselfUp !== null && where !== null && (picksItselfUp[2] === undefined || where === 'graveyard')) {
+  if (picksItselfUp !== null && where !== null && (picksItselfUp[2] === undefined || where === 'graveyard')
+    && (picksItselfUp[3]!.toLowerCase() !== 'your' || where === 'graveyard')) {
     const named = picksItselfUp[1];
     return {
       effect: (c) => {
@@ -18667,6 +18676,35 @@ function selfEffect(
     Only from the battlefield, and the zone is checked again as it resolves: a creature that has
     left by then is not on the battlefield to fight, so neither creature deals damage (CR 701.12b).
   */
+  /*
+    The fight written out (D2107): Karplusan Yeti's, Tracker's and Vein Drinker's "~ deals damage equal
+    to its power to target creature. That creature deals damage equal to its power to ~", joined into
+    one clause before reading (marked \u001c). Not a fight (CR 701.12): two damage events in the
+    printed order, the second creature's power read after the first is dealt, so wither or infect
+    from the first shrinks the second. A source that has left still deals its damage (CR 608.2h, its
+    last known power); a target that has left is not there to be dealt damage or to deal it.
+  */
+  const writtenFight = new RegExp(`^(${self}) deals damage equal to its power to (target creature)\u001c(?:${self})$`, 'i').exec(text);
+  if (writtenFight !== null && where === 'battlefield') {
+    const spec = targetSpecFrom(writtenFight[2]!, false);
+    if (spec !== null) {
+      return {
+        targets: [spec],
+        effect: (c) => {
+          const other = firstCardTarget(c);
+          const mine = c.state.instances[c.source];
+          if (other === null || mine === undefined || c.state.instances[other]?.zone !== 'battlefield') return c.state;
+          const minePower = characteristicsOf(c.state, mine).power;
+          let next = minePower > 0 ? dealDamage(c.state, { kind: 'card', id: other }, minePower, { controller: c.controller, source: c.source }) : c.state;
+          const theirs = next.instances[other];
+          if (theirs === undefined || theirs.zone !== 'battlefield' || next.instances[c.source]?.zone !== 'battlefield') return next;
+          const theirsPower = characteristicsOf(next, theirs).power;
+          if (theirsPower > 0) next = dealDamage(next, { kind: 'card', id: c.source }, theirsPower, { controller: theirs.zoneSeat, source: other });
+          return next;
+        },
+      };
+    }
+  }
   const fightsItself = new RegExp(`^(?:(${self})|it) fights (${TARGET_QUANTIFIER_PREFIX}target .+?)$`, 'i').exec(text);
   if (fightsItself !== null && where === 'battlefield') {
     const named = fightsItself[1];
@@ -24322,6 +24360,15 @@ const TRIGGER_SHAPES: readonly ({
     prologue: () => /^Whenever a token you control enters, (.+)$/i,
     on: [{ kind: 'etb', who: 'any', of: 'you', what: 'permanent', token: true }],
   },
+  /*
+    "Whenever a creature deals combat damage to one of your opponents" (D2113): Edric, Spymaster of
+    Trest; Gix, Yawgmoth Praetor; Gonti, Night Minister. Anybody's creature, the hit on another seat
+    than the watcher's. "Its controller" in the effect is the creature's (the event's actor).
+  */
+  {
+    prologue: () => /^Whenever a creature deals combat damage to one of your opponents, (.+)$/i,
+    on: [{ kind: 'combat-damage', who: 'any', of: 'any', toOpponent: true }],
+  },
   // "Whenever a creature deals combat damage to you" (D1001): anybody's creature, the hit on your seat.
   {
     prologue: () => /^Whenever a creature deals combat damage to you, (.+)$/i,
@@ -27479,6 +27526,34 @@ function earthbendEffect(text: string, name: string): ReadEffect | null {
 }
 
 /**
+ * Awaken's animation on a land a trigger points at (D2103): Cyclone Sire's, Wall of Resurgence's and
+ * Noyan Dar's "you may put three +1/+1 counters on target land you control. If you do, that land
+ * becomes a 0/0 Elemental creature with haste that's still a land." The two sentences are joined
+ * into one clause before reading (marked \u001b), and the "may" is the usual reader's. The counters and
+ * the animation are awaken's (D932): for good, with the land as the effect's source, so the
+ * effect ends when the land leaves.
+ */
+function awakenTargetEffect(text: string): ReadEffect | null {
+  const m = /^put (\w+) \+1\/\+1 counters? on target land you control\u001b$/i.exec(text.trim().replace(/\.$/, ''));
+  if (m === null) return null;
+  const n = countFrom(m[1]!);
+  const spec = targetSpecFrom('target land you control', true);
+  if (n === null || n < 1 || spec === null) return null;
+  return {
+    targets: [spec],
+    effect: (c) => {
+      const land = firstCardTarget(c);
+      if (land === null || c.state.instances[land]?.zone !== 'battlefield') return c.state;
+      const counted = addCounters(c.state, land, '+1/+1', n);
+      return pump(counted, [land], land, c.controller, {
+        addTypes: ['Creature'], addSubtypes: ['Elemental'], setPower: 0, setToughness: 0,
+        keywords: ['haste'], duration: 'permanent',
+      });
+    },
+  };
+}
+
+/**
  * Airbend (D1422), the reminder text every card prints: "Exile it. While it's exiled, its owner may
  * cast it for {2} rather than its mana cost." Each permanent targeted is exiled, and its owner gets
  * D583's permission with no deadline, cast only, at {2}. A token exiled has ceased to exist. A
@@ -28738,6 +28813,22 @@ function eventRelativeEffect(
   }
 
   /*
+    "That creature's controller" on anybody's creature's combat damage (D2113): Edric's "… its
+    controller may draw a card". The event is raised with the creature's seat as its actor, so this
+    is D654's reading of a death on the hit. Only "that creature's controller": "that player" on a
+    hit is the player hit (`hit-player`), and is read as such elsewhere.
+  */
+  if (events.length > 0 && events.every((one) => one.kind === 'combat-damage' && one.who === 'any')) {
+    const owned = referentEffect(
+      text, "that creature's controller", 'player',
+      (c) => ({ kind: 'player', seat: c.actor ?? c.controller }),
+      (swapped) => readEffect(swapped, name, null),
+      'acting-player',
+    );
+    if (owned !== null) return owned;
+  }
+
+  /*
     ── "That creature": the other creature in the combat (D480) ────────────────────────────
 
     The same question D475 asked about "that player", with the same answer — read it only where the
@@ -29139,6 +29230,39 @@ function optionalEffect(
     if ((inner.decisions ?? []).length > 0 || (inner.targets ?? []).length > 0) return null;
     return mayUnlessThatPlayerPays(taxed[2]!, taxed[1]!, inner.effect);
   }
+  /*
+    **"You may pay {M}. If you don't, Y"** (D2102): Chaos Spewer's "you may pay {2}. If you don't,
+    blight 2", Knight of the Mists' "you may pay {U}. If you don't, destroy target Knight and it
+    can't be regenerated". The same priced question as "If you do" below, with Y run on the
+    decline. The price is offered first here, because declining is the punishment: a bot that can
+    pay does, and one that cannot is only offered the decline. Y's own questions are asked only on
+    the decline; its targets are chosen as the trigger goes on the stack, as any trigger's are.
+  */
+  const unpaid = /^you may pay ((?:\{[^}]+\})+)\.\s*If you don't, (.+)$/i.exec(clause);
+  if (unpaid !== null) {
+    const cost = unpaid[1]!;
+    const parsed = parseManaCost(cost);
+    if (parsed.unsupported !== undefined || parsed.x) return null;
+    const yText = unpaid[2]!.trim().replace(/\.$/, '');
+    const y = reader(yText);
+    if (y === null || y.beforeDecisions !== undefined) return null;
+    const word = `Pay ${cost}`;
+    const ownQuestions = (y.decisions ?? []).map((spec): DecisionSpecOf => (typeof spec === 'function'
+      ? (state: GameState, source: string, at?: EffectContext) => ({ ...spec(state, source, at), askOnlyIfChosen: 'Decline' }) as DecisionSpec
+      : { ...spec, askOnlyIfChosen: 'Decline' } as DecisionSpec));
+    if (!(y.decisions ?? []).every((spec) => typeof spec === 'function' || spec.from !== undefined
+      || spec.options !== undefined || spec.range !== undefined)) return null;
+    return {
+      ...(y.targets === undefined ? {} : { targets: y.targets }),
+      decisions: [{
+        who: 'controller',
+        prompt: `${word}? If you don't: ${yText.charAt(0).toUpperCase()}${yText.slice(1)}`,
+        options: [word, 'Decline'],
+        payIfChosen: { option: word, cost },
+      }, ...ownQuestions],
+      effect: (c) => (chosenOption(c) === word ? c.state : y.effect({ ...c, decisions: c.decisions.slice(1) })),
+    };
+  }
   const energyPriced = /^you may pay ((?:\{E\})+)\.\s*If you do, (.+)$/i.exec(clause);
   /*
     The mana price is tried **after** the energy one, and that order is load-bearing rather than
@@ -29445,7 +29569,9 @@ function optionalEffect(
   }
   // "That many" is marked for the reader (D903); the player is asked in the printed words (D1271).
   const sentence = (text: string): string =>
-    `${text.charAt(0).toUpperCase()}${text.slice(1).replace(/\.$/, '').replace(/\u000e/g, 'that')}`;
+    `${text.charAt(0).toUpperCase()}${text.slice(1).replace(/\.$/, '').replace(/\u000e/g, 'that')
+      // Awaken's joined sentences (D2103), in their own words.
+      .replace(/\u001b/g, ". If you do, that land becomes a 0/0 Elemental creature with haste that's still a land")}`;
   const pricedCost = priced === null ? null : priced[1]!;
   if (pricedCost !== null) {
     const parsed = parseManaCost(pricedCost);
@@ -30348,8 +30474,11 @@ function triggerFromLineAsPrinted(line: string, name: string): Partial<CardScrip
         } as TriggerDef)),
       };
     }
-    const reader = (text: string): ReadEffect | null =>
+    const branchReader = (text: string): ReadEffect | null =>
       eventRelativeEffect(text, name, on) ?? composeEffects(clausesOf(text), name, where);
+    // A coin flip whose branch names the event's object (D2111): see `coinFlipGroup`.
+    const reader = (text: string): ReadEffect | null =>
+      branchReader(text) ?? coinFlipGroup(clausesOf(text), name, where, branchReader);
     /*
       **The whole clause is tried first.** See `optionalEffect`, whose docblock carries the
       measurement: no clause in today's vocabulary reads a "you may" phrase whole, so this order
@@ -35459,24 +35588,43 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     the types this table can see, as every "choose a creature type" here does (D641,
     `creatureTypeOptions`).
   */
-  const retyped = new RegExp(`^(${selfRef(name)}|it|enchanted creature|(?:another |up to one )?target [^,]+?) becomes the creature type of your choice until end of turn$`, 'i').exec(text);
+  /*
+    And (D2109) the Mistform Ultimus kin that say it in two sentences, "Choose a creature type other
+    than Wall. Target creature becomes that type until end of turn" (Imagecrafter, Mistform Sliver's
+    kin, Unnatural Selection), joined into this one before reading; "each creature (you control)"
+    (Standardize, Unnatural Selection's mass form), every creature there as the effect resolves; "other
+    than Wall", left out of the question; and "in addition to its other types" (Amoeboid Changeling's
+    kin, the Sliver grant), the type added rather than set.
+  */
+  const retyped = new RegExp(`^(${selfRef(name)}|it|enchanted creature|each (?:other )?creature(?: you control)?|(?:another |up to one )?target [^,]+?) becomes the creature type of your choice( other than Wall)?( in addition to its other types)? until end of turn$`, 'i').exec(text);
   if (retyped !== null) {
     const who = retyped[1]!;
     const targeted = /\btarget\b/i.test(who);
+    const each = /^each /i.test(who);
     const aimed = targeted ? targetSpecFrom(who, false) : null;
     const spec = aimed !== null && aimed.kind === 'creature' ? aimed : null;
+    const noWall = retyped[2] !== undefined;
+    const adds = retyped[3] !== undefined;
     if (!targeted || spec !== null) {
       return {
         ...(spec === null ? {} : { targets: [spec] }),
-        decisions: [{ who: 'controller' as const, prompt: 'Choose a creature type', options: CHOOSABLE_TYPES, optionsFor: creatureTypeOptions }],
+        decisions: [{
+          who: 'controller' as const, prompt: `Choose a creature type${noWall ? ' other than Wall' : ''}`,
+          options: noWall ? CHOOSABLE_TYPES.filter((t) => t !== 'Wall') : CHOOSABLE_TYPES,
+          optionsFor: noWall ? (state: GameState, chooser: SeatIndex) => creatureTypeOptions(state, chooser).filter((t) => t !== 'Wall') : creatureTypeOptions,
+        }],
         effect: (c) => {
           const type = chosenOption(c);
-          const id = spec !== null ? firstCardTarget(c)
-            : /^it$/i.test(who) ? itMeans(undefined, c)
-              : /^enchanted creature$/i.test(who) ? hostOf(c) ?? null
-                : c.source;
-          if (type === null || id === null || c.state.instances[id]?.zone !== 'battlefield') return c.state;
-          return pump(c.state, [id], c.source, c.controller, { setCreatureTypes: [type] });
+          if (type === null || (noWall && type === 'Wall')) return c.state;
+          const ids = each
+            ? Object.values(c.state.instances).filter((i) => i.zone === 'battlefield' && characteristicsOf(c.state, i).isCreature
+              && (!/you control/i.test(who) || i.zoneSeat === c.controller) && (!/\bother\b/i.test(who) || i.id !== c.source)).map((i) => i.id)
+            : [spec !== null ? firstCardTarget(c)
+              : /^it$/i.test(who) ? itMeans(undefined, c)
+                : /^enchanted creature$/i.test(who) ? hostOf(c) ?? null
+                  : c.source].filter((id): id is string => id !== null && c.state.instances[id]?.zone === 'battlefield');
+          if (ids.length === 0) return c.state;
+          return pump(c.state, ids, c.source, c.controller, adds ? { addSubtypes: [type] } : { setCreatureTypes: [type] });
         },
       };
     }
@@ -35489,20 +35637,28 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     the turn ends. Navigator's Compass's "in addition to its other types" is a different effect and
     stays unread.
   */
-  const reLanded = /^((?:up to one )?target land(?: you control)?) becomes (the basic land type of your choice|an? (?:Plains|Island|Swamp|Mountain|Forest)) until end of turn$/i.exec(text);
+  /*
+    And (D2110) "each land you control", Elsewhere Flask's and Celestial Dawn's kin "Choose a basic land
+    type. Each land you control becomes that type until end of turn", joined into this one before
+    reading: every land its controller controls as the effect resolves.
+  */
+  const reLanded = /^((?:up to one )?target land(?: you control)?|each land you control) becomes (the basic land type of your choice|an? (?:Plains|Island|Swamp|Mountain|Forest)) until end of turn$/i.exec(text);
   if (reLanded !== null) {
-    const spec = targetSpecFrom(reLanded[1]!, false);
+    const every = /^each /i.test(reLanded[1]!);
+    const spec = every ? null : targetSpecFrom(reLanded[1]!, false);
     const named = /^an? (Plains|Island|Swamp|Mountain|Forest)$/i.exec(reLanded[2]!)?.[1];
-    if (spec !== null) {
+    if (spec !== null || every) {
       const BASICS = ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest'];
       return {
-        targets: [spec],
+        ...(spec === null ? {} : { targets: [spec] }),
         ...(named === undefined ? { decisions: [{ who: 'controller' as const, prompt: 'Choose a basic land type', options: BASICS }] } : {}),
         effect: (c) => {
           const type = named === undefined ? chosenOption(c) : named.charAt(0).toUpperCase() + named.slice(1).toLowerCase();
-          const id = firstCardTarget(c);
-          if (type === null || id === null || c.state.instances[id]?.zone !== 'battlefield') return c.state;
-          return pump(c.state, [id], c.source, c.controller, { setLandTypes: [type] });
+          const ids = every
+            ? listAt(c.state, zoneKey(c.controller, 'battlefield')).filter((id) => hasType(characteristicsOf(c.state, c.state.instances[id]!).typeLine, 'land'))
+            : [firstCardTarget(c)].filter((id): id is string => id !== null && c.state.instances[id]?.zone === 'battlefield');
+          if (type === null || ids.length === 0) return c.state;
+          return pump(c.state, ids, c.source, c.controller, { setLandTypes: [type] });
         },
       };
     }
@@ -36577,6 +36733,8 @@ function readEffect(
       };
     }
   }
+  const moved = moveCountersEffect(clause, name);
+  if (moved !== null) return moved;
   const ownMeasure = new RegExp(`^((?:${selfRef(name)}) gets .+?),\\s*where X is its (power|toughness)\\.?$`, 'i').exec(clause.trim());
   if (ownMeasure !== null && name !== '') {
     const named = readEffectCore(`${ownMeasure[1]!}, where X is ${name}'s ${ownMeasure[2]!.toLowerCase()}`, name, where);
@@ -40222,6 +40380,15 @@ function clausesOf(line: string): readonly string[] {
       apart, "it" fell back to the source and Additive Evolution put the counters on itself.
     */
     .replace(/(create (?:a|an) [^.]*?tokens?)\.\s+Put (x|a|an|one|two|three|four|five|six|seven|eight|nine|ten|\d+) \+1\/\+1 counters? on (?:it|them)((?:, where X is [^.]+)?)/gi, '$1\u0012$2\u0013$3')
+    // "Choose a basic land type. X becomes that type until end of turn" (D2110): see `reLanded`.
+    .replace(/\bChoose a basic land type\.\s+([^.]+?) becomes? that type until end of turn/gi, '$1 becomes the basic land type of your choice until end of turn')
+    // "Choose a creature type [other than Wall]. X becomes that type until end of turn" (D2109): see `retyped`.
+    .replace(/\bChoose a creature type( other than Wall)?\.\s+([^.]+?) becomes? that type( in addition to its other types)? until end of turn/gi,
+      (_m, wall: string | undefined, who: string, adds: string | undefined) => `${who} becomes the creature type of your choice${wall ?? ''}${adds ?? ''} until end of turn`)
+    // The fight written out (D2107): see `writtenFight`.
+    .replace(/(deals damage equal to its power to target creature)\.\s+That creature deals damage equal to its power to (?=[^.]+?(?:\.|$))/gi, '$1\u001c')
+    // Awaken's animation after "If you do" (D2103): see `awakenTargetEffect`.
+    .replace(/(put \w+ \+1\/\+1 counters? on target land you control)\.\s+If you do, that land becomes a 0\/0 Elemental creature with haste that['’]s still a land/gi, '$1\u001b')
     // A land becoming a creature and "It's still a land." (D1048) are one reading: see `animateSelf`.
     // And an X size (D1818): "becomes an X/X Elemental creature …, where X is …".
     .replace(/(becomes an? (?:\d+\/\d+|X\/X) [^.]*?creature[^.]*?)\.\s+It['’]s still a land/gi, '$1\u0010')
@@ -41307,6 +41474,109 @@ function anotherCounterOfKind(target: TargetSpec, each: boolean): ReadEffect {
       const kinds = kindsOn(c.state, aim);
       const chosen = each ? kinds : kinds.filter((k) => k === c.decisions[0]?.option);
       return chosen.reduce((state, kind) => give(state, aim, kind), c.state);
+    },
+  };
+}
+
+/**
+ * Counters moved between permanents (D2105), D1633's reader widened to the rest of the family:
+ * "Move a +1/+1 counter from target creature you control onto another target creature you control"
+ * (Daghatar), "move all counters from target creature onto another target creature" (Fate
+ * Transfer), "move a counter from target creature an opponent controls onto target creature you
+ * control" (Nesting Grounds' kin), "move any number of +1/+1 counters from ~ onto another target
+ * creature" (Scrounging Bandar), "move a +1/+1 counter from target creature onto ~" (Arcbound Fiend),
+ * and "move a counter from ~ onto that creature" (Agent's Toolkit), the permanent the event was about.
+ *
+ * The count is a number, "all", or "any number of" (a question from 0 to what the source has, asked
+ * as the effect resolves). A kind may be named; without one, "a counter" asks which kind among the
+ * source's, and "all counters" moves every kind, the engine's own markers apart (D2041). Moving is not
+ * putting (CR 122.6): D1093's `moveCounter`, one at a time, and nothing moves from a source that has
+ * left the battlefield or onto one that has. When both ends are targets, "another" and "a second" say
+ * only that they differ, which every two specs of one sentence already do (CR 601.2c); with the
+ * source itself, "another" keeps it off the destination. "With the same controller" is not read.
+ */
+function moveCountersEffect(clause: string, name: string): ReadEffect | null {
+  if (name === '') return null;
+  const self = `${selfRef(name)}|this (?:creature|artifact|permanent|enchantment|land)`;
+  const m = new RegExp(
+    `^move (a|an|one|two|three|four|five|all|any number of) (?:(\\+1\\/\\+1|-1\\/-1|[a-z]+) )?counters? from (${self}|target [^.]+?) onto (${self}|that (?:creature|planeswalker|permanent)|(?:another |a second )?target [^.]+?)$`,
+    'i',
+  ).exec(clause.trim().replace(/\.$/, ''));
+  if (m === null) return null;
+  const quantity = m[1]!.toLowerCase();
+  const kind = m[2]?.toLowerCase();
+  if (kind !== undefined && (kind === 'counter' || MARKERS.has(kind))) return null;
+  const fromSelf = !/^target /i.test(m[3]!);
+  // "Onto that creature" (Agent's Toolkit): the event's own permanent.
+  const toSubject = /^that /i.test(m[4]!);
+  const toSelf = !toSubject && !/^(?:another |a second )?target /i.test(m[4]!);
+  if (fromSelf && toSelf) return null;
+  if (toSubject && !fromSelf) return null;
+  const fixed = quantity === 'a' || quantity === 'an' ? 1 : countFrom(quantity);
+  const all = quantity === 'all';
+  const anyNumber = quantity === 'any number of';
+  if (!all && !anyNumber && fixed === null) return null;
+  // Without a kind: one counter of a kind chosen, or all of them.
+  if (kind === undefined && !(all || fixed === 1)) return null;
+  const fromSpec = fromSelf ? null : targetSpecFrom(m[3]!, false);
+  // Both ends aimed: "another" / "a second" is the two specs being apart, which they always are.
+  const toPhrase = fromSelf ? m[4]! : m[4]!.replace(/^(?:another|a second) /i, '');
+  const toSpec = toSelf || toSubject ? null : targetSpecFrom(toPhrase, true);
+  if ((!fromSelf && (fromSpec === null || !pointsAtAPermanent(fromSpec)))
+    || (!toSelf && !toSubject && (toSpec === null || !pointsAtAPermanent(toSpec)))) return null;
+  if (/same controller/i.test(clause)) return null;
+  const targets = [fromSpec, toSpec].filter((spec): spec is TargetSpec => spec !== null);
+  const ends = (state: GameState, source: string, aimed: readonly Target[], subject?: string): { from: string; to: string } | null => {
+    const first = aimed[0];
+    const second = aimed[1];
+    const from = fromSelf ? source : first?.kind === 'card' ? first.id : null;
+    const to = toSubject ? (subject ?? null) : toSelf ? source : fromSelf ? (first?.kind === 'card' ? first.id : null) : (second?.kind === 'card' ? second.id : null);
+    if (from === null || to === null || from === to) return null;
+    if (state.instances[from]?.zone !== 'battlefield' || state.instances[to]?.zone !== 'battlefield') return null;
+    return { from, to };
+  };
+  const kindsOn = (state: GameState, id: string): readonly string[] =>
+    Object.entries(state.instances[id]?.counters ?? {}).filter(([k, n]) => (n ?? 0) > 0 && !MARKERS.has(k)).map(([k]) => k);
+  const move = (state: GameState, from: string, to: string, key: string, n: number): GameState => {
+    let next = state;
+    for (let i = 0; i < n; i++) next = moveCounter(next, from, to, key);
+    return next;
+  };
+  const asksKind = kind === undefined && !all;
+  const decisions: DecisionSpecOf[] = asksKind
+    ? [(state: GameState, source: string, at?: EffectContext): DecisionSpec => {
+      const both = ends(state, source, at?.targets ?? [], at?.subject);
+      const kinds = both === null ? [] : kindsOn(state, both.from);
+      return {
+        who: 'controller', prompt: 'Choose a kind of counter to move', options: kinds.length === 0 ? ['None'] : kinds,
+        best: () => kinds.find((k) => k === '+1/+1') ?? kinds[0] ?? 'None',
+      };
+    }]
+    : anyNumber
+      ? [(state: GameState, source: string, at?: EffectContext): DecisionSpec => {
+        const both = ends(state, source, at?.targets ?? [], at?.subject);
+        const have = both === null ? 0 : (state.instances[both.from]?.counters[kind!] ?? 0);
+        return { who: 'controller', prompt: `Move how many ${kind} counters?`, range: () => ({ min: 0, max: have }), best: () => have };
+      }]
+      : [];
+  return {
+    ...(targets.length === 0 ? {} : { targets }),
+    ...(decisions.length === 0 ? {} : { decisions }),
+    effect: (c) => {
+      const both = ends(c.state, c.source, c.targets, c.subject);
+      if (both === null) return c.state;
+      const { from, to } = both;
+      if (asksKind) {
+        const chosen = c.decisions[0]?.option;
+        return chosen === undefined || !kindsOn(c.state, from).includes(chosen) ? c.state : move(c.state, from, to, chosen, 1);
+      }
+      if (kind === undefined) {
+        return Object.entries(c.state.instances[from]!.counters).filter(([k, n]) => (n ?? 0) > 0 && !MARKERS.has(k))
+          .reduce((state, [k, n]) => move(state, from, to, k, n!), c.state);
+      }
+      const have = c.state.instances[from]!.counters[kind] ?? 0;
+      const n = all ? have : anyNumber ? Math.min(have, Math.max(0, c.decisions[0]?.amount ?? 0)) : Math.min(have, fixed!);
+      return move(c.state, from, to, kind, n);
     },
   };
 }
@@ -42754,6 +43024,44 @@ function targetLibrarySearchPrefix(
  * it" after it is that player's hand. Tried after every other reader of the reveal, so a chosen
  * discard or exile keeps its own reading.
  */
+/**
+ * Elite Spellbinder's and Zero's "look at target opponent's hand. You may exile a nonland card from it.
+ * For as long as that card remains exiled, its owner may play it. A spell cast this way costs {2}
+ * more to cast." (D2112). The caster looks and may pick one nonland card; it is exiled with D583's
+ * permission for its owner, with no deadline while it stays in exile (`while-exiled`), cast only (it
+ * is a nonland card), and the {N} added to whatever it costs (`extraCost`). The bot picks the card
+ * worth most.
+ */
+function exileFromHandToPlay(clauses: readonly string[]): ReadEffect | null {
+  const t = clauses.map((c) => c.trim().replace(/\.$/, ''));
+  if (t.length !== 4) return null;
+  if (!/^look at target opponent['’]s hand$/i.test(t[0]!) || !/^you may exile a nonland card from it$/i.test(t[1]!)
+    || !/^for as long as that card remains exiled, its owner may play it$/i.test(t[2]!)) return null;
+  const tax = /^a spell cast this way costs ((?:\{\d+\})+) more to cast$/i.exec(t[3]!);
+  const spec = targetSpecFrom('target opponent', false);
+  if (tax === null || spec === null) return null;
+  const extra = tax[1]!;
+  return {
+    targets: [spec],
+    decisions: [{
+      who: 'controller', fromSeat: 'target-player', from: 'hand', prompt: 'You may exile a nonland card from their hand', min: 0, max: 1,
+      filter: (state, id) => {
+        const def = state.cardDefs[state.instances[id]?.defKey ?? ''];
+        return def !== undefined && !parseTypeLine(def.typeLine).types.some((x) => x.toLowerCase() === 'land');
+      },
+    }],
+    effect: (c) => chosenCards(c).reduce((state, id) => {
+      const inst = state.instances[id];
+      if (inst === undefined || inst.zone !== 'hand') return state;
+      const exiled = exileCard(state, id);
+      if (exiled.instances[id]?.zone !== 'exile') return exiled;
+      return withInstance(exiled, id, {
+        playFromExile: { by: inst.owner, grantedTurn: state.turn, through: 'while-exiled', castOnly: true, extraCost: extra },
+      });
+    }, c.state),
+  };
+}
+
 function handLookPrefix(
   clauses: readonly string[],
 ): { readonly read: ReadEffect; readonly rest: readonly string[] } | null {
@@ -45258,7 +45566,15 @@ function dieResultGroup(clauses: readonly string[], name: string, where: Subject
   };
 }
 
-function coinFlipGroup(clauses: readonly string[], name: string, where: SubjectZone | null): ReadEffect | null {
+/*
+  `branch` (D2111): how each branch is read, when the caller knows more than `composeEffects` does. A
+  trigger passes its event-relative reader, so Creepy Doll's "Whenever ~ deals combat damage to a
+  creature, flip a coin. If you win the flip, destroy that creature" names the creature dealt damage.
+*/
+function coinFlipGroup(
+  clauses: readonly string[], name: string, where: SubjectZone | null,
+  branch: (text: string) => ReadEffect | null = (text) => composeEffects([text], name, where),
+): ReadEffect | null {
   const trimmed = clauses.map((c) => c.trim().replace(/\.$/, ''));
   if (trimmed.length < 2 || trimmed.length > 3 || !/^flip a coin$/i.test(trimmed[0]!)) return null;
   /*
@@ -45269,8 +45585,8 @@ function coinFlipGroup(clauses: readonly string[], name: string, where: SubjectZ
   const win = loseOnly !== null ? null : /^if you win the flip, (.+)$/i.exec(trimmed[1]!);
   const lose = loseOnly ?? (trimmed.length === 3 ? /^if you lose the flip, (.+)$/i.exec(trimmed[2]!) : null);
   if ((win === null && loseOnly === null) || (trimmed.length === 3 && lose === null)) return null;
-  const won = win === null ? null : composeEffects([win[1]!], name, where);
-  const lost = lose === null ? null : composeEffects([lose[1]!], name, where);
+  const won = win === null ? null : branch(win[1]!);
+  const lost = lose === null ? null : branch(lose[1]!);
   if ((win !== null && won === null) || (lose !== null && lost === null)) return null;
   const parts = [...(won === null ? [] : [won]), ...(lost === null ? [] : [lost])];
   if (parts.some((p) => (p.decisions ?? []).length > 0 || p.reflexive !== undefined)) return null;
@@ -45520,6 +45836,9 @@ function composeEffectsAsPrinted(
   const wound = cappedSelfCounters(clauses, name);
   if (wound !== null) return wound;
   // And Twincast's two sentences (D755): see `copyTargetSpell`.
+  // Elite Spellbinder's look-exile-and-tax (D2112): see `exileFromHandToPlay`.
+  const bound = exileFromHandToPlay(clauses);
+  if (bound !== null) return bound;
   const copied = copyTargetSpell(clauses);
   if (copied !== null) return copied;
   // "Roll a d20. You create a number of Treasure tokens equal to the result." (D1684): see `dieResultGroup`.
@@ -47295,7 +47614,8 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     const abilities = inner?.abilities ?? [];
     if (inner === null || Object.keys(inner).some((key) => key !== 'abilities') || abilities.length !== 1) return null;
     const ability = abilities[0]!;
-    if (ability.cost.sacrificeX !== true && !parseManaCost(ability.cost.mana).x && ability.cost.removeXCounters === undefined) return null;
+    if (ability.cost.sacrificeX !== true && !parseManaCost(ability.cost.mana).x && ability.cost.removeXCounters === undefined
+      && ability.cost.tapUntapped?.x !== true && ability.cost.exileFromGraveyard?.x !== true) return null;
     return { abilities: [{ ...ability, xAtLeastOne: true }] };
   }
   const text = plain(line).trim();
@@ -47501,7 +47821,9 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
   // Or removes X counters (D1307): Brain in a Jar's "Remove X charge counters from ~: Scry X".
   // Or sacrifices X (D1622): Krav's "Sacrifice X creatures: Target player draws X cards".
   // Or is "−X" (D1973): X loyalty counters, the loyalty ability's own X.
+  // Or taps X (D2106): Aryel's "Tap X untapped Knights you control".
   const paysX = /\{X\}/i.test(split[1]!) || /\bRemove X \S+ counters from\b/i.test(split[1]!) || /\bSacrifice X\b/.test(split[1]!)
+    || /\bTap X untapped\b/.test(split[1]!) || /\bExile X (?:[^,:]+ )?cards from your graveyard\b/.test(split[1]!)
     || /^\[?[\u2212-]X\]?$/.test(split[1]!.trim());
   if (xPayable !== paysX) {
     const was = xPayable;
@@ -48133,7 +48455,8 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
       "Tap an untapped creature you control", "Tap two untapped artifacts you control", "Tap an
       untapped Ally you control" (D610): see `AbilityCost.tapUntapped`. One per cost.
     */
-    if (/^Tap (an|one|another|two|three|four|five|six|seven|eight|nine|ten)(?: other)? untapped /.test(component)) {
+    // And "Tap X untapped …" (D2106), X the ability's own.
+    if (/^Tap (an|one|another|two|three|four|five|six|seven|eight|nine|ten|X)(?: other)? untapped /.test(component)) {
       const tapOthers = tapOthersCost(component);
       if (tapOthers === null || tapsOthers !== null) return null;
       tapsOthers = tapOthers;
@@ -48165,6 +48488,15 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
       const matches = graveyardKind(exilesTop[1]);
       if (matches === null) return null;
       exilesCards = { count: 1, words: exilesTop[1] ?? '', matches, top: true };
+      continue;
+    }
+    // "Exile X cards from your graveyard" (D2108): see `AbilityCost.exileFromGraveyard.x`.
+    const exilesX = /^Exile X (?:(.+?) )?cards from your graveyard$/i.exec(component);
+    if (exilesX !== null) {
+      if (exilesCards !== null) return null;
+      const matches = graveyardKind(exilesX[1]);
+      if (matches === null) return null;
+      exilesCards = { count: 0, words: exilesX[1] ?? '', matches, x: true };
       continue;
     }
     const exiles = /^Exile (an?|another|one|two|three|four|five|six|seven)( other)? (?:(.+?) )?cards? from your graveyard$/i.exec(component);
@@ -52330,7 +52662,8 @@ function additionalCostFromLine(line: string): Partial<CardScript> | null {
   if (/^discard a card$/i.test(cost)) return { additionalCost: { discard: true } };
   // Tapped permanents (D2012): see `additionalCost.tapUntapped`.
   const tapsOthers = /^tap /i.test(cost) ? tapOthersCost(`T${cost.slice(1)}`) : null;
-  if (tapsOthers !== null && tapsOthers.other !== true) return { additionalCost: { tapUntapped: tapsOthers } };
+  // Not "Tap X …" (D2106), which only an activated ability's X is.
+  if (tapsOthers !== null && tapsOthers.other !== true && tapsOthers.x !== true) return { additionalCost: { tapUntapped: tapsOthers } };
   // A creature card revealed (D2017): see `additionalCost.reveal`.
   const reveals = /^reveal an? (colorless )?creature card from your hand$/i.exec(cost);
   if (reveals !== null) return { additionalCost: { reveal: reveals[1] === undefined ? {} : { colorless: true } } };

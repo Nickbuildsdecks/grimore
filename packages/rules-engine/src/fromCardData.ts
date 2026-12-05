@@ -501,13 +501,15 @@ const COST_COUNTS: Readonly<Record<string, number>> = { an: 1, a: 1, one: 1, ano
 export function tapOthersCost(component: string): NonNullable<AbilityDef['cost']['tapUntapped']> | null {
   // Up to ten (D1413): Lathril's "Tap ten untapped Elves you control", Gilt-Leaf Archdruid's seven Druids.
   // And "two / three other untapped creatures" (D2101, Voyager Glidecar): never the source itself.
-  const m = /^Tap (an|one|another|two|three|four|five|six|seven|eight|nine|ten)( other)? untapped (.+?) you control$/.exec(component.trim());
+  const m = /^Tap (an|one|another|two|three|four|five|six|seven|eight|nine|ten|X)( other)? untapped (.+?) you control$/.exec(component.trim());
   if (m === null) return null;
   if (m[2] !== undefined && /^(?:an|one|another)$/i.test(m[1]!)) return null;
+  // "Tap X untapped …" (D2106): the ability's X. See `AbilityCost.tapUntapped.x`.
+  const isX = m[1] === 'X';
   // Only here: the other cost readers that share `COST_COUNTS` print nothing past five.
-  const count = COST_COUNTS[m[1]!.toLowerCase()] ?? ({ six: 6, seven: 7, eight: 8, nine: 9, ten: 10 } as Record<string, number>)[m[1]!.toLowerCase()];
+  const count = isX ? 0 : COST_COUNTS[m[1]!.toLowerCase()] ?? ({ six: 6, seven: 7, eight: 8, nine: 9, ten: 10 } as Record<string, number>)[m[1]!.toLowerCase()];
   if (count === undefined) return null;
-  const other = m[1]!.toLowerCase() === 'another' || m[2] !== undefined ? { other: true as const } : {};
+  const other = { ...(m[1]!.toLowerCase() === 'another' || m[2] !== undefined ? { other: true as const } : {}), ...(isX ? { x: true as const } : {}) };
   const word = m[3]!;
   /*
     D1931: "permanent", "tokens", "nontoken artifacts", "artifact creatures", "red creatures", "lands",
