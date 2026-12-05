@@ -74358,3 +74358,88 @@ Compared before and after on the 525 cards that print "with power" or "with toug
 Calamity and Warping Wail gained, none lost.
 
 Coverage: 21,259 of 31,906 cards (+15 over D2159's 21,244), 46,022 of 59,887 lines (+21).
+
+## D2163 — "It gets an additional +2/+2 until end of turn for each …"
+
+"An additional" only says the second bonus adds to the first, which every pump does (CR 613.4c). So
+"It (or that creature) gets an additional ±N/±N …" is now read as "It gets ±N/±N …", and the rest of
+the sentence by the readers that already take it:
+
+- "Target creature gets +3/+3 until end of turn. It gets an additional +2/+2 until end of turn for
+  each card named Growth Cycle in your graveyard" (Growth Cycle, Compound Fracture).
+- "… That creature gets an additional -1/-1 until end of turn for each Desert you control" (Desert's
+  Due), and the kicked form (Tribute to Urborg).
+- "If you win, that creature gets an additional +2/+2 and gains trample until end of turn" after a
+  clash (Fistful of Force).
+
+Only before a size, and only on "it" or "that creature": Akawalli's "Akawalli gets an additional
++2/+2 and can't be blocked by more than one creature" stays unread, as a compile test pins.
+
+**Tests.** 3 engine tests:
+- Both read whole.
+- With two named copies in the graveyard, a 2/2 becomes 9/9 (+3/+3, then +4/+4); with none, 5/5.
+- With three Deserts, an opponent's 6/6 becomes 1/1 (-2/-2, then -3/-3).
+
+**Faults injected by hand,** caught and restored: "that creature" not rewritten (2 tests), the
+additional bonus dropped (3 tests).
+
+Compared before and after on the 93 cards that print "an additional ±N": Compound Fracture, Desert's
+Due, Fistful of Force, Growth Cycle and Tribute to Urborg gained, none lost.
+## D2164 — "Proliferate twice" / "Proliferate three times"
+
+Contagion Engine ("{4}, {T}: Proliferate twice."), Ezuri, Stalker of Spheres ("you may pay {3}. If
+you do, proliferate twice"), Agent Frank Horrigan's trigger and War of the Spark's chapter III. One
+proliferate question per proliferation, each applied in turn.
+
+The questions are asked together, before the first is applied. That changes nothing, because a
+proliferation only adds to kinds of counter already there (CR 701.34a), so the second has exactly
+the first's candidates.
+
+**Engine.** A resolution's later question may not normally choose what an earlier one chose (the
+"taken" rule, which `CardsDecisionSpec.again` lifts). The counters question now takes `again` too,
+and the second and third proliferations set it. Without it, a permanent chosen the first time was
+left out of the second question.
+
+**Tests.** 3 engine tests (a Bear with one +1/+1 counter):
+- Both read whole.
+- Twice: two questions; chosen both times, it ends with 3 counters; chosen only the second time, 2.
+- Three times: three questions, 4 counters.
+
+**Faults injected by hand,** caught and restored: no `again` on the later questions (2 tests), every
+proliferation reading the first answer (1 test), the engine ignoring `again` on a counters question
+(2 tests).
+
+Compared before and after on the 104 cards that print "proliferate": Contagion Engine and Ezuri
+gained, none lost. Agent Frank Horrigan and War of the Spark each have another line still unread.
+## D2165 — Two subjects with one duration; and an "and" inside "If you do" no longer escapes it
+
+**Found and fixed.** "You may pay {1}. If you do, draw a card and you gain 2 life" was split at its
+"and" by D387's last-resort `conjoinedEffect` into "you may pay {1}. If you do, draw a card" and "you
+gain 2 life". The second half was read on its own, so declining the payment still gained the life.
+`conjoinedEffect` now refuses a clause with "if you do," in it: the consequence belongs to the
+readers that take the clause whole. Measured on the 1,605 cards that print "if you do": none lost.
+Every line whose consequence is joined by "and" now resolves the whole consequence only when the
+payment is made.
+
+**Reading.** "Moku gets +2/+1 and creatures you control gain haste until end of turn" (Moku,
+Meandering Drummer) and "until end of turn, this creature gets +1/+0 and creatures you control gain
+trample" (Wargling): the duration is said for each subject, in the same sentence, so Moku's stays
+under its "If you do". Two sentences were tried first and failed this entry's own test, because a
+sentence after "If you do, …" is not conditional (the rules' reading, which the engine follows).
+"Other creatures you control" (Sigil Blessing) stays unread: its "other" means other than the first
+subject.
+
+**Tests.** 6 engine tests:
+- All three read whole.
+- Moku paid: it is 3/2 with haste and the Bear has haste. Declined: nothing changes.
+- "If you do, draw a card and you gain 2 life" paid: 2 life and a card. Declined: neither (a spell's
+  own draw aside).
+- Wargling attacking: 3/2 with trample, the Bear has trample, and not next turn.
+
+**Faults injected by hand,** caught and restored: the guard removed (2 tests: both declines), the
+rewrite removed (3 tests).
+
+Compared before and after on the 1,605 cards that print "if you do": Moku gained (and Ezuri from
+D2164), none lost.
+
+Coverage: 21,266 of 31,906 cards (+7 over D2162's 21,259), 46,031 of 59,887 lines (+9).
