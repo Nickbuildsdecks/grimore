@@ -2209,6 +2209,12 @@ export interface ContinuousEffect {
    */
   readonly protectionQualities?: readonly string[];
   /**
+   * Toxic granted (D2159): "Enchanted creature has toxic 2" (Necrogen Communion), "Equipped creature
+   * … has toxic 1" (Prosthetic Injector). Added to the printed toxic (CR 702.164b: the total of all
+   * its toxic abilities), and lost with the rest when the creature loses all abilities.
+   */
+  readonly toxic?: number;
+  /**
    * **Triggered abilities this effect hands the permanents in scope** (CR 113.6, 603.2) — the
    * indices of entries in the *source card's* `grantedTriggers`.
    *
@@ -4729,6 +4735,7 @@ export function characteristicsOf(state: GameState, instance: CardInstance): Cha
     for (const quality of effect.protectionQualities ?? []) {
       if (!protectionQualities.includes(quality)) protectionQualities = [...protectionQualities, quality];
     }
+    if (effect.toxic !== undefined) toxic += effect.toxic;
     if (effect.protectionSparesSource === true && ((effect.protectionFrom ?? []).length > 0 || chosenColour !== undefined || outside.length > 0)) spares.push(effect.source);
     // Layer 5 (CR 613.1d), which only has to be in effect order to be right: two effects that both
     // set a colour resolve last-one-wins, the same way two that set power do.

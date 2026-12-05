@@ -17903,7 +17903,7 @@ function pumpAndGrant(
   if (words !== null) return { ...bonus, keywords: words };
   // And landwalk or protection from colours with the bonus (D1475): "gets +1/+1 and gains
   // islandwalk", "gets +2/+0 and gains protection from white".
-  const grant = grantedWithProtection(granted);
+  const grant = grantedWithProtection(granted, true);
   if (grant === null) return null;
   return {
     ...bonus, keywords: grant.keywords,
@@ -17911,6 +17911,7 @@ function pumpAndGrant(
     ...(grant.protectionQualities === undefined ? {} : { protectionQualities: grant.protectionQualities }),
     ...(grant.landwalk === undefined ? {} : { landwalk: grant.landwalk }),
     ...(grant.allCreatureTypes === true ? { allCreatureTypes: true } : {}),
+    ...(grant.toxic === undefined ? {} : { toxic: grant.toxic }),
   };
 }
 
@@ -17937,6 +17938,8 @@ interface GrantedWords {
   readonly protectionQualities?: readonly string[];
   /** "Gain all creature types" (D2097): `PumpOptions.allCreatureTypes`, Mutavault's field. */
   readonly allCreatureTypes?: true;
+  /** "Has toxic 1" (D2159): `PumpOptions.toxic`. Only for a caller that passes it on (`toxicOk`). */
+  readonly toxic?: number;
 }
 
 /**
@@ -17945,12 +17948,24 @@ interface GrantedWords {
  * are `grantedKeywordList`'s, and the colours are protection's (`PumpOptions.protectionFrom`).
  * "From creatures", "from instants" and "from the chosen color" stay unread here.
  */
-function grantedWithProtection(granted: string): GrantedWords | null {
+function grantedWithProtection(granted: string, toxicOk = false): GrantedWords | null {
+  /*
+    Toxic among them (D2159): "has toxic 1", "gains flying and toxic 1". A number, not a keyword, so
+    its own field, taken out of the list as landwalk is below. Refused for a caller that would not
+    pass it on, which would read the grant and drop the toxic.
+  */
+  const toxicPart = /(?:^|,\s*(?:and\s+)?|\s+and\s+)toxic (\d+)(?=$|,|\s+and\s+)/i.exec(granted.trim());
+  if (toxicPart !== null) {
+    if (!toxicOk) return null;
+    const restText = (granted.trim().slice(0, toxicPart.index) + granted.trim().slice(toxicPart.index + toxicPart[0].length)).replace(/^\s*(?:,\s*)?(?:and\s+)?/i, '').trim();
+    const others = restText === '' ? { keywords: [] as Keyword[], protectionFrom: [] as Color[] } : grantedWithProtection(restText, toxicOk);
+    return others === null || others.toxic !== undefined ? null : { ...others, toxic: Number(toxicPart[1]) };
+  }
   // "All creature types" among them (D2097): "get +2/+0 and gain all creature types" (Blades of Velis Vel).
   const typed = /^(.*?)(?:,?\s*(?:and\s+)?)?all creature types$/i.exec(granted.trim());
   if (typed !== null) {
     const head = typed[1]!.trim();
-    const others = head === '' ? { keywords: [] as Keyword[], protectionFrom: [] as Color[] } : grantedWithProtection(head);
+    const others = head === '' ? { keywords: [] as Keyword[], protectionFrom: [] as Color[] } : grantedWithProtection(head, toxicOk);
     return others === null ? null : { ...others, allCreatureTypes: true };
   }
   /*
@@ -17967,7 +17982,7 @@ function grantedWithProtection(granted: string): GrantedWords | null {
     else if (part.trim() !== '' && !/^(,\s*(?:and\s+)?|\s+and\s+)$/.test(part)) rest.push(part.trim());
   }
   if (walks.length > 0) {
-    const others = rest.length === 0 ? { keywords: [] as Keyword[], protectionFrom: [] as Color[] } : grantedWithProtection(rest.join(', '));
+    const others = rest.length === 0 ? { keywords: [] as Keyword[], protectionFrom: [] as Color[] } : grantedWithProtection(rest.join(', '), toxicOk);
     return others === null ? null : { ...others, landwalk: walks };
   }
   const text = granted.trim();
@@ -20865,6 +20880,9 @@ export function attachmentRider(text: string): { bonus: PumpOptions; harmful: bo
       .map((w) => COLOUR_WORDS[w.toLowerCase()]!);
     return { bonus: { protectionFrom: colours }, harmful: false };
   }
+  // Toxic (D2159): "Enchanted creature has toxic 2" (Necrogen Communion), `PumpOptions.toxic`.
+  const toxic = /^has toxic (\d+)$/i.exec(rider);
+  if (toxic !== null && Number(toxic[1]) > 0) return { bonus: { toxic: Number(toxic[1]) }, harmful: false };
   const walk = /^has (plains|island|swamp|mountain|forest)walk$/i.exec(rider);
   if (walk !== null) {
     const land = walk[1]!.charAt(0).toUpperCase() + walk[1]!.slice(1).toLowerCase();
@@ -29729,7 +29747,8 @@ function optionalEffect(
     only for verbs whose third person is a plain "-s".
   */
   const causative = charged === null && sequence === null
-    ? /^have (.+?) (deal|get|discard|lose|mill|gain|sacrifice|fight) (.+)$/i.exec(inner)
+    // And "become" (D2158): "you may have Riddleform become a 3/3 Sphinx creature …".
+    ? /^have (.+?) (deal|get|discard|lose|mill|gain|sacrifice|fight|become) (.+)$/i.exec(inner)
     : null;
   /*
     **"You may gain 3 life"** (D956): the subject is stripped with the "may", and some readers want
@@ -35628,7 +35647,8 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
   }
   const sized = new RegExp(
     `^(${TARGET_QUANTIFIER_PREFIX}target .+?)`
-    + ` gets ([-+]\\d+)\\/([-+]\\d+)(?: and gains ([a-z][a-z', ]*?))? until end of turn$`,
+    // A number among the words for toxic (D2159): "gains flying and toxic 1" (Aspirant's Ascent).
+    + ` gets ([-+]\\d+)\\/([-+]\\d+)(?: and gains ([a-z][a-z0-9', ]*?))? until end of turn$`,
     'i',
   ).exec(text);
   if (sized !== null) {
@@ -40810,6 +40830,9 @@ function clausesOf(line: string): readonly string[] {
     // A land becoming a creature and "It's still a land." (D1048) are one reading: see `animateSelf`.
     // And an X size (D1818): "becomes an X/X Elemental creature …, where X is …".
     .replace(/(becomes an? (?:\d+\/\d+|X\/X) [^.]*?creature[^.]*?)\.\s+It['’]s still a land/gi, '$1\u0010')
+    // D2158: "… It's still an enchantment." (or an artifact) held to its animation the same way, as
+    // its own words: `animateArtifactSelf` reads it.
+    .replace(/(becomes an? \d+\/\d+ [^.]*?creature[^.]*?)\.\s+(It['’]s still an? (?:enchantment|artifact))(?=\.|$)/gi, '$1\u001d$2')
     // And a token's quoted ability printed inline (D1042), for the same reason: "… Mercenary creature
     // token with "{T}: Target creature you control gets +1/+0 until end of turn. Activate only as a
     // sorcery."" is one sentence with two inside it. Put back by the inline reader in `tokenEffect`.
@@ -41177,7 +41200,15 @@ function stealPrefix(
   const countered = /^put (a|an|one|two|three) \+1\/\+1 counters? on (?:it|that creature) and untap (?:it|that creature)$/i.exec(clauses[1]!.trim());
   const counters = countered === null ? 0 : WORD_NUMBERS[countered[1]!.toLowerCase()] ?? 0;
   const untap = countered !== null || /^untap (?:that creature|that permanent|it)$/i.test(clauses[1]!.trim());
-  const tail = clauses[2]!.trim();
+  /*
+    D2157: a creature type for the turn beside the haste — "Until end of turn, it becomes a Villain
+    in addition to its other types and gains haste" (Loki's Scepter), "… it gains haste and becomes a
+    Pirate in addition to its other types" (Coercive Recruiter). The type is read off the tail and the
+    rest of the tail is the haste sentence the forms below already take.
+  */
+  const typed = /^([Uu]ntil end of turn, (?:it|that creature) )(?:becomes an? ([A-Z][a-z]+) in addition to its other types and (gains .+)|(gains .+?) and becomes an? ([A-Z][a-z]+) in addition to its other types)$/.exec(clauses[2]!.trim());
+  const addedType = typed === null ? undefined : (typed[2] ?? typed[5])!;
+  const tail = typed === null ? clauses[2]!.trim() : `${typed[1]!}${typed[3] ?? typed[4]!}`;
   const gains = /^(?:it|that creature) (?:gets ([+-]\d+|\+X)\/([+-]\d+) and )?gains (.+) until end of turn$/i.exec(tail)
     ?? /^until end of turn, (?:it|that creature) (?:gets ([+-]\d+|\+X)\/([+-]\d+) and )?gains (.+)$/i.exec(tail);
   if (!control || !untap || gains === null || (countered !== null && counters < 1)) return null;
@@ -41195,7 +41226,7 @@ function stealPrefix(
         const id = firstCardTarget(c);
         if (id === null) return c.state;
         const sized = byX ? sizeBonus(c.x, Number(gains[2])) ?? {} : bonus;
-        const stolen = stealUntilEndOfTurn(c.state, id, c.controller, c.source, { ...sized, keywords });
+        const stolen = stealUntilEndOfTurn(c.state, id, c.controller, c.source, { ...sized, keywords, ...(addedType === undefined ? {} : { addSubtypes: [addedType] }) });
         return counters > 0 && stolen.instances[id]?.zone === 'battlefield' ? addCounters(stolen, id, '+1/+1', counters) : stolen;
       },
     },
@@ -47786,7 +47817,7 @@ function animateSelf(clause: string, name: string): ReadEffect | null {
  * ability and a trigger read it alike.
  */
 function animateArtifactSelf(clause: string, name: string): ReadEffect | null {
-  const text = plain(clause).trim().replace(/\.\s*$/, '');
+  const text = plain(clause.replace('\u001d', '. ')).trim().replace(/\.\s*$/, '');
   /*
     A Vehicle's other way to become a creature (D1904): "Tap two untapped creatures you control: ~
     becomes an artifact creature until end of turn" (Honeymoon Hearse), "Sacrifice a Treasure: …"
@@ -47821,6 +47852,15 @@ function animateArtifactSelf(clause: string, name: string): ReadEffect | null {
       };
     }
   }
+  /*
+    And any other permanent that animates itself for the turn and keeps what it was (D2158): "~
+    becomes a 3/3 Sphinx creature with flying in addition to its other types until end of turn"
+    (Riddleform, Reptilian Reflection), "Until end of turn, ~ becomes a 4/4 … creature. It's still an
+    enchantment." The printed words that keep the card's types are the land sentence's, so the
+    reading is `animateSelf`'s; the permanent itself only, for the turn only.
+  */
+  const kept = new RegExp(`^((?:until end of turn, )?(?:${selfRef(name)}|it) becomes an? \\d+/\\d+ [^."]*?creature(?: with [^."]+?)?)(?: in addition to its other types)?( until end of turn)?(?:\\.\\s*it['’]s still an? (?:enchantment|artifact))?$`, 'i').exec(text);
+  if (kept !== null && kept[0] !== `${kept[1]!}${kept[2] ?? ''}`) return animateSelf(`${kept[1]!}${kept[2] ?? ''}. It's still a land`, name);
   if (/still a land/i.test(text) || !/ artifact creature(?: with [^."]+?)?(?: until end of turn)?$/i.test(text)) return null;
   // The land reader aims only at a land phrase, so an artifact it is handed is always the card itself.
   return animateSelf(`${text}. It's still a land`, name);

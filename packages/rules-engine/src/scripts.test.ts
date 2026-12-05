@@ -124398,3 +124398,166 @@ describe('"Prevent all damage that would be dealt this turn to up to two target 
     });
   }
 });
+
+describe('a threaten that also adds a creature type for the turn (D2157)', () => {
+  const card = (name: string, type: string, text: string, extra: object = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra });
+  const ROWS = [
+    card('Test Villainy', 'Sorcery', 'Gain control of target creature until end of turn. Untap that creature. Until end of turn, it becomes a Villain in addition to its other types and gains haste.'),
+    card('Test Press Gang', 'Sorcery', 'Gain control of target creature until end of turn. Untap that creature. Until end of turn, it gains haste and becomes a Pirate in addition to its other types.'),
+    card('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' }),
+  ];
+  const deck = customDeck({ id: 'd2157', name: 'Typed steal', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Mountain', count: 54 }], data: ROWS as never[] });
+
+  it('reads them', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS.slice(0, 2)) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  for (const [spell, type] of [['Test Villainy', 'Villain'], ['Test Press Gang', 'Pirate']] as const) {
+    it(`${spell}: taken, untapped, hasty and a ${type} as well as a Bear this turn; all of it gone next turn`, () => {
+      let s = advanceTo(arena({
+        decks: { 0: 'd2157', 1: 'd2157' }, deckSpecs: { d2157: deck.deck },
+        hands: { 0: [spell] }, battlefield: { 1: ['Test Bear'] }, turn: 3, firstSeat: 0,
+      }), 'precombat-main');
+      const bear = find(s, 1, 'battlefield', 'Test Bear');
+      s = { ...s, instances: { ...s.instances, [bear]: { ...s.instances[bear]!, tapped: true } } };
+      s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'card', id: bear }] } as Action)));
+      const ch = characteristicsOf(s, s.instances[bear]!);
+      expect(s.instances[bear]!.zoneSeat).toBe(0);
+      expect(s.instances[bear]!.tapped).toBe(false);
+      expect(ch.keywords.has('haste')).toBe(true);
+      expect(hasSubtype(ch.typeLine, type)).toBe(true);
+      expect(hasSubtype(ch.typeLine, 'Bear')).toBe(true);
+      s = nextTurn(s);
+      expect(s.instances[bear]!.zoneSeat).toBe(1);
+      expect(hasSubtype(characteristicsOf(s, s.instances[bear]!).typeLine, type)).toBe(false);
+    });
+  }
+});
+
+describe('a permanent that becomes a creature "in addition to its other types" for the turn (D2158)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', ...extra,
+  });
+  const ROWS = [
+    R('Test Riddle', 'Enchantment', 'Whenever you cast a noncreature spell, you may have Test Riddle become a 3/3 Sphinx creature with flying in addition to its other types until end of turn.'),
+    R('Test Still', 'Enchantment', '{0}: Test Still becomes a 4/3 Centaur creature in addition to its other types until end of turn.'),
+    R('Test Colonnade', 'Enchantment', '{0}: Until end of turn, Test Colonnade becomes a 2/5 Wall creature with defender. It\'s still an enchantment.'),
+    R('Test Testament', 'Enchantment', '{X}: Test Testament becomes an X/X Wall creature with defender in addition to its other types until end of turn.'),
+    R('Test Opt', 'Instant', 'Draw a card.'),
+  ];
+  const deck = customDeck({ id: 'd2158', name: 'Animated', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 40 }], data: ROWS as never[] });
+  const table = (hand: string[], board: string[]) => advanceTo(arena({
+    decks: { 0: 'd2158', 1: 'd2158' }, deckSpecs: { d2158: deck.deck },
+    hands: { 0: hand }, battlefield: { 0: [...board, 'Island', 'Island', 'Island', 'Island'] }, turn: 3, firstSeat: 0,
+  } as never), 'precombat-main');
+  const shape = (s: GameState, id: string) => {
+    const ch = characteristicsOf(s, s.instances[id]!);
+    return { creature: ch.isCreature, enchantment: hasType(ch.typeLine, 'enchantment'), power: ch.power, toughness: ch.toughness };
+  };
+
+  it('reads them', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS.slice(0, 4)) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  for (const yes of [true, false]) {
+    it(`"you may have ~ become": ${yes ? 'yes, a 3/3 flying Sphinx that is still an enchantment, until end of turn' : 'no, nothing changes'}`, () => {
+      let s = table(['Test Opt'], ['Test Riddle']);
+      const riddle = find(s, 0, 'battlefield', 'Test Riddle');
+      s = drain(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Opt') } as Action), 30);
+      for (let i = 0; i < 6; i++) {
+        const d = s.pendingDecision;
+        if (d !== null) { s = drain(apply(s, { type: 'auto:decide', by: d.seat, cards: [], option: (d.options ?? []).find((o) => (o === 'Yes') === yes)! } as Action), 30); continue; }
+        if (s.stackOrder.length === 0) break;
+        s = drain(passBoth(s), 30);
+      }
+      expect(shape(s, riddle)).toEqual(yes ? { creature: true, enchantment: true, power: 3, toughness: 3 } : { creature: false, enchantment: true, power: shape(s, riddle).power, toughness: shape(s, riddle).toughness });
+      if (yes) {
+        const ch = characteristicsOf(s, s.instances[riddle]!);
+        expect(ch.keywords.has('flying')).toBe(true);
+        expect(hasSubtype(ch.typeLine, 'Sphinx')).toBe(true);
+      }
+      s = nextTurn(s);
+      expect(shape(s, riddle).creature).toBe(false);
+    });
+  }
+
+  it('an activated "in addition to its other types", and "It\'s still an enchantment."', () => {
+    let s = table([], ['Test Still', 'Test Colonnade']);
+    const still = find(s, 0, 'battlefield', 'Test Still');
+    const colonnade = find(s, 0, 'battlefield', 'Test Colonnade');
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: still, abilityIndex: 0 } as Action)), 30);
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: colonnade, abilityIndex: 0 } as Action)), 30);
+    expect(shape(s, still)).toEqual({ creature: true, enchantment: true, power: 4, toughness: 3 });
+    expect(shape(s, colonnade)).toEqual({ creature: true, enchantment: true, power: 2, toughness: 5 });
+    expect(characteristicsOf(s, s.instances[colonnade]!).keywords.has('defender')).toBe(true);
+  });
+
+  it('an X size is the X paid', () => {
+    let s = table([], ['Test Testament']);
+    const testament = find(s, 0, 'battlefield', 'Test Testament');
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: testament, abilityIndex: 0, x: 3 } as Action)), 30);
+    expect(shape(s, testament)).toEqual({ creature: true, enchantment: true, power: 3, toughness: 3 });
+  });
+});
+
+describe('toxic granted by an Equipment, an Aura and a pump (D2159)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra,
+  });
+  const ROWS = [
+    R('Test Injector', 'Artifact — Equipment', 'Equipped creature gets +0/+2 and has toxic 1.\nEquip {0}'),
+    R('Test Communion', 'Enchantment — Aura', 'Enchant creature\nEnchanted creature has toxic 2.'),
+    R('Test Ascent', 'Instant', 'Until end of turn, target creature gets +1/+3 and gains flying and toxic 1.'),
+    R('Test Toxic Rat', 'Creature — Rat', 'Toxic 1', { power: '1', toughness: '1' }),
+    R('Test Cub', 'Creature — Bear', '', { power: '2', toughness: '2' }),
+  ];
+  const deck = customDeck({ id: 'd2159', name: 'Granted toxic', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 40 }], data: ROWS as never[] });
+  /** Seat 0 readies `setup` on its creature, then attacks seat 1 with it unblocked; the poison seat 1 ends with. */
+  const poisonAfter = (creature: string, setup: (s: GameState, id: string) => GameState, hand: string[] = [], board: string[] = []) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd2159', 1: 'd2159' }, deckSpecs: { d2159: deck.deck },
+      hands: { 0: hand }, battlefield: { 0: [creature, ...board] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    const id = find(s, 0, 'battlefield', creature);
+    s = setup(s, id);
+    s = advanceTo(s, 'declare-attackers');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: id, defender: 1 }] });
+    s = drain(advanceTo(s, 'postcombat-main'), 30);
+    return { s, id };
+  };
+
+  it('reads them', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS.slice(0, 3)) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('nothing granted: a plain 2/2 gives no poison', () => {
+    expect(poisonAfter('Test Cub', (s) => s).s.seats[1]!.poison).toBe(0);
+  });
+
+  it('equipped: toxic 1, and 2 damage', () => {
+    const { s } = poisonAfter('Test Cub', (st, id) => drain(passBoth(apply(st, { type: 'auto:activate', by: 0, card: find(st, 0, 'battlefield', 'Test Injector'), abilityIndex: 0, targets: [{ kind: 'card', id }] } as Action)), 30), [], ['Test Injector']);
+    expect(s.seats[1]!.poison).toBe(1);
+    expect(life(s, 1)).toBe(18);
+  });
+
+  it('enchanted: toxic 2', () => {
+    const { s } = poisonAfter('Test Cub', (st, id) => drain(passBoth(apply(st, { type: 'auto:cast', by: 0, card: find(st, 0, 'hand', 'Test Communion'), targets: [{ kind: 'card', id }] } as Action)), 30), ['Test Communion']);
+    expect(s.seats[1]!.poison).toBe(2);
+  });
+
+  it('added to printed toxic: a toxic 1 Rat enchanted gives 3', () => {
+    const { s } = poisonAfter('Test Toxic Rat', (st, id) => drain(passBoth(apply(st, { type: 'auto:cast', by: 0, card: find(st, 0, 'hand', 'Test Communion'), targets: [{ kind: 'card', id }] } as Action)), 30), ['Test Communion']);
+    expect(s.seats[1]!.poison).toBe(3);
+  });
+
+  it('the pump: toxic 1 this turn, and gone next turn', () => {
+    let { s, id } = poisonAfter('Test Cub', (st, cub) => drain(passBoth(apply(st, { type: 'auto:cast', by: 0, card: find(st, 0, 'hand', 'Test Ascent'), targets: [{ kind: 'card', id: cub }] } as Action)), 30), ['Test Ascent']);
+    expect(s.seats[1]!.poison).toBe(1);
+    expect(life(s, 1)).toBe(17);
+    s = nextTurn(nextTurn(s));
+    expect(characteristicsOf(s, s.instances[id]!).toxic).toBe(0);
+  });
+});

@@ -4201,6 +4201,8 @@ export interface PumpOptions {
   /** See `ContinuousEffect.protectionFrom` — protection from a colour (CR 702.16). */
   /** See `ContinuousEffect.protectionQualities` (D1645). */
   readonly protectionQualities?: readonly string[];
+  /** See `ContinuousEffect.toxic` (D2159). */
+  readonly toxic?: number;
   readonly protectionFrom?: readonly Color[];
   /** See `ContinuousEffect.protectionSparesSource` (D1189). */
   readonly protectionSparesSource?: true;
@@ -4367,6 +4369,7 @@ export function modsFrom(opts: PumpOptions): Omit<ContinuousEffect, 'id' | 'crea
     ...(opts.cantAttackController ? { cantAttackController: true } : {}),
     ...(opts.protectionFrom ? { protectionFrom: opts.protectionFrom } : {}),
     ...(opts.protectionQualities ? { protectionQualities: opts.protectionQualities } : {}),
+    ...(opts.toxic ? { toxic: opts.toxic } : {}),
     ...(opts.protectionSparesSource ? { protectionSparesSource: true as const } : {}),
     ...(opts.protectionFromChosen ? { protectionFromChosen: true as const } : {}),
     ...(opts.protectionOutsideIdentity ? { protectionOutsideIdentity: true as const } : {}),
