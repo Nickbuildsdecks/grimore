@@ -5202,6 +5202,8 @@ export function expireEffects(
       return !ends;
     }
     if (effect.duration === when) return false;
+    // And one ending with the combat (D2124) ends with the turn at the latest.
+    if (when === 'end-of-turn' && effect.duration === 'end-of-combat') return false;
     // A static effect only exists while its source is on the battlefield.
     if (effect.duration === 'permanent') {
       const source = state.instances[effect.source];

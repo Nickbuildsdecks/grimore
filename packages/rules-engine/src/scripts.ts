@@ -19209,7 +19209,7 @@ function selfEffect(
         });
         const target = c.targets[0];
         if (nonland && target?.kind === 'card' && next.instances[target.id]?.zone === 'battlefield') next = addCounters(next, target.id, '+1/+1', 1);
-        return next;
+        return target?.kind === 'card' ? recordConnive(next, target.id) : next;
       },
     };
   }
@@ -19244,7 +19244,7 @@ function selfEffect(
         });
         const creature = itMeans(named, c);
         if (nonland && next.instances[creature]?.zone === 'battlefield') next = addCounters(next, creature, '+1/+1', 1);
-        return next;
+        return recordConnive(next, creature);
       },
     };
   }
@@ -25848,6 +25848,15 @@ const TRIGGER_SHAPES: readonly ({
     prologue: (self) => new RegExp(`^Whenever ${self} explores, (?<clause>.+)$`, 'i'),
     on: [{ kind: 'explores', who: 'self' }],
   },
+  // And connives (D2120): "Whenever a creature you control connives" (Ultron), "Whenever ~ connives".
+  {
+    prologue: () => /^Whenever (?:a|another) creature you control connives, (?<clause>.+)$/i,
+    from: (matched) => [{ kind: 'connives' as const, who: /^Whenever another/i.test(matched[0]) ? 'another' as const : 'any' as const, of: 'you' as const }],
+  },
+  {
+    prologue: (self) => new RegExp(`^Whenever ${self} connives, (?<clause>.+)$`, 'i'),
+    on: [{ kind: 'connives', who: 'self' }],
+  },
   // "Whenever you expend N" (D1002): your Nth total mana spent on spells this turn.
   {
     prologue: () => /^Whenever you expend (?<n>\d+), (?<clause>.+)$/i,
@@ -25874,6 +25883,22 @@ const TRIGGER_SHAPES: readonly ({
   {
     prologue: () => /^Whenever you complete a dungeon, (?<clause>.+)$/i,
     from: () => [{ kind: 'dungeon-completed' as const }],
+  },
+  /*
+    "Whenever you gain life during your turn", "… lose life …", "… gain or lose life …" (D2121):
+    Vampire Scrivener, Wax-Wane Witness, Moonstone Harbinger. Ajani's Pridemate's and D999's events, on the
+    watcher's controller's own turn only. "Gain or lose" is either event: an effect doing both
+    triggers it twice.
+  */
+  {
+    prologue: () => /^Whenever you (?<what>gain life|lose life|gain or lose life) during your turn, (?<clause>.+)$/i,
+    from: (matched) => {
+      const what = (matched.groups?.what ?? '').toLowerCase();
+      return [
+        ...(what === 'lose life' ? [] : [{ kind: 'life-gained' as const, by: 'you' as const, duringYourTurn: true as const }]),
+        ...(what === 'gain life' ? [] : [{ kind: 'life-lost' as const, by: 'you' as const, duringYourTurn: true as const }]),
+      ];
+    },
   },
   // "Whenever you / an opponent / a player loses life" (D999): Exquisite Blood.
   {
@@ -29817,6 +29842,17 @@ function triggerFromLine(line: string, name: string): Partial<CardScript> | null
   const read = triggerFromLineAsPrinted(line, name);
   if (read !== null) return read;
   const bare = withoutAbilityWord(plain(line).trim());
+  /*
+    "Enters under your control" (D2119), the older words for "you control enters": Decorated
+    Champion's "Whenever another Warrior enters under your team's control" once "your team" is you,
+    "Whenever a creature enters the battlefield under your control". The same event (CR 603.6a); only
+    after the printed line has refused. ("Under an opponent's control" already reads as printed.)
+  */
+  const underControl = /^(When(?:ever)? (?:.+? or )?(?:an?|another|one or more) )(.+?) (enters?|enter)(?: the battlefield)? under your control(, .+)$/i.exec(bare);
+  if (underControl !== null) {
+    const again = triggerFromLineAsPrinted(`${underControl[1]!}${underControl[2]!} you control ${underControl[3]!}${underControl[4]!}`, name);
+    if (again !== null) return again;
+  }
   if (!/^When you (?!do\b|control\b|have\b|next\b|cast this\b)/.test(bare)) return null;
   return triggerFromLineAsPrinted(bare.replace(/^When you /, 'Whenever you '), name);
 }
@@ -30330,7 +30366,8 @@ function triggerFromLineAsPrinted(line: string, name: string): Partial<CardScrip
     // cycling does not record: read with an X of 0 it would be a different card.
     if (on.some((k) => k.kind === 'cycles') && /\bwith (?:power|toughness|mana value) X\b/.test(text)) return null;
     /*
-      A once-a-turn restriction on a shape that emits **several** events refuses the whole line.
+      A once-a-turn restriction on a shape that emits **several** events refused the whole line,
+      until D2121 (below).
 
       Each event becomes its own `TriggerDef` with its own index and so its own record, so a
       printed ability carried across two of them would fire once per event kind — one printed
@@ -30339,7 +30376,7 @@ function triggerFromLineAsPrinted(line: string, name: string): Partial<CardScrip
       between two readings rather than the right one (D487). See `TriggerDef.onceEachTurn` for the
       measurement that says this costs nothing today.
     */
-    if (restriction.onceEachTurn === true && on.length > 1) return null;
+    // D2121: carried instead, the events after the first sharing the first's record (`onceEachTurnWith`).
     /*
       The clause is `clause` where a row names it, and group 1 everywhere else. Two ways of saying
       the same thing because the parsed row's own groups come first in the sentence: the effect is
@@ -30436,12 +30473,12 @@ function triggerFromLineAsPrinted(line: string, name: string): Partial<CardScrip
         return zone === 'command' || zone === 'battlefield';
       };
       return {
-        triggers: on.map((event) => ({
+        triggers: on.map((event, i) => ({
           on: event,
           description: shown,
           inCommandZone: true as const,
           condition: there,
-          ...(restriction.onceEachTurn === true ? { onceEachTurn: true as const } : {}),
+          ...(restriction.onceEachTurn === true ? { onceEachTurn: true as const, ...(i > 0 ? { onceEachTurnWith: i } : {}) } : {}),
           ...(body.targets === undefined ? {} : { targets: body.targets }),
           ...(body.decisions === undefined ? {} : { decisions: body.decisions }),
           effect: body.effect,
@@ -30458,12 +30495,12 @@ function triggerFromLineAsPrinted(line: string, name: string): Partial<CardScrip
       if (back === null || back.beforeDecisions !== undefined) return null;
       const inYard: NonNullable<TriggerDef['condition']> = (c) => c.state.instances[c.source]?.zone === 'graveyard';
       return {
-        triggers: on.map((event) => ({
+        triggers: on.map((event, i) => ({
           on: event,
           description: shown,
           inGraveyard: true as const,
           condition: inYard,
-          ...(restriction.onceEachTurn === true ? { onceEachTurn: true as const } : {}),
+          ...(restriction.onceEachTurn === true ? { onceEachTurn: true as const, ...(i > 0 ? { onceEachTurnWith: i } : {}) } : {}),
           ...(back.targets === undefined ? {} : { targets: back.targets }),
           ...(back.decisions === undefined ? {} : { decisions: back.decisions }),
           effect: back.effect,
@@ -30485,11 +30522,11 @@ function triggerFromLineAsPrinted(line: string, name: string): Partial<CardScrip
       const back = own(clause) ?? optionalEffect(clause, own);
       if (back === null) return null;
       return {
-        triggers: on.map((event) => ({
+        triggers: on.map((event, i) => ({
           on: event,
           description: shown,
           inGraveyard: true as const,
-          ...(restriction.onceEachTurn === true ? { onceEachTurn: true as const } : {}),
+          ...(restriction.onceEachTurn === true ? { onceEachTurn: true as const, ...(i > 0 ? { onceEachTurnWith: i } : {}) } : {}),
           ...(back.decisions === undefined ? {} : { decisions: back.decisions }),
           effect: back.effect,
         } as TriggerDef)),
@@ -30605,11 +30642,11 @@ function triggerFromLineAsPrinted(line: string, name: string): Partial<CardScrip
     // `spellFlags` is deliberately not spread: it is advice about casting a spell, and a triggered
     // ability is not cast. See `targetedEffect`.
     return {
-      triggers: on.map((event) => ({
+      triggers: on.map((event, i) => ({
         on: event,
         description: shown,
         // "This ability triggers only once each turn" (D532), spent in `fireTrigger`.
-        ...(restriction.onceEachTurn === true ? { onceEachTurn: true as const } : {}),
+        ...(restriction.onceEachTurn === true ? { onceEachTurn: true as const, ...(i > 0 ? { onceEachTurnWith: i } : {}) } : {}),
         ...(restriction.doOnceEachTurn === true ? { condition: (c: EffectContext) => !doneThisTurn(c) } : {}),
         ...(read.targets === undefined ? {} : { targets: read.targets }),
         ...(read.decisions === undefined ? {} : { decisions: read.decisions }),
@@ -37437,6 +37474,37 @@ function readEffectCore(
       }
     }
   }
+  /*
+    "… can't be blocked this combat", "… gets +2/+0 until end of combat", "Until end of combat, …"
+    (D2124): Yuan Shao's Infantry, Ma Chao, Murk Dwellers, Forgestoker Dragon, Jade Statue. Read as
+    the turn's restriction or size, then ended with the combat (`end-of-combat`, expired as the end of
+    combat step begins, and at the latest with the turn).
+  */
+  const combatShape = /^(?:until end of combat, (.+)|(.+) (?:this combat|until end of combat))$/i.exec(clause.trim().replace(/\.$/, ''));
+  if (combatShape !== null) {
+    const body = (combatShape[1] ?? combatShape[2])!;
+    if (/\b(?:gets?|gains?|has|have|loses?|becomes?|can['\u2019]t|cannot)\b/i.test(body) && !/\b(?:play|cast|if able)\b/i.test(body)) {
+      const restriction = combatShape[1] === undefined && /\bcan['\u2019]t\b/i.test(body);
+      const inner = readEffect(combatShape[1] !== undefined ? `until end of turn, ${body}`
+        : restriction ? `${body} this turn` : `${body} until end of turn`, name, where);
+      if (inner !== null) {
+        const shorten = (fn: EffectFn): EffectFn => (c) => {
+          const before = new Set(c.state.effects.map((e) => e.id));
+          const after = fn(c);
+          return {
+            ...after,
+            effects: after.effects.map((e) => (!before.has(e.id) && e.duration === 'end-of-turn'
+              ? { ...e, duration: 'end-of-combat' as const } : e)),
+          };
+        };
+        return {
+          ...inner,
+          effect: shorten(inner.effect),
+          ...(inner.immediate === undefined ? {} : { immediate: shorten(inner.immediate) }),
+        };
+      }
+    }
+  }
   const nextTurnShape = /^(?:until your next turn, (.+)|(.+) until your next turn)$/i.exec(clause.trim().replace(/\.$/, ''));
   if (nextTurnShape !== null) {
     const body = (nextTurnShape[1] ?? nextTurnShape[2])!;
@@ -37728,6 +37796,22 @@ function readEffectCore(
             ...(which === 'power' ? {} : { toughness: Math.max(0, now.toughness) }),
           });
         }, c.state),
+    };
+  }
+  // And its own (D2123): "Double Targ Nar's power and toughness until end of turn" (Reckless Amplimancer).
+  const doubledSelf = new RegExp(`^double (?:${selfRef(name)})'s (power(?: and toughness)?) until end of turn$`, 'i').exec(clause.trim());
+  if (doubledSelf !== null && name !== '') {
+    const both = / and toughness$/i.test(doubledSelf[1]!);
+    return {
+      effect: (c) => {
+        const inst = c.state.instances[c.source];
+        if (inst === undefined || inst.zone !== 'battlefield') return c.state;
+        const now = characteristicsOf(c.state, inst);
+        return pump(c.state, [c.source], c.source, c.controller, {
+          power: Math.max(0, now.power),
+          ...(both ? { toughness: Math.max(0, now.toughness) } : {}),
+        });
+      },
     };
   }
   const doubled = /^double (?:(target [^']+?)'s (power(?: and toughness)?)|the (power(?: and toughness)?) of (target .+?)) until end of turn$/i.exec(clause.trim());
@@ -43705,6 +43789,10 @@ function tokenAbilityRider(clauses: readonly string[], name: string): ReadEffect
  * before the discard is asked, which is the order the rules give. "Connives X" is not read.
  */
 const CONNIVE = '\u000fconnive';
+/** A connive, recorded for "whenever a creature you control connives" (D2120), as explores are (D1119). */
+function recordConnive(state: GameState, creature: string): GameState {
+  return state.automated && state.instances[creature] !== undefined ? { ...state, connived: [...(state.connived ?? []), creature] } : state;
+}
 /**
  * Recruit (D1906): "Draw a card, then discard a card. If you discarded a nonland card, create a 1/1
  * white Human Soldier creature token." Connive's shape with a token in place of the counter: the
@@ -45627,6 +45715,61 @@ function dieResultGroup(clauses: readonly string[], name: string, where: Subject
   trigger passes its event-relative reader, so Creepy Doll's "Whenever ~ deals combat damage to a
   creature, flip a coin. If you win the flip, destroy that creature" names the creature dealt damage.
 */
+/**
+ * The Adversaries (D2122): "you may pay {1}{W} any number of times. When you pay this cost one or
+ * more times, put that many valor counters on Intrepid Adversary" (Tainted Adversary's "…, then
+ * create twice that many black 2/2 Zombie creature tokens with decayed"). One number question, how
+ * many times, offered up to what the seat can pay and paid by the engine, the cost once per time
+ * (`NumberDecisionSpec.payX.perUnit`); then, if it was paid at least once, each part of the body in
+ * order with "that many" as the number of times, or twice it.
+ *
+ * The reflexive trigger ("When you pay …") is resolved in place: nothing can respond between the
+ * payment and the effect that a player could not answer the trigger itself with, so the two are
+ * one effect while nothing in the body is targeted. A body with a target (Primal and Spectral
+ * Adversary's "up to that many target …") is refused: its targets would be chosen with the
+ * reflexive trigger, after the payment, and up to the number paid, which this does not model.
+ * The bot pays as many times as it can.
+ */
+function repeatedPayment(clauses: readonly string[], name: string, where: SubjectZone | null): ReadEffect | null {
+  // The body's ", then …" arrives as clauses of its own.
+  if (clauses.length < 2) return null;
+  const paid = /^you may pay ((?:\{[^}X]+\})+) any number of times\.?$/i.exec(clauses[0]!.trim());
+  const then = /^when you pay this cost one or more times, (.+?)\.?$/i.exec(clauses[1]!.trim());
+  if (paid === null || then === null) return null;
+  const cost = paid[1]!;
+  if (parseManaCost(cost).unsupported !== undefined) return null;
+  const body = [then[1]!, ...clauses.slice(2).map((text) => text.trim().replace(/\.$/, ''))];
+  const parts = body.map((text) => {
+    const twice = /\btwice that many\b/i.test(text);
+    // Tainted Adversary prints the colour before the size ("black 2/2"); the token reader takes "2/2 black".
+    const marked = text.replace(/\b(?:twice )?that many\b/gi, '\u000e many')
+      .replace(/\b(white|blue|black|red|green|colorless) (\d+\/\d+) /gi, '$2 $1 ');
+    return { twice, read: composeEffects([marked], name, where) };
+  });
+  if (parts.some((p) => p.read === null || (p.read.targets ?? []).length > 0 || (p.read.decisions ?? []).length > 0
+    || p.read.beforeDecisions !== undefined || p.read.reflexive !== undefined)) return null;
+  if (!/\bthat many\b/i.test(body.join(' '))) return null;
+  return {
+    decisions: [{
+      who: 'controller',
+      prompt: `Pay ${cost} how many times?`,
+      range: () => ({ min: 0, max: X_PAID_AT_MOST }),
+      payX: { perX: 0, perUnit: cost },
+      best: () => X_PAID_AT_MOST,
+    }],
+    effect: (c) => {
+      const times = Math.max(0, c.decisions[0]?.amount ?? 0);
+      if (times === 0) return c.state;
+      let state = c.state;
+      for (const part of parts) {
+        const amount = part.twice ? times * 2 : times;
+        state = part.read!.effect({ ...c, state, decisions: [], x: amount, eventAmount: amount });
+      }
+      return state;
+    },
+  };
+}
+
 function coinFlipGroup(
   clauses: readonly string[], name: string, where: SubjectZone | null,
   branch: (text: string) => ReadEffect | null = (text) => composeEffects([text], name, where),
@@ -45895,6 +46038,9 @@ function composeEffectsAsPrinted(
   // Gix's Command's untargeted counters (D2115): see `countersOnUpToOneCreature`.
   const chosenCounters = countersOnUpToOneCreature(clauses);
   if (chosenCounters !== null) return chosenCounters;
+  // The Adversaries' "you may pay {1}{W} any number of times" (D2122): see `repeatedPayment`.
+  const paidTimes = repeatedPayment(clauses, name, where);
+  if (paidTimes !== null) return paidTimes;
   // Elite Spellbinder's look-exile-and-tax (D2112): see `exileFromHandToPlay`.
   const bound = exileFromHandToPlay(clauses);
   if (bound !== null) return bound;
@@ -53320,6 +53466,17 @@ function interveningConditionFor(
     // The step empties `combat` as it begins, so the attacks are read from `endedCombat` as well.
     return (c) => [...c.state.combat.attacks, ...(c.state.endedCombat ?? [])]
       .some((attack) => attack.attacker === c.source || attack.blockers.includes(c.source));
+  }
+  /*
+    Pack tactics (D2123): "if you attacked with creatures with total power 6 or greater this combat"
+    (Gnoll Hunter, Werewolf Pack Leader, Targ Nar). The power of the creatures this controller
+    declared as attackers in this combat, as they were declared (`CombatState.declaredPower`).
+  */
+  const pack = /^you attacked with creatures with total power (\d+) or greater this combat$/i.exec(fact);
+  if (pack !== null) {
+    const least = Number(pack[1]);
+    // Every printing is on "Whenever ~ attacks", so the attacking player is always this one's controller.
+    return (c) => c.state.combat.attackersDeclared && (c.state.combat.declaredPower ?? 0) >= least;
   }
   /*
     "If you have at least 7 life more than your starting life total" (D1896), D1894's condition where

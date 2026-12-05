@@ -8059,6 +8059,9 @@ describe('deck coverage', () => {
       'trigger player-damaged',
       // D1119: "whenever a creature you control explores"; no pool deck plays one.
       'trigger explores',
+      // D2120: "whenever a creature you control connives" (Ultron, Iron Monger); driven at runtime
+      // by the D2120 event; no pool deck plays one.
+      'trigger connives',
       // D1004: state triggers ("When you control no Islands, sacrifice ~"); no pool deck plays one.
       'trigger state',
       // D762: ascend, 29 legal lines; the compiler reads them, no pool deck plays one.
@@ -122896,5 +122899,267 @@ describe('"~ or equipped creature attacks" and "enchanted creature becomes block
       return [c.power, c.keywords.has('trample')];
     };
     expect([fury(true), fury(false)]).toEqual([[6, true], [2, false]]);
+  });
+});
+
+describe('"Your team" read as "you" in a game without teams (D2119)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const CHAMP = row('Test Champ', 'Creature — Human Warrior', "Whenever another Warrior enters under your team's control, put a +1/+1 counter on Test Champ.", { colors: ['G'], power: '1', toughness: '1' });
+  const RUSH = row('Test Rush', 'Creature — Human Warrior', 'Warriors your team controls have haste.', { colors: ['R'], power: '1', toughness: '1' });
+  const GRUNT = row('Test Grunt', 'Creature — Orc Warrior', '', { colors: ['R'], power: '2', toughness: '1' });
+  const WATCH = row('Test Watch', 'Enchantment', "Whenever a creature enters under an opponent's control, you gain 1 life.", { colors: ['W'] });
+  const ROWS = [CHAMP, RUSH, GRUNT, WATCH];
+  const deck = customDeck({ id: 'd2119', name: 'Team', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  const table = (mine: string[], theirs: string[], hand: string[] = [], by: 0 | 1 = 0) => advanceTo(arena({ decks: { 0: 'd2119', 1: 'd2119' }, deckSpecs: { d2119: deck.deck }, hands: { [by]: hand }, battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: by }), 'precombat-main');
+
+  it('both read whole, the printed text kept', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [CHAMP, RUSH, WATCH]) {
+      const read = compileCard(r as never);
+      expect(read, r.name).toMatchObject({ ok: true, unread: [] });
+      expect(read.ok ? read.def.oracleText : '').toBe(r.oracle_text);
+    }
+  });
+
+  it('my Warrior entering puts a counter on the Champ; the opponent\'s does not', () => {
+    const counters = (by: 0 | 1) => {
+      const s = table(['Test Champ'], [], ['Test Grunt'], by);
+      const t = drain(passBoth(apply(s, { type: 'auto:cast', by, card: find(s, by, 'hand', 'Test Grunt') } as Action)), 20);
+      return t.instances[find(s, 0, 'battlefield', 'Test Champ')]!.counters['+1/+1'] ?? 0;
+    };
+    expect([counters(0), counters(1)]).toEqual([1, 0]);
+  });
+
+  it("\"enters under an opponent's control\": the opponent's Grunt gains me 1 life, mine nothing", () => {
+    const gained = (by: 0 | 1) => {
+      const s = table(['Test Watch'], [], ['Test Grunt'], by);
+      const t2 = drain(passBoth(apply(s, { type: 'auto:cast', by, card: find(s, by, 'hand', 'Test Grunt') } as Action)), 20);
+      return t2.seats[0]!.life - s.seats[0]!.life;
+    };
+    expect([gained(1), gained(0)]).toEqual([1, 0]);
+  });
+
+  it('my Warriors have haste; the opponent\'s do not', () => {
+    const s = table(['Test Rush', 'Test Grunt'], ['Test Grunt']);
+    const haste = (seat: 0 | 1) => characteristicsOf(s, s.instances[find(s, seat, 'battlefield', 'Test Grunt')]!).keywords.has('haste');
+    expect([haste(0), haste(1)]).toEqual([true, false]);
+  });
+});
+
+describe('"Whenever a creature you control connives" (D2120)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const SPY = row('Test Spy', 'Creature — Human Rogue', 'When Test Spy enters, it connives.', { colors: ['U'], power: '1', toughness: '1' });
+  const BOSS = row('Test Boss', 'Enchantment', 'Whenever a creature you control connives, you gain 2 life.', { colors: ['B'] });
+  const SELF = row('Test Plotter', 'Creature — Human Rogue', 'When Test Plotter enters, it connives.\nWhenever Test Plotter connives, you gain 3 life.', { colors: ['U'], power: '1', toughness: '1' });
+  const ROD = row('Test Rod', 'Artifact', '{0}: Target creature you control connives.');
+  const ROWS = [SPY, BOSS, SELF, ROD];
+  const deck = customDeck({ id: 'd2120', name: 'Connive', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 48 }], data: ROWS as never[] });
+  const life = (watcher: string[], spell: string, by: 0 | 1 = 0) => {
+    const s = advanceTo(arena({ decks: { 0: 'd2120', 1: 'd2120' }, deckSpecs: { d2120: deck.deck }, hands: { [by]: [spell, 'Island'] }, battlefield: { 0: watcher, 1: [] }, turn: 3, firstSeat: by }), 'precombat-main');
+    const t = drain(passBoth(apply(s, { type: 'auto:cast', by, card: find(s, by, 'hand', spell) } as Action)), 30);
+    expect(t.pendingDecision?.prompt).toBe('Discard a card (connive)');
+    const u = drain(apply(t, { type: 'auto:decide', by, cards: [find(t, by, 'hand', 'Island')] } as Action), 30);
+    return u.seats[0]!.life - s.seats[0]!.life;
+  };
+
+  it('all read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [SPY, BOSS, SELF]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('my creature conniving gains 2; the opponent\'s gains me nothing; nothing without the watcher', () => {
+    expect([life(['Test Boss'], 'Test Spy'), life(['Test Boss'], 'Test Spy', 1), life([], 'Test Spy')]).toEqual([2, 0, 0]);
+  });
+
+  it('"Whenever ~ connives": its own connive gains 3', () => {
+    expect(life([], 'Test Plotter')).toBe(3);
+  });
+
+  it('a target creature conniving (D1141) counts too', () => {
+    expect(compileCard(ROD as never)).toMatchObject({ ok: true, unread: [] });
+    const s = advanceTo(arena({ decks: { 0: 'd2120', 1: 'd2120' }, deckSpecs: { d2120: deck.deck }, hands: { 0: ['Island'] }, battlefield: { 0: ['Test Boss', 'Test Rod', 'Test Spy'], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const spy = find(s, 0, 'battlefield', 'Test Spy');
+    let t = apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Rod'), abilityIndex: 0, targets: [{ kind: 'card', id: spy }] } as Action);
+    for (let i = 0; i < 6 && t.pendingDecision === null && t.stackOrder.length > 0; i++) t = passBoth(t);
+    expect(t.pendingDecision?.prompt).toBe('Discard a card (connive)');
+    const u = drain(apply(t, { type: 'auto:decide', by: 0, cards: [find(t, 0, 'hand', 'Island')] } as Action), 30);
+    expect(u.seats[0]!.life - s.seats[0]!.life).toBe(2);
+  });
+});
+
+describe('"Whenever you gain (or lose) life during your turn" (D2121)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const SCRIB = row('Test Scrivener', 'Creature — Vampire', 'Whenever you gain life during your turn, put a +1/+1 counter on Test Scrivener.\nWhenever you lose life during your turn, put a +1/+1 counter on Test Scrivener.', { colors: ['B'], power: '1', toughness: '1' });
+  const HARB = row('Test Harbinger', 'Creature — Bat', 'Whenever you gain or lose life during your turn, put a +1/+1 counter on Test Harbinger. This ability triggers only once each turn.', { colors: ['B'], power: '1', toughness: '1' });
+  const WIT = row('Test Witness', 'Creature — Human', 'Whenever you gain or lose life during your turn, put a +1/+1 counter on Test Witness.', { colors: ['W'], power: '1', toughness: '1' });
+  const FONT = row('Test Font', 'Artifact', '{0}: You gain 1 life.');
+  const LEECH = row('Test Leech', 'Artifact', '{0}: You lose 1 life.');
+  const ROWS = [SCRIB, HARB, WIT, FONT, LEECH];
+  const deck = customDeck({ id: 'd2121', name: 'Life', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 40 }], data: ROWS as never[] });
+  /** Seat 0's counters on `who` after it uses each named artifact in turn, on its own turn or not. */
+  const counters = (who: string, uses: string[], mine = true) => {
+    let s = advanceTo(arena({ decks: { 0: 'd2121', 1: 'd2121' }, deckSpecs: { d2121: deck.deck }, battlefield: { 0: [who, 'Test Font', 'Test Leech'], 1: [] }, turn: 3, firstSeat: mine ? 0 : 1 }), 'precombat-main');
+    for (const use of uses) {
+      if (!mine) s = apply(s, { type: 'auto:pass', by: 1 });
+      s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', use), abilityIndex: 0 } as Action)), 20);
+    }
+    return s.instances[find(s, 0, 'battlefield', who)]!.counters['+1/+1'] ?? 0;
+  };
+
+  it('all read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [SCRIB, HARB, WIT]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('gaining and losing on my turn each count; on the opponent\'s turn neither does', () => {
+    expect([counters('Test Scrivener', ['Test Font']), counters('Test Scrivener', ['Test Leech']), counters('Test Scrivener', ['Test Font', 'Test Leech'])]).toEqual([1, 1, 2]);
+    expect([counters('Test Scrivener', ['Test Font'], false), counters('Test Scrivener', ['Test Leech'], false)]).toEqual([0, 0]);
+  });
+
+  it('"gain or lose" fires on either; "only once each turn" holds across both', () => {
+    expect([counters('Test Witness', ['Test Font', 'Test Leech']), counters('Test Witness', ['Test Font', 'Test Leech'], false)]).toEqual([2, 0]);
+    expect([counters('Test Harbinger', ['Test Leech']), counters('Test Harbinger', ['Test Font', 'Test Leech']), counters('Test Harbinger', ['Test Leech', 'Test Font', 'Test Font'])]).toEqual([1, 1, 1]);
+  });
+});
+
+describe('"You may pay {1}{W} any number of times. When you pay this cost one or more times, …" (D2122)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const BRAVE = row('Test Brave', 'Creature — Human Warrior', 'When Test Brave enters, you may pay {1}{W} any number of times. When you pay this cost one or more times, put that many +1/+1 counters on Test Brave.', { colors: ['W'], power: '1', toughness: '1' });
+  const ROT = row('Test Rot', 'Creature — Zombie', 'When Test Rot enters, you may pay {2}{B} any number of times. When you pay this cost one or more times, put that many +1/+1 counters on Test Rot, then create twice that many black 2/2 Zombie creature tokens with decayed.', { colors: ['B'], power: '1', toughness: '1' });
+  const ROWS = [BRAVE, ROT];
+  const deck = customDeck({ id: 'd2122', name: 'Adversary', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Plains', count: 26 }, { name: 'Swamp', count: 26 }], data: ROWS as never[] });
+  const cast = (spell: string, lands: string[]) => {
+    const s = advanceTo(arena({ decks: { 0: 'd2122', 1: 'd2122' }, deckSpecs: { d2122: deck.deck }, hands: { 0: [spell] }, battlefield: { 0: lands, 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    let t = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell) } as Action)), 30);
+    for (let i = 0; i < 6 && t.pendingDecision === null && t.stackOrder.length > 0; i++) t = passBoth(t);
+    return t;
+  };
+  const answer = (t: ReturnType<typeof cast>, amount: number) => drain(apply(t, { type: 'auto:decide', by: 0, cards: [], amount } as Action), 30);
+  const untapped = (t: ReturnType<typeof cast>) => Object.values(t.instances).filter((i) => i.zone === 'battlefield' && i.zoneSeat === 0 && i.tapped !== true && /Plains|Swamp/.test(t.cardDefs[i.defKey]!.name)).length;
+  const counters = (t: ReturnType<typeof cast>, name: string) => t.instances[find(t, 0, 'battlefield', name)]!.counters['+1/+1'] ?? 0;
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('offers as many times as the mana pays, colour counted; paid twice: two counters, four lands tapped', () => {
+    const t = cast('Test Brave', ['Plains', 'Plains', 'Plains', 'Plains', 'Plains']);
+    expect(t.pendingDecision?.numbers).toEqual({ min: 0, max: 2 });
+    const u = answer(t, 2);
+    expect([counters(u, 'Test Brave'), untapped(u)]).toEqual([2, 1]);
+    expect(cast('Test Brave', ['Plains', 'Swamp', 'Swamp', 'Swamp', 'Swamp']).pendingDecision?.numbers).toEqual({ min: 0, max: 1 });
+  });
+
+  it('paid no times: nothing happens and nothing is tapped', () => {
+    const u = answer(cast('Test Brave', ['Plains', 'Plains']), 0);
+    expect([counters(u, 'Test Brave'), untapped(u)]).toEqual([0, 2]);
+  });
+
+  it('"then create twice that many": two payments make two counters and four decayed Zombies', () => {
+    const u = answer(cast('Test Rot', ['Swamp', 'Swamp', 'Swamp', 'Swamp', 'Swamp', 'Swamp']), 2);
+    const zombies = Object.values(u.instances).filter((i) => i.zone === 'battlefield' && i.isToken === true);
+    expect([counters(u, 'Test Rot'), zombies.length, untapped(u)]).toEqual([2, 4, 0]);
+    expect(zombies.every((z) => characteristicsOf(u, z).keywords.has('decayed'))).toBe(true);
+  });
+});
+
+describe('Pack tactics: "if you attacked with creatures with total power 6 or greater this combat" (D2123)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const GNOLL = row('Test Gnoll', 'Creature — Gnoll', 'Pack tactics — Whenever Test Gnoll attacks, if you attacked with creatures with total power 6 or greater this combat, put a +1/+1 counter on Test Gnoll.', { colors: ['G'], power: '2', toughness: '2' });
+  const OGRE = row('Test Ogre', 'Creature — Ogre', '', { colors: ['R'], power: '4', toughness: '4' });
+  const CUB = row('Test Cub', 'Creature — Bear', '', { colors: ['G'], power: '3', toughness: '3' });
+  const BRUTE = row('Test Brute', 'Creature — Ogre', '{0}: Double Test Brute\'s power and toughness until end of turn.', { colors: ['R'], power: '3', toughness: '2' });
+  const ROWS = [GNOLL, OGRE, CUB, BRUTE];
+  const deck = customDeck({ id: 'd2123', name: 'Pack', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  /** The Gnoll's +1/+1 counters after seat `by` attacks with `with`; `shrink` puts a -1/-1 counter on the Ogre once declared. */
+  const swing = (mine: string[], attackers: string[], shrink = false, by: 0 | 1 = 0) => {
+    let s = arena({ decks: { 0: 'd2123', 1: 'd2123' }, deckSpecs: { d2123: deck.deck }, battlefield: { [by]: mine, [by === 0 ? 1 : 0]: [] } as never, turn: 3, firstSeat: by });
+    s = advanceTo(s, 'declare-attackers');
+    s = apply(s, { type: 'auto:attack', by, attackers: attackers.map((a) => ({ attacker: find(s, by, 'battlefield', a), defender: by === 0 ? 1 : 0 })) } as Action);
+    if (shrink) {
+      const ogre = find(s, by, 'battlefield', 'Test Ogre');
+      s = { ...s, instances: { ...s.instances, [ogre]: { ...s.instances[ogre]!, counters: { ...s.instances[ogre]!.counters, '-1/-1': 1 } } } };
+    }
+    for (let i = 0; i < 4 && (i === 0 || s.stackOrder.length > 0); i++) s = passBoth(s);
+    return s.instances[find(s, by, 'battlefield', 'Test Gnoll')]!.counters['+1/+1'] ?? 0;
+  };
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [GNOLL, BRUTE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('6 power attacking: a counter; 5 or the Gnoll alone: none', () => {
+    expect([
+      swing(['Test Gnoll', 'Test Ogre'], ['Test Gnoll', 'Test Ogre']),
+      swing(['Test Gnoll', 'Test Cub'], ['Test Gnoll', 'Test Cub']),
+      swing(['Test Gnoll', 'Test Ogre'], ['Test Gnoll']),
+      swing(['Test Gnoll', 'Test Ogre'], ['Test Gnoll', 'Test Ogre'], false, 1),
+    ]).toEqual([1, 0, 0, 1]);
+  });
+
+  it('the power counted is the power as declared: shrunk afterwards, it still triggers', () => {
+    expect(swing(['Test Gnoll', 'Test Ogre'], ['Test Gnoll', 'Test Ogre'], true)).toBe(1);
+  });
+
+  it('"Double ~\'s power and toughness until end of turn": 3/2 becomes 6/4', () => {
+    const s = advanceTo(arena({ decks: { 0: 'd2123', 1: 'd2123' }, deckSpecs: { d2123: deck.deck }, battlefield: { 0: ['Test Brute', 'Test Ogre'], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const me = find(s, 0, 'battlefield', 'Test Brute');
+    const t = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: me, abilityIndex: 0 } as Action)), 20);
+    const c = characteristicsOf(t, t.instances[me]!);
+    const ogre = characteristicsOf(t, t.instances[find(s, 0, 'battlefield', 'Test Ogre')]!);
+    expect([c.power, c.toughness, ogre.power]).toEqual([6, 4, 4]);
+  });
+});
+
+describe('"… this combat" and "… until end of combat" (D2124)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const COURIER = row('Test Courier', 'Creature — Human', 'Whenever Test Courier attacks alone, Test Courier can\'t be blocked this combat.', { colors: ['U'], power: '1', toughness: '1' });
+  const DWELLER = row('Test Dweller', 'Creature — Horror', 'Whenever Test Dweller attacks and isn\'t blocked, it gets +2/+0 until end of combat.', { colors: ['B'], power: '1', toughness: '1' });
+  const WALL = row('Test Wall', 'Creature — Wall', 'Defender', { colors: ['W'], power: '0', toughness: '5' });
+  const STATUE = row('Test Statue', 'Artifact Creature — Golem', 'Defender\n{0}: Test Statue gets +3/+3 until end of combat.', { power: '1', toughness: '1' });
+  const ROWS = [COURIER, DWELLER, WALL, STATUE];
+  const deck = customDeck({ id: 'd2124', name: 'Combat', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 51 }], data: ROWS as never[] });
+  const attack = (who: string) => {
+    let s = arena({ decks: { 0: 'd2124', 1: 'd2124' }, deckSpecs: { d2124: deck.deck }, battlefield: { 0: [who], 1: ['Test Wall'] }, turn: 3, firstSeat: 0 });
+    s = advanceTo(s, 'declare-attackers');
+    const me = find(s, 0, 'battlefield', who);
+    s = passBoth(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: me, defender: 1 }] } as Action));
+    for (let i = 0; i < 4 && (s.stackOrder.length > 0 || s.step === 'declare-attackers'); i++) s = passBoth(s);
+    expect(s.step).toBe('declare-blockers');
+    return { s, me, wall: find(s, 1, 'battlefield', 'Test Wall') };
+  };
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [COURIER, DWELLER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('"can\'t be blocked this combat": the Wall has no block to make, and the effect is gone once combat ends', () => {
+    const { s, me } = attack('Test Courier');
+    // No legal block, so the defender's declaration is made for them, empty.
+    expect([s.combat.blockersDeclaredBy, s.combat.attacks[0]!.blockers]).toEqual([[1], []]);
+    expect(s.effects.filter((e) => e.source === me).map((e) => e.duration)).toEqual(['end-of-combat']);
+    const t = advanceTo(s, 'postcombat-main');
+    expect([20 - t.seats[1]!.life, t.effects.filter((e) => e.source === me).length]).toEqual([1, 0]);
+  });
+
+  it('"+2/+0 until end of combat": 3 damage dealt, a 1/1 again after combat', () => {
+    const { s, me } = attack('Test Dweller');
+    // The Wall could block it, so the defender is asked.
+    expect(s.combat.blockersDeclaredBy).toEqual([]);
+    let t = apply(s, { type: 'auto:block', by: 1, blocks: [] } as Action);
+    for (let i = 0; i < 4 && t.stackOrder.length > 0; i++) t = passBoth(t);
+    t = advanceTo(t, 'postcombat-main');
+    expect([20 - t.seats[1]!.life, characteristicsOf(t, t.instances[me]!).power]).toEqual([3, 1]);
+  });
+
+  it('made after combat, "until end of combat" ends with the turn at the latest', () => {
+    const s = advanceTo(arena({ decks: { 0: 'd2124', 1: 'd2124' }, deckSpecs: { d2124: deck.deck }, battlefield: { 0: ['Test Statue'], 1: [] }, turn: 3, firstSeat: 0 }), 'postcombat-main');
+    const me = find(s, 0, 'battlefield', 'Test Statue');
+    const t = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: me, abilityIndex: 0 } as Action)), 20);
+    const u = nextTurn(t);
+    expect([characteristicsOf(t, t.instances[me]!).power, characteristicsOf(u, u.instances[me]!).power]).toEqual([4, 1]);
   });
 });

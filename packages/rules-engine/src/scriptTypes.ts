@@ -1783,6 +1783,17 @@ export type TriggerEvent =
       readonly subjectSeat?: SeatIndex;
     }
   /**
+   * A creature connived (D2120, CR 701.50): "Whenever a creature you control connives" (Ultron,
+   * Glorious Purpose's kin), "Whenever ~ connives". Raised by `settle` for each connive recorded,
+   * whatever was discarded and wherever the creature is (CR 701.50c).
+   */
+  | {
+      readonly kind: 'connives';
+      readonly who?: 'self' | 'another' | 'any';
+      readonly of?: 'you' | 'any';
+      readonly subjectSeat?: SeatIndex;
+    }
+  /**
    * A **player** dealt damage, by any source, a spell's included (D1115): "Whenever a source you
    * control deals noncombat damage to an opponent" (Niv-Mizzet, Visionary; Virtue of Courage),
    * "Whenever an opponent is dealt noncombat damage" (Chandra's Spitfire), "Whenever a source an
@@ -1879,13 +1890,13 @@ export type TriggerEvent =
       readonly noCounter?: string;
     }
   /** `amount` set by the engine (D785): how much was gained, for "that much". */
-  | { readonly kind: 'life-gained'; readonly by?: 'you' | 'opponent' | 'any'; readonly amount?: number }
+  | { readonly kind: 'life-gained'; readonly by?: 'you' | 'opponent' | 'any'; readonly amount?: number; /** D2121: only on the watcher's own turn. */ readonly duringYourTurn?: true }
   /**
    * "Whenever an opponent / you / a player **loses life**" (D999): Exquisite Blood, Bloodthirsty
    * Conqueror. Raised once per seat per settle, with `amount` the life it lost there — read off
    * `lifeLostThisTurn`, so damage counts (CR 120.3a) and poison does not. `by` defaults to `you`.
    */
-  | { readonly kind: 'life-lost'; readonly by?: 'you' | 'opponent' | 'any'; readonly amount?: number }
+  | { readonly kind: 'life-lost'; readonly by?: 'you' | 'opponent' | 'any'; readonly amount?: number; /** D2121: only on the watcher's own turn. */ readonly duringYourTurn?: true }
   /**
    * "Whenever the Ring tempts you" (D1145, CR 701.54a): raised once for each time the Ring tempts the
    * seat, read off `GameState.ring`. Only "you" is printed.
@@ -2853,7 +2864,7 @@ export interface NumberDecisionSpec {
    * part, "{X}{R}", paid by the yes-or-no before it), and the engine pays `perX` generic mana for
    * each one before the effect runs, as it pays `ChoiceDecisionSpec.payIfChosen`.
    */
-  readonly payX?: { readonly perX: number; readonly alsoDue?: string };
+  readonly payX?: { readonly perX: number; readonly alsoDue?: string; /** D2122: a mana cost paid once per unit in place of `perX` generic ("{1}{W} any number of times"). */ readonly perUnit?: string };
   /** Never set on this shape; the four are told apart by which of these is present. */
   readonly from?: never;
   readonly options?: never;
@@ -3090,8 +3101,15 @@ export interface TriggerDef {
    * different card. No corpus printing is affected today (of the 140 legal cards whose restricted
    * line this compiler reads at all, 11 emit one event and none emit several), so the refusal costs
    * nothing measurable and is the reading that is right by construction (D487).
+   *
+   * D2121 carries it instead (Moonstone Harbinger, "Whenever you gain or lose life during your
+   * turn, … This ability triggers only once each turn."): each `TriggerDef` after the first of the
+   * printed ability says how many places back the first is, in `onceEachTurnWith`, and all of them
+   * record under the first's key, so the ability fires once a turn whichever event comes first.
    */
   readonly onceEachTurn?: true;
+  /** D2121: how many triggers back this printed ability's first `TriggerDef` is; see `onceEachTurn`. */
+  readonly onceEachTurnWith?: number;
   /**
    * A trigger a resolution creates for the rest of the turn (D2035, CR 603.7): Massacre Girl's
    * "Whenever a creature dies this turn, each creature other than Massacre Girl gets -1/-1 until end

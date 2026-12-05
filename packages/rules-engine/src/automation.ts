@@ -825,6 +825,11 @@ export function abilityUseKey(abilityIndex: number, grantedBy?: GrantedTriggerRe
  * Built on `abilityUseKey` rather than beside it so the granted case has one answer rather than
  * two. See that function for why a granted ability is keyed by its grantor as well.
  */
+/** What a number answer the engine pays costs (D1379): `perX` generic each, or `perUnit` repeated (D2122). */
+function paidXCost(payX: { readonly perX: number; readonly perUnit?: string }, amount: number): string {
+  return payX.perUnit !== undefined ? payX.perUnit.repeat(Math.max(0, amount)) : `{${amount * payX.perX}}`;
+}
+
 export function triggerFireKey(abilityIndex: number, grantedBy?: GrantedTriggerRef): string {
   return `t:${abilityUseKey(abilityIndex, grantedBy)}`;
 }
@@ -1798,7 +1803,8 @@ function triggerMatches(
     case 'coin-flip':
       return actorSeat === sourceSeat
         && (want.won === undefined || (event as Extract<TriggerEvent, { kind: 'coin-flip' }>).won === want.won);
-    // A creature explored (D1119): which one, and whose.
+    // A creature explored (D1119): which one, and whose. And connived (D2120), the same questions.
+    case 'connives':
     case 'explores': {
       const who = want.who ?? 'self';
       if (who === 'self' && !isSubject) return false;
@@ -1814,6 +1820,8 @@ function triggerMatches(
     // "Whenever you / an opponent / a player gains life" (D1039 for the opponent).
     case 'life-gained': {
       const by = want.by ?? 'you';
+      // D2121: "… during your turn", the watcher's controller's turn.
+      if (want.duringYourTurn === true && state?.activeSeat !== sourceSeat) return false;
       if (by === 'any') return true;
       if (actorSeat === undefined) return false;
       return by === 'you' ? actorSeat === sourceSeat : actorSeat !== sourceSeat;
@@ -1827,6 +1835,8 @@ function triggerMatches(
     // "Whenever you / an opponent / a player loses life" (D999): whose loss.
     case 'life-lost': {
       const by = want.by ?? 'you';
+      // D2121: "… during your turn", the watcher's controller's turn.
+      if (want.duringYourTurn === true && state?.activeSeat !== sourceSeat) return false;
       if (by === 'any') return true;
       if (actorSeat === undefined) return false;
       return by === 'you' ? actorSeat === sourceSeat : actorSeat !== sourceSeat;
@@ -2951,7 +2961,8 @@ function fireTrigger(
     still an object in the graveyard by the time a `dies` event is dispatched.
   */
   if (trigger.onceEachTurn === true && next.instances[holder] !== undefined) {
-    const fireKey = triggerFireKey(abilityIndex, grantedBy);
+    // D2121: one printed ability read as several events records under its first's key.
+    const fireKey = triggerFireKey(abilityIndex - (trigger.onceEachTurnWith ?? 0), grantedBy);
     if (requireInstance(next, holder).abilityUsedTurn?.[fireKey] === next.turn) return next;
     next = withInstance(next, holder, {
       abilityUsedTurn: {
@@ -5441,7 +5452,7 @@ function settle(state: GameState, before: GameState): GameState {
       || next.toGraveyard.length > 0 || (next.exiled ?? []).length > 0
       || (next.damageDealt ?? []).length > 0 || (next.cycled ?? []).length > 0
       || (next.sacrificed ?? []).length > 0 || (next.countersPut ?? []).length > 0
-      || (next.explored ?? []).length > 0 || (next.exerted ?? []).length > 0 || (next.classLevelsGained ?? []).length > 0
+      || (next.explored ?? []).length > 0 || (next.connived ?? []).length > 0 || (next.exerted ?? []).length > 0 || (next.classLevelsGained ?? []).length > 0
       || (next.proliferated ?? []).length > 0 || (next.energyGot ?? []).length > 0 || (next.diceRolled ?? []).length > 0 || (next.dilemmas ?? []).length > 0 || (next.crowned ?? []).length > 0
       || (next.coinsFlipped ?? []).length > 0 || (next.crewedVehicles ?? []).length > 0 || (next.exhaustsActivated ?? []).length > 0
       || (next.leftGraveyard ?? []).length > 0
@@ -5513,8 +5524,9 @@ function settle(state: GameState, before: GameState): GameState {
     const countered = next.countersPut ?? [];
     // And the Classes that gained a level (D1712).
     const levelled = next.classLevelsGained ?? [];
-    // And the creatures that explored (D1119).
+    // And the creatures that explored (D1119), and that connived (D2120).
     const explorers = next.explored ?? [];
+    const connivers = next.connived ?? [];
     // And the creatures exerted (D1830).
     const exertedNow = next.exerted ?? [];
     // And the seats that proliferated and that got energy (D1961).
@@ -5580,7 +5592,7 @@ function settle(state: GameState, before: GameState): GameState {
       reflexive: [],
       died: [], left: [], entered: [], dealtCombatDamage: [], drew: [], toGraveyard: [], exiled: [], graveyardFaces: undefined,
       copied: [], transformed: [], phased: [], detached: {}, unattached: [], damageDealt: [], cycled: [], sacrificed: [], countersPut: [], leftGraveyard: [],
-      explored: [], exerted: [], classLevelsGained: [], proliferated: [], energyGot: [], diceRolled: [], dilemmas: [], crowned: [], coinsFlipped: [], crewedVehicles: [], exhaustsActivated: [],
+      explored: [], connived: [], exerted: [], classLevelsGained: [], proliferated: [], energyGot: [], diceRolled: [], dilemmas: [], crowned: [], coinsFlipped: [], crewedVehicles: [], exhaustsActivated: [],
       // Drained here with the rest, and *after* the replacement passes above have read it: a
       // discard is a fact about a move that has already happened, and madness is the one thing
       // that asks about it.
@@ -5920,6 +5932,12 @@ function settle(state: GameState, before: GameState): GameState {
       const inst = next.instances[card] ?? next.vanished[card];
       if (inst === undefined) continue;
       next = raise(next, { kind: 'explores', subjectSeat: inst.zoneSeat }, inst.zoneSeat, card);
+    }
+    // "Whenever a creature you control connives" (D2120): one event per connive, wherever the creature is.
+    for (const card of connivers) {
+      const inst = next.instances[card] ?? next.vanished[card];
+      if (inst === undefined) continue;
+      next = raise(next, { kind: 'connives', subjectSeat: inst.zoneSeat }, inst.zoneSeat, card);
     }
     // "Whenever you exert a creature" (D1830): one event per exert, by the creature's controller.
     for (const card of exertedNow) {
@@ -7399,7 +7417,7 @@ function askOrFinish(
       // An X the engine pays (D1379): no more than the seat can pay, with any fixed part beside it.
       const payX = spec.payX;
       if (payX !== undefined) {
-        while (high > low && !canPayForAnswer(state, entry.seat, { cost: `${payX.alsoDue ?? ''}{${high * payX.perX}}` })) high -= 1;
+        while (high > low && !canPayForAnswer(state, entry.seat, { cost: `${payX.alsoDue ?? ''}${paidXCost(payX, high)}` })) high -= 1;
       }
       if (low === high) {
         answers = [...answers, { seat: entry.seat, ids: [], amount: low }];
@@ -8148,7 +8166,7 @@ function resolveObject(
       answers = answers.map((answer) => {
         const amount = answer.amount ?? 0;
         if (amount <= 0) return answer;
-        const cost = `{${amount * only.payX!.perX}}`;
+        const cost = paidXCost(only.payX!, amount);
         if (!canPayForAnswer(next, answer.seat, { cost })) return { ...answer, amount: 0 };
         next = payFrom(next, answer.seat, parseManaCost(cost), 0).state;
         return answer;
@@ -8161,7 +8179,7 @@ function resolveObject(
       const answer = answers[i];
       const amount = answer?.amount ?? 0;
       if (answer === undefined || amount <= 0) continue;
-      const cost = `{${amount * spec.payX.perX}}`;
+      const cost = paidXCost(spec.payX, amount);
       if (!canPayForAnswer(next, answer.seat, { cost })) {
         answers = answers.map((a, j) => (j === i ? { ...a, amount: 0 } : a));
         continue;

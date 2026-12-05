@@ -639,13 +639,16 @@ export function compileCard(row: CardDataRow): Compilation {
   // And the short name of a legendary card with an epithet (D1381): "Smaug", "Dáin".
   // A name with a full stop in it is read under an alias without one (D1438): see `undottedRow`.
   const undotted = undottedRow(row);
-  const read = undotted ?? row;
+  // And "your team" read as "you" (D2119): see `teamlessRow`.
+  const teamless = teamlessRow(undotted ?? row);
+  const read = teamless ?? undotted ?? row;
   // And a card with "Monstrosity X" (D2000): its "becomes monstrous" trigger's X is that one.
   // And a spell whose additional cost sacrifices X (D2019): the X announced with the sacrifice.
   const raw = withXPayable(/\{X\}/i.test(read.mana_cost ?? '') || /^(?:\{[^}]+\})+: Monstrosity X\b/m.test(String(read.oracle_text ?? ''))
     || /^As an additional cost to cast this spell, sacrifice X /m.test(String(read.oracle_text ?? '')), () => withEpithetAlias(
     read.name ?? '', epithetAliasOf(read.name ?? '', read.type_line ?? ''), () => compileUncached(read)));
-  const built = hauntOnSpellUnread(undotted === null ? raw : redotted(raw, row), row);
+  const printed = teamless === null ? raw : reteamed(raw, undotted ?? row);
+  const built = hauntOnSpellUnread(undotted === null ? printed : redotted(printed, row), row);
   if (key !== null) {
     if (COMPILED.size >= COMPILED_CAP) COMPILED.clear();
     COMPILED.set(key, built);
@@ -678,6 +681,43 @@ function undottedRow(row: CardDataRow): CardDataRow | null {
     text = text.split(printed).join(alias(printed));
   }
   return { ...row, name: alias(name), oracle_text: text };
+}
+
+/**
+ * "Your team" read as "you" (D2119). Battlebond's cards say "your team" for Two-Headed Giant, and in
+ * a game without teams, which is every game this engine plays, a player's team is that player alone
+ * (the set's release notes). "Creatures your team controls get +1/+1", "another Warrior enters under
+ * your team's control", "if your team gained life this turn", "your team may sacrifice", "whenever
+ * your team attacks with" are read as the same sentences about you. Lines about teammates stay as
+ * printed and unread. One face only, as `undottedRow` is.
+ */
+function teamlessRow(row: CardDataRow): CardDataRow | null {
+  const text = row.oracle_text ?? '';
+  if (!/\byour team\b/i.test(text) || faceRowsOf(row).length > 0) return null;
+  const rewritten = text
+    .replace(/\byour team controls\b/g, 'you control')
+    .replace(/\bunder your team's control\b/g, 'under your control')
+    .replace(/\bif your team gained\b/g, 'if you gained')
+    .replace(/\bYour team may\b/g, 'You may')
+    .replace(/\bwhenever your team attacks\b/gi, (m) => (m.startsWith('W') ? 'Whenever you attack' : 'whenever you attack'));
+  return rewritten === text ? null : { ...row, oracle_text: rewritten };
+}
+
+/** A compilation read under `teamlessRow`'s words, with the printed text put back (D2119). */
+function reteamed(read: Compilation, row: CardDataRow): Compilation {
+  if (!read.ok) return read;
+  const printedLines = (row.oracle_text ?? '').split('\n');
+  const rewrittenLines = (teamlessRow(row)?.oracle_text ?? '').split('\n');
+  const back = (line: string): string => {
+    const at = rewrittenLines.indexOf(line);
+    return at >= 0 ? printedLines[at] ?? line : line;
+  };
+  return {
+    ...read,
+    def: { ...read.def, oracleText: row.oracle_text ?? read.def.oracleText },
+    compiled: read.compiled.map(back),
+    unread: read.unread.map((u) => ({ ...u, line: back(u.line) })),
+  };
 }
 
 /** A compilation read under `undottedRow`'s alias, with the printed name and text put back. */

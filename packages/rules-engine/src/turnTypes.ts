@@ -794,6 +794,13 @@ export interface CombatState {
    * was asked. Only set when an order was actually owed, and never asked twice.
    */
   readonly damageOrdered: boolean;
+  /**
+   * The total power of the creatures declared as attackers, as they were declared (D2123): pack
+   * tactics' "if you attacked with creatures with total power 6 or greater this combat". A creature
+   * put onto the battlefield attacking was never declared (CR 508.4) and is not counted, and later
+   * changes to power do not matter (the pack tactics rulings).
+   */
+  readonly declaredPower?: number;
 }
 
 export const EMPTY_COMBAT: CombatState = Object.freeze({
@@ -1355,6 +1362,8 @@ export interface AutomationState {
    * Optional, so a game saved before it existed loads.
    */
   readonly explored?: readonly string[];
+  /** Creatures that connived and were not yet announced (D2120), raised by `settle` as `connives` events. */
+  readonly connived?: readonly string[];
   /** The creatures exerted (D1830, CR 701.39), raised by `settle` as `exerts` events. */
   readonly exerted?: readonly string[];
   /**

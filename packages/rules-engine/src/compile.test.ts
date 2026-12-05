@@ -15315,36 +15315,31 @@ describe('"This ability triggers only once each turn" (D532)', () => {
     expect(read.script?.triggers ?? []).toEqual([]);
   });
 
-  it('refuses the restriction on a line whose shape emits several events', () => {
+  // Retargeted by D2121: carried across the events, which share the first's record.
+  it('carries the restriction across a line whose shape emits several events (D2121)', () => {
     /*
       "When ~ enters or dies" is one printed ability over two events, and this compiler gives each
-      event its own `TriggerDef` and so its own once-a-turn record. Carrying the restriction across
-      them would be one printed ability firing twice a turn, so the line is refused whole. No legal
-      printing is affected — of the 140 whose restricted line this compiler reads at all, 11 emit
-      one event and none emit several — which is what makes this a reading that is right by
-      construction rather than one measured into place.
-
-      **The control below is what makes the refusal mean anything**, and writing this test without
-      it is how D531's break run found three rows refusing for the wrong reason: the first draft
-      used "When ~ enters and whenever you gain life", which has no shape at all, so the line was
-      refused by the prologue and the restriction never came into it.
+      event its own `TriggerDef`. D532 refused the restriction here, because each would have kept its
+      own once-a-turn record; since D2121 the second says how far back the first is
+      (`onceEachTurnWith`) and both record under the first's key, so the printed ability fires once.
     */
     const read = trig(
       'When Bloombrute enters or dies, draw a card. This ability triggers only once each turn.',
     );
     expect(read.ok).toBe(true);
     if (!read.ok) return;
-    expect(read.unread.map((u) => u.line)).toEqual([
-      'When Bloombrute enters or dies, draw a card. This ability triggers only once each turn.',
+    expect(read.unread.map((u) => u.line)).toEqual([]);
+    expect((read.script?.triggers ?? []).map((t) => [t.on.kind, t.onceEachTurn, t.onceEachTurnWith])).toEqual([
+      ['etb', true, undefined], ['dies', true, 1],
     ]);
-    expect(read.script?.triggers ?? []).toEqual([]);
-    // The same line without the restriction reads, as both events: the refusal is the
-    // restriction's and not the prologue's.
+    // The same line without the restriction reads as both events, with no record shared.
     const plain = trig('When Bloombrute enters or dies, draw a card.');
     expect(plain.ok).toBe(true);
     if (!plain.ok) return;
     expect(plain.unread.map((u) => u.line)).toEqual([]);
-    expect((plain.script?.triggers ?? []).map((t) => t.on.kind)).toEqual(['etb', 'dies']);
+    expect((plain.script?.triggers ?? []).map((t) => [t.on.kind, t.onceEachTurn, t.onceEachTurnWith])).toEqual([
+      ['etb', undefined, undefined], ['dies', undefined, undefined],
+    ]);
   });
 
   it('leaves the activated-ability restriction alone, which is D508\'s', () => {
@@ -18414,8 +18409,7 @@ describe('one sentence, two events — and two death prologues (D565)', () => {
   });
 
   it.each([
-    ['a once-a-turn restriction on two events, which would be two records',
-      'Whenever Grave Titan enters or attacks, draw a card. This ability triggers only once each turn.'],
+    // Retargeted by D2121: a once-a-turn restriction on two events reads, one record shared (compile.test D532).
     ['three events', 'Whenever Grave Titan enters, attacks, or blocks, draw a card.'],
     ['a pair one of whose halves is not an event row', 'Whenever Grave Titan attacks or becomes untapped, draw a card.'],
     // Retargeted by D1113: "a narrower death" ("Whenever a nontoken creature dies") reads now, below.

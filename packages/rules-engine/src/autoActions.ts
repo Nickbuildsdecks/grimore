@@ -3621,6 +3621,11 @@ function declareAttackers(state: GameState, action: AutoAttackAction): Outcome {
       attacks: [...state.combat.attacks.filter((a) => state.instances[a.attacker]?.zone === 'battlefield'), ...attacks],
       firstStrikeDealt: false, attackersDeclared: true, blockersDeclaredBy: [],
       damageOrdered: false,
+      // Pack tactics (D2123): the declared attackers' total power, as declared.
+      declaredPower: attacks.reduce((sum, a) => {
+        const inst = state.instances[a.attacker];
+        return sum + (inst === undefined ? 0 : Math.max(0, characteristicsOf(state, inst).power));
+      }, 0),
     },
   };
   next = tapAttackers(next, next.combat);
