@@ -699,3 +699,8 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D2048 (this session): "<effect> target creature unless its controller pays {N} / N life / {X}" in `readEffectCore`, asked of `target-or-its-controller`; refused through `referentEffect`'s borrowed target (Plague Fiend). Files: rules-engine scripts.ts, scripts.test.ts.
 - D2049 (this session): "{3}, {T} or {R}, {T}: …" as two activated abilities (the Shards), in `lineScriptFor`. Files: rules-engine scripts.ts, scripts.test.ts.
 - D2050 (this session): Return to Dust's addendum target, read with the base and acted on only when cast in a main phase (`addendumPairFor`). Files: rules-engine scripts.ts, scripts.test.ts.
+- D2051 (this session): "As long as …, ~ and other <kind> creatures you control get …" spelt out as two subjects for D1753's split (Vampire Nocturnus). Files: rules-engine scripts.ts, scripts.test.ts.
+- D2052 (this session): "Whenever a renowned/monstrous creature you control …" read as "with a renowned counter on it" (Aragorn, Hornburg Hero), in `lineScriptFor`. Files: rules-engine scripts.ts, scripts.test.ts.
+- D2053 (this session): a mass effect "with mana value X or less", read with the resolving X (Pernicious Deed, Gaze of Granite); otherwise left to the X readers (a first build that refused lost 26 cards, caught by the compare). Files: rules-engine scripts.ts, scripts.test.ts.
+- D2054 (this session): "that's one or more colors" read as "colored" in target, mass and describer filters (Reach of Shadows, the Ugins). Files: rules-engine scripts.ts, scripts.test.ts.
+- D2055 (this session): "Each player / each opponent sacrifices all … they control"; All Is Dust and Ugin's Construct. Files: rules-engine scripts.ts, scripts.test.ts.

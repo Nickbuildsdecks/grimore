@@ -14078,8 +14078,11 @@ const permanentDescribedOne = (
   const alsoTypes: string[] = [];
   // D2018: "a legendary creature" (Ultimate Nullification, Louisoix's Sacrifice), by its supertype.
   let legendary = false;
+  // D2054: "a colored permanent", one or more colours read live.
+  let colored = false;
   for (const [i, word] of words.entries()) {
     if (word === 'nonland') { nonland = true; continue; }
+    if (word === 'colored') { colored = true; continue; }
     if (word === 'legendary') { legendary = true; continue; }
     if (PERMANENT_TYPES.includes(word) && word !== type && !alsoTypes.includes(word)) { alsoTypes.push(word); continue; }
     if ((word === 'attacking' || word === 'blocking') && inCombat === undefined) { inCombat = word; continue; }
@@ -14118,6 +14121,7 @@ const permanentDescribedOne = (
       if (sizeBound.least ? size < sizeBound.n : size > sizeBound.n) return false;
     }
     if (colours.length > 0 && !colours.some((colour) => live.colors.includes(colour))) return false;
+    if (colored && live.colors.length === 0) return false;
     if (inCombat === 'attacking' && !state.combat.attacks.some((attack) => attack.attacker === id)) return false;
     if (inCombat === 'blocking' && !state.combat.attacks.some((attack) => attack.blockers.includes(id))) return false;
     return true;
@@ -15506,6 +15510,24 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
           listAt(c.state, zoneKey(c.controller, 'battlefield'))
             .filter((id) => describes(c.state, id)),
         ),
+      };
+    }
+  }
+
+  /*
+    And every player's (D2055): "Each player sacrifices all lands they control" (Epicenter's threshold
+    half), "Each player sacrifices all artifacts they control", "Each opponent sacrifices all creatures
+    they control". Each seat's own battlefield, all at once, as the one-player form above.
+  */
+  const eachSacrifices = /^each (player|opponent) sacrifices (?:all|each) (.+?) they control$/i.exec(text);
+  if (eachSacrifices !== null) {
+    const describes = permanentDescribed(eachSacrifices[2]!);
+    if (describes !== null) {
+      const opponentsOnly = /^opponent$/i.test(eachSacrifices[1]!);
+      return {
+        effect: (c) => moveToGraveyard(c.state, c.state.seats
+          .filter((seat) => !seat.eliminated && (!opponentsOnly || seat.index !== c.controller))
+          .flatMap((seat) => listAt(c.state, zoneKey(seat.index, 'battlefield')).filter((id) => describes(c.state, id)))),
       };
     }
   }
@@ -17382,6 +17404,8 @@ function massScope(phrase: string): ((c: EffectContext) => readonly string[]) | 
     if (lower === 'colorless') return (seen) => seen.colors.length === 0;
     if (lower === 'multicolored') return (seen) => seen.colors.length > 1;
     if (lower === 'monocolored') return (seen) => seen.colors.length === 1;
+    // "Colored" (D2054): one or more colours, the printed "that's one or more colors".
+    if (lower === 'colored') return (seen) => seen.colors.length > 0;
     return null;
   };
   const wordTest = (raw: string): ((seen: Looked) => boolean) | null => {
@@ -30213,6 +30237,8 @@ const permanentFilter = (
     readonly enchanted?: true;
     readonly notSubtypes?: readonly string[];
     readonly monocolored?: true;
+    /** "Target permanent that's one or more colors" (D2054), read as "target colored permanent". */
+    readonly colored?: true;
     readonly faceDown?: true;
     readonly nonattacking?: true;
     readonly withCounter?: string;
@@ -30274,6 +30300,7 @@ const permanentFilter = (
     && other.zone === 'battlefield' && hasSubtype(parseTypeLine(state.cardDefs[other.defKey]?.typeLine), 'aura'))) return false;
   if (opts.notSubtypes !== undefined && opts.notSubtypes.some((sub) => hasSubtype(live.typeLine, sub))) return false;
   if (opts.monocolored === true && live.colors.length !== 1) return false;
+  if (opts.colored === true && live.colors.length === 0) return false;
   if (opts.faceDown === true && inst.faceDown !== true) return false;
   if (opts.nonattacking === true && state.combat.attacks.some((a) => a.attacker === candidate.id)) return false;
   if (opts.withCounter !== undefined && (opts.withCounter === 'any'
@@ -31605,6 +31632,7 @@ function parsedTargetPhrase(printed: string): Omit<TargetSpec, 'description'> | 
   let nontoken: true | undefined;
   let enchanted: true | undefined;
   let monocolored: true | undefined;
+  let colored: true | undefined;
   let faceDown: true | undefined;
   let nonattacking: true | undefined;
   const notSubtypes: string[] = [];
@@ -31632,6 +31660,7 @@ function parsedTargetPhrase(printed: string): Omit<TargetSpec, 'description'> | 
     if (word === 'nontoken') { nontoken = true; continue; }
     if (word === 'enchanted') { enchanted = true; continue; }
     if (word === 'monocolored') { monocolored = true; continue; }
+    if (word === 'colored') { colored = true; continue; }
     if (word === 'face-down') { faceDown = true; continue; }
     if (word === 'nonattacking') { nonattacking = true; continue; }
     const notSub = /^non-([A-Z][a-z'-]+)$/.exec(cased);
@@ -31668,6 +31697,7 @@ function parsedTargetPhrase(printed: string): Omit<TargetSpec, 'description'> | 
     ...(token === undefined ? {} : { token }),
     ...(enchanted === undefined ? {} : { enchanted }),
     ...(monocolored === undefined ? {} : { monocolored }),
+    ...(colored === undefined ? {} : { colored }),
     ...(faceDown === undefined ? {} : { faceDown }),
     ...(nonattacking === undefined ? {} : { nonattacking }),
     ...(notSubtypes.length === 0 ? {} : { notSubtypes }),
@@ -36301,6 +36331,43 @@ function readEffectCore(
     if (once === null || (once.decisions ?? []).length > 0 || once.beforeDecisions !== undefined) return null;
     const doubled = (fn: EffectFn): EffectFn => (c) => fn({ ...c, x: c.x * 2 });
     return { ...once, effect: doubled(once.effect), ...(once.immediate === undefined ? {} : { immediate: doubled(once.immediate) }) };
+  }
+  /*
+    "Target permanent that's one or more colors" (D2054): Ugin, the Ineffable's "Destroy target permanent
+    that's one or more colors", Reach of Shadows, Devourer of Destiny; and the mass form, Ugin, the Spirit
+    Dragon's "each permanent with mana value X or less that's one or more colors", All Is Dust's "all
+    permanents they control that are one or more colors". Read as "colored <noun>", which both the
+    target and the mass readers take.
+  */
+  const colouredPhrase = /\b(target|each|all|a|an) ((?:[a-z]+ )*?)(permanents?|creatures?|spells?)((?: (?:with|they|you)[^,.]*?)?) that(?:'s| are) one or more colors\b/i;
+  if (colouredPhrase.test(clause)) {
+    return readEffectCore(clause.replace(colouredPhrase, (_m, q: string, words: string, noun: string, rest: string) => `${/^an$/i.test(q) ? 'a' : q} ${words}colored ${noun}${rest}`), name, where);
+  }
+  /*
+    "Destroy each nonland permanent with mana value X or less" (D2053): Pernicious Deed, Gaze of Granite,
+    Forced March, Meltdown, Karn's Sylex, Hammer Mage, Displacement Wave. The filter's X is the one the
+    spell was cast or the ability activated with, so the clause is read with that number as it
+    resolves (and remembered per number). It must read alike for any number and ask nothing: a mass
+    effect, no targets or questions, which X could not change the shape of.
+  */
+  if (/\bmana value X or less\b/i.test(clause) && !/\bX\b/.test(clause.replace(/\bmana value X or less\b/gi, ''))) {
+    const withValue = (n: number): ReadEffect | null => readEffectCore(clause.replace(/\bmana value X or less\b/gi, `mana value ${n} or less`), name, where);
+    const sample = withValue(1);
+    const asked = (read: ReadEffect | null): boolean => read === null || (read.targets ?? []).length > 0 || (read.decisions ?? []).length > 0
+      || read.beforeDecisions !== undefined || read.immediate !== undefined;
+    // Otherwise left to the readers that take X themselves (a search, a target "with mana value X or less").
+    if (!asked(sample) && !asked(withValue(0))) {
+      const byValue = new Map<number, ReadEffect | null>();
+      return {
+        ...sample!,
+        effect: (c) => {
+          const n = Math.max(0, c.x);
+          if (!byValue.has(n)) byValue.set(n, withValue(n));
+          const read = byValue.get(n);
+          return read === null || read === undefined ? c.state : read.effect(c);
+        },
+      };
+    }
   }
   /*
     "Return target creature to its owner's hand unless its controller pays {1}" (D2048): Crystal Shard,
@@ -48834,6 +48901,16 @@ function conditionalStaticFromLine(line: string, name: string): Partial<CardScri
     threshold's is (`thresholdEffect`: a pump, keywords, can't block, a quoted ability). Last, so
     every shape above keeps the reading it had.
   */
+  /*
+    "~ and other Vampire creatures you control get +2/+1 and have flying" under a condition (D2051,
+    Vampire Nocturnus): the two subjects spelt out, "~ gets +2/+1 and has flying and other Vampire
+    creatures you control get +2/+1 and have flying", which D1753's split below reads.
+  */
+  const shared = new RegExp(`^as long as (.+?), (?:${self}) and (other [^,]+? creatures you control) (get [^,]+)$`, 'i').exec(text);
+  if (shared !== null) {
+    const own = shared[3]!.replace(/^get /i, 'gets ').replace(/ and have /gi, ' and has ');
+    return conditionalStaticFromLine(`As long as ${shared[1]!}, ${name} ${own} and ${shared[2]!} ${shared[3]!}.`, name);
+  }
   const lead = new RegExp(`^as long as (.+?), (?:${self}|it) (.+)$`, 'i').exec(text);
   const trail = lead !== null ? null : new RegExp(`^(?:${self}|it) (.+?) as long as (.+)$`, 'i').exec(text);
   if (lead !== null || trail !== null) {
@@ -53114,6 +53191,15 @@ export function lineScriptFor(line: string, name: string): Partial<CardScript> |
     same effect, each line read on its own. Only when each reads as one activated ability and
     nothing else.
   */
+  /*
+    "Whenever a renowned creature you control …" (D2052, Aragorn, Hornburg Hero): the designation is a
+    marker counter (D549), so the subject is "a creature you control with a renowned counter on it",
+    which the board prologue reads.
+  */
+  const designated = /^(Whenever an? )(renowned|monstrous) (creature you control) (.+)$/i.exec(plainLine.trim());
+  if (designated !== null) {
+    return lineScriptForPrinted(`${designated[1]!}${designated[3]!} with a ${designated[2]!.toLowerCase()} counter on it ${designated[4]!}`, name);
+  }
   const either = /^((?:\{[^}]+\})+, \{T\}) or ((?:\{[^}]+\})+, \{T\}): (.+)$/.exec(plainLine.trim());
   if (either === null) return null;
   const halves = [either[1]!, either[2]!].map((cost) => lineScriptForPrinted(`${cost}: ${either[3]!}`, name));

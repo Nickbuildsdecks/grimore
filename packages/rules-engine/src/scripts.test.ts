@@ -120220,3 +120220,229 @@ describe('Return to Dust: an addendum that adds a target (D2050)', () => {
     expect(dust(s)).toEqual(['exile', 'battlefield']);
   });
 });
+
+describe('"As long as …, ~ and other Vampire creatures you control get +2/+1 and have flying" (D2051)', () => {
+  /*
+    Vampire Nocturnus: the two subjects spelt out and read by D1753's split, each under D2043's
+    top-card condition.
+  */
+  const card = (name: string, type: string, text: string, extra: object = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', power: '2', toughness: '2', ...extra });
+  const ROWS = [
+    card('Test Nocturnus', 'Creature — Vampire', 'As long as the top card of your library is black, Test Nocturnus and other Vampire creatures you control get +2/+1 and have flying.'),
+    card('Test Thrall', 'Creature — Vampire', ''),
+    card('Test Hound', 'Creature — Dog', ''),
+  ];
+  const deck = customDeck({
+    id: 'd2051', name: 'Nocturnus',
+    entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Dark Ritual', count: 4 }, { name: 'Swamp', count: 50 }],
+    data: ROWS as never[],
+  });
+  const withTop = (s: GameState, name: string): GameState => {
+    const key = zoneKey(0 as SeatIndex, 'library');
+    const library = s.zones[key] ?? [];
+    const id = library.find((one) => nameOf(s, one) === name)!;
+    return { ...s, zones: { ...s.zones, [key]: [id, ...library.filter((one) => one !== id)] } };
+  };
+  const look = (s: GameState, id: string) => {
+    const ch = characteristicsOf(s, s.instances[id]!);
+    return [ch.power, ch.toughness, [...ch.keywords].includes('flying')];
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('black on top: it and the other Vampire are 4/3 fliers, the Dog is not; a Swamp on top: none', () => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd2051', 1: 'd2051' }, deckSpecs: { d2051: deck.deck },
+      battlefield: { 0: ['Test Nocturnus', 'Test Thrall', 'Test Hound'] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const [lord, thrall, hound] = ['Test Nocturnus', 'Test Thrall', 'Test Hound'].map((n) => find(s, 0, 'battlefield', n));
+    const black = withTop(s, 'Dark Ritual');
+    expect([look(black, lord!), look(black, thrall!), look(black, hound!)]).toEqual([[4, 3, true], [4, 3, true], [2, 2, false]]);
+    const swamp = withTop(s, 'Swamp');
+    expect([look(swamp, lord!), look(swamp, thrall!)]).toEqual([[2, 2, false], [2, 2, false]]);
+  });
+});
+
+describe('"Whenever a renowned creature you control deals combat damage to a player" (D2052)', () => {
+  /*
+    Aragorn, Hornburg Hero's second line. Renowned is a marker counter (D549), so the subject reads
+    as "a creature you control with a renowned counter on it".
+  */
+  const card = (name: string, type: string, text: string, extra: object = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const ROWS = [
+    card('Test Herald', 'Enchantment', 'Whenever a renowned creature you control deals combat damage to a player, double the number of +1/+1 counters on it.'),
+    card('Test Knight', 'Creature — Human Knight', '', { power: '2', toughness: '2' }),
+  ];
+  const deck = customDeck({
+    id: 'd2052', name: 'Renowned',
+    entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Plains', count: 50 }],
+    data: ROWS as never[],
+  });
+  const swing = (counters: Record<string, number>): number => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd2052', 1: 'd2052' }, deckSpecs: { d2052: deck.deck },
+      battlefield: { 0: ['Test Herald', 'Test Knight'] }, turn: 5, firstSeat: 0,
+    }), 'declare-attackers');
+    const knight = find(s, 0, 'battlefield', 'Test Knight');
+    s = { ...s, instances: { ...s.instances, [knight]: { ...s.instances[knight]!, counters } } };
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: knight, defender: 1 }] } as Action);
+    for (let i = 0; i < 8 && s.step !== 'postcombat-main'; i += 1) s = drain(passBoth(s));
+    return s.instances[knight]!.counters['+1/+1'] ?? 0;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('renowned with two +1/+1 counters: four after it connects; not renowned: still two', () => {
+    expect(swing({ renowned: 1, '+1/+1': 2 })).toBe(4);
+    expect(swing({ '+1/+1': 2 })).toBe(2);
+  });
+});
+
+describe('"Destroy each … with mana value X or less" (D2053)', () => {
+  /*
+    Pernicious Deed, Gaze of Granite, Forced March, Meltdown, Karn's Sylex, Hammer Mage, Displacement
+    Wave: the filter's X is the spell's or the ability's own, read with that number as it resolves.
+  */
+  const card = (name: string, type: string, text: string, extra: object = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const ROWS = [
+    card('Test Deed', 'Enchantment', '{X}, Sacrifice Test Deed: Destroy each artifact, creature, and enchantment with mana value X or less.'),
+    card('Test March', 'Sorcery', 'Destroy all creatures with mana value X or less.', { mana_cost: '{X}{B}', cmc: 1 }),
+    card('Test One', 'Creature — Rat', '', { mana_cost: '{1}', cmc: 1, power: '1', toughness: '1' }),
+    card('Test Two', 'Creature — Rat', '', { mana_cost: '{2}', cmc: 2, power: '2', toughness: '2' }),
+    card('Test Three', 'Creature — Rat', '', { mana_cost: '{3}', cmc: 3, power: '3', toughness: '3' }),
+  ];
+  const deck = customDeck({
+    id: 'd2053', name: 'Deed',
+    entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Swamp', count: 50 }],
+    data: ROWS as never[],
+  });
+  const RATS = ['Test One', 'Test Two', 'Test Three'];
+  const table = (mine: string[], hand: string[] = []) => advanceTo(arena({
+    decks: { 0: 'd2053', 1: 'd2053' }, deckSpecs: { d2053: deck.deck },
+    hands: { 0: hand }, battlefield: { 0: mine, 1: RATS }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const left = (s: GameState) => RATS.filter((n) => ids(s, 1, 'battlefield').some((id) => nameOf(s, id) === n));
+
+  it('reads them', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS.slice(0, 2)) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    // A search with the same filter is left to its own reader, which takes the X itself.
+    const zenith = card('Test Zenith', 'Sorcery', 'Search your library for a creature card with mana value X or less, put it onto the battlefield, then shuffle.', { mana_cost: '{X}{G}', cmc: 1 });
+    expect(compileCard(zenith as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Deed for X of 2 destroys the one- and two-drops; the three-drop stays', () => {
+    let s = table(['Test Deed', 'Swamp', 'Swamp']);
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Deed'), abilityIndex: 0, x: 2 } as Action)));
+    expect(left(s)).toEqual(['Test Three']);
+  });
+
+  it('the sorcery for X of 1 destroys only the one-drop; for X of 3, all three', () => {
+    let s = table(['Swamp', 'Swamp'], ['Test March']);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test March'), x: 1 } as Action)));
+    expect(left(s)).toEqual(['Test Two', 'Test Three']);
+    let t = table(['Swamp', 'Swamp', 'Swamp', 'Swamp'], ['Test March']);
+    t = drain(passBoth(apply(t, { type: 'auto:cast', by: 0, card: find(t, 0, 'hand', 'Test March'), x: 3 } as Action)));
+    expect(left(t)).toEqual([]);
+  });
+});
+
+describe('"Target permanent that\'s one or more colors" and the mass form (D2054)', () => {
+  /*
+    Reach of Shadows, Ugin, the Ineffable's -3, Ugin, the Spirit Dragon's -X: read as "colored
+    <noun>", which the target and the mass readers take.
+  */
+  const card = (name: string, type: string, text: string, extra: object = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const ROWS = [
+    card('Test Reach', 'Instant', 'Destroy target creature that\'s one or more colors.'),
+    card('Test Sweep', 'Sorcery', 'Exile each permanent with mana value X or less that\'s one or more colors.', { mana_cost: '{X}', colors: [] }),
+    card('Test Bear', 'Creature — Bear', '', { mana_cost: '{1}{G}', cmc: 2, colors: ['G'], power: '2', toughness: '2' }),
+    card('Test Golem', 'Artifact Creature — Golem', '', { mana_cost: '{2}', cmc: 2, colors: [], power: '2', toughness: '2' }),
+    card('Test Giant', 'Creature — Giant', '', { mana_cost: '{3}{G}', cmc: 4, colors: ['G'], power: '4', toughness: '4' }),
+  ];
+  const deck = customDeck({
+    id: 'd2054', name: 'Colored',
+    entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Swamp', count: 50 }],
+    data: ROWS as never[],
+  });
+  const table = (hand: string[], lands: string[] = []) => advanceTo(arena({
+    decks: { 0: 'd2054', 1: 'd2054' }, deckSpecs: { d2054: deck.deck },
+    hands: { 0: hand }, battlefield: { 0: lands, 1: ['Test Bear', 'Test Golem', 'Test Giant'] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const left = (s: GameState) => ['Test Bear', 'Test Golem', 'Test Giant'].filter((n) => ids(s, 1, 'battlefield').some((id) => nameOf(s, id) === n));
+
+  it('reads them', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS.slice(0, 2)) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the colorless Golem is not a legal target; the Bear is', () => {
+    const s = table(['Test Reach']);
+    const cast = (id: string) => ({ type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Reach'), targets: [{ kind: 'card', id }] }) as Action;
+    expect(refusal(s, cast(find(s, 1, 'battlefield', 'Test Golem')))).toBeTruthy();
+    expect(left(drain(passBoth(apply(s, cast(find(s, 1, 'battlefield', 'Test Bear'))))))).toEqual(['Test Golem', 'Test Giant']);
+  });
+
+  it('the mass form for X of 2 exiles the Bear only: the Golem is colorless, the Giant costs 4', () => {
+    let s = table(['Test Sweep'], ['Swamp', 'Swamp']);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Sweep'), x: 2 } as Action)));
+    expect(left(s)).toEqual(['Test Golem', 'Test Giant']);
+  });
+});
+
+describe('"Each player sacrifices all … they control", and All Is Dust (D2055)', () => {
+  /*
+    The one-player "Sacrifice all … you control" for every seat or every opponent, and with D2054's
+    "colored" in the permanent describer, All Is Dust's "Each player sacrifices all permanents they
+    control that are one or more colors" and Ugin's Construct's "sacrifice a permanent that's one or
+    more colors".
+  */
+  const card = (name: string, type: string, text: string, extra: object = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', ...extra });
+  const ROWS = [
+    card('Test Dust', 'Tribal Sorcery — Eldrazi', 'Each player sacrifices all permanents they control that are one or more colors.'),
+    card('Test Purge', 'Sorcery', 'Each opponent sacrifices all creatures they control.', { colors: ['B'] }),
+    card('Test Quake', 'Sorcery', 'Each player sacrifices all lands they control.', { colors: ['R'] }),
+    card('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' }),
+    card('Test Golem', 'Artifact Creature — Golem', '', { power: '2', toughness: '2' }),
+  ];
+  const deck = customDeck({
+    id: 'd2055', name: 'Dust',
+    entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 50 }],
+    data: ROWS as never[],
+  });
+  const BOARD = ['Test Bear', 'Test Golem', 'Forest'];
+  const cast = (spell: string) => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd2055', 1: 'd2055' }, deckSpecs: { d2055: deck.deck },
+      hands: { 0: [spell] }, battlefield: { 0: BOARD, 1: BOARD }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    return drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell) } as Action)));
+  };
+  const left = (s: GameState, seat: 0 | 1) => BOARD.filter((n) => ids(s, seat, 'battlefield').some((id) => nameOf(s, id) === n));
+
+  it('reads them', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS.slice(0, 3)) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const construct = card('Test Construct', 'Artifact Creature — Construct', 'When Test Construct enters, sacrifice a permanent that\'s one or more colors.', { power: '4', toughness: '5' });
+    expect(compileCard(construct as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('All Is Dust: every coloured permanent goes, the Golem and the lands stay', () => {
+    const s = cast('Test Dust');
+    expect([left(s, 0), left(s, 1)]).toEqual([['Test Golem', 'Forest'], ['Test Golem', 'Forest']]);
+    expect(ids(s, 0, 'graveyard').filter((id) => nameOf(s, id) === 'Test Bear')).toHaveLength(1);
+  });
+
+  it('each opponent: only theirs; each player: everyone\'s lands', () => {
+    const purge = cast('Test Purge');
+    expect([left(purge, 0), left(purge, 1)]).toEqual([BOARD, ['Forest']]);
+    const quake = cast('Test Quake');
+    expect([left(quake, 0), left(quake, 1)]).toEqual([['Test Bear', 'Test Golem'], ['Test Bear', 'Test Golem']]);
+  });
+});
