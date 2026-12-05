@@ -15915,7 +15915,29 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
       };
     }
   }
-  const prevented = /^prevent all (combat )?damage that would be dealt (?:this turn )?(to|by) (.+?)(?: this turn)?$/i.exec(text);
+  /*
+    D2155: the group as the subject of "would deal" — "Prevent all combat damage that other
+    creatures would deal this turn" (Haze Frog), "… non-Soldier creatures would deal this turn"
+    (Frontline Strategist), "… blue creatures and black creatures would deal this turn" (Radiant
+    Kavu) — is the same prevention as "… that would be dealt this turn by <the group>", and is read
+    as that. A target ("target creature would deal", D1391) or a source of your choice (D1797) has
+    its own reader and is left to it. "… creatures would deal to players this turn" (Chameleon Blur)
+    is the creatures' damage to every player and only that (`preventsDamageBy` on the players).
+  */
+  const groupDeals = /^prevent all (combat )?damage (?:that )?((?!target |an? )[a-z][a-z' -]*?) would deal( to players)? this turn$/i.exec(text);
+  if (groupDeals !== null && groupDeals[3] !== undefined) {
+    if (/^creatures$/i.test(groupDeals[2]!)) {
+      const combatOnly = groupDeals[1] !== undefined;
+      return {
+        effect: (c) => preventDamageThisTurn(c.state, c.source, c.controller, { direction: 'to', combatOnly, players: 'all', by: { types: ['creature'] } }),
+        spellFlags: { preventsDamage: true as const },
+      };
+    }
+  }
+  const restated = groupDeals === null || groupDeals[3] !== undefined ? null
+    : `prevent all ${groupDeals[1] ?? ''}damage that would be dealt this turn by ${groupDeals[2]!}`;
+  const PREVENTED = /^prevent all (combat )?damage that would be dealt (?:this turn )?(to|by) (.+?)(?: this turn)?$/i;
+  const prevented = PREVENTED.exec(restated ?? text);
   if (prevented !== null && /\bthis turn\b/i.test(text)) {
     const combatOnly = prevented[1] !== undefined;
     const direction = prevented[2]!.toLowerCase() as 'to' | 'by';
@@ -15933,7 +15955,8 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
         ...flags,
       };
     }
-    if (/^target /.test(subject)) {
+    // "… to up to two target creatures" (D2156, Redeem): the same, for each creature chosen.
+    if (/^(?:up to (?:one|two|three) )?target /.test(subject)) {
       const spec = targetSpecFrom(prevented[3]!.trim(), direction === 'to');
       if (spec !== null && spec.kind === 'creature') {
         return {
@@ -15955,13 +15978,37 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
     } else if (direction === 'to' && (subject === 'you' || subject === 'players')) {
       const players = subject === 'you' ? 'controller' as const : 'all' as const;
       return { effect: (c) => preventDamageThisTurn(c.state, c.source, c.controller, { direction, combatOnly, players }), ...flags };
-    } else if (direction === 'to' && subject === 'you and creatures you control') {
+    } else if (direction === 'to' && (subject === 'you and creatures you control' || subject === 'you and permanents you control')) {
+      // D2154: "… to you and permanents you control this turn" (Endure), every permanent of yours.
+      const scope = subject === 'you and creatures you control' ? { kind: 'controller-creatures' as const } : { kind: 'permanents-you-control' as const };
       return {
         effect: (c) => preventDamageThisTurn(c.state, c.source, c.controller, {
-          direction, combatOnly, players: 'controller', scope: { kind: 'controller-creatures' },
+          direction, combatOnly, players: 'controller', scope,
         }),
         ...flags,
       };
+    } else if (/ target (?:player|opponent) controls$/.test(subject)) {
+      /*
+        D2154: "Prevent all combat damage that would be dealt this turn by creatures target opponent
+        controls" (Encircling Fissure). The player is the spell's one target; the creatures are that
+        player's creatures of the printed group as the spell resolves, as D1219 reads the untargeted
+        groups.
+      */
+      const aimed = / target (player|opponent) controls$/.exec(subject)!;
+      const phrase = prevented[3]!.trim().slice(0, prevented[3]!.trim().length - aimed[0].length);
+      const scoped = /\bcreatures\b/.test(phrase) && !/\b(?:you|opponents?|player)\b/i.test(phrase) ? massScope(phrase) : null;
+      if (scoped !== null) {
+        return {
+          targets: [aimed[1] === 'opponent' ? TARGET_OPPONENT : TARGET_PLAYER],
+          effect: (c) => {
+            const seat = firstPlayerTarget(c);
+            if (seat === null) return c.state;
+            const ids = scoped(c).filter((id) => { const inst = c.state.instances[id]; return inst !== undefined && inst.zoneSeat === seat && characteristicsOf(c.state, inst).isCreature; });
+            return preventDamageThisTurn(c.state, c.source, c.controller, { direction, combatOnly, scope: { kind: 'cards', ids } });
+          },
+          ...flags,
+        };
+      }
     } else if (/\bcreatures\b/.test(subject) && !/\btarget\b/.test(subject)) {
       /*
         Any other creature scope `massScope` reads (D1219): "… by attacking creatures" (Harmless
@@ -39693,6 +39740,26 @@ function readEffectCore(
       effect: (c) => {
         const id = itself ? c.source : c.subject ?? c.source;
         return c.state.instances[id]?.zone === 'battlefield' ? freezeNextUntap(c.state, id) : c.state;
+      },
+    };
+  }
+  /*
+    "Each attacking creature doesn't untap during its controller's next untap step" (D2153, Tangle),
+    and "Each attacking creature and each blocking creature …" (Spore Cloud): the creatures in the
+    combat as it resolves, each frozen for its own controller's next untap step (CR 502.3).
+  */
+  const massFrozen = /^each attacking creature( and each blocking creature)? doesn['’]t untap during its controller['’]s next untap step$/i
+    .exec(clause.trim().replace(/\.$/, ''));
+  if (massFrozen !== null) {
+    const blockers = massFrozen[1] !== undefined;
+    return {
+      effect: (c) => {
+        const ids = new Set<string>();
+        for (const a of c.state.combat.attacks) {
+          ids.add(a.attacker);
+          if (blockers) for (const b of a.blockers) ids.add(b);
+        }
+        return [...ids].reduce((state, id) => (state.instances[id]?.zone === 'battlefield' ? freezeNextUntap(state, id) : state), c.state);
       },
     };
   }

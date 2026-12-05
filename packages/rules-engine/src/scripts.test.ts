@@ -124214,3 +124214,187 @@ describe('"Return target creature card from your graveyard to the battlefield wi
     expect(characteristicsOf(s, s.instances[bear]!).keywords.has('lifelink')).toBe(true);
   });
 });
+
+describe('"Each attacking creature [and each blocking creature] doesn\'t untap during its controller\'s next untap step" (D2153)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: text, ...extra });
+  const TANGLE = row('Test Tangle', 'Instant', "Each attacking creature doesn't untap during its controller's next untap step.");
+  const CLOUD = row('Test Cloud', 'Instant', "Each attacking creature and each blocking creature doesn't untap during its controller's next untap step.");
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const WALL = row('Test Wall', 'Creature — Wall', 'Defender', { power: '0', toughness: '4' });
+  const ROWS = [TANGLE, CLOUD, BEAR, WALL];
+  const deck = customDeck({ id: 'd2153', name: 'Tangle', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  /** Seat 0 attacks with one Bear (the other stays home), seat 1 blocks with its Wall, seat 0 casts `spell`. */
+  const fight = (spell: string) => {
+    let s = arena({ decks: { 0: 'd2153', 1: 'd2153' }, deckSpecs: { d2153: deck.deck }, hands: { 0: [spell] }, battlefield: { 0: ['Test Bear', 'Test Bear'], 1: ['Test Wall'] }, turn: 3, firstSeat: 0 });
+    s = advanceTo({ ...s, instances: Object.fromEntries(Object.entries(s.instances).map(([id, inst]) => [id, { ...inst, enteredTurn: 0 }])) }, 'declare-attackers');
+    const [attacker, home] = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Bear');
+    const wall = find(s, 1, 'battlefield', 'Test Wall');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: attacker!, defender: 1 }] } as Action);
+    s = passBoth(s);
+    s = apply(s, { type: 'auto:block', by: 1, blocks: [{ blocker: wall, attacker: attacker! }] } as Action);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell) } as Action)), 20);
+    return { s, attacker: attacker!, home: home!, wall };
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [TANGLE, CLOUD]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Tangle: the attacker is frozen; the blocker and the Bear at home are not', () => {
+    const { s, attacker, home, wall } = fight('Test Tangle');
+    expect([s.instances[attacker]!.frozen === true, s.instances[wall]!.frozen === true, s.instances[home]!.frozen === true]).toEqual([true, false, false]);
+  });
+
+  it('"and each blocking creature": the blocker too', () => {
+    const { s, attacker, wall } = fight('Test Cloud');
+    expect([s.instances[attacker]!.frozen === true, s.instances[wall]!.frozen === true]).toEqual([true, true]);
+  });
+});
+
+describe('"… by creatures target opponent controls" and "to you and permanents you control" (D2154)', () => {
+  const ROWS = [
+    { name: 'Test Fissure', type_line: 'Instant', oracle_text: 'Prevent all combat damage that would be dealt this turn by creatures target opponent controls.', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal' },
+    { name: 'Test Endure', type_line: 'Instant', oracle_text: 'Prevent all damage that would be dealt to you and permanents you control this turn.', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal' },
+    { name: 'Test Cub', type_line: 'Creature — Bear', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2' },
+    { name: 'Test Ogre', type_line: 'Creature — Ogre', oracle_text: '', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', power: '3', toughness: '3' },
+    { name: 'Test Walker', type_line: 'Legendary Planeswalker — Test', oracle_text: '+1: Draw a card.', mana_cost: '{9}', cmc: 9, colors: ['W'], layout: 'normal', power: null, toughness: null, loyalty: '5' },
+  ];
+  const deck = customDeck({
+    id: 'd2154', name: 'Aimed fog',
+    entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Plains', count: 44 }],
+    data: ROWS as never[],
+  });
+  let walker = '';
+  const combat = (spell: string, blocker: string, targets?: unknown) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd2154', 1: 'd2154' }, deckSpecs: { d2154: deck.deck },
+      hands: { 1: [spell] }, battlefield: { 0: ['Test Cub', 'Test Ogre', 'Test Ogre'], 1: [blocker, 'Test Walker'] }, turn: 3, firstSeat: 0,
+    }), 'declare-attackers');
+    // The Cub is blocked, one Ogre attacks the player and the other the planeswalker.
+    const [ogre, other] = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Ogre');
+    const attackers = [find(s, 0, 'battlefield', 'Test Cub'), ogre!, other!];
+    walker = find(s, 1, 'battlefield', 'Test Walker');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [
+      { attacker: attackers[0]!, defender: 1 }, { attacker: ogre!, defender: 1 }, { attacker: other!, defender: 1, planeswalker: walker },
+    ] } as Action);
+    s = advanceTo(s, 'declare-blockers');
+    s = apply(s, { type: 'auto:block', by: 1, blocks: [{ blocker: find(s, 1, 'battlefield', blocker), attacker: attackers[0]! }] } as Action);
+    if (s.priority !== 1) s = apply(s, { type: 'auto:pass', by: s.priority! });
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', spell), ...(targets === undefined ? {} : { targets }) } as Action)), 30);
+    return drain(advanceTo(s, 'postcombat-main'), 30);
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS.slice(0, 2)) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Fissure: the targeted opponent\'s attackers deal nothing; the blocker still deals its damage', () => {
+    const s = combat('Test Fissure', 'Test Cub', [{ kind: 'player', seat: 0 }]);
+    expect(life(s, 1)).toBe(20);
+    expect(namesIn(s, 1, 'battlefield')).toContain('Test Cub');
+    expect(namesIn(s, 0, 'battlefield')).not.toContain('Test Cub');
+    expect(namesIn(s, 0, 'battlefield')).toContain('Test Ogre');
+    expect(s.instances[walker]!.counters.loyalty).toBe(5);
+  });
+
+  it('Endure: nothing reaches the caster, its blocker or its planeswalker; the attacker blocked still takes damage', () => {
+    const s = combat('Test Endure', 'Test Cub');
+    expect(life(s, 1)).toBe(20);
+    expect(s.instances[walker]!.counters.loyalty).toBe(5);
+    expect(namesIn(s, 1, 'battlefield')).toContain('Test Cub');
+    expect(namesIn(s, 0, 'battlefield')).not.toContain('Test Cub');
+  });
+});
+
+describe('"Prevent all combat damage <a group> would deal this turn" (D2155)', () => {
+  const R = (name: string, type: string, text: string, colors: string[], extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors, layout: 'normal', ...extra,
+  });
+  const ROWS = [
+    R('Test Frog', 'Creature — Frog', 'Flash\nWhen Test Frog enters, prevent all combat damage that other creatures would deal this turn.', ['G'], { power: '2', toughness: '1' }),
+    R('Test Kavu Fog', 'Instant', 'Prevent all combat damage blue creatures and black creatures would deal this turn.', ['R']),
+    R('Test Blur', 'Instant', 'Prevent all damage that creatures would deal to players this turn.', ['G']),
+    R('Test Cub', 'Creature — Bear', '', ['U'], { power: '2', toughness: '2' }),
+    R('Test Imp', 'Creature — Imp', '', ['B'], { power: '1', toughness: '1' }),
+    R('Test Ogre', 'Creature — Ogre', '', ['R'], { power: '3', toughness: '3' }),
+    R('Test Shock', 'Instant', 'Test Shock deals 2 damage to target player.', ['R']),
+  ];
+  const deck = customDeck({
+    id: 'd2155', name: 'Group fog',
+    entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 36 }],
+    data: ROWS as never[],
+  });
+  /** Seat 0 attacks seat 1 with a blue 2/2, a black 1/1 and a red 3/3; seat 1 casts `spell` in the declare-attackers step, then blocks. */
+  const combat = (spell: string, blocks: (s: GameState) => { blocker: string; attacker: string }[], board: string[] = [], caster = 1) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd2155', 1: 'd2155' }, deckSpecs: { d2155: deck.deck },
+      hands: { [caster]: [spell, 'Test Shock'] }, battlefield: { 0: ['Test Cub', 'Test Imp', 'Test Ogre'], 1: board }, turn: 3, firstSeat: 0,
+    }), 'declare-attackers');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: ['Test Cub', 'Test Imp', 'Test Ogre'].map((n) => ({ attacker: find(s, 0, 'battlefield', n), defender: 1 })) });
+    if (s.priority !== caster) s = apply(s, { type: 'auto:pass', by: s.priority! });
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: caster, card: find(s, caster, 'hand', spell) } as Action)), 30);
+    s = drain(passBoth(s), 30);
+    s = advanceTo(s, 'declare-blockers');
+    const b = blocks(s);
+    if (b.length > 0) s = apply(s, { type: 'auto:block', by: 1, blocks: b } as Action);
+    return drain(advanceTo(s, 'postcombat-main'), 30);
+  };
+
+  it('reads them', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS.slice(0, 3)) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Frog\'s "other creatures": the attackers deal nothing, the Frog blocking still deals its own', () => {
+    const s = combat('Test Frog', (st) => [{ blocker: find(st, 1, 'battlefield', 'Test Frog'), attacker: find(st, 0, 'battlefield', 'Test Cub') }]);
+    expect(life(s, 1)).toBe(20);
+    expect(namesIn(s, 1, 'battlefield')).toContain('Test Frog');
+    expect(namesIn(s, 0, 'battlefield')).not.toContain('Test Cub');
+  });
+
+  it('blue creatures and black creatures: only the red 3/3 connects', () => {
+    const s = combat('Test Kavu Fog', () => []);
+    expect(life(s, 1)).toBe(17);
+  });
+
+  it('creatures\' damage to players only, whoever casts it: no life lost, but a blocked creature and its blocker still trade, and a spell still burns', () => {
+    let s = combat('Test Blur', (st) => [{ blocker: find(st, 1, 'battlefield', 'Test Cub'), attacker: find(st, 0, 'battlefield', 'Test Cub') }], ['Test Cub'], 0);
+    expect(life(s, 1)).toBe(20);
+    expect(namesIn(s, 1, 'battlefield')).not.toContain('Test Cub');
+    expect(namesIn(s, 0, 'battlefield')).not.toContain('Test Cub');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Shock'), targets: [{ kind: 'player', seat: 1 }] } as Action)), 30);
+    expect(life(s, 1)).toBe(18);
+  });
+});
+
+describe('"Prevent all damage that would be dealt this turn to up to two target creatures" (D2156)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra,
+  });
+  const ROWS = [
+    R('Test Redeem', 'Instant', 'Prevent all damage that would be dealt this turn to up to two target creatures.'),
+    R('Test Quake', 'Sorcery', 'Test Quake deals 3 damage to each creature.'),
+    R('Test Cub', 'Creature — Bear', '', { power: '2', toughness: '2' }),
+  ];
+  const deck = customDeck({ id: 'd2156', name: 'Redeem', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Plains', count: 48 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  for (const n of [1, 2]) {
+    it(`${n} chosen: only ${n === 1 ? 'that one survives' : 'those two survive'} the 3 damage to each creature`, () => {
+      let s = advanceTo(arena({
+        decks: { 0: 'd2156', 1: 'd2156' }, deckSpecs: { d2156: deck.deck },
+        hands: { 0: ['Test Redeem', 'Test Quake'] }, battlefield: { 0: ['Test Cub', 'Test Cub', 'Test Cub'] }, turn: 3, firstSeat: 0,
+      } as never), 'precombat-main');
+      const cubs = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Cub');
+      s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Redeem'), targets: cubs.slice(0, n).map((id) => ({ kind: 'card', id })) } as Action)), 30);
+      s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Quake') } as Action)), 30);
+      expect(cubs.map((id) => s.instances[id]?.zone === 'battlefield')).toEqual([true, n === 2, false]);
+    });
+  }
+});
