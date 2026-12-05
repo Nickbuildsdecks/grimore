@@ -91186,3 +91186,81 @@ legendary 2/2 and a 2/2 at {0}):
 Compared before and after on the 72 cards that print "play a" and "land": Shanid gained, none lost.
 
 Coverage: 21,171 of 31,906 cards (+7 over D2130's 21,164), 45,917 of 59,887 lines (+8).
+
+## D2135 — "Investigate that many times"
+
+Piper Wright ("Whenever ~ deals combat damage to a player, investigate that many times") and Lonis
+("Whenever one or more +1/+1 counters are put on ~, …"). D903's "that many" (the damage dealt, the
+counters put) read as the number of Clues, one per investigation (CR 701.33a). Inquisitor Eisenhorn's
+line reads the same way; its other line is still unread.
+
+**Tests.** 3 engine tests (a 3/3 with the combat-damage line; a 1/1 with the counters line; an
+artifact putting two +1/+1 counters on a target creature at {0}):
+- They read whole.
+- The 3/3 unblocked makes three Clues.
+- Two counters on the 1/1 make two Clues.
+
+**Faults injected by hand,** caught and restored: one Clue made whatever the number (2 tests).
+
+Compared before and after on the 149 cards that print "investigate": Lonis and Piper Wright gained, none lost.
+
+## D2136 — "At the beginning of each player's upkeep, that player untaps a land they control"
+
+Hokori, Dust Drinker and Rising Waters. Read through the referent as D1846's "that player returns …
+they control" is: the player whose upkeep it is chooses one of their own permanents of the kind
+named and untaps it. Only a tapped one can be untapped, so only those are offered.
+
+**Tests.** 2 engine tests (an enchantment with Rising Waters' two lines; three of my Islands, two of
+them tapped; the opponent's Island):
+- It reads whole.
+- At my upkeep the lands stay tapped through the untap step; I am asked, offered only my two
+  tapped Islands; one untaps and one stays tapped.
+
+**Faults injected by hand,** caught and restored: untapped lands offered (1 test), nothing untapped
+(1 test), the trigger's controller asked in place of the player whose upkeep it is (1 test).
+
+Compared before and after on the 328 cards that print "untaps" or "they control": Hokori and Rising
+Waters gained, none lost.
+
+## D2137 — "~ can't attack if defending player controls an untapped creature with power 3 or greater"
+
+Goblin Mutant and Orgg. Beside D937's "can't attack unless defending player controls an Island", a
+printed restriction (CR 508.1c) on whom it may attack: not a player who controls an untapped creature
+with at least that power, read live as attackers are declared. With nobody it may attack, it is not
+offered as an attacker at all, so no declaration is owed for it. Losing its abilities removes the
+restriction, as for D937's.
+
+D500's compile pin, which held Orgg's attack condition unread beside the ban it read, now checks the
+card reads whole.
+
+**Tests.** 2 engine tests (a 6/6 with the line; the opponent's 3/3 and 2/2):
+- It reads whole.
+- With an untapped 3/3 opposite, it is not offered and the turn moves past declare attackers; with
+  the 3/3 tapped, with only a 2/2, or with nothing, it attacks.
+
+**Faults injected by hand,** caught and restored: the "nobody to attack" check removed (1 test), a
+tapped creature counted (1 test), the power bound one too low (1 test).
+
+Compared before and after on the 440 cards that print "can't attack": Goblin Mutant and Orgg gained, none lost.
+
+## D2138 — A mana X is capped by "Tap X untapped …" too
+
+Found by sweep 191101 (two-player, on 0253932), seed 191152, which threw: "you have too few untapped
+artifacts to tap for that". Necron Overlord prints "{X}, {T}, Tap X untapped artifacts you control:
+Target opponent loses X life." D2106 bounded the X of a "Tap X untapped …" cost by what there is to
+tap, but only for an ability whose X is not also a mana X. With {X} in the mana cost, the offer took
+the mana's bound alone, D1307's counters and D2108's graveyard cards; the bot chose an X of 2 with
+one other artifact untapped. The mana X is now also capped by what the tap cost can tap, with the
+source left out when it taps itself for {T}.
+
+**Tests.** 3 engine tests (an artifact creature with the Overlord's line; plain artifacts; Swamps):
+- It reads whole.
+- With one other artifact and three Swamps, X is offered up to 1 (the Overlord, tapped for {T}, not
+  counted); with two other artifacts, 2.
+- Activated at that X, the opponent loses 1.
+
+**Faults injected by hand,** caught and restored: the cap removed (1 test).
+
+The seed, rerun on the fix, finishes in 21 turns.
+
+Coverage: 21,177 of 31,906 cards (+6 over D2134's 21,171), 45,924 of 59,887 lines (+7).
