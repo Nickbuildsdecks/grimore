@@ -72932,3 +72932,310 @@ Compared before and after on the 3 cards that print "Tap N other untapped": Sara
 Glidecar gained, none lost.
 
 Coverage: 21,058 of 31,906 cards (+8 over D2098's 21,050), 45,782 of 59,887 lines (+9).
+
+## D2102 — "You may pay {M}. If you don't, …"
+
+Chaos Spewer's "When this creature enters, you may pay {2}. If you don't, blight 2." and Knight of
+the Mists' "… you may pay {U}. If you don't, destroy target Knight and it can't be regenerated." The
+priced question D448 asks for "If you do", with the effect run on the decline instead. The price is
+offered first, because declining is the punishment: a bot that can pay does, and a seat that cannot
+afford it is offered only the decline (`payIfChosen` already leaves an unaffordable answer out, so
+the question is then answered for it). The effect's own questions are asked only on the decline;
+its targets are chosen as the trigger goes on the stack, as any trigger's are. A price with an X in
+it, or anything but mana, is not read.
+
+**Tests.** 4 engine tests (a creature losing 3 life unless {2} is paid; a Knight destroying target
+creature unless {U} is paid; a creature making you sacrifice a creature unless {1} is paid):
+- All three read whole.
+- With two lands, the question offers "Pay {2}" then "Decline": paid, both lands tap and no life is
+  lost; declined, 3 life lost and the lands stay untapped. With one land the question is answered
+  for the seat and 3 life is lost.
+- The Knight declined destroys the opponent's Ox; paid, the Ox stays.
+- The sacrifice declined asks which creature and that one goes; paid, nothing more is asked and the
+  creature stays.
+
+**Faults injected by hand,** caught and restored: the effect run on the payment (3 tests), the
+decline offered first (3 tests), the effect handed the yes-or-no answer as its own (1 test), the
+effect's question asked on a payment too (1 test).
+
+Compared before and after on the 34 cards that print "you may pay … If you don't,": Chaos Spewer
+and Knight of the Mists gained, none lost.
+
+## D2103 — Awaken's animation on a land a trigger points at
+
+Cyclone Sire's, Wall of Resurgence's and Noyan Dar's "you may put three +1/+1 counters on target land
+you control. If you do, that land becomes a 0/0 Elemental creature with haste that's still a land."
+The two sentences are joined into one clause before reading, and read by `awakenTargetEffect`: the
+counters, then awaken's animation (D932) for good, with the land as the effect's source so it ends
+when the land leaves. The "may" is the usual reader's, and the question is asked in the printed
+words.
+
+**Tests.** 2 engine tests (a 0/4 Wall with the trigger on entering; two Forests):
+- It reads whole, and the question is the printed sentence.
+- Yes: the second Forest is a 3/3 Elemental creature with haste and still a land, and is still a
+  creature in the next turn. No: it stays a plain land with no counters.
+
+**Faults injected by hand,** caught and restored: the animation ending at end of turn (1 test), one
+counter instead of three (1 test), the Elemental type dropped (1 test), the two sentences not joined
+(2 tests).
+
+Compared before and after on the 167 cards that print "counters on target land you control" or
+"still a land": Cyclone Sire, Noyan Dar and Wall of Resurgence gained, none lost.
+
+## D2104 — "Return that card to your hand" from your own graveyard
+
+Sigil of the New Dawn's "Whenever a creature is put into your graveyard from the battlefield, you may
+pay {1}{W}. If you do, return that card to your hand.", Unquenchable Fury's and Zodiac Dragon's
+"return it to your hand", Master of Death's upkeep return, Decaying Soil's granted trigger, Tamiyo,
+the Moon Sage's emblem. D1615's reader of "return it / that card to its owner's hand" after the event
+moved the card now also reads "to your hand", only when the card is in a graveyard, where the
+trigger's own words make it yours.
+
+**Tests.** 3 engine tests (an enchantment paying {1} to return a creature put into your graveyard; a
+creature returning itself; a Bear; a destroy spell):
+- Both read whole.
+- My Bear destroyed asks "Decline" or "Pay {1}": paid, the Bear is in my hand; declined, it stays
+  in the graveyard. The opponent's Bear destroyed asks nothing and stays in their graveyard.
+- The creature destroyed is back in my hand.
+
+**Faults injected by hand,** caught and restored: "your hand" not read (3 tests), nothing returned
+(2 tests).
+
+Compared before and after on the 1,125 cards that print "return … to your hand" or "to its owner's
+hand": Decaying Soil, Master of Death, Sigil of the New Dawn, Tamiyo, the Moon Sage, Unquenchable
+Fury and Zodiac Dragon gained, none lost.
+
+## D2105 — Counters moved between permanents
+
+Daghatar the Adamant's "Move a +1/+1 counter from target creature onto a second target creature",
+Fate Transfer's "Move all counters from target creature onto another target creature", Leech
+Bonder's "Move a counter from target creature onto a second target creature", Nesting Grounds'
+"Move a counter from target permanent you control onto another target permanent", Scrounging
+Bandar's "move any number of +1/+1 counters from ~ onto another target creature", Arcbound Fiend's
+and Cytoplast Root-Kin's "… from target creature (you control) onto ~". `moveCountersEffect` widens
+D1633's one shape (a +1/+1 or shield counter from ~ onto a target) to the family:
+
+- The count is a number, "all", or "any number of", asked as the effect resolves from 0 to what the
+  source then has.
+- A kind may be named. Without one, "a counter" asks which kind among the source's, and "all
+  counters" moves every kind; the engine's own markers (renowned and the like, D2041) stay.
+- The ends are the source itself, a target, or the event's permanent ("onto that creature"). With
+  both ends targets, "another" and "a second" only say they differ, which two targets of one
+  sentence always do (CR 601.2c).
+- Moving is not putting (CR 122.6): D1093's `moveCounter`, one at a time, and nothing moves from or
+  onto a permanent that has left the battlefield.
+
+"With the same controller" (Fate Shifter's kin), "from other permanents you control" (Aetherborn
+Marauder) and an X paid first (Tester of the Tangential) are not read.
+
+**Tests.** 5 engine tests (an artifact moving one +1/+1 counter between two targets; one moving a
+counter of a chosen kind; an instant moving all counters; a creature moving any number from itself;
+an artifact creature taking one onto itself):
+- All five read whole.
+- One +1/+1 counter moves from my Ox (two) to the opponent's Bear: one each. The same creature
+  chosen as both targets is refused.
+- All counters: the Ox's two +1/+1 and its shield move to the Bear; its renowned marker stays.
+- A counter of the kind chosen: the Ox's kinds are offered; shield chosen, the shield moves and the
+  +1/+1 counters stay.
+- Any number from a creature with three: asked from 0 to 3; 2 answered leaves 1 and gives the Ox 3.
+  The artifact creature takes the Ox's only counter.
+
+**Faults injected by hand,** caught and restored: the answer ignored for "any number" (1 test),
+markers moved with the rest (1 test), the first kind moved instead of the one chosen (1 test), the
+destination read as the first target (3 tests), the range not bounded by the source's counters (1
+test).
+
+Compared before and after on the 44 cards that print "move … counter(s) from": Arcbound Fiend,
+Cytoplast Root-Kin, Daghatar the Adamant, Fate Transfer, Leech Bonder, Nesting Grounds and Scrounging
+Bandar gained, none lost.
+
+## D2106 — "Tap X untapped <kind> you control" as an X cost
+
+Aryel, Knight of Windgrace's "{B}, {T}, Tap X untapped Knights you control: Destroy target creature
+with power X or less", Secluded Starforge's and Necron Overlord's artifact and creature forms, and
+Apothecary White's Foods. `AbilityCost.tapUntapped` takes `x`: the count is the ability's X, announced
+with it (CR 601.2b) as D1622's "Sacrifice X" is, and the effect reads that X. The offer's `xMax` is
+how many permanents the cost could tap (`tapCostMost`), the source itself apart when the cost also
+taps it; an X past that is refused. The engine chooses which to tap, as for every tapping cost. Not
+read as a spell's additional cost.
+
+**Tests.** 4 engine tests (a Knight with Aryel's ability at {0}; an artifact gaining X life for
+tapping X artifacts; plain Knights and artifacts; the opponent's 2/2 Bear):
+- Both read whole, the cost carrying the X.
+- With two other Knights X goes up to 2; alone, 0.
+- X of 2 taps both Knights and the source and destroys the Bear; X of 3 is refused; X of 1 leaves
+  the Bear.
+- X of 2 taps two of three artifacts and gains 2 life; X of 0 taps none and gains nothing.
+
+**Faults injected by hand,** caught and restored: the effect not told X is paid (2 tests), none
+tapped whatever X is (2 tests), the source counted towards the maximum (1 test), the X flag not set
+(4 tests).
+
+Compared before and after on the 638 cards that print a tapping cost or an X paid in a cost: Aryel,
+Necron Overlord and Secluded Starforge gained, none lost.
+
+## D2107 — The fight written out: "~ deals damage equal to its power to target creature. That creature deals damage equal to its power to ~"
+
+Karplusan Yeti, Tracker, Vein Drinker, Tahngarth, Talruum Hero, and the ability Predatory Urge
+grants. The two sentences are joined into one clause before reading. It is not a fight (CR 701.12),
+so it is not read as one: two damage events in the printed order, the target's power read after the
+first is dealt, so wither or infect from the first shrinks what comes back. A source that has left
+still deals its damage, at its last known power; a target that has left is not dealt damage and
+deals none, and nothing comes back to a source that has left.
+
+**Tests.** 3 engine tests (a 2/4 Yeti with the ability at {0}; the same with wither; the opponent's
+3/3 Ox):
+- Both read whole.
+- The Yeti deals 2 to the Ox and takes 3.
+- With wither, the Ox gets two -1/-1 counters and deals 1 back.
+
+**Faults injected by hand,** caught and restored: the target's power read before the first damage
+(1 test), no damage back (2 tests), the first damage always 1 (2 tests).
+
+Compared before and after on the 268 cards that print "damage equal to its power": Karplusan Yeti,
+Predatory Urge, Tahngarth, Talruum Hero, Tracker and Vein Drinker gained, none lost.
+
+## D2108 — "Exile X cards from your graveyard" as an activated ability's X cost
+
+Necropolis Fiend's "{X}, {T}, Exile X cards from your graveyard: Target creature gets -X/-X until
+end of turn", Taigam, Sidisi's Hand's {B} form, and Winter, Cursed Rider's. D1734 read the cost on a
+spell; `AbilityCost.exileFromGraveyard` now takes `x` for an ability, as D2106 did for tapping: the
+count is the X announced with the ability, the effect reads that X, and the offer's `xMax` is how
+many cards the cost could exile (`graveyardCostMost`), the smaller of that and the mana when the
+cost also has {X}. An X past what the graveyard holds is refused. The engine chooses which cards, as
+for every graveyard cost (D613's order: cards with flashback or escape last).
+
+**Tests.** 4 engine tests (an artifact with Taigam's ability at {0}; one with {X} and gaining X life;
+one at {0} gaining X life; three cards in the graveyard; the opponent's 3/3 Ox):
+- All three read whole, the cost carrying the X.
+- X goes up to 3; X of 2 exiles two cards and makes the Ox 1/1; X of 4 is refused.
+- With {X} in the mana, two Swamps and three cards make X at most 2, and 2 gains 2 life and leaves
+  one card; three Swamps and one card make it 1.
+- At {0}, X of 3 exiles all three cards and gains 3 life.
+
+**Faults injected by hand,** caught and restored: one card exiled whatever X is (2 tests), the
+graveyard not capping a mana X (1 test), the effect not told X is paid (2 tests). The last two
+survived the first version of the tests (the graveyard was never the tighter cap, and -X/-X reads its
+X another way); the second and fourth cases were added for them.
+
+Compared before and after on the 178 cards that print X and "from your graveyard": Necropolis Fiend,
+Taigam, Sidisi's Hand and Winter, Cursed Rider gained, none lost.
+
+## D2109 — "Choose a creature type other than Wall. … becomes that type until end of turn"
+
+Imagecrafter's and Mistform Mutant's "Choose a creature type other than Wall. Target creature becomes
+that type until end of turn", Standardize's and Unnatural Selection's "Each creature becomes that
+type", Mistform Wakecaster's "Each creature you control", and Mistform Sliver's grant, "This
+permanent becomes the creature type of your choice in addition to its other types until end of
+turn". The two sentences are joined into D1316's one ("… becomes the creature type of your choice
+…"), and D1316's reader now also takes:
+- "each creature", "each other creature" and "each creature you control": every such creature as
+  the effect resolves;
+- "other than Wall": Wall is left out of the question and refused as an answer;
+- "in addition to its other types": the type added rather than set.
+
+The question still offers the types the table can see (D641).
+
+**Tests.** 4 engine tests (an artifact with Imagecrafter's ability at {0}; an instant with
+Standardize's text; a Shapeshifter with the Sliver grant at {0}; the opponent's Ox and Wall):
+- All three read whole.
+- The Ox targeted: Wall is not offered and is refused, Shapeshifter is; the Ox becomes a
+  Shapeshifter and only that.
+- The instant: my Shapeshifter and the opponent's Wall both become Oxen.
+- The grant: the Shapeshifter becomes an Ox and stays a Shapeshifter.
+
+**Faults injected by hand,** caught and restored: Wall offered (1 test), the type always set (1
+test), only my creatures changed (1 test).
+
+Compared before and after on the 326 cards that print "creature type": Imagecrafter, Mistform
+Mutant, Mistform Sliver, Mistform Wakecaster, Standardize and Unnatural Selection gained, none lost.
+
+## D2110 — "Choose a basic land type. Each land you control becomes that type until end of turn"
+
+Elsewhere Flask's and Terraformer's ability. The two sentences are joined into D1502's one ("…
+becomes the basic land type of your choice …"), and D1502's reader now takes "each land you control"
+beside a target land: every land its controller controls as the effect resolves gets the chosen
+type in place of its own (`setLandTypes`, CR 305.7) until the turn ends.
+
+**Tests.** 1 engine test (an artifact with the ability at {0}; my Forest and Plains, the opponent's
+Forest):
+- It reads whole; Island chosen, my Forest and Plains are Islands and the opponent's Forest is
+  still a Forest.
+
+**Faults injected by hand,** caught and restored: every land on the battlefield changed (1 test),
+only one of mine changed (1 test).
+
+Compared before and after on the 127 cards that print "land type": Elsewhere Flask and Terraformer
+gained, none lost.
+
+## D2111 — A coin flip whose branch names the event's object
+
+Creepy Doll's "Whenever ~ deals combat damage to a creature, flip a coin. If you win the flip,
+destroy that creature." D1152's `coinFlipGroup` read each branch with `composeEffects`, which knows
+nothing of the trigger's event, so "that creature" had no referent and the line stayed unread. The
+reader now takes the branch reader as a parameter, and a trigger's body reader passes its own
+(the event-relative reader first, as for any trigger sentence), so a branch names the creature
+dealt damage, the player hit, and so on. Spells and other callers read branches as before.
+
+**Tests.** 2 engine tests (a 1/1 Doll attacking; the opponent's 0/5 Wall blocking it):
+- It reads whole.
+- Over twelve seeds both results occur, each flip is the Doll's controller's, and the Wall is in the
+  graveyard exactly when the flip was won.
+
+**Faults injected by hand,** caught and restored: the trigger's reader not passed to the flip (2
+tests), the branches swapped (1 test).
+
+Compared before and after on the 72 cards that print "flip a coin": Creepy Doll gained, none lost.
+
+## D2112 — Elite Spellbinder: "Look at target opponent's hand. You may exile a nonland card from it. … costs {2} more to cast"
+
+Elite Spellbinder's and Zero, Incorporeal Sensate's entry trigger, read as one group by
+`exileFromHandToPlay`. The caster looks at the target opponent's hand and may pick one nonland card.
+That card is exiled with D583's permission for its owner, with no deadline while it stays in exile
+(`while-exiled`), cast only. The permission takes a new `extraCost`: "a spell cast this way costs {2}
+more" is added to whatever the spell costs, in the cast offer and in the payment, as D1499's flash
+premium is.
+
+**Tests.** 3 engine tests (a 3/1 with the trigger at {0}; the opponent holds a {R} instant dealing 2
+damage and a Mountain):
+- It reads whole.
+- The question offers the instant and not the Mountain; picked, it is in exile with the
+  permission for its owner, no deadline, and {2} more.
+- On the opponent's turn it is offered from exile at {R}{2} with three Mountains and not with two;
+  cast, it taps all three and deals its 2.
+
+**Faults injected by hand,** caught and restored: the cast not paying the {2} (1 test), the offer
+not showing it (1 test), a land offered (1 test), the permission given to the caster instead of the
+owner (2 tests).
+
+Compared before and after on the 318 cards that print "opponent's hand", "remains exiled" or "from
+exile": Elite Spellbinder and Zero, Incorporeal Sensate gained, none lost.
+
+## D2113 — "Whenever a creature deals combat damage to one of your opponents, its controller may draw a card"
+
+Edric, Spymaster of Trest. A new trigger row on D1001's event (`combat-damage`, anybody's creature)
+with `toOpponent`: the hit landed on another seat than the watcher's, as a player. "Its controller"
+in the effect is the creature's controller. The event is raised with that seat as its actor, so
+D654's reading of a death ("that creature's controller", the actor) now also covers anybody's
+creature's combat damage. Only that phrase: "that player" on a hit is still the player hit. The
+"may" is asked of that player, not of the trigger's controller, so in a pod another player decides
+whether to draw. Brood Sliver, Synapse Sliver and Contested War Zone ("Whenever a creature deals
+combat damage to you, its controller …" and the Slivers' "its controller may …") read through the
+same referent.
+
+**Tests.** 3 engine tests (three players; the trigger on seat 0's creature; seat 1 attacks with a
+2/2):
+- It reads whole.
+- Seat 1 hitting seat 2 (one of seat 0's opponents): seat 1 is asked, says yes and draws; seat 0
+  draws nothing.
+- Seat 1 hitting seat 0: nothing triggers.
+
+**Faults injected by hand,** caught and restored: a hit on the watcher's own seat firing it (1
+test), the trigger's controller drawing instead of the creature's (1 test).
+
+Compared before and after on the 1,576 cards that print "combat damage": Brood Sliver, Contested
+War Zone, Edric and Synapse Sliver gained (and Creepy Doll from D2111), none lost.
+
+Sweep 185101 (four-player, 50 games, build 3c60d82, before this batch): 49 finished, no throw and no stall; seed 185124 stopped at the runaway-board guard with 1,002 Troubling Tribbles. The card is a 0/1 that can't block and copies itself each upkeep, so the board doubles with no way to win; the game was legal and the guard is the harness's, not an engine fault.
+
+Coverage: 21,102 of 31,906 cards (+44 over D2101's 21,058), 45,832 of 59,887 lines (+50).
