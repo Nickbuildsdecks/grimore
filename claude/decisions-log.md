@@ -91330,3 +91330,102 @@ Howlsquad Heavy itself stays unread for its other lines.
 haste (2 tests), no requirement (2 tests).
 
 Coverage: 21,184 of 31,906 cards (+7 over D2138's 21,177), 45,932 of 59,887 lines (+8).
+
+## D2142 — "a nonblack creature", "another multicolored creature" as the subject of an entry or a death
+
+Grave Peril ("When a nonblack creature enters"), Rienne, Angel of Rebirth ("Whenever another
+multicolored creature you control dies"), and the death lines of Agyrem and Necropolis of Azar. D1112
+and D1113 read one colour word or "colorless" in front of the creature. They now also read one "non-"
+colour (`notColour`: not of that colour as it entered or died) and "multicolored" (`multicoloured`:
+two colours or more). Asked of the colours the event carries, as the colour word is. More than one
+colour word of any kind is still refused. Agyrem and Necropolis of Azar stay unread for their other
+lines.
+
+**Tests.** 6 engine tests:
+- Five lines read whole.
+- "A nonblack creature dies": the white Knight dying counts, the black Zombie does not.
+- "Another multicolored creature you control dies": the white-blue Elf counts, the white Knight does
+  not.
+- "A multicolored creature enters": the Elf counts, the Knight does not.
+- "A nonwhite creature enters": the Zombie counts, the Knight does not.
+- Agyrem's line: a nonwhite creature that died is back in hand after the end step; a white one stays
+  in the graveyard.
+
+**Faults injected by hand,** caught and restored: the death's "non-" check removed (2 tests), the
+entry's checks removed (1 test), the death's multicolored check removed (1 test), the entry's
+multicolored check removed (1 test), "multicolored" not read (1 test), "non-" not read (3 tests).
+
+Compared before and after on the 127 cards that print a "non-" colour or "multicolored" before
+"creature": Grave Peril and Rienne gained, none lost.
+
+## D2143 — "Whenever an equipped creature you control dies"
+
+Stone Haven Outfitter. D1113's death row reads "equipped" among its subject words (`equipped`): an
+Equipment was among what was attached to the creature as it died. The event already carries that
+list (`attachments`, D437), since the Equipment is detached by the time the trigger is matched.
+
+**Tests.** 2 engine tests:
+- It reads whole.
+- Draws: a card when my creature with my Equipment on it dies. Nothing for an unequipped creature,
+  one with only an Aura, or an opponent's creature with their Equipment.
+
+**Faults injected by hand,** caught and restored: the check removed (1 test), any attachment counted
+as an Equipment (1 test).
+
+## D2144 — An Equipment stays on a creature another player controls (CR 301.5d)
+
+Found while testing D2143. The state-based check for an Equipment (CR 301.5c, 704.5n) also demanded
+that the equipped creature's controller be the Equipment's. So when a player took control of an
+equipped creature (Threaten, Donate, Treachery), the Equipment fell off at the next check. CR 301.5d:
+"An Equipment's controller is separate from the equipped creature's controller; the two need not be
+the same." D618 already kept an Aura on a stolen creature. The Equipment now stays too. "Creature you
+control" is only the equip ability's target (CR 702.6a), which is unchanged.
+
+**Tests.** 2 engine tests:
+- The deck reads.
+- I equip my Bear and give it to the opponent: the Bear is theirs and the Equipment mine. It is still
+  attached, the Bear still gets +2/+2, and it is still attached after the next turn.
+
+**Fault injected by hand,** caught and restored: the old same-controller condition (1 test).
+
+## D2145 — "When ~ becomes renowned", "Whenever a creature you control becomes renowned"; markers are not counters
+
+Relic Seeker, Valeron Wardens. Renown marks the creature with the `RENOWNED` marker (D549). As with
+monstrous (D992), placing that marker is now recorded as counters put on it, so "When ~ becomes
+renowned" is the marker put on itself. "Whenever a creature you control becomes renowned" is the
+marker put on any creature of the watcher's controller.
+
+**Found on the way: a marker heard as a counter.** A row that names no kind ("Whenever you put one or
+more counters on a creature", D1300) matched any placement. That included the `MONSTROUS` marker
+since D992, and would have included `RENOWNED`, so becoming monstrous fired such a trigger twice.
+Monstrous and renowned are designations, not counters (CR 701.32b, 702.112b). A marker is now heard
+only by a row that names it.
+
+**Tests.** 5 engine tests:
+- Both read whole.
+- With a "whenever you put one or more counters on a creature" watcher, a creature becoming renowned
+  or monstrous fires the watcher once, for the +1/+1 counters.
+- The Seeker connecting: a counter and 3 life.
+- The Wardens draw one card when the Seeker becomes renowned, and two when both do.
+- An opponent's creature becoming renowned draws the Wardens nothing.
+
+**Faults injected by hand,** caught and restored: markers heard by any-kind rows (1 test), the
+renowned marker not recorded (3 tests), the Wardens hearing any player's creature (1 test).
+
+## D2146 — The counter-exile rider beside a scry (No Escape)
+
+"Counter target creature or planeswalker spell. If that spell is countered this way, exile it instead
+of putting it into its owner's graveyard. Scry 1." D545's rider refused any composition with
+`beforeDecisions`. The scry's composition counters first and asks after, so the counter itself is in
+`beforeDecisions`. The rider now sets its flag around `beforeDecisions` too. It still refuses when the
+rider asks its own top-or-bottom question (D1877), whose answer comes only after.
+
+**Tests.** 2 engine tests:
+- It reads whole.
+- The opponent's Bear spell is countered: the caster is asked to scry 1, and the Bear ends in exile,
+  not the graveyard.
+
+**Fault injected by hand,** caught and restored: `beforeDecisions` left unwrapped, so the countered
+spell goes to the graveyard (1 test).
+
+Coverage: 21,190 of 31,906 cards (+6 over D2141's 21,184), 45,939 of 59,887 lines (+7).
