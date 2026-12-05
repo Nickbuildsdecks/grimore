@@ -90005,3 +90005,85 @@ Compared before and after on the 90 cards that print "any amount of {E}" or "Cho
 creature": Die Young, Galvanic Discharge and Harnessed Lightning gained, none lost.
 
 Coverage: 21,022 of 31,906 cards (+8 over D2079's 21,014), 45,736 of 59,887 lines (+8).
+
+## D2085 — "Exile the top ten cards of your library" as a cost
+
+Arc-Slogger's "{R}, Exile the top ten cards of your library: Arc-Slogger deals 2 damage to any
+target", Seasoned Tactician's three. D1939's cost (`AbilityCost.exileTopOfLibrary`) read "the top
+card", "two cards" and "three cards"; it now reads any count from two to ten written as a word. The
+engine already refuses the activation when the library holds fewer cards than the cost exiles.
+
+**Tests.** 2 engine tests (an artifact with "{0}, Exile the top ten cards of your library: You gain 2
+life."):
+- It reads whole.
+- Activated, the top ten cards of the library are exiled and the eleventh stays; 2 life gained. With
+  nine cards in the library it is refused.
+
+**Faults injected by hand,** caught and restored: "ten" dropped from the reader (2 tests), the count
+capped at three (1 test).
+
+Compared before and after on the 3 cards that print the cost: Arc-Slogger and Seasoned Tactician
+gained, none lost.
+
+## D2086 — "Whenever a non-Human creature enters / dies", anybody's
+
+Uhura, Xenolinguist's "Whenever a non-Human creature enters, you may pay {1}. If you do, draw a
+card." D1213's row for a tribe with no side named ("Whenever another Elf enters") now takes "non-" in
+front of the type, read as D1905's `notSubtypes`: any player's creature that is not of that type.
+"Non-" needs the word "creature" after the type, as printed.
+
+**Tests.** 4 engine tests (an enchantment gaining 2 life on the entry, another gaining 3 on the
+death; a 1/1 Elf and a 1/1 Human Soldier):
+- Both read whole.
+- My Elf entering gains 2; my Human nothing.
+- The opponent's Elf entering on their turn gains 2 too.
+- The opponent's Elf killed gains 3; their Human nothing.
+
+**Faults injected by hand,** caught and restored: the "non-" type dropped (2 tests), the entry
+narrowed to my own creatures (1 test; the third test was added when this fault first survived).
+
+Compared before and after on the 17 cards that print a tribe or non-tribe entering or dying with no
+side named: Uhura gained, none lost.
+
+## D2087 — "Put ~ on the bottom of its owner's library" as a spell ends
+
+Seasons Past, Sanguine Sacrament, Spell Crumple, Ever After: the spell's last sentence says where the
+card goes as it resolves, read off the end of the text as D687's "Shuffle ~ into its owner's library"
+and D733's "Exile ~" are, into `CardScript.bottomsItselfAsItResolves`. As it resolves the card goes
+to the bottom of its owner's library instead of the graveyard; countered, or cast with flashback, it
+goes where it otherwise would.
+
+**Tests.** (with D2088's) An instant "You gain 3 life. Put ~ on the bottom of its owner's library.":
+- It reads whole, with the flag.
+- Cast, 3 life gained, and the card is the bottom card of the library, not in the graveyard.
+
+**Faults injected by hand,** caught and restored: the card put into the graveyard (2 tests), put on
+top instead (2 tests).
+
+Compared before and after on the 52 cards that print "on the bottom of its owner's library":
+Sanguine Sacrament, Seasons Past and Spell Crumple gained, none lost.
+
+The batch's suite found that the deck coverage test needed the new flag exempted with evidence, as
+each mechanic no pool deck plays is ("script bottomsItselfAsItResolves", driven by this block).
+
+## D2088 — "Any number of cards with different mana values" (Seasons Past)
+
+"Return any number of cards with different mana values from your graveyard to your hand." One
+question from the graveyard, any number, with a new check on the answer (`distinctManaValues`,
+beside D1340's `distinctNames`): two cards with the same mana value are refused. The bot keeps the
+card worth most at each mana value.
+
+**Tests.** 4 engine tests with D2087's (a sorcery with Seasons Past's text; two sorceries of mana
+value 1 and one of 2 in the graveyard):
+- It reads whole, with D2087's flag.
+- The two mana value 1 cards together are refused; one of them and the mana value 2 card are returned
+  and the other stays, and the spell ends on the bottom of the library.
+- The bot's answer is one card of each mana value.
+
+**Faults injected by hand,** caught and restored: duplicates allowed (1 test), the bot's pick taking
+duplicates (1 test).
+
+Compared before and after on the 75 cards that print "different mana values" or "any number of
+cards": Seasons Past gained, none lost.
+
+Coverage: 21,028 of 31,906 cards (+6 over D2084's 21,022), 45,742 of 59,887 lines (+6).
