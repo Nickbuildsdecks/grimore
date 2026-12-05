@@ -71776,3 +71776,114 @@ Compared before and after, D2047 to D2050 together, on the 20 cards that print "
 phase": Return to Dust gained, none lost.
 
 Coverage: 20,923 of 31,906 cards (+17 over D2046's 20,906), 45,610 of 59,887 lines (+20).
+
+## D2051 — Vampire Nocturnus: two subjects under one condition
+
+"As long as the top card of your library is black, Vampire Nocturnus and other Vampire creatures you
+control get +2/+1 and have flying." The two subjects are spelt out, "~ gets +2/+1 and has flying and
+other Vampire creatures you control get +2/+1 and have flying", which D1753's split reads, each half
+under D2043's top-card condition (`conditionalStaticFromLine`). Only "other … creatures you control";
+Sylvan Advocate's "land creatures you control" is a team no reader takes yet and stays unread.
+
+**Tests.** 2 engine tests (Vampire Nocturnus's text on a 2/2; another Vampire and a Dog, 2/2s):
+- It reads whole.
+- A black card on top: it and the other Vampire are 4/3 fliers, the Dog is a 2/2. A Swamp on top:
+  neither Vampire gets anything.
+
+**Faults injected by hand,** caught and restored: the team dropped (1 test), the rewrite off (2
+tests).
+
+Compared before and after on the 10 cards that print "the top card of your library is": Vampire
+Nocturnus gained, none lost.
+
+## D2052 — "Whenever a renowned creature you control deals combat damage to a player"
+
+Aragorn, Hornburg Hero's "… double the number of +1/+1 counters on it". Renowned (and monstrous) is a
+marker counter (D549, D992), so the subject is read as "a creature you control with a renowned counter
+on it", which the board prologue reads (`lineScriptFor`).
+
+**Tests.** 2 engine tests (an enchantment with Aragorn's line; a 2/2):
+- It reads whole.
+- Renowned with two +1/+1 counters, it connects: four counters. Not renowned: still two.
+
+**Faults injected by hand,** caught and restored: any +1/+1 counter counted as renowned (1 test), the
+rewrite off (2 tests).
+
+Compared before and after on the 66 cards that print "renown" or "monstrous": Aragorn, Hornburg Hero
+gained, none lost.
+
+## D2053 — "Destroy each … with mana value X or less"
+
+Pernicious Deed's "{X}, Sacrifice Pernicious Deed: Destroy each artifact, creature, and enchantment
+with mana value X or less", Gaze of Granite, Forced March, Meltdown, Hammer Mage, Displacement Wave,
+Vicious Rivalry. A mass effect's filter with the X the spell was cast or the ability activated with.
+`readEffectCore` reads the clause with that number as it resolves, remembering each number's reading.
+Only when it reads alike with a number in place of X and asks nothing (no targets or questions).
+Otherwise the clause is left to the readers that take X themselves: a search or a target "with mana
+value X or less".
+
+**Found on the way:** the first build refused such a clause outright when the number reading asked a
+question, and that took the line away from those readers. Compared before and after, 26 cards were
+lost (Green Sun's Zenith, Chord of Calling, Finale of Devastation, Spellstutter Sprite, Profane
+Command …). It now falls through, and a test pins a search with the same filter as read.
+
+**Tests.** 3 engine tests (an enchantment with Pernicious Deed's ability; "Destroy all creatures with
+mana value X or less" at {X}{B}; opposing creatures of mana value 1, 2 and 3):
+- They read whole, and a search "for a creature card with mana value X or less" still reads.
+- The ability for X of 2 destroys the one- and two-drop; the three-drop stays.
+- The sorcery for X of 1 destroys only the one-drop; for X of 3, all three.
+
+**Faults injected by hand,** caught and restored: X fixed at 1 (2 tests), X ignored (2 tests), the
+clause refused rather than left to the other readers (1 test).
+
+Compared before and after on the 184 cards that print "mana value X": 7 gained (Displacement Wave,
+Forced March, Gaze of Granite, Hammer Mage, Meltdown, Pernicious Deed, Vicious Rivalry), none lost.
+
+## D2054 — "Target permanent that's one or more colors"
+
+Reach of Shadows' "Destroy target creature that's one or more colors", Ugin, the Ineffable's "-3:
+Destroy target permanent that's one or more colors", Ugin, the Spirit Dragon's "-X: Exile each
+permanent with mana value X or less that's one or more colors", Ugin, Eye of the Storms' and Devourer
+of Destiny's cast triggers. Read as "colored <noun>" (`readEffectCore`). The target reader takes the
+word as a filter (`colored`, one or more colours read live) and so does the mass reader; with D2053
+the -X reads too. Ugin's Construct's "sacrifice a permanent that's one or more colors" and All Is Dust
+read with D2055. Most of the others wait on another line.
+
+**Tests.** 3 engine tests ("Destroy target creature that's one or more colors"; "Exile each permanent
+with mana value X or less that's one or more colors" at {X}; opposing green 2- and 4-drops and a
+colorless 2-drop artifact creature):
+- They read whole.
+- The colorless creature is not a legal target; the green one is, and is destroyed.
+- The mass form for X of 2 exiles only the green 2-drop.
+
+**Faults injected by hand,** caught and restored: the target filter off (1 test), the mass filter off
+(1 test).
+
+Compared before and after on the 24 cards that print "one or more colors" or "colored": Reach of
+Shadows gained, none lost (D2055 adds Ugin's Construct and All Is Dust).
+
+## D2055 — "Each player sacrifices all … they control", and All Is Dust
+
+The one-player "Sacrifice all … you control" (the sweeping-sacrifice reader) for every seat or every
+opponent: "Each player sacrifices all lands they control", "Each opponent sacrifices all creatures they
+control", each seat's own battlefield all at once. And D2054's "colored" in the permanent describer
+(`permanentDescribedOne`) and its "a / an" form, so All Is Dust's "Each player sacrifices all permanents
+they control that are one or more colors" and Ugin's Construct's "When Ugin's Construct enters,
+sacrifice a permanent that's one or more colors" read.
+
+**Tests.** 3 engine tests (All Is Dust's text; "Each opponent sacrifices all creatures they control";
+"Each player sacrifices all lands they control"; each player with a green 2/2, a colorless 2/2
+artifact creature and a Forest):
+- They read whole, and Ugin's Construct's line reads.
+- All Is Dust: both green creatures go; the colorless creature and the lands stay.
+- Each opponent: only the opponent's creatures. Each player: everyone's lands.
+
+**Faults injected by hand,** caught and restored: "opponent" ignored (1 test), "colored" ignored in the
+describer (1 test).
+
+Compared before and after, D2053 to D2055 together, on the 228 cards that print "sacrifices all", "one
+or more colors", "colored" or "mana value X": 10 gained (All Is Dust, Displacement Wave, Forced March,
+Gaze of Granite, Hammer Mage, Meltdown, Pernicious Deed, Reach of Shadows, Ugin's Construct, Vicious
+Rivalry), none lost.
+
+Coverage: 20,935 of 31,906 cards (+12 over D2050's 20,923), 45,628 of 59,887 lines (+18).
