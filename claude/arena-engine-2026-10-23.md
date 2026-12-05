@@ -73963,3 +73963,71 @@ rider asks its own top-or-bottom question (D1877), whose answer comes only after
 spell goes to the graveyard (1 test).
 
 Coverage: 21,190 of 31,906 cards (+6 over D2141's 21,184), 45,939 of 59,887 lines (+7).
+
+## D2147 — "You may have Ally creatures you control gain vigilance until end of turn"
+
+The rally Allies: Joraga Bard, Akoum Battlesinger, Highland Berserker, Seascape Aerialist, and
+Cultivator of Blades' "you may have other creatures you control get +X/+X". D957's causative read
+"have X gain …" as "X gains …", which is right for a single subject but not for a plural one. After a
+plural subject ending in "creatures", "permanents" or "tokens", the verb now stays as printed: "Ally
+creatures you control gain vigilance until end of turn".
+
+**Tests.** 3 engine tests (a Scout Ally entering beside the watcher and a Bear):
+- Both read whole.
+- On a yes the Allies gain vigilance and the Bear does not. On a no, nothing does.
+- "+1/+0" goes to the Allies only.
+
+**Fault injected by hand,** caught and restored: the plural ignored, so the line stays unread (3
+tests).
+
+Compared before and after on the 6 cards that print "you may have … creatures … gain/get/…": Akoum
+Battlesinger, Cultivator of Blades, Highland Berserker, Joraga Bard and Seascape Aerialist gained,
+none lost.
+
+## D2148 — "Whenever you activate an ability, …, copy that ability" (Rings of Brighthearth)
+
+Rings of Brighthearth ("if it isn't a mana ability, you may pay {2}. If you do, copy that ability.
+You may choose new targets for the copy."), Kurkesh, and Battlemage's and Illusionist's Bracers.
+D1917's activation event now carries the ability it put on the stack (`object`). A trigger on it
+hears that ability as `answering`, as D755's cast trigger hears the spell. The copy is made of that
+ability if it is still on the stack (CR 707.10), with the printed retarget question. Bare, "you may"
+and "you may pay {N}" are read, as for D755's spells.
+
+"Whenever an ability of equipped creature is activated, if it isn't a mana ability" is a new
+prologue: the activation event also carries the card whose ability it is, and the trigger hears it
+when that card is the creature its Equipment is attached to, whoever activated it.
+
+**Tests.** 5 engine tests (a "{T}: deals 1 damage to any target" pinger aimed at the opponent):
+- Three copiers read whole.
+- Copied: 2 damage. With no copier: 1.
+- "You may": copied on a yes, not on a no.
+- An opponent's copier does not hear my activation.
+- The Bracers on a pinger creature copy its ping. The Equip activation itself, and an unequipped
+  pinger, are not copied. My Bracers on an opponent's pinger (D2144) copy their ping too.
+
+**Faults injected by hand,** caught and restored: the activation not passed on as `answering` (2
+tests), the ability not recorded on the event (2 tests), a "no" copying anyway (1 test), the Bracers
+hearing any activation (1 test), the Bracers hearing only their controller's activations (1 test).
+
+Compared before and after on the 49 cards that print "copy that ability" or "activate an ability":
+Battlemage's Bracers, Illusionist's Bracers, Kurkesh and Rings of Brighthearth gained, none lost.
+
+## D2149 — "Target creature gets +1/+1 for each creature you control and gains trample until end of turn"
+
+Chorus of Might, Get a Leg Up, King Harald's Revenge, Fists of Flame, Gold Rush. D522's counted pump
+reads "gets +1/+1 until end of turn for each …", with the count last. These print the count before the
+duration (and before "and gains …"). The sentence is read with "for each …" moved to the end, where
+the count reader looks for it. "Until end of turn," printed in front already reached the same reader.
+
+**Tests.** 3 engine tests (three Bears of mine, one of the opponent's):
+- Both read whole.
+- +3/+3 and trample, counting only my creatures. Gone next turn.
+- "Until end of turn," in front: +3/+0 and reach.
+
+**Fault injected by hand,** caught and restored: the count not moved, so the lines stay unread (3
+tests).
+
+Compared before and after on the 279 cards that print "gets +N/+N for each": Chorus of Might, Fists
+of Flame, Get a Leg Up, Gold Rush and King Harald's Revenge gained, none lost.
+
+Coverage: 21,204 of 31,906 cards (+14 over D2146's 21,190), 45,958 of 59,887 lines (+19).
