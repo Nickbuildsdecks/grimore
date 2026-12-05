@@ -18456,11 +18456,19 @@ function selfEffect(
     `return-to-hand` delayed ability then takes it from the battlefield or a graveyard.
   */
   const handLater = new RegExp(
-    `^return (?:(${self})|it|that card) to its owner's hand (at end of combat|at the beginning of the next end step)$`, 'i',
+    `^return (?:(${self})|it|that card|(that creature)) to its owner's hand (at end of combat|at the beginning of (the|your) next end step)$`, 'i',
   ).exec(text);
-  if (handLater !== null && where !== null) {
+  /*
+    And (D2139) "… at the beginning of your next end step" (Greasefang, Okiba Boss), which waits for
+    the controller's own end step, and "that creature" after a clause that targeted one (Alora, Merry
+    Thief's "target attacking creature can't be blocked this turn. Return that creature …"). Only
+    there: after an event, "that creature" may be the other creature of a block (D980's referent),
+    which this does not claim.
+  */
+  if (handLater !== null && where !== null && !(handLater[2] !== undefined && !earlierCardTarget)) {
     const named = handLater[1];
-    const combat = /combat/i.test(handLater[2]!);
+    const combat = /combat/i.test(handLater[3]!);
+    const yours = (handLater[4] ?? '').toLowerCase() === 'your';
     /*
       After a clause that targeted a card, "it" is that card, not this one: Dragon Mask's
       "Target creature you control gets +2/+2 until end of turn. Return it to its owner's hand at
@@ -18472,7 +18480,7 @@ function selfEffect(
         const id = aboutTarget ? firstCardTarget(c) : itMeans(named, c);
         if (id === null || id === undefined) return c.state;
         return c.state.instances[id]?.zone !== (aboutTarget ? 'battlefield' : where) ? c.state : scheduleDelayed(c.state, {
-          source: c.source, controller: c.controller, abilityIndex: -1, step: combat ? 'end-combat' : 'end', of: 'any',
+          source: c.source, controller: c.controller, abilityIndex: -1, step: combat ? 'end-combat' : 'end', of: yours ? 'you' : 'any',
           subject: id, builtin: 'return-to-hand', description: `return ${nameOfCard(c.state, id)} to its owner's hand`,
         });
       },
@@ -27760,6 +27768,30 @@ function attackingTokenEffect(clause: string, name: string): ReadEffect | null {
     };
     return { ...made, effect: each(made.effect), ...(made.immediate === undefined ? {} : { immediate: each(made.immediate) }) };
   }
+  /*
+    "… create a 1/1 red Goblin creature token. That token gains haste until end of turn and attacks
+    this combat if able." (D2141, Legion Warboss; Howlsquad Heavy without the haste), joined upstream
+    into one clause. The new creature tokens get haste until end of turn and D736's `mustAttack` until
+    the end of this combat (D2124's duration): the requirement is for this combat only (CR 508.1d),
+    and a token without haste is summoning sick, so nothing is owed for it.
+  */
+  const combatBound = theirs === null && whereX === null
+    ? /^(create (?:an?|one) .+? token(?: with [^,]+?)?) that (gains haste and )?attacks this combat if able$/i.exec(flat) : null;
+  if (combatBound !== null) {
+    const made = tokenEffect(combatBound[1]!, name);
+    if (made === null || made.targets !== undefined || made.decisions !== undefined) return null;
+    const hasty = combatBound[2] !== undefined;
+    const bind = (fn: EffectFn): EffectFn => (c) => {
+      const had = new Set(Object.keys(c.state.instances));
+      let next = fn(c);
+      const fresh = Object.keys(next.instances).filter((id) => !had.has(id) && next.instances[id]?.zone === 'battlefield'
+        && characteristicsOf(next, next.instances[id]!).isCreature);
+      if (fresh.length === 0) return next;
+      if (hasty) next = pump(next, fresh, c.source, c.controller, { keywords: ['haste'] });
+      return pump(next, fresh, c.source, c.controller, { mustAttack: true, duration: 'end-of-combat' });
+    };
+    return { ...made, effect: bind(made.effect), ...(made.immediate === undefined ? {} : { immediate: bind(made.immediate) }) };
+  }
   const blocking = theirs === null && whereX === null
     ? /^(create (?:an?|one) .+? token(?: with [^,]+?)?) that's blocking that creature$/i.exec(flat) : null;
   if (blocking !== null) {
@@ -28938,7 +28970,9 @@ function eventRelativeEffect(
     || (one.kind === 'deals-damage' && one.to === 'creature'));
 
   // "That creature doesn't untap during its controller's next untap step", tapped first or not (D980).
-  const frozen = /^(tap that creature and it|that creature) doesn't untap during its controller's next untap step$/i.exec(text);
+  // And in two sentences (D2140, Queen of Ice, Mercurial Kite, Vertigo Spawn): "Tap that creature.
+  // It (That creature) doesn't untap …", the whole effect read here before it is split.
+  const frozen = /^(tap that creature(?: and it|\.\s+(?:it|that creature))|that creature) doesn't untap during its controller's next untap step$/i.exec(text);
   if (frozen !== null && aboutTheOther) {
     const tapFirst = frozen[1]!.toLowerCase().startsWith('tap');
     return {
@@ -40752,6 +40786,10 @@ function clausesOf(line: string): readonly string[] {
     // token at end of combat."
     .replace(/((?:create|put)[^.;]*?)\.\s+(sacrifice|exile) (?:it|them|that token|those tokens|the token|the tokens) at end of combat/gi,
       (_m, first: string, verb: string) => `${first}; ${verb.toLowerCase()} at end of combat`)
+    // Legion Warboss, Howlsquad Heavy (D2141): the token just made, read with the token. See
+    // `attackingTokenEffect`.
+    .replace(/(create (?:a|an|one) [^.;]*? creature token(?: with [^.;]+?)?)\.\s+That token (gains haste until end of turn and )?attacks this combat if able/gi,
+      (_m, first: string, haste: string | undefined) => `${first} that ${haste === undefined ? '' : 'gains haste and '}attacks this combat if able`)
     // Snapcaster Mage (D694): the second sentence says what the flashback costs, which is the one
     // thing `flashbackGrantedTurn` already means.
     .replace(/(gains flashback until end of turn)\.\s+The flashback cost is equal to its mana cost/gi, '$1')

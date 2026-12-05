@@ -123578,3 +123578,162 @@ describe('"{X}, {T}, Tap X untapped artifacts you control": the mana X capped by
     expect(s.seats[1]!.life - t.seats[1]!.life).toBe(1);
   });
 });
+
+describe('"Return it to its owner\'s hand at the beginning of your next end step" and "that creature" after a target (D2139)', () => {
+  const A = (name: string, text: string) => ({ name, type_line: 'Artifact', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text });
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{B}', cmc: 1, colors: ['B'], layout: 'normal', power: '2', toughness: '2', oracle_text: '' };
+  const GREASE = A('Test Grease', "{0}: Return target creature card from your graveyard to the battlefield. It gains haste. Return it to its owner's hand at the beginning of your next end step.");
+  const ALORA = A('Test Alora', "{0}: Target creature can't be blocked this turn. Return that creature to its owner's hand at the beginning of the next end step.");
+  const ROWS = [BEAR, GREASE, ALORA];
+  const deck = customDeck({ id: 'd2139', name: 'Bounce later', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Swamp', count: 54 }], data: ROWS as never[] });
+  /** Seat 0 activates `card` at its Bear (in the graveyard with `yard`), on its own turn or (with `theirs`) on seat 1's. */
+  const activate = (card: string, yard: boolean, theirs = false) => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd2139', 1: 'd2139' }, deckSpecs: { d2139: deck.deck },
+      hands: { 0: yard ? ['Test Bear'] : [] }, battlefield: { 0: [card, ...(yard ? [] : ['Test Bear'])], 1: ['Swamp'] }, turn: 3, firstSeat: theirs ? 1 : 0,
+    }), 'precombat-main');
+    const bear = find(s, 0, yard ? 'hand' : 'battlefield', 'Test Bear');
+    if (yard) s = apply(s, { type: 'card:move', by: 0, card: bear, toZone: 'graveyard' } as Action);
+    if (theirs) s = apply(s, { type: 'auto:pass', by: 1 } as Action);
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', card), abilityIndex: 0, targets: [{ kind: 'card', id: bear }] } as Action)), 30);
+    return { s, bear };
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [GREASE, ALORA]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('after a block, "that creature" is not claimed: it would be the Wall itself here, so the line stays unread', () => {
+    const wall = { name: 'Test Wall', type_line: 'Creature — Wall', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', power: '0', toughness: '4',
+      oracle_text: "Whenever Test Wall blocks a creature, return that creature to its owner's hand at the beginning of the next end step." };
+    expect(compileCard(wall as never)).toMatchObject({ ok: true, unread: [{ why: expect.any(String) }] });
+  });
+
+  it('back with haste, and to its owner\'s hand at its controller\'s end step', () => {
+    const { s, bear } = activate('Test Grease', true);
+    expect(s.instances[bear]!.zone).toBe('battlefield');
+    expect(characteristicsOf(s, s.instances[bear]!).keywords.has('haste')).toBe(true);
+    const later = drain(nextTurn(s), 30);
+    expect(later.instances[bear]!.zone).toBe('hand');
+    expect(later.instances[bear]!.zoneSeat).toBe(0);
+  });
+
+  it('"your next end step" waits past an opponent\'s turn for its controller\'s own', () => {
+    const { s, bear } = activate('Test Grease', true, true);
+    expect(s.activeSeat).toBe(1);
+    expect(s.instances[bear]!.zone).toBe('battlefield');
+    const afterTheirs = drain(nextTurn(s), 30);
+    expect(afterTheirs.instances[bear]!.zone).toBe('battlefield');
+    expect(drain(nextTurn(afterTheirs), 30).instances[bear]!.zone).toBe('hand');
+  });
+
+  it('"that creature" after a target is the target, which goes back at the next end step', () => {
+    const { s, bear } = activate('Test Alora', false);
+    expect(s.instances[bear]!.zone).toBe('battlefield');
+    expect(characteristicsOf(s, s.instances[bear]!).cantBeBlocked).toBe(true);
+    const later = drain(nextTurn(s), 30);
+    expect(later.instances[bear]!.zone).toBe('hand');
+    expect(later.instances[find(s, 0, 'battlefield', 'Test Alora')]!.zone).toBe('battlefield');
+  });
+});
+
+describe('"Tap that creature. It doesn\'t untap during its controller\'s next untap step." (D2140)', () => {
+  const C = (name: string, text: string, power = '2', toughness = power) => ({
+    name, type_line: 'Creature — Elemental', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power, toughness,
+  });
+  const QUEEN = C('Test Queen', "Whenever Test Queen deals combat damage to a creature, tap that creature. It doesn't untap during its controller's next untap step.");
+  const SPAWN = C('Test Spawn', "Whenever Test Spawn blocks a creature, tap that creature. That creature doesn't untap during its controller's next untap step.", '0', '3');
+  const WALL = C('Test Wall', '', '0', '4');
+  const BEAR = C('Test Bear', '');
+  const ROWS = [QUEEN, SPAWN, WALL, BEAR];
+  const deck = customDeck({ id: 'd2140', name: 'Freeze', entries: [...ROWS.map((r) => ({ name: r.name, count: 5 })), { name: 'Island', count: 40 }], data: ROWS as never[] });
+  const table = (mine: string[], theirs: string[]) => {
+    const s = arena({ decks: { 0: 'd2140', 1: 'd2140' }, deckSpecs: { d2140: deck.deck }, battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0 });
+    return advanceTo({ ...s, instances: Object.fromEntries(Object.entries(s.instances).map(([id, inst]) => [id, { ...inst, enteredTurn: 0 }])) }, 'precombat-main');
+  };
+  const fight = (s0: GameState, attacker: string, blocker: string) => {
+    let s = advanceTo(s0, 'declare-attackers');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker, defender: 1 }] });
+    s = passBoth(s);
+    s = apply(s, { type: 'auto:block', by: 1, blocks: [{ blocker, attacker }] });
+    for (let i = 0; i < 8 && s.step !== 'postcombat-main'; i++) s = drain(passBoth(s), 30);
+    return s;
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [QUEEN, SPAWN]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Queen\'s damage taps and freezes its blocker, not the Queen', () => {
+    const s0 = table(['Test Queen'], ['Test Wall']);
+    const queen = find(s0, 0, 'battlefield', 'Test Queen');
+    const wall = find(s0, 1, 'battlefield', 'Test Wall');
+    const s = fight(s0, queen, wall);
+    expect([s.instances[wall]!.tapped, s.instances[wall]!.frozen]).toEqual([true, true]);
+    expect(s.instances[queen]!.frozen).toBeFalsy();
+  });
+
+  it('the Spawn blocking taps and freezes the attacker, which stays tapped through its next untap step', () => {
+    const s0 = table(['Test Bear'], ['Test Spawn']);
+    const bear = find(s0, 0, 'battlefield', 'Test Bear');
+    const spawn = find(s0, 1, 'battlefield', 'Test Spawn');
+    const s = fight(s0, bear, spawn);
+    expect([s.instances[bear]!.tapped, s.instances[bear]!.frozen]).toEqual([true, true]);
+    expect(s.instances[spawn]!.frozen).toBeFalsy();
+    const mine = drain(nextTurn(drain(nextTurn(s), 30)), 30);
+    expect(mine.activeSeat).toBe(0);
+    expect(mine.instances[bear]!.tapped).toBe(true);
+  });
+});
+
+describe('"That token gains haste until end of turn and attacks this combat if able" (D2141)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: text, ...extra });
+  const WARBOSS = row('Test Warboss', 'Creature — Goblin Advisor', 'At the beginning of combat on your turn, create a 1/1 red Goblin creature token. That token gains haste until end of turn and attacks this combat if able.', { power: '2', toughness: '2' });
+  const HEAVY = row('Test Heavy', 'Creature — Goblin Warrior', 'At the beginning of combat on your turn, create a 1/1 red Goblin creature token. That token attacks this combat if able.', { power: '2', toughness: '2' });
+  const ROWS = [WARBOSS, HEAVY];
+  const deck = customDeck({ id: 'd2141', name: 'Warboss', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 54 }], data: ROWS as never[] });
+  const atCombat = (card: string) => {
+    let s = advanceTo(arena({ decks: { 0: 'd2141', 1: 'd2141' }, deckSpecs: { d2141: deck.deck }, battlefield: { 0: [card], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    s = drain(advanceTo(s, 'begin-combat'), 20);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = passBoth(s);
+    const goblin = ids(s, 0, 'battlefield').find((id) => s.instances[id]!.isToken === true);
+    return { s, goblin: goblin! };
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Warboss\'s token has haste and must attack this combat; an empty declaration is refused', () => {
+    const { s, goblin } = atCombat('Test Warboss');
+    expect(goblin).toBeDefined();
+    const ch = characteristicsOf(s, s.instances[goblin]!);
+    expect([ch.keywords.has('haste'), ch.mustAttack]).toEqual([true, true]);
+    const t = advanceTo(s, 'declare-attackers');
+    expect(refusal(t, { type: 'auto:attack', by: 0, attackers: [] })).not.toBeNull();
+    expect(refusal(t, { type: 'auto:attack', by: 0, attackers: [{ attacker: goblin, defender: 1 }] })).toBeNull();
+  });
+
+  it('the requirement ends with the combat, and the haste with the turn', () => {
+    const { s, goblin } = atCombat('Test Warboss');
+    let t = advanceTo(s, 'declare-attackers');
+    t = apply(t, { type: 'auto:attack', by: 0, attackers: [{ attacker: goblin, defender: 1 }] });
+    for (let i = 0; i < 8 && t.step !== 'postcombat-main'; i++) t = drain(passBoth(t), 30);
+    expect(characteristicsOf(t, t.instances[goblin]!).mustAttack).toBe(false);
+    const later = drain(nextTurn(t), 30);
+    expect(characteristicsOf(later, later.instances[goblin]!).keywords.has('haste')).toBe(false);
+  });
+
+  it('without the haste sentence the token is summoning sick: required, but excused, so an empty declaration stands', () => {
+    const { s, goblin } = atCombat('Test Heavy');
+    const ch = characteristicsOf(s, s.instances[goblin]!);
+    expect([ch.keywords.has('haste'), ch.mustAttack]).toEqual([false, true]);
+    // The Heavy itself may attack or not; the sick token is excused, so an empty declaration stands.
+    const t = advanceTo(s, 'declare-attackers');
+    expect(refusal(t, { type: 'auto:attack', by: 0, attackers: [] })).toBeNull();
+    expect(refusal(t, { type: 'auto:attack', by: 0, attackers: [{ attacker: goblin, defender: 1 }] })).not.toBeNull();
+  });
+});
