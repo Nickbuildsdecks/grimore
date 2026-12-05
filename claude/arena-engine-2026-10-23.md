@@ -72430,3 +72430,112 @@ Ages), none lost. Praetor's Counsel's "Exile Praetor's Counsel" and the Dragon's
 unread.
 
 Coverage: 21,014 of 31,906 cards (+20 over D2072's 20,994), 45,728 of 59,887 lines (+25).
+
+## D2080 — Power Artifact: "Enchanted artifact's activated abilities cost {2} less to activate"
+
+"… This effect can't reduce the mana in that cost to less than one mana." D1842's activation cost
+change (`abilityCostChanges`, Training Grounds) with a new flag, `attached`: it applies only to the
+permanent the Aura or Equipment is attached to, whoever controls either. The floor of one mana is
+D1842's. A staple (Power Artifact with Grim Monolith or Basalt Monolith).
+
+**Tests.** 2 engine tests (Power Artifact's text; an artifact "{3}, {T}: You gain 1 life" and one
+"{2}, {T}: …"):
+- It reads whole.
+- On the {3} artifact its cost is {1} and the other pays in full; on the {2} artifact its cost is
+  {1}, not {0}.
+
+**Faults injected by hand,** caught and restored: the host not checked (1 test), the floor dropped (1
+test).
+
+Compared before and after on the 1 card that prints an attachment's "activated abilities cost": Power
+Artifact gained, none lost. Staples read: 828 of 872.
+
+## D2081 — Tangle Wire: "that player taps an untapped artifact, creature, or land they control for each fade counter"
+
+Through the "that player" swap on its each-upkeep trigger, the same reading as Smokestack's counted
+edict (D1234): the player chooses from their own untapped permanents of the kinds named, the count
+read as it resolves, and no more than they have; and "target player taps an untapped creature they
+control" without a count. A choice with only one answer (as many untapped permanents as must be
+tapped) answers itself. A staple.
+
+**Tests.** 3 engine tests (Tangle Wire's text; the opponent with three Forests, on their turn):
+- It reads whole.
+- One fade counter: the opponent is asked for one, and the one they choose is tapped.
+- Two fade counters, one Forest tapped while the trigger waits: the other two are tapped, with no
+  question, since there is no other answer.
+
+**Faults injected by hand,** caught and restored: "untapped" not required (1 test; the first version
+of the test tapped nothing and did not see it), the count ignored (1 test).
+
+Compared before and after on the 105 cards that print "taps an untapped … they/you control": 1 gained
+(Tangle Wire), none lost. Staples read: 829 of 872.
+
+## D2082 — Liliana of the Veil's piles
+
+"-6: Separate all permanents target player controls into two piles. That player sacrifices all
+permanents in the pile of their choice." The two sentences are joined into one clause before reading
+(the second only makes sense with the first), and read by `sacrificePiles()`: the target's
+permanents are shown, the ability's controller picks the first pile from them (the rest is the
+second), and the target player chooses a pile, offered by name ("First pile: ..."). Every permanent
+in the chosen pile still on that player's battlefield is sacrificed. The bot splitting puts its
+target's most valuable permanent alone; the bot choosing gives up the pile worth less.
+
+**Tests.** 2 engine tests (Liliana with loyalty 7; the opponent controls a Bear and two Forests):
+- It reads whole.
+- -6 with the Bear as the first pile: the opponent choosing the first pile loses the Bear and keeps
+  the Forests; choosing the second loses both Forests and keeps the Bear. Liliana ends on 1 loyalty.
+
+**Faults injected by hand,** caught and restored: the other pile sacrificed (1 test), the piles made
+from the controller's permanents instead of the target's (1 test).
+
+Compared before and after on the 19 cards that print "two piles": Liliana of the Veil gained, none
+lost.
+
+## D2083 — Attackers with counters on them, and the singular grant
+
+Metropolis Angel's "Whenever you attack with one or more creatures with counters on them, draw a
+card": the attacker filter of D1700 (`withAttacker`) now carries `withCounters`, met by an attacker
+with a counter of any kind that is not a marker the engine keeps (renowned, kicked; D2041's rule).
+Baxter, Fly in the Ointment's "each creature you control with a counter on it gains flying until
+end of turn" is rewritten to the plural D1914's mass grant already reads ("creatures you control
+with counters on them gain …"), with or without "+1/+1", and only when no "gets" follows.
+
+**Tests.** 3 engine tests (an enchantment that gains 3 life for that attack; a 1/1 Insect whose
+attack gives the singular grant; plain 1/1 Dogs):
+- Both read whole.
+- Two Dogs attacking, one with a +1/+1 counter: 3 life. With none: nothing. One Dog carrying only a
+  renowned marker: nothing.
+- The Insect and two Dogs attacking, one Dog with a counter: that Dog has flying, the other Dog and
+  the Insect do not.
+
+**Faults injected by hand,** caught and restored: markers counted as counters (1 test), the counter
+condition ignored (1 test), the grant widened to every creature you control (1 test).
+
+Compared before and after on the 6 cards that print either shape: Baxter and Metropolis Angel
+gained, none lost.
+
+## D2084 — Energy paid in any amount (Galvanic Discharge, Die Young)
+
+"Choose target creature or planeswalker. You get {E}{E}{E}, then you may pay any amount of {E}.
+Galvanic Discharge deals that much damage to that permanent." and Die Young's "… The creature gets
+-1/-1 until end of turn for each {E} paid this way." The three sentences are joined into one clause
+and read by `energyBolt()`, the hand-written Harnessed Lightning's shape: the energy arrives first,
+the amount is a number from 0 to what the controller then has, and it is spent as the spell
+resolves. The damage goes to the target; the shrink is an end-of-turn -N/-N. The bot pays the least
+that kills the target, or nothing. Harnessed Lightning's own text now reads the same way, and the
+compiled-against-written check agrees with the hand-written card (the removal hint is carried).
+
+**Tests.** 3 engine tests (seat 1's 3/4 Ox):
+- Both read whole.
+- The Discharge with 1 energy saved offers 0 to 4; 4 paid kills the Ox and leaves no energy. With
+  none saved it offers 0 to 3; 1 paid marks 1 damage and leaves 2 energy.
+- Die Young with none saved offers 0 to 2; 2 paid makes the Ox 1/2. With 3 saved it offers 0 to 5;
+  1 paid makes it 2/3 and leaves 4.
+
+**Faults injected by hand,** caught and restored: always three energy given (1 test), the energy not
+spent (2 tests), the shrink always -1/-1 (1 test), the damage always 3 (1 test).
+
+Compared before and after on the 90 cards that print "any amount of {E}" or "Choose target
+creature": Die Young, Galvanic Discharge and Harnessed Lightning gained, none lost.
+
+Coverage: 21,022 of 31,906 cards (+8 over D2079's 21,014), 45,736 of 59,887 lines (+8).
