@@ -124891,3 +124891,50 @@ describe('"If a source would deal damage to equipped creature, prevent 2 of that
     expect(s.instances[walker]!.counters.loyalty).toBe(4);
   });
 });
+
+describe('"Whenever a land enters during your turn, …": an event only on your own turn (D2167)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra,
+  });
+  const ROWS = [
+    R('Test Foliage', 'Creature — Plant', 'Whenever a land enters during your turn, put a +1/+1 counter on this creature.', { power: '1', toughness: '1' }),
+    R('Test Troi', 'Creature — Human', 'Whenever an opponent draws a card during your turn, create a 1/1 blue Faerie creature token with flying.', { power: '1', toughness: '1' }),
+    R('Test Peek', 'Instant', 'Target player draws a card.', { colors: ['U'] }),
+  ];
+  const deck = customDeck({ id: 'd2167', name: 'Your turn', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  const table = (firstSeat: 0 | 1, board: string[], hand0: string[] = [], hand1: string[] = []) => advanceTo(arena({
+    decks: { 0: 'd2167', 1: 'd2167' }, deckSpecs: { d2167: deck.deck },
+    hands: { 0: hand0, 1: hand1 }, battlefield: { 0: board }, turn: 3, firstSeat,
+  } as never), 'precombat-main');
+  const settle = (s0: GameState) => {
+    let s = s0;
+    for (let i = 0; i < 8 && (s.stackOrder.length > 0 || s.pendingDecision !== null); i++) s = s.pendingDecision !== null
+      ? drain(apply(s, { type: 'auto:decide', by: s.pendingDecision.seat, cards: [] } as Action), 20) : drain(passBoth(s), 20);
+    return s;
+  };
+
+  it('reads them', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS.slice(0, 2)) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a land played on your turn grows it; one the opponent plays on their turn does not', () => {
+    let s = table(0, ['Test Foliage'], ['Forest']);
+    const plant = find(s, 0, 'battlefield', 'Test Foliage');
+    s = settle(apply(s, { type: 'auto:playLand', by: 0, card: find(s, 0, 'hand', 'Forest') } as Action));
+    expect(s.instances[plant]!.counters['+1/+1'] ?? 0).toBe(1);
+    let t = table(1, ['Test Foliage'], [], ['Forest']);
+    const theirs = find(t, 0, 'battlefield', 'Test Foliage');
+    t = settle(apply(t, { type: 'auto:playLand', by: 1, card: find(t, 1, 'hand', 'Forest') } as Action));
+    expect(t.instances[theirs]!.counters['+1/+1'] ?? 0).toBe(0);
+  });
+
+  it('an opponent drawing on your turn makes a Faerie; on their own turn it does not', () => {
+    let s = table(0, ['Test Troi', 'Forest'], ['Test Peek']);
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Peek'), targets: [{ kind: 'player', seat: 1 }] } as Action));
+    expect(namesIn(s, 0, 'battlefield').filter((n) => /Faerie/.test(n))).toHaveLength(1);
+    let t = table(1, ['Test Troi'], [], ['Test Peek']);
+    t = settle(apply(t, { type: 'auto:cast', by: 1, card: find(t, 1, 'hand', 'Test Peek'), targets: [{ kind: 'player', seat: 1 }] } as Action));
+    expect(namesIn(t, 0, 'battlefield').filter((n) => /Faerie/.test(n))).toHaveLength(0);
+  });
+});

@@ -30080,6 +30080,25 @@ function triggerFromLine(line: string, name: string): Partial<CardScript> | null
     const again = triggerFromLineAsPrinted(`${underControl[1]!}${underControl[2]!} you control ${underControl[3]!}${underControl[4]!}`, name);
     if (again !== null) return again;
   }
+  /*
+    "Whenever a land enters during your turn, …" (D2167, Foe-liage): the event as printed without
+    "during your turn", on the condition that it is the trigger controller's turn, asked as it would
+    trigger and again as it resolves. The turn cannot change in between, so the second asking is the
+    first's answer. Only where the event read without the words; a reader that takes the words itself
+    (D1921's casts, D2121's life) has already answered above.
+  */
+  const duringYours = /^(When(?:ever)? [^,]+?) during your turn(, .+)$/i.exec(bare);
+  if (duringYours !== null) {
+    const again = triggerFromLineAsPrinted(`${duringYours[1]!}${duringYours[2]!}`, name);
+    if (again !== null && (again.triggers ?? []).length > 0 && Object.keys(again).every((key) => key === 'triggers')) {
+      return {
+        triggers: again.triggers!.map((trigger) => {
+          const own = trigger.condition;
+          return { ...trigger, condition: (c: EffectContext) => c.state.activeSeat === c.controller && (own === undefined || own(c)) };
+        }),
+      };
+    }
+  }
   if (!/^When you (?!do\b|control\b|have\b|next\b|cast this\b)/.test(bare)) return null;
   return triggerFromLineAsPrinted(bare.replace(/^When you /, 'Whenever you '), name);
 }
