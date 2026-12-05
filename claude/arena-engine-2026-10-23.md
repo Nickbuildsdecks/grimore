@@ -71686,3 +71686,93 @@ Compared before and after, D2042 to D2046 together, on the 660 cards that print 
 to the battlefield", "entered from" or "cast it from": Prized Amalgam gained, none lost.
 
 Coverage: 20,906 of 31,906 cards (+7 over D2041's 20,899), 45,590 of 59,887 lines (+11).
+
+## D2047 — "Return target creature card from a graveyard to its owner's hand"
+
+Pulse of Murasa's "Return target creature or land card from a graveyard to its owner's hand. You gain
+6 life.", Disturbing Plot, Mine Excavation, Naya Charm, Revive the Fallen, Endbringer's Revel,
+Vampire Charmseeker. D527's "from your graveyard to your hand" reader took only the controller's
+graveyard; it now also takes "from a graveyard to its owner's hand", aimed at every graveyard as
+D845's "to its owner's library" is. The card goes to its owner's hand.
+
+**Tests.** 2 engine tests (Pulse of Murasa's text; a 2/2):
+- It reads whole, and "target card" and "target artifact or enchantment card" read.
+- An opponent's creature card goes to their hand, my own to mine, and 6 life either way.
+
+**Faults injected by hand,** caught and restored: only my graveyard targetable (1 test), the
+wording unread (2 tests).
+
+Compared before and after, D2042 to D2047 together, on the 671 cards that print "graveyard to your
+/ its owner's hand": 7 gained (Disturbing Plot, Endbringer's Revel, Mine Excavation, Naya Charm,
+Pulse of Murasa, Revive the Fallen, Vampire Charmseeker), none lost.
+
+## D2048 — "<effect> target creature unless its controller pays {N}"
+
+Erratic Portal's "Return target creature to its owner's hand unless its controller pays {1}", Rhystic
+Deluge's "Tap target creature …", Vectis Dominator's "… unless its controller pays 2 life", Excise's
+"Exile target attacking creature unless its controller pays {X}". The tax was read only on a
+counterspell (D739). `readEffectCore` now reads the effect on its one target, and the target's
+controller is asked first (`target-or-its-controller`), as a counterspell's tax asks the spell's: a
+literal cost, life, or {X}, the X the spell was cast with. Not a counter, and only a clause that asks
+nothing else.
+
+Refused through a borrowed target (`referentEffect`): Plague Fiend's "Whenever ~ deals combat damage to
+a creature, destroy that creature unless its controller pays {2}" hands the creature in only as the
+trigger resolves, so the question would find no one to ask. The first build read it and destroyed
+nothing; it stays unread.
+
+**Tests.** 5 engine tests (an artifact with "{T}: Return target creature to its owner's hand unless its
+controller pays {1}", one with "{T}: Tap target creature unless its controller pays 2 life", an
+instant with Excise's {X}, Plague Fiend's text; an opposing 0/4):
+- They read whole, and Plague Fiend's line stays unread.
+- Paid: the 0/4 stays and its controller's Island is tapped. Not paid: it goes to its owner's hand.
+- 2 life paid: it stays untapped. Not paid: it is tapped and no life is lost.
+- Cast for X of 2, the question asks {2}; not paid, the 0/4 is exiled.
+
+**Faults injected by hand,** caught and restored: the payment ignored (2 tests), the caster asked
+instead of the target's controller (4 tests), a fixed {1} instead of X (1 test), the borrowed target
+allowed (1 test).
+
+Compared before and after, D2047 and D2048 together, on the 170 cards that print "unless its/their
+controller pays": 4 gained (Erratic Portal, Excise, Rhystic Deluge, Vectis Dominator), none lost.
+
+## D2049 — Two costs for one effect: the Shards
+
+Granite Shard's "{3}, {T} or {R}, {T}: Granite Shard deals 1 damage to any target", and Crystal,
+Heartwood, Pearl and Skeleton Shard. Two activated abilities with the same effect, one for each cost,
+each half read as a line of its own (`lineScriptFor`). Only when each reads as one activated ability
+and nothing else.
+
+**Tests.** 2 engine tests (an artifact with Granite Shard's line):
+- It reads whole, as two abilities.
+- With one Mountain the {R} ability deals 1 and the {3} one is refused; with three Islands the {3}
+  ability deals 1 and the {R} one is refused.
+
+**Faults injected by hand,** caught and restored: the first cost only (2 tests), the line unread (2
+tests).
+
+Compared before and after, D2047 to D2049 together, on the 521 cards that print "} or {": 5 gained
+(Crystal Shard, which also needs D2048, Granite Shard, Heartwood Shard, Pearl Shard, Skeleton
+Shard), none lost.
+
+## D2050 — Return to Dust: an addendum that adds a target
+
+"Exile target artifact or enchantment. If you cast this spell during your main phase, you may exile up
+to one other target artifact or enchantment." D1423's addendum reader refused an extra half with a
+target of its own. This one is read as one spell with both targets, the second "up to one"; cast
+outside a main phase, only the first target is acted on (`addendumPairFor`).
+
+A stated deviation: outside a main phase the second target can still be chosen, and is then ignored
+rather than refused at the cast.
+
+**Tests.** 2 engine tests (Return to Dust's text; two opposing artifacts):
+- It reads whole.
+- Cast in my main phase on both: both exiled. Cast on the opponent's turn on both: only the first.
+
+**Faults injected by hand,** caught and restored: both always acted on (1 test), the second never
+acted on (1 test).
+
+Compared before and after, D2047 to D2050 together, on the 20 cards that print "during your main
+phase": Return to Dust gained, none lost.
+
+Coverage: 20,923 of 31,906 cards (+17 over D2046's 20,906), 45,610 of 59,887 lines (+20).
