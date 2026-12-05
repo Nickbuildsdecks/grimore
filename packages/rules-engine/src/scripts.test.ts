@@ -122762,3 +122762,139 @@ describe('"Whenever a creature deals combat damage to one of your opponents, its
     expect(s.stackOrder.length).toBe(0);
   });
 });
+
+describe('"Each opponent sacrifices a creature with highest power among creatures they control", no "the" (D2114)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const DOOM = row('Test Doom', 'Instant', 'Each opponent sacrifices a creature with highest power among creatures they control.', { colors: ['R', 'W', 'B'] });
+  const OX = row('Test Ox', 'Creature — Ox', '', { colors: ['G'], power: '3', toughness: '3' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [DOOM, OX, BEAR];
+  const deck = customDeck({ id: 'd2114', name: 'Doom', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  const cast = (theirs: string[]) => {
+    const s = advanceTo(arena({ decks: { 0: 'd2114', 1: 'd2114' }, deckSpecs: { d2114: deck.deck }, hands: { 0: ['Test Doom'] }, battlefield: { 0: ['Test Ox'], 1: theirs }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    let t = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Doom') } as Action));
+    for (let i = 0; i < 6 && t.pendingDecision === null && t.stackOrder.length > 0; i++) t = passBoth(t);
+    return { s, t };
+  };
+  const left = (s: GameState, seat: 0 | 1) => ids(s, seat, 'battlefield').map((id) => nameOf(s, id)).sort();
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(DOOM as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Ox goes and the Bear stays, the Bear not offered; my own Ox stays', () => {
+    const { t } = cast(['Test Bear', 'Test Ox']);
+    const u = t.pendingDecision === null ? t : drain(t, 20);
+    expect([left(u, 1), left(u, 0)]).toEqual([['Test Bear'], ['Test Ox']]);
+  });
+
+  it('two Oxen tied: the opponent chooses either, and only those are offered', () => {
+    const { t } = cast(['Test Bear', 'Test Ox', 'Test Ox']);
+    expect(t.pendingDecision?.seat).toBe(1);
+    expect(t.pendingDecision!.candidates.map((id) => nameOf(t, id))).toEqual(['Test Ox', 'Test Ox']);
+    const u = drain(apply(t, { type: 'auto:decide', by: 1, cards: [t.pendingDecision!.candidates[1]!] } as Action), 20);
+    expect(left(u, 1)).toEqual(['Test Bear', 'Test Ox']);
+  });
+});
+
+describe('"Put two +1/+1 counters on up to one creature. It gains lifelink until end of turn" (D2115)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const GIFT = row('Test Gift', 'Sorcery', 'Put two +1/+1 counters on up to one creature. It gains lifelink until end of turn.', { colors: ['W'] });
+  const SHY = row('Test Shy', 'Creature — Spirit', 'Hexproof', { colors: ['G'], power: '1', toughness: '1' });
+  const ROWS = [GIFT, SHY];
+  const deck = customDeck({ id: 'd2115', name: 'Gift', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Plains', count: 52 }], data: ROWS as never[] });
+
+  it('reads whole, with no target', () => {
+    expect(deck.unknown).toEqual([]);
+    const read = compileCard(GIFT as never);
+    expect(read).toMatchObject({ ok: true, unread: [] });
+    expect(read.ok ? read.script?.targets ?? [] : null).toEqual([]);
+  });
+
+  it("the opponent's hexproof creature may be chosen: two counters and lifelink; none chosen, nothing", () => {
+    const s = advanceTo(arena({ decks: { 0: 'd2115', 1: 'd2115' }, deckSpecs: { d2115: deck.deck }, hands: { 0: ['Test Gift'] }, battlefield: { 0: [], 1: ['Test Shy'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const shy = find(s, 1, 'battlefield', 'Test Shy');
+    let t = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Gift') } as Action));
+    for (let i = 0; i < 6 && t.pendingDecision === null && t.stackOrder.length > 0; i++) t = passBoth(t);
+    expect(t.pendingDecision?.candidates).toEqual([shy]);
+    const u = drain(apply(t, { type: 'auto:decide', by: 0, cards: [shy] } as Action), 20);
+    expect([u.instances[shy]!.counters['+1/+1'], characteristicsOf(u, u.instances[shy]!).keywords.has('lifelink')]).toEqual([2, true]);
+    const v = drain(apply(t, { type: 'auto:decide', by: 0, cards: [] } as Action), 20);
+    expect(v.instances[shy]!.counters['+1/+1'] ?? 0).toBe(0);
+  });
+});
+
+describe('"Whenever another creature enters, its controller draws a card" (D2117)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const AETHER = row('Test Aether', 'Enchantment', 'Whenever another creature enters, its controller draws a card.', { colors: ['G'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [AETHER, BEAR];
+  const deck = customDeck({ id: 'd2117', name: 'Aether', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 52 }], data: ROWS as never[] });
+  const drew = (caster: 0 | 1) => {
+    const s = advanceTo(arena({ decks: { 0: 'd2117', 1: 'd2117' }, deckSpecs: { d2117: deck.deck }, hands: { [caster]: ['Test Bear'] }, battlefield: { 0: ['Test Aether'], 1: [] }, turn: 3, firstSeat: caster }), 'precombat-main');
+    const t = drain(passBoth(apply(s, { type: 'auto:cast', by: caster, card: find(s, caster, 'hand', 'Test Bear') } as Action)), 20);
+    return [0, 1].map((seat) => ids(t, seat as 0 | 1, 'hand').length - ids(s, seat as 0 | 1, 'hand').length);
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(AETHER as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it("my Bear: I draw (the Bear left my hand, so net 0); the opponent's Bear: they draw, I do not", () => {
+    expect([drew(0), drew(1)]).toEqual([[0, 0], [0, 0]]);
+  });
+});
+
+describe('"~ or equipped creature attacks" and "enchanted creature becomes blocked" (D2118)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const CENTI = row('Test Centi', 'Artifact Creature — Insect', 'Whenever Test Centi or equipped creature attacks, it gets +2/+0 until end of turn.', { power: '1', toughness: '1' });
+  const FLAIL = row('Test Flail', 'Artifact — Equipment', 'Whenever Test Flail or equipped creature attacks, it gets +2/+0 until end of turn.\nEquip {0}');
+  const FURY = row('Test Fury', 'Enchantment — Aura', 'Enchant creature\nWhenever enchanted creature becomes blocked, it gets +4/+0 and gains trample until end of turn.', { colors: ['R'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const WALL = row('Test Wall', 'Creature — Wall', 'Defender', { colors: ['W'], power: '0', toughness: '8' });
+  const ROWS = [CENTI, FLAIL, FURY, BEAR, WALL];
+  const deck = customDeck({ id: 'd2118', name: 'Flail', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 45 }], data: ROWS as never[] });
+  const swing = (mine: string[], attacker: string, attach?: string, block = false) => {
+    let s = arena({ decks: { 0: 'd2118', 1: 'd2118' }, deckSpecs: { d2118: deck.deck }, battlefield: { 0: mine, 1: block ? ['Test Wall'] : [] }, turn: 3, firstSeat: 0 });
+    const who = find(s, 0, 'battlefield', attacker);
+    if (attach !== undefined) {
+      const gear = find(s, 0, 'battlefield', attach);
+      s = { ...s, instances: { ...s.instances, [gear]: { ...s.instances[gear]!, attachedTo: who } } };
+    }
+    s = advanceTo(s, 'declare-attackers');
+    s = passBoth(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: who, defender: 1 }] } as Action));
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = passBoth(s);
+    if (block) {
+      s = apply(s, { type: 'auto:block', by: 1, blocks: [{ blocker: find(s, 1, 'battlefield', 'Test Wall'), attacker: who }] } as Action);
+      for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = passBoth(s);
+    }
+    const c = characteristicsOf(s, s.instances[who]!);
+    return [c.power, c.keywords.has('trample')];
+  };
+
+  it('all read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [CENTI, FLAIL, FURY]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the creature attacking gets +2/+0; so does the creature the Equipment is on, and an unequipped Bear does not', () => {
+    expect([swing(['Test Centi'], 'Test Centi')[0], swing(['Test Flail', 'Test Bear'], 'Test Bear', 'Test Flail')[0], swing(['Test Flail', 'Test Bear'], 'Test Bear')[0]]).toEqual([3, 4, 2]);
+  });
+
+  it('the enchanted Bear blocked is a 6/2 with trample; unblocked it is a 2/2', () => {
+    const fury = (block: boolean) => {
+      let s = advanceTo(arena({ decks: { 0: 'd2118', 1: 'd2118' }, deckSpecs: { d2118: deck.deck }, hands: { 0: ['Test Fury'] }, battlefield: { 0: ['Test Bear'], 1: block ? ['Test Wall'] : [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+      const bear = find(s, 0, 'battlefield', 'Test Bear');
+      s = drain(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Fury'), targets: [{ kind: 'card', id: bear }] } as Action), 12);
+      s = advanceTo(s, 'declare-attackers');
+      s = passBoth(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: bear, defender: 1 }] } as Action));
+      if (block) s = apply(s, { type: 'auto:block', by: 1, blocks: [{ blocker: find(s, 1, 'battlefield', 'Test Wall'), attacker: bear }] } as Action);
+      for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = passBoth(s);
+      const c = characteristicsOf(s, s.instances[bear]!);
+      return [c.power, c.keywords.has('trample')];
+    };
+    expect([fury(true), fury(false)]).toEqual([[6, true], [2, false]]);
+  });
+});

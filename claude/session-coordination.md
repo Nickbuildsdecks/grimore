@@ -765,3 +765,9 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - D2112 (this session): Elite Spellbinder's look-exile-and-tax (`exileFromHandToPlay`), with `playFromExile.extraCost` charged in the cast and the offer. Files: rules-engine autoActions.ts, cards.ts, legalActions.ts, scripts.ts, scripts.test.ts.
 - D2113 (this session): "Whenever a creature deals combat damage to one of your opponents" (`combat-damage` with `toOpponent`), and "its controller" on anybody's creature's combat damage as the event's actor (Edric). Files: rules-engine automation.ts, scriptTypes.ts, scripts.ts, scripts.test.ts.
 - Checkpoint: claude/checkpoint-2026-12-05-d2110.md (D2095-D2113).
+- Sweep 186101 (this session; four-player, 50 games on 4183bcc): every game finished, no throw and no stall; 52.2 turns a game.
+- D2114 (this session): "… with highest power among creatures they control" without "the" in D1025's edict (Gix's Command's mode). Files: rules-engine scripts.ts, scripts.test.ts.
+- D2115 (this session): "Put two +1/+1 counters on up to one creature. It gains lifelink until end of turn", chosen on resolution from any battlefield (`countersOnUpToOneCreature`; Gix's Command reads whole). Files: rules-engine scripts.ts, scripts.test.ts.
+- D2116 (this session): withdrawn before gating; four and five mana in any combination stay unread, D1209's solver-cost reason (the compile pin) standing.
+- D2117 (this session): "that creature's controller" as the event's actor on anybody's creature entering (Tainted Aether, Seed the Land), beside D2113's combat damage. Files: rules-engine scripts.ts, scripts.test.ts.
+- D2118 (this session): "(equipped|enchanted) creature becomes blocked" and "~ or equipped creature attacks" trigger rows (Bestial Fury, Chainflail Centipede, Pretender's Claim, Infiltration Lens, Tormentor's Helm). Files: rules-engine scripts.ts, scripts.test.ts.

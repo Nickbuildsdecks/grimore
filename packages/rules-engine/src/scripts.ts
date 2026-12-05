@@ -15192,7 +15192,8 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
       return { targets: [spec], decisions: [question('target-player')], effect: (c) => counters(c.state, chosenCards(c)) };
     }
   }
-  const greatest = /^(each opponent|target opponent|target player) (sacrifices?|exiles?) an? (creature|creature or planeswalker)(?: they control)? with the (?:greatest|highest) (power|mana value)(?: among (?:creatures|creatures and planeswalkers) (?:they control|that player controls))?$/i.exec(text);
+  // "with highest power", no "the" (D2114): Gix's Command's mode.
+  const greatest = /^(each opponent|target opponent|target player) (sacrifices?|exiles?) an? (creature|creature or planeswalker)(?: they control)? with (?:the )?(?:greatest|highest) (power|mana value)(?: among (?:creatures|creatures and planeswalkers) (?:they control|that player controls))?$/i.exec(text);
   if (greatest !== null) {
     const subject = greatest[1]!.toLowerCase();
     const exiles = /^exile/i.test(greatest[2]!);
@@ -23371,6 +23372,20 @@ const TRIGGER_SHAPES: readonly ({
     prologue: () => /^When(?:ever)? (?:equipped|enchanted) creature blocks, (.+)$/i,
     on: [{ kind: 'blocks', who: 'attached' }],
   },
+  // And "becomes blocked" alone (D2118): Bestial Fury, Pretender's Claim, Laccolith Rig.
+  {
+    prologue: () => /^When(?:ever)? (?:equipped|enchanted) creature becomes blocked(?: by a creature)?, (.+)$/i,
+    on: [{ kind: 'becomes-blocked', who: 'attached' }],
+  },
+  /*
+    "Whenever ~ or equipped creature attacks" (D2118): the reconfigure creatures (Chainflail
+    Centipede, Razorfield Ripper, Tanuki Transplanter), whose trigger is on the creature attacking
+    alone or on the creature it is attached to. "It" is the attacker either way.
+  */
+  {
+    prologue: (self) => new RegExp(`^Whenever ${self} or equipped creature attacks, (.+)$`, 'i'),
+    on: [{ kind: 'attacks' }, { kind: 'attacks', who: 'attached' }],
+  },
   {
     prologue: () => /^When(?:ever)? (?:equipped|enchanted) creature deals combat damage to a player, (.+)$/i,
     on: [{ kind: 'combat-damage', who: 'attached' }],
@@ -28818,7 +28833,13 @@ function eventRelativeEffect(
     is D654's reading of a death on the hit. Only "that creature's controller": "that player" on a
     hit is the player hit (`hit-player`), and is read as such elsewhere.
   */
-  if (events.length > 0 && events.every((one) => one.kind === 'combat-damage' && one.who === 'any')) {
+  /*
+    And on anybody's creature entering (D2117): "Whenever another creature enters, its controller may
+    draw a card …" (Selvala, Heart of the Wilds' kin). The entry event's actor is the controller of
+    what entered (D811), so the same reading.
+  */
+  if (events.length > 0 && events.every((one) => (one.kind === 'combat-damage' && one.who === 'any')
+    || (one.kind === 'etb' && (one.who === 'any' || one.who === 'another')))) {
     const owned = referentEffect(
       text, "that creature's controller", 'player',
       (c) => ({ kind: 'player', seat: c.actor ?? c.controller }),
@@ -43025,6 +43046,41 @@ function targetLibrarySearchPrefix(
  * discard or exile keeps its own reading.
  */
 /**
+ * "Put two +1/+1 counters on up to one creature. It gains lifelink until end of turn." (D2115, Gix's
+ * Command's first mode). No "target": the creature is chosen as the spell resolves, from any
+ * battlefield, so a creature with hexproof can be chosen and nothing makes the mode fizzle. One
+ * question of up to one creature; the counters, then the keywords until end of turn, on the one
+ * chosen.
+ */
+function countersOnUpToOneCreature(clauses: readonly string[]): ReadEffect | null {
+  const t = clauses.map((c) => c.trim().replace(/\.$/, ''));
+  if (t.length < 1 || t.length > 2) return null;
+  const m = /^put (\w+) \+1\/\+1 counters? on up to one creature$/i.exec(t[0]!);
+  if (m === null) return null;
+  const n = countFrom(m[1]!);
+  if (n === null || n < 1) return null;
+  const gains = t.length === 2 ? /^it gains (.+) until end of turn$/i.exec(t[1]!) : null;
+  if (t.length === 2 && gains === null) return null;
+  const keywords = gains === null ? [] : grantedKeywordList(gains[1]!);
+  if (keywords === null || (gains !== null && keywords.length === 0)) return null;
+  return {
+    decisions: [{
+      who: 'controller', from: 'any-battlefield', prompt: `Put ${m[1]} +1/+1 counters on up to one creature`, min: 0, max: 1,
+      filter: (state, id) => {
+        const inst = state.instances[id];
+        return inst !== undefined && characteristicsOf(state, inst).isCreature;
+      },
+    }],
+    effect: (c) => {
+      const id = chosenCards(c)[0];
+      if (id === undefined || c.state.instances[id]?.zone !== 'battlefield') return c.state;
+      const counted = addCounters(c.state, id, '+1/+1', n);
+      return keywords.length === 0 ? counted : pump(counted, [id], c.source, c.controller, { keywords });
+    },
+  };
+}
+
+/**
  * Elite Spellbinder's and Zero's "look at target opponent's hand. You may exile a nonland card from it.
  * For as long as that card remains exiled, its owner may play it. A spell cast this way costs {2}
  * more to cast." (D2112). The caster looks and may pick one nonland card; it is exiled with D583's
@@ -45836,6 +45892,9 @@ function composeEffectsAsPrinted(
   const wound = cappedSelfCounters(clauses, name);
   if (wound !== null) return wound;
   // And Twincast's two sentences (D755): see `copyTargetSpell`.
+  // Gix's Command's untargeted counters (D2115): see `countersOnUpToOneCreature`.
+  const chosenCounters = countersOnUpToOneCreature(clauses);
+  if (chosenCounters !== null) return chosenCounters;
   // Elite Spellbinder's look-exile-and-tax (D2112): see `exileFromHandToPlay`.
   const bound = exileFromHandToPlay(clauses);
   if (bound !== null) return bound;
