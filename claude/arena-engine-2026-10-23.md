@@ -71887,3 +71887,197 @@ Gaze of Granite, Hammer Mage, Meltdown, Pernicious Deed, Reach of Shadows, Ugin'
 Rivalry), none lost.
 
 Coverage: 20,935 of 31,906 cards (+12 over D2050's 20,923), 45,628 of 59,887 lines (+18).
+
+## D2056 — Preacher of the Schism: the most life, as the attack and as a condition
+
+"Whenever Preacher of the Schism attacks the player with the most life or tied for most life, create a
+1/1 white Vampire creature token with lifelink." is dethrone's event (`mostLife`, D911), now a prologue
+row of its own. "Whenever Preacher of the Schism attacks while you have the most life or are tied for
+most life, you draw a card and you lose 1 life." is D1148's attack-while read as an intervening if, on
+a condition of its own (`controller-most-life`: no living player has more life).
+
+**Tests.** 2 engine tests (Preacher of the Schism's text):
+- It reads whole.
+- Tied at 20: a token and a card. They have 25: a token only. They have 10: a card only.
+
+**Faults injected by hand,** caught and restored: a tie not counting as the most (1 test), the token
+trigger on any attack (1 test).
+
+Compared before and after on the 61 cards that print "most life" or "attacks while": Preacher of the
+Schism gained, none lost.
+
+## D2057 — "If you don't control a creature named …", "while you don't control another Dinosaur"
+
+Rufus Shinra's "Whenever Rufus Shinra attacks, if you don't control a creature named Darkstar, create
+Darkstar, a legendary 2/2 white and black Dog creature token", Jiang Yanggu's Mowu, and Pugnacious
+Hammerskull's "Whenever ~ attacks while you don't control another Dinosaur, put a stun counter on it".
+Two additions to `staticCondition`:
+- "you control a creature named <name>" (`controller-controls-named`), asked of the live names;
+- "you don't control …" of any condition it reads, as that condition's negation.
+
+**Tests.** 3 engine tests (Rufus's text with a legendary Darkstar; Hammerskull's text; another
+Dinosaur):
+- They read whole.
+- Rufus: the first attack makes Darkstar; the next, with Darkstar there, does not trigger. Counted by
+  the trigger's resolutions too, since the legend rule would hide a second Darkstar.
+- Hammerskull alone: a stun counter. With another Dinosaur: none.
+
+**Faults injected by hand,** caught and restored: the name never matching (1 test; masked by the
+legend rule until the test counted the resolutions), the negation dropped (1 test).
+
+Compared before and after on the 359 cards that print "you don't control" or "creature named": 3
+gained (Jiang Yanggu, Pugnacious Hammerskull, Rufus Shinra), none lost.
+
+## D2058 — "Put up to seven permanent cards from your hand onto the battlefield"
+
+Ugin, the Spirit Dragon's "-10: You gain 7 life, draw seven cards, then put up to seven permanent
+cards from your hand onto the battlefield", the card's last unread line. The hand-to-battlefield reader
+took "a", "up to one", "up to two" and "any number of"; any "up to N" is now its count. With D2053 and
+D2054 the whole card reads.
+
+**Tests.** 2 engine tests ("Put up to three creature cards from your hand onto the battlefield"; four
+2/2s in hand):
+- It reads whole, and Ugin's -10 wording reads.
+- The question allows up to three; three are put onto the battlefield and one stays in hand.
+
+**Faults injected by hand,** caught and restored: the count fixed at two (1 test).
+
+Compared before and after, D2056 to D2058 together, on the 168 cards that print "from your hand onto
+the battlefield": 2 gained (Lt. Arex, Ever-Adapting, Ugin, the Spirit Dragon), none lost.
+
+## D2059 — Your own discard, counted afterwards: Seasoned Pyromancer, Lord Windgrace
+
+Seasoned Pyromancer's "When Seasoned Pyromancer enters, discard two cards, then draw two cards. For
+each nonland card discarded this way, create a 1/1 red Elemental creature token", Lord Windgrace's
+"+2: Discard a card, then draw a card. If a land card is discarded this way, draw an additional card".
+A pair of sentences read together (`discardThisWay`, as D876's Syphon Mind pair is). The cards are
+chosen from your hand and discarded, the draw is made, and the rider runs once per discarded card of
+the kind ("for each") or once if any was ("if a … card is discarded"). Either word order of the
+"for each" rider is taken, and the draw may be printed in the first sentence or reach here as a
+clause of its own. Only a rider that asks nothing and has no targets. Its draw may be the owed one,
+since nothing comes after it.
+
+**Tests.** 3 engine tests (Pyromancer's text on a 2/2; a sorcery with Windgrace's +2; an instant and
+Mountains):
+- They read whole.
+- Pyromancer: a Mountain and the instant discarded, two cards drawn, one Elemental.
+- Windgrace: a Mountain discarded draws two; the instant discarded draws one.
+
+**Faults injected by hand,** caught and restored: the kind ignored (1 test), the draw dropped (2
+tests), the rider always once (1 test).
+
+Compared before and after on the 117 cards that print a discard and "this way": Seasoned Pyromancer
+gained, none lost (Lord Windgrace still waits on its -11).
+
+## D2060 — "up to four" to "up to ten" target
+
+Lord Windgrace's "-11: Destroy up to six target nonland permanents", Elder Deep-Fiend's "tap up to
+four target permanents", Lorthos's "tap up to eight target permanents". The quantifier table already
+counted "up to four" and "up to five", and now counts six to ten, but the phrase reader
+(`parsedTargetPhrase`) opened on a printed list of its own that stopped at "up to three", so every
+reader that goes through it refused the larger counts. The list now carries "up to four" to "up to
+ten", read as an optional target count.
+
+**Tests.** 2 engine tests (a sorcery "Destroy up to six target creatures."; seven opposing 2/2s):
+- It reads whole, and "Exile up to N target nonland permanents" reads for four to ten with a target
+  count of N, optional.
+- Cast on six of the seven, the six are destroyed and the seventh is left.
+
+**Faults injected by hand,** caught and restored: "up to six" dropped from the phrase reader (2
+tests), "up to nine" counted as eight (1 test).
+
+Compared before and after on the 41 cards that print "up to four" to "up to ten" target: 7 gained
+(Choking Tethers, Elder Deep-Fiend, Invisible Force Field, Lord Windgrace, Lorthos, the Tidemaker,
+Nefashu, Shuttlecraft Galileo), none lost.
+
+## D2061 — Equipment that makes a token with keywords, or on any trigger, and attaches to it
+
+D1376 read "When ~ enters, create a 1/1 white Soldier creature token, then attach ~ to it", but its
+token stopped at the word "token", so a token with keywords ("… token with flying, then attach",
+Barbed Spike, Headsplitter, HYDRA Disintegrator, Valkyrie's Sword) and the "… token and attach this
+Equipment to it" spelling (Auxiliary Boosters) stayed unread. Both are read now. And under any
+trigger the trigger reader reads, with an ability word in front allowed: Cori-Steel Cutter's
+"Flurry — Whenever you cast your second spell each turn, create a 1/1 white Monk creature token with
+prowess. You may attach this Equipment to it." The token is made, and the Equipment is attached to it
+if it is still on the battlefield, asked first when it is "you may".
+
+**Tests.** 4 engine tests (a Spike, Boosters and Cutter of the printed shapes; an instant):
+- All three read whole.
+- The Spike makes a flying 1/1 Thopter and is on it: a 2/1 flyer.
+- The Boosters are on a 2/2 Robot: a 3/4.
+- The Cutter: the first spell makes nothing; the second makes a Monk with prowess, which has the
+  Cutter on "Attach" and not on "No".
+
+**Faults injected by hand,** caught and restored: the token's keywords dropped (2 tests), the Cutter
+attached on "No" (1 test).
+
+## D2062 — An Aura moved onto the creature that entered; a moved Control Magic gives the old one back
+
+"Whenever a creature an opponent controls enters, attach Illusory Gains to that creature" (Illusory
+Gains), Prison Term's and Shielded by Faith's "you may attach …", Brilliant Wings's "you may pay {1}.
+If you do, attach this Aura to that creature". D1657's creature that entered (`c.subject`), and the
+Aura moved onto it with what it grants (`moveAura`), as D3015 moves one onto a target: only an Aura
+still on the battlefield, onto a creature still there.
+
+**Found on the way, an interaction bug.** `moveAura` re-pointed every effect the Aura had made on its
+old host to the new one, the control effect of "You control enchanted creature" included. Moved,
+Illusory Gains kept the first creature for good, and the effect taking the new one recorded the first
+creature's controller as the one to give it back to. The control effect now stays where it is: it
+lapses once the Aura is not on that creature, which goes back to the controller it records, and the
+new host is taken by an effect of its own (D938's). This applies to every move of such an Aura,
+D3015's activated "Attach ~ to target creature" included.
+
+**Tests.** 4 engine tests (Faith, Gains and Wings of the printed shapes; 2/2 Bears):
+- All three read whole.
+- Faith moves onto the Bear that entered on "Attach", which gets indestructible and the first Bear
+  loses it; on "No" it stays.
+- Gains on an opposing Bear; the opponent casts another: Gains moves onto it, it is mine, and the
+  first Bear goes back to its controller.
+- Wings: paid, it moves and the flying goes with it; with no mana to pay, it stays.
+
+**Faults injected by hand,** caught and restored: the Aura not moved (3 tests), the control effect
+re-pointed as before (1 test).
+
+## D2063 — "… to the battlefield and attach ~ to it"
+
+"When Pre-War Formalwear enters, return target creature card with mana value 3 or less from your
+graveyard to the battlefield and attach Pre-War Formalwear to it", Deathrender's "Whenever equipped
+creature dies, you may put a creature card from your hand onto the battlefield and attach Deathrender
+to it", Nim Deathmantle's "you may pay {4}. If you do, return that card to the battlefield and attach
+~ to it". The line without its attach is read as the trigger reader reads it, targets and questions
+included; the Equipment is then attached to the one creature that resolution put onto the
+battlefield, found as the creature there now that was not before. None, or more than one, attaches
+nothing.
+
+**Tests.** 3 engine tests (a Formalwear and a Mantle of the printed shapes, paid {1}; a Bear of mana
+value 2, an Ogre of 4, a "Destroy target creature"):
+- Both read whole.
+- The Formalwear offers only the Bear, returns it, and is on it: a 4/4.
+- The Mantle: paid, the destroyed Bear comes back wearing it, a 4/4; declined, it stays in the
+  graveyard.
+
+**Faults injected by hand,** caught and restored: nothing attached (2 tests).
+
+Compared before and after, D2061 to D2063 together, on the 126 cards that print an attach "to it" or
+"to that creature": 12 gained (Auxiliary Boosters, Barbed Spike, Brilliant Wings, Cori-Steel Cutter,
+Deathrender, Headsplitter, HYDRA Disintegrator, Illusory Gains, Pre-War Formalwear, Prison Term,
+Shielded by Faith, Valkyrie's Sword), none lost.
+
+## D2064 — "Whenever ~ attacks or blocks while …"
+
+D1409 read "Whenever ~ attacks while you control …" as the intervening "if" it is closest to. The same
+reading now takes "attacks or blocks", "blocks" and "becomes blocked": Burning Sun Cavalry's
+"Whenever Burning Sun Cavalry attacks or blocks while you control a Dinosaur, Burning Sun Cavalry gets
++1/+1 until end of turn", read as an attack trigger and a block trigger under the same condition.
+
+**Tests.** 2 engine tests (the Cavalry's text on a 2/2; a Dinosaur, a Hill Giant):
+- It reads whole, as an attack trigger and a block trigger.
+- Attacking beside the Dinosaur it is a 3/3; beside the Hill Giant it stays a 2/2.
+
+**Faults injected by hand,** caught and restored: "attacks or blocks" left out (2 tests).
+
+Compared before and after on the 42 cards that print "Whenever … attacks/blocks … while": 3 gained
+(Burning Sun Cavalry, and with D2056 and D2057 Preacher of the Schism and Pugnacious Hammerskull),
+none lost.
+
+Coverage: 20,962 of 31,906 cards (+27 over D2055's 20,935), 45,665 of 59,887 lines (+37).
