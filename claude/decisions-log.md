@@ -89031,3 +89031,124 @@ Compared before and after on the 50 cards that print "with a counter on it" or "
 them": the same 21 read, none gained or lost (the change is in play, not in reading).
 
 Coverage: 20,899 of 31,906 cards (+12 over D2036's 20,887), 45,579 of 59,887 lines (+14).
+
+## D2042 — "~ has vigilance and "<ability>"": one "has" over a keyword and a quoted ability
+
+Honored Hierarch: "As long as Honored Hierarch is renowned, it has vigilance and "{T}: Add one mana of
+any color."". The predicate reader (`thresholdEffect`) took "has X and has "…"" and "gets … and has
+"…"", not one "has" over both; it now reads that as the two.
+
+**Tests.** 2 engine tests (a Renown 1 creature with "As long as ~ is renowned, it has vigilance and
+"{T}: You gain 2 life.""):
+- It reads whole.
+- Not renowned: no vigilance and no granted ability. Renowned: both.
+
+**Faults injected by hand,** caught and restored: the rewrite off (2 tests).
+
+Compared before and after on the 53 cards that print "has <words> and "": Honored Hierarch gained,
+none lost.
+
+## D2043 — "As long as the top card of your library is a creature card"
+
+Mul Daya Channelers: "As long as the top card of your library is a creature card, Mul Daya
+Channelers gets +3/+3. As long as the top card of your library is a land card, Mul Daya Channelers has
+"{T}: Add two mana of any one color."". A condition of its own (`controller-top-card`): the
+controller's top card is one of the card types, one of the creature types, or the colour ("an
+artifact or creature card", "a Goblin card", "black"), asked live as the top card changes. The other
+cards that print it still have a second half that is unread: Vampire Nocturnus's two subjects ("~ and
+other Vampire creatures you control"), Crown of Convergence's "share a color with that card", and the
+"you may look at it any time and you may cast it" and "has all activated abilities of that card"
+families.
+
+**Tests.** 2 engine tests (a 2/2 with "As long as the top card … is a creature card, ~ gets +3/+3"
+and "… is black, ~ has "{T}: You gain 2 life.""):
+- It reads whole, and "an artifact or creature card" and "a Goblin card" read.
+- A creature on top: 5/5 and no ability. A black instant on top: 2/2 with the ability. A Swamp
+  (colourless) on top: neither.
+
+**Faults injected by hand,** caught and restored: the colour ignored (1 test), the bottom card asked
+instead (1 test), a creature type unread (1 test).
+
+Compared before and after on the 10 cards that print "the top card of your library is": Mul Daya
+Channelers gained, none lost.
+
+## D2044 — A token copy that carries its own end-step sacrifice
+
+Minion Reflector: "Whenever a nontoken creature you control enters, you may pay {2}. If you do, create
+a token that's a copy of that creature, except it has haste and "At the beginning of the end step,
+sacrifice this permanent."", and Kindle the Inner Flame's "… sacrifice this token."". Read as
+Kiki-Jiki's "… except it has haste. Sacrifice it at the beginning of the next end step" (D696).
+
+A stated deviation: the printed sacrifice is the token's own ability, so a token that lost its
+abilities would stay and a copy of the token would carry the sacrifice too. Here the sacrifice is a
+delayed trigger of the effect that made the token.
+
+**Tests.** 3 engine tests (an enchantment with the Reflector's trigger without the payment; a
+sorcery with Kindle's text; a 2/2):
+- They read whole.
+- The Reflector: casting the 2/2 makes a hasty token copy, which is gone at the end step; the
+  original stays.
+- The sorcery: the same, on a 2/2 already there.
+
+**Faults injected by hand,** caught and restored: the sacrifice dropped (2 tests), the haste
+dropped (1 test).
+
+Compared before and after, D2042 to D2044 together, on the 1,157 cards that print "copy of" or
+"sacrifice this token/permanent": Minion Reflector gained, none lost. Kindle the Inner Flame's line
+now reads; the card waits on its flashback's "Behold three Elementals".
+
+## D2045 — A kicked half that is only a question: "If this spell was kicked, scry 2"
+
+Piercing Exhale's "Target creature you control deals damage equal to its power to target creature or
+planeswalker. If a Dragon was beheld, surveil 2.", Hyperion's Atomic Vision's "Destroy target tapped
+creature. If a Hero was beheld, scry 2.", Runic Shot's kicked scry. A behold reads as a free kicker
+(D1827). The kicked-half reader took a half with an effect of its own; a scry or surveil is a
+question the engine answers by its keyword, with no effect, and was refused. It is now the base with
+the question added, asked only of a kicked spell (`CardsDecisionSpec.askOnlyIfKicked`), and skipped
+as an empty answer otherwise. Only when the base asks nothing itself, so the questions' positions are
+the base's own (a discard base, Draconic Fealty's, stays unread).
+
+**Tests.** 3 engine tests ("Kicker {1}. Destroy target creature. If this spell was kicked, scry 2.";
+"you may behold a Dragon … If a Dragon was beheld, surveil 2."; a Dragon; an opposing 1/1):
+- They read whole.
+- Kicked: scry 2 is asked, then the 1/1 is destroyed. Not kicked: destroyed, and nothing asked.
+- Beheld with a Dragon on the battlefield: surveil 2 is asked, then the 1/1 is destroyed. Not beheld:
+  destroyed, and nothing asked.
+
+**Faults injected by hand,** caught and restored: the question asked unkicked (2 tests), the flag not
+set (2 tests).
+
+D562's pin "leaves both lines unread for a kicked half that asks a question" (the same "Destroy target
+tapped creature. If this spell was kicked, scry 2.") is retired, and the line is a row of D562's
+"reads" list.
+
+Compared before and after, D2042 to D2045 together, on the 275 cards that print "kicked", "kicker"
+or "beheld": 3 gained (Hyperion's Atomic Vision, Piercing Exhale, Runic Shot), none lost.
+
+## D2046 — Prized Amalgam
+
+"Whenever a creature enters, if it entered from your graveyard or you cast it from your graveyard,
+return Prized Amalgam from your graveyard to the battlefield tapped at the beginning of the next end
+step." A staple of the graveyard decks, and two missing pieces:
+- **The condition** is a fact about the arrival, which cannot change between the trigger and its
+  resolution, so it is the entry's own filter (`fromGraveyard: 'yours-or-cast'`): D2040's
+  `enteredFromGraveyard` is the controller's seat, or the permanent was cast from its controller's
+  graveyard (D607's `castPermanents`).
+- **The return later**: `graveyardSelfReturn` reads "… to the battlefield tapped at the beginning of
+  the next end step" as a delayed `return-tapped` of the card, scheduled only if it is still in the
+  graveyard as the trigger resolves.
+
+**Tests.** 3 engine tests (the Amalgam's text on a 3/3; a 1/1 with "You may cast ~ from your
+graveyard"; "Return target creature card from your graveyard to the battlefield"):
+- They read whole.
+- The 1/1 returned from my graveyard: the Amalgam stays in the graveyard until the end step, then
+  comes back tapped.
+- The 1/1 cast from my graveyard brings it back; cast from my hand, it does not.
+
+**Faults injected by hand,** caught and restored: the cast half of the filter off (1 test), the
+filter dropped (1 test), the return at once instead of at the end step (1 test).
+
+Compared before and after, D2042 to D2046 together, on the 660 cards that print "from your graveyard
+to the battlefield", "entered from" or "cast it from": Prized Amalgam gained, none lost.
+
+Coverage: 20,906 of 31,906 cards (+7 over D2041's 20,899), 45,590 of 59,887 lines (+11).
