@@ -123974,3 +123974,156 @@ describe('the counter-exile rider beside a scry (D2146, No Escape)', () => {
     expect(namesIn(t, 1, 'graveyard')).not.toContain('Test Bear');
   });
 });
+
+describe('"you may have Ally creatures you control gain vigilance until end of turn" (D2147)', () => {
+  const C = (name: string, type: string, text: string) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2' });
+  const BARD = C('Test Bard', 'Creature — Elf Rogue Ally', 'Whenever Test Bard or another Ally you control enters, you may have Ally creatures you control gain vigilance until end of turn.');
+  const SINGER = C('Test Singer', 'Creature — Human Shaman Ally', 'Whenever Test Singer or another Ally you control enters, you may have Ally creatures you control get +1/+0 until end of turn.');
+  const SCOUT = C('Test Scout', 'Creature — Kor Scout Ally', '');
+  const BEAR = C('Test Bear', 'Creature — Bear', '');
+  const ROWS = [BARD, SINGER, SCOUT, BEAR];
+  const deck = customDeck({ id: 'd2147', name: 'Rally', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  /** Seat 0 casts the Scout beside `watcher` and a Bear, answering the "may" with `yes`. */
+  const rally = (watcher: string, yes: boolean) => {
+    let s = advanceTo(arena({ decks: { 0: 'd2147', 1: 'd2147' }, deckSpecs: { d2147: deck.deck }, hands: { 0: ['Test Scout'] }, battlefield: { 0: [watcher, 'Test Bear'], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    s = drain(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Scout') } as Action), 30);
+    for (let i = 0; i < 12 && (s.pendingDecision !== null || s.stackOrder.length > 0); i++) {
+      const d = s.pendingDecision;
+      if (d === null) { s = drain(passBoth(s), 30); continue; }
+      s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [], option: (d.options ?? []).find((o) => (o === 'Yes') === yes)! } as Action), 30);
+    }
+    const ch = (name: string) => characteristicsOf(s, s.instances[find(s, 0, 'battlefield', name)]!);
+    return { ch };
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [BARD, SINGER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('on a yes the Allies gain vigilance and the Bear does not; on a no nothing does', () => {
+    const yes = rally('Test Bard', true);
+    expect([yes.ch('Test Bard').keywords.has('vigilance'), yes.ch('Test Scout').keywords.has('vigilance'), yes.ch('Test Bear').keywords.has('vigilance')]).toEqual([true, true, false]);
+    const no = rally('Test Bard', false);
+    expect(no.ch('Test Scout').keywords.has('vigilance')).toBe(false);
+  });
+
+  it('+1/+0 to the Allies only', () => {
+    const yes = rally('Test Singer', true);
+    expect([yes.ch('Test Singer').power, yes.ch('Test Scout').power, yes.ch('Test Bear').power]).toEqual([3, 3, 2]);
+  });
+});
+
+describe('"Whenever you activate an ability, …, copy that ability" (D2148)', () => {
+  const A = (name: string, text: string, type = 'Artifact') => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal' });
+  const ECHO = A('Test Echo', "Whenever you activate an ability, if it isn't a mana ability, copy that ability. You may choose new targets for the copy.");
+  const MAYBE = A('Test Maybe', "Whenever you activate an ability, if it isn't a mana ability, you may copy that ability. You may choose new targets for the copy.");
+  const RINGS = A('Test Rings', "Whenever you activate an ability, if it isn't a mana ability, you may pay {2}. If you do, copy that ability. You may choose new targets for the copy.");
+  const PINGER = A('Test Pinger', '{T}: Test Pinger deals 1 damage to any target.');
+  const ROWS = [ECHO, MAYBE, RINGS, PINGER];
+  const deck = customDeck({ id: 'd2148', name: 'Echo', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  /** Seat 0 pings seat 1 beside `copier`, answering any "may" with `yes`; seat 1's life lost. */
+  const ping = (copier: string, yes: boolean, opponent = false) => {
+    let s = advanceTo(arena({ decks: { 0: 'd2148', 1: 'd2148' }, deckSpecs: { d2148: deck.deck }, battlefield: { 0: ['Test Pinger', ...(opponent ? [] : [copier])], 1: opponent ? [copier] : [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const life = s.seats[1]!.life;
+    s = apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Pinger'), abilityIndex: 0, targets: [{ kind: 'player', seat: 1 }] } as Action);
+    for (let i = 0; i < 16 && (s.pendingDecision !== null || s.stackOrder.length > 0); i++) {
+      const d = s.pendingDecision;
+      if (d === null) { s = drain(passBoth(s), 30); continue; }
+      const option = (d.options ?? []).find((o) => (/^(Copy it|Pay)/.test(o)) === yes);
+      s = drain(apply(s, { type: 'auto:decide', by: d.seat, cards: [], ...(option === undefined ? {} : { option }) } as Action), 30);
+    }
+    return life - s.seats[1]!.life;
+  };
+
+  it('reads all three whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [ECHO, MAYBE, RINGS]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the ping is copied: 2 damage; with no copier, 1', () => {
+    expect(ping('Test Echo', true)).toBe(2);
+    expect(ping('Test Pinger', true)).toBe(1);
+  });
+
+  it('"you may": copied on a yes, not on a no', () => {
+    expect([ping('Test Maybe', true), ping('Test Maybe', false)]).toEqual([2, 1]);
+  });
+
+  it('an opponent\'s copier does not hear my activation', () => {
+    expect(ping('Test Echo', true, true)).toBe(1);
+  });
+
+  it('"an ability of equipped creature": the equipped Pinger\'s ping is copied; the Equip itself and an unequipped one are not', () => {
+    const BRACERS = A('Test Bracers', "Whenever an ability of equipped creature is activated, if it isn't a mana ability, copy that ability. You may choose new targets for the copy.\nEquip {0}", 'Artifact — Equipment');
+    const GOBLIN = { name: 'Test Goblin', type_line: 'Creature — Goblin', oracle_text: '{T}: Test Goblin deals 1 damage to any target.', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', power: '1', toughness: '1' };
+    const rows = [BRACERS, GOBLIN];
+    const kit = customDeck({ id: 'd2148b', name: 'Bracers', entries: [...rows.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 54 }], data: rows as never[] });
+    expect(kit.unknown).toEqual([]);
+    expect(compileCard(BRACERS as never)).toMatchObject({ ok: true, unread: [] });
+    const run = (equip: boolean) => {
+      let s = arena({ decks: { 0: 'd2148b', 1: 'd2148b' }, deckSpecs: { d2148b: kit.deck }, battlefield: { 0: ['Test Bracers', 'Test Goblin'], 1: [] }, turn: 3, firstSeat: 0 });
+      s = advanceTo({ ...s, instances: Object.fromEntries(Object.entries(s.instances).map(([id, inst]) => [id, { ...inst, enteredTurn: 0 }])) }, 'precombat-main');
+      const goblin = find(s, 0, 'battlefield', 'Test Goblin');
+      if (equip) {
+        s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Bracers'), abilityIndex: 0, targets: [{ kind: 'card', id: goblin }] } as Action)), 20);
+        for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+        expect(s.instances[find(s, 0, 'battlefield', 'Test Bracers')]!.attachedTo).toBe(goblin);
+      }
+      const life = s.seats[1]!.life;
+      s = apply(s, { type: 'auto:activate', by: 0, card: goblin, abilityIndex: 0, targets: [{ kind: 'player', seat: 1 }] } as Action);
+      for (let i = 0; i < 12 && (s.pendingDecision !== null || s.stackOrder.length > 0); i++) {
+        s = s.pendingDecision === null ? drain(passBoth(s), 30) : drain(apply(s, { type: 'auto:decide', by: s.pendingDecision.seat, cards: [] } as Action), 30);
+      }
+      return life - s.seats[1]!.life;
+    };
+    expect([run(true), run(false)]).toEqual([2, 1]);
+    // My Bracers on the opponent's Goblin (D2144): their activation is heard too, and the copy is mine.
+    let s = arena({ decks: { 0: 'd2148b', 1: 'd2148b' }, deckSpecs: { d2148b: kit.deck }, battlefield: { 0: ['Test Bracers'], 1: ['Test Goblin'] }, turn: 3, firstSeat: 1 });
+    const theirs = find(s, 1, 'battlefield', 'Test Goblin');
+    const bracers = find(s, 0, 'battlefield', 'Test Bracers');
+    s = { ...s, instances: Object.fromEntries(Object.entries(s.instances).map(([id, inst]) => [id, { ...inst, enteredTurn: 0, ...(id === bracers ? { attachedTo: theirs } : {}) }])) };
+    s = advanceTo(s, 'precombat-main');
+    expect(s.instances[bracers]!.attachedTo).toBe(theirs);
+    const life = s.seats[0]!.life;
+    s = apply(s, { type: 'auto:activate', by: 1, card: theirs, abilityIndex: 0, targets: [{ kind: 'player', seat: 0 }] } as Action);
+    for (let i = 0; i < 12 && (s.pendingDecision !== null || s.stackOrder.length > 0); i++) {
+      s = s.pendingDecision === null ? drain(passBoth(s), 30) : drain(apply(s, { type: 'auto:decide', by: s.pendingDecision.seat, cards: [] } as Action), 30);
+    }
+    expect(life - s.seats[0]!.life).toBe(2);
+  });
+});
+
+describe('"Target creature gets +1/+1 for each creature you control and gains trample until end of turn" (D2149)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: text, ...extra });
+  const CHORUS = row('Test Chorus', 'Instant', 'Target creature gets +1/+1 for each creature you control and gains trample until end of turn.');
+  const LEG = row('Test Leg', 'Instant', 'Until end of turn, target creature gets +1/+0 for each creature you control and gains reach.');
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [CHORUS, LEG, BEAR];
+  const deck = customDeck({ id: 'd2149', name: 'Chorus', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 51 }], data: ROWS as never[] });
+  const cast = (spell: string) => {
+    let s = advanceTo(arena({ decks: { 0: 'd2149', 1: 'd2149' }, deckSpecs: { d2149: deck.deck }, hands: { 0: [spell] }, battlefield: { 0: ['Test Bear', 'Test Bear', 'Test Bear'], 1: ['Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    return { s, bear };
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [CHORUS, LEG]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('three creatures of mine: +3/+3 and trample, gone next turn; the opponent\'s creature is not counted', () => {
+    const { s, bear } = cast('Test Chorus');
+    const ch = characteristicsOf(s, s.instances[bear]!);
+    expect([ch.power, ch.toughness, ch.keywords.has('trample')]).toEqual([5, 5, true]);
+    const later = drain(nextTurn(s), 30);
+    expect(characteristicsOf(later, later.instances[bear]!).power).toBe(2);
+  });
+
+  it('"Until end of turn," in front, +1/+0 each, and reach', () => {
+    const { s, bear } = cast('Test Leg');
+    const ch = characteristicsOf(s, s.instances[bear]!);
+    expect([ch.power, ch.toughness, ch.keywords.has('reach')]).toEqual([5, 2, true]);
+  });
+});

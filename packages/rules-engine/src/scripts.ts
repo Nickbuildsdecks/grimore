@@ -25603,6 +25603,11 @@ const TRIGGER_SHAPES: readonly ({
       }];
     },
   },
+  // "Whenever an ability of equipped creature is activated, if it isn't a mana ability" (D2148), by anyone.
+  {
+    prologue: () => /^Whenever an ability of equipped creature is activated, if it isn't a mana ability, (?<clause>.+)$/,
+    on: [{ kind: 'ability-activated', who: 'attached', by: 'any' }],
+  },
   /*
     And a loyalty ability (D1917): "Whenever you activate a loyalty ability" (Way of the Paradox),
     "… of a Chandra planeswalker" (Keral Keep Disciples), "Whenever an opponent activates a loyalty
@@ -29663,8 +29668,14 @@ function optionalEffect(
     nothing. So an inner clause that does not read is tried once more with "you" in front. Putting
     the printed subject back cannot change what a clause means, so nothing narrower is needed.
   */
+  /*
+    And a plural subject (D2147): "you may have Ally creatures you control gain vigilance until end of
+    turn" (the rally Allies), whose indicative keeps the verb as printed: "Ally creatures you control
+    gain vigilance".
+  */
+  const pluralSubject = causative !== null && /\b(?:creatures|permanents|tokens)(?: you control)?$/i.test(causative[1]!.trim());
   const read = sequence?.read
-    ?? reader(causative === null ? inner : `${causative[1]!} ${causative[2]!}s ${causative[3]!}`)
+    ?? reader(causative === null ? inner : `${causative[1]!} ${causative[2]!}${pluralSubject ? '' : 's'} ${causative[3]!}`)
     ?? reader(`you ${inner}`)
     /*
       "You may pay {X}. If you do, create X …" (D1379). A bare X is read on the spell path only,
@@ -30200,6 +30211,45 @@ function triggerFromLineAsPrinted(line: string, name: string): Partial<CardScrip
           const id = c.answering;
           if (id === undefined || c.state.stackObjects[id]?.kind !== 'spell') return c.state;
           return copySpellOnStack(c.state, id, c.controller, c.decisions[optional ? 1 : 0]?.target);
+        },
+      })),
+    };
+  }
+  /*
+    And an activated ability (D2148): "Whenever you activate an ability, if it isn't a mana ability,
+    you may pay {2}. If you do, copy that ability. You may choose new targets for the copy." (Rings of
+    Brighthearth), Battlemage's Bracers' "an ability of equipped creature", Kurkesh's and Chandra's
+    Regulator's narrower sources. The activation event carries the ability it put on the stack
+    (`answering`), and the copy is made of that ability if it is still there (CR 707.10).
+  */
+  const copyActivated = /^(.+?), (you may |you may pay ((?:\{[^}]+\})+)\. If you do, )?copy that ability\. You may choose new targets for the copy\.?$/i
+    .exec(withoutAbilityWord(plain(line).trim()));
+  if (copyActivated !== null) {
+    const stand = triggerFromLine(`${copyActivated[1]!}, draw a card.`, name);
+    const triggers = stand?.triggers ?? [];
+    if (stand === null || triggers.length === 0 || Object.keys(stand).some((key) => key !== 'triggers')
+      || triggers.some((t) => t.on.kind !== 'ability-activated' || (t.decisions ?? []).length > 0 || (t.targets ?? []).length > 0)) return null;
+    const optional = copyActivated[2] !== undefined;
+    const price = copyActivated[3];
+    const COPY = price === undefined ? 'Copy it' : `Pay ${price}`;
+    return {
+      triggers: triggers.map((t) => ({
+        ...t,
+        description: `${price !== undefined ? `you may pay ${price} to ` : optional ? 'you may ' : ''}copy that ability; you may choose new targets for the copy`,
+        decisions: optional
+          ? [price === undefined
+            ? { who: 'controller', prompt: 'Copy that ability?', options: [COPY, "Don't copy"], best: () => COPY }
+            : {
+              who: 'controller', prompt: `Pay ${price} to copy that ability?`, options: ['Decline', COPY],
+              payIfChosen: { option: COPY, cost: price }, best: () => COPY,
+            },
+            { ...NEW_TARGETS_FOR_THE_ANSWERED_COPY, askOnlyIfChosen: COPY }]
+          : [NEW_TARGETS_FOR_THE_ANSWERED_COPY],
+        effect: (c: EffectContext) => {
+          if (optional && chosenOption(c, 0) !== COPY) return c.state;
+          const id = c.answering;
+          if (id === undefined || c.state.stackObjects[id]?.kind !== 'activated') return c.state;
+          return copyAbilityOnStack(c.state, id, c.controller, c.decisions[optional ? 1 : 0]?.target);
         },
       })),
     };
@@ -35356,7 +35406,13 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     kills the creature before the shrink expires, and the hand-written card of that shape sets it.
     A grant is refused on a shrink here as it is below — no printed shrink has one.
   */
-  const countedTarget = countTailOf(text, name);
+  /*
+    And the count printed before the duration (D2149): "Target creature gets +1/+1 for each creature
+    you control and gains trample until end of turn" (Chorus of Might, Get a Leg Up), read as the
+    same sentence with "for each …" last, where `countTailOf` looks for it.
+  */
+  const countFirst = /^(.+? gets [-+]\d+\/[-+]\d+) for each (.+?)((?: and gains [a-z][a-z', ]*?)? until end of turn)$/i.exec(text);
+  const countedTarget = countTailOf(countFirst === null ? text : `${countFirst[1]!}${countFirst[3]!} for each ${countFirst[2]!}`, name);
   if (countedTarget !== null) {
     const sizedBy = new RegExp(
       // Any one target creature (D1031), where this was four spellings of "target creature".

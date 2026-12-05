@@ -1177,6 +1177,8 @@ export type TriggerEvent =
   | {
       readonly kind: 'ability-activated';
       readonly by?: 'you' | 'opponent' | 'any';
+      /** "Whenever an ability of equipped creature is activated" (D2148): the watcher's host's ability. */
+      readonly who?: 'attached';
       /** The source has one of these card types, and was on the battlefield. */
       readonly ofTypes?: readonly string[];
       /** And one of these subtypes ("an Elemental", "a Chandra planeswalker"). */
@@ -1188,6 +1190,8 @@ export type TriggerEvent =
       readonly sourceSubtypes?: readonly string[];
       readonly fromBattlefield?: boolean;
       readonly isLoyalty?: boolean;
+      /** Set by the engine (D2148): the ability's stack object, for "copy that ability". */
+      readonly object?: string;
     }
   /**
    * "When this Class becomes level 2" (D1712, CR 716.2a): the Class gained that level, its own

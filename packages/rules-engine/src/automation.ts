@@ -2586,6 +2586,8 @@ function triggerMatches(
     case 'ability-activated': {
       const e = event as Extract<TriggerEvent, { kind: 'ability-activated' }>;
       const w = want as Extract<TriggerEvent, { kind: 'ability-activated' }>;
+      // "An ability of equipped creature" (D2148): the watcher's host's.
+      if (w.who === 'attached' && !isAttachedSubject) return false;
       const by = w.by ?? 'you';
       if (by === 'you' && actorSeat !== sourceSeat) return false;
       if (by === 'opponent' && actorSeat === sourceSeat) return false;
@@ -2668,6 +2670,8 @@ function apnapSeats(state: GameState): SeatIndex[] {
 function answeringFor(event: TriggerEvent): string | undefined {
   // And a player targeted (D2074): "Whenever you become the target of a spell or ability …".
   if (event.kind === 'targeted' || event.kind === 'player-targeted' || event.kind === 'spell-cast' || event.kind === 'unattached') return event.object;
+  // And an activation (D2148): the ability on the stack, for "copy that ability".
+  if (event.kind === 'ability-activated') return event.object;
   return undefined;
 }
 

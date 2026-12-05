@@ -3196,7 +3196,10 @@ function activate(
     kind: 'ability-activated',
     sourceTypes: ch.typeLine.types.map((t) => t.toLowerCase()), sourceSubtypes: ch.typeLine.subtypes,
     fromBattlefield: inst.zone === 'battlefield', isLoyalty: ability.cost.loyalty !== undefined,
-  }, action.by);
+    // The ability just put on the stack (D2148), for "copy that ability".
+    object: next.stackOrder[next.stackOrder.length - 1]!,
+  // And the card whose ability it is (D2148), for "an ability of equipped creature".
+  }, action.by, inst.id);
   next = resetPriority(settle(next, state), action.by);
   return {
     state: next,
