@@ -2215,6 +2215,12 @@ export interface ContinuousEffect {
    */
   readonly toxic?: number;
   /**
+   * Damage to each permanent in scope reduced by this much (D2166): "If a source would deal damage to
+   * equipped creature, prevent 2 of that damage" (Shield of the Realm). A prevention (CR 615.1), so
+   * damage that can't be prevented ignores it; several add up.
+   */
+  readonly damageReduced?: number;
+  /**
    * **Triggered abilities this effect hands the permanents in scope** (CR 113.6, 603.2) — the
    * indices of entries in the *source card's* `grantedTriggers`.
    *

@@ -124827,3 +124827,67 @@ describe('"~ gets +2/+1 and creatures you control gain haste until end of turn":
     expect(look(s, 'Test Bear', 'trample')).toBe('2/2');
   });
 });
+
+describe('"If a source would deal damage to equipped creature, prevent 2 of that damage" and its group forms (D2166)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra,
+  });
+  const ROWS = [
+    R('Test Shield', 'Artifact — Equipment', 'If a source would deal damage to equipped creature, prevent 2 of that damage.\nEquip {0}'),
+    R('Test Defender', 'Creature — Human Cleric', 'If a source would deal damage to a Cleric creature you control, prevent 1 of that damage.', { power: '1', toughness: '3' }),
+    R('Test Djeru', 'Creature — Human Warrior', 'If a source would deal damage to a planeswalker you control, prevent 1 of that damage.', { power: '2', toughness: '2' }),
+    R('Test Shock', 'Instant', 'Test Shock deals 2 damage to any target.', { colors: ['R'] }),
+    R('Test Blast', 'Instant', 'Test Blast deals 4 damage to any target.', { colors: ['R'] }),
+    R('Test Ogre', 'Creature — Ogre', '', { power: '3', toughness: '3' }),
+    R('Test Acolyte', 'Creature — Human Cleric', '', { power: '2', toughness: '2' }),
+    R('Test Walker', 'Legendary Planeswalker — Test', '+1: Draw a card.', { power: null, toughness: null, loyalty: '5' }),
+  ];
+  const deck = customDeck({ id: 'd2166', name: 'Reduced', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 36 }], data: ROWS as never[] });
+  const table = (hand: string[], mine: string[], theirs: string[] = []) => advanceTo(arena({
+    decks: { 0: 'd2166', 1: 'd2166' }, deckSpecs: { d2166: deck.deck },
+    hands: { 1: hand }, battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0,
+  } as never), 'precombat-main');
+  /** Seat 1 burns `id` with `spell` on seat 0's turn (instant speed). */
+  const burn = (s0: GameState, spell: string, id: string) => {
+    let s = s0;
+    if (s.priority !== 1) s = apply(s, { type: 'auto:pass', by: s.priority! });
+    return drain(passBoth(apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', spell), targets: [{ kind: 'card', id }] } as Action)), 30);
+  };
+
+  it('reads them', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS.slice(0, 3)) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('equipped: 2 of a Shock prevented entirely, 4 becomes 2; unequipped, the Shock lands', () => {
+    let s = table(['Test Shock', 'Test Blast'], ['Test Ogre', 'Test Ogre', 'Test Shield']);
+    const [ogre, other] = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Ogre');
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Shield'), abilityIndex: 0, targets: [{ kind: 'card', id: ogre! }] } as Action)), 30);
+    s = burn(s, 'Test Shock', ogre!);
+    expect(damageOn(s, ogre!)).toBe(0);
+    s = burn(s, 'Test Blast', ogre!);
+    expect(damageOn(s, ogre!)).toBe(2);
+    expect(s.instances[other!]!.zone).toBe('battlefield');
+  });
+
+  it('your Clerics take 1 less; your Ogre and a Cleric of the opponent\'s do not', () => {
+    let s = table(['Test Shock', 'Test Shock', 'Test Shock'], ['Test Defender', 'Test Acolyte', 'Test Ogre'], ['Test Acolyte']);
+    const ogre = find(s, 0, 'battlefield', 'Test Ogre');
+    s = burn(s, 'Test Shock', ogre);
+    expect(damageOn(s, ogre)).toBe(2);
+    const mine = find(s, 0, 'battlefield', 'Test Acolyte');
+    const theirs = find(s, 1, 'battlefield', 'Test Acolyte');
+    s = burn(s, 'Test Shock', mine);
+    expect(s.instances[mine]!.zone).toBe('battlefield');
+    expect(damageOn(s, mine)).toBe(1);
+    s = burn(s, 'Test Shock', theirs);
+    expect(s.instances[theirs]!.zone).toBe('graveyard');
+  });
+
+  it('your planeswalker loses 1 loyalty to a Shock, not 2', () => {
+    let s = table(['Test Shock'], ['Test Djeru', 'Test Walker']);
+    const walker = find(s, 0, 'battlefield', 'Test Walker');
+    s = burn(s, 'Test Shock', walker);
+    expect(s.instances[walker]!.counters.loyalty).toBe(4);
+  });
+});

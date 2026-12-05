@@ -580,6 +580,15 @@ export function dealDamage(
     amount -= damageToYouReduction(next, target.seat, opts.source, opts.controller);
     if (amount <= 0) return next;
   }
+  // And a permanent's damage reduced (D2166, `ContinuousEffect.damageReduced`): Shield of the Realm.
+  if (!unpreventable && target.kind === 'card') {
+    const inst = next.instances[target.id];
+    if (inst !== undefined && inst.zone === 'battlefield') {
+      const live = next;
+      amount -= (live.effects ?? []).reduce((sum, effect) => (effect.damageReduced !== undefined && effectReaches(live, effect, inst) ? sum + effect.damageReduced : sum), 0);
+      if (amount <= 0) return next;
+    }
+  }
   // And "prevent all damage that would be dealt to / by …" this turn (D738).
   if (!unpreventable && damagePrevented(next, target, opts.source, opts.combatFrom !== undefined || opts.combat === true)) return next;
   // The next damage from a chosen source (D1326): all of this event, prevented or sent on.
@@ -4203,6 +4212,8 @@ export interface PumpOptions {
   readonly protectionQualities?: readonly string[];
   /** See `ContinuousEffect.toxic` (D2159). */
   readonly toxic?: number;
+  /** See `ContinuousEffect.damageReduced` (D2166). */
+  readonly damageReduced?: number;
   readonly protectionFrom?: readonly Color[];
   /** See `ContinuousEffect.protectionSparesSource` (D1189). */
   readonly protectionSparesSource?: true;
@@ -4370,6 +4381,7 @@ export function modsFrom(opts: PumpOptions): Omit<ContinuousEffect, 'id' | 'crea
     ...(opts.protectionFrom ? { protectionFrom: opts.protectionFrom } : {}),
     ...(opts.protectionQualities ? { protectionQualities: opts.protectionQualities } : {}),
     ...(opts.toxic ? { toxic: opts.toxic } : {}),
+    ...(opts.damageReduced ? { damageReduced: opts.damageReduced } : {}),
     ...(opts.protectionSparesSource ? { protectionSparesSource: true as const } : {}),
     ...(opts.protectionFromChosen ? { protectionFromChosen: true as const } : {}),
     ...(opts.protectionOutsideIdentity ? { protectionOutsideIdentity: true as const } : {}),

@@ -20311,6 +20311,12 @@ function attachmentBonus(
       harmful: which === 'by',
     };
   }
+  // "If a source would deal damage to equipped creature, prevent 2 of that damage" (D2166, Shield of the Realm).
+  const reduced = /^if a source would deal damage to (?:enchanted|equipped) creature, prevent (\d+|one|two|three) of that damage\.?$/i.exec(plain(line).trim());
+  if (reduced !== null) {
+    const amount = /^\d+$/.test(reduced[1]!) ? Number(reduced[1]) : WORD_NUMBERS[reduced[1]!.toLowerCase()] ?? 0;
+    return amount > 0 ? { bonus: { damageReduced: amount }, harmful: false } : null;
+  }
   const matched = /^(?:equipped|enchanted) (?:creature|land|artifact|enchantment|permanent) (.+?)\.?$/i.exec(plain(line).trim());
   if (matched === null) return null;
   // "Has ward {2}" is the ward trigger granted (D736): the quoted form the grant readers know.
@@ -21067,8 +21073,8 @@ export function attachmentScriptFor(
   */
   // Lure's line names its subject in the middle (D914); see `attachmentBonus`.
   const subject = isAura
-    ? /^(?:enchanted (?:creature|land|artifact|enchantment|permanent)\b|all creatures able to block enchanted creature do so|prevent all (?:combat )?damage that would be dealt (?:to and dealt by|to|by) enchanted creature\.?$)/i
-    : /^(?:equipped creature|all creatures able to block equipped creature do so|prevent all (?:combat )?damage that would be dealt (?:to and dealt by|to|by) equipped creature\.?$)/i;
+    ? /^(?:enchanted (?:creature|land|artifact|enchantment|permanent)\b|all creatures able to block enchanted creature do so|prevent all (?:combat )?damage that would be dealt (?:to and dealt by|to|by) enchanted creature\.?$|if a source would deal damage to enchanted creature, prevent \w+ of that damage\.?$)/i
+    : /^(?:equipped creature|all creatures able to block equipped creature do so|prevent all (?:combat )?damage that would be dealt (?:to and dealt by|to|by) equipped creature\.?$|if a source would deal damage to equipped creature, prevent \w+ of that damage\.?$)/i;
   // Under an ability word too (D1168): "Domain — Enchanted creature gets +1/+1 for each …".
   // Not a line whose condition is its controller's (D1407): `hostConditionalParts` reads those.
   const staticLine = lines.find((line) => subject.test(withoutAbilityWord(plain(line)).trim())
@@ -52179,6 +52185,21 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
         ...(reduced[4] === undefined ? {} : { type: 'artifact' as const }),
       },
     };
+  }
+  /*
+    And the same reduction on your permanents (D2166, `ContinuousEffect.damageReduced`): "If a source
+    would deal damage to a planeswalker you control, prevent 1 of that damage" (Djeru), "… to a Cleric
+    creature you control …" (Daunting Defender), "… to a creature you control …". A static on the group.
+  */
+  const reducedOnYours = /^if a source would deal damage to (a planeswalker|a creature|an? ([A-Z][A-Za-z'-]*) creature) you control, prevent (\d+|one|two|three) of that damage\.?$/.exec(plain(line).trim().replace(/^If/, 'if'));
+  if (reducedOnYours !== null) {
+    const amount = /^\d+$/.test(reducedOnYours[3]!) ? Number(reducedOnYours[3]) : WORD_NUMBERS[reducedOnYours[3]!] ?? 0;
+    const type = reducedOnYours[2];
+    if (amount > 0 && (type === undefined || isCreatureType(type))) {
+      const scope = reducedOnYours[1] === 'a planeswalker' ? 'planeswalkers-you-control' as const
+        : type === undefined ? 'controller-creatures' as const : { subtype: type };
+      return { statics: [{ scope, effect: { damageReduced: amount } }] };
+    }
   }
   // "Skip your draw step." (D719): see `CardScript.skipsDrawStep`.
   if (/^skip your draw step\.?$/i.test(plain(line).trim())) return { skipsDrawStep: true };
