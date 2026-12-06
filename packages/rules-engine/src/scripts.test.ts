@@ -124938,3 +124938,52 @@ describe('"Whenever a land enters during your turn, …": an event only on your 
     expect(namesIn(t, 0, 'battlefield').filter((n) => /Faerie/.test(n))).toHaveLength(0);
   });
 });
+
+describe('Tibalt\'s Trickery (D2168)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra,
+  });
+  const ROWS = [
+    R("Test Trickery", 'Instant', 'Counter target spell. Choose 1, 2, or 3 at random. Its controller mills that many cards, then exiles cards from the top of their library until they exile a nonland card with a different name than that spell. They may cast that card without paying its mana cost. Then they put the exiled cards on the bottom of their library in a random order.'),
+    R('Test Ogre', 'Creature — Ogre', '', { power: '3', toughness: '3', mana_cost: '{0}' }),
+    R('Test Imp', 'Creature — Imp', '', { power: '1', toughness: '1', mana_cost: '{5}', cmc: 5 }),
+  ];
+  // The countered player's deck has one other nonland card, the Imp, so the walk can only stop on it.
+  const deck = customDeck({ id: 'd2168', name: 'Trickery', entries: [{ name: 'Test Ogre', count: 12 }, { name: 'Test Imp', count: 8 }, { name: 'Mountain', count: 40 }], data: ROWS as never[] });
+  const theirs = customDeck({ id: 'd2168b', name: 'Trickery caster', entries: [{ name: 'Test Trickery', count: 4 }, { name: 'Mountain', count: 56 }], data: ROWS as never[] });
+  /** Seat 0 casts an Ogre; seat 1 answers with the Trickery. */
+  const play = (accept: boolean) => {
+    let s = advanceTo(arena({ decks: { 0: 'd2168', 1: 'd2168b' }, deckSpecs: { d2168: deck.deck, d2168b: theirs.deck }, hands: { 0: ['Test Ogre'], 1: ['Test Trickery'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const library = ids(s, 0, 'library').length;
+    const graveyard = ids(s, 0, 'graveyard').length;
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Ogre') } as Action);
+    const ogre = ids(s, 0, 'stack')[0]!;
+    s = apply(s, { type: 'auto:pass', by: 0 } as Action);
+    s = drain(apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Trickery'), targets: [{ kind: 'card', id: ogre }] } as Action), 20);
+    s = drain(passBoth(s), 20);
+    const offer = s.pendingOfferedCast;
+    const offered = offer === null ? undefined : offer.card;
+    const milled = ids(s, 0, 'graveyard').length - graveyard - 1;
+    if (offered !== undefined && accept) s = drain(apply(s, { type: 'auto:cast', by: 0, card: offered, offered: true } as Action), 20);
+    while (s.stackOrder.length > 0) s = drain(passBoth(s), 20);
+    return { s, ogre, offer, offered, milled, library };
+  };
+
+  it('reads whole', () => {
+    expect([...deck.unknown, ...theirs.unknown]).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Ogre is countered, its controller mills 1 to 3 and is offered an Imp (a nonland card of another name) for nothing', () => {
+    const { s, ogre, offer, offered, milled, library } = play(true);
+    expect(s.instances[ogre]!.zone).toBe('graveyard');
+    expect(milled).toBeGreaterThanOrEqual(1);
+    expect(milled).toBeLessThanOrEqual(3);
+    expect(offer?.seat).toBe(0);
+    expect(nameOf(s, offered!)).toBe('Test Imp');
+    // Cast for nothing (no mana on the board), and the rest went to the bottom: nothing left in exile.
+    expect(s.instances[offered!]!.zone).toBe('battlefield');
+    expect(ids(s, 0, 'exile')).toEqual([]);
+    expect(ids(s, 0, 'library').length).toBe(library - milled - 1);
+  });
+});

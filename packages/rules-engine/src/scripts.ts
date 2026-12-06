@@ -46,7 +46,7 @@ import {
   exileUntilLeaves, returnExiledBy, preventCombatDamage, preventDamage, preventNextDamageFrom, preventDamageThisTurn, preventDamageToSide,
   copyAsToken,
   becomeMonarch, exertCreature, freezeNextUntap, loseUnspentMana, scheduleDelayed, scriptOfCard, loseTheGame, EVOKED, KICKED, KICKED_FIRST, KICKED_SECOND, UNEARTHED, EXILED_ON_LEAVING, RENOWNED, MONSTROUS,
-  becomeCopyOf, wardAsks, staticEffect, manaValueOnStack, cascadeFrom, rippleFrom,
+  becomeCopyOf, wardAsks, staticEffect, manaValueOnStack, cascadeFrom, rippleFrom, trickeryFrom,
   addEnergy, energyOf, spendEnergy, bottomPile, putOnBottomOfLibrary, wasDealtDamageThisTurn, dealtDamageToSeatThisTurn, reboundOffer, graveyardCastOffer, FADE, TIME, enterAttacking,
   transformPermanent, flipPermanent, recordExpiry, pairCreatures,
   answersFrom, type EffectContext, type PumpOptions,
@@ -41237,6 +41237,32 @@ function clausesOf(line: string): readonly string[] {
  * Bond of Passion's two damage — so a variant whose tail this compiler cannot read refuses the
  * **line** rather than compiling the steal and dropping the rest (D487).
  */
+/**
+ * Tibalt's Trickery (D2168), its four sentences as the one play they are: the counter, then
+ * `trickeryFrom` for that spell's controller and name, both read before the spell leaves the stack.
+ * The spell's controller mills and walks even when the spell can't be countered.
+ */
+function trickeryPrefix(
+  clauses: readonly string[],
+): { readonly read: ReadEffect; readonly rest: readonly string[] } | null {
+  const joined = clauses.map((c) => c.trim().replace(/\.$/, '')).join('. ');
+  if (!/^counter target spell\. choose 1, 2, or 3 at random\. its controller mills that many cards\. (?:then )?exiles cards from the top of their library until they exile a nonland card with a different name than that spell\. they may cast that card without paying its mana cost\. (?:then )?they put the exiled cards on the bottom of their library in a random order$/i.test(joined)) return null;
+  return {
+    read: {
+      targets: [TARGET_SPELL],
+      effect: (c) => {
+        const id = firstCardTarget(c);
+        const object = id === null ? undefined : c.state.stackObjects[id];
+        const inst = id === null ? undefined : c.state.instances[id];
+        if (id === null || object === undefined || inst === undefined) return c.state;
+        const spellName = c.state.cardDefs[inst.defKey]?.name ?? '';
+        return trickeryFrom(counterSpell(c.state, id), object.controller, spellName, c.source);
+      },
+    },
+    rest: [],
+  };
+}
+
 function stealPrefix(
   clauses: readonly string[],
 ): { readonly read: ReadEffect; readonly rest: readonly string[] } | null {
@@ -46679,6 +46705,7 @@ function composeEffectsAsPrinted(
   */
   const grouped = stealPrefix(clauses) ?? chosenDiscardPrefix(clauses, name, where) ?? lookedDiscardPrefix(clauses) ?? handLookPrefix(clauses)
     ?? targetLibrarySearchPrefix(clauses)
+    ?? trickeryPrefix(clauses)
     // Parley (D1966): see `parleyPrefix`.
     ?? parleyPrefix(clauses, name, where)
     // "Target opponent chooses a creature they control. Destroy that creature." (D1968).

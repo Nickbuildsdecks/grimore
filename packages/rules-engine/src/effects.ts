@@ -5332,6 +5332,48 @@ export function rippleFrom(ctx: EffectContext, count: number): GameState {
   };
 }
 
+/**
+ * Tibalt's Trickery's tail (D2168), for the countered spell's controller `seat`: "Choose 1, 2, or 3
+ * at random. Its controller mills that many cards, then exiles cards from the top of their library
+ * until they exile a nonland card with a different name than that spell. They may cast that card
+ * without paying its mana cost. Then they put the exiled cards on the bottom of their library in a
+ * random order." The walk is cascade's, with the name in place of the mana value, and the offer is
+ * to that player, not to the Trickery's caster.
+ */
+export function trickeryFrom(state: GameState, seat: SeatIndex, spellName: string, source: string): GameState {
+  const rng = mulberry32(actionSeed(state.rngSeed, state.stateVersion + state.autoSeq + 7919));
+  const n = 1 + Math.min(2, Math.floor(rng() * 3));
+  let next = mill(state, seat, n);
+  const exiled: string[] = [];
+  let hit: string | undefined;
+  const size = listAt(next, zoneKey(seat, 'library')).length;
+  for (let i = 0; i < size; i += 1) {
+    const top = listAt(next, zoneKey(seat, 'library'))[0];
+    if (top === undefined) break;
+    const card = next.instances[top];
+    if (card === undefined) break;
+    next = relocate(next, card, 'exile', card.owner, 'bottom');
+    exiled.push(top);
+    const topDef = next.cardDefs[card.defKey];
+    if (!hasType(parseTypeLine(topDef?.typeLine), 'land') && topDef?.name !== spellName) {
+      hit = top;
+      break;
+    }
+  }
+  if (hit === undefined) return bottomPile(next, exiled);
+  const hitName = next.cardDefs[next.instances[hit]?.defKey ?? '']?.name ?? 'it';
+  return {
+    ...next,
+    pendingOfferedCast: {
+      seat,
+      card: hit,
+      prompt: `Tibalt's Trickery exiles ${hitName}: you may cast it without paying its mana cost`,
+      bottom: exiled.filter((id) => id !== hit),
+      source,
+    },
+  };
+}
+
 export function cascadeFrom(ctx: EffectContext, discover?: number): GameState {
   const { controller } = ctx;
   const inst = ctx.state.instances[ctx.source];
