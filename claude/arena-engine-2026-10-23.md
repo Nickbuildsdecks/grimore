@@ -74906,3 +74906,59 @@ Iron Man, Futurist Paragon, Majestic Metamorphosis, Mind Transfer Protocol, Reli
 Agent of Bolas gained, none lost.
 
 Coverage: 21,351 of 31,906 cards (+7 over D2180's 21,344), 46,156 of 59,887 lines (+12).
+
+## D2182 — "target colorless nonland permanent", "target multicolored permanent"
+
+Two colour qualifiers in a target phrase, beside D1011's "monocolored" and D2054's "colored", read
+from the live colours (CR 105.2b, 105.2c): "colorless" is no colour at all and "multicolored" is two or
+more. Goblin Cratermaker's "Destroy target colorless nonland permanent", Pure's "Destroy target
+multicolored permanent", Infernal Reckoning, Psychotic Fury, Forerunner of Slaughter and Null Elemental
+Blast.
+
+**Tests.** 2 engine tests:
+- Both read whole.
+- Colorless: an artifact is a legal target and is destroyed; a red creature and a colourless land are
+  refused. Multicolored: a red-and-green creature is legal; a mono-red creature and a colourless
+  artifact are refused.
+
+**Faults injected by hand,** caught and restored: colourless not checked (1 test), multicolored
+accepting one colour (1 test).
+
+Compared before and after on the 15 cards that print "target colorless" or "target multicolored":
+Forerunner of Slaughter, Goblin Cratermaker, Infernal Reckoning, Null Elemental Blast, Psychotic Fury
+and Pure gained, none lost.
+
+## D2183 — interactions of this stretch, pinned by tests
+
+No engine change: tests that this stretch's new readings go through the replacements already in the
+engine rather than around them.
+- **Empower Jace under a counter doubler** (a Doubling Season's text): "Empower Jace 2" puts its
+  counters on with the same call every counter uses, so the new token gets 4 (CR 614.1, 122.6).
+- **A delayed return's +1/+1 counter under a +1 adder** (a Hardened Scales's text): Otherworldly
+  Journey's card comes back with two counters, on its owner's side.
+- **Carbonize on an indestructible creature:** 3 damage is marked, it does not die, and so nothing is
+  exiled; the exile is a replacement of dying (CR 614.6), not a removal.
+
+**Tests.** 4 engine tests: every row reads whole, and the three above.
+
+## D2184 — "You may sacrifice a nontoken blue creature rather than pay this spell's mana cost" (the Flares)
+
+D1829's alternative cost of a sacrificed creature (Dark Triumph), with the creature described: the
+Flares' "a nontoken <colour> creature" (Flare of Denial, Flare of Duplication, Flare of Cultivation,
+Flare of Malice; Flare of Fortitude waits on another line). `altCost.sacrificeOf` carries the colour
+and "nontoken", and the planner (`altSacrificePlan`) takes the cheapest creature that fits, reading its
+colour live. The cast is offered only while one fits, as D1829's is offered only while a creature is
+there.
+
+**Tests.** 3 engine tests (lands all tapped, so only the alternative can pay):
+- It reads whole.
+- With a green Bear and a blue Drake, the Drake is sacrificed and the Bear stays; the spell resolves.
+- With only the green Bear, or only a blue token, the cast is refused.
+
+**Faults injected by hand,** caught and restored: the colour not checked (2 tests), a token accepted
+(1 test).
+
+Compared before and after on the 5 Flares: four gained (Cultivation, Denial, Duplication, Malice),
+none lost.
+
+Coverage: 21,360 of 31,906 cards (+9 over D2181's 21,351), 46,175 of 59,887 lines (+19).
