@@ -75993,3 +75993,66 @@ Wizard's Rockets and more). D2131's reading, one ability per mix of colours, wou
 abilities for these. Reading them properly needs a mana unit of any colour in the payment solver.
 
 Coverage: 21,492 of 31,906 cards (+1 over D2219's 21,491), 46,354 of 59,887 lines (+1).
+
+## D2222 — Jeska, Thrice Reborn: loyalty for each commander cast, and damage multiplied on a target
+
+Jeska, a staple from the Commander lists, had two unread lines.
+
+- **"Jeska, Thrice Reborn enters with a loyalty counter on her for each time you've cast a commander
+  from the command zone this game."** The enters-with reader refused loyalty, a counter the rules
+  give a meaning of their own. A planeswalker entering with extra loyalty counters is the same
+  replacement as its printed loyalty (CR 306.5b, 614.1c), so loyalty is now accepted. The count was
+  already read (D1721) but the "for each" guard did not let it through; a permanent's own arrival
+  cannot change it, so it now does. The arrival pass seeds the printed number first (0 for Jeska)
+  and adds these. With no commander cast she enters with no loyalty and is put into the graveyard.
+  The Swarmlord ("two +1/+1 counters on it for each time you've cast your commander …") is read by
+  the same change.
+- **"0: Choose target creature. Until your next turn, if that creature would deal combat damage to
+  one of your opponents, it deals triple that damage to that player instead."** A new continuous
+  effect, `ContinuousEffect.multipliesDamage`, on the chosen permanent: a factor, combat damage only,
+  and only to an opponent of the effect's controller. `dealDamage` asks it beside the permanents'
+  own multipliers (CR 616.1). It lasts until its controller's next turn, and leaves with the
+  creature (a cards-scoped effect drops an id that leaves the battlefield). Overblaze ("Each time
+  target permanent would deal damage to a permanent or player this turn, it deals double that damage
+  …") is the same effect for this turn, any damage, any destination.
+
+**Tests.** 4 engine tests: both cards read; loyalty is two with the seat's tax at four, and with no
+cast she dies; the 0 triples combat damage to the opponent and not noncombat damage or damage to its
+controller, still on the opponent's turn and gone at her controller's next turn; Overblaze doubles
+the target's damage to a player and to a creature, and not another creature's. **Faults** caught:
+combat-only dropped, opponents-only dropped, the duration made this turn, the scope ignored (1 test
+each); loyalty refused, the commander-cast guard put back (3 tests each). A "her" pronoun widening
+of the enters-with reader was taken out: no test could tell it apart, because the reader already
+sees "on it".
+
+## D2223 — The narrower static damage doublers
+
+`CardScript.damageMultiplier` read three printed forms (D865, D872, D1805). A new reader takes the
+rest of the static doublers after those three have had their turn, as a subject, combat damage, a
+destination and a condition:
+
+- **The card itself** (`self`): Charging Tuskodon, "If ~ would deal combat damage to a player".
+- **The enchanted creature** (`host`, whoever controls it): The Sound of Drums.
+- **A source of a creature type** (`subtype`): Calamity Bearer's "a Giant source you control".
+- **An odd mana value** (`oddManaValue`): Obosh. A spell's mana value is read on the stack with its X.
+- **A creature with a +1/+1 counter** (`withCounter`): Uncivil Unrest.
+- **A red instant or sorcery spell** (`instantOrSorcery`, with the colour): Fire Servant.
+- **Any source, to the enchanted player** (`toEnchantedPlayer`): Curse of Bloodletting.
+- **Hellbent** (`while`, through `staticCondition`): Anthem of Rakdos's "As long as you have no
+  cards in hand, …". Lyzolda's copy of the line reads too; the card has others.
+- **Any source, to an opponent or a permanent an opponent controls**: Gisela's first line. Gisela
+  stays unread for her second line (half the damage prevented).
+
+Inquisitor's Flail is left: its two lines would both be a `damageMultiplier`, and a card has one.
+
+Compared on the 6,434 cards that print "damage", "enters with" or "from the command zone": 11
+gained across D2222 and D2223 (Anthem of Rakdos, Calamity Bearer, Charging Tuskodon, Curse of
+Bloodletting, Fire Servant, Jeska, Obosh, Overblaze, The Sound of Drums, The Swarmlord, Uncivil
+Unrest), none lost.
+
+**Tests.** 9 engine tests, one per form above and the Gisela reading. **Faults** caught: each of
+the nine source and destination checks removed (1 or 2 tests each), and "to a player" read as any
+destination (1 test). A branch for "a creature you control" with no destination was taken out: the
+only card that prints it is a Vanguard card.
+
+Coverage: 21,503 of 31,906 cards (+11 over D2221's 21,492), 46,367 of 59,887 lines (+13).
