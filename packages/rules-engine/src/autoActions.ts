@@ -1407,7 +1407,7 @@ function castSpell(state: GameState, action: AutoCastAction): Outcome {
   }
   // And a creature sacrificed for it (D1829): Dark Triumph's "sacrifice a creature".
   if (altCast && script?.altCost?.sacrificesCreature === true) {
-    const victim = altSacrificePlan(next, action.by);
+    const victim = altSacrificePlan(next, action.by, script.altCost.sacrificeOf);
     if (victim === null) throw new EngineError('RULE_NOT_APPLICABLE', 'you control no creature to sacrifice');
     next = sacrifice(next, [victim]);
   }

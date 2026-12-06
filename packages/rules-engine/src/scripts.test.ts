@@ -68603,6 +68603,78 @@ describe('"target artifact or creature becomes an artifact creature with base po
   });
 });
 
+describe('"target colorless nonland permanent" and "target multicolored permanent" (D2182)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: text, ...extra });
+  const CRATER = row('Test Crater', 'Instant', 'Destroy target colorless nonland permanent.');
+  const PURE = row('Test Pure', 'Instant', 'Destroy target multicolored permanent.');
+  const ROCK = row('Test Rock', 'Artifact', '{T}: Add {C}.', { colors: [] });
+  const RED = row('Test Red', 'Creature — Goblin', '', { power: '1', toughness: '1', colors: ['R'] });
+  const GOLD = row('Test Gold', 'Creature — Elf', '', { power: '2', toughness: '2', colors: ['R', 'G'] });
+  const WASTE = row('Test Waste', 'Land', '{T}: Add {C}.', { colors: [] });
+  const ROWS = [CRATER, PURE, ROCK, RED, GOLD, WASTE];
+  const deck = customDeck({ id: 'd2182', name: 'Colorless', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 42 }], data: ROWS as never[] });
+  const table = (spell: string) => advanceTo(arena({ decks: { 0: 'd2182', 1: 'd2182' }, deckSpecs: { d2182: deck.deck }, hands: { 0: [spell] },
+    battlefield: { 1: ['Test Rock', 'Test Red', 'Test Gold', 'Test Waste'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const aim = (s: GameState, spell: string, at: string) => ({ type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'card', id: find(s, 1, 'battlefield', at) }] } as Action);
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [CRATER, PURE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('colorless: the artifact only, not a red creature or a colorless land; multicolored: the two-colour creature only', () => {
+    const s = table('Test Crater');
+    expect([refusal(s, aim(s, 'Test Crater', 'Test Rock')), refusal(s, aim(s, 'Test Crater', 'Test Red')) === null, refusal(s, aim(s, 'Test Crater', 'Test Waste')) === null]).toEqual([null, false, false]);
+    const gone = drain(passBoth(apply(s, aim(s, 'Test Crater', 'Test Rock'))), 10);
+    expect(gone.instances[find(s, 1, 'battlefield', 'Test Rock')]!.zone).toBe('graveyard');
+    const p = table('Test Pure');
+    expect([refusal(p, aim(p, 'Test Pure', 'Test Gold')), refusal(p, aim(p, 'Test Pure', 'Test Red')) === null, refusal(p, aim(p, 'Test Pure', 'Test Rock')) === null]).toEqual([null, false, false]);
+  });
+});
+
+describe('interactions of this stretch: counters doubled and added, an indestructible target (D2183)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: text, ...extra });
+  const SEASON = row('Test Season', 'Enchantment', 'If an effect would put one or more counters on a permanent you control, it puts twice that many of those counters on that permanent instead.');
+  const SCALES = row('Test Scales', 'Enchantment', 'If one or more +1/+1 counters would be put on a creature you control, that many plus one +1/+1 counters are put on it instead.');
+  const EMPOWER = row('Test Empower', 'Sorcery', 'Empower Jace 2.');
+  const JOURNEY = row('Test Journey', 'Instant', "Exile target creature. At the beginning of the next end step, return that card to the battlefield under its owner's control with a +1/+1 counter on it.");
+  const CARBONIZE = row('Test Carbonize', 'Instant', "Test Carbonize deals 3 damage to any target. If it's a creature, it can't be regenerated this turn, and if it would die this turn, exile it instead.");
+  const WALL = row('Test Wall', 'Creature — Wall', 'Indestructible', { power: '0', toughness: '2' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [SEASON, SCALES, EMPOWER, JOURNEY, CARBONIZE, WALL, BEAR];
+  const deck = customDeck({ id: 'd2183', name: 'Interactions', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 39 }], data: ROWS as never[] });
+  const table = (hand: string[], mine: string[], theirs: string[] = []) => advanceTo(arena({ decks: { 0: 'd2183', 1: 'd2183' }, deckSpecs: { d2183: deck.deck },
+    hands: { 0: hand }, battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0 }), 'precombat-main');
+
+  it('reads every row whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Empower Jace 2 under a counter doubler: the new token gets 4', () => {
+    let s = table(['Test Empower'], ['Test Season']);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Empower') } as Action)), 10);
+    const jace = ids(s, 0, 'battlefield').find((id) => nameOf(s, id) === 'Jace')!;
+    expect(s.instances[jace]!.counters['loyalty']).toBe(4);
+  });
+
+  it("the returned card's +1/+1 counter under a +1 adder: two counters, on its owner's side", () => {
+    let s = table(['Test Journey'], ['Test Scales', 'Test Bear']);
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Journey'), targets: [{ kind: 'card', id: bear }] } as Action)), 10);
+    s = drain(passBoth(advanceTo(apply(advanceTo(s, 'declare-attackers'), { type: 'auto:attack', by: 0, attackers: [] }), 'end')), 20);
+    const back = find(s, 0, 'battlefield', 'Test Bear');
+    expect(s.instances[back]!.counters['+1/+1']).toBe(2);
+  });
+
+  it('Carbonize on an indestructible creature: 3 damage, it does not die, so nothing is exiled', () => {
+    let s = table(['Test Carbonize'], [], ['Test Wall']);
+    const wall = find(s, 1, 'battlefield', 'Test Wall');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Carbonize'), targets: [{ kind: 'card', id: wall }] } as Action)), 10);
+    expect([s.instances[wall]!.zone, s.instances[wall]!.damage]).toEqual(['battlefield', 3]);
+  });
+});
+
 describe('three counts off the turn\'s tallies: life gained, cards discarded, spells opponents cast (D1720)', () => {
   const R = (name: string, text: string) => ({ name, type_line: 'Sorcery', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' });
   const HOLLOW = R('Test Hollow', "You gain 1 life for each card you've cycled or discarded this turn.");
@@ -73345,6 +73417,39 @@ describe('"If you control a Swamp, you may sacrifice a creature rather than pay 
     const noCreature = table(['Swamp']);
     expect(offered(noCreature)).toBe(false);
     expect(refusal(noCreature, alt(noCreature))).not.toBeNull();
+  });
+});
+
+describe('"You may sacrifice a nontoken blue creature rather than pay this spell\'s mana cost" (D2184, the Flares)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{4}{U}', cmc: 5, colors: ['U'], layout: 'normal', oracle_text: text, ...extra });
+  const FLARE = row('Test Flare', 'Instant', "You may sacrifice a nontoken blue creature rather than pay this spell's mana cost.\nYou gain 3 life.");
+  const DRAKE = row('Test Drake', 'Creature — Drake', '', { mana_cost: '{1}{U}', cmc: 2, power: '2', toughness: '2' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { mana_cost: '{1}{G}', cmc: 2, colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [FLARE, DRAKE, BEAR];
+  const deck = customDeck({ id: 'd2184', name: 'Flare', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Island', count: 54 }], data: ROWS as never[] });
+  const table = (mine: readonly string[]): GameState => tapAllLands(advanceTo(arena({
+    decks: { 0: 'd2184', 1: 'd2184' }, deckSpecs: { d2184: deck.deck }, hands: { 0: ['Test Flare'] },
+    battlefield: { 0: [...mine], 1: [] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main'), 0);
+  const alt = (s: GameState): Action => ({ type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Flare'), altCast: true } as Action);
+
+  it('reads whole', () => {
+    expect(compileCard(FLARE as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the blue creature is sacrificed, not the green one', () => {
+    const s0 = table(['Test Bear', 'Test Drake']);
+    const s = drain(passBoth(apply(s0, alt(s0))), 20);
+    expect([life(s, 0), s.instances[find(s0, 0, 'battlefield', 'Test Drake')]!.zone, s.instances[find(s0, 0, 'battlefield', 'Test Bear')]!.zone]).toEqual([23, 'graveyard', 'battlefield']);
+  });
+
+  it('with only a green creature, or only a blue token, it is refused', () => {
+    const green = table(['Test Bear']);
+    expect(refusal(green, alt(green))).not.toBeNull();
+    const s0 = table(['Test Drake']);
+    const drake = find(s0, 0, 'battlefield', 'Test Drake');
+    const token = { ...s0, instances: { ...s0.instances, [drake]: { ...s0.instances[drake]!, isToken: true } } } as GameState;
+    expect(refusal(token, alt(token))).not.toBeNull();
   });
 });
 

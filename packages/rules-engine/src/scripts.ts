@@ -31081,6 +31081,10 @@ const permanentFilter = (
     readonly monocolored?: true;
     /** "Target permanent that's one or more colors" (D2054), read as "target colored permanent". */
     readonly colored?: true;
+    /** "Target **colorless** nonland permanent" (D2182): no colour at all (CR 105.2c), read live. */
+    readonly colorless?: true;
+    /** "Target **multicolored** permanent" (D2182): two or more colours (CR 105.2b), read live. */
+    readonly multicolored?: true;
     readonly faceDown?: true;
     readonly nonattacking?: true;
     readonly withCounter?: string;
@@ -31143,6 +31147,8 @@ const permanentFilter = (
   if (opts.notSubtypes !== undefined && opts.notSubtypes.some((sub) => hasSubtype(live.typeLine, sub))) return false;
   if (opts.monocolored === true && live.colors.length !== 1) return false;
   if (opts.colored === true && live.colors.length === 0) return false;
+  if (opts.colorless === true && live.colors.length !== 0) return false;
+  if (opts.multicolored === true && live.colors.length < 2) return false;
   if (opts.faceDown === true && inst.faceDown !== true) return false;
   if (opts.nonattacking === true && state.combat.attacks.some((a) => a.attacker === candidate.id)) return false;
   if (opts.withCounter !== undefined && (opts.withCounter === 'any'
@@ -32483,6 +32489,8 @@ function parsedTargetPhrase(printed: string): Omit<TargetSpec, 'description'> | 
   let enchanted: true | undefined;
   let monocolored: true | undefined;
   let colored: true | undefined;
+  let colorless: true | undefined;
+  let multicolored: true | undefined;
   let faceDown: true | undefined;
   let nonattacking: true | undefined;
   const notSubtypes: string[] = [];
@@ -32511,6 +32519,9 @@ function parsedTargetPhrase(printed: string): Omit<TargetSpec, 'description'> | 
     if (word === 'enchanted') { enchanted = true; continue; }
     if (word === 'monocolored') { monocolored = true; continue; }
     if (word === 'colored') { colored = true; continue; }
+    // D2182: "target colorless nonland permanent" (Goblin Cratermaker), "target multicolored permanent".
+    if (word === 'colorless') { colorless = true; continue; }
+    if (word === 'multicolored') { multicolored = true; continue; }
     if (word === 'face-down') { faceDown = true; continue; }
     if (word === 'nonattacking') { nonattacking = true; continue; }
     const notSub = /^non-([A-Z][a-z'-]+)$/.exec(cased);
@@ -32548,6 +32559,8 @@ function parsedTargetPhrase(printed: string): Omit<TargetSpec, 'description'> | 
     ...(enchanted === undefined ? {} : { enchanted }),
     ...(monocolored === undefined ? {} : { monocolored }),
     ...(colored === undefined ? {} : { colored }),
+    ...(colorless === undefined ? {} : { colorless }),
+    ...(multicolored === undefined ? {} : { multicolored }),
     ...(faceDown === undefined ? {} : { faceDown }),
     ...(nonattacking === undefined ? {} : { nonattacking }),
     ...(notSubtypes.length === 0 ? {} : { notSubtypes }),
@@ -53658,6 +53671,12 @@ function altCostFromLine(line: string): Partial<CardScript> | null {
     const word = landed[3]!.toLowerCase().replace(/s$/, '');
     const subtype = word === 'plain' ? 'Plains' : word.charAt(0).toUpperCase() + word.slice(1);
     return { altCost: { lands: { how, count, subtype } } };
+  }
+  // "You may sacrifice a nontoken white creature rather than pay …" (D2184, the Flares): `altCost.sacrificeOf`.
+  const flare = /^you may sacrifice an? (nontoken )?(white|blue|black|red|green) creature rather than pay this spell's mana cost$/i
+    .exec(plain(line).trim().replace(/\.\s*$/, ''));
+  if (flare !== null) {
+    return { altCost: { sacrificesCreature: true, sacrificeOf: { colour: COLOUR_WORDS[flare[2]!.toLowerCase()]!, ...(flare[1] === undefined ? {} : { nontoken: true as const }) } } };
   }
   // "If an opponent cast three or more spells this turn, …" (D1792, Mindbreak Trap): `altCost.ifOpponentCast`.
   const castLead = /^if an opponent cast (\w+) or more spells this turn, (you may pay .+)$/i.exec(plain(line).trim().replace(/\.\s*$/, ''));

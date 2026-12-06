@@ -838,11 +838,17 @@ export function landCostPlan(
  * The creature an alternative cost of "tap an untapped creature you control" taps (D1828): the
  * cheapest untapped one by mana value. `null` when there is none.
  */
-export function altSacrificePlan(state: GameState, seat: SeatIndex): string | null {
+export function altSacrificePlan(
+  state: GameState, seat: SeatIndex, of?: { readonly colour?: Color; readonly nontoken?: true },
+): string | null {
   // The creature an alternative cost of "sacrifice a creature" eats (D1829): the cheapest, tapped or not.
+  // Of a colour and not a token where printed (D2184, the Flares), read live.
   const creatures = listAt(state, zoneKey(seat, 'battlefield')).filter((id) => {
     const inst = state.instances[id];
-    return inst !== undefined && characteristicsOf(state, inst).isCreature;
+    if (inst === undefined) return false;
+    const ch = characteristicsOf(state, inst);
+    return ch.isCreature && (of?.colour === undefined || ch.colors.includes(of.colour))
+      && (of?.nontoken !== true || inst.isToken !== true);
   });
   const cost = (id: string): number => state.cardDefs[state.instances[id]!.defKey]?.cmc ?? 0;
   return [...creatures].sort((a, b) => cost(a) - cost(b))[0] ?? null;
@@ -864,12 +870,13 @@ export function altCostOpen(
     readonly ifOpponentCast?: number;
     readonly returns?: NonNullable<AbilityCost['returnToHand']>; readonly sneak?: true; readonly tapsCreature?: true;
     readonly sacrificesCreature?: true;
+    readonly sacrificeOf?: { readonly colour?: Color; readonly nontoken?: true };
   },
 ): boolean {
   // An untapped creature to tap (D1828).
   if (alt.tapsCreature === true && altTapPlan(state, seat) === null) return false;
   // A creature to sacrifice (D1829).
-  if (alt.sacrificesCreature === true && altSacrificePlan(state, seat) === null) return false;
+  if (alt.sacrificesCreature === true && altSacrificePlan(state, seat, alt.sacrificeOf) === null) return false;
   // "If an opponent cast three or more spells this turn" (D1792): any one opponent's tally.
   if (alt.ifOpponentCast !== undefined && !state.seats.some((other) => other.index !== seat
     && (state.spellsCastThisTurnBy[String(other.index)] ?? 0) >= alt.ifOpponentCast!)) return false;

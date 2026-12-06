@@ -5580,6 +5580,12 @@ export interface CardScript {
      * (D1829, Dark Triumph, Mind Swords): the cheapest creature by mana value (`altSacrificePlan`).
      */
     readonly sacrificesCreature?: true;
+    /**
+     * Which creature (D2184): "You may sacrifice a nontoken white creature rather than pay this
+     * spell's mana cost" (the Flares: Flare of Fortitude, Flare of Denial and the rest). Only one of
+     * that colour, and not a token, may be sacrificed; the planner takes the cheapest that fits.
+     */
+    readonly sacrificeOf?: { readonly colour?: Color; readonly nontoken?: true };
   };
   /**
    * "Shuffle ~ into its owner's library" as the last sentence of a spell (D687): Green Sun's
