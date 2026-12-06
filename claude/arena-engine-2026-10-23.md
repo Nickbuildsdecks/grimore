@@ -75274,3 +75274,51 @@ Compared before and after on the 271 cards that print "as a copy" or ", except":
 Voq, Torchbearer gained, none lost.
 
 Coverage: 21,388 of 31,906 cards (+2 over D2194's 21,386), 46,225 of 59,887 lines (+2).
+
+## D2196 — "<a targeted sentence>. If it / that creature was <a quality>, …"
+
+D2172's two-sentence reader ("Destroy target creature. If its mana value was 3 or less, …") asks the
+target, before the first sentence moves it, whether a condition held. It took two conditions. It
+now takes the target's qualities as it was (`wasQuality`), after "If it / that creature / that
+permanent / that card", with "wasn't" / "didn't have" as the negations:
+- "was a <creature type>" (Death's Caress's Human, Zephyr Sentinel's Soldier), and "a <type>
+  <creature|planeswalker>";
+- "was <colour>" or "<colour> or <colour>" (Filigree Fracture, Gloomwidow's Feast);
+- "was an artifact / a creature card / …", a card type, live on the battlefield, else as printed;
+- "was tapped", "was attacking", "was a token";
+- "had mana value N or less / greater" (Consuming Ashes), "had power N or less / greater";
+- "had a +1/+1 counter on it" (Rite of the Serpent).
+
+And two consequences that read the target as it was:
+- About its controller: "its controller draws a card" (Prophesied End), "her controller loses 3
+  life", "that player loses 1 life". Read as "target player …" and handed the controller the target
+  had as the first sentence began. A consequence that asks its player something (Gloomlance's
+  "its controller discards a card") is still refused; a test pins it.
+- "You gain life equal to its toughness / power" (Death's Caress), from the creature before it left.
+
+**Tests.** 8 engine tests:
+- All six test cards read whole.
+- A Human gains its toughness in life (3); an Elf, none.
+- Green: its controller loses 2 life; blue: no one does. The discard form stays refused.
+- A +1/+1 counter on it: a Snake; none: no Snake.
+- Not attacking: its controller draws.
+- Mana value 3 or less: a card drawn; 5: none.
+- An artifact bounced: a card drawn; a creature: none.
+- Tapped, a token, power 1 or less, attacking: each yes and no.
+
+**Faults injected by hand,** each caught and restored:
+- The quality reader not asked (6 tests).
+- "Wasn't" read as "was" (1 test).
+- The controller taken to be the caster (2 tests).
+- The toughness read as 0 (1 test).
+- Each quality made always true, or attacking never true: mana value, card type, counter, colour,
+  tapped, token, power, attacking, subtype (1 test each).
+
+Not tested: the "or greater" directions, and "a <type> planeswalker" (Gideon's Defeat).
+
+Compared before and after on the 271 cards that print "If it / that … was / had / wasn't": Brackish
+Blunder, Carrion Locust, Consuming Ashes, Death's Caress, Desculpting Blast, Ethereal Absolution,
+Filigree Fracture, Gloomwidow's Feast, Prophesied End, Rescue, Pepper Potts, Rite of the Serpent,
+Sunpearl Kirin and Zephyr Sentinel gained, none lost.
+
+Coverage: 21,401 of 31,906 cards (+13 over D2195's 21,388), 46,238 of 59,887 lines (+13).
