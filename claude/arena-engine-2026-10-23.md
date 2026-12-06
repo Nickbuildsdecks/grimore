@@ -75543,3 +75543,53 @@ is on top of its owner's library only, and neither library's count changes.
 **Faults injected by hand,** caught and restored: the chooser's library used (1 test).
 
 Coverage: 21,425 of 31,906 cards (+11 over D2200's 21,414), 46,264 of 59,887 lines (+12).
+
+## D2204 — "Whenever you attack a player": once for each player attacked
+
+CR 508.1, and the rulings on Soaring Lightbringer and its kin: "Whenever you attack a player"
+triggers once for each player attacked, and "that player" is that one. The engine raised one
+`attack-declared` event for the whole declaration, so in a pod an attack on two players fired these
+triggers once, and nothing could say which player "that player" was.
+
+Now the declaration also raises one `attack-declared` event for each player it attacked. These
+events are flagged `perPlayer`, carry that player (`defender`), and list only the attackers aimed at
+that player. The matcher keeps the two kinds apart: a watcher with `perPlayer` sees only these, and
+every other watcher sees only the declaration's own event. The player travels to the stack as
+`attacked`. So "that player" reads, as the player hit does, and so does D2201's "target … that player
+controls".
+
+The rows that are once for each player:
+- "Whenever you attack a player" (D1118);
+- "Whenever one or more <creature type> you control attack a player / an opponent" ("an opponent" is
+  new);
+- D1743's "one or more <kind> you control attack a player / an opponent" and "you attack a player
+  with one or more …".
+
+"Whenever you attack" and "one or more creatures you control attack" stay once for the declaration.
+Rigo's "a player or planeswalker" is unchanged.
+
+In a duel there is one player to attack, so nothing changes there. Lines newly read: the attack
+lines of Seifer, Balamb Rival; Karazikar, the Eye Tyrant; and Firkraag, Cunning Instigator. Each of
+those cards still has another unread line, so no card changes count. Compared on the 3,857 cards that
+print "attack": none gained, none lost.
+
+**Tests.** 5 engine tests, in a three-player pod:
+- The per-player rows read with `perPlayer`, the declaration row without it, and D1743's row with it.
+- Two players attacked: "you attack a player, you gain 1 life" fires twice, and "whenever you attack,
+  you gain 10 life" once (+12).
+- "That player loses 1 life": each player attacked loses 1.
+- Seifer's line and a Warrior line: each trigger accepts only the creature of the player it is about.
+
+**Faults injected by hand,** each caught and restored:
+- No per-player events (3 tests).
+- The two kinds not kept apart (1 test).
+- The player not carried to the stack (2 tests).
+- The "you attack a player" row once per declaration (4 tests).
+- "That player" not read for the per-player event (2 tests).
+- The creature-type row once (2 tests).
+- D1743's row once (1 test).
+
+**A pin retargeted.** compile.test.ts's D1118 test held the exact event for "Whenever you attack a
+player". It now carries `perPlayer: true`.
+
+Coverage: 21,425 of 31,906 cards (+0 over D2203's 21,425), 46,266 of 59,887 lines (+2).
