@@ -75932,3 +75932,21 @@ Boss gained, none lost. Vihaan's outlaw line reads; its Treasure line holds the 
 Boss itself do not. **Faults** caught: "-ies" not undone (2 tests); "other" dropped (1 test).
 
 Coverage: 21,488 of 31,906 cards (+7 over D2216's 21,481), 46,349 of 59,887 lines (+11).
+
+## D2219 — An exclaimed flavor word: "Exterminate! —"
+
+Examples: Dalek Drone's "Exterminate! — When ~ enters, destroy target creature an opponent
+controls", Company Commander's "Bring it Down! —", Magitek Scythe's "A Test of Your Reflexes! —",
+Spider-Man's "No One Dies! —".
+
+D1737's flavor-word label (no rules meaning, CR 207.2d) now takes a closing "!" and up to seven
+words. Still no commas, so a Saga's "I, II —" chapter label is not mistaken for one.
+
+Compared on the 2,554 cards that print " — ": Company Commander, Dalek Drone, Magitek Scythe and
+Spider-Man, To the Rescue gained, none lost.
+
+**Tests.** 2 engine tests: an exclaimed label and a seven-word one read, and a Saga's chapters read
+as before; the Drone destroys the creature and its controller loses 3 life. **Faults** caught: no
+"!" (2 tests); six words at most (1 test).
+
+Coverage: 21,491 of 31,906 cards (+3 over D2218's 21,488), 46,353 of 59,887 lines (+4).
