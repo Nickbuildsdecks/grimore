@@ -92113,3 +92113,37 @@ Extinguish the Light, Fading Hope, Helldozer, Molten Rain, Perilous Voyage, Raze
 Seedship Impact and Tainted Treats gained, none lost.
 
 Coverage: 21,301 of 31,906 cards (+18 over D2169's 21,283), 46,071 of 59,887 lines (+20).
+
+## D2173 — what a damage sentence dealt, and Carbonize's rider
+
+**"You gain life equal to the damage dealt this way"** after any damage sentence (Corrupt, Rite of
+Consumption, Enter the God-Eternals), and **"A creature dealt damage this way can't be regenerated
+this turn"** (Incinerate, Jaya Ballard's mode). `clausesOf` joins the two sentences, as D831 joined
+Creeping Bloodsucker's; the first part is read as printed. What it dealt is measured off the board
+around it (`dealtThisWay`): life lost and poison given to each player, and damage marked, loyalty lost
+and -1/-1 counters put on each permanent (CR 120.3). So prevented damage counts for nothing and
+redirected damage counts where it landed; 3 damage to a 2/2 is 3 dealt. The creatures that took any
+get D1593's mark. Creeping Bloodsucker's "to each opponent" keeps D831's reader.
+
+**Carbonize and Disintegrate:** "If it's a creature, it can't be regenerated this turn, and if it
+would die this turn, exile it instead." After the damage, a creature target on the battlefield gets
+both D1593's and D539's marks for the turn; a player or a planeswalker gets neither.
+
+**Tests.** 4 engine tests:
+- Both read whole.
+- With three Swamps: 3 to the opponent and 3 gained; 3 to a 2/2 Troll is 3 gained; 3 to a Wall that
+  prevents all damage to it gains nothing.
+- The Troll's regeneration shield saves it from a plain 3 damage, and not from Incinerate's.
+- Carbonize at a player deals 3 and nothing else; at the shielded Troll, the shield fails and it is
+  exiled.
+
+**Faults injected by hand,** caught and restored: the printed amount gained instead of the measured
+one (1 test), permanents not counted (1 test), the mark not given (1 test), no creature found (1
+test), Carbonize without the regeneration mark (1 test), Carbonize without the exile (1 test).
+
+Compared before and after on the 314 cards that print "damage this way", "dealt this way", "damage
+dealt" or "If it's a creature": Carbonize, Corrupt, Disintegrate, Enter the God-Eternals, Incinerate,
+Jaya Ballard, Task Mage and Rite of Consumption gained, none lost. Brightflame still waits on its
+radiance sentence.
+
+Coverage: 21,308 of 31,906 cards (+7 over D2172's 21,301), 46,078 of 59,887 lines (+7).
