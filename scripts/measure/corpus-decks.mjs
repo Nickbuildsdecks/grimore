@@ -547,8 +547,12 @@ for (let i = 0; i < GAMES; i++) {
   }
   tally.set(result.verdict, (tally.get(result.verdict) ?? 0) + 1);
   if (result.verdict !== 'finished' && result.verdict !== 'threw') problems.push(result);
-  totalMoves += result.moves ?? 0;
-  totalTurns += result.turn ?? 0;
+  // Only the games that finished (D2203): an unfinished one ran to the move cap, and counted here it
+  // made the average one game's thousands of turns over a hundred (sweep 221101, 50.4 for 21).
+  if (result.verdict === 'finished') {
+    totalMoves += result.moves ?? 0;
+    totalTurns += result.turn ?? 0;
+  }
   for (const deck of result.decks ?? []) {
     if (deck === undefined) continue;
     decksBuilt += 1;
@@ -582,8 +586,8 @@ for (const [verdict, n] of [...tally.entries()].sort((a, b) => b[1] - a[1])) {
 }
 const finished = tally.get('finished') ?? 0;
 if (finished > 0) {
-  console.log(`\nOf the games that finished: ${(totalTurns / GAMES).toFixed(1)} turns and `
-    + `${Math.round(totalMoves / GAMES)} moves on average`);
+  console.log(`\nOf the games that finished: ${(totalTurns / finished).toFixed(1)} turns and `
+    + `${Math.round(totalMoves / finished)} moves on average`);
 }
 if (decksBuilt > 0) {
   const per = (n) => (n / decksBuilt).toFixed(1);

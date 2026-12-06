@@ -7654,7 +7654,28 @@ export function abilityTargetSpecs(
   // A bound on X read with the ability's X (D1577): an activated ability's announced one, and a
   // trigger's the X its permanent was cast with (D985, CR 107.3m).
   const x = object.x ?? (object.kind === 'triggered' ? state.instances[object.source]?.castX ?? 0 : 0);
-  return boundToX(printedAbilityTargetSpecs(state, object, resolve), x);
+  return forTheEventPlayer(object, boundToX(printedAbilityTargetSpecs(state, object, resolve), x));
+}
+
+/**
+ * D2201: each spec marked `ofEventPlayer` narrowed to permanents the event's player controls, read
+ * off the stack object it is chosen for. Called where the specs are asked for a stack object: as the
+ * targets are chosen (`abilityTargetSpecs`) and as the trigger resolves (`targetSpecsFor`). With no
+ * such player on the object, nothing is a legal target.
+ */
+export function forTheEventPlayer(object: StackObject, specs: readonly TargetSpec[]): readonly TargetSpec[] {
+  if (!specs.some((spec) => spec.ofEventPlayer !== undefined)) return specs;
+  return specs.map((spec) => {
+    if (spec.ofEventPlayer === undefined) return spec;
+    const seat = spec.ofEventPlayer === 'hit' ? object.attacked?.defender : object.actor ?? object.controller;
+    const own = spec.filter;
+    return {
+      ...spec,
+      filter: (state: GameState, candidate: Target, controller: SeatIndex, source?: string) => seat !== undefined
+        && candidate.kind === 'card' && state.instances[candidate.id]?.zoneSeat === seat
+        && (own === undefined || own(state, candidate, controller, source)),
+    };
+  });
 }
 
 function printedAbilityTargetSpecs(
@@ -30200,6 +30221,9 @@ function triggerRestriction(text: string): { readonly rest: string; readonly onc
  * that reads today changes; never "when you do", "when you control / have" (state triggers), "when
  * you next …" (a delayed trigger) or "when you cast this spell".
  */
+/** D2201: the "target … that player controls" fallback in `triggerFromLine`, while it is reading. */
+let readingEventPlayer = 0;
+
 function triggerFromLine(line: string, name: string): Partial<CardScript> | null {
   const read = triggerFromLineAsPrinted(line, name);
   if (read !== null) return read;
@@ -30233,6 +30257,29 @@ function triggerFromLine(line: string, name: string): Partial<CardScript> | null
         }),
       };
     }
+  }
+  /*
+    "Target … that player controls" after an event that names a player (D2201): Alela's "Whenever one
+    or more Faeries you control deal combat damage to a player, goad target creature that player
+    controls", Soltari Visionary's "deals damage to a player", Black Bolt's "becomes the target of a
+    spell or ability an opponent controls, destroy target nonland permanent that player controls".
+    The player hit or attacked where every event carries one (`attacked`), else the player who acted;
+    the target narrowed to that player's permanents by `forTheEventPlayer`. Tried after every other
+    reading, so D1388's attacker's own hit and D1710's step keep theirs.
+  */
+  // Not re-entered: a reading inside can rewrite a later sentence back into "that player controls" (Somnophore).
+  if (readingEventPlayer === 0 && /\btarget [^,.]*\bthat player controls\b/i.test(bare)) {
+    readingEventPlayer += 1;
+    try {
+    const HIT = new Set(['deals-damage', 'combat-damage', 'combat-damage-dealt', 'attacks', 'attacks-unblocked', 'blocked-creature', 'becomes-blocked']);
+    const ACT = new Set(['targeted', 'player-targeted', 'spell-cast', 'ability-activated']);
+    for (const [words, kinds] of [['the hit player controls', HIT], ['the acting player controls', ACT]] as const) {
+      const again = triggerFromLineAsPrinted(line.replace(/\bthat player controls\b/gi, words), name);
+      const triggers = again?.triggers ?? [];
+      if (again !== null && triggers.length > 0 && triggers.every((t) => kinds.has(t.on.kind))
+        && triggers.some((t) => (t.targets ?? []).some((spec) => spec.ofEventPlayer !== undefined))) return again;
+    }
+    } finally { readingEventPlayer -= 1; }
   }
   if (!/^When you (?!do\b|control\b|have\b|next\b|cast this\b)/.test(bare)) return null;
   return triggerFromLineAsPrinted(bare.replace(/^When you /, 'Whenever you '), name);
@@ -30528,7 +30575,8 @@ function triggerFromLineAsPrinted(line: string, name: string): Partial<CardScrip
     creature that player controls", "tap target creature that player controls". The player whose
     step it is is the active player, so the phrase is read as "the active player controls".
   */
-  const stepTarget = /^(At the beginning of (?:each player's|each opponent's) (?:upkeep|draw step|end step), )(.*\btarget [^,.]*\bthat player controls\b.*)$/i
+  // And "At the beginning of combat on each opponent's turn" (D2201, Sentinel of the Eternal Watch).
+  const stepTarget = /^(At the beginning of (?:(?:each player's|each opponent's) (?:upkeep|draw step|end step)|combat on (?:each player's|each opponent's) turn), )(.*\btarget [^,.]*\bthat player controls\b.*)$/i
     .exec(withoutAbilityWord(plain(line).trim()));
   if (stepTarget !== null) {
     return triggerFromLine(`${stepTarget[1]!}${stepTarget[2]!.replace(/\bthat player controls\b/gi, 'the active player controls')}`, name);
@@ -32390,6 +32438,14 @@ function parsedTargetPhrase(printed: string): Omit<TargetSpec, 'description'> | 
     handed the source, and the source is the attacker (D913's provoke reads it the same way). Read
     as the phrase without the suffix, narrowed to permanents the defending player controls.
   */
+  // And "… the hit player controls" / "… the acting player controls" (D2201): the trigger's own
+  // rewrite of "that player controls", narrowed by `forTheEventPlayer` once the stack object exists.
+  const eventPlayer = /\s+the (hit|acting) player controls$/i.exec(printed.trim());
+  if (eventPlayer !== null) {
+    const inner = parsedTargetPhrase(printed.trim().slice(0, eventPlayer.index));
+    if (inner === null || !pointsAtAPermanent({ ...inner, description: '' })) return null;
+    return { ...inner, ofEventPlayer: eventPlayer[1]!.toLowerCase() === 'hit' ? 'hit' : 'actor' };
+  }
   // And "… the active player controls" (D1710): the player whose step a step trigger is on.
   const active = /\s+the active player controls$/i.exec(printed.trim());
   if (active !== null) {
@@ -47160,7 +47216,12 @@ function composeEffectsAsPrinted(
     // D1182: "Tap target X. It doesn't untap … for as long as ~ remains tapped." is one effect.
     .reduce<string[]>((joined, clause) => {
       const last = joined[joined.length - 1];
-      const held = /^\s*(?:it|that (?:creature|permanent|land|artifact)) (doesn't untap during its controller's untap step for as long as .+)$/i.exec(clause);
+      /*
+        Only the two terms the lasting reader takes whole (D2202): "~ remains tapped" and "you control
+        ~". With any other ("as long as ~ remains on the battlefield", Somnophore) the joined clause
+        read nowhere, `conjoinedEffect` split it at its "and", and this joined it again, without end.
+      */
+      const held = new RegExp(`^\\s*(?:it|that (?:creature|permanent|land|artifact)) (doesn't untap during its controller's untap step for as long as (?:${selfRef(name)} remains tapped|you control ${selfRef(name)}))\\.?$`, 'i').exec(clause);
       const tapped = last === undefined ? null : /^\s*tap (target [^.]+?)\.?\s*$/i.exec(last);
       const spec = tapped === null ? null : targetSpecFrom(tapped[1]!, false);
       // Joined only when the joined clause will read, so a reader that splits it again cannot loop.

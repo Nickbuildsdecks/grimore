@@ -38,7 +38,7 @@ import {
   advanceTo, apply, arena, choices, countOf, damageOn, decide, drain, find, ids, life, nameOf,
   namesIn, nextTurn, passBoth, refusal, stackNames, tapAllLands,
 } from './testkit.js';
-import { CARD_SCRIPTS, PEST_TOKEN, ROLE_TOKENS, TREASURE_TOKEN, soleTargetSpecOf } from './scripts.js';
+import { CARD_SCRIPTS, PEST_TOKEN, ROLE_TOKENS, TREASURE_TOKEN, forTheEventPlayer, soleTargetSpecOf } from './scripts.js';
 import { createAttachedToken } from './effects.js';
 import { maxHandSize } from './automation.js';
 import { producedBy, type AbilityDef } from './scriptTypes.js';
@@ -69402,6 +69402,139 @@ describe('what the picked card was, after a reveal and an exile: Soul Search, Ch
     const plain = cast('Test Traps', ['Test Bolt', 'Test Ogre', 'Test Flasher'], 'Test Ogre');
     expect([plain.seats[0]!.life, plain.seats[1]!.life]).toEqual([19, 20]);
     expect(namesIn(plain, 1, 'exile')).toContain('Test Ogre');
+  });
+});
+
+describe('"target … that player controls" after an event that names a player (D2201)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: text, ...extra });
+  const ALELA = row('Test Alela', 'Creature — Faerie', 'Whenever one or more Faeries you control deal combat damage to a player, destroy target creature that player controls.', { power: '1', toughness: '1' });
+  const KING = row('Test King', 'Creature — Human', 'Whenever Test King becomes the target of a spell or ability an opponent controls, destroy target nonland permanent that player controls.', { power: '1', toughness: '5' });
+  const SENTINEL = row('Test Sentinel', 'Creature — Wall', 'At the beginning of combat on each opponent\'s turn, tap target creature that player controls.', { power: '0', toughness: '4' });
+  const SHOCK = row('Test Shock', 'Instant', 'Test Shock deals 2 damage to any target.');
+  const ROWS = [ALELA, KING, SENTINEL, SHOCK];
+  const deck = customDeck({ id: 'd2201', name: 'That player', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Grizzly Bears', count: 4 }, { name: 'Swamp', count: 48 }], data: ROWS as never[] });
+  const table = (mine: string[], theirs: string[], first: 0 | 1, hand1: string[] = []): GameState => {
+    const s = arena({ decks: { 0: 'd2201', 1: 'd2201' }, deckSpecs: { d2201: deck.deck }, hands: { 1: hand1 }, battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: first });
+    return { ...s, instances: Object.fromEntries(Object.entries(s.instances).map(([id, inst]) => [id, { ...inst, enteredTurn: 0 }])) };
+  };
+  const untilAsked = (s: GameState): GameState => {
+    for (let i = 0; i < 20 && s.pendingChoice === null; i++) s = passBoth(s);
+    return s;
+  };
+
+  it('reads them, each spec marked with whose permanent it must be', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [ALELA, KING, SENTINEL]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const alela = compileCard(ALELA as never);
+    expect(alela.ok && alela.script?.triggers?.[0]?.targets?.[0]?.ofEventPlayer).toBe('hit');
+    const king = compileCard(KING as never);
+    expect(king.ok && king.script?.triggers?.[0]?.targets?.[0]?.ofEventPlayer).toBe('actor');
+  });
+
+  it('Alela: only a creature of the player it hit, and that one is destroyed', () => {
+    let s = advanceTo(table(['Test Alela', 'Grizzly Bears'], ['Grizzly Bears'], 0), 'declare-attackers');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: find(s, 0, 'battlefield', 'Test Alela'), defender: 1 }] });
+    s = advanceTo(s, 'declare-blockers');
+    s = apply(s, { type: 'auto:block', by: 1, blocks: [] } as Action);
+    s = untilAsked(s);
+    expect(s.pendingChoice?.seat).toBe(0);
+    const mine = find(s, 0, 'battlefield', 'Grizzly Bears');
+    const theirs = find(s, 1, 'battlefield', 'Grizzly Bears');
+    expect(() => apply(s, { type: 'auto:choose', by: 0, targets: [{ kind: 'card', id: mine }] } as Action)).toThrow();
+    s = drain(passBoth(apply(s, { type: 'auto:choose', by: 0, targets: [{ kind: 'card', id: theirs }] } as Action)), 30);
+    expect(s.instances[theirs]!.zone).toBe('graveyard');
+    expect(s.instances[mine]!.zone).toBe('battlefield');
+  });
+
+  it('Alela: a target that changes control before the trigger resolves is no longer legal (CR 608.2b)', () => {
+    let s = advanceTo(table(['Test Alela'], ['Grizzly Bears'], 0), 'declare-attackers');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: find(s, 0, 'battlefield', 'Test Alela'), defender: 1 }] });
+    s = advanceTo(s, 'declare-blockers');
+    s = apply(s, { type: 'auto:block', by: 1, blocks: [] } as Action);
+    s = untilAsked(s);
+    const theirs = find(s, 1, 'battlefield', 'Grizzly Bears');
+    s = apply(s, { type: 'auto:choose', by: 0, targets: [{ kind: 'card', id: theirs }] } as Action);
+    expect(s.stackOrder.map((id) => s.stackObjects[id]!.targets)).toEqual([[{ kind: 'card', id: theirs }]]);
+    // Now it is seat 0's: the trigger's one target is illegal and it does nothing.
+    s = { ...s, instances: { ...s.instances, [theirs]: { ...s.instances[theirs]!, zoneSeat: 0 } } };
+    s = drain(passBoth(s), 30);
+    expect(s.instances[theirs]!.zone).toBe('battlefield');
+  });
+
+  it('the King: only a permanent of the player who aimed at it', () => {
+    let s = advanceTo(table(['Test King', 'Grizzly Bears'], ['Grizzly Bears'], 1, ['Test Shock']), 'precombat-main');
+    const king = find(s, 0, 'battlefield', 'Test King');
+    s = apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Shock'), targets: [{ kind: 'card', id: king }] } as Action);
+    s = untilAsked(s);
+    expect(s.pendingChoice?.seat).toBe(0);
+    const mine = find(s, 0, 'battlefield', 'Grizzly Bears');
+    const theirs = find(s, 1, 'battlefield', 'Grizzly Bears');
+    expect(() => apply(s, { type: 'auto:choose', by: 0, targets: [{ kind: 'card', id: mine }] } as Action)).toThrow();
+    s = drain(passBoth(apply(s, { type: 'auto:choose', by: 0, targets: [{ kind: 'card', id: theirs }] } as Action)), 30);
+    expect(s.instances[theirs]!.zone).toBe('graveyard');
+    expect(s.instances[king]!.zone).toBe('battlefield');
+  });
+
+  it("the Sentinel: at combat on the opponent's turn, the active player's creature is the only one it can tap", () => {
+    let s = advanceTo(table(['Test Sentinel', 'Grizzly Bears'], ['Grizzly Bears'], 1), 'begin-combat');
+    expect(s.activeSeat).toBe(1);
+    const mine = find(s, 0, 'battlefield', 'Grizzly Bears');
+    const theirs = find(s, 1, 'battlefield', 'Grizzly Bears');
+    // One legal target, so it is chosen as the trigger goes on the stack.
+    expect(s.stackOrder.map((id) => s.stackObjects[id]!.targets)).toEqual([[{ kind: 'card', id: theirs }]]);
+    s = drain(passBoth(s), 30);
+    expect(s.instances[theirs]!.tapped).toBe(true);
+    expect(s.instances[mine]!.tapped).toBe(false);
+  });
+
+  it('with several opponents, only the one hit or the one who acted', () => {
+    const spec = { kind: 'creature', description: 'target creature that player controls' } as const;
+    const state = { instances: { a: { zoneSeat: 1 }, b: { zoneSeat: 2 }, c: { zoneSeat: 0 } } } as never;
+    const ok = (object: Record<string, unknown>, ofEventPlayer: 'hit' | 'actor', id: string) =>
+      forTheEventPlayer({ controller: 0, ...object } as never, [{ ...spec, ofEventPlayer }])[0]!.filter!(state, { kind: 'card', id }, 0, 'x');
+    expect([ok({ attacked: { defender: 2 } }, 'hit', 'a'), ok({ attacked: { defender: 2 } }, 'hit', 'b')]).toEqual([false, true]);
+    expect(ok({}, 'hit', 'b')).toBe(false);
+    expect([ok({ actor: 1 }, 'actor', 'a'), ok({ actor: 1 }, 'actor', 'b')]).toEqual([true, false]);
+    // No actor on the object is the trigger's own controller.
+    expect(ok({}, 'actor', 'c')).toBe(true);
+  });
+});
+
+describe('"Tap target X. It doesn\'t untap … for as long as …" joined only where it reads (D2202)', () => {
+  const row = (name: string, type: string, text: string) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: text, power: '1', toughness: '1' });
+  it('a term the lasting reader does not take no longer loops: the line compiles, unread', () => {
+    const hit = row('Test Somno', 'Creature — Illusion', 'Whenever Test Somno deals combat damage to a player, tap target creature that player controls. That creature doesn\'t untap during its controller\'s untap step for as long as Test Somno remains on the battlefield.');
+    const step = row('Test Watch', 'Creature — Spirit', 'At the beginning of each opponent\'s upkeep, tap target creature that player controls. That creature doesn\'t untap during its controller\'s untap step for as long as Test Watch remains on the battlefield.');
+    for (const r of [hit, step]) {
+      const read = compileCard(r as never);
+      expect(read, r.name).toMatchObject({ ok: true, unread: [{ line: r.oracle_text }] });
+    }
+  });
+  it('"remains tapped" and "you control ~" still join and read (D1182)', () => {
+    const leech = row('Test Leech', 'Creature — Leech', '{T}: Tap target land. It doesn\'t untap during its controller\'s untap step for as long as Test Leech remains tapped.');
+    const held = row('Test Holder', 'Artifact', '{T}: Tap target creature. It doesn\'t untap during its controller\'s untap step for as long as you control Test Holder.');
+    for (const r of [leech, held]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+});
+
+describe('a card looked at on top of another player\'s library stays theirs (D2203)', () => {
+  const MYSTIC = { name: 'Test Mystic', type_line: 'Creature — Merfolk Wizard', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '1', toughness: '1',
+    oracle_text: '{0}: Look at the top card of target player\'s library.' };
+  const deck = customDeck({ id: 'd2203', name: 'Mystic', entries: [{ name: 'Test Mystic', count: 4 }, { name: 'Grizzly Bears', count: 8 }, { name: 'Island', count: 48 }], data: [MYSTIC] as never[] });
+  it('kept on top when picked: in its owner\'s library only, and not drawn by the one who looked', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd2203', 1: 'd2203' }, deckSpecs: { d2203: deck.deck }, battlefield: { 0: ['Test Mystic'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const top = ids(s, 1, 'library')[0]!;
+    const mine = ids(s, 0, 'library').length;
+    const theirs = ids(s, 1, 'library').length;
+    s = passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Mystic'), abilityIndex: 0, targets: [{ kind: 'player', seat: 1 }] } as Action));
+    for (let i = 0; i < 6 && s.pendingDecision === null; i++) s = passBoth(s);
+    expect(s.pendingDecision?.candidates).toEqual([top]);
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [top] } as Action), 20);
+    expect(ids(s, 1, 'library')[0]).toBe(top);
+    expect(ids(s, 1, 'library').length).toBe(theirs);
+    expect(ids(s, 0, 'library')).not.toContain(top);
+    expect(ids(s, 0, 'library').length).toBe(mine);
   });
 });
 

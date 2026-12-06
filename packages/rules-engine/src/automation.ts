@@ -63,7 +63,7 @@ import { reducedCostText,
   phyrexianPayment, snowAsColours,
 } from './mana.js';
 import { actionSeed, mulberry32, replaceSeat, seatLabel, seatName, shuffled } from './internal.js';
-import { DISGUISE_GRANT, DISGUISED_FACE_DOWN, NEW_TARGETS_FOR_THE_ANSWERED_COPY, RIOT, scriptFor, soleTargetSpecOf } from './scripts.js';
+import { DISGUISE_GRANT, DISGUISED_FACE_DOWN, NEW_TARGETS_FOR_THE_ANSWERED_COPY, RIOT, forTheEventPlayer, scriptFor, soleTargetSpecOf } from './scripts.js';
 import { scriptForCard } from './derive.js';
 import type {
   AbilityCost, AbilityDef, BoardSubjectFilter, CardScript, CardsDecisionSpec, ConditionFn, CountersDecisionSpec,
@@ -7691,8 +7691,16 @@ function askOrFinish(
  */
 function applyLibraryTop(
   state: GameState, spec: CardsDecisionSpec | undefined, seat: SeatIndex, picked: readonly string[],
+  /**
+   * Whose library the cards are in (D2203): the chooser's, except for "look at the top card of
+   * target player's library" (Rootwater Mystic, Mishra's Bauble), whose card is the target's. A card
+   * put back on top of the chooser's library from another player's was listed in both libraries,
+   * and the chooser then drew it out of wherever it had gone since: Totally Lost, cast every turn
+   * from its owner's graveyard (sweep seed 221163).
+   */
+  librarySeat: SeatIndex = seat,
 ): GameState {
-  const key = zoneKey(seat, 'library');
+  const key = zoneKey(librarySeat, 'library');
   // Read before anything moves: the cards looked at are the top of the library *as it was asked*.
   const looked = listAt(state, key).slice(0, Math.max(0, spec === undefined ? 1 : lookOf(state, spec, seat)));
   let next = state;
@@ -7788,9 +7796,12 @@ export function answerDecision(
     const asked = object === undefined
       ? undefined
       : decisionSpecsFor(next, object, pending.resume.answers)[pending.resume.plan[pending.resume.at]?.specIndex ?? -1];
+    // The library the candidates were taken from (D2203), which is not the chooser's for a look at
+    // target player's library. Every candidate is from the one library.
+    const first = pending.candidates.map((id) => next.instances[id]).find((inst) => inst !== undefined && inst.zone === 'library');
     next = applyLibraryTop(
       next, asked !== undefined && !isCountersDecision(asked) && asked.from === 'library-top' ? asked : undefined,
-      pending.seat, picked,
+      pending.seat, picked, first?.zoneSeat ?? pending.seat,
     );
     // "Whenever you scry / surveil" (D991): the keyword happened, whatever was picked.
     const keyword = asked !== undefined && !isCountersDecision(asked) && 'keyword' in asked ? asked.keyword : undefined;
@@ -7929,7 +7940,8 @@ function popStack(state: GameState, id: string): GameState {
 export function targetSpecsFor(
   state: GameState, script: CardScript | undefined, object: StackObject,
 ): readonly TargetSpec[] {
-  const own = ownTargetSpecs(state, script, object);
+  // And "target … that player controls" (D2201), narrowed to the event's player on this object.
+  const own = forTheEventPlayer(object, ownTargetSpecs(state, script, object));
   // And what was spliced onto it (D1483), after its own; and a bound on X read with the X it was
   // cast with (D1577).
   return boundToX(object.spliced === undefined ? own

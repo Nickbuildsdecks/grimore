@@ -24,6 +24,14 @@ import type { ActivationTiming, AttackedTarget, DecisionAnswer, DecisionZone, St
 /** What a spell or ability needs pointed at it before it can be put on the stack. */
 export interface TargetSpec {
   /**
+   * "Target … that player controls" in a trigger whose event names a player (D2201): the permanent
+   * must be controlled by the player the event was about. `hit` is the player a damage event hit or
+   * an attack was aimed at (`StackObject.attacked`); `actor` is the player who acted (`StackObject.actor`,
+   * absent meaning the trigger's controller). Read off the stack object the target is chosen for, by
+   * `forTheEventPlayer`, both as the target is chosen and as the trigger resolves.
+   */
+  readonly ofEventPlayer?: 'hit' | 'actor';
+  /**
    * Which of the chosen modes this spec belongs to, by position among them (D1473), set by
    * \`modeTargetSpecs\`. Each mode's "target" is its own instance of the word (CR 601.2c), so two
    * modes may choose the same object; within one mode they may not.
