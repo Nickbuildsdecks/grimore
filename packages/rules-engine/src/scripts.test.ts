@@ -120528,6 +120528,53 @@ describe('the narrower damage doublers (D2223)', () => {
   });
 });
 
+describe('Comeuppance: damage from other players\' sources prevented and sent back (D2224)', () => {
+  const P = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const COMEUPPANCE = P('Test Comeuppance', 'Instant', "Prevent all damage that would be dealt to you and planeswalkers you control this turn by sources you don't control. If damage from a creature source is prevented this way, Test Comeuppance deals that much damage to that creature. If damage from a noncreature source is prevented this way, Test Comeuppance deals that much damage to the source's controller.");
+  const OGRE = P('Test Ogre', 'Creature — Ogre', '', { power: '3', toughness: '4' });
+  const ROD = P('Test Rod', 'Artifact', '');
+  const WALKER = P('Test Walker', 'Legendary Planeswalker — Testa', '+1: You gain 1 life.', { loyalty: '5' });
+  const ROWS = [COMEUPPANCE, OGRE, ROD, WALKER];
+  const deck = customDeck({ id: 'd2224', name: 'Comeuppance', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 48 }], data: ROWS as never[] });
+  const table = (): GameState => {
+    const s = advanceTo(arena({ decks: { 0: 'd2224', 1: 'd2224' }, deckSpecs: { d2224: deck.deck }, hands: { 0: ['Test Comeuppance'] }, battlefield: { 0: ['Test Walker', 'Test Ogre'], 1: ['Test Ogre', 'Test Rod'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    return drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Comeuppance') } as Action)), 20);
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(COMEUPPANCE as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it("an opponent's creature: the damage to you is prevented and dealt to that creature", () => {
+    const s = table();
+    const ogre = find(s, 1, 'battlefield', 'Test Ogre');
+    const after = dealDamage(s, { kind: 'player', seat: 0 }, 3, { controller: 1, source: ogre, combatFrom: ogre });
+    expect(life(after, 0)).toBe(life(s, 0));
+    expect(after.instances[ogre]?.damage).toBe(3);
+    expect(life(after, 1)).toBe(life(s, 1));
+  });
+
+  it("a noncreature source: prevented, and dealt to its controller; your planeswalker is covered too", () => {
+    const s = table();
+    const rod = find(s, 1, 'battlefield', 'Test Rod');
+    const walker = find(s, 0, 'battlefield', 'Test Walker');
+    const after = dealDamage(s, { kind: 'card', id: walker }, 2, { controller: 1, source: rod });
+    expect(after.instances[walker]?.counters['loyalty']).toBe(s.instances[walker]?.counters['loyalty']);
+    expect(life(s, 1) - life(after, 1)).toBe(2);
+  });
+
+  it("your own sources are not prevented, nor damage to your creatures; and it ends with the turn", () => {
+    const s = table();
+    const mine = find(s, 0, 'battlefield', 'Test Ogre');
+    const theirs = find(s, 1, 'battlefield', 'Test Ogre');
+    expect(life(s, 0) - life(dealDamage(s, { kind: 'player', seat: 0 }, 2, { controller: 0, source: mine }), 0)).toBe(2);
+    expect(dealDamage(s, { kind: 'card', id: mine }, 2, { controller: 1, source: theirs }).instances[mine]?.damage).toBe(2);
+    const later = nextTurn(s);
+    expect(life(later, 0) - life(dealDamage(later, { kind: 'player', seat: 0 }, 2, { controller: 1, source: theirs }), 0)).toBe(2);
+  });
+});
+
 describe('"~ gets +1/-1 or -1/+1 until end of turn" (D1999)', () => {
   const LING = { name: 'Test Ling', type_line: 'Creature — Shapeshifter', oracle_text: '{0}: Test Ling gets +1/-1 or -1/+1 until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '2', toughness: '2' };
   const AURA = { name: 'Test Pemmin', type_line: 'Enchantment — Aura', oracle_text: 'Enchant creature\n{0}: Enchanted creature gets +1/-1 or -1/+1 until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' };

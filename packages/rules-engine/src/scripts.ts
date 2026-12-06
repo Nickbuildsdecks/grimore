@@ -18250,6 +18250,34 @@ function chosenSourceRider(clauses: readonly string[], name: string): ReadEffect
   return chosenSourceShield(plain(clauses[0]!).trim().replace(/\.\s*$/, ''), self, then);
 }
 
+/**
+ * Comeuppance (D2224): "Prevent all damage that would be dealt to you and planeswalkers you control
+ * this turn by sources you don't control. If damage from a creature source is prevented this way, ~
+ * deals that much damage to that creature. If damage from a noncreature source is prevented this
+ * way, ~ deals that much damage to the source's controller." One prevention for the turn, from any
+ * source another player controls, to its controller and their planeswalkers; and after each, the
+ * damage sent back (`ContinuousEffect.preventedThenReflect`).
+ */
+function comeuppance(clauses: readonly string[], name: string): ReadEffect | null {
+  if (clauses.length !== 3) return null;
+  const self = selfRef(name);
+  const [first, second, third] = clauses.map((c) => plain(c).trim().replace(/\.\s*$/, ''));
+  if (!/^prevent all damage that would be dealt to you and planeswalkers you control this turn by sources you don't control$/i.test(first!)) return null;
+  if (!new RegExp(`^if damage from a creature source is prevented this way, (?:${self}) deals that much damage to that creature$`, 'i').test(second!)) return null;
+  if (!new RegExp(`^if damage from a noncreature source is prevented this way, (?:${self}) deals that much damage to the source's controller$`, 'i').test(third!)) return null;
+  return {
+    effect: (c) => {
+      const s = preventDamageThisTurn(c.state, c.source, c.controller, {
+        direction: 'to', combatOnly: false, players: 'controller', scope: { kind: 'planeswalkers-you-control' }, by: { types: [], opponents: true },
+      });
+      const made = s.effects[s.effects.length - 1];
+      return made === undefined || s === c.state ? s
+        : { ...s, effects: [...s.effects.slice(0, -1), { ...made, preventedThenReflect: true as const }] };
+    },
+    spellFlags: { preventsDamage: true as const },
+  };
+}
+
 function selfEffect(
   clause: string, name: string, where: SubjectZone | null,
 ): ReadEffect | null {
@@ -47414,6 +47442,9 @@ function composeEffectsAsPrinted(
   // And what follows a chosen source's prevented damage (D1796): see `chosenSourceRider`.
   const afterShield = chosenSourceRider(clauses, name);
   if (afterShield !== null) return afterShield;
+  // Comeuppance (D2224): see `comeuppance`.
+  const reflected = comeuppance(clauses, name);
+  if (reflected !== null) return reflected;
   // And keywords the tokens gain until end of turn (D1795): see `tokenKeywordRider`.
   const hasted = tokenKeywordRider(clauses, name);
   if (hasted !== null) return hasted;

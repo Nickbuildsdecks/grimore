@@ -2382,6 +2382,11 @@ export interface ContinuousEffect {
   readonly preventsDamageBy?: { readonly types: readonly string[]; readonly keyword?: string; readonly enchanted?: true; readonly attacking?: true; readonly opponents?: true };
   readonly preventsCombatOnly?: true;
   /**
+   * What follows each prevention (D2224, Comeuppance): the effect's source deals that much damage
+   * to the creature that was the source of it, or to the controller of a noncreature source.
+   */
+  readonly preventedThenReflect?: true;
+  /**
    * Damage the scoped permanents deal, multiplied (D2222): Jeska, Thrice Reborn's "Until your next
    * turn, if that creature would deal combat damage to one of your opponents, it deals triple that
    * damage to that player instead", Overblaze's "Each time target permanent would deal damage to a

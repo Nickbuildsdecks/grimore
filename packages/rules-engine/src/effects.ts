@@ -599,7 +599,21 @@ export function dealDamage(
     }
   }
   // And "prevent all damage that would be dealt to / by …" this turn (D738).
-  if (!unpreventable && damagePrevented(next, target, opts.source, opts.combatFrom !== undefined || opts.combat === true)) return next;
+  const stopper = unpreventable ? undefined : damagePrevented(next, target, opts.source, opts.combatFrom !== undefined || opts.combat === true);
+  if (stopper !== undefined) {
+    /*
+      And what follows (D2224, `ContinuousEffect.preventedThenReflect`): Comeuppance deals that much
+      damage to a creature source, or to a noncreature source's controller. A new event from the
+      effect's source, bounded as a redirect is.
+    */
+    const from = opts.source === null ? undefined : next.instances[opts.source];
+    if (stopper.preventedThenReflect !== true || from === undefined || (opts.redirectDepth ?? 0) >= MAX_REDIRECTS) return next;
+    const creature = from.zone === 'battlefield' && characteristicsOf(next, from).isCreature;
+    const owner = from.zone === 'stack' ? next.stackObjects[from.id]?.controller ?? from.zoneSeat : from.zoneSeat;
+    return dealDamage(next, creature ? { kind: 'card', id: from.id } : { kind: 'player', seat: owner }, amount, {
+      controller: stopper.controller, source: stopper.source, redirectDepth: (opts.redirectDepth ?? 0) + 1,
+    });
+  }
   // The next damage from a chosen source (D1326): all of this event, prevented or sent on.
   if (!unpreventable && opts.source !== null && opts.source !== undefined) {
     const ref = damageSourceRef(next, opts.source);
@@ -1834,9 +1848,9 @@ function sourceIsOfKind(
  * Whether a "prevent all damage" effect stops this damage (D738): one to the damaged permanent or
  * player, or one from the source. A combat-only effect lets other damage through.
  */
-function damagePrevented(state: GameState, target: Target, source: string | null, combat: boolean): boolean {
+function damagePrevented(state: GameState, target: Target, source: string | null, combat: boolean): ContinuousEffect | undefined {
   const from = source === null ? undefined : state.instances[source];
-  return (state.effects ?? []).some((effect) => {
+  return (state.effects ?? []).find((effect) => {
     if (effect.preventsCombatOnly === true && !combat) return false;
     if (effect.preventsNoncombatOnly === true && combat) return false;
     if (effect.preventsDamageToPlayers !== undefined && target.kind === 'player'
