@@ -92788,3 +92788,39 @@ Filigree Fracture, Gloomwidow's Feast, Prophesied End, Rescue, Pepper Potts, Rit
 Sunpearl Kirin and Zephyr Sentinel gained, none lost.
 
 Coverage: 21,401 of 31,906 cards (+13 over D2195's 21,388), 46,238 of 59,887 lines (+13).
+
+## D2197 — A shield and what follows each point it prevents
+
+"Prevent the next 3 damage that would be dealt to target creature this turn. For each 1 damage
+prevented this way, put a +1/+1 counter on that creature" (Test of Faith), and "… to any target this
+turn. You gain life equal to the damage prevented this way" (Candles' Glow). The counted shield
+(`preventsDamageAmount`) gains `preventedThen`: as `dealDamage` spends a shield, it now reports the
+points each such shield took, and the follow-up happens then, as part of the prevention rather than
+as a trigger. Life goes to the shield's controller; the counters go on the damaged creature. This is
+D1796's `nextDamageThen`, for the counted shield. `clausesOf` holds the two printed sentences
+together.
+
+Refused:
+- The counters with "any target" (the counters need "that creature" to be a creature).
+- A follow-up on "you" or on the card itself, whose branches carry none. They are refused rather
+  than read without the follow-up, and a test pins that.
+- An X (Temper), as every X shield is (see `preventionEffect`'s docblock).
+
+**Tests.** 3 engine tests:
+- Both read whole; the counters on "any target", and the life on "you", stay refused.
+- Counters: 2 damage prevented, two counters and no damage; then 1 more prevented (+1 counter) and
+  1 dealt.
+- Life: 2 damage to the caster prevented, 2 life gained.
+
+**Faults injected by hand,** each caught and restored:
+- No follow-ups reported (2 tests).
+- One counter, not one per point (1 test).
+- The full shield's life, not the points prevented (1 test).
+- The counters allowed on "any target" (1 test).
+- The life sentence not held to the shield (2 tests).
+- The "you" refusal turned off (1 test).
+
+Compared before and after on the 538 cards that print "prevent": Candles' Glow and Test of Faith
+gained, none lost.
+
+Coverage: 21,403 of 31,906 cards (+2 over D2196's 21,401), 46,240 of 59,887 lines (+2).
