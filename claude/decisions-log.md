@@ -92276,3 +92276,59 @@ Compared before and after on the 630 cards that print "mill" or "If you can't": 
 gained, none lost.
 
 Coverage: 21,327 of 31,906 cards (+4 over D2176's 21,323), 46,102 of 59,887 lines (+4).
+
+## D2179 — "Empower Jace N"
+
+The keyword action of the Jace cards (36 in the pool): "Put N loyalty counters on a Jace token you
+control. If you don't control one, first create a blue Jace planeswalker token with '[-1]: Surveil 1'
+and '[-3]: Draw a card.'" `empowerJace`, beside `amass`: the token is created with no loyalty and the
+counters go on in the same step, so no state-based check sees it at zero. With more than one Jace
+token, the one with the most loyalty is chosen, as amass chooses the biggest Army. The token's two
+abilities are read from its own text as any planeswalker's are. "Empower Jace X, where X is …"
+(Jace, Reality Sculptor) stays unread.
+
+**Tests.** 3 engine tests:
+- It reads whole.
+- The first makes one blue Jace token with 2 loyalty; the second adds 2 to the same token; an Empower
+  Jace 3 takes it to 7.
+- The token's -3 draws a card and leaves 1.
+
+**Faults injected by hand,** caught and restored: the wrong colour (1 test), the number fixed at 2 (1
+test, after the test gained the Empower Jace 3: at 2 it let this fault through). One fault could not
+be told apart and is noted rather than tested: a new token made every time. The extra token enters
+with no loyalty and dies at once, and the counters go on the old one, so only a "whenever a token
+enters" watcher would see it; no Jace card or test row has one.
+
+Compared before and after on the 64 cards that print "empower" or "Jace": 15 gained (Academic Ascent,
+Arcane Amphisbaena, Campus Crier, Fatehold Charm, Hexhaven Battalion, Inspired Tethermage, Keeper of
+the Quiet Hour, Mindseeker Oculus, No Admittance, Protege's Awakening, Rewrite Regrets, Solve for
+Disappointment, Tam's Resistance, Vraska's Final Mercy, Way of the Paradox), none lost.
+
+**A rule slip, disclosed.** The first full test run of this change was started in the dev worktree
+while sweep 208101 was nearly done. The sweep finished first and the D2178 gate began while the run was
+still going, overlapping it by about six minutes. The run was stopped as soon as it was seen, and it
+cost CPU only. The batch was then run again from the start, after the gate.
+
+## D2180 — "Until end of turn, target creature you control gets +1/+1 and target creature an opponent controls gets -1/-1"
+
+Two targeted pumps in one sentence, with the duration in front (Skulduggery; Rookie Mistake's "target
+creature gets +0/+2 and another target creature gets -2/-0"). `clausesOf` writes them as the two
+sentences they are, each "until end of turn", which the targeted pump reader already reads, the
+targets in printed order.
+
+**Tests.** 2 engine tests (a 2/2 on each side):
+- Both read whole.
+- Skulduggery makes mine 3/3 and theirs 1/1; Rookie Mistake makes mine 2/4 and theirs 0/2.
+
+**Faults injected by hand,** caught and restored: the two sizes swapped between the targets (1 test).
+
+Compared before and after on the 102 cards that print "Until end of turn, target creature": Rookie
+Mistake and Skulduggery gained, none lost.
+
+Sweep 209101 (two-player, 100 games, build 236de9f, before this batch): 99 finished, no throw and no
+stall; seed 209111 stopped at the runaway-board guard on turn 42 with 999 Troubling Tribbles. The card
+copies itself each upkeep and each copy does the same, so the board doubles with no way to win. The
+game was legal and the guard is the harness's, not an engine fault, as with D771 and sweep 185101. The
+seed was replayed alone and stopped at the same place.
+
+Coverage: 21,344 of 31,906 cards (+17 over D2178's 21,327), 46,144 of 59,887 lines (+42).
