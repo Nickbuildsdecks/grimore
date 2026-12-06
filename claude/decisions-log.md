@@ -92649,3 +92649,61 @@ Compared before and after on the 883 cards that print goad or a mass verb: Geode
 Battle Armor and Marisi, Breaker of the Coil gained, none lost.
 
 Coverage: 21,379 of 31,906 cards (+3 over D2190's 21,376), 46,210 of 59,887 lines (+10).
+
+## D2193 — A sentence that ends inside a token's quotation
+
+"Create a 1/1 black Rat creature token with "This creature can't block." You gain 2 life." The
+period is the quoted ability's own and the closing quote follows it. `clausesOf` cuts sentences at
+a period followed by a space, so it never cut here, and the two sentences were read as one clause
+that nothing could read. By the time of the cut, a token's quotation has its punctuation hidden
+(as U+2024, the D1006 token rewrite), so the clause is now also cut after a hidden period and its
+closing quote, where a capital letter opens the next sentence. The quotation keeps its period, as it
+does at the end of a line.
+
+Other quotations followed by a sentence ("Target creature gains "…" … Draw a card.") are refused for
+reasons of their own; the cut is not made for them, since no case could show it working.
+
+**Tests.** 4 engine tests:
+- Both test cards read whole as two sentences each.
+- The Rat can't block, and the 2 life is gained.
+- "Create X … tokens with "This creature can't block."" for X of 2: two Rats that can't block. This
+  one read before D2193; it is kept as coverage.
+- The Devil token is made with its mana ability, and a card is drawn.
+
+**Faults injected by hand,** each caught and restored:
+- The new cut removed (3 tests).
+- The cut made after an unhidden period only (3 tests).
+
+**Removed before commit:** a helper that split a quotation off the two X-token readers. With it
+removed the X test still passes, so no test could tell it apart.
+
+Compared before and after on the 384 cards that print a closing `."` followed by a sentence: Alien
+Invasion, Burn Down the House, Song of Totentanz and White Sun's Twilight gained, none lost.
+
+## D2194 — A trigger whose whole effect is a quoted ability granted until end of turn
+
+"When ~ enters, target creature gains "When this creature dies, …" until end of turn", "Whenever ~
+attacks, creatures you control gain "…" until end of turn". `quotedGrantUntilEndOfTurn` reads these
+on the spell path (D1062) and the ability path (D1049); the trigger path never asked it, so every
+such trigger was unread. It now asks it when nothing else reads the clause. The grant's table goes
+on the card, as the ability path's does, and the trigger hands it over by index. A second line with
+a table of its own is refused by the merge in compile.ts, so an index cannot point at another
+line's grant.
+
+**Tests.** 3 engine tests:
+- It reads whole, with one granted trigger on the card.
+- The creature given the trigger gains its controller 3 life as it dies that turn.
+- Two turns later it gains nothing as it dies.
+
+**Faults injected by hand,** each caught and restored:
+- The table not merged onto the card (2 tests).
+- The fallback not asked (3 tests).
+
+Compared before and after on the 285 cards that print a quoted "gain(s)" grant: Perigee
+Beckoner, Subterfuge and Sygg, Wanderwine Wisdom gained, none lost.
+
+Noted, not done: a quoted grant beside another sentence in the same trigger or spell ("… gains "…"
+until end of turn. Draw a card.") is still refused unless the grant comes first on a spell (D1690).
+About 130 legal lines print a quoted grant beside another sentence.
+
+Coverage: 21,386 of 31,906 cards (+7 over D2192's 21,379), 46,223 of 59,887 lines (+13).
