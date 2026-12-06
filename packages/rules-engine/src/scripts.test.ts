@@ -120188,6 +120188,56 @@ describe('"Attacking Pirates you control get +2/+0", "Commanders you control hav
   });
 });
 
+describe('team statics on creatures with a counter of a named kind, and "each other" (D2217)', () => {
+  const C = (name: string, text: string) => ({ name, type_line: 'Creature — Golem', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', power: '1', toughness: '1' });
+  const GOLEM = C('Test Ichorplate', 'Creatures you control with oil counters on them get +1/+1.');
+  const EXAVA = C('Test Exava', 'Each other creature you control with a +1/+1 counter on it has haste.');
+  const ROWS = [GOLEM, EXAVA, C('Test Bear', '')];
+  const deck = customDeck({ id: 'd2217', name: 'Oil', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 48 }], data: ROWS as never[] });
+  /** The lord, and three Bears with an oil counter, a +1/+1 counter and none; the lord's own counters as given. */
+  const table = (lord: string, lordCounters: Record<string, number>) => {
+    let s = advanceTo(arena({ decks: { 0: 'd2217', 1: 'd2217' }, deckSpecs: { d2217: deck.deck }, battlefield: { 0: [lord, 'Test Bear', 'Test Bear', 'Test Bear'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const bears = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Bear');
+    const lordId = find(s, 0, 'battlefield', lord);
+    const give = (id: string, counters: Record<string, number>) => ({ ...s.instances[id]!, counters: { ...s.instances[id]!.counters, ...counters } });
+    s = { ...s, instances: { ...s.instances, [bears[0]!]: give(bears[0]!, { oil: 1 }), [bears[1]!]: give(bears[1]!, { '+1/+1': 1 }), [lordId]: give(lordId, lordCounters) } } as GameState;
+    return { s, order: [lordId, ...bears] };
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [GOLEM, EXAVA]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('oil counters: only the creatures with one, whatever other counters the rest have', () => {
+    const { s, order } = table('Test Ichorplate', {});
+    expect(order.map((id) => characteristicsOf(s, s.instances[id]!).toughness)).toEqual([1, 2, 2, 1]);
+  });
+
+  it('"each other": haste to the others with a +1/+1 counter, not to itself with one', () => {
+    const { s, order } = table('Test Exava', { '+1/+1': 1 });
+    expect(order.map((id) => characteristicsOf(s, s.instances[id]!).keywords.has('haste' as never))).toEqual([false, false, true, false]);
+  });
+});
+
+describe('"Other outlaws you control have haste" (D2218)', () => {
+  const C = (name: string, type: string, text = '') => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', power: '1', toughness: '1' });
+  const BOSS = C('Test Posse Boss', 'Creature — Human Rogue', 'Other outlaws you control have haste.');
+  const ROWS = [BOSS, C('Test Mercenary', 'Creature — Human Mercenary'), C('Test Warlock', 'Creature — Human Warlock'), C('Test Bear', 'Creature — Bear')];
+  const deck = customDeck({ id: 'd2218', name: 'Posse', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Mountain', count: 44 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(BOSS as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Mercenary and the Warlock have haste; the Bear and the Boss itself do not', () => {
+    const s = advanceTo(arena({ decks: { 0: 'd2218', 1: 'd2218' }, deckSpecs: { d2218: deck.deck }, battlefield: { 0: ['Test Posse Boss', 'Test Mercenary', 'Test Warlock', 'Test Bear'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const has = (name: string) => characteristicsOf(s, s.instances[find(s, 0, 'battlefield', name)]!).keywords.has('haste' as never);
+    expect(['Test Mercenary', 'Test Warlock', 'Test Bear', 'Test Posse Boss'].map(has)).toEqual([true, true, false, false]);
+  });
+});
+
 describe('"~ gets +1/-1 or -1/+1 until end of turn" (D1999)', () => {
   const LING = { name: 'Test Ling', type_line: 'Creature — Shapeshifter', oracle_text: '{0}: Test Ling gets +1/-1 or -1/+1 until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '2', toughness: '2' };
   const AURA = { name: 'Test Pemmin', type_line: 'Enchantment — Aura', oracle_text: 'Enchant creature\n{0}: Enchanted creature gets +1/-1 or -1/+1 until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' };

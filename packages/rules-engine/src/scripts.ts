@@ -53653,6 +53653,13 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
       (_m, other: string | undefined, types: string, verb: string, rest: string) =>
         `${other === undefined ? '' : 'Other '}${types.replace(/,? or (?:an? )?/, ', and ')} creatures you control ${verb === 'gets' ? 'get' : 'have'} ${rest.replace(/ and has /g, ' and have ')}`,
     )
+    /*
+      "Outlaws" (D2218): Assassins, Mercenaries, Pirates, Rogues and Warlocks, the batching word of
+      Outlaws of Thunder Junction. "Other outlaws you control have haste" (Hellspur Posse Boss) is
+      D2212's list of the five.
+    */
+    .replace(/^(Other )?outlaw(?: creature)?s you control (get|have) /i, (_m, other: string | undefined, verb: string) =>
+      `${other === undefined ? '' : 'Other '}Assassins, Mercenaries, Pirates, Rogues, and Warlocks you control ${verb.toLowerCase()} `)
     // The Magemarks (D1832): "Creatures you control that are enchanted get +1/+1" is D1411's
     // "Enchanted creatures you control get +1/+1", the kind word after the noun.
     .replace(/^creatures you control that are (enchanted|equipped) (get|have) /i, (_m, kind: string, verb: string) =>
@@ -53746,7 +53753,10 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
   */
   const keyworded = /^(other )?creatures you control with ([a-z][a-z ]*?) get ([+-]\d+\/[+-]\d+)$/i.exec(text);
   // And a counter of any kind (D870, Rishkar): "with a counter on it", `onlyWithCounter: '*'`.
-  const countered = /^(?:each creature you control with an? (\+1\/\+1 )?counter on it (gets|has)|creatures you control with (\+1\/\+1 )?counters on them (get|have)) (.+)$/i.exec(text);
+  // And any kind of counter and "(each) other" (D2217): "Creatures you control with oil counters on
+  // them get +1/+1" (Ichorplate Golem), "Each other creature you control with a +1/+1 counter on it
+  // has haste" (Exava), Time of Heroes' level counters.
+  const countered = /^(?:each (other )?creature you control with an? ([a-z+\/0-9-]+ )?counter on it (gets|has)|(other )?creatures you control with ([a-z+\/0-9-]+ )?counters on them (get|have)) (.+)$/i.exec(text);
   /*
     D735: your creatures of a colour or a kind — "Other green creatures you control get +1/+1",
     "Artifact creatures you control have flying", "Legendary creatures …", "Untapped creatures …",
@@ -53796,7 +53806,9 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
   // A word already singular is taken as it is (D2212): "Fungus", which no plural reading finds.
   const pairTypes = twoTypes === null ? null : [...twoTypes[2]!.split(', '), twoTypes[3]!].map((word) => {
     const sub = subtypeFromTribalPhrase(word, 'plural');
-    return sub !== null && isCreatureType(sub) ? sub : isCreatureType(word) ? word : null;
+    // And "-ies" (D2218): "Mercenaries", which the plural reading does not undo.
+    const ies = word.replace(/ies$/, 'y');
+    return sub !== null && isCreatureType(sub) ? sub : isCreatureType(word) ? word : ies !== word && isCreatureType(ies) ? ies : null;
   });
   let filter: PumpOptions = {};
   if (scope !== null) {
@@ -53840,11 +53852,12 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
     filter = { onlyAttacking: true };
     predicate = `${attacking[1]!.toLowerCase()} ${attacking[2]}`;
   } else if (countered !== null) {
-    scope = 'controller-creatures';
-    const anyKind = countered[2] !== undefined ? countered[1] === undefined : countered[3] === undefined;
-    filter = { onlyWithCounter: anyKind ? '*' : '+1/+1' };
+    const other = countered[1] !== undefined || countered[4] !== undefined;
+    scope = other ? 'other-controller-creatures' : 'controller-creatures';
+    const kind = (countered[3] !== undefined ? countered[2] : countered[5])?.trim().toLowerCase();
+    filter = { onlyWithCounter: kind ?? '*' };
     // Either number of verb: the predicate is made singular below anyway.
-    predicate = `${(countered[2] ?? countered[4]!).toLowerCase()} ${countered[5]}`;
+    predicate = `${(countered[3] ?? countered[6]!).toLowerCase()} ${countered[7]}`;
   } else if (allKinded !== null || theirKinded !== null) {
     const m = (allKinded ?? theirKinded)!;
     const words = m[1]!.trim().toLowerCase().split(/\s+/);
