@@ -652,6 +652,12 @@ export interface StackObject {
    */
   readonly attacked?: AttackedTarget;
   /**
+   * The attackers a declaration trigger is about (D2206): "Whenever one or more creatures you control
+   * attack, they gain indestructible until end of turn". Those of the kind the trigger names, and
+   * aimed where it says.
+   */
+  readonly attackers?: readonly string[];
+  /**
    * How much damage the event was (D903): "Whenever ~ deals combat damage to a player, draw that
    * many cards." Set from the damage that landed, for the two damage events.
    */

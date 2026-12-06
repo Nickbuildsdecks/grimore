@@ -69669,6 +69669,68 @@ describe('"attacking that player" after an attack on a player (D2205)', () => {
   });
 });
 
+describe('"they" / "those creatures" after an attack declaration (D2206)', () => {
+  const row = (name: string, type: string, text: string, pt: [string, string] = ['2', '2']) => ({
+    name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: text, power: pt[0], toughness: pt[1] });
+  const GUARDIAN = row('Test Guardian', 'Creature — Angel', 'Whenever one or more creatures you control attack, they gain indestructible until end of turn.', ['0', '4']);
+  const ELDER = row('Test Elder', 'Creature — Elf', 'Whenever one or more Elves you control attack, they gain deathtouch until end of turn.', ['0', '4']);
+  const SABOTEUR = row('Test Saboteur', 'Creature — Human', 'Whenever one or more creatures attack you, those creatures get -1/-0 until end of turn.', ['0', '4']);
+  const HOST = row('Test Host', 'Creature — Human', 'Whenever you attack with eight or more creatures, those creatures get +4/+4 until end of turn.', ['0', '4']);
+  const ELF = row('Test Elf', 'Creature — Elf Warrior', '');
+  const BEAR = row('Test Bear', 'Creature — Bear', '');
+  const ROWS = [GUARDIAN, ELDER, SABOTEUR, HOST, ELF, BEAR];
+  const deck = customDeck({ id: 'd2206', name: 'Those creatures', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 42 }], data: ROWS as never[] });
+  const duel = (mine: string[], theirs: string[]): GameState => {
+    const s = arena({ decks: { 0: 'd2206', 1: 'd2206' }, deckSpecs: { d2206: deck.deck }, battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0 });
+    return advanceTo({ ...s, instances: Object.fromEntries(Object.entries(s.instances).map(([id, inst]) => [id, { ...inst, enteredTurn: 0 }])) }, 'declare-attackers');
+  };
+  const attack = (s: GameState, ids_: string[]): GameState => {
+    let next = apply(s, { type: 'auto:attack', by: 0, attackers: ids_.map((attacker) => ({ attacker, defender: 1 })) } as Action);
+    for (let i = 0; i < 6 && next.stackOrder.length > 0; i++) next = passBoth(next);
+    return next;
+  };
+  const has = (s: GameState, id: string, keyword: string): boolean => characteristicsOf(s, s.instances[id]!).keywords.has(keyword as never);
+
+  it('reads them', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Guardian: the attackers gain indestructible, the creature that stayed home does not', () => {
+    let s = duel(['Test Guardian', 'Test Bear', 'Test Bear', 'Test Bear'], []);
+    const bears = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Bear');
+    s = attack(s, bears.slice(0, 2));
+    expect(bears.map((id) => has(s, id, 'indestructible'))).toEqual([true, true, false]);
+  });
+
+  it('the Elder: only the attacking Elves gain deathtouch', () => {
+    let s = duel(['Test Elder', 'Test Elf', 'Test Bear'], []);
+    const elf = find(s, 0, 'battlefield', 'Test Elf');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = attack(s, [elf, bear]);
+    expect([has(s, elf, 'deathtouch'), has(s, bear, 'deathtouch')]).toEqual([true, false]);
+  });
+
+  it('the Saboteur in a pod: only the creature attacking its controller gets -1/-0', () => {
+    const start = arena({
+      format: 'pod', seats: 3, decks: { 0: 'd2206', 1: 'd2206', 2: 'd2206' }, deckSpecs: { d2206: deck.deck },
+      battlefield: { 0: ['Test Bear', 'Test Bear'], 1: ['Test Saboteur'] }, turn: 3, firstSeat: 0,
+    });
+    let s = advanceTo({ ...start, instances: Object.fromEntries(Object.entries(start.instances).map(([id, inst]) => [id, { ...inst, enteredTurn: 0 }])) }, 'declare-attackers');
+    const bears = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Bear');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: bears[0]!, defender: 1 }, { attacker: bears[1]!, defender: 2 }] } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = passBoth(s);
+    expect(bears.map((id) => characteristicsOf(s, s.instances[id]!).power)).toEqual([1, 2]);
+  });
+
+  it('the Saboteur, for the defender: the creatures attacking it get -1/-0', () => {
+    let s = duel(['Test Bear', 'Test Bear'], ['Test Saboteur']);
+    const bears = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Bear');
+    s = attack(s, bears);
+    expect(bears.map((id) => characteristicsOf(s, s.instances[id]!).power)).toEqual([1, 1]);
+  });
+});
+
 describe('three counts off the turn\'s tallies: life gained, cards discarded, spells opponents cast (D1720)', () => {
   const R = (name: string, text: string) => ({ name, type_line: 'Sorcery', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' });
   const HOLLOW = R('Test Hollow', "You gain 1 life for each card you've cycled or discarded this turn.");

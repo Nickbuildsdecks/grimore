@@ -3030,11 +3030,28 @@ function fireTrigger(
   // And which permanent it was about, for a trigger that has to say "that creature". Only for
   // the three events that have a subject other than the watcher itself — a card watching its
   // own arrival already knows which permanent it means.
+  /*
+    The attackers a declaration is about (D2206), for "they" / "those creatures": the declaration's
+    attackers of the kind the trigger names (`withSubtype`, `withAttacker`), and aimed at this seat
+    for "attack you" (`at`). A once-for-each-player event (D2204) lists only that player's.
+  */
+  const attackers = event.kind === 'attack-declared' && trigger.on.kind === 'attack-declared'
+    ? (() => {
+      const on = trigger.on;
+      return (event.attackerIds ?? []).filter((id, i) => {
+        if (on.withSubtype !== undefined && !(event.attackerSubtypes?.[i] ?? []).some((s) => s.toLowerCase() === on.withSubtype!.toLowerCase())) return false;
+        if (on.withAttacker !== undefined && !((on.withAttacker.atAPlayer !== true || event.attackerAtPlayer?.[i] === true) && attackerFits(next, id, on.withAttacker))) return false;
+        if (on.at !== undefined && !(event.attackerDefenders?.[i] === inst.zoneSeat && (on.at !== 'you' || event.attackerAtPlayer?.[i] === true))) return false;
+        return true;
+      });
+    })()
+    : undefined;
   const about: TriggerAbout = {
     // Whoever did the thing, for "that player". Only when it is somebody other than the
     // watcher: a card that means its own controller says `controller` and always could.
     ...(actor === undefined || actor === inst.zoneSeat ? {} : { actor }),
     ...(attacked === undefined ? {} : { attacked }),
+    ...(attackers === undefined ? {} : { attackers }),
     // How much damage the event was, for "that many" (D903).
     ...((event.kind === 'combat-damage' || event.kind === 'deals-damage' || event.kind === 'damaged'
       // And a player dealt damage (D1115), for Niv-Mizzet's "you draw that many cards".
@@ -4431,6 +4448,8 @@ function isCrime(state: GameState, object: StackObject): boolean {
  */
 interface TriggerAbout {
   readonly attacked?: AttackedTarget;
+  /** See `StackObject.attackers` (D2206). */
+  readonly attackers?: readonly string[];
   /** The attacker a `blocks` event was against. See `StackObject.blocked`. */
   readonly blocked?: string;
   readonly answering?: string;
@@ -4540,6 +4559,7 @@ function pushAbility(
     abilityIndex, targets: [...targets], description,
     ...(grantedBy === undefined ? {} : { grantedBy }),
     ...(about.attacked === undefined ? {} : { attacked: about.attacked }),
+    ...(about.attackers === undefined ? {} : { attackers: about.attackers }),
     ...(about.blocked === undefined ? {} : { blocked: about.blocked }),
     ...(about.answering === undefined ? {} : { answering: about.answering }),
     ...(about.subject === undefined ? {} : { subject: about.subject }),
@@ -6986,6 +7006,7 @@ function askingContext(state: GameState, object: StackObject, answers: readonly 
     state, source: object.source,
     controller: object.controller, targets: object.targets, x: object.x ?? triggerX(state, object), decisions: answers,
     kicked: object.kicked === true, attacked: object.attacked,
+    ...(object.attackers === undefined ? {} : { attackers: object.attackers }),
     ...(object.kind === 'spell' ? { resolving: object } : {}),
     ...aboutNow(state, object),
     answering: object.answering,
@@ -8002,6 +8023,7 @@ export function resolveTop(state: GameState): { state: GameState; message: strin
     decisions: [],
     kicked: object.kicked === true,
     attacked: object.attacked,
+    ...(object.attackers === undefined ? {} : { attackers: object.attackers }),
     // `aboutNow`, not the raw ids: a subject blinked in response is a new object (CR 400.7).
     ...aboutNow(state, object),
     answering: object.answering,
@@ -8257,6 +8279,7 @@ function resolveObject(
     // The spell itself, for "if this spell was cast from a graveyard" (D715).
     ...(object.kind === 'spell' ? { resolving: object } : {}),
     attacked: object.attacked,
+    ...(object.attackers === undefined ? {} : { attackers: object.attackers }),
     ...(object.eventAmount === undefined ? {} : { eventAmount: object.eventAmount }),
     /*
       Which permanent it is about, for a trigger that has to say "that creature" — and which

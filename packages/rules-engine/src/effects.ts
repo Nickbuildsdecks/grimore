@@ -127,6 +127,8 @@ export interface EffectContext {
    * "the player or planeswalker it's attacking". Undefined for everything else.
    */
   readonly attacked?: AttackedTarget;
+  /** The attackers a declaration trigger is about (D2206). See `StackObject.attackers`. */
+  readonly attackers?: readonly string[];
   /** The damage the triggering event dealt (D903). See `StackObject.eventAmount`. */
   readonly eventAmount?: number;
   /**

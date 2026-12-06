@@ -25688,8 +25688,9 @@ const TRIGGER_SHAPES: readonly ({
     count on it, which `attack-declared` now carries. 8 + 6 legal lines; Chivalric Alliance, Armasaur
     Guide, Gallia of the Endless Dance.
   */
-  ...[2, 3, 4, 5].map((n) => ({
-    prologue: () => new RegExp(`^Whenever you attack with (?:${n}|${['', '', 'two', 'three', 'four', 'five'][n]}) or more creatures, (.+)$`, 'i'),
+  // And up to eight (D2206, Champions from Beyond's "eight or more").
+  ...[2, 3, 4, 5, 6, 7, 8].map((n) => ({
+    prologue: () => new RegExp(`^Whenever you attack with (?:${n}|${['', '', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight'][n]}) or more creatures, (.+)$`, 'i'),
     on: [{ kind: 'attack-declared' as const, by: 'you' as const, atLeast: n }],
   })),
   /*
@@ -28772,6 +28773,27 @@ function eventRelativeEffect(
     token (D1183), whose own reading aims it where its source attacks or at the first opponent; each
     token it made is then aimed at the player this trigger is about.
   */
+  /*
+    "They" / "those creatures" after an attack declaration (D2206): Angelic Guardian's "Whenever one or
+    more creatures you control attack, they gain indestructible until end of turn", Tyvar's Elves,
+    Sabotage Strategist's "attack you, those creatures get -1/-0". Each attacker the trigger is about
+    (`EffectContext.attackers`) is the target of the sentence read as "target creature gets / gains
+    …", one after another; one that has left the battlefield is passed over.
+  */
+  const theyAttack = /^(?:they|those creatures) (gets?|gains?) (.+)$/i.exec(text);
+  if (theyAttack !== null && events.length > 0 && events.every((one) => one.kind === 'attack-declared')) {
+    const verb = theyAttack[1]!.toLowerCase().replace(/s$/, '');
+    const rest = theyAttack[2]!.replace(/\band gain\b/i, 'and gains').replace(/\band get\b/i, 'and gets');
+    const read = readEffect(`target creature ${verb}s ${rest}`, name, null);
+    if (read !== null && (read.targets ?? []).length === 1 && read.targets![0]!.kind === 'creature'
+      && (read.decisions ?? []).length === 0 && read.reflexive === undefined && read.beforeDecisions === undefined) {
+      return {
+        effect: (c) => (c.attackers ?? []).reduce((state, id) => (state.instances[id]?.zone === 'battlefield'
+          ? read.effect({ ...c, state, targets: [{ kind: 'card', id }], targetSlots: [{ kind: 'card', id }] })
+          : state), c.state),
+      };
+    }
+  }
   const toThatPlayer = /^(create .+? tokens?(?: with [^,]+?)?) (?:that's |that are )?tapped and attacking that player$/i.exec(text);
   if (toThatPlayer !== null && events.length > 0 && events.every((one) => one.kind === 'attack-declared' && one.perPlayer === true)) {
     const made = attackingTokenEffect(`${toThatPlayer[1]!} that's tapped and attacking`, name);
