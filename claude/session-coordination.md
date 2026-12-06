@@ -818,3 +818,5 @@ control get +1/+1", "Artifact creatures you control have flying"; done). D736 wa
 - 2026-12-05 (this session): D2167 a trigger "… during your turn" (Foe-liage, Troi, Tolls of War and seven more): the event without the words, on the controller's turn.
 - 2026-12-05 (this session): D2167 pushed (44dd132; 21,279 cards / 46,047 lines). Sweep 202101 (four-player, b7bd94c): 50 of 50, no throw and no stall, 57.4 turns. Sweep 203101 (two-player) running on 44dd132.
 - 2026-12-05 (this session): D2168 Tibalt's Trickery (`trickeryFrom` beside `cascadeFrom`); staples now 837 of 872.
+- 2026-12-06 (this session): D2168 pushed (2b4ad59; 21,280 cards / 46,048 lines). Sweep 203101 (two-player, 44dd132): 100 of 100, no throw and no stall, 21.2 turns. Sweep 204101 (four-player) running on 2b4ad59.
+- 2026-12-06 (this session): D2169 "Activate only if ~'s power is 4 or greater" (Bloodshot Trainee, Greenhilt Trainee, Kitsa), through the intervening-if reader.

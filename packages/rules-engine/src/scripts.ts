@@ -54008,6 +54008,24 @@ function interveningConditionFor(
       .some((attack) => attack.attacker === c.source || attack.blockers.includes(c.source));
   }
   /*
+    "If ~'s power is 4 or greater" (D2169): Bloodshot Trainee's and Greenhilt Trainee's "Activate only
+    if …", and a trigger's "if" on the card's own size. Its live power or toughness (CR 208.3), read
+    each time the condition is asked; one no longer on the battlefield answers no.
+  */
+  const sized = new RegExp(`^(?:${selfRef(name)}|it|this creature)['’]s (power|toughness) is (\\d+) or (greater|less)$`, 'i').exec(fact);
+  if (sized !== null) {
+    const bound = Number(sized[2]);
+    const toughness = sized[1]!.toLowerCase() === 'toughness';
+    const atLeast = sized[3]!.toLowerCase() === 'greater';
+    return (c) => {
+      const inst = c.state.instances[c.source];
+      if (inst === undefined || inst.zone !== 'battlefield') return false;
+      const ch = characteristicsOf(c.state, inst);
+      const value = toughness ? ch.toughness : ch.power;
+      return atLeast ? value >= bound : value <= bound;
+    };
+  }
+  /*
     Pack tactics (D2123): "if you attacked with creatures with total power 6 or greater this combat"
     (Gnoll Hunter, Werewolf Pack Leader, Targ Nar). The power of the creatures this controller
     declared as attackers in this combat, as they were declared (`CombatState.declaredPower`).

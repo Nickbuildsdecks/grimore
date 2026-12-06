@@ -124987,3 +124987,38 @@ describe('Tibalt\'s Trickery (D2168)', () => {
     expect(ids(s, 0, 'library').length).toBe(library - milled - 1);
   });
 });
+
+describe('"Activate only if ~\'s power is 4 or greater" (D2169)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra,
+  });
+  const ROWS = [
+    R('Test Trainee', 'Creature — Goblin Warrior', '{T}: Test Trainee deals 4 damage to target creature. Activate only if Test Trainee\'s power is 4 or greater.', { power: '2', toughness: '1' }),
+    R('Test Rally', 'Instant', 'Target creature gets +2/+0 until end of turn.'),
+    R('Test Tiny', 'Instant', 'Target creature gets +1/+0 until end of turn.'),
+    R('Test Ogre', 'Creature — Ogre', '', { power: '3', toughness: '3' }),
+  ];
+  const deck = customDeck({ id: 'd2169', name: 'Trainee', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Mountain', count: 44 }], data: ROWS as never[] });
+  const table = (hand: string[]) => advanceTo(arena({
+    decks: { 0: 'd2169', 1: 'd2169' }, deckSpecs: { d2169: deck.deck },
+    hands: { 0: hand }, battlefield: { 0: ['Test Trainee'], 1: ['Test Ogre'] }, turn: 3, firstSeat: 0,
+  } as never), 'precombat-main');
+  const shoot = (s: GameState) => ({ type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Trainee'), abilityIndex: 0, targets: [{ kind: 'card', id: find(s, 1, 'battlefield', 'Test Ogre') }] }) as Action;
+  const pump = (s: GameState, spell: string) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'card', id: find(s, 0, 'battlefield', 'Test Trainee') }] } as Action)), 30);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ROWS[0] as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a 2/1 may not; at 3 power still not; at exactly 4 it may, and the Ogre dies', () => {
+    let s = table(['Test Tiny', 'Test Tiny']);
+    expect(refusal(s, shoot(s))).not.toBeNull();
+    s = pump(s, 'Test Tiny');
+    expect(refusal(s, shoot(s))).not.toBeNull();
+    s = pump(s, 'Test Tiny');
+    expect(refusal(s, shoot(s))).toBeNull();
+    s = drain(passBoth(apply(s, shoot(s))), 30);
+    expect(namesIn(s, 1, 'battlefield')).not.toContain('Test Ogre');
+  });
+});
