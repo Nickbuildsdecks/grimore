@@ -69069,6 +69069,60 @@ describe('a trigger whose whole effect is a quoted ability granted until end of 
   });
 });
 
+describe('a clone of "any creature card in a graveyard", and "… and has <keyword>" in a copy exception (D2195)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', ...extra });
+  const DOUBLE = C('Test Double', 'Creature — Shapeshifter', 'You may have Test Double enter as a copy of any creature card in a graveyard.', { power: '0', toughness: '0' });
+  const VOQ = C('Test Voq', 'Legendary Creature — Klingon', 'You may have Test Voq enter as a copy of a creature card in a graveyard, except it\'s a Klingon Spy in addition to its other types and has menace.', { power: '0', toughness: '0' });
+  const WALL = C('Test Wall', 'Creature — Wall', 'You may have Test Wall enter as a copy of any creature on the battlefield, except it\'s a Wall in addition to its other types and has defender.', { power: '0', toughness: '0' });
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2', colors: ['G'] });
+  const OGRE = C('Test Ogre', 'Creature — Ogre', '', { power: '3', toughness: '3', colors: ['R'], mana_cost: '{2}{R}', cmc: 3 });
+  const ROWS = [DOUBLE, VOQ, WALL, BEAR, OGRE];
+  const deck = customDeck({ id: 'd2195', name: 'Doubles', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 45 }], data: ROWS as never[] });
+  const table = (hand: string, yards: { 0?: string[]; 1?: string[] }, mine: string[] = []) => advanceTo(arena({
+    decks: { 0: 'd2195', 1: 'd2195' }, deckSpecs: { d2195: deck.deck }, hands: { 0: [hand] },
+    graveyard: { 0: yards[0] ?? [], 1: yards[1] ?? [] }, battlefield: { 0: mine }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const cast = (s: GameState, name: string) => passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name) } as Action));
+  const nameOf = (s: GameState, id: string) => s.cardDefs[s.instances[id]!.defKey]!.name;
+  const offered = (s: GameState) => (s.pendingDecision?.candidates ?? []).map((id) => nameOf(s, id)).sort();
+  const decide = (s: GameState, id: string) => drain(apply(s, { type: 'auto:decide', by: 0, cards: [id] } as Action), 30);
+
+  it('reads all three whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [DOUBLE, VOQ, WALL]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('offers the creature cards in both graveyards, not a land card, and arrives as the copy', () => {
+    let s = cast(table('Test Double', { 0: ['Test Bear', 'Island'], 1: ['Test Ogre'] }), 'Test Double');
+    expect(offered(s)).toEqual(['Test Bear', 'Test Ogre']);
+    const double = s.stackObjects[s.stackOrder[0]!]!.source;
+    s = decide(s, find(s, 1, 'graveyard', 'Test Ogre'));
+    expect([nameOf(s, double), s.instances[double]!.zone, characteristicsOf(s, s.instances[double]!).power]).toEqual(['Test Ogre', 'battlefield', 3]);
+    // The copied card stays where it was.
+    expect(namesIn(s, 1, 'graveyard')).toContain('Test Ogre');
+  });
+
+  it('the computer player copies the better card', () => {
+    const s = cast(table('Test Double', { 0: ['Test Bear'], 1: ['Test Ogre'] }), 'Test Double');
+    expect(botAction(s, 0 as SeatIndex, {})).toMatchObject({ type: 'auto:decide', cards: [find(s, 1, 'graveyard', 'Test Ogre')] });
+  });
+
+  it('with an exception: the added types and "and has menace"', () => {
+    let s = cast(table('Test Voq', { 1: ['Test Bear'] }), 'Test Voq');
+    const voq = s.stackObjects[s.stackOrder[0]!]!.source;
+    s = decide(s, find(s, 1, 'graveyard', 'Test Bear'));
+    const ch = characteristicsOf(s, s.instances[voq]!);
+    expect([ch.name, s.cardDefs[s.instances[voq]!.defKey]!.typeLine, ch.keywords.has('menace')]).toEqual(['Test Bear', 'Creature — Bear Klingon Spy', true]);
+  });
+
+  it('"and has defender" on a battlefield copy', () => {
+    let s = cast(table('Test Wall', {}, ['Test Ogre']), 'Test Wall');
+    const wall = s.stackObjects[s.stackOrder[0]!]!.source;
+    s = decide(s, find(s, 0, 'battlefield', 'Test Ogre'));
+    expect(characteristicsOf(s, s.instances[wall]!).keywords.has('defender')).toBe(true);
+  });
+});
+
 describe('three counts off the turn\'s tallies: life gained, cards discarded, spells opponents cast (D1720)', () => {
   const R = (name: string, text: string) => ({ name, type_line: 'Sorcery', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' });
   const HOLLOW = R('Test Hollow', "You gain 1 life for each card you've cycled or discarded this turn.");

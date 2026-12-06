@@ -54088,8 +54088,12 @@ function copyExceptions(
   const keywordLines: string[] = [];
   let size: { power: string; toughness: string } | null = null;
   const quotedLines: string[] = [];
-  const exceptions = printed === undefined ? [] : printed.split(/,?\s*(?:and\s+)?(?=it(?:'s| is| isn't| has)\s)/i)
-    .map((part) => part.replace(/,\s*$/, '').trim()).filter((part) => part !== '');
+  /*
+    And "… and has menace" with its "it" left out (D2195, Voq: "except he's a Klingon Spy in addition
+    to his other types and has menace"): the same exception as "and it has menace".
+  */
+  const exceptions = printed === undefined ? [] : printed.split(/,?\s*(?:and\s+)?(?=it(?:'s| is| isn't| has)\s)|,?\s+and\s+(?=has\s)/i)
+    .map((part) => part.replace(/,\s*$/, '').trim().replace(/^has\s/i, 'it has ')).filter((part) => part !== '');
   for (const exception of exceptions) {
     // "… its other creature types" too (D1428, Sakashima's Student): a creature type is still added.
     const typed = /^it's an? (.+) in addition to its other (?:creature )?types$/i.exec(exception);
@@ -54196,7 +54200,8 @@ function entersAsCopyFromLine(line: string, name: string): Partial<CardScript> |
   const read = new RegExp(
     `^You may have ${selfRef(name)} enter(?: the battlefield)? as a copy of (?:any|an?) (.+?)`
     // A quoted ability ends the line '."' (D1428), so the full stop is optional and the quote stays in.
-    + '( on the battlefield| you control| an opponent controls)(?:, except (.+?))?\\.?$',
+    // And a card in a graveyard (D2195, Body Double, Voq): any graveyard, the card as printed.
+    + '( on the battlefield| you control| an opponent controls| card in a graveyard)(?:, except (.+?))?\\.?$',
     'i',
   ).exec(text);
   if (read === null) return null;
@@ -54224,13 +54229,13 @@ function entersAsCopyFromLine(line: string, name: string): Partial<CardScript> |
     ...(creaturesOnly ? { copiesACreature: true } : {}),
     decisions: [{
       who: 'controller',
-      from: 'any-battlefield',
-      prompt: `Choose ${/^[aeiou]/i.test(read[1]!) ? 'an' : 'a'} ${read[1]!} to enter as a copy of`,
+      from: side === 'card in a graveyard' ? 'any-graveyard' : 'any-battlefield',
+      prompt: `Choose ${/^[aeiou]/i.test(read[1]!) ? 'an' : 'a'} ${read[1]!}${side === 'card in a graveyard' ? ' card in a graveyard' : ''} to enter as a copy of`,
       min: 0,
       max: 1,
       filter: (state, id, chooser) => {
         const inst = state.instances[id];
-        if (inst === undefined || inst.zone !== 'battlefield') return false;
+        if (inst === undefined || inst.zone !== (side === 'card in a graveyard' ? 'graveyard' : 'battlefield')) return false;
         if (side === 'you control' && inst.zoneSeat !== chooser) return false;
         if (side === 'an opponent controls' && inst.zoneSeat === chooser) return false;
         const live = characteristicsOf(state, inst).typeLine;

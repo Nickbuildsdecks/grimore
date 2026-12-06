@@ -2160,6 +2160,8 @@ export type DecisionZone =
   | 'revealed'
   // Every player's exile, in seat order (D1547): Dauthi Voidwalker's "choose an exiled card an opponent owns".
   | 'any-exile'
+  // Every graveyard, in seat order (D2195): Body Double's "any creature card in a graveyard".
+  | 'any-graveyard'
   // A player's hand and then their graveyard (D1886): Memory Leak's "a nonland card from that player's graveyard or hand".
   | 'hand-and-graveyard';
 

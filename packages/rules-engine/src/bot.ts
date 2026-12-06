@@ -313,7 +313,8 @@ function decideCards(
       .slice(0, Math.max(ask.min, Math.min(1, ask.max)));
   }
   // An exiled card to play (D1547) is a gain too: the best one.
-  const gaining = ask.from === 'library' || ask.from === 'graveyard' || ask.from === 'any-exile';
+  // And a card in any graveyard to copy (D2195), the best one.
+  const gaining = ask.from === 'library' || ask.from === 'graveyard' || ask.from === 'any-exile' || ask.from === 'any-graveyard';
   const ranked = [...ask.candidates].sort((a, b) => cardWorth(state, b) - cardWorth(state, a));
   const take = gaining ? ask.max : ask.min;
   const order = gaining ? ranked : ranked.reverse();
