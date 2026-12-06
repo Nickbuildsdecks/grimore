@@ -30286,7 +30286,8 @@ describe('"you may <a targeted action>. If you do, …" (D1063)', () => {
     expect(deck.unknown).toEqual([]);
     for (const row of ROWS.slice(0, 4)) expect(compileCard(row as never), row.name).toMatchObject({ ok: true, unread: [] });
     for (const text of [
-      "When Test Odd enters, you may exile target creature. If you do, return that card to the battlefield tapped under its owner's control at the beginning of the next end step.",
+      // Tapped under its owner's control reads since D2174 (\`return-tapped\`); under yours it does not.
+      'When Test Odd enters, you may exile target creature. If you do, return that card to the battlefield tapped under your control at the beginning of the next end step.',
       // A question after the yes: the order of the two could not be stated.
       'When Test Odd enters, you may tap target creature. If you do, discard a card.',
     ]) {
@@ -68316,6 +68317,104 @@ describe('what a damage sentence dealt: "You gain life equal to the damage dealt
     s = drain(passBoth(apply({ ...s, priority: 1 as SeatIndex }, { type: 'auto:activate', by: 1, card: troll, abilityIndex: 0 } as Action)), 10);
     s = drain(passBoth(apply({ ...s, priority: 0 as SeatIndex }, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Carbonize'), targets: [{ kind: 'card', id: troll }] } as Action)), 10);
     expect(s.instances[troll]!.zone).toBe('exile');
+  });
+});
+
+describe('"At the beginning of the next end step, return that card to the battlefield …" with its riders (D2174)', () => {
+  const row = (name: string, type: string, text: string, pt?: string) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: text, ...(pt === undefined ? {} : { power: pt[0], toughness: pt[2] }) });
+  const JOURNEY = row('Test Journey', 'Instant', "Exile target creature. At the beginning of the next end step, return that card to the battlefield under its owner's control with a +1/+1 counter on it.");
+  const MAZE = row('Test Maze', 'Instant', "Exile target creature. At the beginning of the next end step, return it to the battlefield tapped under its owner's control.");
+  const BEAR = row('Test Bear', 'Creature — Bear', '', '2/2');
+  const ROWS = [JOURNEY, MAZE, BEAR];
+  const deck = customDeck({ id: 'd2174', name: 'Journey', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 51 }], data: ROWS as never[] });
+  const run = (spell: string) => {
+    let s = advanceTo(arena({ decks: { 0: 'd2174', 1: 'd2174' }, deckSpecs: { d2174: deck.deck }, hands: { 0: [spell] },
+      battlefield: { 1: ['Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'card', id: bear }] } as Action)), 10);
+    const gone = ids(s, 1, 'exile').length;
+    s = drain(passBoth(advanceTo(s, 'end')), 20);
+    const back = find(s, 1, 'battlefield', 'Test Bear');
+    return { gone, s, back };
+  };
+
+  it('reads both whole; "your control" with the counter stays unread', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [JOURNEY, MAZE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const mine = row('Test Mine', 'Instant', 'Exile target creature. At the beginning of the next end step, return that card to the battlefield under your control with a +1/+1 counter on it.');
+    expect(compileCard(mine as never)).not.toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('exiled now; back at the end step under its owner, with a +1/+1 counter, untapped', () => {
+    const { gone, s, back } = run('Test Journey');
+    expect(gone).toBe(1);
+    expect([s.instances[back]!.counters['+1/+1'], s.instances[back]!.tapped, s.instances[back]!.zoneSeat]).toEqual([1, false, 1]);
+  });
+
+  it('the tapped return: back tapped, no counter', () => {
+    const { gone, s, back } = run('Test Maze');
+    expect(gone).toBe(1);
+    expect([s.instances[back]!.counters['+1/+1'] ?? 0, s.instances[back]!.tapped]).toEqual([0, true]);
+  });
+});
+
+describe('a pump sized by its own target: "+X/+0 until end of turn, where X is its power" (D2175)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: text, ...extra });
+  const ONWARD = row('Test Onward', 'Instant', 'Target creature gets +X/+0 until end of turn, where X is its power.');
+  const DEFENDER = row('Test Defender', 'Instant', 'Target creature gets +0/+X until end of turn, where X is its mana value.');
+  const SURGE = row('Test Surge', 'Instant', "Target creature gains trample and gets +X/+0 until end of turn, where X is that creature's mana value.");
+  const SUBDUE = row('Test Subdue', 'Instant', 'Prevent all combat damage that would be dealt by target creature this turn. That creature gets +0/+X until end of turn, where X is its mana value.');
+  const OGRE = row('Test Ogre', 'Creature — Ogre', '', { power: '3', toughness: '2', mana_cost: '{3}{R}', cmc: 4 });
+  const ROWS = [ONWARD, DEFENDER, SURGE, SUBDUE, OGRE];
+  const deck = customDeck({ id: 'd2175', name: 'Sized', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 45 }], data: ROWS as never[] });
+  const run = (spell: string) => {
+    const s0 = advanceTo(arena({ decks: { 0: 'd2175', 1: 'd2175' }, deckSpecs: { d2175: deck.deck }, hands: { 0: [spell] },
+      battlefield: { 0: ['Test Ogre'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const ogre = find(s0, 0, 'battlefield', 'Test Ogre');
+    const s = drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', spell), targets: [{ kind: 'card', id: ogre }] } as Action)), 10);
+    return characteristicsOf(s, s.instances[ogre]!);
+  };
+
+  it('reads all four whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [ONWARD, DEFENDER, SURGE, SUBDUE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('its power doubles a 3/2 to 6/2; its mana value 4 makes it 3/6; trample with the mana value: 7/2', () => {
+    const onward = run('Test Onward');
+    expect([onward.power, onward.toughness]).toEqual([6, 2]);
+    const defender = run('Test Defender');
+    expect([defender.power, defender.toughness]).toEqual([3, 6]);
+    const surge = run('Test Surge');
+    expect([surge.power, surge.toughness, surge.keywords.has('trample')]).toEqual([7, 2, true]);
+    const subdue = run('Test Subdue');
+    expect([subdue.power, subdue.toughness]).toEqual([3, 6]);
+  });
+});
+
+describe('"Exile the top two cards of your library. Choose one of them. You may play that card this turn." (D2176)', () => {
+  const row = (name: string, type: string, text: string) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: text });
+  const PICK = row('Test Pick', 'Sorcery', 'Exile the top two cards of your library. Choose one of them. You may play that card this turn.');
+  const LATER = row('Test Later', 'Sorcery', 'Exile the top two cards of your library. Choose one of them. Until the end of your next turn, you may play that card.');
+  const ROWS = [PICK, LATER];
+  const deck = customDeck({ id: 'd2176', name: 'Pick', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 54 }], data: ROWS as never[] });
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('both are exiled before the question; only the one chosen may be played, for the printed time', () => {
+    for (const [spell, through] of [['Test Pick', 'this-turn'], ['Test Later', 'your-next-turn']] as const) {
+      const s0 = advanceTo(arena({ decks: { 0: 'd2176', 1: 'd2176' }, deckSpecs: { d2176: deck.deck }, hands: { 0: [spell] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+      const [a, b] = ids(s0, 0, 'library').slice(0, 2) as [string, string];
+      let s = drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', spell) } as Action)), 10);
+      expect([s.instances[a]!.zone, s.instances[b]!.zone, s.pendingDecision?.seat]).toEqual(['exile', 'exile', 0]);
+      expect(refusal(s, { type: 'auto:decide', by: 0, cards: [] } as Action)).not.toBeNull();
+      s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [b] } as Action), 10);
+      expect([s.instances[a]!.zone, s.instances[a]!.playFromExile, s.instances[b]!.playFromExile?.through]).toEqual(['exile', undefined, through]);
+      expect(Object.keys(s.milledThisWay ?? {})).toEqual([]);
+    }
   });
 });
 

@@ -35150,9 +35150,17 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     waits on the plural referent, which `referentEffect` cannot supply — see D538's deferral.
   */
   // And "tapped" (D1813, Eldrazi Displacer): put back now, tapped. Not with the later return.
+  /*
+    And later with a rider (D2174): "tapped" under its owner's control (Mystifying Maze), or "with a
+    +1/+1 counter on it" (Otherworldly Journey), each its own engine return; `clausesOf` puts the
+    printed "At the beginning of the next end step, return …" in this order.
+  */
+  const plusOne = / with a \+1\/\+1 counter on it at the beginning of the next end step$/i.test(text);
   const restored = /^return target (creature|permanent) to the battlefield( tapped)? under (its owner's|your) control( at the beginning of the next end step)?$/i
-    .exec(text);
-  if (restored !== null && !(restored[2] !== undefined && restored[4] !== undefined)) {
+    .exec(text.replace(/ with a \+1\/\+1 counter on it( at the beginning of the next end step)$/i, '$1'));
+  const laterTapped = restored !== null && restored[2] !== undefined && restored[4] !== undefined;
+  if (restored !== null && !(laterTapped && !/^its/i.test(restored[3]!)) && !(laterTapped && plusOne)
+    && !(plusOne && !/^its/i.test(restored[3]!))) {
     const backTapped = restored[2] !== undefined;
     const spec = targetSpecFrom(`target ${restored[1]!.toLowerCase()}`, true);
     if (spec !== null && pointsAtAPermanent(spec)) {
@@ -35181,8 +35189,8 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
               step: 'end',
               of: 'any',
               subject: inst.id,
-              builtin: toOwner ? 'return-to-owner' : 'return-to-you',
-              description: `return ${nameOfCard(c.state, inst.id)} to the battlefield`,
+              builtin: plusOne ? 'return-plus-one' : backTapped ? 'return-tapped' : toOwner ? 'return-to-owner' : 'return-to-you',
+              description: `return ${nameOfCard(c.state, inst.id)} to the battlefield${backTapped ? ' tapped' : ''}${plusOne ? ' with a +1/+1 counter on it' : ''}`,
             });
           },
         };
@@ -38238,6 +38246,38 @@ function readEffectCore(
       };
     }
   }
+  /*
+    **A pump sized by its own target** (D2175): "Target creature gets +X/+0 until end of turn, where X
+    is its power" (Onward, Rush of Blood, Nantuko Mentor's "that creature's power"), "… +0/+X …, where
+    X is its mana value" (Great Defender; Subdue's and Kry Shield's "That creature gets …" after the
+    referent swap), and with a grant before it: "gains trample and gets +X/+0 …" (Surge of Strength,
+    Berserk). X is the target's power, toughness or mana value as the spell resolves (CR 608.2h),
+    taken once: the pump does not grow with itself. One continuous effect, as `pumpAndGrant` makes.
+  */
+  const sizedByTarget = /^(target [^.]+?) (?:gains ([a-z ,]+?) and )?gets \+(X|0)\/\+(X|0) until end of turn, where X is (?:its|that creature's) (power|toughness|mana value)$/i
+    .exec(clause.trim().replace(/\.$/, ''));
+  if (sizedByTarget !== null && !(sizedByTarget[3] === '0' && sizedByTarget[4] === '0')) {
+    const spec = targetSpecFrom(sizedByTarget[1]!, true);
+    const granted = sizedByTarget[2] === undefined ? undefined : pumpAndGrant(1, 1, sizedByTarget[2]);
+    if (spec !== null && spec.kind === 'creature' && granted !== null) {
+      const which = sizedByTarget[5]!.toLowerCase();
+      const onPower = sizedByTarget[3]!.toUpperCase() === 'X';
+      const onToughness = sizedByTarget[4]!.toUpperCase() === 'X';
+      return {
+        targets: [spec],
+        effect: (c) => {
+          const id = firstCardTarget(c);
+          const inst = id === null ? undefined : c.state.instances[id];
+          if (inst === undefined || inst.zone !== 'battlefield') return c.state;
+          const ch = characteristicsOf(c.state, inst);
+          const n = Math.max(0, which === 'power' ? ch.power : which === 'toughness' ? ch.toughness
+            : c.state.cardDefs[inst.defKey]?.cmc ?? 0);
+          const options: PumpOptions = { ...(granted ?? {}), power: onPower ? n : 0, toughness: onToughness ? n : 0 };
+          return pump(c.state, [inst.id], c.source, c.controller, options);
+        },
+      };
+    }
+  }
   // "Seven" (D1403): Palinchron and Great Whale.
   const untapLands = /^untap up to (one|two|three|four|five|six|seven|\d+) lands$/i.exec(clause.trim());
   if (untapLands !== null) {
@@ -41060,6 +41100,9 @@ function clausesOf(line: string): readonly string[] {
     .replace(/(return (?:it|that card) to the battlefield(?: tapped)? under its owner's control)\.\s+It's an enchantment\b/gi, '$1 as an enchantment')
     // Creeping Bloodsucker (D831): the life gained is the damage the first sentence dealt.
     .replace(/\b(deals \d+ damage to each (?:opponent|other player))\.\s+You gain life equal to the damage dealt this way/gi, '$1 and you gain life equal to the damage dealt this way')
+    // Otherworldly Journey, Mystifying Maze (D2174): the delayed return in the order the blink reader reads.
+    .replace(/\bAt the beginning of the next end step, return (that card|it|the exiled card) to the battlefield( tapped)? under (its owner's|your) control( with a \+1\/\+1 counter on it)?(?=\.|$)/g,
+      (_m, what: string, tapped: string | undefined, whose: string, counter: string | undefined) => `Return ${what} to the battlefield${tapped ?? ''} under ${whose} control${counter ?? ''} at the beginning of the next end step`)
     // Corrupt, Brightflame, Incinerate (D2173): any damage sentence, and what it dealt. See `dealtThisWay`.
     .replace(/\b(deals [^.]*?damage[^.]*?)\.\s+(You gain life equal to the damage dealt this way|A creature dealt damage this way can't be regenerated this turn)(?=\.|$)/gi,
       (_m, first: string, second: string) => `${first} and ${second.charAt(0).toLowerCase()}${second.slice(1)}`)
@@ -41601,6 +41644,50 @@ function exileTopCastNow(clauses: readonly string[], at: number, name: string): 
   return {
     read: { effect: (c) => exileTopCastOffer(c.state, c.controller, c.source, ifDeclined) },
     consumed: otherwise === null ? 2 : 3,
+  };
+}
+
+/**
+ * **One of the top two** (D2176): "Exile the top two cards of your library. Choose one of them. Until
+ * the end of your next turn, you may play that card." (Jaya, Fiery Negotiator's -1, Strongbox Raider,
+ * Fireglass Mentor, Mishra's Research Desk, Heroes' Hangout's and Tectonic Giant's modes.) The cards
+ * are exiled face up before the question (`beforeDecisions`) and kept under the source
+ * (`milledThisWay`, as D1038's milled cards are); one of them is chosen, and only that one gets
+ * D583's permission, for the printed time. The other stays in exile for good. Only as the whole
+ * effect, so the exile cannot be ordered against something before it.
+ */
+function impulseChooseOne(rest: readonly string[], at: number): { read: ReadEffect; consumed: number } | null {
+  if (at !== 0 || rest.length !== 3) return null;
+  const plainOf = (i: number): string => plain(rest[i] ?? '').trim().replace(/\.$/, '');
+  const top = /^exile the top (two|three) cards of your library$/i.exec(plainOf(0));
+  if (top === null || !/^choose one of them$/i.test(plainOf(1))) return null;
+  const through = IMPULSE_PLAY.find(([shape]) => shape.test(plainOf(2)))?.[1];
+  if (through === undefined || !/\b(?:that card|it)\b/i.test(plainOf(2))) return null;
+  const n = WORD_NUMBERS[top[1]!.toLowerCase()]!;
+  return {
+    consumed: 3,
+    read: {
+      beforeDecisions: (c) => {
+        const cards = listAt(c.state, zoneKey(c.controller, 'library')).slice(0, n);
+        const next = cards.reduce((state, id) => withInstance(exileCard(state, id), id, { faceDown: false }), c.state);
+        return { ...next, milledThisWay: { ...(next.milledThisWay ?? {}), [c.source]: cards } };
+      },
+      decisions: [(_state: GameState, source: string): CardsDecisionSpec => ({
+        // Every exile (D1547's zone), narrowed by the filter to the cards this resolution exiled.
+        who: 'controller', from: 'any-exile', min: 1, max: 1,
+        prompt: 'Choose one of the exiled cards; you may play it',
+        filter: (state: GameState, id: string) => (state.milledThisWay?.[source] ?? []).includes(id) && state.instances[id]?.zone === 'exile',
+      })],
+      effect: (c) => {
+        const rest2 = { ...(c.state.milledThisWay ?? {}) };
+        delete rest2[c.source];
+        const chosen = chosenCards(c).filter((id) => c.state.instances[id]?.zone === 'exile');
+        const granted = chosen.reduce((state, id) => withInstance(state, id, {
+          playFromExile: { by: c.controller, grantedTurn: state.turn, through },
+        }), c.state);
+        return { ...granted, milledThisWay: rest2 };
+      },
+    },
   };
 }
 
@@ -47143,6 +47230,9 @@ function composeEffectsAsPrinted(
     // "Exile the top card of your library. You may cast that card. [If you don't, …]" (D1919).
     const castNow = exileTopCastNow(rest, at, name);
     if (castNow !== null) { parts.push(castNow.read); at += castNow.consumed - 1; continue; }
+    // "Exile the top two cards of your library. Choose one of them. … you may play that card." (D2176).
+    const pickOne = impulseChooseOne(rest, at);
+    if (pickOne !== null) { parts.push(pickOne.read); at += pickOne.consumed - 1; continue; }
     // Two sentences that are one effect, wherever in the sequence they sit (D583).
     const impulse = impulseDraw(clause, rest[at + 1]);
     if (impulse !== null) { parts.push(impulse); at++; continue; }

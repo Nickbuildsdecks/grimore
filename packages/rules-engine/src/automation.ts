@@ -8793,7 +8793,7 @@ function resolveObject(
  * if that object is still on the battlefield; one that left, or became a new object (CR 400.7),
  * has no subject and nothing happens.
  */
-const BUILTIN_DELAYED: Readonly<Record<'sacrifice' | 'exile' | 'to-hand' | 'destroy' | 'return-to-owner' | 'return-to-you' | 'draw' | 'remove-plus-one' | 'return-tapped' | 'lose' | 'return-to-hand' | 'copy-spell' | 'untap-two-lands', Resolvable>> = {
+const BUILTIN_DELAYED: Readonly<Record<'sacrifice' | 'exile' | 'to-hand' | 'destroy' | 'return-to-owner' | 'return-to-you' | 'draw' | 'remove-plus-one' | 'return-tapped' | 'lose' | 'return-to-hand' | 'copy-spell' | 'untap-two-lands' | 'return-plus-one', Resolvable>> = {
   /*
     "… copy that spell. You may choose new targets for the copy" (D1530), fired by a next-cast watch
     (`DelayedTrigger.onNextCast`) about the spell it saw, `answering`. A spell gone from the stack by
@@ -8884,6 +8884,19 @@ const BUILTIN_DELAYED: Readonly<Record<'sacrifice' | 'exile' | 'to-hand' | 'dest
       const inst = c.subject === undefined ? undefined : c.state.instances[c.subject];
       return inst === undefined || (inst.zone !== 'graveyard' && inst.zone !== 'exile')
         ? c.state : putOntoBattlefield(c.state, inst.id, inst.owner, { tapped: true });
+    },
+  },
+  /*
+    "At the beginning of the next end step, return that card to the battlefield under its owner's
+    control with a +1/+1 counter on it" (D2174, Otherworldly Journey, Long Road Home): the owner's
+    return, then the counter on the card that arrived, the way D894's immediate returns put theirs.
+  */
+  'return-plus-one': {
+    effect: (c) => {
+      const inst = c.subject === undefined ? undefined : c.state.instances[c.subject];
+      if (inst === undefined) return c.state;
+      const back = putOntoBattlefield(c.state, inst.id, inst.owner);
+      return back.instances[inst.id]?.zone === 'battlefield' ? addCounters(back, inst.id, '+1/+1', 1) : back;
     },
   },
   // "… under your control": the delayed ability's controller, who is the one that scheduled it.

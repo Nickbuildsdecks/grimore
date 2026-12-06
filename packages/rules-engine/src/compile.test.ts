@@ -14269,8 +14269,9 @@ describe('a size read off the board (D521, D522)', () => {
       'Target creature gets +X/-X until end of turn, where X is the number of lands you control.'],
     ['a printed X under "for each", which is the cast-time X and not a count',
       'Target creature gets +X/+X until end of turn for each land you control.'],
+    // "Where X is its power" on a target reads since D2175 (Onward, Nantuko Mentor); this is a count still unread.
     ['a count nothing can count',
-      'Target creature gets +X/+X until end of turn, where X is its power.'],
+      'Target creature gets +X/+X until end of turn, where X is the number of colors it has.'],
     ['a granted word the engine would ignore',
       'Target creature gets +X/+X and gains protection from red until end of turn, where X is the '
         + 'number of lands you control.'],
@@ -16839,9 +16840,10 @@ describe("the blink's second half, read as a clause (D543)", () => {
   });
 
   it.each([
-    ['a counter on the way back (Long Road Home)',
+    // Long Road Home's counter on the way back reads since D2174 (\`return-plus-one\`); under "your control" it is still refused.
+    ['a counter on the way back under your control',
       'Exile target creature. At the beginning of the next end step, return that card to the '
-      + "battlefield under its owner's control with a +1/+1 counter on it."],
+      + 'battlefield under your control with a +1/+1 counter on it.'],
     // 'tapped' (Feign Death's granted ability) reads since D1813 (Eldrazi Displacer); see below.
     ['transformed (Aclazotz\'s wording)',
       'Exile target creature you control, then return it to the battlefield tapped and transformed '
