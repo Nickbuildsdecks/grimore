@@ -75849,3 +75849,52 @@ row carries "Creatures with power 2 or less get +1/+1 …", which still has none
 caught this (1 failed of 10,109); the second ran after the change.
 
 Coverage: 21,468 of 31,906 cards (+17 over D2212's 21,451), 46,320 of 59,887 lines (+21).
+
+## D2215 — Nonbasic, legendary, snow and desert landwalk
+
+Examples: Dryad Sophisticate's "Nonbasic landwalk", Livonya Silone's and Ayumi's "Legendary
+landwalk", Legions of Lim-Dûl's "Snow swampwalk", Rime Dryad's "Snow forestwalk", Trailblazer's
+Boots's "Equipped creature has nonbasic landwalk".
+
+- **`landwalkFrom`** turns a printed word into what `Characteristics.landwalk` keeps: the five basic
+  types as before, `Desert`, `Nonbasic`, `Legendary`, and `Snow <type>`.
+- **`landwalkOver`** is what the block check asks of each of the defender's lands: a land that isn't
+  basic, a legendary land, a snow land of the type, or a land of the subtype.
+- **Read** in a printed keyword line and in an attachment's "has …". The grant until end of turn and
+  the team static keep their basic-only words: no card needs the others there, and no test could
+  tell them apart, so the wider forms were taken out before commit.
+
+Compared on the 294 cards that print "walk": Ayumi, Dryad Sophisticate, Legions of Lim-Dûl, Livonya
+Silone, Rime Dryad and Trailblazer's Boots gained, none lost. Desert Nomads and Hazezon read their
+desertwalk; other lines hold them.
+
+**Tests.** 6 engine tests: all read; nonbasic landwalk is unblockable against a nonbasic land and
+not against basics only; legendary landwalk against a legendary land only; snow swampwalk against a
+snow Swamp and not a plain one; desertwalk against a Desert; the Boots give nonbasic landwalk to the
+equipped creature. **Faults** caught: any land counted as nonbasic (1 test) or legendary (1); snow
+ignored (1); desertwalk not read (2); the attachment's landwalk not read (2); the old subtype-only
+block check (4).
+
+## D2216 — "Attacking Pirates you control get +2/+0", "Commanders you control have …"
+
+Examples: Dire Fleet Neckbreaker's "Attacking Pirates you control get +2/+0", Crossway
+Troublemakers' "Attacking Vampires you control have deathtouch and lifelink", Blight Mound's Pests,
+Elderfang Venom's Elves; Codsworth's "Commanders you control have ward {2}", Anara's "During your
+turn, commanders you control have indestructible".
+
+- **"Attacking <type> you control"** is your creatures with both of the filters that already
+  existed, attacking (`onlyAttacking`) and of the type (`onlySubtypes`). The word must be a creature
+  type.
+- **"Commanders you control / own"** is D806's commander scope, as "Commander creatures you control"
+  already was.
+
+Compared on the 65 cards that print these subjects: 8 gained (Anara, Blight Mound, Crossway
+Troublemakers, Dire Fleet Neckbreaker, Elderfang Venom, Falthis, Guardian Augmenter, The Dilu
+Horse), none lost.
+
+**Tests.** 3 engine tests: both read; only attacking Pirates get +2/+0, not the Pirate at home or the
+attacking Bear; commanders you control get the keyword, your other creatures do not. **Faults**
+caught: the attacking filter dropped (1 test); the type dropped (1 test); "Commanders" not read
+(2 tests).
+
+Coverage: 21,481 of 31,906 cards (+13 over D2214's 21,468), 46,338 of 59,887 lines (+18).
