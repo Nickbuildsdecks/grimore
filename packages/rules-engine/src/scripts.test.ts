@@ -68898,6 +68898,97 @@ describe('a return "with a +1/+1 / flying / stun counter on it", and "a creature
   });
 });
 
+describe('"Your opponents can\'t cast noncreature spells / spells during combat / spells with the chosen name / spells with even mana values" (D2191)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const NARSET = C('Test Narset Seal', 'Enchantment', "Your opponents can't cast noncreature spells.");
+  const MARISI = C('Test Marisi', 'Creature — Cat', "Your opponents can't cast spells during combat.", { power: '5', toughness: '4' });
+  const INTERVENTION = C('Test Intervention', 'Enchantment', "As Test Intervention enters, choose a card name.\nYour opponents can't cast spells with the chosen name.");
+  const WINNOWER = C('Test Winnower', 'Creature — Eldrazi', "Your opponents can't cast spells with even mana values. (Zero is even.)", { power: '6', toughness: '6' });
+  const BOLT = C('Test Bolt', 'Instant', 'Test Bolt deals 1 damage to any target.', { cmc: 1, colors: ['R'] });
+  const SPARK = C('Test Spark', 'Instant', 'Test Spark deals 1 damage to any target.', { cmc: 2, colors: ['R'] });
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { cmc: 2, colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [NARSET, MARISI, INTERVENTION, WINNOWER, BOLT, SPARK, BEAR];
+  const deck = customDeck({ id: 'd2191', name: 'Seals', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 39 }], data: ROWS as never[] });
+  // Seat 0 holds the restriction; seat 1, on its own turn, tries to cast.
+  const table = (mine: string[], theirHand: string[]) => {
+    const s = advanceTo(arena({ decks: { 0: 'd2191', 1: 'd2191' }, deckSpecs: { d2191: deck.deck }, hands: { 1: theirHand }, battlefield: { 0: mine }, turn: 3, firstSeat: 1 }), 'precombat-main');
+    return { ...s, priority: 1 as SeatIndex };
+  };
+  const cast = (s: GameState, card: string): Action => (/Bear/.test(card)
+    ? { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', card), targets: [] }
+    : { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', card), targets: [{ kind: 'player', seat: 0 }] }) as Action;
+
+  it('reads all four whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [NARSET, MARISI, INTERVENTION, WINNOWER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('noncreature: the instant is refused, the creature is not; the holder itself is unaffected', () => {
+    const s = table(['Test Narset Seal'], ['Test Bolt', 'Test Bear']);
+    expect([refusal(s, cast(s, 'Test Bolt')) !== null, refusal(s, cast(s, 'Test Bear'))]).toEqual([true, null]);
+    const mine = advanceTo(arena({ decks: { 0: 'd2191', 1: 'd2191' }, deckSpecs: { d2191: deck.deck }, hands: { 0: ['Test Bolt'] }, battlefield: { 0: ['Test Narset Seal'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    expect(refusal(mine, { type: 'auto:cast', by: 0, card: find(mine, 0, 'hand', 'Test Bolt'), targets: [{ kind: 'player', seat: 1 }] } as Action)).toBeNull();
+  });
+
+  it('during combat: refused in a combat step, allowed in a main phase', () => {
+    const s = table(['Test Marisi'], ['Test Bolt']);
+    expect(refusal(s, cast(s, 'Test Bolt'))).toBeNull();
+    const fighting = { ...s, step: 'declare-attackers' as const };
+    expect(refusal(fighting, cast(fighting, 'Test Bolt'))).toMatch(/during combat/);
+  });
+
+  it('the chosen name: refused for that name, not another', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd2191', 1: 'd2191' }, deckSpecs: { d2191: deck.deck }, hands: { 0: ['Test Intervention'], 1: ['Test Bolt', 'Test Spark'] }, graveyard: { 1: ['Test Bolt'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Intervention'), targets: [] } as Action)), 30);
+    s = drain(apply(s, { type: 'auto:decide', by: 0, cards: [], option: 'Test Bolt' } as Action), 30);
+    s = { ...s, priority: 1 as SeatIndex };
+    expect([refusal(s, cast(s, 'Test Bolt')) !== null, refusal(s, cast(s, 'Test Spark'))]).toEqual([true, null]);
+  });
+
+  it('even mana values: 2 refused, 1 allowed', () => {
+    const s = table(['Test Winnower'], ['Test Bolt', 'Test Spark', 'Test Bear']);
+    expect([refusal(s, cast(s, 'Test Bolt')), refusal(s, cast(s, 'Test Spark')) !== null, refusal(s, cast(s, 'Test Bear')) !== null]).toEqual([null, true, true]);
+  });
+});
+
+describe('"goad each creature target player / that player controls" (D2192)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra });
+  const RAGER = C('Test Rager', 'Sorcery', 'Goad each creature target player controls.');
+  const MARISI = C('Test Marisi', 'Creature — Cat', 'Whenever a creature you control deals combat damage to a player, goad each creature that player controls.', { power: '3', toughness: '3' });
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [RAGER, MARISI, BEAR];
+  const deck = customDeck({ id: 'd2192', name: 'Goads', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 51 }], data: ROWS as never[] });
+  const pod = (hand: string[], mine: string[] = ['Test Bear']) => advanceTo(arena({
+    format: 'pod', seats: 3, decks: { 0: 'd2192', 1: 'd2192', 2: 'd2192' }, deckSpecs: { d2192: deck.deck },
+    hands: { 0: hand }, battlefield: { 0: mine, 1: ['Test Bear'], 2: ['Test Bear'] }, turn: 4, firstSeat: 0,
+  }), 'precombat-main');
+  const goadedBy = (s: GameState, id: string) => characteristicsOf(s, s.instances[id]!).goadedBy;
+
+  it('reads both whole; the plain mass goad still reads', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [RAGER, MARISI]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const plainGoad = compileCard({ ...RAGER, oracle_text: 'Goad each creature your opponents control.' } as never);
+    expect(plainGoad).toMatchObject({ ok: true, unread: [] });
+    // Still D1149's reader, with the bot's hint that a mass goad points at the opponents.
+    expect(plainGoad.ok && plainGoad.script !== undefined && (plainGoad.script as { goadsOpponents?: boolean }).goadsOpponents).toBe(true);
+  });
+
+  it('the target player\'s creatures are goaded; the other opponent\'s and the caster\'s are not', () => {
+    let s = pod(['Test Rager']);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Rager'), targets: [{ kind: 'player', seat: 1 }] } as Action)), 30);
+    expect([1, 2, 0].map((seat) => goadedBy(s, find(s, seat as SeatIndex, 'battlefield', 'Test Bear')))).toEqual([[0], [], []]);
+  });
+
+  it('Marisi: the player dealt combat damage has its creatures goaded', () => {
+    let s = advanceTo(pod([], ['Test Marisi']), 'declare-attackers');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: find(s, 0, 'battlefield', 'Test Marisi'), defender: 2 }] } as Action);
+    s = advanceTo(s, 'declare-blockers');
+    s = apply(s, { type: 'auto:block', by: 2, blocks: [] } as unknown as Action);
+    s = drain(advanceTo(s, 'postcombat-main'), 30);
+    expect([goadedBy(s, find(s, 2, 'battlefield', 'Test Bear')), goadedBy(s, find(s, 1, 'battlefield', 'Test Bear'))]).toEqual([[0], []]);
+  });
+});
+
 describe('three counts off the turn\'s tallies: life gained, cards discarded, spells opponents cast (D1720)', () => {
   const R = (name: string, text: string) => ({ name, type_line: 'Sorcery', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' });
   const HOLLOW = R('Test Hollow', "You gain 1 life for each card you've cycled or discarded this turn.");

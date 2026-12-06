@@ -15700,7 +15700,7 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
     list is built once, from the board as it stands, before anything moves, for the reason the
     wrath gives.
   */
-  const mass = /^(destroy|exile|tap|untap|return) (?:all|each) (.+?)( to (?:their|its) owners?'s? hands?)?$/i.exec(text);
+  const mass = /^(destroy|exile|tap|untap|return|goad) (?:all|each) (.+?)( to (?:their|its) owners?'s? hands?)?$/i.exec(text);
   if (mass !== null) {
     const verb = mass[1]!.toLowerCase();
     const toHand = mass[3] !== undefined;
@@ -15748,12 +15748,22 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
       }
       if (verb === 'tap') return freezes ? freezeNextUntap(tap(state, id, true), id) : tap(state, id, true);
       if (verb === 'untap') return tap(state, id, false);
+      /*
+        And goad over one target player's creatures (D2192): "Goad each creature target player controls"
+        (Geode Rager, Maestros Confluence), and through the referent "goad each creature that player
+        controls" (Marisi, Komainu Battle Armor). Creatures only, as the plain mass goad's are.
+      */
+      if (verb === 'goad') {
+        const inst = state.instances[id];
+        return inst !== undefined && characteristicsOf(state, inst).isCreature ? goad(state, [id], c.source, c.controller) : state;
+      }
       return bounceToHand(state, id);
     };
     const aimed = /\s+target (player|opponent) controls$/i.exec(scoped);
     const phrase = aimed === null ? scoped : scoped.slice(0, aimed.index);
     const scope = /\s+(?:you|your opponents|each opponent|you don't) control$/i.test(phrase) && aimed !== null ? null : massScope(phrase);
-    if (scope !== null && aimed !== null && (verb === 'return') === toHand && (!freezes || verb === 'tap') && (!returns || verb === 'exile')) {
+    if (scope !== null && aimed !== null && (verb === 'return') === toHand && (!freezes || verb === 'tap') && (!returns || verb === 'exile')
+      && (verb !== 'goad' || tail === null)) {
       const spec = aimed[1]!.toLowerCase() === 'opponent' ? TARGET_OPPONENT : verb === 'untap' ? TARGET_PLAYER_HELPED : TARGET_PLAYER;
       return {
         targets: [spec],
@@ -15766,7 +15776,8 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
         },
       };
     }
-    if (scope !== null && aimed === null && (tail === null || (returns && verb === 'exile')) && (verb === 'return') === toHand) {
+    // The plain mass goad stays the goad reader's (D1149), which sets its bot hint.
+    if (scope !== null && aimed === null && verb !== 'goad' && (tail === null || (returns && verb === 'exile')) && (verb === 'return') === toHand) {
       return { effect: (c) => scope(c).reduce((state, id) => act(c, state, id), c.state) };
     }
   }
@@ -52998,6 +53009,11 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
     // Grafdigger's Cage, Weathered Runestone, Kunoros (D1241).
     [/^players can't cast spells from graveyards or libraries$/i, ['no-graveyard-casts', 'no-library-casts']],
     [/^players can't cast spells from graveyards$/i, ['no-graveyard-casts']],
+    // D2191: the opponents' casts, by kind, by step, by the chosen name, by an even mana value.
+    [/^your opponents can't cast noncreature spells$/i, ['opponents-no-noncreature']],
+    [/^your opponents can't cast spells during combat$/i, ['opponents-no-spells-combat']],
+    [/^your opponents can't cast spells with the chosen name$/i, ['opponents-chosen-name']],
+    [/^your opponents can't cast spells with even mana values(?: \(zero is even\.\))?$/i, ['opponents-even-mana-value']],
     [/^during your turn, your opponents can't cast spells or activate abilities of artifacts, creatures, or enchantments$/i,
       ['opponents-no-spells-your-turn', 'opponents-no-abilities-your-turn']],
   ];

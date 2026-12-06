@@ -4127,7 +4127,14 @@ export type CastLimit =
   /** "Noncreature spells with mana value equal to the chosen number can't be cast" (D1766): Sanctum Prelate. */
   | 'chosen-number-noncreature'
   /** "Players can't cast spells from graveyards [or libraries]" (D1241): Grafdigger's Cage, Kunoros. */
-  | 'no-graveyard-casts' | 'no-library-casts';
+  | 'no-graveyard-casts' | 'no-library-casts'
+  /**
+   * D2191, each the opponents' casts only: "Your opponents can't cast noncreature spells" (Narset
+   * Transcendent's emblem), "… spells during combat" (Marisi, Megatron), "… spells with the chosen
+   * name" (Council of the Absolute, Gideon's Intervention), "… spells with even mana values" (Void
+   * Winnower).
+   */
+  | 'opponents-no-noncreature' | 'opponents-no-spells-combat' | 'opponents-chosen-name' | 'opponents-even-mana-value';
 
 /** One option of a choice of additional costs (D1717): see `CardScript.additionalCost`'s `either`. */
 export type EitherCostOption =

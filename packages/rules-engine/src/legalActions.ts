@@ -37,7 +37,7 @@ import { modeExtraCost, spliceFits, AWAKEN_LAND,
 } from './scriptTypes.js';
 import { BESTOW_TARGET, MUTATE_TARGET, legalTargets } from './targeting.js';
 import { PACT_KINDS } from './pacts.js';
-import { MAIN_STEPS, type DecisionZone, type Step, type Target } from './turnTypes.js';
+import { COMBAT_STEPS, MAIN_STEPS, type DecisionZone, type Step, type Target } from './turnTypes.js';
 import type { GameState, PactKind, SeatIndex } from './types.js';
 
 /**
@@ -1102,6 +1102,9 @@ export function castProhibition(
   const nonartifact = state.spellsCastThisTurnByKind?.[`${seat}:nonartifact`] ?? 0;
   for (const { limit, from, name, chosenName, chosenNumber, exiledNames } of castLimitsInPlay(state)) {
     if (limit === 'chosen-name' && chosenName !== undefined && spellName === chosenName) return `${name}: spells named ${chosenName} can't be cast`;
+    if (limit === 'opponents-chosen-name' && from !== seat && chosenName !== undefined && spellName === chosenName) {
+      return `${name}: your opponents can't cast spells named ${chosenName}`;
+    }
     if (limit === 'opponents-exiled-name' && from !== seat && spellName !== undefined && (exiledNames ?? []).includes(spellName)) {
       return `${name}: your opponents can't cast spells named ${spellName}`;
     }
@@ -1123,6 +1126,19 @@ export function castProhibition(
     }
     if (limit === 'opponents-no-spells-your-turn' && theirs && state.activeSeat === from) return `${name}: no spells during its controller's turn`;
     if (limit === 'opponents-hand-only' && theirs && !fromHand) return `${name}: you can cast spells only from your hand`;
+    /*
+      D2191: Narset Transcendent's emblem, "Your opponents can't cast noncreature spells"; Marisi's and
+      Megatron's "… during combat" (any combat step, whoever's turn it is); Council of the Absolute's
+      and Gideon's Intervention's "… spells with the chosen name"; Void Winnower's "… spells with even
+      mana values" (zero is even, an X counted as 0 as Sanctum Prelate's is).
+    */
+    if (limit === 'opponents-no-noncreature' && theirs && !isCreature) return `${name}: your opponents can't cast noncreature spells`;
+    if (limit === 'opponents-no-spells-combat' && theirs && (COMBAT_STEPS as readonly string[]).includes(state.step)) {
+      return `${name}: your opponents can't cast spells during combat`;
+    }
+    if (limit === 'opponents-even-mana-value' && theirs && manaValue !== undefined && manaValue % 2 === 0) {
+      return `${name}: your opponents can't cast spells with even mana values`;
+    }
     if (limit === 'each-one-nonartifact' && !isArtifact && nonartifact >= 1) return `${name}: no more than one nonartifact spell each turn`;
     // Grafdigger's Cage, Kunoros (D1241): flashback, escape, a Yawgmoth's Will, a Future Sight.
     if (limit === 'no-graveyard-casts' && fromZone === 'graveyard') return `${name}: spells can't be cast from graveyards`;
