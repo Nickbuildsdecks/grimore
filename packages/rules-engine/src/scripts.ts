@@ -23,7 +23,7 @@ import {
   parseTypeLine, ringBearerOf, ringLevel, THE_RING,
   printedKeywords,
   type StaticCountable,
-  printedLandwalk, protectionQuality, shortName, SELF_TYPE_WORDS, type Characteristics, type TypeLine,
+  printedLandwalk, protectionQuality, shortName, SELF_TYPE_WORDS, type Characteristics, type TypeLine, landwalkFrom,
 } from './characteristics.js';
 import { isFaceDownPermanent, zoneKey, type CardDef, type CardInstance } from './cards.js';
 import { listAt, withInstance, withZones } from './cardActions.js';
@@ -20959,11 +20959,10 @@ export function attachmentRider(text: string): { bonus: PumpOptions; harmful: bo
   // Toxic (D2159): "Enchanted creature has toxic 2" (Necrogen Communion), `PumpOptions.toxic`.
   const toxic = /^has toxic (\d+)$/i.exec(rider);
   if (toxic !== null && Number(toxic[1]) > 0) return { bonus: { toxic: Number(toxic[1]) }, harmful: false };
-  const walk = /^has (plains|island|swamp|mountain|forest)walk$/i.exec(rider);
-  if (walk !== null) {
-    const land = walk[1]!.charAt(0).toUpperCase() + walk[1]!.slice(1).toLowerCase();
-    return { bonus: { landwalk: [land] }, harmful: false };
-  }
+  // Any landwalk `landwalkFrom` names (D2215): "Equipped creature has nonbasic landwalk" (Trailblazer's Boots).
+  const walkRider = /^has (.+walk)$/i.exec(rider);
+  const land = walkRider === null ? null : landwalkFrom(walkRider[1]!);
+  if (land !== null) return { bonus: { landwalk: [land] }, harmful: false };
   return null;
 }
 
@@ -53718,7 +53717,8 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
   */
   // And "Commander creatures you control get +2/+2 and have indestructible" (D806, Bastion Protector),
   // on the same scope: your commanders. One stolen by an opponent is the edge this does not split.
-  const commanders = /^commander creatures you (?:own|control) (get|have) (.+)$/i.exec(text);
+  // And "Commanders you control have ward {2}" (D2216, Codsworth), the same commanders.
+  const commanders = /^commander(?: creature)?s you (?:own|control) (get|have) (.+)$/i.exec(text);
   /*
     D941: the opponents' side ("Creatures your opponents control get -1/-0", Curfew's kin), the
     attacking ones ("Attacking creatures you control get +1/+1"), and the countered ones ("Each
@@ -53731,6 +53731,13 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
   // A Curse's player's (D1949): "Creatures enchanted player controls get -1/-1" (Curse of Death's Hold).
   const cursedOnes = /^creatures enchanted player controls (get|have|lose) (.+)$/i.exec(text);
   const attacking = /^attacking creatures you control (get|have) (.+)$/i.exec(text);
+  // And of a creature type (D2216): "Attacking Pirates you control get +2/+0" (Dire Fleet
+  // Neckbreaker), "Attacking Vampires you control have deathtouch and lifelink" (Crossway Troublemakers).
+  const attackingTyped = /^[Aa]ttacking ([A-Z][A-Za-z'-]*) you control (get|have) (.+)$/.exec(text);
+  const attackingType = attackingTyped === null ? null : (() => {
+    const sub = subtypeFromTribalPhrase(attackingTyped[1]!, 'plural');
+    return sub !== null && isCreatureType(sub) ? sub : null;
+  })();
   /*
     D1126: "Other creatures you control with flying get +1/+1" (Empyrean Eagle, Thunderclap Wyvern,
     Spirit of the Spires, Stalwart Shield-Bearers' "with defender"). A size change only: the
@@ -53824,6 +53831,10 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
   } else if (cursedOnes !== null) {
     scope = 'enchanted-player-creatures';
     predicate = `${cursedOnes[1]!.toLowerCase()} ${cursedOnes[2]}`;
+  } else if (attackingType !== null) {
+    scope = 'controller-creatures';
+    filter = { onlyAttacking: true, onlySubtypes: [attackingType] };
+    predicate = `${attackingTyped![2]!} ${attackingTyped![3]}`;
   } else if (attacking !== null) {
     scope = 'controller-creatures';
     filter = { onlyAttacking: true };

@@ -396,6 +396,33 @@ export const isLegendary = (line: TypeLine): boolean =>
 /** The five basic land types, in the order the rules list them, for printed landwalk. */
 const LAND_TYPES = ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest'] as const;
 
+/**
+ * The landwalk a word names (CR 702.14), as `Characteristics.landwalk` keeps it: "islandwalk" is
+ * `Island`, and since D2215 "desertwalk" is `Desert` (a land type too), "nonbasic landwalk" is
+ * `Nonbasic`, "legendary landwalk" is `Legendary`, and "snow swampwalk" is `Snow Swamp`. `null`
+ * for anything else. See `landwalkOver` for what each is checked against.
+ */
+export function landwalkFrom(word: string): string | null {
+  const text = word.trim().toLowerCase();
+  const basic = LAND_TYPES.find((type) => `${type.toLowerCase()}walk` === text);
+  if (basic !== undefined) return basic;
+  if (text === 'desertwalk') return 'Desert';
+  if (text === 'nonbasic landwalk') return 'Nonbasic';
+  if (text === 'legendary landwalk') return 'Legendary';
+  const snow = LAND_TYPES.find((type) => `snow ${type.toLowerCase()}walk` === text);
+  return snow === undefined ? null : `Snow ${snow}`;
+}
+
+/** Whether a land with this type line is one the landwalk `walk` walks over (D2215). */
+export function landwalkOver(typeLine: TypeLine, walk: string): boolean {
+  const has = (supertype: string): boolean => typeLine.supertypes.some((s) => s.toLowerCase() === supertype);
+  if (walk === 'Nonbasic') return !has('basic');
+  if (walk === 'Legendary') return has('legendary');
+  const snow = /^Snow (.+)$/.exec(walk);
+  if (snow !== null) return has('snow') && hasSubtype(typeLine, snow[1]!);
+  return hasSubtype(typeLine, walk);
+}
+
 /** The colour each printed colour word names, for "protection from red". */
 const COLOUR_WORDS: Readonly<Record<string, Color>> = Object.freeze({
   white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G',
@@ -599,8 +626,8 @@ function printedPart(part: string): PrintedPart | null {
     would be a word no rule reads; `printedColors` is where the fact belongs (D515).
   */
   if (text === 'devoid') return { kind: 'devoid' };
-  const walk = LAND_TYPES.find((type) => `${type.toLowerCase()}walk` === text);
-  if (walk !== undefined) return { kind: 'landwalk', type: walk };
+  const walk = landwalkFrom(text);
+  if (walk !== null) return { kind: 'landwalk', type: walk };
   // Digits only: every legal printing carries one, and a spelled-out or missing count is a shape
   // this has not seen — reading it would be inventing a number (D259).
   const toxic = /^toxic (\d+)$/.exec(text);

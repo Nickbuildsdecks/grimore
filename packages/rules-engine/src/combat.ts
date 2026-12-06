@@ -12,7 +12,7 @@
  * survive combat damage if it is pumped in response.
  */
 import {
-  hasType, allAbilitiesLost, assignsNoCombatDamage, clauseMatches, characteristicsOf, combatDamagePrevented, hasSubtype, isCreatureType, keywordBlockRules,
+  hasType, allAbilitiesLost, assignsNoCombatDamage, clauseMatches, characteristicsOf, combatDamagePrevented, hasSubtype, isCreatureType, keywordBlockRules, landwalkOver,
   playerCountersPrevented, protectionApplies,
   type BlockerClause, type Characteristics,
 } from './characteristics.js';
@@ -444,11 +444,12 @@ export function canBlock(state: GameState, blockerId: string, attackerId: string
       if (inst === undefined) continue;
       const ch = characteristicsOf(state, inst);
       if (!ch.isLand) continue;
-      const walked = attacker.ch.landwalk.find((subtype) => hasSubtype(ch.typeLine, subtype));
+      // And nonbasic, legendary and snow landwalk (D2215): see `landwalkOver`.
+      const walked = attacker.ch.landwalk.find((walk) => landwalkOver(ch.typeLine, walk));
       if (walked !== undefined) {
         return {
           card: blockerId,
-          reason: `${attacker.ch.name} can't be blocked while you control a ${walked}`,
+          reason: `${attacker.ch.name} can't be blocked while you control a ${walked === 'Nonbasic' ? 'nonbasic land' : walked === 'Legendary' ? 'legendary land' : walked}`,
         };
       }
     }

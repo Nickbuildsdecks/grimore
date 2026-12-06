@@ -120105,6 +120105,89 @@ describe('"Nonblack creatures get -1/-1", "Other nonblack creatures you control 
   });
 });
 
+describe('nonbasic, legendary, snow and desert landwalk (D2215)', () => {
+  const C = (name: string, text: string) => ({ name, type_line: 'Creature — Dryad', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '1', toughness: '1' });
+  const L = (name: string, type: string) => ({ name, type_line: type, oracle_text: '', mana_cost: '', cmc: 0, colors: [], layout: 'normal' });
+  const WALKERS = [C('Test Nonbasic Walker', 'Nonbasic landwalk'), C('Test Legend Walker', 'Legendary landwalk'), C('Test Snow Walker', 'Snow swampwalk'), C('Test Desert Walker', 'Desertwalk')];
+  const BOOTS = { name: 'Test Boots', type_line: 'Artifact — Equipment', oracle_text: 'Equipped creature has nonbasic landwalk.\nEquip {0}', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal' };
+  const LANDS = [L('Test Wastes', 'Land'), L('Test Legend Land', 'Legendary Land'), L('Test Snow Swamp', 'Basic Snow Land — Swamp'), L('Test Dunes', 'Land — Desert')];
+  const ROWS = [...WALKERS, BOOTS, ...LANDS, C('Test Bear', '')];
+  const deck = customDeck({ id: 'd2215', name: 'Walkers', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Swamp', count: 40 }], data: ROWS as never[] });
+  /** Whether the opponent's Bear can block `walker` while the opponent controls `lands`. */
+  const blockable = (walker: string, lands: string[], extra: string[] = []) => {
+    let s = arena({ decks: { 0: 'd2215', 1: 'd2215' }, deckSpecs: { d2215: deck.deck }, battlefield: { 0: [walker, ...extra], 1: [...lands, 'Test Bear'] }, turn: 3, firstSeat: 0 } as never);
+    s = advanceTo({ ...s, instances: Object.fromEntries(Object.entries(s.instances).map(([id, inst]) => [id, { ...inst, enteredTurn: 0 }])) }, 'precombat-main');
+    const attacker = find(s, 0, 'battlefield', walker);
+    if (extra.includes('Test Boots')) {
+      s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Boots'), abilityIndex: 0, targets: [{ kind: 'card', id: attacker }] } as Action)), 20);
+    }
+    s = advanceTo(s, 'declare-attackers');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker, defender: 1 }] } as Action);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = passBoth(s);
+    s = advanceTo(s, 'declare-blockers');
+    return canBlock(s, find(s, 1, 'battlefield', 'Test Bear'), attacker, 1) === null;
+  };
+
+  it('reads them all', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [...WALKERS, BOOTS]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('nonbasic landwalk: unblockable against a nonbasic land, not against basics only', () => {
+    expect([blockable('Test Nonbasic Walker', ['Test Wastes']), blockable('Test Nonbasic Walker', ['Swamp'])]).toEqual([false, true]);
+  });
+
+  it('legendary landwalk: a legendary land only', () => {
+    expect([blockable('Test Legend Walker', ['Test Legend Land']), blockable('Test Legend Walker', ['Test Wastes'])]).toEqual([false, true]);
+  });
+
+  it('snow swampwalk: a snow Swamp, not a plain one', () => {
+    expect([blockable('Test Snow Walker', ['Test Snow Swamp']), blockable('Test Snow Walker', ['Swamp'])]).toEqual([false, true]);
+  });
+
+  it('desertwalk: a Desert', () => {
+    expect([blockable('Test Desert Walker', ['Test Dunes']), blockable('Test Desert Walker', ['Test Wastes'])]).toEqual([false, true]);
+  });
+
+  it("the Boots give nonbasic landwalk to the creature they're attached to", () => {
+    expect([blockable('Test Bear', ['Test Wastes'], ['Test Boots']), blockable('Test Bear', ['Test Wastes'])]).toEqual([false, true]);
+  });
+});
+
+describe('"Attacking Pirates you control get +2/+0", "Commanders you control have …" (D2216)', () => {
+  const C = (name: string, type: string, text: string) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', power: '1', toughness: '1' });
+  const NECKBREAKER = C('Test Neckbreaker', 'Creature — Human', 'Attacking Pirates you control get +2/+0.');
+  const WARDEN = C('Test Warden', 'Creature — Robot', 'Commanders you control have deathtouch.');
+  const ROWS = [NECKBREAKER, WARDEN, C('Test Pirate', 'Creature — Human Pirate', ''), C('Test Bear', 'Creature — Bear', '')];
+  const deck = customDeck({ id: 'd2216', name: 'Pirates', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 44 }], data: ROWS as never[] });
+  const table = (mine: string[]) => {
+    const s = arena({ decks: { 0: 'd2216', 1: 'd2216' }, deckSpecs: { d2216: deck.deck }, battlefield: { 0: mine }, turn: 3, firstSeat: 0 } as never);
+    return advanceTo({ ...s, instances: Object.fromEntries(Object.entries(s.instances).map(([id, inst]) => [id, { ...inst, enteredTurn: 0 }])) }, 'declare-attackers');
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [NECKBREAKER, WARDEN]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('only attacking Pirates: the Pirate at home and the attacking Bear get nothing', () => {
+    let s = table(['Test Neckbreaker', 'Test Pirate', 'Test Pirate', 'Test Bear']);
+    const [atk, home] = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Pirate');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: atk!, defender: 1 }, { attacker: bear, defender: 1 }] } as Action);
+    const p = (id: string) => characteristicsOf(s, s.instances[id]!).power;
+    expect([p(atk!), p(home!), p(bear)]).toEqual([3, 1, 1]);
+  });
+
+  it('commanders you control, not your other creatures', () => {
+    let s = table(['Test Warden', 'Test Bear', 'Test Pirate']);
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = { ...s, instances: { ...s.instances, [bear]: { ...s.instances[bear]!, isCommander: true } } } as GameState;
+    const has = (name: string) => characteristicsOf(s, s.instances[find(s, 0, 'battlefield', name)]!).keywords.has('deathtouch' as never);
+    expect([has('Test Bear'), has('Test Pirate')]).toEqual([true, false]);
+  });
+});
+
 describe('"~ gets +1/-1 or -1/+1 until end of turn" (D1999)', () => {
   const LING = { name: 'Test Ling', type_line: 'Creature — Shapeshifter', oracle_text: '{0}: Test Ling gets +1/-1 or -1/+1 until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '2', toughness: '2' };
   const AURA = { name: 'Test Pemmin', type_line: 'Enchantment — Aura', oracle_text: 'Enchant creature\n{0}: Enchanted creature gets +1/-1 or -1/+1 until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' };
