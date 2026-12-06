@@ -92332,3 +92332,43 @@ game was legal and the guard is the harness's, not an engine fault, as with D771
 seed was replayed alone and stopped at the same place.
 
 Coverage: 21,344 of 31,906 cards (+17 over D2178's 21,327), 46,144 of 59,887 lines (+42).
+
+## D2181 — "Target artifact or creature becomes an artifact creature with base power and toughness 4/4 and gains flying"
+
+D1544's `artifactAnimation` read Karn's Touch and its kin. It now also takes:
+- "target artifact or creature" (I Am Iron Man, Mind Transfer Protocol);
+- "an artifact creature with base power and toughness 4/5";
+- "a 4/4 Angel artifact creature" (Majestic Metamorphosis), whose creature type replaces the ones it
+  had;
+- "and gains flying";
+- the duration printed first;
+- "a Dinosaur artifact creature with base power and toughness 4/3 in addition to its other types"
+  (Relic's Roar), which takes nothing away and adds the creature type;
+- no duration at all (Iron Man, Futurist Paragon; Tezzeret, Agent of Bolas's "-1: Target artifact becomes an artifact creature
+  with base power and toughness 5/5"). That one lasts: the effect is kept on the artifact itself, as
+  amass keeps an Army's type, so it does not end when Tezzeret leaves.
+
+**A correction for the cards that already read.** The new card types replace the old ones (CR
+205.1b), so the effect now removes land, enchantment, planeswalker and battle as well as adding
+artifact and creature. Karn's Touch on an artifact land used to leave it a land; now it is not one
+until the effect ends.
+
+**Tests.** 3 engine tests:
+- All three read whole.
+- A 2/2 Bear and a noncreature artifact each become a 4/4 flying artifact creature, the Bear keeping
+  its type; the Angel spell makes the Bear an Angel and not a Bear; an artifact land becomes a 4/4
+  artifact creature that is not a land.
+- "Until end of turn" ends by the next turn; with no duration the 5/5 is still there.
+- (In the second test) Relic's Roar on the artifact land leaves it a land, and on the Bear leaves it
+  a Bear and a Dinosaur.
+
+**Faults injected by hand,** caught and restored: the old card types kept (1 test, after the artifact
+land was added: without it this fault went through), the Angel added to its types rather than
+replacing them (1 test), the lasting form made to end with its source's effects (1 test), flying
+dropped (1 test), "in addition to its other types" ignored (1 test).
+
+Compared before and after on the 213 cards that print "becomes a … artifact creature": I Am Iron Man,
+Iron Man, Futurist Paragon, Majestic Metamorphosis, Mind Transfer Protocol, Relic's Roar and Tezzeret,
+Agent of Bolas gained, none lost.
+
+Coverage: 21,351 of 31,906 cards (+7 over D2180's 21,344), 46,156 of 59,887 lines (+12).
