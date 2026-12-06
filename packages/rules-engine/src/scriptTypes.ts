@@ -2783,7 +2783,9 @@ export interface ChoiceDecisionSpec {
   readonly askOnlyIfChosen?: string;
   readonly who: 'controller' | 'target-player' | 'each-player' | 'each-opponent'
   | 'hit-player' | 'acting-player' | 'referent-player' | 'target-or-its-controller' | 'an-opponent'
-  | 'each-player-from-you';
+  | 'each-player-from-you'
+  /** Each player the spell targets, in the order chosen (D2220): "Choose two target players. Each of them searches …". */
+  | 'each-target-player';
   readonly prompt: string;
   /** The words, in the order the table shows them. The first is the default a bot falls back on. */
   readonly options: readonly string[];

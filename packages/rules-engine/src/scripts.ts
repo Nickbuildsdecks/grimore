@@ -19328,6 +19328,13 @@ function selfEffect(
     one above, and the phrase must read whole: "controlled by the same player" or "with equal
     toughness" is a condition on the set the target reader cannot say, and refuses.
   */
+  /*
+    And two players (D2220, Scheming Symmetry): "Choose two target players." names them, and the
+    "Each of them …" sentence after it is read once for each (see `composeEffects`).
+  */
+  if (/^choose two target players$/i.test(text)) {
+    return { targets: [{ ...TARGET_PLAYER, count: 2, description: 'two target players' }], effect: (c) => c.state };
+  }
   const chosenTargets = /^choose ((?:any number of|up to (?:two|three)|two|three) target creatures(?: you control)?)$/i.exec(text);
   if (chosenTargets !== null) {
     const spec = targetSpecFrom(chosenTargets[1]!, /you control$/i.test(chosenTargets[1]!));
@@ -47660,6 +47667,48 @@ function composeEffectsAsPrinted(
           ? addCounters(state, t.id, kind, many) : state), c.state),
       });
       continue;
+    }
+    /*
+      "Each of them searches their library for a card, then shuffles and puts that card on top" (D2220)
+      after "Choose two target players": the sentence read as "Target player searches …" and done for
+      each player chosen, in the order chosen. Only after the one sentence that chose them, and only a
+      sentence that asks nothing and aims at the one player.
+    */
+    const eachPlayer = /^each of them (.+)$/i.exec(clause.trim().replace(/\.$/, ''));
+    const players = parts.filter((part) => part.targets !== undefined);
+    if (eachPlayer !== null && players.length === 1 && players[0]!.targets!.length === 1
+      && players[0]!.targets![0]!.kind === 'player' && (players[0]!.targets![0]!.count ?? 1) === 2) {
+      // The sentence's ", then …" steps, which `clausesOf` has already cut off as clauses of their own,
+      // "then" dropped: a clause opening in lower case continues the sentence, as a new one would not.
+      let tail = eachPlayer[1]!;
+      let taken = 0;
+      while (rest[at + 1 + taken] !== undefined && /^[a-z]/.test(rest[at + 1 + taken]!.trim())) {
+        tail += `, then ${rest[at + 1 + taken]!.trim().replace(/^then\s+/i, '').replace(/\.$/, '')}`;
+        taken += 1;
+      }
+      /*
+        A search, which asks the searching player (D1543's `anotherPlayersSearch`): the same question put
+        to each player chosen (`each-target-player`), and each answer's search run for that player.
+      */
+      const searched = /^searches their library for (.+)$/i.exec(tail);
+      const search = searched === null ? undefined : anotherPlayersSearch(
+        `each player searches their library for ${searched[1]!.replace(/\bputs\b/gi, 'put').replace(/\bshuffles\b/gi, 'shuffle').replace(/\breveals\b/gi, 'reveal')}`, name, where);
+      if (search !== undefined && search !== null && (search.decisions ?? []).length === 1) {
+        at += taken;
+        const question = search.decisions![0]!;
+        parts.push({ ...search, decisions: [{ ...(question as object), who: 'each-target-player' } as DecisionSpecOf] });
+        continue;
+      }
+      const inner = composeEffects(clausesOf(`Target player ${tail}.`), name, where);
+      if (inner !== null && inner.targets?.length === 1 && inner.targets[0]!.kind === 'player'
+        && (inner.decisions ?? []).length === 0 && inner.reflexive === undefined) {
+        at += taken;
+        parts.push({
+          effect: (c) => c.targets.reduce((state, t) => (t.kind === 'player'
+            ? inner.effect({ ...c, state, targets: [t], targetSlots: [t] }) : state), c.state),
+        });
+        continue;
+      }
     }
     const forfeit = edictOrDiscard(clause, rest[at + 1]);
     if (forfeit !== null) { parts.push(forfeit); at++; continue; }

@@ -120262,6 +120262,116 @@ describe('an exclaimed flavor word, "Exterminate! —" (D2219)', () => {
   });
 });
 
+describe('"Choose two target players. Each of them …" (D2220, Scheming Symmetry)', () => {
+  const R = (name: string, type: string, text: string) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' });
+  const SYMMETRY = R('Test Symmetry', 'Sorcery', 'Choose two target players. Each of them searches their library for a card, then shuffles and puts that card on top.');
+  const BOON = R('Test Boon', 'Sorcery', 'Choose two target players. Each of them draws two cards.');
+  const GEM = R('Test Gem', 'Artifact', '');
+  const ROWS = [SYMMETRY, BOON, GEM];
+  const deck = customDeck({ id: 'd2220', name: 'Symmetry', entries: [{ name: 'Test Symmetry', count: 3 }, { name: 'Test Boon', count: 3 }, { name: 'Test Gem', count: 4 }, { name: 'Swamp', count: 50 }], data: ROWS as never[] });
+  const pod = (spell: string) => advanceTo(arena({ format: 'pod', seats: 3, decks: { 0: 'd2220', 1: 'd2220', 2: 'd2220' }, deckSpecs: { d2220: deck.deck }, hands: { 0: [spell] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+  const cast = (s: GameState, spell: string, seats: SeatIndex[]) =>
+    drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: seats.map((seat) => ({ kind: 'player', seat })) } as Action)), 20);
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [SYMMETRY, BOON]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the two chosen players are each asked, from their own library, and their card ends on top; the third is not asked', () => {
+    let s = cast(pod('Test Symmetry'), 'Test Symmetry', [1, 2]);
+    const asked: number[] = [];
+    const chose: Record<number, string> = {};
+    for (let i = 0; i < 6 && s.pendingDecision !== null; i++) {
+      const seat = s.pendingDecision.seat as SeatIndex;
+      asked.push(seat);
+      chose[seat] = ids(s, seat, 'library').find((id) => nameOf(s, id) === 'Test Gem')!;
+      s = drain(apply(s, { type: 'auto:decide', by: seat, cards: [chose[seat]!] } as Action), 20);
+    }
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(asked).toEqual([1, 2]);
+    expect([ids(s, 1, 'library')[0], ids(s, 2, 'library')[0]]).toEqual([chose[1], chose[2]]);
+  });
+
+  it('a sentence that asks nothing: each chosen player draws, the third does not', () => {
+    const start = pod('Test Boon');
+    const s = cast(start, 'Test Boon', [0, 2]);
+    const hand = (st: GameState, seat: SeatIndex) => ids(st, seat, 'hand').length;
+    expect([hand(s, 0) - (hand(start, 0) - 1), hand(s, 1) - hand(start, 1), hand(s, 2) - hand(start, 2)]).toEqual([2, 0, 2]);
+  });
+});
+
+describe('interactions of this stretch\'s mechanics (D2221)', () => {
+  const C = (name: string, type: string, text: string, colors: string[], pt?: [string, string]) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors, layout: 'normal', ...(pt === undefined ? {} : { power: pt[0], toughness: pt[1] }) });
+  const EVINCAR = C('Test Evincar', 'Creature — Vampire', 'Other black creatures get +1/+1.\nNonblack creatures get -1/-1.', ['B'], ['3', '3']);
+  const DARKEN = C('Test Darken', 'Instant', 'Target creature becomes black until end of turn.', ['B']);
+  const ATLANTIS = C('Test Atlantis', 'Creature — Merfolk', 'Other Merfolk get +1/+1 and have islandwalk.', ['U'], ['2', '2']);
+  const QUAGMIRE = C('Test Quagmire', 'Enchantment', "Creatures with islandwalk can be blocked as though they didn't have islandwalk.", ['B']);
+  const VALOR = C('Test Valor', 'Creature — Incarnation', 'First strike\nAs long as Test Valor is in your graveyard and you control a Plains, creatures you control have first strike.', ['W'], ['2', '2']);
+  const RAZE = C('Test Raze', 'Instant', 'Destroy target land.', ['R']);
+  const RAZER = C('Test Razer', 'Creature — Elemental', 'When Test Razer enters, for each opponent, destroy target creature that player controls.', ['R'], ['1', '1']);
+  const MERFOLK = C('Test Merfolk', 'Creature — Merfolk', '', ['U'], ['2', '2']);
+  const BEAR = C('Test Bear', 'Creature — Bear', '', ['G'], ['2', '2']);
+  const WARDED = C('Test Warded', 'Creature — Bear', 'Hexproof', ['G'], ['2', '2']);
+  const ROWS = [EVINCAR, DARKEN, ATLANTIS, QUAGMIRE, VALOR, RAZE, RAZER, MERFOLK, BEAR, WARDED];
+  const deck = customDeck({ id: 'd2221', name: 'Interactions', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 15 }, { name: 'Island', count: 15 }], data: ROWS as never[] });
+  const table = (battlefield: Record<number, string[]>, hand: string[] = [], extra: Record<string, unknown> = {}) => {
+    const s = arena({ decks: { 0: 'd2221', 1: 'd2221' }, deckSpecs: { d2221: deck.deck }, battlefield, hands: { 0: hand }, turn: 3, firstSeat: 0, ...extra } as never);
+    return advanceTo({ ...s, instances: Object.fromEntries(Object.entries(s.instances).map(([id, inst]) => [id, { ...inst, enteredTurn: 0 }])) }, 'precombat-main');
+  };
+  const cast = (s: GameState, name: string, targets: { kind: string; id?: string; seat?: number }[] = []) => {
+    let next = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), ...(targets.length === 0 ? {} : { targets }) } as Action));
+    for (let i = 0; i < 6 && next.stackOrder.length > 0 && next.pendingChoice === null; i++) next = drain(passBoth(next), 20);
+    return next;
+  };
+
+  it('all read', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [EVINCAR, DARKEN, ATLANTIS, QUAGMIRE, VALOR, RAZE, RAZER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Evincar reads colour after layer 5: a Bear made black stops shrinking and grows', () => {
+    let s = table({ 0: ['Test Evincar'], 1: ['Test Bear'] }, ['Test Darken']);
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    expect(characteristicsOf(s, s.instances[bear]!).power).toBe(1);
+    s = cast(s, 'Test Darken', [{ kind: 'card', id: bear }]);
+    expect(characteristicsOf(s, s.instances[bear]!).power).toBe(3);
+  });
+
+  it("the lord's islandwalk is undone by a Quagmire: the Merfolk can be blocked although the defender has an Island", () => {
+    const blockable = (quagmire: boolean) => {
+      let s = table({ 0: ['Test Atlantis', 'Test Merfolk', ...(quagmire ? ['Test Quagmire'] : [])], 1: ['Island', 'Test Bear'] });
+      s = advanceTo(s, 'declare-attackers');
+      const merfolk = find(s, 0, 'battlefield', 'Test Merfolk');
+      s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: merfolk, defender: 1 }] } as Action);
+      for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = passBoth(s);
+      s = advanceTo(s, 'declare-blockers');
+      return canBlock(s, find(s, 1, 'battlefield', 'Test Bear'), merfolk, 1) === null;
+    };
+    expect([blockable(false), blockable(true)]).toEqual([false, true]);
+  });
+
+  it("an Incarnation's grant ends when the land its condition needs is destroyed", () => {
+    let s = table({ 0: ['Plains', 'Test Bear'] }, ['Test Raze'], { graveyard: { 0: ['Test Valor'] } });
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    expect(characteristicsOf(s, s.instances[bear]!).keywords.has('first strike' as never)).toBe(true);
+    s = cast(s, 'Test Raze', [{ kind: 'card', id: find(s, 0, 'battlefield', 'Plains') }]);
+    expect(characteristicsOf(s, s.instances[bear]!).keywords.has('first strike' as never)).toBe(false);
+  });
+
+  it('the required one-per-opponent target passes over an opponent whose only creature has hexproof', () => {
+    const s = advanceTo(arena({
+      format: 'pod', seats: 3, decks: { 0: 'd2221', 1: 'd2221', 2: 'd2221' }, deckSpecs: { d2221: deck.deck },
+      hands: { 0: ['Test Razer'] }, battlefield: { 1: ['Test Warded'], 2: ['Test Bear'] }, turn: 3, firstSeat: 0,
+    } as never), 'precombat-main');
+    let next = cast(s, 'Test Razer');
+    const bear = find(next, 2, 'battlefield', 'Test Bear');
+    next = apply(next, { type: 'auto:choose', by: 0, targets: [{ kind: 'card', id: bear }] } as Action);
+    for (let i = 0; i < 4 && next.stackOrder.length > 0; i++) next = drain(passBoth(next), 20);
+    expect([next.instances[bear]!.zone, next.instances[find(next, 1, 'battlefield', 'Test Warded')]!.zone]).toEqual(['graveyard', 'battlefield']);
+  });
+});
+
 describe('"~ gets +1/-1 or -1/+1 until end of turn" (D1999)', () => {
   const LING = { name: 'Test Ling', type_line: 'Creature — Shapeshifter', oracle_text: '{0}: Test Ling gets +1/-1 or -1/+1 until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '2', toughness: '2' };
   const AURA = { name: 'Test Pemmin', type_line: 'Enchantment — Aura', oracle_text: 'Enchant creature\n{0}: Enchanted creature gets +1/-1 or -1/+1 until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' };

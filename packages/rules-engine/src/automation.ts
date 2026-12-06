@@ -7207,6 +7207,11 @@ function decisionPlan(
       if (inst !== undefined) plan.push({ seat: inst.zoneSeat, specIndex: i });
       continue;
     }
+    // Each player target, in the order chosen (D2220): Scheming Symmetry's "Each of them searches …".
+    if (spec.who === 'each-target-player') {
+      for (const t of object.targets) if (t.kind === 'player') plan.push({ seat: t.seat, specIndex: i });
+      continue;
+    }
     // A vote (D1361): every living player, starting with the controller (CR 701.38a).
     if (spec.who === 'each-player-from-you') {
       const order = turnOrder(state);
