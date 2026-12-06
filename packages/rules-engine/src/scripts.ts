@@ -46400,19 +46400,101 @@ function dealtThisWay(before: GameState, after: GameState): { readonly total: nu
  * returned to a hand, answers the same, as the printed text says "was". "The land's controller" is
  * that land's controller as it was then.
  */
+/**
+ * What the target **was** (D2195), read before the first sentence moved it: "If that creature was a
+ * Human" (Death's Caress), "was green or white" (Gloomlance), "had a +1/+1 counter on it" (Rite of
+ * the Serpent), "wasn't attacking" (Prophesied End), "was tapped" (Brackish Blunder), "was a token",
+ * "was a creature card" (a card in a graveyard), "had mana value 3 or less", "had power 2 or less".
+ * Asked of the permanent's live characteristics on the battlefield, else of its card as printed.
+ * `null` for a quality this does not read.
+ */
+function wasQuality(words: string): ((state: GameState, inst: CardInstance) => boolean) | null {
+  const text = words.trim();
+  const negated = /^(?:wasn't|was not|didn't have|did not have) /i.test(text);
+  const body = text.replace(/^(?:was|wasn't|was not|had|didn't have|did not have) /i, '');
+  const verb = /^(?:had|didn't have|did not have) /i.test(text) ? 'had' : 'was';
+  const lineOf = (state: GameState, inst: CardInstance): TypeLine => (inst.zone === 'battlefield'
+    ? characteristicsOf(state, inst).typeLine : parseTypeLine(state.cardDefs[inst.defKey]?.typeLine));
+  let test: ((state: GameState, inst: CardInstance) => boolean) | null = null;
+  const mv = /^(?:mana value|a mana value of) (\d+) or (less|greater)$/i.exec(body);
+  const power = /^power (\d+) or (less|greater)$/i.exec(body);
+  const colours = /^(white|blue|black|red|green)(?: or (white|blue|black|red|green))?$/i.exec(body);
+  const counter = /^an? (\+1\/\+1|-1\/-1) counter on it$/i.exec(body);
+  const subtype = /^an? ([A-Z][A-Za-z'-]+)(?: (creature|planeswalker))?$/.exec(body);
+  const cardType = /^an? (creature|land|artifact|enchantment|instant|sorcery|planeswalker)(?: card)?$/i.exec(body);
+  if (verb === 'had' && mv !== null) {
+    const n = Number(mv[1]);
+    test = (state, inst) => ((state.cardDefs[inst.defKey]?.cmc ?? 0) <= n) === (mv[2]!.toLowerCase() === 'less');
+  } else if (verb === 'had' && power !== null) {
+    const n = Number(power[1]);
+    test = (state, inst) => {
+      const p = inst.zone === 'battlefield' ? characteristicsOf(state, inst).power : Number(state.cardDefs[inst.defKey]?.power ?? 0);
+      return power[2]!.toLowerCase() === 'less' ? p <= n : p >= n;
+    };
+  } else if (verb === 'had' && counter !== null) {
+    test = (state, inst) => (inst.counters[counter[1]!] ?? 0) > 0;
+  } else if (verb === 'was' && colours !== null) {
+    const wanted = [colours[1]!, colours[2]].filter((c): c is string => c !== undefined).map((c) => COLOUR_WORDS[c.toLowerCase()]!);
+    test = (state, inst) => {
+      const has = inst.zone === 'battlefield' ? characteristicsOf(state, inst).colors : (state.cardDefs[inst.defKey]?.colors ?? []);
+      return wanted.some((c) => has.includes(c));
+    };
+  } else if (verb === 'was' && /^tapped$/i.test(body)) {
+    test = (_state, inst) => inst.tapped === true;
+  } else if (verb === 'was' && /^attacking$/i.test(body)) {
+    test = (state, inst) => state.combat.attacks.some((attack) => attack.attacker === inst.id);
+  } else if (verb === 'was' && /^a token$/i.test(body)) {
+    test = (_state, inst) => inst.isToken === true;
+  } else if (verb === 'was' && cardType !== null) {
+    test = (state, inst) => hasType(lineOf(state, inst), cardType[1]!.toLowerCase());
+  } else if (verb === 'was' && subtype !== null && isCreatureType(subtype[1]!)) {
+    const kind = subtype[2]?.toLowerCase();
+    test = (state, inst) => hasSubtype(lineOf(state, inst), subtype[1]!.toLowerCase())
+      && (kind === undefined || hasType(lineOf(state, inst), kind));
+  }
+  if (test === null) return null;
+  return negated ? (state, inst) => !test!(state, inst) : test;
+}
+
+/** "If it / that creature / that permanent / that card <was …>, B" (D2195), as `wasTargetGroup`'s condition. */
+function wasQualityCondition(text: string): (RegExpExecArray & { quality: (state: GameState, inst: CardInstance) => boolean }) | null {
+  const m = /^if (?:it|that (?:creature|permanent|card)) ((?:was|wasn't|was not|had|didn't have|did not have) [^,]+), (.+)$/i.exec(text);
+  if (m === null) return null;
+  const quality = wasQuality(m[1]!);
+  if (quality === null) return null;
+  // Shaped as the original condition's match: [whole, capped (none), B].
+  const shaped = [m[0], undefined, m[2]] as unknown as RegExpExecArray & { quality: typeof quality };
+  shaped.quality = quality;
+  return shaped;
+}
+
 function wasTargetGroup(clauses: readonly string[], name: string, where: SubjectZone | null): ReadEffect | null {
   const trimmed = clauses.map((c) => c.trim().replace(/\.$/, ''));
   if (trimmed.length !== 2) return null;
-  const cond = /^if (?:its mana value was (\d+) or less|that land was nonbasic), (.+)$/i.exec(trimmed[1]!);
+  const cond = /^if (?:its mana value was (\d+) or less|that land was nonbasic), (.+)$/i.exec(trimmed[1]!)
+    ?? wasQualityCondition(trimmed[1]!);
   if (cond === null) return null;
   const a = composeEffects([trimmed[0]!], name, where);
   if (a === null || (a.targets ?? []).length !== 1 || (a.decisions ?? []).length > 0
     || a.reflexive !== undefined || a.beforeDecisions !== undefined) return null;
   const hurt = new RegExp(`^(?:${selfRef(name)}|it) deals (\\d+) damage to the land's controller$`, 'i').exec(cond[2]!);
   if (hurt !== null && cond[1] !== undefined) return null;
-  const b = hurt !== null ? null : composeEffects([cond[2]!], name, where);
-  if (hurt === null && (b === null || (b.targets ?? []).length > 0 || b.reflexive !== undefined || b.beforeDecisions !== undefined)) return null;
+  /*
+    And B about the target's controller (D2195): "its controller draws a card" (Prophesied End), "its
+    controller discards a card" (Gloomlance), "her controller loses 3 life", "that player loses 1
+    life". Read as "target player …" and handed the controller it had as A began; asks nothing.
+  */
+  const theirs = hurt !== null ? null : /^(?:its|her|his|their) controller (.+)$|^that player (.+)$/i.exec(cond[2]!);
+  const toThem = theirs === null ? null : composeEffects([`target player ${theirs[1] ?? theirs[2]}`], name, where);
+  if (theirs !== null && (toThem === null || (toThem.targets ?? []).length !== 1 || toThem.targets![0]!.kind !== 'player'
+    || (toThem.decisions ?? []).length > 0 || toThem.reflexive !== undefined || toThem.beforeDecisions !== undefined)) return null;
+  // "You gain life equal to its toughness" (D2195, Death's Caress): its power or toughness as it was.
+  const lifeOf = hurt !== null || theirs !== null ? null : /^you gain life equal to its (power|toughness)$/i.exec(cond[2]!);
+  const b = hurt !== null || theirs !== null || lifeOf !== null ? null : composeEffects([cond[2]!], name, where);
+  if (hurt === null && theirs === null && lifeOf === null
+    && (b === null || (b.targets ?? []).length > 0 || b.reflexive !== undefined || b.beforeDecisions !== undefined)) return null;
   const capped = cond[1] === undefined ? null : Number(cond[1]);
+  const quality = (cond as RegExpExecArray & { quality?: (state: GameState, inst: CardInstance) => boolean }).quality;
   const first = a.immediate ?? a.effect;
   // Whether the condition holds, read from the target before A moves it.
   const holdsFor = (c: EffectContext): { readonly holds: boolean; readonly seat: SeatIndex } | null => {
@@ -46420,9 +46502,10 @@ function wasTargetGroup(clauses: readonly string[], name: string, where: Subject
     const inst = target === undefined ? undefined : c.state.instances[target];
     if (inst === undefined) return null;
     const ch = inst.zone === 'battlefield' ? characteristicsOf(c.state, inst) : undefined;
-    const holds = capped !== null
-      ? (c.state.cardDefs[inst.defKey]?.cmc ?? 0) <= capped
-      : ch !== undefined && hasType(ch.typeLine, 'land') && !ch.typeLine.supertypes.some((t) => t.toLowerCase() === 'basic');
+    const holds = quality !== undefined ? quality(c.state, inst)
+      : capped !== null
+        ? (c.state.cardDefs[inst.defKey]?.cmc ?? 0) <= capped
+        : ch !== undefined && hasType(ch.typeLine, 'land') && !ch.typeLine.supertypes.some((t) => t.toLowerCase() === 'basic');
     return { holds, seat: inst.zoneSeat };
   };
   const asks = b?.decisions ?? [];
@@ -46431,9 +46514,18 @@ function wasTargetGroup(clauses: readonly string[], name: string, where: Subject
       targets: a.targets,
       effect: (c) => {
         const was = holdsFor(c);
+        const target = cardTargets(c)[0];
+        const inst = target === undefined ? undefined : c.state.instances[target];
+        const size = lifeOf === null || inst === undefined ? 0
+          : Math.max(0, lifeOf[1]!.toLowerCase() === 'power' ? characteristicsOf(c.state, inst).power : characteristicsOf(c.state, inst).toughness);
         const next = first(c);
         if (was === null || !was.holds) return next;
         if (hurt !== null) return dealDamage(next, { kind: 'player', seat: was.seat }, Number(hurt[1]), { controller: c.controller, source: c.source });
+        if (toThem !== null) {
+          const them: Target = { kind: 'player', seat: was.seat };
+          return toThem.effect({ ...c, state: next, targets: [them], targetSlots: [them] });
+        }
+        if (lifeOf !== null) return gainLife(next, c.controller, size);
         return b!.effect({ ...c, state: next });
       },
     };

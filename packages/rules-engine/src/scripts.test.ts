@@ -69123,6 +69123,93 @@ describe('a clone of "any creature card in a graveyard", and "… and has <keywo
   });
 });
 
+describe('"<a targeted sentence>. If it / that creature was <a quality>, …" (D2196)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const CARESS = C('Test Caress', 'Sorcery', 'Destroy target creature. If that creature was a Human, you gain life equal to its toughness.');
+  const LANCE = C('Test Lance', 'Sorcery', 'Destroy target creature. If that creature was green or white, its controller loses 2 life.');
+  const RITE = C('Test Rite', 'Sorcery', 'Destroy target creature. If that creature had a +1/+1 counter on it, create a 1/1 green Snake creature token.');
+  const END = C('Test End', 'Instant', 'Destroy target creature. If it wasn\'t attacking, its controller draws a card.');
+  const SNARE = C('Test Snare', 'Instant', 'Return target nonland permanent to its owner\'s hand. If that permanent had mana value 3 or less, draw a card.');
+  const RESCUE = C('Test Rescue', 'Instant', 'Return target nonland permanent to its owner\'s hand. If it was an artifact, draw a card.');
+  const RELIC = C('Test Relic', 'Artifact', '', { colors: [] });
+  const HUMAN = C('Test Human', 'Creature — Human Soldier', '', { power: '2', toughness: '3', colors: ['W'] });
+  const ELF = C('Test Elf', 'Creature — Elf', '', { power: '1', toughness: '1', colors: ['G'] });
+  const DRAKE = C('Test Drake', 'Creature — Drake', '', { power: '2', toughness: '2', colors: ['U'], mana_cost: '{4}{U}', cmc: 5 });
+  const ROWS = [CARESS, LANCE, RITE, END, SNARE, RESCUE, HUMAN, ELF, DRAKE, RELIC];
+  const deck = customDeck({ id: 'd2196', name: 'Was', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 33 }], data: ROWS as never[] });
+  const settle = (s: GameState) => { for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20); return s; };
+  // Casts `spell` at seat 1's `victim`, reporting what the spell's condition changed.
+  const castAt = (spell: string, victim: string, prep: (s: GameState, id: string) => GameState = (s) => s, zone: 'battlefield' | 'graveyard' = 'battlefield') => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd2196', 1: 'd2196' }, deckSpecs: { d2196: deck.deck }, hands: { 0: [spell], 1: ['Swamp', 'Swamp'] },
+      battlefield: { 1: zone === 'battlefield' ? [victim] : [] }, graveyard: { 1: zone === 'graveyard' ? [victim] : [] }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    const id = find(s, 1, zone, victim);
+    s = prep(s, id);
+    const before = { life: s.seats[0]!.life, theirLife: s.seats[1]!.life, mine: s.zones['0:hand']!.length, theirs: s.zones['1:hand']!.length, tokens: ids(s, 0, 'battlefield').length };
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'card', id }] } as Action));
+    return {
+      life: s.seats[0]!.life - before.life, theirLife: s.seats[1]!.life - before.theirLife, drew: s.zones['0:hand']!.length - (before.mine - 1),
+      theirs: s.zones['1:hand']!.length - before.theirs, tokens: ids(s, 0, 'battlefield').length - before.tokens,
+    };
+  };
+
+  it('reads all six whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [CARESS, LANCE, RITE, END, SNARE, RESCUE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a Human: life equal to its toughness; an Elf: none', () => {
+    expect([castAt('Test Caress', 'Test Human').life, castAt('Test Caress', 'Test Elf').life]).toEqual([3, 0]);
+  });
+
+  it('green or white: its controller loses 2 life; blue: no one does', () => {
+    expect([castAt('Test Lance', 'Test Elf').theirLife, castAt('Test Lance', 'Test Drake').theirLife]).toEqual([-2, 0]);
+    // A discard asks its player which card, which this reading cannot plan: still refused (Gloomlance).
+    const discard = compileCard({ ...LANCE, oracle_text: 'Destroy target creature. If that creature was green or white, its controller discards a card.' } as never);
+    expect(discard.ok && discard.unread).toHaveLength(1);
+  });
+
+  it('a +1/+1 counter on it: a Snake; none: no Snake', () => {
+    const countered = (s: GameState, id: string) => addCounters(s, id, '+1/+1', 1);
+    expect([castAt('Test Rite', 'Test Elf', countered).tokens, castAt('Test Rite', 'Test Elf').tokens]).toEqual([1, 0]);
+  });
+
+  it('not attacking: its controller draws', () => {
+    expect(castAt('Test End', 'Test Elf').theirs).toBe(1);
+  });
+
+  it('mana value 3 or less: a card drawn; 5: none', () => {
+    expect([castAt('Test Snare', 'Test Elf').drew, castAt('Test Snare', 'Test Drake').drew]).toEqual([1, 0]);
+  });
+
+  it('tapped, a token, power 2 or less, attacking: each read off the target as it was', () => {
+    const bounce = (cond: string) => C('Test Bounce', 'Instant', `Return target creature to its owner's hand. If ${cond}, draw a card.`);
+    const run = (cond: string, victim: string, prep: (s: GameState, id: string) => GameState) => {
+      const row = bounce(cond);
+      const d = customDeck({ id: 'd2196b', name: 'Bounce', entries: [{ name: row.name, count: 2 }, { name: 'Test Elf', count: 2 }, { name: 'Test Drake', count: 2 }, { name: 'Swamp', count: 54 }], data: [row, ELF, DRAKE] as never[] });
+      let s = advanceTo(arena({ decks: { 0: 'd2196b', 1: 'd2196b' }, deckSpecs: { d2196b: d.deck }, hands: { 0: ['Test Bounce'] }, battlefield: { 1: [victim] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+      const id = find(s, 1, 'battlefield', victim);
+      s = prep(s, id);
+      const hand = s.zones['0:hand']!.length;
+      s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bounce'), targets: [{ kind: 'card', id }] } as Action));
+      return s.zones['0:hand']!.length - (hand - 1);
+    };
+    const tapped = (s: GameState, id: string) => ({ ...s, instances: { ...s.instances, [id]: { ...s.instances[id]!, tapped: true } } }) as GameState;
+    const token = (s: GameState, id: string) => ({ ...s, instances: { ...s.instances, [id]: { ...s.instances[id]!, isToken: true } } }) as GameState;
+    const attacking = (s: GameState, id: string) => ({ ...s, combat: { ...s.combat, attacks: [{ attacker: id, defender: 0 } as never] } }) as GameState;
+    const none = (s: GameState) => s;
+    expect([run('it was tapped', 'Test Elf', tapped), run('it was tapped', 'Test Elf', none)]).toEqual([1, 0]);
+    expect([run('it was a token', 'Test Elf', token), run('it was a token', 'Test Elf', none)]).toEqual([1, 0]);
+    expect([run('that creature had power 1 or less', 'Test Elf', none), run('that creature had power 1 or less', 'Test Drake', none)]).toEqual([1, 0]);
+    expect([run('it was attacking', 'Test Elf', attacking), run('it was attacking', 'Test Elf', none)]).toEqual([1, 0]);
+  });
+
+  it('an artifact: a card drawn; a creature: none', () => {
+    expect([castAt('Test Rescue', 'Test Relic').drew, castAt('Test Rescue', 'Test Elf').drew]).toEqual([1, 0]);
+  });
+});
+
 describe('three counts off the turn\'s tallies: life gained, cards discarded, spells opponents cast (D1720)', () => {
   const R = (name: string, text: string) => ({ name, type_line: 'Sorcery', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' });
   const HOLLOW = R('Test Hollow', "You gain 1 life for each card you've cycled or discarded this turn.");
