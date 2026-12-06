@@ -75121,3 +75121,65 @@ Compared before and after on the 4,281 cards that print "counter on it", "to the
 Spaceshift, Undying Malice and Unholy Indenture gained, none lost.
 
 Coverage: 21,376 of 31,906 cards (+13 over D2187's 21,363), 46,200 of 59,887 lines (+16).
+
+## D2191 — Four more limits on the opponents' casts
+
+D788's casting limits gain four, each about the opponents' casts only:
+- `opponents-no-noncreature`: "Your opponents can't cast noncreature spells" (Narset
+  Transcendent's emblem; emblems count, as D734 made them).
+- `opponents-no-spells-combat`: "Your opponents can't cast spells during combat" (Marisi, Megatron),
+  in any combat step, whoever's turn it is.
+- `opponents-chosen-name`: "Your opponents can't cast spells with the chosen name" (Council of the
+  Absolute, Gideon's Intervention), with the name the permanent chose as it entered (D1238).
+- `opponents-even-mana-value`: "Your opponents can't cast spells with even mana values" (Void
+  Winnower). Zero is even; an X counts as 0, as for Sanctum Prelate.
+
+Each is asked by `castProhibition`, where a cast is offered and where it is made.
+
+**Tests.** 5 engine tests:
+- All four test cards read whole.
+- Noncreature: the opponent's instant is refused and their creature is not; the holder's own
+  instant is not refused.
+- Combat: refused in a combat step, allowed in a main phase.
+- The chosen name: refused for that name, not another.
+- Even mana values: a 2 is refused (instant and creature alike), a 1 is allowed.
+
+**Faults injected by hand,** each caught and restored:
+- The noncreature limit applied to the holder too (1 test).
+- The combat limit applied in every step (1 test).
+- Odd read for even (1 test).
+- The chosen-name limit applied to any name (1 test).
+- The combat line left unread (2 tests).
+
+Compared before and after on the 133 cards that print "can't cast": no card completes yet. Each
+waits on another line (Marisi's goad, D2192; Void Winnower's blocking line; Gideon's Intervention's
+prevention; Council of the Absolute's "noncreature, nonland card name" and cost reduction; Narset
+Transcendent's other loyalty abilities).
+
+## D2192 — "Goad each creature target player / that player controls"
+
+D1431's mass verbs over one target player's permanents (destroy, exile, tap, untap, return) gain
+goad: "Goad each creature target player controls" (Geode Rager, Maestros Confluence). Through the
+referent swap it reads "goad each creature that player controls" too (Marisi, Komainu Battle
+Armor), the player a combat-damage trigger names. Creatures only, as the plain mass goad's are.
+
+The plain mass goad ("Goad each creature your opponents control") stays D1149's reader, which sets
+the bot's hint that it points at the opponents; the mass verb reader now leaves it alone, and a
+test pins the hint.
+
+**Tests.** 3 engine tests, at a three-player table:
+- Both read whole, and the plain mass goad still reads with its hint.
+- The target player's creature is goaded by the caster; the other opponent's and the caster's are
+  not.
+- Marisi: the player dealt combat damage has its creature goaded; the other opponent's is not.
+
+**Faults injected by hand,** each caught and restored:
+- Goad taken off the mass verbs (3 tests).
+- The goad doing nothing (2 tests).
+- Every player's creatures taken, not the target's (2 tests).
+- The plain mass goad taken by this reader, losing the hint (1 test).
+
+Compared before and after on the 883 cards that print goad or a mass verb: Geode Rager, Komainu
+Battle Armor and Marisi, Breaker of the Coil gained, none lost.
+
+Coverage: 21,379 of 31,906 cards (+3 over D2190's 21,376), 46,210 of 59,887 lines (+10).
