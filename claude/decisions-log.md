@@ -93088,3 +93088,39 @@ none lost.
 - The attacking phrase not rewritten (2 tests).
 
 Coverage: 21,427 of 31,906 cards (+2 over D2204's 21,425), 46,268 of 59,887 lines (+2).
+
+## D2206 — "They" / "those creatures" after an attack declaration
+
+Examples: Angelic Guardian's "Whenever one or more creatures you control attack, they gain
+indestructible until end of turn"; Tyvar the Bellicose's "Whenever one or more Elves you control
+attack, they gain deathtouch"; Sabotage Strategist's "Whenever one or more creatures attack you,
+those creatures get -1/-0"; Champions from Beyond's "Whenever you attack with eight or more creatures,
+those creatures get +4/+4".
+
+- **The trigger now carries the attackers it is about** (`StackObject.attackers`, on to
+  `EffectContext.attackers`). These are the declaration's attackers of the kind it names
+  (`withSubtype`, `withAttacker`), and, for "attack you", those aimed at the watcher's seat. A
+  once-for-each-player event (D2204) lists only that player's attackers.
+- **The sentence** "they / those creatures get / gain …" is read as "target creature gets / gains …"
+  and applied to each of those attackers in turn. One that has left the battlefield is passed over.
+- **The "you attack with N or more creatures" row** now counts up to eight (it stopped at five), for
+  Champions from Beyond.
+
+Compared on the 3,857 cards that print "attack": Angelic Guardian, Champions from Beyond and Sabotage
+Strategist gained, none lost. Tyvar's attack line now reads; another line still holds the card.
+
+**Tests.** 5 engine tests:
+- All read.
+- The Guardian: the two attackers gain indestructible, and the creature that stayed home does not.
+- The Elder: only the attacking Elf gains deathtouch, not the attacking Bear.
+- The Saboteur as defender: both creatures attacking it get -1/-0.
+- The Saboteur in a three-player pod: only the creature attacking its controller gets -1/-0.
+
+**Faults injected by hand,** each caught and restored:
+- The kind not filtered (1 test).
+- "Attack you" not filtered (1 test).
+- The attackers not carried on the trigger (4 tests), not put on the stack (3 tests), or not handed
+  to the effect (3 tests).
+- "Eight or more" not read (1 test).
+
+Coverage: 21,430 of 31,906 cards (+3 over D2205's 21,427), 46,272 of 59,887 lines (+4).
