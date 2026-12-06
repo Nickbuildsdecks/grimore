@@ -3732,6 +3732,19 @@ function declareAttackers(state: GameState, action: AutoAttackAction): Outcome {
       // And whom each was aimed at (D1863), for "attacks you with two or more creatures".
       attackerDefenders: attacks.map((a) => a.defender),
     }, action.by);
+    // And once for each player attacked (D2204), with the attackers aimed at that player.
+    for (const seat of [...new Set(attacks.filter((a) => a.planeswalker === undefined).map((a) => a.defender))]) {
+      const at = attacks.filter((a) => a.planeswalker === undefined && a.defender === seat);
+      next = raise(next, {
+        kind: 'attack-declared', perPlayer: true, defender: seat, attackers: at.length,
+        attackerSubtypes: at.map((a) => {
+          const attacker = next.instances[a.attacker];
+          return attacker === undefined ? [] : characteristicsOf(next, attacker).typeLine.subtypes;
+        }),
+        playersAttacked: [seat], seatsAttacked: [seat],
+        attackerIds: at.map((a) => a.attacker), attackerAtPlayer: at.map(() => true), attackerDefenders: at.map(() => seat),
+      }, action.by);
+    }
   }
   next = resetPriority(settle(next, state));
   return {

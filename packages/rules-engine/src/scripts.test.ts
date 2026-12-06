@@ -69538,6 +69538,82 @@ describe('a card looked at on top of another player\'s library stays theirs (D22
   });
 });
 
+describe('"Whenever you attack a player": once for each player attacked (D2204)', () => {
+  const row = (name: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: 'Creature — Human Warrior', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: text, power: '1', toughness: '1', ...extra });
+  const WARDEN = row('Test Warden', 'Whenever you attack a player, you gain 1 life.');
+  const HERALD = row('Test Herald', 'Whenever you attack, you gain 10 life.');
+  const SEIFER = row('Test Seifer', 'Whenever you attack a player, tap target creature that player controls.');
+  const DRAGONS = row('Test Wyrm', 'Whenever one or more Warriors you control attack an opponent, tap target creature that player controls.');
+  const TOLL = row('Test Toll', 'Whenever you attack a player, that player loses 1 life.');
+  const OGRE = row('Test Ogre', '', { power: '3', toughness: '3' });
+  const ROWS = [WARDEN, HERALD, SEIFER, DRAGONS, TOLL, OGRE];
+  const deck = customDeck({ id: 'd2204', name: 'Per player', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Grizzly Bears', count: 4 }, { name: 'Mountain', count: 46 }], data: ROWS as never[] });
+  const pod = (mine: string[]): GameState => {
+    const s = arena({
+      format: 'pod', seats: 3, decks: { 0: 'd2204', 1: 'd2204', 2: 'd2204' }, deckSpecs: { d2204: deck.deck },
+      battlefield: { 0: mine, 1: ['Grizzly Bears'], 2: ['Grizzly Bears'] }, turn: 3, firstSeat: 0,
+    });
+    return advanceTo({ ...s, instances: Object.fromEntries(Object.entries(s.instances).map(([id, inst]) => [id, { ...inst, enteredTurn: 0 }])) }, 'declare-attackers');
+  };
+  const attackBoth = (s: GameState): GameState => {
+    const ogres = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Ogre');
+    return apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: ogres[0]!, defender: 1 }, { attacker: ogres[1]!, defender: 2 }] } as Action);
+  };
+
+  it('reads them once for each player; the declaration\'s own trigger stays one', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    for (const r of [WARDEN, SEIFER, DRAGONS, TOLL]) {
+      const read = compileCard(r as never);
+      expect(read.ok && read.script?.triggers?.[0]?.on, r.name).toMatchObject({ kind: 'attack-declared', perPlayer: true });
+    }
+    const herald = compileCard(HERALD as never);
+    expect(herald.ok && (herald.script?.triggers?.[0]?.on as { perPlayer?: true }).perPlayer).toBeUndefined();
+    // D1743's row: a kind that is not a creature type.
+    const tokens = compileCard(row('Test Tokens', 'Whenever one or more tokens you control attack a player, that player loses 1 life.') as never);
+    expect(tokens).toMatchObject({ ok: true, unread: [] });
+    expect(tokens.ok && tokens.script?.triggers?.[0]?.on).toMatchObject({ kind: 'attack-declared', perPlayer: true });
+  });
+
+  it('two players attacked: the Warden twice, the Herald once', () => {
+    let s = pod(['Test Warden', 'Test Herald', 'Test Ogre', 'Test Ogre']);
+    const life = s.seats[0]!.life;
+    s = drain(passBoth(attackBoth(s)), 30);
+    expect(s.seats[0]!.life - life).toBe(12);
+  });
+
+  it('"that player loses 1 life": each player attacked loses 1, before any combat damage', () => {
+    let s = pod(['Test Toll', 'Test Ogre', 'Test Ogre']);
+    const before = [s.seats[1]!.life, s.seats[2]!.life];
+    s = attackBoth(s);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = passBoth(s);
+    expect(s.step).toBe('declare-attackers');
+    expect([before[0]! - s.seats[1]!.life, before[1]! - s.seats[2]!.life]).toEqual([1, 1]);
+  });
+
+  it('Seifer and the Warrior line: each trigger taps a creature of the player it is about', () => {
+    for (const watcher of ['Test Seifer', 'Test Wyrm']) {
+      let s = pod([watcher, 'Test Ogre', 'Test Ogre']);
+      const bears = [find(s, 1, 'battlefield', 'Grizzly Bears'), find(s, 2, 'battlefield', 'Grizzly Bears')];
+      s = attackBoth(s);
+      // Each trigger asks for its target; only a creature of the player it is about is accepted.
+      let refused = 0;
+      for (let i = 0; i < 6 && s.pendingChoice !== null; i++) {
+        try {
+          s = apply(s, { type: 'auto:choose', by: 0, targets: [{ kind: 'card', id: bears[0]! }] } as Action);
+        } catch {
+          refused += 1;
+          s = apply(s, { type: 'auto:choose', by: 0, targets: [{ kind: 'card', id: bears[1]! }] } as Action);
+        }
+      }
+      expect(refused, watcher).toBe(1);
+      s = drain(passBoth(s), 30);
+      expect(bears.map((id) => s.instances[id]!.tapped), watcher).toEqual([true, true]);
+    }
+  });
+});
+
 describe('three counts off the turn\'s tallies: life gained, cards discarded, spells opponents cast (D1720)', () => {
   const R = (name: string, text: string) => ({ name, type_line: 'Sorcery', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' });
   const HOLLOW = R('Test Hollow', "You gain 1 life for each card you've cycled or discarded this turn.");

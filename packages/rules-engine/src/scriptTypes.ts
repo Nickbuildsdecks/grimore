@@ -735,6 +735,15 @@ export type TriggerEvent =
       /** Each attacker's defending seat, in declaration order (D1863): the player, or the planeswalker's controller. */
       readonly attackerDefenders?: readonly SeatIndex[];
       /**
+       * Once for each player attacked (D2204): "Whenever you attack a player, goad target creature
+       * that player controls" (Seifer, Karazikar). On the **watched** event, a trigger that fires once
+       * for each player the declaration attacked; on the **raised** event, one of those, its fields
+       * narrowed to the attackers aimed at that player, who is `defender`. A watcher without the flag
+       * never sees these, and a watcher with it never sees the declaration's own event.
+       */
+      readonly perPlayer?: true;
+      readonly defender?: SeatIndex;
+      /**
        * "Whenever an opponent attacks you with **two or more** creatures" (D1863), and Mangara's "if
        * two or more of those creatures are attacking you and/or planeswalkers you control", on the
        * **watched** event: at least this many attackers were aimed at the watcher's own seat, as `at`

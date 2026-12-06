@@ -8499,7 +8499,8 @@ describe('the declaration, read off the prologue', () => {
     const read = creature('Whenever you attack a player, you gain 2 life.');
     expect(read.ok && read.unread).toEqual([]);
     if (!read.ok) return;
-    expect(read.script?.triggers?.[0]?.on).toEqual({ kind: 'attack-declared', by: 'you', atAPlayer: true });
+    // And once for each player attacked (D2204).
+    expect(read.script?.triggers?.[0]?.on).toEqual({ kind: 'attack-declared', by: 'you', atAPlayer: true, perPlayer: true });
   });
 
   it('still reads one creature attacking, which is a different trigger', () => {

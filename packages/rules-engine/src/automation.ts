@@ -1982,6 +1982,8 @@ function triggerMatches(
       return true;
     }
     case 'attack-declared': {
+      // Once for each player attacked, or once for the declaration (D2204): never both.
+      if ((want.perPlayer === true) !== ((event as Extract<TriggerEvent, { kind: 'attack-declared' }>).perPlayer === true)) return false;
       // "One or more Dragons you control attack" (D1261): at least one attacker of the type.
       if (want.withSubtype !== undefined && attackersOfType(event, want.withSubtype) === 0) return false;
       // "One or more non-Gnome creatures" (D1541, Anim Pakal): at least one attacker not of the type.
@@ -3013,6 +3015,9 @@ function fireTrigger(
     : event.kind === 'player-damaged' && event.defender !== undefined
       ? (event.defender !== inst.zoneSeat ? { defender: event.defender }
         : event.sourceSeat === undefined ? undefined : { defender: event.sourceSeat })
+    // And one player of a declaration (D2204): "whenever you attack a player, … that player …".
+    : event.kind === 'attack-declared' && event.perPlayer === true && event.defender !== undefined
+      ? { defender: event.defender }
     : (event.kind === 'combat-damage' || event.kind === 'combat-damage-dealt'
       || event.kind === 'deals-damage')
       && event.defender !== undefined

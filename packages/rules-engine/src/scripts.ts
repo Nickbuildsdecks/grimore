@@ -25634,7 +25634,7 @@ const TRIGGER_SHAPES: readonly ({
   {
     // And "… attack a player" in either order (D1743): one attacker of the type **at a player**, which is
     // D1700's `withAttacker` with a subtype clause — the type and the player are one creature's, not two.
-    prologue: () => /^Whenever (?:one or more (?<tribe>[A-Z][a-z]+) you control attack(?<p1> a player)?|you attack(?<p2> a player)? with one or more (?<tribe2>[A-Z][a-z]+)), (?<clause>.+)$/,
+    prologue: () => /^Whenever (?:one or more (?<tribe>[A-Z][a-z]+) you control attack(?<p1> a player| an opponent)?|you attack(?<p2> a player)? with one or more (?<tribe2>[A-Z][a-z]+)), (?<clause>.+)$/,
     from: (m: RegExpExecArray) => {
       const plural = m.groups?.tribe ?? m.groups?.tribe2 ?? '';
       // "Merfolk" (D1742) is its own plural, so the word itself is a candidate too.
@@ -25642,7 +25642,7 @@ const TRIGGER_SHAPES: readonly ({
       const atAPlayer = m.groups?.p1 !== undefined || m.groups?.p2 !== undefined;
       if (single === null) return null;
       return [atAPlayer
-        ? { kind: 'attack-declared' as const, by: 'you' as const, withAttacker: { clauses: [{ kind: 'subtype' as const, subtype: single }], atAPlayer: true as const } }
+        ? { kind: 'attack-declared' as const, by: 'you' as const, perPlayer: true as const, withAttacker: { clauses: [{ kind: 'subtype' as const, subtype: single }], atAPlayer: true as const } }
         : { kind: 'attack-declared' as const, by: 'you' as const, withSubtype: single }];
     },
   },
@@ -25653,15 +25653,23 @@ const TRIGGER_SHAPES: readonly ({
     that kind (`withAttacker`), aimed at a player where printed. After the plain-tribe rows above,
     which read a bare creature type as they always have.
   */
+  /*
+    **Once for each player attacked** (D2204, CR 508.1, and the rulings on Soaring Lightbringer and
+    Seifer): "Whenever you attack a player", "Whenever one or more Dragons you control attack a
+    player / an opponent", "Whenever you attack a player with one or more …". Each is `perPlayer`: it
+    fires once for each player the declaration attacked, with that player as the one the event hit,
+    so "that player" and "target … that player controls" (D2201) read (Seifer, Karazikar, Firkraag).
+    In a duel there is one player to attack, and nothing changes.
+  */
   {
     // And "you attack a player with one or more …" (D1743), the player before the attackers.
     // And "you attack a player or planeswalker with one or more …" (D1970, Rigo): any attack.
-    prologue: () => /^Whenever (?:one or more (?<a>.+?) you control attack|you attack with one or more (?<b>.+?)|you attack(?<player2> a player) with one or more (?<c>.+?)|you attack a player or planeswalker with one or more (?<d>.+?))(?<player> a player)?, (?<clause>.+)$/,
+    prologue: () => /^Whenever (?:one or more (?<a>.+?) you control attack|you attack with one or more (?<b>.+?)|you attack(?<player2> a player) with one or more (?<c>.+?)|you attack a player or planeswalker with one or more (?<d>.+?))(?<player> a player| an opponent)?, (?<clause>.+)$/,
     from: (m: RegExpExecArray) => {
       const filter = attackerFilterFrom(m.groups?.a ?? m.groups?.b ?? m.groups?.c ?? m.groups?.d ?? '');
       const player = m.groups?.player !== undefined || m.groups?.player2 !== undefined;
       if (filter === null || (filter.kinds?.length === 1 && filter.kinds[0] === 'creature' && filter.withCounters !== true && !player)) return [];
-      return [{ kind: 'attack-declared' as const, by: 'you' as const, withAttacker: { ...filter, ...(player ? { atAPlayer: true as const } : {}) } }];
+      return [{ kind: 'attack-declared' as const, by: 'you' as const, ...(player ? { perPlayer: true as const } : {}), withAttacker: { ...filter, ...(player ? { atAPlayer: true as const } : {}) } }];
     },
   },
   // And "with one or more non-Gnome creatures" (D1541, Anim Pakal): an attacker not of the type.
@@ -25707,7 +25715,7 @@ const TRIGGER_SHAPES: readonly ({
   })),
   {
     prologue: () => /^Whenever you attack a player, (.+)$/i,
-    on: [{ kind: 'attack-declared', by: 'you', atAPlayer: true }],
+    on: [{ kind: 'attack-declared', by: 'you', atAPlayer: true, perPlayer: true }],
   },
   // Anybody's declaration with any count (D1125): "Whenever one or more creatures attack"
   // (Duelist's Heritage, Lightmine Field), and "Whenever a player attacks" (Mirkwood Trapper).
@@ -28754,7 +28762,9 @@ function eventRelativeEffect(
   // `deals-damage` joined in D566: its `defender` goes down the same channel, for Hypnotic
   // Specter's "that player discards a card at random".
   const HIT_EVENTS = new Set(['combat-damage', 'combat-damage-dealt', 'deals-damage']);
-  const aboutTheHitPlayer = events.length > 0 && events.every((one) => HIT_EVENTS.has(one.kind));
+  // And one player of a declaration (D2204), which carries that player the same way.
+  const aboutTheHitPlayer = events.length > 0 && events.every((one) => HIT_EVENTS.has(one.kind)
+    || (one.kind === 'attack-declared' && one.perPlayer === true));
   /*
     "That player sacrifices a creature and loses 10 life" (D864, Ob Nixilis, Unshackled): two of this
     reader's sentences about the same player, each read alone, the second after the first. Only when
@@ -30276,7 +30286,8 @@ function triggerFromLine(line: string, name: string): Partial<CardScript> | null
     for (const [words, kinds] of [['the hit player controls', HIT], ['the acting player controls', ACT]] as const) {
       const again = triggerFromLineAsPrinted(line.replace(/\bthat player controls\b/gi, words), name);
       const triggers = again?.triggers ?? [];
-      if (again !== null && triggers.length > 0 && triggers.every((t) => kinds.has(t.on.kind))
+      if (again !== null && triggers.length > 0 && triggers.every((t) => kinds.has(t.on.kind)
+        || (kinds === HIT && t.on.kind === 'attack-declared' && t.on.perPlayer === true))
         && triggers.some((t) => (t.targets ?? []).some((spec) => spec.ofEventPlayer !== undefined))) return again;
     }
     } finally { readingEventPlayer -= 1; }
