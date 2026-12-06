@@ -68675,6 +68675,27 @@ describe('interactions of this stretch: counters doubled and added, an indestruc
   });
 });
 
+describe('"Mounts and Vehicles you control get +1/+1" (D2185)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: text, ...extra });
+  const CAPTAIN = row('Test Captain', 'Enchantment', 'Mounts and Vehicles you control get +1/+1.');
+  const HORSE = row('Test Horse', 'Creature — Horse Mount', 'Saddle 1', { power: '2', toughness: '2' });
+  const CART = row('Test Cart', 'Artifact — Vehicle', 'Crew 1', { power: '3', toughness: '3', colors: [] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [CAPTAIN, HORSE, CART, BEAR];
+  const deck = customDeck({ id: 'd2185', name: 'Mounts', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 48 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(compileCard(CAPTAIN as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Mount and the Vehicle get +1/+1, the Bear does not, and an opponent\'s Mount does not', () => {
+    const s = advanceTo(arena({ decks: { 0: 'd2185', 1: 'd2185' }, deckSpecs: { d2185: deck.deck },
+      battlefield: { 0: ['Test Captain', 'Test Horse', 'Test Cart', 'Test Bear'], 1: ['Test Horse'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const size = (seat: SeatIndex, n: string) => { const ch = characteristicsOf(s, s.instances[find(s, seat, 'battlefield', n)]!); return [ch.power, ch.toughness]; };
+    expect([size(0, 'Test Horse'), size(0, 'Test Cart'), size(0, 'Test Bear'), size(1, 'Test Horse')]).toEqual([[3, 3], [4, 4], [2, 2], [2, 2]]);
+  });
+});
+
 describe('three counts off the turn\'s tallies: life gained, cards discarded, spells opponents cast (D1720)', () => {
   const R = (name: string, text: string) => ({ name, type_line: 'Sorcery', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' });
   const HOLLOW = R('Test Hollow', "You gain 1 life for each card you've cycled or discarded this turn.");

@@ -52870,6 +52870,25 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
       };
     }
   }
+  /*
+    "Mounts and Vehicles you control get +1/+1" (D2185, Cloudspire Captain; Kolodin's "have haste"):
+    D1655's Vehicles and the creature type Mount together, so the scope is every permanent the
+    controller has, narrowed to those two subtypes (a Mount is a creature, a Vehicle an artifact).
+  */
+  const mounts = /^(other )?mounts and vehicles you control (have|get) (.+?)\.?$/i.exec(plain(line).trim());
+  if (mounts !== null) {
+    const predicate = `${mounts[2]!.toLowerCase() === 'get' ? 'gets' : 'has'} ${mounts[3]!}`
+      .replace(/\band have\b/gi, 'and has');
+    const effect = thresholdPredicate(predicate);
+    if (effect !== null) {
+      return {
+        statics: [{
+          scope: mounts[1] === undefined ? 'permanents-you-control' as const : 'other-permanents-you-control' as const,
+          effect: { ...effect, onlySubtypes: ['Mount', 'Vehicle'] },
+        }],
+      };
+    }
+  }
   // Casting limits (D788): see `CardScript.castLimits`.
   const LIMITS: readonly (readonly [RegExp, readonly CastLimit[]])[] = [
     [/^each player can't cast more than one spell each turn$/i, ['each-one-spell']],
