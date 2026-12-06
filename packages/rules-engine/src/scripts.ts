@@ -22062,7 +22062,9 @@ function exileUntilLeavesShapeFor(
     `^When ${self} ${ENTERS}, (you may )?(?:for each opponent, exile up to one (target .+?) that player controls|exile (up to one )?(target .+?|another target .+?))`
     // And all other permanents with its name (D1463): groups 5 (the kind) and 6 (the side).
     + '(?: and all other (.+?)( its controller controls| that player controls| your opponents control)? with the same name as that \\w+)?'
-    + `(\\s+until ${self} leaves the battlefield)?\\.?$`,
+    + `(\\s+until ${self} leaves the battlefield)?`
+    // And one more sentence after an in-line return (D2198): group 8, read alone with no target.
+    + '(?:\\.\\s+([A-Z].*?))?\\.?$',
     'i',
   );
   let line: string | undefined;
@@ -22122,8 +22124,27 @@ function exileUntilLeavesShapeFor(
   if (paidLine !== undefined && paidToken === null) return null;
   if (matched[7] === undefined && returning === undefined && paidToken === null) return null;
 
-  const { name: _ignored, ...held } = exileUntilItLeaves(def.name, spec, matched[1] !== undefined,
+  const { name: _ignored, ...bare } = exileUntilItLeaves(def.name, spec, matched[1] !== undefined,
     sameName === undefined ? undefined : { scope: sameName, words: `all other ${matched[5]!}${matched[6] ?? ''} with the same name` });
+  /*
+    One more sentence after the in-line return (D2198): Food Coma's "Create a Food token.",
+    Makeshift Binding's and Prayer of Binding's "You gain 2 life.", Static Prison's "You get
+    {E}{E}." It happens as the entry trigger resolves, after the exile, whether or not a target was
+    chosen for "up to one". Only a sentence that reads alone with no target and no question, after a
+    return the line itself prints, and not after "you may": that sentence is not part of the question.
+  */
+  const after = matched[8] === undefined ? null : readEffect(matched[8], def.name, null);
+  if (matched[8] !== undefined && (matched[7] === undefined || matched[1] !== undefined || after === null
+    || (after.targets ?? []).length > 0 || (after.decisions ?? []).length > 0 || (after.reflexive ?? []).length > 0)) return null;
+  const entry = bare.triggers![0]!;
+  const held = after === null ? bare : {
+    ...bare,
+    triggers: [{
+      ...entry,
+      description: `${entry.description}; ${matched[8]!.charAt(0).toLowerCase()}${matched[8]!.slice(1)}`,
+      effect: (c: EffectContext) => after.effect({ ...c, state: entry.effect!(c) }),
+    }, ...bare.triggers!.slice(1)],
+  };
   const pair = paidToken === null ? held : {
     ...held,
     triggers: [held.triggers![0]!, {
@@ -26180,6 +26201,11 @@ const TRIGGER_SHAPES: readonly ({
     prologue: () => /^Whenever a creature attacks, (.+)$/i,
     on: [{ kind: 'attacks', who: 'any', of: 'any' }],
   },
+  // "Whenever a creature attacks or blocks" (D2199, Powerstone Minefield): either event, once per creature.
+  {
+    prologue: () => /^Whenever a creature attacks or blocks, (.+)$/i,
+    on: [{ kind: 'attacks', who: 'any', of: 'any' }, { kind: 'blocks', who: 'any', of: 'any' }],
+  },
   /*
     And the block (D1070): "Whenever a creature blocks, ~ deals 1 damage to that creature's
     controller" (Battle Strain, Heat of Battle), "Whenever a creature you control blocks", "… an
@@ -26216,10 +26242,11 @@ const TRIGGER_SHAPES: readonly ({
     },
   },
   {
-    prologue: () => /^When(?:ever)? a creature(?<filter> with [^,]+?)? attacks you(?<pw> or a planeswalker you control)?, (?<clause>.+)$/i,
+    // And "a creature without <keyword> attacks you" (D2199, Circle of Flame): `boardFilter`'s death-only reading, which the attack event now asks too.
+    prologue: () => /^When(?:ever)? a creature(?<filter> with(?:out)? [^,]+?)? attacks you(?<pw> or a planeswalker you control)?, (?<clause>.+)$/i,
     from: (matched) => {
-      const filter = boardFilter(matched.groups?.filter ?? '');
-      if (filter === null || Object.keys(filter).some((key) => key !== 'withKeyword' && key !== 'powerAtLeast')) return null;
+      const filter = boardFilter(matched.groups?.filter ?? '', true);
+      if (filter === null || Object.keys(filter).some((key) => key !== 'withKeyword' && key !== 'withoutKeyword' && key !== 'powerAtLeast')) return null;
       const at = matched.groups?.pw === undefined ? 'you' as const : 'you-or-planeswalker' as const;
       return [{ kind: 'attacks' as const, who: 'any' as const, of: 'any' as const, at, ...filter } as TriggerDef['on']];
     },
@@ -28592,7 +28619,13 @@ function eventRelativeEffect(
     trigger resolves if it is still on the battlefield.
   */
   const toEntering = new RegExp(`^(?:${self}|this (?:creature|enchantment|artifact|permanent)) deals (\\d+) damage to (?:it|that creature)$`, 'i').exec(text);
-  if (toEntering !== null && events.length > 0 && events.every((one) => one.kind === 'etb'
+  /*
+    And a creature that attacks or blocks (D2199): Caltrops' "Whenever a creature attacks, ~ deals 1
+    damage to it", Raking Canopy's "a creature with flying attacks you", Circle of Flame's "a creature
+    without flying attacks you or a planeswalker you control", Powerstone Minefield's "attacks or
+    blocks". The attacker or the blocker is the event's subject, as the entering creature is.
+  */
+  if (toEntering !== null && events.length > 0 && events.every((one) => (one.kind === 'etb' || one.kind === 'attacks' || one.kind === 'blocks')
     && ((one as { readonly who?: string }).who ?? 'self') !== 'self')) {
     const amount = Number(toEntering[1]);
     return {
@@ -44233,6 +44266,8 @@ function chosenDiscardPrefix(
   if (test === null) return null;
   const spec = targetSpecFrom(`target ${revealed[1]!.toLowerCase()}`, false);
   if (spec === null) return null;
+  const restAt = choseExiled !== null ? 2 : atRandom > 0 ? 4 : 3;
+  const follow = exiles && name !== undefined ? pickedCardFollowUp(clauses.slice(restAt), name, where ?? null) : null;
   return {
     read: {
       targets: [spec],
@@ -44253,7 +44288,7 @@ function chosenDiscardPrefix(
       }],
       // `moveToGraveyard` sends each card to its own owner's graveyard, so the card the caster
       // picked out of an opponent's hand lands in the opponent's graveyard, not in the caster's.
-      effect: (c) => (exiles
+      effect: (c) => (follow !== null ? follow.effect(c, chosenCards(c).reduce((state, id) => exileCard(state, id), c.state)) : exiles
         ? chosenCards(c).reduce((state, id) => exileCard(state, id), c.state)
         : shuffles
           ? chosenCards(c).reduce((state, id) => {
@@ -44270,7 +44305,74 @@ function chosenDiscardPrefix(
               })()
               : moveToGraveyard(c.state, chosenCards(c))),
     },
-    rest: clauses.slice(choseExiled !== null ? 2 : atRandom > 0 ? 4 : 3),
+    rest: clauses.slice(restAt + (follow?.used ?? 0)),
+  };
+}
+
+/**
+ * What the picked card was, after "You choose a nonland card from it. Exile that card." (D2200):
+ * - **"If the card's mana value is 1 or less, <effect>"** (Soul Search's Spirit).
+ * - **"If an instant card or a card with flash is exiled this way, <effect>. Otherwise, <effect>."**
+ *   (Check for Traps: "they lose 1 life", or "you lose 1 life").
+ * Asked of the card as it was in the hand, before it moved. "They" / "that player" at the head of an
+ * effect is the target the reveal named, read as "target player" so it takes that same target; any
+ * other target, or a question, refuses the sentence. Nothing picked (an empty hand) is neither.
+ */
+function pickedCardFollowUp(
+  clauses: readonly string[], name: string, where: SubjectZone | null,
+): { readonly used: number; readonly effect: (c: EffectContext, after: GameState) => GameState } | null {
+  const t = clauses.map((c) => c.trim().replace(/\.$/, ''));
+  if (t.length === 0) return null;
+  const body = (text: string): ReadEffect | null => {
+    const aimed = /^(?:they|that player) /i.test(text);
+    const read = composeEffects(clausesOf(text.replace(/^(?:they|that player) lose /i, 'target player loses ').replace(/^(?:they|that player) /i, 'target player ')), name, where);
+    if (read === null || (read.decisions ?? []).length > 0 || read.reflexive !== undefined || read.beforeDecisions !== undefined) return null;
+    const targets = read.targets ?? [];
+    return (aimed ? targets.length === 1 && targets[0]!.kind === 'player' : targets.length === 0) ? read : null;
+  };
+  type Test = (state: GameState, id: string) => boolean;
+  let test: Test | null = null;
+  let then: ReadEffect | null = null;
+  let orElse: ReadEffect | null = null;
+  let used = 0;
+  const mv = /^if (?:the|that) card['’]s mana value is (\d+) or (less|greater), (.+)$/i.exec(t[0]!);
+  const flash = /^if an instant card or a card with flash is exiled this way, (.+?)(?:\.\s+otherwise, (.+))?$/i.exec(t[0]!);
+  if (mv !== null) {
+    const n = Number(mv[1]);
+    const most = mv[2]!.toLowerCase() === 'less';
+    test = (state, id) => {
+      const cmc = state.cardDefs[state.instances[id]?.defKey ?? '']?.cmc ?? 0;
+      return most ? cmc <= n : cmc >= n;
+    };
+    then = body(mv[3]!);
+    used = 1;
+  } else if (flash !== null) {
+    test = (state, id) => {
+      const inst = state.instances[id];
+      if (inst === undefined) return false;
+      const ch = characteristicsOf(state, inst);
+      return ch.typeLine.types.some((x) => x.toLowerCase() === 'instant') || ch.keywords.has('flash');
+    };
+    then = body(flash[1]!);
+    const other = flash[2] ?? /^otherwise, (.+)$/i.exec(t[1] ?? '')?.[1];
+    if (other !== undefined) {
+      orElse = body(other);
+      if (orElse === null) return null;
+    }
+    used = flash[2] === undefined && other !== undefined ? 2 : 1;
+  }
+  if (test === null || then === null) return null;
+  const yes = test;
+  const onYes = then;
+  const onNo = orElse;
+  return {
+    used,
+    effect: (c, after) => {
+      const id = chosenCards(c)[0];
+      if (id === undefined) return after;
+      if (yes(c.state, id)) return onYes.effect({ ...c, state: after });
+      return onNo === null ? after : onNo.effect({ ...c, state: after });
+    },
   };
 }
 

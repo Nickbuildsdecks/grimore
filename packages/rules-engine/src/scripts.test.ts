@@ -24965,7 +24965,8 @@ describe('"attacks you [or a planeswalker you control]" (D996)', () => {
     expect(deck.unknown).toEqual([]);
     for (const row of ROWS.slice(0, 6)) expect(compileCard(row as never), row.name).toMatchObject({ ok: true, unread: [] });
     // A filter the attack event does not carry refuses the line rather than widening it.
-    const grounded = compileCard(C('Test Grounded', 'Whenever a creature without flying attacks you, you gain 1 life.') as never);
+    // ("Without flying" reads since D2199, Circle of Flame; a counter on it is still not asked here.)
+    const grounded = compileCard(C('Test Grounded', 'Whenever a creature with a +1/+1 counter on it attacks you, you gain 1 life.') as never);
     expect(grounded.ok && grounded.unread).toHaveLength(1);
     const tough = compileCard(C('Test Tough', 'Whenever a creature with toughness 4 or greater attacks you, you gain 1 life.') as never);
     expect(tough.ok && tough.unread).toHaveLength(1);
@@ -69248,6 +69249,159 @@ describe('a shield and what follows each point it prevents: counters, or life (D
     s = cast(s, 'Test Glow', { kind: 'player', seat: 0 });
     s = cast(s, 'Test Shock', { kind: 'player', seat: 0 });
     expect(s.seats[0]!.life - life).toBe(2);
+  });
+});
+
+describe('one more sentence after an exile until ~ leaves the battlefield (D2198)', () => {
+  // Makeshift Binding's line.
+  const BINDING = { name: 'Test Binding', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal',
+    oracle_text: 'When Test Binding enters, exile target creature an opponent controls until Test Binding leaves the battlefield. You gain 2 life.' };
+  // Liminal Hold's "up to one" with Food Coma's Food.
+  const COMA = { name: 'Test Coma', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal',
+    oracle_text: 'When Test Coma enters, exile up to one target creature an opponent controls until Test Coma leaves the battlefield. Create a Food token.' };
+  // Refused: a sentence after "you may", and one with a target of its own.
+  const MAYBE = { name: 'Test Maybe', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal',
+    oracle_text: 'When Test Maybe enters, you may exile target creature an opponent controls until Test Maybe leaves the battlefield. You gain 2 life.' };
+  const AIMED = { name: 'Test Aimed', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal',
+    oracle_text: 'When Test Aimed enters, exile target creature an opponent controls until Test Aimed leaves the battlefield. Test Aimed deals 1 damage to any target.' };
+  const ROWS = [BINDING, COMA];
+  const deck = customDeck({ id: 'd2198', name: 'Binding', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Grizzly Bears', count: 8 }, { name: 'Plains', count: 48 }], data: ROWS as never[] });
+  const board = (hand: string, theirs: string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd2198', 1: 'd2198' }, deckSpecs: { d2198: deck.deck }, hands: { 0: [hand] }, battlefield: { 1: theirs }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+
+  it('reads whole; refuses the sentence after "you may" and one with its own target', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    for (const r of [MAYBE, AIMED]) expect(compileCard(r as never), r.name).toMatchObject({ unread: [{ line: r.oracle_text }] });
+  });
+
+  it('the Binding exiles the Bears and gains 2 life; the Bears come back when it leaves', () => {
+    let s = board('Test Binding', ['Grizzly Bears']);
+    const life = s.seats[0]!.life;
+    const bears = find(s, 1, 'battlefield', 'Grizzly Bears');
+    const binding = find(s, 0, 'hand', 'Test Binding');
+    s = passBoth(apply(s, { type: 'auto:cast', by: 0, card: binding } as Action));
+    for (let i = 0; i < 4 && s.pendingChoice !== null; i++) s = passBoth(apply(s, { type: 'auto:choose', by: 0, targets: [{ kind: 'card', id: bears }] } as Action));
+    s = drain(s, 20);
+    expect(s.instances[bears]!.zone).toBe('exile');
+    expect(s.seats[0]!.life - life).toBe(2);
+    s = drain(apply(s, { type: 'card:move', by: 0, card: binding, toZone: 'graveyard' } as Action), 20);
+    expect(s.instances[bears]!.zone).toBe('battlefield');
+  });
+
+  it('the Coma with nothing to exile still makes its Food', () => {
+    let s = board('Test Coma', []);
+    const coma = find(s, 0, 'hand', 'Test Coma');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: coma } as Action)), 20);
+    for (let i = 0; i < 4 && s.pendingChoice !== null; i++) s = drain(passBoth(apply(s, { type: 'auto:choose', by: 0, targets: [] } as Action)), 20);
+    expect(s.instances[coma]!.zone).toBe('battlefield');
+    expect(namesIn(s, 0, 'battlefield')).toContain('Food');
+  });
+});
+
+describe('damage to a creature as it attacks or blocks: Caltrops, Raking Canopy, Circle of Flame, Powerstone Minefield (D2199)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: text, ...extra });
+  const CALTROPS = row('Test Caltrops', 'Artifact', 'Whenever a creature attacks, Test Caltrops deals 1 damage to it.');
+  const CANOPY = row('Test Canopy', 'Enchantment', 'Whenever a creature with flying attacks you, Test Canopy deals 4 damage to it.');
+  const CIRCLE = row('Test Circle', 'Enchantment', 'Whenever a creature without flying attacks you or a planeswalker you control, Test Circle deals 1 damage to that creature.');
+  const MINEFIELD = row('Test Minefield', 'Artifact', 'Whenever a creature attacks or blocks, Test Minefield deals 2 damage to it.');
+  const OX = row('Test Ox', 'Creature — Ox', '', { power: '1', toughness: '6' });
+  const BIRD = row('Test Bird', 'Creature — Bird', 'Flying', { power: '1', toughness: '6' });
+  const WALL = row('Test Wall', 'Creature — Wall', 'Defender', { power: '0', toughness: '6' });
+  const ROWS = [CALTROPS, CANOPY, CIRCLE, MINEFIELD, OX, BIRD, WALL];
+  const deck = customDeck({ id: 'd2199', name: 'Caltrops', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Mountain', count: 46 }], data: ROWS as never[] });
+  /** Seat 0 attacks seat 1 with `attackers`; seat 1 blocks with `blocks` (blocker, attacker names). */
+  const fight = (mine: string[], theirs: string[], attackers: string[], blocks: [string, string][] = []): GameState => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd2199', 1: 'd2199' }, deckSpecs: { d2199: deck.deck }, battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0,
+    }), 'declare-attackers');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: attackers.map((n) => ({ attacker: find(s, 0, 'battlefield', n), defender: 1 })) });
+    s = drain(passBoth(s), 30);
+    s = advanceTo(s, 'declare-blockers');
+    if (blocks.length > 0) s = apply(s, { type: 'auto:block', by: 1, blocks: blocks.map(([b, a]) => ({ blocker: find(s, 1, 'battlefield', b), attacker: find(s, 0, 'battlefield', a) })) } as Action);
+    return drain(advanceTo(s, 'postcombat-main'), 30);
+  };
+  const hurt = (s: GameState, seat: 0 | 1, name: string): number => s.instances[find(s, seat, 'battlefield', name)]!.damage;
+
+  it('reads them; "without flying" is a filter on the attack', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const circle = compileCard(CIRCLE as never);
+    expect(circle.ok && circle.script?.triggers?.[0]?.on).toMatchObject({ kind: 'attacks', at: 'you-or-planeswalker', withoutKeyword: 'flying' });
+  });
+
+  it('the Caltrops hits each attacker, its own controller\'s too', () => {
+    const s = fight(['Test Caltrops', 'Test Ox', 'Test Bird'], [], ['Test Ox', 'Test Bird']);
+    expect(hurt(s, 0, 'Test Ox')).toBe(1);
+    expect(hurt(s, 0, 'Test Bird')).toBe(1);
+    expect(s.seats[1]!.life).toBe(18);
+  });
+
+  it('the Canopy hits only the flyer, the Circle only the one without flying', () => {
+    const s = fight(['Test Ox', 'Test Bird'], ['Test Canopy', 'Test Circle'], ['Test Ox', 'Test Bird']);
+    expect(hurt(s, 0, 'Test Bird')).toBe(4);
+    expect(hurt(s, 0, 'Test Ox')).toBe(1);
+  });
+
+  it('the Minefield hits the attacker and, when it blocks, the blocker', () => {
+    const s = fight(['Test Ox'], ['Test Minefield', 'Test Wall'], ['Test Ox'], [['Test Wall', 'Test Ox']]);
+    expect(hurt(s, 0, 'Test Ox')).toBe(2);
+    // 2 from the Minefield as it blocks, 1 from the Ox in combat.
+    expect(hurt(s, 1, 'Test Wall')).toBe(3);
+  });
+});
+
+describe('what the picked card was, after a reveal and an exile: Soul Search, Check for Traps (D2200)', () => {
+  const row = (name: string, type: string, text: string, cmc: number, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, mana_cost: cmc === 0 ? '{0}' : `{${cmc}}`, cmc, colors: ['B'], layout: 'normal', oracle_text: text, ...extra });
+  const SEARCH = row('Test Search', 'Sorcery', 'Target opponent reveals their hand. You choose a nonland card from it. Exile that card. If the card\'s mana value is 1 or less, create a 1/1 white and black Spirit creature token with flying.', 0);
+  const TRAPS = row('Test Traps', 'Sorcery', 'Target opponent reveals their hand. You choose a nonland card from it. Exile that card. If an instant card or a card with flash is exiled this way, they lose 1 life. Otherwise, you lose 1 life.', 0);
+  // Refused: the follow-up aims at a creature of its own.
+  const AIMED = row('Test Aimed', 'Sorcery', 'Target opponent reveals their hand. You choose a nonland card from it. Exile that card. If the card\'s mana value is 1 or less, destroy target creature.', 0);
+  const BOLT = row('Test Bolt', 'Instant', 'Test Bolt deals 1 damage to any target.', 1);
+  const OGRE = row('Test Ogre', 'Creature — Ogre', '', 3, { power: '3', toughness: '3' });
+  const FLASHER = row('Test Flasher', 'Creature — Faerie', 'Flash', 3, { power: '1', toughness: '1' });
+  const ROWS = [SEARCH, TRAPS, BOLT, OGRE, FLASHER];
+  const deck = customDeck({ id: 'd2200', name: 'Traps', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Swamp', count: 50 }], data: ROWS as never[] });
+  /** Seat 0 casts `spell` at seat 1, whose hand is `theirs`, and picks `pick` from it. */
+  const cast = (spell: string, theirs: string[], pick: string): GameState => {
+    let s = advanceTo(arena({
+      decks: { 0: 'd2200', 1: 'd2200' }, deckSpecs: { d2200: deck.deck }, hands: { 0: [spell], 1: theirs }, turn: 3, firstSeat: 0,
+    }), 'precombat-main');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'player', seat: 1 }] } as Action);
+    s = drain(passBoth(s), 20);
+    for (let i = 0; i < 4 && s.pendingDecision !== null; i++) {
+      s = drain(apply(s, { type: 'auto:decide', by: s.pendingDecision.seat, cards: [find(s, 1, 'hand', pick)] } as Action), 20);
+    }
+    return s;
+  };
+  const spirits = (s: GameState): number => namesIn(s, 0, 'battlefield').filter((n) => /Spirit/.test(n)).length;
+
+  it('reads them; a follow-up with a target of its own stays refused', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [SEARCH, TRAPS]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    expect(compileCard(AIMED as never)).toMatchObject({ unread: [{ line: AIMED.oracle_text }] });
+  });
+
+  it('Soul Search: a Spirit for a card of mana value 1, none for a 3', () => {
+    const cheap = cast('Test Search', ['Test Bolt', 'Test Ogre'], 'Test Bolt');
+    expect(cheap.instances[find(cheap, 1, 'exile', 'Test Bolt')]).toBeDefined();
+    expect(spirits(cheap)).toBe(1);
+    const dear = cast('Test Search', ['Test Bolt', 'Test Ogre'], 'Test Ogre');
+    expect(namesIn(dear, 1, 'exile')).toContain('Test Ogre');
+    expect(spirits(dear)).toBe(0);
+  });
+
+  it('Check for Traps: an instant or a flash card costs them 1 life, anything else costs you 1', () => {
+    const instant = cast('Test Traps', ['Test Bolt', 'Test Ogre', 'Test Flasher'], 'Test Bolt');
+    expect([instant.seats[0]!.life, instant.seats[1]!.life]).toEqual([20, 19]);
+    const flash = cast('Test Traps', ['Test Bolt', 'Test Ogre', 'Test Flasher'], 'Test Flasher');
+    expect([flash.seats[0]!.life, flash.seats[1]!.life]).toEqual([20, 19]);
+    const plain = cast('Test Traps', ['Test Bolt', 'Test Ogre', 'Test Flasher'], 'Test Ogre');
+    expect([plain.seats[0]!.life, plain.seats[1]!.life]).toEqual([19, 20]);
+    expect(namesIn(plain, 1, 'exile')).toContain('Test Ogre');
   });
 });
 

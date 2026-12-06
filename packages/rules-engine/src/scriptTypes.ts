@@ -858,6 +858,8 @@ export type TriggerEvent =
       readonly at?: 'you' | 'you-or-planeswalker' | 'your-opponent' | 'your-opponent-or-planeswalker';
       /** "A creature **with flying** attacks you" (D996), off the attacker's live keywords. */
       readonly withKeyword?: Keyword;
+      /** "A creature **without flying** attacks you" (D2199, Circle of Flame), the same keywords. */
+      readonly withoutKeyword?: Keyword;
       /** "A creature **with power 4 or greater** attacks you" (D996), off its live power. */
       readonly powerAtLeast?: number;
       /**
