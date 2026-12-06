@@ -15,7 +15,7 @@
  */
 import type { CardScript } from './scriptTypes.js';
 import {
-  allAbilitiesLost, characteristicsOf, hasSubtype, THE_RING, countersAfterReplacement, countersByPlayer, countersPrevented, playerCountersPrevented, effectReaches, type CreatureKindWord, hasType, parseTypeLine, playerProtected, printedColors, protectedFrom, tokenMultiplier, treasureBonus, registerCounterMarkers, creatureTokensBecomeAngels, type ContinuousEffect,
+  allAbilitiesLost, characteristicsOf, conditionHolds, hasSubtype, THE_RING, countersAfterReplacement, countersByPlayer, countersPrevented, playerCountersPrevented, effectReaches, type CreatureKindWord, hasType, parseTypeLine, playerProtected, printedColors, protectedFrom, tokenMultiplier, treasureBonus, registerCounterMarkers, creatureTokensBecomeAngels, type ContinuousEffect,
   type BlockerClause, type EffectDuration, type Keyword,
 } from './characteristics.js';
 import { defKeyFor, facesOf, zoneKey, type CardDef, type CardInstance } from './cards.js';
@@ -569,7 +569,7 @@ export function dealDamage(
   let next = state;
   // D865: doubled or tripled first, as the damage is about to be dealt, before any prevention takes
   // from it. A redirect is a new event and is not multiplied again.
-  if ((opts.redirectDepth ?? 0) === 0) amount = multipliedDamage(next, target, amount, opts.controller, opts.source);
+  if ((opts.redirectDepth ?? 0) === 0) amount = multipliedDamage(next, target, amount, opts.controller, opts.source, opts.combatFrom !== undefined || opts.combat === true);
   /*
     Damage that can't be prevented (D1212): Skullcrack's turn, or Combust's own damage. Every
     prevention below is skipped — protection's included (CR 702.16e), and a shield counter's, which
@@ -1570,7 +1570,7 @@ export function lifeLocked(state: GameState, seat: SeatIndex): boolean {
  * The controller is the one passed, else the source permanent's. A multiplier scoped to opponents
  * applies only to an opponent of that controller, or to a permanent one of them controls.
  */
-function multipliedDamage(state: GameState, target: Target, amount: number, controller: SeatIndex | undefined, source: string | null): number {
+function multipliedDamage(state: GameState, target: Target, amount: number, controller: SeatIndex | undefined, source: string | null, combat: boolean): number {
   if (scriptLookup === null || target.kind === 'ability') return amount;
   const seat = controller ?? (source === null ? undefined : state.instances[source]?.zoneSeat);
   const lookup = scriptLookup;
@@ -1595,11 +1595,36 @@ function multipliedDamage(state: GameState, target: Target, amount: number, cont
     if (rule.toYou === true && !(target.kind === 'player' && target.seat === holder)) continue;
     if (rule.colour !== undefined && !sourceColours.includes(rule.colour)) continue;
     if (rule.creatures === true && (sourceInst === undefined || sourceInst.zone !== 'battlefield' || !characteristicsOf(state, sourceInst).isCreature)) continue;
+    // D2223: see `CardScript.damageMultiplier`.
+    if (rule.self === true && source !== id) continue;
+    if (rule.host === true && (source === null || inst.attachedTo !== source)) continue;
+    if (rule.combatOnly === true && !combat) continue;
+    if (rule.toEnchantedPlayer === true && !(target.kind === 'player' && inst.enchantedSeat === target.seat)) continue;
+    if (rule.subtype !== undefined && (sourceInst === undefined || !hasSubtype(characteristicsOf(state, sourceInst).typeLine, rule.subtype))) continue;
+    if (rule.withCounter !== undefined && (sourceInst === undefined || sourceInst.zone !== 'battlefield' || (sourceInst.counters[rule.withCounter] ?? 0) <= 0)) continue;
+    if (rule.instantOrSorcery === true && (sourceInst === undefined || sourceInst.zone !== 'stack'
+      || !['instant', 'sorcery'].some((t) => hasType(characteristicsOf(state, sourceInst).typeLine, t)))) continue;
+    if (rule.oddManaValue === true && (sourceInst === undefined || sourceManaValue(state, sourceInst) % 2 !== 1)) continue;
+    if (rule.while !== undefined && !conditionHolds(state, rule.while, holder, id)) continue;
     total *= rule.factor;
     added += rule.plus ?? 0;
   }
+  // And a resolved effect on the source itself (D2222, `ContinuousEffect.multipliesDamage`).
+  if (source !== null) for (const effect of state.effects ?? []) {
+    const rule = effect.multipliesDamage;
+    if (rule === undefined || effect.scope.kind !== 'cards' || !effect.scope.ids.includes(source)) continue;
+    if (rule.combatOnly === true && !combat) continue;
+    if (rule.opponentsOnly === true && !(target.kind === 'player' && target.seat !== effect.controller)) continue;
+    total *= rule.factor;
+  }
   // The additions after the factors, the order that gives the controller the most (CR 616.1).
   return total + added;
+}
+
+/** A source's mana value (D2223): a spell's on the stack with its X, a permanent's printed one. */
+function sourceManaValue(state: GameState, inst: CardInstance): number {
+  if (inst.zone === 'stack' && state.stackObjects[inst.id] !== undefined) return manaValueOnStack(state, inst.id);
+  return state.cardDefs[inst.defKey]?.cmc ?? 0;
 }
 
 /** See `CardScript.cantLose` (D3009): a permanent of the seat's, face up and with its abilities, that says so. */
@@ -4996,6 +5021,24 @@ export function preventDamageThisTurn(
     ...(opts.players === undefined ? {} : { preventsDamageToPlayers: opts.players }),
     ...(opts.combatOnly ? { preventsCombatOnly: true as const } : {}),
     duration: opts.untilYourNextTurn === true ? 'until-controllers-next-turn' : 'end-of-turn',
+  });
+}
+
+/** See `ContinuousEffect.multipliesDamage` (D2222): the damage these permanents deal, multiplied, for a time. */
+export function multiplyDamageDealt(
+  state: GameState, ids: readonly string[], source: string, controller: SeatIndex,
+  opts: { readonly factor: number; readonly combatOnly: boolean; readonly opponentsOnly: boolean; readonly untilYourNextTurn: boolean },
+): GameState {
+  if (ids.length === 0) return state;
+  return pushEffect(state, {
+    source, controller,
+    scope: { kind: 'cards', ids: [...ids] },
+    multipliesDamage: {
+      factor: opts.factor,
+      ...(opts.combatOnly ? { combatOnly: true as const } : {}),
+      ...(opts.opponentsOnly ? { opponentsOnly: true as const } : {}),
+    },
+    duration: opts.untilYourNextTurn ? 'until-controllers-next-turn' : 'end-of-turn',
   });
 }
 

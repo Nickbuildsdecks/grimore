@@ -120372,6 +120372,162 @@ describe('interactions of this stretch\'s mechanics (D2221)', () => {
   });
 });
 
+describe('Jeska, Thrice Reborn: loyalty for each commander cast, and damage multiplied on a target (D2222)', () => {
+  const JESKA = { name: 'Test Jeska', type_line: 'Legendary Planeswalker — Jeska', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', loyalty: '0',
+    oracle_text: "Test Jeska enters with a loyalty counter on her for each time you've cast a commander from the command zone this game.\n0: Choose target creature. Until your next turn, if that creature would deal combat damage to one of your opponents, it deals triple that damage to that player instead." };
+  const OVERBLAZE = { name: 'Test Overblaze', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal',
+    oracle_text: 'Each time target permanent would deal damage to a permanent or player this turn, it deals double that damage to that permanent or player instead.' };
+  const ROWS = [JESKA, OVERBLAZE];
+  const deck = customDeck({ id: 'd2222', name: 'Jeska', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Grizzly Bears', count: 6 }, { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  const table = (hand: string[], battlefield: Record<number, string[]>, seatTax = 0): GameState => {
+    const s = advanceTo(arena({ decks: { 0: 'd2222', 1: 'd2222' }, deckSpecs: { d2222: deck.deck }, hands: { 0: hand }, battlefield, turn: 3, firstSeat: 0 }), 'precombat-main');
+    return { ...s, seats: s.seats.map((seat, i) => (i === 0 ? { ...seat, commanderTax: seatTax } : seat)) } as GameState;
+  };
+  const cast = (s: GameState, name: string, targets: readonly Target[] = []): GameState => drain(passBoth(apply(s, {
+    type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), ...(targets.length > 0 ? { targets: [...targets] } : {}),
+  } as Action)), 30);
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('enters with a loyalty counter for each commander cast; with none, she has no loyalty and is put into the graveyard', () => {
+    const s = cast(table(['Test Jeska'], {}, 4), 'Test Jeska');
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Jeska')]!.counters['loyalty']).toBe(2);
+    const none = cast(table(['Test Jeska'], {}, 0), 'Test Jeska');
+    expect(ids(none, 0, 'battlefield').some((id) => nameOf(none, id) === 'Test Jeska')).toBe(false);
+  });
+
+  it("the 0: the creature's combat damage to an opponent is tripled, until her controller's next turn; other damage is not", () => {
+    let s = cast(table(['Test Jeska'], { 0: ['Grizzly Bears'] }, 6), 'Test Jeska');
+    const bear = find(s, 0, 'battlefield', 'Grizzly Bears');
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Jeska'), abilityIndex: 0, targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    const hit = (state: GameState, seat: SeatIndex, combat: boolean) => {
+      const before = life(state, seat);
+      return before - life(dealDamage(state, { kind: 'player', seat }, 2, { controller: 0, source: bear, ...(combat ? { combatFrom: bear } : {}) }), seat);
+    };
+    expect(hit(s, 1, true)).toBe(6);
+    expect(hit(s, 1, false)).toBe(2);
+    expect(hit(s, 0, true)).toBe(2);
+    // Through the opponent's turn, and gone as her controller's next turn begins.
+    const theirs = nextTurn(s);
+    expect(hit(theirs, 1, true)).toBe(6);
+    expect(hit(nextTurn(theirs), 1, true)).toBe(2);
+  });
+
+  it('Overblaze: the target deals double damage to a creature or a player this turn, combat or not', () => {
+    let s = table(['Test Overblaze'], { 0: ['Grizzly Bears'], 1: ['Grizzly Bears'] });
+    const mine = find(s, 0, 'battlefield', 'Grizzly Bears');
+    const theirs = find(s, 1, 'battlefield', 'Grizzly Bears');
+    s = cast(s, 'Test Overblaze', [{ kind: 'card', id: mine }]);
+    expect(life(s, 1) - life(dealDamage(s, { kind: 'player', seat: 1 }, 1, { controller: 0, source: mine }), 1)).toBe(2);
+    expect(dealDamage(s, { kind: 'card', id: theirs }, 1, { controller: 0, source: mine }).instances[theirs]?.damage ?? 0).toBe(2);
+    // The other Bear's damage is its own.
+    expect(life(s, 0) - life(dealDamage(s, { kind: 'player', seat: 0 }, 1, { controller: 1, source: theirs }), 0)).toBe(1);
+  });
+});
+
+describe('the narrower damage doublers (D2223)', () => {
+  const P = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra });
+  const TUSKODON = P('Test Tuskodon', 'Creature — Dinosaur', 'If Test Tuskodon would deal combat damage to a player, it deals double that damage to that player instead.', { power: '2', toughness: '2' });
+  const DRUMS = P('Test Drums', 'Enchantment — Aura', 'Enchant creature\nIf enchanted creature would deal combat damage to a permanent or player, it deals double that damage instead.');
+  const BEARER = P('Test Bearer', 'Creature — Giant', 'If a Giant source you control would deal damage to a permanent or player, it deals double that damage to that permanent or player instead.', { power: '3', toughness: '3' });
+  const OBOSH = P('Test Obosh', 'Creature — Horror', 'If a source you control with an odd mana value would deal damage to a permanent or player, it deals double that damage to that permanent or player instead.', { power: '3', toughness: '3' });
+  const UNREST = P('Test Unrest', 'Enchantment', 'If a creature you control with a +1/+1 counter on it would deal damage to a permanent or player, it deals double that damage instead.');
+  const ANTHEM = P('Test Anthem', 'Enchantment', 'Hellbent — As long as you have no cards in hand, if a source you control would deal damage to a permanent or player, it deals double that damage to that permanent or player instead.');
+  const SERVANT = P('Test Servant', 'Creature — Elemental', 'If a red instant or sorcery spell you control would deal damage, it deals double that damage instead.', { power: '4', toughness: '3' });
+  const CURSE = P('Test Curse', 'Enchantment — Aura Curse', 'Enchant player\nIf a source would deal damage to enchanted player, it deals double that damage to that player instead.');
+  const ODD = P('Test Odd', 'Creature — Goblin', '', { power: '1', toughness: '1', cmc: 1, mana_cost: '{R}' });
+  const BURN = P('Test Burn', 'Instant', 'Test Burn deals 2 damage to any target.');
+  const ROWS = [TUSKODON, DRUMS, BEARER, OBOSH, UNREST, ANTHEM, SERVANT, CURSE, ODD, BURN];
+  const deck = customDeck({ id: 'd2223', name: 'Doublers', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Grizzly Bears', count: 4 }, { name: 'Mountain', count: 36 }], data: ROWS as never[] });
+  const table = (battlefield: Record<number, string[]>, hand: string[] = []): GameState =>
+    advanceTo(arena({ decks: { 0: 'd2223', 1: 'd2223' }, deckSpecs: { d2223: deck.deck }, hands: { 0: hand }, battlefield, turn: 3, firstSeat: 0 }), 'precombat-main');
+  // An Aura from seat 0's hand put straight onto the battlefield, already attached as `fields` say.
+  const attach = (s: GameState, aura: string, fields: Record<string, unknown>): GameState => {
+    const id = find(s, 0, 'hand', aura);
+    const hand = zoneKey(0, 'hand'), field = zoneKey(0, 'battlefield');
+    return {
+      ...s,
+      zones: { ...s.zones, [hand]: s.zones[hand]!.filter((x) => x !== id), [field]: [...s.zones[field]!, id] },
+      instances: { ...s.instances, [id]: { ...s.instances[id]!, zone: 'battlefield', zoneSeat: 0, ...fields } },
+    } as GameState;
+  };
+  // What `source` (seat 0's) does to seat 1, or to the creature `to`.
+  const toPlayer = (s: GameState, source: string, amount: number, combat = false, seat: SeatIndex = 1, controller: SeatIndex = 0) =>
+    life(s, seat) - life(dealDamage(s, { kind: 'player', seat }, amount, { controller, source, ...(combat ? { combatFrom: source } : {}) }), seat);
+
+  it('reads each whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Tuskodon: its own combat damage to a player, and nothing else', () => {
+    const s = table({ 0: ['Test Tuskodon', 'Grizzly Bears'] });
+    const tusk = find(s, 0, 'battlefield', 'Test Tuskodon');
+    expect(toPlayer(s, tusk, 2, true)).toBe(4);
+    expect(toPlayer(s, tusk, 2, false)).toBe(2);
+    expect(toPlayer(s, find(s, 0, 'battlefield', 'Grizzly Bears'), 2, true)).toBe(2);
+    const bear = find(s, 0, 'battlefield', 'Grizzly Bears');
+    expect(dealDamage(s, { kind: 'card', id: bear }, 1, { controller: 0, source: tusk, combat: true }).instances[bear]?.damage).toBe(1);
+  });
+
+  it("the Drums: the enchanted creature's combat damage, whoever controls it", () => {
+    let s = table({ 1: ['Grizzly Bears', 'Grizzly Bears'] }, ['Test Drums']);
+    const [enchanted, other] = ids(s, 1, 'battlefield').filter((id) => nameOf(s, id) === 'Grizzly Bears');
+    s = attach(s, 'Test Drums', { attachedTo: enchanted! });
+    expect(toPlayer(s, enchanted!, 2, true, 0, 1)).toBe(4);
+    expect(toPlayer(s, enchanted!, 2, false, 0, 1)).toBe(2);
+    expect(toPlayer(s, other!, 2, true, 0, 1)).toBe(2);
+  });
+
+  it('the Bearer: a Giant source of its controller; Obosh: an odd mana value', () => {
+    const s = table({ 0: ['Test Bearer', 'Test Obosh', 'Test Odd', 'Grizzly Bears'] });
+    expect(toPlayer(s, find(s, 0, 'battlefield', 'Test Bearer'), 3)).toBe(6);
+    expect(toPlayer(s, find(s, 0, 'battlefield', 'Test Odd'), 1)).toBe(2);
+    expect(toPlayer(s, find(s, 0, 'battlefield', 'Grizzly Bears'), 2)).toBe(2); // mana value 2, and not a Giant
+  });
+
+  it('the Unrest: only a creature with a +1/+1 counter', () => {
+    let s = table({ 0: ['Test Unrest', 'Grizzly Bears', 'Grizzly Bears'] });
+    const [grown, plain] = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Grizzly Bears');
+    s = { ...s, instances: { ...s.instances, [grown!]: { ...s.instances[grown!]!, counters: { '+1/+1': 1 } } } };
+    expect(toPlayer(s, grown!, 3)).toBe(6);
+    expect(toPlayer(s, plain!, 2)).toBe(2);
+  });
+
+  it('the Anthem: only while its controller has no cards in hand', () => {
+    const empty = table({ 0: ['Test Anthem', 'Grizzly Bears'] });
+    const s = { ...empty, zones: { ...empty.zones, [zoneKey(0, 'hand')]: [] } } as GameState;
+    expect(toPlayer(s, find(s, 0, 'battlefield', 'Grizzly Bears'), 2)).toBe(4);
+    const holding = table({ 0: ['Test Anthem', 'Grizzly Bears'] }, ['Test Burn']);
+    expect(toPlayer(holding, find(holding, 0, 'battlefield', 'Grizzly Bears'), 2)).toBe(2);
+  });
+
+  it("the Servant: its controller's red instant, not a red creature", () => {
+    let s = table({ 0: ['Test Servant', 'Test Odd'] }, ['Test Burn']);
+    const before = life(s, 1);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Burn'), targets: [{ kind: 'player', seat: 1 }] } as Action)), 20);
+    expect(before - life(s, 1)).toBe(4);
+    expect(toPlayer(s, find(s, 0, 'battlefield', 'Test Odd'), 1)).toBe(1);
+  });
+
+  it("Gisela's half: any source's damage to an opponent or their permanent, not to its controller's side", () => {
+    const GISELA = P('Test Gisela', 'Enchantment', 'If a source would deal damage to an opponent or a permanent an opponent controls, that source deals double that damage to that player or permanent instead.');
+    expect(compileCard(GISELA as never)).toMatchObject({ ok: true, unread: [] });
+    const rule = compileCard(GISELA as never);
+    expect(rule.ok ? rule.script?.damageMultiplier : null).toMatchObject({ factor: 2, anySource: true, opponents: true });
+  });
+
+  it('the Curse: any source, only to the enchanted player', () => {
+    let s = table({ 0: ['Grizzly Bears'], 1: ['Grizzly Bears'] }, ['Test Curse']);
+    s = attach(s, 'Test Curse', { enchantedSeat: 1 });
+    expect(toPlayer(s, find(s, 0, 'battlefield', 'Grizzly Bears'), 2)).toBe(4);
+    expect(toPlayer(s, find(s, 1, 'battlefield', 'Grizzly Bears'), 2, false, 0, 1)).toBe(2);
+  });
+});
+
 describe('"~ gets +1/-1 or -1/+1 until end of turn" (D1999)', () => {
   const LING = { name: 'Test Ling', type_line: 'Creature — Shapeshifter', oracle_text: '{0}: Test Ling gets +1/-1 or -1/+1 until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '2', toughness: '2' };
   const AURA = { name: 'Test Pemmin', type_line: 'Enchantment — Aura', oracle_text: 'Enchant creature\n{0}: Enchanted creature gets +1/-1 or -1/+1 until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' };

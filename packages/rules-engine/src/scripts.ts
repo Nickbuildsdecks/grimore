@@ -43,7 +43,7 @@ import {
   stealUntilEndOfTurn,
   pumpTeam,
   putOntoBattlefield, tap, equipTo, damagedThisTurn, moveAura, removeEffectsFrom, creaturesControlledBy, pumpAll, regenerate,
-  exileUntilLeaves, returnExiledBy, preventCombatDamage, preventDamage, preventNextDamageFrom, preventDamageThisTurn, preventDamageToSide,
+  exileUntilLeaves, returnExiledBy, preventCombatDamage, preventDamage, preventNextDamageFrom, preventDamageThisTurn, preventDamageToSide, multiplyDamageDealt,
   copyAsToken,
   becomeMonarch, exertCreature, freezeNextUntap, loseUnspentMana, scheduleDelayed, scriptOfCard, loseTheGame, EVOKED, KICKED, KICKED_FIRST, KICKED_SECOND, UNEARTHED, EXILED_ON_LEAVING, RENOWNED, MONSTROUS,
   becomeCopyOf, wardAsks, staticEffect, manaValueOnStack, cascadeFrom, rippleFrom, trickeryFrom,
@@ -15939,6 +15939,27 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
             : preventDamageThisTurn(c.state, c.source, c.controller, { direction: 'by', combatOnly, scope: { kind: 'cards', ids }, untilYourNextTurn });
         },
         spellFlags: { preventsDamage: true as const },
+      };
+    }
+  }
+  /*
+    The damage a target deals, multiplied for a time (D2222, `ContinuousEffect.multipliesDamage`):
+    Jeska, Thrice Reborn's "Until your next turn, if that creature would deal combat damage to one
+    of your opponents, it deals triple that damage to that player instead" (the target borrowed from
+    "Choose target creature."), and Overblaze's "Each time target permanent would deal damage to a
+    permanent or player this turn, it deals double that damage to that permanent or player instead".
+  */
+  const multipliedBy = /^(?:until your next turn, if (target [^,]+?) would deal combat damage to one of your opponents, it deals (double|triple) that damage to that player instead|each time (target [^,]+?) would deal damage to a permanent or player this turn, it deals (double|triple) that damage to that permanent or player instead)$/i.exec(text);
+  if (multipliedBy !== null) {
+    const spec = targetSpecFrom((multipliedBy[1] ?? multipliedBy[3])!, false);
+    if (spec !== null && pointsAtAPermanent(spec)) {
+      const jeska = multipliedBy[1] !== undefined;
+      const factor = (multipliedBy[2] ?? multipliedBy[4])!.toLowerCase() === 'double' ? 2 : 3;
+      return {
+        targets: [spec],
+        effect: (c) => multiplyDamageDealt(c.state, cardTargets(c), c.source, c.controller, {
+          factor, combatOnly: jeska, opponentsOnly: jeska, untilYourNextTurn: jeska,
+        }),
       };
     }
   }
@@ -53057,6 +53078,45 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
       };
     }
   }
+  /*
+    The narrower doublers (D2223, `CardScript.damageMultiplier`), after the three readers above have
+    taken theirs: a subject (the card, "enchanted creature", a source of a type, colour, mana value
+    or with a counter), combat damage, a destination, and hellbent's "As long as …" in front.
+  */
+  {
+    const narrow = /^(?:as long as (.+?), )?if (.+?) would deal (combat )?damage(?: to (a permanent or player|an opponent or a permanent an opponent controls|a player|enchanted player))?, (?:it|that source) deals (double|triple) that damage(?: to (?:that permanent or player|that player or permanent|that player))? instead\.?$/i
+      .exec(withoutAbilityWord(plain(line).trim()));
+    const subject = narrow === null ? null : narrow[2]!;
+    const cond = narrow?.[1] === undefined ? undefined : staticCondition(narrow[1], name);
+    if (narrow !== null && subject !== null && cond !== null) {
+      const to = narrow[4]?.toLowerCase();
+      const who: Partial<Record<string, true | string>> | null = new RegExp(`^(?:${selfRef(name)})$`, 'i').test(subject) ? { self: true }
+        : /^enchanted creature$/i.test(subject) ? { host: true, anySource: true }
+        : /^a source$/i.test(subject) && to === 'enchanted player' ? { anySource: true, toEnchantedPlayer: true }
+        : /^a source$/i.test(subject) && to === 'an opponent or a permanent an opponent controls' ? { anySource: true, opponents: true }
+        : /^a source you control with an odd mana value$/i.test(subject) ? { oddManaValue: true }
+        : /^a creature you control with a \+1\/\+1 counter on it$/i.test(subject) ? { creatures: true, withCounter: '+1/+1' }
+        : /^a red instant or sorcery spell you control$/i.test(subject) ? { instantOrSorcery: true, colour: 'R' }
+        : /^a source you control$/i.test(subject) ? {}
+        : null;
+      const typed = /^an? ([A-Z][a-z'-]+) source you control$/.exec(subject);
+      const giant = typed === null ? null : singularCreatureType(typed[1]!);
+      const whom = who ?? (giant === null ? null : { subtype: giant });
+      // "To enchanted player" only after "a source"; "an opponent or …" with any subject.
+      if (whom !== null && (to !== 'enchanted player' || whom['toEnchantedPlayer'] === true)) {
+        return {
+          damageMultiplier: {
+            factor: narrow[5]!.toLowerCase() === 'double' ? 2 : 3,
+            ...(whom as object),
+            ...(to === 'an opponent or a permanent an opponent controls' ? { opponents: true as const } : {}),
+            ...(to === 'a player' ? { playersOnly: true as const } : {}),
+            ...(narrow[3] === undefined ? {} : { combatOnly: true as const }),
+            ...(cond === undefined ? {} : { while: cond }),
+          } as NonNullable<CardScript['damageMultiplier']>,
+        };
+      }
+    }
+  }
   // Mirror Gallery (D1764): see `CardScript.legendRuleOff`. And scoped to your permanents of a kind.
   const legendOff = /^the ["“]legend rule["”] doesn't apply(?: to (permanents|tokens|creatures|creature tokens|[A-Z][a-z]+) you control)?\.?$/i.exec(plain(line).trim());
   if (legendOff !== null) {
@@ -54173,7 +54233,8 @@ function entersWithFromLine(line: string, name: string): Partial<CardScript> | n
   }
   if (perThing !== null && !/color of mana/i.test(perThing[2]!)) {
     // "For each time it was kicked" (D1100): counted off the `KICKED` marker the arrival wrote.
-    if (!/\bother\b|graveyard|died|your opponents control|an opponent controls|was kicked/i.test(perThing[2]!)) return null;
+    // And the commander casts (D2222), which a permanent's own arrival cannot change.
+    if (!/\bother\b|graveyard|died|your opponents control|an opponent controls|was kicked|from the command zone this game/i.test(perThing[2]!)) return null;
     const count = forEachCount(perThing[2]!, name);
     const plainRead = count === null ? null : entersWithFromLine(perThing[1]!, name);
     const fixed = plainRead?.entersWith;
@@ -54255,7 +54316,13 @@ function entersWithFromLine(line: string, name: string): Partial<CardScript> | n
     Beast enters with seven +1/+0 counters on it", "Clockwork Swarm … four +1/+0 counters".
   */
   const sizeCounter = new RegExp(`^${PT_COUNTER}$`).test(kind);
-  if (!SENTENCE_COUNTERS.includes(kind) && kind !== '-1/-1' && !isKeyword(kind) && !ownCounter && !sizeCounter) return null;
+  /*
+    And loyalty (D2222): "Jeska, Thrice Reborn enters with a loyalty counter on her for each time
+    you've cast a commander from the command zone this game" — counters on top of the printed
+    number, which the arrival pass seeds first (CR 306.5b, 614.1c).
+  */
+  const loyalty = kind === 'loyalty';
+  if (!SENTENCE_COUNTERS.includes(kind) && kind !== '-1/-1' && !isKeyword(kind) && !ownCounter && !sizeCounter && !loyalty) return null;
 
   const printed = matched[2]!;
   const amount = printed.toLowerCase() === 'x' ? 'x' as const : countFrom(printed);

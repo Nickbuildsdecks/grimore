@@ -2381,6 +2381,15 @@ export interface ContinuousEffect {
    */
   readonly preventsDamageBy?: { readonly types: readonly string[]; readonly keyword?: string; readonly enchanted?: true; readonly attacking?: true; readonly opponents?: true };
   readonly preventsCombatOnly?: true;
+  /**
+   * Damage the scoped permanents deal, multiplied (D2222): Jeska, Thrice Reborn's "Until your next
+   * turn, if that creature would deal combat damage to one of your opponents, it deals triple that
+   * damage to that player instead", Overblaze's "Each time target permanent would deal damage to a
+   * permanent or player this turn, it deals double that damage …". `combatOnly` is combat damage
+   * alone; `opponentsOnly` is damage to a player who is an opponent of the effect's controller.
+   * Asked by `dealDamage` beside the permanents' own multipliers (CR 616.1, each applied once).
+   */
+  readonly multipliesDamage?: { readonly factor: number; readonly combatOnly?: true; readonly opponentsOnly?: true };
   /** "Prevent all **noncombat** damage that would be dealt to …" (D752): the other half of the line. */
   readonly preventsNoncombatOnly?: true;
   /**

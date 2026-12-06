@@ -4582,6 +4582,24 @@ export interface CardScript {
     readonly playersOnly?: true;
     /** Only damage to this permanent's controller (D1805, Goldnight Castigator's "to you"). */
     readonly toYou?: true;
+    /*
+      And the narrower printings (D2223), each a test of the source or the damage, read live:
+      `self` (Charging Tuskodon, "If ~ would deal combat damage to a player"), `host` (The Sound of
+      Drums' "enchanted creature", whoever controls it), `combatOnly`, `subtype` (Calamity Bearer's
+      "a Giant source you control"), `oddManaValue` (Obosh), `withCounter` (Uncivil Unrest's "a
+      creature you control with a +1/+1 counter on it"), `instantOrSorcery` (Fire Servant's "a red
+      instant or sorcery spell you control"), `toEnchantedPlayer` (Curse of Bloodletting) and
+      `while`, a condition on the permanent's controller (Anthem of Rakdos's hellbent).
+    */
+    readonly self?: true;
+    readonly host?: true;
+    readonly combatOnly?: true;
+    readonly subtype?: string;
+    readonly oddManaValue?: true;
+    readonly withCounter?: string;
+    readonly instantOrSorcery?: true;
+    readonly toEnchantedPlayer?: true;
+    readonly while?: NonNullable<PumpOptions['while']>;
   };
   /**
    * "Untap all permanents you control during each other player's untap step." (D661, Seedborn Muse,
