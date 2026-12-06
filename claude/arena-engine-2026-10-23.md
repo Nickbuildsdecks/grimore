@@ -75898,3 +75898,37 @@ caught: the attacking filter dropped (1 test); the type dropped (1 test); "Comma
 (2 tests).
 
 Coverage: 21,481 of 31,906 cards (+13 over D2214's 21,468), 46,338 of 59,887 lines (+18).
+
+## D2217 — Team statics on creatures with a counter of a named kind, and "each other"
+
+Examples: Ichorplate Golem's "Creatures you control with oil counters on them get +1/+1", Time of
+Heroes' level counters, Exava's "Each other creature you control with a +1/+1 counter on it has
+haste", Bushmaster's deathtouch.
+
+D870's reader took "+1/+1" or any counter. It now takes any counter word as the kind
+(`onlyWithCounter`), and "(each) other" as your other creatures.
+
+Compared on the 631 cards that print "counter(s) on it / them" and "you control": Bushmaster, Exava,
+Ichorplate Golem, Time of Heroes and Winged Hive Tyrant gained, none lost.
+
+**Tests.** 3 engine tests: both read; oil counters reach only the creature with one, not one with a
++1/+1 counter; "each other" gives haste to the other creatures with a +1/+1 counter and not to
+itself with one. **Faults** caught: the kind ignored (2 tests); "other" ignored (1 test).
+
+## D2218 — "Other outlaws you control have haste"
+
+Examples: Hellspur Posse Boss's "Other outlaws you control have haste", At Knifepoint's "During
+your turn, outlaws you control have first strike", Vihaan's "Other outlaws you control have
+vigilance and haste".
+
+"Outlaws" is the batching word for Assassins, Mercenaries, Pirates, Rogues and Warlocks. The line is
+read as D2212's list of the five. The list reader now also undoes "-ies" ("Mercenaries"), which the
+plural reading did not.
+
+Compared on the 187 cards that print "outlaw" or a list of types: At Knifepoint and Hellspur Posse
+Boss gained, none lost. Vihaan's outlaw line reads; its Treasure line holds the card.
+
+**Tests.** 2 engine tests: reads; the Mercenary and the Warlock have haste, and the Bear and the
+Boss itself do not. **Faults** caught: "-ies" not undone (2 tests); "other" dropped (1 test).
+
+Coverage: 21,488 of 31,906 cards (+7 over D2216's 21,481), 46,349 of 59,887 lines (+11).
