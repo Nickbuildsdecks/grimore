@@ -336,11 +336,14 @@ function spendShields(
   readonly amount: number;
   /** Where the points a redirecting shield took are to be dealt instead. See `redirectTo`. */
   readonly redirects: readonly { readonly to: Target; readonly amount: number }[];
+  /** What follows the points a shield with `preventedThen` took (D2197), for the caller to do. */
+  readonly followUps: readonly { readonly effect: ContinuousEffect; readonly amount: number }[];
 } {
   let left = amount;
   let changed = false;
   const kept: ContinuousEffect[] = [];
   const redirects: { to: Target; amount: number }[] = [];
+  const followUps: { effect: ContinuousEffect; amount: number }[] = [];
   for (const effect of state.effects) {
     const shield = effect.preventsDamageAmount;
     // Damage that can't be prevented (D1212) still meets a redirect, which is not a prevention.
@@ -363,9 +366,10 @@ function spendShields(
     if (effect.redirectTo !== undefined && used > 0) {
       redirects.push({ to: effect.redirectTo, amount: used });
     }
+    if (effect.redirectTo === undefined && effect.preventedThen !== undefined && used > 0) followUps.push({ effect, amount: used });
     if (shield - used > 0) kept.push({ ...effect, preventsDamageAmount: shield - used });
   }
-  return { state: changed ? { ...state, effects: kept } : state, amount: left, redirects };
+  return { state: changed ? { ...state, effects: kept } : state, amount: left, redirects, followUps };
 }
 
 /**
@@ -449,6 +453,8 @@ export function preventDamage(
    * builder would have had to repeat all of that to add it.
    */
   redirectTo?: Target,
+  /** D2197: what follows each point it prevents. See `ContinuousEffect.preventedThen`. */
+  then?: 'gain-life' | 'plus-one-counters',
 ): GameState {
   if (amount <= 0) return state;
   // Nothing can be prevented on an ability: see `dealDamage`.
@@ -464,6 +470,7 @@ export function preventDamage(
       : { kind: 'cards', ids: [target.id] },
     preventsDamageAmount: amount,
     ...(redirectTo === undefined ? {} : { redirectTo }),
+    ...(then === undefined ? {} : { preventedThen: then }),
     duration: 'end-of-turn',
   });
 }
@@ -636,6 +643,11 @@ export function dealDamage(
   const shielded = spendShields(next, target, amount, unpreventable);
   next = shielded.state;
   const left = shielded.amount;
+  // What follows the points a shield prevented (D2197): life for its controller, or counters.
+  for (const { effect, amount: prevented } of shielded.followUps) {
+    if (effect.preventedThen === 'gain-life') next = gainLife(next, effect.controller, prevented);
+    else if (effect.preventedThen === 'plus-one-counters' && target.kind === 'card') next = addCounters(next, target.id, '+1/+1', prevented);
+  }
   /*
     And the points a redirecting shield took go somewhere else (CR 615.9).
 

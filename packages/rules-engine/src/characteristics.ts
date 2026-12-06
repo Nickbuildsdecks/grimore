@@ -2429,6 +2429,13 @@ export interface ContinuousEffect {
    */
   readonly nextDamageThen?: 'gain-life' | 'reflect';
   /**
+   * With `preventsDamageAmount` (D2197), what follows each point the shield prevents: its controller
+   * gains that much life ("You gain life equal to the damage prevented this way", Candles' Glow), or
+   * the creature it protects gets that many +1/+1 counters ("For each 1 damage prevented this way,
+   * put a +1/+1 counter on that creature", Test of Faith). Part of the prevention, not a trigger.
+   */
+  readonly preventedThen?: 'gain-life' | 'plus-one-counters';
+  /**
    * "Prevent all damage a source of your choice would deal this turn" (D1797, Pay No Heed, Burrenton
    * Forge-Tender, Prahv): every damage event from this one source (`id#seq`) this turn, not spent.
    * To what the scope covers, or to anything with `nextDamageAnywhere`.

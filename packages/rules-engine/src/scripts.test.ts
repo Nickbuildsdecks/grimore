@@ -69210,6 +69210,47 @@ describe('"<a targeted sentence>. If it / that creature was <a quality>, …" (D
   });
 });
 
+describe('a shield and what follows each point it prevents: counters, or life (D2197)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const FAITH = C('Test Faith', 'Instant', 'Prevent the next 3 damage that would be dealt to target creature this turn. For each 1 damage prevented this way, put a +1/+1 counter on that creature.');
+  const GLOW = C('Test Glow', 'Instant', 'Prevent the next 3 damage that would be dealt to any target this turn. You gain life equal to the damage prevented this way.');
+  const SHOCK = C('Test Shock', 'Instant', 'Test Shock deals 2 damage to any target.', { colors: ['R'] });
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2', colors: ['G'] });
+  const ROWS = [FAITH, GLOW, SHOCK, BEAR];
+  const deck = customDeck({ id: 'd2197', name: 'Shields', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 48 }], data: ROWS as never[] });
+  const settle = (s: GameState) => { for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20); return s; };
+  const table = (hand: string[]) => advanceTo(arena({ decks: { 0: 'd2197', 1: 'd2197' }, deckSpecs: { d2197: deck.deck }, hands: { 0: hand }, battlefield: { 0: ['Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const cast = (s: GameState, name: string, target: Target) => settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), targets: [target] } as Action));
+
+  it('reads both whole; the counters with "any target" stay refused', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [FAITH, GLOW]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const loose = compileCard({ ...FAITH, oracle_text: 'Prevent the next 3 damage that would be dealt to any target this turn. For each 1 damage prevented this way, put a +1/+1 counter on that creature.' } as never);
+    expect(loose.ok && loose.unread).toHaveLength(1);
+    // On "you", whose branch carries no follow-up: refused rather than read without the life.
+    const yours = compileCard({ ...GLOW, oracle_text: 'Prevent the next 3 damage that would be dealt to you this turn. You gain life equal to the damage prevented this way.' } as never);
+    expect(yours.ok && yours.unread).toHaveLength(1);
+  });
+
+  it('counters: 2 prevented, two counters; then 1 more prevented and 1 dealt', () => {
+    let s = table(['Test Faith', 'Test Shock', 'Test Shock']);
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = cast(s, 'Test Faith', { kind: 'card', id: bear });
+    s = cast(s, 'Test Shock', { kind: 'card', id: bear });
+    expect([s.instances[bear]!.counters['+1/+1'], s.instances[bear]!.damage ?? 0]).toEqual([2, 0]);
+    s = cast(s, 'Test Shock', { kind: 'card', id: bear });
+    expect([s.instances[bear]!.counters['+1/+1'], s.instances[bear]!.damage ?? 0]).toEqual([3, 1]);
+  });
+
+  it('life: 2 prevented on the caster, 2 gained', () => {
+    let s = table(['Test Glow', 'Test Shock']);
+    const life = s.seats[0]!.life;
+    s = cast(s, 'Test Glow', { kind: 'player', seat: 0 });
+    s = cast(s, 'Test Shock', { kind: 'player', seat: 0 });
+    expect(s.seats[0]!.life - life).toBe(2);
+  });
+});
+
 describe('three counts off the turn\'s tallies: life gained, cards discarded, spells opponents cast (D1720)', () => {
   const R = (name: string, text: string) => ({ name, type_line: 'Sorcery', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' });
   const HOLLOW = R('Test Hollow', "You gain 1 life for each card you've cycled or discarded this turn.");

@@ -4947,10 +4947,10 @@ function damageEveryTarget(c: EffectContext, amount: number): GameState {
 }
 
 /** "Prevent the next N damage that would be dealt to any target" — a creature or a player. */
-function shieldFirstTarget(c: EffectContext, amount: number): GameState {
+function shieldFirstTarget(c: EffectContext, amount: number, then?: 'gain-life' | 'plus-one-counters'): GameState {
   const target = c.targets[0];
   if (target === undefined) return c.state;
-  return preventDamage(c.state, c.source, c.controller, target, amount);
+  return preventDamage(c.state, c.source, c.controller, target, amount, undefined, then);
 }
 
 /**
@@ -36780,11 +36780,19 @@ const PREVENTS = {
 
 function preventionEffect(clause: string, name: string): ReadEffect | null {
   const text = plain(clause).trim().replace(/\.\s*$/, '');
-  const read = /^Prevent the next (\d+) damage that would be dealt to (.+?) this turn$/i.exec(text);
+  /*
+    And what follows each prevented point (D2197), held to the sentence by `clausesOf`: "You gain life
+    equal to the damage prevented this way" (Candles' Glow), "For each 1 damage prevented this way,
+    put a +1/+1 counter on that creature" (Test of Faith). See `ContinuousEffect.preventedThen`.
+  */
+  const read = /^Prevent the next (\d+) damage that would be dealt to (.+?) this turn(?:\. (You gain life equal to the damage prevented this way|For each 1 damage prevented this way, put a \+1\/\+1 counter on that creature))?$/i.exec(text);
   if (read === null) return null;
   const amount = Number(read[1]);
   if (!Number.isInteger(amount) || amount <= 0) return null;
   const where = read[2]!.trim();
+  const then = read[3] === undefined ? undefined : /^You gain life/i.test(read[3]) ? 'gain-life' as const : 'plus-one-counters' as const;
+  // The follow-up only on a target (D2197): the shapes printed with it.
+  if (then !== undefined && (/^you$/i.test(where) || new RegExp(`^(?:${selfRef(name)})$`, 'i').test(where))) return null;
 
   // The controller, as a player. Not a side: see the docblock.
   if (/^you$/i.test(where)) {
@@ -36811,7 +36819,9 @@ function preventionEffect(clause: string, name: string): ReadEffect | null {
   if (spec === null) return null;
   // A spell on the stack and an ability cannot be dealt damage, so they cannot be shielded either.
   if (pointsAtTheStack(spec)) return null;
-  return { targets: [spec], effect: (c) => shieldFirstTarget(c, amount), ...PREVENTS };
+  // "That creature" is the target, so the counters want a creature target.
+  if (then === 'plus-one-counters' && spec.kind !== 'creature') return null;
+  return { targets: [spec], effect: (c) => shieldFirstTarget(c, amount, then), ...PREVENTS };
 }
 
 /**
@@ -41198,6 +41208,8 @@ function clausesOf(line: string): readonly string[] {
     // D2158: "… It's still an enchantment." (or an artifact) held to its animation the same way, as
     // its own words: `animateArtifactSelf` reads it.
     .replace(/(becomes an? \d+\/\d+ [^.]*?creature[^.]*?)\.\s+(It['’]s still an? (?:enchantment|artifact))(?=\.|$)/gi, '$1\u001d$2')
+    // A shield and what follows each point it prevents (D2197): one clause. See `preventionEffect`.
+    .replace(/(Prevent the next \d+ damage that would be dealt to [^.]+? this turn)\.\s+(You gain life equal to the damage prevented this way|For each 1 damage prevented this way, put a \+1\/\+1 counter on that creature)(?=\.|$)/gi, '$1\u0009$2')
     // And a token's quoted ability printed inline (D1042), for the same reason: "… Mercenary creature
     // token with "{T}: Target creature you control gets +1/+0 until end of turn. Activate only as a
     // sorcery."" is one sentence with two inside it. Put back by the inline reader in `tokenEffect`.
