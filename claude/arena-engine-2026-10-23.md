@@ -75593,3 +75593,32 @@ print "attack": none gained, none lost.
 player". It now carries `perPlayer: true`.
 
 Coverage: 21,425 of 31,906 cards (+0 over D2203's 21,425), 46,266 of 59,887 lines (+2).
+
+## D2205 — "Attacking that player" after an attack on a player
+
+Two phrases after D2204's once-for-each-player attack triggers:
+- **"Target creature that's attacking that player"** (Ordruun Mentor). A third kind of D2201 spec,
+  `ofEventPlayer: 'attacking-hit'`: a creature attacking the player the trigger is about. It must be
+  attacking that player, not one of that player's planeswalkers. It is checked as it is chosen and
+  again as it resolves, as D2201's are.
+- **"Create … token that's tapped and attacking that player"** (Soaring Lightbringer). Read as
+  D1183's plain attacking token, which aims at its source's defender or the first opponent. Each new
+  token's attack is then aimed at the player the trigger is about. This is read only after a
+  once-for-each-player attack event.
+
+Compared on the 3,857 cards that print "attack": Ordruun Mentor and Soaring Lightbringer gained,
+none lost.
+
+**Tests.** 3 engine tests, in a three-player pod:
+- Both read, and the Mentor's spec is `attacking-hit`.
+- The Mentor, attacking two players: each trigger accepts only the creature attacking its player,
+  and both attackers get first strike.
+- The Light: one Glimmer, tapped, attacking each player attacked.
+
+**Faults injected by hand,** each caught and restored:
+- Any attacker accepted (1 test).
+- The tokens not re-aimed (1 test).
+- The token reader off (2 tests).
+- The attacking phrase not rewritten (2 tests).
+
+Coverage: 21,427 of 31,906 cards (+2 over D2204's 21,425), 46,268 of 59,887 lines (+2).
