@@ -68549,6 +68549,60 @@ describe('"Until end of turn, target creature you control gets +1/+1 and target 
   });
 });
 
+describe('"target artifact or creature becomes an artifact creature with base power and toughness 4/4 and gains flying" (D2181)', () => {
+  const row = (name: string, type: string, text: string, pt?: string) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: text, ...(pt === undefined ? {} : { power: pt[0], toughness: pt[2] }) });
+  const IRON = row('Test Iron', 'Instant', 'Until end of turn, target artifact or creature becomes an artifact creature with base power and toughness 4/4 and gains flying.');
+  const META = row('Test Meta', 'Instant', 'Until end of turn, target artifact or creature becomes a 4/4 Angel artifact creature and gains flying.');
+  const TEZ = row('Test Tez', 'Sorcery', 'Target artifact becomes an artifact creature with base power and toughness 5/5.');
+  const ROCK = row('Test Rock', 'Artifact', '{T}: Add {C}.');
+  const BEAR = row('Test Bear', 'Creature — Bear', '', '2/2');
+  const VAULT = row('Test Vault', 'Artifact Land', '{T}: Add {C}.');
+  const ROAR = row('Test Roar', 'Instant', 'Until end of turn, target artifact or creature becomes a Dinosaur artifact creature with base power and toughness 4/3 in addition to its other types.');
+  const ROWS = [IRON, META, TEZ, ROCK, BEAR, VAULT, ROAR];
+  const deck = customDeck({ id: 'd2181', name: 'Iron', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 39 }], data: ROWS as never[] });
+  const cast = (spell: string, at: string) => {
+    const s0 = advanceTo(arena({ decks: { 0: 'd2181', 1: 'd2181' }, deckSpecs: { d2181: deck.deck }, hands: { 0: [spell] },
+      battlefield: { 0: ['Test Rock', 'Test Bear', 'Test Vault'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const id = find(s0, 0, 'battlefield', at);
+    return { id, s: drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', spell), targets: [{ kind: 'card', id }] } as Action)), 10) };
+  };
+  const look = (s: GameState, id: string) => {
+    const ch = characteristicsOf(s, s.instances[id]!);
+    return [ch.power, ch.toughness, ch.isCreature, hasType(ch.typeLine, 'artifact'), ch.keywords.has('flying'), [...ch.typeLine.subtypes]];
+  };
+
+  it('reads all three whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [IRON, META, TEZ, ROAR]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a creature and an artifact each become a 4/4 flying artifact creature; the Angel one loses Bear', () => {
+    const bear = cast('Test Iron', 'Test Bear');
+    expect(look(bear.s, bear.id)).toEqual([4, 4, true, true, true, ['Bear']]);
+    const rock = cast('Test Iron', 'Test Rock');
+    expect(look(rock.s, rock.id)).toEqual([4, 4, true, true, true, []]);
+    const angel = cast('Test Meta', 'Test Bear');
+    expect(look(angel.s, angel.id)).toEqual([4, 4, true, true, true, ['Angel']]);
+    // The new card types replace the old ones (CR 205.1b): an artifact land stops being a land.
+    const vault = cast('Test Iron', 'Test Vault');
+    expect([...look(vault.s, vault.id).slice(0, 4), hasType(characteristicsOf(vault.s, vault.s.instances[vault.id]!).typeLine, 'land')]).toEqual([4, 4, true, true, false]);
+    // "In addition to its other types": the land stays a land and the Bear stays a Bear.
+    const roarLand = cast('Test Roar', 'Test Vault');
+    expect([...look(roarLand.s, roarLand.id).slice(0, 4), hasType(characteristicsOf(roarLand.s, roarLand.s.instances[roarLand.id]!).typeLine, 'land')]).toEqual([4, 3, true, true, true]);
+    const roarBear = cast('Test Roar', 'Test Bear');
+    expect([...look(roarBear.s, roarBear.id)[5] as string[]].sort()).toEqual(['Bear', 'Dinosaur']);
+  });
+
+  it('until end of turn ends; with no duration it lasts', () => {
+    const iron = cast('Test Iron', 'Test Rock');
+    const later = nextTurn(iron.s);
+    expect(characteristicsOf(later, later.instances[iron.id]!).isCreature).toBe(false);
+    const tez = cast('Test Tez', 'Test Rock');
+    const after = nextTurn(tez.s);
+    expect(look(after, tez.id).slice(0, 3)).toEqual([5, 5, true]);
+  });
+});
+
 describe('three counts off the turn\'s tallies: life gained, cards discarded, spells opponents cast (D1720)', () => {
   const R = (name: string, text: string) => ({ name, type_line: 'Sorcery', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' });
   const HOLLOW = R('Test Hollow', "You gain 1 life for each card you've cycled or discarded this turn.");

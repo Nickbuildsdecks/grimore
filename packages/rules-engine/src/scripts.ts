@@ -40425,18 +40425,45 @@ function spellToLibrary(clause: string): ReadEffect | null {
  * animations are (D1048). The mana value is the artifact's own.
  */
 function artifactAnimation(clause: string): ReadEffect | null {
-  const read = /^(target (?:noncreature )?artifact(?: you control)?) becomes (?:an artifact creature with (?:base )?power and (?:base )?toughness each equal to its mana value|an? (\d+)\/(\d+) artifact creature) until end of turn$/i
+  /*
+    And (D2181) "target artifact or creature" (I Am Iron Man, Mind Transfer Protocol), "an artifact
+    creature with base power and toughness 4/5", "a 4/4 Angel artifact creature" (Majestic
+    Metamorphosis), "and gains flying", the duration printed first, and none at all (Tezzeret, Agent
+    of Bolas's "-1: Target artifact becomes an artifact creature with base power and toughness 5/5",
+    which lasts: the effect is kept on the artifact itself, as amass keeps an Army's type, so it does
+    not end when Tezzeret leaves). The new card types replace the old ones (CR 205.1b): an artifact land
+    stops being a land. A printed creature type replaces the creature types it had.
+  */
+  const read = /^(?<first>until end of turn, )?(?<aim>target (?:noncreature )?artifact(?: or creature)?(?: you control)?) becomes (?:an artifact creature with (?:base )?power and (?:base )?toughness each equal to its mana value|an? (?:(?<kindA>[A-Z][a-z]+) )?artifact creature with base power and toughness (?<pA>\d+)\/(?<tA>\d+)(?<also> in addition to its other types)?|an? (?<pB>\d+)\/(?<tB>\d+) (?:(?<kindB>[A-Z][a-z]+) )?artifact creature)(?: and gains (?<gains>[a-z][a-z ,]*?))?(?<last> until end of turn)?$/i
     .exec(clause.trim().replace(/\.$/, ''));
-  if (read === null) return null;
-  const spec = targetSpecFrom(read[1]!, false);
+  const g = read?.groups;
+  if (read === null || g === undefined) return null;
+  if (g['first'] !== undefined && g['last'] !== undefined) return null;
+  const lasting = g['first'] === undefined && g['last'] === undefined;
+  const sized = g['pA'] ?? g['pB'];
+  if (lasting && sized === undefined) return null;
+  const spec = targetSpecFrom(g['aim']!, false);
   if (spec === null || !pointsAtAPermanent(spec)) return null;
-  const size = read[2] === undefined ? { ptFromManaValue: true as const } : { setPower: Number(read[2]), setToughness: Number(read[3]) };
+  const creatureType = g['kindA'] ?? g['kindB'];
+  if (creatureType !== undefined && !isCreatureType(creatureType)) return null;
+  // "In addition to its other types" (Relic's Roar): nothing it was is taken away.
+  const also = g['also'] !== undefined;
+  const keywords = g['gains'] === undefined ? [] : grantedKeywordList(g['gains']);
+  if (keywords === null) return null;
+  const size = sized === undefined ? { ptFromManaValue: true as const }
+    : { setPower: Number(sized), setToughness: Number(g['tA'] ?? g['tB']) };
+  const options: PumpOptions = {
+    addTypes: ['Artifact', 'Creature'], ...(also ? {} : { removeTypes: ['Land', 'Enchantment', 'Planeswalker', 'Battle'] }), ...size,
+    ...(creatureType === undefined ? {} : also ? { addSubtypes: [creatureType] } : { setCreatureTypes: [creatureType] }),
+    ...(keywords.length === 0 ? {} : { keywords }),
+  };
   return {
     targets: [spec],
     effect: (c) => {
       const id = firstCardTarget(c);
-      return id === null || c.state.instances[id]?.zone !== 'battlefield' ? c.state
-        : pump(c.state, [id], c.source, c.controller, { addTypes: ['Artifact', 'Creature'], ...size });
+      if (id === null || c.state.instances[id]?.zone !== 'battlefield') return c.state;
+      return lasting ? pump(c.state, [id], id, c.controller, { ...options, duration: 'permanent' })
+        : pump(c.state, [id], c.source, c.controller, options);
     },
   };
 }
