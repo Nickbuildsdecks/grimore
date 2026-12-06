@@ -93124,3 +93124,146 @@ Strategist gained, none lost. Tyvar's attack line now reads; another line still 
 - "Eight or more" not read (1 test).
 
 Coverage: 21,430 of 31,906 cards (+3 over D2205's 21,427), 46,272 of 59,887 lines (+4).
+
+## D2207 — One target for each opponent: goad, the required form, and "attack one of your opponents"
+
+Examples: Frenzied Gorespawn's "When ~ enters, for each opponent, goad target creature that player
+controls" and "Whenever one or more creatures attack one of your opponents, those creatures gain
+menace until end of turn"; Hapatra's "for each opponent, tap up to one target creature that player
+controls. Put a stun counter on each of those creatures"; Sylvan Primordial's "destroy target
+noncreature permanent that player controls"; Ood Sphere's "… that opponent controls".
+
+- **D1375's per-opponent reader** now takes "goad", "that opponent controls", and the form without
+  "up to one". The goad reader takes "any number of target" so the per-opponent clause can lean on it.
+- **The required form** is one target for each opponent who controls a legal one. A new spec flag,
+  `TargetSpec.eachController`, is checked in `checkTargets`: a choice that leaves out an opponent
+  with a legal object is refused. `differentControllers` still refuses two of one opponent's. The bot
+  already takes one from each opponent (D1375). A bypass of its same-side stop was written and then
+  removed: an opponent's permanent always ranks positive, so the bypass could change no choice.
+- **"Put a <kind> counter on each of those creatures / permanents"** reads as D1355's "each of them".
+- **"Whenever one or more creatures attack one of your opponents"** is a once-for-each-player event
+  (D2204) by any player, with a new watched field `atOpponent`: the attacked player is not the
+  watcher's controller. D2206's "those creatures" are the ones aimed at that player.
+
+Compared on the 575 cards that print "for each opponent", "one of your opponents", "each of
+those", "goad" or "any number of target": Frenzied Gorespawn, Hapatra and Sontaran General gained,
+none lost.
+
+**Tests.** 8 engine tests: all read; the required form refuses one opponent left out and two of one
+opponent's, and destroys one of each; an opponent with nothing to target is passed over; the bot
+takes one from each opponent; the Gorespawn goads one of each opponent's creatures; the Frost taps
+and stuns each chosen creature and not the other; in a three-player pod, only the creature
+attacking one of the watcher's opponents gains menace; the watcher's own attacker gains it too.
+
+**Faults injected by hand,** each caught and restored: the each-controller check off (1 test); the
+flag not set (1 test); "attack one of your opponents" not filtered (1 test); "each of those
+creatures" not read (2 tests); goad's "any number of" not read (2 tests).
+
+## D2208 — "~ loses A and gains B until end of turn"
+
+Examples: Gargoyle Sentinel's "{3}: Until end of turn, ~ loses defender and gains flying", Xathrid
+Slyblade's "loses hexproof and gains first strike and deathtouch", Jaded Analyst's trigger.
+
+The source loses the keywords and then gains the others, as two effects in that order: a keyword
+lost and gained in the same sentence is had.
+
+Compared on 58 cards that print "loses": Gargoyle Sentinel, Jaded Analyst and Xathrid Slyblade
+gained, none lost. Manor Gargoyle's line reads; its "has indestructible as long as it has defender"
+is not taken (a condition on its own keywords would be asked while those keywords are being worked
+out).
+
+**Tests.** 4 engine tests: all read; the Gargoyle loses defender, gains flying and can attack; the
+Slyblade loses hexproof and gains both keywords; a keyword lost and gained in one sentence is had.
+**Faults** caught: the two effects in the other order (1 test); the loss left out (2 tests); the
+reader off (4 tests).
+
+## D2209 — "the player or planeswalker that creature is attacking"
+
+Examples: Raid Bombardment's and Cavalcade of Calamity's "Whenever a creature you control with power
+2 (1) or less attacks, ~ deals 1 damage to the player or planeswalker that creature is attacking."
+
+Hellrider's reader now takes this wording too. It arrives as "it is attacking", because the
+trigger's "that creature" is read as "it" before the sentence is read.
+
+Compared on 70 cards: Raid Bombardment and Cavalcade of Calamity gained, none lost.
+
+**Tests.** 3 engine tests: reads; once for each small attacker at the player and none for the big
+one; at the planeswalker it attacks, not its controller. **Fault** caught: "it is" not taken (3
+tests).
+
+## D2210 — "deals N damage to them" after one player's act, and "has … during your turn"
+
+Examples: Vengeful Tracker's "Whenever an opponent sacrifices an artifact, ~ deals 2 damage to
+them"; Razorkin Needlehead's "Whenever an opponent draws a card, ~ deals 1 damage to them" and
+"~ has first strike during your turn".
+
+- **"to them"** reads as "to that player" after events that are one player's: spell cast,
+  sacrifice, draw, discard, a step, land played, cycling, search, ability activated, life gained or
+  lost. After a batch of creatures "them" may be the creatures, so those events are refused
+  ("one or more creatures you control deal combat damage to a player, ~ deals 1 damage to them"
+  stays unread).
+- **"~ has <keywords> during your turn"** is D941's "As long as it's your turn, ~ has …" with the
+  condition last.
+
+Compared on 329 cards: Razorkin Needlehead and Vengeful Tracker gained, none lost.
+
+**Tests.** 4 engine tests: both read, and the two batch wordings stay unread; the Tracker deals 2 to
+the opponent who sacrifices an artifact; the Needlehead deals 1 to the opponent who draws; it has
+first strike on its controller's turn and not on the opponent's. **Faults** caught: "to you"
+instead of "to that player" (3 tests); the event guard off (1 test); the turn condition dropped (2
+tests).
+
+## D2211 — Statics that work from the graveyard (the Incarnations)
+
+Examples: Wonder's "As long as Wonder is in your graveyard and you control an Island, creatures you
+control have flying"; Anger, Brawn and Valor (haste, trample, first strike).
+
+- **A static entry can work from the graveyard** (`inGraveyard`, CR 113.6b). Its effect carries the
+  same flag and is kept only while its card is in a graveyard (`expireEffects`).
+- **They are installed in the state-based pass** (`graveyardStatics`): each card in a graveyard
+  whose script has such an entry, and no graveyard effect yet, installs them, controlled by its
+  owner. `applyStatics` installs a script's graveyard entries only there and its battlefield entries
+  only on the battlefield.
+- **The reader** takes "As long as ~ is in your graveyard and <condition>, <static>" as "As long as
+  <condition>, <static>", with each static marked.
+
+Compared on 1,685 cards that print "is in your graveyard", "during your turn" or "as long as": Anger,
+Brawn, Valor and Wonder gained (with Razorkin Needlehead from D2210), none lost. Filth waits on a
+team grant of swampwalk.
+
+**Tests.** 6 engine tests: both read; in its owner's graveyard with a Plains, the owner's creatures
+have first strike and the opponent's do not; without a Plains, nothing; on the battlefield it
+grants nothing, and exiled from the graveyard the grant ends; it dies and starts working, then
+returns and has only its own first strike; a card with statics in both places, back from the
+graveyard, has its battlefield static and not its graveyard one.
+
+**Faults** caught: no expiry rule (1 test); the battlefield installing graveyard entries (2 tests);
+the controller not the owner (2 tests). Three edits were written and then removed because no test
+could tell them apart: two arrival guards that skipped graveyard effects (the graveyard effect is
+already gone when the arrival is handled), and a soulbond guard no card reaches.
+
+## D2212 — "Each (other) creature you control that's a A or B …", and lists of creature types
+
+Examples: Sporecrown Thallid's "Each other creature you control that's a Fungus or Saproling gets
++1/+1"; Howlpack Resurgence's "Each creature you control that's a Wolf or a Werewolf gets +1/+1 and
+has trample"; Kaheera's "… that's a Cat, Elemental, Nightmare, Dinosaur, or Beast gets +1/+1 and
+has vigilance".
+
+- **The singular wording** is rewritten into D2160's plural one: "(Other) Fungus and Saproling
+  creatures you control get …".
+- **D2160's two creature types** are now a list of any length ("Cat, Elemental, Nightmare, Dinosaur,
+  and Beast creatures"). Every word must still be a creature type: "Treefolk or Forest" stays unread.
+- **A word that is already singular** is taken as it is. "Fungus" has no plural reading, so the pair
+  was refused before.
+
+Compared, with D2207 to D2211, on the 5,133 cards that print "creature(s) you control" or "you
+control get / have": 13 gained, none lost. D2212's are Auriok Steelshaper, Death-Priest of Myrkul,
+Howlpack Resurgence, Kaheera, Mayor of Avabruck, Skeleton Crew and Sporecrown Thallid.
+
+**Tests.** 4 engine tests: all read, and a non-creature type is refused; the Sporecrown pumps your
+other Fungi and Saprolings, not itself, a Beast or an opponent's Fungus; the Orphanguard's five
+types get +1/+1 and vigilance, a Fungus does not; without "other", the lord of its own type counts
+itself, and "and has" reads. **Faults** caught: the singular word not taken (3 tests); the list
+form not read (3 tests); "other" always added (1 test).
+
+Coverage: 21,451 of 31,906 cards (+21 over D2206's 21,430), 46,299 of 59,887 lines (+27).
