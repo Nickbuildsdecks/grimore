@@ -76056,3 +76056,31 @@ destination (1 test). A branch for "a creature you control" with no destination 
 only card that prints it is a Vanguard card.
 
 Coverage: 21,503 of 31,906 cards (+11 over D2221's 21,492), 46,367 of 59,887 lines (+13).
+
+## D2224 — Comeuppance
+
+A staple from the Commander lists: "Prevent all damage that would be dealt to you and planeswalkers
+you control this turn by sources you don't control. If damage from a creature source is prevented
+this way, Comeuppance deals that much damage to that creature. If damage from a noncreature source is
+prevented this way, Comeuppance deals that much damage to the source's controller."
+
+- **The prevention** is D738's turn-long one: to its controller and to the planeswalkers they
+  control, from a source another player controls (D1678's `opponents`, which in a free-for-all is
+  every source you don't control).
+- **What follows** is new: `ContinuousEffect.preventedThenReflect`. `damagePrevented` now returns the
+  effect that stopped the damage rather than true, so `dealDamage` can see this one. The same amount
+  is then dealt, as a new event from Comeuppance, to the source if it is a creature on the
+  battlefield, and otherwise to the source's controller (a spell's controller read off the stack).
+  It is bounded as a redirect is.
+- Read from the three sentences together, beside D1796's rider for a chosen source.
+
+Compared on the 531 cards that print "prevent": Comeuppance gained, none lost.
+
+**Tests.** 4 engine tests: it reads; an opponent's creature's combat damage to you is prevented and
+marked on that creature; a noncreature source's damage to your planeswalker is prevented and dealt
+to its controller; your own source's damage to you, damage to your creatures, and damage on the next
+turn all go through. **Faults** caught: no reflection (2 tests), every source treated as a
+noncreature (1 test), every source's damage prevented (1 test), creatures covered instead of
+planeswalkers (2 tests).
+
+Coverage: 21,504 of 31,906 cards (+1 over D2223's 21,503), 46,368 of 59,887 lines (+1).
