@@ -68418,6 +68418,74 @@ describe('"Exile the top two cards of your library. Choose one of them. You may 
   });
 });
 
+describe('"Remove a -1/-1 counter from target creature. If you do, you gain 2 life." (D2177)', () => {
+  const row = (name: string, type: string, text: string, pt?: string) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: text, ...(pt === undefined ? {} : { power: pt[0], toughness: pt[2] }) });
+  const LEECH = row('Test Leech', 'Creature — Elemental', '{T}: Remove a -1/-1 counter from target creature. If you do, you gain 2 life.', '1/5');
+  const EXEMPLAR = row('Test Exemplar', 'Creature — Elemental', 'Whenever Test Exemplar attacks, remove a -1/-1 counter from it. If you do, you gain 1 life.', '6/6');
+  const BEAR = row('Test Bear', 'Creature — Bear', '', '3/3');
+  const ROWS = [LEECH, EXEMPLAR, BEAR];
+  const deck = customDeck({ id: 'd2177', name: 'Leech', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 51 }], data: ROWS as never[] });
+  const marked = (s: GameState, id: string, n: number): GameState => ({ ...s, instances: { ...s.instances, [id]: { ...s.instances[id]!, counters: { ...s.instances[id]!.counters, '-1/-1': n } } } });
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [LEECH, EXEMPLAR]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a counter there: removed and 2 life; none there: nothing gained', () => {
+    for (const n of [1, 0]) {
+      let s = advanceTo(arena({ decks: { 0: 'd2177', 1: 'd2177' }, deckSpecs: { d2177: deck.deck },
+        battlefield: { 0: ['Test Leech', 'Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+      const bear = find(s, 0, 'battlefield', 'Test Bear');
+      s = marked(s, bear, n);
+      const before = life(s, 0);
+      s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Leech'), abilityIndex: 0, targets: [{ kind: 'card', id: bear }] } as Action)), 10);
+      expect([s.instances[bear]!.counters['-1/-1'] ?? 0, life(s, 0) - before]).toEqual(n === 1 ? [0, 2] : [0, 0]);
+    }
+  });
+
+  it('the attack trigger: from it, and only while it has one', () => {
+    for (const n of [2, 0]) {
+      let s = advanceTo(arena({ decks: { 0: 'd2177', 1: 'd2177' }, deckSpecs: { d2177: deck.deck },
+        battlefield: { 0: ['Test Exemplar'] }, turn: 3, firstSeat: 0 }), 'declare-attackers');
+      const me = find(s, 0, 'battlefield', 'Test Exemplar');
+      s = marked(s, me, n);
+      const before = life(s, 0);
+      s = drain(passBoth(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: me, defender: 1 }] })), 10);
+      expect([s.instances[me]!.counters['-1/-1'] ?? 0, life(s, 0) - before]).toEqual(n === 2 ? [1, 1] : [0, 0]);
+    }
+  });
+});
+
+describe('"Put a land card from among the milled cards into your hand. If you can\'t, create a Treasure token." (D2178)', () => {
+  const row = (name: string, type: string, text: string, pt?: string) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', oracle_text: text, ...(pt === undefined ? {} : { power: pt[0], toughness: pt[2] }) });
+  const NATURALIST = row('Test Naturalist', 'Creature — Human Druid', "When Test Naturalist enters, mill three cards. Put a land card from among the milled cards into your hand. If you can't, create a Treasure token.", '2/2');
+  const BEAR = row('Test Bear', 'Creature — Bear', '', '2/2');
+  const ROWS = [NATURALIST, BEAR];
+  const lands = customDeck({ id: 'd2178a', name: 'Lands', entries: [{ name: 'Test Naturalist', count: 4 }, { name: 'Forest', count: 56 }], data: ROWS as never[] });
+  const bears = customDeck({ id: 'd2178b', name: 'Bears', entries: [{ name: 'Test Naturalist', count: 4 }, { name: 'Test Bear', count: 56 }], data: ROWS as never[] });
+  const enter = (deck: 'd2178a' | 'd2178b') => {
+    const s0 = advanceTo(arena({ decks: { 0: deck, 1: deck }, deckSpecs: { d2178a: lands.deck, d2178b: bears.deck }, hands: { 0: ['Test Naturalist'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    return { s0, s: drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Naturalist') } as Action)), 20) };
+  };
+  const treasures = (s: GameState) => ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Treasure').length;
+
+  it('reads whole', () => {
+    expect(lands.unknown).toEqual([]);
+    expect(compileCard(NATURALIST as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a land milled: it goes to the hand and no Treasure; none milled: a Treasure', () => {
+    const { s0, s } = enter('d2178a');
+    const top = ids(s0, 0, 'library').slice(0, 3);
+    expect(s.pendingDecision?.seat).toBe(0);
+    const after = drain(apply(s, { type: 'auto:decide', by: 0, cards: [top[1]!] } as Action), 10);
+    expect([after.instances[top[1]!]!.zone, treasures(after)]).toEqual(['hand', 0]);
+    const none = enter('d2178b').s;
+    expect([ids(none, 0, 'graveyard').length, treasures(none)]).toEqual([3, 1]);
+  });
+});
+
 describe('three counts off the turn\'s tallies: life gained, cards discarded, spells opponents cast (D1720)', () => {
   const R = (name: string, text: string) => ({ name, type_line: 'Sorcery', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' });
   const HOLLOW = R('Test Hollow', "You gain 1 life for each card you've cycled or discarded this turn.");

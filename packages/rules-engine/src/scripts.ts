@@ -29276,6 +29276,36 @@ function discardThenEffect(clause: string, reader: (text: string) => ReadEffect 
 }
 
 /**
+ * "Remove a -1/-1 counter from target creature. If you do, you gain 2 life." (D2177, Woeleecher;
+ * Exemplar of Strength's "… from it"): D2005's shape with a counter for the card. Not a "may", but
+ * "if you do" asks whether it happened (CR 608.2c), and with no such counter there it did not. The
+ * counters of that kind on the object are counted before and after the removal; Y happens only if
+ * there are fewer. Only a Y that asks nothing and aims at nothing.
+ */
+function removeCounterThenEffect(clause: string, name: string, reader: (text: string) => ReadEffect | null): ReadEffect | null {
+  const m = new RegExp(`^(remove an? (-1\\/-1|\\+1\\/\\+1) counter from (target creature|it|${selfRef(name)}))\\.\\s*If you do, (.+)$`, 'i').exec(clause.trim());
+  if (m === null) return null;
+  const x = reader(m[1]!);
+  const y = reader(m[4]!.trim());
+  if (x === null || y === null || x.beforeDecisions !== undefined || y.beforeDecisions !== undefined || x.reflexive !== undefined) return null;
+  if ((x.decisions ?? []).length > 0 || (y.decisions ?? []).length > 0 || (y.targets ?? []).length > 0) return null;
+  const aimed = /^target/i.test(m[3]!);
+  if (aimed !== ((x.targets ?? []).length === 1)) return null;
+  const kind = m[2]!;
+  const xEffect = x.immediate ?? x.effect;
+  return {
+    ...(x.targets === undefined ? {} : { targets: x.targets }),
+    effect: (c) => {
+      const id = aimed ? firstCardTarget(c) : c.source;
+      const count = (state: GameState): number => (id === null ? 0 : state.instances[id]?.counters[kind] ?? 0);
+      const before = count(c.state);
+      const after = xEffect(c);
+      return count(after) < before ? y.effect({ ...c, state: after }) : after;
+    },
+  };
+}
+
+/**
  * **"You may"** — a printed clause the controller is offered rather than made to do (D447, D525).
  *
  * The commonest two words in all of Magic's effect text, and before D447 they made the whole line
@@ -39465,7 +39495,15 @@ function readEffectCore(
     (Lluwen) and "onto the battlefield" (Mole Module, under your control). "A creature card and/or a
     land card" (Sludge Titan) is a pick of one of each and stays unread.
   */
-  const milledPick = /^mill (a card|(\w+) cards) and (you may )?put (.+?) from among them (into your hand|on top of your library|onto the battlefield)$/i.exec(clause.trim());
+  const milledPick = /^mill (a card|(\w+) cards) and (you may )?put (.+?) from among them (into your hand|on top of your library|onto the battlefield)(?:; if you can't, (.+))?$/i.exec(clause.trim());
+  /*
+    "If you can't, create a Treasure token" (D2178, Patient Naturalist): after a pick that is not a
+    "may", Y is done when nothing could be put there, which is when no milled card fits. Y asks
+    nothing and aims at nothing.
+  */
+  const cannot = milledPick?.[6] === undefined ? null : readEffect(milledPick[6]!, name, where);
+  if (milledPick?.[6] !== undefined && (cannot === null || (cannot.targets ?? []).length > 0 || (cannot.decisions ?? []).length > 0
+    || cannot.beforeDecisions !== undefined || milledPick[3] !== undefined)) return null;
   const milledHow = milledPick === null ? null : /^(an?|up to (one|two|three)|all|any number of) (.+)$/i.exec(milledPick[4]!.trim());
   if (milledPick !== null && milledHow !== null) {
     const n = milledPick[2] === undefined ? 1 : countFrom(milledPick[2]);
@@ -39509,7 +39547,8 @@ function readEffectCore(
           const rest = { ...(c.state.milledThisWay ?? {}) };
           delete rest[c.source];
           const chosen = chosenCards(c).filter((id) => c.state.instances[id]?.zone === 'graveyard');
-          return { ...put(c.state, chosen, c.controller), milledThisWay: rest };
+          const done = { ...put(c.state, chosen, c.controller), milledThisWay: rest };
+          return cannot !== null && chosen.length === 0 ? cannot.effect({ ...c, state: done }) : done;
         },
       };
     }
@@ -41029,6 +41068,8 @@ function clausesOf(line: string): readonly string[] {
     // And ", then", "up to two", "all", "any number of", "milled this way", "those cards", on top of
     // the library or onto the battlefield (D1942).
     .replace(/(mill (?:a card|\w+ cards))(?:\.\s+(?:then\s+)?|,\s+then\s+)(you may )?put ((?:an?|up to (?:one|two|three)|all|any number of) [^.]+?) (?:from among (?:them|the milled cards|the cards milled this way|those cards)|milled this way) (into your hand|on top of your library|onto the battlefield)/gi, '$1 and $2put $3 from among them $4')
+    // And the pick's "If you can't, …" (D2178): see the milled pick in \`readEffectCore\`.
+    .replace(/(mill (?:a card|\w+ cards) and put [^.]+? from among them (?:into your hand|on top of your library|onto the battlefield))\.\s+If you can't, ([^.]+)/gi, "$1; if you can't, $2")
     // Kinship (D1072): the look, the reveal and its payoff are one ability's three sentences.
     .replace(/(?:you may )?look at the top card of your library\.\s+If it shares a creature type with [^,.]+, you may reveal it\.\s+If you do, ([^.]+)/gi, '\u0014$1')
     /*
@@ -41277,6 +41318,8 @@ function clausesOf(line: string): readonly string[] {
       (_m, scope: string, kind: string) => `tap all creatures ${scope}, then put a ${kind} counter on each creature ${scope}`)
     // And the discard that is not a "may" (D2005): "Discard a card. If you do, draw a card." See `discardThenEffect`.
     .replace(/(^|\.\s+)(discard a card)\.\s+(If you do, [^.]+)/gi, (_m, lead: string, discard: string, then: string) => `${lead}${discard}\u0009${then}`)
+    // And the counter removal that is not a "may" (D2177): see `removeCounterThenEffect`.
+    .replace(/(^|\.\s+|:\s+|,\s+)(remove an? (?:-1\/-1|\+1\/\+1) counter from [^.]+?)\.\s+(If you do, [^.]+)/gi, (_m, lead: string, removal: string, then: string) => `${lead}${removal}\u0009${then}`)
     // Final Fortune (D1493): the extra turn and the loss that ends it are one clause.
     .replace(/(take an extra turn after this one)\.\s+(At the beginning of that turn's end step, you lose the game)/gi, '$1\u0009$2')
     // "Clash with an opponent. If you win, Y. [Otherwise, Z.]" (D1071): one clash and its outcome.
@@ -47368,6 +47411,11 @@ function composeEffectsAsPrinted(
     if (/^discard a card\. If you do, /i.test(clause)) {
       const discarded = discardThenEffect(clause, (text) => readEffect(text, name, where));
       if (discarded !== null) { parts.push(discarded); continue; }
+    }
+    // And "Remove a -1/-1 counter from target creature. If you do, Y" (D2177).
+    if (/^remove an? (?:-1\/-1|\+1\/\+1) counter from [^.]+\. If you do, /i.test(clause)) {
+      const removed = removeCounterThenEffect(clause, name, (text) => readEffect(text, name, where));
+      if (removed !== null) { parts.push(removed); continue; }
     }
     let borrowed: ReadEffect | null = null;
     /*
