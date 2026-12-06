@@ -68035,11 +68035,11 @@ describe('a free cast out of a graveyard: "you may cast target instant or sorcer
   const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
     name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra,
   });
-  const DWELLER = R('Test Dweller', 'Creature — Goblin', 'When Test Dweller enters, you may cast target instant or sorcery card with mana value 3 or less from your graveyard without paying its mana cost. If that spell would be put into your graveyard, exile it instead.', { power: '2', toughness: '2' });
+  const DWELLER = R('Test Dweller', 'Creature — Goblin', 'When Test Dweller enters, you may cast target instant or sorcery card with mana value 3 or less from your graveyard without paying its mana cost. If that spell would be put into your graveyard this turn, exile it instead.', { power: '2', toughness: '2' });
   const HEIST = R('Test Heist', 'Sorcery', "You may cast target instant or sorcery card from an opponent's graveyard without paying its mana cost.");
   const BOLT = R('Test Bolt', 'Instant', 'Test Bolt deals 3 damage to any target.', { mana_cost: '{2}{R}', cmc: 3 });
   const BLAST = R('Test Blast', 'Instant', 'Test Blast deals 4 damage to any target.', { mana_cost: '{3}{R}', cmc: 4 });
-  const RAIDER = R('Test Raider', 'Creature — Goblin', "Whenever Test Raider deals combat damage to a player, you may cast target instant or sorcery card from that player's graveyard without paying its mana cost. If that spell would be put into a graveyard, exile it instead.", { power: '2', toughness: '2' });
+  const RAIDER = R('Test Raider', 'Creature — Goblin', "Whenever Test Raider deals combat damage to a player, you may cast target instant or sorcery card from that player's graveyard without paying its mana cost. If that spell would be put into a graveyard this turn, exile it instead.", { power: '2', toughness: '2' });
   const ROWS = [DWELLER, HEIST, BOLT, BLAST, RAIDER];
   const deck = customDeck({ id: 'd1719', name: 'Yard', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 48 }], data: ROWS as never[] });
   const table = (hand: string[], graveyard: Record<number, string[]>) => advanceTo(arena({
@@ -68092,6 +68092,173 @@ describe('a free cast out of a graveyard: "you may cast target instant or sorcer
     s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: find(s, 0, 'battlefield', 'Test Raider'), defender: 1 }] });
     s = drain(advanceTo(advanceTo(s, 'declare-blockers'), 'combat-damage'), 30);
     expect(s.pendingOfferedCast?.card).toBe(find(s, 1, 'graveyard', 'Test Blast'));
+  });
+});
+
+describe('a cast out of a graveyard paid for, and "… this turn, exile it instead" as printed (D2170)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra,
+  });
+  const RECALL = R('Test Recall', 'Sorcery', 'You may cast target instant card from your graveyard. If that spell would be put into a graveyard this turn, exile it instead.');
+  const BOLT = R('Test Bolt', 'Instant', 'Test Bolt deals 3 damage to any target.', { mana_cost: '{1}{R}', cmc: 2 });
+  const ROWS = [RECALL, BOLT];
+  const deck = customDeck({ id: 'd2170', name: 'Recall', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 54 }], data: ROWS as never[] });
+  const table = (lands: number) => advanceTo(arena({
+    decks: { 0: 'd2170', 1: 'd2170' }, deckSpecs: { d2170: deck.deck },
+    hands: { 0: ['Test Recall'] }, graveyard: { 0: ['Test Bolt'] },
+    battlefield: { 0: Array.from({ length: lands }, () => 'Mountain') }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const recall = (s: GameState) => {
+    const bolt = find(s, 0, 'graveyard', 'Test Bolt');
+    return drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Recall'), targets: [{ kind: 'card', id: bolt }] } as Action)), 20);
+  };
+
+  it('reads whole, and the printed Gearhulk and Dark-Dwellers lines read', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(RECALL as never)).toMatchObject({ ok: true, unread: [] });
+    for (const text of [
+      'When Test Hulk enters, you may cast target instant card from your graveyard without paying its mana cost. If that spell would be put into your graveyard this turn, exile it instead.',
+      'When Test Hulk enters, you may cast target instant or sorcery card with mana value 3 or less from your graveyard without paying its mana cost. If that spell would be put into your graveyard this turn, exile it instead.',
+    ]) expect(compileCard(R('Test Hulk', 'Artifact Creature — Construct', text, { power: '5', toughness: '6' }) as never), text).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the instant is offered for its own mana cost, paid, and exiled after it resolves', () => {
+    const s0 = table(2);
+    const bolt = find(s0, 0, 'graveyard', 'Test Bolt');
+    let s = recall(s0);
+    expect([s.pendingOfferedCast?.card, s.pendingOfferedCast?.cost]).toEqual([bolt, '{1}{R}']);
+    const before = life(s, 1);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: bolt, offered: true, targets: [{ kind: 'player', seat: 1 }] } as Action)), 20);
+    expect([life(s, 1), s.instances[bolt]!.zone]).toEqual([before - 3, 'exile']);
+    expect(ids(s, 0, 'battlefield').filter((id) => s.instances[id]!.tapped).length).toBe(2);
+  });
+
+  it("Dreadhorde Arcanist's cap: mana value up to the attacker's power, and nothing above it", () => {
+    const ARCANIST = R('Test Arcanist', 'Creature — Zombie Wizard', "Whenever Test Arcanist attacks, you may cast target instant or sorcery card with mana value less than or equal to Test Arcanist's power from your graveyard without paying its mana cost. If that spell would be put into your graveyard this turn, exile it instead.", { power: '1', toughness: '3' });
+    const SHOCK = R('Test Shock', 'Instant', 'Test Shock deals 2 damage to any target.', { mana_cost: '{R}', cmc: 1 });
+    const rows = [ARCANIST, SHOCK, BOLT];
+    expect(compileCard(ARCANIST as never)).toMatchObject({ ok: true, unread: [] });
+    const arcane = customDeck({ id: 'd2170b', name: 'Arcanist', entries: [...rows.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 51 }], data: rows as never[] });
+    const attack = (yard: string[]) => {
+      let s = advanceTo(arena({
+        decks: { 0: 'd2170b', 1: 'd2170b' }, deckSpecs: { d2170b: arcane.deck },
+        battlefield: { 0: ['Test Arcanist'] }, graveyard: { 0: yard }, turn: 3, firstSeat: 0,
+      }), 'declare-attackers');
+      s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: find(s, 0, 'battlefield', 'Test Arcanist'), defender: 1 }] });
+      return drain(passBoth(s), 20);
+    };
+    const s1 = attack(['Test Bolt', 'Test Shock']);
+    expect(s1.pendingOfferedCast?.card).toBe(find(s1, 0, 'graveyard', 'Test Shock'));
+    const s2 = attack(['Test Bolt']);
+    expect(s2.pendingOfferedCast).toBeNull();
+  });
+
+  it('with nothing to pay for it, the offer is taken back and the card stays in the graveyard', () => {
+    const s0 = table(0);
+    const bolt = find(s0, 0, 'graveyard', 'Test Bolt');
+    const s = recall(s0);
+    expect([s.pendingOfferedCast, s.instances[bolt]!.zone]).toEqual([null, 'graveyard']);
+  });
+});
+
+describe('"If this ability has been activated four or more times this turn, sacrifice ~ at the beginning of the next end step" (D2171)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra,
+  });
+  const WHELP = R('Test Whelp', 'Creature — Dragon', '{R}: Test Whelp gets +1/+0 until end of turn. If this ability has been activated four or more times this turn, sacrifice Test Whelp at the beginning of the next end step.', { power: '2', toughness: '3' });
+  const PRIEST = R('Test Priest', 'Creature — Human Cleric', '{1}: Add {W}. If this ability has been activated four or more times this turn, sacrifice Test Priest at the beginning of the next end step.', { power: '1', toughness: '1', colors: ['W'] });
+  const ROWS = [WHELP, PRIEST];
+  const deck = customDeck({ id: 'd2171', name: 'Whelp', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 54 }], data: ROWS as never[] });
+  const table = (who: string) => advanceTo(arena({
+    decks: { 0: 'd2171', 1: 'd2171' }, deckSpecs: { d2171: deck.deck },
+    battlefield: { 0: [who, 'Mountain', 'Mountain', 'Mountain', 'Mountain', 'Mountain'] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const pump = (s: GameState, times: number, who: string, resolve: boolean) => {
+    for (let i = 0; i < times; i += 1) {
+      s = apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', who), abilityIndex: 0 });
+      if (resolve) s = drain(passBoth(s), 20);
+    }
+    return s;
+  };
+  const atEnd = (s: GameState) => drain(passBoth(advanceTo(apply(advanceTo(s, 'declare-attackers'), { type: 'auto:attack', by: 0, attackers: [] }), 'end')), 20);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('three pumps: +3/+0 and it stays; the fourth: +4/+0 and it is sacrificed at the end step', () => {
+    const three = pump(table('Test Whelp'), 3, 'Test Whelp', true);
+    const whelp = find(three, 0, 'battlefield', 'Test Whelp');
+    expect(characteristicsOf(three, three.instances[whelp]!).power).toBe(5);
+    expect(atEnd(three).instances[whelp]!.zone).toBe('battlefield');
+    const four = pump(table('Test Whelp'), 4, 'Test Whelp', true);
+    const again = find(four, 0, 'battlefield', 'Test Whelp');
+    expect(characteristicsOf(four, four.instances[again]!).power).toBe(6);
+    expect(four.instances[again]!.zone).toBe('battlefield');
+    expect(atEnd(four).instances[again]!.zone).toBe('graveyard');
+  });
+
+  it('a mana ability counts each activation: the fourth {W} marks the Priest', () => {
+    const three = pump(table('Test Priest'), 3, 'Test Priest', false);
+    const priest = find(three, 0, 'battlefield', 'Test Priest');
+    expect(atEnd(three).instances[priest]!.zone).toBe('battlefield');
+    const four = pump(table('Test Priest'), 4, 'Test Priest', false);
+    expect(atEnd(four).instances[find(four, 0, 'battlefield', 'Test Priest')]!.zone).toBe('graveyard');
+  });
+});
+
+describe('what the target was: "If its mana value was 3 or less, …" and "If that land was nonbasic, …" (D2172)', () => {
+  const R = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra,
+  });
+  const LIGHT = R('Test Light', 'Instant', 'Destroy target creature. If its mana value was 3 or less, you gain 3 life.');
+  const RAIN = R('Test Rain', 'Sorcery', "Destroy target land. If that land was nonbasic, Test Rain deals 2 damage to the land's controller.");
+  const HOPE = R('Test Hope', 'Instant', "Return target creature to its owner's hand. If its mana value was 3 or less, scry 1.");
+  const SMALL = R('Test Small', 'Creature — Bear', '', { power: '2', toughness: '2', mana_cost: '{2}{G}', cmc: 3 });
+  const BIG = R('Test Big', 'Creature — Bear', '', { power: '4', toughness: '4', mana_cost: '{3}{G}', cmc: 4 });
+  const VAULT = R('Test Vault', 'Land', '{T}: Add {C}.');
+  const ROWS = [LIGHT, RAIN, HOPE, SMALL, BIG, VAULT];
+  const deck = customDeck({ id: 'd2172', name: 'Was', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 42 }], data: ROWS as never[] });
+  const table = (spell: string) => advanceTo(arena({
+    decks: { 0: 'd2172', 1: 'd2172' }, deckSpecs: { d2172: deck.deck },
+    hands: { 0: [spell] }, battlefield: { 1: ['Test Small', 'Test Big', 'Test Vault', 'Swamp'] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const cast = (s: GameState, spell: string, at: string) => drain(passBoth(apply(s, {
+    type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'card', id: find(s, 1, 'battlefield', at) }],
+  } as Action)), 20);
+
+  it('reads all three whole, and Helldozer\'s untap', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [LIGHT, RAIN, HOPE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const dozer = R('Test Dozer', 'Creature — Zombie Giant', '{B}{B}{B}, {T}: Destroy target land. If that land was nonbasic, untap Test Dozer.', { power: '6', toughness: '5' });
+    expect(compileCard(dozer as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('mana value 3: destroyed and 3 life; mana value 4: destroyed and none', () => {
+    const s0 = table('Test Light');
+    const small = cast(s0, 'Test Light', 'Test Small');
+    expect([small.instances[find(s0, 1, 'battlefield', 'Test Small')]!.zone, life(small, 0) - life(s0, 0)]).toEqual(['graveyard', 3]);
+    const big = cast(s0, 'Test Light', 'Test Big');
+    expect([big.instances[find(s0, 1, 'battlefield', 'Test Big')]!.zone, life(big, 0) - life(s0, 0)]).toEqual(['graveyard', 0]);
+  });
+
+  it("a nonbasic land: 2 damage to the land's controller; a basic one: none", () => {
+    const s0 = table('Test Rain');
+    const vault = cast(s0, 'Test Rain', 'Test Vault');
+    expect([vault.instances[find(s0, 1, 'battlefield', 'Test Vault')]!.zone, life(s0, 1) - life(vault, 1), life(vault, 0)]).toEqual(['graveyard', 2, life(s0, 0)]);
+    const swamp = cast(s0, 'Test Rain', 'Swamp');
+    expect([swamp.instances[find(s0, 1, 'battlefield', 'Swamp')]!.zone, life(s0, 1) - life(swamp, 1)]).toEqual(['graveyard', 0]);
+  });
+
+  it('the scry is asked after the return and only for the small one', () => {
+    const s0 = table('Test Hope');
+    const small = cast(s0, 'Test Hope', 'Test Small');
+    expect(small.instances[find(s0, 1, 'battlefield', 'Test Small')]!.zone).toBe('hand');
+    expect(small.pendingDecision?.seat).toBe(0);
+    const big = cast(s0, 'Test Hope', 'Test Big');
+    expect([big.instances[find(s0, 1, 'battlefield', 'Test Big')]!.zone, big.pendingDecision]).toEqual(['hand', null]);
+    expect(Object.keys(big.countedThisWay ?? {})).toEqual([]);
   });
 });
 

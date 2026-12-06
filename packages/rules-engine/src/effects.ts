@@ -2895,16 +2895,24 @@ export function suspendedCast(state: GameState, card: string): GameState {
  * with nothing paid; declined, the card stays where it is. With `yardExile` the spell is exiled as
  * it leaves the stack.
  */
-export function graveyardCastOffer(state: GameState, card: string, seat: SeatIndex, source: string, yardExile: boolean): GameState {
+export function graveyardCastOffer(state: GameState, card: string, seat: SeatIndex, source: string, yardExile: boolean, paid = false): GameState {
   const inst = state.instances[card];
   if (inst === undefined || inst.zone !== 'graveyard') return state;
-  const name = state.cardDefs[inst.defKey]?.name ?? 'it';
+  const def = state.cardDefs[inst.defKey];
+  const name = def?.name ?? 'it';
+  /*
+    Paid (D2170): "you may cast target instant card from your graveyard" (Toshiro Umezawa), for its
+    mana cost. A card with no mana cost cannot be cast that way (CR 202.1b), so it is not offered.
+  */
+  const cost = paid ? def?.manaCost ?? '' : undefined;
+  if (cost === '') return state;
   return {
     ...state,
     pendingOfferedCast: {
       seat,
       card,
-      prompt: `You may cast ${name} from the graveyard without paying its mana cost`,
+      ...(cost === undefined ? {} : { cost }),
+      prompt: cost === undefined ? `You may cast ${name} from the graveyard without paying its mana cost` : `You may cast ${name} from the graveyard for ${cost}`,
       stays: true,
       ...(yardExile ? { yardExile: true as const } : {}),
       source,

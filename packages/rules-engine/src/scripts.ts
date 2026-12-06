@@ -58,7 +58,7 @@ import type {
   CountersDecisionSpec, DecisionSpec, DecisionSpecOf, ModalDef, ModeDef, NumberDecisionSpec, TargetDecisionSpec,
   SpendRestriction, TargetSpec, TriggerDef,
 } from './scriptTypes.js';
-import { isCardsDecision, targetCount, type EitherCostOption } from './scriptTypes.js';
+import { isCardsDecision, isChoiceDecision, targetCount, type EitherCostOption } from './scriptTypes.js';
 // The compiler's shared `ReadEffect` stores an effect under one name for both the trigger path and
 // the spell path, so it needs the function type both fields have.
 import type { EffectFn, TokenCopyProfile } from './effects.js';
@@ -39901,6 +39901,37 @@ function readEffectCore(
     after a blink is a new id, so its count starts again (CR 400.7). A conditional part may not
     target or ask, because its question would be asked on every resolution.
   */
+  /*
+    "If this ability has been activated four or more times this turn, sacrifice ~ at the beginning of
+    the next end step" (D2171): Dragon Whelp, Nalathni Dragon, Farrelite Priest, Initiates of the Ebon
+    Hand. The count is kept as D1441's is, on the source under a key made of the clause, and bumped
+    each time the clause runs, which is once per resolution of the ability; the rest is done from the
+    fourth on. A mana ability does not use the stack, so for Farrelite Priest every activation is a
+    resolution. For one that does, an activation countered on the stack is not counted, where the
+    printed rule counts it (CR 602): Stifle on Dragon Whelp's pump, which is noted here as the one
+    difference. The rest may not target or ask, as D1441's steps may not.
+  */
+  const activatedTimes = /^if this ability has been activated (two|three|four|five) or more times this turn, (.+)$/i.exec(clause.trim().replace(/\.$/, ''));
+  if (activatedTimes !== null) {
+    const NUM: Readonly<Record<string, number>> = { two: 2, three: 3, four: 4, five: 5 };
+    const least = NUM[activatedTimes[1]!.toLowerCase()]!;
+    const rest = readEffect(activatedTimes[2]!, name, where);
+    if (rest === null || (rest.targets ?? []).length > 0 || (rest.decisions ?? []).length > 0
+      || rest.beforeDecisions !== undefined || rest.reflexive !== undefined) return null;
+    const key = `activated:${clause.trim()}`;
+    return {
+      effect: (c) => {
+        const inst = c.state.instances[c.source];
+        if (inst === undefined) return c.state;
+        const n = (inst.abilityUsedTurn?.[key] === c.state.turn ? inst.abilityUseCount?.[key] ?? 1 : 0) + 1;
+        const state = withInstance(c.state, c.source, {
+          abilityUsedTurn: { ...inst.abilityUsedTurn, [key]: c.state.turn },
+          abilityUseCount: { ...inst.abilityUseCount, [key]: n },
+        });
+        return n >= least ? rest.effect({ ...c, state }) : state;
+      },
+    };
+  }
   if (/time this ability has resolved this turn/i.test(clause)) {
     const ORD: Readonly<Record<string, number>> = { first: 1, second: 2, third: 3 };
     const pieces = clause.trim().replace(/\.$/, '').split(/;\s*/);
@@ -45920,10 +45951,23 @@ function copiesForEach(clauses: readonly string[], name: string): ReadEffect | n
 function graveyardCastGroup(clauses: readonly string[], name: string): ReadEffect | null {
   const trimmed = clauses.map((c) => c.trim().replace(/\.$/, ''));
   if (trimmed.length < 1 || trimmed.length > 2) return null;
-  const cast = /^(?:you may )?cast (target .+? card(?: with mana value \d+ or less)?) from (your|an opponent's|that player's|defending player's) graveyard without paying its mana cost$/i.exec(trimmed[0]!);
+  /*
+    "With mana value less than or equal to ~'s power" (D2170, Dreadhorde Arcanist): read here as a cap
+    taken from the source's power each time the target is checked, as it is on the battlefield or as it
+    last was there (`vanished`), the way "with power less than or equal to ~'s power" is read.
+  */
+  const powered = new RegExp(`^(.+?) with mana value less than or equal to (?:${selfRef(name)}|this creature|~)['’]s power( from .+)$`, 'i').exec(trimmed[0]!);
+  const first = powered === null ? trimmed[0]! : `${powered[1]!}${powered[2]!}`;
+  const cast = /^(?:you may )?cast (target .+? card(?: with mana value \d+ or less)?) from (your|an opponent's|that player's|defending player's) graveyard( without paying its mana cost)?$/i.exec(first);
   if (cast === null) return null;
+  if (powered !== null && / with mana value \d+ or less$/i.test(cast[1]!)) return null;
+  // Without "without paying its mana cost" (D2170): Toshiro Umezawa, Chandra's -2s. The cast is
+  // still made during the resolution (CR 608.2g), for the card's own mana cost.
+  const free = cast[3] !== undefined;
   const exiles = trimmed.length === 2;
-  if (exiles && !/^if that (?:spell|card) would be put into (?:your|a|their|its owner's) graveyard, exile it instead$/i.test(trimmed[1]!)) return null;
+  // Every printed card says "this turn" (D2170); the cast happens during the resolution, so the
+  // spell leaves the stack in the turn it was cast, and the words change nothing.
+  if (exiles && !/^if that (?:spell|card) would be put into (?:your|a|their|its owner's) graveyard(?: this turn)?, exile it instead$/i.test(trimmed[1]!)) return null;
   const capped = / with mana value (\d+) or less$/i.exec(cast[1]!);
   const phrase = capped === null ? cast[1]! : cast[1]!.slice(0, capped.index);
   /*
@@ -45935,19 +45979,104 @@ function graveyardCastGroup(clauses: readonly string[], name: string): ReadEffec
   const read = targetSpecFrom(`${phrase} in ${theirs ? "an opponent's" : cast[2]!} graveyard`, false);
   if (read === null || (read.count ?? 1) !== 1 || !read.kind.startsWith('graveyard-')) return null;
   const cap = capped === null ? null : Number(capped[1]);
-  const spec: TargetSpec = cap === null && !theirs ? read : {
+  const powerCap = (state: GameState, source?: string): number | null => {
+    const self = source === undefined ? undefined : state.instances[source] ?? state.vanished[source];
+    return self === undefined ? null : characteristicsOf(state, self).power;
+  };
+  const spec: TargetSpec = cap === null && !theirs && powered === null ? read : {
     ...read,
-    description: `${read.description}${cap === null ? '' : ` with mana value ${cap} or less`}`,
+    description: `${read.description}${cap === null ? '' : ` with mana value ${cap} or less`}${powered === null ? '' : " with mana value less than or equal to this creature's power"}`,
     filter: (state: GameState, candidate: Target, controller: SeatIndex, source?: string) => (read.filter === undefined || read.filter(state, candidate, controller, source))
       && candidate.kind === 'card'
       && (cap === null || (state.cardDefs[state.instances[candidate.id]?.defKey ?? '']?.cmc ?? 0) <= cap)
+      && (powered === null || (state.cardDefs[state.instances[candidate.id]?.defKey ?? '']?.cmc ?? 0) <= (powerCap(state, source) ?? -1))
       && (!theirs || defendersOf(state, controller, source).includes(state.instances[candidate.id]?.owner ?? -1)),
   };
   return {
     targets: [spec],
     effect: (c) => {
       const target = c.targets[0];
-      return target === undefined || target.kind !== 'card' ? c.state : graveyardCastOffer(c.state, target.id, c.controller, c.source, exiles);
+      return target === undefined || target.kind !== 'card' ? c.state : graveyardCastOffer(c.state, target.id, c.controller, c.source, exiles, !free);
+    },
+  };
+}
+
+/**
+ * **What the target was** (D2172): "Destroy target creature or planeswalker. If its mana value was 3
+ * or less, you gain 3 life." (Extinguish the Light, Raze to the Ground, Tainted Treats, Seedship
+ * Impact, Fading Hope, Perilous Voyage), "Destroy target land. If that land was nonbasic, ~ deals 2
+ * damage to the land's controller." (Molten Rain, Choking Sands), "… If that land was nonbasic, untap
+ * Helldozer."
+ *
+ * The past tense is the point: the target is read as it is just before A is done (its mana value,
+ * whether it is basic, who controls it), because by the time B is asked A has moved it. A is one
+ * target and no question; B is no target. A target that is destroyed or not (indestructible), or
+ * returned to a hand, answers the same, as the printed text says "was". "The land's controller" is
+ * that land's controller as it was then.
+ */
+function wasTargetGroup(clauses: readonly string[], name: string, where: SubjectZone | null): ReadEffect | null {
+  const trimmed = clauses.map((c) => c.trim().replace(/\.$/, ''));
+  if (trimmed.length !== 2) return null;
+  const cond = /^if (?:its mana value was (\d+) or less|that land was nonbasic), (.+)$/i.exec(trimmed[1]!);
+  if (cond === null) return null;
+  const a = composeEffects([trimmed[0]!], name, where);
+  if (a === null || (a.targets ?? []).length !== 1 || (a.decisions ?? []).length > 0
+    || a.reflexive !== undefined || a.beforeDecisions !== undefined) return null;
+  const hurt = new RegExp(`^(?:${selfRef(name)}|it) deals (\\d+) damage to the land's controller$`, 'i').exec(cond[2]!);
+  if (hurt !== null && cond[1] !== undefined) return null;
+  const b = hurt !== null ? null : composeEffects([cond[2]!], name, where);
+  if (hurt === null && (b === null || (b.targets ?? []).length > 0 || b.reflexive !== undefined || b.beforeDecisions !== undefined)) return null;
+  const capped = cond[1] === undefined ? null : Number(cond[1]);
+  const first = a.immediate ?? a.effect;
+  // Whether the condition holds, read from the target before A moves it.
+  const holdsFor = (c: EffectContext): { readonly holds: boolean; readonly seat: SeatIndex } | null => {
+    const target = cardTargets(c)[0];
+    const inst = target === undefined ? undefined : c.state.instances[target];
+    if (inst === undefined) return null;
+    const ch = inst.zone === 'battlefield' ? characteristicsOf(c.state, inst) : undefined;
+    const holds = capped !== null
+      ? (c.state.cardDefs[inst.defKey]?.cmc ?? 0) <= capped
+      : ch !== undefined && hasType(ch.typeLine, 'land') && !ch.typeLine.supertypes.some((t) => t.toLowerCase() === 'basic');
+    return { holds, seat: inst.zoneSeat };
+  };
+  const asks = b?.decisions ?? [];
+  if (asks.length === 0) {
+    return {
+      targets: a.targets,
+      effect: (c) => {
+        const was = holdsFor(c);
+        const next = first(c);
+        if (was === null || !was.holds) return next;
+        if (hurt !== null) return dealDamage(next, { kind: 'player', seat: was.seat }, Number(hurt[1]), { controller: c.controller, source: c.source });
+        return b!.effect({ ...c, state: next });
+      },
+    };
+  }
+  /*
+    B with a question (Fading Hope's and Perilous Voyage's scry): A is done before the questions, the
+    answer to the condition is left under the source (`countedThisWay`, as Settle the Wreckage leaves
+    its count), and B's question is asked only if it held (`askOnlyIf`), so a scry is neither asked
+    before the creature is returned nor asked at all for a big one.
+  */
+  if (asks.some((d) => typeof d === 'function' || !(isCardsDecision(d) || isChoiceDecision(d)))) return null;
+  const held = (state: GameState, source: string): boolean => (state.countedThisWay?.[source] ?? 0) > 0;
+  return {
+    targets: a.targets,
+    beforeDecisions: (c) => {
+      const was = holdsFor(c);
+      const next = first(c);
+      return { ...next, countedThisWay: { ...(next.countedThisWay ?? {}), [c.source]: was?.holds === true ? 1 : 0 } };
+    },
+    decisions: asks.map((d) => {
+      const spec = d as CardsDecisionSpec | ChoiceDecisionSpec;
+      const own = spec.askOnlyIf;
+      return { ...spec, askOnlyIf: (state: GameState, controller: SeatIndex, source: string) => held(state, source) && (own === undefined || own(state, controller, source)) };
+    }),
+    effect: (c) => {
+      const holds = held(c.state, c.source);
+      const { [c.source]: _done, ...rest } = c.state.countedThisWay ?? {};
+      const state = { ...c.state, countedThisWay: rest };
+      return holds ? b!.effect({ ...c, state }) : state;
     },
   };
 }
@@ -46535,6 +46664,9 @@ function composeEffectsAsPrinted(
   // "You may cast target instant or sorcery card from your graveyard without paying its mana cost" (D1719): see `graveyardCastGroup`.
   const yardCast = graveyardCastGroup(clauses, name);
   if (yardCast !== null) return yardCast;
+  // "Destroy target creature. If its mana value was 3 or less, …" (D2172): see `wasTargetGroup`.
+  const was = wasTargetGroup(clauses, name, where);
+  if (was !== null) return was;
   // "Exile target artifact. Search its controller's graveyard, hand, and library …" (D1714): see `extirpateGroup`.
   const extirpated = extirpateGroup(clauses, name, where);
   if (extirpated !== null) return extirpated;
