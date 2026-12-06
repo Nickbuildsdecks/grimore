@@ -68262,6 +68262,63 @@ describe('what the target was: "If its mana value was 3 or less, …" and "If th
   });
 });
 
+describe('what a damage sentence dealt: "You gain life equal to the damage dealt this way", "A creature dealt damage this way can\'t be regenerated" (D2173)', () => {
+  const row = (name: string, type: string, text: string, pt?: string) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: text, ...(pt === undefined ? {} : { power: pt[0], toughness: pt[2] }) });
+  const CORRUPT = row('Test Corrupt', 'Sorcery', 'Test Corrupt deals damage to any target equal to the number of Swamps you control. You gain life equal to the damage dealt this way.');
+  const INCINERATE = row('Test Incinerate', 'Instant', "Test Incinerate deals 3 damage to any target. A creature dealt damage this way can't be regenerated this turn.");
+  const BOLT = row('Test Zap', 'Instant', 'Test Zap deals 3 damage to any target.');
+  const TROLL = row('Test Troll', 'Creature — Troll', '{0}: Regenerate Test Troll.', '2/2');
+  const WALL = row('Test Wall', 'Creature — Wall', 'Prevent all damage that would be dealt to Test Wall.', '0/4');
+  const ROWS = [CORRUPT, INCINERATE, BOLT, TROLL, WALL];
+  const deck = customDeck({ id: 'd2173', name: 'Dealt', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 45 }], data: ROWS as never[] });
+  const table = (spell: string) => advanceTo(arena({ decks: { 0: 'd2173', 1: 'd2173' }, deckSpecs: { d2173: deck.deck }, hands: { 0: [spell] },
+    battlefield: { 0: ['Swamp', 'Swamp', 'Swamp'], 1: ['Test Troll', 'Test Wall'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const cast = (s: GameState, spell: string, target: Target) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [target] } as Action)), 10);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [CORRUPT, INCINERATE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('three Swamps: 3 to the opponent and 3 gained; 3 to a 2/2 is still 3 dealt; prevented damage gains nothing', () => {
+    const s0 = table('Test Corrupt');
+    const face = cast(s0, 'Test Corrupt', { kind: 'player', seat: 1 });
+    expect([life(s0, 1) - life(face, 1), life(face, 0) - life(s0, 0)]).toEqual([3, 3]);
+    const troll = cast(s0, 'Test Corrupt', { kind: 'card', id: find(s0, 1, 'battlefield', 'Test Troll') });
+    expect(life(troll, 0) - life(s0, 0)).toBe(3);
+    const wall = cast(s0, 'Test Corrupt', { kind: 'card', id: find(s0, 1, 'battlefield', 'Test Wall') });
+    expect(life(wall, 0) - life(s0, 0)).toBe(0);
+  });
+
+  it('the shield saves the Troll from a plain 3 damage, and not from this one', () => {
+    const run = (spell: string) => {
+      let s = table(spell);
+      const troll = find(s, 1, 'battlefield', 'Test Troll');
+      s = drain(passBoth(apply({ ...s, priority: 1 as SeatIndex }, { type: 'auto:activate', by: 1, card: troll, abilityIndex: 0 } as Action)), 10);
+      s = cast({ ...s, priority: 0 as SeatIndex }, spell, { kind: 'card', id: troll });
+      return s.instances[troll]!.zone;
+    };
+    expect(run('Test Zap')).toBe('battlefield');
+    expect(run('Test Incinerate')).toBe('graveyard');
+  });
+
+  it("Carbonize: the Troll's shield fails and it is exiled; at a player, 3 damage and nothing else", () => {
+    const CARBONIZE = row('Test Carbonize', 'Instant', "Test Carbonize deals 3 damage to any target. If it's a creature, it can't be regenerated this turn, and if it would die this turn, exile it instead.");
+    expect(compileCard(CARBONIZE as never)).toMatchObject({ ok: true, unread: [] });
+    const rows = [CARBONIZE, TROLL];
+    const burn = customDeck({ id: 'd2173b', name: 'Carbonize', entries: [...rows.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 54 }], data: rows as never[] });
+    let s = advanceTo(arena({ decks: { 0: 'd2173b', 1: 'd2173b' }, deckSpecs: { d2173b: burn.deck }, hands: { 0: ['Test Carbonize', 'Test Carbonize'] },
+      battlefield: { 1: ['Test Troll'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const before = life(s, 1);
+    const face = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Carbonize'), targets: [{ kind: 'player', seat: 1 }] } as Action)), 10);
+    expect(before - life(face, 1)).toBe(3);
+    const troll = find(s, 1, 'battlefield', 'Test Troll');
+    s = drain(passBoth(apply({ ...s, priority: 1 as SeatIndex }, { type: 'auto:activate', by: 1, card: troll, abilityIndex: 0 } as Action)), 10);
+    s = drain(passBoth(apply({ ...s, priority: 0 as SeatIndex }, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Carbonize'), targets: [{ kind: 'card', id: troll }] } as Action)), 10);
+    expect(s.instances[troll]!.zone).toBe('exile');
+  });
+});
+
 describe('three counts off the turn\'s tallies: life gained, cards discarded, spells opponents cast (D1720)', () => {
   const R = (name: string, text: string) => ({ name, type_line: 'Sorcery', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' });
   const HOLLOW = R('Test Hollow', "You gain 1 life for each card you've cycled or discarded this turn.");

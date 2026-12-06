@@ -38205,6 +38205,39 @@ function readEffectCore(
       },
     };
   }
+  /*
+    **What a damage sentence dealt** (D2173): "Corrupt deals damage to any target equal to the number of
+    Swamps you control. You gain life equal to the damage dealt this way." (Corrupt, Brightflame's
+    radiance, Enter the God-Eternals, Rite of Consumption), and "A creature dealt damage this way can't
+    be regenerated this turn" (Incinerate, Jaya Ballard's mode). Joined by `clausesOf`. The first part is
+    read as printed; what it dealt is measured off the board around it (`dealtThisWay`): life lost and
+    poison given to each player, and damage marked, loyalty lost and -1/-1 counters put on each
+    permanent. So prevented damage counts for nothing and a redirected one counts where it landed.
+    Creeping Bloodsucker's "to each opponent" keeps D831's reader above.
+  */
+  const dealtWay = /^(.+? deals .*?damage.*?) and (you gain life equal to the damage dealt this way|a creature dealt damage this way can't be regenerated this turn)$/i.exec(clause.trim().replace(/\.$/, ''));
+  if (dealtWay !== null) {
+    const a = readEffect(dealtWay[1]!, name, where);
+    if (a !== null && (a.decisions ?? []).length === 0 && a.beforeDecisions === undefined && a.reflexive === undefined) {
+      const life = /^you gain/i.test(dealtWay[2]!);
+      const first = a.immediate ?? a.effect;
+      return {
+        ...(a.targets === undefined ? {} : { targets: a.targets }),
+        ...(a.spellFlags === undefined ? {} : { spellFlags: a.spellFlags }),
+        effect: (c) => {
+          const before = c.state;
+          const next = first(c);
+          const hit = dealtThisWay(before, next);
+          if (life) return hit.total > 0 ? gainLife(next, c.controller, hit.total) : next;
+          const creatures = hit.permanents.filter((id) => {
+            const inst = next.instances[id];
+            return inst !== undefined && inst.zone === 'battlefield' && characteristicsOf(next, inst).isCreature;
+          });
+          return creatures.length === 0 ? next : pump(next, creatures, c.source, c.controller, { cantBeRegenerated: true });
+        },
+      };
+    }
+  }
   // "Seven" (D1403): Palinchron and Great Whale.
   const untapLands = /^untap up to (one|two|three|four|five|six|seven|\d+) lands$/i.exec(clause.trim());
   if (untapLands !== null) {
@@ -41027,6 +41060,9 @@ function clausesOf(line: string): readonly string[] {
     .replace(/(return (?:it|that card) to the battlefield(?: tapped)? under its owner's control)\.\s+It's an enchantment\b/gi, '$1 as an enchantment')
     // Creeping Bloodsucker (D831): the life gained is the damage the first sentence dealt.
     .replace(/\b(deals \d+ damage to each (?:opponent|other player))\.\s+You gain life equal to the damage dealt this way/gi, '$1 and you gain life equal to the damage dealt this way')
+    // Corrupt, Brightflame, Incinerate (D2173): any damage sentence, and what it dealt. See `dealtThisWay`.
+    .replace(/\b(deals [^.]*?damage[^.]*?)\.\s+(You gain life equal to the damage dealt this way|A creature dealt damage this way can't be regenerated this turn)(?=\.|$)/gi,
+      (_m, first: string, second: string) => `${first} and ${second.charAt(0).toLowerCase()}${second.slice(1)}`)
     // Dark Confidant (D816): the life lost is for the card the first sentence put in the hand.
     .replace(/\breveal the top card of your library and put (?:that card|it) into your hand\.\s+You lose life equal to (?:its|that card's|the card's) mana value/gi, 'reveal the top card of your library and put it into your hand and lose life equal to its mana value')
     // And "you gain" and "each opponent loses" (D1346): Augury Adept, Sorin, Yuriko.
@@ -46002,6 +46038,60 @@ function graveyardCastGroup(clauses: readonly string[], name: string): ReadEffec
 }
 
 /**
+ * Carbonize and Disintegrate (D2173): "~ deals X damage to any target. If it's a creature, it can't be
+ * regenerated this turn, and if it would die this turn, exile it instead." A is one target and no
+ * question; after it, a creature target on the battlefield gets both of D1593's and D539's marks for
+ * the turn. A player or a planeswalker gets neither.
+ */
+function creatureRiderGroup(clauses: readonly string[], name: string, where: SubjectZone | null): ReadEffect | null {
+  const trimmed = clauses.map((c) => c.trim().replace(/\.$/, ''));
+  if (trimmed.length !== 2) return null;
+  if (!/^if it's a creature, it can't be regenerated this turn, and if it would die this turn, exile it instead$/i.test(trimmed[1]!)) return null;
+  const a = composeEffects([trimmed[0]!], name, where);
+  if (a === null || (a.targets ?? []).length !== 1 || (a.decisions ?? []).length > 0
+    || a.reflexive !== undefined || a.beforeDecisions !== undefined) return null;
+  const first = a.immediate ?? a.effect;
+  return {
+    targets: a.targets,
+    effect: (c) => {
+      const next = first(c);
+      const target = cardTargets(c)[0];
+      const inst = target === undefined ? undefined : next.instances[target];
+      if (inst === undefined || inst.zone !== 'battlefield' || !characteristicsOf(next, inst).isCreature) return next;
+      return pump(next, [inst.id], c.source, c.controller, { cantBeRegenerated: true, exiledInsteadOfDying: true });
+    },
+  };
+}
+
+/**
+ * What an effect dealt (D2173), measured between the board before it and after it: each player's life
+ * lost and poison counters given, and each permanent's damage marked, loyalty counters lost and -1/-1
+ * counters put on it (CR 120.3). The permanents are those that took any.
+ */
+function dealtThisWay(before: GameState, after: GameState): { readonly total: number; readonly permanents: readonly string[] } {
+  let total = 0;
+  before.seats.forEach((seat, i) => {
+    const now = after.seats[i];
+    if (now === undefined) return;
+    total += Math.max(0, seat.life - now.life) + Math.max(0, (now.poison ?? 0) - (seat.poison ?? 0));
+  });
+  const permanents: string[] = [];
+  for (const [id, was] of Object.entries(before.instances)) {
+    if (was.zone !== 'battlefield') continue;
+    const now = after.instances[id];
+    if (now === undefined || now.zone !== 'battlefield') continue;
+    const took = Math.max(0, (now.damage ?? 0) - (was.damage ?? 0))
+      + Math.max(0, (was.counters['loyalty'] ?? 0) - (now.counters['loyalty'] ?? 0))
+      + Math.max(0, (now.counters['-1/-1'] ?? 0) - (was.counters['-1/-1'] ?? 0));
+    if (took > 0) {
+      total += took;
+      permanents.push(id);
+    }
+  }
+  return { total, permanents };
+}
+
+/**
  * **What the target was** (D2172): "Destroy target creature or planeswalker. If its mana value was 3
  * or less, you gain 3 life." (Extinguish the Light, Raze to the Ground, Tainted Treats, Seedship
  * Impact, Fading Hope, Perilous Voyage), "Destroy target land. If that land was nonbasic, ~ deals 2
@@ -46667,6 +46757,9 @@ function composeEffectsAsPrinted(
   // "Destroy target creature. If its mana value was 3 or less, …" (D2172): see `wasTargetGroup`.
   const was = wasTargetGroup(clauses, name, where);
   if (was !== null) return was;
+  // "If it's a creature, it can't be regenerated this turn, and if it would die this turn, exile it instead" (D2173).
+  const carbonized = creatureRiderGroup(clauses, name, where);
+  if (carbonized !== null) return carbonized;
   // "Exile target artifact. Search its controller's graveyard, hand, and library …" (D1714): see `extirpateGroup`.
   const extirpated = extirpateGroup(clauses, name, where);
   if (extirpated !== null) return extirpated;
