@@ -68486,6 +68486,69 @@ describe('"Put a land card from among the milled cards into your hand. If you ca
   });
 });
 
+describe('"Empower Jace 2" (D2179)', () => {
+  const row = (name: string, type: string, text: string) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', oracle_text: text });
+  const EMPOWER = row('Test Empower', 'Sorcery', 'Empower Jace 2.');
+  const THREE = row('Test Three', 'Sorcery', 'Empower Jace 3.');
+  const ROWS = [EMPOWER, THREE];
+  const deck = customDeck({ id: 'd2179', name: 'Empower', entries: [{ name: 'Test Empower', count: 4 }, { name: 'Test Three', count: 4 }, { name: 'Island', count: 52 }], data: ROWS as never[] });
+  const jaces = (s: GameState) => ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Jace');
+  const cast = (s: GameState) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Empower') } as Action)), 10);
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(EMPOWER as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the first makes a blue Jace token with 2 loyalty; the second adds 2 to it rather than making another', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd2179', 1: 'd2179' }, deckSpecs: { d2179: deck.deck }, hands: { 0: ['Test Empower', 'Test Empower', 'Test Three'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    s = cast(s);
+    const [jace] = jaces(s) as [string];
+    const ch = characteristicsOf(s, s.instances[jace]!);
+    expect([jaces(s).length, s.instances[jace]!.counters['loyalty'], s.instances[jace]!.isToken, ch.colors]).toEqual([1, 2, true, ['U']]);
+    s = cast(s);
+    expect([jaces(s).length, s.instances[jace]!.counters['loyalty']]).toEqual([1, 4]);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Three') } as Action)), 10);
+    expect(s.instances[jace]!.counters['loyalty']).toBe(7);
+  });
+
+  it("the token's -3 draws a card and leaves 1", () => {
+    let s = advanceTo(arena({ decks: { 0: 'd2179', 1: 'd2179' }, deckSpecs: { d2179: deck.deck }, hands: { 0: ['Test Empower', 'Test Empower'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    s = cast(cast(s));
+    const [jace] = jaces(s) as [string];
+    const hand = ids(s, 0, 'hand').length;
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: jace, abilityIndex: 1 } as Action)), 10);
+    expect([s.instances[jace]!.counters['loyalty'], ids(s, 0, 'hand').length - hand]).toEqual([1, 1]);
+  });
+});
+
+describe('"Until end of turn, target creature you control gets +1/+1 and target creature an opponent controls gets -1/-1" (D2180)', () => {
+  const row = (name: string, type: string, text: string, pt?: string) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: text, ...(pt === undefined ? {} : { power: pt[0], toughness: pt[2] }) });
+  const SKUL = row('Test Skul', 'Instant', 'Until end of turn, target creature you control gets +1/+1 and target creature an opponent controls gets -1/-1.');
+  const ROOKIE = row('Test Rookie', 'Instant', 'Until end of turn, target creature gets +0/+2 and another target creature gets -2/-0.');
+  const BEAR = row('Test Bear', 'Creature — Bear', '', '2/2');
+  const ROWS = [SKUL, ROOKIE, BEAR];
+  const deck = customDeck({ id: 'd2180', name: 'Skul', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 51 }], data: ROWS as never[] });
+  const table = (spell: string) => advanceTo(arena({ decks: { 0: 'd2180', 1: 'd2180' }, deckSpecs: { d2180: deck.deck }, hands: { 0: [spell] },
+    battlefield: { 0: ['Test Bear'], 1: ['Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const size = (s: GameState, id: string) => { const ch = characteristicsOf(s, s.instances[id]!); return [ch.power, ch.toughness]; };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [SKUL, ROOKIE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('each target gets its own size: mine 3/3 and theirs 1/1; then +0/+2 on mine and -2/-0 on theirs', () => {
+    for (const [spell, mineIs, theirsIs] of [['Test Skul', [3, 3], [1, 1]], ['Test Rookie', [2, 4], [0, 2]]] as const) {
+      const s0 = table(spell);
+      const mine = find(s0, 0, 'battlefield', 'Test Bear');
+      const theirs = find(s0, 1, 'battlefield', 'Test Bear');
+      const s = drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', spell), targets: [{ kind: 'card', id: mine }, { kind: 'card', id: theirs }] } as Action)), 10);
+      expect([size(s, mine), size(s, theirs)]).toEqual([mineIs, theirsIs]);
+    }
+  });
+});
+
 describe('three counts off the turn\'s tallies: life gained, cards discarded, spells opponents cast (D1720)', () => {
   const R = (name: string, text: string) => ({ name, type_line: 'Sorcery', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' });
   const HOLLOW = R('Test Hollow', "You gain 1 life for each card you've cycled or discarded this turn.");

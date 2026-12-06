@@ -39,7 +39,7 @@ import {
   firstPlayerTarget,
   chosenOption, CHOSEN_COLOR, CHOSEN_NAME, CHOSEN_TYPE, shuffleLibrary, ENTERS_COUNTER_OPTION, turnFacts, firstAbilityTarget, dividedAmong, copyAbilityOnStack, copySpellOnStack,
   allowExtraLand, echoSettled, proliferate, holdUntap, exileHaunting,
-  createEmblem, addSeatCounters, canPayLife, exchangeControl, temptWithRing, amass, flipCoin, manifestTop, rollDie, incubate, collectEvidence, ventureInto, takeInitiative, completeDungeon, nextRooms, inDungeon, DUNGEONS, VENTURE_DUNGEONS, THE_INITIATIVE, INITIATIVE_TEXT, UNDERCITY, createTappedTokens, gainControl, gainLife, givePoison, goad, lockLife, loseLife, phaseOut, protectPlayer, mill, moveCounter, moveToGraveyard, moveToHand, opponentsOf, pump, grantSorceriesAsFlash, removeFromCombat, untapPermanent, drawnThisTurn,
+  createEmblem, addSeatCounters, canPayLife, exchangeControl, temptWithRing, amass, empowerJace, flipCoin, manifestTop, rollDie, incubate, collectEvidence, ventureInto, takeInitiative, completeDungeon, nextRooms, inDungeon, DUNGEONS, VENTURE_DUNGEONS, THE_INITIATIVE, INITIATIVE_TEXT, UNDERCITY, createTappedTokens, gainControl, gainLife, givePoison, goad, lockLife, loseLife, phaseOut, protectPlayer, mill, moveCounter, moveToGraveyard, moveToHand, opponentsOf, pump, grantSorceriesAsFlash, removeFromCombat, untapPermanent, drawnThisTurn,
   stealUntilEndOfTurn,
   pumpTeam,
   putOntoBattlefield, tap, equipTo, damagedThisTurn, moveAura, removeEffectsFrom, creaturesControlledBy, pumpAll, regenerate,
@@ -19216,6 +19216,12 @@ function selfEffect(
     };
   }
 
+  // "Empower Jace 2" (D2179): see `empowerJace`.
+  const empowered = /^empower Jace (\d+|one|two|three|four|five|six|seven|eight)$/i.exec(text);
+  if (empowered !== null) {
+    const n = WORD_NUMBERS[empowered[1]!.toLowerCase()] ?? Number(empowered[1]);
+    if (Number.isFinite(n) && n > 0) return { effect: (c) => empowerJace(c.state, c.controller, n) };
+  }
   // Amass (D1150, CR 701.47a): see `amass`. "Amass Orcs 2", "amass Zombies 3", and the older "Amass 2".
   const amassed = /^amass(?: ([A-Z][a-z]+))? (\d+|one|two|three|four|five)$/.exec(text.replace(/^Amass/, 'amass'));
   if (amassed !== null) {
@@ -41141,6 +41147,9 @@ function clausesOf(line: string): readonly string[] {
     .replace(/(return (?:it|that card) to the battlefield(?: tapped)? under its owner's control)\.\s+It's an enchantment\b/gi, '$1 as an enchantment')
     // Creeping Bloodsucker (D831): the life gained is the damage the first sentence dealt.
     .replace(/\b(deals \d+ damage to each (?:opponent|other player))\.\s+You gain life equal to the damage dealt this way/gi, '$1 and you gain life equal to the damage dealt this way')
+    // Skulduggery, Rookie Mistake (D2180): two targeted pumps in one sentence, as the two sentences they are.
+    .replace(/\bUntil end of turn, (target creature[^.,]*?) gets ([-+]\d+\/[-+]\d+) and ((?:another )?target creature[^.,]*?) gets ([-+]\d+\/[-+]\d+)(?=\.|$)/g,
+      (_m, first: string, a: string, second: string, b: string) => `${first.charAt(0).toUpperCase()}${first.slice(1)} gets ${a} until end of turn. ${second.charAt(0).toUpperCase()}${second.slice(1)} gets ${b} until end of turn`)
     // Otherworldly Journey, Mystifying Maze (D2174): the delayed return in the order the blink reader reads.
     .replace(/\bAt the beginning of the next end step, return (that card|it|the exiled card) to the battlefield( tapped)? under (its owner's|your) control( with a \+1\/\+1 counter on it)?(?=\.|$)/g,
       (_m, what: string, tapped: string | undefined, whose: string, counter: string | undefined) => `Return ${what} to the battlefield${tapped ?? ''} under ${whose} control${counter ?? ''} at the beginning of the next end step`)

@@ -4627,6 +4627,33 @@ export function amass(state: GameState, seat: SeatIndex, subtype: string, n: num
   return next;
 }
 
+/**
+ * "Empower Jace N" (D2179): "Put N loyalty counters on a Jace token you control. If you don't control
+ * one, first create a blue Jace planeswalker token with '[-1]: Surveil 1' and '[-3]: Draw a card.'"
+ * The token is created with no loyalty and the counters go on in the same step, so no state-based
+ * check sees it at zero. With more than one Jace token, the one with the most loyalty is chosen, as
+ * amass chooses the biggest Army.
+ */
+export function empowerJace(state: GameState, seat: SeatIndex, n: number): GameState {
+  const jaces = (st: GameState): string[] => listAt(st, zoneKey(seat, 'battlefield')).filter((id) => {
+    const inst = st.instances[id];
+    if (inst === undefined || inst.isToken !== true) return false;
+    const ch = characteristicsOf(st, inst);
+    return hasType(ch.typeLine, 'planeswalker') && ch.typeLine.subtypes.includes('Jace');
+  });
+  let next = state;
+  if (jaces(next).length === 0) {
+    next = createToken(next, seat, normaliseDef({
+      name: 'Jace', typeLine: 'Token Planeswalker — Jace', oracleText: '-1: Surveil 1.\n-3: Draw a card.', manaCost: '', cmc: 0,
+      colors: ['U'], loyalty: '0',
+    } as CardDef));
+  }
+  const after = next;
+  const loyalty = (id: string): number => after.instances[id]?.counters['loyalty'] ?? 0;
+  const chosen = [...jaces(after)].sort((a, b) => loyalty(b) - loyalty(a))[0];
+  return chosen === undefined ? next : addCounters(next, chosen, 'loyalty', n);
+}
+
 /** The Ring emblem's text (D1144, CR 701.54a): shown to the players; `THE_RING`'s script runs it. */
 const RING_TEXT = [
   'Your Ring-bearer is legendary and can\'t be blocked by creatures with greater power.',
