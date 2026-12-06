@@ -21014,9 +21014,10 @@ function hostFilter(what: string): PumpOptions | null {
 
 function hostConditionalParts(
   lines: readonly string[], host: 'enchanted' | 'equipped', name: string,
-): { parts: PumpOptions[]; lines: string[] } {
+): { parts: PumpOptions[]; lines: string[]; harmful?: true } {
   const parts: PumpOptions[] = [];
   const claimed: string[] = [];
+  let harmful = false;
   for (const line of lines) {
     // A condition about the controller (D1407): see `controllerConditional`.
     const controlled = controllerConditional(line, host, name);
@@ -21057,11 +21058,17 @@ function hostConditionalParts(
     const filter: PumpOptions | null = permanent !== null ? { onlyKind: ['creature'] } : hostFilter(what);
     if (filter === null) continue;
     const read = attachmentBonus(`${host} creature ${m[2]!.replace(/^gets an additional /i, 'gets ')}`, name);
-    if (read === null || read.harmful || read.grantedTriggers !== undefined || read.grantedAbilities !== undefined) continue;
+    /*
+      Harmful too (D2186), on "As long as enchanted permanent is a creature" only: Clawing Torment's
+      "it gets -1/-1 and can't block", Short Circuit's "-3/-0 and loses flying". The Aura is then
+      harmful, as one with a harmful further line is (D1559), so it is aimed across the table.
+    */
+    if (read === null || (read.harmful && permanent === null) || read.grantedTriggers !== undefined || read.grantedAbilities !== undefined) continue;
+    if (read.harmful) harmful = true;
     parts.push({ ...read.bonus, ...filter });
     claimed.push(line);
   }
-  return { parts, lines: claimed };
+  return { parts, lines: claimed, ...(harmful ? { harmful: true as const } : {}) };
 }
 
 export function attachmentScriptFor(
@@ -21092,7 +21099,7 @@ export function attachmentScriptFor(
     And the host-conditional lines (D814), as further parts of the same bonus. Not beside a plain
     bonus line that did not read: the card would then claim a line it is not giving.
   */
-  const hostParts = staticLine !== undefined && plainRead === null
+  const hostParts: { parts: PumpOptions[]; lines: string[]; harmful?: true } = staticLine !== undefined && plainRead === null
     ? { parts: [], lines: [] }
     : hostConditionalParts(lines, isAura ? 'enchanted' : 'equipped', def.name);
   /*
@@ -21125,7 +21132,7 @@ export function attachmentScriptFor(
       ...(plainRead ?? { harmful: false }),
       ...(carried?.grantedTriggers === undefined ? {} : { grantedTriggers: carried.grantedTriggers }),
       ...(carried?.grantedAbilities === undefined ? {} : { grantedAbilities: carried.grantedAbilities }),
-      harmful: (plainRead?.harmful ?? false) || extra.some((one) => one.read.harmful),
+      harmful: (plainRead?.harmful ?? false) || extra.some((one) => one.read.harmful) || hostParts.harmful === true,
       bonus: { ...(plainRead?.bonus ?? {}), alsoParts: parts },
     };
   /** The bonus lines read: the plain one, if any, the conditional ones, and the further plain ones. */
@@ -21277,7 +21284,8 @@ export function attachmentScriptFor(
       planeswalker" (Imprisoned in the Moon), and "Enchant creature or Food" (Sugar Coat).
     */
     const printedThing = enchant[1]!.trim();
-    const WIDER_HOSTS = /^(?:(?:basic )?land you control|artifact you control|(?:Plains|Island|Swamp|Mountain|Forest|Desert)|planeswalker|Equipment|(?:artifact|creature|enchantment|land|planeswalker|Vehicle)(?: or (?:artifact|creature|enchantment|land|planeswalker|Vehicle|Food))+|(?:artifact|creature|land|planeswalker)(?:, (?:artifact|creature|land|planeswalker))+,? or (?:land|planeswalker|Clue))$/;
+    // And (D2187) "artifact or creature you control" (Twisted Embrace).
+    const WIDER_HOSTS = /^(?:(?:basic )?land you control|artifact you control|artifact or creature you control|(?:Plains|Island|Swamp|Mountain|Forest|Desert)|planeswalker|Equipment|(?:artifact|creature|enchantment|land|planeswalker|Vehicle)(?: or (?:artifact|creature|enchantment|land|planeswalker|Vehicle|Food))+|(?:artifact|creature|land|planeswalker)(?:, (?:artifact|creature|land|planeswalker))+,? or (?:land|planeswalker|Clue))$/;
     const widened = WIDER_HOSTS.test(printedThing) ? targetSpecFrom(`target ${printedThing}`, kindly, true) : null;
     const host = targetSpecFrom(`target ${thing}`, kindly, false)
       ?? (parsedHost?.kind === 'creature' ? parsedHost : null)

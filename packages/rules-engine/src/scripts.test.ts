@@ -68696,6 +68696,61 @@ describe('"Mounts and Vehicles you control get +1/+1" (D2185)', () => {
   });
 });
 
+describe('"As long as enchanted permanent is a creature, it gets -1/-1 and can\'t block" (D2186)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: text, ...extra });
+  const TORMENT = row('Test Torment', 'Enchantment — Aura', "Enchant artifact or creature\nAs long as enchanted permanent is a creature, it gets -1/-1 and can't block.");
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2', colors: ['G'] });
+  const ROCK = row('Test Rock', 'Artifact', '{T}: Add {C}.', { colors: [] });
+  const ROWS = [TORMENT, BEAR, ROCK];
+  const deck = customDeck({ id: 'd2186', name: 'Torment', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 51 }], data: ROWS as never[] });
+  const enchant = (at: string) => {
+    const s0 = advanceTo(arena({ decks: { 0: 'd2186', 1: 'd2186' }, deckSpecs: { d2186: deck.deck }, hands: { 0: ['Test Torment'] },
+      battlefield: { 1: ['Test Bear', 'Test Rock'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const id = find(s0, 1, 'battlefield', at);
+    const s = drain(passBoth(apply(s0, { type: 'auto:cast', by: 0, card: find(s0, 0, 'hand', 'Test Torment'), targets: [{ kind: 'card', id }] } as Action)), 10);
+    return { s, id };
+  };
+
+  it('reads whole, and is aimed across the table', () => {
+    const read = compileCard(TORMENT as never);
+    expect(read).toMatchObject({ ok: true, unread: [] });
+    expect(read.ok ? (read.script as { aura?: { target?: { friendly?: boolean } } } | undefined)?.aura?.target?.friendly : 'unread').toBeUndefined();
+  });
+
+  it('on a creature: -1/-1 and it cannot block; on a noncreature artifact: nothing', () => {
+    const bear = enchant('Test Bear');
+    const ch = characteristicsOf(bear.s, bear.s.instances[bear.id]!);
+    expect([ch.power, ch.toughness, ch.cantBlock]).toEqual([1, 1, true]);
+    const rock = enchant('Test Rock');
+    const rch = characteristicsOf(rock.s, rock.s.instances[rock.id]!);
+    expect([rch.isCreature, rch.cantBlock === true]).toEqual([false, false]);
+  });
+});
+
+describe('"Enchant artifact or creature you control" (D2187)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', oracle_text: text, ...extra });
+  const EMBRACE = row('Test Embrace', 'Enchantment — Aura', 'Enchant artifact or creature you control\nEnchanted permanent has hexproof.');
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2', colors: ['G'] });
+  const ROCK = row('Test Rock', 'Artifact', '{T}: Add {C}.', { colors: [] });
+  const ROWS = [EMBRACE, BEAR, ROCK];
+  const deck = customDeck({ id: 'd2187', name: 'Embrace', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 51 }], data: ROWS as never[] });
+  const s0 = () => advanceTo(arena({ decks: { 0: 'd2187', 1: 'd2187' }, deckSpecs: { d2187: deck.deck }, hands: { 0: ['Test Embrace'] },
+    battlefield: { 0: ['Test Bear', 'Test Rock'], 1: ['Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const aim = (s: GameState, seat: SeatIndex, at: string) => ({ type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Embrace'), targets: [{ kind: 'card', id: find(s, seat, 'battlefield', at) }] } as Action);
+
+  it('reads whole', () => {
+    expect(compileCard(EMBRACE as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('my creature and my artifact may be enchanted; an opponent\'s creature may not', () => {
+    const s = s0();
+    expect([refusal(s, aim(s, 0, 'Test Bear')), refusal(s, aim(s, 0, 'Test Rock')), refusal(s, aim(s, 1, 'Test Bear')) === null]).toEqual([null, null, false]);
+    const on = drain(passBoth(apply(s, aim(s, 0, 'Test Rock'))), 10);
+    const rock = find(s, 0, 'battlefield', 'Test Rock');
+    expect(characteristicsOf(on, on.instances[rock]!).keywords.has('hexproof')).toBe(true);
+  });
+});
+
 describe('three counts off the turn\'s tallies: life gained, cards discarded, spells opponents cast (D1720)', () => {
   const R = (name: string, text: string) => ({ name, type_line: 'Sorcery', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' });
   const HOLLOW = R('Test Hollow', "You gain 1 life for each card you've cycled or discarded this turn.");
