@@ -10311,9 +10311,8 @@ describe('the "or another" prologue, read off the printed subject', () => {
     // The entry with a colour reads since D1755 (the entry event has `colour`); a death's has none.
     ['Whenever Watching Thing or another black creature you control dies',
       'a colour, which no death event asks about'],
-    ['Whenever Watching Thing or another legendary creature you control enters',
-      'a supertype'],
-    ['Whenever Watching Thing or another snow permanent you control enters', 'the same, for snow'],
+    // "Legendary" reads since D2188 (both events carry it); snow does not, and stays refused.
+    ['Whenever Watching Thing or another snow permanent you control enters', 'a supertype no event asks about'],
     ['Whenever Watching Thing or another historic permanent you control enters',
       'a defined class (CR 701.x) that is three things at once'],
     ['Whenever Watching Thing or another non-Human creature you control enters',

@@ -18699,22 +18699,33 @@ function selfEffect(
     … control" the card comes in under the player who puts it there (CR 110.2), the trigger's
     controller, which is what "your control" reads.
   */
+  /*
+    And with counters (D2190): "… under its owner's control with a +1/+1 counter on it" (Undying
+    Malice's and Feign Death's granted line, Unholy Indenture), "with a flying counter on it"
+    (Luminous Broodmoth), "with two +1/+1 counters", "with two stun counters". Put on as it arrives,
+    as D1276's own return does; not with the later return, whose engine ability adds none.
+  */
   const backFromTheGrave = new RegExp(
-    `^return (?:(${self})|it|that card) to the battlefield( tapped)? under (its owner's|your) control( at the beginning of the next end step)?( as an enchantment)?$`, 'i',
+    `^return (?:(${self})|it|that card) to the battlefield( tapped)? under (its owner's|your) control`
+    + `(?: with (an?|one|two|three) (${PT_COUNTER}|stun|shield|finality|${KEYWORD_COUNTER_WORDS}) counters? on it)?`
+    + `( at the beginning of the next end step)?( as an enchantment)?$`, 'i',
   ).exec(text.replace(/^(?:put (it|that card) onto|return (it|that card) to) the battlefield( tapped)?$/i, (_m, a, b, t) => `return ${a ?? b} to the battlefield${t ?? ''} under your control`));
   if (backFromTheGrave !== null && where === 'graveyard'
-    && !(backFromTheGrave[2] !== undefined && backFromTheGrave[4] !== undefined)) {
+    && !(backFromTheGrave[2] !== undefined && backFromTheGrave[6] !== undefined)
+    && !(backFromTheGrave[5] !== undefined && (backFromTheGrave[6] !== undefined || backFromTheGrave[7] !== undefined))) {
     const named = backFromTheGrave[1];
     const tapped = backFromTheGrave[2] !== undefined;
     const toOwner = backFromTheGrave[3]!.toLowerCase().startsWith('its');
-    const later = backFromTheGrave[4] !== undefined;
+    const counterCount = backFromTheGrave[4] === undefined ? 0 : (({ a: 1, an: 1, one: 1, two: 2, three: 3 } as Record<string, number>)[backFromTheGrave[4].toLowerCase()] ?? 1);
+    const counterKind = backFromTheGrave[5]?.toLowerCase();
+    const later = backFromTheGrave[6] !== undefined;
     /*
       "It's an enchantment" (D837, the Enduring cycle): it comes back as itself, not a creature, for
       as long as it stays. A flag on the object (`CardInstance.returnedNoncreature`), not an effect:
       an effect whose source is the card ends as the card leaves, and the snapshot of its next
       death would then say "creature" and return it again.
     */
-    const enchantmentOnly = backFromTheGrave[5] !== undefined;
+    const enchantmentOnly = backFromTheGrave[7] !== undefined;
     if (enchantmentOnly && later) return null;
     return {
       effect: (c) => {
@@ -18738,7 +18749,8 @@ function selfEffect(
           nothing that watches "a creature enters" fires for it, as with the printed card.
         */
         const marked = enchantmentOnly ? withInstance(c.state, id, { returnedNoncreature: true }) : c.state;
-        return putOntoBattlefield(marked, id, toOwner ? inst.owner : c.controller, tapped ? { tapped: true } : {});
+        const back = putOntoBattlefield(marked, id, toOwner ? inst.owner : c.controller, tapped ? { tapped: true } : {});
+        return counterKind === undefined || back.instances[id]?.zone !== 'battlefield' ? back : addCounters(back, id, counterKind, counterCount);
       },
     };
   }
@@ -22635,9 +22647,19 @@ const BOARD_WHO = { a: 'any', an: 'any', another: 'another' } as const;
  * line (D478). The four shapes are what the corpus prints: a bound on power or on toughness, a
  * named counter, and a keyword.
  */
-function boardFilter(printed: string): Partial<BoardEvent> | null {
+function boardFilter(printed: string, dies = false): Partial<BoardEvent> | null {
   const text = printed.trim();
   if (text === '') return {};
+  /*
+    "Without <keyword>" (D2190), on a death only: Luminous Broodmoth's "Whenever a creature you control
+    without flying dies". The death event has the field and the matcher asks it (D1777); an entry
+    has neither, so there the words stay refused rather than read as no filter at all.
+  */
+  const lacking = dies ? /^without ([a-z][a-z ]*)$/i.exec(text) : null;
+  if (lacking !== null) {
+    const word = lacking[1]!.trim().toLowerCase();
+    return isKeyword(word) ? { withoutKeyword: word as Keyword } as Partial<BoardEvent> : null;
+  }
   const size = /^with (power|toughness) (\d+) or (greater|less)$/i.exec(text);
   if (size !== null) {
     const value = Number(size[2]);
@@ -22994,7 +23016,7 @@ function richDeathTrigger(matched: RegExpExecArray): readonly BoardEvent[] | nul
   if (colourWords.length + words.filter((w) => /^non(?:white|blue|black|red|green)$|^multicolored$|^colorless$/.test(w)).length > 1) return null;
   // Nothing but "a creature" or "another creature": the plainer rows' (D565), with their shapes.
   if (words.length === 0 && g.token === undefined && g.of === undefined && g.filter === undefined) return null;
-  const filter = boardFilter(g.filter ?? '');
+  const filter = boardFilter(g.filter ?? '', true);
   if (filter === null) return null;
   const whose = (g.of ?? '').trim().toLowerCase();
   const of = whose === 'you control' ? 'you' as const : whose === 'an opponent controls' ? 'opponent' as const : 'any' as const;
@@ -23068,7 +23090,7 @@ function boardTrigger(matched: RegExpExecArray): readonly BoardEvent[] | null {
   const groups = matched.groups ?? {};
   const who = BOARD_WHO[(groups.who ?? '').toLowerCase() as keyof typeof BOARD_WHO];
   const dies = /dies$/i.test(groups.event ?? '');
-  const stated = boardFilter(groups.filter ?? '');
+  const stated = boardFilter(groups.filter ?? '', dies);
   // "A 1/1 creature" (D1850): exactly that power and toughness, as the event carries them.
   const size = groups.size === undefined ? null : /^(\d+)\/(\d+)/.exec(groups.size);
   if (size !== null && stated !== null && Object.keys(stated).some((key) => /^(?:power|toughness)/.test(key))) return null;
@@ -23191,7 +23213,8 @@ function boardTrigger(matched: RegExpExecArray): readonly BoardEvent[] | null {
  * A subject word the event's fields cannot express, which is most of the tail and all of it is a
  * filter rather than a type: `nontoken` (a field `dies` has and `etb` does not), a colour ("another
  * **black** creature"), `legendary`, `snow`, `historic`, `non-Human`, and "creature **or**
- * planeswalker". Each would compile into a trigger looser than the card, which is the wrong
+ * planeswalker". (Since lifted: the colour, D1755; `legendary`, `colorless` and `multicolored`,
+ * D2188.) Each would compile into a trigger looser than the card, which is the wrong
  * direction (D362).
  */
 function orAnotherTrigger(matched: RegExpExecArray): readonly BoardEvent[] | null {
@@ -23213,10 +23236,24 @@ function orAnotherTrigger(matched: RegExpExecArray): readonly BoardEvent[] | nul
     whose event has no colour.
   */
   const shade = dies ? null : /^(white|blue|black|red|green) (.+)$/i.exec(unshaded);
-  const printed = shade === null ? unshaded : shade[2]!;
+  const shaded = shade === null ? unshaded : shade[2]!;
   const colour = shade === null ? {} : { colour: COLOUR_WORDS[shade[1]!.toLowerCase()]! };
+  /*
+    A supertype or a colour count on the `another` half, either event (D2188): "Whenever Frodo
+    Baggins or another **legendary** creature you control enters" (Loran, Spot's "nontoken legendary
+    permanent", Jedit Ojanen's with nobody's side named), "~ or another **colorless** creature you
+    control dies" (Azlask). Both events carry the three facts (D1112, D1113), so this was a refusal
+    of the reader's alone. The card's own arm stays unconditional, as the sentence names it outright.
+  */
+  const quality = /^(legendary|colorless|multicolored) (.+)$/i.exec(shaded);
+  const printed = quality === null ? shaded : quality[2]!;
+  const qualityWord = quality?.[1]!.toLowerCase();
+  const qualities = qualityWord === 'legendary' ? { legendary: true as const }
+    : qualityWord === 'colorless' ? { colorless: true as const }
+      : qualityWord === 'multicolored' ? { multicoloured: true as const }
+        : {};
   // Without "you control" (D1403), a plain creature is Blood Artist's row below, which reads it whole.
-  if (groups.you === undefined && /^creature$/i.test(printed) && !('nontoken' in nonToken) && (groups.filter ?? '') === '') return null;
+  if (groups.you === undefined && quality === null && /^creature$/i.test(printed) && !('nontoken' in nonToken) && (groups.filter ?? '') === '') return null;
   // "With flying", "with a +1/+1 counter on it" (D1125), on the `another` half: the card printing the
   // line has the quality it names (Archon of Redemption flies).
   const filter = boardFilter(groups.filter ?? '');
@@ -23242,6 +23279,7 @@ function orAnotherTrigger(matched: RegExpExecArray): readonly BoardEvent[] | nul
     ...nonToken,
     ...(parts === null ? {} : { ofSubtypes: [parts[1]!] }),
     ...colour,
+    ...qualities,
     ...filter,
   } as BoardEvent;
   return [self, another];
@@ -28394,7 +28432,16 @@ function referentEffect(
     "contains no target of its own" test for free — a clause already naming a target ends up with two
     specs after the swap, which the guard below refuses.
   */
-  const found = [...text.matchAll(new RegExp(`\\b${pronoun}\\b`, 'gi'))];
+  const every = [...text.matchAll(new RegExp(`\\b${pronoun}\\b`, 'gi'))];
+  /*
+    One exception (D2190): a trailing "… with a +1/+1 counter on it" is the same object as the "it"
+    before it — "return it to the battlefield under its owner's control with a +1/+1 counter on it"
+    (Planar Incision) — so it is left in place and the first is swapped.
+  */
+  const found = every.length === 2 && /^it$/i.test(pronoun)
+    && new RegExp(`counters? on ${pronoun}$`, 'i').test(text.replace(/\.$/, ''))
+    && every[1]!.index + every[1]![0].length === text.replace(/\.$/, '').length
+    ? [every[0]!] : every;
   if (found.length !== 1) return null;
   const at = found[0]!.index;
   const read = reader(
@@ -35213,8 +35260,16 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     printed "At the beginning of the next end step, return …" in this order.
   */
   const plusOne = / with a \+1\/\+1 counter on it at the beginning of the next end step$/i.test(text);
+  /*
+    And now, with counters (D2190): "Exile target artifact or creature, then return it to the
+    battlefield under its owner's control with a +1/+1 counter on it" (Planar Incision, Spaceshift,
+    Daydream, Lilysplash Mentor), "with a flying counter on it" (Salvation Swan). Put on as it
+    arrives, as the death return's are.
+  */
+  const nowCounterAt = new RegExp(` with (an?|one|two|three) (${PT_COUNTER}|stun|shield|finality|${KEYWORD_COUNTER_WORDS}) counters? on it$`, 'i');
+  const nowCounter = nowCounterAt.exec(text);
   const restored = /^return target (creature|permanent) to the battlefield( tapped)? under (its owner's|your) control( at the beginning of the next end step)?$/i
-    .exec(text.replace(/ with a \+1\/\+1 counter on it( at the beginning of the next end step)$/i, '$1'));
+    .exec(text.replace(/ with a \+1\/\+1 counter on it( at the beginning of the next end step)$/i, '$1').replace(nowCounterAt, ''));
   const laterTapped = restored !== null && restored[2] !== undefined && restored[4] !== undefined;
   if (restored !== null && !(laterTapped && !/^its/i.test(restored[3]!)) && !(laterTapped && plusOne)
     && !(plusOne && !/^its/i.test(restored[3]!))) {
@@ -35261,7 +35316,10 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
           const inst = c.state.instances[id];
           if (inst === undefined) return c.state;
           const back = putOntoBattlefield(c.state, id, toOwner ? inst.owner : c.controller);
-          return backTapped && back.instances[id]?.zone === 'battlefield' ? tap(back, id) : back;
+          const placed = backTapped && back.instances[id]?.zone === 'battlefield' ? tap(back, id) : back;
+          if (nowCounter === null || placed.instances[id]?.zone !== 'battlefield') return placed;
+          const many = ({ a: 1, an: 1, one: 1, two: 2, three: 3 } as Record<string, number>)[nowCounter[1]!.toLowerCase()] ?? 1;
+          return addCounters(placed, id, nowCounter[2]!.toLowerCase(), many);
         },
       };
     }
@@ -39825,7 +39883,26 @@ function readEffectCore(
   }
   const leading = /^until end of turn, (.+)$/i.exec(clause.trim());
   if (leading !== null && !/ until end of turn$/i.test(leading[1]!)) {
-    return readEffect(`${leading[1]!.replace(/\.$/, '')} until end of turn`, name, where);
+    const body = leading[1]!.replace(/\.$/, '');
+    const moved = readEffect(`${body} until end of turn`, name, where);
+    if (moved !== null) return moved;
+    /*
+      The prefix spans both halves of an "and" (D2189): "Until end of turn, creatures you control get
+      +1/+1 and creatures your opponents control get -1/-1" (Zealous Persecution), "Until end of turn,
+      double target creature's power and it gains first strike" (Legion Leadership). Moved to the end
+      it would cover the second half only, which does not read; written after each half, it is the
+      sentence the card means. Not after a comma list's last "and" (the list is one subject's), and
+      not before "other …" (Sigil Blessing's "other creatures you control" means other than the
+      target, which the team reading would not exclude).
+    */
+    for (const at of [...body.matchAll(/ and /gi)].map((m) => m.index!)) {
+      const left = body.slice(0, at);
+      const right = body.slice(at + ' and '.length);
+      if (/,$/.test(left) || /^other\b/i.test(right)) continue;
+      const both = readEffect(`${left} until end of turn and ${right} until end of turn`, name, where);
+      if (both !== null) return both;
+    }
+    return null;
   }
   /*
     "Each other player" is "each opponent" at a table with no teams (D654), which every table here

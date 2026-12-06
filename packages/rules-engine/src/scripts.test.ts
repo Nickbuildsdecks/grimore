@@ -68751,6 +68751,153 @@ describe('"Enchant artifact or creature you control" (D2187)', () => {
   });
 });
 
+describe('"~ or another legendary creature (you control) enters", "~ or another colorless creature you control dies" (D2188)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const FRODO = C('Test Frodo', 'Legendary Creature — Halfling', 'Whenever Test Frodo or another legendary creature you control enters, you gain 1 life.', { power: '1', toughness: '1' });
+  const JEDIT = C('Test Jedit, Mercenary', 'Legendary Creature — Human', 'Whenever Test Jedit, Mercenary or another legendary creature enters, you gain 1 life.', { power: '1', toughness: '1' });
+  const AZLASK = C('Test Azlask', 'Legendary Creature — Eldrazi', 'Whenever Test Azlask or another colorless creature you control dies, you gain 1 life.', { power: '1', toughness: '1', colors: [] });
+  const HERO = C('Test Hero', 'Legendary Creature — Human', '', { power: '1', toughness: '1' });
+  const ELK = C('Test Elk', 'Creature — Elk', 'Sacrifice Test Elk: You gain 2 life.', { power: '1', toughness: '1' });
+  const GOLEM = C('Test Golem', 'Artifact Creature — Golem', 'Sacrifice Test Golem: You gain 2 life.', { power: '1', toughness: '1', colors: [] });
+  const ROWS = [FRODO, JEDIT, AZLASK, HERO, ELK, GOLEM];
+  const deck = customDeck({ id: 'd2188', name: 'Legends', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 42 }], data: ROWS as never[] });
+  const settle = (s: GameState) => { for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20); return s; };
+  // Life gained by seat 0 after `caster` casts `who` with `watcher` on seat 0's battlefield.
+  const castBeside = (watcher: string, who: string, caster: 0 | 1 = 0) => {
+    let s = advanceTo(arena({ decks: { 0: 'd2188', 1: 'd2188' }, deckSpecs: { d2188: deck.deck }, hands: { [caster]: [who] }, battlefield: { 0: [watcher] }, turn: 3, firstSeat: caster }), 'precombat-main');
+    const life = s.seats[0]!.life;
+    s = settle(apply(s, { type: 'auto:cast', by: caster, card: find(s, caster, 'hand', who) } as Action));
+    return s.seats[0]!.life - life;
+  };
+
+  it('reads all three whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [FRODO, JEDIT, AZLASK]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a legendary creature entering triggers it; a nonlegendary one does not', () => {
+    expect([castBeside('Test Frodo', 'Test Hero'), castBeside('Test Frodo', 'Test Elk')]).toEqual([1, 0]);
+  });
+
+  it('the card itself entering triggers it', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd2188', 1: 'd2188' }, deckSpecs: { d2188: deck.deck }, hands: { 0: ['Test Frodo'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const life = s.seats[0]!.life;
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Frodo') } as Action));
+    expect(s.seats[0]!.life - life).toBe(1);
+  });
+
+  it('"you control": an opponent\'s legend does not trigger Frodo, and does trigger Jedit, who names nobody\'s side', () => {
+    expect([castBeside('Test Frodo', 'Test Hero', 1), castBeside('Test Jedit, Mercenary', 'Test Hero', 1)]).toEqual([0, 1]);
+  });
+
+  it('a colorless creature dying triggers Azlask; a green one does not', () => {
+    const sacrifice = (who: string) => {
+      let s = advanceTo(arena({ decks: { 0: 'd2188', 1: 'd2188' }, deckSpecs: { d2188: deck.deck }, battlefield: { 0: ['Test Azlask', who] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+      const life = s.seats[0]!.life;
+      s = settle(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', who), abilityIndex: 0 } as Action));
+      return s.seats[0]!.life - life;
+    };
+    expect([sacrifice('Test Golem'), sacrifice('Test Elk')]).toEqual([3, 2]);
+  });
+});
+
+describe('"Until end of turn, A and B": the duration over both halves (D2189)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', ...extra });
+  const ZEAL = C('Test Persecution', 'Instant', 'Until end of turn, creatures you control get +1/+1 and creatures your opponents control get -1/-1.');
+  const LEAD = C('Test Leadership', 'Instant', "Until end of turn, double target creature's power and it gains first strike.");
+  const SIGIL = C('Test Blessing', 'Instant', 'Until end of turn, target creature you control gets +3/+3 and other creatures you control get +1/+1.');
+  const BEAR = C('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ELF = C('Test Elf', 'Creature — Elf', '', { power: '1', toughness: '1' });
+  const ROWS = [ZEAL, LEAD, SIGIL, BEAR, ELF];
+  const deck = customDeck({ id: 'd2189', name: 'Persecution', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 45 }], data: ROWS as never[] });
+  const settle = (s: GameState) => { for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20); return s; };
+  const table = (spell: string) => advanceTo(arena({ decks: { 0: 'd2189', 1: 'd2189' }, deckSpecs: { d2189: deck.deck }, hands: { 0: [spell] }, battlefield: { 0: ['Test Bear'], 1: ['Test Bear', 'Test Elf'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const size = (s: GameState, id: string) => { const ch = characteristicsOf(s, s.instances[id]!); return [ch.power, ch.toughness]; };
+
+  it('reads the first two whole; Sigil Blessing\'s "other" half is still refused', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [ZEAL, LEAD]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const sigil = compileCard(SIGIL as never);
+    expect(sigil.ok && sigil.unread).toHaveLength(1);
+  });
+
+  it('Persecution: mine +1/+1, theirs -1/-1 (the 1/1 dies), and it wears off', () => {
+    let s = table('Test Persecution');
+    const mine = find(s, 0, 'battlefield', 'Test Bear');
+    const theirs = find(s, 1, 'battlefield', 'Test Bear');
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Persecution') } as Action));
+    expect([size(s, mine), size(s, theirs), namesIn(s, 1, 'battlefield').includes('Test Elf')]).toEqual([[3, 3], [1, 1], false]);
+    s = nextTurn(s);
+    expect([size(s, mine), size(s, theirs)]).toEqual([[2, 2], [2, 2]]);
+  });
+
+  it('Leadership: power doubled and first strike, both until end of turn', () => {
+    let s = table('Test Leadership');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Leadership'), targets: [{ kind: 'card', id: bear }] } as Action));
+    expect([size(s, bear)[0], characteristicsOf(s, s.instances[bear]!).keywords.has('first strike')]).toEqual([4, true]);
+    s = nextTurn(s);
+    expect([size(s, bear)[0], characteristicsOf(s, s.instances[bear]!).keywords.has('first strike')]).toEqual([2, false]);
+  });
+});
+
+describe('a return "with a +1/+1 / flying / stun counter on it", and "a creature without flying dies" (D2190)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const MALICE = C('Test Malice', 'Instant', 'Until end of turn, target creature gains "When this creature dies, return it to the battlefield tapped under its owner\'s control with a +1/+1 counter on it."');
+  const MOTH = C('Test Moth', 'Creature — Insect', 'Flying\nWhenever a creature you control without flying dies, return it to the battlefield under its owner\'s control with a flying counter on it.', { power: '2', toughness: '1' });
+  const INCISION = C('Test Incision', 'Instant', 'Exile target artifact or creature, then return it to the battlefield under its owner\'s control with a +1/+1 counter on it.');
+  const SLASHER = C('Test Slasher', 'Creature — Zombie', 'When Test Slasher dies, return it to the battlefield tapped under its owner\'s control with two stun counters on it.\nSacrifice Test Slasher: You gain 2 life.', { power: '2', toughness: '2' });
+  const ELK = C('Test Elk', 'Creature — Elk', 'Sacrifice Test Elk: You gain 2 life.', { power: '1', toughness: '1' });
+  const BAT = C('Test Bat', 'Creature — Bat', 'Flying\nSacrifice Test Bat: You gain 2 life.', { power: '1', toughness: '1' });
+  const ROWS = [MALICE, MOTH, INCISION, SLASHER, ELK, BAT];
+  const deck = customDeck({ id: 'd2190', name: 'Returns', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 39 }], data: ROWS as never[] });
+  const settle = (s: GameState) => {
+    for (let i = 0; i < 6 && (s.stackOrder.length > 0 || s.pendingDecision !== null); i++) {
+      if (s.pendingDecision !== null) s = drain(apply(s, { type: 'auto:decide', by: s.pendingDecision.seat, cards: [] } as unknown as Action), 20);
+      else s = drain(passBoth(s), 20);
+    }
+    return s;
+  };
+  const table = (mine: string[], hand: string[] = []) => advanceTo(arena({ decks: { 0: 'd2190', 1: 'd2190' }, deckSpecs: { d2190: deck.deck }, hands: { 0: hand }, battlefield: { 0: mine }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const sacrifice = (s: GameState, who: string) => settle(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', who), abilityIndex: 0 } as Action));
+
+  it('reads all four whole; "without flying" on an entry is still refused', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [MALICE, MOTH, INCISION, SLASHER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const entering = compileCard({ ...MOTH, oracle_text: 'Whenever a creature you control without flying enters, you gain 1 life.' } as never);
+    expect(entering.ok && entering.unread).toHaveLength(1);
+  });
+
+  it('Malice: the creature dies and comes back tapped with a +1/+1 counter', () => {
+    let s = table(['Test Elk'], ['Test Malice']);
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Malice'), targets: [{ kind: 'card', id: find(s, 0, 'battlefield', 'Test Elk') }] } as Action));
+    s = sacrifice(s, 'Test Elk');
+    const elk = find(s, 0, 'battlefield', 'Test Elk');
+    expect([s.instances[elk]!.tapped, s.instances[elk]!.counters['+1/+1'], characteristicsOf(s, s.instances[elk]!).power]).toEqual([true, 1, 2]);
+  });
+
+  it('Moth: a creature without flying comes back with a flying counter and flies; a flier stays dead', () => {
+    let s = sacrifice(table(['Test Moth', 'Test Elk']), 'Test Elk');
+    const elk = find(s, 0, 'battlefield', 'Test Elk');
+    expect([s.instances[elk]!.counters.flying, characteristicsOf(s, s.instances[elk]!).keywords.has('flying')]).toEqual([1, true]);
+    s = sacrifice(table(['Test Moth', 'Test Bat']), 'Test Bat');
+    expect(namesIn(s, 0, 'battlefield').includes('Test Bat')).toBe(false);
+  });
+
+  it('Incision: exiled and straight back with a +1/+1 counter', () => {
+    let s = table(['Test Elk'], ['Test Incision']);
+    s = settle(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Incision'), targets: [{ kind: 'card', id: find(s, 0, 'battlefield', 'Test Elk') }] } as Action));
+    const elk = find(s, 0, 'battlefield', 'Test Elk');
+    expect([s.instances[elk]!.counters['+1/+1'], characteristicsOf(s, s.instances[elk]!).power]).toEqual([1, 2]);
+  });
+
+  it('Slasher: back tapped with two stun counters', () => {
+    const s = sacrifice(table(['Test Slasher']), 'Test Slasher');
+    const slasher = find(s, 0, 'battlefield', 'Test Slasher');
+    expect([s.instances[slasher]!.tapped, s.instances[slasher]!.counters.stun]).toEqual([true, 2]);
+  });
+});
+
 describe('three counts off the turn\'s tallies: life gained, cards discarded, spells opponents cast (D1720)', () => {
   const R = (name: string, text: string) => ({ name, type_line: 'Sorcery', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' });
   const HOLLOW = R('Test Hollow', "You gain 1 life for each card you've cycled or discarded this turn.");
