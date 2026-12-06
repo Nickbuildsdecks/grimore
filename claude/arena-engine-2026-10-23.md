@@ -74557,3 +74557,93 @@ Compared before and after on the 18 cards that print "'s power (or toughness) is
 Bloodshot Trainee, Greenhilt Trainee and Kitsa gained, none lost.
 
 Coverage: 21,283 of 31,906 cards (+3 over D2168's 21,280), 46,051 of 59,887 lines (+3).
+
+## D2170 — a cast out of a graveyard, as printed: "… this turn, exile it instead", paid casts, and a power cap
+
+D1719 read "you may cast target instant or sorcery card from your graveyard without paying its mana
+cost. If that spell would be put into your graveyard, exile it instead." Every printed card says
+"would be put into your graveyard **this turn**", and D1719's tests had copied the line without those
+two words. So Torrential Gearhulk, Goblin Dark-Dwellers, Daring Waverider and Wrexial never read. The
+rider now takes "this turn" too. The cast is made during the resolution (CR 608.2g), so the spell
+leaves the stack in the turn it was cast and the words change nothing. D1719's test lines are
+corrected to the printed text.
+
+Two more shapes in the same reader:
+- **Paid** ("you may cast target instant card from your graveyard", Toshiro Umezawa and Chandra's
+  -2s): the offer carries the card's own mana cost (`pendingOfferedCast.cost`), which is the madness
+  question. A cost nobody can pay is taken back by `settleOffer` and the card stays in the graveyard.
+  A card with no mana cost is not offered (CR 202.1b).
+- **"With mana value less than or equal to ~'s power"** (Dreadhorde Arcanist): a cap taken from the
+  source's power each time the target is checked, as it is on the battlefield or as it last was there
+  (`vanished`), the way a target "with power less than or equal to ~'s power" is read.
+
+**Tests.** D1719's five, now on the printed lines, and 4 new ones:
+- A paid cast reads whole, and so do the printed Gearhulk and Dark-Dwellers lines.
+- An instant offered for its own cost ({1}{R}), paid with two lands, dealt its damage and exiled after.
+- With no lands the offer is taken back and the card stays in the graveyard.
+- A 1-power Arcanist attacking is offered the mana value 1 card and not the 3. With only the 3 in the
+  graveyard there is no offer.
+
+**Faults injected by hand,** caught and restored: always free (2 tests), "this turn" not accepted (6
+tests), the cost dropped from the offer (2 tests), the power cap ignored (1 test), the cap two above
+the power (1 test).
+
+Compared before and after on the 222 cards that cast from a graveyard or print "exile it instead":
+Daring Waverider, Dreadhorde Arcanist, Goblin Dark-Dwellers, Torrential Gearhulk, Toshiro Umezawa and
+Wrexial gained; none lost. Chandra, Acolyte of Flame's -2 reads now too; her 0 still does not.
+
+## D2171 — "If this ability has been activated four or more times this turn, sacrifice ~ at the beginning of the next end step"
+
+Dragon Whelp, Nalathni Dragon, Farrelite Priest, Initiates of the Ebon Hand. The count is kept as
+D1441's resolution count is, on the source under a key made of the clause
+(`abilityUsedTurn`/`abilityUseCount`), and bumped each time the clause runs; from the named number
+on, the rest is done ("sacrifice ~ at the beginning of the next end step", already read). A new object
+after a blink starts again (CR 400.7). The rest may not target or ask.
+
+**One known difference.** The clause runs once per resolution. A mana ability does not use the stack
+(CR 605.3), so for the Priest and the Initiates every activation is a resolution. For Dragon Whelp's
+pump, an activation countered on the stack (Stifle) is not counted, where the printed rule counts it.
+
+**Tests.** 3 engine tests:
+- Both read whole.
+- Three pumps give +3/+0 and the Whelp stays through the end step. A fourth gives +4/+0, it is still
+  there after the fourth resolves, and it is sacrificed at the end step.
+- Three {W} from the Priest and it stays; four and it is sacrificed.
+
+**Faults injected by hand,** caught and restored: from the third (2 tests), every time (2 tests), the
+count not kept (2 tests).
+
+Compared before and after on the 70 cards that print "this ability has" or cast from a graveyard:
+Dragon Whelp, Farrelite Priest and Initiates of the Ebon Hand gained, none lost. Nalathni Dragon still
+waits on banding.
+
+## D2172 — what the target was: "If its mana value was 3 or less, …", "If that land was nonbasic, …"
+
+`wasTargetGroup`. A is one target and no question: "Destroy target creature or planeswalker", "Return
+target creature to its owner's hand", "Destroy target land". B follows "If its mana value was N or
+less," or "If that land was nonbasic,". The target is read just before A is done, because by the time
+B is asked A has moved it: its mana value, whether it is a basic land, and who controls it. "~ deals 2
+damage to the land's controller" is that controller as it was then. A target that is not destroyed
+(indestructible) answers the same, as the text says "was".
+
+B with a question (Fading Hope's and Perilous Voyage's scry) is done the Settle the Wreckage way: A
+runs before the questions (`beforeDecisions`) and leaves the answer under the source
+(`countedThisWay`), and B's question is asked only if it held (`askOnlyIf`), so the scry is asked
+after the return and not at all for a big creature. The mark is cleared as the effect finishes.
+
+**Tests.** 4 engine tests:
+- Three spells read whole, and Helldozer's untap.
+- Mana value 3: destroyed and 3 life; mana value 4: destroyed and none.
+- A nonbasic land: destroyed and 2 damage to its controller, none to the caster; a basic Swamp:
+  destroyed and none.
+- The scry is asked after the small creature is in its owner's hand; for the big one there is no
+  question and no mark left behind.
+
+**Faults injected by hand,** caught and restored: the condition always true (3 tests), the scry
+always asked (1 test), the target read after A (1 test), the mark not cleared (1 test).
+
+Compared before and after on the 9 cards that print the shape, all 9 unread before: Choking Sands,
+Extinguish the Light, Fading Hope, Helldozer, Molten Rain, Perilous Voyage, Raze to the Ground,
+Seedship Impact and Tainted Treats gained, none lost.
+
+Coverage: 21,301 of 31,906 cards (+18 over D2169's 21,283), 46,071 of 59,887 lines (+20).
