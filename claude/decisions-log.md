@@ -92908,3 +92908,104 @@ Liminal Hold, Makeshift Binding, Powerstone Minefield, Prayer of Binding, Raking
 and Static Prison. None lost.
 
 Coverage: 21,414 of 31,906 cards (+11 over D2197's 21,403), 46,252 of 59,887 lines (+12).
+
+## D2201 — "Target … that player controls" after an event that names a player
+
+Examples: Alela's "Whenever one or more Faeries you control deal combat damage to a player, goad
+target creature that player controls", Soltari Visionary's "deals damage to a player, destroy target
+enchantment that player controls", and Black Bolt's and Scalelord Reckoner's "becomes the target of a
+spell or ability an opponent controls, destroy target nonland permanent that player controls".
+
+D1388 read the phrase for an attacker's own hit only, as "defending player". D1710 read it for a step
+of each player's, as "the active player". Other events had no reading. Now:
+- `TargetSpec.ofEventPlayer` is `hit` or `actor`. `hit` is the player a damage event hit or an
+  attack was aimed at (`StackObject.attacked`). `actor` is the player who acted
+  (`StackObject.actor`; absent means the trigger's controller, as D474 found).
+- `forTheEventPlayer` narrows such a spec to that player's permanents, read off the stack object. It
+  runs where the target is chosen (`abilityTargetSpecs`) and again as the trigger resolves
+  (`targetSpecsFor`). A target that has changed control by then is illegal (CR 608.2b).
+- `triggerFromLine` tries the phrase last, after every other reading. It reads it as "the hit player
+  controls" where every event is a damage, attack or block event, and otherwise as "the acting player
+  controls" where every event is a targeting, cast or activation.
+- D1710's step now also takes "At the beginning of combat on each player's / opponent's turn"
+  (Sentinel of the Eternal Watch).
+
+**Tests.** 6 engine tests:
+- Each spec is marked `hit` or `actor`.
+- Alela: only a creature of the player it hit, and that one is destroyed.
+- Alela: a target that changes control before the trigger resolves is not destroyed.
+- The King: only a permanent of the player who aimed at it.
+- The Sentinel: only the active player's creature, chosen as it goes on the stack.
+- With several opponents, only the one hit or the one who acted; no actor means the controller.
+
+**Faults injected by hand,** each caught and restored:
+- The choice not narrowed (2 tests).
+- The resolution not narrowed (1 test).
+- `hit` read as the actor (3 tests).
+- No actor read as nobody (1 test).
+- The combat step not read (2 tests).
+- "Targeted" not an actor event (2 tests).
+- The event kinds unchecked (2 tests).
+
+## D2202 — A compiler loop on "tap target X. It doesn't untap … for as long as ~ remains on the battlefield"
+
+Found while comparing D2201: Somnophore made the compiler recurse until the stack ran out. The
+current build has the same loop on any line of that shape whose target reads, for example "Whenever
+~ deals combat damage to a player, tap target creature that player controls. That creature doesn't
+untap during its controller's untap step for as long as ~ remains on the battlefield."
+
+The cause is D1182's join, which makes "Tap target X" and "It doesn't untap … for as long as …" one
+clause. Its own comment said it joined "only when the joined clause will read". But the reader of
+the joined clause takes only two terms, "~ remains tapped" and "you control ~". With any other term:
+- the joined clause read nowhere;
+- `conjoinedEffect` split it at its "and";
+- `composeEffects` joined the two halves again, without end.
+
+The join now takes only those two terms. Somnophore's line is left unread, and Mana Leech's and Rust
+Tick's still read.
+
+**Tests.** 2 engine tests:
+- The two "remains on the battlefield" lines compile, unread.
+- "Remains tapped" and "you control ~" still join and read.
+
+**Faults injected by hand,** caught and restored: the join on any term (the first test overflows).
+
+**Compared before and after** on the 259 cards that print "that player controls", "beginning of
+combat on each", or "doesn't untap during its controller's untap step for as long as". Gained 11:
+- Alela, Black Bolt, Hammer of Ruin, Mana Skimmer, Scalelord Reckoner, Sentinel of the Eternal Watch,
+  Sigil of Sleep and Soltari Visionary;
+- three cards whose granted triggers now read: Arm with Aether, Commando Raid and Popular
+  Entertainer.
+
+None lost. No card in the 34,234-card corpus makes the compiler throw.
+
+## D2203 — A card looked at on top of another player's library was listed in the looker's library too
+
+Found by sweep 221101 (on 9356523), seed 221163, one of 100 games, unfinished at turn 2,966 after
+6,000 moves:
+- Seat 1 cast Totally Lost on seat 0's Mister Fantastic every turn, and drew it again the next turn.
+- Seat 1's library never shrank.
+- Totally Lost was seat 0's card, in seat 0's graveyard.
+
+A zone trace showed the start: Rootwater Mystic's "Look at the top card of target player's library"
+(D1812's reader, also Mishra's Bauble). Its controller picked the card to stay on top, and
+`applyLibraryTop` wrote "on top" into the **chooser's** library list. So the card was listed in both
+libraries. Each later draw by the chooser took that stale entry and moved the card out of whatever
+zone it was really in.
+
+`applyLibraryTop` now takes the library the candidates came from. When a question is answered, that
+is the library of the cards offered; the chooser's own library is used only when nothing is offered.
+The path where the engine answers for itself is unchanged. Its one question on another player's
+library (min 0, max 1) is always asked, so no test could tell a change there apart.
+
+With the fix, seed 221163 finishes at turn 33.
+
+The sweep script's average is also fixed: it counted the unfinished game's turns and moves over all
+100 games. That is why sweep 221101 reported 50.4 turns; it now counts the games that finished only.
+
+**Tests.** 1 engine test: Rootwater Mystic's look at the opponent's top card, picked to stay. The card
+is on top of its owner's library only, and neither library's count changes.
+
+**Faults injected by hand,** caught and restored: the chooser's library used (1 test).
+
+Coverage: 21,425 of 31,906 cards (+11 over D2200's 21,414), 46,264 of 59,887 lines (+12).
