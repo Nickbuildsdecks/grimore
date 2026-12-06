@@ -92707,3 +92707,36 @@ until end of turn. Draw a card.") is still refused unless the grant comes first 
 About 130 legal lines print a quoted grant beside another sentence.
 
 Coverage: 21,386 of 31,906 cards (+7 over D2192's 21,379), 46,223 of 59,887 lines (+13).
+
+## D2195 — A clone of "any creature card in a graveyard", and "… and has <keyword>" in a copy exception
+
+D594's Clone reader took a creature on the battlefield only. "You may have Body Double enter as a
+copy of any creature card in a graveyard" now reads too: the question offers every graveyard's
+creature cards, in seat order (a new decision zone, `any-graveyard`, beside D1547's `any-exile`),
+and the copy is of the card as printed. The copied card stays in its graveyard. The computer player
+copies the most valuable card offered, as it takes the best card from an exile pile. The table's
+prompt for the question reads "tap a card in a graveyard".
+
+And a copy exception may leave out its "it": Voq's "except he's a Klingon Spy in addition to his
+other types and has menace" reads as "… and it has menace", as does Wall of Stolen Identity's "and
+has defender".
+
+**Tests.** 5 engine tests:
+- All three test cards read whole.
+- The creature cards in both graveyards are offered and a land card is not; the copy arrives as the
+  chosen card (a 3/3) and the copied card stays in its graveyard.
+- The computer player copies the higher-value card.
+- With an exception: the added creature types and menace.
+- "And has defender" on a battlefield copy.
+
+**Faults injected by hand,** each caught and restored:
+- The new zone not listed (3 tests).
+- The bot not treating the pick as a gain (1 test).
+- The graveyard noun not read (4 tests).
+- The filter asking for the battlefield (3 tests).
+- "And has" not split off (3 tests).
+
+Compared before and after on the 271 cards that print "as a copy" or ", except": Body Double and
+Voq, Torchbearer gained, none lost.
+
+Coverage: 21,388 of 31,906 cards (+2 over D2194's 21,386), 46,225 of 59,887 lines (+2).
