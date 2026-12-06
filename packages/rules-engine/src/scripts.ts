@@ -31004,6 +31004,16 @@ function triggerFromLineAsPrinted(line: string, name: string): Partial<CardScrip
     } finally {
       readingTriggerEffect -= 1;
     }
+    /*
+      A quoted ability granted until end of turn as the whole effect (D2194): "When ~ enters, target
+      creature gains "{T}: Add {G}." until end of turn", "Whenever ~ attacks, creatures you control
+      gain "…" until end of turn". The reader the spell (D1062) and ability (D1049) paths already use;
+      its table goes on the card, as the ability path's does, and the trigger hands it over by index.
+      A second line with a table of its own is refused by the merge, so an index cannot point at
+      another line's grant.
+    */
+    const granted = read === null ? quotedGrantUntilEndOfTurn(asRead, name) : null;
+    if (granted !== null && granted.cardFields !== undefined) read = granted;
     if (read === null) return null;
     /*
       A trigger that divides a quantity is emitted (D1378). It was refused here from D533 until
@@ -31041,6 +31051,8 @@ function triggerFromLineAsPrinted(line: string, name: string): Partial<CardScrip
         ...(read.beforeDecisions === undefined ? {} : { beforeDecisions: read.beforeDecisions }),
         effect,
       } as TriggerDef)).concat(read.reflexive ?? []),
+      // See above (D2194): the granted ability's table, only from the quoted grant.
+      ...(read === granted ? (granted.cardFields ?? {}) : {}),
     };
   }
   return null;
@@ -41470,7 +41482,16 @@ function clausesOf(line: string): readonly string[] {
     // "Clash with an opponent. If you win, Y. [Otherwise, Z.]" (D1071): one clash and its outcome.
     .replace(/(^|\.\s+)(clash with an opponent)\.\s+(If you win, [^.]+)(?:\.\s+(Otherwise, [^.]+))?/gi,
       (_m, lead: string, clash: string, won: string, lost: string | undefined) => `${lead}${clash}\u0009${won}${lost === undefined ? '' : `\u0009${lost}`}`)
-    .split(/\.\s+/)
+    /*
+      A sentence that ends inside a token's quotation (D2193): "Create a 1/1 black Rat creature token
+      with "This creature can't block." You gain 2 life." The period is the quoted ability's own and
+      the closing quote follows it, so the cut at a period and a space never fell there and the two
+      sentences were read as one. By here that period is hidden (\u2024, the token rewrite above), so
+      the cut is after a hidden period and its closing quote, where a capital opens the next sentence.
+      Other quotations ("gains "…"") followed by a sentence are refused for other reasons, and are not
+      cut here.
+    */
+    .split(/\.\s+|(?<=\u2024")\s+(?=[A-Z])/)
     .flatMap((sentence) => sentence.split(/,\s+then\s+/i))
     .map((clause) => clause.replace(/\u0001/g, ON_TOP).replace(/\u001a/g, ', then shuffle and put those cards on top in any order').replace(/\u0002/g, BACK).replace(/\u0003/g, ', then draws')
       .replace(/\u0004/g, LIFE_LOST).replace(/\u0005/g, ', and they gain haste until end of turn')

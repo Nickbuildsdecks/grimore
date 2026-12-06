@@ -68989,6 +68989,86 @@ describe('"goad each creature target player / that player controls" (D2192)', ()
   });
 });
 
+describe('a sentence that ends inside a quotation, then another sentence (D2193)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const RATS = C('Test Rats', 'Sorcery', 'Create a 1/1 black Rat creature token with "This creature can\'t block." You gain 2 life.');
+  const DEVILS = C('Test Devils', 'Sorcery', 'Create a 1/1 red Devil creature token with "{T}: Add {R}." Draw a card.');
+  const SONG = C('Test Song', 'Sorcery', 'Create X 1/1 black Rat creature tokens with "This creature can\'t block."', { mana_cost: '{X}' });
+  const ROWS = [RATS, DEVILS, SONG];
+  const deck = customDeck({ id: 'd2193', name: 'Quotes', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 54 }], data: ROWS as never[] });
+  const cast = (spell: string) => {
+    let s = advanceTo(arena({ decks: { 0: 'd2193', 1: 'd2193' }, deckSpecs: { d2193: deck.deck }, hands: { 0: [spell] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const life = s.seats[0]!.life;
+    const hand = s.zones['0:hand']!.length;
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell) } as Action)), 30);
+    return { s, life: s.seats[0]!.life - life, drawn: s.zones['0:hand']!.length - (hand - 1) };
+  };
+
+  it('reads both whole, each as two sentences', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [RATS, DEVILS]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Rat can\'t block, and the life is gained', () => {
+    const { s, life } = cast('Test Rats');
+    const rat = ids(s, 0, 'battlefield').find((id) => s.instances[id]!.isToken === true)!;
+    expect([characteristicsOf(s, s.instances[rat]!).cantBlock, life]).toEqual([true, 2]);
+  });
+
+  it('X tokens with a quoted ability: X of 2 makes two Rats that can\'t block', () => {
+    expect(compileCard(SONG as never)).toMatchObject({ ok: true, unread: [] });
+    let s = advanceTo(arena({ decks: { 0: 'd2193', 1: 'd2193' }, deckSpecs: { d2193: deck.deck }, hands: { 0: ['Test Song'] }, battlefield: { 0: ['Swamp', 'Swamp'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Song'), x: 2 } as Action)), 30);
+    const rats = ids(s, 0, 'battlefield').filter((id) => s.instances[id]!.isToken === true);
+    expect(rats.map((id) => characteristicsOf(s, s.instances[id]!).cantBlock)).toEqual([true, true]);
+  });
+
+  it('the Devil taps for {R}, and a card is drawn', () => {
+    const { s, drawn } = cast('Test Devils');
+    const devil = ids(s, 0, 'battlefield').find((id) => s.instances[id]!.isToken === true)!;
+    expect([characteristicsOf(s, s.instances[devil]!).name, drawn]).toEqual(['Devil', 1]);
+    expect(compileCard(DEVILS as never).ok).toBe(true);
+  });
+});
+
+describe('a trigger whose whole effect is a quoted ability granted until end of turn (D2194)', () => {
+  const C = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', ...extra });
+  const BECKONER = C('Test Beckoner', 'Creature — Spirit', 'When Test Beckoner enters, target creature gains "When this creature dies, you gain 3 life." until end of turn.', { power: '1', toughness: '1' });
+  const ELK = C('Test Elk', 'Creature — Elk', 'Sacrifice Test Elk: Draw a card.', { power: '1', toughness: '1' });
+  const ROWS = [BECKONER, ELK];
+  const deck = customDeck({ id: 'd2194', name: 'Grants', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 54 }], data: ROWS as never[] });
+  const settle = (s: GameState) => { for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20); return s; };
+  const granted = () => {
+    let s = advanceTo(arena({ decks: { 0: 'd2194', 1: 'd2194' }, deckSpecs: { d2194: deck.deck }, hands: { 0: ['Test Beckoner'] }, battlefield: { 0: ['Test Elk'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Beckoner') } as Action);
+    for (let i = 0; i < 6 && s.pendingChoice === null && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(s.pendingChoice).not.toBeNull();
+    s = apply(s, { type: 'auto:choose', by: 0, targets: [{ kind: 'card', id: find(s, 0, 'battlefield', 'Test Elk') }] } as Action);
+    return settle(s);
+  };
+  const sacrificeElk = (s: GameState) => {
+    const life = s.seats[0]!.life;
+    const after = settle(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Elk'), abilityIndex: 0 } as Action));
+    return after.seats[0]!.life - life;
+  };
+
+  it('reads whole, with the grant on the card', () => {
+    const read = compileCard(BECKONER as never);
+    expect(read).toMatchObject({ ok: true, unread: [] });
+    expect(read.ok && read.script !== undefined && (read.script.grantedTriggers ?? []).length).toBe(1);
+  });
+
+  it('the Elk, given the trigger, gains 3 life as it dies this turn', () => {
+    expect(sacrificeElk(granted())).toBe(3);
+  });
+
+  it('and not after the turn ends', () => {
+    let s = nextTurn(nextTurn(granted()));
+    s = advanceTo(s, 'precombat-main');
+    expect(sacrificeElk(s)).toBe(0);
+  });
+});
+
 describe('three counts off the turn\'s tallies: life gained, cards discarded, spells opponents cast (D1720)', () => {
   const R = (name: string, text: string) => ({ name, type_line: 'Sorcery', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' });
   const HOLLOW = R('Test Hollow', "You gain 1 life for each card you've cycled or discarded this turn.");
