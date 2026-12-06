@@ -74984,3 +74984,41 @@ power were 2 greater", and Kolodin on its two "Whenever a Mount / Vehicle you co
 None lost.
 
 Coverage: 21,360 of 31,906 cards (+0 over D2184's 21,360), 46,178 of 59,887 lines (+3).
+
+## D2186 — "As long as enchanted permanent is a creature, it gets -1/-1 and can't block"
+
+D1365 reads "As long as enchanted permanent is a creature, it gets +2/+1" on an Aura that may enchant
+any permanent, but refused the harmful form. It now takes it: Clawing Torment's "it gets -1/-1 and
+can't block" and Short Circuit's "-3/-0 and loses flying". The bonus applies only while the host is a
+creature, as before, and the Aura is then harmful, as one with a harmful further line is (D1559): its
+target is not marked friendly, so it is aimed across the table. Only on this phrase; the "as long as
+enchanted creature is red" forms keep D814's reading.
+
+**Tests.** 2 engine tests:
+- It reads whole, and its enchant target is not friendly.
+- On a 2/2 creature it is 1/1 and cannot block; on a noncreature artifact nothing changes.
+
+**Faults injected by hand,** caught and restored: the Aura not marked harmful (1 test, after the test
+read the Aura's own target: it first looked at the spell's targets, where Auras keep none, and let
+this through), the creature filter dropped (1 test).
+
+Compared before and after on the 49 cards that print "As long as enchanted permanent / enchanted
+creature / equipped creature is": Clawing Torment and Short Circuit gained, none lost.
+## D2187 — "Enchant artifact or creature you control"
+
+D1101's wider Aura hosts, read by name through the target vocabulary, with one more: "artifact or
+creature you control" (Twisted Embrace, Moonlit Meditation). The phrase already reads in a spell
+("destroy target artifact or creature you control"); the Aura's host list did not name it, so the
+Aura was refused. CR 704.5m holds it to this same spec once attached.
+
+**Tests.** 2 engine tests:
+- It reads whole.
+- The caster's own creature and own artifact are legal hosts and an opponent's creature is refused;
+  on the artifact it gives hexproof.
+
+**Faults injected by hand,** caught and restored: the phrase taken off the list (2 tests).
+
+Compared before and after on the 1,240 Auras (with D2186): Clawing Torment, Short Circuit and Twisted
+Embrace gained, none lost. Moonlit Meditation waits on its other line.
+
+Coverage: 21,363 of 31,906 cards (+3 over D2185's 21,360), 46,184 of 59,887 lines (+6).
