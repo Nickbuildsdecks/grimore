@@ -92488,3 +92488,102 @@ Compared before and after on the 1,240 Auras (with D2186): Clawing Torment, Shor
 Embrace gained, none lost. Moonlit Meditation waits on its other line.
 
 Coverage: 21,363 of 31,906 cards (+3 over D2185's 21,360), 46,184 of 59,887 lines (+6).
+
+## D2188 — "~ or another legendary / colorless / multicolored <thing>" in a board trigger
+
+D483's "~ or another <thing> enters / dies" refused a supertype or colour count on the `another`
+half: "Whenever Frodo Baggins or another **legendary** creature you control enters", Spot's
+"another **nontoken legendary** permanent you control", Jedit Ojanen's "or another legendary
+creature enters" (nobody's side named), and Azlask's "or another **colorless** creature you control
+dies". Both events already carry the three facts and the matcher already asks them (D1112, D1113),
+so the refusal was the reader's alone. The words now set `legendary`, `colorless` or
+`multicoloured` on the `another` event. The card's own arm stays unconditional, as the sentence
+names it outright. Without "you control", any player's legend counts, as for any other board word.
+
+**Tests.** 5 engine tests:
+- All three test cards read whole.
+- A legendary creature entering triggers it; a nonlegendary one does not.
+- The card itself entering triggers it.
+- An opponent's legend does not trigger "you control", and does trigger Jedit's sentence.
+- A colorless creature dying triggers the Azlask line; a green one does not.
+
+**Faults injected by hand,** each caught and restored:
+- The words read but not put on the event (2 tests).
+- The "no side named" refusal left as it was (2 tests).
+- `colorless` dropped (1 test).
+
+Compared before and after on the 264 cards that print " or another ": Jedit Ojanen, Mercenary;
+Loran, Disciple of History; and Spot, Felis catus gained, none lost. Frodo Baggins and Azlask wait
+on other lines.
+
+**Pin retargeted,** caught by the batch's first run: D483's refusal list held "or another
+**legendary** creature you control enters" as unread. It reads now; the row was removed, and the
+snow row beside it (still refused) carries the supertype case.
+
+## D2189 — "Until end of turn, A and B": the duration over both halves
+
+The leading "Until end of turn," was read by moving it to the end of the sentence, which covers the
+last half only when the sentence has two: "Until end of turn, creatures you control get +1/+1 and
+creatures your opponents control get -1/-1" (Zealous Persecution), "Until end of turn, double target
+creature's power and it gains first strike" (Legion Leadership). When the moved form does not read,
+the duration is now written after each half of an "and", and the first split that reads is taken.
+
+Two splits are refused:
+- After a comma list's last "and", where the list is one subject's ("gets +2/+2, gains flying, and
+  becomes …").
+- Before "other …": Sigil Blessing's "other creatures you control" means other than the target, and
+  the team reading would pump the target too. That line stays unread, and a test pins it.
+
+**Tests.** 3 engine tests:
+- Both read whole; Sigil Blessing's line is still refused.
+- Persecution: the caster's creature is 3/3, the opponent's 2/2 is 1/1 and their 1/1 dies; both are
+  back to 2/2 next turn.
+- Leadership: power 2 becomes 4 with first strike, and both are gone next turn.
+
+**Faults injected by hand,** each caught and restored:
+- The "other" refusal dropped (1 test).
+- The second half written without the duration (3 tests).
+- The split skipped (3 tests).
+
+Compared before and after on the 783 cards that print "until end of turn,": Legion Leadership and
+Zealous Persecution gained, none lost.
+
+## D2190 — Returns "with a +1/+1 / flying / stun counter on it", and "a creature without flying dies"
+
+Three readers refused a counter rider that the engine could already place:
+
+- **The death return** (D1061): "When this creature dies, return it to the battlefield tapped under
+  its owner's control with a +1/+1 counter on it" (Undying Malice's and Feign Death's granted line,
+  Unholy Indenture), "with a flying counter on it" (Luminous Broodmoth), "with two stun counters"
+  (Unstoppable Slasher's shape). Counter words: +1/+1 and -1/-1, stun, shield, finality and the
+  keyword counters, one to three of them. Put on as the card arrives, as D1276's own return does.
+  Not with the later return, whose engine ability adds none (refused).
+- **The blink return** (D543): "Exile target artifact or creature, then return it to the
+  battlefield under its owner's control with a +1/+1 counter on it" (Planar Incision, Spaceshift,
+  Daydream, Lilysplash Mentor). The same rider on the immediate return. The pronoun swap needed
+  exactly one "it" and this sentence has two; a trailing "counter on it" is now taken as the same
+  object as the first, and only that case.
+- **"Without <keyword>" on a death** (Luminous Broodmoth's "a creature you control without flying
+  dies"). The death event has had `withoutKeyword` since D1777. An entry has no such field, so the
+  words stay refused there rather than read as no filter at all, and a test pins that.
+
+**Tests.** 5 engine tests:
+- All four test cards read whole; "without flying" on an entry is still refused.
+- Malice: the creature dies and comes back tapped with a +1/+1 counter, as a 2/2.
+- Moth: a creature without flying comes back with a flying counter and flies; a flier stays dead.
+- Incision: exiled and straight back with a +1/+1 counter.
+- Slasher's shape: back tapped with two stun counters.
+
+**Faults injected by hand,** each caught and restored:
+- The death return's counter dropped (3 tests).
+- The counter's number ignored (1 test).
+- "Without" read but not put on the event (1 test).
+- "Without" read on an entry too (1 test).
+- The blink return's counter dropped (1 test).
+- The pronoun exception turned off (2 tests).
+
+Compared before and after on the 4,281 cards that print "counter on it", "to the battlefield" or
+"without … dies": Daydream, Feign Death, Lilysplash Mentor, Luminous Broodmoth, Planar Incision,
+Spaceshift, Undying Malice and Unholy Indenture gained, none lost.
+
+Coverage: 21,376 of 31,906 cards (+13 over D2187's 21,363), 46,200 of 59,887 lines (+16).
