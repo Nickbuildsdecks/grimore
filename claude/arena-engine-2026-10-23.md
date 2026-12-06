@@ -75358,3 +75358,87 @@ Compared before and after on the 538 cards that print "prevent": Candles' Glow a
 gained, none lost.
 
 Coverage: 21,403 of 31,906 cards (+2 over D2196's 21,401), 46,240 of 59,887 lines (+2).
+
+## D2198 — One more sentence after an exile until ~ leaves the battlefield
+
+"When ~ enters, exile target creature an opponent controls until ~ leaves the battlefield. You gain 2
+life." (Makeshift Binding, Prayer of Binding, Liminal Hold), "… Create a Food token." (Food Coma),
+"… You get {E}{E}." (Static Prison). The whole-card reader of the exile-and-return pair
+(`exileUntilLeavesShapeFor`) now takes one sentence after the in-line "until" clause, read alone with
+`readEffect`. It happens as the entry trigger resolves, after the exile, and also when "up to one"
+was chosen as none.
+
+Refused:
+- A sentence after "you may exile": that sentence is not part of the question.
+- A sentence with a target, a question or a reflexive trigger of its own.
+- A sentence after the Journey to Nowhere form, where the return is its own printed line.
+
+**Tests.** 3 engine tests:
+- Both read whole; the two refusals above stay unread.
+- The Binding exiles the Bears and gains 2 life, and the Bears return when it leaves.
+- The Coma with nothing to exile still makes its Food.
+
+**Faults injected by hand,** each caught and restored:
+- The sentence dropped (2 tests).
+- "You may" allowed (1 test).
+- A targeted sentence allowed (1 test).
+
+## D2199 — Damage to a creature as it attacks or blocks
+
+D1657's "Whenever a creature enters, ~ deals 2 damage to it" now also takes a creature that attacks
+or blocks; the attacker or the blocker is the event's subject. With it come two new trigger shapes:
+- "Whenever a creature attacks or blocks" (Powerstone Minefield): both events, once per creature.
+- "Whenever a creature without <keyword> attacks you [or a planeswalker you control]" (Circle of
+  Flame). D2190's death-only "without <keyword>" filter is now read on this attack row too, and the
+  attack event's matcher asks it (`withoutKeyword` on the `attacks` event).
+
+Cards: Caltrops ("Whenever a creature attacks"), Raking Canopy ("a creature with flying attacks
+you"), Circle of Flame, Powerstone Minefield.
+
+**Tests.** 4 engine tests:
+- All read; Circle of Flame's trigger carries `withoutKeyword: 'flying'`.
+- Caltrops hits each attacker, including its own controller's.
+- Raking Canopy hits only the flyer and Circle of Flame only the one without flying.
+- Powerstone Minefield hits the attacker, and the blocker as it blocks.
+
+**Faults injected by hand,** each caught and restored:
+- The blocker not taken (2 tests).
+- `withoutKeyword` not asked on the attack (1 test).
+- "Without" not read on the attack row (2 tests).
+
+**A pin retargeted.** D996's test held "Whenever a creature without flying attacks you" as refused,
+as a filter the attack event did not carry. It now carries it, so that row reads. The pin now uses
+"with a +1/+1 counter on it", which the attack-you row still refuses.
+
+## D2200 — What the picked card was, after a reveal and an exile
+
+"Target opponent reveals their hand. You choose a nonland card from it. Exile that card." followed by
+a sentence about the card picked:
+- "If the card's mana value is 1 or less, create a 1/1 white and black Spirit creature token with
+  flying." (Soul Search).
+- "If an instant card or a card with flash is exiled this way, they lose 1 life. Otherwise, you lose
+  1 life." (Check for Traps).
+
+The condition is asked of the card as it was in the hand, before it moved (`pickedCardFollowUp`).
+"They" / "that player" at the head of an effect is the target the reveal named. An effect with any
+other target, or a question of its own, refuses the sentence. An empty hand picks nothing, so neither
+branch happens.
+
+**Tests.** 3 engine tests:
+- Both read; a follow-up that destroys a target creature stays refused.
+- Soul Search makes a Spirit for a mana value 1 card and none for a 3.
+- Check for Traps: an instant or a flash creature costs them 1 life; anything else costs you 1.
+
+**Faults injected by hand,** each caught and restored:
+- The test inverted (2 tests).
+- Flash not counted (1 test).
+- The mana value ignored (1 test).
+- A follow-up with its own target allowed (1 test).
+- The "Otherwise" branch dropped (1 test).
+
+Compared before and after on the 2,832 cards that print "leaves the battlefield", "attacks",
+"blocks" or "reveals their hand". Gained 11: Caltrops, Check for Traps, Circle of Flame, Food Coma,
+Liminal Hold, Makeshift Binding, Powerstone Minefield, Prayer of Binding, Raking Canopy, Soul Search
+and Static Prison. None lost.
+
+Coverage: 21,414 of 31,906 cards (+11 over D2197's 21,403), 46,252 of 59,887 lines (+12).
