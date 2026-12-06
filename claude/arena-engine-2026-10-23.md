@@ -75801,3 +75801,51 @@ itself, and "and has" reads. **Faults** caught: the singular word not taken (3 t
 form not read (3 tests); "other" always added (1 test).
 
 Coverage: 21,451 of 31,906 cards (+21 over D2206's 21,430), 46,299 of 59,887 lines (+27).
+
+## D2213 — The classic lords: "Other Merfolk get +1/+1 and have islandwalk", and granted landwalk
+
+Examples: Lord of Atlantis's "Other Merfolk get +1/+1 and have islandwalk", Goblin King's
+mountainwalk, Zombie Master's "Other Zombie creatures have swampwalk", Field Marshal, Elvish
+Champion; Hidden Path's "Green creatures have forestwalk"; Filth's graveyard swampwalk (D2211).
+
+- **"Other <type> (creatures) get / have …"** with no "you control" is every creature of the type
+  but this one, whoever controls it: the `{ subtype, everyone, other }` scope "All Slivers" already
+  used. A word that is not a creature type is refused ("Other Mountains have shroud").
+- **Landwalk in a static's predicate** ("and have islandwalk", "has forestwalk") is the static's
+  `landwalk` field, as D1475 reads it for a grant until end of turn.
+
+Compared on the 473 cards that print "walk" or a line opening "Other <Type>": 15 gained, none lost
+(Aven Brigadier, Aysen Highway, Balthor the Stout, Eladamri, Elvish Champion, Field Marshal, Filth,
+Goblin King, Hidden Path, Lord of Atlantis, Lord of the Undead, Lumbering Satyr, Master of the
+Pearl Trident, Zombie Master, Zuberi).
+
+**Tests.** 4 engine tests: both read, and "Other Mountains" is refused; the lord gives every other
+Merfolk, its controller's and the opponent's, +1/+1 and islandwalk, and not itself or an Elf; the
+granted islandwalk stops a block while the defender controls an Island; every green creature has
+forestwalk, on both sides. **Faults** caught: the "Other" form not read (3 tests); "other" dropped
+(1 test); landwalk not taken in a predicate (4 tests).
+
+## D2214 — "Nonblack creatures get -1/-1"
+
+Examples: Ascendant Evincar's "Other black creatures get +1/+1. Nonblack creatures get -1/-1.",
+Crovax's "Nonwhite creatures get -1/-1", Angel of Jubilation's "Other nonblack creatures you control
+get +1/+1".
+
+The colour scope takes `not`: the creatures that are not the colour, read from layer 5 as the colour
+scope is. "(Other) non<colour> creatures get / have …" is everyone's; with "you control", yours.
+
+Compared on the 124 cards that print a "non<colour>" word: Ascendant Evincar and Crovax gained, none
+lost. Angel of Jubilation's anthem reads; its "Players can't pay life or sacrifice creatures to
+cast spells" holds the card.
+
+**Tests.** 3 engine tests: both read; the Evincar's black creatures on both sides get +1/+1 and
+nonblack ones -1/-1, itself neither; the Jubilation's reach only your other nonblack creatures.
+**Faults** caught: `not` ignored by the scope (2 tests); not carried into the installed effect (2
+tests); "other" dropped (1 test); everyone's always (1 test).
+
+**A pin retargeted.** D502's refusal list held "Nonblack creatures get +1/+1 as long as there are
+seven or more cards in your graveyard" as a class of creatures with no word. It now reads, so the
+row carries "Creatures with power 2 or less get +1/+1 …", which still has none. The first full run
+caught this (1 failed of 10,109); the second ran after the change.
+
+Coverage: 21,468 of 31,906 cards (+17 over D2212's 21,451), 46,320 of 59,887 lines (+21).
