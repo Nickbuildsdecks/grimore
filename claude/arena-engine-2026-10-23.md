@@ -74681,3 +74681,90 @@ Jaya Ballard, Task Mage and Rite of Consumption gained, none lost. Brightflame s
 radiance sentence.
 
 Coverage: 21,308 of 31,906 cards (+7 over D2172's 21,301), 46,078 of 59,887 lines (+7).
+
+## D2174 — "At the beginning of the next end step, return that card to the battlefield …", and its riders
+
+D1060 reads the delayed blink as "Exile target creature. Return that card to the battlefield under its
+owner's control at the beginning of the next end step." Three cards print the time first, two of them
+with a rider:
+- Otherworldly Journey and Long Road Home: "… under its owner's control with a +1/+1 counter on it".
+- Mystifying Maze: "… return it to the battlefield tapped under its owner's control".
+
+`clausesOf` puts the time last, and the blink reader takes both riders on the later return. Each is an
+engine return of its own: a new `return-plus-one` puts the counter on the card that arrived (the way
+D894's immediate returns put theirs), and "tapped" uses earthbend's `return-tapped`, which returns
+from exile under the owner's control. "Your control" with either rider, and both riders together, are
+still refused.
+
+**Tests.** 3 engine tests (an opponent's 2/2, exiled on the caster's turn):
+- Both read whole; "under your control with a +1/+1 counter on it" stays unread.
+- Journey: exiled now, and at the end step back under its owner with a +1/+1 counter, untapped.
+- Maze's return: back tapped, with no counter.
+
+**Faults injected by hand,** caught and restored: the counter dropped (1 test), the tapped return
+untapped (1 test), "your control" with the counter accepted (1 test).
+
+Compared before and after on the 1,830 cards that print "next end step" or "return it / that card /
+target": Long Road Home, Mystifying Maze and Otherworldly Journey gained, none lost.
+
+## D2175 — a pump sized by its own target: "+X/+0 until end of turn, where X is its power"
+
+D1387 reads "where X is its power" for a pump of the card itself and for the event's creature. A target
+had no reading: "Target creature gets +X/+0 until end of turn, where X is its power" (Onward, Rush of
+Blood; Nantuko Mentor's "that creature's power"), "… +0/+X …, where X is its mana value" (Great
+Defender), and with a grant before it, "gains trample and gets +X/+0 …" (Fatal Frenzy). Subdue and
+Kry Shield print it as a second sentence, "That creature gets +0/+X …", which the referent swap turns
+into the target form.
+
+X is the target's power, toughness or mana value as the spell resolves (CR 608.2h), taken once, so the
+pump does not grow with itself. A grant goes in the same continuous effect, as `pumpAndGrant` makes
+it.
+
+**Tests.** 2 engine tests (a 3/2 with mana value 4):
+- All four read whole: the power pump, the mana-value pump, trample with it, and Subdue's two
+  sentences.
+- Power doubles it to 6/2; mana value makes it 3/6; trample and mana value make it 7/2 with trample;
+  Subdue makes it 3/6.
+
+**Faults injected by hand,** caught and restored: toughness read for power (1 test), the mana value
+fixed at 3 (1 test), the grant dropped (1 test).
+
+Compared before and after on the 318 cards that print "where X is its / that creature's" or "gets
++X/": Fatal Frenzy, Great Defender, Kry Shield, Nantuko Mentor, Onward, Rush of Blood, Subdue and Wine
+of Blood and Iron gained, none lost. Surge of Strength waits on its "discard a red or green card" cost
+and Berserk on "destroy that creature if it attacked this turn".
+
+## D2176 — "Exile the top two cards of your library. Choose one of them. … you may play that card."
+
+D583 reads the impulse draw: the top cards exiled, and permission to play them for a printed time.
+"Choose one of them" was refused, because the permission went to every card exiled. Now, as the whole
+effect: the top two (or three) are exiled face up before the question (`beforeDecisions`) and kept
+under the source (`milledThisWay`, as D1038's milled cards are); one of them is chosen (D1547's
+`any-exile` zone, narrowed to those cards), and only that one gets D583's permission for the printed
+time. The other stays in exile for good. Jaya, Fiery Negotiator's -1, Strongbox Raider, Fireglass
+Mentor, Mishra's Research Desk, Magmatic Channeler, and the modes of Heroes' Hangout and Tectonic
+Giant.
+
+Only as the whole effect: after another sentence (Riverwheel Sweep's tap and stun counters) the exile
+before the question could not be ordered against what comes first, so that stays refused.
+
+**Tests.** 2 engine tests:
+- "You may play that card this turn" and "Until the end of your next turn, …" read whole.
+- For each: both top cards are in exile when the question comes; an empty answer is refused; the one
+  chosen gets the permission with the printed time (`this-turn`, `your-next-turn`), the other none;
+  the mark under the source is cleared.
+
+**Faults injected by hand,** caught and restored: both cards given the permission (1 test), the
+choice made optional (1 test), the mark not cleared (1 test).
+
+Compared before and after on the 532 cards that print "exile the top" or "you may play": Fireglass
+Mentor, Heroes' Hangout, Magmatic Channeler, Mishra's Research Desk and Strongbox Raider gained, none
+lost.
+
+**Pins retargeted** in this batch (caught by its first run): "+X/+X, where X is its power" on a target
+reads since D2175, so D521's "a count nothing can count" row now uses "the number of colors it has";
+Long Road Home's counter reads since D2174, so D543's row now pins it under "your control"; D1063's
+"tapped … at the beginning of the next end step" under its owner's control reads since D2174, so its
+row now pins "under your control".
+
+Coverage: 21,323 of 31,906 cards (+15 over D2173's 21,308), 46,098 of 59,887 lines (+20).
