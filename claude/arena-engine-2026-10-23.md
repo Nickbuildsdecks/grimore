@@ -75950,3 +75950,46 @@ as before; the Drone destroys the creature and its controller loses 3 life. **Fa
 "!" (2 tests); six words at most (1 test).
 
 Coverage: 21,491 of 31,906 cards (+3 over D2218's 21,488), 46,353 of 59,887 lines (+4).
+
+## D2220 — "Choose two target players. Each of them …" (Scheming Symmetry)
+
+A staple from the second Commander list, and the shape D1360 already reads for creatures, here for
+players.
+
+- **"Choose two target players."** names the two targets and does nothing else.
+- **"Each of them <does something>"** after it is read as "Target player <does it>" and done once for
+  each chosen player, in the order chosen. `clausesOf` has already cut the sentence at ", then", so a
+  following clause that opens in lower case is joined back on.
+- **A search** asks the searching player, as D1543's "each player searches" does. A new decision
+  chooser, `each-target-player`, puts the question to each player the spell targets, in that order,
+  and each answer's search is run for that player.
+
+Compared on the 57 cards that print "each of them" or "two target players": Scheming Symmetry gained,
+none lost.
+
+**Tests.** 3 engine tests: both read; in a three-player pod the two chosen players are each asked
+from their own library and their card ends on top, and the third is not asked; a sentence that asks
+nothing (draw two cards) is done for each chosen player and not the third. **Faults** caught: the
+controller asked instead of each target (1 test); only the first target done (1 test); the ", then"
+clause not joined back (2 tests).
+
+## D2221 — Interaction tests for D2207 to D2215
+
+Tests only; each passed on the first run, so no engine change.
+
+- **Layers.** Ascendant Evincar reads colour after layer 5: an opponent's Bear made black by "Target
+  creature becomes black until end of turn" stops getting -1/-1 and gets +1/+1 (D2214).
+- **Granted landwalk and its undoing.** Lord of Atlantis's granted islandwalk stops a block while
+  the defender controls an Island, and a Quagmire ("Creatures with islandwalk can be blocked as
+  though they didn't have islandwalk") lets it be blocked again (D2213 with D1641).
+- **A graveyard static's condition.** Valor's first strike, granted from the graveyard, ends when
+  the Plains its condition needs is destroyed (D2211).
+- **Targets and hexproof.** The required one-target-for-each-opponent form passes over an opponent
+  whose only creature has hexproof, and destroys the other opponent's (D2207).
+
+**Known gap noted in this stretch.** "Add X / two / four mana in any combination of colors" as a
+mana ability (22 lines: Selvala, Heart of the Wilds, Great Hall of the Citadel, Baxter Building,
+Wizard's Rockets and more). D2131's reading, one ability per mix of colours, would need 15 to 126
+abilities for these. Reading them properly needs a mana unit of any colour in the payment solver.
+
+Coverage: 21,492 of 31,906 cards (+1 over D2219's 21,491), 46,354 of 59,887 lines (+1).
