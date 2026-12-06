@@ -27,10 +27,11 @@ export interface TargetSpec {
    * "Target … that player controls" in a trigger whose event names a player (D2201): the permanent
    * must be controlled by the player the event was about. `hit` is the player a damage event hit or
    * an attack was aimed at (`StackObject.attacked`); `actor` is the player who acted (`StackObject.actor`,
-   * absent meaning the trigger's controller). Read off the stack object the target is chosen for, by
+   * absent meaning the trigger's controller). `attacking-hit` (D2205) is a creature attacking the player
+   * `hit` names: Ordruun Mentor's "target creature that's attacking that player". Read off the stack object the target is chosen for, by
    * `forTheEventPlayer`, both as the target is chosen and as the trigger resolves.
    */
-  readonly ofEventPlayer?: 'hit' | 'actor';
+  readonly ofEventPlayer?: 'hit' | 'actor' | 'attacking-hit';
   /**
    * Which of the chosen modes this spec belongs to, by position among them (D1473), set by
    * \`modeTargetSpecs\`. Each mode's "target" is its own instance of the word (CR 601.2c), so two

@@ -69614,6 +69614,61 @@ describe('"Whenever you attack a player": once for each player attacked (D2204)'
   });
 });
 
+describe('"attacking that player" after an attack on a player (D2205)', () => {
+  const row = (name: string, text: string, extra: Record<string, unknown> = {}) => ({
+    name, type_line: 'Creature — Human Soldier', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: text, power: '1', toughness: '1', ...extra });
+  const MENTOR = row('Test Mentor', 'Whenever you attack a player, target creature that\'s attacking that player gains first strike until end of turn.');
+  const LIGHT = row('Test Light', 'Whenever you attack a player, create a 1/1 white Glimmer enchantment creature token that\'s tapped and attacking that player.');
+  const OGRE = row('Test Ogre', '', { power: '3', toughness: '3' });
+  const ROWS = [MENTOR, LIGHT, OGRE];
+  const deck = customDeck({ id: 'd2205', name: 'Attacking that player', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Plains', count: 54 }], data: ROWS as never[] });
+  const pod = (mine: string[]): GameState => {
+    const s = arena({
+      format: 'pod', seats: 3, decks: { 0: 'd2205', 1: 'd2205', 2: 'd2205' }, deckSpecs: { d2205: deck.deck },
+      battlefield: { 0: mine }, turn: 3, firstSeat: 0,
+    });
+    return advanceTo({ ...s, instances: Object.fromEntries(Object.entries(s.instances).map(([id, inst]) => [id, { ...inst, enteredTurn: 0 }])) }, 'declare-attackers');
+  };
+  const attackBoth = (s: GameState): { s: GameState; ogres: string[] } => {
+    const ogres = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Ogre');
+    return { s: apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: ogres[0]!, defender: 1 }, { attacker: ogres[1]!, defender: 2 }] } as Action), ogres };
+  };
+
+  it('reads both', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const mentor = compileCard(MENTOR as never);
+    expect(mentor.ok && mentor.script?.triggers?.[0]?.targets?.[0]?.ofEventPlayer).toBe('attacking-hit');
+  });
+
+  it('the Mentor: each trigger takes only the creature attacking its player, and both get first strike', () => {
+    const start = attackBoth(pod(['Test Mentor', 'Test Ogre', 'Test Ogre']));
+    let s = start.s;
+    const ogres = start.ogres;
+    let refused = 0;
+    for (let i = 0; i < 6 && s.pendingChoice !== null; i++) {
+      try {
+        s = apply(s, { type: 'auto:choose', by: 0, targets: [{ kind: 'card', id: ogres[0]! }] } as Action);
+      } catch {
+        refused += 1;
+        s = apply(s, { type: 'auto:choose', by: 0, targets: [{ kind: 'card', id: ogres[1]! }] } as Action);
+      }
+    }
+    expect(refused).toBe(1);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = passBoth(s);
+    expect(ogres.map((id) => characteristicsOf(s, s.instances[id]!).keywords.has('first strike'))).toEqual([true, true]);
+  });
+
+  it('the Light: one Glimmer attacking each player attacked', () => {
+    let s = attackBoth(pod(['Test Light', 'Test Ogre', 'Test Ogre'])).s;
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = passBoth(s);
+    const glimmers = ids(s, 0, 'battlefield').filter((id) => s.instances[id]!.isToken === true);
+    expect(glimmers).toHaveLength(2);
+    expect(glimmers.map((id) => s.combat.attacks.find((a) => a.attacker === id)?.defender).sort()).toEqual([1, 2]);
+    expect(glimmers.every((id) => s.instances[id]!.tapped)).toBe(true);
+  });
+});
+
 describe('three counts off the turn\'s tallies: life gained, cards discarded, spells opponents cast (D1720)', () => {
   const R = (name: string, text: string) => ({ name, type_line: 'Sorcery', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' });
   const HOLLOW = R('Test Hollow', "You gain 1 life for each card you've cycled or discarded this turn.");

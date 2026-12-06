@@ -7667,12 +7667,17 @@ export function forTheEventPlayer(object: StackObject, specs: readonly TargetSpe
   if (!specs.some((spec) => spec.ofEventPlayer !== undefined)) return specs;
   return specs.map((spec) => {
     if (spec.ofEventPlayer === undefined) return spec;
-    const seat = spec.ofEventPlayer === 'hit' ? object.attacked?.defender : object.actor ?? object.controller;
+    const seat = spec.ofEventPlayer === 'actor' ? object.actor ?? object.controller : object.attacked?.defender;
     const own = spec.filter;
+    const attacking = spec.ofEventPlayer === 'attacking-hit';
     return {
       ...spec,
       filter: (state: GameState, candidate: Target, controller: SeatIndex, source?: string) => seat !== undefined
-        && candidate.kind === 'card' && state.instances[candidate.id]?.zoneSeat === seat
+        && candidate.kind === 'card'
+        && (attacking
+          // Attacking that player itself, not a planeswalker of theirs (D2205).
+          ? state.combat.attacks.some((a) => a.attacker === candidate.id && a.defender === seat && a.planeswalker === undefined)
+          : state.instances[candidate.id]?.zoneSeat === seat)
         && (own === undefined || own(state, candidate, controller, source)),
     };
   });
@@ -28761,6 +28766,32 @@ function eventRelativeEffect(
   */
   // `deals-damage` joined in D566: its `defender` goes down the same channel, for Hypnotic
   // Specter's "that player discards a card at random".
+  /*
+    "Create a 1/1 white Glimmer enchantment creature token that's tapped and attacking that player"
+    (D2205, Soaring Lightbringer), once for each player attacked (D2204). Read as the plain attacking
+    token (D1183), whose own reading aims it where its source attacks or at the first opponent; each
+    token it made is then aimed at the player this trigger is about.
+  */
+  const toThatPlayer = /^(create .+? tokens?(?: with [^,]+?)?) (?:that's |that are )?tapped and attacking that player$/i.exec(text);
+  if (toThatPlayer !== null && events.length > 0 && events.every((one) => one.kind === 'attack-declared' && one.perPlayer === true)) {
+    const made = attackingTokenEffect(`${toThatPlayer[1]!} that's tapped and attacking`, name);
+    if (made !== null && made.targets === undefined && made.decisions === undefined) {
+      const aim = (fn: EffectFn): EffectFn => (c) => {
+        const had = new Set(c.state.combat.attacks.map((a) => a.attacker));
+        const next = fn(c);
+        const seat = c.attacked?.defender;
+        if (seat === undefined) return next;
+        return {
+          ...next,
+          combat: {
+            ...next.combat,
+            attacks: next.combat.attacks.map((a) => (had.has(a.attacker) ? a : { attacker: a.attacker, defender: seat, blockers: a.blockers, ...(a.attackerSeq === undefined ? {} : { attackerSeq: a.attackerSeq }) })),
+          },
+        };
+      };
+      return { ...made, effect: aim(made.effect), ...(made.immediate === undefined ? {} : { immediate: aim(made.immediate) }) };
+    }
+  }
   const HIT_EVENTS = new Set(['combat-damage', 'combat-damage-dealt', 'deals-damage']);
   // And one player of a declaration (D2204), which carries that player the same way.
   const aboutTheHitPlayer = events.length > 0 && events.every((one) => HIT_EVENTS.has(one.kind)
@@ -30278,13 +30309,15 @@ function triggerFromLine(line: string, name: string): Partial<CardScript> | null
     reading, so D1388's attacker's own hit and D1710's step keep theirs.
   */
   // Not re-entered: a reading inside can rewrite a later sentence back into "that player controls" (Somnophore).
-  if (readingEventPlayer === 0 && /\btarget [^,.]*\bthat player controls\b/i.test(bare)) {
+  if (readingEventPlayer === 0 && /\btarget [^,.]*\b(?:that player controls|that's attacking that player)\b/i.test(bare)) {
     readingEventPlayer += 1;
     try {
     const HIT = new Set(['deals-damage', 'combat-damage', 'combat-damage-dealt', 'attacks', 'attacks-unblocked', 'blocked-creature', 'becomes-blocked']);
     const ACT = new Set(['targeted', 'player-targeted', 'spell-cast', 'ability-activated']);
     for (const [words, kinds] of [['the hit player controls', HIT], ['the acting player controls', ACT]] as const) {
-      const again = triggerFromLineAsPrinted(line.replace(/\bthat player controls\b/gi, words), name);
+      const again = triggerFromLineAsPrinted(line.replace(/\bthat player controls\b/gi, words)
+        // And "that's attacking that player" (D2205), only with the hit player.
+        .replace(/\bthat's attacking that player\b/gi, kinds === HIT ? "that's attacking the hit player" : "that's attacking that player"), name);
       const triggers = again?.triggers ?? [];
       if (again !== null && triggers.length > 0 && triggers.every((t) => kinds.has(t.on.kind)
         || (kinds === HIT && t.on.kind === 'attack-declared' && t.on.perPlayer === true))
@@ -32456,6 +32489,13 @@ function parsedTargetPhrase(printed: string): Omit<TargetSpec, 'description'> | 
     const inner = parsedTargetPhrase(printed.trim().slice(0, eventPlayer.index));
     if (inner === null || !pointsAtAPermanent({ ...inner, description: '' })) return null;
     return { ...inner, ofEventPlayer: eventPlayer[1]!.toLowerCase() === 'hit' ? 'hit' : 'actor' };
+  }
+  // And "… creature that's attacking the hit player" (D2205, Ordruun Mentor): an attacker aimed at that player.
+  const attackingHit = /\s+that's attacking the hit player$/i.exec(printed.trim());
+  if (attackingHit !== null) {
+    const inner = parsedTargetPhrase(printed.trim().slice(0, attackingHit.index));
+    if (inner === null || inner.kind !== 'creature') return null;
+    return { ...inner, ofEventPlayer: 'attacking-hit' };
   }
   // And "… the active player controls" (D1710): the player whose step a step trigger is on.
   const active = /\s+the active player controls$/i.exec(printed.trim());
