@@ -6148,7 +6148,8 @@ export interface CardScript {
        * Creatures of a colour (D643): a colour letter, or `CHOSEN_COLOR` for "of the chosen color",
        * filled in from what the permanent chose as it entered.
        */
-      | { readonly color: string; readonly other?: boolean; readonly everyone?: boolean }
+      // `not` (D2214): creatures that are **not** the colour, "Nonblack creatures get -1/-1".
+      | { readonly color: string; readonly other?: boolean; readonly everyone?: boolean; readonly not?: boolean }
       /** Permanents with this card name (D1237): `CHOSEN_NAME`, filled in from the permanent's choice. */
       | { readonly name: string }
       /** Every land of this basic land type (D1801): Conversion's "All Mountains are Plains." */

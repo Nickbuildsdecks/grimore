@@ -12291,8 +12291,9 @@ describe('the threshold condition: a static that is on while your graveyard is b
     ['an Aura granting it', 'Enchanted creature has shroud as long as there are seven or more cards'
       + ' in your graveyard.'],
     // "White creatures get an additional +1/+1 …" (Divine Sacrament) was this row until D1752 read it,
-    // with "Squirrel creatures get …" (Nut Collector). A class the anthem rows still have no word for:
-    ['a class of creatures', 'Nonblack creatures get +1/+1 as long as there are seven or'
+    // with "Squirrel creatures get …" (Nut Collector), and "Nonblack creatures" until D2214. A class
+    // the anthem rows still have no word for:
+    ['a class of creatures', 'Creatures with power 2 or less get +1/+1 as long as there are seven or'
       + ' more cards in your graveyard.'],
     /*
       Refused for the **condition**, which is the half that keeps this reader from eating its

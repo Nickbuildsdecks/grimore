@@ -9244,6 +9244,7 @@ function applyStatics(
             kind: 'controller-color', color: entry.scope.color as 'W' | 'U' | 'B' | 'R' | 'G',
             ...(entry.scope.other === true ? { other: true as const } : {}),
             ...(entry.scope.everyone === true ? { everyone: true as const } : {}),
+            ...(entry.scope.not === true ? { not: true as const } : {}),
           }
       : typeof entry.scope === 'object'
         ? {

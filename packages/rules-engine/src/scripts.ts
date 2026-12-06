@@ -51493,6 +51493,16 @@ function thresholdPredicate(predicate: string): PumpOptions | null {
       out = { ...out, protectionFrom: [...(out.protectionFrom ?? []), colour] };
       continue;
     }
+    /*
+      Landwalk (D2213): "Other Merfolk get +1/+1 and have islandwalk" (Lord of Atlantis), Goblin
+      King's mountainwalk, Zombie Master's swampwalk, Hidden Path's forestwalk. Not a keyword but its
+      own field (`Characteristics.landwalk`), as D1475 keeps it for a grant until end of turn.
+    */
+    const walk = /^(?:has )?(plains|island|swamp|mountain|forest)walk$/.exec(low);
+    if (walk !== null) {
+      out = { ...out, landwalk: [...(out.landwalk ?? []), walk[1]![0]!.toUpperCase() + walk[1]!.slice(1)] };
+      continue;
+    }
     const has = /^has (.+)$/.exec(low);
     const word = has !== null ? has[1]!.trim() : low;
     if (isKeyword(word)) { keywords.push(word); continue; }
@@ -53690,7 +53700,10 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
   const yours = scope !== null ? null : /^(other )?(?:creatures|([A-Z][A-Za-z'-]*) creatures|([A-Z][A-Za-z'-]*)) you control (get|have) (.+)$/i.exec(text);
   // And without "All" (D1752): "Squirrel creatures get +2/+2" (Nut Collector), a type's every creature.
   // The same four groups; the type is checked by `isCreatureType` below, so "White creatures" is not one.
-  const everyone = /^All (?:([A-Z][A-Za-z'-]*) creatures|([A-Z][A-Za-z'-]*)) (get|have) (.+)$/.exec(text)
+  // And "Other" (D2213): "Other Merfolk get +1/+1 and have islandwalk" (Lord of Atlantis), Goblin
+  // King, Lord of the Undead: every creature of the type but this one, whoever controls it.
+  const otherEveryone = /^Other (?:([A-Z][A-Za-z'-]*) creatures|([A-Z][A-Za-z'-]*)) (get|have) (.+)$/.exec(text);
+  const everyone = otherEveryone ?? /^All (?:([A-Z][A-Za-z'-]*) creatures|([A-Z][A-Za-z'-]*)) (get|have) (.+)$/.exec(text)
     ?? /^([A-Z][A-Za-z'-]*) creatures()? (get|have) (.+)$/.exec(text);
   const allCreatures = /^All creatures (get|have|lose) (.+)$/i.exec(text);
   /*
@@ -53751,6 +53764,9 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
   const allKeyworded = /^creatures with(out)? ([a-z][a-z ]*?) get ([+-]\d+\/[+-]\d+)$/i.exec(text);
   // "Other black creatures get -1/-1" (D1610): Stronghold Taskmaster, Celestial Crusader's white.
   const otherColoured = /^other (white|blue|black|red|green) creatures (get|have) (.+)$/i.exec(text);
+  // And "non" (D2214): "Nonblack creatures get -1/-1" (Ascendant Evincar), "Other nonblack creatures
+  // you control get +1/+1" (Angel of Jubilation), Crovax's "Nonwhite creatures get -1/-1".
+  const nonColoured = /^(other )?non(white|blue|black|red|green) creatures( you control)? (get|have) (.+)$/i.exec(text);
   const theirKeyworded = /^creatures (?:with ([a-z][a-z ]*?) your opponents control|your opponents control with ([a-z][a-z ]*?)) get ([+-]\d+\/[+-]\d+)$/i.exec(text);
   const allAttacking = /^attacking creatures (get|have) (.+)$/i.exec(text);
   /*
@@ -53838,6 +53854,13 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
     const word = allKeyworded[2]!.toLowerCase() as Keyword;
     filter = allKeyworded[1] === undefined ? { onlyWithKeyword: word } : { onlyWithoutKeyword: word };
     predicate = `get ${allKeyworded[3]}`;
+  } else if (nonColoured !== null) {
+    scope = {
+      color: SPELL_COLOUR_WORDS[nonColoured[2]!.toLowerCase()]!, not: true,
+      ...(nonColoured[1] === undefined ? {} : { other: true }),
+      ...(nonColoured[3] === undefined ? { everyone: true } : {}),
+    };
+    predicate = `${nonColoured[4]!.toLowerCase()} ${nonColoured[5]}`;
   } else if (otherColoured !== null) {
     scope = { color: SPELL_COLOUR_WORDS[otherColoured[1]!.toLowerCase()]!, other: true, everyone: true };
     predicate = `${otherColoured[2]!.toLowerCase()} ${otherColoured[3]}`;
@@ -53879,7 +53902,7 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
   } else if (everyone !== null) {
     const typed = everyone[1] ?? singularCreatureType(everyone[2]!);
     if (typed === null || !isCreatureType(typed)) return null;
-    scope = { subtype: typed, everyone: true };
+    scope = { subtype: typed, everyone: true, ...(otherEveryone === null ? {} : { other: true }) };
     predicate = `${everyone[3]} ${everyone[4]}`;
   }
   if (scope === null) return null;

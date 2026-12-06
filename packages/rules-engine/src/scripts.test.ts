@@ -120038,6 +120038,73 @@ describe('"Each (other) creature you control that\'s a A or B gets …", and lis
   });
 });
 
+describe('"Other Merfolk get +1/+1 and have islandwalk": everyone\'s creatures of the type, and granted landwalk (D2213)', () => {
+  const C = (name: string, type: string, text: string, colors = ['U']) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors, layout: 'normal', power: '1', toughness: '1' });
+  const LORD = C('Test Atlantis', 'Creature — Merfolk', 'Other Merfolk get +1/+1 and have islandwalk.');
+  const PATH = { name: 'Test Path', type_line: 'Enchantment', oracle_text: 'Green creatures have forestwalk.', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal' };
+  const ROWS = [LORD, PATH, C('Test Merfolk', 'Creature — Merfolk', ''), C('Test Elf', 'Creature — Elf', '', ['G'])];
+  const deck = customDeck({ id: 'd2213', name: 'Atlantis', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Island', count: 22 }, { name: 'Forest', count: 22 }], data: ROWS as never[] });
+  const table = (mine: string[], theirs: string[]) => advanceTo(arena({ decks: { 0: 'd2213', 1: 'd2213' }, deckSpecs: { d2213: deck.deck }, battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+  const look = (s: GameState, seat: SeatIndex, name: string) => {
+    const ch = characteristicsOf(s, s.instances[find(s, seat, 'battlefield', name)]!);
+    return `${ch.power}${ch.landwalk.join('')}`;
+  };
+
+  it('reads both whole; "Other Mountains" is not a creature type and is refused', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [LORD, PATH]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const lands = compileCard(C('Test Lands', 'Creature — Merfolk', 'Other Mountains have shroud.') as never);
+    expect(lands.ok && lands.unread).toHaveLength(1);
+  });
+
+  it("the lord: every other Merfolk, its controller's and the opponent's, and not itself or an Elf", () => {
+    const s = table(['Test Atlantis', 'Test Merfolk', 'Test Elf'], ['Test Merfolk']);
+    expect([look(s, 0, 'Test Atlantis'), look(s, 0, 'Test Merfolk'), look(s, 0, 'Test Elf'), look(s, 1, 'Test Merfolk')]).toEqual(['1', '2Island', '1', '2Island']);
+  });
+
+  it('the granted islandwalk works: no block while the defender controls an Island', () => {
+    let s = table(['Test Atlantis', 'Test Merfolk'], ['Island', 'Test Elf']);
+    s = { ...s, instances: Object.fromEntries(Object.entries(s.instances).map(([id, inst]) => [id, { ...inst, enteredTurn: 0 }])) };
+    s = advanceTo(s, 'declare-attackers');
+    const merfolk = find(s, 0, 'battlefield', 'Test Merfolk');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: merfolk, defender: 1 }] } as Action);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = passBoth(s);
+    s = advanceTo(s, 'declare-blockers');
+    expect(canBlock(s, find(s, 1, 'battlefield', 'Test Elf'), merfolk, 1)?.reason).toMatch(/islandwalk|Island/i);
+  });
+
+  it('every green creature has forestwalk, on both sides', () => {
+    const s = table(['Test Path', 'Test Elf'], ['Test Elf', 'Test Merfolk']);
+    expect([look(s, 0, 'Test Elf'), look(s, 1, 'Test Elf'), look(s, 1, 'Test Merfolk')]).toEqual(['1Forest', '1Forest', '1']);
+  });
+});
+
+describe('"Nonblack creatures get -1/-1", "Other nonblack creatures you control get +1/+1" (D2214)', () => {
+  const C = (name: string, text: string, colors: string[], pt = '2') => ({ name, type_line: 'Creature — Vampire', oracle_text: text, mana_cost: '{0}', cmc: 0, colors, layout: 'normal', power: pt, toughness: pt });
+  const EVINCAR = C('Test Evincar', 'Other black creatures get +1/+1.\nNonblack creatures get -1/-1.', ['B']);
+  const JUBILATION = C('Test Jubilation', 'Other nonblack creatures you control get +1/+1.', ['W']);
+  const ROWS = [EVINCAR, JUBILATION, C('Test Black', '', ['B']), C('Test White', '', ['W'])];
+  const deck = customDeck({ id: 'd2214', name: 'Evincar', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Swamp', count: 44 }], data: ROWS as never[] });
+  const power = (lord: string) => {
+    const s = advanceTo(arena({ decks: { 0: 'd2214', 1: 'd2214' }, deckSpecs: { d2214: deck.deck }, battlefield: { 0: [lord, 'Test Black', 'Test White'], 1: ['Test Black', 'Test White'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const of = (seat: SeatIndex, name: string) => characteristicsOf(s, s.instances[find(s, seat, 'battlefield', name)]!).power;
+    return [of(0, lord), of(0, 'Test Black'), of(0, 'Test White'), of(1, 'Test Black'), of(1, 'Test White')];
+  };
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [EVINCAR, JUBILATION]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Evincar: black creatures on both sides +1/+1, nonblack ones -1/-1, itself neither', () => {
+    expect(power('Test Evincar')).toEqual([2, 3, 1, 3, 1]);
+  });
+
+  it('the Jubilation: your other nonblack creatures only', () => {
+    expect(power('Test Jubilation')).toEqual([2, 2, 3, 2, 2]);
+  });
+});
+
 describe('"~ gets +1/-1 or -1/+1 until end of turn" (D1999)', () => {
   const LING = { name: 'Test Ling', type_line: 'Creature — Shapeshifter', oracle_text: '{0}: Test Ling gets +1/-1 or -1/+1 until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '2', toughness: '2' };
   const AURA = { name: 'Test Pemmin', type_line: 'Enchantment — Aura', oracle_text: 'Enchant creature\n{0}: Enchanted creature gets +1/-1 or -1/+1 until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' };

@@ -1942,6 +1942,8 @@ export interface ContinuousEffect {
         readonly color: Color;
         readonly everyone?: true;
         readonly other?: boolean;
+        /** "Nonblack creatures get -1/-1" (D2214): the creatures that are not the colour. */
+        readonly not?: true;
       }
     | {
         readonly kind: 'controller-subtype';
@@ -3728,7 +3730,7 @@ function effectApplies(
     case 'controller-color':
       return creature && (effect.scope.everyone === true || instance.zoneSeat === effect.controller)
         && !(effect.scope.other === true && instance.id === effect.source)
-        && layerFiveColours(state, instance, creature, typeLine).includes(effect.scope.color);
+        && layerFiveColours(state, instance, creature, typeLine).includes(effect.scope.color) !== (effect.scope.not === true);
     case 'all-creatures':
       return creature;
     /*
