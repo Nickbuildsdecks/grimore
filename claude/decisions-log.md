@@ -91970,3 +91970,34 @@ Compared before and after on the 300 cards that print "during your turn": the te
 lost.
 
 Coverage: 21,279 of 31,906 cards (+10 over D2166's 21,269), 46,047 of 59,887 lines (+13).
+
+## D2168 — Tibalt's Trickery
+
+"Counter target spell. Choose 1, 2, or 3 at random. Its controller mills that many cards, then exiles
+cards from the top of their library until they exile a nonland card with a different name than that
+spell. They may cast that card without paying its mana cost. Then they put the exiled cards on the
+bottom of their library in a random order."
+
+Read whole, as the one play its sentences are. The target spell's controller and name are taken
+before it is countered; then `trickeryFrom` (new, beside `cascadeFrom`):
+- picks 1, 2 or 3 from the game's seeded randomness;
+- mills that player that many;
+- walks their library as cascade does, stopping on a nonland card whose name differs from the
+  countered spell's;
+- offers that card to that player (not the Trickery's caster) to cast for nothing, the rest going to
+  the bottom in a random order.
+
+The spell's controller mills and walks even if the spell can't be countered, as printed. One of the
+staples list's 36 unread cards; the list now reads 837 of 872.
+
+**Tests.** 2 engine tests (the countered player's library holds Ogres, Imps and Mountains):
+- It reads whole.
+- Seat 0's Ogre is countered. Seat 0 mills 1 to 3, is offered an Imp (the only nonland card with
+  another name) and casts it for nothing. Nothing is left in exile, and the library is short only
+  the milled cards and the Imp.
+
+**Faults injected by hand,** caught and restored: the name ignored (the walk stopped on an Ogre),
+the caster walking instead of the spell's controller, no mill, the spell not countered (1 test
+each).
+
+Coverage: 21,280 of 31,906 cards (+1 over D2167's 21,279), 46,048 of 59,887 lines (+1).
