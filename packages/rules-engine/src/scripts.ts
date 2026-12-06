@@ -50695,7 +50695,9 @@ export function withoutAbilityWord(line: string): string {
     Flavor words too (CR 207.2d, D1737): "Rapid-fire Battle Cannon —" (Knight Paladin), "Warp Blast —"
     (Zoanthrope), up to six words, hyphens allowed. Like an ability word they have no rules meaning.
   */
-  const split = /^([A-Za-z][A-Za-z'’-]*(?: [A-Za-z'’-]+){0,5})\s*[—–]\s*(.+)$/
+  // And an exclaimed one (D2219): "Exterminate! —" (Dalek Drone), "Tunnel Snakes Rule! —", up to
+  // seven words ("I've Come Up with a New Recipe! —"). No commas, so a Saga's "I, II —" is not one.
+  const split = /^([A-Za-z][A-Za-z'’-]*(?: [A-Za-z'’-]+){0,6}!?)\s*[—–]\s*(.+)$/
     .exec(line.trim());
   if (split === null) return line;
   const label = plain(split[1]!).toLowerCase();

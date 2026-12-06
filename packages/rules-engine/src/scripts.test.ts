@@ -120238,6 +120238,30 @@ describe('"Other outlaws you control have haste" (D2218)', () => {
   });
 });
 
+describe('an exclaimed flavor word, "Exterminate! —" (D2219)', () => {
+  const DRONE = { name: 'Test Drone', type_line: 'Artifact Creature — Dalek', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', power: '3', toughness: '3',
+    oracle_text: 'Menace\nExterminate! — When Test Drone enters, destroy target creature an opponent controls. That player loses 3 life.' };
+  const LONG = { name: 'Test Recipe', type_line: 'Creature — Human', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '1', toughness: '1',
+    oracle_text: "I've Come Up with a New Recipe! — When Test Recipe enters, you gain 2 life." };
+  const SAGA = { name: 'Test Chronicle', type_line: 'Enchantment — Saga', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'saga',
+    oracle_text: '(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI, II — Draw a card.\nIII — You gain 3 life.' };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2', oracle_text: '' };
+  const deck = customDeck({ id: 'd2219', name: 'Drone', entries: [{ name: 'Test Drone', count: 4 }, { name: 'Test Bear', count: 8 }, { name: 'Swamp', count: 48 }], data: [DRONE, BEAR] as never[] });
+
+  it('reads the line after the label, up to seven words, and leaves a Saga\'s chapters as they were', () => {
+    for (const r of [DRONE, LONG, SAGA]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Drone destroys the creature and its controller loses 3 life', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd2219', 1: 'd2219' }, deckSpecs: { d2219: deck.deck }, hands: { 0: ['Test Drone'] }, battlefield: { 1: ['Test Bear'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const bear = find(s, 1, 'battlefield', 'Test Bear');
+    const life = s.seats[1]!.life;
+    s = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Drone') } as Action));
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect([s.instances[bear]!.zone, life - s.seats[1]!.life]).toEqual(['graveyard', 3]);
+  });
+});
+
 describe('"~ gets +1/-1 or -1/+1 until end of turn" (D1999)', () => {
   const LING = { name: 'Test Ling', type_line: 'Creature — Shapeshifter', oracle_text: '{0}: Test Ling gets +1/-1 or -1/+1 until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '2', toughness: '2' };
   const AURA = { name: 'Test Pemmin', type_line: 'Enchantment — Aura', oracle_text: 'Enchant creature\n{0}: Enchanted creature gets +1/-1 or -1/+1 until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' };
