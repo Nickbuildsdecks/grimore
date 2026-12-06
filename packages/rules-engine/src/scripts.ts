@@ -19304,7 +19304,7 @@ function selfEffect(
           }), c.source, c.controller),
         };
       }
-    } else if (/^(?:up to (?:one|two|three) )?target\b/i.test(what)) {
+    } else if (/^(?:up to (?:one|two|three) |any number of )?target\b/i.test(what)) {
       const spec = targetSpecFrom(what, false);
       if (spec !== null) return { targets: [spec], effect: (c) => goad(c.state, cardTargets(c), c.source, c.controller) };
     }
@@ -25723,6 +25723,15 @@ const TRIGGER_SHAPES: readonly ({
     prologue: () => /^Whenever you attack a player, (.+)$/i,
     on: [{ kind: 'attack-declared', by: 'you', atAPlayer: true, perPlayer: true }],
   },
+  /*
+    "Whenever one or more creatures attack one of your opponents" (D2207, Frenzied Gorespawn,
+    Garruk, Curse Breaker's -4): anybody's creatures, once for each player attacked (D2204) who is an
+    opponent of the watcher's controller; "those creatures" are the ones aimed at that player.
+  */
+  {
+    prologue: () => /^Whenever one or more creatures attack one of your opponents, (.+)$/i,
+    on: [{ kind: 'attack-declared', by: 'any', perPlayer: true, atOpponent: true }],
+  },
   // Anybody's declaration with any count (D1125): "Whenever one or more creatures attack"
   // (Duelist's Heritage, Lightmine Field), and "Whenever a player attacks" (Mirkwood Trapper).
   {
@@ -28629,6 +28638,19 @@ function eventRelativeEffect(
     controller discards a card". The object is the one that targeted it (`c.answering`), as for
     ward; the payment is ward's question (`wardAsks`).
   */
+  /*
+    "~ deals 2 damage to them" after one player's act (D2210): Vengeful Tracker's "Whenever an
+    opponent sacrifices an artifact", Razorkin Needlehead's "draws a card", Rivalry's "each player's
+    upkeep". Read as "… to that player". Only events that are one player's: after a batch of creatures
+    ("one or more creatures attack you") "them" may be the creatures, and that is refused.
+  */
+  const toThem = /^(.+ deals (?:\d+|X) damage) to them$/i.exec(text);
+  const ONE_PLAYERS: readonly TriggerDef['on']['kind'][] = [
+    'spell-cast', 'sacrifices', 'draws', 'discards', 'step', 'land-played', 'cycles', 'searches', 'ability-activated', 'life-gained', 'life-lost',
+  ];
+  if (toThem !== null && events.length > 0 && events.every((one) => ONE_PLAYERS.includes(one.kind))) {
+    return eventRelativeEffect(`${toThem[1]!} to that player`, name, events);
+  }
   const answered = /^counter that (?:spell or ability|spell|ability)(?: unless its controller (?:pays ((?:\{[^}]+\})+)|(discards a card)))?$/i.exec(text);
   // And on a trigger about you or a permanent of yours (D2074): Amulet of Safekeeping's "Whenever you
   // become the target …", Unsettled Mariner's "you or a permanent you control", Diffusion Sliver's
@@ -29418,9 +29440,13 @@ function eventRelativeEffect(
 
     A planeswalker that was attacked takes the damage **instead of** its controller, which is the
     printed card and the reason the clause names both.
+
+    And "… that creature is attacking" (D2209, Raid Bombardment, Cavalcade of Calamity), the same
+    attack named the other way, which reaches here as "it is attacking" (the trigger's "that
+    creature" is its attacker, and is read as "it" before this).
   */
   const rider = new RegExp(
-    `^(?:${self}|it) deals (\\d+) damage to the player or planeswalker it['\u2019]s attacking$`, 'i',
+    `^(?:${self}|it) deals (\\d+) damage to the player or planeswalker (?:it['\u2019]s|it is) attacking$`, 'i',
   ).exec(text);
   if (rider !== null) {
     const amount = Number(rider[1]);
@@ -36418,6 +36444,22 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     const words = grantedKeywordList(selfLoses[1]!);
     if (words !== null) return { effect: (c) => pump(c.state, [c.source], c.source, c.controller, { removeKeywords: words }) };
   }
+  /*
+    And a loss with a gain (D2208): "Until end of turn, Gargoyle Sentinel loses defender and gains
+    flying", Xathrid Slyblade's "loses hexproof and gains first strike and deathtouch", Jaded
+    Analyst. The loss first, then the gain, two effects in that order: a keyword lost and gained in
+    one sentence is had (Surge Engine's kin print none, but the order is the sentence's).
+  */
+  const selfSwaps = new RegExp(`^(?:${selfRef(name)}) loses ([a-z][a-z', ]*?) and gains ([a-z][a-z', ]*?) until end of turn$`, 'i').exec(text);
+  if (selfSwaps !== null) {
+    const lost = grantedKeywordList(selfSwaps[1]!);
+    const gained = grantedKeywordList(selfSwaps[2]!);
+    if (lost !== null && gained !== null) {
+      return {
+        effect: (c) => pump(pump(c.state, [c.source], c.source, c.controller, { removeKeywords: lost }), [c.source], c.source, c.controller, { keywords: gained }),
+      };
+    }
+  }
   // Any one target creature (D1031).
   const stripped = /^((?:another |up to one (?:other )?)?target [^,]+?) loses ([a-z][a-z', ]*?) until end of turn$/i
     .exec(text);
@@ -37696,14 +37738,29 @@ function readEffectCore(
     (Hapatra). The clause read as "any number of target <kind>s an opponent controls", and its one
     spec told that no two of its targets may share a controller (`differentControllers`).
   */
-  const perOpponent = /^for each opponent, (return|tap|untap|destroy|exile) up to one target (.+?) that player controls( to its owner's hand)?$/i.exec(clause.trim().replace(/\.$/, ''));
+  /*
+    And "goad", and the required form without "up to one" (D2207, Frenzied Gorespawn's "for each
+    opponent, goad target creature that player controls", Sylvan Primordial's "destroy target
+    noncreature permanent that player controls"), and "that opponent controls" (Ood Sphere): the
+    required form is one target for each opponent who controls a legal one (`eachController`).
+  */
+  const perOpponent = /^for each opponent, (return|tap|untap|destroy|exile|goad) (up to one )?target (.+?) that (?:player|opponent) controls( to its owner's hand)?$/i.exec(clause.trim().replace(/\.$/, ''));
   if (perOpponent !== null) {
-    const plural = perOpponent[2]!.replace(/\b(permanent|creature|artifact|enchantment|planeswalker|land)\b/gi, '$1s');
-    const rest = perOpponent[3] === undefined ? '' : " to their owners' hands";
+    const plural = perOpponent[3]!.replace(/\b(permanent|creature|artifact|enchantment|planeswalker|land)\b/gi, '$1s');
+    const rest = perOpponent[4] === undefined ? '' : " to their owners' hands";
     const inner = readEffect(`${perOpponent[1]!} any number of target ${plural} an opponent controls${rest}`, name, where);
     const only = inner?.targets?.length === 1 ? inner.targets[0]! : undefined;
     if (inner !== null && only !== undefined && (only.count ?? 1) === ANY_NUMBER_OF_TARGETS && (inner.decisions ?? []).length === 0) {
-      return { ...inner, targets: [{ ...only, differentControllers: true, description: `up to one target ${perOpponent[2]!} each opponent controls` }] };
+      const required = perOpponent[2] === undefined;
+      return {
+        ...inner,
+        targets: [{
+          ...only,
+          differentControllers: true,
+          ...(required ? { eachController: true as const } : {}),
+          description: `${required ? '' : 'up to one '}target ${perOpponent[3]!} each opponent controls`,
+        }],
+      };
     }
     return null;
   }
@@ -47590,7 +47647,8 @@ function composeEffectsAsPrinted(
       Each card target that sentence took, still on the battlefield, gets the counters. A counter the
       rules give a meaning of their own (\`RULES_COUNTERS\`) is refused, as everywhere.
     */
-    const onEach = /^put (a|an|one|two|three) ([a-z+\/\-0-9]+) counters? on each of them\.?$/i.exec(clause.trim());
+    // And "on each of those creatures" (D2207, Hapatra after its one target from each opponent).
+    const onEach = /^put (a|an|one|two|three) ([a-z+\/\-0-9]+) counters? on each of (?:them|those (?:creatures|permanents))\.?$/i.exec(clause.trim());
     // Other sentences may aim at players (Homesickness's "Target player draws two cards"): a player
     // takes no counter, so "them" can only mean the one sentence that aimed at several cards.
     const aimers = parts.filter((part) => part.targets !== undefined && !part.targets.every((spec) => spec.kind === 'player'));
@@ -51536,9 +51594,25 @@ function defenderEvasionFromLine(line: string, name: string): Partial<CardScript
 
 function conditionalStaticFromLine(line: string, name: string): Partial<CardScript> | null {
   // "During your turn, ~ has first strike" (D941) is the general form's "As long as it's your turn".
-  const text = withoutAbilityWord(plain(line).trim().replace(/\.\s*$/, ''))
-    .replace(/^during your turn, /i, "as long as it's your turn, ");
+  // And with the condition last (D2210, Razorkin Needlehead): "~ has first strike during your turn".
   const self = selfRef(name);
+  const text = withoutAbilityWord(plain(line).trim().replace(/\.\s*$/, ''))
+    .replace(/^during your turn, /i, "as long as it's your turn, ")
+    .replace(new RegExp(`^((?:${self}) has [a-z ,]+?) during your turn$`, 'i'), "$1 as long as it's your turn");
+
+  /*
+    "As long as Wonder is in your graveyard and you control an Island, creatures you control have
+    flying" (D2211, the Incarnations: Wonder, Filth, Valor, Anger, Brawn). The line read without the
+    graveyard, as "As long as you control an Island, …", and each of its statics marked to work from
+    the graveyard instead of the battlefield (`inGraveyard`). Statics only: nothing else this reader
+    returns has a graveyard reading.
+  */
+  const fromYard = new RegExp(`^as long as (?:${self}) is in your graveyard and (.+?), (.+)$`, 'i').exec(text);
+  if (fromYard !== null) {
+    const inner = conditionalStaticFromLine(`As long as ${fromYard[1]!}, ${fromYard[2]!}`, name);
+    if (inner === null || Object.keys(inner).some((key) => key !== 'statics') || (inner.statics ?? []).length === 0) return null;
+    return { statics: inner.statics!.map((entry) => ({ ...entry, inGraveyard: true as const })) };
+  }
 
   /*
     The condition comes off the end first, because the effect in front of it is the same sentence a
@@ -53559,6 +53633,17 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
       (_m, other: string | undefined, type: string, verb: string, rest: string) =>
         `${other === undefined ? '' : 'Other '}${type} creatures you control ${verb === 'gets' ? 'get' : 'have'} ${rest}`,
     )
+    /*
+      And "that's a" (D2212): "Each other creature you control that's a Fungus or Saproling gets
+      +1/+1" (Sporecrown Thallid), "Each creature you control that's a Wolf or a Werewolf gets +1/+1
+      and has trample" (Howlpack Resurgence), Kaheera's five. The list shape below, "(Other) Fungus
+      and Saproling creatures you control get …", which checks each word is a creature type.
+    */
+    .replace(
+      /^[Ee]ach (other )?creature you control that's an? ((?:[A-Z][A-Za-z'-]*, )*[A-Z][A-Za-z'-]*,? or (?:an? )?[A-Z][A-Za-z'-]*) (gets|has) (.+)$/,
+      (_m, other: string | undefined, types: string, verb: string, rest: string) =>
+        `${other === undefined ? '' : 'Other '}${types.replace(/,? or (?:an? )?/, ', and ')} creatures you control ${verb === 'gets' ? 'get' : 'have'} ${rest.replace(/ and has /g, ' and have ')}`,
+    )
     // The Magemarks (D1832): "Creatures you control that are enchanted get +1/+1" is D1411's
     // "Enchanted creatures you control get +1/+1", the kind word after the noun.
     .replace(/^creatures you control that are (enchanted|equipped) (get|have) /i, (_m, kind: string, verb: string) =>
@@ -53682,11 +53767,13 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
     creature of both gets the bonus once. Both words must be creature types: "Mounts and Vehicles"
     is not, and stays unread, as does "Treefolk and Forests".
   */
-  const twoTypes = /^([Oo]ther )?([A-Z][A-Za-z'-]*) and ([A-Z][A-Za-z'-]*)(?: creatures)? you control (get|have) (.+)$/.exec(text);
+  // And a list of them (D2212): "Cat, Elemental, Nightmare, Dinosaur, and Beast creatures".
+  const twoTypes = /^([Oo]ther )?((?:[A-Z][A-Za-z'-]*, )*[A-Z][A-Za-z'-]*),? and ([A-Z][A-Za-z'-]*)(?: creatures)? you control (get|have) (.+)$/.exec(text);
   // Each a creature type once singular: "Forests" (Timber Protector) or "Vehicles" (Kolodin) is not.
-  const pairTypes = twoTypes === null ? null : [twoTypes[2]!, twoTypes[3]!].map((word) => {
-    const sub = subtypeFromTribalPhrase(word, 'plural') ?? word;
-    return isCreatureType(sub) ? sub : null;
+  // A word already singular is taken as it is (D2212): "Fungus", which no plural reading finds.
+  const pairTypes = twoTypes === null ? null : [...twoTypes[2]!.split(', '), twoTypes[3]!].map((word) => {
+    const sub = subtypeFromTribalPhrase(word, 'plural');
+    return sub !== null && isCreatureType(sub) ? sub : isCreatureType(word) ? word : null;
   });
   let filter: PumpOptions = {};
   if (scope !== null) {

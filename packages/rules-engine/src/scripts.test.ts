@@ -69731,6 +69731,90 @@ describe('"they" / "those creatures" after an attack declaration (D2206)', () =>
   });
 });
 
+describe('"For each opponent, goad / destroy target … that player controls", and "attack one of your opponents" (D2207)', () => {
+  const row = (name: string, type: string, text: string, pt?: [string, string]) => ({
+    name, type_line: type, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: text, ...(pt === undefined ? {} : { power: pt[0], toughness: pt[1] }) });
+  const GORESPAWN = row('Test Gorespawn', 'Creature — Horror', 'When Test Gorespawn enters, for each opponent, goad target creature that player controls.\nWhenever one or more creatures attack one of your opponents, those creatures gain menace until end of turn.', ['0', '4']);
+  const RAZER = row('Test Razer', 'Creature — Elemental', 'When Test Razer enters, for each opponent, destroy target creature that player controls.', ['1', '1']);
+  const FROST = row('Test Frost', 'Creature — Sphinx', 'When Test Frost enters, for each opponent, tap up to one target creature that player controls. Put a stun counter on each of those creatures.', ['1', '1']);
+  const SPHERE = row('Test Sphere', 'Sorcery', 'For each opponent, goad up to one target creature that opponent controls.');
+  const BEAR = row('Test Bear', 'Creature — Bear', '', ['2', '2']);
+  const ROWS = [GORESPAWN, RAZER, FROST, SPHERE, BEAR];
+  const deck = customDeck({ id: 'd2207', name: 'Each opponent', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 45 }], data: ROWS as never[] });
+  const pod = (hand: string, battlefield: Record<number, string[]>): GameState => {
+    const s = arena({ format: 'pod', seats: 3, decks: { 0: 'd2207', 1: 'd2207', 2: 'd2207' }, deckSpecs: { d2207: deck.deck }, hands: { 0: [hand] }, battlefield, turn: 3, firstSeat: 0 });
+    return advanceTo({ ...s, instances: Object.fromEntries(Object.entries(s.instances).map(([id, inst]) => [id, { ...inst, enteredTurn: 0 }])) }, 'precombat-main');
+  };
+  const cast = (s: GameState, name: string) => {
+    let next = passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name) } as Action));
+    for (let i = 0; i < 4 && next.pendingChoice === null && next.stackOrder.length > 0; i++) next = passBoth(next);
+    return next;
+  };
+  const choose = (s: GameState, targets: readonly string[]) => apply(s, { type: 'auto:choose', by: 0, targets: targets.map((id) => ({ kind: 'card', id })) } as Action);
+  const settle = (s: GameState) => { let next = s; for (let i = 0; i < 6 && next.stackOrder.length > 0; i++) next = passBoth(next); return next; };
+  const bearsOf = (s: GameState, seat: SeatIndex) => ids(s, seat, 'battlefield').filter((id) => nameOf(s, id) === 'Test Bear');
+
+  it('reads them whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the required form: one from each opponent, none left out, never two of one', () => {
+    const s = cast(pod('Test Razer', { 1: ['Test Bear', 'Test Bear'], 2: ['Test Bear'] }), 'Test Razer');
+    const ones = bearsOf(s, 1);
+    const two = bearsOf(s, 2)[0]!;
+    expect(() => choose(s, [ones[0]!])).toThrow(/choose/);
+    expect(() => choose(s, [ones[0]!, ones[1]!])).toThrow(/different player/);
+    const done = settle(choose(s, [ones[0]!, two]));
+    expect([done.instances[ones[0]!]!.zone, done.instances[two]!.zone, done.instances[ones[1]!]!.zone]).toEqual(['graveyard', 'graveyard', 'battlefield']);
+  });
+
+  it('an opponent with nothing to target is passed over', () => {
+    const s = cast(pod('Test Razer', { 1: ['Test Bear'] }), 'Test Razer');
+    const one = bearsOf(s, 1)[0]!;
+    expect(settle(choose(s, [one])).instances[one]!.zone).toBe('graveyard');
+  });
+
+  it('the bot takes one from each opponent for the required form', () => {
+    const s = cast(pod('Test Razer', { 0: ['Test Bear'], 1: ['Test Bear', 'Test Bear'], 2: ['Test Bear'] }), 'Test Razer');
+    const act = botAction(s, 0) as { type: string; targets?: { id: string }[] } | null;
+    expect(act?.type).toBe('auto:choose');
+    expect((act!.targets ?? []).map((t) => s.instances[t.id]!.zoneSeat).sort()).toEqual([1, 2]);
+  });
+
+  it("the Gorespawn goads one of each opponent's creatures", () => {
+    const s = cast(pod('Test Gorespawn', { 1: ['Test Bear'], 2: ['Test Bear'] }), 'Test Gorespawn');
+    const targets = [bearsOf(s, 1)[0]!, bearsOf(s, 2)[0]!];
+    const done = settle(choose(s, targets));
+    expect(targets.map((id) => characteristicsOf(done, done.instances[id]!).goadedBy)).toEqual([[0], [0]]);
+  });
+
+  it('the Frost: each creature chosen is tapped and takes a stun counter, the other does not', () => {
+    const s = cast(pod('Test Frost', { 1: ['Test Bear', 'Test Bear'], 2: ['Test Bear'] }), 'Test Frost');
+    const [a, b] = bearsOf(s, 1);
+    const c = bearsOf(s, 2)[0]!;
+    const done = settle(choose(s, [a!, c]));
+    expect([a!, c, b!].map((id) => [done.instances[id]!.tapped, done.instances[id]!.counters['stun'] ?? 0])).toEqual([[true, 1], [true, 1], [false, 0]]);
+  });
+
+  it("in a pod, only the creatures attacking one of the watcher's opponents gain menace", () => {
+    let s = pod('Test Bear', { 0: ['Test Bear', 'Test Bear'], 1: ['Test Gorespawn'] });
+    s = advanceTo(s, 'declare-attackers');
+    const [atOne, atTwo] = bearsOf(s, 0);
+    s = settle(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: atOne!, defender: 1 }, { attacker: atTwo!, defender: 2 }] } as Action));
+    const menace = (id: string) => characteristicsOf(s, s.instances[id]!).keywords.has('menace' as never);
+    expect([menace(atOne!), menace(atTwo!)]).toEqual([false, true]);
+  });
+
+  it("and the watcher's own creatures attacking its opponent gain it too", () => {
+    let s = pod('Test Bear', { 0: ['Test Gorespawn', 'Test Bear'] });
+    s = advanceTo(s, 'declare-attackers');
+    const bear = bearsOf(s, 0)[0]!;
+    s = settle(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: bear, defender: 1 }] } as Action));
+    expect(characteristicsOf(s, s.instances[bear]!).keywords.has('menace' as never)).toBe(true);
+  });
+});
+
 describe('three counts off the turn\'s tallies: life gained, cards discarded, spells opponents cast (D1720)', () => {
   const R = (name: string, text: string) => ({ name, type_line: 'Sorcery', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal' });
   const HOLLOW = R('Test Hollow', "You gain 1 life for each card you've cycled or discarded this turn.");
@@ -119735,6 +119819,222 @@ describe('"~ loses defender until end of turn" (D1998)', () => {
     for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
     const ch = characteristicsOf(s, s.instances[wall]!);
     expect([ch.keywords.has('defender'), ch.cantAttack]).toEqual([false, false]);
+  });
+});
+
+describe('"~ loses A and gains B until end of turn" (D2208)', () => {
+  const R = (name: string, text: string) => ({ name, type_line: 'Creature — Gargoyle', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal', power: '3', toughness: '3' });
+  const GARGOYLE = R('Test Gargoyle', 'Defender\n{0}: Until end of turn, Test Gargoyle loses defender and gains flying.');
+  const SLYBLADE = R('Test Slyblade', 'Hexproof\n{0}: Until end of turn, Test Slyblade loses hexproof and gains first strike and deathtouch.');
+  const ANALYST = R('Test Analyst', 'Defender\nWhenever you draw your second card each turn, Test Analyst loses defender and gains vigilance until end of turn.');
+  const ODD = R('Test Odd', 'Flying\n{0}: Test Odd loses flying and gains flying until end of turn.');
+  const ROWS = [GARGOYLE, SLYBLADE, ANALYST, ODD];
+  const deck = customDeck({ id: 'd2208', name: 'Gargoyle', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 48 }], data: ROWS as never[] });
+  const after = (name: string) => {
+    let s = advanceTo(arena({ decks: { 0: 'd2208', 1: 'd2208' }, deckSpecs: { d2208: deck.deck }, battlefield: { 0: [name] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const id = find(s, 0, 'battlefield', name);
+    const before = characteristicsOf(s, s.instances[id]!);
+    s = apply(s, { type: 'auto:activate', by: 0, card: id, abilityIndex: 0 } as Action);
+    for (let i = 0; i < 4 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    return { before, now: characteristicsOf(s, s.instances[id]!) };
+  };
+  const kw = (ch: ReturnType<typeof characteristicsOf>, words: string[]) => words.map((w) => ch.keywords.has(w as never));
+
+  it('reads all four whole', () => {
+    for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Gargoyle loses defender, gains flying, and can attack', () => {
+    const { before, now } = after('Test Gargoyle');
+    expect([...kw(before, ['defender', 'flying']), before.cantAttack]).toEqual([true, false, true]);
+    expect([...kw(now, ['defender', 'flying']), now.cantAttack]).toEqual([false, true, false]);
+  });
+
+  it('the Slyblade loses hexproof and gains both of its keywords', () => {
+    expect(kw(after('Test Slyblade').now, ['hexproof', 'first strike', 'deathtouch'])).toEqual([false, true, true]);
+  });
+
+  it('the loss before the gain: a keyword lost and gained in one sentence is had', () => {
+    expect(kw(after('Test Odd').now, ['flying'])).toEqual([true]);
+  });
+});
+
+describe('"deals 1 damage to the player or planeswalker that creature is attacking" (D2209)', () => {
+  const C = (name: string, text: string, power = '1', toughness = '1') => ({ name, type_line: 'Creature — Goblin', oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', power, toughness });
+  const BOMBARDMENT = { name: 'Test Bombardment', type_line: 'Enchantment', oracle_text: 'Whenever a creature you control with power 2 or less attacks, Test Bombardment deals 1 damage to the player or planeswalker that creature is attacking.', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal' };
+  const WALKER = { name: 'Test Walker', type_line: 'Legendary Planeswalker — Testa', oracle_text: '+1: You gain 1 life.', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', loyalty: '5' };
+  const ROWS = [BOMBARDMENT, WALKER, C('Test Goblin', '', '2', '2'), C('Test Ogre', '', '3', '3')];
+  const deck = customDeck({ id: 'd2209', name: 'Bombardment', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Mountain', count: 44 }], data: ROWS as never[] });
+  const attack = (who: string[], atWalker = false) => {
+    let s = arena({ decks: { 0: 'd2209', 1: 'd2209' }, deckSpecs: { d2209: deck.deck }, battlefield: { 0: ['Test Bombardment', 'Test Goblin', 'Test Goblin', 'Test Ogre'], 1: ['Test Walker'] }, turn: 3, firstSeat: 0 });
+    s = advanceTo({ ...s, instances: Object.fromEntries(Object.entries(s.instances).map(([id, inst]) => [id, { ...inst, enteredTurn: 0 }])) }, 'declare-attackers');
+    const walker = find(s, 1, 'battlefield', 'Test Walker');
+    const before = [s.seats[1]!.life, s.instances[walker]!.counters['loyalty'] ?? 0];
+    const mine = ids(s, 0, 'battlefield');
+    const picked = who.map((name, i) => mine.filter((id) => nameOf(s, id) === name)[who.slice(0, i).filter((n) => n === name).length]!);
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: picked.map((attacker) => ({ attacker, defender: 1, ...(atWalker ? { planeswalker: walker } : {}) })) } as Action);
+    for (let i = 0; i < 12 && s.stackOrder.length > 0; i++) s = passBoth(s);
+    return [before[0]! - s.seats[1]!.life, before[1]! - (s.instances[walker]!.counters['loyalty'] ?? 0)];
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(BOMBARDMENT as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('once for each small attacker, at the player; none for the big one', () => {
+    expect(attack(['Test Goblin', 'Test Goblin'])).toEqual([2, 0]);
+    expect(attack(['Test Ogre'])).toEqual([0, 0]);
+  });
+
+  it('at the planeswalker it attacks, not its controller', () => {
+    expect(attack(['Test Goblin'], true)).toEqual([0, 1]);
+  });
+});
+
+describe('"deals N damage to them" after one player\'s act, and "has first strike during your turn" (D2210)', () => {
+  const C = (name: string, type: string, text: string, pt?: [string, string]) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...(pt === undefined ? {} : { power: pt[0], toughness: pt[1] }) });
+  const TRACKER = C('Test Tracker', 'Creature — Human Rogue', 'Whenever an opponent sacrifices an artifact, Test Tracker deals 2 damage to them.', ['2', '2']);
+  const NEEDLEHEAD = C('Test Needlehead', 'Creature — Human', 'Test Needlehead has first strike during your turn.\nWhenever an opponent draws a card, Test Needlehead deals 1 damage to them.', ['2', '1']);
+  const PYRE = C('Test Pyre', 'Artifact', '{0}, Sacrifice an artifact: You gain 1 life.');
+  const BAUBLE = C('Test Bauble', 'Artifact', '');
+  const ROWS = [TRACKER, NEEDLEHEAD, PYRE, BAUBLE];
+  const deck = customDeck({ id: 'd2210', name: 'Them', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  const table = (battlefield: Record<number, string[]>, firstSeat: SeatIndex, step: string) =>
+    advanceTo(arena({ decks: { 0: 'd2210', 1: 'd2210' }, deckSpecs: { d2210: deck.deck }, battlefield, turn: 3, firstSeat } as never), step as never);
+
+  it('reads both whole; "them" after a batch of creatures stays unread', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [TRACKER, NEEDLEHEAD]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    for (const text of [
+      'Whenever one or more creatures attack you, Test Batch deals 1 damage to them.',
+      'Whenever one or more creatures you control deal combat damage to a player, Test Batch deals 1 damage to them.',
+    ]) {
+      const batch = compileCard(C('Test Batch', 'Creature — Human', text, ['1', '1']) as never);
+      expect(batch.ok && batch.unread, text).toHaveLength(1);
+    }
+  });
+
+  it('the Tracker: an opponent who sacrifices an artifact is dealt 2 damage', () => {
+    let s = table({ 0: ['Test Tracker'], 1: ['Test Pyre', 'Test Bauble'] }, 1, 'precombat-main');
+    const life = [s.seats[0]!.life, s.seats[1]!.life];
+    s = apply(s, { type: 'auto:activate', by: 1, card: find(s, 1, 'battlefield', 'Test Pyre'), abilityIndex: 0, sacrifice: find(s, 1, 'battlefield', 'Test Bauble') } as Action);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect(s.instances[find(s, 1, 'graveyard', 'Test Bauble')]).toBeDefined();
+    expect([s.seats[0]!.life - life[0]!, s.seats[1]!.life - life[1]!]).toEqual([0, -2 + 1]);
+  });
+
+  it('the Needlehead: an opponent who draws is dealt 1 damage', () => {
+    const before = table({ 0: ['Test Needlehead'] }, 1, 'upkeep');
+    let s = advanceTo(before, 'precombat-main' as never);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    expect([s.seats[0]!.life - before.seats[0]!.life, s.seats[1]!.life - before.seats[1]!.life]).toEqual([0, -1]);
+  });
+
+  it('the Needlehead has first strike on its controller\'s turn and not on the opponent\'s', () => {
+    const fs = (first: SeatIndex) => {
+      const s = table({ 0: ['Test Needlehead'] }, first, 'precombat-main');
+      return characteristicsOf(s, s.instances[find(s, 0, 'battlefield', 'Test Needlehead')]!).keywords.has('first strike' as never);
+    };
+    expect([fs(0), fs(1)]).toEqual([true, false]);
+  });
+});
+
+describe('"As long as ~ is in your graveyard and you control a Plains, …" (D2211)', () => {
+  const VALOR = { name: 'Test Valor', type_line: 'Creature — Incarnation', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: '2', toughness: '2',
+    oracle_text: 'First strike\nAs long as Test Valor is in your graveyard and you control a Plains, creatures you control have first strike.' };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2', oracle_text: '' };
+  // Statics in both places: its battlefield one must install although its graveyard one is still there as it arrives.
+  const EMBER = { name: 'Test Ember', type_line: 'Creature — Incarnation', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: '1', toughness: '1',
+    oracle_text: 'Other creatures you control get +1/+0.\nAs long as Test Ember is in your graveyard and you control a Plains, creatures you control have first strike.' };
+  const ROWS = [VALOR, BEAR, EMBER];
+  const deck = customDeck({ id: 'd2211', name: 'Valor', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Plains', count: 26 }, { name: 'Forest', count: 26 }], data: ROWS as never[] });
+  const table = (battlefield: Record<number, string[]>, graveyard: Record<number, string[]>) => advanceTo(arena({
+    decks: { 0: 'd2211', 1: 'd2211' }, deckSpecs: { d2211: deck.deck }, battlefield, graveyard, turn: 3, firstSeat: 0,
+  } as never), 'precombat-main');
+  const strikes = (s: GameState, seat: SeatIndex) => ids(s, seat, 'battlefield').filter((id) => nameOf(s, id) === 'Test Bear')
+    .map((id) => characteristicsOf(s, s.instances[id]!).keywords.has('first strike' as never));
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [VALOR, EMBER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it("in its owner's graveyard with a Plains: the owner's creatures have first strike, the opponent's do not", () => {
+    const s = table({ 0: ['Plains', 'Test Bear'], 1: ['Plains', 'Test Bear'] }, { 0: ['Test Valor'] });
+    expect([strikes(s, 0), strikes(s, 1)]).toEqual([[true], [false]]);
+  });
+
+  it('without a Plains, nothing', () => {
+    const s = table({ 0: ['Forest', 'Test Bear'] }, { 0: ['Test Valor'] });
+    expect(strikes(s, 0)).toEqual([false]);
+  });
+
+  it('on the battlefield it grants nothing, and once it leaves the graveyard the grant ends', () => {
+    const onField = table({ 0: ['Plains', 'Test Bear', 'Test Valor'] }, {});
+    expect(strikes(onField, 0)).toEqual([false]);
+    let s = table({ 0: ['Plains', 'Test Bear'] }, { 0: ['Test Valor'] });
+    s = drain(apply(s, { type: 'card:move', by: 0, card: find(s, 0, 'graveyard', 'Test Valor'), toZone: 'exile' } as Action), 20);
+    expect(strikes(s, 0)).toEqual([false]);
+  });
+
+  it('dies into the graveyard and starts working; returns and has only its own first strike', () => {
+    let s = table({ 0: ['Plains', 'Test Bear', 'Test Valor'] }, {});
+    const valor = find(s, 0, 'battlefield', 'Test Valor');
+    s = drain(apply(s, { type: 'card:move', by: 0, card: valor, toZone: 'graveyard' } as Action), 20);
+    expect(strikes(s, 0)).toEqual([true]);
+    s = drain(apply(s, { type: 'card:move', by: 0, card: find(s, 0, 'graveyard', 'Test Valor'), toZone: 'battlefield' } as Action), 20);
+    const back = find(s, 0, 'battlefield', 'Test Valor');
+    expect([strikes(s, 0), characteristicsOf(s, s.instances[back]!).keywords.has('first strike' as never)]).toEqual([[false], true]);
+  });
+
+  it('a card with statics in both places: back from the graveyard, its battlefield static works and its graveyard one ends', () => {
+    let s = table({ 0: ['Plains', 'Test Bear'] }, { 0: ['Test Ember'] });
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    expect([strikes(s, 0), characteristicsOf(s, s.instances[bear]!).power]).toEqual([[true], 2]);
+    s = drain(apply(s, { type: 'card:move', by: 0, card: find(s, 0, 'graveyard', 'Test Ember'), toZone: 'battlefield' } as Action), 20);
+    expect([strikes(s, 0), characteristicsOf(s, s.instances[bear]!).power]).toEqual([[false], 3]);
+  });
+});
+
+describe('"Each (other) creature you control that\'s a A or B gets …", and lists of creature types (D2212)', () => {
+  const C = (name: string, type: string, text: string) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '1', toughness: '1' });
+  const THALLID = C('Test Sporecrown', 'Creature — Fungus', "Each other creature you control that's a Fungus or Saproling gets +1/+1.");
+  const KAHEERA = C('Test Orphanguard', 'Creature — Cat Beast', "Each other creature you control that's a Cat, Elemental, Nightmare, Dinosaur, or Beast gets +1/+1 and has vigilance.");
+  const PACKLORD = C('Test Packlord', 'Creature — Fungus Wolf', "Each creature you control that's a Fungus or a Saproling gets +1/+1 and has trample.");
+  const ROWS = [THALLID, KAHEERA, PACKLORD, C('Test Fungus', 'Creature — Fungus', ''), C('Test Saproling', 'Creature — Saproling', ''), C('Test Beast', 'Creature — Beast', ''), C('Test Bear', 'Creature — Bear', '')];
+  const deck = customDeck({ id: 'd2212', name: 'Lords', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 36 }], data: ROWS as never[] });
+  const sizes = (lord: string) => {
+    const s = advanceTo(arena({ decks: { 0: 'd2212', 1: 'd2212' }, deckSpecs: { d2212: deck.deck }, battlefield: { 0: [lord, 'Test Fungus', 'Test Saproling', 'Test Beast', 'Test Bear'], 1: ['Test Fungus'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const of = (seat: SeatIndex, name: string) => {
+      const ch = characteristicsOf(s, s.instances[find(s, seat, 'battlefield', name)]!);
+      return `${ch.power}${ch.keywords.has('vigilance' as never) ? 'v' : ''}`;
+    };
+    return [of(0, lord), of(0, 'Test Fungus'), of(0, 'Test Saproling'), of(0, 'Test Beast'), of(0, 'Test Bear'), of(1, 'Test Fungus')];
+  };
+
+  it('reads both whole; a word that is not a creature type is refused', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [THALLID, KAHEERA, PACKLORD]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+    const forest = compileCard(C('Test Grove', 'Creature — Treefolk', "Each creature you control that's a Treefolk or Forest gets +1/+1.") as never);
+    expect(forest.ok && forest.unread).toHaveLength(1);
+  });
+
+  it('the Sporecrown: your other Fungi and Saprolings, not itself, the Beast or an opponent\'s Fungus', () => {
+    expect(sizes('Test Sporecrown')).toEqual(['1', '2', '2', '1', '1', '1']);
+  });
+
+  it('without "other", the lord of its own type counts itself, and "and has" reads', () => {
+    const s = advanceTo(arena({ decks: { 0: 'd2212', 1: 'd2212' }, deckSpecs: { d2212: deck.deck }, battlefield: { 0: ['Test Packlord', 'Test Saproling', 'Test Bear'] }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    const of = (name: string) => {
+      const ch = characteristicsOf(s, s.instances[find(s, 0, 'battlefield', name)]!);
+      return `${ch.power}${ch.keywords.has('trample' as never) ? 't' : ''}`;
+    };
+    expect(['Test Packlord', 'Test Saproling', 'Test Bear'].map(of)).toEqual(['2t', '2t', '1']);
+  });
+
+  it('the Orphanguard: its five types get +1/+1 and vigilance, a Fungus does not', () => {
+    expect(sizes('Test Orphanguard')).toEqual(['1', '1', '1', '2v', '1', '1']);
   });
 });
 

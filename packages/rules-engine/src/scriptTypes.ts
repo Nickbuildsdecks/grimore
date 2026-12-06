@@ -152,6 +152,12 @@ export interface TargetSpec {
    */
   readonly differentControllers?: true;
   /**
+   * "For each opponent, goad **target** creature that player controls" (D2207): with
+   * `differentControllers`, and required, one target for each player who controls a legal one.
+   * Checked across the chosen targets in `checkTargets`; the bot already takes one from each (D1375).
+   */
+  readonly eachController?: true;
+  /**
    * "Up to three target creature cards **with total mana value 3 or less**" (D1354): the targets this
    * spec takes total at most this mana value. Checked across them in `checkTargets`, as `sameOwner`
    * is; the bot takes each while the total still allows it.
@@ -706,6 +712,11 @@ export type TriggerEvent =
        * not only at planeswalkers.
        */
       readonly atAPlayer?: true;
+      /**
+       * "Whenever one or more creatures attack **one of your opponents**" (D2207), on the **watched**
+       * once-for-each-player event (`perPlayer`): the player attacked is not the watcher's controller.
+       */
+      readonly atOpponent?: true;
       /**
        * "Whenever one or more **Dragons** you control attack" (D1261, The Ur-Dragon), on the
        * **watched** event: at least one attacker of this creature type. `attackerSubtypes`, on the
@@ -6149,6 +6160,12 @@ export interface CardScript {
      * installs nothing for this entry.
      */
     readonly chosenColor?: 'protection' | 'color' | 'everything';
+    /**
+     * "As long as ~ is in your graveyard, …" (D2211, the Incarnations): this entry works while the
+     * card is in its owner's graveyard, and not while it is on the battlefield. Installed by
+     * `graveyardStatics` and kept only while the card stays in that graveyard.
+     */
+    readonly inGraveyard?: true;
   }[];
   /**
    * **Soulbond** (CR 702.95): pair this creature with another unpaired creature you control as

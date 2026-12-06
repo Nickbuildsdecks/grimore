@@ -2016,6 +2016,11 @@ function triggerMatches(
         if (state === undefined || (declared.attackerIds ?? []).filter((id, i) => (filter.atAPlayer !== true || declared.attackerAtPlayer?.[i] === true)
           && attackerFits(state, id, filter)).length < (filter.atLeast ?? 1)) return false;
       }
+      // "Attack one of your opponents" (D2207): the player this once-for-each-player event is about.
+      if (want.atOpponent === true) {
+        const defender = (event as Extract<TriggerEvent, { kind: 'attack-declared' }>).defender;
+        if (defender === undefined || defender === sourceSeat) return false;
+      }
       // "You attack a player" (D1118): a player, not only planeswalkers.
       if (want.atAPlayer === true
         && ((event as Extract<TriggerEvent, { kind: 'attack-declared' }>).playersAttacked ?? []).length === 0) return false;
@@ -4985,6 +4990,13 @@ export function stateBasedActions(state: GameState): GameState {
       changed = true;
     }
 
+    // And a card in a graveyard whose statics work from there (D2211), once it is there.
+    const yard = graveyardStatics(next);
+    if (yard !== next) {
+      next = yard;
+      changed = true;
+    }
+
     /*
       CR 702.95b: a pair whose two members are no longer two creatures one player controls is
       broken.
@@ -5484,6 +5496,34 @@ function arrivalStatics(state: GameState): GameState {
       || script?.entersChoice === 'number' || script?.entersChoice === 'opponent';
     if (chooses && arrival.chosen === undefined) continue;
     next = applyStatics(next, id, arrival.zoneSeat, script);
+  }
+  return next;
+}
+
+/**
+ * The statics that work from a graveyard (D2211, CR 113.6b): "As long as Wonder is in your
+ * graveyard and you control an Island, creatures you control have flying." Each card in a graveyard
+ * whose script has such an entry, and none of its graveyard effects yet, installs them, controlled
+ * by its owner (a card in a graveyard has no controller; its owner's "you"). `expireEffects` drops
+ * them once it leaves. Whether a card's script has any is kept for each card definition.
+ */
+const HAS_GRAVEYARD_STATICS = new WeakMap<object, boolean>();
+function graveyardStatics(state: GameState): GameState {
+  let next = state;
+  for (const seat of state.seats.map((_, i) => i as SeatIndex)) {
+    for (const id of listAt(state, zoneKey(seat, 'graveyard'))) {
+      const inst = next.instances[id];
+      if (inst === undefined) continue;
+      const def = next.cardDefs[inst.defKey];
+      if (def === undefined) continue;
+      let has = HAS_GRAVEYARD_STATICS.get(def);
+      if (has === undefined) {
+        has = (scriptForCard(def)?.statics ?? []).some((entry) => entry.inGraveyard === true);
+        HAS_GRAVEYARD_STATICS.set(def, has);
+      }
+      if (!has || next.effects.some((effect) => effect.source === id && effect.inGraveyard === true)) continue;
+      next = applyStatics(next, id, inst.owner, scriptForCard(def), 'graveyard');
+    }
   }
   return next;
 }
@@ -9181,10 +9221,13 @@ export function withChosen(entry: StaticEntry, chosen: CardInstance['chosen']): 
 
 function applyStatics(
   state: GameState, id: string, controller: SeatIndex, script: CardScript | undefined,
+  where: 'battlefield' | 'graveyard' = 'battlefield',
 ): GameState {
   let next = state;
   const chosen = state.instances[id]?.chosen;
   for (const raw of script?.statics ?? []) {
+    // A graveyard's statics there and only there (D2211), the battlefield's on the battlefield.
+    if ((raw.inGraveyard === true) !== (where === 'graveyard')) continue;
     /*
       "The chosen type" and "the chosen color" (D641), filled in from what this permanent chose as
       it entered. A static that needs an answer the permanent does not have installs nothing: an
@@ -9230,6 +9273,7 @@ function applyStatics(
       autoSeq: seq,
       effects: [...next.effects, {
         id: `fx${seq}`, source: id, controller, scope, duration: 'permanent', createdTurn: next.turn, fromStatic: true,
+        ...(where === 'graveyard' ? { inGraveyard: true as const } : {}),
         ...modsFrom(entry.effect),
       }],
     };

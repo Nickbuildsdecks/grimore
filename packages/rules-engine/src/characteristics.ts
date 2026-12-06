@@ -1863,6 +1863,8 @@ export interface ContinuousEffect {
    * installed as it resolved no longer stops its statics from being installed.
    */
   readonly fromStatic?: true;
+  /** A static that works from its card's graveyard (D2211): kept only while the card is there. */
+  readonly inGraveyard?: true;
   readonly controller: SeatIndex;
   readonly scope:
     | { readonly kind: 'cards'; readonly ids: readonly string[] }
@@ -5253,6 +5255,8 @@ export function expireEffects(
     if (effect.duration === when) return false;
     // And one ending with the combat (D2124) ends with the turn at the latest.
     if (when === 'end-of-turn' && effect.duration === 'end-of-combat') return false;
+    // One that works from a graveyard (D2211) only while its card is in one.
+    if (effect.inGraveyard === true) return state.instances[effect.source]?.zone === 'graveyard';
     // A static effect only exists while its source is on the battlefield.
     if (effect.duration === 'permanent') {
       const source = state.instances[effect.source];

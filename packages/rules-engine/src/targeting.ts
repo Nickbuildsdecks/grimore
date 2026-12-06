@@ -388,6 +388,12 @@ export function checkTargets(
       const controllers = taken.map((t) => (t.kind === 'card' ? state.instances[t.id]?.zoneSeat : undefined));
       if (new Set(controllers).size < controllers.length) return { ok: false, reason: `${spec.description} must each be controlled by a different player` };
     }
+    // "Target creature that player controls", once for each opponent (D2207): none of them left out.
+    if (spec.eachController === true) {
+      const seatOf = (t: Target): SeatIndex | undefined => (t.kind === 'card' ? state.instances[t.id]?.zoneSeat : undefined);
+      const have = new Set(taken.map(seatOf));
+      if (available.some((t) => !have.has(seatOf(t)))) return { ok: false, reason: `choose ${spec.description}` };
+    }
     // "From a single graveyard" (D1216): one owner for all of them.
     if (spec.sameOwner === true) {
       const owners = new Set(taken.map((t) => (t.kind === 'card' ? state.instances[t.id]?.owner : undefined)));
