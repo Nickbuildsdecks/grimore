@@ -74962,3 +74962,25 @@ Compared before and after on the 5 Flares: four gained (Cultivation, Denial, Dup
 none lost.
 
 Coverage: 21,360 of 31,906 cards (+9 over D2181's 21,351), 46,175 of 59,887 lines (+19).
+
+## D2185 — "Mounts and Vehicles you control get +1/+1"
+
+D1655's "Vehicles you control …" with the creature type Mount beside it (Cloudspire Captain's "get
++1/+1", Kolodin, Triumph Caster's "have haste"). A Mount is a creature and a Vehicle an artifact, so
+the scope is every permanent the controller has (`permanents-you-control`, or the "other" form),
+narrowed to those two subtypes; the predicate is read as D1655's is.
+
+**Tests.** 2 engine tests:
+- It reads whole.
+- With it on the battlefield, the controller's 2/2 Mount is 3/3 and their 3/3 Vehicle 4/4 (crewed or
+  not, the size is the Vehicle's); a Bear stays 2/2, and an opponent's Mount stays 2/2.
+
+**Faults injected by hand,** caught and restored: the Mounts left out (1 test), the scope narrowed to
+artifacts (1 test).
+
+Compared before and after on the 4 cards that print "Mounts and Vehicles": the lines read, and no card
+is gained whole yet. Cloudspire Captain waits on "saddles Mounts and crews Vehicles as though its
+power were 2 greater", and Kolodin on its two "Whenever a Mount / Vehicle you control enters" lines.
+None lost.
+
+Coverage: 21,360 of 31,906 cards (+0 over D2184's 21,360), 46,178 of 59,887 lines (+3).
