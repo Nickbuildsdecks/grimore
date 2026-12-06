@@ -92234,3 +92234,45 @@ Long Road Home's counter reads since D2174, so D543's row now pins it under "you
 row now pins "under your control".
 
 Coverage: 21,323 of 31,906 cards (+15 over D2173's 21,308), 46,098 of 59,887 lines (+20).
+
+## D2177 — "Remove a -1/-1 counter from target creature. If you do, …"
+
+D2005's shape with a counter for the card: "{W}, {T}: Remove a -1/-1 counter from target creature. If
+you do, you gain 2 life." (Woeleecher), "Whenever Exemplar of Strength attacks, remove a -1/-1 counter
+from it. If you do, you gain 1 life.", and Noosegraf Mob's "remove a +1/+1 counter from ~. If you do,
+create a 2/2 black Zombie creature token." Not a "may", but "if you do" asks whether it happened (CR
+608.2c), and with no such counter there it did not. `clausesOf` holds the two sentences together as
+it does D2005's; the counters of that kind on the object are counted before and after the removal,
+and Y happens only if there are fewer. Only a Y that asks nothing and aims at nothing.
+
+**Tests.** 3 engine tests:
+- Both read whole.
+- With a -1/-1 counter on the target, it is removed and 2 life gained; with none, nothing gained.
+- The attack trigger: with two counters, one removed and 1 life; with none, nothing.
+
+**Faults injected by hand,** caught and restored: the life gained regardless (2 tests), the counter
+counted on the source rather than the target (1 test).
+
+Compared before and after on the 2,035 cards that print "remove a … counter" or "If you do":
+Exemplar of Strength, Noosegraf Mob and Woeleecher gained, none lost.
+
+## D2178 — "Put a land card from among the milled cards into your hand. If you can't, create a Treasure token."
+
+D1038's milled pick (Patient Naturalist: "When ~ enters, mill three cards. Put a land card from among
+the milled cards into your hand. If you can't, create a Treasure token."). `clausesOf` holds the "If
+you can't" sentence to the pick; after a pick that is not a "may", it is done when nothing was put
+there, which is when no milled card fits. It asks nothing and aims at nothing. After a "may" pick it
+stays refused, because declining is not "can't".
+
+**Tests.** 2 engine tests:
+- It reads whole.
+- From a deck of lands: the question is put, the land chosen goes to the hand, and no Treasure. From
+  a deck with no lands: three cards milled, no question, and a Treasure.
+
+**Faults injected by hand,** caught and restored: the Treasure made regardless (1 test), never made
+(1 test).
+
+Compared before and after on the 630 cards that print "mill" or "If you can't": Patient Naturalist
+gained, none lost.
+
+Coverage: 21,327 of 31,906 cards (+4 over D2176's 21,323), 46,102 of 59,887 lines (+4).
