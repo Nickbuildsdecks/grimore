@@ -92001,3 +92001,25 @@ the caster walking instead of the spell's controller, no mill, the spell not cou
 each).
 
 Coverage: 21,280 of 31,906 cards (+1 over D2167's 21,279), 46,048 of 59,887 lines (+1).
+
+## D2169 — "Activate only if ~'s power is 4 or greater"
+
+D623's "Activate only if <condition>" reads its condition through the intervening-if reader, which
+now takes the card's own size: "~'s power (or toughness) is N or greater (or less)". It is the live
+value (CR 208.3), read each time the condition is asked; a card no longer on the battlefield answers
+no. Bloodshot Trainee and Greenhilt Trainee (4 power to activate) and Kitsa, Otterball Elite gained;
+a trigger's "if ~'s power is …" uses the same condition.
+
+**Tests.** 2 engine tests (a 2/1 Trainee):
+- It reads whole.
+- At 2 power the activation is refused, and at 3 still refused. At exactly 4 it is allowed, and the
+  4 damage kills the opponent's 3/3.
+
+**Faults injected by hand,** caught and restored: the toughness read instead (1 test), always true (1
+test), "greater" read as strictly greater (1 test, after the test was moved to land on exactly 4:
+pumped to 5, it let this fault through).
+
+Compared before and after on the 18 cards that print "'s power (or toughness) is N or greater/less":
+Bloodshot Trainee, Greenhilt Trainee and Kitsa gained, none lost.
+
+Coverage: 21,283 of 31,906 cards (+3 over D2168's 21,280), 46,051 of 59,887 lines (+3).
