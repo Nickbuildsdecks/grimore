@@ -120627,6 +120627,60 @@ describe('attack triggers: another attacker of a kind, and an enchanted or encha
   });
 });
 
+describe('entries of either of two kinds (D2226)', () => {
+  const P = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const RITE = P('Test Rite', 'Sorcery', 'Whenever a creature or enchantment you control enters this turn, draw a card.');
+  const WATCHER = P('Test Watcher', 'Enchantment', 'Whenever another creature or planeswalker you control enters, you gain 1 life.');
+  const FORGE = P('Test Forge', 'Enchantment', 'Whenever an Aura or Equipment you control enters, you gain 2 life.');
+  const BEAR = P('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const GLYPH = P('Test Glyph', 'Enchantment', '');
+  const WALKER = P('Test Walker', 'Legendary Planeswalker — Testa', '+1: You gain 1 life.', { loyalty: '3' });
+  const ROCK = P('Test Rock', 'Artifact', '');
+  const BLADE = P('Test Blade', 'Artifact — Equipment', 'Equip {1}');
+  const ROWS = [RITE, WATCHER, FORGE, BEAR, GLYPH, WALKER, ROCK, BLADE];
+  const deck = customDeck({ id: 'd2226', name: 'Either', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 44 }], data: ROWS as never[] });
+  const table = (hand: string[], battlefield: string[] = []): GameState =>
+    advanceTo(arena({ decks: { 0: 'd2226', 1: 'd2226' }, deckSpecs: { d2226: deck.deck }, hands: { 0: hand }, battlefield: { 0: battlefield }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const cast = (s: GameState, name: string): GameState => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name) } as Action)), 20);
+  const drawn = (s: GameState) => -ids(s, 0, 'library').length;
+
+  it('reads each whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [RITE, WATCHER, FORGE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Rite: a creature or an enchantment entering this turn draws; an artifact does not, nor next turn', () => {
+    let s = cast(table(['Test Rite', 'Test Bear', 'Test Glyph', 'Test Rock']), 'Test Rite');
+    const start = drawn(s);
+    s = cast(s, 'Test Bear');
+    expect(drawn(s) - start).toBe(1);
+    s = cast(s, 'Test Glyph');
+    expect(drawn(s) - start).toBe(2);
+    s = cast(s, 'Test Rock');
+    expect(drawn(s) - start).toBe(2);
+  });
+
+  it('the Watcher: another creature or a planeswalker, not an artifact', () => {
+    let s = table(['Test Bear', 'Test Walker', 'Test Rock'], ['Test Watcher']);
+    const start = life(s, 0);
+    s = cast(s, 'Test Bear');
+    expect(life(s, 0) - start).toBe(1);
+    s = cast(s, 'Test Walker');
+    expect(life(s, 0) - start).toBe(2);
+    s = cast(s, 'Test Rock');
+    expect(life(s, 0) - start).toBe(2);
+  });
+
+  it('the Forge: an Equipment, not another artifact', () => {
+    let s = table(['Test Blade', 'Test Rock'], ['Test Forge']);
+    const start = life(s, 0);
+    s = cast(s, 'Test Blade');
+    expect(life(s, 0) - start).toBe(2);
+    s = cast(s, 'Test Rock');
+    expect(life(s, 0) - start).toBe(2);
+  });
+});
+
 describe('"~ gets +1/-1 or -1/+1 until end of turn" (D1999)', () => {
   const LING = { name: 'Test Ling', type_line: 'Creature — Shapeshifter', oracle_text: '{0}: Test Ling gets +1/-1 or -1/+1 until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '2', toughness: '2' };
   const AURA = { name: 'Test Pemmin', type_line: 'Enchantment — Aura', oracle_text: 'Enchant creature\n{0}: Enchanted creature gets +1/-1 or -1/+1 until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' };

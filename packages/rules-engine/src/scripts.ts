@@ -13457,6 +13457,12 @@ function notPartOfTheResolution(line: string): string | null {
   if (/^When you cast your next /i.test(text)) return null;
   // And one for the rest of the turn (D1895): "Whenever you cast a creature spell this turn, …".
   if (/^Whenever you cast an? [a-z]+ spell this turn, /i.test(text)) return null;
+  /*
+    And any trigger for the rest of the turn (D2226): Rite of Harmony's "Whenever a creature or
+    enchantment you control enters this turn, draw a card." as the spell's whole text. The resolution
+    makes it (D2035's turn-long reader), as it does when another sentence comes first.
+  */
+  if (/^Whenever [^,]+ this turn, /i.test(text)) return null;
   if (/^When(ever)? /i.test(text)) return 'triggered-ability';
   /*
     An activated ability: a cost, then a colon. The cost may be mana, or a word ("Discard this
@@ -23262,16 +23268,19 @@ function boardTrigger(matched: RegExpExecArray): readonly BoardEvent[] | null {
   }
   const listed = printed.split(/,\s*(?:or\s+)?|\s+or\s+/).map((word) => word.trim()).filter(Boolean);
   if (listed.length >= 2) {
-    if (listed.every((word) => /^[A-Z][A-Za-z'-]*$/.test(word) && isCreatureType(word))) {
+    // And the two attachment subtypes (D2226): Chishiro's "an Aura or Equipment you control enters".
+    if (listed.every((word) => /^[A-Z][A-Za-z'-]*$/.test(word) && (isCreatureType(word) || (!dies && /^(?:Aura|Equipment)$/.test(word))))) {
       return [{
         kind: dies ? 'dies' : 'etb', who, of: 'you', what: 'permanent', ofSubtypes: listed,
         ...nonToken, ...filter,
       } as BoardEvent];
     }
     const either = /^(?:creature or artifact|artifact or creature)$/.test(what) ? 'artifact-or-creature'
-      : /^creature or planeswalker$/.test(what) ? 'creature-or-planeswalker' : null;
-    // And on an entry, the artifact-or-creature pair (D2091, Weftstalker Ardent).
-    if (either === null || (!dies && either !== 'artifact-or-creature')) return null;
+      : /^creature or planeswalker$/.test(what) ? 'creature-or-planeswalker'
+      : /^creature or enchantment$/.test(what) ? 'creature-or-enchantment' : null;
+    // And on an entry, the artifact-or-creature pair (D2091, Weftstalker Ardent), and since D2226 the
+    // other two; a creature or enchantment dying is not printed.
+    if (either === null || (dies && either === 'creature-or-enchantment')) return null;
     return [{ kind: dies ? 'dies' : 'etb', who, of: 'you', what: either, ...nonToken, ...filter } as BoardEvent];
   }
   if (/^[A-Z][A-Za-z'-]*$/.test(printed)) {

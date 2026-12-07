@@ -2409,9 +2409,12 @@ function triggerMatches(
       // D1935: "an artifact or enchantment", either type, off the same.
       if (want.kind === 'dies' && want.what === 'artifact-or-enchantment'
         && !(e.subjectTypes ?? []).includes('artifact') && !(e.subjectTypes ?? []).includes('enchantment')) return false;
-      // "A creature or planeswalker dies" (D576): either type, off the same live type line.
-      if (want.kind === 'dies' && want.what === 'creature-or-planeswalker'
+      // "A creature or planeswalker dies" (D576): either type, off the same live type line. And enters (D2226).
+      if ((want.kind === 'dies' || want.kind === 'etb') && want.what === 'creature-or-planeswalker'
         && e.subjectIsCreature !== true && !(e.subjectTypes ?? []).includes('planeswalker')) return false;
+      // "A creature or enchantment you control enters" (D2226): either type.
+      if (want.kind === 'etb' && want.what === 'creature-or-enchantment'
+        && e.subjectIsCreature !== true && !(e.subjectTypes ?? []).includes('enchantment')) return false;
       /*
         The characteristic filters (D478), each asked of what the event carries rather than of the
         board: by the time a death trigger resolves the permanent is in a graveyard with no

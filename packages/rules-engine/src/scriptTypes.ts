@@ -352,7 +352,9 @@ export type TriggerEvent =
        * boolean of their own.
        */
       // D2091: "another creature or artifact you control enters" (Haliya, Weftstalker Ardent).
-      readonly what?: 'creature' | 'permanent' | 'land' | 'artifact' | 'enchantment' | 'artifact-or-creature';
+      readonly what?: 'creature' | 'permanent' | 'land' | 'artifact' | 'enchantment' | 'artifact-or-creature'
+        // D2226: "another creature or planeswalker" (the Lilianas), "a creature or enchantment" (Rite of Harmony).
+        | 'creature-or-planeswalker' | 'creature-or-enchantment';
       /**
        * "Whenever a **nonartifact** permanent you control enters" (D1538, Cloudstone Curio), "a
        * nonland / noncreature permanent": the card type it must not have, asked of the live type line
