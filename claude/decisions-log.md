@@ -93678,3 +93678,26 @@ whose own death is the event (it was a permanent as it triggered).
 own-death exception removed (1 test, the Teysa one, added for that reason).
 
 Coverage: 21,512 of 31,906 cards (+0 over D2228's 21,512), 46,377 of 59,887 lines (+0).
+
+## D2230 — Interactions: commander casts, silenced entries, hellbent timing, changelings
+
+Tests only. Each passed once the test itself was right; no engine change.
+
+- **Jeska cast as the commander** (D2222 with D1721): cast from the command zone for the first time,
+  she enters with one loyalty counter. Her own cast is counted, since the tax is recorded as she is
+  cast and the count is asked as she enters.
+- **Torpor Orb and a spell's turn-long entry trigger** (D1227 with D2035): with "Creatures entering
+  don't cause abilities to trigger" out, Rite of Harmony draws nothing for a creature entering. The
+  entry is not announced at all, so no watcher hears it, a spell's included.
+- **Hellbent asked as the damage is dealt** (D2223): with the burn spell the only card in hand,
+  casting it empties the hand, and its 2 damage is doubled to 4.
+- **A changeling is of the chosen type** (D2227 with D506): Three Tree City with Bear chosen counts a
+  changeling and a Bear, two.
+
+**Mistakes in the first draft of the tests, not the engine:** the Orb was given an older Oracle
+wording ("entering the battlefield"), which is not read; the draw step had put a card in hand before
+the hellbent test cast its spell; and the changeling test pressed the green ability and counted red.
+
+**Tests.** 4 engine tests.
+
+Coverage: 21,512 of 31,906 cards (+0 over D2229's 21,512), 46,377 of 59,887 lines (+0).
