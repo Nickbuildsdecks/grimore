@@ -93628,3 +93628,28 @@ the missing choice not guarded (it throws), every player's creatures counted, an
 (each failing a test, the last all three).
 
 Coverage: 21,512 of 31,906 cards (+1 over D2226's 21,511), 46,377 of 59,887 lines (+1).
+
+## D2228 — Interactions of D2222 to D2227, and a turn-long trigger made twice by one card
+
+Interaction tests for this stretch. Three passed first time; one found a bug.
+
+- **The doublers multiply together** (D2223 with D865): Charging Tuskodon's double and a Fiery
+  Emancipation's triple make its 2 combat damage to a player 12.
+- **Comeuppance against a tripled creature** (D2224 with D865): an opponent's Ogre whose controller
+  has a Fiery Emancipation deals 2 combat damage to you. It is tripled to 6, all of it is prevented,
+  and Comeuppance deals the 6 back to the Ogre. Comeuppance's own damage is not tripled again, since
+  the multiplier is the Ogre controller's. The affected player orders replacement and prevention
+  effects (CR 616.1), and multiplying first is the order that player would choose.
+- **Jeska's triple is to an opponent only** (D2222): the chosen creature's combat damage to a
+  blocking creature stays 3, and to the opponent it is 9.
+
+**Fixed: one card making the same turn-long trigger twice.** Rite of Harmony cast and then cast again
+with flashback the same turn has made two triggers (CR 603.7), and each fires for every creature that
+enters. The turn's watches were collected into a set keyed by card and trigger, so the second watch
+was lost and the card drew once. They are now counted, and the trigger fires once for each watch.
+Two different cards were already two keys and were never affected.
+
+**Tests.** 4 engine tests. **Faults** caught: the extra firings removed (1 test), and one firing too
+many (2 tests, D2226's single Rite among them).
+
+Coverage: 21,512 of 31,906 cards (+0 over D2227's 21,512), 46,377 of 59,887 lines (+0).
