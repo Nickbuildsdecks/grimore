@@ -3914,7 +3914,12 @@ function raise(
     is, and only through the trigger its key names.
   */
   const turnWatches = (next.turnWatches ?? []).filter((watch) => watch.turn === next.turn);
-  const turnKeys = new Set(turnWatches.map((watch) => `${watch.source}|${watch.key}`));
+  /*
+    Counted rather than a set (D2228): one card that makes the same turn-long trigger twice — Rite of
+    Harmony cast, then cast again with flashback — has made two triggers, and each fires.
+  */
+  const turnKeys = new Map<string, number>();
+  for (const watch of turnWatches) turnKeys.set(`${watch.source}|${watch.key}`, (turnKeys.get(`${watch.source}|${watch.key}`) ?? 0) + 1);
   const turnSources = new Set(turnWatches.map((watch) => watch.source));
   const allWatchers = turnSources.size === 0 ? watchers : [...new Set([...watchers, ...turnSources])];
   for (const id of allWatchers) {
@@ -4057,6 +4062,12 @@ function raise(
       if (trigger.inGraveyard === true) continue;
       const before = next.stackOrder.length;
       next = fireTrigger(next, trigger, id, inst, i, event, actor, subject, fromStack);
+      // And once more for each further watch of the same trigger (D2228).
+      if (trigger.thisTurnKey !== undefined) {
+        for (let more = (turnKeys.get(`${id}|${trigger.thisTurnKey}`) ?? 1) - 1; more > 0; more -= 1) {
+          next = fireTrigger(next, trigger, id, inst, i, event, actor, subject, fromStack);
+        }
+      }
       /*
         And again for each Panharmonicon (D1228), if it triggered at all. Not a modal one, whose
         mode question would be asked over the first copy's.

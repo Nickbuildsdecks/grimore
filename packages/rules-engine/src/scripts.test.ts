@@ -120715,6 +120715,57 @@ describe('"Choose a color. Add an amount of mana of that color equal to the numb
   });
 });
 
+describe('interactions of this stretch\'s mechanics (D2228)', () => {
+  const P = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra });
+  const RITE = P('Test Rite', 'Sorcery', 'Whenever a creature you control enters this turn, draw a card.\nFlashback {0}');
+  const EMANCIPATION = P('Test Emancipation', 'Enchantment', 'If a source you control would deal damage to a permanent or player, it deals triple that damage instead.');
+  const TUSKODON = P('Test Tuskodon', 'Creature — Dinosaur', 'If Test Tuskodon would deal combat damage to a player, it deals double that damage to that player instead.', { power: '2', toughness: '2' });
+  const COMEUPPANCE = P('Test Comeuppance', 'Instant', "Prevent all damage that would be dealt to you and planeswalkers you control this turn by sources you don't control. If damage from a creature source is prevented this way, Test Comeuppance deals that much damage to that creature. If damage from a noncreature source is prevented this way, Test Comeuppance deals that much damage to the source's controller.");
+  const JESKA = P('Test Jeska', 'Legendary Planeswalker — Jeska', "Test Jeska enters with a loyalty counter on her for each time you've cast a commander from the command zone this game.\n0: Choose target creature. Until your next turn, if that creature would deal combat damage to one of your opponents, it deals triple that damage to that player instead.", { loyalty: '0' });
+  const OGRE = P('Test Ogre', 'Creature — Ogre', '', { power: '3', toughness: '9' });
+  const ROWS = [RITE, EMANCIPATION, TUSKODON, COMEUPPANCE, JESKA, OGRE];
+  const deck = customDeck({ id: 'd2228', name: 'Stretch', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  const table = (hand: string[], battlefield: Record<number, string[]>): GameState =>
+    advanceTo(arena({ decks: { 0: 'd2228', 1: 'd2228' }, deckSpecs: { d2228: deck.deck }, hands: { 0: hand }, battlefield, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const cast = (s: GameState, name: string, from: 'hand' | 'graveyard' = 'hand'): GameState =>
+    drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, from, name), ...(from === 'graveyard' ? { flashback: true } : {}) } as Action)), 30);
+
+  it('a turn-long trigger made twice by one card (cast, then flashback) fires twice', () => {
+    let s = cast(table(['Test Rite', 'Test Ogre'], {}), 'Test Rite');
+    s = cast(s, 'Test Rite', 'graveyard');
+    const library = ids(s, 0, 'library').length;
+    s = cast(s, 'Test Ogre');
+    expect(library - ids(s, 0, 'library').length).toBe(2);
+  });
+
+  it('the doublers multiply together: Tuskodon\'s double and a triple are six times', () => {
+    const s = table([], { 0: ['Test Tuskodon', 'Test Emancipation'] });
+    const tusk = find(s, 0, 'battlefield', 'Test Tuskodon');
+    expect(life(s, 1) - life(dealDamage(s, { kind: 'player', seat: 1 }, 2, { controller: 0, source: tusk, combatFrom: tusk }), 1)).toBe(12);
+  });
+
+  it('Comeuppance against an opponent\'s tripled creature: all of it prevented, and the tripled amount sent back', () => {
+    let s = table(['Test Comeuppance'], { 1: ['Test Ogre', 'Test Emancipation'] });
+    s = cast(s, 'Test Comeuppance');
+    const ogre = find(s, 1, 'battlefield', 'Test Ogre');
+    const after = dealDamage(s, { kind: 'player', seat: 0 }, 2, { controller: 1, source: ogre, combatFrom: ogre });
+    expect(life(after, 0)).toBe(life(s, 0));
+    // Tripled to 6 before it is prevented; Comeuppance's 6 back is Comeuppance's own, not the Ogre's controller's, so not tripled again.
+    expect(after.instances[ogre]?.damage).toBe(6);
+  });
+
+  it("Jeska's triple is to an opponent: the creature's combat damage to a blocker is not tripled", () => {
+    let s = table(['Test Jeska'], { 0: ['Test Ogre'], 1: ['Test Ogre'] });
+    s = { ...s, seats: s.seats.map((seat, i) => (i === 0 ? { ...seat, commanderTax: 2 } : seat)) } as GameState;
+    s = cast(s, 'Test Jeska');
+    const mine = find(s, 0, 'battlefield', 'Test Ogre');
+    const theirs = find(s, 1, 'battlefield', 'Test Ogre');
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Jeska'), abilityIndex: 0, targets: [{ kind: 'card', id: mine }] } as Action)), 20);
+    expect(dealDamage(s, { kind: 'card', id: theirs }, 3, { controller: 0, source: mine, combat: true }).instances[theirs]?.damage).toBe(3);
+    expect(life(s, 1) - life(dealDamage(s, { kind: 'player', seat: 1 }, 3, { controller: 0, source: mine, combatFrom: mine }), 1)).toBe(9);
+  });
+});
+
 describe('"~ gets +1/-1 or -1/+1 until end of turn" (D1999)', () => {
   const LING = { name: 'Test Ling', type_line: 'Creature — Shapeshifter', oracle_text: '{0}: Test Ling gets +1/-1 or -1/+1 until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '2', toughness: '2' };
   const AURA = { name: 'Test Pemmin', type_line: 'Enchantment — Aura', oracle_text: 'Enchant creature\n{0}: Enchanted creature gets +1/-1 or -1/+1 until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' };
