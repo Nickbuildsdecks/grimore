@@ -93573,3 +93573,33 @@ Kestia's card for an enchantment creature and for an enchanted one, and not for 
 not checked (1 test each), and the attacker counted as its own other (2 tests).
 
 Coverage: 21,507 of 31,906 cards (+3 over D2224's 21,504), 46,371 of 59,887 lines (+3).
+
+## D2226 — Entries of either of two kinds, and a spell's lone turn-long trigger
+
+- **Two card types in an entry trigger.** "Whenever another creature or planeswalker you control
+  enters" (Liliana the Faultless, Liliana the Repentant) and "Whenever a creature or enchantment you
+  control enters" (Rite of Harmony). The death event already had creature-or-planeswalker (D576); the
+  entry event now has it too, and creature-or-enchantment beside it, each answered off the live type
+  line as the event is raised.
+- **Two attachment subtypes.** "Whenever an Aura or Equipment you control enters" (Chishiro, the
+  Shattered Blade): the list-of-subtypes reader, which took creature types only, now also takes Aura
+  and Equipment on an entry.
+- **A spell whose line is a turn-long trigger.** A spell's line opening "When" or "Whenever" is set
+  aside as a triggered ability (`notPartOfTheResolution`), so "Whenever a creature or enchantment you
+  control enters this turn, draw a card." as Rite of Harmony's whole text never reached D2035's
+  turn-long reader, which reads it when another sentence comes first. "Whenever … this turn, …" now
+  stays in the resolution. Battle Cry, First Day of Class and Ondu Rising print the same shape on a
+  line of their own and are read by the same change.
+
+The Lilianas and Chishiro each have another unread line.
+
+Compared on the 1,741 cards that print "this turn," or an entry trigger of things you control:
+Battle Cry, First Day of Class, Ondu Rising and Rite of Harmony gained, none lost.
+
+**Tests.** 4 engine tests: the three read; the Rite draws for a creature and for an enchantment
+entering that turn, and not for an artifact; another creature or a planeswalker entering gains life,
+an artifact does not; an Equipment entering gains life, another artifact does not. **Faults** caught:
+the turn-long line set aside again (2 tests), the enchantment half not checked (1), the planeswalker
+pair left to deaths only (1), and Aura and Equipment refused (2).
+
+Coverage: 21,511 of 31,906 cards (+4 over D2225's 21,507), 46,376 of 59,887 lines (+5).
