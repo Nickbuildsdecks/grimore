@@ -76084,3 +76084,26 @@ noncreature (1 test), every source's damage prevented (1 test), creatures covere
 planeswalkers (2 tests).
 
 Coverage: 21,504 of 31,906 cards (+1 over D2223's 21,503), 46,368 of 59,887 lines (+1).
+
+## D2225 — Attack triggers: another attacker of a kind, and an enchanted or enchantment attacker
+
+Three cards, each one trigger line short.
+
+- **"Whenever ~ and at least one other Warrior attack"** (Paired Tactician) and **"Whenever you
+  attack with ~ and another legendary creature"** (Merry, Esquire of Rohan): a new filter on the
+  `attacks` trigger, `withOther`, asked as the trigger fires: another creature attacking in this
+  combat that has the subtype, or is legendary. The card's own attack is not counted as the other.
+  Battalion's "at least two other creatures" (`withAtLeast`) is a count and stays as it was.
+- **"Whenever an enchanted creature or enchantment creature you control attacks"** (Kestia, the
+  Cultivator): a new `attackerIs` word, `enchanted-or-enchantment`: the enchantment type (D1972) or an
+  Aura on it (D1897), whichever it has.
+
+Compared on the 3,857 cards that print "attack": Kestia, Merry and Paired Tactician gained, none lost.
+
+**Tests.** 4 engine tests: the three read; the Tactician's counter with another Warrior, and not
+with a Human or alone; Merry's card with another legendary creature and not a nonlegendary one;
+Kestia's card for an enchantment creature and for an enchanted one, and not for a plain creature.
+**Faults** caught: the Aura half dropped, the type half dropped, the subtype not checked, legendary
+not checked (1 test each), and the attacker counted as its own other (2 tests).
+
+Coverage: 21,507 of 31,906 cards (+3 over D2224's 21,504), 46,371 of 59,887 lines (+3).
