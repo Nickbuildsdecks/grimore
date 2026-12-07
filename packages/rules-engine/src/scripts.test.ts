@@ -120766,6 +120766,68 @@ describe('interactions of this stretch\'s mechanics (D2228)', () => {
   });
 });
 
+describe('interactions with the doublers of counters and triggers (D2229)', () => {
+  const P = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const SEASON = P('Test Season', 'Enchantment', 'If an effect would create one or more tokens under your control, it creates twice that many of those tokens instead.\nIf an effect would put one or more counters on a permanent you control, it puts twice that many of those counters on that permanent instead.');
+  const HARMONICON = P('Test Harmonicon', 'Artifact', 'If an artifact or creature entering the battlefield causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time.');
+  const JESKA = P('Test Jeska', 'Legendary Planeswalker — Jeska', "Test Jeska enters with a loyalty counter on her for each time you've cast a commander from the command zone this game.", { loyalty: '0' });
+  const RITE = P('Test Rite', 'Sorcery', 'Whenever a creature you control enters this turn, draw a card.');
+  const WATCHER = P('Test Watcher', 'Enchantment', 'Whenever another creature or planeswalker you control enters, you gain 1 life.');
+  const WALKER = P('Test Walker', 'Legendary Planeswalker — Testa', '+1: You gain 1 life.', { loyalty: '3' });
+  const BEAR = P('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const COMEUPPANCE = P('Test Comeuppance', 'Instant', "Prevent all damage that would be dealt to you and planeswalkers you control this turn by sources you don't control. If damage from a creature source is prevented this way, Test Comeuppance deals that much damage to that creature. If damage from a noncreature source is prevented this way, Test Comeuppance deals that much damage to the source's controller.");
+  const SHOCK = { ...P('Test Shock', 'Instant', 'Test Shock deals 2 damage to any target.'), colors: ['R'] };
+  const ROWS = [SEASON, HARMONICON, JESKA, RITE, WATCHER, WALKER, BEAR, COMEUPPANCE, SHOCK];
+  const deck = customDeck({ id: 'd2229', name: 'Doublers', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 42 }], data: ROWS as never[] });
+  const table = (hand: string[], battlefield: Record<number, string[]>, hands1: string[] = []): GameState =>
+    advanceTo(arena({ decks: { 0: 'd2229', 1: 'd2229' }, deckSpecs: { d2229: deck.deck }, hands: { 0: hand, 1: hands1 }, battlefield, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const cast = (s: GameState, name: string, by: SeatIndex = 0, targets: readonly Target[] = []): GameState =>
+    drain(passBoth(apply(s, { type: 'auto:cast', by, card: find(s, by, 'hand', name), ...(targets.length > 0 ? { targets: [...targets] } : {}) } as Action)), 30);
+
+  it("a Doubling Season doubles Jeska's loyalty counters for commander casts", () => {
+    let s = table(['Test Jeska'], { 0: ['Test Season'] });
+    s = { ...s, seats: s.seats.map((seat, i) => (i === 0 ? { ...seat, commanderTax: 4 } : seat)) } as GameState;
+    s = cast(s, 'Test Jeska');
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Jeska')]!.counters['loyalty']).toBe(4);
+  });
+
+  it("a Panharmonicon does not double a trigger a spell made for the turn (it is not a permanent's)", () => {
+    let s = cast(table(['Test Rite', 'Test Bear'], { 0: ['Test Harmonicon'] }), 'Test Rite');
+    const library = ids(s, 0, 'library').length;
+    s = cast(s, 'Test Bear');
+    expect(library - ids(s, 0, 'library').length).toBe(1);
+  });
+
+  it('a Panharmonicon doubles the either-kind watcher for a creature entering, not for a planeswalker', () => {
+    let s = table(['Test Bear', 'Test Walker'], { 0: ['Test Harmonicon', 'Test Watcher'] });
+    const start = life(s, 0);
+    s = cast(s, 'Test Bear');
+    expect(life(s, 0) - start).toBe(2);
+    s = cast(s, 'Test Walker');
+    expect(life(s, 0) - start).toBe(3);
+  });
+
+  it("a Teysa doubles a creature's own death trigger", () => {
+    const TEYSA = P('Test Teysa', 'Legendary Creature — Human Advisor', 'If a creature dying causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time.', { power: '2', toughness: '4' });
+    const MARTYR = P('Test Martyr', 'Creature — Human', 'When Test Martyr dies, you gain 3 life.', { power: '1', toughness: '1' });
+    const local = customDeck({ id: 'd2229b', name: 'Teysa', entries: [{ name: 'Test Teysa', count: 2 }, { name: 'Test Martyr', count: 2 }, { name: 'Forest', count: 56 }], data: [TEYSA, MARTYR] as never[] });
+    expect(local.unknown).toEqual([]);
+    let s = advanceTo(arena({ decks: { 0: 'd2229b', 1: 'd2229b' }, deckSpecs: { d2229b: local.deck }, battlefield: { 0: ['Test Teysa', 'Test Martyr'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const start = life(s, 0);
+    s = drain(passBoth(apply(s, { type: 'card:move', by: 0, card: find(s, 0, 'battlefield', 'Test Martyr'), toZone: 'graveyard' } as Action)), 20);
+    expect(life(s, 0) - start).toBe(6);
+  });
+
+  it("Comeuppance against an opponent's burn spell: prevented, and dealt to the spell's caster", () => {
+    const s = cast(table(['Test Comeuppance'], {}, ['Test Shock']), 'Test Comeuppance');
+    // The Shock's 2 damage to its target, dealt as the spell deals it: its source is the opponent's card.
+    const shock = find(s, 1, 'hand', 'Test Shock');
+    const after = dealDamage(s, { kind: 'player', seat: 0 }, 2, { controller: 1, source: shock });
+    expect(life(after, 0)).toBe(life(s, 0));
+    expect(life(s, 1) - life(after, 1)).toBe(2);
+  });
+});
+
 describe('"~ gets +1/-1 or -1/+1 until end of turn" (D1999)', () => {
   const LING = { name: 'Test Ling', type_line: 'Creature — Shapeshifter', oracle_text: '{0}: Test Ling gets +1/-1 or -1/+1 until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '2', toughness: '2' };
   const AURA = { name: 'Test Pemmin', type_line: 'Enchantment — Aura', oracle_text: 'Enchant creature\n{0}: Enchanted creature gets +1/-1 or -1/+1 until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' };

@@ -3483,6 +3483,11 @@ function extraTriggerCount(state: GameState, event: TriggerEvent, watcher: CardI
     : event.kind === 'dies' || event.kind === 'creatures-died' ? 'dying'
       : event.kind === 'attacks' ? 'attacking' : null;
   if (on === null) return 0;
+  /*
+    A permanent's (D2229): not a card elsewhere, such as a spell in a graveyard whose turn-long
+    trigger (Rite of Harmony's) is watching. A creature's own death trigger still counts.
+  */
+  if (watcher.zone !== 'battlefield' && !(on === 'dying' && subject === watcher.id)) return 0;
   const about = event as { subjectTypes?: readonly string[]; subjectIsCreature?: boolean; subjectSeat?: SeatIndex };
   const batch = event.kind === 'permanents-entered' ? event.entered ?? []
     : event.kind === 'creatures-died' ? event.died ?? [] : null;
