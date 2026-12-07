@@ -76187,3 +76187,28 @@ Two different cards were already two keys and were never affected.
 many (2 tests, D2226's single Rite among them).
 
 Coverage: 21,512 of 31,906 cards (+0 over D2227's 21,512), 46,377 of 59,887 lines (+0).
+
+## D2229 — Interactions with the doublers of counters and triggers
+
+A second round of interaction tests: four passed first time, and one found a bug.
+
+- **Doubling Season and Jeska** (D2222 with D1447): two commander casts are two loyalty counters,
+  and the Season makes them four. They are counters an effect puts on a permanent as it enters, which
+  is what the Season doubles.
+- **Panharmonicon and an either-kind watcher** (D2226 with D1228): "another creature or planeswalker
+  you control enters" triggers twice for a creature entering and once for a planeswalker.
+- **Comeuppance against a burn spell** (D2224): an opponent's Shock aimed at you is prevented, and its
+  2 damage is dealt to the opponent who controls it.
+- **Teysa and a creature's own death trigger** (D1228): "When ~ dies, you gain 3 life" gains 6.
+
+**Fixed: Panharmonicon doubled a spell's turn-long trigger.** Rite of Harmony's "Whenever a creature
+you control enters this turn, draw a card" is a trigger the spell made, watched from the card in its
+owner's graveyard. Panharmonicon doubles "a triggered ability of a permanent you control", and that is
+not one, so a creature entering should draw once. It drew twice, because `extraTriggerCount` never
+asked where the watching card was. It now counts only a watcher on the battlefield, or a creature
+whose own death is the event (it was a permanent as it triggered).
+
+**Tests.** 5 engine tests. **Faults** caught: the battlefield check removed (1 test), and the
+own-death exception removed (1 test, the Teysa one, added for that reason).
+
+Coverage: 21,512 of 31,906 cards (+0 over D2228's 21,512), 46,377 of 59,887 lines (+0).
