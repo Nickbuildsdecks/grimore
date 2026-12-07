@@ -120575,6 +120575,58 @@ describe('Comeuppance: damage from other players\' sources prevented and sent ba
   });
 });
 
+describe('attack triggers: another attacker of a kind, and an enchanted or enchantment attacker (D2225)', () => {
+  const C = (name: string, type: string, text: string, pt: [string, string] = ['2', '2']) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: pt[0], toughness: pt[1] });
+  const TACTICIAN = C('Test Tactician', 'Creature — Human Warrior', 'Whenever Test Tactician and at least one other Warrior attack, put a +1/+1 counter on Test Tactician.');
+  const MERRY = C('Test Merry', 'Legendary Creature — Halfling', 'Whenever you attack with Test Merry and another legendary creature, draw a card.');
+  const KESTIA = { ...C('Test Kestia', 'Enchantment', 'Whenever an enchanted creature or enchantment creature you control attacks, draw a card.'), power: undefined, toughness: undefined };
+  const WARRIOR = C('Test Warrior', 'Creature — Elf Warrior', '');
+  const HERO = C('Test Hero', 'Legendary Creature — Human', '');
+  const PLAIN = C('Test Plain', 'Creature — Human', '');
+  const SPIRIT = C('Test Spirit', 'Enchantment Creature — Spirit', '');
+  const AURA = { ...C('Test Aura', 'Enchantment — Aura', 'Enchant creature'), power: undefined, toughness: undefined };
+  const ROWS = [TACTICIAN, MERRY, KESTIA, WARRIOR, HERO, PLAIN, SPIRIT, AURA];
+  const deck = customDeck({ id: 'd2225', name: 'Attackers', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Plains', count: 44 }], data: ROWS as never[] });
+  // Seat 0 attacks seat 1 with `who`; `aura` names a creature to put the Aura on first.
+  const attack = (board: string[], who: string[], aura?: string) => {
+    let s = arena({ decks: { 0: 'd2225', 1: 'd2225' }, deckSpecs: { d2225: deck.deck }, battlefield: { 0: board }, hands: { 0: aura === undefined ? [] : ['Test Aura'] }, turn: 3, firstSeat: 0 });
+    s = advanceTo({ ...s, instances: Object.fromEntries(Object.entries(s.instances).map(([id, inst]) => [id, { ...inst, enteredTurn: 0 }])) }, 'declare-attackers');
+    if (aura !== undefined) {
+      const id = find(s, 0, 'hand', 'Test Aura');
+      const hand = zoneKey(0, 'hand'), field = zoneKey(0, 'battlefield');
+      s = { ...s, zones: { ...s.zones, [hand]: s.zones[hand]!.filter((x) => x !== id), [field]: [...s.zones[field]!, id] },
+        instances: { ...s.instances, [id]: { ...s.instances[id]!, zone: 'battlefield', zoneSeat: 0, attachedTo: find(s, 0, 'battlefield', aura) } } } as GameState;
+    }
+    const hand = ids(s, 0, 'hand').length;
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: who.map((name) => ({ attacker: find(s, 0, 'battlefield', name), defender: 1 })) } as Action);
+    for (let i = 0; i < 12 && s.stackOrder.length > 0; i++) s = passBoth(s);
+    return { s, drew: ids(s, 0, 'hand').length - hand };
+  };
+
+  it('reads each whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [TACTICIAN, MERRY, KESTIA]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Tactician: with another Warrior, and not with a creature of another type or alone', () => {
+    const counters = (r: { s: GameState }) => r.s.instances[find(r.s, 0, 'battlefield', 'Test Tactician')]!.counters['+1/+1'] ?? 0;
+    expect(counters(attack(['Test Tactician', 'Test Warrior'], ['Test Tactician', 'Test Warrior']))).toBe(1);
+    expect(counters(attack(['Test Tactician', 'Test Plain'], ['Test Tactician', 'Test Plain']))).toBe(0);
+    expect(counters(attack(['Test Tactician', 'Test Warrior'], ['Test Tactician']))).toBe(0);
+  });
+
+  it('Merry: with another legendary creature, not with a nonlegendary one', () => {
+    expect(attack(['Test Merry', 'Test Hero'], ['Test Merry', 'Test Hero']).drew).toBe(1);
+    expect(attack(['Test Merry', 'Test Plain'], ['Test Merry', 'Test Plain']).drew).toBe(0);
+  });
+
+  it('Kestia: an enchantment creature, or an enchanted one; not a plain creature', () => {
+    expect(attack(['Test Kestia', 'Test Spirit'], ['Test Spirit']).drew).toBe(1);
+    expect(attack(['Test Kestia', 'Test Plain'], ['Test Plain'], 'Test Plain').drew).toBe(1);
+    expect(attack(['Test Kestia', 'Test Plain'], ['Test Plain']).drew).toBe(0);
+  });
+});
+
 describe('"~ gets +1/-1 or -1/+1 until end of turn" (D1999)', () => {
   const LING = { name: 'Test Ling', type_line: 'Creature — Shapeshifter', oracle_text: '{0}: Test Ling gets +1/-1 or -1/+1 until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '2', toughness: '2' };
   const AURA = { name: 'Test Pemmin', type_line: 'Enchantment — Aura', oracle_text: 'Enchant creature\n{0}: Enchanted creature gets +1/-1 or -1/+1 until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' };

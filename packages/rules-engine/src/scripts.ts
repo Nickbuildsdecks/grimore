@@ -25531,6 +25531,11 @@ const TRIGGER_SHAPES: readonly ({
     from: (matched) => [{ kind: 'attacks' as const, who: 'any' as const, of: 'you' as const,
       attackerIs: matched.groups!.word!.toLowerCase() as 'white' | 'blue' | 'black' | 'red' | 'green' | 'legendary' | 'artifact' | 'historic' | 'enchantment' }],
   },
+  // And "an enchanted creature or enchantment creature" (D2225): Kestia, the Cultivator.
+  {
+    prologue: () => /^Whenever an enchanted creature or enchantment creature you control attacks, (?<clause>.+)$/i,
+    on: [{ kind: 'attacks', who: 'any', of: 'you', attackerIs: 'enchanted-or-enchantment' }],
+  },
   // "Whenever a creature you control that's enchanted or equipped attacks" (D1898): Dogmeat, Reyav.
   {
     prologue: () => /^Whenever a creature you control that's enchanted or equipped attacks, (?<clause>.+)$/i,
@@ -25850,6 +25855,22 @@ const TRIGGER_SHAPES: readonly ({
     prologue: (self) =>
       new RegExp(`^Whenever ${self} and at least two other creatures attack, (.+)$`, 'i'),
     on: [{ kind: 'attacks', withAtLeast: 3 }],
+  },
+  /*
+    And another attacker of a kind (D2225): "Whenever ~ and at least one other Warrior attack"
+    (Paired Tactician), "Whenever you attack with ~ and another legendary creature" (Merry, Esquire
+    of Rohan). See `withOther`.
+  */
+  {
+    prologue: (self) => new RegExp(`^Whenever ${self} and at least one other (?<type>[A-Z][a-z'-]+) attack, (?<clause>.+)$`),
+    from: (matched) => {
+      const type = singularCreatureType(matched.groups!.type!);
+      return type === null || type.toLowerCase() === 'creature' ? null : [{ kind: 'attacks' as const, withOther: { subtype: type } }];
+    },
+  },
+  {
+    prologue: (self) => new RegExp(`^Whenever you attack with ${self} and another legendary creature, (?<clause>.+)$`, 'i'),
+    on: [{ kind: 'attacks', withOther: { legendary: true } }],
   },
   // And "at least one other creature" (D1933): Sokka, Lateral Strategist; Arthur, Marigold Knight.
   {

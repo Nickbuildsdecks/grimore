@@ -780,7 +780,15 @@ export type TriggerEvent =
        * "Whenever a white / legendary / artifact / historic creature you control attacks" (D1899): a
        * word about the attacker, asked of its characteristics as it attacks.
        */
-      readonly attackerIs?: 'white' | 'blue' | 'black' | 'red' | 'green' | 'legendary' | 'artifact' | 'historic' | 'enchantment';
+      readonly attackerIs?: 'white' | 'blue' | 'black' | 'red' | 'green' | 'legendary' | 'artifact' | 'historic' | 'enchantment'
+        /** Kestia's "an enchanted creature or enchantment creature" (D2225): an Aura on it, or the type. */
+        | 'enchanted-or-enchantment';
+      /**
+       * "Whenever ~ and at least one other Warrior attack" (D2225, Paired Tactician), "Whenever you
+       * attack with ~ and another legendary creature" (Merry, Esquire of Rohan): another creature
+       * attacking in the same combat, of this subtype or legendary, asked of the board as it fires.
+       */
+      readonly withOther?: { readonly subtype?: string; readonly legendary?: true };
       readonly nontoken?: boolean;
       readonly subjectIsToken?: boolean;
       /**

@@ -2252,9 +2252,23 @@ function triggerMatches(
             : word === 'artifact' ? artifact
               // An enchantment creature (D1972).
               : word === 'enchantment' ? hasType(ch.typeLine, 'enchantment')
+              // Or enchanted by an Aura (D2225, Kestia).
+              : word === 'enchanted-or-enchantment' ? hasType(ch.typeLine, 'enchantment') || hasAttached(state, attacker.id, 'aura')
               // Historic (CR 700.6): legendary, an artifact, or a Saga.
               : legendary || artifact || hasSubtype(ch.typeLine, 'saga');
         if (!fits) return false;
+      }
+      // "~ and at least one other Warrior attack" (D2225): another attacker of this combat that fits, now.
+      if (want.kind === 'attacks' && want.withOther !== undefined) {
+        const subject = (event as { subject?: string }).subject;
+        const other = want.withOther;
+        if (state === undefined || !(state.combat?.attacks ?? []).some((a) => {
+          const inst = a.attacker === subject ? undefined : state.instances[a.attacker];
+          if (inst === undefined) return false;
+          const ch = characteristicsOf(state, inst);
+          return (other.subtype === undefined || hasSubtype(ch.typeLine, other.subtype))
+            && (other.legendary !== true || ch.typeLine.supertypes.some((t) => t.toLowerCase() === 'legendary'));
+        })) return false;
       }
       if (want.kind === 'attacks' && want.attachedKind !== undefined) {
         const attacker = (event as { subject?: string }).subject;
