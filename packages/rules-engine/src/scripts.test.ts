@@ -120828,6 +120828,58 @@ describe('interactions with the doublers of counters and triggers (D2229)', () =
   });
 });
 
+describe('interactions: commander casts, silenced entries, hellbent timing, changelings (D2230)', () => {
+  const P = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', ...extra });
+  const JESKA = P('Test Jeska', 'Legendary Planeswalker — Jeska', "Test Jeska enters with a loyalty counter on her for each time you've cast a commander from the command zone this game.\nTest Jeska can be your commander.", { loyalty: '0' });
+  const RITE = P('Test Rite', 'Sorcery', 'Whenever a creature you control enters this turn, draw a card.');
+  const ORB = P('Test Orb', 'Artifact', "Creatures entering don't cause abilities to trigger.");
+  const ANTHEM = P('Test Anthem', 'Enchantment', 'Hellbent — As long as you have no cards in hand, if a source you control would deal damage to a permanent or player, it deals double that damage to that permanent or player instead.');
+  const BURN = P('Test Burn', 'Instant', 'Test Burn deals 2 damage to any target.');
+  const CITY = P('Test City', 'Legendary Land', 'As Test City enters, choose a creature type.\n{2}, {T}: Choose a color. Add an amount of mana of that color equal to the number of creatures you control of the chosen type.', { colors: [] });
+  const SHIFTER = P('Test Shifter', 'Creature — Shapeshifter', 'Changeling', { power: '1', toughness: '1' });
+  const BEAR = P('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const ROWS = [JESKA, RITE, ORB, ANTHEM, BURN, CITY, SHIFTER, BEAR];
+  const deck = customDeck({ id: 'd2230', name: 'Stretch', entries: [...ROWS.filter((r) => r !== JESKA).map((r) => ({ name: r.name, count: 2 })), { name: 'Mountain', count: 44 }], data: ROWS as never[] });
+  const table = (hand: string[], battlefield: Record<number, string[]>): GameState =>
+    advanceTo(arena({ decks: { 0: 'd2230', 1: 'd2230' }, deckSpecs: { d2230: deck.deck }, hands: { 0: hand }, battlefield, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const cast = (s: GameState, name: string, targets: readonly Target[] = []): GameState =>
+    drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), ...(targets.length > 0 ? { targets: [...targets] } : {}) } as Action)), 30);
+
+  it('Jeska cast as the commander counts her own cast from the command zone', () => {
+    const edh = customDeck({ id: 'd2230j', name: 'Jeska', commander: 'Test Jeska', entries: [{ name: 'Test Bear', count: 4 }, { name: 'Mountain', count: 95 }], data: ROWS as never[] });
+    let s = advanceTo(arena({ format: 'edh', decks: { 0: 'd2230j', 1: 'd2230j' }, deckSpecs: { d2230j: edh.deck }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'command', 'Test Jeska') } as Action)), 30);
+    expect(s.instances[find(s, 0, 'battlefield', 'Test Jeska')]!.counters['loyalty']).toBe(1);
+  });
+
+  it("a Torpor Orb stops a spell's turn-long entry trigger as it stops a permanent's", () => {
+    let s = cast(table(['Test Rite', 'Test Bear'], { 0: ['Test Orb'] }), 'Test Rite');
+    const library = ids(s, 0, 'library').length;
+    s = cast(s, 'Test Bear');
+    expect(library - ids(s, 0, 'library').length).toBe(0);
+  });
+
+  it('hellbent is asked as the damage is dealt: the last card cast from hand is doubled', () => {
+    let s = table(['Test Burn'], { 0: ['Test Anthem'] });
+    // The Burn alone in hand, whatever the draw step brought.
+    const hand = zoneKey(0, 'hand');
+    s = { ...s, zones: { ...s.zones, [hand]: s.zones[hand]!.filter((id) => nameOf(s, id) === 'Test Burn') } } as GameState;
+    const before = life(s, 1);
+    s = cast(s, 'Test Burn', [{ kind: 'player', seat: 1 }]);
+    expect(before - life(s, 1)).toBe(4);
+  });
+
+  it('a changeling is of the chosen type: Test City counts it with Bears chosen', () => {
+    let s = table([], { 0: ['Test City', 'Mountain', 'Mountain', 'Test Shifter', 'Test Bear'] });
+    s = { ...s, instances: Object.fromEntries(Object.entries(s.instances).map(([id, inst]) => [id, { ...inst, enteredTurn: 0, summoningSick: false }])) as never };
+    const city = find(s, 0, 'battlefield', 'Test City');
+    s = { ...s, instances: { ...s.instances, [city]: { ...s.instances[city]!, chosen: { ...(s.instances[city]!.chosen ?? {}), type: 'Bear' } } } } as GameState;
+    // Abilities 0 to 4 are white, blue, black, red and green.
+    s = apply(s, { type: 'auto:activate', by: 0, card: city, abilityIndex: 3 } as Action);
+    expect((poolOf(s, 0) as Record<string, number>)['R']).toBe(2);
+  });
+});
+
 describe('"~ gets +1/-1 or -1/+1 until end of turn" (D1999)', () => {
   const LING = { name: 'Test Ling', type_line: 'Creature — Shapeshifter', oracle_text: '{0}: Test Ling gets +1/-1 or -1/+1 until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '2', toughness: '2' };
   const AURA = { name: 'Test Pemmin', type_line: 'Enchantment — Aura', oracle_text: 'Enchant creature\n{0}: Enchanted creature gets +1/-1 or -1/+1 until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' };
