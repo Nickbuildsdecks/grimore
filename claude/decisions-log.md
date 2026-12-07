@@ -93603,3 +93603,28 @@ the turn-long line set aside again (2 tests), the enchantment half not checked (
 pair left to deaths only (1), and Aura and Equipment refused (2).
 
 Coverage: 21,511 of 31,906 cards (+4 over D2225's 21,507), 46,376 of 59,887 lines (+5).
+
+## D2227 — Three Tree City: mana counted by the chosen creature type
+
+"{2}, {T}: Choose a color. Add an amount of mana of that color equal to the number of creatures you
+control of the chosen type." The two sentences already read as one (D1882's "Choose a color. Add an
+amount of mana of that color equal to …", made of any one colour), and the "{2}" in front is paid as
+D665's filter lands pay theirs. Two things were missing:
+
+- **The count.** "The number of creatures you control of the chosen type" is a new board count: the
+  creatures its controller has of the type the source chose as it entered (`chosen.type`, the field
+  D1286's replacement reads). Nothing chosen counts none.
+- **The borrowed count's guard.** The mana-line reader borrows the compiler's board counts (D1731)
+  and refuses any phrase naming something chosen, which a mana ability cannot know. "The chosen
+  type" is the source's own, chosen as it entered, so it is now let through; every other "chosen"
+  still refuses.
+
+Compared on the 250 cards that print "the chosen type", "Add an amount" or "Choose a color": Three
+Tree City gained, none lost.
+
+**Tests.** 3 engine tests: it reads; with Bear chosen, green for each Bear its controller has, not
+an opponent's, and none for an Ogre; nothing chosen, no mana. **Faults** caught: the type not checked,
+the missing choice not guarded (it throws), every player's creatures counted, and the guard put back
+(each failing a test, the last all three).
+
+Coverage: 21,512 of 31,906 cards (+1 over D2226's 21,511), 46,377 of 59,887 lines (+1).
