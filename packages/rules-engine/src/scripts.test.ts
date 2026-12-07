@@ -120681,6 +120681,40 @@ describe('entries of either of two kinds (D2226)', () => {
   });
 });
 
+describe('"Choose a color. Add an amount of mana of that color equal to the number of creatures you control of the chosen type" (D2227)', () => {
+  const A = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const CITY = A('Test City', 'Legendary Land', 'As Test City enters, choose a creature type.\n{T}: Add {C}.\n{2}, {T}: Choose a color. Add an amount of mana of that color equal to the number of creatures you control of the chosen type.');
+  const BEAR = A('Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const OGRE = A('Test Ogre', 'Creature — Ogre', '', { power: '3', toughness: '3' });
+  const ROWS = [CITY, BEAR, OGRE];
+  const deck = customDeck({ id: 'd2227', name: 'City', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Mountain', count: 54 }], data: ROWS as never[] });
+  const table = (mine: readonly string[], type?: string) => {
+    let s = advanceTo(arena({ decks: { 0: 'd2227', 1: 'd2227' }, deckSpecs: { d2227: deck.deck }, battlefield: { 0: ['Test City', 'Mountain', 'Mountain', ...mine], 1: ['Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    s = { ...s, instances: Object.fromEntries(Object.entries(s.instances).map(([id, inst]) => [id, { ...inst, enteredTurn: 0, summoningSick: false }])) as never };
+    const city = find(s, 0, 'battlefield', 'Test City');
+    return type === undefined ? s : { ...s, instances: { ...s.instances, [city]: { ...s.instances[city]!, chosen: { ...(s.instances[city]!.chosen ?? {}), type } } } } as GameState;
+  };
+  // Ability 0 is {C}; 1 to 5 are white, blue, black, red and green.
+  const green = (s: GameState) => {
+    const after = apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test City'), abilityIndex: 5 } as Action);
+    return (poolOf(after, 0) as Record<string, number>)['G'] ?? 0;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(CITY as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Bears chosen: one green for each Bear you control, not an opponent\'s, and not for an Ogre', () => {
+    expect(green(table(['Test Bear', 'Test Bear', 'Test Ogre'], 'Bear'))).toBe(2);
+    expect(green(table(['Test Ogre'], 'Bear'))).toBe(0);
+  });
+
+  it('nothing chosen, nothing made', () => {
+    expect(green(table(['Test Bear', 'Test Bear']))).toBe(0);
+  });
+});
+
 describe('"~ gets +1/-1 or -1/+1 until end of turn" (D1999)', () => {
   const LING = { name: 'Test Ling', type_line: 'Creature — Shapeshifter', oracle_text: '{0}: Test Ling gets +1/-1 or -1/+1 until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '2', toughness: '2' };
   const AURA = { name: 'Test Pemmin', type_line: 'Enchantment — Aura', oracle_text: 'Enchant creature\n{0}: Enchanted creature gets +1/-1 or -1/+1 until end of turn.', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal' };

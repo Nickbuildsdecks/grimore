@@ -26561,6 +26561,22 @@ function boardCount(phrase: string, name: string): ((c: EffectContext) => number
   if (new RegExp(`^the number of times (?:this creature|${selfRef(name)}) has mutated$`, 'i').test(plain(phrase).trim().replace(/\.$/, ''))) {
     return (c) => c.state.instances[c.source]?.timesMutated ?? 0;
   }
+  /*
+    "The number of creatures you control of the chosen type" (D2227, Three Tree City): of the type the
+    source chose as it entered (`chosen.type`, as D1286's replacement reads it). None chosen, none.
+  */
+  if (/^the number of creatures you control of the chosen type$/i.test(plain(phrase).trim().replace(/\.$/, ''))) {
+    return (c) => {
+      const type = c.state.instances[c.source]?.chosen?.type;
+      if (type === undefined) return 0;
+      return listAt(c.state, zoneKey(c.controller, 'battlefield')).filter((id) => {
+        const inst = c.state.instances[id];
+        if (inst === undefined) return false;
+        const line = characteristicsOf(c.state, inst).typeLine;
+        return hasType(line, 'creature') && hasSubtype(line, type.toLowerCase());
+      }).length;
+    };
+  }
   // "The number of experience counters you have" (D1814, Ezuri, Claw of Progress): the player's own.
   if (/^the number of experience counters you have$/i.test(plain(phrase).trim().replace(/\.$/, ''))) {
     return (c) => c.state.seats[c.controller]?.counters['experience'] ?? 0;

@@ -1277,7 +1277,8 @@ function xManaCount(phrase: string, name: string): ManaPer | null {
     cost paid or anything "this way" has nothing to read on a mana ability, which has neither.
   */
   const borrowed = manaCountHook.reader;
-  if (borrowed === null || /\b(?:that(?! have\b)|those|target|targeted|sacrificed|exiled|discarded|revealed|chosen|this way|it|its|X)\b/i.test(phrase)) return null;
+  // But "the chosen type" (D2227, Three Tree City) is the source's own, chosen as it entered.
+  if (borrowed === null || /\b(?:that(?! have\b)|those|target|targeted|sacrificed|exiled|discarded|revealed|chosen(?! type\b)|this way|it|its|X)\b/i.test(phrase)) return null;
   const count = borrowed(phrase, name);
   return count === null ? null : { count, phrase, where: true };
 }
