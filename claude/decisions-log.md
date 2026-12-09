@@ -93753,3 +93753,28 @@ the top card is not offered. **Faults** caught: the rows built with no victims a
 payability check removed. Seed 902003 now finishes.
 
 Coverage: 21,512 of 31,906 cards (+0 over D2231's 21,512), 46,377 of 59,887 lines (+0).
+
+## D2233 — Inquisitor's Flail: combat damage doubled both ways
+
+**The card.** "If equipped creature would deal combat damage, it deals double that damage instead.
+If another creature would deal combat damage to equipped creature, it deals double that damage to
+equipped creature instead." Both lines were unread; it was on the list of known gaps because the
+narrow doubler (D2223) holds one rule per card.
+
+**First line.** The D2223 subject "enchanted creature" (the host, whoever controls it) now also
+reads "equipped creature". The attached creature's combat damage is doubled, to a player or to a
+creature, and its noncombat damage is not.
+
+**Second line.** A new field, `CardScript.damageToHostMultiplier` (factor, combat only), asked by
+`multipliedDamage` beside the other multipliers: damage a creature other than the host deals to the
+creature this permanent is attached to. Another creature's combat damage to the equipped creature
+is doubled; its noncombat damage, and its damage to any other creature, are not. Multipliers still
+multiply together (CR 616.1).
+
+**Tests.** 4 engine tests: the card reads whole; the equipped creature's combat damage to a player
+and to a creature (and not its noncombat damage); another creature's combat damage to it (and not
+to an unequipped creature, and not noncombat); played out, an equipped Grizzly Bears blocked by a
+3/5 deals it 4. **Faults** caught: "equipped" dropped from the first line's subject (3 tests), and
+the second line's factor not applied (1 test).
+
+Coverage: 21,513 of 31,906 cards (+1 over D2232's 21,512), 46,379 of 59,887 lines (+2).
