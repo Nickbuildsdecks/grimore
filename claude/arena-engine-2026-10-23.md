@@ -76374,3 +76374,22 @@ an opponent's first instant costs nothing, their second and third cost 4 each. *
 subtype filter removed, the caster not recorded, and `orLater` read as exactly the second.
 
 Coverage: 21,516 of 31,906 cards (+3 over D2235's 21,513), 46,382 of 59,887 lines (+3).
+
+## D2239 — Damage triggers with a minimum: "5 or more damage"
+
+Two cards whose only unread line was a damage trigger with a threshold.
+
+- **Dragonborn Champion:** "Whenever a source you control deals 5 or more damage to a player, draw a
+  card." The `player-damaged` trigger gains `atLeast`, compared with the event's amount, and a reader
+  for "a source you control / an opponent controls deals N or more [noncombat] damage to a player / an
+  opponent / you".
+- **Deus of Calamity:** "Whenever Deus of Calamity deals 6 or more damage to an opponent, destroy target
+  land that player controls." The `deals-damage` trigger gains the same `atLeast`.
+
+Each counts one event's damage, as the cards' rulings say: two separate 3-damage hits are not 6.
+
+**Tests.** 2 engine tests: 5 to a player draws the Champion's card, and 4 to a player and 5 to a
+creature draw nothing; a 6-power Deus unblocked destroys the defending player's land and a 5-power
+one does not. **Faults** caught: each `atLeast` check removed.
+
+Coverage: 21,518 of 31,906 cards (+2 over D2238's 21,516), 46,384 of 59,887 lines (+2).
