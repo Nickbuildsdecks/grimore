@@ -1126,6 +1126,8 @@ export type TriggerEvent =
       readonly kind: 'deals-damage';
       /** Set by the engine: how much damage was dealt (D903). */
       readonly amount?: number;
+      /** "Deals 6 or more damage to an opponent" (D2239, Deus of Calamity): at least this much at once. */
+      readonly atLeast?: number;
       readonly who?: 'self' | 'attached' | 'another' | 'any';
       readonly of?: 'you' | 'opponent' | 'any';
       /**
@@ -1877,6 +1879,8 @@ export type TriggerEvent =
       readonly to?: 'you' | 'opponent' | 'any';
       readonly by?: 'you' | 'opponent' | 'any';
       readonly noncombat?: true;
+      /** "Deals 5 or more damage to a player" (D2239, Dragonborn Champion): at least this much at once. */
+      readonly atLeast?: number;
       /** Set by the engine: who was dealt it, how much, whether in combat, and whose source. */
       readonly defender?: SeatIndex;
       readonly amount?: number;

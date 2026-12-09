@@ -2191,6 +2191,9 @@ function triggerMatches(
     // And "deals damage to an opponent" (D566), the same sentence with a different verb again.
     case 'deals-damage':
     case 'combat-damage': {
+      // "6 or more damage" (D2239): the amount on the event.
+      if (want.kind === 'deals-damage' && want.atLeast !== undefined
+        && ((event as Extract<TriggerEvent, { kind: 'deals-damage' }>).amount ?? 0) < want.atLeast) return false;
       // A planeswalker hit is heard only by "… to a player or planeswalker" (D961).
       if (event.kind === 'combat-damage' && event.planeswalker === true
         && (want.kind !== 'combat-damage' || want.orPlaneswalker !== true)) return false;
@@ -2886,6 +2889,8 @@ function fireTrigger(
     if ((want.by ?? 'any') === 'you' && hit.sourceSeat !== mine) return next;
     if ((want.by ?? 'any') === 'opponent' && (hit.sourceSeat === undefined || hit.sourceSeat === mine)) return next;
     if (want.noncombat === true && hit.combat === true) return next;
+    // "5 or more damage" (D2239).
+    if (want.atLeast !== undefined && (hit.amount ?? 0) < want.atLeast) return next;
   }
   // "One or more [other] [nontoken] <kind> [you control] enter" (D1108): at least one in the batch.
   if (trigger.on.kind === 'permanents-entered') {

@@ -24839,6 +24839,20 @@ const TRIGGER_SHAPES: readonly ({
       onNth: /first/i.test(matched.groups?.n ?? '') ? 1 : 2, nthOfKind: true as const,
     }],
   },
+  // "Whenever a source you control deals 5 or more damage to a player" (D2239, Dragonborn Champion).
+  {
+    prologue: () => /^Whenever a source (?<by>you control|an opponent controls) deals (?<n>\d+) or more (?<non>noncombat )?damage to (?<to>a player|an opponent|you), (?<clause>.+)$/i,
+    from: (matched) => {
+      const g = matched.groups ?? {};
+      return [{
+        kind: 'player-damaged' as const,
+        by: /you control/i.test(g.by!) ? 'you' as const : 'opponent' as const,
+        to: /a player/i.test(g.to!) ? 'any' as const : /opponent/i.test(g.to!) ? 'opponent' as const : 'you' as const,
+        atLeast: Number(g.n),
+        ...(g.non === undefined ? {} : { noncombat: true as const }),
+      }];
+    },
+  },
   /*
     A player dealt damage by any source, a spell's included (D1115): see `player-damaged`.
   */
@@ -25583,6 +25597,11 @@ const TRIGGER_SHAPES: readonly ({
   {
     prologue: (self) => new RegExp(`^Whenever ${self} deals damage to an opponent, (.+)$`, 'i'),
     on: [{ kind: 'deals-damage', to: 'opponent' }],
+  },
+  // "Whenever ~ deals 6 or more damage to an opponent" (D2239, Deus of Calamity).
+  {
+    prologue: (self) => new RegExp(`^Whenever ${self} deals (?<n>\\d+) or more damage to an opponent, (?<clause>.+)$`, 'i'),
+    from: (matched) => [{ kind: 'deals-damage' as const, to: 'opponent' as const, atLeast: Number(matched.groups!.n) }],
   },
   {
     prologue: () => /^Whenever (?:equipped|enchanted) creature deals damage to an opponent, (.+)$/i,

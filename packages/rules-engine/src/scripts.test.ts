@@ -128051,3 +128051,48 @@ describe('three one-off triggers (D2236-D2238)', () => {
     expect(life(s, 1)).toBe(start + 3 - 8);
   });
 });
+
+describe('"Whenever a source you control deals 5 or more damage to a player" (D2239)', () => {
+  const CHAMP = { name: 'Test Champion', type_line: 'Creature — Dragon', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', power: '1', toughness: '1',
+    oracle_text: 'Whenever a source you control deals 5 or more damage to a player, draw a card.' };
+  const BLAST = { name: 'Test Blast', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: 'Test Blast deals 5 damage to any target.' };
+  const SINGE = { name: 'Test Singe', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: 'Test Singe deals 4 damage to any target.' };
+  const ROWS = [CHAMP, BLAST, SINGE];
+  const deck = customDeck({ id: 'd2239', name: 'Champion', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Mountain', count: 54 }], data: ROWS as never[] });
+  const table = (): GameState => advanceTo(arena({ decks: { 0: 'd2239', 1: 'd2239' }, deckSpecs: { d2239: deck.deck },
+    hands: { 0: ['Test Blast', 'Test Singe'] }, battlefield: { 0: ['Test Champion'], 1: ['Test Champion'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const burn = (s: GameState, name: string, at: Target) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), targets: [at] } as Action)), 30);
+
+  it('reads whole; 5 to a player draws a card, 4 does not, and 5 to a creature does not', () => {
+    expect(compileCard(CHAMP as never)).toMatchObject({ ok: true, unread: [] });
+    const s = table();
+    const hand = ids(s, 0, 'hand').length;
+    expect(ids(burn(s, 'Test Blast', { kind: 'player', seat: 1 }), 0, 'hand').length).toBe(hand - 1 + 1);
+    expect(ids(burn(s, 'Test Singe', { kind: 'player', seat: 1 }), 0, 'hand').length).toBe(hand - 1);
+    expect(ids(burn(s, 'Test Blast', { kind: 'card', id: find(s, 1, 'battlefield', 'Test Champion') }), 0, 'hand').length).toBe(hand - 1);
+  });
+});
+
+describe('"Whenever ~ deals 6 or more damage to an opponent" (D2239, Deus of Calamity)', () => {
+  const DEUS = (name: string, power: string) => ({ name, type_line: 'Creature — Spirit Avatar', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', power, toughness: '6',
+    oracle_text: `Whenever ${name} deals 6 or more damage to an opponent, destroy target land that player controls.` });
+  const BIG = DEUS('Test Deus', '6');
+  const SMALL = DEUS('Test Lesser', '5');
+  const deck = customDeck({ id: 'd2239b', name: 'Deus', entries: [{ name: 'Test Deus', count: 2 }, { name: 'Test Lesser', count: 2 }, { name: 'Mountain', count: 56 }], data: [BIG, SMALL] as never[] });
+  const swing = (name: string): GameState => {
+    let s = advanceTo(arena({ decks: { 0: 'd2239b', 1: 'd2239b' }, deckSpecs: { d2239b: deck.deck }, battlefield: { 0: [name], 1: ['Mountain'] }, turn: 3, firstSeat: 0 }), 'declare-attackers');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: find(s, 0, 'battlefield', name), defender: 1 }] });
+    for (let i = 0; i < 10 && s.step !== 'postcombat-main'; i++) {
+      s = s.pendingChoice !== null
+        ? apply(s, { type: 'auto:choose', by: 0, targets: [{ kind: 'card', id: find(s, 1, 'battlefield', 'Mountain') }] } as Action)
+        : passBoth(s);
+    }
+    return drain(s, 20);
+  };
+
+  it('reads whole; 6 to the opponent destroys their land, 5 does not', () => {
+    expect(compileCard(BIG as never)).toMatchObject({ ok: true, unread: [] });
+    expect(namesIn(swing('Test Deus'), 1, 'battlefield')).not.toContain('Mountain');
+    expect(namesIn(swing('Test Lesser'), 1, 'battlefield')).toContain('Mountain');
+  });
+});
