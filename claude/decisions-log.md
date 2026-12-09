@@ -93724,3 +93724,34 @@ until 20 entries and then declines, and the stack empties. **Faults** caught: th
 loop runs out the test's 600 moves), and the guard always on (fewer than 20 entries).
 
 Coverage: 21,512 of 31,906 cards (+0 over D2230's 21,512), 46,377 of 59,887 lines (+0).
+
+## D2232 — An alternative casting still pays the spell's additional cost
+
+**Found by the staples sweep** (four-player pods, seed 902001): 38 of 40 games finished. Seed 902040
+hit the runaway-board cap with 985 Scute Swarms, which is legal exponential growth. Seed 902003 threw
+"choose a creature to sacrifice for Culling the Weak": Bolas's Citadel offered Culling the Weak from
+the top of the library for life, the row named no creature to sacrifice, and the engine refused the
+play it had offered.
+
+**The rule (CR 601.2f-h).** An alternative cost replaces only the mana cost. A sacrifice, a discard, a
+life payment or any other additional cost printed on the spell is still paid. The alternative-cost
+rows (Citadel's life, evoke, prototype, awaken, overload, pitch, the other "rather than pay" costs)
+were built with an empty sacrifice list and no discard list, so every one of them skipped the spell's
+own additional cost.
+
+**The fix, in `legalActions`.** The alternative rows now carry the same choices the printed cast does:
+the creatures (or artifacts) to sacrifice, with the kind, words and count, and the cards to discard.
+A row whose additional cost cannot be paid is not offered at all, by the same checks the printed cast
+uses (too few to sacrifice, no other card to discard, nothing to tap, return, reveal, behold, blight
+or exile from the graveyard, or not enough life for Citadel's life and the spell's own together). A
+cost counted in X is not offered on an alternative row, and neither is a discard beside a pitch, which
+would need two cards on one field.
+
+**Tests.** 2 engine tests: Citadel offers the top card with its one creature to sacrifice, the bare
+cast is refused, and the cast with the creature named sacrifices it and resolves; with no creature,
+the top card is not offered. **Faults** caught: the rows built with no victims again, and the
+payability check removed. Seed 902003 now finishes.
+
+Coverage: 21,512 of 31,906 cards (+0 over D2231's 21,512), 46,377 of 59,887 lines (+0).
+
+Coverage: 21,512 of 31,906 cards (+0 over D2231's 21,512), 46,377 of 59,887 lines (+0).
