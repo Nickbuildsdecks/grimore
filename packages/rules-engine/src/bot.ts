@@ -3752,7 +3752,23 @@ function legalDeclaration(state: GameState, seat: SeatIndex, plan: AttackPlan): 
   }
   // A lone "can't attack alone" creature does not attack (D1128).
   // And no more than a limit lets attack (D1412).
-  const kept = withinAttackLimit(state, affordableAttack(state, seat, fixed));
+  /*
+    A forced attacker the tax took out goes where attacking is free (D2234, CR 508.1d). Staples seed
+    905004 threw "Toski, Bearer of Secrets attacks each combat if able": the weakest opponent had
+    Propaganda, Toski was aimed there, the {2} could not be paid, and the plan dropped it, though two
+    other opponents could be attacked for nothing. A creature that must attack is only excused when
+    every defender it could attack charges for it.
+  */
+  const afforded = affordableAttack(state, seat, fixed);
+  const present = new Set(afforded.map((entry) => entry.attacker));
+  const refilled = [...afforded];
+  for (const attacker of forcedAttackers(state, seat)) {
+    if (present.has(attacker)) continue;
+    const allowed = new Set(legalDefenders(state, attacker, seat));
+    const free = byLife.find((index) => allowed.has(index) && attackTaxFor(state, [{ defender: index }]) === 0);
+    if (free !== undefined) refilled.push({ attacker, defender: free });
+  }
+  const kept = withinAttackLimit(state, refilled);
   return aloneIssue(state, kept.map((entry) => entry.attacker), 'attack') === null ? kept : [];
 }
 

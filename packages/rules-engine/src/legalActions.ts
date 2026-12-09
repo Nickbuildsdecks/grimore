@@ -3721,6 +3721,13 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
             + ` — ${chosen.map((m) => m.description).join('; and ')}`,
           manaCost: `${costShown}${spree}`, ...taxOn, ...changeOn, ...xOn, ...exilesOn,
           modes, targetSpecs: specs, candidates,
+          /*
+            And the zone it is cast from (D2235), as the plain row below says it. Staples seed 905005
+            threw "that card is not in your hand": Snapcaster Mage gave Kolaghan's Command flashback,
+            the modal rows were offered without the flag, and the engine looked for the card in hand.
+          */
+          ...(flashback ? { flashback: true } : {}),
+          ...(foretold ? { foretold: true } : {}),
           ...(half === undefined ? {} : { half }),
           ...(offered ? { offered: true } : {}),
           isManaAbility: false, sacrificeOptions: victims, ...pitchOn,

@@ -127940,3 +127940,46 @@ describe("Inquisitor's Flail: combat damage doubled both ways (D2233)", () => {
     expect(s.instances[brute]?.damage ?? 0).toBe(4);
   });
 });
+
+describe('a creature that must attack goes where attacking is free (D2234)', () => {
+  const PROP = { name: 'Test Propaganda', type_line: 'Enchantment', mana_cost: '{2}{U}', cmc: 3, colors: ['U'], layout: 'normal', oracle_text: "Creatures can't attack you unless their controller pays {2} for each creature they control that's attacking you." };
+  const JUGG = { name: 'Test Juggernaut', type_line: 'Artifact Creature — Juggernaut', mana_cost: '{4}', cmc: 4, colors: [], layout: 'normal', oracle_text: 'Test Juggernaut attacks each combat if able.', power: '5', toughness: '3' };
+  const deck = customDeck({ id: 'd2234', name: 'Tax', entries: [{ name: 'Test Propaganda', count: 2 }, { name: 'Test Juggernaut', count: 2 }, { name: 'Mountain', count: 56 }], data: [PROP, JUGG] as never[] });
+
+  it('the weakest opponent charges, so the bot sends it at the one who does not', () => {
+    let s = arena({ seats: 3, format: 'pod', decks: { 0: 'd2234', 1: 'd2234', 2: 'd2234' }, deckSpecs: { d2234: deck.deck },
+      battlefield: { 0: ['Test Juggernaut'], 1: ['Test Propaganda'] }, turn: 3, firstSeat: 0 });
+    s = { ...s, seats: s.seats.map((seat) => (seat.index === 1 ? { ...seat, life: 5 } : seat)) };
+    s = advanceTo(s, 'declare-attackers');
+    const jugg = find(s, 0, 'battlefield', 'Test Juggernaut');
+    const action = botAction(s, 0, {}) as Extract<Action, { type: 'auto:attack' }>;
+    expect(action.type).toBe('auto:attack');
+    expect(action.attackers).toEqual([{ attacker: jugg, defender: 2 }]);
+    expect(refusal(s, action)).toBeNull();
+  });
+});
+
+describe('a modal spell cast by flashback says so (D2235)', () => {
+  const CMD = { name: 'Test Command', type_line: 'Instant', mana_cost: '{R}', cmc: 1, colors: ['R'], layout: 'normal',
+    oracle_text: 'Choose two —\n• You gain 3 life.\n• Test Command deals 2 damage to target player.\n• Draw a card.' };
+  const deck = customDeck({ id: 'd2235', name: 'Command', entries: [{ name: 'Test Command', count: 4 }, { name: 'Mountain', count: 56 }], data: [CMD] as never[] });
+
+  it('granted flashback: every mode row from the graveyard carries the flag, and the cast exiles it', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd2235', 1: 'd2235' }, deckSpecs: { d2235: deck.deck }, battlefield: { 0: ['Mountain'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const cmd = find(s, 0, 'library', 'Test Command');
+    s = {
+      ...s,
+      zones: { ...s.zones, '0:library': ids(s, 0, 'library').filter((id) => id !== cmd), '0:graveyard': [cmd] },
+      instances: { ...s.instances, [cmd]: { ...s.instances[cmd]!, zone: 'graveyard' as const, flashbackGrantedTurn: s.turn } },
+    } as GameState;
+    const rows = legalActions(s, 0).plays.filter((p) => p.card === cmd);
+    expect(rows.length).toBe(3);
+    for (const row of rows) expect((row as { flashback?: boolean }).flashback).toBe(true);
+    const lifeAndDraw = rows.find((row) => JSON.stringify(row.modes) === '[0,2]')!;
+    const before = life(s, 0);
+    s = apply(s, { type: 'auto:cast', by: 0, card: cmd, flashback: true, modes: lifeAndDraw.modes } as Action);
+    s = drain(passBoth(s), 20);
+    expect(life(s, 0)).toBe(before + 3);
+    expect(namesIn(s, 0, 'exile')).toContain('Test Command');
+  });
+});
