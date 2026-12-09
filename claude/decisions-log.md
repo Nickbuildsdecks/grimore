@@ -93753,5 +93753,3 @@ the top card is not offered. **Faults** caught: the rows built with no victims a
 payability check removed. Seed 902003 now finishes.
 
 Coverage: 21,512 of 31,906 cards (+0 over D2231's 21,512), 46,377 of 59,887 lines (+0).
-
-Coverage: 21,512 of 31,906 cards (+0 over D2231's 21,512), 46,377 of 59,887 lines (+0).

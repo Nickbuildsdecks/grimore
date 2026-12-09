@@ -1600,7 +1600,15 @@ function multipliedDamage(state: GameState, target: Target, amount: number, cont
   for (const holder of state.seats.map((s) => s.index)) for (const id of listAt(state, zoneKey(holder, 'battlefield'))) {
     const inst = state.instances[id];
     if (inst === undefined || inst.faceDown || allAbilitiesLost(state, inst)) continue;
-    const rule = lookup(state.cardDefs[inst.defKey])?.damageMultiplier;
+    const script = lookup(state.cardDefs[inst.defKey]);
+    // D2233: see `CardScript.damageToHostMultiplier`.
+    const toHost = script?.damageToHostMultiplier;
+    if (toHost !== undefined && target.kind === 'card' && inst.attachedTo === target.id && source !== null && source !== target.id
+      && sourceInst !== undefined && sourceInst.zone === 'battlefield' && characteristicsOf(state, sourceInst).isCreature
+      && (toHost.combatOnly !== true || combat)) {
+      total *= toHost.factor;
+    }
+    const rule = script?.damageMultiplier;
     if (rule === undefined) continue;
     if (rule.anySource !== true && holder !== seat) continue;
     const relative = rule.anySource === true ? holder : seat;

@@ -8195,6 +8195,9 @@ describe('deck coverage', () => {
       // D865: Fiery Emancipation, City on Fire, Twinflame Tyrant; driven by "City on Fire: our Shock
       // deals 6 to the opponent". No pool deck plays one.
       'script damageMultiplier',
+      // D2233: Inquisitor's Flail's second line; driven by "another creature's combat damage to the
+      // equipped creature, and only that" (D2233). No pool deck plays one.
+      'script damageToHostMultiplier',
       // D868: Bloodletter of Aclazotz; driven by "on our turn: a Shock costs the opponent 4". No pool
       // deck plays one.
       'script opponentsLoseDoubleOnYourTurn',
@@ -127888,5 +127891,52 @@ describe('An alternative casting still pays the spell\'s additional cost (D2232)
     const cull = find(s, 0, 'library', 'Test Culling');
     s = putOnTopOfLibrary(s, cull);
     expect(legalActions(s, 0).plays.filter((p) => p.card === cull)).toEqual([]);
+  });
+});
+
+describe("Inquisitor's Flail: combat damage doubled both ways (D2233)", () => {
+  const FLAIL = { name: "Inquisitor's Flail", type_line: 'Artifact — Equipment', mana_cost: '{2}', cmc: 2, colors: [], layout: 'normal',
+    oracle_text: 'If equipped creature would deal combat damage, it deals double that damage instead.\nIf another creature would deal combat damage to equipped creature, it deals double that damage to equipped creature instead.\nEquip {2}' };
+  const OGRE = { name: 'Test Brute', type_line: 'Creature — Ogre', mana_cost: '{3}', cmc: 3, colors: ['R'], layout: 'normal', oracle_text: '', power: '3', toughness: '5' };
+  const deck = customDeck({ id: 'd2233', name: 'Flail', entries: [{ name: "Inquisitor's Flail", count: 2 }, { name: 'Test Brute', count: 4 }, { name: 'Grizzly Bears', count: 4 }, { name: 'Mountain', count: 50 }], data: [FLAIL, OGRE] as never[] });
+  const table = (): GameState =>
+    advanceTo(arena({ decks: { 0: 'd2233', 1: 'd2233' }, deckSpecs: { d2233: deck.deck }, battlefield: { 0: ["Inquisitor's Flail", 'Grizzly Bears'], 1: ['Test Brute', 'Grizzly Bears'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const equipped = (): { s: GameState; bear: string; brute: string; theirs: string } => {
+    const s0 = table();
+    const flail = find(s0, 0, 'battlefield', "Inquisitor's Flail");
+    const bear = find(s0, 0, 'battlefield', 'Grizzly Bears');
+    const s = { ...s0, instances: { ...s0.instances, [flail]: { ...s0.instances[flail]!, attachedTo: bear } } } as GameState;
+    return { s, bear, brute: find(s, 1, 'battlefield', 'Test Brute'), theirs: find(s, 1, 'battlefield', 'Grizzly Bears') };
+  };
+
+  it('reads whole', () => {
+    expect(compileCard(FLAIL as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it("the equipped creature's combat damage, to a player and to a creature", () => {
+    const { s, bear, brute } = equipped();
+    const before = life(s, 1);
+    expect(before - life(dealDamage(s, { kind: 'player', seat: 1 }, 2, { controller: 0, source: bear, combatFrom: bear }), 1)).toBe(4);
+    expect(dealDamage(s, { kind: 'card', id: brute }, 2, { controller: 0, source: bear, combatFrom: bear }).instances[brute]?.damage).toBe(4);
+    expect(before - life(dealDamage(s, { kind: 'player', seat: 1 }, 2, { controller: 0, source: bear }), 1)).toBe(2);
+  });
+
+  it("another creature's combat damage to the equipped creature, and only that", () => {
+    const { s, bear, brute, theirs } = equipped();
+    expect(dealDamage(s, { kind: 'card', id: bear }, 3, { controller: 1, source: brute, combatFrom: brute }).instances[bear]?.damage).toBe(6);
+    expect(dealDamage(s, { kind: 'card', id: bear }, 3, { controller: 1, source: brute }).instances[bear]?.damage).toBe(3);
+    // Not to an unequipped creature.
+    expect(dealDamage(s, { kind: 'card', id: theirs }, 3, { controller: 1, source: brute, combatFrom: brute }).instances[theirs]?.damage).toBe(3);
+  });
+
+  it('played out: the equipped Bear blocked by a 3/5 deals 4 and takes 6', () => {
+    const { s: s0, bear, brute } = equipped();
+    let s = advanceTo(s0, 'declare-attackers');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: bear, defender: 1 }] });
+    s = passBoth(s);
+    s = apply(s, { type: 'auto:block', by: 1, blocks: [{ blocker: brute, attacker: bear }] });
+    for (let i = 0; i < 6 && s.step !== 'postcombat-main'; i++) s = passBoth(s);
+    expect(namesIn(s, 0, 'graveyard')).toContain('Grizzly Bears');
+    expect(s.instances[brute]?.damage ?? 0).toBe(4);
   });
 });

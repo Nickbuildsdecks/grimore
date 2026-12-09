@@ -4612,6 +4612,13 @@ export interface CardScript {
     readonly while?: NonNullable<PumpOptions['while']>;
   };
   /**
+   * "If another creature would deal combat damage to equipped creature, it deals double that damage
+   * to equipped creature instead" (D2233, Inquisitor's Flail's second line): damage a creature other
+   * than the host deals to the creature this permanent is attached to, whoever controls either.
+   * Asked by `multipliedDamage` with the other multipliers (CR 616.1, each applied once).
+   */
+  readonly damageToHostMultiplier?: { readonly factor: number; readonly combatOnly?: true };
+  /**
    * "Untap all permanents you control during each other player's untap step." (D661, Seedborn Muse,
    * Prophet of Kruphix's first line). Asked in every other seat's untap step by `onEnterStep`, live,
    * like `noMaxHandSize`. `'artifacts'` and `'creatures'` (D797) are the narrower printings:

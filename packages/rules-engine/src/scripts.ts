@@ -53168,7 +53168,7 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
     if (narrow !== null && subject !== null && cond !== null) {
       const to = narrow[4]?.toLowerCase();
       const who: Partial<Record<string, true | string>> | null = new RegExp(`^(?:${selfRef(name)})$`, 'i').test(subject) ? { self: true }
-        : /^enchanted creature$/i.test(subject) ? { host: true, anySource: true }
+        : /^(?:enchanted|equipped) creature$/i.test(subject) ? { host: true, anySource: true }
         : /^a source$/i.test(subject) && to === 'enchanted player' ? { anySource: true, toEnchantedPlayer: true }
         : /^a source$/i.test(subject) && to === 'an opponent or a permanent an opponent controls' ? { anySource: true, opponents: true }
         : /^a source you control with an odd mana value$/i.test(subject) ? { oddManaValue: true }
@@ -53192,6 +53192,19 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
           } as NonNullable<CardScript['damageMultiplier']>,
         };
       }
+    }
+  }
+  // Inquisitor's Flail's second line (D2233): see `CardScript.damageToHostMultiplier`.
+  {
+    const toHost = /^if another creature would deal (combat )?damage to (?:equipped|enchanted) creature, it deals (double|triple) that damage to (?:equipped|enchanted) creature instead\.?$/i
+      .exec(plain(line).trim());
+    if (toHost !== null) {
+      return {
+        damageToHostMultiplier: {
+          factor: toHost[2]!.toLowerCase() === 'double' ? 2 : 3,
+          ...(toHost[1] === undefined ? {} : { combatOnly: true as const }),
+        },
+      };
     }
   }
   // Mirror Gallery (D1764): see `CardScript.legendRuleOff`. And scoped to your permanents of a kind.
