@@ -3269,8 +3269,46 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
         specs: specsFor(script),
       }]),
     ];
+    /*
+      The spell's own additional cost rides on every alternative casting too (D2232, CR 601.2f-h):
+      an alternative cost replaces the mana cost, never the sacrifice or the discard printed beside
+      it. Staples seed 902003 threw "choose a creature to sacrifice for Culling the Weak": Bolas's
+      Citadel offered the top card for life with no creature named, and the engine refused the play
+      it had offered. The choices travel on the row as the printed cast's do; a cost that cannot be
+      paid, or one counted in X, is a row not offered.
+    */
+    const extraCost = script?.additionalCost;
+    const altSacrifice = extraCost !== undefined && 'sacrifice' in extraCost ? extraCost : undefined;
+    const altVictims = altSacrifice === undefined ? [] : sacrificeOptions(state, seat, id, altSacrifice);
+    const altSacrificeCount = altSacrifice?.sacrificeCount ?? 1;
+    const altDiscards = extraCost !== undefined && 'discard' in extraCost ? discardOptions(state, seat, id) : [];
+    const altExtraLife = extraCost !== undefined && 'life' in extraCost ? extraCost.life : 0;
+    const altExtraPayable = extraCost === undefined || (
+      !(altSacrifice !== undefined && ('sacrificeX' in altSacrifice && altSacrifice.sacrificeX === true
+        || altVictims.length < altSacrificeCount))
+      && !('discard' in extraCost && altDiscards.length === 0)
+      && !('discardX' in extraCost)
+      && !('discardRandom' in extraCost && discardOptions(state, seat, id).length === 0)
+      && !('tapUntapped' in extraCost && tapCostPlan(state, seat, extraCost.tapUntapped, id) === null)
+      && !('returnToHand' in extraCost && bouncePlan(state, seat, extraCost.returnToHand, id) === null)
+      && !('reveal' in extraCost && revealPlan(state, seat, id, extraCost.reveal.colorless === true) === null)
+      && !('beholdExile' in extraCost && beholdExilePlan(state, seat, id, extraCost.beholdExile.subtype) === null)
+      && !('blight' in extraCost && blightPlan(state, seat) === null)
+      && !('exileFromGraveyard' in extraCost && graveyardCostPlan(state, seat, extraCost.exileFromGraveyard, id) === null));
+    const altEats = altSacrifice === undefined ? {} : {
+      ...(altSacrifice.sacrifice === 'artifact' || altSacrifice.sacrifice === 'artifact-or-creature'
+        ? { sacrificeKind: altSacrifice.sacrifice } : {}),
+      sacrificeWords: sacrificeWords(altSacrifice),
+      ...(altSacrificeCount > 1 ? { sacrificeCount: altSacrificeCount } : {}),
+    };
     for (const alternative of alternatives) {
       if (sneakOnly && alternative.flag !== 'altCast') continue;
+      if (!altExtraPayable) continue;
+      // Life on top of life (Citadel's and the spell's own): both have to be there to pay.
+      if (altExtraLife > 0 && !canPayLife(state, seat, altExtraLife + (alternative.flag === 'payLifeFromTop' ? topLifeCost : 0))) continue;
+      // A discard beside a pitch would be two cards from hand on one field, which nothing here asks.
+      if (altDiscards.length > 0 && (alternative.flag === 'pitchCast'
+        || (alternative.flag === 'evoked' && script?.evoke?.pitch !== undefined))) continue;
       const altChange = costChangeFor(state, seat, def, id);
       const altCost = withCostChange(parseManaCost(alternative.cost), altChange);
       if (altCost.unsupported !== undefined || !canAfford(poolOf(state, seat), altCost, sources)) continue;
@@ -3296,7 +3334,8 @@ function castablePlays(state: GameState, seat: SeatIndex, sources: ManaSources):
           : { costChange: altChange.generic, costNote: altChange.notes[0] ?? '' }),
         ...(modes === null ? {} : { modes: [...modes] }),
         targetSpecs: altSpecs, candidates: altTargets.candidates,
-        isManaAbility: false, sacrificeOptions: [],
+        isManaAbility: false, sacrificeOptions: altVictims, ...altEats,
+        ...(altDiscards.length === 0 ? {} : { discardOptions: altDiscards }),
         ...(alternative.flag === 'pitchCast' && script?.pitch !== undefined
           ? {
             discardOptions: pitchOptions(state, seat, id, script.pitch.colour),

@@ -127859,3 +127859,34 @@ describe('"Activate only if ~\'s power is 4 or greater" (D2169)', () => {
     expect(namesIn(s, 1, 'battlefield')).not.toContain('Test Ogre');
   });
 });
+
+describe('An alternative casting still pays the spell\'s additional cost (D2232)', () => {
+  const CULL = { name: 'Test Culling', type_line: 'Instant', mana_cost: '{B}', cmc: 1, colors: ['B'], layout: 'normal',
+    oracle_text: 'As an additional cost to cast this spell, sacrifice a creature.\nYou gain 5 life.' };
+  const CITADEL = { name: "Bolas's Citadel", type_line: 'Legendary Artifact', mana_cost: '{3}{B}{B}{B}', cmc: 6, colors: ['B'], layout: 'normal',
+    oracle_text: 'You may look at the top card of your library any time.\nYou may play lands and cast spells from the top of your library. If you cast a spell this way, pay life equal to its mana value rather than pay its mana cost.\n{T}, Sacrifice ten nonland permanents: Each opponent loses 10 life.' };
+  const BEAR = { name: 'Test Cub', type_line: 'Creature — Bear', mana_cost: '{1}{G}', cmc: 2, colors: ['G'], layout: 'normal', oracle_text: '', power: '2', toughness: '2' };
+  const deck = customDeck({ id: 'd2232', name: 'Citadel cull', entries: [{ name: 'Test Culling', count: 4 }, { name: "Bolas's Citadel", count: 1 }, { name: 'Test Cub', count: 1 }, { name: 'Swamp', count: 54 }], data: [CULL, CITADEL, BEAR] as never[] });
+
+  it('Bolas\'s Citadel offers the top card with its creature to sacrifice, and the cast takes it', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd2232', 1: 'd2232' }, deckSpecs: { d2232: deck.deck }, battlefield: { 0: ["Bolas's Citadel", 'Test Cub'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const cull = find(s, 0, 'library', 'Test Culling');
+    s = putOnTopOfLibrary(s, cull);
+    const bears = find(s, 0, 'battlefield', 'Test Cub');
+    const play = legalActions(s, 0).plays.find((p) => p.card === cull && p.payLifeFromTop === true);
+    expect(play?.sacrificeOptions).toEqual([bears]);
+    // What the sweep sent: the row with nothing named is refused, as the rule says it must be.
+    expect(refusal(s, { type: 'auto:cast', by: 0, card: cull, payLifeFromTop: true })).toMatch(/choose a creature to sacrifice/);
+    s = apply(s, { type: 'auto:cast', by: 0, card: cull, payLifeFromTop: true, sacrifice: bears } as Action);
+    s = drain(passBoth(s), 20);
+    expect(namesIn(s, 0, 'battlefield')).not.toContain('Test Cub');
+    expect(life(s, 0)).toBe(24);
+  });
+
+  it('with no creature to sacrifice, the top card is not offered at all', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd2232', 1: 'd2232' }, deckSpecs: { d2232: deck.deck }, battlefield: { 0: ["Bolas's Citadel"] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const cull = find(s, 0, 'library', 'Test Culling');
+    s = putOnTopOfLibrary(s, cull);
+    expect(legalActions(s, 0).plays.filter((p) => p.card === cull)).toEqual([]);
+  });
+});
