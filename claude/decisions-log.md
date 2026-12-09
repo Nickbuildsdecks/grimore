@@ -93778,3 +93778,37 @@ to an unequipped creature, and not noncombat); played out, an equipped Grizzly B
 the second line's factor not applied (1 test).
 
 Coverage: 21,513 of 31,906 cards (+1 over D2232's 21,512), 46,379 of 59,887 lines (+2).
+
+## D2234 — A creature that must attack goes where attacking is free
+
+**Found by the staples sweep** 905001 (four-player): seed 905004 threw "Toski, Bearer of Secrets
+attacks each combat if able". The weakest opponent had Propaganda. The bot aimed Toski there, could
+not pay the {2}, and the tax step dropped it, though the two other opponents could be attacked for
+nothing.
+
+**The rule (CR 508.1d).** A creature that must attack is excused only when every defender it could
+attack charges for it. The engine already said so; the bot did not.
+
+**The fix, in the bot's `legalDeclaration`.** After the tax step, a forced attacker it removed is put
+back aimed at the weakest opponent it may legally attack who charges nothing. The seed now finishes.
+
+**Test.** A three-player game with a must-attack creature, Propaganda on the weakest opponent and no
+mana: the bot sends it at the third player, and the engine accepts the declaration. **Fault** caught:
+the re-aim removed.
+
+## D2235 — A modal spell cast by flashback says so
+
+**Found by the same sweep:** seed 905005 threw "that card is not in your hand". Snapcaster Mage gave
+Kolaghan's Command flashback, and the modal rows offered it from the graveyard without the flashback
+flag, so the engine looked for it in hand.
+
+**The fix, in `legalActions`.** Each mode combination's row now carries `flashback` and `foretold`
+when the cast is one, as the plain cast row always has. The seed now finishes.
+
+**Test.** A modal instant in the graveyard with flashback granted this turn: all three mode rows
+carry the flag, and the cast for two modes resolves and exiles the card. **Fault** caught: the flag
+removed from the modal rows.
+
+**Checkpoint.** `claude/checkpoint-2026-12-09-d2235.md`, covering D2225 to D2235.
+
+Coverage: 21,513 of 31,906 cards (+0 over D2233's 21,513), 46,379 of 59,887 lines (+0).
