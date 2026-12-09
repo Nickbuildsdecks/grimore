@@ -1390,6 +1390,8 @@ export interface AutomationState {
   readonly crewedVehicles?: readonly { readonly crewer: string; readonly vehicle: string }[];
   /** The seats that activated an exhaust ability (D1990), one entry per activation, raised by `settle`. */
   readonly exhaustsActivated?: readonly SeatIndex[];
+  /** The casters of spells countered (D2237), one entry per spell, raised by `settle` as `spell-countered`. */
+  readonly spellsCountered?: readonly SeatIndex[];
   /**
    * "Lands you control don't untap during your next untap step" (D1967): a player's next untap step,
    * in which their lands (and creatures, for Exhaustion) stay tapped, whichever they are then. Spent

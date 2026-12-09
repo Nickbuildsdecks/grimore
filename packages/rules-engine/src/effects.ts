@@ -2197,6 +2197,8 @@ export function counterSpell(
         ...state.counteredSpellsThisTurn,
         [id]: { manaValue: manaValueOnStack(state, id), manaSpent: object.manaSpent ?? 0 },
       },
+      // And who cast it, for "whenever a spell you've cast is countered" (D2237).
+      spellsCountered: [...(state.spellsCountered ?? []), object.controller],
     } : {}),
   };
   const inst = next.instances[id];

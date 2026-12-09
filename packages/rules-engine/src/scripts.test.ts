@@ -8198,6 +8198,9 @@ describe('deck coverage', () => {
       // D2233: Inquisitor's Flail's second line; driven by "another creature's combat damage to the
       // equipped creature, and only that" (D2233). No pool deck plays one.
       'script damageToHostMultiplier',
+      // D2237: Multani's Presence; driven by "Multani's Presence: its controller's spell countered
+      // draws a card" (D2236-D2238). No pool deck plays one.
+      'trigger spell-countered',
       // D868: Bloodletter of Aclazotz; driven by "on our turn: a Shock costs the opponent 4". No pool
       // deck plays one.
       'script opponentsLoseDoubleOnYourTurn',
@@ -127981,5 +127984,70 @@ describe('a modal spell cast by flashback says so (D2235)', () => {
     s = drain(passBoth(s), 20);
     expect(life(s, 0)).toBe(before + 3);
     expect(namesIn(s, 0, 'exile')).toContain('Test Command');
+  });
+});
+
+describe('three one-off triggers (D2236-D2238)', () => {
+  const P = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', ...extra });
+  const SCOURGE = P('Test Scourge', 'Creature — Hydra', 'Whenever one or more +1/+1 counters are put on another non-Hydra creature you control, put a +1/+1 counter on Test Scourge.', { power: '1', toughness: '1' });
+  const HYDRA = P('Test Hydra', 'Creature — Hydra', '', { power: '2', toughness: '2' });
+  const CUB = P('Test Cub', 'Creature — Bear', '', { power: '2', toughness: '2' });
+  const GROW = P('Test Grow', 'Instant', 'Put a +1/+1 counter on target creature.');
+  const PRESENCE = P('Test Presence', 'Enchantment', "Whenever a spell you've cast is countered, draw a card.");
+  const NOPE = P('Test Nope', 'Instant', 'Counter target spell.', { colors: ['U'] });
+  const DRUID = P('Test Druid', 'Creature — Human Druid', 'Whenever an opponent casts an instant spell other than the first instant spell that player casts each turn, Test Druid deals 4 damage to that player.', { power: '1', toughness: '1' });
+  const ZAP = P('Test Zap', 'Instant', 'You gain 1 life.');
+  const ROWS = [SCOURGE, HYDRA, CUB, GROW, PRESENCE, NOPE, DRUID, ZAP];
+  const deck = customDeck({ id: 'd2236', name: 'One-offs', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 36 }], data: ROWS as never[] });
+  const table = (battlefield: Record<number, string[]>, hands: Record<number, string[]>): GameState =>
+    advanceTo(arena({ decks: { 0: 'd2236', 1: 'd2236' }, deckSpecs: { d2236: deck.deck }, hands, battlefield, turn: 3, firstSeat: 0 }), 'precombat-main');
+
+  it('reads each whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [SCOURGE, PRESENCE, DRUID]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Wildwood Scourge: a counter on a Bear grows it, on a Hydra does not', () => {
+    let s = table({ 0: ['Test Scourge', 'Test Cub', 'Test Hydra'] }, { 0: ['Test Grow', 'Test Grow'] });
+    const scourge = find(s, 0, 'battlefield', 'Test Scourge');
+    const cub = find(s, 0, 'battlefield', 'Test Cub');
+    const hydra = find(s, 0, 'battlefield', 'Test Hydra');
+    const [g1, g2] = ids(s, 0, 'hand').filter((id) => nameOf(s, id) === 'Test Grow');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: g1!, targets: [{ kind: 'card', id: hydra }] } as Action)), 20);
+    expect(s.instances[scourge]!.counters['+1/+1'] ?? 0).toBe(0);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: g2!, targets: [{ kind: 'card', id: cub }] } as Action)), 20);
+    expect(s.instances[scourge]!.counters['+1/+1'] ?? 0).toBe(1);
+  });
+
+  it("Multani's Presence: its controller's spell countered draws a card; the counterspell's caster draws none", () => {
+    let s = table({ 0: ['Test Presence'], 1: ['Test Presence'] }, { 0: ['Test Cub'], 1: ['Test Nope'] });
+    const hand0 = ids(s, 0, 'hand').length;
+    const hand1 = ids(s, 1, 'hand').length;
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Cub') });
+    const cub = ids(s, 0, 'stack')[0]!;
+    s = apply(s, { type: 'auto:pass', by: 0 });
+    s = apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Nope'), targets: [{ kind: 'card', id: cub }] });
+    s = drain(passBoth(s), 20);
+    expect(namesIn(s, 0, 'graveyard')).toContain('Test Cub');
+    // Seat 0 cast one card and drew one back; seat 1 cast one and drew nothing.
+    expect(ids(s, 0, 'hand').length).toBe(hand0);
+    expect(ids(s, 1, 'hand').length).toBe(hand1 - 1);
+  });
+
+  it("Ichneumon Druid: an opponent's second instant of the turn costs them 4, the first nothing", () => {
+    let s = table({ 0: ['Test Druid'] }, { 1: ['Test Zap', 'Test Zap', 'Test Zap'] });
+    const zaps = ids(s, 1, 'hand').filter((id) => nameOf(s, id) === 'Test Zap');
+    const start = life(s, 1);
+    const zap = (state: GameState, card: string): GameState => {
+      let t = apply(state, { type: 'auto:pass', by: 0 });
+      t = apply(t, { type: 'auto:cast', by: 1, card });
+      return drain(passBoth(t), 20);
+    };
+    s = zap(s, zaps[0]!);
+    expect(life(s, 1)).toBe(start + 1);
+    s = zap(s, zaps[1]!);
+    expect(life(s, 1)).toBe(start + 2 - 4);
+    s = zap(s, zaps[2]!);
+    expect(life(s, 1)).toBe(start + 3 - 8);
   });
 });

@@ -24147,6 +24147,17 @@ const TRIGGER_SHAPES: readonly ({
       ...(matched[2]!.toLowerCase() === 'creature' ? { what: 'creature' as const } : {}),
     }],
   },
+  // "… on another non-Hydra creature you control" (D2236, Wildwood Scourge).
+  {
+    prologue: () => /^Whenever one or more \+1\/\+1 counters are put on another non-([A-Z][a-z]+) creature you control, (?<clause>.+)$/,
+    from: (matched) => {
+      const type = singularCreatureType(matched[1]!);
+      return type === null ? null : [{
+        kind: 'counters-put' as const, counter: '+1/+1', of: 'you' as const, countersOn: 'another' as const,
+        what: 'creature' as const, notSubtype: type,
+      }];
+    },
+  },
   {
     prologue: () => /^Whenever one or more \+1\/\+1 counters are put on an? (creature|permanent) you control, (?<clause>.+)$/i,
     from: (matched) => [{
@@ -24865,6 +24876,15 @@ const TRIGGER_SHAPES: readonly ({
     from: (matched) => [{
       kind: 'spell-cast' as const, by: 'you' as const, spell: 'instant-or-sorcery' as const,
       onNth: /first/i.test(matched.groups?.n ?? '') ? 1 : 2, nthOfKind: true as const,
+    }],
+  },
+  // "Whenever an opponent casts an instant spell other than the first instant spell that player casts
+  // each turn" (D2238, Ichneumon Druid): their second instant of the turn or any later one.
+  {
+    prologue: () => /^Whenever an opponent casts an? (?<t>instant|sorcery|creature|artifact|enchantment) spell other than the first \k<t> spell that player casts each turn, (?<clause>.+)$/i,
+    from: (matched) => [{
+      kind: 'spell-cast' as const, by: 'opponent' as const, ofType: matched.groups!.t!.toLowerCase(),
+      onNth: 2, nthOfKind: true as const, orLater: true as const,
     }],
   },
   /*
@@ -26225,6 +26245,11 @@ const TRIGGER_SHAPES: readonly ({
   {
     prologue: (self) => new RegExp(`^(?<when>Whenever a|When the last) time counter is removed from (?:${self}|this card) while it['\u2019]s exiled, (?<clause>.+)$`, 'i'),
     from: (matched) => [{ kind: 'time-removed' as const, ...(/^When the last/i.test(matched.groups!.when!) ? { last: true } : {}) }],
+  },
+  // "Whenever a spell you've cast is countered" (D2237): Multani's Presence.
+  {
+    prologue: () => /^Whenever a spell you['\u2019]ve cast is countered, (?<clause>.+)$/i,
+    on: [{ kind: 'spell-countered' }],
   },
   // "Whenever you activate an exhaust ability" (D1990): Rangers' Refueler, Adrenaline Jockey, Afterburner Expert.
   {

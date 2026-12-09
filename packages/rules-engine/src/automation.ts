@@ -1683,14 +1683,18 @@ function triggerMatches(
         tally has moved on. Counted per caster, so at a four-seat table it is your second spell and
         not the table's. See `GameState.spellsCastThisTurnBy`.
       */
-      if (want.onNth !== undefined && (want.nthOfKind === true
-        // Instants and sorceries counted together (D1114).
-        ? (want.spell === 'instant-or-sorcery' ? e.instantOrSorceryNth
-          // Among one card type, or among {X} spells (D1913).
-          : want.withX === true ? e.withXNth
-          : want.ofType !== undefined ? e.typeNths?.[want.ofType]
-          : e.kindNth)
-        : e.nth) !== want.onNth) return false;
+      if (want.onNth !== undefined) {
+        const ordinal = want.nthOfKind === true
+          // Instants and sorceries counted together (D1114).
+          ? (want.spell === 'instant-or-sorcery' ? e.instantOrSorceryNth
+            // Among one card type, or among {X} spells (D1913).
+            : want.withX === true ? e.withXNth
+            : want.ofType !== undefined ? e.typeNths?.[want.ofType]
+            : e.kindNth)
+          : e.nth;
+        // "Other than the first" (D2238): this ordinal or any later one.
+        if (want.orLater === true ? (ordinal ?? 0) < want.onNth : ordinal !== want.onNth) return false;
+      }
       // D616: the turn it was cast in, where it was cast from, and whether it was kicked.
       if (want.duringOpponentsTurn === true && (e.activeSeat === undefined || e.activeSeat === sourceSeat)) return false;
       // D1921: on the watcher's own turn, and not the caster's first spell of the turn.
@@ -1795,6 +1799,8 @@ function triggerMatches(
       return isSubject;
     // An exhaust ability its controller activated (D1990).
     case 'exhaust-activated':
+    // And a spell its controller cast, countered (D2237).
+    case 'spell-countered':
       return actorSeat === sourceSeat;
     // A time counter off the suspended card itself (D1989); "the last" only when none are left.
     case 'time-removed':
@@ -1974,6 +1980,8 @@ function triggerMatches(
       if (want.of === 'not-you' && e.subjectSeat === sourceSeat) return false;
       if (want.what === 'creature' && e.subjectIsCreature !== true) return false;
       if (want.what === 'planeswalker' && e.subjectIsPlaneswalker !== true) return false;
+      // "Another non-Hydra creature" (D2236).
+      if (want.notSubtype !== undefined && (e.subjectSubtypes ?? []).some((t) => t.toLowerCase() === want.notSubtype!.toLowerCase())) return false;
       // "Whenever **you** put" (D1300): the seat that put them.
       if (want.byYou === true && actorSeat !== sourceSeat) return false;
       // "When the fourth plan counter is put on" (D1963): the placement that crosses the number.
@@ -5580,7 +5588,7 @@ function settle(state: GameState, before: GameState): GameState {
       || (next.sacrificed ?? []).length > 0 || (next.countersPut ?? []).length > 0
       || (next.explored ?? []).length > 0 || (next.connived ?? []).length > 0 || (next.exerted ?? []).length > 0 || (next.classLevelsGained ?? []).length > 0
       || (next.proliferated ?? []).length > 0 || (next.energyGot ?? []).length > 0 || (next.diceRolled ?? []).length > 0 || (next.dilemmas ?? []).length > 0 || (next.crowned ?? []).length > 0
-      || (next.coinsFlipped ?? []).length > 0 || (next.crewedVehicles ?? []).length > 0 || (next.exhaustsActivated ?? []).length > 0
+      || (next.coinsFlipped ?? []).length > 0 || (next.crewedVehicles ?? []).length > 0 || (next.exhaustsActivated ?? []).length > 0 || (next.spellsCountered ?? []).length > 0
       || (next.leftGraveyard ?? []).length > 0
       /*
         And the two lists drained below that were missing from this guard until D592: a transform
@@ -5664,6 +5672,7 @@ function settle(state: GameState, before: GameState): GameState {
     const flipsNow = next.coinsFlipped ?? [];
     const crewsNow = next.crewedVehicles ?? [];
     const exhaustsNow = next.exhaustsActivated ?? [];
+    const counteredNow = next.spellsCountered ?? [];
     // And the cards that left a graveyard (D634).
     const exhumed = next.leftGraveyard ?? [];
     // And the permanents sacrificed (D570).
@@ -5718,7 +5727,7 @@ function settle(state: GameState, before: GameState): GameState {
       reflexive: [],
       died: [], left: [], entered: [], dealtCombatDamage: [], drew: [], toGraveyard: [], exiled: [], graveyardFaces: undefined,
       copied: [], transformed: [], phased: [], detached: {}, unattached: [], damageDealt: [], cycled: [], sacrificed: [], countersPut: [], leftGraveyard: [],
-      explored: [], connived: [], exerted: [], classLevelsGained: [], proliferated: [], energyGot: [], diceRolled: [], dilemmas: [], crowned: [], coinsFlipped: [], crewedVehicles: [], exhaustsActivated: [],
+      explored: [], connived: [], exerted: [], classLevelsGained: [], proliferated: [], energyGot: [], diceRolled: [], dilemmas: [], crowned: [], coinsFlipped: [], crewedVehicles: [], exhaustsActivated: [], spellsCountered: [],
       // Drained here with the rest, and *after* the replacement passes above have read it: a
       // discard is a fact about a move that has already happened, and madness is the one thing
       // that asks about it.
@@ -6084,6 +6093,8 @@ function settle(state: GameState, before: GameState): GameState {
     for (const { seat, won } of flipsNow) next = raise(next, { kind: 'coin-flip', won }, seat);
     // "Whenever you activate an exhaust ability" (D1990): one per activation.
     for (const seat of exhaustsNow) next = raise(next, { kind: 'exhaust-activated' }, seat);
+    // A spell its caster cast, countered (D2237).
+    for (const seat of counteredNow) next = raise(next, { kind: 'spell-countered' }, seat);
     // "Whenever ~ crews a Vehicle" (D1983): about the crewer, carrying the Vehicle for "that Vehicle".
     for (const { crewer, vehicle } of crewsNow) {
       const inst = next.instances[crewer];
@@ -6104,6 +6115,7 @@ function settle(state: GameState, before: GameState): GameState {
         kind: 'counters-put', counter, subjectSeat: inst.zoneSeat,
         subjectIsCreature: ch.isCreature,
         subjectIsPlaneswalker: hasType(ch.typeLine, 'planeswalker'),
+        subjectSubtypes: ch.typeLine.subtypes,
         ...(amount === undefined ? {} : { amount }),
         ...(total === undefined ? {} : { total }),
       }, by ?? inst.zoneSeat, card);

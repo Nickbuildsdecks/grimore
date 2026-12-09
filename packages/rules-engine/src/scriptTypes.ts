@@ -1457,6 +1457,11 @@ export type TriggerEvent =
        * **noncreature** spell each turn". Compared with the event's `kindNth`.
        */
       readonly nthOfKind?: true;
+      /**
+       * "Other than the first … that player casts each turn" (D2238, Ichneumon Druid): `onNth` read
+       * as this ordinal or later, counted the same way.
+       */
+      readonly orLater?: true;
       /** This spell's ordinal among its caster's spells of the same kind this turn (D678). Engine-set. */
       readonly kindNth?: number;
       /**
@@ -1837,6 +1842,8 @@ export type TriggerEvent =
   | { readonly kind: 'time-removed'; readonly last?: boolean }
   /** "Whenever you activate an exhaust ability" (D1990): one per activation, for the seat that activated. */
   | { readonly kind: 'exhaust-activated' }
+  /** "Whenever a spell you've cast is countered" (D2237, Multani's Presence): one per spell, for its caster. */
+  | { readonly kind: 'spell-countered' }
   /** "Whenever ~ crews a Vehicle" (D1983): about the crewer; `vehicle` is the Vehicle crewed. */
   | { readonly kind: 'crews'; readonly vehicle?: string }
   | {
@@ -2179,6 +2186,10 @@ export type TriggerEvent =
       readonly of?: 'you' | 'not-you';
       /** `creature`: only a creature. `planeswalker` (D1300): only a planeswalker. Absent: any permanent. */
       readonly what?: 'creature' | 'planeswalker';
+      /** "Another non-Hydra creature you control" (D2236, Wildwood Scourge): not of this subtype. */
+      readonly notSubtype?: string;
+      /** Set by the engine (D2236): the permanent's creature subtypes, for `notSubtype`. */
+      readonly subjectSubtypes?: readonly string[];
       /** "Whenever **you** put one or more counters on" (D1300): only counters the watcher's controller put. */
       readonly byYou?: true;
       /** Set by the engine: the permanent's controller, and whether it is a creature or a planeswalker. */
