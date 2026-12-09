@@ -76235,3 +76235,26 @@ the hellbent test cast its spell; and the changeling test pressed the green abil
 **Tests.** 4 engine tests.
 
 Coverage: 21,512 of 31,906 cards (+0 over D2229's 21,512), 46,377 of 59,887 lines (+0).
+
+## D2231 — A staples sweep, and the bot stops an optional blink loop
+
+**A new sweep: the staples alone.** A corpus of only the 448 cards on the Commander staples lists
+and the basic lands, played as four-player pods (40 games, seed 901001), so the popular cards meet
+each other far more often than in the random legal decks. 39 of 40 finished; one looped.
+
+**The loop:** Restoration Angel and Felidar Guardian, the well-known pair. Each one's entry trigger
+("you may exile target … you control, then return that card to the battlefield") blinks the other,
+whose entry trigger blinks the first. With nothing on the board paying off the entries, the bot said
+"Yes" every time, and the pod stopped at turn 36 after 2,000 moves of it.
+
+**The fix is the bot's, not the rules'.** A loop of optional actions is one its controller chooses to
+stop (CR 732.2a), so the engine is right to keep asking. The bot now declines an optional "exile …,
+then return that card to the battlefield" once its seat has had 20 nonland permanents enter this turn
+(`enteredThisTurn`, D1424): far past any turn's honest blinks, so a payoff on the board still gets its
+iterations, and the game moves on. The pod seed now finishes in 46 turns.
+
+**Tests.** 2 engine tests: the pair read; the bot, answering for itself, blinks them back and forth
+until 20 entries and then declines, and the stack empties. **Faults** caught: the guard removed (the
+loop runs out the test's 600 moves), and the guard always on (fewer than 20 entries).
+
+Coverage: 21,512 of 31,906 cards (+0 over D2230's 21,512), 46,377 of 59,887 lines (+0).
