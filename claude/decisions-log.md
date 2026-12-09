@@ -93812,3 +93812,31 @@ removed from the modal rows.
 **Checkpoint.** `claude/checkpoint-2026-12-09-d2235.md`, covering D2225 to D2235.
 
 Coverage: 21,513 of 31,906 cards (+0 over D2233's 21,513), 46,379 of 59,887 lines (+0).
+
+## D2236 — Wildwood Scourge: counters on another non-Hydra creature
+
+"Whenever one or more +1/+1 counters are put on another non-Hydra creature you control, put a +1/+1
+counter on Wildwood Scourge." The counters-placed trigger gains `notSubtype`, and the event now
+carries the permanent's subtypes (`subjectSubtypes`) as it is raised. A counter on a Hydra is ignored,
+which is what stops two Scourges from feeding each other forever.
+
+## D2237 — "Whenever a spell you've cast is countered"
+
+Multani's Presence. A new trigger event, `spell-countered`, raised for the countered spell's caster.
+`counterSpell`, the one place every counter goes through, records the caster (`spellsCountered`) and
+the trigger pass raises one event per spell, as exhaust's does (D1990). A spell that can't be
+countered records nothing, since nothing was countered.
+
+## D2238 — "Other than the first … that player casts each turn"
+
+Ichneumon Druid: "Whenever an opponent casts an instant spell other than the first instant spell that
+player casts each turn, Ichneumon Druid deals 4 damage to that player." The cast trigger's ordinal gains
+`orLater`: the opponent's second instant of the turn, and every one after it, counted among that
+player's instants only (D1913's per-type count).
+
+**Tests.** 4 engine tests: the three read whole; a counter on a Bear grows the Scourge and one on a
+Hydra does not; a countered creature spell draws its caster a card and the counterspell's caster none;
+an opponent's first instant costs nothing, their second and third cost 4 each. **Faults** caught: the
+subtype filter removed, the caster not recorded, and `orLater` read as exactly the second.
+
+Coverage: 21,516 of 31,906 cards (+3 over D2235's 21,513), 46,382 of 59,887 lines (+3).
