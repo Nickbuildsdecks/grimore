@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { afterEach, describe, it, expect } from 'vitest';
 import {
   KEYWORDS, STEPS, applyAction,
-  SOLDIER_TOKEN, STARTER_DECKS, TOKEN_DEFS, addCounters, botAction, canAttack, canBlock, evaluate,
+  SOLDIER_TOKEN, STARTER_DECKS, TOKEN_DEFS, addCounters, botAction, seatsToAct, canAttack, canBlock, evaluate,
   destroy, forcedAttackers,
   characteristicsOf, commanderTaxFor, customDeck as eagerDeck, devotionTo,
   hasType,
@@ -120877,6 +120877,32 @@ describe('interactions: commander casts, silenced entries, hellbent timing, chan
     // Abilities 0 to 4 are white, blue, black, red and green.
     s = apply(s, { type: 'auto:activate', by: 0, card: city, abilityIndex: 3 } as Action);
     expect((poolOf(s, 0) as Record<string, number>)['R']).toBe(2);
+  });
+});
+
+describe('the bot stops an optional blink loop (D2231)', () => {
+  const C = (name: string, text: string, pt: [string, string], type = 'Creature — Angel') => ({ name, type_line: type, oracle_text: text, mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: pt[0], toughness: pt[1] });
+  const ANGEL = C('Test Angel', 'Flash\nFlying\nWhen Test Angel enters, you may exile target non-Angel creature you control, then return that card to the battlefield under your control.', ['3', '4']);
+  const GUARDIAN = C('Test Guardian', 'When Test Guardian enters, you may exile another target permanent you control, then return that card to the battlefield under its owner\'s control.', ['1', '4'], 'Creature — Cat Beast');
+  const deck = customDeck({ id: 'd2231', name: 'Blink', entries: [{ name: 'Test Angel', count: 2 }, { name: 'Test Guardian', count: 2 }, { name: 'Plains', count: 56 }], data: [ANGEL, GUARDIAN] as never[] });
+
+  it('reads both whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [ANGEL, GUARDIAN]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Angel and the Guardian blink each other a while, then the bot declines and the stack empties', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd2231', 1: 'd2231' }, deckSpecs: { d2231: deck.deck }, hands: { 0: ['Test Angel'] }, battlefield: { 0: ['Test Guardian'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    s = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Angel') } as Action);
+    let moves = 0;
+    for (; moves < 600 && (s.stackOrder.length > 0 || s.pendingDecision !== null); moves++) {
+      const seat = seatsToAct(s)[0]!;
+      s = apply(s, botAction(s, seat)!);
+    }
+    expect(s.stackOrder.length).toBe(0);
+    expect(moves).toBeLessThan(600);
+    // It did take the loop for a while: far more entries than the one cast.
+    expect(s.enteredThisTurn?.['0:nonland'] ?? 0).toBeGreaterThanOrEqual(20);
   });
 });
 

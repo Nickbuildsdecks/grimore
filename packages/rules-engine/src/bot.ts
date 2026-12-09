@@ -87,6 +87,22 @@ const playValue = (play: LegalPlay): number => {
 };
 
 /**
+ * Whether to decline an optional "exile …, then return that card to the battlefield" (D2231).
+ *
+ * Restoration Angel and Felidar Guardian blink each other for ever, each entry triggering the
+ * other's "you may" (a staples pod looped 2000 moves on it). A loop of optional actions is one its
+ * controller chooses to stop (CR 732.2a): the bot stops once its seat has had `BLINK_LOOP_LIMIT`
+ * nonland permanents enter this turn, far past any turn's honest blinks, so a payoff on the board
+ * still gets its iterations and the game moves on.
+ */
+const BLINK_LOOP_LIMIT = 20;
+function endsAnOptionalBlinkLoop(state: GameState, seat: SeatIndex, options: readonly string[]): boolean {
+  if (!options.includes('No')) return false;
+  if (!/^exile\b.*\breturn\b/i.test(state.pendingDecision?.prompt ?? '')) return false;
+  return (state.enteredThisTurn?.[`${seat}:nonland`] ?? 0) >= BLINK_LOOP_LIMIT;
+}
+
+/**
  * Answers a card's mid-resolution question.
  *
  * The one judgement that matters is which way the question cuts. A card out of a library or a
@@ -108,6 +124,8 @@ function decideAction(
   // A word is answered by the card that asked, which is the only thing that knows what its own
   // options mean. See `ChoiceDecisionSpec.best`.
   if (ask.options !== undefined) {
+    // A loop of optional blinks is stopped (D2231): see `endsAnOptionalBlinkLoop`.
+    if (endsAnOptionalBlinkLoop(state, seat, ask.options)) return { type: 'auto:decide', by: seat, cards: [], option: 'No' };
     return {
       type: 'auto:decide', by: seat, cards: [],
       option: preferredOption(state) ?? ask.options[0] ?? '',
