@@ -76730,3 +76730,15 @@ The next batch from the one-line-short commanders (D2254's measure).
 **Tests.** 5 engine tests: all four shapes read whole; "target Shark" gives a Shark trample and refuses a Bear; a Boar and the commander are blocked-by-one and a Bear is not; "has flying if you control an artifact" holds with an artifact and not without; a land drop asks Red or Green and adds the one named. **Faults** caught: the bare type not read (and so not targetable); the Boars' scope widened to every creature; the trailing "if" dropped (the flying always on); the colour answer ignored.
 
 Coverage: 21,605 of 31,906 cards (+31 over D2259's 21,574), 46,501 of 59,887 lines (+40).
+
+## D2264 to D2265 — Commander one-liners: "it can't be blocked this combat", "attacking <Type>s you control get …"
+
+**D2264 — "it can't be blocked this turn" and "this combat" on a permanent.** "~ can't be blocked this turn" has read since D528, with the card's name. Ma Chao, Western Warrior prints "Whenever Ma Chao attacks alone, it can't be blocked this combat", and Razzle-Dazzler and Chromium, the Mutable print "It can't be blocked this turn." after a sentence about the card. On a permanent (the same guard as D777's "untap it") "it" is the trigger's subject when that subject is on the battlefield, else the card: so "whenever a creature you control attacks, it can't be blocked" is the attacker, and a trigger whose subject is a spell or nothing is the card. "This combat" is held until end of turn, which is the same for an attacker already past the declare-blockers step. On a spell "it" names a target and is read before this by the referent readers, so the line is refused there as before.
+
+**D2265 — "attacking <Type>s you control get +N/+N until end of turn".** Kruge, Genesis Seeker: the mass pump's plural creature-type subject (D809) with "attacking", the attackers of that type at resolution.
+
+**Read now.** Kruge, Ma Chao, Razzle-Dazzler, Chromium, the Mutable: 6 lines in the full corpus, none lost; 6 more cards whole.
+
+**Tests.** 4 engine tests: both shapes read whole; an attacker alone is unblockable; after a cast trigger "It" is the card that triggered and not the spell; under Kruge's line the attacking Klingons get +1/+1 and a Klingon at home and an attacking Bear do not. **Faults** caught: the unblockable effect dropped; the attacking filter dropped (the Klingon at home grows). The fallback to the card for a subject off the battlefield is a stated guard that no fault reaches: the cast triggers tried ("whenever you cast a spell", "… a creature spell") carry no subject, so "it" is the card either way.
+
+Coverage: 21,610 of 31,906 cards (+5 over D2263's 21,605), 46,506 of 59,887 lines (+5).
