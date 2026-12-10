@@ -178,7 +178,7 @@ const MP = (() => {
     const chat = document.createElement('div');
     chat.id = 'mp-chat-dock';
     chat.innerHTML = `
-      <button id="mp-chat-toggle" class="arena-btn arena-btn-ghost btn-xs" onclick="MP.toggleChat()">Pod Chat</button>
+      <button id="mp-chat-toggle" title="Pod chat" onclick="MP.toggleChat()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg><span>Chat</span><i class="mp-chat-dot"></i></button>
       <div id="mp-chat-panel">
         <div id="mp-chat-log"></div>
         <div class="mp-chat-input-row">
@@ -376,6 +376,10 @@ const MP = (() => {
     chatOpen = !chatOpen;
     const panel = document.getElementById('mp-chat-panel');
     if (panel) panel.classList.toggle('open', chatOpen);
+    const btn = document.getElementById('mp-chat-toggle');
+    if (btn) { btn.classList.toggle('active', chatOpen); if (chatOpen) btn.classList.remove('unread'); }
+    const input = document.getElementById('mp-chat-input');
+    if (chatOpen && input) input.focus();
   }
 
   function sendChat() {
@@ -395,6 +399,8 @@ const MP = (() => {
     row.innerHTML = `<span class="mp-chat-name">${escapeMp(name)}:</span> ${escapeMp(text)}`;
     log.appendChild(row);
     log.scrollTop = log.scrollHeight;
+    const btn = document.getElementById('mp-chat-toggle');
+    if (btn && !chatOpen && name !== 'You') btn.classList.add('unread');
   }
 
   // Non-chat table actions; the server caps payload size and relays to the pod.
