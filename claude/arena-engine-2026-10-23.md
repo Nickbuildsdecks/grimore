@@ -76417,3 +76417,28 @@ still offered to a player and dropped by the bot's rule; the next turn the count
 **Faults** caught: the limit raised to 1000. The pod seed now finishes.
 
 Coverage: 21,518 of 31,906 cards (+0 over D2239's 21,518), 46,384 of 59,887 lines (+0).
+
+## D2241 — Three one-off triggers: a nonbasic land, an artifact's controller, a Mount or Vehicle
+
+Three cards whose only unread line was a trigger one step from an existing reader.
+
+- **Spectrum Sentinel:** "Whenever a nonbasic land enters under an opponent's control, you gain 1
+  life." The entry trigger gains `nonbasic`, and the entry event now carries `subjectBasic`, read
+  off the permanent's live supertypes as it enters.
+- **Magnetic Mine:** "Whenever another artifact is put into a graveyard from the battlefield, ~ deals
+  2 damage to that artifact's controller." D654's "that creature's controller" on a death now also
+  reads "that artifact's / land's / permanent's controller". The player is the event's actor, the
+  controller as the permanent last existed (CR 608.2h), so a stolen artifact hurts the player who
+  had it.
+- **Miriam, Herd Whisperer:** "Whenever a Mount or Vehicle you control attacks, put a +1/+1 counter
+  on it." A row for two kinds, either a creature type or Vehicle; a crewed Vehicle that attacks is a
+  creature with its own subtypes, so the attacker's live subtypes answer it as they answer a tribe.
+
+**Tests.** 4 engine tests: all three read; an opponent's nonbasic land gains a life while their
+basic land and the Sentinel's controller's own nonbasic land do not; an artifact its controller
+sacrifices costs that player 2 and leaves the Mine's controller alone; an attacking Mount gets the
+counter and a Human Druid attacking beside it does not. **Faults** caught: the `nonbasic` check
+removed; the death pronouns cut back to "that creature's controller"; the subtype list dropped from
+the Mount-or-Vehicle row.
+
+Coverage: 21,522 of 31,906 cards (+4 over D2240's 21,518), 46,388 of 59,887 lines (+4).
