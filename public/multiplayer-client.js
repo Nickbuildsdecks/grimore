@@ -49,7 +49,10 @@ const MP = (() => {
         // _mpNotify renders through toast()/advise() which use innerHTML, so
         // escape remote-controlled name/text before building the message string.
         if (!chatOpen) Arena._mpNotify(`${escapeMp(payload.name)}: ${escapeMp(payload.text)}`, 'info');
+        return;
       }
+      // Table actions (turn passing, damage, dice, reveals) — the Arena validates every field.
+      if (inGame && typeof Arena._mpOnAction === 'function') Arena._mpOnAction(payload);
     });
 
     socket.on('mp:player-left', ({ name, reason }) => {
@@ -343,7 +346,7 @@ const MP = (() => {
   function startMatch(format) {
     inGame = true;
     closeLobby();
-    Arena._mpBegin({ seats: pod.players.map(p => ({ seat: p.seat, name: p.name })), mySeat: you.seat });
+    Arena._mpBegin({ seats: pod.players.map(p => ({ seat: p.seat, name: p.name })), mySeat: you.seat, format: (format && format.key) || pod.format });
     document.getElementById('mp-chat-dock').classList.add('active');
     Arena._mpNotify(`Match started: ${pod.name} (${format ? format.label : pod.formatLabel}). Pick your deck and battle.`, 'success');
     startSync();
@@ -361,7 +364,7 @@ const MP = (() => {
         lastSnapshotJson = json;
         socket.emit('mp:state', snap);
       }
-    }, 1000);
+    }, 400);
   }
 
   function stopSync() {
@@ -394,6 +397,12 @@ const MP = (() => {
     log.scrollTop = log.scrollHeight;
   }
 
+  // Non-chat table actions; the server caps payload size and relays to the pod.
+  function sendAction(kind, data) {
+    if (!inGame || !socket || !socket.connected) return;
+    socket.emit('mp:action', { kind: String(kind), data });
+  }
+
   function escapeMp(text) {
     const div = document.createElement('div');
     div.textContent = String(text == null ? '' : text);
@@ -402,6 +411,6 @@ const MP = (() => {
 
   return {
     openLobby, closeLobby, createPod, joinByCode, refreshList, copyCode,
-    leavePod, startPod, onFormatChange, toggleChat, sendChat,
+    leavePod, startPod, onFormatChange, toggleChat, sendChat, sendAction,
   };
 })();
