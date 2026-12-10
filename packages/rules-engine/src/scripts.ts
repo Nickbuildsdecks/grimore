@@ -29563,6 +29563,39 @@ function eventRelativeEffect(
   */
   if (events.length > 0 && events.every((one) => (one.kind === 'combat-damage' && one.who === 'any')
     || (one.kind === 'etb' && (one.who === 'any' || one.who === 'another')))) {
+    /*
+      With a trailing "if" about the creature (D2252, Selvala): "its controller may draw a card if its
+      power is greater than each other creature's power". The "may" is read without it, and its
+      question is asked only while the condition holds, in the trigger's own context, so "its" is still
+      the creature that entered. Read as a whole, the question was asked first and the condition only
+      guarded the draw: a yes that could never do anything.
+    */
+    const mayIf = /^((?:its|that creature['’]s) controller may .+?) if ([^,]+)$/i.exec(text);
+    const mayCondition = mayIf === null ? null : interveningConditionFor(mayIf[2]!.trim(), name);
+    const mayRead = mayCondition === null ? null : referentEffect(
+      mayIf![1]!, "that creature's controller", 'player',
+      (c) => ({ kind: 'player', seat: c.actor ?? c.controller }),
+      (swapped) => readEffect(swapped, name, null),
+      'acting-player',
+    );
+    if (mayRead !== null && mayCondition !== null && mayRead.beforeDecisions === undefined && (mayRead.targets ?? []).length === 0) {
+      const held = mayCondition;
+      const decisions = (mayRead.decisions ?? []).map((spec) => ((state: GameState, source: string, at?: EffectContext) => {
+        const one = typeof spec === 'function'
+          ? (spec as (st: GameState, src: string, ctx?: EffectContext) => DecisionSpec)(state, source, at) : spec as DecisionSpec;
+        const own = (one as { askOnlyIf?: (st: GameState, controller: SeatIndex, src: string) => boolean }).askOnlyIf;
+        return {
+          ...one,
+          askOnlyIf: (st: GameState, controller: SeatIndex, src: string) => held(at === undefined
+            ? { state: st, source: src, controller, targets: [], x: 0, decisions: [], kicked: false } : { ...at, state: st })
+            && (own === undefined || own(st, controller, src)),
+        } as DecisionSpec;
+      }));
+      return {
+        ...guardedBy(mayRead, held),
+        ...(decisions.length === 0 ? {} : { decisions: decisions as ReadEffect['decisions'] }),
+      };
+    }
     const owned = referentEffect(
       text, "that creature's controller", 'player',
       (c) => ({ kind: 'player', seat: c.actor ?? c.controller }),
@@ -56199,6 +56232,26 @@ function interveningConditionRows(
     "An opponent controls four or more lands" (D685): Tectonic Edge's activation condition, and the
     same count asked of each opponent in turn; one is enough, and a seat out of the game is none.
   */
+  /*
+    Selvala, Heart of the Wilds (D2252): "… may draw a card if its power is greater than each other
+    creature's power". "Its" is the creature the trigger is about (`c.subject`, else the source), its
+    power live while it is on the battlefield and as it last was otherwise (`subjectStats`), and it
+    must be greater than every other creature's on the battlefield, on every side: a tie is not.
+  */
+  if (/^its power is greater than each other creature['’]s power$/i.test(text)) {
+    return (c) => {
+      const id = c.subject ?? c.source;
+      const inst = c.state.instances[id];
+      const power = inst !== undefined && inst.zone === 'battlefield' ? characteristicsOf(c.state, inst).power : c.subjectStats?.power;
+      if (power === undefined) return false;
+      return c.state.seats.every((seat) => listAt(c.state, zoneKey(seat.index, 'battlefield')).every((other) => {
+        const them = c.state.instances[other];
+        if (other === id || them === undefined) return true;
+        const ch = characteristicsOf(c.state, them);
+        return !ch.isCreature || ch.power < power;
+      }));
+    };
+  }
   /*
     Guardian Project (D701): "if it doesn't have the same name as another creature you control or
     a creature card in your graveyard". "It" is the creature that entered (`c.subject`), named by

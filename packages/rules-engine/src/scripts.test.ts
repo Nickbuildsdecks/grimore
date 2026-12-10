@@ -128588,3 +128588,33 @@ describe('"creatures with defender you control", the keyword before "you control
     expect(namesIn(t, 0, 'battlefield').filter((n) => n === 'Bird').length).toBe(2);
   });
 });
+
+describe('"… may draw a card if its power is greater than each other creature\'s power" (D2252, Selvala)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const SELVALA = row('Test Selvala', 'Legendary Creature — Elf Scout', "Whenever another creature enters, its controller may draw a card if its power is greater than each other creature's power.\n{G}, {T}: Add X mana in any combination of colors, where X is the greatest power among creatures you control.", { colors: ['G'], power: '2', toughness: '3' });
+  const BIG = row('Test Big', 'Creature — Beast', '', { colors: ['G'], power: '5', toughness: '5' });
+  const OX = row('Test Ox', 'Creature — Ox', '', { colors: ['G'], power: '3', toughness: '3' });
+  const ROWS = [SELVALA, BIG, OX];
+  const deck = customDeck({ id: 'd2252', name: 'Selvala', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 51 }], data: ROWS as never[] });
+  const setup = (hand: string[], theirs: string[]) => advanceTo(arena({ decks: { 0: 'd2252', 1: 'd2252' }, deckSpecs: { d2252: deck.deck }, hands: { 0: hand }, battlefield: { 0: ['Test Selvala'], 1: theirs }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const enter = (s: GameState, name: string) => passBoth(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name) } as Action)));
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(SELVALA as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the biggest creature on the table: its controller is asked, and draws on a yes', () => {
+    const s = setup(['Test Big'], ['Test Ox']);
+    const t = enter(s, 'Test Big');
+    const hand = ids(t, 0, 'hand').length;
+    expect(ids(say(t, 0, 'Yes'), 0, 'hand').length).toBe(hand + 1);
+  });
+
+  it('not bigger than every other creature: no question and no card', () => {
+    const s = setup(['Test Ox'], ['Test Ox']);
+    const t = enter(s, 'Test Ox');
+    expect(t.pendingDecision ?? null).toBeNull();
+    expect(ids(t, 0, 'hand').length).toBe(ids(s, 0, 'hand').length - 1);
+  });
+});
