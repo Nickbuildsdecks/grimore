@@ -14953,6 +14953,32 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
       };
     }
   }
+  /*
+    "Add {R} or {G}" out of a trigger or a spell (D2263): Dal R'El, Augment Orphan's landfall, and
+    "{W}, {U}, or {B}". One question with the printed colours, answered as it resolves; the bot names
+    the one its hand's costs print most, else the first.
+  */
+  const eitherMana = /^add ((?:\{[WUBRGC]\}, )*\{[WUBRGC]\},? or \{[WUBRGC]\})$/i.exec(text);
+  if (eitherMana !== null) {
+    const NAMES: Readonly<Record<string, string>> = { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green', C: 'Colorless' };
+    const symbols = [...new Set([...eitherMana[1]!.toUpperCase().matchAll(/\{([WUBRGC])\}/g)].map((m) => m[1]!))];
+    const options = symbols.map((symbol) => NAMES[symbol]!);
+    return {
+      decisions: [{
+        who: 'controller' as const,
+        prompt: 'Add which mana?',
+        options,
+        best: (state: GameState, chooser: SeatIndex) => {
+          const pick = colourByHandPips(state, chooser);
+          return pick !== undefined && options.includes(pick) ? pick : options[0];
+        },
+      }],
+      effect: (c) => {
+        const symbol = symbols[options.indexOf(chosenOption(c) ?? '')] ?? symbols[0]!;
+        return addToPool(c.state, c.controller, symbol as Parameters<typeof addToPool>[2], 1);
+      },
+    };
+  }
   const added = /^add ((?:\{[WUBRGC]\})+)$/i.exec(text);
   if (added !== null) {
     const symbols = [...added[1]!.toUpperCase().matchAll(/\{([WUBRGC])\}/g)].map((m) => m[1]!);
@@ -32354,6 +32380,20 @@ function targetSpecFrom(
       return inner.filter === undefined || inner.filter(state, candidate, controller, source);
     };
     return { ...inner, description: printed, filter: ofType };
+  }
+
+  /*
+    And the bare type, with no "creature" after it (D2260): "Target Shark gains trample" (Brallin,
+    Skyshark Rider), "another target Cleric gains lifelink" (Attended Healer), "target Knight gains
+    deathtouch and lifelink" (Blacklance Paragon). Read as the creature phrase with the type. A
+    Kindred noncreature permanent of the type (a Kindred Enchantment — Faerie) is also a legal
+    target by the rules and is not offered here: a stated narrowing, since every printed line asks
+    the target for something only a creature does.
+  */
+  const bareTyped = /^((?:another )?target) ([A-Z][A-Za-z'-]*)( you control| an opponent controls| you don't control)?$/.exec(printed);
+  if (bareTyped !== null && parsed && isCreatureType(bareTyped[2]!)) {
+    const read = targetSpecFrom(`${bareTyped[1]!} ${bareTyped[2]!} creature${bareTyped[3] ?? ''}`, friendly, parsed);
+    if (read !== null) return { ...read, description: printed };
   }
 
   /*
@@ -54161,15 +54201,22 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
     filter where printed.
   */
   // And "… can't be blocked by more than one creature" (D1594, Familiar Ground): D937's `blockedByOne` on the group.
-  const unblockable = /^(other )?(?:creatures you control|each creature you control)(?: with (?:an? )?(\+1\/\+1 )?counters? on (?:it|them))? can't be blocked( by more than one creature)?$/i.exec(text);
-  if (unblockable !== null) {
+  // And of a creature type (D2261): "Boars you control can't be blocked by more than one creature"
+  // (Rocksteady, Crash Courser), "Other Ninjas you control can't be blocked": the subtype scope.
+  const unblockable = /^(other )?(?:creatures you control|each creature you control|([A-Z][A-Za-z'-]*) you control)(?: with (?:an? )?(\+1\/\+1 )?counters? on (?:it|them))? can't be blocked( by more than one creature)?$/i.exec(text);
+  const unblockableType = unblockable?.[2] === undefined ? undefined : (() => {
+    const sub = subtypeFromTribalPhrase(unblockable[2], 'plural');
+    return sub !== null && isCreatureType(sub) ? sub : null;
+  })();
+  if (unblockable !== null && unblockableType !== null) {
     const countered = /with (?:an? )?(?:\+1\/\+1 )?counters? on/i.test(text);
     return {
       statics: [{
-        scope: unblockable[1] === undefined ? 'controller-creatures' : 'other-controller-creatures',
+        scope: unblockableType !== undefined ? { subtype: unblockableType, ...(unblockable[1] === undefined ? {} : { other: true }) }
+          : unblockable[1] === undefined ? 'controller-creatures' : 'other-controller-creatures',
         effect: {
-          ...(unblockable[3] === undefined ? { cantBeBlocked: true } : { blockedByOne: true }),
-          ...(countered ? { onlyWithCounter: unblockable[2] === undefined ? '*' : '+1/+1' } : {}),
+          ...(unblockable[4] === undefined ? { cantBeBlocked: true } : { blockedByOne: true }),
+          ...(countered ? { onlyWithCounter: unblockable[3] === undefined ? '*' : '+1/+1' } : {}),
         },
       }],
     };
@@ -56848,6 +56895,18 @@ export function lineScriptFor(line: string, name: string): Partial<CardScript> |
       }
       return merged as Partial<CardScript>;
     }
+  }
+  /*
+    A static ability's trailing "if" (D2262): "Geordi La Forge can't be blocked if you control a
+    Spacecraft", "~ has flying if you control an artifact". On a static ability "if" and "as long as"
+    say the same thing, the condition checked continuously (CR 611.3a), so the line is read as its
+    "as long as" twin, and kept only when that reads as statics and nothing else: a one-shot effect
+    with an "if" is a different sentence and stays unread.
+  */
+  const trailingIf = /^([^:"]+?) if ([^,"]+?)\.?$/.exec(plainLine.trim());
+  if (trailingIf !== null && !/^(?:when|whenever|at|as|if|during|until)\b/i.test(trailingIf[1]!)) {
+    const read = lineScriptFor(`${trailingIf[1]!} as long as ${trailingIf[2]!}.`, name);
+    if (read !== null && Object.keys(read).length > 0 && Object.keys(read).every((key) => key === 'statics')) return read;
   }
   const either = /^((?:\{[^}]+\})+, \{T\}) or ((?:\{[^}]+\})+, \{T\}): (.+)$/.exec(plainLine.trim());
   if (either === null) return null;

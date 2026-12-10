@@ -92948,12 +92948,17 @@ describe('a printed target phrase, parsed rather than enumerated (D469)', () => 
       `creature`, and note the description keeps the printed capital, because only the *first*
       character of a phrase is lower-cased and the noun is never first.
     */
-    expect(specOf('destroy target Wall')).toMatchObject({ kind: 'permanent' });
+    /*
+      A single creature type is `creature` since D2260, so "target Shark gains trample" and "target
+      Bear you control fights" read; a Kindred noncreature permanent of the type is the one legal
+      target that narrowing gives up. A disjunction keeps `permanent`, as above.
+    */
+    expect(specOf('destroy target Wall')).toMatchObject({ kind: 'creature' });
     expect(specOf('destroy target Wall')?.description).toBe('target Wall');
     expect(specOf('destroy target creature or Vehicle')).toMatchObject({ kind: 'permanent' });
     expect(specOf('destroy target Djinn or Efreet')).toMatchObject({ kind: 'permanent' });
     expect(specOf('destroy another target Soldier you control'))
-      .toMatchObject({ kind: 'permanent' });
+      .toMatchObject({ kind: 'creature' });
   });
 
   it('refuses a phrase it cannot express, rather than widening what the card may hit', () => {
@@ -128731,5 +128736,53 @@ describe('Commander one-liners: a flavor word before any line, "Other creatures 
     u = apply(u, { type: 'auto:playLand', by: 0, card: find(u, 0, 'hand', 'Plains') });
     const plains = find(u, 0, 'battlefield', 'Plains');
     expect([s.instances[vale]!.tapped, u.instances[plains]!.tapped ?? false]).toEqual([true, false]);
+  });
+});
+
+describe('Commander one-liners: "target <type>", "<type>s you control can\'t be blocked", a static\'s trailing "if", "add {R} or {G}" (D2260 to D2263)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const RIDER = row('Test Rider', 'Legendary Creature — Human Pirate', '{0}: Target Shark gains trample until end of turn.', { colors: ['R'], power: '1', toughness: '1' });
+  const SHARK = row('Test Shark', 'Creature — Shark', '', { colors: ['U'], power: '2', toughness: '2' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const COURSER = row('Test Courser', 'Legendary Creature — Boar Mutant', 'Boars you control can\'t be blocked by more than one creature.', { colors: ['R'], power: '3', toughness: '3' });
+  const BOAR = row('Test Boar', 'Creature — Boar', '', { colors: ['G'], power: '2', toughness: '2' });
+  const PILOT = row('Test Pilot', 'Legendary Creature — Human', 'Test Pilot has flying if you control an artifact.', { colors: ['U'], power: '2', toughness: '2' });
+  const TRINKET = row('Test Trinket', 'Artifact', '');
+  const ORPHAN = row('Test Orphan', 'Legendary Creature — Human', 'Landfall — Whenever a land you control enters, add {R} or {G}.', { colors: ['R'], power: '2', toughness: '2' });
+  const ROWS = [RIDER, SHARK, BEAR, COURSER, BOAR, PILOT, TRINKET, ORPHAN];
+  const deck = customDeck({ id: 'd2260', name: 'Commanders', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 36 }], data: ROWS as never[] });
+  const setup = (mine: string[], theirs: string[], hand: string[] = []) => advanceTo(arena({ decks: { 0: 'd2260', 1: 'd2260' }, deckSpecs: { d2260: deck.deck }, hands: { 0: hand }, battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const ch = (s: GameState, seat: number, name: string) => characteristicsOf(s, s.instances[find(s, seat as SeatIndex, 'battlefield', name)]!);
+
+  it('all four read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [RIDER, COURSER, PILOT, ORPHAN]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('D2260: "target Shark" may point at a Shark, gives it trample, and may not point at a Bear', () => {
+    const s = setup(['Test Rider', 'Test Shark', 'Test Bear'], []);
+    const rider = find(s, 0, 'battlefield', 'Test Rider');
+    const shark = find(s, 0, 'battlefield', 'Test Shark');
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    const t = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: rider, abilityIndex: 0, targets: [{ kind: 'card', id: shark }] } as Action)), 20);
+    expect(ch(t, 0, 'Test Shark').keywords.has('trample')).toBe(true);
+    expect(() => apply(s, { type: 'auto:activate', by: 0, card: rider, abilityIndex: 0, targets: [{ kind: 'card', id: bear }] } as Action)).toThrow();
+  });
+
+  it('D2261: "Boars you control can\'t be blocked by more than one creature" reaches the Boars and not the Bear', () => {
+    const s = setup(['Test Courser', 'Test Boar', 'Test Bear'], []);
+    expect([ch(s, 0, 'Test Courser').blockedByOne, ch(s, 0, 'Test Boar').blockedByOne, ch(s, 0, 'Test Bear').blockedByOne ?? false]).toEqual([true, true, false]);
+  });
+
+  it('D2262: "has flying if you control an artifact" is on with an artifact and off without one', () => {
+    expect([ch(setup(['Test Pilot', 'Test Trinket'], []), 0, 'Test Pilot').keywords.has('flying'), ch(setup(['Test Pilot'], []), 0, 'Test Pilot').keywords.has('flying')]).toEqual([true, false]);
+  });
+
+  it('D2263: a land drop asks Red or Green and adds the one named', () => {
+    let s = setup(['Test Orphan'], [], ['Forest']);
+    s = passBoth(apply(s, { type: 'auto:playLand', by: 0, card: find(s, 0, 'hand', 'Forest') }));
+    expect(s.pendingDecision?.options).toEqual(['Red', 'Green']);
+    s = apply(s, { type: 'auto:decide', by: 0, cards: [], option: 'Green' });
+    expect([s.pools['0']!.G, s.pools['0']!.R ?? 0]).toEqual([1, 0]);
   });
 });
