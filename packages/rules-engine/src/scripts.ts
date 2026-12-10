@@ -23944,17 +23944,23 @@ const TRIGGER_SHAPES: readonly ({
   */
   {
     prologue: (self) => new RegExp(
-      `^When(?:ever)? (?:(?<self>${self}) or another|(?<who>a|an|another)) (?<what>creature|permanent)(?<of> you control)? is turned face up, (?<clause>.+)$`,
+      `^When(?:ever)? (?:(?<self>${self}) or another|(?<who>a|an|another)) (?<what>creature|permanent|[A-Z][a-z]+)(?<of> you control)? is turned face up, (?:(?<creatureOnly>if it's a creature), )?(?<clause>.+)$`,
       'i',
     ),
     from: (matched) => {
       const g = matched.groups ?? {};
       const who = g.self !== undefined ? 'any' as const : BOARD_WHO[(g.who ?? '').toLowerCase() as keyof typeof BOARD_WHO];
       if (who === undefined) return null;
+      // And a creature type (D2244): "a Detective you control is turned face up" (Case of the Pilfered Proof).
+      const tribe = /^(?:creature|permanent)$/i.test(g.what!) ? undefined : g.what!;
+      if (tribe !== undefined && !isCreatureType(tribe)) return null;
       return [{
         kind: 'turned-face-up' as const, who,
         ...(g.of === undefined ? {} : { of: 'you' as const }),
-        ...(/creature/i.test(g.what!) ? { what: 'creature' as const } : {}),
+        // "… is turned face up, if it's a creature, …" (D2244: Trail of Mystery, Temur War Shaman): the
+        // creature filter, which the condition is on the same object at the same moment.
+        ...(/^creature$/i.test(g.what!) || g.creatureOnly !== undefined ? { what: 'creature' as const } : {}),
+        ...(tribe === undefined ? {} : { ofSubtypes: [tribe] }),
       }];
     },
   },
@@ -26575,6 +26581,32 @@ const TRIGGER_SHAPES: readonly ({
   {
     prologue: () => /^Whenever an opponent draws a card except the first one they draw in each of their draw steps, (.+)$/i,
     on: [{ kind: 'draws', by: 'opponent', exceptDrawStepFirst: true }],
+  },
+  /*
+    **"Whenever P and whenever Q, X"** (D2244): one printed ability on two events, each written out
+    as a trigger of its own. Necklace of Girion ("Whenever you cast a green spell and whenever a
+    Forest you control enters"), Case of the Pilfered Proof, Projektor Inspector. Each half is read
+    by the rest of this table as "Whenever <half>, …", and the line reads only when both halves do;
+    the events are D565's two-event shape, one effect for both. Last in the table, so a row that
+    reads the whole sentence some other way always comes first, and a half (which cannot itself
+    contain "and whenever") never reaches this row again.
+  */
+  {
+    prologue: () => /^When(?:ever)? (?<a>.+?) and when(?:ever)? (?<b>[^,]+), (?<clause>.+)$/i,
+    from: (matched, self) => {
+      const half = (words: string): readonly TriggerDef['on'][] | null => {
+        for (const shape of TRIGGER_SHAPES) {
+          const one = shape.prologue(self).exec(`Whenever ${words}, x`);
+          if (one === null) continue;
+          const on = 'from' in shape ? shape.from(one, self) : shape.on;
+          if (on !== null && on.length > 0) return on;
+        }
+        return null;
+      };
+      const first = half(matched.groups!.a!);
+      const second = half(matched.groups!.b!);
+      return first === null || second === null ? null : [...first, ...second];
+    },
   },
 ];
 

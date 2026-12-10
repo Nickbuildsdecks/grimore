@@ -128280,3 +128280,50 @@ describe('"you\'re dealt combat damage" and "enters or becomes the target" (D224
     expect(cast(mine, 0, 'Test Shock', [{ kind: 'card', id: find(mine, 0, 'battlefield', 'Test Mare') }]).seats[0]!.life).toBe(20);
   });
 });
+
+describe('"Whenever P and whenever Q", and Detectives turned face up (D2244)', () => {
+  const C = (name: string, text: string, type = 'Creature — Human', cost = '{G}') => ({ name, type_line: type, mana_cost: cost, cmc: 1, colors: [cost.includes('R') ? 'R' : 'G'], layout: 'normal', power: '1', toughness: '1', oracle_text: text });
+  const NECKLACE = C('Test Necklace', 'Whenever you cast a green spell and whenever a Forest you control enters, you gain 1 life.', 'Artifact', '{0}');
+  const ENFORCER = C('Test Enforcer', 'Whenever a Detective you control is turned face up, you gain 2 life.');
+  const TRAIL = C('Test Trail', "Whenever a permanent you control is turned face up, if it's a creature, you gain 3 life.", 'Enchantment', '{0}');
+  const SLEUTH = C('Test Sleuth', 'Morph {G}', 'Creature — Human Detective');
+  const MORPH = C('Test Morph', 'Morph {G}');
+  const BEAR = C('Test Bear', '');
+  const IMP = C('Test Imp', '', 'Creature — Imp', '{R}');
+  const ROWS = [NECKLACE, ENFORCER, TRAIL, SLEUTH, MORPH, BEAR, IMP];
+  const deck = customDeck({ id: 'd2244', name: 'Pairs', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 23 }, { name: 'Mountain', count: 23 }], data: ROWS as never[] });
+  const table = (hand: string[], board: string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd2244', 1: 'd2244' }, deckSpecs: { d2244: deck.deck },
+    hands: { 0: hand }, battlefield: { 0: ['Forest', 'Forest', 'Forest', 'Forest', 'Forest', 'Mountain', 'Mountain', ...board] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const turnedUp = (watcher: string, morph: string): number => {
+    let s = table([morph], [watcher]);
+    const card = find(s, 0, 'hand', morph);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card, faceDown: true } as Action)), 30);
+    const before = life(s, 0);
+    s = drain(apply(s, { type: 'auto:turnUp', by: 0, card } as Action), 30);
+    expect(s.instances[card]!.faceDown).toBe(false);
+    return life(s, 0) - before;
+  };
+
+  it('reads all three whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [NECKLACE, ENFORCER, TRAIL]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Necklace: a green spell gains 1, a Forest gains 1, a red spell and a Mountain do not', () => {
+    const s = table(['Test Bear', 'Test Imp', 'Forest', 'Mountain'], ['Test Necklace']);
+    const cast = (name: string) => life(drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name) } as Action)), 30), 0);
+    const land = (name: string) => life(drain(apply(s, { type: 'auto:playLand', by: 0, card: find(s, 0, 'hand', name) }), 30), 0);
+    expect(cast('Test Bear')).toBe(21);
+    expect(cast('Test Imp')).toBe(20);
+    expect(land('Forest')).toBe(21);
+    expect(land('Mountain')).toBe(20);
+  });
+
+  it('a Detective turned face up gains 2, another creature none; "if it\'s a creature" gains 3', () => {
+    expect(turnedUp('Test Enforcer', 'Test Sleuth')).toBe(2);
+    expect(turnedUp('Test Enforcer', 'Test Morph')).toBe(0);
+    expect(turnedUp('Test Trail', 'Test Morph')).toBe(3);
+  });
+});
