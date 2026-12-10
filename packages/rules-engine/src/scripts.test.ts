@@ -128121,3 +128121,51 @@ describe('the bot stops a life-paid ability that keeps getting its life back (D2
     expect(lifeActivationSpent(nextTurn(nextTurn(s)), press)).toBe(false);
   });
 });
+
+describe('three one-off triggers (D2241): nonbasic land, an artifact\'s controller, Mount or Vehicle', () => {
+  const SENTINEL = { name: 'Test Sentinel', type_line: 'Artifact Creature — Golem', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', power: '1', toughness: '1',
+    oracle_text: "Whenever a nonbasic land enters under an opponent's control, you gain 1 life." };
+  const GROVE = { name: 'Test Grove', type_line: 'Land', mana_cost: '', cmc: 0, colors: [], layout: 'normal', oracle_text: '{T}: Add {G}.' };
+  const MINE = { name: 'Test Mine', type_line: 'Artifact', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal',
+    oracle_text: "Whenever another artifact is put into a graveyard from the battlefield, Test Mine deals 2 damage to that artifact's controller." };
+  const BAUBLE = { name: 'Test Bauble', type_line: 'Artifact', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: '{0}, Sacrifice Test Bauble: You gain 1 life.' };
+  const MIRIAM = { name: 'Test Whisperer', type_line: 'Creature — Human Druid', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '1', toughness: '1',
+    oracle_text: 'Whenever a Mount or Vehicle you control attacks, put a +1/+1 counter on it.' };
+  const STEED = { name: 'Test Steed', type_line: 'Creature — Horse Mount', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2', oracle_text: '' };
+  const ROWS = [SENTINEL, GROVE, MINE, BAUBLE, MIRIAM, STEED];
+  const deck = customDeck({ id: 'd2241', name: 'Oddments', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  const table = (opts: Record<string, unknown>): GameState => arena({ decks: { 0: 'd2241', 1: 'd2241' }, deckSpecs: { d2241: deck.deck }, turn: 3, ...opts } as never);
+
+  it('all three read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const row of [SENTINEL, MINE, MIRIAM]) expect(compileCard(row as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('an opponent\'s nonbasic land gains a life; their basic land and my own nonbasic do not', () => {
+    const s = advanceTo(table({ hands: { 0: ['Test Grove'], 1: ['Test Grove', 'Forest'] }, battlefield: { 0: ['Test Sentinel'] }, firstSeat: 1 }), 'precombat-main');
+    const life = s.seats[0]!.life;
+    const grove = drain(apply(s, { type: 'auto:playLand', by: 1, card: find(s, 1, 'hand', 'Test Grove') }), 20);
+    expect(grove.seats[0]!.life).toBe(life + 1);
+    const forest = drain(apply(s, { type: 'auto:playLand', by: 1, card: find(s, 1, 'hand', 'Forest') }), 20);
+    expect(forest.seats[0]!.life).toBe(life);
+    const mine = advanceTo(table({ hands: { 0: ['Test Grove'] }, battlefield: { 0: ['Test Sentinel'] }, firstSeat: 0 }), 'precombat-main');
+    expect(drain(apply(mine, { type: 'auto:playLand', by: 0, card: find(mine, 0, 'hand', 'Test Grove') }), 20).seats[0]!.life).toBe(mine.seats[0]!.life);
+  });
+
+  it('an artifact sacrificed by its controller costs that player 2; the Mine\'s controller is untouched', () => {
+    const s = advanceTo(table({ battlefield: { 0: ['Test Mine'], 1: ['Test Bauble'] }, firstSeat: 1 }), 'precombat-main');
+    const [mine, theirs] = [s.seats[0]!.life, s.seats[1]!.life];
+    const after = drain(passBoth(apply(s, { type: 'auto:activate', by: 1, card: find(s, 1, 'battlefield', 'Test Bauble'), abilityIndex: 0 } as Action)), 30);
+    expect(after.seats[1]!.life).toBe(theirs + 1 - 2);
+    expect(after.seats[0]!.life).toBe(mine);
+  });
+
+  it('a Mount that attacks gets the counter; a creature that is neither does not', () => {
+    let s = advanceTo(table({ battlefield: { 0: ['Test Whisperer', 'Test Steed'] }, firstSeat: 0 }), 'declare-attackers');
+    const steed = find(s, 0, 'battlefield', 'Test Steed');
+    const whisperer = find(s, 0, 'battlefield', 'Test Whisperer');
+    s = drain(passBoth(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: steed, defender: 1 }, { attacker: whisperer, defender: 1 }] })), 20);
+    expect(s.instances[steed]!.counters['+1/+1'] ?? 0).toBe(1);
+    expect(s.instances[whisperer]!.counters['+1/+1'] ?? 0).toBe(0);
+  });
+});

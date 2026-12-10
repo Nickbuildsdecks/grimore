@@ -492,10 +492,14 @@ export type TriggerEvent =
       readonly legendary?: true;
       readonly manaValueAtLeast?: number;
       readonly manaValueAtMost?: number;
+      /** "Whenever a **nonbasic** land enters under an opponent's control" (D2241, Spectrum Sentinel). */
+      readonly nonbasic?: true;
       /** Set by the engine: the subject's live colours, whether it is legendary, its mana value. */
       readonly subjectColours?: readonly string[];
       readonly subjectLegendary?: boolean;
       readonly subjectManaValue?: number;
+      /** Set by the engine (D2241): whether the subject is basic. */
+      readonly subjectBasic?: boolean;
     }
   | {
       readonly kind: 'dies';

@@ -25154,6 +25154,11 @@ const TRIGGER_SHAPES: readonly ({
     prologue: () => new RegExp(`^Whenever an? ${what} (?:an opponent controls ${ENTERS}|${ENTERS} under an opponent's control), (.+)$`, 'i'),
     on: [{ kind: 'etb' as const, who: 'any' as const, of: 'opponent' as const, what }],
   })),
+  // And "a nonbasic land" (D2241): Spectrum Sentinel's "… enters under an opponent's control".
+  {
+    prologue: () => new RegExp(`^Whenever a nonbasic land (?:an opponent controls ${ENTERS}|${ENTERS} under an opponent's control), (.+)$`, 'i'),
+    on: [{ kind: 'etb', who: 'any', of: 'opponent', what: 'land', nonbasic: true }],
+  },
   // Champion of the Parish's shape, and the one the pool spells with both qualifiers.
   {
     prologue: () => new RegExp(`^Whenever another creature you control ${ENTERS}, (.+)$`, 'i'),
@@ -26469,6 +26474,23 @@ const TRIGGER_SHAPES: readonly ({
         of: matched.groups!.yours === undefined ? 'any' as const : 'you' as const, ofSubtypes: [matched.groups!.tribe!],
       }]
       : null),
+  },
+  /*
+    "Whenever a Mount or Vehicle you control attacks" (D2241, Miriam, Herd Whisperer): either of two,
+    and Vehicle is an artifact type rather than a creature type, but a Vehicle that attacks is a
+    creature with its subtypes, so the attacker's live subtypes answer it as they answer a tribe.
+  */
+  {
+    prologue: () => /^Whenever an? (?<a>[A-Z][a-z]+) or (?<b>[A-Z][a-z]+)(?<yours> you control)? attacks, (?<clause>.+)$/,
+    from: (matched) => {
+      const kinds = [matched.groups!.a!, matched.groups!.b!];
+      return kinds.every((kind) => isCreatureType(kind) || kind === 'Vehicle')
+        ? [{
+          kind: 'attacks' as const, who: 'any' as const,
+          of: matched.groups!.yours === undefined ? 'any' as const : 'you' as const, ofSubtypes: kinds,
+        }]
+        : null;
+    },
   },
   // "Whenever a creature you control becomes blocked" (D635): the per-creature block, from your side.
   {
@@ -29414,15 +29436,20 @@ function eventRelativeEffect(
       'acting-player',
     );
     if (acted !== null) return acted;
-    // "That creature's controller" on a death (D654): Fecundity's "… may draw a card".
+    // "That creature's controller" on a death (D654): Fecundity's "… may draw a card". And the
+    // other permanents' (D2241): Magnetic Mine's "another artifact is put into a graveyard from the
+    // battlefield, ~ deals 2 damage to that artifact's controller". The actor is the controller as
+    // it last existed, as on a creature's.
     if (events.every((one) => one.kind === 'dies')) {
-      const owned = referentEffect(
-        text, "that creature's controller", 'player',
-        (c) => ({ kind: 'player', seat: c.actor ?? c.controller }),
-        (swapped) => readEffect(swapped, name, null),
-        'acting-player',
-      );
-      if (owned !== null) return owned;
+      for (const pronoun of ["that creature's controller", "that artifact's controller", "that land's controller", "that permanent's controller"] as const) {
+        const owned = referentEffect(
+          text, pronoun, 'player',
+          (c) => ({ kind: 'player', seat: c.actor ?? c.controller }),
+          (swapped) => readEffect(swapped, name, null),
+          'acting-player',
+        );
+        if (owned !== null) return owned;
+      }
     }
   }
 
