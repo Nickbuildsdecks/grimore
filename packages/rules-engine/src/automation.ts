@@ -2047,6 +2047,9 @@ function triggerMatches(
       const by = want.by ?? 'you';
       if (by === 'you' && actorSeat !== sourceSeat) return false;
       if (by === 'opponent' && actorSeat === sourceSeat) return false;
+      // The hit on the watcher's own controller (D2243).
+      if (want.toYou === true
+        && (event as Extract<TriggerEvent, { kind: 'combat-damage-dealt' }>).defender !== sourceSeat) return false;
       // A kind on the creatures (D1201): at least one creature in the hit is of it.
       if (want.ofTypes === undefined && want.ofSubtypes === undefined && want.nontoken === undefined
         && want.notSubtypes === undefined && want.token === undefined && want.colorless === undefined

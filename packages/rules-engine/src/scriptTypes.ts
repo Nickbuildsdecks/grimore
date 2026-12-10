@@ -1408,6 +1408,11 @@ export type TriggerEvent =
   | {
       readonly kind: 'combat-damage-dealt';
       /**
+       * "When(ever) **you're dealt combat damage**" (D2243, Swarmborn Giant, Contested Game Ball): the
+       * hit is on the watcher's controller. Once per hit, as the batched event already is.
+       */
+      readonly toYou?: true;
+      /**
        * Whose creatures dealt it. `you` is the default and the only form printed — "creatures
        * **you control**" — with the other two values present so `by` means the same three things
        * here as everywhere else in this file.

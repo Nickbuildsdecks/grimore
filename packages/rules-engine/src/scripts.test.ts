@@ -128221,3 +128221,62 @@ describe('"Whenever an attacking creature you control dies" (D2242)', () => {
     expect(zombies(fight(['Test Tyrant', 'Test Pup'], ['Test Brute'], 'Test Pup', 'Test Brute'))).toBe(1);
   });
 });
+
+describe('"you\'re dealt combat damage" and "enters or becomes the target" (D2243)', () => {
+  const GIANT = { name: 'Test Swarmborn', type_line: 'Creature — Giant', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '6', toughness: '6',
+    oracle_text: "When you're dealt combat damage, sacrifice Test Swarmborn." };
+  const MARE = { name: 'Test Mare', type_line: 'Creature — Horse', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', power: '2', toughness: '3',
+    oracle_text: 'When Test Mare enters or becomes the target of a spell or ability an opponent controls, you gain 3 life.' };
+  const SHOCK = { name: 'Test Shock', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: 'Test Shock deals 1 damage to any target.' };
+  const PUP = { name: 'Test Pup', type_line: 'Creature — Dog', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '1', toughness: '1', oracle_text: '' };
+  const SALVE = { name: 'Test Salve', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: "Whenever you're dealt combat damage, you gain 1 life." };
+  const ROWS = [GIANT, MARE, SHOCK, PUP, SALVE];
+  const deck = customDeck({ id: 'd2243', name: 'Mare', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 52 }], data: ROWS as never[] });
+  const table = (opts: Record<string, unknown>): GameState => arena({ decks: { 0: 'd2243', 1: 'd2243' }, deckSpecs: { d2243: deck.deck }, turn: 3, ...opts } as never);
+  // `by` attacks the other seat with every creature named, unblocked, and combat is played out.
+  const swing = (s0: GameState, by: 0 | 1, names: string[]): GameState => {
+    let s = advanceTo(s0, 'declare-attackers');
+    s = apply(s, { type: 'auto:attack', by, attackers: names.map((n) => ({ attacker: find(s, by, 'battlefield', n), defender: by === 0 ? 1 : 0 })) });
+    for (let i = 0; i < 10 && s.step !== 'postcombat-main'; i++) s = passBoth(s);
+    return drain(s, 20);
+  };
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(GIANT as never)).toMatchObject({ ok: true, unread: [] });
+    expect(compileCard(MARE as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('the Giant goes when its controller is hit, once for a hit of two; not when its own side hits', () => {
+    let s = advanceTo(table({ battlefield: { 0: ['Test Swarmborn'], 1: ['Test Pup', 'Test Pup'] }, firstSeat: 1 }), 'declare-attackers');
+    const pups = ids(s, 1, 'battlefield').filter((id) => s.cardDefs[s.instances[id]!.defKey]?.name === 'Test Pup');
+    s = apply(s, { type: 'auto:attack', by: 1, attackers: pups.map((attacker) => ({ attacker, defender: 0 })) });
+    s = passBoth(s);
+    s = apply(s, { type: 'auto:block', by: 0, blocks: [] } as Action);
+    for (let i = 0; i < 10 && s.step !== 'postcombat-main'; i++) s = passBoth(s);
+    s = drain(s, 20);
+    expect(s.seats[0]!.life).toBe(18);
+    expect(namesIn(s, 0, 'graveyard')).toEqual(['Test Swarmborn']);
+    // Once for the hit, not once for each creature in it: two Pups, one life back.
+    let salve = advanceTo(table({ battlefield: { 0: ['Test Salve'], 1: ['Test Pup', 'Test Pup'] }, firstSeat: 1 }), 'declare-attackers');
+    const two = ids(salve, 1, 'battlefield').filter((id) => salve.cardDefs[salve.instances[id]!.defKey]?.name === 'Test Pup');
+    salve = apply(salve, { type: 'auto:attack', by: 1, attackers: two.map((attacker) => ({ attacker, defender: 0 })) });
+    for (let i = 0; i < 10 && salve.step !== 'postcombat-main'; i++) salve = passBoth(salve);
+    expect(drain(salve, 20).seats[0]!.life).toBe(19);
+    const mine = swing(table({ battlefield: { 0: ['Test Swarmborn'] }, firstSeat: 0 }), 0, ['Test Swarmborn']);
+    expect(mine.seats[1]!.life).toBe(14);
+    expect(namesIn(mine, 0, 'battlefield')).toContain('Test Swarmborn');
+  });
+
+  it('the Mare gains 3 entering, 3 more when an opponent aims at it, none when its controller does', () => {
+    const cast = (s: GameState, by: 0 | 1, name: string, targets?: unknown[]) => drain(passBoth(apply(s, { type: 'auto:cast', by, card: find(s, by, 'hand', name), ...(targets === undefined ? {} : { targets }) } as Action)), 30);
+    const s0 = advanceTo(table({ hands: { 0: ['Test Mare'] }, firstSeat: 0 }), 'precombat-main');
+    const entered = cast(s0, 0, 'Test Mare');
+    expect(entered.seats[0]!.life).toBe(23);
+    const board = advanceTo(table({ battlefield: { 0: ['Test Mare'] }, hands: { 0: ['Test Shock'], 1: ['Test Shock'] }, firstSeat: 1 }), 'precombat-main');
+    const mare = find(board, 0, 'battlefield', 'Test Mare');
+    expect(cast(board, 1, 'Test Shock', [{ kind: 'card', id: mare }]).seats[0]!.life).toBe(23);
+    const mine = advanceTo(table({ battlefield: { 0: ['Test Mare'] }, hands: { 0: ['Test Shock'] }, firstSeat: 0 }), 'precombat-main');
+    expect(cast(mine, 0, 'Test Shock', [{ kind: 'card', id: find(mine, 0, 'battlefield', 'Test Mare') }]).seats[0]!.life).toBe(20);
+  });
+});

@@ -23819,6 +23819,11 @@ const TRIGGER_SHAPES: readonly ({
     prologue: (self) => new RegExp(`^When(?:ever)? ${self} ${ENTERS} or leaves the battlefield, (.+)$`, 'i'),
     on: [{ kind: 'etb', who: 'self' }, { kind: 'leaves' }],
   },
+  // And "enters or becomes the target of a spell or ability an opponent controls" (D2243, Shield Mare).
+  {
+    prologue: (self) => new RegExp(`^When(?:ever)? ${self} ${ENTERS} or becomes the target of a spell or ability an opponent controls, (.+)$`, 'i'),
+    on: [{ kind: 'etb', who: 'self' }, { kind: 'targeted', by: 'opponent' }],
+  },
   /*
     The same shape spelled the long way, which is what a **noncreature** permanent has to print:
     "dies" is defined for creatures only (CR 700.4), so Ichor Wellspring — an artifact — says
@@ -24739,6 +24744,14 @@ const TRIGGER_SHAPES: readonly ({
   {
     prologue: () => /^Whenever a creature deals combat damage to one of your opponents, (.+)$/i,
     on: [{ kind: 'combat-damage', who: 'any', of: 'any', toOpponent: true }],
+  },
+  /*
+    "When(ever) you're dealt combat damage" (D2243): Swarmborn Giant, Contested Game Ball. The hit,
+    not each creature in it, so the batched event (D443) aimed at the watcher's controller.
+  */
+  {
+    prologue: () => /^When(?:ever)? you're dealt combat damage, (?<clause>.+)$/i,
+    on: [{ kind: 'combat-damage-dealt', by: 'any', toYou: true }],
   },
   // "Whenever a creature deals combat damage to you" (D1001): anybody's creature, the hit on your seat.
   {
