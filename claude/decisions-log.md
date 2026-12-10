@@ -94220,3 +94220,15 @@ Coverage: 21,610 of 31,906 cards (+5 over D2263's 21,605), 46,506 of 59,887 line
 **Tests.** 5 engine tests: both shapes read whole; an artifact may be the target of the hexproof-and-indestructible grant and gains indestructible; "each modified creature you control" puts a counter on the Bear with a counter and not on the plain one; "other modified creatures you control get +1/+1" pumps the countered Bear only; "target modified creature you control" takes the countered Bear and refuses the plain one. **Faults** caught: the disjunction refused; "modified" true for everything in either scope reader; the target qualifier dropped.
 
 Coverage: 21,621 of 31,906 cards (+11 over D2265's 21,610), 46,521 of 59,887 lines (+15).
+
+## D2268 to D2269 — Commander one-liners: reanimation "tapped and attacking", and "you may pay {1} and 1 life"
+
+**D2268 — "return target creature card from your graveyard to the battlefield tapped and attacking".** Alesha, Who Smiles at Death; Yore-Tiller Nephilim; Bereaved Survivor's back face; Chorale of the Void ("put target creature card from defending player's graveyard onto the battlefield under your control tapped and attacking"). The single-target reanimation reader (D676) takes "and attacking" after "tapped". The creature joins the attack of the trigger that put it there, at the same player, through `enterAttacking` as Winota's dig does (D1518). It was never declared, so nothing that triggers on attacking triggers for it (CR 508.4). With no attack to join it enters tapped. "And attacking" without "tapped", and "under its owner's control" with it, are not printed and stay refused.
+
+**D2269 — "you may pay {1} and 1 life. If you do, …".** Miara, Thorn of the Glade; Zoraline, Cosmos Caller ("{W}{B} and 2 life. When you do, …"). An answer's price (`payIfChosen`, D451) now carries mana and life together: it is offered only when both can be paid, and paying it takes the mana, then the life. Read as the mana price with the life added, so its prompt is "Pay {1} and 1 life". An X in the mana part stays refused.
+
+**Read now.** 6 lines, none lost; 6 more cards whole in the full corpus.
+
+**Tests.** 3 engine tests: both read whole; under the Reaper's attack the returned Bear is on the battlefield, tapped and attacking the same player; a dying Elf offers "Pay {1} and 1 life", and taking it draws a card, taps a land and costs exactly 1 life. **Faults** caught: the Bear entering without joining the attack; the life not paid; the mana not paid.
+
+Coverage: 21,627 of 31,906 cards (+6 over D2267's 21,621), 46,527 of 59,887 lines (+6).
