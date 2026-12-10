@@ -797,7 +797,8 @@ const Arena = (() => {
     for (let i = 0; i < n; i++) {
       if (p.zones.library.length === 0) {
         advise(`${pname(seat)} tried to draw from an empty library.`, 'error', '704.5b');
-        if (settings.autoSBA && settings.rulesMode !== 'off') eliminate(seat, 'drew from an empty library');
+        // Empty tables and replays have no deck to run out of, so drawing from them is never a loss.
+        if (settings.autoSBA && settings.rulesMode !== 'off' && state.mode !== 'replay' && (p.deckSize || 0) > 0) eliminate(seat, 'drew from an empty library', '704.5b');
         break;
       }
       const c = p.zones.library.shift();
@@ -1083,7 +1084,7 @@ const Arena = (() => {
       state.gameOver = true;
       advise(`You lose — ${escapeHtml(why)}.`, 'error', rule || null);
       playAudioSound('game_over');
-      showGameOver('Defeat', 'You lost', `You lost to ${why}.`);
+      showGameOver('Defeat', 'You lost', `${why.charAt(0).toUpperCase()}${why.slice(1)}.`);
       return;
     }
     p.eliminated = true;
@@ -1150,7 +1151,9 @@ const Arena = (() => {
 
   // ── Card element ──────────────────────────────────────────
   function initials(name) {
-    return String(name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+    // ignore anything in parentheses ("Jimmy (Edgar Markov)" -> "J") and non-letters
+    const words = String(name || '').replace(/\(.*?\)/g, ' ').split(/\s+/).map(w => w.replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean);
+    return (words.slice(0, 2).map(w => w[0]).join('') || '?').toUpperCase();
   }
   function createCardEl() {
     const e = el('div', 'card');
@@ -2178,6 +2181,7 @@ const Arena = (() => {
       showOverlay('dialog-modal');
     });
   }
+  const confirmDialog = (title, message, ok = 'OK') => ask({ title, message, ok }).then(v => !!v);
   const askNumber = (title, value = 1, label = 'Amount', min = 0, max = 999) => ask({ title, fields: [{ key: 'n', type: 'number', label, value, min, max }] }).then(v => v ? v.n : null);
 
   // ════════════════════════════════════════════════════════════
@@ -3365,10 +3369,10 @@ const Arena = (() => {
     if (state.mode !== 'mp') toolButton(g, 'Rematch (same decks)', rematch, 'primary');
     toolButton(g, 'New setup', newGame);
     toolButton(g, 'Replay Theater', openReplayModal);
-    if (state.mode === 'mp') toolButton(g, 'Concede', () => { if (confirm('Concede this game?')) { mpSend('concede', {}); eliminate('me', 'concession'); } }, 'danger');
+    if (state.mode === 'mp') toolButton(g, 'Concede', async () => { if (await confirmDialog('Concede this game?', 'Your opponents will be told you conceded.', 'Concede')) { mpSend('concede', {}); eliminate('me', 'concession'); } }, 'danger');
     const st = toolSection(body, 'Turn order');
     const ol = el('ol', 'turn-order');
-    state.seats.forEach(sk => { const li = el('li', state.activeSeat === sk ? 'on' : '', `${P(sk).name}${sk === 'me' ? ' (you)' : ''}${P(sk).eliminated ? ' — out' : ''}`); ol.appendChild(li); });
+    state.seats.forEach(sk => { const li = el('li', state.activeSeat === sk ? 'on' : '', `${P(sk).name}${sk === 'me' && P(sk).name !== 'You' ? ' (you)' : ''}${P(sk).eliminated ? ' — out' : ''}`); ol.appendChild(li); });
     st.appendChild(ol);
   }
   function renderSettingsTool(body) {
@@ -3439,11 +3443,25 @@ const Arena = (() => {
   // ════════════════════════════════════════════════════════════
   //  KEYBOARD
   // ════════════════════════════════════════════════════════════
+  function closeTopModal() {
+    if ($('#dialog-modal').classList.contains('open')) {
+      hideOverlay('dialog-modal');
+      if (dialogResolve) { const r = dialogResolve; dialogResolve = null; r(null); }
+      return true;
+    }
+    for (const id of ['inspect-modal', 'cmd-matrix-modal', 'replay-select-modal', 'mp-lobby-overlay']) {
+      const o = document.getElementById(id);
+      if (o && o.classList.contains('open')) { o.classList.remove('open'); return true; }
+    }
+    return false;
+  }
   function initKeyboard() {
     if (window._grimoreKeyboardBound) return;
     window._grimoreKeyboardBound = true;
     document.addEventListener('keydown', (e) => {
       const tag = ((e.target || {}).tagName || '').toUpperCase();
+      // Escape always closes the topmost modal, even when focus sits in one of its inputs
+      if (e.key === 'Escape' && closeTopModal()) { e.preventDefault(); return; }
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) return;
       if ($('#dialog-modal').classList.contains('open')) return;
       const k = e.key;
@@ -3717,6 +3735,7 @@ const Arena = (() => {
         if (c.isCommander && isCommanderFormat()) { p.zones.command.push(c); cmdFound = true; }
         else { c.isCommander = false; p.zones.library.push(c); }
       });
+      p.deckSize = p.zones.library.length;
       shuffleLibrary(seat, true);
     };
     if (state.lastDeck) build('me', state.lastDeck.cards);
@@ -3749,9 +3768,9 @@ const Arena = (() => {
     if (!state.lastDeck) { newGame(); return; }
     setupGame();
   }
-  function newGame() {
+  async function newGame() {
     hideOverlay('sandbox-game-over');
-    if (state.started && !state.gameOver && !confirm('Leave this game and return to setup?')) return;
+    if (state.started && !state.gameOver && state.mode !== 'replay' && !(await confirmDialog('Leave this game?', 'The current game will end and you will return to table setup.', 'Leave game'))) return;
     state.started = false;
     $('#deck-select-panel').style.display = 'flex';
     loadDecks();
@@ -3836,7 +3855,8 @@ const Arena = (() => {
       state.lastOppDecks = [];
       state.matchMode = 'goldfish';
       setupGame();
-      state.mode = 'replay';
+      state.mode = 'replay'; state.gameOver = false;
+      hideOverlay('sandbox-game-over');
       const names = (r.players || []).map(p => `${p.name}${p.commander ? ' (' + p.commander + ')' : ''}`);
       state.format = 'pod';
       state.players = { me: makePlayer('me', names[0] || 'Player 1', { life: 40, isDummy: true }) };
@@ -3845,7 +3865,7 @@ const Arena = (() => {
       state.focusOpp = 'p2'; state.started = true; state.activeSeat = 'me';
       hideOverlay('mulligan-overlay');
       state.replay = { active: true, match: r, stepIdx: 0, autoPlay: false, interval: null };
-      $('#youtube-replay-bar').style.display = 'flex';
+      $('#youtube-replay-bar').style.display = 'flex'; document.body.classList.add('replay-mode');
       $('#replay-title').textContent = r.title;
       seatLayoutKey = '';
       applyReplayUpTo(0);
@@ -3891,7 +3911,7 @@ const Arena = (() => {
     state.replay.interval = setInterval(replayNextStep, 1800);
   }
   function pauseAutoReplay() { state.replay.autoPlay = false; if (state.replay.interval) clearInterval(state.replay.interval); const b = $('#btn-replay-play'); if (b) b.textContent = 'Auto play'; }
-  function closeReplayEngine() { pauseAutoReplay(); state.replay.active = false; $('#youtube-replay-bar').style.display = 'none'; state.mode = 'solo'; newGame(); }
+  function closeReplayEngine() { pauseAutoReplay(); state.replay.active = false; $('#youtube-replay-bar').style.display = 'none'; document.body.classList.remove('replay-mode'); state.mode = 'solo'; state.started = false; newGame(); }
 
   // ════════════════════════════════════════════════════════════
   //  LIVE MULTIPLAYER BRIDGE (multiplayer-client.js ⇄ Arena)

@@ -499,10 +499,12 @@ body[data-mode="arrow"] .plate:hover, body[data-mode="arrow"] .card:hover { box-
 .zone-cap { font-size: 0.6rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: rgba(251, 191, 36, 0.75); text-align: center; }
 .cmd-cards { flex: 1; min-height: 0; display: flex; justify-content: center; align-items: flex-start; gap: 6px; }
 .cmd-cards .card { height: min(100%, 132px); aspect-ratio: 63 / 88; width: auto; flex: none; }
-.opp-area.multi .cmd-zone { flex: 0 0 auto; width: 76px; padding: 4px; }
+.opp-area.multi .cmd-zone { flex: 0 0 76px; width: 76px; min-width: 76px; padding: 4px; }
 .opp-area.multi .zone-cap { font-size: 0.5rem; letter-spacing: 0.06em; }
-.opp-area.multi .plate { flex: 1; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; padding: 6px 10px; }
+.opp-area.multi .plate { flex: 1 1 0; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 6px 10px; }
 .opp-area.multi .plate-life-row { margin: 0; }
+.opp-area.multi .plate-id, .opp-area.multi .plate-top { min-width: 0; }
+.opp-area.multi .seat { min-width: 0; }
 .opp-area.multi .plate-life { font-size: 1.6rem; min-width: 44px; }
 .opp-area.multi .plate-chips, .opp-area.multi .opp-hand-fan { grid-column: 1 / -1; margin: 0; }
 .opp-area.multi .opp-hand-fan { display: none; }
@@ -620,7 +622,7 @@ body.dragging .hand-card:hover { transform: translateX(var(--x, 0)) translateY(v
 
 /* ── Stack ──────────────────────────────────────────────── */
 .stack-zone {
-  position: fixed; right: 16px; top: 50%; translate: 0 -50%; z-index: 580; width: 196px;
+  position: fixed; right: calc(var(--side-r) + 28px); top: 50%; translate: 0 -50%; z-index: 580; width: 196px;
   padding: 10px; border-radius: 16px; background: rgba(12, 10, 22, 0.94); border: 1px solid rgba(192, 132, 252, 0.45);
   box-shadow: 0 0 30px rgba(168, 85, 247, 0.28), 0 16px 40px rgba(0, 0, 0, 0.6);
   opacity: 0; pointer-events: none; transform: translateX(30px); transition: opacity 0.2s, transform 0.24s var(--ease);
@@ -848,7 +850,8 @@ input, textarea { user-select: text; -webkit-user-select: text; }
 @keyframes toastIn { from { opacity: 0; transform: translateY(-10px) scale(0.97); } }
 .toast-msg { flex: 1; min-width: 0; line-height: 1.4; }
 .toast-success { border-color: rgba(16, 185, 129, 0.5); }
-.toast-warning { border-color: rgba(245, 158, 11, 0.6); }
+.toast-warning, .toast-warn { border-color: rgba(245, 158, 11, 0.6); }
+.toast-info { border-color: rgba(168, 85, 247, 0.35); }
 .toast-error { border-color: rgba(239, 68, 68, 0.6); }
 .toast-rule-cite { font-family: var(--font-mono); font-size: 0.68rem; color: var(--gold-2); padding: 2px 7px; border-radius: 6px; background: rgba(245, 158, 11, 0.12); }
 .toast-actions { display: flex; gap: 6px; width: 100%; justify-content: flex-end; }
@@ -900,7 +903,7 @@ input, textarea { user-select: text; -webkit-user-select: text; }
 
 /* ── Replay bar ─────────────────────────────────────────── */
 .youtube-replay-bar {
-  position: fixed; top: calc(var(--top) + 8px); left: 50%; translate: -50% 0; z-index: 720; max-width: 92vw;
+  position: fixed; bottom: 22px; left: 50%; translate: -50% 0; z-index: 720; max-width: 92vw;
   display: flex; align-items: center; gap: 12px; padding: 8px 10px 8px 16px; border-radius: 999px;
   background: rgba(14, 12, 24, 0.96); border: 1px solid rgba(239, 68, 68, 0.45); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
   font-size: 0.8rem;
@@ -1057,3 +1060,10 @@ body.mp-mode .setup-opp-col { display: none; }
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
   #arena-canvas-bg { display: none; }
 }
+
+/* replay theater: the table is read-only, so hand and turn controls step aside for the replay bar */
+body.replay-mode .turn-controls, body.replay-mode .hand-zone { display: none; }
+body.replay-mode .table { bottom: 80px; }
+/* number fields use our own steppers, so hide the browser's spin arrows */
+.num-stepper input::-webkit-outer-spin-button, .num-stepper input::-webkit-inner-spin-button, .cmd-matrix-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.num-stepper input, .cmd-matrix-input { -moz-appearance: textfield; appearance: textfield; }
