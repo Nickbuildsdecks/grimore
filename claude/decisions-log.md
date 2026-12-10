@@ -94022,3 +94022,21 @@ where forty symbols gave 256 ways and the thirty-symbol tax did not finish. The 
 finishes.
 
 Coverage: 21,537 of 31,906 cards (+4 over D2244's 21,533), 46,410 of 59,887 lines (+6).
+
+## D2247 — "A spell that targets you or a creature / permanent you control"
+
+- **Reparations:** "Whenever an opponent casts a spell that targets you or a creature you control,
+  you may draw a card." The cast trigger's `targetsWhat` gains `you` and
+  `you-or-creature-you-control`, asked of the spell's player and card targets as the trigger fires
+  (D988's reading), "you" being the watcher's controller.
+- **Hindering Light:** "Counter target spell that targets you or a permanent you control." The
+  spell-target filter (D1018) gains "you or a permanent you control" and "you or a creature you
+  control": either half is enough, the player half by seat, the permanent half by controller.
+
+**Tests.** 3 engine tests: both read; Reparations gains when an opponent's spell targets its
+controller or their Bear, not their own Bear; the Light may target a spell aimed at its controller,
+at their Bear, or (a Disenchant) at their noncreature enchantment, and not one aimed at the other
+player or the other player's Bear. **Faults** caught: the creature half dropped from Reparations'
+check; the player half dropped from the Light's; the permanent half dropped from the Light's.
+
+Coverage: 21,539 of 31,906 cards (+2 over D2246's 21,537), 46,413 of 59,887 lines (+3).
