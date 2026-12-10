@@ -1070,3 +1070,8 @@ body.replay-mode .table { bottom: 80px; }
 /* number fields use our own steppers, so hide the browser's spin arrows */
 .num-stepper input::-webkit-outer-spin-button, .num-stepper input::-webkit-inner-spin-button, .cmd-matrix-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .num-stepper input, .cmd-matrix-input { -moz-appearance: textfield; appearance: textfield; }
+
+/* ── Touch ─────────────────────────────────────────────── */
+html, body { touch-action: manipulation; }
+.table, .hand-zone, .card, .pile, .cmd-zone, .plate { touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+@media (hover: none) and (pointer: coarse) { .ctx-kbd, .tc-kbd, .kbd-hint { display: none; } }

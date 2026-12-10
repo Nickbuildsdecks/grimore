@@ -1719,12 +1719,25 @@ const Arena = (() => {
     }
   }
 
+  // double-tap detection for touch (iOS Safari does not fire dblclick reliably)
+  let lastTap = { uid: null, t: 0 }, lastTouchDbl = 0;
   function onPointerUp(e) {
     if (dragState) {
       const ds = dragState;
       dragState = null;
-      if (ds.started) { endDrag(e, ds); suppressClickUntil = Date.now() + 250; }
-      return;
+      if (ds.started) { endDrag(e, ds); suppressClickUntil = Date.now() + 250; return; }
+    }
+    if (e.pointerType === 'touch' && e.type === 'pointerup') {
+      const node = e.target.closest && e.target.closest('.card');
+      const uid = node && node.dataset.uid;
+      const now = Date.now();
+      if (uid && lastTap.uid === uid && now - lastTap.t < 320) {
+        lastTap = { uid: null, t: 0 }; lastTouchDbl = now;
+        onDblClick({ target: e.target, synthetic: true });
+        suppressClickUntil = now + 350;
+        return;
+      }
+      lastTap = { uid, t: now };
     }
     if (marqueeState) {
       const ms = marqueeState; marqueeState = null;
@@ -1938,6 +1951,7 @@ const Arena = (() => {
 
   function onDblClick(e) {
     if (!state.started) return;
+    if (!e.synthetic && Date.now() - lastTouchDbl < 600) return; // already handled as a touch double-tap
     const node = e.target.closest('.card');
     if (!node || !node.dataset.uid) return;
     const { uid, zone, seat } = cardCtx(node);
@@ -4217,14 +4231,30 @@ const Arena = (() => {
       e.preventDefault();
       changeLife(life.closest('.plate').dataset.seat, e.deltaY < 0 ? 1 : -1);
     }, { passive: false });
-    // long-press = right-click on touch screens
-    let lp = null;
+    // long-press = right-click on touch screens (Android also fires a native
+    // contextmenu, which cancels our timer so the menu only opens once)
+    let lp = null, lpX = 0, lpY = 0;
     document.addEventListener('touchstart', (e) => {
-      const t = e.touches[0];
-      lp = setTimeout(() => { onContextMenu({ target: e.target, clientX: t.clientX, clientY: t.clientY, preventDefault() {} }); dragState = null; }, 520);
+      clearTimeout(lp);
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0]; lpX = t.clientX; lpY = t.clientY;
+      const target = e.target;
+      lp = setTimeout(() => {
+        lp = null;
+        if (dragState && dragState.started) return;
+        dragState = null; marqueeState = null;
+        suppressClickUntil = Date.now() + 700;
+        if (navigator.vibrate) navigator.vibrate(12);
+        onContextMenu({ target, clientX: lpX, clientY: lpY, preventDefault() {} });
+      }, 480);
     }, { passive: true });
-    ['touchend', 'touchmove', 'touchcancel'].forEach(ev => document.addEventListener(ev, () => clearTimeout(lp), { passive: true }));
-    document.addEventListener('click', (e) => { const m = $('#card-ctx-menu'); if (m && m.style.display === 'block' && !m.contains(e.target)) hideCtxMenu(); }, true);
+    document.addEventListener('touchmove', (e) => {
+      const t = e.touches[0];
+      if (lp && t && Math.hypot(t.clientX - lpX, t.clientY - lpY) > 10) { clearTimeout(lp); lp = null; }
+    }, { passive: true });
+    ['touchend', 'touchcancel'].forEach(ev => document.addEventListener(ev, () => { clearTimeout(lp); lp = null; }, { passive: true }));
+    document.addEventListener('contextmenu', () => { clearTimeout(lp); lp = null; suppressClickUntil = Math.max(suppressClickUntil, Date.now() + 700); }, true);
+    document.addEventListener('click', (e) => { if (Date.now() < suppressClickUntil) return; const m = $('#card-ctx-menu'); if (m && m.style.display === 'block' && !m.contains(e.target)) hideCtxMenu(); }, true);
     $$('.arena-modal-overlay, .fullscreen-overlay').forEach(o => o.addEventListener('click', (e) => { if (e.target === o && o.id !== 'mulligan-overlay' && o.id !== 'scry-overlay' && o.id !== 'sandbox-game-over') o.classList.remove('open'); if (e.target === o && o.id === 'dialog-modal' && dialogResolve) { const r = dialogResolve; dialogResolve = null; r(null); } }));
     // placeholder table behind the setup hub
     state.players = { me: makePlayer('me', 'You'), p2: makePlayer('p2', 'Opponent', { isDummy: true }) };
