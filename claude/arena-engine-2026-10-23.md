@@ -76660,3 +76660,17 @@ Coverage: 21,553 of 31,906 cards (+10 over D2250's 21,543), 46,430 of 59,887 lin
 **Tests.** 3 engine tests: reads whole; a 5/5 entering past a 3/3 asks its controller, who draws on a yes; a 3/3 entering beside another 3/3 asks nothing and draws nothing. **Faults** caught: a tie counted as greater; the question asked whatever the condition; "its" read as Selvala instead of the creature that entered.
 
 Coverage: 21,554 of 31,906 cards (+1 over D2251's 21,553), 46,431 of 59,887 lines (+1).
+
+## D2253 — Keywords and a quoted ability granted to a group together
+
+**The gap.** "Other legendary creatures you control have vigilance and "{T}: Add one mana of any color."" (Esika, God of the Tree), "Creatures you control have vigilance and "{T}: Surveil 1."" (Tocasia, Dig Site Mentor), the same shape on Inga and Esika and Towashi. Each half read as its own line, a keyword grant and a quoted-ability grant, but the sentence joining them did not. Auras and Equipment already read "has <keyword> and "…"" through their own reader (D511); this is the group form.
+
+**The decision.** `lineScriptFor` splits "<who> has / have <keywords> and "<ability>"" into "<who> has <keywords>." and "<who> has "<ability>".", reads each, and keeps both. "Gets +N/+N and" before the keywords stays with the keyword half and is left off the ability half. The keyword list is rewritten into the form the grant reader takes ("a and b", "a, b, and c"). It is taken only when both halves read and each is made of statics, abilities, triggers and granted lists. A grant names its ability by position in `grantedAbilities` / `grantedTriggers`, so only one half may carry those, and its positions stay as they were.
+
+**Read now.** Esika, God of the Tree whole. The grant lines of Inga and Esika, Tocasia and Towashi, each card still held by another line.
+
+**Not covered.** Of the 37 lines of this shape, 33 stay unread for other reasons: an Aura's "ward {2}" (Leyline Immersion), "gets +0/+2 and has hexproof and "…"" on an Equipment (Mirror Shield, Careful Cultivation), quoted abilities whose own text is not read, and the token-making lines that grant on creation.
+
+**Tests.** 2 engine tests: reads whole; my Bear has vigilance and is offered the granted {T} ability, which taps it; the opponent's Bear has neither. **Faults** caught: the split removed; the keyword half replaced by a second copy of the ability half.
+
+Coverage: 21,555 of 31,906 cards (+1 over D2252's 21,554), 46,435 of 59,887 lines (+4).
