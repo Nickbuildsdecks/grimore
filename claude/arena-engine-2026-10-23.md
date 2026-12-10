@@ -76692,3 +76692,21 @@ Chosen from a new measure: of the 3,596 legendary creatures legal in Commander, 
 **Tests.** 4 engine tests: all three shapes read whole; casting an artifact creature under "copy it" gives two of it, one a token; gaining 3 life pumps the gain-sized creature by exactly +3/+3; under the Aunt May line a Spider gets a +1/+1 counter and a Bear does not, and each arrival gains 1 life. **Faults** caught: the new-targets sentence required again; the gain read as 0; any creature type accepted. D1751's test held "Return target creature card from your graveyard to your hand. If it's an Angel, put two +1/+1 counters on it" as unread; D2256 reads it, and correctly does nothing, since a card in a hand is not a permanent and takes no counter (CR 122.1). The test now says so.
 
 Coverage: 21,564 of 31,906 cards (+9 over D2253's 21,555), 46,448 of 59,887 lines (+13).
+
+## D2257 to D2259 — Commander one-liners: a flavor word before a combat line, "Other creatures get", "Nonbasic lands enter tapped"
+
+The next batch from the 1,530 Commander-legal legendary creatures that are one line short (D2254's measure).
+
+**D2257 — two printed-line spellings.** A keyword line printed with a full stop, Zamriel, Seraph of Steel's "Flying.", is now the keyword: the stop is dropped before the list is split, and the rule that every part must be a keyword still refuses any sentence. And a bare combat statement behind a flavor word (CR 207.2d): "Fear Gas — Wraith can't be blocked" (Wraith, Vicious Vigilante), "Intangibility — Ghost can't be blocked", "Wraith Form —" (Canoptek Wraith), "Titanic —" (Hierophant Bio-Titan), "Berzerker —" (Khârn the Betrayer). The label has no rules meaning. It is stripped only for the printed combat, blocker and blocks statements, which no ability word's condition or keyword's cost ever precedes. A general fallback that would strip a label from any line was tried and dropped: it read no extra line in the corpus.
+
+**D2258 — "Creatures get", "Other creatures get", "All other creatures get".** The all-creatures static (D1445) read only "All creatures get …". With no "All", it is the same scope. With "other", it is every creature but the source, whoever controls it: a new static scope, `other-creatures`, which becomes the effect scope `all-creatures` with `other`. Kaervek, the Spiteful's "Other creatures get -1/-1"; Godhead of Awe's "Other creatures have base power and toughness 1/1" (the Godhead keeps its own size); Dress Down's "Creatures lose all abilities".
+
+**D2259 — "<kinds> enter tapped" with no owner.** "Nonbasic lands enter tapped" (Zhao, the Moon Slayer), "Creatures enter tapped" (False Floor, The Doctor's Childhood Barn), "Artifacts and lands enter tapped" (Root Maze), "Permanents enter tapped" (Orb of Dreams). Every player's arrivals, its controller's included: `CardScript.allEnterTapped`, asked beside D787's `opponentsEnterTapped` by the same arrival check, with a `permanent` kind added.
+
+**Read now.** Zamriel, Wraith, Ghost, Canoptek Wraith, Hierophant Bio-Titan, Khârn, Kaervek, Godhead of Awe, Dress Down, Zhao, False Floor, The Doctor's Childhood Barn, Root Maze and Orb of Dreams: 14 lines, none lost, 10 more cards whole in the full corpus.
+
+**Not covered.** Iron Man, Master of Machines' "for each other artifact you control": the static count vocabulary refuses "other" on purpose (on an attachment it means other than the creature it is attached to), and splitting that is its own decision. Short names from an epithet on printed statics (Gollum the Abandoned's "Gollum can't block"): the epithet alias (D1381) is known to the compiler only, not to the printed-line reader. Barbara Wright's "Sagas you control have read ahead".
+
+**Tests.** 4 engine tests: all four shapes read whole; "Flying." gives flying and the "Fear Gas —" line makes the creature unblockable; under "Other creatures get -1/-1" both players' Bears are 1/1 and the source stays 3/3; under "Nonbasic lands enter tapped" its controller's own nonbasic land enters tapped and a Plains does not. **Faults** caught: "other" ignored (the source shrinks too); everyone's enter-tapped list never asked; the flavor label not stripped; the full stop kept.
+
+Coverage: 21,574 of 31,906 cards (+10 over D2256's 21,564), 46,461 of 59,887 lines (+13).
