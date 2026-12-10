@@ -93908,3 +93908,29 @@ removed; the death pronouns cut back to "that creature's controller"; the subtyp
 the Mount-or-Vehicle row.
 
 Coverage: 21,522 of 31,906 cards (+4 over D2240's 21,518), 46,388 of 59,887 lines (+4).
+
+## D2242 — "Whenever an attacking creature dies"
+
+A creature's last-known snapshot (D1440) now records whether it was attacking or blocking as it
+left the battlefield, and death triggers can ask. It has to be recorded there: the move that kills
+a creature also removes it from combat, so by the time the trigger is matched the combat no longer
+says.
+
+- **Ares, God of War** and **Brazen Cannonade:** "Whenever an attacking creature you control
+  dies, …". **Kardur, Doomscourge:** the same for anybody's attacker (its enter-the-battlefield
+  line stays unread: it is goad-like but not goad, since it also binds creatures that arrive later
+  and marks nothing as goaded).
+- **Death Tyrant:** "Whenever an attacking creature you control or a blocking creature an opponent
+  controls dies", two events, one per half.
+- **Kithkin Mourncaller:** "Whenever an attacking Kithkin or Elf is put into your graveyard from the
+  battlefield", two tribes, your graveyard.
+
+The dies trigger gains `attacking` and `blocking`; the event carries `subjectAttacking` and
+`subjectBlocking` from the snapshot. A missing fact refuses.
+
+**Tests.** 3 engine tests: both read; my attacker dying in combat costs the opponent 2, while the
+blocker my attacker killed and my own creature dying as a blocker do not; Death Tyrant makes a
+Zombie for their blocker dying and for my attacker dying. **Faults** caught: the `attacking` check
+removed from the matcher; the attacking and the blocking flags dropped from the snapshot.
+
+Coverage: 21,525 of 31,906 cards (+3 over D2241's 21,522), 46,393 of 59,887 lines (+5).
