@@ -1576,6 +1576,7 @@ const Arena = (() => {
     let lbl = 'Next', h = '', disabled = false, stat = '';
     if (!state.started) { lbl = 'Start'; disabled = true; }
     else if (state.incoming) { lbl = state.blocks.size ? `Confirm ${state.blocks.size} block${state.blocks.size === 1 ? '' : 's'}` : 'No blocks'; h = `${escapeHtml(P(state.incoming.seat).name)} is attacking`; stat = 'Click one of your untapped creatures, then the attacker it blocks.'; }
+    else if (state.mpWaitingOn) { lbl = 'Blocking...'; disabled = true; h = escapeHtml(state.mpWaitingOn); stat = state.mpWaitingOn; }
     else if (state.aiBusy) { lbl = `${P(state.activeSeat) ? P(state.activeSeat).name : 'Opponent'}...`; disabled = true; h = 'Opponent is playing'; }
     else if (!isMyTurn()) {
       if (state.mode === 'mp') { lbl = 'Waiting'; disabled = true; h = `${escapeHtml(ap ? ap.name : '')}'s turn — ${PHASE_LABELS[phase] || ''}`; }
@@ -2842,9 +2843,11 @@ const Arena = (() => {
     setPhase('declareBlockers');
     mpSendPhase();
     state.aiBusy = true; requestRender();
+    const remoteBlocks = {};
     try {
       for (const [def, uids] of Object.entries(byDef)) {
         const dp = P(def);
+        if (dp && dp.isRemote) remoteBlocks[def] = await mpRequestBlocks(def, uids);
         if (dp && dp.isAI) {
           const blocks = aiChooseBlocks(def, uids, 'me');
           blocks.forEach((att, blk) => state.blocks.set(blk, att));
@@ -2856,6 +2859,15 @@ const Arena = (() => {
       for (const [def, uids] of Object.entries(byDef)) {
         const dp = P(def);
         if (dp && dp.isRemote) {
+          const targets = Object.fromEntries(uids.map(u => [u, def]));
+          const rb = remoteBlocks[def];
+          if (rb) {
+            rb.forEach((att, blk) => state.blocks.set(blk, att));
+            if (rb.size) { log(`${pname(def)} blocks with ${rb.size} creature${rb.size === 1 ? '' : 's'}.`); requestRender(); await sleep(900); }
+            else log(`${pname(def)} doesn't block.`);
+            resolveCombat('me', uids, targets, rb, { only: 'att' });
+            continue;
+          }
           const total = uids.reduce((s, u) => s + Math.max(0, (effectivePT(cardByUid(u)) || { power: 0 }).power), 0);
           const cmdPow = uids.filter(u => cardByUid(u).isCommander).reduce((s, u) => s + Math.max(0, (effectivePT(cardByUid(u)) || { power: 0 }).power), 0);
           const v = await ask({ title: `Combat damage to ${dp.name}`, message: 'Subtract anything they blocked. Blocked creatures trade damage on your board by hand.', fields: [{ key: 'dmg', type: 'number', label: 'Damage to player', value: total, min: 0 }, ...(isCommanderFormat() ? [{ key: 'cmd', type: 'number', label: 'Of which commander damage', value: cmdPow, min: 0 }] : [])] });
@@ -2881,7 +2893,11 @@ const Arena = (() => {
 
   // Generic simultaneous combat-damage resolver (CR 510). First strike is folded into a
   // single step for pace; deathtouch, trample, lifelink, infect and double strike apply.
-  function resolveCombat(attSeat, attackerUids, targets, blocks) {
+  // opts.only: 'att' applies just the attacking player's half (damage to attackers, attacker lifelink);
+  // 'def' applies just the defending half (damage to the defender and blockers, blocker lifelink).
+  // In multiplayer each client resolves the half it owns so nothing is applied twice.
+  function resolveCombat(attSeat, attackerUids, targets, blocks, opts = {}) {
+    const doAtt = opts.only !== 'def', doDef = opts.only !== 'att';
     let lines = [];
     const byAttacker = {};
     blocks.forEach((att, blk) => { (byAttacker[att] = byAttacker[att] || []).push(blk); });
@@ -2896,10 +2912,11 @@ const Arena = (() => {
       const def = targets[uid];
       const dmgLife = (n) => {
         if (n <= 0 || !P(def)) return;
+        if (doAtt && (at.hasLifelink || a.counters.lifelink)) changeLife(attSeat, n, { noCheckpoint: true, silentLog: true });
+        if (!doDef) { lines.push(`${nm(a)} hits ${pname(def)} for ${n}`); return; }
         if (/\binfect\b/i.test(a.oracle || '')) { P(def).counters.poison = (P(def).counters.poison || 0) + n; lines.push(`${nm(a)} gives ${pname(def)} ${n} poison`); return; }
         changeLife(def, -n, { noCheckpoint: true, silentLog: true, cmdFrom: a.isCommander ? attSeat : null });
         lines.push(`${nm(a)} hits ${pname(def)} for ${n}`);
-        if (at.hasLifelink || a.counters.lifelink) changeLife(attSeat, n, { noCheckpoint: true, silentLog: true });
       };
       if (!blockers.length) { dmgLife(power); return; }
       // assign lethal damage to blockers in order, rest tramples over
@@ -2907,15 +2924,19 @@ const Arena = (() => {
         const bpt = effectivePT(b) || { power: 0, toughness: 1 };
         const need = (at.hasDeathtouch || a.counters.deathtouch) ? 1 : Math.max(0, bpt.toughness - (b.damage || 0));
         const assign = blockers.length === 1 && !at.hasTrample ? power : Math.min(power, need);
-        b.damage = (b.damage || 0) + assign;
-        if (assign > 0 && (at.hasDeathtouch || a.counters.deathtouch)) b._deathtouched = true;
+        if (doDef) {
+          b.damage = (b.damage || 0) + assign;
+          if (assign > 0 && (at.hasDeathtouch || a.counters.deathtouch)) b._deathtouched = true;
+        }
         power -= assign;
-        if (assign > 0 && (at.hasLifelink || a.counters.lifelink)) changeLife(attSeat, assign, { noCheckpoint: true, silentLog: true });
+        if (doAtt && assign > 0 && (at.hasLifelink || a.counters.lifelink)) changeLife(attSeat, assign, { noCheckpoint: true, silentLog: true });
         const bt = typesOf(b);
         const bpow = Math.max(0, bpt.power) * (bt.hasDoubleStrike ? 2 : 1);
-        a.damage = (a.damage || 0) + bpow;
-        if (bpow > 0 && (bt.hasDeathtouch || b.counters.deathtouch)) a._deathtouched = true;
-        if (bpow > 0 && (bt.hasLifelink || b.counters.lifelink)) { const bl = findCard(b.uid); if (bl) changeLife(bl.seat, bpow, { noCheckpoint: true, silentLog: true }); }
+        if (doAtt) {
+          a.damage = (a.damage || 0) + bpow;
+          if (bpow > 0 && (bt.hasDeathtouch || b.counters.deathtouch)) a._deathtouched = true;
+        }
+        if (doDef && bpow > 0 && (bt.hasLifelink || b.counters.lifelink)) { const bl = findCard(b.uid); if (bl) changeLife(bl.seat, bpow, { noCheckpoint: true, silentLog: true }); }
         lines.push(`${nm(b)} blocks ${nm(a)}`);
       });
       if (power > 0 && at.hasTrample) dmgLife(power);
@@ -3929,6 +3950,40 @@ const Arena = (() => {
     log(`You ${delta < 0 ? 'dealt' : 'gave'} ${Math.abs(delta)} ${delta < 0 ? (opts.cmdFrom ? 'commander damage to' : 'damage to') : 'life to'} ${escapeHtml(p.name)}.`);
     playAudioSound(delta < 0 ? 'combat_hit' : 'life_gain');
   }
+  // ── Multiplayer blocking: attacker asks, defender answers with block pairs ──
+  let mpPendingBlocks = null;
+  const mpSeatNumOf = (slot) => { const e = Object.entries(state._mpSlotBySeat || {}).find(([, v]) => v === slot); return e ? parseInt(e[0]) : null; };
+  function mpRequestBlocks(def, uids) {
+    const seatNum = mpSeatNumOf(def);
+    if (seatNum == null || typeof MP === 'undefined') return Promise.resolve(null);
+    return new Promise(resolve => {
+      const id = Math.random().toString(36).slice(2, 10);
+      const finish = (val) => { if (!mpPendingBlocks || mpPendingBlocks.id !== id) return; clearTimeout(mpPendingBlocks.timer); mpPendingBlocks = null; state.mpWaitingOn = null; requestRender(); resolve(val); };
+      mpPendingBlocks = { id, def, finish, timer: setTimeout(() => { toast(`${escapeHtml(P(def).name)} didn't answer in time — enter the combat damage yourself.`, 'warn'); finish(null); }, 90000) };
+      state.mpWaitingOn = `Waiting for ${P(def).name} to declare blockers...`;
+      mpSend('attack', { id, target: seatNum, attackers: uids.slice(0, 40) });
+      requestRender();
+    });
+  }
+  async function mpDefend(slot, attSeatNum, d) {
+    const attackers = (Array.isArray(d.attackers) ? d.attackers.slice(0, 40) : []).map(u => `${attSeatNum}:${str(String(u), 24)}`).filter(u => cardByUid(u));
+    const reply = (pairs) => mpSend('blocks', { id: str(String(d.id), 12), to: attSeatNum, pairs });
+    if (!attackers.length) { reply([]); return; }
+    const targets = Object.fromEntries(attackers.map(u => [u, 'me']));
+    state.blocks.clear(); state.pendingBlocker = null;
+    state.incoming = { seat: slot, attackers, targets };
+    state.phase = 'declareBlockers';
+    playAudioSound('combat_hit');
+    toast(`${escapeHtml(P(slot).name)} is attacking you with ${attackers.length} creature${attackers.length === 1 ? '' : 's'}! Assign blockers, then confirm.`, 'warn', '509.1');
+    requestRender();
+    await new Promise(r => { blockResolver = r; });
+    const blocks = new Map([...state.blocks].filter(([blk, att]) => attackers.includes(att) && cardByUid(blk)));
+    state.incoming = null;
+    reply([...blocks].map(([blk, att]) => [blk, att.slice(att.indexOf(':') + 1)]));
+    resolveCombat(slot, attackers, targets, blocks, { only: 'def' });
+    state.blocks.clear();
+    requestRender();
+  }
   function mpSendPhase() { if (state.mode === 'mp' && isMyTurn()) mpSend('phase', { phase: state.phase, turn: state.turn }); }
   const localKeyForSeat = (seatNum) => seatNum === state.mpMySeat ? 'me' : state._mpSlotBySeat[seatNum];
 
@@ -4082,10 +4137,16 @@ const Arena = (() => {
         if (!key) return;
         state.turn = Math.max(state.turn, int(d.turn, 1, 9999));
         if (key === 'me') { startMyTurn(); toast('Your turn!', 'info'); }
-        else { state.activeSeat = key; log(`${escapeHtml(P(key).name)}'s turn.`); requestRender(); }
+        else { state.activeSeat = key; state.phase = (P(key).phase && P(key).phase !== 'cleanup') ? P(key).phase : 'untap'; log(`${escapeHtml(P(key).name)}'s turn.`); requestRender(); }
         break;
       }
-      case 'phase': if (slot && P(slot)) { P(slot).phase = PHASE_ORDER.includes(d.phase) ? d.phase : P(slot).phase; requestRender(); } break;
+      case 'phase': {
+        if (!slot || !P(slot) || !PHASE_ORDER.includes(d.phase)) break;
+        P(slot).phase = d.phase;
+        // the phase track follows whoever's turn it is
+        if (state.activeSeat === slot) { state.phase = d.phase; requestRender(); }
+        break;
+      }
       case 'damage': {
         if (parseInt(d.target) !== state.mpMySeat) return;
         const delta = int(d.delta, -999, 999);
@@ -4098,6 +4159,18 @@ const Arena = (() => {
       case 'roll': advise(`${who} rolled ${escapeHtml(String(d.sides === 2 ? 'a coin' : 'd' + int(d.sides, 2, 1000)))}: <strong>${escapeHtml(str(String(d.result), 12))}</strong>`, 'info'); toast(`${who} rolled ${escapeHtml(str(String(d.result), 12))}`, 'info'); break;
       case 'reveal': { const names = Array.isArray(d.cards) ? d.cards.slice(0, 20).map(c => escapeHtml(str(c && c.n, 120))) : []; if (names.length) { advise(`${who} revealed: <strong>${names.join(', ')}</strong>`, 'info'); toast(`${who} revealed ${names.length === 1 ? names[0] : names.length + ' cards'}`, 'info'); } break; }
       case 'concede': if (slot) eliminate(slot, 'concession'); break;
+      case 'attack': if (slot && parseInt(d.target) === state.mpMySeat) mpDefend(slot, parseInt(payload.seat), d); break;
+      case 'blocks': {
+        if (parseInt(d.to) !== state.mpMySeat || !mpPendingBlocks || String(d.id) !== mpPendingBlocks.id || slot !== mpPendingBlocks.def) break;
+        const map = new Map();
+        (Array.isArray(d.pairs) ? d.pairs.slice(0, 40) : []).forEach(pr => {
+          if (!Array.isArray(pr)) return;
+          const blk = `${payload.seat}:${str(String(pr[0]), 24)}`, att = str(String(pr[1]), 24);
+          if (cardByUid(blk) && state.attackers.has(att)) map.set(blk, att);
+        });
+        mpPendingBlocks.finish(map);
+        break;
+      }
       default: break;
     }
   }
