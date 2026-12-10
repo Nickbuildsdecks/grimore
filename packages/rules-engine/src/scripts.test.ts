@@ -128786,3 +128786,40 @@ describe('Commander one-liners: "target <type>", "<type>s you control can\'t be 
     expect([s.pools['0']!.G, s.pools['0']!.R ?? 0]).toEqual([1, 0]);
   });
 });
+
+describe('Commander one-liners: "it can\'t be blocked this combat", "attacking <Type>s you control get" (D2264 to D2265)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const WARRIOR = row('Test Warrior', 'Legendary Creature — Human Warrior', 'Whenever Test Warrior attacks alone, it can\'t be blocked this combat.', { colors: ['R'], power: '3', toughness: '3' });
+  const SEEKER = row('Test Seeker', 'Legendary Creature — Klingon Warrior', 'Whenever Test Seeker attacks, attacking Klingons you control get +1/+1 until end of turn.', { colors: ['R'], power: '2', toughness: '2' });
+  const KLINGON = row('Test Klingon', 'Creature — Klingon', '', { colors: ['R'], power: '2', toughness: '2' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [WARRIOR, SEEKER, KLINGON, BEAR];
+  const deck = customDeck({ id: 'd2264', name: 'Commanders', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  const setup = (mine: string[], theirs: string[]) => advanceTo(arena({ decks: { 0: 'd2264', 1: 'd2264' }, deckSpecs: { d2264: deck.deck }, hands: { 0: [] }, battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0 }), 'declare-attackers');
+  const attack = (s: GameState, names: string[]) => drain(passBoth(apply(s, { type: 'auto:attack', by: 0, attackers: names.map((n) => ({ attacker: find(s, 0, 'battlefield', n), defender: 1 as SeatIndex })) })), 20);
+  const ch = (s: GameState, seat: number, name: string) => characteristicsOf(s, s.instances[find(s, seat as SeatIndex, 'battlefield', name)]!);
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [WARRIOR, SEEKER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('D2264: attacking alone, the attacker itself can\'t be blocked', () => {
+    const t = attack(setup(['Test Warrior'], ['Test Bear']), ['Test Warrior']);
+    expect(ch(t, 0, 'Test Warrior').cantBeBlocked).toBe(true);
+  });
+
+  it('D2264: after a cast trigger "It" is the card, not the spell cast', () => {
+    const DAZZLER = row('Test Dazzler', 'Creature — Faerie', 'Whenever you cast a spell, put a +1/+1 counter on Test Dazzler. It can\'t be blocked this turn.', { colors: ['U'], power: '1', toughness: '1' });
+    expect(compileCard(DAZZLER as never)).toMatchObject({ ok: true, unread: [] });
+    const more = customDeck({ id: 'd2264b', name: 'Dazzler', entries: [{ name: 'Test Dazzler', count: 4 }, { name: 'Test Bear', count: 4 }, { name: 'Forest', count: 52 }], data: [DAZZLER, BEAR] as never[] });
+    let s = advanceTo(arena({ decks: { 0: 'd2264b', 1: 'd2264b' }, deckSpecs: { d2264b: more.deck }, hands: { 0: ['Test Bear'] }, battlefield: { 0: ['Test Dazzler'], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    s = drain(passBoth(drain(passBoth(drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bear') } as Action)), 20)), 20)), 20);
+    expect([ch(s, 0, 'Test Dazzler').cantBeBlocked, ch(s, 0, 'Test Bear').cantBeBlocked ?? false]).toEqual([true, false]);
+  });
+
+  it('D2265: the attacking Klingons get +1/+1, a Klingon at home and an attacking Bear do not', () => {
+    const t = attack(setup(['Test Seeker', 'Test Klingon', 'Test Bear'], []), ['Test Seeker', 'Test Bear']);
+    expect([ch(t, 0, 'Test Seeker').power, ch(t, 0, 'Test Klingon').power, ch(t, 0, 'Test Bear').power]).toEqual([3, 2, 2]);
+  });
+});

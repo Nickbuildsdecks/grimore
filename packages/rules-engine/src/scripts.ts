@@ -17774,6 +17774,8 @@ const MASS_PUMP_SUBJECTS: string = [
   // get +3/+3" (Return of the Wildspeaker), "Elf creatures you control gain …". Checked against the
   // creature-type list in `massPumpSubject`, so "attacking creatures you control" is not a type.
   "(?:other )?(?:non-)?[a-z][a-z'-]* creatures you control",
+  // And attacking (D2265): "attacking Klingons you control get +1/+1 until end of turn" (Kruge).
+  "(?:other )?attacking [a-z][a-z'-]*s you control",
   // A creature type in the plural on its own (D809): "Dragons you control get +1/+0 until end of
   // turn" (Lathliss), "Elves you control …". Checked against the creature-type list too.
   "(?:other )?[a-z][a-z'-]*s you control",
@@ -17925,7 +17927,10 @@ function massPumpSubjectNamed(phrase: string): MassPumpSubject | null {
         holdForCombat: false,
       };
     default: {
-      const pluralType = /^(other |all )?([a-z][a-z'-]*s)( you control)?$/i.exec(phrase.trim());
+      // And attacking (D2265): "Attacking Klingons you control", the attackers of the type, now.
+      const attackingType = /^(other )?attacking ([a-z][a-z'-]*s) you control$/i.exec(phrase.trim());
+      const pluralType = attackingType !== null ? [attackingType[0], attackingType[1], attackingType[2], ' you control'] as const
+        : /^(other |all )?([a-z][a-z'-]*s)( you control)?$/i.exec(phrase.trim());
       // "All Zombies" (D1815) is every player's; without "all" the phrase needs "you control".
       const everyones = pluralType !== null && /^all /i.test(pluralType[1] ?? '') && pluralType[3] === undefined;
       if (pluralType !== null && !/^creatures$/i.test(pluralType[2]!) && (everyones || pluralType[3] !== undefined)) {
@@ -17938,6 +17943,7 @@ function massPumpSubjectNamed(phrase: string): MassPumpSubject | null {
         return {
           ids: (c) => (everyones ? c.state.seats.flatMap((seat) => creaturesControlledBy(c.state, seat.index)) : creaturesControlledBy(c.state, c.controller)).filter((id) => {
             if (other && id === c.source) return false;
+            if (attackingType !== null && !c.state.combat.attacks.some(({ attacker }) => attacker === id)) return false;
             const inst = c.state.instances[id];
             return inst !== undefined && hasSubtype(characteristicsOf(c.state, inst).typeLine, type);
           }),
@@ -18570,6 +18576,29 @@ function selfEffect(
     the one thing that makes the card do nothing.
   */
   if (new RegExp(`^${self} can'?t be blocked this turn$`, 'i').test(text)) {
+    return { effect: (c) => pump(c.state, [c.source], c.source, c.controller, UNBLOCKABLE) };
+  }
+  /*
+    And "it" on a permanent's own trigger, and "this combat" (D2264): Ma Chao's "Whenever Ma Chao,
+    Western Warrior attacks alone, it can't be blocked this combat". "It" is the trigger's subject,
+    else the card (`itMeans`), so "whenever a creature you control attacks, it can't be blocked" is the
+    attacker. Only on the battlefield, as D777's "untap it": on a spell "it" names a target, which
+    the referent readers take first. "This combat" is held until end of turn, which is the same for an
+    attacker that is already past blockers.
+  */
+  // A subject that is not on the battlefield is not "it": a cast trigger's subject is the spell
+  // (Razzle-Dazzler's "Whenever you cast your second spell each turn, put a +1/+1 counter on ~. It
+  // can't be blocked this turn"), and there "it" is the card.
+  if (where === 'battlefield' && /^it can'?t be blocked this (?:turn|combat)$/i.test(text)) {
+    return {
+      effect: (c) => {
+        const subject = itMeans(undefined, c);
+        const id = c.state.instances[subject]?.zone === 'battlefield' ? subject : c.source;
+        return pump(c.state, [id], c.source, c.controller, UNBLOCKABLE);
+      },
+    };
+  }
+  if (new RegExp(`^${self} can'?t be blocked this combat$`, 'i').test(text)) {
     return { effect: (c) => pump(c.state, [c.source], c.source, c.controller, UNBLOCKABLE) };
   }
   // "~ can block an additional creature this turn" (D1534): Anurid Swarmsnapper, Mounted Archers. Until end of turn.
