@@ -76468,3 +76468,23 @@ Zombie for their blocker dying and for my attacker dying. **Faults** caught: the
 removed from the matcher; the attacking and the blocking flags dropped from the snapshot.
 
 Coverage: 21,525 of 31,906 cards (+3 over D2241's 21,522), 46,393 of 59,887 lines (+5).
+
+## D2243 — "You're dealt combat damage", and "enters or becomes the target"
+
+- **Swarmborn Giant:** "When you're dealt combat damage, sacrifice ~." Read as the batched hit
+  (D443's `combat-damage-dealt`) aimed at the watcher's controller, through a new `toYou` on that
+  event: once for the hit, not once for each creature in it, which is what "you're dealt combat
+  damage" says (the per-creature event is "whenever a creature deals combat damage to you").
+  **Contested Game Ball** reads its trigger the same way; its effect, "the attacking player gains
+  control of ~ and untaps it", stays unread.
+- **Shield Mare:** "When ~ enters or becomes the target of a spell or ability an opponent
+  controls, you gain 3 life." One more row in D565's table of two-event sentences: the entry and
+  the opponent's targeting.
+
+**Tests.** 3 engine tests: both read; two attackers hitting the Giant's controller send it to the
+graveyard, while its own controller's hit does not, and a "gain 1 life" on the same trigger gains
+once for a two-creature hit; the Mare gains 3 entering and 3 when an opponent's spell targets it,
+and nothing when its controller's does. **Faults** caught: the `toYou` check removed; the batched
+event swapped for the per-creature one; the targeting row's `by` flipped to "you".
+
+Coverage: 21,527 of 31,906 cards (+2 over D2242's 21,525), 46,395 of 59,887 lines (+2).
