@@ -128618,3 +128618,30 @@ describe('"… may draw a card if its power is greater than each other creature\
     expect(ids(t, 0, 'hand').length).toBe(ids(s, 0, 'hand').length - 1);
   });
 });
+
+describe('Keywords and a quoted ability granted together: "have vigilance and "{T}: …"" (D2253)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const BANNER = row('Test Banner', 'Enchantment', 'Creatures you control have vigilance and "{T}: Surveil 1."');
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [BANNER, BEAR];
+  const deck = customDeck({ id: 'd2253', name: 'Banner', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 54 }], data: ROWS as never[] });
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(BANNER as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('my Bear has vigilance and the tap ability; theirs has neither', () => {
+    const s = advanceTo(arena({ decks: { 0: 'd2253', 1: 'd2253' }, deckSpecs: { d2253: deck.deck }, battlefield: { 0: ['Test Banner', 'Test Bear'], 1: ['Test Bear'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const mine = find(s, 0, 'battlefield', 'Test Bear');
+    const theirs = find(s, 1, 'battlefield', 'Test Bear');
+    expect(characteristicsOf(s, s.instances[mine]!).keywords.has('vigilance')).toBe(true);
+    expect(characteristicsOf(s, s.instances[theirs]!).keywords.has('vigilance')).toBe(false);
+    expect(legalActions(s, 0).plays.some((p) => p.kind === 'activate' && p.card === mine)).toBe(true);
+    const library = ids(s, 0, 'library').length;
+    const play = legalActions(s, 0).plays.find((p) => p.kind === 'activate' && p.card === mine)!;
+    const t = apply(s, { type: 'auto:activate', by: 0, card: mine, abilityIndex: (play as { abilityIndex: number }).abilityIndex, ...((play as { grantedBy?: unknown }).grantedBy === undefined ? {} : { grantedBy: (play as { grantedBy?: unknown }).grantedBy }) } as Action);
+    expect(t.instances[mine]!.tapped).toBe(true);
+    expect(ids(t, 0, 'library').length).toBe(library);
+  });
+});

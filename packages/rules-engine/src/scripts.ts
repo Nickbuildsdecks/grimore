@@ -56761,6 +56761,38 @@ export function lineScriptFor(line: string, name: string): Partial<CardScript> |
   if (designated !== null) {
     return lineScriptForPrinted(`${designated[1]!}${designated[3]!} with a ${designated[2]!.toLowerCase()} counter on it ${designated[4]!}`, name);
   }
+  /*
+    Keywords and a quoted ability granted together (D2253): "Enchanted creature has vigilance and
+    "{W}, {T}: Bolster 1."" (Gleam of Authority), "Other legendary creatures you control have
+    vigilance and "{T}: Add one mana of any color."" (Esika), "Creatures you control have vigilance
+    and "{T}: Surveil 1."" (Tocasia). Two grants to the same creatures in one sentence: each half is
+    read as its own line, "<who> has <keywords>." and "<who> has "<ability>".", and the two kept side
+    by side. Only when both halves read, and only lists of statics, abilities and triggers, which
+    sit beside each other without meeting.
+  */
+  const together = /^(.+?)\b(has|have) ([^"]+?),? and ("[^"]+")\.?$/i.exec(plainLine.trim());
+  if (together !== null && !/"/.test(together[1]!)) {
+    const words = together[3]!.split(/,\s*(?:and\s+)?/).map((w) => w.trim()).filter((w) => w.length > 0);
+    const listed = words.length === 1 ? words[0]! : words.length === 2 ? `${words[0]} and ${words[1]}`
+      : `${words.slice(0, -1).join(', ')}, and ${words[words.length - 1]}`;
+    // The creatures the grant is about: the head before any "gets +N/+N and".
+    const who = together[1]!.replace(/\s+gets? [^"]+? and\s*$/i, ' ').trim();
+    const halves = [
+      lineScriptFor(`${together[1]!}${together[2]!} ${listed}.`, name),
+      lineScriptFor(`${who} ${together[2]!} ${together[4]!}.`, name),
+    ];
+    const lists = ['statics', 'abilities', 'triggers', 'grantedAbilities', 'grantedTriggers'];
+    // A grant names its ability by position in `grantedAbilities` / `grantedTriggers`, so only one
+    // half may carry those, and its positions stay what they were.
+    const granting = halves.filter((half) => half !== null && ('grantedAbilities' in half || 'grantedTriggers' in half)).length;
+    if (granting <= 1 && halves.every((half) => half !== null && Object.keys(half).length > 0 && Object.keys(half).every((key) => lists.includes(key)))) {
+      const merged: Record<string, unknown[]> = {};
+      for (const half of halves) {
+        for (const [key, value] of Object.entries(half!)) merged[key] = [...(merged[key] ?? []), ...(value as unknown[])];
+      }
+      return merged as Partial<CardScript>;
+    }
+  }
   const either = /^((?:\{[^}]+\})+, \{T\}) or ((?:\{[^}]+\})+, \{T\}): (.+)$/.exec(plainLine.trim());
   if (either === null) return null;
   const halves = [either[1]!, either[2]!].map((cost) => lineScriptForPrinted(`${cost}: ${either[3]!}`, name));
