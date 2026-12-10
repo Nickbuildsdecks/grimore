@@ -128823,3 +128823,55 @@ describe('Commander one-liners: "it can\'t be blocked this combat", "attacking <
     expect([ch(t, 0, 'Test Seeker').power, ch(t, 0, 'Test Klingon').power, ch(t, 0, 'Test Bear').power]).toEqual([3, 2, 2]);
   });
 });
+
+describe('Commander one-liners: "target artifact or creature … gains hexproof and indestructible", "modified" in scopes and targets (D2266 to D2267)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const GUARDIAN = row('Test Guardian', 'Legendary Creature — Dwarf', '{0}: Target artifact or creature you control gains hexproof and indestructible until end of turn.', { colors: ['W'], power: '1', toughness: '1' });
+  const BLADE = row('Test Blade', 'Legendary Creature — Human Samurai', '{0}: Put a +1/+1 counter on each modified creature you control.\n{0}: Put a +1/+1 counter on target modified creature you control.', { colors: ['R'], power: '1', toughness: '1' });
+  const TRINKET = row('Test Trinket', 'Artifact', '');
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [GUARDIAN, BLADE, TRINKET, BEAR];
+  const deck = customDeck({ id: 'd2266', name: 'Commanders', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  const setup = (mine: string[]) => advanceTo(arena({ decks: { 0: 'd2266', 1: 'd2266' }, deckSpecs: { d2266: deck.deck }, hands: { 0: [] }, battlefield: { 0: mine, 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const activate = (s: GameState, card: string, abilityIndex: number, target?: string) => drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card, abilityIndex, ...(target === undefined ? {} : { targets: [{ kind: 'card', id: target }] }) } as Action)), 20);
+  const countered = (s: GameState, id: string, n: number): GameState => ({ ...s, instances: { ...s.instances, [id]: { ...s.instances[id]!, counters: { ...s.instances[id]!.counters, '+1/+1': n } } } });
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [GUARDIAN, BLADE]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('D2266: the artifact may be the target, and it gains indestructible', () => {
+    const s = setup(['Test Guardian', 'Test Trinket']);
+    const trinket = find(s, 0, 'battlefield', 'Test Trinket');
+    const t = activate(s, find(s, 0, 'battlefield', 'Test Guardian'), 0, trinket);
+    expect(characteristicsOf(t, t.instances[trinket]!).keywords.has('indestructible')).toBe(true);
+  });
+
+  it('D2267: "each modified creature you control" counts the one with a counter, not the plain Bear', () => {
+    const s0 = setup(['Test Blade', 'Test Bear', 'Test Bear']);
+    const [first, second] = ids(s0, 0, 'battlefield').filter((id) => s0.cardDefs[s0.instances[id]!.defKey]?.name === 'Test Bear');
+    const s = countered(s0, first!, 1);
+    const t = activate(s, find(s, 0, 'battlefield', 'Test Blade'), 0);
+    expect([t.instances[first!]!.counters['+1/+1'] ?? 0, t.instances[second!]!.counters['+1/+1'] ?? 0]).toEqual([2, 0]);
+  });
+
+  it('D2267: "other modified creatures you control get +1/+1" pumps the countered Bear only', () => {
+    const TRAINER = row('Test Trainer', 'Creature — Fox Monk', '{0}: Other modified creatures you control get +1/+1 until end of turn.', { colors: ['G'], power: '1', toughness: '1' });
+    expect(compileCard(TRAINER as never)).toMatchObject({ ok: true, unread: [] });
+    const more = customDeck({ id: 'd2267', name: 'Trainer', entries: [{ name: 'Test Trainer', count: 4 }, { name: 'Test Bear', count: 8 }, { name: 'Forest', count: 48 }], data: [TRAINER, BEAR] as never[] });
+    const s0 = advanceTo(arena({ decks: { 0: 'd2267', 1: 'd2267' }, deckSpecs: { d2267: more.deck }, hands: { 0: [] }, battlefield: { 0: ['Test Trainer', 'Test Bear', 'Test Bear'], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const [first, second] = ids(s0, 0, 'battlefield').filter((id) => s0.cardDefs[s0.instances[id]!.defKey]?.name === 'Test Bear');
+    const t = activate(countered(s0, first!, 1), find(s0, 0, 'battlefield', 'Test Trainer'), 0);
+    expect([characteristicsOf(t, t.instances[first!]!).power, characteristicsOf(t, t.instances[second!]!).power]).toEqual([4, 2]);
+  });
+
+  it('D2267: "target modified creature you control" takes the countered Bear and refuses the plain one', () => {
+    const s0 = setup(['Test Blade', 'Test Bear', 'Test Bear']);
+    const [first, second] = ids(s0, 0, 'battlefield').filter((id) => s0.cardDefs[s0.instances[id]!.defKey]?.name === 'Test Bear');
+    const s = countered(s0, first!, 1);
+    const blade = find(s, 0, 'battlefield', 'Test Blade');
+    expect(activate(s, blade, 1, first!).instances[first!]!.counters['+1/+1']).toBe(2);
+    expect(() => apply(s, { type: 'auto:activate', by: 0, card: blade, abilityIndex: 1, targets: [{ kind: 'card', id: second! }] } as Action)).toThrow();
+  });
+});

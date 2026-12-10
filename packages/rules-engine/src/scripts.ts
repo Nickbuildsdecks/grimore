@@ -17605,7 +17605,8 @@ function massScope(phrase: string): ((c: EffectContext) => readonly string[]) | 
   // And "nontoken" (D809): Hour of Reckoning's "all nontoken creatures", a fact about the permanent.
   // And "token" (D1175): "creature tokens you control", "all Skeleton tokens", "each token you
   // control", the noun "token" with a type before it or none ("tokens" alone is every token).
-  const STATE_WORDS = ['attacking', 'blocking', 'untapped', 'tapped', 'nontoken', 'token', 'tokens'];
+  // And "modified" (D2266): equipped, enchanted by an Aura you control, or with a counter (`isModified`).
+  const STATE_WORDS = ['attacking', 'blocking', 'untapped', 'tapped', 'nontoken', 'token', 'tokens', 'modified'];
   /*
     A state word in a list of adjectives (D1857): "nonland, nontoken permanents" (Crisis of
     Conscience, Season of Weaving) is one kind, nonland *and* nontoken. Taken out with its comma,
@@ -17623,6 +17624,7 @@ function massScope(phrase: string): ((c: EffectContext) => readonly string[]) | 
     if (word === 'tapped') return tapped;
     if (word === 'untapped') return !tapped;
     if (word === 'nontoken') return state.instances[id]?.isToken !== true;
+    if (word === 'modified') return state.instances[id] !== undefined && isModified(state, state.instances[id]!);
     if (word === 'attacking') return state.combat.attacks.some(({ attacker }) => attacker === id);
     return state.combat.attacks.some(({ blockers }) => blockers.includes(id));
   });
@@ -17710,7 +17712,8 @@ function boardScope(phrase: string): {
     creature". Read live, as the effect resolves.
   */
   // And "nontoken" (D809): Hour of Reckoning's "all nontoken creatures", a fact about the permanent.
-  const STATE_WORDS = ['attacking', 'blocking', 'untapped', 'tapped', 'nontoken'];
+  // And "modified" (D2266), as `massScope` reads it.
+  const STATE_WORDS = ['attacking', 'blocking', 'untapped', 'tapped', 'nontoken', 'modified'];
   const allWords = rest.trim().split(/\s+/).filter((word) => word !== '');
   const states = allWords.filter((word) => STATE_WORDS.includes(word.toLowerCase())).map((word) => word.toLowerCase());
   const words = allWords.filter((word) => !STATE_WORDS.includes(word.toLowerCase()));
@@ -17721,6 +17724,7 @@ function boardScope(phrase: string): {
     if (word === 'tapped') return tapped;
     if (word === 'untapped') return !tapped;
     if (word === 'nontoken') return c.state.instances[id]?.isToken !== true;
+    if (word === 'modified') return c.state.instances[id] !== undefined && isModified(c.state, c.state.instances[id]!);
     if (word === 'attacking') return c.state.combat.attacks.some(({ attacker }) => attacker === id);
     return c.state.combat.attacks.some(({ blockers }) => blockers.includes(id));
   });
@@ -31705,6 +31709,8 @@ const permanentFilter = (
     /** And their two opposites (D1709): "target **token**", "target creature **token**", and "target **enchanted** creature". */
     readonly token?: true;
     readonly enchanted?: true;
+    /** "Target modified creature you control" (D2266): see `isModified`. */
+    readonly modified?: true;
     readonly notSubtypes?: readonly string[];
     readonly monocolored?: true;
     /** "Target permanent that's one or more colors" (D2054), read as "target colored permanent". */
@@ -31772,6 +31778,7 @@ const permanentFilter = (
   // An Aura attached to it (D1709), whoever controls the Aura.
   if (opts.enchanted === true && !Object.values(state.instances).some((other) => other.attachedTo === candidate.id
     && other.zone === 'battlefield' && hasSubtype(parseTypeLine(state.cardDefs[other.defKey]?.typeLine), 'aura'))) return false;
+  if (opts.modified === true && !isModified(state, inst)) return false;
   if (opts.notSubtypes !== undefined && opts.notSubtypes.some((sub) => hasSubtype(live.typeLine, sub))) return false;
   if (opts.monocolored === true && live.colors.length !== 1) return false;
   if (opts.colored === true && live.colors.length === 0) return false;
@@ -33173,6 +33180,7 @@ function parsedTargetPhrase(printed: string): Omit<TargetSpec, 'description'> | 
   let basic: boolean | undefined;
   let nontoken: true | undefined;
   let enchanted: true | undefined;
+  let modified: true | undefined;
   let monocolored: true | undefined;
   let colored: true | undefined;
   let colorless: true | undefined;
@@ -33203,6 +33211,7 @@ function parsedTargetPhrase(printed: string): Omit<TargetSpec, 'description'> | 
     // D1011: nontoken, monocolored, face-down, nonattacking, and "non-<Subtype>" (a real subtype only).
     if (word === 'nontoken') { nontoken = true; continue; }
     if (word === 'enchanted') { enchanted = true; continue; }
+    if (word === 'modified') { modified = true; continue; }
     if (word === 'monocolored') { monocolored = true; continue; }
     if (word === 'colored') { colored = true; continue; }
     // D2182: "target colorless nonland permanent" (Goblin Cratermaker), "target multicolored permanent".
@@ -33243,6 +33252,7 @@ function parsedTargetPhrase(printed: string): Omit<TargetSpec, 'description'> | 
     ...(nontoken === undefined ? {} : { nontoken }),
     ...(token === undefined ? {} : { token }),
     ...(enchanted === undefined ? {} : { enchanted }),
+    ...(modified === undefined ? {} : { modified }),
     ...(monocolored === undefined ? {} : { monocolored }),
     ...(colored === undefined ? {} : { colored }),
     ...(colorless === undefined ? {} : { colorless }),
@@ -36923,7 +36933,11 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     // permanent you control gains hexproof and indestructible until end of turn" (Tamiyo's
     // Safekeeping). "Target land gains shroud" stays unread, as D1030 pins.
     const anyPermanent = words !== null && shield.length === 0 && qualities.length === 0 && words.every((word) => word === 'hexproof' || word === 'indestructible' || word === 'shroud');
-    const spec = aimed !== null && (aimed.kind === 'creature' || (aimed.kind === 'permanent' && anyPermanent && /\bpermanent\b/i.test(granted[1]!))) ? aimed : null;
+    // And a disjunction naming a creature (D2266): "Target artifact or creature you control gains
+    // hexproof and indestructible until end of turn" (Bofur, Reliable Guardian), the same keywords.
+    const eitherKind = /\b(?:artifact|creature|enchantment|land|planeswalker) or (?:artifact|creature|enchantment|land|planeswalker)\b/i.test(granted[1]!)
+      && /\bcreature\b/i.test(granted[1]!);
+    const spec = aimed !== null && (aimed.kind === 'creature' || (aimed.kind === 'permanent' && anyPermanent && (/\bpermanent\b/i.test(granted[1]!) || eitherKind))) ? aimed : null;
     const becomes = granted[2] === undefined
       ? undefined
       : TOKEN_COLOURS[granted[2].toLowerCase()] ?? null;
