@@ -128464,3 +128464,33 @@ describe('"target spell or ability that targets you or a creature you control" (
     }
   });
 });
+
+describe('"Copy target instant or sorcery spell that targets you" (D2249, Mirror Sheen)', () => {
+  const SHEEN = { name: 'Test Sheen', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal',
+    oracle_text: '{0}: Copy target instant or sorcery spell that targets you. You may choose new targets for the copy.' };
+  const SHOCK = { name: 'Test Shock', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: 'Test Shock deals 1 damage to any target.' };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2', oracle_text: '' };
+  const ROWS = [SHEEN, SHOCK, BEAR];
+  const deck = customDeck({ id: 'd2249', name: 'Sheen', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Island', count: 54 }], data: ROWS as never[] });
+  const copies = (at: (s: GameState) => Target): boolean => {
+    const s = advanceTo(arena({
+      decks: { 0: 'd2249', 1: 'd2249' }, deckSpecs: { d2249: deck.deck },
+      hands: { 1: ['Test Shock'] }, battlefield: { 0: ['Test Sheen', 'Test Bear'], 1: ['Test Bear'] }, turn: 3, firstSeat: 1,
+    }), 'precombat-main');
+    const cast = apply(apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Shock'), targets: [at(s)] } as Action), { type: 'auto:pass', by: 1 } as Action);
+    try {
+      apply(cast, { type: 'auto:activate', by: 0, card: find(cast, 0, 'battlefield', 'Test Sheen'), abilityIndex: 0, targets: [{ kind: 'card', id: find(cast, 1, 'stack', 'Test Shock') }] } as Action);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  it('reads whole; copies a spell aimed at its controller, not one aimed at their Bear or the other player', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(SHEEN as never)).toMatchObject({ ok: true, unread: [] });
+    expect(copies(() => ({ kind: 'player', seat: 0 }))).toBe(true);
+    expect(copies((s) => ({ kind: 'card', id: find(s, 0, 'battlefield', 'Test Bear') }))).toBe(false);
+    expect(copies(() => ({ kind: 'player', seat: 1 }))).toBe(false);
+  });
+});

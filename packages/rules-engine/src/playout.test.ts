@@ -506,7 +506,12 @@ describe('a whole automated game', () => {
     // Attacking one is the shuffle's business — there has to be a planeswalker out, a creature
     // big enough to kill it, and a turn to do it in — so it is reported rather than required.
     expect(aimed).toBeGreaterThanOrEqual(0);
-  });
+    /*
+      Its own limit (D2249), as the games above have: about 50 seconds on a quiet machine, and over
+      the suite's 60 under the gate's parallel load, which failed one gate with every assertion
+      passing. The games are the point.
+    */
+  }, 180_000);
 
   it('casts spells with {X} in the cost, and for more than nothing', async () => {
     // An X spell is the one card shape that can be cast *wrongly* while every other test passes:

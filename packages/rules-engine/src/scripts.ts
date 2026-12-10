@@ -47477,16 +47477,21 @@ function copyTargetSpell(clauses: readonly string[]): ReadEffect | null {
   // The ", then return it …" arrives as a clause of its own: `clausesOf` cuts at ", then ".
   const sendBack = clauses.length === 3 && /^(?:then )?return it to its owner['’]s hand\.?$/i.test(clauses[1]!.trim());
   if ((clauses.length !== 2 && !sendBack) || !/^you may choose new targets for the copy\.?$/i.test(clauses[clauses.length - 1]!.trim())) return null;
-  const aimed = /^copy target instant or sorcery spell( you control)?\.?$/i.exec(clauses[0]!.trim());
+  // And "that targets you" (D2249, Mirror Sheen): a spell with its caster's opponent among its targets.
+  const aimed = /^copy target instant or sorcery spell( you control| that targets you)?\.?$/i.exec(clauses[0]!.trim());
   if (aimed === null) return null;
-  const yours = aimed[1] !== undefined;
+  const yours = aimed[1]?.trim() === 'you control';
+  const atYou = aimed[1]?.trim() === 'that targets you';
+  const objectOf = (state: GameState, id: string) => state.stackObjects[id]
+    ?? Object.values(state.stackObjects).find((o) => o.kind === 'spell' && o.source === id);
   return {
     targets: [{
       kind: 'spell',
-      description: `target instant or sorcery spell${yours ? ' you control' : ''}`,
+      description: `target instant or sorcery spell${aimed[1] ?? ''}`,
       filter: (state, candidate, controller) => candidate.kind === 'card'
         && isInstantOrSorcerySpell(state, candidate.id)
-        && (!yours || state.stackObjects[candidate.id]?.controller === controller),
+        && (!yours || state.stackObjects[candidate.id]?.controller === controller)
+        && (!atYou || (objectOf(state, candidate.id)?.targets ?? []).some((t) => t.kind === 'player' && t.seat === controller)),
     }],
     decisions: [NEW_TARGETS_FOR_THE_COPY],
     effect: (c) => {
