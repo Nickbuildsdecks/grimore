@@ -76634,3 +76634,17 @@ Coverage: 21,541 of 31,906 cards (+1 over D2248's 21,540), 46,416 of 59,887 line
 The first gate for this decision failed on one timeout with every assertion passing: "does not throw creatures away" ran 62 seconds, over the suite's 60, and took 62 seconds alone on D2249's code too, so it is the card pool's growth and not this change. It and the six other whole-game tests that took 20 seconds or more in that gate (twenty shuffles, mulligans, entry triggers, death triggers, {X} spells, modal spells) now have the 180-second limit the file's other whole games have (D1234, D2249). No assertion was changed or skipped.
 
 Coverage: 21,543 of 31,906 cards (+2 over D2249's 21,541), 46,420 of 59,887 lines (+4).
+
+## D2251 — "Creatures with defender you control": the keyword before "you control"
+
+**The gap.** Six legal cards count "creatures with defender you control": Axebane Guardian, Blight Pile, Doorkeeper, Overgrown Battlement, Vent Sentinel, Wingmantle Chaplain. The scope reader (D1169) reads "creatures you control with defender", which is the more common printed order, and refused this one. Axebane Guardian's line was the one D2250 left unread for this reason.
+
+**The decision.** `countOfThing` reads "<noun> with <keyword> you control" as "<noun> you control with <keyword>": the same count. `boardCount` hands its "the number of …" counts to `countOfThing`, so one rewrite covers "where X is the number of …" and "for each …". And a mana line's "{G} for each …" now falls back to that vocabulary (`xManaCount`) when its own counts (`manaCount`, D662) do not read the phrase, as D1882's "one mana of any one color for each …" already did: Overgrown Battlement, and Urza's Workshop's "{C} for each Urza's land you control" (Metalcraft).
+
+**Read now.** All six cards whole, and Urza's Workshop.
+
+**Not covered.** The same order in other readers: "each creature with modular you control" (Arcbound Overseer), "each permanent with fading you control" (Parallax Inhibitor), "another creature with flying you control enters" (Watcher of the Spheres). Each is a different reader (mass scope, trigger subject) and stays unread.
+
+**Tests.** 5 engine tests: all three shapes read whole; the mana fallback counts a subtype, {C}{C} for two Urza's Mines and nothing for a Plains; a mana ability makes {G} for the Battlement and a Wall and not a Bear; an X drains one for each of two Walls and none for a Bear; an entry trigger makes a Bird for the Chaplain and a Wall. Two older tests used now-read lines as their unread examples and were moved to a count no mana ability reads (a target's hand): compile.test.ts's Birds of Paradise row, and D623's labelled mana line, which was Urza's Workshop's. **Faults** caught: the rewrite removed (all four fail); the mana fallback removed. A second rewrite first written into `boardCount` was caught by nothing when removed, because `boardCount` already reaches `countOfThing`, and was taken out.
+
+Coverage: 21,553 of 31,906 cards (+10 over D2250's 21,543), 46,430 of 59,887 lines (+10).
