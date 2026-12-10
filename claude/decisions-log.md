@@ -94208,3 +94208,15 @@ Coverage: 21,605 of 31,906 cards (+31 over D2259's 21,574), 46,501 of 59,887 lin
 **Tests.** 4 engine tests: both shapes read whole; an attacker alone is unblockable; after a cast trigger "It" is the card that triggered and not the spell; under Kruge's line the attacking Klingons get +1/+1 and a Klingon at home and an attacking Bear do not. **Faults** caught: the unblockable effect dropped; the attacking filter dropped (the Klingon at home grows). The fallback to the card for a subject off the battlefield is a stated guard that no fault reaches: the cast triggers tried ("whenever you cast a spell", "… a creature spell") carry no subject, so "it" is the card either way.
 
 Coverage: 21,610 of 31,906 cards (+5 over D2263's 21,605), 46,506 of 59,887 lines (+5).
+
+## D2266 to D2267 — Commander one-liners: "target artifact or creature … gains hexproof and indestructible", and "modified" in scopes and targets
+
+**D2266 — a two-type target gaining a permanent's keywords.** D796 let "target permanent you control gains hexproof and indestructible" read, for the keywords any permanent can have (hexproof, indestructible, shroud). "Target artifact or creature you control gains hexproof and indestructible until end of turn" (Bofur, Reliable Guardian; Shields Up!; Loran's Escape; Reroute Systems' mode) and "another target creature or planeswalker you control gains hexproof" (Liliana the Faultless) now read the same way when the disjunction names a creature. Other keywords on such a target stay unread, and D1030's "target land gains shroud" stays refused.
+
+**D2267 — "modified" as a qualifier.** A modified creature is one that is equipped, enchanted by an Aura its controller controls, or has a counter on it (D1738's `isModified`). It is now a state word in the two mass-scope readers, as "tapped" and "attacking" are: "put a +1/+1 counter on each modified creature you control" (Chishiro, the Shattered Blade), "other modified creatures you control get +X/+X" (Golden-Tail Trainer), "untap all modified creatures you control" (Akki Battle Squad). It is also a target qualifier, `permanentFilter`'s `modified`: "target modified creature you control" (Expanding Ooze, Silver Sable), and Lion Umbra's "Enchant modified creature". Read live, as the effect resolves or the target is chosen. A modified creature's death ("whenever a modified creature you control dies") needs its counters as it last existed and stays unread.
+
+**Read now.** 15 lines, none lost; 11 more cards whole in the full corpus.
+
+**Tests.** 5 engine tests: both shapes read whole; an artifact may be the target of the hexproof-and-indestructible grant and gains indestructible; "each modified creature you control" puts a counter on the Bear with a counter and not on the plain one; "other modified creatures you control get +1/+1" pumps the countered Bear only; "target modified creature you control" takes the countered Bear and refuses the plain one. **Faults** caught: the disjunction refused; "modified" true for everything in either scope reader; the target qualifier dropped.
+
+Coverage: 21,621 of 31,906 cards (+11 over D2265's 21,610), 46,521 of 59,887 lines (+15).
