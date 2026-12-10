@@ -4727,6 +4727,11 @@ export interface CardScript {
   readonly castLimits?: readonly CastLimit[];
   readonly opponentsEnterTapped?: readonly ('artifact' | 'creature' | 'land' | 'nonbasic-land')[];
   /**
+   * Everyone's, its controller's too (D2259): "Nonbasic lands enter tapped" (Zhao, the Moon Slayer),
+   * "Artifacts and lands enter tapped" (Root Maze), "Permanents enter tapped" (Orb of Dreams).
+   */
+  readonly allEnterTapped?: readonly ('artifact' | 'creature' | 'land' | 'nonbasic-land' | 'permanent')[];
+  /**
    * "Lands you control enter untapped" (D1604, Spelunking, Horizon Explorer, Warp Speed), and "Gates
    * you control enter untapped" (Gond Gate): `land`, or a land subtype. Applied last among the
    * replacements on an arrival, as its controller would order them (CR 616.1), so it wins over the
@@ -6204,6 +6209,8 @@ export interface CardScript {
   readonly statics?: readonly {
     readonly scope:
       | 'self' | 'controller-creatures' | 'other-controller-creatures' | 'all-creatures'
+      /** Every creature but this one, whoever controls it (D2258): "Other creatures get -1/-1" (Kaervek). */
+      | 'other-creatures'
       /** "Creatures your opponents control get -1/-0" (D941). */
       | 'opponent-creatures'
       /** "Creatures enchanted player controls get -1/-1" (D1949): a Curse's player's. */

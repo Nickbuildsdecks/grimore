@@ -155,18 +155,21 @@ function untapLimited(state: GameState, seat: SeatIndex, keep: ReadonlySet<strin
  */
 function entersTappedByOpponents(state: GameState, arrival: NonNullable<GameState['instances'][string]>): boolean {
   const ch = characteristicsOf(state, arrival);
-  const isKind = (kind: 'artifact' | 'creature' | 'land' | 'nonbasic-land') => {
+  const isKind = (kind: 'artifact' | 'creature' | 'land' | 'nonbasic-land' | 'permanent') => {
+    if (kind === 'permanent') return true;
     if (kind === 'nonbasic-land') return ch.isLand && !ch.typeLine.supertypes.some((t) => /^basic$/i.test(t));
     if (kind === 'land') return ch.isLand;
     if (kind === 'creature') return ch.isCreature;
     return hasType(ch.typeLine, 'artifact');
   };
-  return state.seats.some((other) => other.index !== arrival.zoneSeat
-    && listAt(state, zoneKey(other.index, 'battlefield')).some((id) => {
-      const inst = state.instances[id];
-      if (inst === undefined || isFaceDownPermanent(inst) || allAbilitiesLost(state, inst)) return false;
-      return (scriptForCard(state.cardDefs[inst.defKey])?.opponentsEnterTapped ?? []).some(isKind);
-    }));
+  // And everyone's (D2259): "Nonbasic lands enter tapped" (Zhao, the Moon Slayer), on any seat's side.
+  return state.seats.some((other) => listAt(state, zoneKey(other.index, 'battlefield')).some((id) => {
+    const inst = state.instances[id];
+    if (inst === undefined || isFaceDownPermanent(inst) || allAbilitiesLost(state, inst)) return false;
+    const script = scriptForCard(state.cardDefs[inst.defKey]);
+    return (script?.allEnterTapped ?? []).some(isKind)
+      || (other.index !== arrival.zoneSeat && (script?.opponentsEnterTapped ?? []).some(isKind));
+  }));
 }
 
 /** Whether its controller's "<lands> you control enter untapped" covers an arrival (D1604). */
@@ -9341,6 +9344,7 @@ function applyStatics(
         || entry.scope === 'nonbasic-lands' ? { kind: entry.scope }
       : entry.scope === 'other-controller-creatures' ? { kind: 'other-controller-creatures' }
       : entry.scope === 'opponent-creatures' ? { kind: 'opponent-creatures' }
+      : entry.scope === 'other-creatures' ? { kind: 'all-creatures', other: true }
       : entry.scope === 'enchanted-player-creatures' ? { kind: 'enchanted-player-creatures' }
       : { kind: 'all-creatures' };
     next = {

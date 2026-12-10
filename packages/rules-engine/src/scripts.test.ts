@@ -8008,7 +8008,8 @@ describe('deck coverage', () => {
       'script retrace',
       'trigger counters-put', 'trigger leaves-graveyard',
       'script noMaxHandSize',
-      'script additionalLands', 'script additionalLandsEach', 'script opponentsEnterTapped', 'script ownEnterUntapped', 'script castLimits', 'script flashFor', 'script landsFromGraveyard', 'script topRevealed', 'script landsFromTop',
+      // `allEnterTapped` (D2259): Zhao, the Moon Slayer, Root Maze, Orb of Dreams; driven by the D2257 to D2259 block.
+      'script additionalLands', 'script additionalLandsEach', 'script opponentsEnterTapped', 'script allEnterTapped', 'script ownEnterUntapped', 'script castLimits', 'script flashFor', 'script landsFromGraveyard', 'script topRevealed', 'script landsFromTop',
       'script freeWithCommander',
       'script untapsDuringOthersUntap',
       'script shufflesIntoLibrary',
@@ -55009,7 +55010,8 @@ describe('team statics over everyone’s creatures and the opponents’, with a 
   it('reads whole', () => {
     expect(deck.unknown).toEqual([]);
     for (const r of ROWS) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
-    for (const t of ['Other creatures get +1/+1.', 'White creatures your opponents control get -1/-1.']) {
+    // "Other creatures get +1/+1" was refused here until D2258 read it (every creature but the source).
+    for (const t of ['White creatures your opponents control get -1/-1.']) {
       const read = compileCard(card('Test Odd', 'Enchantment', t) as never);
       expect(read.ok && read.unread.length === 0, t).toBe(false);
     }
@@ -128688,5 +128690,46 @@ describe('Commander one-liners: a copy with no new targets, the gain that trigge
     const bear = find(u, 0, 'battlefield', 'Test Bear');
     expect([t.instances[spider]!.counters['+1/+1'] ?? 0, life(t, 0) - life(one, 0), u.instances[bear]!.counters['+1/+1'] ?? 0, life(u, 0) - life(two, 0)])
       .toEqual([1, 1, 0, 1]);
+  });
+});
+
+describe('Commander one-liners: a flavor word before any line, "Other creatures get", "Nonbasic lands enter tapped" (D2257 to D2259)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const SERAPH = row('Test Seraph', 'Legendary Creature — Angel', 'Flying.', { colors: ['W'], power: '2', toughness: '2' });
+  const WRAITH = row('Test Wraith, Vigilante', 'Legendary Creature — Human', 'Fear Gas — Test Wraith can\'t be blocked.', { colors: ['B'], power: '2', toughness: '2' });
+  const WARLOCK = row('Test Warlock', 'Legendary Creature — Human Warlock', 'Other creatures get -1/-1.', { colors: ['B'], power: '3', toughness: '3' });
+  const SLAYER = row('Test Slayer', 'Legendary Creature — Human', 'Nonbasic lands enter tapped.', { colors: ['R'], power: '2', toughness: '2' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const VALE = row('Test Vale', 'Land', '{T}: Add {G}.');
+  const ROWS = [SERAPH, WRAITH, WARLOCK, SLAYER, BEAR, VALE];
+  const deck = customDeck({ id: 'd2257', name: 'Commanders', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 42 }], data: ROWS as never[] });
+  const setup = (mine: string[], theirs: string[], hand: string[] = []) => advanceTo(arena({ decks: { 0: 'd2257', 1: 'd2257' }, deckSpecs: { d2257: deck.deck }, hands: { 0: hand }, battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0 }), 'precombat-main');
+
+  it('all four read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [SERAPH, WRAITH, WARLOCK, SLAYER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('D2257: "Flying." with a full stop is flying, and "Fear Gas — … can\'t be blocked" is unblockable', () => {
+    const s = setup(['Test Seraph', 'Test Wraith, Vigilante'], []);
+    const seraph = characteristicsOf(s, s.instances[find(s, 0, 'battlefield', 'Test Seraph')]!);
+    const wraith = characteristicsOf(s, s.instances[find(s, 0, 'battlefield', 'Test Wraith, Vigilante')]!);
+    expect([seraph.keywords.has('flying'), wraith.cantBeBlocked]).toEqual([true, true]);
+  });
+
+  it('D2258: "Other creatures get -1/-1" shrinks both players\' Bears and not the Warlock', () => {
+    const s = setup(['Test Warlock', 'Test Bear'], ['Test Bear']);
+    const size = (seat: number, name: string) => { const c = characteristicsOf(s, s.instances[find(s, seat, 'battlefield', name)]!); return [c.power, c.toughness]; };
+    expect([size(0, 'Test Warlock'), size(0, 'Test Bear'), size(1, 'Test Bear')]).toEqual([[3, 3], [1, 1], [1, 1]]);
+  });
+
+  it('D2259: "Nonbasic lands enter tapped" taps its controller\'s nonbasic land too, and not a Plains', () => {
+    let s = setup(['Test Slayer'], [], ['Test Vale', 'Plains']);
+    s = apply(s, { type: 'auto:playLand', by: 0, card: find(s, 0, 'hand', 'Test Vale') });
+    const vale = find(s, 0, 'battlefield', 'Test Vale');
+    let u = setup(['Test Slayer'], [], ['Plains']);
+    u = apply(u, { type: 'auto:playLand', by: 0, card: find(u, 0, 'hand', 'Plains') });
+    const plains = find(u, 0, 'battlefield', 'Plains');
+    expect([s.instances[vale]!.tapped, u.instances[plains]!.tapped ?? false]).toEqual([true, false]);
   });
 });

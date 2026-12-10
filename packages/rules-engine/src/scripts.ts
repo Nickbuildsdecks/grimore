@@ -53961,6 +53961,16 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
     const kinds = words.map((w) => KINDS[w]);
     if (words.length > 0 && kinds.every((k) => k !== undefined)) return { opponentsEnterTapped: kinds as ('artifact' | 'creature' | 'land' | 'nonbasic-land')[] };
   }
+  // And with no owner (D2259): every player's, see `CardScript.allEnterTapped`.
+  const everyones = /^((?:[a-z]+ )?[a-z]+(?:(?:,| and|, and) [a-z]+)*) enter(?: the battlefield)? tapped\.?$/i.exec(plain(line).trim());
+  if (everyones !== null) {
+    const KINDS: Readonly<Record<string, 'artifact' | 'creature' | 'land' | 'nonbasic-land' | 'permanent'>> = {
+      artifacts: 'artifact', creatures: 'creature', lands: 'land', 'nonbasic lands': 'nonbasic-land', permanents: 'permanent',
+    };
+    const words = everyones[1]!.split(/,\s*(?:and\s+)?|\s+and\s+/i).map((w) => w.trim().toLowerCase());
+    const kinds = words.map((w) => KINDS[w]);
+    if (words.length > 0 && kinds.every((k) => k !== undefined)) return { allEnterTapped: kinds as ('artifact' | 'creature' | 'land' | 'nonbasic-land' | 'permanent')[] };
+  }
   // "Lands you control enter untapped" (D1604): see `CardScript.ownEnterUntapped`.
   const untappedOwn = /^(lands|[A-Z][a-z]+s) you control enter(?: the battlefield)? untapped\.?$/.exec(plain(line).trim());
   if (untappedOwn !== null) {
@@ -54191,7 +54201,12 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
   const otherEveryone = /^Other (?:([A-Z][A-Za-z'-]*) creatures|([A-Z][A-Za-z'-]*)) (get|have) (.+)$/.exec(text);
   const everyone = otherEveryone ?? /^All (?:([A-Z][A-Za-z'-]*) creatures|([A-Z][A-Za-z'-]*)) (get|have) (.+)$/.exec(text)
     ?? /^([A-Z][A-Za-z'-]*) creatures()? (get|have) (.+)$/.exec(text);
-  const allCreatures = /^All creatures (get|have|lose) (.+)$/i.exec(text);
+  /*
+    And with no "All", or "other" (D2258): "Creatures get -1/-1", Kaervek, the Spiteful's "Other creatures
+    get -1/-1", "All other creatures get …". Every creature on the battlefield, whoever controls it,
+    and with "other" all but this one: the `other-creatures` scope.
+  */
+  const allCreatures = /^(?:All (other )?creatures|(Other )?creatures) (get|have|lose) (.+)$/i.exec(text);
   /*
     "Creature tokens you control get +1/+1 and have vigilance" (D655): Intangible Virtue, and the
     token half of a go-wide deck. A token scope rather than a filter on the creature one, because a
@@ -54386,8 +54401,8 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
     scope = 'controller-tokens';
     predicate = `${tokens[1]!.toLowerCase()} ${tokens[2]}`;
   } else if (allCreatures !== null) {
-    scope = 'all-creatures';
-    predicate = `${allCreatures[1]!.toLowerCase()} ${allCreatures[2]}`;
+    scope = allCreatures[1] !== undefined || allCreatures[2] !== undefined ? 'other-creatures' : 'all-creatures';
+    predicate = `${allCreatures[3]!.toLowerCase()} ${allCreatures[4]}`;
   } else if (yours !== null) {
     const other = yours[1] !== undefined;
     let typed: string | undefined;

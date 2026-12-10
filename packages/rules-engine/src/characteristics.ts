@@ -855,11 +855,17 @@ function printedParts(
     if (replaced !== null) { found.push(replaced); continue; }
     const prevented = counterPreventionLine(line, name);
     if (prevented !== null) { found.push(prevented); continue; }
-    const combat = printedCombatLine(line, name);
+    /*
+      And behind a flavor word (D2257, CR 207.2d): "Fear Gas — Wraith can't be blocked" (Wraith, Vicious
+      Vigilante), "Intangibility — Ghost can't be blocked". The label has no rules meaning. Only for
+      these bare statements, which no ability word's condition or keyword's cost ever comes before.
+    */
+    const flavored = /^[A-Z][A-Za-z'’-]*(?: [A-Za-z'’-]+){0,6}!?\s*[—–]\s*(.+)$/.exec(line)?.[1];
+    const combat = printedCombatLine(line, name) ?? (flavored === undefined ? null : printedCombatLine(flavored, name));
     if (combat !== null) { found.push(combat); continue; }
-    const blockers = printedBlockerLine(line, name);
+    const blockers = printedBlockerLine(line, name) ?? (flavored === undefined ? null : printedBlockerLine(flavored, name));
     if (blockers !== null) { found.push(blockers); continue; }
-    const blocks = printedBlocksLine(line, name);
+    const blocks = printedBlocksLine(line, name) ?? (flavored === undefined ? null : printedBlocksLine(flavored, name));
     if (blocks !== null) { found.push(blocks); continue; }
     /*
       A semicolon separates keywords exactly as a comma does, and 33 legal lines use one:
@@ -876,7 +882,11 @@ function printedParts(
       A protection list printed with commas — "Protection from Vampires, from Werewolves, and from
       Zombies" — is one part, not three: joined back into the "and from" form the part reads (D596).
     */
-    const joined = line.replace(/,\s*(?:and\s+)?(?=from\s)/gi, ' and ');
+    /*
+      And a keyword line printed with a full stop (D2257): Zamriel, Seraph of Steel's "Flying." The
+      stop is dropped before the split; the whole-line rule below still refuses any sentence.
+    */
+    const joined = line.replace(/\.$/, '').replace(/,\s*(?:and\s+)?(?=from\s)/gi, ' and ');
     /*
       Ward in a list (D659): "Flying, ward {2}". Ward is a triggered ability the compiler emits
       (`compile.ts`, `wardInList`), not a printed part, so it is left out here and the rest of the
@@ -1980,7 +1990,8 @@ export interface ContinuousEffect {
         /** "**Other** Goblin creatures", which is how almost every lord is worded. */
         readonly other?: boolean;
       }
-    | { readonly kind: 'all-creatures' }
+    // `other` (D2258): every creature but the source, "Other creatures get -1/-1".
+    | { readonly kind: 'all-creatures'; readonly other?: true }
     /**
      * **The two creatures of a soulbond pair**, read off the board rather than written down
      * (CR 702.95a).
@@ -3773,7 +3784,7 @@ function effectApplies(
         && !(effect.scope.other === true && instance.id === effect.source)
         && layerFiveColours(state, instance, creature, typeLine).includes(effect.scope.color) !== (effect.scope.not === true);
     case 'all-creatures':
-      return creature;
+      return creature && !(effect.scope.other === true && instance.id === effect.source);
     /*
       A pair reaches its two members and nobody else, and the source has to still be there.
 

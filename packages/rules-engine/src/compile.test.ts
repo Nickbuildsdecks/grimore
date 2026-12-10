@@ -11255,7 +11255,8 @@ describe('the three one-line combat statics (D495)', () => {
     ['a pump on the same line', "Aesthir Glider gets +2/+2 and can't block."],
     // "As long as you control a Forest, ~ can't block" was a row here until D605's general
     // condition reader read it (a can't-block static while you control a Forest).
-    ['an ability word', "Wraith Form — Aesthir Glider can't be blocked."],
+    // "Wraith Form — Aesthir Glider can't be blocked." was a row here until D2257 read a flavor word
+    // before these statements (CR 207.2d): the label has no rules meaning.
     /*
       And the fourth shape the corpus printed next to these three, refused because
       `Characteristics` has no field for it: 22 cards print "can block only creatures with flying"
