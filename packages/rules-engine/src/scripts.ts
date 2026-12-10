@@ -14264,7 +14264,7 @@ function countTailOf(text: string, name: string): {
     return base === null ? null : { body: less[1]!.trim(), counted: (c) => Math.max(0, base(c) - off), grammar: 'announced' as const };
   }
 
-  const announced = new RegExp(`^(.*?),\\s*where X is ((?:\\w+ plus |twice )?the number of .+|your devotion to .+|your life total|the greatest mana value of a commander you own .+|the amount of life you gained this turn|the (?:greatest|highest) (?:power|toughness|mana value) among .+|the greatest number of creatures you control that have a creature type in common|the total (?:power|toughness) of .+|(?:its|that (?:creature|permanent|card)'s) mana value|(?:its|that creature's) (?:power|toughness)|${SACRIFICED_MEASURE}|(?:${selfRef(name)})'s (?:power|toughness))$`, 'i').exec(flat);
+  const announced = new RegExp(`^(.*?),\\s*where X is ((?:\\w+ plus |twice )?the number of .+|your devotion to .+|your life total|the greatest mana value of a commander you own .+|the amount of life you gained this turn|the amount of life you gained|the (?:greatest|highest) (?:power|toughness|mana value) among .+|the greatest number of creatures you control that have a creature type in common|the total (?:power|toughness) of .+|(?:its|that (?:creature|permanent|card)'s) mana value|(?:its|that creature's) (?:power|toughness)|${SACRIFICED_MEASURE}|(?:${selfRef(name)})'s (?:power|toughness))$`, 'i').exec(flat);
   if (announced !== null) {
     const counted = boardCount(announced[2]!, name);
     return counted === null
@@ -26804,6 +26804,15 @@ function boardCount(phrase: string, name: string): ((c: EffectContext) => number
     return (c) => Math.max(0, c.state.lifeGainedThisTurn?.[String(c.controller)] ?? 0);
   }
   /*
+    "The amount of life you gained" with no "this turn" (D2255): Hurska Sweet-Tooth's and Field-Tested
+    Frying Pan's "Whenever you gain life, … +X/+X …, where X is the amount of life you gained". The
+    gain that triggered the ability, which the life-gained event carries (`eventAmount`, D903); with
+    no such event, nothing.
+  */
+  if (/^the amount of life you gained$/i.test(plain(phrase).trim().replace(/\.$/, ''))) {
+    return (c) => Math.max(0, c.eventAmount ?? 0);
+  }
+  /*
     "~'s power" / "~'s toughness" (D1197): the source's own size. Live while it is on the
     battlefield (Jacked Rabbit's attack); once it has left, as it last was, from the size the event
     recorded as it happened (Termagant Swarm's death, CR 608.2h). Never below 0 as a count.
@@ -30880,10 +30889,19 @@ function triggerFromLineAsPrinted(line: string, name: string): Partial<CardScrip
     cousins, the Expressive Iteration-era copiers). The mana is paid on the answer that copies
     (`payIfChosen`), and only an answer that can be paid is offered as paid.
   */
-  const copyCast = /^(.+?), (you may |you may pay ((?:\{[^}]+\})+)\. If you do, )?copy (?:it|that spell)\. You may choose new targets for the copy\.?( This ability triggers only once each turn\.?)?$/i
-    .exec(withoutAbilityWord(plain(line).trim()));
+  /*
+    And without "You may choose new targets for the copy" (D2254): Double Down's "Whenever you cast an
+    outlaw spell, copy that spell", Archmage of Echoes' "… permanent spell, copy it", Mendicant Core's
+    "you may pay {1}. If you do, copy it". The copy keeps the spell's targets, and a copy of a
+    permanent spell becomes a token as it resolves (D923). A Case's "Solved —" is a condition, not an
+    ability word, so it is never stripped into an unconditional copy.
+  */
+  const copyCast = /^Solved\b/i.test(plain(line).trim()) ? null
+    : /^(.+?), (you may |you may pay ((?:\{[^}]+\})+)\. If you do, )?copy (?:it|that spell)(\. You may choose new targets for the copy)?\.?( This ability triggers only once each turn\.?)?$/i
+      .exec(withoutAbilityWord(plain(line).trim()));
   // And once each turn (D1848, Jin-Gitaxias, Progress Tyrant): D532's restriction on the copier.
-  const copyOnce = copyCast?.[4] !== undefined;
+  const copyOnce = copyCast?.[5] !== undefined;
+  const newTargets = copyCast?.[4] !== undefined;
   if (copyCast !== null) {
     const stand = triggerFromLine(`${copyCast[1]!}, draw a card.`, name);
     const triggers = stand?.triggers ?? [];
@@ -30900,21 +30918,23 @@ function triggerFromLineAsPrinted(line: string, name: string): Partial<CardScrip
       triggers: triggers.map((t) => ({
         ...t,
         ...(copyOnce ? { onceEachTurn: true as const } : {}),
-        description: `${price !== undefined ? `you may pay ${price} to ` : optional ? 'you may ' : ''}copy that spell; you may choose new targets for the copy`,
-        decisions: optional
-          ? [price === undefined
-            ? { who: 'controller', prompt: 'Copy that spell?', options: [COPY, "Don't copy"], best: () => COPY }
-            : {
-              who: 'controller', prompt: `Pay ${price} to copy that spell?`, options: ['Decline', COPY],
-              payIfChosen: { option: COPY, cost: price }, best: () => COPY,
-            },
-            { ...retarget, askOnlyIfChosen: COPY }]
-          : [retarget],
+        description: `${price !== undefined ? `you may pay ${price} to ` : optional ? 'you may ' : ''}copy that spell${newTargets ? '; you may choose new targets for the copy' : ''}`,
+        decisions: [
+          ...(optional
+            ? [price === undefined
+              ? { who: 'controller', prompt: 'Copy that spell?', options: [COPY, "Don't copy"], best: () => COPY }
+              : {
+                who: 'controller', prompt: `Pay ${price} to copy that spell?`, options: ['Decline', COPY],
+                payIfChosen: { option: COPY, cost: price }, best: () => COPY,
+              }] as DecisionSpec[]
+            : []),
+          ...(newTargets ? [optional ? { ...retarget, askOnlyIfChosen: COPY } : retarget] : []),
+        ],
         effect: (c: EffectContext) => {
           if (optional && chosenOption(c, 0) !== COPY) return c.state;
           const id = c.answering;
           if (id === undefined || c.state.stackObjects[id]?.kind !== 'spell') return c.state;
-          return copySpellOnStack(c.state, id, c.controller, c.decisions[optional ? 1 : 0]?.target);
+          return copySpellOnStack(c.state, id, c.controller, newTargets ? c.decisions[optional ? 1 : 0]?.target : undefined);
         },
       })),
     };
@@ -56232,6 +56252,27 @@ function interveningConditionRows(
     "An opponent controls four or more lands" (D685): Tectonic Edge's activation condition, and the
     same count asked of each opponent in turn; one is enough, and a seat out of the game is none.
   */
+  /*
+    "If it's a Spider, put a +1/+1 counter on it" (D2256): Aunt May, Essence Flux, Shields Up!,
+    Angelic Intervention. "It" is the creature the trigger is about (`c.subject`), else the spell's
+    first card target, read live on the battlefield: a card type ("it's a creature") or a creature
+    type, capitalised as printed ("it's a Spirit"). Gone from the battlefield, it is neither.
+  */
+  const itsA = /^it's an? ([A-Za-z][A-Za-z'-]*)$/i.exec(text);
+  if (itsA !== null) {
+    const word = itsA[1]!;
+    const lower = word.toLowerCase();
+    const cardType = ['artifact', 'creature', 'enchantment', 'land', 'planeswalker', 'battle'].includes(lower);
+    if (cardType || (/^[A-Z]/.test(word) && isCreatureType(word))) {
+      return (c) => {
+        const id = c.subject ?? firstCardTarget(c) ?? undefined;
+        const inst = id === undefined ? undefined : c.state.instances[id];
+        if (inst === undefined || inst.zone !== 'battlefield') return false;
+        const line = characteristicsOf(c.state, inst).typeLine;
+        return cardType ? hasType(line, lower) : hasSubtype(line, lower);
+      };
+    }
+  }
   /*
     Selvala, Heart of the Wilds (D2252): "… may draw a card if its power is greater than each other
     creature's power". "Its" is the creature the trigger is about (`c.subject`, else the source), its

@@ -71021,10 +71021,12 @@ describe('"Return target creature card … to the battlefield. If it\'s an Angel
     return [s.instances[card]?.zone, s.instances[card]?.counters['+1/+1'] ?? 0];
   };
 
-  it('reads whole; "to your hand" with the same rider is still not read', () => {
+  it('reads whole; "to your hand" with the same rider reads too (D2256), and its rider never applies', () => {
     expect(compileCard(DEFY as never)).toMatchObject({ ok: true, unread: [] });
+    // D2256's "if it's a <type>" asks about a permanent on the battlefield, so a card returned to a
+    // hand is never "an Angel" for it, and no counter is put on a card in a hand (CR 122.1).
     const hand = compileCard({ ...DEFY, name: 'Test Recall', oracle_text: "Return target creature card from your graveyard to your hand. If it's an Angel, put two +1/+1 counters on it." } as never);
-    expect(hand.ok && hand.unread).toHaveLength(1);
+    expect(hand.ok && hand.unread).toHaveLength(0);
   });
 
   it('an Angel comes back with two counters; a Bear comes back with none', () => {
@@ -128643,5 +128645,48 @@ describe('Keywords and a quoted ability granted together: "have vigilance and "{
     const t = apply(s, { type: 'auto:activate', by: 0, card: mine, abilityIndex: (play as { abilityIndex: number }).abilityIndex, ...((play as { grantedBy?: unknown }).grantedBy === undefined ? {} : { grantedBy: (play as { grantedBy?: unknown }).grantedBy }) } as Action);
     expect(t.instances[mine]!.tapped).toBe(true);
     expect(ids(t, 0, 'library').length).toBe(library);
+  });
+});
+
+describe('Commander one-liners: a copy with no new targets, the gain that triggered, "if it\'s a <type>" (D2254 to D2256)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const ECHO = row('Test Echo', 'Legendary Creature — Human Wizard', 'Whenever you cast an artifact spell, copy it.', { colors: ['U'], power: '1', toughness: '1' });
+  const GOLEM = row('Test Golem', 'Artifact Creature — Golem', '', { power: '2', toughness: '2' });
+  const PAN = row('Test Pan', 'Legendary Creature — Halfling', 'Whenever you gain life, Test Pan gets +X/+X until end of turn, where X is the amount of life you gained.', { colors: ['W'], power: '1', toughness: '1' });
+  const SALVE = row('Test Salve', 'Sorcery', 'You gain 3 life.', { colors: ['W'] });
+  const MAY = row('Test May', 'Legendary Creature — Human', "Whenever another creature you control enters, you gain 1 life. If it's a Spider, put a +1/+1 counter on it.", { colors: ['G'], power: '1', toughness: '2' });
+  const SPIDER = row('Test Spider', 'Creature — Spider', '', { colors: ['G'], power: '1', toughness: '2' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [ECHO, GOLEM, PAN, SALVE, MAY, SPIDER, BEAR];
+  const deck = customDeck({ id: 'd2254', name: 'Commanders', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 39 }], data: ROWS as never[] });
+  const setup = (battlefield: string[], hand: string[]) => advanceTo(arena({ decks: { 0: 'd2254', 1: 'd2254' }, deckSpecs: { d2254: deck.deck }, hands: { 0: hand }, battlefield: { 0: battlefield, 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const cast = (s: GameState, name: string) => drain(passBoth(drain(passBoth(drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name) } as Action)), 20)), 20)), 20);
+
+  it('all three read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [ECHO, PAN, MAY]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('D2254: "copy it" on a permanent spell, no new targets asked: two Golems, one a token', () => {
+    const t = cast(setup(['Test Echo'], ['Test Golem']), 'Test Golem');
+    expect(namesIn(t, 0, 'battlefield').filter((n) => n === 'Test Golem').length).toBe(2);
+  });
+
+  it('D2255: "the amount of life you gained" is the gain that triggered it: 3 life, +3/+3', () => {
+    const s = setup(['Test Pan'], ['Test Salve']);
+    const t = cast(s, 'Test Salve');
+    const pan = find(t, 0, 'battlefield', 'Test Pan');
+    expect([life(t, 0) - life(s, 0), characteristicsOf(t, t.instances[pan]!).power]).toEqual([3, 4]);
+  });
+
+  it('D2256: "If it\'s a Spider": the Spider gets the counter, the Bear does not, and both gain the life', () => {
+    const one = setup(['Test May'], ['Test Spider']);
+    const t = cast(one, 'Test Spider');
+    const two = setup(['Test May'], ['Test Bear']);
+    const u = cast(two, 'Test Bear');
+    const spider = find(t, 0, 'battlefield', 'Test Spider');
+    const bear = find(u, 0, 'battlefield', 'Test Bear');
+    expect([t.instances[spider]!.counters['+1/+1'] ?? 0, life(t, 0) - life(one, 0), u.instances[bear]!.counters['+1/+1'] ?? 0, life(u, 0) - life(two, 0)])
+      .toEqual([1, 1, 0, 1]);
   });
 });
