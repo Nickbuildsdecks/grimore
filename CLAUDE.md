@@ -114,7 +114,7 @@ This runs all 14 automated Python test suites in `execution/`:
 
 ### Play Realm Browser Test
 
-`npm run test:playrealm` (`execution/playrealm_e2e/verify_playrealm_browser.js`) drives the real battlefield in headless Chromium: layout at 1366/1920/2560 widths, every table control, combat vs AI, Commander, replays, and a two-player multiplayer game with remote blocking. With no `BASE_URL` it starts an offline stub server (fixture decks, the real `multiplayer.js`) and placeholder card art. Set `BASE_URL=http://localhost:3000` to test a running server, `REAL_ART=1` for Scryfall images, `SUITES=layout,table` to run a subset, and `SHOTS=1` to save screenshots to `execution/playrealm_e2e/out/`.
+`npm run test:playrealm` (`execution/playrealm_e2e/verify_playrealm_browser.js`) drives the real battlefield in headless Chromium: layout at 1366/1920/2560 widths, every table control, combat vs AI, Commander, replays, tablet touch (double-tap, long-press, drag), and a two-player multiplayer game with remote blocking. With no `BASE_URL` it starts an offline stub server (fixture decks, the real `multiplayer.js`) and placeholder card art. Set `BASE_URL=http://localhost:3000` to test a running server, `REAL_ART=1` for Scryfall images, `SUITES=layout,table` to run a subset, and `SHOTS=1` to save screenshots to `execution/playrealm_e2e/out/`.
 
 ---
 

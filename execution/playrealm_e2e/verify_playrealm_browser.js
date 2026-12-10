@@ -13,7 +13,7 @@
 //       Runs against a running Grimore server instead.
 //   REAL_ART=1      fetch real Scryfall images instead of placeholders.
 //   SUITES=layout,table   run only some suites (layout, table, combat,
-//                         commander, replay, multiplayer).
+//                         commander, replay, touch, multiplayer).
 //   SHOTS=1         save a screenshot after each suite to playrealm_e2e/out/.
 //
 // Exits 0 when every step passes, 1 otherwise.
@@ -305,6 +305,49 @@ async function suiteReplay(browser, base, r) {
   await ctx.close();
 }
 
+// ---------------------------------------------------------------- touch (tablet)
+async function suiteTouch(browser, base, r) {
+  const ctx = await browser.newContext({ viewport: { width: 1194, height: 834 }, hasTouch: true, deviceScaleFactor: 1 });
+  const page = await ctx.newPage();
+  const errs = await setup(page, { mockArt: MOCK_ART });
+  const cdp = await ctx.newCDPSession(page);
+  const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+  const center = async loc => { const b = await loc.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+  const doubleTap = async loc => { const [x, y] = await center(loc); await touch('touchStart', x, y); await touch('touchEnd'); await wait(page, 120); await touch('touchStart', x, y); await touch('touchEnd'); await wait(page, 500); };
+  await r.step(page, 'start', () => startGame(page, base));
+  const uid = await putOnBattlefield(page, 'Creature'); await wait(page, 400);
+  const card = page.locator(`.seat-me .card[data-uid="${uid}"]`);
+  const tapped = () => page.evaluate(u => Arena._state().players.me.zones.battlefield.find(c => c.uid === u).tapped, uid);
+  await r.step(page, 'double-tap taps and untaps', async () => {
+    await doubleTap(card); assert(await tapped(), 'not tapped');
+    await wait(page, 300); await doubleTap(card); assert(!(await tapped()), 'not untapped');
+  });
+  await r.step(page, 'long-press opens card menu that stays open', async () => {
+    await wait(page, 400);
+    const [x, y] = await center(card);
+    await touch('touchStart', x, y); await wait(page, 650); await touch('touchEnd'); await wait(page, 400);
+    assert(await page.evaluate(() => document.getElementById('card-ctx-menu').style.display === 'block'), 'menu not open after lifting finger');
+    await page.keyboard.press('Escape'); await wait(page, 300);
+  });
+  await r.step(page, 'touch drag plays a card from hand', async () => {
+    await page.evaluate(() => { const me = Arena._state().players.me; const i = me.zones.library.findIndex(c => /Land/.test(c.typeLine)); me.zones.hand.push(me.zones.library.splice(i, 1)[0]); Arena.openTool('dice'); Arena.closeTool(); });
+    await wait(page, 400);
+    const before = await zones(page);
+    const hb = await page.locator('#arena-hand .hand-card').last().boundingBox();
+    const bf = await page.locator('.seat-me .bf').boundingBox();
+    const sx = hb.x + hb.width / 2, sy = Math.min(hb.y + 25, 824), tx = bf.x + bf.width * 0.3, ty = bf.y + bf.height / 2;
+    await touch('touchStart', sx, sy);
+    for (let i = 1; i <= 12; i++) { await touch('touchMove', sx + (tx - sx) * i / 12, sy + (ty - sy) * i / 12); await wait(page, 16); }
+    await touch('touchEnd'); await wait(page, 600);
+    const after = await zones(page);
+    assert(after.bf === before.bf + 1 && after.hand === before.hand - 1, `drag failed ${JSON.stringify([before, after])}`);
+    assert(await page.evaluate(() => scrollX === 0 && scrollY === 0), 'page scrolled');
+  });
+  if (SHOTS) await page.screenshot({ path: `${OUT}/touch.png` });
+  await r.step(page, 'no script errors', async () => assert(!errs.length, errs.join(' | ')));
+  await ctx.close();
+}
+
 // ---------------------------------------------------------------- multiplayer
 async function suiteMultiplayer(browser, base, r) {
   const mk = async () => { const x = await newPage(browser, { width: 1440, height: 860 }); await x.page.goto(base + '/sandbox'); await wait(x.page, 600); return x; };
@@ -388,7 +431,7 @@ async function suiteMultiplayer(browser, base, r) {
   console.log(`Play Realm browser test against ${base}${stub ? ' (offline stub)' : ''}, art: ${MOCK_ART ? 'placeholders' : 'Scryfall'}`);
   const browser = await chromium.launch();
   const all = [];
-  const suites = { layout: suiteLayout, table: suiteTable, combat: suiteCombat, commander: suiteCommander, replay: suiteReplay, multiplayer: suiteMultiplayer };
+  const suites = { layout: suiteLayout, table: suiteTable, combat: suiteCombat, commander: suiteCommander, replay: suiteReplay, touch: suiteTouch, multiplayer: suiteMultiplayer };
   for (const [name, fn] of Object.entries(suites)) {
     if (!want(name)) continue;
     const r = runner(name, OUT);
