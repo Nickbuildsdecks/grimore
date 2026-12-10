@@ -76612,3 +76612,25 @@ their Bear or at the other player. **Faults** caught: the "targets you" check re
 The first gate for this decision failed on one timeout with every assertion passing: the whole-game test "plays planeswalkers" ran past the suite's 60-second default under the gate's parallel load. Alone it takes about 50 seconds both with this change and on D2248, so the slowdown is not from this decision. It now has the same 180-second limit as the file's other whole-game tests (D1234). No assertion was changed or skipped.
 
 Coverage: 21,541 of 31,906 cards (+1 over D2248's 21,540), 46,416 of 59,887 lines (+1).
+
+## D2250 — "Add four / five / X mana in any combination of colors": one ability, each mana its own colour
+
+**The gap.** 22 legal cards add mana "in any combination of colors". Two and three were already read as runs: one ability per mix, 15 or 35 of them (D1209, D2131). Four and five would be 70 and 126 abilities, and "X, where X is …" (Selvala, Heart of the Wilds; Axebane Guardian; Prismatic Geoscope) has no fixed number of mixes at all, so those lines stayed unread.
+
+**The decision.** A new kind of mana ability, `AbilityDef.combination`. `produces` is the palette, the count is the ability's usual count (`producesTimes`), and each mana's colour is chosen as it is made, by whoever makes it:
+
+- **The payment solver** (`ManaSource.combination`, `mana.ts`): one tap is sized at its whole count, and each mana in turn goes to the first palette colour the cost is still short of, then to the palette's first colour. One Cascading Cataracts-style source pays {W}{U}{B}{R}.
+- **A tap pressed by hand** (`combinationColours`, `autoActions.ts`): one colour at a time, each the colour the hand's mana costs print most after counting the ones already named, as D1515's Fertile Ground mana is chosen.
+- **The "could make" pips** (`legalActions.ts`) show the whole count in every palette colour, since it could be all of any one.
+
+`manaSources` builds one source from the largest combination row on a permanent, and a Mana Reflection, a Mana Flare or a Fertile Ground adds to the count the way it adds to a run. Readers: `fromCardData` for "four", "five" and "X …, where X is <a count `xManaCount` reads>", on colours or a named palette; `scripts.ts`'s granted-ability reader for four and five. Two and three keep their runs.
+
+**Read now.** Cascading Cataracts and Prismatic Geoscope whole; the mana lines of Baxter Building and Selvala, Heart of the Wilds, each still held by another line. Still unread, each for something else: Axebane Guardian (the count "creatures with defender you control"), Leyline Immersion ("has ward {2} and" before the quoted ability), Crucible of the Spirit Dragon (storage counters), Wizard's Rockets ({X} in the cost), Hazel of the Rootbloom (tap X tokens), and the lines with spend restrictions not yet read.
+
+**Not covered.** A combination source with a mana cost (Selvala's {G}, Cataracts' {5}) is never an auto-tap source, as no costed mana ability is; it is pressed by hand. The solver gives the colourless part of a cost the palette's first colour, which is right for every cost here and would matter only to a later "spend only coloured mana" rule.
+
+**Tests.** 4 engine tests: both shapes read whole as one ability with the full palette; four of any colours pays {W}{U}{B}{R} from one tap; X counted as the mana is made (two creatures pay {W}{U} and not {W}{U}{B}, three pay {W}{U}{B}); pressed by hand, two mana spread {W} and {U} over a {W}{U}{B}{R} hand. **Faults** caught: every mana the palette's first colour; the source sized at one mana; the hand press left at its stand-in colours; X read as a fixed 2.
+
+The first gate for this decision failed on one timeout with every assertion passing: "does not throw creatures away" ran 62 seconds, over the suite's 60, and took 62 seconds alone on D2249's code too, so it is the card pool's growth and not this change. It and the six other whole-game tests that took 20 seconds or more in that gate (twenty shuffles, mulligans, entry triggers, death triggers, {X} spells, modal spells) now have the 180-second limit the file's other whole games have (D1234, D2249). No assertion was changed or skipped.
+
+Coverage: 21,543 of 31,906 cards (+2 over D2249's 21,541), 46,420 of 59,887 lines (+4).
