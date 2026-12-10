@@ -94059,3 +94059,22 @@ at its controller or their creature, and neither aimed at the other player or th
 **Faults** caught: the player half dropped; the controller check dropped; abilities not looked up.
 
 Coverage: 21,540 of 31,906 cards (+1 over D2247's 21,539), 46,415 of 59,887 lines (+2).
+
+## D2249 — "Copy target instant or sorcery spell that targets you"
+
+**Mirror Sheen:** "{1}{U/R}{U/R}: Copy target instant or sorcery spell that targets you. You may
+choose new targets for the copy." D755's copy reader (Twincast, Reverberate) gains "that targets
+you": the spell must have the Sheen's controller among its player targets, read off its stack
+object as D2247 reads a spell's aim.
+
+Also checked while here: seed 916039's runaway board (staples 916001, 988 Kiki-Jiki, Mirror Breaker)
+is a legal combo. Replayed with a 200-permanent bound, the board held one legendary Kiki-Jiki and
+187 nonlegendary token copies beside Helm of the Host, whose copies are not legendary; each token
+copies the next.
+
+**Tests.** 1 engine test: reads whole; copies a spell aimed at its controller, and not one aimed at
+their Bear or at the other player. **Faults** caught: the "targets you" check removed.
+
+The first gate for this decision failed on one timeout with every assertion passing: the whole-game test "plays planeswalkers" ran past the suite's 60-second default under the gate's parallel load. Alone it takes about 50 seconds both with this change and on D2248, so the slowdown is not from this decision. It now has the same 180-second limit as the file's other whole-game tests (D1234). No assertion was changed or skipped.
+
+Coverage: 21,541 of 31,906 cards (+1 over D2248's 21,540), 46,416 of 59,887 lines (+1).
