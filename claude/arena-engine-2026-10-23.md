@@ -76574,3 +76574,22 @@ player or the other player's Bear. **Faults** caught: the creature half dropped 
 check; the player half dropped from the Light's; the permanent half dropped from the Light's.
 
 Coverage: 21,539 of 31,906 cards (+2 over D2246's 21,537), 46,413 of 59,887 lines (+3).
+
+## D2248 — "Target spell or ability that targets you or a creature you control"
+
+**Siren Stormtamer:** "{U}, Sacrifice ~: Counter target spell or ability that targets you or a
+creature you control." A target phrase for a spell or ability on the stack, filtered on what that
+object targets: D2247's reading of a spell's aim, asked of an activated or triggered ability's
+stack object as well. "You", "a creature you control", "a permanent you control" and the two
+"you or …" forms are read; a player target counts when it is the Stormtamer's controller, a card
+target when it is a creature (or any permanent, for the permanent forms) that player controls.
+
+Not of This World reads the same phrase now; its other line, "This spell costs {7} less to cast if
+it targets a spell or ability that targets a creature you control with power 7 or greater", stays
+unread.
+
+**Tests.** 2 engine tests: reads whole; the Tamer can answer a spell and an activated ability aimed
+at its controller or their creature, and neither aimed at the other player or their creature.
+**Faults** caught: the player half dropped; the controller check dropped; abilities not looked up.
+
+Coverage: 21,540 of 31,906 cards (+1 over D2247's 21,539), 46,415 of 59,887 lines (+2).
