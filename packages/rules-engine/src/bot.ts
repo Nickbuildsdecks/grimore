@@ -4530,6 +4530,30 @@ export function freeActivationSpent(state: GameState, action: Action): boolean {
   return inst !== undefined && inst.abilityUsedTurn?.[key] === state.turn && (inst.abilityUseCount?.[key] ?? 0) >= 4;
 }
 
+/**
+ * Whether this activation, paid for in life alone, has been pressed `LIFE_LOOP_LIMIT` times already
+ * this turn (D2240).
+ *
+ * Life normally bounds the repetition, because it runs out. Not always: a staples pod (909021) had
+ * Exquisite Blood on three boards, and every 50 life seat 3 paid into Aetherflux Reservoir came
+ * back to it when its 50 damage landed, while the same payment healed the target first. 20,000
+ * moves in one precombat main, nobody's life moving but a bystander's, which climbed by 100 a
+ * press. Stopping an optional loop is the controller's choice (CR 732.2a); twenty presses is far
+ * past any honest turn's, and a payoff that is really winning has won by then.
+ */
+const LIFE_LOOP_LIMIT = 20;
+export function lifeActivationSpent(state: GameState, action: Action): boolean {
+  if (action.type !== 'auto:activate') return false;
+  const index = action.abilityIndex ?? 0;
+  const ability = abilityBehind(state, action.card, index, action.grantedBy);
+  if (ability === undefined || (ability.cost.life ?? 0) <= 0) return false;
+  if (!costIsNothing({ ...ability.cost, life: 0 })) return false;
+  const inst = state.instances[action.card];
+  const key = abilityUseKey(index, action.grantedBy);
+  return inst !== undefined && inst.abilityUsedTurn?.[key] === state.turn
+    && (inst.abilityUseCount?.[key] ?? 0) >= LIFE_LOOP_LIMIT;
+}
+
 function freeActivationAlreadyPending(state: GameState, action: Action): boolean {
   if (action.type !== 'auto:activate') return false;
   const index = action.abilityIndex ?? 0;
@@ -5943,6 +5967,11 @@ export function botAction(state: GameState, seat: SeatIndex, opts: BotOptions = 
     }
     // And one pressed four times already this turn (D1691): see `freeActivationSpent`.
     if (filtersOn && freeActivationSpent(state, option.action)) {
+      dropped += 1;
+      continue;
+    }
+    // And a life-paid one pressed twenty times this turn (D2240): see `lifeActivationSpent`.
+    if (filtersOn && lifeActivationSpent(state, option.action)) {
       dropped += 1;
       continue;
     }

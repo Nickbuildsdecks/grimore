@@ -92,7 +92,7 @@ import { scriptForCard, unreadLines } from './derive.js';
 import type { Action, GameState, SeatIndex } from './types.js';
 import type { StackObject, Step, Target } from './turnTypes.js';
 import { listAt, relocate } from './cardActions.js';
-import { freeActivationSpent, playOut } from './bot.js';
+import { freeActivationSpent, lifeActivationSpent, playOut } from './bot.js';
 import { legalDefenders, meetBlockRequirements } from './combat.js';
 
 const BASICS = new Set(['Mountain', 'Forest', 'Plains', 'Island', 'Swamp']);
@@ -128094,5 +128094,30 @@ describe('"Whenever ~ deals 6 or more damage to an opponent" (D2239, Deus of Cal
     expect(compileCard(BIG as never)).toMatchObject({ ok: true, unread: [] });
     expect(namesIn(swing('Test Deus'), 1, 'battlefield')).not.toContain('Mountain');
     expect(namesIn(swing('Test Lesser'), 1, 'battlefield')).toContain('Mountain');
+  });
+});
+
+describe('the bot stops a life-paid ability that keeps getting its life back (D2240)', () => {
+  const FONT = { name: 'Test Font', type_line: 'Artifact', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: 'Pay 1 life: Test Font deals 1 damage to any target.' };
+  const BLOOD = { name: 'Test Blood', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: 'Whenever an opponent loses life, you gain that much life.' };
+  const deck = customDeck({ id: 'd2240', name: 'Font', entries: [{ name: FONT.name, count: 2 }, { name: BLOOD.name, count: 2 }, { name: 'Island', count: 56 }], data: [FONT, BLOOD] as never[] });
+
+  it('twenty presses that cost nothing net are allowed; the twenty-first is dropped, and the next turn is fresh', () => {
+    expect(deck.unknown).toEqual([]);
+    let s = advanceTo(arena({ decks: { 0: 'd2240', 1: 'd2240' }, deckSpecs: { d2240: deck.deck }, battlefield: { 0: ['Test Font', 'Test Blood'], 1: ['Test Blood'] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const id = find(s, 0, 'battlefield', 'Test Font');
+    const press = { type: 'auto:activate', by: 0, card: id, abilityIndex: 0, targets: [{ kind: 'player', seat: 1 }] } as Action;
+    const life = s.seats[0]!.life;
+    for (let i = 0; i < 20; i++) {
+      expect(lifeActivationSpent(s, press)).toBe(false);
+      s = drain(passBoth(apply(s, press)), 20);
+    }
+    // The loop, as in the pod: each Blood hands back what the other's press took, so nobody moves.
+    expect(s.seats[0]!.life).toBe(life);
+    expect(s.seats[1]!.life).toBe(life);
+    expect(s.step).toBe('precombat-main');
+    expect(legalActions(s, 0).plays.some((p) => p.kind === 'activate' && p.card === id)).toBe(true);
+    expect(lifeActivationSpent(s, press)).toBe(true);
+    expect(lifeActivationSpent(nextTurn(nextTurn(s)), press)).toBe(false);
   });
 });
