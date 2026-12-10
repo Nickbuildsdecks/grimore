@@ -76648,3 +76648,15 @@ Coverage: 21,543 of 31,906 cards (+2 over D2249's 21,541), 46,420 of 59,887 line
 **Tests.** 5 engine tests: all three shapes read whole; the mana fallback counts a subtype, {C}{C} for two Urza's Mines and nothing for a Plains; a mana ability makes {G} for the Battlement and a Wall and not a Bear; an X drains one for each of two Walls and none for a Bear; an entry trigger makes a Bird for the Chaplain and a Wall. Two older tests used now-read lines as their unread examples and were moved to a count no mana ability reads (a target's hand): compile.test.ts's Birds of Paradise row, and D623's labelled mana line, which was Urza's Workshop's. **Faults** caught: the rewrite removed (all four fail); the mana fallback removed. A second rewrite first written into `boardCount` was caught by nothing when removed, because `boardCount` already reaches `countOfThing`, and was taken out.
 
 Coverage: 21,553 of 31,906 cards (+10 over D2250's 21,543), 46,430 of 59,887 lines (+10).
+
+## D2252 — Selvala, Heart of the Wilds: "may draw a card if its power is greater than each other creature's power"
+
+**The card.** Selvala's first line, "Whenever another creature enters, its controller may draw a card if its power is greater than each other creature's power", was its last unread line once D2250 read its mana ability. It was one of the two Commander staples not read whole; Opposition Agent is now the only one.
+
+**The decision.**
+- **The condition** (`interveningConditionFor`): "its power is greater than each other creature's power". "Its" is the creature the trigger is about (`c.subject`, else the source), read live on the battlefield and as it last was otherwise (`subjectStats`), and it must be greater than every other creature on the battlefield, on every side. A tie is not greater.
+- **The question.** Read whole, the line became "its controller may [draw a card if …]": the yes/no was asked first and the condition only guarded the draw, so a player was asked a question whose yes could do nothing. The subject-controller "may" reader (D2117) now reads a trailing "if" itself: the "may" without it, the draw guarded by the condition, and the question asked only while the condition holds (`askOnlyIf`). That is checked in the trigger's own context, so "its" is still the creature that entered. The trailing "if" is checked as the ability resolves, never as it triggers (CR 603.4 makes only an "if" right after the trigger condition intervening).
+
+**Tests.** 3 engine tests: reads whole; a 5/5 entering past a 3/3 asks its controller, who draws on a yes; a 3/3 entering beside another 3/3 asks nothing and draws nothing. **Faults** caught: a tie counted as greater; the question asked whatever the condition; "its" read as Selvala instead of the creature that entered.
+
+Coverage: 21,554 of 31,906 cards (+1 over D2251's 21,553), 46,431 of 59,887 lines (+1).
