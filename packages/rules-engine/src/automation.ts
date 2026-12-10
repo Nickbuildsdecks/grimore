@@ -2241,6 +2241,11 @@ function triggerMatches(
       // Whose graveyard (D1014): a death is raised for the seat whose graveyard the card went to.
       if (want.kind === 'dies' && want.owner !== undefined
         && (e.subjectOwner === undefined || (want.owner === 'you') !== (e.subjectOwner === sourceSeat))) return false;
+      // An attacking or a blocking creature as it died (D2242). A missing fact refuses.
+      if (want.kind === 'dies' && want.attacking === true
+        && (event as { subjectAttacking?: boolean }).subjectAttacking !== true) return false;
+      if (want.kind === 'dies' && want.blocking === true
+        && (event as { subjectBlocking?: boolean }).subjectBlocking !== true) return false;
       if ((want.kind === 'dies' || want.kind === 'etb' || want.kind === 'attacks') && want.nontoken === true
         && e.subjectIsToken === true) return false;
       // "A modified creature you control attacks" (D1738): the attacker as it is now.
@@ -3758,6 +3763,8 @@ function raise(
               return {
                 subjectTypes: was.types, subjectPower: was.power, subjectToughness: was.toughness,
                 subjectKeywords: was.keywords, subjectSubtypes: was.subtypes,
+                // In combat as it died (D2242).
+                subjectAttacking: was.attacking === true, subjectBlocking: was.blocking === true,
               };
             })() : {}),
           }

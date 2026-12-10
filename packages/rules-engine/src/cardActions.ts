@@ -310,6 +310,8 @@ function relocateOne(
           types: was.typeLine.types.map((t) => t.toLowerCase()), subtypes: was.typeLine.subtypes,
           supertypes: was.typeLine.supertypes, colors: [...was.colors], isCreature: was.isCreature,
           controller: inst.zoneSeat,
+          ...(state.combat?.attacks.some((attack) => attack.attacker === inst.id) ? { attacking: true as const } : {}),
+          ...(state.combat?.attacks.some((attack) => (attack.blockers ?? []).includes(inst.id)) ? { blocking: true as const } : {}),
           grants: grantedTriggersOn(state, inst),
         },
       },

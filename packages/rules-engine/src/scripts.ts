@@ -25164,6 +25164,35 @@ const TRIGGER_SHAPES: readonly ({
     prologue: () => new RegExp(`^Whenever another creature you control ${ENTERS}, (.+)$`, 'i'),
     on: [{ kind: 'etb', who: 'another', of: 'you', what: 'creature' }],
   },
+  /*
+    "Whenever an attacking creature you control dies" (D2242): Brazen Cannonade, Ares; anybody's,
+    Kardur, Doomscourge. Death Tyrant's two halves, an attacker of yours or a blocker of theirs. And
+    Kithkin Mourncaller's "an attacking Kithkin or Elf is put into your graveyard from the
+    battlefield", two tribes and your graveyard.
+  */
+  {
+    prologue: () => /^Whenever an attacking creature(?<yours> you control)? dies, (?<clause>.+)$/i,
+    from: (matched) => [{
+      kind: 'dies' as const, who: 'any' as const, what: 'creature' as const, attacking: true as const,
+      of: matched.groups!.yours === undefined ? 'any' as const : 'you' as const,
+    }],
+  },
+  {
+    prologue: () => /^Whenever an attacking creature you control or a blocking creature an opponent controls dies, (?<clause>.+)$/i,
+    on: [
+      { kind: 'dies', who: 'any', what: 'creature', of: 'you', attacking: true },
+      { kind: 'dies', who: 'any', what: 'creature', of: 'opponent', blocking: true },
+    ],
+  },
+  {
+    prologue: () => /^Whenever an attacking (?<a>[A-Z][a-z]+) or (?<b>[A-Z][a-z]+) is put into your graveyard from the battlefield, (?<clause>.+)$/,
+    from: (matched) => {
+      const tribes = [matched.groups!.a!, matched.groups!.b!];
+      return tribes.every(isCreatureType)
+        ? [{ kind: 'dies' as const, who: 'any' as const, what: 'creature' as const, owner: 'you' as const, attacking: true as const, ofSubtypes: tribes }]
+        : null;
+    },
+  },
   // Blood Artist: it names itself, so `who` is `any` and nothing is said about whose.
   {
     prologue: (self) => new RegExp(`^Whenever ${self} or another creature dies, (.+)$`, 'i'),

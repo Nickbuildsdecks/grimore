@@ -830,6 +830,12 @@ export interface LastKnown {
    * draws a card" means that player, though the card goes to its owner's graveyard.
    */
   readonly controller?: SeatIndex;
+  /**
+   * Whether it was an attacking or a blocking creature as it left (D2242): "Whenever an attacking
+   * creature dies" (Kardur, Brazen Cannonade). Removed from combat with the move, so only here.
+   */
+  readonly attacking?: true;
+  readonly blocking?: true;
   /** The triggered abilities continuous effects were granting it, in `grantedTriggersOn`'s order. */
   readonly grants: readonly GrantedTriggerRef[];
 }

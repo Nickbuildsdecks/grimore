@@ -567,6 +567,15 @@ export type TriggerEvent =
       readonly owner?: 'you' | 'opponent';
       /** Set by the engine (D1014): the dying permanent's owner, whose graveyard it goes to. */
       readonly subjectOwner?: SeatIndex;
+      /**
+       * "Whenever an **attacking** creature you control dies" (D2242: Kardur, Brazen Cannonade, Ares)
+       * and "a **blocking** creature an opponent controls" (Death Tyrant): in combat as it died, from
+       * its last-known snapshot (`LastKnown.attacking`), which the engine copies onto the event.
+       */
+      readonly attacking?: true;
+      readonly blocking?: true;
+      readonly subjectAttacking?: boolean;
+      readonly subjectBlocking?: boolean;
       readonly subjectSeat?: SeatIndex;
       readonly subjectIsCreature?: boolean;
       /** Set by the engine when it raises the event. */

@@ -128169,3 +128169,55 @@ describe('three one-off triggers (D2241): nonbasic land, an artifact\'s controll
     expect(s.instances[whisperer]!.counters['+1/+1'] ?? 0).toBe(0);
   });
 });
+
+describe('"Whenever an attacking creature you control dies" (D2242)', () => {
+  const CANNON = { name: 'Test Cannon', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal',
+    oracle_text: 'Whenever an attacking creature you control dies, Test Cannon deals 2 damage to each opponent.' };
+  const TYRANT = { name: 'Test Tyrant', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['B'], layout: 'normal',
+    oracle_text: 'Whenever an attacking creature you control or a blocking creature an opponent controls dies, create a 2/2 black Zombie creature token.' };
+  const PUP = { name: 'Test Pup', type_line: 'Creature — Dog', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '1', toughness: '1', oracle_text: '' };
+  const BRUTE = { name: 'Test Brute', type_line: 'Creature — Ogre', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '3', toughness: '3', oracle_text: '' };
+  const ROWS = [CANNON, TYRANT, PUP, BRUTE];
+  const deck = customDeck({ id: 'd2242', name: 'Cannon', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 52 }], data: ROWS as never[] });
+  // Seat 0 attacks with `attacker`; seat 1 blocks it with `blocker`; combat is played out.
+  const fight = (mine: string[], theirs: string[], attacker: string, blocker: string): GameState => {
+    let s = advanceTo(arena({ decks: { 0: 'd2242', 1: 'd2242' }, deckSpecs: { d2242: deck.deck }, battlefield: { 0: mine, 1: theirs }, turn: 3, firstSeat: 0 }), 'declare-attackers');
+    const a = find(s, 0, 'battlefield', attacker);
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: a, defender: 1 }] });
+    s = passBoth(s);
+    s = apply(s, { type: 'auto:block', by: 1, blocks: [{ blocker: find(s, 1, 'battlefield', blocker), attacker: a }] });
+    for (let i = 0; i < 8 && s.step !== 'postcombat-main'; i++) s = passBoth(s);
+    return drain(s, 20);
+  };
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(CANNON as never)).toMatchObject({ ok: true, unread: [] });
+    expect(compileCard(TYRANT as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('my attacker dying in combat fires; the blocker I killed does not', () => {
+    const lost = fight(['Test Cannon', 'Test Pup'], ['Test Brute'], 'Test Pup', 'Test Brute');
+    expect(namesIn(lost, 0, 'graveyard')).toContain('Test Pup');
+    expect(lost.seats[1]!.life).toBe(20 - 2);
+    const won = fight(['Test Cannon', 'Test Brute'], ['Test Pup'], 'Test Brute', 'Test Pup');
+    expect(namesIn(won, 1, 'graveyard')).toContain('Test Pup');
+    expect(won.seats[1]!.life).toBe(20);
+    // And my creature dying as a blocker is not an attacker of mine dying.
+    let s = advanceTo(arena({ decks: { 0: 'd2242', 1: 'd2242' }, deckSpecs: { d2242: deck.deck }, battlefield: { 0: ['Test Cannon', 'Test Pup'], 1: ['Test Brute'] }, turn: 3, firstSeat: 1 }), 'declare-attackers');
+    const brute = find(s, 1, 'battlefield', 'Test Brute');
+    s = apply(s, { type: 'auto:attack', by: 1, attackers: [{ attacker: brute, defender: 0 }] });
+    s = passBoth(s);
+    s = apply(s, { type: 'auto:block', by: 0, blocks: [{ blocker: find(s, 0, 'battlefield', 'Test Pup'), attacker: brute }] });
+    for (let i = 0; i < 8 && s.step !== 'postcombat-main'; i++) s = passBoth(s);
+    s = drain(s, 20);
+    expect(namesIn(s, 0, 'graveyard')).toContain('Test Pup');
+    expect(s.seats[1]!.life).toBe(20);
+  });
+
+  it('Death Tyrant\'s halves: their blocker dying makes a Zombie, as does my attacker', () => {
+    const zombies = (s: GameState): number => namesIn(s, 0, 'battlefield').filter((n) => /zombie/i.test(n)).length;
+    expect(zombies(fight(['Test Tyrant', 'Test Brute'], ['Test Pup'], 'Test Brute', 'Test Pup'))).toBe(1);
+    expect(zombies(fight(['Test Tyrant', 'Test Pup'], ['Test Brute'], 'Test Pup', 'Test Brute'))).toBe(1);
+  });
+});
