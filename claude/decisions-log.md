@@ -94176,3 +94176,23 @@ The next batch from the 1,530 Commander-legal legendary creatures that are one l
 **Tests.** 4 engine tests: all four shapes read whole; "Flying." gives flying and the "Fear Gas —" line makes the creature unblockable; under "Other creatures get -1/-1" both players' Bears are 1/1 and the source stays 3/3; under "Nonbasic lands enter tapped" its controller's own nonbasic land enters tapped and a Plains does not. **Faults** caught: "other" ignored (the source shrinks too); everyone's enter-tapped list never asked; the flavor label not stripped; the full stop kept.
 
 Coverage: 21,574 of 31,906 cards (+10 over D2256's 21,564), 46,461 of 59,887 lines (+13).
+
+## D2260 to D2263 — Commander one-liners: "target <type>", "<type>s you control can't be blocked", a static's trailing "if", "add {R} or {G}"
+
+The next batch from the one-line-short commanders (D2254's measure).
+
+**D2260 — a bare creature type as a target.** "Target Goblin creature" has read since D754, but "Target Shark gains trample until end of turn" (Brallin, Skyshark Rider), "another target Cleric gains lifelink" (Attended Healer) and "target Bear you control fights …" (Ayula) print the type alone. `targetSpecFrom` now reads "(another) target <Type> (you control | an opponent controls | you don't control)" as the creature phrase with the type, when the word is a creature type. This supersedes D486 for a single creature-type noun, which D486 read as `permanent` with a subtype filter: a Kindred noncreature permanent of the type (a Kindred Enchantment — Faerie) is a legal target by the rules and is no longer offered. That is a stated narrowing, taken because the lines that print a bare type ask the target to do what only a creature does (gain a keyword, fight, deal damage equal to its power, regenerate), and the creature kind is what those readers require. A disjunction ("creature or Vehicle", "Djinn or Efreet") keeps `permanent`. D469's test, which pinned `permanent` for "target Wall" and "another target Soldier you control", now says `creature` and why.
+
+**D2261 — "<Type>s you control can't be blocked".** The team unblockable static (D874, D1594) read "(other) creatures you control" only. "Boars you control can't be blocked by more than one creature" (Rocksteady, Crash Courser) and "Other Ninjas you control can't be blocked" now take the subtype scope, as the anthems do.
+
+**D2262 — a static ability's trailing "if".** "Geordi La Forge can't be blocked if you control a Spacecraft", "This creature can't be blocked if you've cast two or more spells this turn" (Illvoi Infiltrator), "… if you've committed a crime this turn" (Nimble Brigand). On a static ability "if" and "as long as" say the same thing, a condition checked all the time, so the line is read as its "as long as" twin. It is kept only when that reading is statics and nothing else, so a one-shot effect ending in "if" stays unread.
+
+**D2263 — "add {R} or {G}" from a trigger or a spell.** Dal R'El, Augment Orphan's landfall and Kessig Naturalist's attack. One question with the printed colours, answered as it resolves; the bot names the colour its hand's costs print most if that is one of them, else the first. Mana abilities already read this shape; this is the non-mana-ability path that D663 opened for "one mana of any color".
+
+**Read now.** 43 lines, none lost; 34 more cards whole in the full corpus. Among them Brallin, Shabraz, Ayula, Doctor Doom, King of Latveria, Huatli, Dinosaur Knight, Itzquinth, Manifold Mouse, Markov Retribution, Rocksteady, Geordi La Forge, Dal R'El, Kessig Naturalist, Goblin Wizard, Veteran Cathar, Wintermoor Commander.
+
+**Not covered.** Nectar Faerie's "Target Faerie or Elf" (two types); Iron Man's "for each other artifact you control" (D2259's note); the epithet short name on printed statics (Gollum the Abandoned).
+
+**Tests.** 5 engine tests: all four shapes read whole; "target Shark" gives a Shark trample and refuses a Bear; a Boar and the commander are blocked-by-one and a Bear is not; "has flying if you control an artifact" holds with an artifact and not without; a land drop asks Red or Green and adds the one named. **Faults** caught: the bare type not read (and so not targetable); the Boars' scope widened to every creature; the trailing "if" dropped (the flying always on); the colour answer ignored.
+
+Coverage: 21,605 of 31,906 cards (+31 over D2259's 21,574), 46,501 of 59,887 lines (+40).
