@@ -128362,3 +128362,54 @@ describe('"a face-down creature you control enters" and "a face-down permanent â
     expect(life(s, 0)).toBe(23);
   });
 });
+
+describe('"a spell that targets you or a creature / permanent you control" (D2247)', () => {
+  const REPARATIONS = { name: 'Test Reparations', type_line: 'Enchantment', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal',
+    oracle_text: 'Whenever an opponent casts a spell that targets you or a creature you control, you gain 2 life.' };
+  const LIGHT = { name: 'Test Light', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal',
+    oracle_text: 'Counter target spell that targets you or a permanent you control.' };
+  const SHOCK = { name: 'Test Shock', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: 'Test Shock deals 1 damage to any target.' };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature â€” Bear', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2', oracle_text: '' };
+  const SHATTER = { name: 'Test Shatter', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['W'], layout: 'normal', oracle_text: 'Destroy target enchantment.' };
+  const ROWS = [REPARATIONS, LIGHT, SHOCK, BEAR, SHATTER];
+  const deck = customDeck({ id: 'd2247', name: 'Aims', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Plains', count: 52 }], data: ROWS as never[] });
+  const table = (): GameState => advanceTo(arena({
+    decks: { 0: 'd2247', 1: 'd2247' }, deckSpecs: { d2247: deck.deck },
+    hands: { 0: ['Test Light'], 1: ['Test Shock', 'Test Shatter'] }, battlefield: { 0: ['Test Reparations', 'Test Bear'], 1: ['Test Bear'] }, turn: 3, firstSeat: 1,
+  }), 'precombat-main');
+  const shock = (s: GameState, at: Target) => apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Shock'), targets: [at] } as Action);
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(REPARATIONS as never)).toMatchObject({ ok: true, unread: [] });
+    expect(compileCard(LIGHT as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Reparations gains when the opponent aims at me or my Bear, not at their own Bear', () => {
+    const s = table();
+    const gain = (at: Target) => life(drain(passBoth(shock(s, at)), 30), 0);
+    expect(gain({ kind: 'player', seat: 0 })).toBe(20 - 1 + 2);
+    expect(gain({ kind: 'card', id: find(s, 0, 'battlefield', 'Test Bear') })).toBe(22);
+    expect(gain({ kind: 'card', id: find(s, 1, 'battlefield', 'Test Bear') })).toBe(20);
+  });
+
+  it('the Light may target a spell aimed at me or my permanent, and not one aimed elsewhere', () => {
+    const s = table();
+    const canAnswer = (at: Target, name = 'Test Shock'): boolean => {
+      const cast = apply(apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', name), targets: [at] } as Action), { type: 'auto:pass', by: 1 } as Action);
+      const spell = find(cast, 1, 'stack', name);
+      try {
+        apply(cast, { type: 'auto:cast', by: 0, card: find(cast, 0, 'hand', 'Test Light'), targets: [{ kind: 'card', id: spell }] } as Action);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    expect(canAnswer({ kind: 'player', seat: 0 })).toBe(true);
+    expect(canAnswer({ kind: 'card', id: find(s, 0, 'battlefield', 'Test Bear') })).toBe(true);
+    // A noncreature permanent of mine: only "a permanent you control" lets the Light at it.
+    expect(canAnswer({ kind: 'card', id: find(s, 0, 'battlefield', 'Test Reparations') }, 'Test Shatter')).toBe(true);
+    expect(canAnswer({ kind: 'player', seat: 1 })).toBe(false);
+    expect(canAnswer({ kind: 'card', id: find(s, 1, 'battlefield', 'Test Bear') })).toBe(false);
+  });
+});

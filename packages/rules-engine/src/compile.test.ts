@@ -7736,8 +7736,8 @@ describe('the cast trigger, read off the prologue', () => {
     // Retargeted by D1120: 'Whenever you cast a legendary spell' reads, on the cast event's `legendary`.
     // "A white or blue instant or sorcery spell" was a row here ("a colour and a type in one
     // descriptor"); D1713 reads the two halves together, both of which must hold.
-    ['Whenever an opponent casts a spell that targets you or a creature you control',
-      'a seat and a board filter in one phrase; its "targets ~" sibling reads since D476'],
+    // "… a spell that targets you or a creature you control" reads since D2247 (Reparations): the
+    // seat half and the board half asked together, either enough.
     // "from your graveyard", "during an opponent's turn" and "a kicked spell" read since D616.
     // "From a graveyard" reads since D1947 (Ash Zealot): the zone test is any graveyard, which is
     // what "a graveyard" says; it is "from your graveyard" that it reads a little wide.

@@ -1687,7 +1687,9 @@ export type TriggerEvent =
        * "… an opponent or a creature an opponent controls". "You" is the watcher's controller, so it
        * is answered in `fireTrigger` beside `targetsSelf`, from the board as the trigger fires.
        */
-      readonly targetsWhat?: 'creature' | 'creature-you-control' | 'opponent-or-their-creature';
+      readonly targetsWhat?: 'creature' | 'creature-you-control' | 'opponent-or-their-creature'
+        // D2247: "a spell that targets you", "… you or a creature you control" (Reparations).
+        | 'you' | 'you-or-creature-you-control';
       /**
        * "Whenever you cast a spell with **mana value 4 or greater**" — the floor, inclusive.
        *

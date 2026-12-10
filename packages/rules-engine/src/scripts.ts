@@ -23542,9 +23542,12 @@ function castBound(printed: string, self: string): Partial<CastEvent> | null {
     return { allColours: [both[1]!, both[2]!].map((word) => CAST_COLOURS[word.toLowerCase() as keyof typeof CAST_COLOURS]) as Color[] };
   }
   // D988: "that targets a creature", "… a creature you control", "… an opponent or a creature an opponent controls".
-  const aimed = /^that targets (a creature you control|a creature|an opponent or a creature an opponent controls)$/i.exec(text);
+  const aimed = /^that targets (a creature you control|a creature|an opponent or a creature an opponent controls|you or a creature you control|you)$/i.exec(text);
   if (aimed !== null) {
     const what = aimed[1]!.toLowerCase();
+    // And "you" and "you or a creature you control" (D2247, Reparations).
+    if (what === 'you') return { targetsWhat: 'you' };
+    if (what === 'you or a creature you control') return { targetsWhat: 'you-or-creature-you-control' };
     return { targetsWhat: what === 'a creature' ? 'creature' : what === 'a creature you control' ? 'creature-you-control' : 'opponent-or-their-creature' };
   }
   // "…spell of the chosen color / type" (D643): the watcher's own answer, asked in `fireTrigger`.
@@ -32576,7 +32579,7 @@ function spellTargetPhrase(printed: string): Omit<TargetSpec, 'description'> | n
     targets. Either needs the spell's stack object; a card on the stack has exactly one.
   */
   // "Target creature spell or planeswalker spell" (D1546, Subtlety) is "target creature or planeswalker spell".
-  const full = /^target\s+(?:(.+?)\s+)?spell(?:\s+(you control|an opponent controls|you don't control))?(?:\s+that targets (you|a permanent you control|a creature|a creature you control))?$/i
+  const full = /^target\s+(?:(.+?)\s+)?spell(?:\s+(you control|an opponent controls|you don't control))?(?:\s+that targets (you or a permanent you control|you or a creature you control|you|a permanent you control|a creature|a creature you control))?$/i
     .exec(printed.trim().replace(/^target ([a-z]+) spell or ([a-z]+) spell\b/i, 'target $1 or $2 spell'));
   if (full === null) return null;
   const whose = full[2]?.toLowerCase();
@@ -32592,11 +32595,13 @@ function spellTargetPhrase(printed: string): Omit<TargetSpec, 'description'> | n
     if ((whose === 'an opponent controls' || whose === "you don't control") && object.controller === controller) return false;
     if (aimed === undefined) return true;
     return object.targets.some((t) => {
-      if (aimed === 'you') return t.kind === 'player' && t.seat === controller;
+      // And "you or a permanent / creature you control" (D2247, Hindering Light): either half.
+      if (t.kind === 'player') return (aimed === 'you' || aimed.startsWith('you or ')) && t.seat === controller;
+      if (aimed === 'you') return false;
       if (t.kind !== 'card') return false;
       const inst = state.instances[t.id];
       if (inst === undefined || inst.zone !== 'battlefield') return false;
-      if (aimed === 'a permanent you control') return inst.zoneSeat === controller;
+      if (aimed === 'a permanent you control' || aimed === 'you or a permanent you control') return inst.zoneSeat === controller;
       if (!characteristicsOf(state, inst).isCreature) return false;
       return aimed === 'a creature' || inst.zoneSeat === controller;
     });

@@ -2813,7 +2813,10 @@ function fireTrigger(
     });
     const fits = want === 'creature' ? creatures.length > 0
       : want === 'creature-you-control' ? creatures.some((id) => next.instances[id]!.zoneSeat === mine)
-        : seats.some((seat) => seat !== mine) || creatures.some((id) => next.instances[id]!.zoneSeat !== mine);
+        // D2247: the watcher's controller as a player target, alone or with their creatures.
+        : want === 'you' ? seats.includes(mine)
+          : want === 'you-or-creature-you-control' ? seats.includes(mine) || creatures.some((id) => next.instances[id]!.zoneSeat === mine)
+            : seats.some((seat) => seat !== mine) || creatures.some((id) => next.instances[id]!.zoneSeat !== mine);
     if (!fits) return next;
   }
   /*
