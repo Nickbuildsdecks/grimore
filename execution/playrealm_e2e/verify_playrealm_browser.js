@@ -1,0 +1,404 @@
+#!/usr/bin/env node
+// Play Realm browser regression test.
+//
+// Drives the real sandbox page in headless Chromium and asserts that the
+// battlefield works: layout at several screen sizes, every table control,
+// combat against the AI, Commander, replays and a two-player Socket.IO game.
+//
+// Usage:
+//   node execution/playrealm_e2e/verify_playrealm_browser.js
+//       Starts an offline stub server (fixture decks, real multiplayer.js)
+//       and mocks Scryfall art. Needs no network and no database.
+//   BASE_URL=http://localhost:3000 node execution/playrealm_e2e/verify_playrealm_browser.js
+//       Runs against a running Grimore server instead.
+//   REAL_ART=1      fetch real Scryfall images instead of placeholders.
+//   SUITES=layout,table   run only some suites (layout, table, combat,
+//                         commander, replay, multiplayer).
+//   SHOTS=1         save a screenshot after each suite to playrealm_e2e/out/.
+//
+// Exits 0 when every step passes, 1 otherwise.
+const path = require('path');
+const fs = require('fs');
+const { chromium } = require('playwright');
+const { setup, startGame, pickDeck, menuClick, putOnBattlefield, zones, runner, assert } = require('./lib');
+
+const OUT = path.join(__dirname, 'out');
+fs.mkdirSync(OUT, { recursive: true });
+const MOCK_ART = process.env.REAL_ART !== '1';
+const SHOTS = process.env.SHOTS === '1';
+const ONLY = (process.env.SUITES || '').split(',').map(s => s.trim()).filter(Boolean);
+const want = s => !ONLY.length || ONLY.includes(s);
+const wait = (p, ms) => p.waitForTimeout(ms);
+
+async function newPage(browser, viewport = { width: 1600, height: 900 }) {
+  const ctx = await browser.newContext({ viewport });
+  const page = await ctx.newPage();
+  const errs = await setup(page, { mockArt: MOCK_ART });
+  return { page, errs, ctx };
+}
+
+// ---------------------------------------------------------------- layout
+async function suiteLayout(browser, base, r) {
+  for (const vp of [{ width: 1366, height: 768 }, { width: 1920, height: 1080 }, { width: 2560, height: 1440 }]) {
+    const { page, errs, ctx } = await newPage(browser, vp);
+    const tag = `${vp.width}x${vp.height}`;
+    await r.step(page, `${tag} game starts`, async () => {
+      await startGame(page, base);
+      const z = await zones(page);
+      assert(z.hand === 7, `expected 7 cards in hand, got ${z.hand}`);
+      assert(z.lib > 0, 'library empty');
+    });
+    await r.step(page, `${tag} zones visible and on screen`, async () => {
+      const sel = ['.seat-me .plate', '.seat-opp .plate', '.seat-me .pile-library', '.seat-me .pile-graveyard', '.seat-me .pile-exile',
+        '.seat-opp .pile-library', '.seat-opp .pile-graveyard', '#arena-hand .hand-card', '.midline', '#btn-pass-phase', '#btn-end-turn', '.seat-me .bf', '.seat-opp .bf'];
+      for (const s of sel) {
+        const box = await page.locator(s).first().boundingBox();
+        assert(box, `${s} not rendered`);
+        assert(box.x >= -1 && box.y >= -1 && box.x + box.width <= vp.width + 1 && box.y < vp.height - 40 && box.width > 0 && box.height > 0, `${s} off screen ${JSON.stringify(box)}`);
+      }
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1 || document.documentElement.scrollHeight > innerHeight + 1);
+      assert(!overflow, 'page scrolls (content overflows the viewport)');
+    });
+    await r.step(page, `${tag} battlefield cards readable and contained`, async () => {
+      for (let i = 0; i < 4; i++) await putOnBattlefield(page, 'Land');
+      for (let i = 0; i < 6; i++) await putOnBattlefield(page, 'Creature');
+      await wait(page, 400);
+      const bf = await page.locator('.seat-me .bf').boundingBox();
+      const cards = await page.locator('.seat-me .bf .card').evaluateAll(els => els.map(e => e.getBoundingClientRect().toJSON()));
+      assert(cards.length >= 2, 'cards not rendered on battlefield');
+      const minW = Math.min(...cards.map(c => c.width));
+      assert(minW >= 70, `battlefield cards too small to read (${Math.round(minW)}px wide)`);
+      for (const c of cards) assert(c.bottom <= bf.y + bf.height + 2 && c.top >= bf.y - 2, 'card spills out of the playmat');
+    });
+    await r.step(page, `${tag} hand does not cover turn buttons`, async () => {
+      const btn = await page.locator('#btn-pass-phase').boundingBox();
+      const hit = await page.evaluate(({ x, y }) => { const e = document.elementFromPoint(x, y); return e && !!e.closest('#btn-pass-phase'); }, { x: btn.x + btn.width / 2, y: btn.y + btn.height / 2 });
+      assert(hit, 'Next button is covered by another element');
+    });
+    if (SHOTS) await page.screenshot({ path: `${OUT}/layout-${tag}.png` });
+    await r.step(page, `${tag} no script errors`, async () => assert(!errs.length, errs.join(' | ')));
+    await ctx.close();
+  }
+}
+
+// ---------------------------------------------------------------- table controls
+async function suiteTable(browser, base, r) {
+  const { page, errs, ctx } = await newPage(browser);
+  const ok = async () => { await page.locator('#dialog-foot .arena-btn-primary').click(); await wait(page, 400); };
+  const lib = page.locator('.seat-me .pile-library');
+  await r.step(page, 'start', () => startGame(page, base));
+
+  await r.step(page, 'play land from hand by click', async () => {
+    await page.evaluate(() => { const me = Arena._state().players.me; const i = me.zones.library.findIndex(c => /Land/.test(c.typeLine)); me.zones.hand.push(me.zones.library.splice(i, 1)[0]); Arena.openTool('dice'); Arena.closeTool(); });
+    await wait(page, 300);
+    const before = await zones(page);
+    await page.locator('#arena-hand .hand-card').last().click(); await wait(page, 500);
+    const after = await zones(page);
+    assert(after.bf === before.bf + 1 && after.hand === before.hand - 1, `land not played ${JSON.stringify([before, after])}`);
+  });
+  await r.step(page, 'drag card from hand to battlefield', async () => {
+    const before = await zones(page);
+    const card = page.locator('#arena-hand .hand-card').first();
+    const from = await card.boundingBox(); const to = await page.locator('.seat-me .bf').boundingBox();
+    await page.mouse.move(from.x + from.width / 2, from.y + 20); await page.mouse.down();
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 }); await page.mouse.up(); await wait(page, 600);
+    const after = await zones(page);
+    assert(after.hand === before.hand - 1, `drag did not move card ${JSON.stringify([before, after])}`);
+  });
+  const creatureUid = await putOnBattlefield(page, 'Creature');
+  await wait(page, 300);
+  const creature = page.locator(`.seat-me .card[data-uid="${creatureUid}"]`);
+  await r.step(page, 'double-click taps and untaps', async () => {
+    const tapped = () => page.evaluate(u => Arena._state().players.me.zones.battlefield.find(c => c.uid === u).tapped, creatureUid);
+    await creature.dblclick(); await wait(page, 250); assert(await tapped(), 'not tapped');
+    await creature.dblclick(); await wait(page, 250); assert(!(await tapped()), 'not untapped');
+  });
+  await r.step(page, 'right-click +1/+1 counter', async () => {
+    await creature.click({ button: 'right' }); await wait(page, 200);
+    await page.locator('#card-ctx-menu > .ctx-item.has-sub', { hasText: 'Counters' }).first().hover(); await wait(page, 250);
+    await page.locator('#card-ctx-menu .ctx-submenu .ctx-item', { hasText: '+1/+1' }).first().click(); await wait(page, 300);
+    const n = await page.evaluate(u => (Arena._state().players.me.zones.battlefield.find(c => c.uid === u).counters || {})['+1/+1'] || 0, creatureUid);
+    assert(n === 1, `counter count ${n}`);
+  });
+  await r.step(page, 'inspect card (i)', async () => {
+    await creature.hover(); await page.keyboard.press('i'); await wait(page, 400);
+    assert(await page.locator('#inspect-modal.open, .inspect-overlay.open, [id*="inspect"].open').count(), 'inspect did not open');
+    await page.keyboard.press('Escape'); await wait(page, 300);
+  });
+  await r.step(page, 'scry 2 (one to bottom)', async () => {
+    const top = await page.evaluate(() => Arena._state().players.me.zones.library.slice(0, 2).map(c => c.uid));
+    await lib.click({ button: 'right' }); await menuClick(page, 'Scry X'); await page.fill('#dialog-body input', '2'); await ok();
+    const btns = page.locator('#scry-cards .scry-btn'); assert(await btns.count() > 1, 'scry choices missing');
+    await btns.nth(1).click(); await page.click('#scry-overlay [data-act="finishScry"]'); await wait(page, 400);
+    const after = await page.evaluate(() => { const l = Arena._state().players.me.zones.library; return { top: l[0].uid, bottom: l[l.length - 1].uid }; });
+    assert(top.includes(after.bottom), 'scried card not on the bottom');
+  });
+  await r.step(page, 'surveil 2 (one to graveyard)', async () => {
+    const before = await zones(page);
+    await lib.click({ button: 'right' }); await menuClick(page, 'Surveil X'); await page.fill('#dialog-body input', '2'); await ok();
+    await page.locator('#scry-cards .scry-btn').nth(1).click(); await page.click('#scry-overlay [data-act="finishScry"]'); await wait(page, 400);
+    assert((await zones(page)).gy === before.gy + 1, 'surveil did not bin a card');
+  });
+  await r.step(page, 'mill 2', async () => {
+    const before = await zones(page);
+    await lib.click({ button: 'right' }); await menuClick(page, 'Mill X'); await page.fill('#dialog-body input', '2'); await ok();
+    assert((await zones(page)).gy === before.gy + 2, 'mill count wrong');
+  });
+  await r.step(page, 'exile top card', async () => {
+    const before = await zones(page);
+    await lib.click({ button: 'right' }); await menuClick(page, 'Exile top X'); await page.fill('#dialog-body input', '1'); await ok();
+    assert((await zones(page)).ex === before.ex + 1, 'exile count wrong');
+  });
+  await r.step(page, 'search library and filter', async () => {
+    await lib.click({ button: 'right' }); await menuClick(page, 'Search library'); await wait(page, 400);
+    await page.fill('#zone-modal-search', 'mountain'); await wait(page, 300);
+    const n = await page.locator('#zone-modal .card:visible, #zone-modal-grid .card:visible, .zone-viewer .card:visible').count();
+    assert(n > 0, 'no Mountains shown in search');
+    await page.keyboard.press('Escape'); await wait(page, 300);
+  });
+  await r.step(page, 'graveyard viewer opens', async () => {
+    await page.click('.seat-me .pile-graveyard'); await wait(page, 400);
+    assert(await page.locator('.zone-viewer.open, #zone-modal.open, [class*="viewer"].open').count(), 'viewer did not open');
+    await page.keyboard.press('Escape'); await wait(page, 300);
+  });
+  await r.step(page, 'equip attaches to creature', async () => {
+    const eqUid = await page.evaluate(() => { const me = Arena._state().players.me; const c = me.zones.battlefield.find(c => /Land/.test(c.typeLine)); c.typeLine = 'Artifact — Equipment'; Arena.openTool('dice'); Arena.closeTool(); return c.uid; });
+    await wait(page, 300);
+    await page.locator(`.seat-me .card[data-uid="${eqUid}"]`).click({ button: 'right' }); await menuClick(page, 'Equip'); await wait(page, 300);
+    await creature.click(); await wait(page, 500);
+    const att = await page.evaluate(u => Arena._state().players.me.zones.battlefield.find(c => c.uid === u).attachedTo, eqUid);
+    assert(att === creatureUid, `equipment attached to ${att}`);
+  });
+  await r.step(page, 'create token from drawer', async () => {
+    const before = await zones(page);
+    await page.click('.rail-btn[data-tool="tokens"]'); await wait(page, 400);
+    await page.locator('.token-grid > *').first().click(); await wait(page, 500);
+    assert((await zones(page)).bf > before.bf, 'token not created');
+    await page.click('.rail-btn[data-tool="tokens"]'); await wait(page, 300);
+  });
+  for (const t of ['counters', 'dice', 'library', 'game', 'settings']) {
+    await r.step(page, `drawer ${t} opens`, async () => {
+      await page.click(`.rail-btn[data-tool="${t}"]`); await wait(page, 350);
+      assert(await page.evaluate(() => document.body.classList.contains('tool-open')), 'drawer not open');
+      await page.click(`.rail-btn[data-tool="${t}"]`); await wait(page, 300);
+    });
+  }
+  await r.step(page, 'roll d20', async () => {
+    await page.click('.rail-btn[data-tool="dice"]'); await wait(page, 300);
+    await page.locator('.die-btn', { hasText: 'd20' }).first().click(); await wait(page, 400);
+    await page.click('.rail-btn[data-tool="dice"]');
+  });
+  await r.step(page, 'instant goes to the stack', async () => {
+    await page.evaluate(() => { const me = Arena._state().players.me; const i = me.zones.library.findIndex(c => /Instant/.test(c.typeLine)); me.zones.hand.push(me.zones.library.splice(i, 1)[0]); Arena.openTool('dice'); Arena.closeTool(); });
+    await wait(page, 300);
+    await page.locator('#arena-hand .hand-card').last().click(); await wait(page, 300);
+    const z = await zones(page);
+    assert(z.stack >= 1 || z.gy >= 1, 'instant went nowhere');
+    await wait(page, 2500);
+  });
+  await r.step(page, 'log, help and plate menu', async () => {
+    await page.click('[data-act="toggleLog"]'); await wait(page, 300); await page.keyboard.press('Escape'); await wait(page, 200);
+    await page.click('[data-act="openHelp"]'); await wait(page, 300); await page.keyboard.press('Escape'); await wait(page, 200);
+    await page.locator('.seat-opp .plate').click({ button: 'right' }); await wait(page, 300);
+    assert(await page.locator('#card-ctx-menu .ctx-item').count(), 'plate menu empty'); await page.keyboard.press('Escape');
+  });
+  await r.step(page, 'undo restores state', async () => {
+    const before = await zones(page);
+    await lib.click({ button: 'right' }); await menuClick(page, 'Mill X'); await page.fill('#dialog-body input', '1'); await ok();
+    await page.mouse.click(5, 450); await page.keyboard.press('Control+z'); await wait(page, 400);
+    const after = await zones(page);
+    assert(after.gy === before.gy && after.lib === before.lib, `undo failed ${JSON.stringify([before, after])}`);
+  });
+  await r.step(page, 'opponent at 0 life ends the game', async () => {
+    await page.evaluate(() => Arena.changeLife('p2', -40)); await wait(page, 900);
+    assert(await page.locator('#sandbox-game-over.open').count(), 'no game-over screen');
+    await page.click('[data-act="goKeepPlaying"]'); await wait(page, 300);
+  });
+  if (SHOTS) await page.screenshot({ path: `${OUT}/table.png` });
+  await r.step(page, 'no script errors', async () => assert(!errs.length, errs.join(' | ')));
+  await ctx.close();
+}
+
+// ---------------------------------------------------------------- combat vs AI
+async function suiteCombat(browser, base, r) {
+  const { page, errs, ctx } = await newPage(browser);
+  await r.step(page, 'start', () => startGame(page, base));
+  await r.step(page, 'attack the AI and deal damage', async () => {
+    const uid = await putOnBattlefield(page, 'Creature'); await wait(page, 300);
+    const oppLife = () => page.evaluate(() => Arena._state().players.p2.life);
+    const before = await oppLife();
+    // move to declare attackers
+    for (let i = 0; i < 8; i++) {
+      if ((await zones(page)).phase === 'declareAttackers') break;
+      await page.click('#btn-pass-phase'); await wait(page, 300);
+    }
+    assert((await zones(page)).phase === 'declareAttackers', 'never reached declare attackers');
+    await page.locator(`.seat-me .card[data-uid="${uid}"]`).click(); await wait(page, 300);
+    for (let i = 0; i < 6; i++) {
+      const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary');
+      if (await dlg.count()) { await dlg.click(); await wait(page, 300); }
+      if ((await zones(page)).phase.startsWith('main') || (await zones(page)).phase === 'main2') break;
+      await page.click('#btn-pass-phase'); await wait(page, 700);
+    }
+    const after = await oppLife();
+    const myDead = await page.evaluate(u => !Arena._state().players.me.zones.battlefield.some(c => c.uid === u), uid);
+    assert(after < before || myDead, `no combat outcome (life ${before} -> ${after})`);
+  });
+  await r.step(page, 'AI takes its turn', async () => {
+    await page.click('#btn-end-turn'); await wait(page, 6000);
+    for (let i = 0; i < 10; i++) {
+      const block = page.locator('#btn-pass-phase');
+      const st = await page.evaluate(() => ({ a: Arena._state().activeSeat, inc: !!Arena._state().incoming }));
+      if (st.a === 'me') break;
+      if (st.inc) await block.click();
+      await wait(page, 1000);
+    }
+    const st = await page.evaluate(() => ({ a: Arena._state().activeSeat, t: Arena._state().turn }));
+    assert(st.a === 'me' && st.t >= 3, `turn did not come back (${JSON.stringify(st)})`);
+  });
+  if (SHOTS) await page.screenshot({ path: `${OUT}/combat.png` });
+  await r.step(page, 'no script errors', async () => assert(!errs.length, errs.join(' | ')));
+  await ctx.close();
+}
+
+// ---------------------------------------------------------------- commander
+async function suiteCommander(browser, base, r) {
+  const { page, errs, ctx } = await newPage(browser);
+  await r.step(page, 'start EDH game', async () => {
+    await startGame(page, base, { format: 'edh', deck: /Atraxa|Commander|EDH/i });
+    assert(await page.evaluate(() => Arena._state().players.me.life) === 40, 'life is not 40');
+  });
+  await r.step(page, 'cast commander from command zone', async () => {
+    const card = page.locator('.seat-me .cmd-zone .card').first();
+    assert(await card.count(), 'no commander in command zone');
+    await card.dblclick(); await wait(page, 600);
+    assert(await page.evaluate(() => Arena._state().players.me.zones.battlefield.some(c => c.isCommander)), 'commander not on battlefield');
+  });
+  await r.step(page, 'commander damage table opens', async () => {
+    await page.click('.rail-btn[data-tool="game"]'); await wait(page, 300);
+    await page.locator('.tp-btn', { hasText: /ommander damage/ }).first().click(); await wait(page, 400);
+    assert(await page.locator('#cmd-matrix-modal.open, [id*="cmd-matrix"].open').count(), 'matrix not open');
+    await page.keyboard.press('Escape'); await wait(page, 300);
+  });
+  if (SHOTS) await page.screenshot({ path: `${OUT}/commander.png` });
+  await r.step(page, 'no script errors', async () => assert(!errs.length, errs.join(' | ')));
+  await ctx.close();
+}
+
+// ---------------------------------------------------------------- replay
+async function suiteReplay(browser, base, r) {
+  const { page, errs, ctx } = await newPage(browser);
+  await r.step(page, 'replay loads and steps', async () => {
+    await page.goto(base + '/sandbox'); await wait(page, 500);
+    await page.click('.mode-card[data-format="replay"]'); await wait(page, 600);
+    const row = page.locator('.replay-row').first();
+    assert(await row.count(), 'no replays listed');
+    await row.click(); await wait(page, 1200);
+    assert(await page.evaluate(() => document.body.classList.contains('replay-mode')), 'not in replay mode');
+    const info1 = await page.textContent('#replay-step-info');
+    await page.click('#youtube-replay-bar button:has-text("Next")'); await wait(page, 500);
+    assert((await page.textContent('#replay-step-info')) !== info1, 'step did not advance');
+    assert(!(await page.locator('#sandbox-game-over.open').count()), 'game over shown during replay');
+  });
+  if (SHOTS) await page.screenshot({ path: `${OUT}/replay.png` });
+  await r.step(page, 'no script errors', async () => assert(!errs.length, errs.join(' | ')));
+  await ctx.close();
+}
+
+// ---------------------------------------------------------------- multiplayer
+async function suiteMultiplayer(browser, base, r) {
+  const mk = async () => { const x = await newPage(browser, { width: 1440, height: 860 }); await x.page.goto(base + '/sandbox'); await wait(x.page, 600); return x; };
+  const A = await mk(), B = await mk();
+  const st = x => x.page.evaluate(() => { const s = Arena._state(); const o = {}; for (const [k, v] of Object.entries(s.players)) o[k] = { name: v.name, life: v.life, bf: v.zones.battlefield.length, tapped: v.zones.battlefield.filter(c => c.tapped).length, gy: v.zones.graveyard.length }; return { mode: s.mode, active: s.activeSeat, turn: s.turn, phase: s.phase, players: o, incoming: !!s.incoming }; });
+  const oppOf = s => Object.keys(s.players).find(k => k !== 'me');
+  let who, other;
+  await r.step(A.page, 'create and join pod', async () => {
+    await A.page.click('.mp-header-btn'); await wait(A.page, 400);
+    await A.page.fill('#mp-player-name', 'Alice'); await A.page.fill('#mp-pod-name', 'E2E Pod');
+    await A.page.selectOption('#mp-format', 'modern');
+    await A.page.click('button:has-text("Create Pod")'); await wait(A.page, 600);
+    const code = (await A.page.textContent('#mp-room-code')).trim();
+    assert(code.length >= 4, 'no room code');
+    await B.page.click('.mp-header-btn'); await wait(B.page, 400);
+    await B.page.fill('#mp-player-name', 'Bob'); await B.page.fill('#mp-join-code', code);
+    await B.page.click('button:has-text("Join")'); await wait(B.page, 800);
+    await A.page.click('#mp-start-btn'); await wait(A.page, 1000);
+  });
+  await r.step(A.page, 'both players start with decks', async () => {
+    for (const x of [A, B]) {
+      await pickDeck(x.page, 'player-deck-grid', /Red/i);
+      await x.page.click('.btn-launch-match'); await wait(x.page, 1500);
+      const keep = x.page.locator('#mull-actions button', { hasText: 'Keep' }); if (await keep.count()) await keep.click();
+      await wait(x.page, 800);
+    }
+    await wait(A.page, 1500);
+    const [a, b] = [await st(A), await st(B)];
+    assert(a.mode === 'mp' && b.mode === 'mp', 'not in multiplayer mode');
+    assert(Object.keys(a.players).length === 2 && Object.keys(b.players).length === 2, 'players missing');
+    who = a.active === 'me' ? A : B; other = who === A ? B : A;
+  });
+  if (!who) { await A.ctx.close(); await B.ctx.close(); return; }
+  await r.step(who.page, 'plays and taps sync to the other player', async () => {
+    await who.page.evaluate(() => { const me = Arena._state().players.me; for (const re of [/Land/, /Creature/]) { const i = me.zones.library.findIndex(c => re.test(c.typeLine)); me.zones.hand.push(me.zones.library.splice(i, 1)[0]); } Arena.openTool('dice'); Arena.closeTool(); });
+    await wait(who.page, 300);
+    const hand = who.page.locator('#arena-hand .hand-card');
+    await hand.nth((await hand.count()) - 2).click(); await wait(who.page, 400);
+    await hand.nth((await hand.count()) - 1).click(); await wait(who.page, 500);
+    await who.page.locator('.seat-me .bf .card').first().dblclick(); await wait(who.page, 1500);
+    const o = await st(other); const seen = o.players[oppOf(o)];
+    assert(seen.bf >= 2, `other sees ${seen.bf} permanents`);
+    assert(seen.tapped >= 1, 'tap not synced');
+  });
+  await r.step(who.page, 'life change syncs', async () => {
+    await who.page.evaluate(() => { const s = Arena._state(); Arena.changeLife(Object.keys(s.players).find(k => k !== 'me'), -3); });
+    await wait(who.page, 1500);
+    assert((await st(other)).players.me.life === 17, 'damage not applied on the other client');
+  });
+  await r.step(who.page, 'turn passes and phase syncs', async () => {
+    await who.page.click('#btn-end-turn'); await wait(who.page, 1800);
+    assert((await st(other)).active === 'me', 'other player is not active');
+    await other.page.click('#btn-pass-phase'); await wait(other.page, 1200);
+    const [p1, p2] = [(await st(other)).phase, (await st(who)).phase];
+    assert(p1 === p2, `phase out of sync: ${p1} vs ${p2}`);
+  });
+  await r.step(other.page, 'remote blocking resolves combat on both sides', async () => {
+    await putOnBattlefield(other.page, 'Creature'); await wait(other.page, 800);
+    await other.page.click('#btn-end-turn'); await wait(other.page, 2000);
+    await who.page.click('#btn-pass-phase'); await wait(who.page, 500);
+    if ((await st(who)).phase !== 'declareAttackers') { await who.page.click('#btn-pass-phase'); await wait(who.page, 500); }
+    await who.page.locator('.seat-me .bf-front .card').first().click(); await wait(who.page, 600);
+    const lifeBefore = (await st(other)).players.me.life;
+    await who.page.click('#btn-pass-phase'); await wait(who.page, 1500);
+    assert((await st(other)).incoming, 'defender was not asked to block');
+    await other.page.locator('.seat-me .bf .card').first().click(); await wait(other.page, 200);
+    await other.page.locator('.seat-opp .card.attacking').first().click(); await wait(other.page, 300);
+    await other.page.click('#btn-pass-phase'); await wait(other.page, 2500);
+    assert(!(await who.page.locator('#dialog-modal.open').count()), 'attacker fell back to the manual damage dialog');
+    assert((await st(other)).players.me.life === lifeBefore, 'blocked attacker still dealt damage');
+  });
+  if (SHOTS) { await A.page.screenshot({ path: `${OUT}/mp-a.png` }); await B.page.screenshot({ path: `${OUT}/mp-b.png` }); }
+  await r.step(A.page, 'no script errors', async () => assert(!A.errs.length && !B.errs.length, [...A.errs, ...B.errs].join(' | ')));
+  await A.ctx.close(); await B.ctx.close();
+}
+
+(async () => {
+  let stub = null;
+  let base = process.env.BASE_URL;
+  if (!base) { stub = await require('./stub-server').start(0); base = stub.url; }
+  console.log(`Play Realm browser test against ${base}${stub ? ' (offline stub)' : ''}, art: ${MOCK_ART ? 'placeholders' : 'Scryfall'}`);
+  const browser = await chromium.launch();
+  const all = [];
+  const suites = { layout: suiteLayout, table: suiteTable, combat: suiteCombat, commander: suiteCommander, replay: suiteReplay, multiplayer: suiteMultiplayer };
+  for (const [name, fn] of Object.entries(suites)) {
+    if (!want(name)) continue;
+    const r = runner(name, OUT);
+    try { await fn(browser, base, r); } catch (e) { r.results.push({ ok: false, suite: name, label: 'suite crashed', err: e.message.split('\n')[0] }); }
+    for (const x of r.results) console.log(`${x.ok ? 'PASS' : 'FAIL'}  [${x.suite}] ${x.label}${x.ok ? '' : ' -- ' + x.err}`);
+    all.push(...r.results);
+  }
+  await browser.close();
+  if (stub) await stub.close();
+  const failed = all.filter(x => !x.ok);
+  console.log(`\n${all.length - failed.length}/${all.length} steps passed`);
+  process.exit(failed.length ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(1); });

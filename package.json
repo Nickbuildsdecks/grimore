@@ -18,7 +18,8 @@
     "v2:test": "turbo run test --filter=./packages/* --filter=./apps/*",
     "v2:guards": "node scripts/guards.js",
     "v2:migrate": "pnpm --filter @grimore/db migrate",
-    "test:parity": "node --test test/account-tokens-parity.test.js"
+    "test:parity": "node --test test/account-tokens-parity.test.js",
+    "test:playrealm": "node execution/playrealm_e2e/verify_playrealm_browser.js"
   },
   "dependencies": {
     "@google/generative-ai": "^0.24.1",

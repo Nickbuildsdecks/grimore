@@ -61,3 +61,5 @@ public/changes.js
 dist/
 .turbo/
 dump.rdb
+
+execution/playrealm_e2e/out/
