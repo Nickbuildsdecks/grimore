@@ -76674,3 +76674,21 @@ Coverage: 21,554 of 31,906 cards (+1 over D2251's 21,553), 46,431 of 59,887 line
 **Tests.** 2 engine tests: reads whole; my Bear has vigilance and is offered the granted {T} ability, which taps it; the opponent's Bear has neither. **Faults** caught: the split removed; the keyword half replaced by a second copy of the ability half.
 
 Coverage: 21,555 of 31,906 cards (+1 over D2252's 21,554), 46,435 of 59,887 lines (+4).
+
+## D2254 to D2256 — Commander one-liners: a copy with no new targets, the gain that triggered, "if it's a <type>"
+
+Chosen from a new measure: of the 3,596 legendary creatures legal in Commander, 1,547 (43.0%) read whole and 1,530 are one line short. Those 1,530 lines are the commanders beta testers will build around, so this batch takes three shapes from them.
+
+**D2254 — "copy it" with no "You may choose new targets".** The cast-trigger copy reader (D755) required "You may choose new targets for the copy." after the copy. A permanent spell has no targets, so the lines that copy one leave it out: Archmage of Echoes ("Whenever you cast a Faerie or Wizard permanent spell, copy it"), Mendicant Core, Guidelight ("you may pay {1}. If you do, copy it"). The sentence is now optional. Without it, no new-targets question is asked and the copy keeps the spell's targets; a copy of a permanent spell becomes a token as it resolves (D923). A Case's "Solved —" is refused here, because it is a condition, not an ability word, and stripping it would make the copy unconditional.
+
+**D2255 — "where X is the amount of life you gained".** With no "this turn" it is the gain that triggered the ability, which the life-gained event already carries (`eventAmount`, D903). Added to the count vocabulary and to the "where X is" list: Hurska Sweet-Tooth whole, and Field-Tested Frying Pan's granted trigger.
+
+**D2256 — "If it's a <type>, …".** "If it's a Spider, put a +1/+1 counter on it" (Aunt May), "If it's a Spirit" (Essence Flux), "If it's a creature" (Angelic Intervention, Shields Up!'s second sentence). A condition about "it": the creature the trigger is about, else the spell's first card target, read live on the battlefield, by card type or by a capitalised creature type. Read by the leading-"if" sentence reader through the shared condition vocabulary.
+
+**Read now.** Archmage of Echoes, Mendicant Core, Hurska Sweet-Tooth, Aunt May, Essence Flux and Angelic Intervention whole.
+
+**Not covered.** Emiel the Blessed's "If it's a Unicorn, put two +1/+1 counters on it instead" (a replacement of the first counter, not a second one); Double Down's "outlaw spell" and Lucky Clover's "Adventure … spell" cast subjects; The Archimandrite's "each Advisor, Artificer, and Monk"; Shields Up!'s "hexproof and indestructible" grant.
+
+**Tests.** 4 engine tests: all three shapes read whole; casting an artifact creature under "copy it" gives two of it, one a token; gaining 3 life pumps the gain-sized creature by exactly +3/+3; under the Aunt May line a Spider gets a +1/+1 counter and a Bear does not, and each arrival gains 1 life. **Faults** caught: the new-targets sentence required again; the gain read as 0; any creature type accepted. D1751's test held "Return target creature card from your graveyard to your hand. If it's an Angel, put two +1/+1 counters on it" as unread; D2256 reads it, and correctly does nothing, since a card in a hand is not a permanent and takes no counter (CR 122.1). The test now says so.
+
+Coverage: 21,564 of 31,906 cards (+9 over D2253's 21,555), 46,448 of 59,887 lines (+13).
