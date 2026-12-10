@@ -32444,6 +32444,33 @@ function targetSpecFrom(
   const onTheStack = spellTargetPhrase(trimmed);
   if (onTheStack !== null) return spec(onTheStack);
   /*
+    "Target spell or ability that targets you or a creature you control" (D2248): Siren Stormtamer,
+    Not of This World ("… a permanent you control"). D2247's reading of what a spell aims at, asked
+    of an ability's stack object as well as a spell's.
+  */
+  const aimedObject = /^target spell or ability that targets (you or a creature you control|you or a permanent you control|you|a creature you control|a permanent you control)$/i.exec(trimmed);
+  if (aimedObject !== null) {
+    const aimed = aimedObject[1]!.toLowerCase();
+    return spec({
+      kind: 'spell-or-ability',
+      filter: (state, candidate, controller) => {
+        const object = candidate.kind === 'ability' ? state.stackObjects[candidate.id]
+          : candidate.kind === 'card'
+            ? state.stackObjects[candidate.id] ?? Object.values(state.stackObjects).find((o) => o.kind === 'spell' && o.source === candidate.id)
+            : undefined;
+        if (object === undefined) return false;
+        return object.targets.some((t) => {
+          if (t.kind === 'player') return aimed.startsWith('you') && t.seat === controller;
+          if (t.kind !== 'card') return false;
+          const inst = state.instances[t.id];
+          if (inst === undefined || inst.zone !== 'battlefield' || inst.zoneSeat !== controller) return false;
+          if (aimed === 'you') return false;
+          return aimed.endsWith('permanent you control') || characteristicsOf(state, inst).isCreature;
+        });
+      },
+    });
+  }
+  /*
     A phrase pointing at a **card in a graveyard**, parsed (D527).
 
     The switch above writes two of these out — `target creature card in your graveyard` and `target

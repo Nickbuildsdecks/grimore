@@ -128413,3 +128413,54 @@ describe('"a spell that targets you or a creature / permanent you control" (D224
     expect(canAnswer({ kind: 'card', id: find(s, 1, 'battlefield', 'Test Bear') })).toBe(false);
   });
 });
+
+describe('"target spell or ability that targets you or a creature you control" (D2248, Siren Stormtamer)', () => {
+  const TAMER = { name: 'Test Tamer', type_line: 'Creature — Siren Pirate', mana_cost: '{0}', cmc: 0, colors: ['U'], layout: 'normal', power: '1', toughness: '1',
+    oracle_text: '{0}, Sacrifice Test Tamer: Counter target spell or ability that targets you or a creature you control.' };
+  const SHOCK = { name: 'Test Shock', type_line: 'Instant', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', oracle_text: 'Test Shock deals 1 damage to any target.' };
+  const PINGER = { name: 'Test Pinger', type_line: 'Creature — Goblin', mana_cost: '{0}', cmc: 0, colors: ['R'], layout: 'normal', power: '1', toughness: '1',
+    oracle_text: '{0}: Test Pinger deals 1 damage to any target.' };
+  const BEAR = { name: 'Test Bear', type_line: 'Creature — Bear', mana_cost: '{0}', cmc: 0, colors: ['G'], layout: 'normal', power: '2', toughness: '2', oracle_text: '' };
+  const ROWS = [TAMER, SHOCK, PINGER, BEAR];
+  const deck = customDeck({ id: 'd2248', name: 'Tamer', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Island', count: 52 }], data: ROWS as never[] });
+  const table = (): GameState => advanceTo(arena({
+    decks: { 0: 'd2248', 1: 'd2248' }, deckSpecs: { d2248: deck.deck },
+    hands: { 1: ['Test Shock'] }, battlefield: { 0: ['Test Tamer', 'Test Bear'], 1: ['Test Pinger', 'Test Bear'] }, turn: 3, firstSeat: 1,
+  }), 'precombat-main');
+  // Seat 1 aims a spell or the Pinger's ability at `at`; seat 0 tries to answer it with the Tamer.
+  const answers = (at: Target, withAbility: boolean): boolean => {
+    const s = table();
+    const aimed = withAbility
+      ? apply(s, { type: 'auto:activate', by: 1, card: find(s, 1, 'battlefield', 'Test Pinger'), abilityIndex: 0, targets: [at] } as Action)
+      : apply(s, { type: 'auto:cast', by: 1, card: find(s, 1, 'hand', 'Test Shock'), targets: [at] } as Action);
+    const passed = apply(aimed, { type: 'auto:pass', by: 1 } as Action);
+    const top = passed.stackOrder[passed.stackOrder.length - 1]!;
+    const object = passed.stackObjects[top]!;
+    const target: Target = object.kind === 'spell' ? { kind: 'card', id: object.source } : { kind: 'ability', id: top };
+    try {
+      apply(passed, { type: 'auto:activate', by: 0, card: find(passed, 0, 'battlefield', 'Test Tamer'), abilityIndex: 0, targets: [target] } as Action);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(TAMER as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('answers a spell or an ability aimed at its controller or their creature, and nothing else', () => {
+    const s = table();
+    const me: Target = { kind: 'player', seat: 0 };
+    const myBear: Target = { kind: 'card', id: find(s, 0, 'battlefield', 'Test Bear') };
+    const them: Target = { kind: 'player', seat: 1 };
+    const theirBear: Target = { kind: 'card', id: find(s, 1, 'battlefield', 'Test Bear') };
+    for (const ability of [false, true]) {
+      expect(answers(me, ability), `me, ability ${ability}`).toBe(true);
+      expect(answers(myBear, ability), `my Bear, ability ${ability}`).toBe(true);
+      expect(answers(them, ability), `them, ability ${ability}`).toBe(false);
+      expect(answers(theirBear, ability), `their Bear, ability ${ability}`).toBe(false);
+    }
+  });
+});
