@@ -30155,11 +30155,17 @@ function optionalEffect(
   */
   // Life (D989): "you may pay 2 life. If you do, …" — `payIfChosen.life`.
   const lifePriced = /^you may pay (\w+) life\.\s*If you do, (.+)$/i.exec(clause);
+  // And mana and life together (D2269): "you may pay {1} and 1 life. If you do, draw a card" (Miara).
+  const bothPriced = /^you may pay ((?:\{[^}]+\})+) and (\w+) life\.\s*If you do, (.+)$/i.exec(clause);
   const lifeCost = lifePriced === null ? null : (WORD_NUMBERS[lifePriced[1]!.toLowerCase()] ?? (/^\d+$/.test(lifePriced[1]!) ? Number(lifePriced[1]) : null));
   if (lifePriced !== null && lifeCost === null) return null;
-  const priced = energyPriced === null && lifePriced === null
-    ? /^you may pay ((?:\{[^}]+\})+)\.\s*If you do, (.+)$/i.exec(clause)
-    : null;
+  const bothLife = bothPriced === null ? null : (WORD_NUMBERS[bothPriced[2]!.toLowerCase()] ?? (/^\d+$/.test(bothPriced[2]!) ? Number(bothPriced[2]) : null));
+  if (bothPriced !== null && bothLife === null) return null;
+  // Both read as the mana price with the life added to it: `priced` is [whole, cost, effect].
+  const priced = bothPriced !== null ? [bothPriced[0], bothPriced[1]!, bothPriced[3]!] as const
+    : energyPriced === null && lifePriced === null
+      ? /^you may pay ((?:\{[^}]+\})+)\.\s*If you do, (.+)$/i.exec(clause)
+      : null;
   /*
     **A price that is not mana: `you may X. If you do, Y`** (D472).
 
@@ -30490,8 +30496,9 @@ function optionalEffect(
     is asked properly and the card does exactly what it says either way. Whether one generic
     `best` is worth more than the safe answer is a question for the deck table, not for a guess.
   */
+  if (pricedCost !== null && bothLife !== null && /\{X\}/i.test(pricedCost)) return null;
   const pay = pricedCost !== null
-    ? `Pay ${pricedCost}`
+    ? `Pay ${pricedCost}${bothLife === null ? '' : ` and ${bothLife} life`}`
     : energyCost !== null ? `Pay ${'{E}'.repeat(energyCost)}`
       : lifeCost === null ? null : `Pay ${lifeCost} life`;
   /*
@@ -30591,7 +30598,7 @@ function optionalEffect(
       prompt: `${pay} — ${sentence(inner)}?`,
       options: ['Decline', pay],
       payIfChosen: pricedCost !== null
-        ? { option: pay, cost: pricedCost }
+        ? { option: pay, cost: pricedCost, ...(bothLife === null ? {} : { life: bothLife }) }
         : energyCost !== null ? { option: pay, energy: energyCost } : { option: pay, life: lifeCost! },
     }, ...gatedOn(pay)],
     effect: (c) => (chosenOption(c) === pay ? read.effect(withoutOurs(c)) : c.state),
@@ -35834,7 +35841,7 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
   // And "put … onto the battlefield under your control" (D676): Reanimate, Animate Dead's effect.
   // And "… under its owner's control" (D1507): Kenrith, the Returned King's black ability, from any graveyard.
   const reanimated =
-    /^(?:return|put) target (.*?)card( with (?:mana value (?:\d+(?: or (?:less|greater))?|X(?: or (?:less|greater))?)|power (?:\d+ or (?:less|greater)|X(?: or (?:less|greater))?)))? from (your|a|an opponent's|defending player's) graveyard (?:to|onto) the battlefield(?: under (your|its owner's) control)?( tapped)?$/i
+    /^(?:return|put) target (.*?)card( with (?:mana value (?:\d+(?: or (?:less|greater))?|X(?: or (?:less|greater))?)|power (?:\d+ or (?:less|greater)|X(?: or (?:less|greater))?)))? from (your|a|an opponent's|defending player's) graveyard (?:to|onto) the battlefield(?: under (your|its owner's) control)?( tapped)?( and attacking)?$/i
       .exec(text);
   if (reanimated !== null) {
     const spec = targetSpecFrom(
@@ -35843,14 +35850,22 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
     if (spec !== null) {
       const tapped = reanimated[5] !== undefined;
       const toOwner = /owner/i.test(reanimated[4] ?? '');
+      /*
+        "… to the battlefield tapped and attacking" (D2268): Alesha, Who Smiles at Death; Grim Reaper.
+        Attacking whom the trigger's creature attacks, as Winota's dig puts it (D1518); tapped and not
+        attacking when there is no attack to join. Never declared, so nothing that triggers on
+        attacking triggers for it (CR 508.4).
+      */
+      const attacking = reanimated[6] !== undefined;
+      if (attacking && (!tapped || toOwner)) return null;
       return {
         targets: [spec],
         effect: (c) => {
           const id = firstCardTarget(c);
           const owner = id === null ? undefined : c.state.instances[id]?.owner;
-          return id === null
-            ? c.state
-            : putOntoBattlefield(c.state, id, toOwner && owner !== undefined ? owner : c.controller, tapped ? { tapped: true } : {});
+          if (id === null) return c.state;
+          if (attacking && c.attacked !== undefined && c.state.combat.attacks.length > 0) return enterAttacking(c.state, id, c.controller, c.attacked);
+          return putOntoBattlefield(c.state, id, toOwner && owner !== undefined ? owner : c.controller, tapped ? { tapped: true } : {});
         },
       };
     }

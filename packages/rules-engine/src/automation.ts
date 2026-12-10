@@ -7440,7 +7440,9 @@ function canPayForAnswer(
 ): boolean {
   if (price.energy !== undefined) return energyOf(state, seat) >= price.energy;
   // Life (D989): what `canPayLife` allows, as every other life payment in the engine asks.
-  if (price.life !== undefined) return canPayLife(state, seat, price.life);
+  // And both (D2269): "you may pay {1} and 1 life" (Miara), each part payable.
+  if (price.life !== undefined && !canPayLife(state, seat, price.life)) return false;
+  if (price.life !== undefined && price.cost === undefined) return true;
   const cost = parseManaCost(price.cost ?? '');
   return cost.unsupported === undefined
     && canAfford(poolOf(state, seat), cost, manaSources(state, seat));
@@ -8329,11 +8331,12 @@ function resolveObject(
         : answer));
       continue;
     }
-    next = price.life !== undefined
-      ? loseLife(next, seat, price.life)
-      : price.energy === undefined
-        ? payFrom(next, seat, parseManaCost(price.cost ?? ''), 0).state
-        : spendEnergy(next, seat, price.energy);
+    if (price.energy !== undefined) next = spendEnergy(next, seat, price.energy);
+    else {
+      // Mana, then life (D2269: both when the answer prices both).
+      if (price.cost !== undefined || price.life === undefined) next = payFrom(next, seat, parseManaCost(price.cost ?? ''), 0).state;
+      if (price.life !== undefined) next = loseLife(next, seat, price.life);
+    }
   }
   answers = paidAnswers;
   /*

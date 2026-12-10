@@ -128875,3 +128875,39 @@ describe('Commander one-liners: "target artifact or creature … gains hexproof 
     expect(() => apply(s, { type: 'auto:activate', by: 0, card: blade, abilityIndex: 1, targets: [{ kind: 'card', id: second! }] } as Action)).toThrow();
   });
 });
+
+describe('Commander one-liners: reanimation "tapped and attacking", "you may pay {1} and 1 life" (D2268 to D2269)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const REAPER = row('Test Reaper', 'Legendary Creature — Human Warrior', 'Whenever Test Reaper attacks, return target creature card from your graveyard to the battlefield tapped and attacking.', { colors: ['B'], power: '2', toughness: '2' });
+  const THORN = row('Test Thorn', 'Legendary Creature — Elf Druid', 'Whenever Test Thorn or another Elf you control dies, you may pay {1} and 1 life. If you do, draw a card.', { colors: ['B'], power: '1', toughness: '1' });
+  const ELF = row('Test Elf', 'Creature — Elf', '', { colors: ['G'], power: '1', toughness: '1' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const BOLT = row('Test Bolt', 'Instant', 'Test Bolt deals 3 damage to any target.', { colors: ['R'] });
+  const ROWS = [REAPER, THORN, ELF, BEAR, BOLT];
+  const deck = customDeck({ id: 'd2268', name: 'Commanders', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 45 }], data: ROWS as never[] });
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [REAPER, THORN]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('D2268: the returned Bear joins the attack, tapped, at the player the Reaper attacks', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd2268', 1: 'd2268' }, deckSpecs: { d2268: deck.deck }, hands: { 0: [] }, battlefield: { 0: ['Test Reaper'], 1: [] }, graveyard: { 0: ['Test Bear'] }, turn: 3, firstSeat: 0 }), 'declare-attackers');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: find(s, 0, 'battlefield', 'Test Reaper'), defender: 1 }] });
+    const bear = find(s, 0, 'graveyard', 'Test Bear');
+    if (s.pendingChoice !== null) s = apply(s, { type: 'auto:choose', by: 0, targets: [{ kind: 'card', id: bear }] });
+    s = drain(passBoth(s), 20);
+    expect([s.instances[bear]!.zone, s.instances[bear]!.tapped, s.combat.attacks.find((a) => a.attacker === bear)?.defender]).toEqual(['battlefield', true, 1]);
+  });
+
+  it('D2269: paying {1} and 1 life draws a card, and both are paid', () => {
+    let s = advanceTo(arena({ decks: { 0: 'd2268', 1: 'd2268' }, deckSpecs: { d2268: deck.deck }, hands: { 0: ['Test Bolt'] }, battlefield: { 0: ['Test Thorn', 'Test Elf', 'Swamp', 'Swamp'], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const elf = find(s, 0, 'battlefield', 'Test Elf');
+    const hand = ids(s, 0, 'hand').length;
+    const lifeBefore = life(s, 0);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bolt'), targets: [{ kind: 'card', id: elf }] } as Action)), 20);
+    expect(s.pendingDecision?.options).toEqual(['Decline', 'Pay {1} and 1 life']);
+    s = drain(passBoth(drain(apply(s, { type: 'auto:decide', by: 0, cards: [], option: 'Pay {1} and 1 life' }), 20)), 20);
+    expect([ids(s, 0, 'hand').length - hand, lifeBefore - life(s, 0), ids(s, 0, 'battlefield').filter((id) => s.instances[id]!.tapped).length]).toEqual([0, 1, 1]);
+  });
+});
