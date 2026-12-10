@@ -3775,12 +3775,15 @@ export interface SpendRestriction {
  * when the ability has a count. A count below zero makes nothing (CR 107.1b).
  */
 export function producedBy(
-  state: GameState, ability: Pick<AbilityDef, 'produces' | 'producesTimes' | 'producesPerX' | 'producesPerSacrificed' | 'producesPerSacrificedPlus' | 'producesFromBoard'>, source: string, controller: SeatIndex,
+  state: GameState, ability: Pick<AbilityDef, 'produces' | 'producesTimes' | 'producesPerX' | 'producesPerSacrificed' | 'producesPerSacrificedPlus' | 'producesFromBoard' | 'combination'>, source: string, controller: SeatIndex,
   x = 0,
   sacrificed?: { readonly power: number; readonly manaValue: number },
 ): readonly ManaType[] {
-  // The colours on the board as it is made (D1860), where the ability has them.
-  const once = ability.producesFromBoard?.(state, source, controller) ?? ability.produces ?? [];
+  // The colours on the board as it is made (D1860), where the ability has them. A combination
+  // (D2250) is one mana per count, its colour settled by whoever makes it: `produces` is the palette,
+  // and the first of it stands in for each mana until `combinationColours` names them.
+  const once = ability.combination === true ? (ability.produces ?? []).slice(0, 1)
+    : ability.producesFromBoard?.(state, source, controller) ?? ability.produces ?? [];
   // As much as the permanent the cost sacrificed was worth (D1342): Priest of Yawgmoth.
   if (ability.producesPerSacrificed !== undefined) {
     const n = sacrificed === undefined ? 0
@@ -3827,6 +3830,15 @@ export interface AbilityDef {
    * counter on ~". Absent is once. `producedBy` is the one reader, so every caller sees the same count.
    */
   readonly producesTimes?: (state: GameState, source: string, controller: SeatIndex) => number;
+  /**
+   * "Add four mana in any combination of colors", "Add X mana in any combination of colors, where X
+   * is …" (D2250): Selvala, Axebane Guardian, Cascading Cataracts. `produces` is the **palette** the
+   * colours come from, and the ability makes one mana per count (`producesTimes`, `producesPerX`, or
+   * once), each of its own colour, chosen as it is made. `producedBy` answers the count with the
+   * palette's first colour in each place; whoever makes the mana names the colours: the payment
+   * solver (`ManaSource.combination`) or a tap by hand (`combinationColours`).
+   */
+  readonly combination?: true;
   /**
    * **Which** of `produces` is made, read off the board as the ability resolves (D1860): Bloom
    * Tender's and Faeburrow Elder's "For each color among permanents you control, add one mana of that

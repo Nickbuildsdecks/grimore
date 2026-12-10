@@ -50755,6 +50755,30 @@ function abilityFromLine(line: string, name: string): Partial<CardScript> | null
     Lumberjack, whose cost sacrifices a Forest. One ability per mix of the named colours, as the
     choices above are one ability per colour; two colours make n + 1 of them.
   */
+  /*
+    And "Add four / five mana in any combination of colors" (D2250), Leyline Immersion's granted tap:
+    one combination ability (`AbilityDef.combination`), each mana's colour picked as it is made,
+    where listing every mix would be 126 abilities for five.
+  */
+  const plenty = /^add (four|five) mana in any combination of (colou?rs|(?:\{[WUBRG]\},? )+and\/or \{[WUBRG]\})$/i.exec(manaClause);
+  if (plenty !== null) {
+    const n = countFrom(plenty[1]!) ?? 0;
+    const palette: ManaType[] = /^colou?rs$/i.test(plenty[2]!)
+      ? [...COLOURS]
+      : [...new Set((plenty[2]!.match(/\{[WUBRG]\}/gi) ?? []).map((sym) => sym.slice(1, 2).toUpperCase() as ManaType))];
+    if (n < 4 || palette.length < 2) return null;
+    return {
+      abilities: [{
+        ...timing,
+        cost,
+        description: `${split[1]!.trim()}: Add ${plenty[1]!.toLowerCase()} mana in any combination of ${plenty[2]!}.${spendOnly ? ` Spend this mana only ${spendOnly.words}.` : ''}`,
+        produces: palette,
+        combination: true as const,
+        producesTimes: () => n,
+        ...only,
+      }],
+    };
+  }
   const mixed = /^add (two|three) mana in any combination of ((?:\{[WUBRG]\},? )+and\/or \{[WUBRG]\})$/i.exec(manaClause);
   if (mixed !== null) {
     const n = countFrom(mixed[1]!) ?? 0;

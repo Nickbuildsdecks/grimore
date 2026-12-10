@@ -57080,8 +57080,10 @@ describe('mana in any combination of colors; a mana ability is never a stack abi
   });
 
   it('"{5}, {T}: Add five mana in any combination" is not read as an ability that uses the stack', () => {
+    // Read since D2250, and as a mana ability: a combination that makes its mana as it resolves.
     const read = compileCard(row('Test Cataracts', 'Land', '{5}, {T}: Add five mana in any combination of colors.') as never);
-    expect(read.ok && read.unread.map((u) => u.line)).toEqual(['{5}, {T}: Add five mana in any combination of colors.']);
+    expect(read.ok && read.unread).toEqual([]);
+    expect(read.ok && (read.script?.abilities ?? []).map((a) => [a.combination, (a.produces ?? []).join('')])).toEqual([[true, 'WUBRG']]);
     // A loyalty ability is not a mana ability (CR 605.1a), so it may use the stack.
     const walker = compileCard(row('Test Walker', 'Legendary Planeswalker — Test', '+2: Add two mana in any combination of colors.', { loyalty: '3' }) as never);
     expect(walker.ok && walker.unread).toEqual([]);
@@ -128492,5 +128494,50 @@ describe('"Copy target instant or sorcery spell that targets you" (D2249, Mirror
     expect(copies(() => ({ kind: 'player', seat: 0 }))).toBe(true);
     expect(copies((s) => ({ kind: 'card', id: find(s, 0, 'battlefield', 'Test Bear') }))).toBe(false);
     expect(copies(() => ({ kind: 'player', seat: 1 }))).toBe(false);
+  });
+});
+
+describe('"Add four mana / X mana in any combination of colors" (D2250)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const FONT = row('Test Font', 'Artifact', '{T}: Add four mana in any combination of colors.');
+  const BASIN = row('Test Basin', 'Artifact', '{T}: Add X mana in any combination of colors, where X is the number of creatures you control.');
+  const SPELL = row('Test Prism', 'Sorcery', 'Draw a card.', { mana_cost: '{W}{U}{B}{R}', cmc: 4, colors: ['W', 'U', 'B', 'R'] });
+  const PAIR = row('Test Pair', 'Sorcery', 'Draw a card.', { mana_cost: '{W}{U}', cmc: 2, colors: ['W', 'U'] });
+  const TRIO = row('Test Trio', 'Sorcery', 'Draw a card.', { mana_cost: '{W}{U}{B}', cmc: 3, colors: ['W', 'U', 'B'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [FONT, BASIN, SPELL, PAIR, TRIO, BEAR];
+  const deck = customDeck({ id: 'd2250', name: 'Combo', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Island', count: 42 }], data: ROWS as never[] });
+  const setup = (battlefield: string[], hand: string[]) => advanceTo(arena({ decks: { 0: 'd2250', 1: 'd2250' }, deckSpecs: { d2250: deck.deck }, hands: { 0: hand }, battlefield: { 0: battlefield, 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const castable = (s: GameState, name: string) => legalActions(s, 0).plays.some((p) => p.kind === 'cast' && p.card === find(s, 0, 'hand', name));
+
+  it('reads whole, as one ability each whose palette is every colour', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [FONT, BASIN]) {
+      const got = compileCard(r as never);
+      expect(got, r.name).toMatchObject({ ok: true, unread: [] });
+      if (!got.ok) continue;
+      expect((got.script?.abilities ?? []).map((a) => [a.combination, (a.produces ?? []).join('')])).toEqual([[true, 'WUBRG']]);
+    }
+  });
+
+  it('four of any colours: one tap pays {W}{U}{B}{R}, four different colours', () => {
+    const s = setup(['Test Font'], ['Test Prism']);
+    expect(castable(s, 'Test Prism')).toBe(true);
+    const font = find(s, 0, 'battlefield', 'Test Font');
+    const t = apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Prism') } as Action);
+    expect([t.instances[font]!.tapped, t.instances[find(s, 0, 'hand', 'Test Prism')]!.zone]).toEqual([true, 'stack']);
+  });
+
+  it('X is counted as the mana is made: two creatures pay {W}{U} and not {W}{U}{B}', () => {
+    const s = setup(['Test Basin', 'Test Bear', 'Test Bear'], ['Test Pair', 'Test Trio']);
+    expect([castable(s, 'Test Pair'), castable(s, 'Test Trio')]).toEqual([true, false]);
+    const more = setup(['Test Basin', 'Test Bear', 'Test Bear', 'Test Bear'], ['Test Trio']);
+    expect(castable(more, 'Test Trio')).toBe(true);
+  });
+
+  it('pressed by hand: as many mana as creatures, spread over the colours the hand asks for', () => {
+    const s = setup(['Test Basin', 'Test Bear', 'Test Bear'], ['Test Prism']);
+    const t = apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Basin'), abilityIndex: 0 } as Action);
+    expect([poolOf(t, 0).W ?? 0, poolOf(t, 0).U ?? 0, poolOf(t, 0).B ?? 0, poolOf(t, 0).G ?? 0]).toEqual([1, 1, 0, 0]);
   });
 });

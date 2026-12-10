@@ -374,6 +374,12 @@ interface ManaLine {
   readonly perRun?: readonly ManaPer[];
   readonly produces: readonly ManaType[];
   /**
+   * A combination (D2250): `produces` is the palette, `per` the count, and each mana's colour is
+   * chosen as it is made. `combinationWords` is the printed amount and palette, for the description.
+   */
+  readonly combination?: true;
+  readonly combinationWords?: string;
+  /**
    * "Add {G} **for each creature you control**" (D662): how many times `produces` is made, and the
    * printed phrase for the description. See `AbilityDef.producesTimes`.
    */
@@ -867,6 +873,28 @@ function parseManaLine(line: string, name: string, chosenOk = false): ManaLine |
     long form). Every multiset of that size from the colours named is one run, as the filter lands'
     runs are (D665), so the solver and the player pick among them the same way.
   */
+  /*
+    "Four mana in any combination of colors" (Baxter Building, Cascading Cataracts) and "X mana in any
+    combination of colors, where X is …" (D2250): Selvala, Axebane Guardian, Prismatic Geoscope. Too
+    many runs to list (126 for five), and X has no fixed number of them, so one ability whose mana is
+    each picked as it is made: by the payment solver for a cost, by the hand's needs for a tap.
+  */
+  const many = /^(four|five|X) mana in any combination of (colou?rs|(?:\{[WUBRG]\},? )+and\/or \{[WUBRG]\})(?:,\s*where X is (.+))?$/i.exec(body);
+  if (many !== null) {
+    const isX = many[1]!.toLowerCase() === 'x';
+    if (isX !== (many[3] !== undefined)) return null;
+    const palette: ManaType[] = /^colou?rs$/i.test(many[2]!)
+      ? [...COLOURS]
+      : [...new Set((many[2]!.match(/\{[WUBRG]\}/g) ?? []).map((sym) => sym.slice(1, 2) as ManaType))];
+    const fixed = isX ? 0 : WORDS[many[1]!.toLowerCase()]!;
+    const per: ManaPer | null = isX ? xManaCount(many[3]!.trim(), name) : { count: () => fixed, phrase: many[1]!.toLowerCase() };
+    if (per === null) return null;
+    return {
+      mode: 'sum', produces: palette, combination: true, combinationWords: body, per,
+      cost, printed, damage, ...(freezes ? { freezes: true as const } : {}), ...(gains === undefined ? {} : { gains }), ...(onlyIf === null ? {} : { onlyIf, onlyIfWords: rest.replace(/\.$/, '') }),
+      ...(spendOnly === undefined ? {} : { spendOnly }),
+    };
+  }
   const combination = /^(two|three) mana in any combination of (colou?rs|(?:\{[WUBRG]\},? )+and\/or \{[WUBRG]\})$/i.exec(body);
   if (combination !== null) {
     const n = WORDS[combination[1]!.toLowerCase()]!;
@@ -1338,10 +1366,13 @@ function xManaCountOwn(phrase: string, name: string): ManaPer | null {
 function sumAbility(line: ManaLine): AbilityDef {
   return {
     cost: line.cost,
-    description: line.per !== undefined
+    description: line.combination === true
+      ? `${line.printed}: Add ${line.combinationWords ?? ''}.${hurtsYou(line.damage)}${gainsLife(line.gains)}${spentOn(line.spendOnly)}`
+      : line.per !== undefined
       ? `${line.printed}: Add ${line.per.where === true ? `X {${line.produces[0]}}, where X is` : `{${line.produces[0]}} for each`} ${line.per.phrase}.${hurtsYou(line.damage)}${gainsLife(line.gains)}${spentOn(line.spendOnly)}`
       : `${line.printed}: Add ${line.produces.map((t) => `{${t}}`).join('')}.${hurtsYou(line.damage)}${gainsLife(line.gains)}${spentOn(line.spendOnly)}`,
     produces: [...line.produces],
+    ...(line.combination === true ? { combination: true as const } : {}),
     ...(line.per === undefined ? {} : { producesTimes: line.per.count }),
     ...painEffect(line.damage, undefined, line.gains),
     ...(line.spendOnly === undefined ? {} : { spendOnly: line.spendOnly }),

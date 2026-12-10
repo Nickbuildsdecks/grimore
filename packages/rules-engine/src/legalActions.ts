@@ -668,6 +668,8 @@ interface ManaSourceEntry {
    */
   readonly grantedBy?: GrantedTriggerRef;
   readonly choose?: boolean;
+  /** With `choose`: that many mana, each its own colour (D2250). See `ManaSource.combination`. */
+  readonly combination?: number;
   /** With `choose`: mana every tap adds beside the choice (D1088). See `ManaSource.extra`. */
   readonly extra?: readonly ManaType[];
   /** Life the tap costs, for a land that charges you for the colour. */
@@ -2144,6 +2146,8 @@ export function manaSources(
       grantedBy?: GrantedTriggerRef; restricted?: true; taps: boolean;
       /** The row does more than make mana (D1927): a poison counter, a life lost, a counter on it. */
       rider?: true;
+      /** The palette of a combination row (D2250), whose `produces` is only its count. */
+      combination?: readonly ManaType[];
     }[] = [];
     for (const { ability, index: i, grantedBy } of abilities) {
       if (ability.produces === undefined || ability.produces.length === 0) continue;
@@ -2252,6 +2256,7 @@ export function manaSources(
         ...(grantedBy === undefined ? {} : { grantedBy }),
         ...(ability.spendOnly === undefined ? {} : { restricted: true as const }),
         ...(ability.effect === undefined ? {} : { rider: true as const }),
+        ...(ability.combination === true ? { combination: [...ability.produces] } : {}),
       });
     }
     /*
@@ -2330,6 +2335,26 @@ export function manaSources(
     const times = usable.every((u) => u.taps) ? tapManaMultiplier(state, id) : 1;
     // And a Fertile Ground's (D1515): mana of any colour, a choice of its own on the tap.
     const anyN = usable.every((u) => u.taps) ? tapManaAnyExtras(state, id) : 0;
+    /*
+      A combination (D2250): one source of that many mana, each picked by the solver from the
+      palette. The largest such row is the source when a permanent has another beside it — more mana
+      of any colours is never worse than less — and a doubling, a Flare or a Fertile Ground adds to
+      the count the way it adds to a run.
+    */
+    const combo = usable.filter((u) => u.combination !== undefined).sort((a, b) => b.produces.length - a.produces.length)[0];
+    if (combo !== undefined) {
+      bucket.push({
+        key: id, produces: combo.combination!, choose: true, combination: combo.produces.length * times + echo + anyN,
+        abilityIndex: combo.index,
+        ...(combo.grantedBy === undefined ? {} : { grantedBy: combo.grantedBy }),
+        ...(combo.restricted === true ? { restricted: true as const } : {}),
+        ...(extra.length > 0 ? { extra } : {}),
+        ...(cost > 0 ? { life: cost } : {}),
+        ...(eats ? { sacrifices: true } : {}),
+        ...snowy,
+      });
+      continue;
+    }
     // One source per permanent, because tapping it is what pays — and several tap abilities on
     // one permanent are a *choice* between them, not a sum. That is what a dual land is: two
     // abilities, one tap, one mana. Treating them as a sum would offer spells nobody can cast.
@@ -2466,7 +2491,10 @@ export function potentialMana(state: GameState, seat: SeatIndex): ManaPool {
       const made = new Map<ManaType, number>();
       // A storage land at its most (D1307): every counter it holds.
       const held = ability.cost.removeXCounters === undefined ? 0 : inst.counters[ability.cost.removeXCounters] ?? 0;
-      for (const type of producedBy(state, ability, id, seat, held)) made.set(type as ManaType, (made.get(type as ManaType) ?? 0) + 1);
+      const each = producedBy(state, ability, id, seat, held);
+      // A combination (D2250) could be all of any one palette colour: shown as that much of each.
+      if (ability.combination === true) for (const type of ability.produces ?? []) made.set(type, each.length);
+      else for (const type of each) made.set(type as ManaType, (made.get(type as ManaType) ?? 0) + 1);
       for (const [type, n] of made) {
         if (!ability.cost.tap) { pool = addMana(pool, type, n); continue; }
         tapKinds.add(type);

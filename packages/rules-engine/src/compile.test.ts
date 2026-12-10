@@ -8569,10 +8569,11 @@ describe('a mana ability that is a choice of colours', () => {
     const read = compileCard({
       name: 'Accomplished Alchemist', type_line: 'Creature — Elf Druid', mana_cost: '{3}{G}',
       cmc: 4, colors: ['G'], power: '2', toughness: '5', layout: 'normal',
-      // Its real second line is read since D1140, and Arbor Adherent's "greatest toughness" since
-      // D1731; Selvala's "any combination of colors" by a count is still not.
+      // Its real second line is read since D1140, Arbor Adherent's "greatest toughness" since D1731,
+      // and Selvala's "any combination of colors" by a count since D2250; Axebane Guardian's count of
+      // creatures with defender is still not.
       oracle_text: '{T}: Add one mana of any color.\n{T}: Add X mana in any combination of colors, where X is'
-        + ' the greatest power among creatures you control.',
+        + ' the number of creatures with defender you control.',
     });
     expect(read.ok).toBe(true);
     expect(descriptions(read)).toEqual([
@@ -8597,9 +8598,8 @@ describe('a mana ability that is a choice of colours', () => {
     // 20 legal lines, and there is no chosen colour until an "As ~ enters, choose a colour" reader
     // exists to make one.
     ['Colour Thing', 'Land', '{T}: Add one mana of the chosen color.'],
-    // Two and three mana in any combination read since D1209 (one run per multiset); five does
-    // not, because five of five colours is 126 runs for the solver to weigh.
-    ['Combination Thing', 'Artifact', '{T}: Add five mana in any combination of colors.'],
+    // Two and three mana in any combination read since D1209 (one run per multiset), and four, five
+    // and X since D2250 as one combination ability, so Combination Thing's row is retired.
     /*
       **Adarkar Wastes was here and is read (D497).** The row said "a second sentence, which is
       Adarkar Wastes' painland clause — the choice is right and the damage is not read, so the line

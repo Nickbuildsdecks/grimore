@@ -396,6 +396,12 @@ export interface ManaSource {
    */
   readonly chooseRun?: number;
   /**
+   * With `choose`: this many mana, **each** of its own colour from `produces` (D2250) — "Add four
+   * mana in any combination of colors". `chooseRun` is one colour that many times; this is that many
+   * choices. Each mana goes to a colour the cost is still short of, then to whatever is left.
+   */
+  readonly combination?: number;
+  /**
    * With `choose`: mana every tap adds beside the colour chosen (D1088) — a dual land under a Wild
    * Growth makes one of its colours **and** {G}. A source that is not a choice has it in `produces`.
    */
@@ -566,6 +572,11 @@ export function solveTap(
 /** The mana one tap of a source would set aside, at most `room` of it: a choice source's run. */
 function snowMade(source: ManaSource, wanted: readonly ManaType[]): ManaType[] {
   if (source.choose !== true) return [...source.produces];
+  // A combination (D2250): every mana of a colour the rest of the cost does not ask for, when it can.
+  if (source.combination !== undefined) {
+    const type = source.produces.find((t) => !wanted.includes(t)) ?? source.produces[0]!;
+    return [...Array.from({ length: source.combination + (source.echo ?? 0) }, () => type), ...(source.extra ?? [])];
+  }
   // A choice source makes a colour the rest of the cost does not ask for, when it can.
   const type = source.produces.find((t) => !wanted.includes(t)) ?? source.produces[0]!;
   return [...Array.from({ length: (source.chooseRun ?? 1) + (source.echo ?? 0) }, () => type), ...(source.extra ?? [])];
@@ -626,6 +637,25 @@ function solveSnow(
   return search(0, [], 0);
 }
 
+/**
+ * The colours one tap of a combination source makes (D2250): each mana in turn the first colour of
+ * its palette the cost is still short of, counting the mana already picked, and the palette's first
+ * colour once nothing is short. A Mana Flare's echo repeats the first mana picked, as it repeats a
+ * chosen colour; a Wild Growth's extra rides beside.
+ */
+function combinationPick(pool: ManaPool, cost: ManaCost, source: ManaSource, n: number): ManaType[] {
+  let working = pool;
+  const made: ManaType[] = [];
+  for (let k = 0; k < n; k++) {
+    const short = shortColors(working, cost);
+    const type = source.produces.find((t) => short.includes(t)) ?? source.produces[0]!;
+    made.push(type);
+    working = addMana(working, type, 1);
+  }
+  const echo = made.length > 0 ? Array.from({ length: source.echo ?? 0 }, () => made[0]!) : [];
+  return [...made, ...echo, ...(source.extra ?? [])];
+}
+
 function solvePlain(
   pool: ManaPool, cost: ManaCost, sources: readonly ManaSource[], xAmount: number,
 ): readonly ManaPick[] | null {
@@ -673,7 +703,7 @@ function solvePlain(
       let bestSize = 0;
       for (let i = 0; i < left.length; i++) {
         const size = left[i]!.choose === true
-          ? (left[i]!.chooseRun ?? 1) + (left[i]!.echo ?? 0) + (left[i]!.extra?.length ?? 0) : left[i]!.produces.length;
+          ? (left[i]!.combination ?? left[i]!.chooseRun ?? 1) + (left[i]!.echo ?? 0) + (left[i]!.extra?.length ?? 0) : left[i]!.produces.length;
         const fits = size <= short;
         const better = best < 0
           || (fits && (bestSize > short || size > bestSize))
@@ -690,7 +720,9 @@ function solvePlain(
     // A choice source adds the one colour it was tapped for; anything else adds all of its mana.
     // A colour wanted from the extra mana (D1088) leaves the choice free: its first colour.
     const picked = wanted !== null && source.produces.includes(wanted) ? wanted : source.produces[0]!;
-    const types = source.choose === true
+    const types = source.choose === true && source.combination !== undefined
+      ? combinationPick(working, cost, source, source.combination)
+      : source.choose === true
       ? [...Array.from({ length: (source.chooseRun ?? 1) + (source.echo ?? 0) }, () => picked), ...(source.extra ?? [])]
       : source.produces;
     for (const type of types) working = addMana(working, type, 1);

@@ -3111,7 +3111,10 @@ function activate(
     // A mana ability resolves immediately and never uses the stack (CR 605.3a) — which is what
     // makes tapping a land in response to something work at all.
     // A counted ability's mana is read now, before anything moves (D662): Gaea's Cradle.
-    const made = producedBy(state, ability, inst.id, action.by, xPaid ?? 0, sacrificedStats ?? undefined);
+    const counted = producedBy(state, ability, inst.id, action.by, xPaid ?? 0, sacrificedStats ?? undefined);
+    // A combination's colours (D2250), named now: spread over what the hand's costs print.
+    const made = ability.combination === true
+      ? combinationColours(state, action.by, ability.produces ?? [], counted.length) : counted;
     const only = ability.spendOnly;
     // Doubled or tripled by a Mana Reflection or a Nyxbloom Ancient (D1426), on a {T} ability.
     const times = ability.cost.tap ? tapManaMultiplier(state, inst.id) : 1;
@@ -4892,6 +4895,27 @@ export function reduceAutoAction(state: GameState, action: AutoAction, _ctx: Act
 export { bottomOwed, sacrificeOptions, stillDeciding, canPay, hasAnyLegalTargets, MAIN_STEPS, pendingDeclaration, stackTop, stateBasedActions, legalAttackers, legalBlockers, poolOf, handOf, spellTargets };
 
 /** The colour a hand-pressed tap's any-colour extra takes (D1515): see the tap in `activate`. */
+/**
+ * The colours a combination mana ability makes when it is pressed by hand (D2250): one at a time,
+ * each the palette colour the hand's mana costs print most after counting the ones already named,
+ * so four mana for a hand of {W}{W} and {G} spells is two of each before it repeats. The payment
+ * solver picks for itself (`ManaSource.combination`); this is only a tap with nothing yet to pay.
+ */
+function combinationColours(state: GameState, seat: SeatIndex, palette: readonly ManaType[], n: number): ManaType[] {
+  if (palette.length === 0) return [];
+  const pips: Record<string, number> = {};
+  for (const id of listAt(state, zoneKey(seat, 'hand'))) {
+    const cost = state.cardDefs[state.instances[id]?.defKey ?? '']?.manaCost ?? '';
+    for (const m of cost.matchAll(/\{([WUBRG])\}/g)) pips[m[1]!] = (pips[m[1]!] ?? 0) + 1;
+  }
+  const made: ManaType[] = [];
+  for (let k = 0; k < n; k++) {
+    const taken = (t: ManaType): number => made.filter((m) => m === t).length;
+    made.push(palette.reduce((a, b) => ((pips[b] ?? 0) - taken(b) > (pips[a] ?? 0) - taken(a) ? b : a)));
+  }
+  return made;
+}
+
 function anyColourFor(state: GameState, seat: SeatIndex, made: readonly ManaType[]): ManaType {
   const coloured = made.find((type) => type !== 'C');
   if (coloured !== undefined) return coloured;

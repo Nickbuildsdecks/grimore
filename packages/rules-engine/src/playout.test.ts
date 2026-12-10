@@ -162,7 +162,12 @@ describe('a whole automated game', () => {
       await breathe();
     }
     expect(unfinished).toEqual([]);
-  });
+    /*
+      Its own limit (D2250), as the file's other whole games have: these play several whole games and
+      have grown with the card pool to between 20 and 62 seconds in a gate, and the suite's 60 failed a
+      gate with every assertion passing. The games are the point.
+    */
+  }, 180_000);
 
   it('reaches a winner in every pairing of the built-in decks', async () => {
     // The control deck is the one that could break a player that only ever does the obvious thing:
@@ -269,7 +274,12 @@ describe('a whole automated game', () => {
     const rate = mulligans / hands;
     expect(rate).toBeGreaterThan(0.03);
     expect(rate).toBeLessThan(0.35);
-  });
+    /*
+      Its own limit (D2250), as the file's other whole games have: these play several whole games and
+      have grown with the card pool to between 20 and 62 seconds in a gate, and the suite's 60 failed a
+      gate with every assertion passing. The games are the point.
+    */
+  }, 180_000);
 
   it('brings creatures back out of a graveyard, rather than leaving the deck half-played', () => {
     // A deck whose point is recursion would pass every other test here while never once casting
@@ -329,7 +339,12 @@ describe('a whole automated game', () => {
     // Both routes come up in a Rot Harvest game: Izoni and Lotleth make tokens, Zombify
     // reanimates. If either stopped happening the claim above would be about nothing.
     expect(tokens + reanimated).toBeGreaterThan(0);
-  });
+    /*
+      Its own limit (D2250), as the file's other whole games have: these play several whole games and
+      have grown with the card pool to between 20 and 62 seconds in a gate, and the suite's 60 failed a
+      gate with every assertion passing. The games are the point.
+    */
+  }, 180_000);
 
   it('fires death triggers in real games, whatever did the killing', async () => {
     // The bug this guards was silent for the whole life of the engine: "dies" meant "noticed by
@@ -379,7 +394,12 @@ describe('a whole automated game', () => {
     }
     expect(deaths).toBeGreaterThan(0);
     expect(spirits).toBe(deaths);
-  });
+    /*
+      Its own limit (D2250), as the file's other whole games have: these play several whole games and
+      have grown with the card pool to between 20 and 62 seconds in a gate, and the suite's 60 failed a
+      gate with every assertion passing. The games are the point.
+    */
+  }, 180_000);
 
   it('does not throw creatures away: it attacks into blocks it can live with', async () => {
     // A bot that attacks with everything is the easiest bot to write and the worst to play
@@ -468,7 +488,12 @@ describe('a whole automated game', () => {
     expect(turns.reduce((a, b) => a + b, 0) / turns.length).toBeLessThan(26);
     // Twenty whole games against the bot a player actually meets, which searches: slower per
     // decision than vitest's default five seconds allows for.
-  });
+    /*
+      Its own limit (D2250), as the file's other whole games have: these play several whole games and
+      have grown with the card pool to between 20 and 62 seconds in a gate, and the suite's 60 failed a
+      gate with every assertion passing. The games are the point.
+    */
+  }, 180_000);
 
   it('plays planeswalkers: cast, ticked up and down, and sometimes attacked', async () => {
     // The last card type, and the one with the most rules attached to it — loyalty on arrival, a
@@ -543,7 +568,12 @@ describe('a whole automated game', () => {
     // zero would pass the first assertion while casting Fireball for no damage all game.
     expect(Math.max(...sizes)).toBeGreaterThan(1);
     expect(names.size).toBeGreaterThan(0);
-  });
+    /*
+      Its own limit (D2250), as the file's other whole games have: these play several whole games and
+      have grown with the card pool to between 20 and 62 seconds in a gate, and the suite's 60 failed a
+      gate with every assertion passing. The games are the point.
+    */
+  }, 180_000);
 
   it('casts modal spells, and does not always take the same mode', async () => {
     // A modal card could sit in a deck and never be cast while every other test in this file
@@ -577,7 +607,12 @@ describe('a whole automated game', () => {
     // More than one distinct combination over twelve games, which is the claim that a bot taking
     // mode one every time would fail.
     expect(taken.size).toBeGreaterThan(1);
-  });
+    /*
+      Its own limit (D2250), as the file's other whole games have: these play several whole games and
+      have grown with the card pool to between 20 and 62 seconds in a gate, and the suite's 60 failed a
+      gate with every assertion passing. The games are the point.
+    */
+  }, 180_000);
 
   it('answers the questions cards ask mid-resolution, and answers them the right way round', async () => {
     // Every one of these cards could sit in a deck and never be drawn, cast or answered while
