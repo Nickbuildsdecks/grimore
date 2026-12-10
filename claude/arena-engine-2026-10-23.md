@@ -76488,3 +76488,27 @@ and nothing when its controller's does. **Faults** caught: the `toYou` check rem
 event swapped for the per-creature one; the targeting row's `by` flipped to "you".
 
 Coverage: 21,527 of 31,906 cards (+2 over D2242's 21,525), 46,395 of 59,887 lines (+2).
+
+## D2244 — "Whenever P and whenever Q", and face-up triggers by tribe
+
+- **"Whenever P and whenever Q, X":** one printed ability on two events, each written out as a
+  trigger of its own. A new last row in the trigger table reads each half as "Whenever <half>, …"
+  against the rest of the table and joins the events (D565's two-event shape, one effect for
+  both); the line reads only when both halves do. Necklace of Girion ("Whenever you cast a green
+  spell and whenever a Forest you control enters"), Projektor Inspector, and the trigger lines of
+  Kratos, Stoic Father and Case of the Pilfered Proof.
+- **"Whenever a Detective you control is turned face up":** D1123's face-up row takes a creature
+  type where it took "creature" or "permanent" (Perimeter Enforcer, Projektor Inspector's second
+  half), on the board filter's existing `ofSubtypes`.
+- **"… is turned face up, if it's a creature, …":** read as the same row's creature filter (Salt
+  Road Ambushers, Temur War Shaman, and Trail of Mystery's second line). The condition is on the
+  same object at the same moment; the one difference, a permanent that stops being a creature
+  before the trigger resolves, is not something any of these cards' boards can produce.
+
+**Tests.** 3 engine tests: all three read; the Necklace gains 1 for a green spell and 1 for a Forest,
+nothing for a red spell or a Mountain; a Detective turned face up gains 2, another creature none,
+and "if it's a creature" gains 3. **Faults** caught: the second half's events dropped; the subtype
+dropped from the face-up row. Not caught: the "if it's a creature" filter dropped, since no test
+turns a noncreature permanent face up.
+
+Coverage: 21,533 of 31,906 cards (+6 over D2243's 21,527), 46,404 of 59,887 lines (+9).
