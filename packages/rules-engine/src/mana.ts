@@ -724,31 +724,42 @@ export function canAfford(
 /**
  * The ways to pay a cost's Phyrexian symbols (D766): each subset of them paid with 2 life apiece and
  * the rest with mana, fewest life payments first. A cost with none has one way, itself.
+ *
+ * **Counted per colour, not enumerated per symbol** (D2246). Two {W/P} paid one with life and one
+ * with mana is the same payment whichever is which, so the ways are how many of each colour go to
+ * life: (n+1) for n symbols of one colour rather than 2^n. The subset walk this replaces ran out of
+ * memory in a staples pod (914033): Norn's Annex taxed each of some seventy Krenko Goblins {W/P},
+ * and a plan of thirty attackers asked for 2^30 ways. It was also wrong past 30 symbols, where
+ * `1 << n` wraps in 32-bit arithmetic and the loop stopped early or never ran.
  */
 export function phyrexianWays(cost: ManaCost): { readonly cost: ManaCost; readonly life: number }[] {
   const symbols = cost.phyrexian ?? [];
   const monos = cost.monoHybrid ?? [];
   if (symbols.length === 0 && monos.length === 0) return [{ cost, life: 0 }];
+  const tally = (list: readonly Color[]): [Color, number][] => {
+    const counts = new Map<Color, number>();
+    for (const colour of list) counts.set(colour, (counts.get(colour) ?? 0) + 1);
+    return [...counts.entries()];
+  };
+  const life2 = tally(symbols);
+  // And each monocoloured hybrid paid as its colour or as two generic (D767), counted the same way.
+  const asGeneric = tally(monos);
   const ways: { cost: ManaCost; life: number; generics: number }[] = [];
-  for (let mask = 0; mask < 1 << symbols.length; mask++) {
-    // And each monocoloured hybrid paid as its colour or as two generic (D767).
-    for (let mono = 0; mono < 1 << monos.length; mono++) {
-      const colors = { ...cost.colors };
-      let life = 0;
-      let generics = 0;
-      symbols.forEach((colour, i) => {
-        if ((mask & (1 << i)) === 0) return;
-        colors[colour] -= 1;
-        life += 2;
-      });
-      monos.forEach((colour, i) => {
-        if ((mono & (1 << i)) === 0) return;
-        colors[colour] -= 1;
-        generics += 1;
-      });
-      ways.push({ cost: { ...cost, colors, generic: cost.generic + 2 * generics }, life, generics });
+  const walk = (at: number, colors: ManaCost['colors'], life: number, generics: number): void => {
+    if (at < life2.length) {
+      const [colour, n] = life2[at]!;
+      for (let k = 0; k <= n; k++) walk(at + 1, { ...colors, [colour]: colors[colour] - k }, life + 2 * k, generics);
+      return;
     }
-  }
+    const mono = at - life2.length;
+    if (mono < asGeneric.length) {
+      const [colour, n] = asGeneric[mono]!;
+      for (let k = 0; k <= n; k++) walk(at + 1, { ...colors, [colour]: colors[colour] - k }, life, generics + k);
+      return;
+    }
+    ways.push({ cost: { ...cost, colors, generic: cost.generic + 2 * generics }, life, generics });
+  };
+  walk(0, { ...cost.colors }, 0, 0);
   // Fewest life payments first, then the fewest symbols paid as two generic: the cheaper way.
   return ways.sort((a, b) => a.life - b.life || a.generics - b.generics).map(({ cost: c, life }) => ({ cost: c, life }));
 }

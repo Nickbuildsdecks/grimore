@@ -2406,6 +2406,7 @@ function triggerMatches(
         if (want.colorless === true && (event.subjectColours ?? ['?']).length > 0) return false;
         if (want.legendary === true && event.subjectLegendary !== true) return false;
         if (want.nonbasic === true && event.subjectBasic !== false) return false;
+        if (want.faceDown === true && event.subjectFaceDown !== true) return false;
         if (want.manaValueAtLeast !== undefined && !((event.subjectManaValue ?? -1) >= want.manaValueAtLeast)) return false;
         if (want.manaValueAtMost !== undefined && !(event.subjectManaValue !== undefined && event.subjectManaValue <= want.manaValueAtMost)) return false;
       }
@@ -3731,6 +3732,8 @@ function raise(
           subjectManaValue: next.cardDefs[inst.defKey]?.cmc ?? 0,
           // And basic (D2241), for "a nonbasic land enters".
           subjectBasic: live.typeLine.supertypes.some((t) => t.toLowerCase() === 'basic'),
+          // And face down (D2245), for "a face-down creature you control enters".
+          subjectFaceDown: inst.faceDown === true,
         } : {}),
         // And a death's (D1113), as it last was.
         ...(event.kind === 'dies' ? {

@@ -128327,3 +128327,38 @@ describe('"Whenever P and whenever Q", and Detectives turned face up (D2244)', (
     expect(turnedUp('Test Trail', 'Test Morph')).toBe(3);
   });
 });
+
+describe('"a face-down creature you control enters" and "a face-down permanent … is turned face up" (D2245)', () => {
+  const C = (name: string, text: string, type = 'Creature — Human') => ({ name, type_line: type, mana_cost: '{G}', cmc: 1, colors: ['G'], layout: 'normal', power: '1', toughness: '1', oracle_text: text });
+  const KADENA = C('Test Kadena', 'Whenever a face-down creature you control enters, you gain 2 life.', 'Enchantment');
+  const SENTRY = C('Test Sentry', 'Whenever a face-down permanent you control is turned face up, you gain 3 life.', 'Enchantment');
+  const MORPH = C('Test Morph', 'Morph {G}');
+  const BEAR = C('Test Bear', '');
+  const ROWS = [KADENA, SENTRY, MORPH, BEAR];
+  const deck = customDeck({ id: 'd2245', name: 'Faces', entries: [...ROWS.map((r) => ({ name: r.name, count: 2 })), { name: 'Forest', count: 52 }], data: ROWS as never[] });
+  const table = (hand: string[], board: string[]): GameState => advanceTo(arena({
+    decks: { 0: 'd2245', 1: 'd2245' }, deckSpecs: { d2245: deck.deck },
+    hands: { 0: hand }, battlefield: { 0: ['Forest', 'Forest', 'Forest', 'Forest', 'Forest', ...board] }, turn: 3, firstSeat: 0,
+  }), 'precombat-main');
+  const cast = (s: GameState, name: string, faceDown: boolean) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), ...(faceDown ? { faceDown: true } : {}) } as Action)), 30);
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [KADENA, SENTRY]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a morph cast face down gains 2; the same card cast face up, or a plain creature, gains nothing', () => {
+    const s = table(['Test Morph', 'Test Bear'], ['Test Kadena']);
+    expect(life(cast(s, 'Test Morph', true), 0)).toBe(22);
+    expect(life(cast(s, 'Test Morph', false), 0)).toBe(20);
+    expect(life(cast(s, 'Test Bear', false), 0)).toBe(20);
+  });
+
+  it('turning the face-down morph up gains 3', () => {
+    let s = cast(table(['Test Morph'], ['Test Sentry']), 'Test Morph', true);
+    const card = find(s, 0, 'battlefield', 'Test Morph');
+    s = drain(apply(s, { type: 'auto:turnUp', by: 0, card } as Action), 30);
+    expect(s.instances[card]!.faceDown).toBe(false);
+    expect(life(s, 0)).toBe(23);
+  });
+});

@@ -23944,7 +23944,7 @@ const TRIGGER_SHAPES: readonly ({
   */
   {
     prologue: (self) => new RegExp(
-      `^When(?:ever)? (?:(?<self>${self}) or another|(?<who>a|an|another)) (?<what>creature|permanent|[A-Z][a-z]+)(?<of> you control)? is turned face up, (?:(?<creatureOnly>if it's a creature), )?(?<clause>.+)$`,
+      `^When(?:ever)? (?:(?<self>${self}) or another|(?<who>a|an|another)) (?:face-down )?(?<what>creature|permanent|[A-Z][a-z]+)(?<of> you control)? is turned face up, (?:(?<creatureOnly>if it's a creature), )?(?<clause>.+)$`,
       'i',
     ),
     from: (matched) => {
@@ -25173,6 +25173,18 @@ const TRIGGER_SHAPES: readonly ({
     prologue: () => new RegExp(`^Whenever an? ${what} (?:an opponent controls ${ENTERS}|${ENTERS} under an opponent's control), (.+)$`, 'i'),
     on: [{ kind: 'etb' as const, who: 'any' as const, of: 'opponent' as const, what }],
   })),
+  /*
+    "Whenever a face-down creature / permanent you control enters" (D2245): Kadena, Slinking
+    Sorcerer, They Came from the Pipes, Trail of Mystery, Threats Around Every Corner. A morph cast
+    face down, a manifest, a cloak, a disguise: whatever arrived face down, read off the instance.
+  */
+  {
+    prologue: () => new RegExp(`^Whenever a face-down (?<what>creature|permanent) you control ${ENTERS}, (?<clause>.+)$`, 'i'),
+    from: (matched) => [{
+      kind: 'etb' as const, who: 'any' as const, of: 'you' as const, faceDown: true as const,
+      what: /creature/i.test(matched.groups!.what!) ? 'creature' as const : 'permanent' as const,
+    }],
+  },
   // And "a nonbasic land" (D2241): Spectrum Sentinel's "… enters under an opponent's control".
   {
     prologue: () => new RegExp(`^Whenever a nonbasic land (?:an opponent controls ${ENTERS}|${ENTERS} under an opponent's control), (.+)$`, 'i'),

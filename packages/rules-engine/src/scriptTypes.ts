@@ -494,6 +494,10 @@ export type TriggerEvent =
       readonly manaValueAtMost?: number;
       /** "Whenever a **nonbasic** land enters under an opponent's control" (D2241, Spectrum Sentinel). */
       readonly nonbasic?: true;
+      /** "Whenever a **face-down** creature you control enters" (D2245: Kadena, Trail of Mystery). */
+      readonly faceDown?: true;
+      /** Set by the engine (D2245): whether the subject entered face down. */
+      readonly subjectFaceDown?: boolean;
       /** Set by the engine: the subject's live colours, whether it is legendary, its mana value. */
       readonly subjectColours?: readonly string[];
       readonly subjectLegendary?: boolean;

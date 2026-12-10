@@ -493,3 +493,29 @@ describe('characteristicsOf', () => {
     expect(ch.isCreature).toBe(false);
   });
 });
+
+describe('Phyrexian payments counted per colour, not per symbol (D2246)', () => {
+  it('forty {W/P} give forty-one ways, at once, fewest life first; a mix of colours multiplies', async () => {
+    const { phyrexianWays } = await import('./mana.js');
+    const big = parseManaCost('{W/P}'.repeat(40));
+    const started = Date.now();
+    const ways = phyrexianWays(big);
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(ways).toHaveLength(41);
+    expect(ways[0]!.life).toBe(0);
+    expect(ways[0]!.cost.colors.W).toBe(40);
+    expect(ways[40]!.life).toBe(80);
+    expect(ways[40]!.cost.colors.W).toBe(0);
+    // Two colours: (2+1) × (1+1) ways, each a different split.
+    const mixed = phyrexianWays(parseManaCost('{W/P}{W/P}{U/P}'));
+    expect(mixed).toHaveLength(6);
+    expect(new Set(mixed.map((w) => `${w.cost.colors.W}/${w.cost.colors.U}`)).size).toBe(6);
+    // And past 31 symbols, where `1 << n` wrapped: every count of life payments is still offered.
+    expect(phyrexianWays(parseManaCost('{B/P}'.repeat(33))).map((w) => w.life)).toEqual(Array.from({ length: 34 }, (_, k) => 2 * k));
+  });
+
+  it('a Norn\'s Annex tax for thirty attackers is affordable with sixty life and no mana', () => {
+    expect(canAfford(EMPTY_POOL, parseManaCost('{W/P}'.repeat(30)), [], 0, 60)).toBe(true);
+    expect(canAfford(EMPTY_POOL, parseManaCost('{W/P}'.repeat(30)), [], 0, 58)).toBe(false);
+  });
+});
