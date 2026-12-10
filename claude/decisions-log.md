@@ -93859,3 +93859,27 @@ creature draw nothing; a 6-power Deus unblocked destroys the defending player's 
 one does not. **Faults** caught: each `atLeast` check removed.
 
 Coverage: 21,518 of 31,906 cards (+2 over D2238's 21,516), 46,384 of 59,887 lines (+2).
+
+## D2240 — The bot stops a life-paid ability that keeps getting its life back
+
+Staples pod 909021 (four players, Commander staples only) never finished. Three seats had Exquisite
+Blood. Seat 3 kept activating Aetherflux Reservoir at seat 0: the 50 life it paid healed seat 0
+by 50 through seat 0's Blood before the 50 damage landed, and the damage gave seat 3 its 50 back
+through seat 3's own Blood. Nobody's life moved except seat 1's, which climbed by 100 a press,
+for 20,000 moves in one precombat main phase. Every move was legal; the bot simply never stopped.
+
+Stopping an optional loop is the controller's choice (CR 732.2a). The bot now declines an
+activated ability whose only cost is life once it has been activated 20 times this turn, the same
+bound D2231 uses for optional blinks. Life usually limits the repetition because it runs out;
+this covers the boards where it comes back. A payoff that is really winning has won well before
+twenty presses, and the player may still press it.
+
+The per-turn use count was already recorded for any ability with no mana or tap cost (D1691), so
+the rule only reads it.
+
+**Tests.** 1 engine test: two Exquisite Blood-style enchantments and a "Pay 1 life: deal 1 damage"
+artifact. Twenty presses leave both players' life unchanged and are allowed; the twenty-first is
+still offered to a player and dropped by the bot's rule; the next turn the count is fresh.
+**Faults** caught: the limit raised to 1000. The pod seed now finishes.
+
+Coverage: 21,518 of 31,906 cards (+0 over D2239's 21,518), 46,384 of 59,887 lines (+0).
