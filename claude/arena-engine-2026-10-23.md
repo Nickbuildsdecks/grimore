@@ -76512,3 +76512,47 @@ dropped from the face-up row. Not caught: the "if it's a creature" filter droppe
 turns a noncreature permanent face up.
 
 Coverage: 21,533 of 31,906 cards (+6 over D2243's 21,527), 46,404 of 59,887 lines (+9).
+
+## D2245 — Face-down entries, and "a face-down permanent … is turned face up"
+
+- **"Whenever a face-down creature / permanent you control enters":** Kadena, Slinking Sorcerer,
+  They Came from the Pipes, Trail of Mystery, Threats Around Every Corner, Cryptid Inspector's
+  first half. The entry trigger gains `faceDown`, and the entry event carries `subjectFaceDown`,
+  read off the instance as it arrives: a morph cast face down, a manifest, a cloak or a disguise.
+- **"Whenever a face-down permanent you control is turned face up":** Sumala Sentry, Cryptid
+  Inspector's second half. Only a face-down permanent can be turned face up, so the words add
+  nothing to D1123's row beyond being accepted.
+
+Left unread: Kadena's "The first face-down creature spell you cast each turn costs {3} less",
+which needs the cost calculation to know a spell is being cast face down, and They Came from the
+Pipes' "manifest dread twice".
+
+**Tests.** 3 engine tests: both read; a morph cast face down gains 2 while the same card cast face
+up and a plain creature gain nothing; turning the face-down morph up gains 3. **Faults** caught:
+the `faceDown` check removed; the event's face-down fact forced false; "face-down" dropped from the
+face-up row.
+
+## D2246 — Phyrexian payments counted per colour, not per symbol
+
+Staples pod 914033 (four players, Commander staples only) ran Node out of memory at 8 GB on turn 69.
+Krenko, Mob Boss had made some seventy Goblins, and the only opponent left had Norn's Annex: each
+attacker costs {W/P}. Choosing its attack, the bot priced plans of thirty and more attackers, and
+`phyrexianWays` listed every subset of the Phyrexian symbols that could be paid with life: 2^30
+ways for thirty attackers, each a copy of the cost.
+
+Two {W/P} paid one with life and one with mana is the same payment whichever symbol is which, so
+the ways are now counted per colour: how many of each colour's symbols are paid with 2 life, and
+for monocoloured hybrids how many are paid as two generic. n symbols of one colour give n+1 ways
+instead of 2^n; mixed colours multiply. The order is unchanged: fewest life payments first, then
+the fewest paid as generic.
+
+The subset walk was also wrong past 30 symbols, independent of the memory: `1 << n` wraps in
+32-bit arithmetic, so 40 symbols offered 256 ways (the subsets of 8) and 31 offered none at all.
+
+**Tests.** 2 engine tests: forty {W/P} give 41 ways at once, fewest life first; a two-colour cost
+gives every split; thirty-three {B/P} offer every count of life payments; thirty {W/P} are
+affordable with 60 life and no mana, and not with 58. **Faults** caught: the old function restored,
+where forty symbols gave 256 ways and the thirty-symbol tax did not finish. The pod seed now
+finishes.
+
+Coverage: 21,537 of 31,906 cards (+4 over D2244's 21,533), 46,410 of 59,887 lines (+6).
