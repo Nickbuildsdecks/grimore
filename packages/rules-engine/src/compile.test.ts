@@ -8570,10 +8570,10 @@ describe('a mana ability that is a choice of colours', () => {
       name: 'Accomplished Alchemist', type_line: 'Creature — Elf Druid', mana_cost: '{3}{G}',
       cmc: 4, colors: ['G'], power: '2', toughness: '5', layout: 'normal',
       // Its real second line is read since D1140, Arbor Adherent's "greatest toughness" since D1731,
-      // and Selvala's "any combination of colors" by a count since D2250; Axebane Guardian's count of
-      // creatures with defender is still not.
+      // Selvala's "any combination of colors" by a count since D2250 and Axebane Guardian's creatures
+      // with defender since D2251; a count of a target's cards is not, a mana ability having no target.
       oracle_text: '{T}: Add one mana of any color.\n{T}: Add X mana in any combination of colors, where X is'
-        + ' the number of creatures with defender you control.',
+        + " the number of cards in target opponent's hand.",
     });
     expect(read.ok).toBe(true);
     expect(descriptions(read)).toEqual([

@@ -27519,6 +27519,14 @@ function countOfThing(
   name: string,
   number: 'plural' | 'singular',
 ): ((c: EffectContext) => number) | null {
+  /*
+    "For each creature with defender you control", "the number of creatures with defender you control"
+    (D2251): Wingmantle Chaplain, Axebane Guardian, Blight Pile, Doorkeeper, Vent Sentinel. The keyword
+    printed before "you control", read in the order the scope reader takes (D1169), "creature you
+    control with defender": the same count. `boardCount` hands "the number of …" here too.
+  */
+  const keywordFirst = /^([a-z]+?) with ([a-z]+) you control$/i.exec(thing.trim());
+  if (keywordFirst !== null) return countOfThing(`${keywordFirst[1]} you control with ${keywordFirst[2]}`, name, number);
   const text = thing.trim();
   const self = selfRef(name);
 

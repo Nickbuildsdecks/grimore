@@ -113912,9 +113912,10 @@ describe('"Activate only if <condition>" (D623)', () => {
       .some((entry) => entry.key === find(s, 0, 'battlefield', 'Test Opal'));
     expect(opalSource(table(['Test Opal', 'Test Cog'], []))).toBe(false);
     expect(opalSource(table(['Test Opal', 'Test Cog', 'Test Cog'], []))).toBe(true);
-    // A mana line the mana readers cannot read is refused rather than read as a stack ability.
+    // A mana line the mana readers cannot read is refused rather than read as a stack ability. (Its
+    // "for each Urza's land you control" is read since D2251, so the count is one no mana ability reads.)
     const workshop = compileCard({ ...OPAL, name: 'Test Workshop', oracle_text:
-      "Metalcraft — {T}: Add {C} for each Urza's land you control. Activate only if you control three or more artifacts." } as never);
+      "Metalcraft — {T}: Add {C} for each card in target opponent's hand. Activate only if you control three or more artifacts." } as never);
     expect(workshop.ok && workshop.unread).toHaveLength(1);
   });
 });
@@ -128539,5 +128540,51 @@ describe('"Add four mana / X mana in any combination of colors" (D2250)', () => 
     const s = setup(['Test Basin', 'Test Bear', 'Test Bear'], ['Test Prism']);
     const t = apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Basin'), abilityIndex: 0 } as Action);
     expect([poolOf(t, 0).W ?? 0, poolOf(t, 0).U ?? 0, poolOf(t, 0).B ?? 0, poolOf(t, 0).G ?? 0]).toEqual([1, 1, 0, 0]);
+  });
+});
+
+describe('"creatures with defender you control", the keyword before "you control" (D2251)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const BATTLEMENT = row('Test Battlement', 'Creature — Wall', 'Defender\n{T}: Add {G} for each creature with defender you control.', { colors: ['G'], power: '0', toughness: '4' });
+  const PILE = row('Test Pile', 'Artifact', '{T}: Each opponent loses X life, where X is the number of creatures with defender you control.');
+  const CHAPLAIN = row('Test Chaplain', 'Creature — Human Cleric', 'Defender\nWhen Test Chaplain enters, create a 1/1 white Bird creature token with flying for each creature with defender you control.', { colors: ['W'], power: '2', toughness: '3' });
+  const WALL = row('Test Wall', 'Creature — Wall', 'Defender', { colors: ['W'], power: '0', toughness: '5' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [BATTLEMENT, PILE, CHAPLAIN, WALL, BEAR];
+  const deck = customDeck({ id: 'd2251', name: 'Walls', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 45 }], data: ROWS as never[] });
+  const setup = (battlefield: string[], hand: string[] = []) => advanceTo(arena({ decks: { 0: 'd2251', 1: 'd2251' }, deckSpecs: { d2251: deck.deck }, hands: { 0: hand }, battlefield: { 0: battlefield, 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+
+  it('all three read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [BATTLEMENT, PILE, CHAPLAIN]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a mana ability: {G} for each, the Battlement itself and the Wall, not the Bear', () => {
+    const s = setup(['Test Battlement', 'Test Wall', 'Test Bear']);
+    const t = apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Battlement'), abilityIndex: 0 } as Action);
+    expect(poolOf(t, 0).G ?? 0).toBe(2);
+  });
+
+  it('an X: the opponent loses one life for each wall, none for the Bear', () => {
+    const s = setup(['Test Pile', 'Test Wall', 'Test Wall', 'Test Bear']);
+    const t = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Pile'), abilityIndex: 0 } as Action)), 20);
+    expect(s.seats[1]!.life - t.seats[1]!.life).toBe(2);
+  });
+
+  it('the mana fallback reads a subtype count too: {C} for each Urza\'s land, the Mines and not the Plains', () => {
+    const WORKSHOP = row('Test Workshop', 'Land', "{T}: Add {C} for each Urza's land you control.");
+    const MINE = row('Test Mine', "Land — Urza's Mine", '');
+    const ROWS2 = [WORKSHOP, MINE];
+    const lands = customDeck({ id: 'd2251u', name: 'Urza', entries: [...ROWS2.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 54 }], data: ROWS2 as never[] });
+    expect(compileCard(WORKSHOP as never)).toMatchObject({ ok: true, unread: [] });
+    const s = advanceTo(arena({ decks: { 0: 'd2251u', 1: 'd2251u' }, deckSpecs: { d2251u: lands.deck }, battlefield: { 0: ['Test Workshop', 'Test Mine', 'Test Mine', 'Plains'], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const t = apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Workshop'), abilityIndex: 0 } as Action);
+    expect(poolOf(t, 0).C ?? 0).toBe(2);
+  });
+
+  it('a token count: a Bird for the Chaplain and each Wall, none for the Bear', () => {
+    const s = setup(['Test Wall', 'Test Bear'], ['Test Chaplain']);
+    const t = drain(passBoth(drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Chaplain') } as Action)), 20)), 20);
+    expect(namesIn(t, 0, 'battlefield').filter((n) => n === 'Bird').length).toBe(2);
   });
 });

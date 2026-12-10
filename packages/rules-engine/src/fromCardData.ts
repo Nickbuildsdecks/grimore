@@ -1033,7 +1033,14 @@ function parseManaLine(line: string, name: string, chosenOk = false): ManaLine |
   // A count (D662): one symbol "for each" thing, read off the board as the mana is made.
   const counted = /^(\{[WUBRGC]\}) for each (.+)$/i.exec(body);
   if (counted !== null) {
-    const count = manaCount(counted[2]!.trim(), name);
+    /*
+      And any count the effect vocabulary reads, as D1882's "one mana of any one color for each" falls
+      back to (D2251): Overgrown Battlement's "creature with defender you control", the noun made
+      plural for `xManaCount`.
+    */
+    const plural = counted[2]!.trim()
+      .replace(/^((?:[a-z]+ )*?)([a-z]+?)(y?)( (?:among|on|you|in|with|that)\b.*)?$/i, (_m, lead: string, noun: string, y: string, tail?: string) => `${lead}${noun}${y === 'y' ? 'ies' : 's'}${tail ?? ''}`);
+    const count = manaCount(counted[2]!.trim(), name) ?? xManaCount(`the number of ${plural}`, name)?.count ?? null;
     const symbol = parseSymbolRun(counted[1]!);
     if (count === null || symbol === null || symbol.length !== 1) return null;
     return {
