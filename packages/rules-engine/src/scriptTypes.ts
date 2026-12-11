@@ -1448,6 +1448,14 @@ export type TriggerEvent =
       readonly faceDown?: true;
       readonly withKeyword?: 'flying' | 'trample';
       readonly withCounters?: 'any' | '+1/+1';
+      /**
+       * "Deal combat damage to **one or more players**" (D2297, Contaminant Grafter, The Destined
+       * Thief): once per combat damage step, however many players were hit, where "to a player" is
+       * once per player hit. Matched only on the event the engine marks `firstHit`.
+       */
+      readonly anyPlayers?: true;
+      /** Set by the engine (D2297): this is the first hit by these creatures' controller in this damage step. */
+      readonly firstHit?: true;
       /** Set by the engine (D1201): each creature in the hit, as it dealt the damage. */
       readonly hitters?: readonly {
         readonly types: readonly string[]; readonly subtypes: readonly string[]; readonly token: boolean;

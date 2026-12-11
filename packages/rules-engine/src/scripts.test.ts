@@ -129350,3 +129350,101 @@ describe('Commander one-liners: "as long as there\'s a Lesson card in your grave
     expect([lifeBefore - life(s, 0), hand(s, 0) - handBefore]).toEqual([2, 2]);
   });
 });
+
+describe('The chosen fight: "Choose target creature you control and target creature you don\'t control. … Then those creatures fight each other." (D2296)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const JOUST = row('Test Joust', 'Sorcery', 'Choose target creature you control and target creature you don\'t control. The creature you control gets +2/+1 until end of turn if it\'s a Knight. Then those creatures fight each other.', { colors: ['R'] });
+  const RAMPAGE = row('Test Rampage', 'Sorcery', 'Choose target creature you control and target creature you don\'t control. Put a +1/+1 counter on the creature you control if it has power 4 or greater. Then those creatures fight each other.', { colors: ['G'] });
+  const GLYPH = row('Test Glyph', 'Sorcery', 'Choose target creature you control and target creature you don\'t control. If the creature you control entered this turn, put a +1/+1 counter on it. Then those creatures fight each other.', { colors: ['G'] });
+  const BRAWL = row('Test Brawl', 'Sorcery', 'Choose target creature you control and target creature you don\'t control. If you control three or more snow permanents, the creature you control gets +1/+0 and gains indestructible until end of turn. Then those creatures fight each other.', { colors: ['G'] });
+  const KNIGHT = row('Test Knight', 'Creature — Human Knight', '', { colors: ['W'], power: '2', toughness: '2' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const OGRE = row('Test Ogre', 'Creature — Ogre', '', { colors: ['R'], power: '4', toughness: '4' });
+  const WALL = row('Test Wall', 'Creature — Wall', '', { colors: ['W'], power: '0', toughness: '3' });
+  const ROWS = [JOUST, RAMPAGE, GLYPH, BRAWL, KNIGHT, BEAR, OGRE, WALL];
+  const deck = customDeck({ id: 'd2296', name: 'Chosen fights', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 36 }], data: ROWS as never[] });
+  const fight = (spell: string, mine: string, theirs: string) => {
+    const s = advanceTo(arena({ decks: { 0: 'd2296', 1: 'd2296' }, deckSpecs: { d2296: deck.deck }, hands: { 0: [spell] }, battlefield: { 0: [mine], 1: [theirs] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    const [a, b] = [find(s, 0, 'battlefield', mine), find(s, 1, 'battlefield', theirs)];
+    let t = drain(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', spell), targets: [{ kind: 'card', id: a }, { kind: 'card', id: b }] } as Action), 30);
+    for (let i = 0; i < 6 && t.stackOrder.length > 0; i++) t = drain(passBoth(t), 30);
+    return { mine: t.instances[a]!, theirs: t.instances[b]!, counters: t.instances[a]!.counters['+1/+1'] ?? 0 };
+  };
+
+  it('the four shapes read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [JOUST, RAMPAGE, GLYPH, BRAWL]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('Joust: a Knight gets +2/+1 and kills the 0/3; a Bear fights at 2/2 and does not', () => {
+    expect([fight('Test Joust', 'Test Knight', 'Test Wall').theirs.zone, fight('Test Joust', 'Test Bear', 'Test Wall').theirs.zone]).toEqual(['graveyard', 'battlefield']);
+  });
+
+  it('the counter only when its condition holds, and the fight either way', () => {
+    const big = fight('Test Rampage', 'Test Ogre', 'Test Bear');
+    const small = fight('Test Rampage', 'Test Bear', 'Test Wall');
+    expect([big.counters, big.theirs.zone, small.counters, small.theirs.zone]).toEqual([1, 'graveyard', 0, 'battlefield']);
+    // Without three snow permanents the Bear fights the Ogre bare, and dies.
+    expect(fight('Test Brawl', 'Test Bear', 'Test Ogre').mine.zone).toBe('graveyard');
+  });
+});
+
+describe('"Deal combat damage to one or more players": once per damage step (D2297)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const ANY = row('Test Grafter', 'Enchantment', 'Whenever one or more creatures you control deal combat damage to one or more players, you gain 1 life.', { colors: ['G'] });
+  const EACH = row('Test Tally', 'Enchantment', 'Whenever one or more creatures you control deal combat damage to a player, you gain 1 life.', { colors: ['G'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [ANY, EACH, BEAR];
+  const deck = customDeck({ id: 'd2297', name: 'Hits', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  const swing = (watcher: string, defenders: SeatIndex[]) => {
+    let s = advanceTo(arena({
+      format: 'pod', seats: 3, decks: { 0: 'd2297', 1: 'd2297', 2: 'd2297' }, deckSpecs: { d2297: deck.deck },
+      battlefield: { 0: [watcher, 'Test Bear', 'Test Bear'], 1: [], 2: [] }, turn: 3, firstSeat: 0,
+    }), 'declare-attackers');
+    const bears = ids(s, 0, 'battlefield').filter((id) => nameOf(s, id) === 'Test Bear');
+    const before = s.seats[0]!.life;
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: defenders.map((defender, i) => ({ attacker: bears[i]!, defender })) });
+    for (let i = 0; i < 30 && s.step !== 'postcombat-main'; i++) s = drain(passBoth(s), 30);
+    for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 30);
+    return s.seats[0]!.life - before;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(ANY as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('two opponents hit at once: one trigger, where "to a player" is two', () => {
+    expect([swing('Test Grafter', [1, 2]), swing('Test Tally', [1, 2]), swing('Test Grafter', [1, 1])]).toEqual([1, 2, 1]);
+  });
+});
+
+describe('"If that creature entered this turn" (D2298)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const SAMUT = row('Test Samut', 'Legendary Creature — Human Cleric', 'Whenever a creature you control deals combat damage to a player, if that creature entered this turn, draw a card.', { colors: ['G'], power: '0', toughness: '4' });
+  const RUNNER = row('Test Runner', 'Creature — Human', 'Haste', { colors: ['R'], power: '1', toughness: '1' });
+  const ROWS = [SAMUT, RUNNER];
+  const deck = customDeck({ id: 'd2298', name: 'Samut', entries: [...ROWS.map((r) => ({ name: r.name, count: 4 })), { name: 'Mountain', count: 52 }], data: ROWS as never[] });
+  const hand = (s: GameState) => Object.values(s.instances).filter((inst) => inst.zone === 'hand' && inst.zoneSeat === 0).length;
+  const swing = (fresh: boolean) => {
+    let s = advanceTo(arena({ decks: { 0: 'd2298', 1: 'd2298' }, deckSpecs: { d2298: deck.deck }, hands: { 0: fresh ? ['Test Runner'] : [] }, battlefield: { 0: fresh ? ['Test Samut'] : ['Test Samut', 'Test Runner'], 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+    if (fresh) {
+      s = drain(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Runner') } as Action), 20);
+      for (let i = 0; i < 6 && s.stackOrder.length > 0; i++) s = drain(passBoth(s), 20);
+    }
+    for (let i = 0; i < 10 && s.step !== 'declare-attackers'; i++) s = passBoth(s);
+    const before = hand(s);
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: find(s, 0, 'battlefield', 'Test Runner'), defender: 1 }] });
+    for (let i = 0; i < 30 && s.step !== 'postcombat-main'; i++) s = drain(passBoth(s), 30);
+    return hand(s) - before;
+  };
+
+  it('reads whole', () => {
+    expect(deck.unknown).toEqual([]);
+    expect(compileCard(SAMUT as never)).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('a creature cast this turn draws a card when it connects; one already there does not', () => {
+    expect([swing(true), swing(false)]).toEqual([1, 0]);
+  });
+});

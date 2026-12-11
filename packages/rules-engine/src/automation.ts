@@ -2053,6 +2053,8 @@ function triggerMatches(
       // The hit on the watcher's own controller (D2243).
       if (want.toYou === true
         && (event as Extract<TriggerEvent, { kind: 'combat-damage-dealt' }>).defender !== sourceSeat) return false;
+      // "To one or more players" (D2297): once per step, on the first hit only.
+      if (want.anyPlayers === true && (event as Extract<TriggerEvent, { kind: 'combat-damage-dealt' }>).firstHit !== true) return false;
       // A kind on the creatures (D1201): at least one creature in the hit is of it.
       if (want.ofTypes === undefined && want.ofSubtypes === undefined && want.nontoken === undefined
         && want.notSubtypes === undefined && want.token === undefined && want.colorless === undefined
@@ -5887,8 +5889,12 @@ function settle(state: GameState, before: GameState): GameState {
       const key = `${by}:${defender}`;
       hits.set(key, { by, defender, hitters: [...(hits.get(key)?.hitters ?? []), hitter] });
     }
+    // The first hit by each seat is marked (D2297), for "to one or more players", once per step.
+    const hitBy = new Set<SeatIndex>();
     for (const { by, defender, hitters } of hits.values()) {
-      next = raise(next, { kind: 'combat-damage-dealt', defender, hitters }, by);
+      const firstHit = !hitBy.has(by);
+      hitBy.add(by);
+      next = raise(next, { kind: 'combat-damage-dealt', defender, hitters, ...(firstHit ? { firstHit: true as const } : {}) }, by);
     }
     /*
       And damage of every kind, to whatever it landed on (D566) — after the combat events above,

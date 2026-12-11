@@ -25863,6 +25863,12 @@ const TRIGGER_SHAPES: readonly ({
       /^Whenever one or more creatures you control deal combat damage to a player, (.+)$/i,
     on: [{ kind: 'combat-damage-dealt', by: 'you' }],
   },
+  // And "to one or more players" (D2297): once per combat damage step. See `anyPlayers`.
+  {
+    prologue: () =>
+      /^Whenever one or more creatures you control deal combat damage to one or more players, (.+)$/i,
+    on: [{ kind: 'combat-damage-dealt', by: 'you', anyPlayers: true }],
+  },
   // And with a kind on the creatures (D1201): "one or more artifact creatures / Dragons / nontoken
   // creatures you control". See `batchedHitTrigger`.
   {
@@ -42256,6 +42262,26 @@ function clausesOf(line: string): readonly string[] {
     .replace(/then that player or that permanent's controller may pay ((?:\{[^}]+\})+)\.\s+If the player does, they may copy this spell and may choose a new target for that copy/gi, 'then that player or that permanent\'s controller may pay $1 and if they do they may copy this spell and may choose a new target for that copy')
     // Torment of Hailfire (D730): "Repeat the following process X times." is said of the next sentence.
     .replace(/Repeat the following process X times\.\s+(Each opponent loses)/gi, 'repeat the following process X times: $1')
+    /*
+      The chosen fight (D2296): "Choose target creature you control and target creature you don't
+      control. <something done to the creature you control>. Then those creatures fight each other."
+      (Joust, Blizzard Brawl, Hog-Monkey Rampage, Malamet Battle Glyph, Duel for Dominance, Longstalk
+      Brawl). The same two targets in the same order, and the same play, as "<something done to target
+      creature you control>. Then it fights target creature you don't control", which D959 reads: the
+      middle sentence names the first target where "the creature you control" stood, and the fight
+      borrows it. Only when the middle sentence says what is done to that creature and nothing else; a
+      middle sentence this cannot rewrite leaves the text as printed, and unread.
+    */
+    .replace(/Choose target creature you control and target creature (you don't control|an opponent controls)\.\s+([^.]+?)\.\s+Then (?:those|the chosen) creatures fight each other(?=\.|$)/gi,
+      (whole, who: string, middle: string) => {
+        const before = /^If the creature you control ([^,]+), (put [^.,]+? counters? on) it$/i.exec(middle);
+        const named = before !== null
+          ? `${before[2]!.replace(/^put/i, 'Put')} target creature you control if it ${before[1]!}`
+          : middle.replace(/^((?:If [^,]+, )?(?:put [^.,]+? counters? on )?)the (?:chosen )?creature you control\b/i,
+            (_m, head: string) => `${head}${head === '' ? 'Target' : 'target'} creature you control`);
+        if (named === middle || (named.match(/\btarget\b/gi) ?? []).length !== 1 || /\bthe creature\b/i.test(named)) return whole;
+        return `${named}. Then it fights target creature ${who}`;
+      })
     // Join forces (D2099): the payments and what they buy are one effect. See `joinForces`.
     .replace(/(?:Join forces —\s*)?Starting with you, each player may pay any amount of mana\.\s+Each player ([^.]+?), where X is the total amount of mana paid this way/gi,
       (_m, rest: string) => `join forces for each player to ${rest}`)
@@ -56591,6 +56617,35 @@ function interveningConditionRows(
         return cardType ? hasType(line, lower) : hasSubtype(line, lower);
       };
     }
+  }
+  /*
+    "If it has power 4 or greater" (D2296, Hog-Monkey Rampage): the same "it" as above, its power
+    or toughness read live on the battlefield as the clause resolves. Gone, it has neither.
+  */
+  const itsStat = /^it has (power|toughness) (\d+) or (greater|less)$/i.exec(text);
+  if (itsStat !== null) {
+    const n = Number(itsStat[2]);
+    const stat = itsStat[1]!.toLowerCase();
+    const greater = itsStat[3]!.toLowerCase() === 'greater';
+    return (c) => {
+      const id = c.subject ?? firstCardTarget(c) ?? undefined;
+      const inst = id === undefined ? undefined : c.state.instances[id];
+      if (inst === undefined || inst.zone !== 'battlefield') return false;
+      const ch = characteristicsOf(c.state, inst);
+      const value = stat === 'power' ? ch.power : ch.toughness;
+      return greater ? value >= n : value <= n;
+    };
+  }
+  /*
+    "If that creature entered this turn" (D2298, Samut, Vizier of Naktamun): the creature the
+    trigger is about (`c.subject`), on the battlefield since this turn began. Only "that creature":
+    a bare "it" here is the source's own arrival (`source-entered-this-turn`).
+  */
+  if (/^that creature entered (?:the battlefield )?this turn$/i.test(text)) {
+    return (c) => {
+      const inst = c.subject === undefined ? undefined : c.state.instances[c.subject];
+      return inst !== undefined && inst.zone === 'battlefield' && inst.enteredTurn === c.state.turn;
+    };
   }
   /*
     Selvala, Heart of the Wilds (D2252): "… may draw a card if its power is greater than each other
