@@ -4662,6 +4662,10 @@ export interface CardScript {
     readonly self?: true;
     readonly host?: true;
     readonly combatOnly?: true;
+    /** Noncombat damage only (D2272): "If a source you control would deal noncombat damage …". */
+    readonly noncombatOnly?: true;
+    /** Not this permanent's own damage (D2272): "If another source you control would deal damage …". */
+    readonly notSelf?: true;
     readonly subtype?: string;
     readonly oddManaValue?: true;
     readonly withCounter?: string;

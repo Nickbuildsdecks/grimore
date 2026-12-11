@@ -128945,3 +128945,38 @@ describe('Commander one-liners: "those tokens plus an additional Food token", an
     expect([life(t, 0) - life(s, 0), life(u, 0) - life(v, 0)]).toEqual([2, 1]);
   });
 });
+
+describe('Commander one-liners: "that much damage plus 1" from any source, "another", "noncombat" (D2272)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const SPARK = row('Test Spark', 'Legendary Creature — Human Wizard', 'If a source you control would deal noncombat damage to an opponent or a permanent an opponent controls, it deals that much damage plus 1 instead.', { colors: ['R'], power: '2', toughness: '2' });
+  const MASTER = row('Test Master', 'Legendary Creature — Human Shaman', '{0}: Test Master deals 1 damage to any target.\nIf another source you control would deal damage to an opponent or a permanent an opponent controls, it deals that much damage plus 1 instead.', { colors: ['R'], power: '1', toughness: '1' });
+  const SHOCK = row('Test Shock', 'Instant', 'Test Shock deals 2 damage to any target.', { colors: ['R'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [SPARK, MASTER, SHOCK, BEAR];
+  const deck = customDeck({ id: 'd2272', name: 'Commanders', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 48 }], data: ROWS as never[] });
+  const setup = (mine: string[], hand: string[], step: Step = 'precombat-main') => advanceTo(arena({ decks: { 0: 'd2272', 1: 'd2272' }, deckSpecs: { d2272: deck.deck }, hands: { 0: hand }, battlefield: { 0: mine, 1: [] }, turn: 3, firstSeat: 0 }), step);
+  const shock = (s: GameState) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Shock'), targets: [{ kind: 'player', seat: 1 }] } as Action)), 20);
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [SPARK, MASTER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('noncombat: a Shock deals 3, an unblocked Bear deals its 2', () => {
+    const s = setup(['Test Spark'], ['Test Shock']);
+    const t = shock(s);
+    let u = setup(['Test Spark', 'Test Bear'], [], 'declare-attackers');
+    const before = life(u, 1);
+    u = apply(u, { type: 'auto:attack', by: 0, attackers: [{ attacker: find(u, 0, 'battlefield', 'Test Bear'), defender: 1 }] });
+    u = advanceTo(drain(passBoth(u), 20), 'postcombat-main');
+    expect([life(s, 1) - life(t, 1), before - life(u, 1)]).toEqual([3, 2]);
+  });
+
+  it('"another": the Shock deals 3, the Master\'s own ping deals 1', () => {
+    const s = setup(['Test Master'], ['Test Shock']);
+    const t = shock(s);
+    const v = setup(['Test Master'], []);
+    const w = drain(passBoth(apply(v, { type: 'auto:activate', by: 0, card: find(v, 0, 'battlefield', 'Test Master'), abilityIndex: 0, targets: [{ kind: 'player', seat: 1 }] } as Action)), 20);
+    expect([life(s, 1) - life(t, 1), life(v, 1) - life(w, 1)]).toEqual([3, 1]);
+  });
+});

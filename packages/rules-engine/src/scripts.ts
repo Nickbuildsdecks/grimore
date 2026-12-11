@@ -53498,25 +53498,35 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
   }
   // D872: Torbran's "If a red source you control would deal damage to an opponent or a permanent an
   // opponent controls, it deals that much damage plus 2 instead."
-  const plussed = /^if an? (white|blue|black|red|green) source you control would deal damage to (an opponent or a permanent an opponent controls|a permanent or player), it deals that much damage plus (\d+) instead\.?$/i.exec(plain(line).trim());
+  /*
+    And any colour, "another", and "noncombat" (D2272): "If a source you control would deal noncombat
+    damage to an opponent or a permanent an opponent controls, it deals that much damage plus 1
+    instead" (the Valley Questcaller's kin among the commanders), "If another source you control
+    would deal damage to …, it deals that much damage plus 1 …".
+  */
+  const plussed = /^if (another|an?) (?:(white|blue|black|red|green) )?source you control would deal (noncombat )?damage to (an opponent or a permanent an opponent controls|a permanent or player), it deals that much damage plus (\d+)(?: to that (?:permanent or player|player or permanent))? instead\.?$/i.exec(plain(line).trim());
   if (plussed !== null) {
     return {
       damageMultiplier: {
-        factor: 1, plus: Number(plussed[3]),
-        colour: COLOUR_WORDS[plussed[1]!.toLowerCase()]!,
-        ...(/opponent/i.test(plussed[2]!) ? { opponents: true as const } : {}),
+        factor: 1, plus: Number(plussed[5]),
+        ...(plussed[2] === undefined ? {} : { colour: COLOUR_WORDS[plussed[2].toLowerCase()]! }),
+        ...(/opponent/i.test(plussed[4]!) ? { opponents: true as const } : {}),
+        ...(plussed[3] === undefined ? {} : { noncombatOnly: true as const }),
+        ...(plussed[1]!.toLowerCase() === 'another' ? { notSelf: true as const } : {}),
       },
     };
   }
   // D865: "If a source you control would deal damage to …, it deals double / triple that damage instead."
   // And "a creature you control" (D3000, Gratuitous Violence): creature sources only.
-  const multiplied = /^if a (source|creature) you control would deal damage to (an opponent or a permanent an opponent controls|a permanent or player), it deals (double|triple) that damage(?: to that (?:permanent or player|player or permanent))? instead\.?$/i.exec(plain(line).trim());
+  // And "noncombat" (D2272): "… would deal noncombat damage …, it deals double that damage … instead".
+  const multiplied = /^if a (source|creature) you control would deal (noncombat )?damage to (an opponent or a permanent an opponent controls|a permanent or player), it deals (double|triple) that damage(?: to that (?:permanent or player|player or permanent))? instead\.?$/i.exec(plain(line).trim());
   if (multiplied !== null) {
     return {
       damageMultiplier: {
-        factor: multiplied[3]!.toLowerCase() === 'double' ? 2 : 3,
-        ...(/opponent/i.test(multiplied[2]!) ? { opponents: true as const } : {}),
+        factor: multiplied[4]!.toLowerCase() === 'double' ? 2 : 3,
+        ...(/opponent/i.test(multiplied[3]!) ? { opponents: true as const } : {}),
         ...(multiplied[1]!.toLowerCase() === 'creature' ? { creatures: true as const } : {}),
+        ...(multiplied[2] === undefined ? {} : { noncombatOnly: true as const }),
       },
     };
   }

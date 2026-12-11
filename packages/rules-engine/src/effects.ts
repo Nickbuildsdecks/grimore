@@ -1621,6 +1621,8 @@ function multipliedDamage(state: GameState, target: Target, amount: number, cont
     if (rule.self === true && source !== id) continue;
     if (rule.host === true && (source === null || inst.attachedTo !== source)) continue;
     if (rule.combatOnly === true && !combat) continue;
+    if (rule.noncombatOnly === true && combat) continue;
+    if (rule.notSelf === true && source === id) continue;
     if (rule.toEnchantedPlayer === true && !(target.kind === 'player' && inst.enchantedSeat === target.seat)) continue;
     if (rule.subtype !== undefined && (sourceInst === undefined || !hasSubtype(characteristicsOf(state, sourceInst).typeLine, rule.subtype))) continue;
     if (rule.withCounter !== undefined && (sourceInst === undefined || sourceInst.zone !== 'battlefield' || (sourceInst.counters[rule.withCounter] ?? 0) <= 0)) continue;
