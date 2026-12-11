@@ -18,7 +18,7 @@
  * unscripted and resolved by hand rather than approximated.
  */
 import {
-  blockerFilter, cardHasSubtype, commanderCastsOf, characteristicsOf, conditionHolds, isModified, devotionTo, hasSubtype, hasType, isCounterMarker, isCreatureType, isDevoidLine, isKeyword, isPrintedAbilityLine,
+  blockerFilter, cardHasSubtype, commanderCastsOf, characteristicsOf, conditionHolds, hasAttached, isModified, devotionTo, hasSubtype, hasType, isCounterMarker, isCreatureType, isDevoidLine, isKeyword, isPrintedAbilityLine,
   isAllColoursLine, isLegendary,
   parseTypeLine, ringBearerOf, ringLevel, THE_RING,
   printedKeywords,
@@ -17606,7 +17606,12 @@ function massScope(phrase: string): ((c: EffectContext) => readonly string[]) | 
   // And "token" (D1175): "creature tokens you control", "all Skeleton tokens", "each token you
   // control", the noun "token" with a type before it or none ("tokens" alone is every token).
   // And "modified" (D2266): equipped, enchanted by an Aura you control, or with a counter (`isModified`).
-  const STATE_WORDS = ['attacking', 'blocking', 'untapped', 'tapped', 'nontoken', 'token', 'tokens', 'modified'];
+  // And "equipped", "enchanted" (D2286): an Equipment or an Aura attached (`hasAttached`), "for each
+  // equipped creature you control" (Jor Kadeen, First Goldwarden). Only as an adjective of the scope:
+  // "creatures blocking enchanted creature" (Coils of the Medusa) names another creature, the Aura's,
+  // and taking the word out would leave "blocking, enchanted creatures", so it is refused.
+  if (/\b(?:blocking|blocked by|attached to|attacking)\s+(?:enchanted|equipped)\s+creature\b/i.test(rest)) return null;
+  const STATE_WORDS = ['attacking', 'blocking', 'untapped', 'tapped', 'nontoken', 'token', 'tokens', 'modified', 'equipped', 'enchanted'];
   /*
     A state word in a list of adjectives (D1857): "nonland, nontoken permanents" (Crisis of
     Conscience, Season of Weaving) is one kind, nonland *and* nontoken. Taken out with its comma,
@@ -17625,6 +17630,8 @@ function massScope(phrase: string): ((c: EffectContext) => readonly string[]) | 
     if (word === 'untapped') return !tapped;
     if (word === 'nontoken') return state.instances[id]?.isToken !== true;
     if (word === 'modified') return state.instances[id] !== undefined && isModified(state, state.instances[id]!);
+    if (word === 'equipped') return hasAttached(state, id, 'equipment');
+    if (word === 'enchanted') return hasAttached(state, id, 'aura');
     if (word === 'attacking') return state.combat.attacks.some(({ attacker }) => attacker === id);
     return state.combat.attacks.some(({ blockers }) => blockers.includes(id));
   });
@@ -28135,12 +28142,34 @@ function partySize(state: GameState, seat: SeatIndex): number {
  * counting Plains would have counted nothing. The length floor stays on the derived path only, where
  * it was: a two-letter *printed* singular is a real creature type ("for each Ox you control").
  */
+/** The creature types whose plural does not end in "s" (D2284), from the plural to the type. */
+const IRREGULAR_TRIBE_PLURALS: Readonly<Record<string, string>> = {
+  kithkin: 'Kithkin', merfolk: 'Merfolk', moonfolk: 'Moonfolk', samurai: 'Samurai', sheep: 'Sheep',
+  fish: 'Fish', kor: 'Kor', squid: 'Squid', djinn: 'Djinn', efreet: 'Efreet', elk: 'Elk',
+  bison: 'Bison', mice: 'Mouse', oxen: 'Ox',
+};
+
 function subtypeFromTribalPhrase(word: string, number: 'plural' | 'singular'): string | null {
   if (/^plains$/i.test(word)) return 'Plains';
   if (number === 'singular') return word;
-  if (!word.endsWith('s')) return null;
+  /*
+    A creature type whose plural is the word itself (D2284): "Kithkin", "Merfolk", "Samurai",
+    "Moonfolk" — "the number of Kithkin you control" (Thoughtweft Imbuer) — and the two irregular
+    plurals, "Mice" and "Oxen". A listed few, not any word without an "s": "the number of Elf you
+    control" is not a sentence a card prints, and stays refused.
+  */
+  if (!word.endsWith('s')) {
+    const irregular = IRREGULAR_TRIBE_PLURALS[word.toLowerCase()];
+    return irregular !== undefined && isCreatureType(irregular) ? irregular : null;
+  }
   const singular = word.endsWith('ves') ? `${word.slice(0, -3)}f` : word.slice(0, -1);
-  return singular.length < 3 ? null : singular;
+  if (singular.length < 3) return null;
+  // And "-es" (D2284): "Sphinxes", "Foxes", where dropping the "s" is not a creature type and dropping "es" is.
+  if (!isCreatureType(singular)) {
+    const creature = singularCreatureType(word);
+    if (creature !== null) return creature;
+  }
+  return singular;
 }
 
 /**
@@ -38453,6 +38482,21 @@ function readEffectCore(
     const verb = ({ gets: 'get', gains: 'gain', has: 'have', loses: 'lose' } as Record<string, string>)[eachOne[5]!.toLowerCase()]!;
     const rest = eachOne[6]!.replace(/\bgains\b/g, 'gain').replace(/\bloses\b/g, 'lose').replace(/\bhas\b/g, 'have');
     const read = readEffect(`${eachOne[1]!}${eachOne[1] === '' ? subject.charAt(0).toUpperCase() + subject.slice(1) : subject} ${verb} ${rest}`, name, where);
+    if (read !== null) return read;
+  }
+  /*
+    And a creature type in the singular (D2285): "each other Hero you control gets +X/+X until end of
+    turn, where X is Captain America's toughness" (Captain America, Wings of Freedom), read as "other
+    Hero creatures you control get …", the typed scope the mass pump already has.
+  */
+  const eachTyped = /^((?:.*, )?)each (other )?([A-Z][A-Za-z'-]*) you control (gets|gains|has|loses) (.+)$/
+    .exec(clause.trim().replace(/\.$/, ''));
+  if (eachTyped !== null && isCreatureType(eachTyped[3]!) && !/\b(?:it|its|it's|itself)\b/i.test(eachTyped[5]!)
+    && !/\bfor $/i.test(eachTyped[1]!)) {
+    const subject = `${eachTyped[2] !== undefined ? 'other ' : ''}${eachTyped[3]!} creatures you control`;
+    const verb = ({ gets: 'get', gains: 'gain', has: 'have', loses: 'lose' } as Record<string, string>)[eachTyped[4]!]!;
+    const rest = eachTyped[5]!.replace(/\bgains\b/g, 'gain').replace(/\bloses\b/g, 'lose').replace(/\bhas\b/g, 'have');
+    const read = readEffect(`${eachTyped[1]!}${eachTyped[1] === '' ? subject.charAt(0).toUpperCase() + subject.slice(1) : subject} ${verb} ${rest}`, name, where);
     if (read !== null) return read;
   }
   /*

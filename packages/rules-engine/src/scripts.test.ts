@@ -129127,3 +129127,52 @@ describe('Commander one-liners: attacking Ninjas and Rogues, historic creatures,
     expect([castable(three), castable(two)]).toEqual([true, false]);
   });
 });
+
+describe('Commander one-liners: Kithkin counted, "each other Hero you control gets", equipped creatures counted (D2284-D2286)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const RALLY = row('Test Rally', 'Sorcery', 'Target creature gets +X/+X until end of turn, where X is the number of Kithkin you control.', { colors: ['W'] });
+  const CAPTAIN = row('Test Captain', 'Legendary Creature — Human Hero', 'Whenever Test Captain attacks, each other Hero you control gets +X/+X until end of turn, where X is Test Captain\'s toughness.', { colors: ['W'], power: '2', toughness: '3' });
+  const COUNT = row('Test Count', 'Instant', 'You gain 1 life for each equipped creature you control.', { colors: ['W'] });
+  const AURAS = row('Test Auras', 'Instant', 'You gain 1 life for each enchanted creature you control.', { colors: ['W'] });
+  const GEAR = row('Test Gear', 'Artifact — Equipment', 'Equipped creature gets +1/+0.\nEquip {0}');
+  const KITHKIN = row('Test Kithkin', 'Creature — Kithkin Soldier', '', { colors: ['W'], power: '1', toughness: '1' });
+  const HERO = row('Test Hero', 'Creature — Human Hero', '', { colors: ['W'], power: '1', toughness: '1' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [RALLY, CAPTAIN, COUNT, AURAS, GEAR, KITHKIN, HERO, BEAR];
+  const deck = customDeck({ id: 'd2284', name: 'Commanders', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 36 }], data: ROWS as never[] });
+  const setup = (mine: string[], hand: string[], step: Step = 'precombat-main') => advanceTo(arena({ decks: { 0: 'd2284', 1: 'd2284' }, deckSpecs: { d2284: deck.deck }, hands: { 0: hand }, battlefield: { 0: mine, 1: [] }, turn: 3, firstSeat: 0 }), step);
+  const size = (s: GameState, id: string) => { const ch = characteristicsOf(s, s.instances[id]!); return [ch.power, ch.toughness]; };
+
+  it('all three read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [RALLY, CAPTAIN, COUNT, AURAS]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('D2284: two Kithkin make the Bear 4/4', () => {
+    const s = setup(['Test Kithkin', 'Test Kithkin', 'Test Bear'], ['Test Rally']);
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    const t = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Rally'), targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    expect(size(t, bear)).toEqual([4, 4]);
+  });
+
+  it('D2285: the Hero gets +3/+3 from the Captain\'s toughness; the Bear and the Captain do not', () => {
+    let s = setup(['Test Captain', 'Test Hero', 'Test Bear'], [], 'declare-attackers');
+    const [captain, hero, bear] = ['Test Captain', 'Test Hero', 'Test Bear'].map((n) => find(s, 0, 'battlefield', n));
+    s = drain(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: captain!, defender: 1 }] }), 20);
+    expect([size(s, hero!), size(s, bear!), size(s, captain!)]).toEqual([[4, 4], [2, 2], [2, 3]]);
+  });
+
+  it('D2286: "creatures blocking enchanted creature" stays refused (another creature, not a state)', () => {
+    const coils = row('Test Coils', 'Enchantment — Aura', 'Enchant creature\nSacrifice Test Coils: Destroy all non-Wall creatures blocking enchanted creature.', { colors: ['B'] });
+    const read = compileCard(coils as never);
+    expect(read.ok && read.unread.map((u) => u.line)).toEqual(['Sacrifice Test Coils: Destroy all non-Wall creatures blocking enchanted creature.']);
+  });
+
+  it('D2286: one equipped creature, one life; no enchanted creature, none', () => {
+    let s = setup(['Test Gear', 'Test Bear', 'Test Hero'], ['Test Count', 'Test Auras']);
+    s = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Gear'), abilityIndex: 0, targets: [{ kind: 'card', id: find(s, 0, 'battlefield', 'Test Bear') }] } as Action)), 20);
+    const t = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Count') })), 20);
+    const u = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Auras') })), 20);
+    expect([life(t, 0) - life(s, 0), life(u, 0) - life(s, 0)]).toEqual([1, 0]);
+  });
+});
