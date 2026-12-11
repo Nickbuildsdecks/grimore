@@ -129023,3 +129023,56 @@ describe('Commander one-liners: "double all damage that creature sources you con
     expect([before, during, characteristicsOf(s, s.instances[agent]!).keywords.has('indestructible')]).toEqual([false, true, true]);
   });
 });
+
+describe('Commander one-liners: tokens kept from damage, no spells in combat, "double its power", a Food per player attacked (D2276-D2279)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const WARDEN = row('Test Warden', 'Legendary Creature — Human Cleric', 'Prevent all damage that would be dealt to creature tokens you control.', { colors: ['W'], power: '1', toughness: '1' });
+  const SERAPH = row('Test Seraph', 'Legendary Creature — Angel', 'Players can\'t cast spells during combat.', { colors: ['W'], power: '4', toughness: '4' });
+  const LONER = row('Test Loner', 'Legendary Creature — Ogre', 'Whenever Test Loner attacks alone, double its power and toughness until end of turn.', { colors: ['R'], power: '3', toughness: '3' });
+  const COOK = row('Test Cook', 'Legendary Creature — Human Citizen', 'Whenever you attack, you create a Food token for each player being attacked.', { colors: ['G'], power: '2', toughness: '2' });
+  const TOKENS = row('Test Litter', 'Sorcery', 'Create a 2/2 green Bear creature token.', { colors: ['G'] });
+  const SHOCK = row('Test Shock', 'Instant', 'Test Shock deals 2 damage to any target.', { colors: ['R'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [WARDEN, SERAPH, LONER, COOK, TOKENS, SHOCK, BEAR];
+  const deck = customDeck({ id: 'd2276', name: 'Commanders', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 39 }], data: ROWS as never[] });
+  const setup = (mine: string[], hand: string[], step: Step = 'precombat-main') => advanceTo(arena({ decks: { 0: 'd2276', 1: 'd2276' }, deckSpecs: { d2276: deck.deck }, hands: { 0: hand }, battlefield: { 0: mine, 1: [] }, turn: 3, firstSeat: 0 }), step);
+  const named = (s: GameState, name: string) => Object.keys(s.instances).filter((id) => s.instances[id]!.zone === 'battlefield' && s.cardDefs[s.instances[id]!.defKey]?.name === name);
+
+  it('all four read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [WARDEN, SERAPH, LONER, COOK]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('D2276: a Shock leaves the Bear token alive and kills the nontoken Bear', () => {
+    let s = setup(['Test Warden', 'Test Bear'], ['Test Litter', 'Test Shock', 'Test Shock']);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Litter') })), 20);
+    const token = Object.keys(s.instances).find((id) => s.instances[id]!.isToken && s.instances[id]!.zone === 'battlefield')!;
+    const bear = find(s, 0, 'battlefield', 'Test Bear');
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Shock'), targets: [{ kind: 'card', id: token }] } as Action)), 20);
+    s = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Shock'), targets: [{ kind: 'card', id: bear }] } as Action)), 20);
+    expect([s.instances[token]?.zone, s.instances[bear]!.zone]).toEqual(['battlefield', 'graveyard']);
+  });
+
+  it('D2277: its own controller can cast a Shock in the main phase but not during combat', () => {
+    const s = setup(['Test Seraph', 'Test Bear'], ['Test Shock'], 'declare-attackers');
+    const main = setup(['Test Seraph', 'Test Bear'], ['Test Shock']);
+    const cast = (state: GameState) => ({ type: 'auto:cast', by: 0, card: find(state, 0, 'hand', 'Test Shock'), targets: [{ kind: 'player', seat: 1 }] }) as Action;
+    const attacked = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: find(s, 0, 'battlefield', 'Test Bear'), defender: 1 }] });
+    expect(refusal(main, cast(main))).toBeNull();
+    expect(refusal(attacked, cast(attacked))).toMatch(/during combat/);
+  });
+
+  it('D2278: attacking alone, a 3/3 becomes 6/6', () => {
+    let s = setup(['Test Loner'], [], 'declare-attackers');
+    const loner = find(s, 0, 'battlefield', 'Test Loner');
+    s = drain(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: loner, defender: 1 }] }), 20);
+    const ch = characteristicsOf(s, s.instances[loner]!);
+    expect([ch.power, ch.toughness]).toEqual([6, 6]);
+  });
+
+  it('D2279: attacking one player makes one Food', () => {
+    let s = setup(['Test Cook', 'Test Bear'], [], 'declare-attackers');
+    s = drain(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: find(s, 0, 'battlefield', 'Test Bear'), defender: 1 }] }), 20);
+    expect(named(s, 'Food').length).toBe(1);
+  });
+});

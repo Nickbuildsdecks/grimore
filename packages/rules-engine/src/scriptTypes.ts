@@ -4228,7 +4228,9 @@ export type CastLimit =
    * name" (Council of the Absolute, Gideon's Intervention), "… spells with even mana values" (Void
    * Winnower).
    */
-  | 'opponents-no-noncreature' | 'opponents-no-spells-combat' | 'opponents-chosen-name' | 'opponents-even-mana-value';
+  | 'opponents-no-noncreature' | 'opponents-no-spells-combat' | 'opponents-chosen-name' | 'opponents-even-mana-value'
+  /** D2277: "Players can't cast spells during combat" (Basandra, Battle Seraph), every player's casts. */
+  | 'players-no-spells-combat';
 
 /** One option of a choice of additional costs (D1717): see `CardScript.additionalCost`'s `either`. */
 export type EitherCostOption =

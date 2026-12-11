@@ -1138,6 +1138,9 @@ export function castProhibition(
     if (limit === 'opponents-no-spells-combat' && theirs && (COMBAT_STEPS as readonly string[]).includes(state.step)) {
       return `${name}: your opponents can't cast spells during combat`;
     }
+    if (limit === 'players-no-spells-combat' && (COMBAT_STEPS as readonly string[]).includes(state.step)) {
+      return `${name}: players can't cast spells during combat`;
+    }
     if (limit === 'opponents-even-mana-value' && theirs && manaValue !== undefined && manaValue % 2 === 0) {
       return `${name}: your opponents can't cast spells with even mana values`;
     }

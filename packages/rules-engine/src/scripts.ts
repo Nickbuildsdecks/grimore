@@ -27598,6 +27598,14 @@ function countOfThing(
   const text = thing.trim();
   const self = selfRef(name);
 
+  /*
+    "For each player being attacked" (D2279, Apothecary White): the players the current combat's
+    attacks are aimed at, each once (CR 506.2). An attack on a planeswalker is not on its player.
+  */
+  if (/^(?:player|opponent) being attacked$/i.test(text)) {
+    return (c) => new Set(c.state.combat.attacks.filter((a) => a.planeswalker === undefined).map((a) => a.defender)).size;
+  }
+
   // "For each strength vote" (D1361): only while a vote is being read, the word one of its two.
   const voted = voteWords === null ? null : /^(.+?) votes?$/i.exec(text);
   if (voted !== null && voteWords!.includes(voted[1]!.toLowerCase())) {
@@ -38975,15 +38983,22 @@ function readEffectCore(
     };
   }
   // And its own (D2123): "Double Targ Nar's power and toughness until end of turn" (Reckless Amplimancer).
-  const doubledSelf = new RegExp(`^double (?:${selfRef(name)})'s (power(?: and toughness)?) until end of turn$`, 'i').exec(clause.trim());
-  if (doubledSelf !== null && name !== '') {
+  /*
+    And "its" on a permanent's trigger (D2278): "Whenever Grunn attacks alone, double its power and
+    toughness until end of turn" (Grunn, the Lonely King). "It" is the creature the event is about;
+    with none, the permanent the ability is on, as D2028's "on it" reads it.
+  */
+  const doubledIts = where === 'battlefield' ? /^double its (power(?: and toughness)?) until end of turn$/i.exec(clause.trim()) : null;
+  const doubledSelf = doubledIts ?? new RegExp(`^double (?:${selfRef(name)})'s (power(?: and toughness)?) until end of turn$`, 'i').exec(clause.trim());
+  if (doubledSelf !== null && (name !== '' || doubledIts !== null)) {
     const both = / and toughness$/i.test(doubledSelf[1]!);
     return {
       effect: (c) => {
-        const inst = c.state.instances[c.source];
+        const who = doubledIts === null ? c.source : (c.subject ?? c.source);
+        const inst = c.state.instances[who];
         if (inst === undefined || inst.zone !== 'battlefield') return c.state;
         const now = characteristicsOf(c.state, inst);
-        return pump(c.state, [c.source], c.source, c.controller, {
+        return pump(c.state, [who], c.source, c.controller, {
           power: Math.max(0, now.power),
           ...(both ? { toughness: Math.max(0, now.toughness) } : {}),
         });
@@ -53257,7 +53272,9 @@ function preventionStaticFromLine(line: string, name: string): Partial<CardScrip
   // "Attacking creatures you control" (D821): Dolmen Gate, Iroas — the D941 filter on the scope.
   // And "attacking artifact creatures you control" (D829, Losheel): D735's kind filter beside it.
   const attacking = /^attacking (artifact )?(creatures you control)$/i.exec(subject);
-  const scope = scopes[(players?.[1] ?? attacking?.[2] ?? subject).toLowerCase()];
+  // "Creature tokens you control" (D2276, Emmara Tandris): D655's token kind on the same scope.
+  const tokens = /^creature tokens you control$/i.test(subject);
+  const scope = tokens ? 'controller-creatures' : scopes[(players?.[1] ?? attacking?.[2] ?? subject).toLowerCase()];
   if (scope === undefined || (attacking !== null && players !== null)) return null;
   return {
     statics: [{
@@ -53267,6 +53284,7 @@ function preventionStaticFromLine(line: string, name: string): Partial<CardScrip
         ...(players === null ? {} : { preventsDamageToPlayers: 'controller' as const }),
         ...(attacking === null ? {} : { onlyAttacking: true as const }),
         ...(attacking?.[1] === undefined ? {} : { onlyKind: ['artifact' as const] }),
+        ...(tokens ? { onlyKind: ['token' as const] } : {}),
       },
     }],
   };
@@ -54062,6 +54080,7 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
     // D2191: the opponents' casts, by kind, by step, by the chosen name, by an even mana value.
     [/^your opponents can't cast noncreature spells$/i, ['opponents-no-noncreature']],
     [/^your opponents can't cast spells during combat$/i, ['opponents-no-spells-combat']],
+    [/^players can't cast spells during combat$/i, ['players-no-spells-combat']],
     [/^your opponents can't cast spells with the chosen name$/i, ['opponents-chosen-name']],
     [/^your opponents can't cast spells with even mana values(?: \(zero is even\.\))?$/i, ['opponents-even-mana-value']],
     [/^during your turn, your opponents can't cast spells or activate abilities of artifacts, creatures, or enchantments$/i,
