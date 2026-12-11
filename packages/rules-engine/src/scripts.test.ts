@@ -128980,3 +128980,46 @@ describe('Commander one-liners: "that much damage plus 1" from any source, "anot
     expect([life(s, 1) - life(t, 1), life(v, 1) - life(w, 1)]).toEqual([3, 1]);
   });
 });
+
+describe('Commander one-liners: "double all damage that creature sources you control would deal", the plural "enter with an additional counter", "as long as it attacked this turn" (D2273-D2275)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const DOUBLER = row('Test Titan Pair', 'Legendary Creature — Human Warrior', '{0}: Test Titan Pair deals 1 damage to any target.\nDouble all damage that creature sources you control would deal.', { colors: ['R'], power: '2', toughness: '2' });
+  const COUNSEL = row('Test Counsel', 'Legendary Creature — Human Advisor', 'Other creatures you control enter with an additional +1/+1 counter on them.', { colors: ['W'], power: '1', toughness: '1' });
+  const AGENT = row('Test Agent', 'Legendary Creature — Human Soldier', 'Test Agent has indestructible as long as it attacked this turn.', { colors: ['B'], power: '3', toughness: '3' });
+  const SHOCK = row('Test Shock', 'Instant', 'Test Shock deals 2 damage to any target.', { colors: ['R'] });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [DOUBLER, COUNSEL, AGENT, SHOCK, BEAR];
+  const deck = customDeck({ id: 'd2273', name: 'Commanders', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 45 }], data: ROWS as never[] });
+  const setup = (mine: string[], hand: string[], step: Step = 'precombat-main') => advanceTo(arena({ decks: { 0: 'd2273', 1: 'd2273' }, deckSpecs: { d2273: deck.deck }, hands: { 0: hand }, battlefield: { 0: mine, 1: [] }, turn: 3, firstSeat: 0 }), step);
+
+  it('all three read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [DOUBLER, COUNSEL, AGENT]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('D2273: the creature\'s ping deals 2, a Shock still deals 2', () => {
+    const s = setup(['Test Titan Pair'], ['Test Shock']);
+    const ping = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Titan Pair'), abilityIndex: 0, targets: [{ kind: 'player', seat: 1 }] } as Action)), 20);
+    const shock = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Shock'), targets: [{ kind: 'player', seat: 1 }] } as Action)), 20);
+    expect([life(s, 1) - life(ping, 1), life(s, 1) - life(shock, 1)]).toEqual([2, 2]);
+  });
+
+  it('D2274: a Bear cast under it enters with a +1/+1 counter', () => {
+    const s = setup(['Test Counsel'], ['Test Bear']);
+    const bear = find(s, 0, 'hand', 'Test Bear');
+    const t = drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: bear })), 20);
+    expect(t.instances[bear]!.zone).toBe('battlefield');
+    expect(t.instances[bear]!.counters['+1/+1'] ?? 0).toBe(1);
+  });
+
+  it('D2275: indestructible only once it has attacked this turn', () => {
+    let s = setup(['Test Agent'], [], 'declare-attackers');
+    const agent = find(s, 0, 'battlefield', 'Test Agent');
+    const before = characteristicsOf(s, s.instances[agent]!).keywords.has('indestructible');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: agent, defender: 1 }] });
+    const during = characteristicsOf(s, s.instances[agent]!).keywords.has('indestructible');
+    // Still so after combat, when it is no longer attacking.
+    s = advanceTo(drain(passBoth(s), 20), 'postcombat-main');
+    expect([before, during, characteristicsOf(s, s.instances[agent]!).keywords.has('indestructible')]).toEqual([false, true, true]);
+  });
+});

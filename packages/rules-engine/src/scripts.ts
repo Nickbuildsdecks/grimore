@@ -52714,6 +52714,8 @@ function staticCondition(printed: string, name: string): NonNullable<PumpOptions
   if (new RegExp(`^(?:${self} is|it's) attacking$`, 'i').test(text)) return { kind: 'source-attacking' };
   // "As long as it's attacking alone" (D1584): Dream Prowler, Errant Minion's cousins.
   if (new RegExp(`^(?:${self} is|it's) attacking alone$`, 'i').test(text)) return { kind: 'source-attacking', alone: true };
+  // "As long as it attacked this turn" (D2275): see `StaticCondition` 'source-attacking'.
+  if (new RegExp(`^(?:${self}|it) attacked this turn$`, 'i').test(text)) return { kind: 'source-attacking', attackedThisTurn: true };
   if (new RegExp(`^(?:${self} is|it's) equipped$`, 'i').test(text)) return { kind: 'source-equipment', atLeast: 1 };
   // And "it's enchanted" (D1585, Fledgling Osprey), the spelling "it's equipped" already had.
   if (new RegExp(`^(?:${self} is|it's) enchanted$`, 'i').test(text)) return { kind: 'source-auras', atLeast: 1 };
@@ -53527,6 +53529,19 @@ function staticFromLine(line: string, name = ''): Partial<CardScript> | null {
         ...(/opponent/i.test(multiplied[3]!) ? { opponents: true as const } : {}),
         ...(multiplied[1]!.toLowerCase() === 'creature' ? { creatures: true as const } : {}),
         ...(multiplied[2] === undefined ? {} : { noncombatOnly: true as const }),
+      },
+    };
+  }
+  /*
+    "Double all damage that creature sources you control would deal" (D2273, Absorbing Man and
+    Titania): the same replacement as Gratuitous Violence's, to any permanent or player.
+  */
+  const allDamage = /^(double|triple) all damage that (creature )?sources you control would deal\.?$/i.exec(plain(line).trim());
+  if (allDamage !== null) {
+    return {
+      damageMultiplier: {
+        factor: allDamage[1]!.toLowerCase() === 'double' ? 2 : 3,
+        ...(allDamage[2] === undefined ? {} : { creatures: true as const }),
       },
     };
   }
@@ -54631,6 +54646,16 @@ function entersWithFromLine(line: string, name: string): Partial<CardScript> | n
     permanent making the replacement chose as it entered (`chosen.type`). With nothing chosen, nothing
     fits.
   */
+  /*
+    The plural (D2274): "Other creatures you control enter with an additional +1/+1 counter on them"
+    (Deanna Troi, Psychic Counsel), "Legendary creatures you control …" (Bard Class): read as "Each
+    (other) creature you control enters with an additional +1/+1 counter on it".
+  */
+  const plural = /^(other )?((?:[a-z]+ )?)creatures you control enter with an additional (\+1\/\+1) counter on them$/i
+    .exec(plain(line).trim().replace(/\.\s*$/, ''));
+  if (plural !== null) {
+    return entersWithFromLine(`Each ${plural[1] ?? ''}${plural[2]!.toLowerCase()}creature you control enters with an additional ${plural[3]!} counter on it`, name);
+  }
   const chosenKind = /^each other creature you control of the chosen type enters with an additional (\+1\/\+1) counter on it$/i
     .exec(plain(line).trim().replace(/\.\s*$/, ''));
   if (chosenKind !== null) {

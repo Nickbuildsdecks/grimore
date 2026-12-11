@@ -2798,7 +2798,7 @@ export interface ContinuousEffect {
      * "As long as it's attacking", and "… attacking alone" (D1584): the only creature attacking, as
      * CR 506.5 defines it — another removed from combat leaves it attacking alone.
      */
-    | { readonly kind: 'source-attacking'; readonly alone?: true }
+    | { readonly kind: 'source-attacking'; readonly alone?: true; readonly attackedThisTurn?: true }
     /** "As long as ~ is enchanted": Auras attached to the source. */
     | { readonly kind: 'source-auras'; readonly atLeast: number }
     /** Hellbent and its cousins: "you have no cards in hand", "N or more cards in hand". */
@@ -3448,6 +3448,14 @@ function conditionMet(state: GameState, effect: ContinuousEffect): boolean {
     return source !== undefined && source.zone === 'battlefield' && (source.prepared === true) === cond.prepared;
   }
   if (cond.kind === 'source-attacking') {
+    /*
+      "As long as it attacked this turn" (D2275, Agent Frank Horrigan): this object's own declaration
+      this turn, as boast reads it (`GameState.attackersThisTurn`, CR 508.4 and CR 400.7).
+    */
+    if (cond.attackedThisTurn === true) {
+      const seq = state.instances[effect.source]?.objectSeq ?? 0;
+      return (state.attackersThisTurn ?? []).includes(`${effect.source}#${seq}`);
+    }
     if (cond.alone === true) return state.combat.attacks.length === 1 && state.combat.attacks[0]!.attacker === effect.source;
     return state.combat.attacks.some(({ attacker }) => attacker === effect.source);
   }
