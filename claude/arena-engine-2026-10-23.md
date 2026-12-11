@@ -76848,3 +76848,15 @@ Coverage: 21,655 of 31,906 cards (+5 over D2279's 21,650), 46,559 of 59,887 line
 **Tests.** 5 engine tests: all read whole; two Kithkin make a targeted Bear 4/4; the Captain attacking gives another Hero +3/+3 from its toughness of 3, and not a Bear or itself; with one equipped creature, "for each equipped creature you control" gains 1 life and "for each enchanted creature you control" gains none; Coils of the Medusa's line stays unread. **Faults** caught: the unchanged plural refused; "other" dropped (the Captain pumped too); equipped always true; enchanted always true; the blocking guard removed.
 
 Coverage: 21,665 of 31,906 cards (+10 over D2283's 21,655), 46,576 of 59,887 lines (+17).
+
+## D2287 to D2288 — Commander one-liners: "target non-Human creature card from your graveyard", and "any other target"
+
+**D2287 — "non-<Subtype>" on a card in a graveyard.** "Return target non-Human creature card from your graveyard to your hand" (Survivors' Bond), "return target non-Assassin historic card" (Elena, Turk Recruit), "Put target non-Dragon creature card from a graveyard onto the battlefield" (Junji, the Midnight Sky), "non-Aura enchantment card". `graveyardTypeTest` (D919) reads the rest of the phrase and adds "not of that subtype", with the card's own subtypes (`cardHasSubtype`, so a changeling, every creature type, is never "non-Human", CR 702.73a). Only a real subtype is read, as D919 validates its subtypes.
+
+**D2288 — "any other target" in a permanent's trigger.** Screaming Nemesis's and Black Panther, Most Dangerous's "Whenever ~ is dealt damage, it deals that much damage to any other target" (Black Panther's "he" read as "it"). Where the trigger's clause names no other target, "other" can only be other than the permanent itself: any target but the permanent whose ability this is, and a player is always another target. A spell's "any other target" is not read this way: Bond of Passion's comes after the creature it steals and means a target other than that one, which a target's filter cannot see, so it stays unread (D516's test). The second piece of a split damage sentence keeps D1059's reading.
+
+**Read now.** 9 lines, none lost; 5 more cards whole in the full corpus. Besides the four commanders above and Survivors' Bond, whose two modes now both read, "non-Saga permanent card" reads The World Spell's chapter line.
+
+**Tests.** 3 engine tests: both read whole; with a Human card and a Bear card in the graveyard, the Bond refuses the Human and returns the Bear; the Nemesis's target refuses the Nemesis itself and allows a Bear and the opponent. **Faults** caught: the subtype exclusion dropped; the source allowed as its own target.
+
+Coverage: 21,670 of 31,906 cards (+5 over D2286's 21,665), 46,585 of 59,887 lines (+9).
