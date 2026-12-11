@@ -76766,3 +76766,15 @@ Coverage: 21,621 of 31,906 cards (+11 over D2265's 21,610), 46,521 of 59,887 lin
 **Tests.** 3 engine tests: both read whole; under the Reaper's attack the returned Bear is on the battlefield, tapped and attacking the same player; a dying Elf offers "Pay {1} and 1 life", and taking it draws a card, taps a land and costs exactly 1 life. **Faults** caught: the Bear entering without joining the attack; the life not paid; the mana not paid.
 
 Coverage: 21,627 of 31,906 cards (+6 over D2267's 21,621), 46,527 of 59,887 lines (+6).
+
+## D2270 to D2271 — Commander one-liners: "those tokens plus an additional Food token", and an Ally's triggers doubled
+
+**D2270 — an extra named token on every creation of tokens.** "If one or more tokens would be created under your control, those tokens plus an additional Food token are created instead" (Peregrin Took; Donatello, the Brains with a Mutagen token) and "If you would create one or more tokens, instead create those tokens plus an additional Food token" (Tippy-Toe, Terrific Partner). A printed part (`token-plus`, CR 614.1a), as D866's Xorn is: `addTokens` makes one more of the named token for each such permanent its creator controls, face up and with its abilities. The extra token is part of the same creation, so it is not added to again: a Food made with a Food add-on is two Foods, not an endless run. It is made before doubling, so a Parallel Lives doubles it too (CR 616.1: the controller orders the replacements, and that order gives the most). Only the engine's predefined tokens (Treasure, Clue, Food, Blood, Powerstone, Gold, Lander, Mutagen, Junk, Shard, Map). `effects.ts` gets their definitions from `scripts.ts` by registration, since it does not import that module.
+
+**D2271 — trigger doubling by the triggering permanent's creature type.** "If a triggered ability of an Ally you control triggers, that ability triggers an additional time" (Katara, the Fearless; Clara Oswald's Doctors), "If an ability of another Wolf you control triggers, …" (Chief of the Wilds), "If an ability of a Ninja creature you control triggers, …" (Splinter, Radical Rat). D1228's `extraTriggers` gains `on: 'any'` with `watcherSubtypes` and `otherWatcher`: whatever the event, one more trigger for each such permanent when the permanent whose ability triggered is on the battlefield, controlled by the doubler's controller and of the type (read live), and is not the doubler itself when it says "another".
+
+**Read now.** 7 lines, none lost; 6 more cards whole in the full corpus. All seven are commanders.
+
+**Tests.** 3 engine tests: both read whole; under the Food add-on a Treasure spell makes a Treasure and a Food, and a Food spell makes two Foods (not more); under the Ally doubler an Ally's enter trigger gains 2 life and a non-Ally's gains 1. **Faults** caught: the add-on ignored; the add-on's own token added to again; every type doubled; the type doubler's count dropped.
+
+Coverage: 21,633 of 31,906 cards (+6 over D2269's 21,627), 46,534 of 59,887 lines (+7).
