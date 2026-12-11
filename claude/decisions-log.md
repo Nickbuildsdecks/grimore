@@ -94348,3 +94348,15 @@ Coverage: 21,672 of 31,906 cards (+2 over D2288's 21,670), 46,587 of 59,887 line
 **Tests.** 2 engine tests: four shapes of the cycle read whole (Dega's, Ana's "that creature … instead", Ceta's "instead draw two cards, then discard a card", Raka's bare damage); with a black permanent the Dega gains 2, with black and red 4, with neither none. **Faults** caught: the larger effect never used; either colour taken for both.
 
 Coverage: 21,677 of 31,906 cards (+5 over D2290's 21,672), 46,592 of 59,887 lines (+5).
+
+## D2292 to D2293 — Commander one-liners: "investigate for each …", and "double the power of each Dragon you control"
+
+**D2292 — investigate by a count.** "At the beginning of your end step, investigate for each opponent who lost life this turn" (Teysa, Opulent Oligarch), "Whenever Chief Jim Hopper attacks, investigate once for each nontoken attacking creature", and "investigate X times, where X is …". D901's "investigate twice" with the number read off the board as the clause resolves (`countOfThing`, `boardCount`): one Clue per investigation (CR 701.16a), none for a count of 0. And the count "opponent who lost life this turn", from `lifeLostThisTurn`, beside D1273's "opponent who was dealt damage this turn".
+
+**D2293 — "double the power of each <Type> you control until end of turn"** (Thrakkus the Butcher's Dragons). D834's "each [other] creature you control" with a creature type: each creature of that type gets +X/+0 where X is its power as the ability resolves (CR 701.10e), and a negative power gets +0.
+
+**Read now.** 5 lines, none lost; 4 more cards whole in the full corpus. Besides the three commanders above, Ethereal Investigator's "investigate X times, where X is the number of opponents you have" and Kaito, Bane of Nightmares's "draw a card for each opponent who lost life this turn" read.
+
+**Tests.** 3 engine tests: all three read whole; "investigate for each creature you control" with two creatures makes two Clues, "for each opponent who lost life this turn" makes one after a Shock to the opponent and none before it; Thrakkus attacking doubles its own and another Dragon's power and leaves a Bear alone. **Faults** caught: the count ignored (always one Clue); every opponent counted; every creature doubled.
+
+Coverage: 21,681 of 31,906 cards (+4 over D2291's 21,677), 46,597 of 59,887 lines (+5).
