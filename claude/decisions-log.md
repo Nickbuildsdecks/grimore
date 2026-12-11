@@ -94360,3 +94360,15 @@ Coverage: 21,677 of 31,906 cards (+5 over D2290's 21,672), 46,592 of 59,887 line
 **Tests.** 3 engine tests: all three read whole; "investigate for each creature you control" with two creatures makes two Clues, "for each opponent who lost life this turn" makes one after a Shock to the opponent and none before it; Thrakkus attacking doubles its own and another Dragon's power and leaves a Bear alone. **Faults** caught: the count ignored (always one Clue); every opponent counted; every creature doubled.
 
 Coverage: 21,681 of 31,906 cards (+4 over D2291's 21,677), 46,597 of 59,887 lines (+5).
+
+## D2294 to D2295 — "as long as there's a Lesson card in your graveyard", and "loses 2 life and draws two cards"
+
+**D2294 — the contraction "there's".** D1728's "there is a land card in your graveyard" with the printed contraction: "Aang has vigilance as long as there's a Lesson card in your graveyard" (Aang, A Lot to Learn) and the Lesson-matters cards that print it the same way, as a static condition and as an intervening "if". The same condition (`controller-graveyard` with the card's types or subtypes).
+
+**D2295 — "target player loses N life and draws N cards"**, the other order of Sign in Blood's sentence (D576): "At the beginning of each player's upkeep, that player loses 2 life and draws two cards" (Seizan, Perverter of Truth), with "that player" read as the upkeep's player as the first order already is. The life first, then the cards, as printed.
+
+**Read now.** 6 lines, none lost; 6 more cards whole in the full corpus: Aang, A Lot to Learn and Seizan, Perverter of Truth, and the Lesson cards Dragonfly Swarm, First-Time Flyer, Walltop Sentries and Leaves from the Vine's chapter III.
+
+**Tests.** 3 engine tests: both read whole; the Pupil has vigilance with a Lesson card in its controller's graveyard and not with an empty one; at its controller's upkeep the Seer's trigger costs 2 life and draws two cards. **Faults** caught: the contraction refused; the draw dropped.
+
+Coverage: 21,686 of 31,906 cards (+5 over D2293's 21,681), 46,602 of 59,887 lines (+5).
