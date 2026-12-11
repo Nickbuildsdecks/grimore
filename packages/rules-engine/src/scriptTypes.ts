@@ -4522,9 +4522,16 @@ export interface CardScript {
    * permanent); `yours` for "a creature **you control** attacking". Each such permanent adds one.
    */
   readonly extraTriggers?: readonly {
-    readonly on: 'entering' | 'dying' | 'attacking';
+    /**
+     * `any` (D2271): whatever the event, when the triggering permanent is of a creature type —
+     * "If a triggered ability of an Ally you control triggers, that ability triggers an additional
+     * time", "If an ability of another Wolf you control triggers …" (`watcherSubtypes`, `otherWatcher`).
+     */
+    readonly on: 'entering' | 'dying' | 'attacking' | 'any';
     readonly kinds?: readonly string[];
     readonly yours?: true;
+    readonly watcherSubtypes?: readonly string[];
+    readonly otherWatcher?: true;
   }[];
   /**
    * "If you would draw a card while your library has no cards in it, you win the game instead."

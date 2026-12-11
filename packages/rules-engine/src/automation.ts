@@ -3511,7 +3511,25 @@ function extraTriggerCount(state: GameState, event: TriggerEvent, watcher: CardI
   const on = event.kind === 'etb' || event.kind === 'permanents-entered' ? 'entering'
     : event.kind === 'dies' || event.kind === 'creatures-died' ? 'dying'
       : event.kind === 'attacks' ? 'attacking' : null;
-  if (on === null) return 0;
+  /*
+    By the triggering permanent's creature type (D2271), whatever the event: a permanent on the
+    battlefield, controlled by the doubler's controller, of the type, and not the doubler itself
+    when it says "another". Read live.
+  */
+  let byType = 0;
+  if (watcher.zone === 'battlefield') {
+    const watcherLine = characteristicsOf(state, watcher).typeLine;
+    for (const id of listAt(state, zoneKey(watcher.zoneSeat, 'battlefield'))) {
+      const inst = state.instances[id];
+      if (inst === undefined || isFaceDownPermanent(inst) || allAbilitiesLost(state, inst)) continue;
+      for (const doubler of scriptForCard(state.cardDefs[inst.defKey])?.extraTriggers ?? []) {
+        if (doubler.on !== 'any' || doubler.watcherSubtypes === undefined) continue;
+        if (doubler.otherWatcher === true && watcher.id === inst.id) continue;
+        if (doubler.watcherSubtypes.some((sub) => hasSubtype(watcherLine, sub.toLowerCase()))) byType += 1;
+      }
+    }
+  }
+  if (on === null) return byType;
   /*
     A permanent's (D2229): not a card elsewhere, such as a spell in a graveyard whose turn-long
     trigger (Rite of Harmony's) is watching. A creature's own death trigger still counts.
@@ -3534,7 +3552,7 @@ function extraTriggerCount(state: GameState, event: TriggerEvent, watcher: CardI
       if (batch !== null ? batch.some((one) => fits(one.types, one.seat)) : fits(types, seat)) extra += 1;
     }
   }
-  return extra;
+  return extra + byType;
 }
 
 function raise(

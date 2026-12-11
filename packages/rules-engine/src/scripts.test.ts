@@ -128911,3 +128911,37 @@ describe('Commander one-liners: reanimation "tapped and attacking", "you may pay
     expect([ids(s, 0, 'hand').length - hand, lifeBefore - life(s, 0), ids(s, 0, 'battlefield').filter((id) => s.instances[id]!.tapped).length]).toEqual([0, 1, 1]);
   });
 });
+
+describe('Commander one-liners: "those tokens plus an additional Food token", an Ally\'s triggers doubled (D2270 to D2271)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const HOBBIT = row('Test Hobbit', 'Legendary Creature — Halfling', 'If one or more tokens would be created under your control, those tokens plus an additional Food token are created instead.', { colors: ['G'], power: '1', toughness: '1' });
+  const CAPTAIN = row('Test Captain', 'Legendary Creature — Human Ally', 'If a triggered ability of an Ally you control triggers, that ability triggers an additional time.', { colors: ['W'], power: '2', toughness: '2' });
+  const SCOUT = row('Test Scout', 'Creature — Human Ally', 'When Test Scout enters, you gain 1 life.', { colors: ['W'], power: '1', toughness: '1' });
+  const LONER = row('Test Loner', 'Creature — Human', 'When Test Loner enters, you gain 1 life.', { colors: ['W'], power: '1', toughness: '1' });
+  const COIN = row('Test Coin', 'Sorcery', 'Create a Treasure token.');
+  const SNACK = row('Test Snack', 'Sorcery', 'Create a Food token.');
+  const ROWS = [HOBBIT, CAPTAIN, SCOUT, LONER, COIN, SNACK];
+  const deck = customDeck({ id: 'd2270', name: 'Commanders', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 42 }], data: ROWS as never[] });
+  const setup = (mine: string[], hand: string[]) => advanceTo(arena({ decks: { 0: 'd2270', 1: 'd2270' }, deckSpecs: { d2270: deck.deck }, hands: { 0: hand }, battlefield: { 0: mine, 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const cast = (s: GameState, name: string) => drain(passBoth(drain(passBoth(drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name) } as Action)), 20)), 20)), 20);
+  const count = (s: GameState, name: string) => namesIn(s, 0, 'battlefield').filter((n) => n === name).length;
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [HOBBIT, CAPTAIN]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('D2270: a Treasure comes with a Food, and a Food with one more Food, not an endless run', () => {
+    const t = cast(setup(['Test Hobbit'], ['Test Coin']), 'Test Coin');
+    const u = cast(setup(['Test Hobbit'], ['Test Snack']), 'Test Snack');
+    expect([count(t, 'Treasure'), count(t, 'Food'), count(u, 'Food')]).toEqual([1, 1, 2]);
+  });
+
+  it('D2271: an Ally\'s enter trigger triggers twice, a non-Ally\'s once', () => {
+    const s = setup(['Test Captain'], ['Test Scout']);
+    const t = cast(s, 'Test Scout');
+    const v = setup(['Test Captain'], ['Test Loner']);
+    const u = cast(v, 'Test Loner');
+    expect([life(t, 0) - life(s, 0), life(u, 0) - life(v, 0)]).toEqual([2, 1]);
+  });
+});

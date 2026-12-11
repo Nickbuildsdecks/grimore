@@ -15,7 +15,7 @@
  */
 import type { CardScript } from './scriptTypes.js';
 import {
-  allAbilitiesLost, characteristicsOf, conditionHolds, hasSubtype, THE_RING, countersAfterReplacement, countersByPlayer, countersPrevented, playerCountersPrevented, effectReaches, type CreatureKindWord, hasType, parseTypeLine, playerProtected, printedColors, protectedFrom, tokenMultiplier, treasureBonus, registerCounterMarkers, creatureTokensBecomeAngels, type ContinuousEffect,
+  allAbilitiesLost, characteristicsOf, conditionHolds, hasSubtype, THE_RING, countersAfterReplacement, countersByPlayer, countersPrevented, playerCountersPrevented, effectReaches, type CreatureKindWord, hasType, parseTypeLine, playerProtected, printedColors, protectedFrom, tokenMultiplier, treasureBonus, tokenAddOns, registerCounterMarkers, creatureTokensBecomeAngels, type ContinuousEffect,
   type BlockerClause, type EffectDuration, type Keyword,
 } from './characteristics.js';
 import { defKeyFor, facesOf, zoneKey, type CardDef, type CardInstance } from './cards.js';
@@ -3876,7 +3876,36 @@ const ANGEL_TOKEN: CardDef = {
   power: '4', toughness: '4', oracleText: 'Flying, vigilance', colors: ['W'],
 };
 
+/**
+ * The predefined tokens an add-on names (D2270), registered by `scripts.ts`, which this module does
+ * not import. Empty until then, so an add-on with no definition makes nothing.
+ */
+let ADD_ON_TOKENS: Readonly<Record<string, CardDef>> = {};
+export function registerAddOnTokens(defs: Readonly<Record<string, CardDef>>): void { ADD_ON_TOKENS = defs; }
+
 export function addTokens(
+  state: GameState, seat: SeatIndex, card: CardDef, count = 1, keyOverride?: string,
+): { readonly state: GameState; readonly created: readonly string[] } {
+  const first = addTokensOnce(state, seat, card, count, keyOverride);
+  /*
+    "… those tokens plus an additional Food token" (D2270, CR 614.1a): one more of the named token for
+    each add-on its creator controls, part of the same creation and so not itself added to again.
+    Doubled as the rest are (CR 616.1: the controller orders them, and adding first gives the most).
+  */
+  if (first.created.length === 0) return first;
+  let next = first.state;
+  const created = [...first.created];
+  for (const name of tokenAddOns(state, seat)) {
+    const def = ADD_ON_TOKENS[name];
+    if (def === undefined) continue;
+    const extra = addTokensOnce(next, seat, def, 1);
+    next = extra.state;
+    created.push(...extra.created);
+  }
+  return { state: next, created };
+}
+
+function addTokensOnce(
   state: GameState, seat: SeatIndex, card: CardDef, count = 1, keyOverride?: string,
 ): { readonly state: GameState; readonly created: readonly string[] } {
   // Divine Visitation (D1860): a creature token is a 4/4 white Angel with flying and vigilance instead.

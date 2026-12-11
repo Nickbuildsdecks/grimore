@@ -47,7 +47,7 @@ import {
   copyAsToken,
   becomeMonarch, exertCreature, freezeNextUntap, loseUnspentMana, scheduleDelayed, scriptOfCard, loseTheGame, EVOKED, KICKED, KICKED_FIRST, KICKED_SECOND, UNEARTHED, EXILED_ON_LEAVING, RENOWNED, MONSTROUS,
   becomeCopyOf, wardAsks, staticEffect, manaValueOnStack, cascadeFrom, rippleFrom, trickeryFrom,
-  addEnergy, energyOf, spendEnergy, bottomPile, putOnBottomOfLibrary, wasDealtDamageThisTurn, dealtDamageToSeatThisTurn, reboundOffer, graveyardCastOffer, FADE, TIME, enterAttacking,
+  addEnergy, energyOf, spendEnergy, bottomPile, putOnBottomOfLibrary, wasDealtDamageThisTurn, dealtDamageToSeatThisTurn, reboundOffer, graveyardCastOffer, FADE, TIME, enterAttacking, registerAddOnTokens,
   transformPermanent, flipPermanent, recordExpiry, pairCreatures,
   answersFrom, type EffectContext, type PumpOptions,
 } from './effects.js';
@@ -28293,6 +28293,9 @@ const NAMED_TOKENS: Readonly<Record<string, CardDef>> = {
   Shard: SHARD_TOKEN,
   Map: MAP_TOKEN,
 };
+
+// The add-ons' tokens (D2270): `effects.ts` makes them by name and cannot import this module.
+registerAddOnTokens(NAMED_TOKENS);
 
 function namedTokenFrom(body: string): { token: CardDef; printed: string } | null {
   const made = /^create (\w+) (\w+) tokens?$/i.exec(body.trim());
@@ -57274,6 +57277,16 @@ function lineScriptForWhole(line: string, name: string): Partial<CardScript> | n
     if (on === 'entering' || kinds?.length === 1 && kinds[0] === 'creature') {
       return { extraTriggers: [{ on, ...(kinds === undefined ? {} : { kinds }), ...(/ you control$/.test(what) ? { yours: true as const } : {}) }] };
     }
+  }
+  /*
+    By the triggering permanent's creature type (D2271): "If a triggered ability of an Ally you control
+    triggers, that ability triggers an additional time", "If an ability of another Wolf you control
+    triggers, …", "If an ability of a Ninja creature you control triggers, …": each a commander's
+    line. See `CardScript.extraTriggers`.
+  */
+  const typedDoubler = /^[Ii]f (?:a triggered ability|an ability) of (?:(another) |an? )([A-Z][A-Za-z'-]*)(?: creature)? you control triggers, that ability triggers an additional time\.?$/.exec(plain(line).trim());
+  if (typedDoubler !== null && isCreatureType(typedDoubler[2]!)) {
+    return { extraTriggers: [{ on: 'any' as const, watcherSubtypes: [typedDoubler[2]!], ...(typedDoubler[1] === undefined ? {} : { otherWatcher: true as const }) }] };
   }
   /*
     "As long as ~ is untapped, players can't untap more than one land during their untap steps."
