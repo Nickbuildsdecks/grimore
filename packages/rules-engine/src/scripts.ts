@@ -36783,6 +36783,26 @@ function targetedEffect(clause: string, name: string): ReadEffect | null {
       };
     }
   }
+  /*
+    And the other order (D2295): "At the beginning of each player's upkeep, that player loses 2 life
+    and draws two cards" (Seizan, Perverter of Truth), "that player" read as the upkeep's player as
+    "draws … and loses …" already is. The life first, then the cards, as printed.
+  */
+  const bledFirst = /^target player loses (\d+) life and draws ([\w]+) cards?$/i.exec(text);
+  if (bledFirst !== null) {
+    const cards = countFrom(bledFirst[2]!);
+    const spec = targetSpecFrom('target player', false);
+    if (cards !== null && spec !== null) {
+      const life = Number(bledFirst[1]);
+      return {
+        targets: [spec],
+        effect: (c) => {
+          const seat = firstPlayerTarget(c);
+          return seat === null ? c.state : draw(loseLife(c.state, seat, life), seat, cards);
+        },
+      };
+    }
+  }
 
   /*
     "Target player draws a card" (D576), and "target opponent draws…", which is the same clause
@@ -52808,7 +52828,8 @@ function staticCondition(printed: string, name: string): NonNullable<PumpOptions
     "two or more instant and/or sorcery cards" (Ghitu Lavarunner, Spelleater Wolverine). Each word
     a card type or a capitalised subtype, any of them.
   */
-  const kindedCards = /^(?:there (?:is|are) (an?|\S+ or more) (.+?) cards? in your graveyard|(an?) (.+?) card is in your graveyard)$/i.exec(text);
+  // And the contraction (D2294): "as long as there's a Lesson card in your graveyard" (Aang, A Lot to Learn).
+  const kindedCards = /^(?:there(?: is| are|['’]s) (an?|\S+ or more) (.+?) cards? in your graveyard|(an?) (.+?) card is in your graveyard)$/i.exec(text);
   if (kindedCards !== null) {
     const atLeast = n((kindedCards[1] ?? kindedCards[3]!).replace(/ or more$/i, ''));
     const words = (kindedCards[2] ?? kindedCards[4]!).split(/,? and\/or |,? or |, /);

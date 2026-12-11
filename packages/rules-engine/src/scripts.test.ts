@@ -129318,3 +129318,35 @@ describe('Commander one-liners: investigate for each, double the power of each D
     expect([size(butcher!), size(whelp!), size(bear!)]).toEqual([[6, 3], [4, 2], [2, 2]]);
   });
 });
+
+describe('Commander one-liners: "as long as there\'s a Lesson card in your graveyard", "loses 2 life and draws two cards" (D2294-D2295)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const PUPIL = row('Test Pupil', 'Legendary Creature — Human Monk', 'Test Pupil has vigilance as long as there\'s a Lesson card in your graveyard.', { colors: ['W'], power: '2', toughness: '2' });
+  const LESSON = row('Test Lesson', 'Sorcery — Lesson', 'You gain 1 life.', { colors: ['W'] });
+  const SEER = row('Test Seer', 'Legendary Creature — Ogre Shaman', 'At the beginning of each player\'s upkeep, that player loses 2 life and draws two cards.', { colors: ['B'], power: '3', toughness: '3' });
+  const ROWS = [PUPIL, LESSON, SEER];
+  const deck = customDeck({ id: 'd2294', name: 'Commanders', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 51 }], data: ROWS as never[] });
+  const table = (mine: string[], graveyard: string[], firstSeat: 0 | 1) => advanceTo(arena({ decks: { 0: 'd2294', 1: 'd2294' }, deckSpecs: { d2294: deck.deck }, battlefield: { 0: mine, 1: [] }, graveyard: { 0: graveyard }, turn: 3, firstSeat } as never), 'precombat-main');
+  const hand = (s: GameState, seat: number) => Object.values(s.instances).filter((inst) => inst.zone === 'hand' && inst.zoneSeat === seat).length;
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [PUPIL, SEER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('D2294: vigilance with a Lesson card in the graveyard, none without', () => {
+    const vigilant = (graveyard: string[]) => {
+      const s = table(['Test Pupil'], graveyard, 0);
+      return characteristicsOf(s, s.instances[find(s, 0, 'battlefield', 'Test Pupil')]!).keywords.has('vigilance');
+    };
+    expect([vigilant(['Test Lesson']), vigilant([])]).toEqual([true, false]);
+  });
+
+  it('D2295: on its controller\'s upkeep, 2 life lost and two cards drawn', () => {
+    let s = table(['Test Seer'], [], 1);
+    s = nextTurn(s);
+    const [lifeBefore, handBefore] = [life(s, 0), hand(s, 0)];
+    s = passBoth(s);
+    expect([lifeBefore - life(s, 0), hand(s, 0) - handBefore]).toEqual([2, 2]);
+  });
+});
