@@ -76860,3 +76860,15 @@ Coverage: 21,665 of 31,906 cards (+10 over D2283's 21,655), 46,576 of 59,887 lin
 **Tests.** 3 engine tests: both read whole; with a Human card and a Bear card in the graveyard, the Bond refuses the Human and returns the Bear; the Nemesis's target refuses the Nemesis itself and allows a Bear and the opponent. **Faults** caught: the subtype exclusion dropped; the source allowed as its own target.
 
 Coverage: 21,670 of 31,906 cards (+5 over D2286's 21,665), 46,585 of 59,887 lines (+9).
+
+## D2289 to D2290 — "can't gain life for the rest of the game", and a Treasure with each Food
+
+**D2289 — life gain stopped for the rest of the game.** "Whenever Stigma Lasher deals damage to a player, that player can't gain life for the rest of the game", "You can't gain life for the rest of the game" (Welcome the Darkness). D1212's "can't gain life this turn" with the other duration: a record on the game state (`lifeGainBlockedForGame`), never cleared, which `gainLife` checks beside the turn's. "You" is read too, for either duration. Screaming Nemesis's second sentence ("If a player is dealt damage this way, they …") stays unread: it is conditional on the first sentence's damage.
+
+**D2290 — one named token's add-on.** "If you would create a Food token, instead create a Food token and a Treasure token" (Bilbo, Fellow Conspirator). D2270's token add-on, only when the token being created is the one named: a Treasure for each Food made, and nothing on any other creation (CR 614.1a). The Food is the same creation's, so it is not added to again.
+
+**Read now.** 2 lines, none lost; 2 more cards whole in the full corpus: Stigma Lasher and Bilbo, Fellow Conspirator. Welcome the Darkness's line reads in isolation, but the card's other lines ("X can't be 0", "Your life total becomes X") keep it from reading whole.
+
+**Tests.** 4 engine tests: all three read whole; after the Lasher pings the opponent a Balm gains them nothing, and before it the same Balm gains them 3, while the Lasher's controller is not blocked; "You can't gain life for the rest of the game" stops the caster's own Balm and is kept as the game's record, not the turn's; under the Hobbit a Food comes with a Treasure and a Treasure comes alone. **Faults** caught: the game's record not checked; the rest of the game kept as this turn; the add-on on every creation.
+
+Coverage: 21,672 of 31,906 cards (+2 over D2288's 21,670), 46,587 of 59,887 lines (+2).
