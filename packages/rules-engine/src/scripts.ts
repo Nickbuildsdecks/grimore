@@ -14802,6 +14802,23 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
     const n = { twice: 2, 'three times': 3, 'four times': 4 }[investigations[1]!.toLowerCase() as 'twice'];
     return { effect: (c) => createToken(c.state, c.controller, CLUE_TOKEN, n) };
   }
+  /*
+    And by a count (D2292): "investigate for each opponent who lost life this turn" (Teysa, Opulent
+    Oligarch), "investigate once for each nontoken attacking creature" (Chief Jim Hopper),
+    "investigate X times, where X is …". One Clue per investigation, read as the clause resolves.
+  */
+  const investigateEach = /^investigate (?:once )?for each (.+)$/i.exec(text);
+  const investigateX = /^investigate X times, where X is (.+)$/i.exec(text);
+  const investigateCount = investigateEach !== null ? countOfThing(investigateEach[1]!, name, 'singular')
+    : investigateX !== null ? boardCount(investigateX[1]!, name) : null;
+  if (investigateCount !== null) {
+    return {
+      effect: (c) => {
+        const n = investigateCount(c);
+        return n > 0 ? createToken(c.state, c.controller, CLUE_TOKEN, n) : c.state;
+      },
+    };
+  }
 
   /*
     Mana out of a trigger: "Add {R}{G}" — Burning-Tree Emissary, whose whole ability this is.
@@ -27847,6 +27864,10 @@ function countOfThing(
   if (/^opponents? (?:that|who) (?:was|were) dealt damage this turn$/i.test(text)) {
     return (c) => opponentsOf(c.state, c.controller).filter((seat) => damagedThisTurn(c.state, seat) > 0).length;
   }
+  // "Opponent who lost life this turn" (D2292, Teysa, Opulent Oligarch): `lifeLostThisTurn`, any loss.
+  if (/^opponents? (?:that|who) lost life this turn$/i.test(text)) {
+    return (c) => opponentsOf(c.state, c.controller).filter((seat) => (c.state.lifeLostThisTurn?.[String(seat)] ?? 0) > 0).length;
+  }
   const eitherInGraveyard = /^(artifact|creature|enchantment|land|instant|sorcery|planeswalker) and\/or (artifact|creature|enchantment|land|instant|sorcery|planeswalker) cards? in your graveyard$/i.exec(text);
   if (eitherInGraveyard !== null) {
     const types = [eitherInGraveyard[1]!.toLowerCase(), eitherInGraveyard[2]!.toLowerCase()];
@@ -39057,13 +39078,19 @@ function readEffectCore(
       };
     }
   }
-  const doubledAll = /^double the (power and toughness|power|toughness) of each (other )?creature you control until end of turn$/i.exec(clause.trim());
-  if (doubledAll !== null) {
+  // And of a creature type (D2293): "double the power of each Dragon you control until end of turn" (Thrakkus the Butcher).
+  const doubledAll = /^double the (power and toughness|power|toughness) of each (other )?(creature|[A-Z][A-Za-z'-]*) you control until end of turn$/i.exec(clause.trim());
+  const doubledType = doubledAll === null || doubledAll[3]!.toLowerCase() === 'creature' ? null : doubledAll[3]!;
+  if (doubledAll !== null && (doubledType === null || isCreatureType(doubledType))) {
     const which = doubledAll[1]!.toLowerCase();
     const other = doubledAll[2] !== undefined;
     return {
       effect: (c) => creaturesControlledBy(c.state, c.controller)
         .filter((id) => !other || id !== c.source)
+        .filter((id) => {
+          const inst = c.state.instances[id];
+          return doubledType === null || (inst !== undefined && hasSubtype(characteristicsOf(c.state, inst).typeLine, doubledType.toLowerCase()));
+        })
         .reduce((state, id) => {
           const inst = state.instances[id];
           if (inst === undefined || inst.zone !== 'battlefield') return state;

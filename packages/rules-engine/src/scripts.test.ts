@@ -129283,3 +129283,38 @@ describe('The Apocalypse Sanctuaries: a smaller effect for either colour, a larg
     expect([upkeep(['Test Dega', 'Test Black']), upkeep(['Test Dega', 'Test Black', 'Test Red']), upkeep(['Test Dega', 'Test Green'])]).toEqual([2, 4, 0]);
   });
 });
+
+describe('Commander one-liners: investigate for each, double the power of each Dragon (D2292-D2293)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const SLEUTH = row('Test Sleuth', 'Sorcery', 'Investigate for each creature you control.', { colors: ['W'] });
+  const AUDIT = row('Test Audit', 'Sorcery', 'Investigate for each opponent who lost life this turn.', { colors: ['W'] });
+  const SHOCK = row('Test Shock', 'Instant', 'Test Shock deals 2 damage to any target.', { colors: ['R'] });
+  const BUTCHER = row('Test Butcher', 'Legendary Creature — Dragon', 'Whenever Test Butcher attacks, double the power of each Dragon you control until end of turn.', { colors: ['R'], power: '3', toughness: '3' });
+  const WHELP = row('Test Whelp', 'Creature — Dragon', '', { colors: ['R'], power: '2', toughness: '2' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [SLEUTH, AUDIT, SHOCK, BUTCHER, WHELP, BEAR];
+  const deck = customDeck({ id: 'd2292', name: 'Commanders', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Plains', count: 42 }], data: ROWS as never[] });
+  const setup = (mine: string[], hand: string[], step: Step = 'precombat-main') => advanceTo(arena({ decks: { 0: 'd2292', 1: 'd2292' }, deckSpecs: { d2292: deck.deck }, hands: { 0: hand }, battlefield: { 0: mine, 1: [] }, turn: 3, firstSeat: 0 }), step);
+  const cast = (s: GameState, name: string, targets?: Target[]) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), ...(targets === undefined ? {} : { targets }) } as Action)), 20);
+  const clues = (s: GameState) => Object.keys(s.instances).filter((id) => s.instances[id]!.zone === 'battlefield' && s.cardDefs[s.instances[id]!.defKey]?.name === 'Clue').length;
+
+  it('all three read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [SLEUTH, AUDIT, BUTCHER]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('D2292: two creatures, two Clues; an opponent who lost life, one Clue; none, none', () => {
+    const two = cast(setup(['Test Bear', 'Test Bear'], ['Test Sleuth']), 'Test Sleuth');
+    const shocked = cast(cast(setup([], ['Test Shock', 'Test Audit']), 'Test Shock', [{ kind: 'player', seat: 1 }]), 'Test Audit');
+    const quiet = cast(setup([], ['Test Audit']), 'Test Audit');
+    expect([clues(two), clues(shocked), clues(quiet)]).toEqual([2, 1, 0]);
+  });
+
+  it('D2293: the attack doubles each Dragon\'s power and not the Bear\'s', () => {
+    let s = setup(['Test Butcher', 'Test Whelp', 'Test Bear'], [], 'declare-attackers');
+    const [butcher, whelp, bear] = ['Test Butcher', 'Test Whelp', 'Test Bear'].map((n) => find(s, 0, 'battlefield', n));
+    s = drain(apply(s, { type: 'auto:attack', by: 0, attackers: [{ attacker: butcher!, defender: 1 }] }), 20);
+    const size = (id: string) => { const ch = characteristicsOf(s, s.instances[id]!); return [ch.power, ch.toughness]; };
+    expect([size(butcher!), size(whelp!), size(bear!)]).toEqual([[6, 3], [4, 2], [2, 2]]);
+  });
+});
