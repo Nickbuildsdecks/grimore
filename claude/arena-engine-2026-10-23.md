@@ -76818,3 +76818,19 @@ Coverage: 21,644 of 31,906 cards (+5 over D2272's 21,639), 46,546 of 59,887 line
 **Tests.** 5 engine tests: all four read whole; under the Warden a Shock leaves a Bear token alive and kills a nontoken Bear; under the Seraph its own controller may cast a Shock in the main phase and is refused during combat; a 3/3 attacking alone becomes 6/6; attacking one player makes one Food. **Faults** caught: the token filter dropped; the combat limit never applied; the toughness not doubled; the player count one too many.
 
 Coverage: 21,650 of 31,906 cards (+6 over D2275's 21,644), 46,554 of 59,887 lines (+8).
+
+## D2280 to D2283 — Commander one-liners: attacking creatures of two types, "historic creatures", "that opponent" after damage, and permanent cards in your graveyard
+
+**D2280 — two creature types on an attacking team static.** "Attacking Ninjas and Rogues you control have deathtouch" (Boss Uramon, Shadow's Reach). D2216's "Attacking <Type>s you control …" with two types joined by "and": a creature of either type, while it attacks (`onlyAttacking` with both in `onlySubtypes`, which reads any of them).
+
+**D2281 — "historic" as a kind word.** "Other historic creatures you control have double strike" during your turn (Bayek of Siwa). Historic is legendary, an artifact, or a Saga (CR 700.6), read off the live type line, beside D735's other kind words (`onlyKind: ['historic']`), so every team-static reader that takes kind words takes it.
+
+**D2282 — "that opponent" after damage to an opponent.** "Whenever Zhang Liao, Hero of Hefei deals damage to an opponent, that opponent discards a card." In a trigger on damage dealt to an opponent, "that opponent" is the player that was hit, read as "that player" already is (D980's `defender`).
+
+**D2283 — "permanent card in your graveyard"** as a count (Diamond Weapon's "This spell costs {1} less to cast for each permanent card in your graveyard"): a card with any permanent type, artifact, creature, enchantment, land, planeswalker or battle (CR 110.4b), each counted once.
+
+**Read now.** 5 lines, none lost; 5 more cards whole in the full corpus. Besides the four commanders above, "historic" reads On the Shoulders of Giants' "Historic creatures you control have flying".
+
+**Tests.** 5 engine tests: all four read whole; an attacking Rogue has deathtouch, an attacking Bear and a Rogue at home do not; a legendary and an artifact creature get double strike, a Bear and the source itself do not; the ping to an opponent asks that opponent for a card and they discard it; three permanent cards in the graveyard make a {3} spell castable with no lands, two and an instant do not. **Faults** caught: the second type dropped; historic never true; "that opponent" left unread; creature cards not counted as permanent cards.
+
+Coverage: 21,655 of 31,906 cards (+5 over D2279's 21,650), 46,559 of 59,887 lines (+5).
