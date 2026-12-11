@@ -27819,6 +27819,13 @@ function countOfThing(
     return (c) => listAt(c.state, zoneKey(c.controller, 'graveyard'))
       .filter((id) => hasType(parseTypeLine(c.state.cardDefs[c.state.instances[id]?.defKey ?? '']?.typeLine), type)).length;
   }
+  // "Permanent card in your graveyard" (D2283, Diamond Weapon): any permanent type (CR 110.4b).
+  if (/^permanent cards? in your graveyard$/i.test(text)) {
+    return (c) => listAt(c.state, zoneKey(c.controller, 'graveyard')).filter((id) => {
+      const line = parseTypeLine(c.state.cardDefs[c.state.instances[id]?.defKey ?? '']?.typeLine);
+      return ['artifact', 'creature', 'enchantment', 'land', 'planeswalker', 'battle'].some((type) => hasType(line, type));
+    }).length;
+  }
   if (/^creatures? that died this turn$/i.test(text)) return (c) => c.state.creaturesDiedThisTurn ?? 0;
   /*
     D1273: "opponent that was dealt damage this turn" (Furious Spinesplitter), any damage, from
@@ -31346,7 +31353,14 @@ function triggerFromLineAsPrinted(line: string, name: string): Partial<CardScrip
       event is known, and read by `readEffect` as an X that is the event's amount. Anywhere else
       the words name some other number, and no reader knows the mark.
     */
-    const printedRaw = (matched.groups?.clause ?? matched[1]!).replace(/\.\s*$/, '').trim();
+    const printedRaw0 = (matched.groups?.clause ?? matched[1]!).replace(/\.\s*$/, '').trim();
+    /*
+      "That opponent" after damage to an opponent (D2282, Zhang Liao: "Whenever ~ deals damage to an
+      opponent, that opponent discards a card"): the player that was hit, as "that player" reads it.
+    */
+    const printedRaw = on.every((k) => k.kind === 'deals-damage' && k.to === 'opponent')
+      ? printedRaw0.replace(/\bthat opponent\b/gi, 'that player')
+      : printedRaw0;
     /*
       "When enchanted creature is dealt damage, destroy it" (D1500): Cracked Skull, Frozen Solid,
       Mortal Wound. In a trigger about the Aura's or Equipment's host, "it" is the host, so the clause
@@ -54252,7 +54266,7 @@ function singularCreatureType(word: string): string | null {
  */
 /** The colour and kind words a group static may name its creatures by (D735). See `onlyKind`. */
 // And "enchanted", "equipped" (D1411): Greater Auramancy's "Enchanted creatures you control have shroud".
-const KIND_WORDS = 'white|blue|black|red|green|colorless|multicolored|monocolored|artifact|legendary|land|enchantment|untapped|tapped|nontoken|nonartifact|nonlegendary|snow|enchanted|equipped|modified';
+const KIND_WORDS = 'white|blue|black|red|green|colorless|multicolored|monocolored|artifact|legendary|land|enchantment|untapped|tapped|nontoken|nonartifact|nonlegendary|snow|enchanted|equipped|modified|historic';
 
 function groupStaticFromLine(line: string, name: string): Partial<CardScript> | null {
   /*
@@ -54387,10 +54401,11 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
   const attacking = /^attacking creatures you control (get|have) (.+)$/i.exec(text);
   // And of a creature type (D2216): "Attacking Pirates you control get +2/+0" (Dire Fleet
   // Neckbreaker), "Attacking Vampires you control have deathtouch and lifelink" (Crossway Troublemakers).
-  const attackingTyped = /^[Aa]ttacking ([A-Z][A-Za-z'-]*) you control (get|have) (.+)$/.exec(text);
+  // And two types (D2280): "Attacking Ninjas and Rogues you control have deathtouch" (Boss Uramon), either one.
+  const attackingTyped = /^[Aa]ttacking ([A-Z][A-Za-z'-]*(?: and [A-Z][A-Za-z'-]*)?) you control (get|have) (.+)$/.exec(text);
   const attackingType = attackingTyped === null ? null : (() => {
-    const sub = subtypeFromTribalPhrase(attackingTyped[1]!, 'plural');
-    return sub !== null && isCreatureType(sub) ? sub : null;
+    const subs = attackingTyped[1]!.split(' and ').map((word) => subtypeFromTribalPhrase(word, 'plural'));
+    return subs.every((sub) => sub !== null && isCreatureType(sub)) ? subs as string[] : null;
   })();
   /*
     D1126: "Other creatures you control with flying get +1/+1" (Empyrean Eagle, Thunderclap Wyvern,
@@ -54492,7 +54507,7 @@ function groupStaticFromLine(line: string, name: string): Partial<CardScript> | 
     predicate = `${cursedOnes[1]!.toLowerCase()} ${cursedOnes[2]}`;
   } else if (attackingType !== null) {
     scope = 'controller-creatures';
-    filter = { onlyAttacking: true, onlySubtypes: [attackingType] };
+    filter = { onlyAttacking: true, onlySubtypes: attackingType };
     predicate = `${attackingTyped![2]!} ${attackingTyped![3]}`;
   } else if (attacking !== null) {
     scope = 'controller-creatures';

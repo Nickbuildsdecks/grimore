@@ -3612,7 +3612,9 @@ export type CreatureKindWord = 'artifact' | 'legendary' | 'land' | 'enchantment'
   // Equipment attached to it, read off the attachment's printed type line.
   | 'enchanted' | 'equipped'
   // "Modified creatures you control" (D1738, CR 700.9): see `isModified`.
-  | 'modified';
+  | 'modified'
+  // "Historic creatures you control" (D2281, CR 700.6): legendary, an artifact, or a Saga.
+  | 'historic';
 
 /**
  * Whether a permanent is **modified** (D1738, CR 700.9): it has a counter on it, is equipped, or is
@@ -3665,6 +3667,9 @@ function isEveryKind(
       case 'enchanted': return hasAttached(state, instance.id, 'aura');
       case 'equipped': return hasAttached(state, instance.id, 'equipment');
       case 'modified': return isModified(state, instance);
+      case 'historic':
+        return hasType(typeLine, 'artifact') || typeLine.supertypes.some((t) => t.toLowerCase() === 'legendary')
+          || hasSubtype(typeLine, 'saga');
       default: return false;
     }
   });

@@ -129076,3 +129076,54 @@ describe('Commander one-liners: tokens kept from damage, no spells in combat, "d
     expect(named(s, 'Food').length).toBe(1);
   });
 });
+
+describe('Commander one-liners: attacking Ninjas and Rogues, historic creatures, "that opponent", permanent cards in your graveyard (D2280-D2283)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const BOSS = row('Test Boss', 'Legendary Creature — Human Ninja', 'Attacking Ninjas and Rogues you control have deathtouch.', { colors: ['B'], power: '2', toughness: '2' });
+  const ASSASSIN = row('Test Assassin', 'Legendary Creature — Human Assassin', 'Other historic creatures you control have double strike.', { colors: ['W'], power: '2', toughness: '2' });
+  const GENERAL = row('Test General', 'Legendary Creature — Human Soldier', '{0}: Test General deals 1 damage to any target.\nWhenever Test General deals damage to an opponent, that opponent discards a card.', { colors: ['R'], power: '2', toughness: '2' });
+  const WEAPON = row('Test Weapon', 'Artifact Creature — Construct', 'This spell costs {1} less to cast for each permanent card in your graveyard.', { mana_cost: '{3}', cmc: 3, power: '3', toughness: '3' });
+  const ROGUE = row('Test Rogue', 'Creature — Human Rogue', '', { colors: ['B'], power: '1', toughness: '1' });
+  const HERO = row('Test Hero', 'Legendary Creature — Human Knight', '', { colors: ['W'], power: '2', toughness: '2' });
+  const GOLEM = row('Test Golem', 'Artifact Creature — Golem', '', { power: '2', toughness: '2' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const SPELL = row('Test Spell', 'Instant', 'You gain 1 life.', { colors: ['W'] });
+  const ROWS = [BOSS, ASSASSIN, GENERAL, WEAPON, ROGUE, HERO, GOLEM, BEAR, SPELL];
+  const deck = customDeck({ id: 'd2280', name: 'Commanders', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Mountain', count: 33 }], data: ROWS as never[] });
+  const setup = (mine: string[], hand: string[], step: Step = 'precombat-main', extra: Record<string, unknown> = {}) => advanceTo(arena({ decks: { 0: 'd2280', 1: 'd2280' }, deckSpecs: { d2280: deck.deck }, hands: { 0: hand }, battlefield: { 0: mine, 1: [] }, turn: 3, firstSeat: 0, ...extra } as never), step);
+  const has = (s: GameState, name: string, word: string) => characteristicsOf(s, s.instances[find(s, 0, 'battlefield', name)]!).keywords.has(word as never);
+
+  it('all four read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [BOSS, ASSASSIN, GENERAL, WEAPON]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('D2280: an attacking Rogue has deathtouch; an attacking Bear and a Rogue at home do not', () => {
+    let s = setup(['Test Boss', 'Test Rogue', 'Test Bear'], [], 'declare-attackers');
+    const home = has(s, 'Test Rogue', 'deathtouch');
+    s = apply(s, { type: 'auto:attack', by: 0, attackers: [find(s, 0, 'battlefield', 'Test Rogue'), find(s, 0, 'battlefield', 'Test Bear')].map((attacker) => ({ attacker, defender: 1 as const })) });
+    expect([home, has(s, 'Test Rogue', 'deathtouch'), has(s, 'Test Bear', 'deathtouch')]).toEqual([false, true, false]);
+  });
+
+  it('D2281: a legendary and an artifact creature get double strike; a Bear and the Assassin itself do not', () => {
+    const s = setup(['Test Assassin', 'Test Hero', 'Test Golem', 'Test Bear'], []);
+    expect(['Test Hero', 'Test Golem', 'Test Bear', 'Test Assassin'].map((n) => has(s, n, 'double strike'))).toEqual([true, true, false, false]);
+  });
+
+  it('D2282: its ping to an opponent makes that opponent discard', () => {
+    const s = setup(['Test General'], [], 'precombat-main', { hands: { 0: [], 1: ['Test Bear', 'Test Bear'] } });
+    const handOf = (state: GameState) => Object.values(state.instances).filter((inst) => inst.zone === 'hand' && inst.zoneSeat === 1).length;
+    let t = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test General'), abilityIndex: 0, targets: [{ kind: 'player', seat: 1 }] } as Action)), 20);
+    // The opponent is asked which card, and discards it.
+    expect(t.pendingDecision?.seat).toBe(1);
+    t = drain(apply(t, { type: 'auto:decide', by: 1, cards: [t.pendingDecision!.candidates[0]!] } as Action), 20);
+    expect(handOf(s) - handOf(t)).toBe(1);
+  });
+
+  it('D2283: three permanent cards in the graveyard make it free; an instant does not count', () => {
+    const castable = (s: GameState) => legalActions(s, 0).plays.some((p) => p.card === find(s, 0, 'hand', 'Test Weapon'));
+    const three = setup([], ['Test Weapon'], 'precombat-main', { graveyard: { 0: ['Test Bear', 'Test Golem', 'Test Hero'] } });
+    const two = setup([], ['Test Weapon'], 'precombat-main', { graveyard: { 0: ['Test Bear', 'Test Golem', 'Test Spell'] } });
+    expect([castable(three), castable(two)]).toEqual([true, false]);
+  });
+});
