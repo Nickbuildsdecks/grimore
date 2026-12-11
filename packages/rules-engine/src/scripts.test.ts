@@ -129176,3 +129176,38 @@ describe('Commander one-liners: Kithkin counted, "each other Hero you control ge
     expect([life(t, 0) - life(s, 0), life(u, 0) - life(s, 0)]).toEqual([1, 0]);
   });
 });
+
+describe('Commander one-liners: "target non-Human creature card", "any other target" (D2287-D2288)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const BOND = row('Test Bond', 'Sorcery', 'Return target non-Human creature card from your graveyard to your hand.', { colors: ['G'] });
+  const NEMESIS = row('Test Nemesis', 'Legendary Creature — Devil Horror', 'Whenever Test Nemesis is dealt damage, it deals that much damage to any other target.', { colors: ['R'], power: '3', toughness: '3' });
+  const HUMAN = row('Test Human', 'Creature — Human Soldier', '', { colors: ['W'], power: '1', toughness: '1' });
+  const BEAR = row('Test Bear', 'Creature — Bear', '', { colors: ['G'], power: '2', toughness: '2' });
+  const ROWS = [BOND, NEMESIS, HUMAN, BEAR];
+  const deck = customDeck({ id: 'd2287', name: 'Commanders', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Forest', count: 48 }], data: ROWS as never[] });
+  const setup = (mine: string[], hand: string[], graveyard: string[]) => advanceTo(arena({ decks: { 0: 'd2287', 1: 'd2287' }, deckSpecs: { d2287: deck.deck }, hands: { 0: hand }, battlefield: { 0: mine, 1: [] }, graveyard: { 0: graveyard }, turn: 3, firstSeat: 0 } as never), 'precombat-main');
+
+  it('both read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [BOND, NEMESIS]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('D2287: the Bear card can be returned, the Human card cannot', () => {
+    const s = setup([], ['Test Bond'], ['Test Human', 'Test Bear']);
+    const cast = (id: string) => ({ type: 'auto:cast', by: 0, card: find(s, 0, 'hand', 'Test Bond'), targets: [{ kind: 'card', id }] }) as Action;
+    expect(refusal(s, cast(find(s, 0, 'graveyard', 'Test Human')))).toBeTruthy();
+    const bear = find(s, 0, 'graveyard', 'Test Bear');
+    expect(refusal(s, cast(bear))).toBeNull();
+    expect(drain(passBoth(apply(s, cast(bear))), 20).instances[bear]!.zone).toBe('hand');
+  });
+
+  it('D2288: any target but the Nemesis itself', () => {
+    const s = setup(['Test Nemesis', 'Test Bear'], [], []);
+    const read = compileCard(NEMESIS as never);
+    const spec = read.ok ? read.script?.triggers?.[0]?.targets?.[0] : undefined;
+    const nemesis = find(s, 0, 'battlefield', 'Test Nemesis');
+    const allowed = (candidate: Target) => spec?.filter === undefined || spec.filter(s, candidate, 0, nemesis);
+    expect([allowed({ kind: 'card', id: nemesis }), allowed({ kind: 'card', id: find(s, 0, 'battlefield', 'Test Bear') }), allowed({ kind: 'player', seat: 1 })])
+      .toEqual([false, true, true]);
+  });
+});

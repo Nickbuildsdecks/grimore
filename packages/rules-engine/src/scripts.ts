@@ -31387,9 +31387,19 @@ function triggerFromLineAsPrinted(line: string, name: string): Partial<CardScrip
       "That opponent" after damage to an opponent (D2282, Zhang Liao: "Whenever ~ deals damage to an
       opponent, that opponent discards a card"): the player that was hit, as "that player" reads it.
     */
-    const printedRaw = on.every((k) => k.kind === 'deals-damage' && k.to === 'opponent')
+    const printedRaw1 = on.every((k) => k.kind === 'deals-damage' && k.to === 'opponent')
       ? printedRaw0.replace(/\bthat opponent\b/gi, 'that player')
       : printedRaw0;
+    /*
+      "Any other target" (D2288) in a trigger whose clause names no other target: "Whenever ~ is
+      dealt damage, it deals that much damage to any other target" (Screaming Nemesis, Black Panther).
+      With nothing else targeted, "other" is other than the permanent itself. A spell's "any other
+      target" (Bond of Passion's, after its stolen creature) means another of its own targets, which
+      a target's filter cannot see, and stays unread.
+    */
+    const printedRaw = /\bany other target\b/i.test(printedRaw1) && (printedRaw1.match(/\btargets?\b/gi) ?? []).length === 1
+      ? printedRaw1.replace(/\bany other target\b/i, 'any target but this one')
+      : printedRaw1;
     /*
       "When enchanted creature is dealt damage, destroy it" (D1500): Cracked Skull, Frozen Solid,
       Mortal Wound. In a trigger about the Aura's or Equipment's host, "it" is the host, so the clause
@@ -31896,6 +31906,19 @@ const permanentFilter = (
  * and matches nothing).
  */
 function graveyardTypeTest(words: string): ((line: TypeLine, def?: CardDef) => boolean) | null {
+  /*
+    **"non-<Subtype>" in front** (D2287): "a non-Human creature card" (Survivors' Bond), "a
+    non-Assassin historic card" (Elena, Turk Recruit), "a non-Aura enchantment card", "a non-Doctor
+    permanent card": the rest of the phrase, and not of that subtype (a changeling is every
+    creature type, CR 702.73a, so it is never "non-Human"). Only a real subtype, as below.
+  */
+  const nonTyped = /^non-([A-Z][A-Za-z'-]*) (.+)$/.exec(words.trim());
+  if (nonTyped !== null && (isCreatureType(nonTyped[1]!) || CARD_SUBTYPES_READ.includes(nonTyped[1]!))) {
+    const rest = graveyardTypeTest(nonTyped[2]!);
+    if (rest === null) return null;
+    const sub = nonTyped[1]!;
+    return (line, def) => !(def !== undefined ? cardHasSubtype(def, sub) : hasSubtype(line, sub)) && rest(line, def);
+  }
   /*
     **Colours joined by "or" in front** (D1167): "a blue or red creature card", "a white or black
     card". The colour words are one test, any of them, ANDed with what follows them.
@@ -32515,6 +32538,13 @@ function targetSpecFrom(
 
   switch (printed.toLowerCase()) {
     case 'any target': return spec({ kind: 'any' });
+    /*
+      "Any other target" in a permanent's trigger with no other target (D2288), as the trigger
+      reader hands it here: any target but the permanent whose ability this is (Screaming Nemesis).
+      A player is always another target. The words are the reader's, never printed.
+    */
+    case 'any target but this one':
+      return spec({ kind: 'any', filter: (_state, candidate, _controller, source) => candidate.kind !== 'card' || candidate.id !== source });
     case 'target creature': return spec({ kind: 'creature' });
     case 'target permanent': return spec({ kind: 'permanent' });
     case 'another target permanent':
