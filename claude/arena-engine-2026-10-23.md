@@ -76788,3 +76788,17 @@ Coverage: 21,633 of 31,906 cards (+6 over D2269's 21,627), 46,534 of 59,887 line
 **Tests.** 3 engine tests: both read whole; under the noncombat plus-1 a Shock deals 3 and an unblocked Bear deals its 2; under the "another" plus-1 a Shock deals 3 and the permanent's own ping deals 1. **Faults** caught: noncombat ignored; "another" ignored; the plus dropped.
 
 Coverage: 21,639 of 31,906 cards (+6 over D2271's 21,633), 46,540 of 59,887 lines (+6).
+
+## D2273 to D2275 — Commander one-liners: "double all damage that creature sources you control would deal", the plural "enter with an additional +1/+1 counter", and "as long as it attacked this turn"
+
+**D2273 — "Double all damage that creature sources you control would deal"** (Absorbing Man and Titania), and "triple" and without "creature". The same replacement as D3000's Gratuitous Violence ("If a creature you control would deal damage to a permanent or player, it deals double that damage instead"): `damageMultiplier` with `creatures`, to any permanent or player (CR 614.1a). A noncreature source you control is not doubled.
+
+**D2274 — the plural of D1285's arrivals.** "Other creatures you control enter with an additional +1/+1 counter on them" (Deanna Troi, Psychic Counsel), "Legendary creatures you control …" (Bard Class's first chapter line), read as "Each (other) creature you control enters with an additional +1/+1 counter on it" (`othersEnterWith`, CR 614.1c). The amounts measured per opponent or per death this turn (Gev, Gorma) stay unread.
+
+**D2275 — "as long as it attacked this turn"** (Agent Frank Horrigan's indestructible). A static condition (`source-attacking` with `attackedThisTurn`): this object was declared as an attacker this turn, as boast reads it (`GameState.attackersThisTurn`, keyed by id and object number, so one put onto the battlefield attacking never attacked, CR 508.4, and one that left and came back is a new object, CR 400.7). It holds after combat, to the end of the turn.
+
+**Read now.** 6 lines, none lost; 5 more cards whole in the full corpus. Four are the commanders above; the attacked condition also reads Instill Furor's granted "sacrifice this creature unless it attacked this turn" and Targ Wrangler's "if this creature attacked this turn".
+
+**Tests.** 4 engine tests: all three read whole; under the doubler its creature's ping deals 2 and a Shock still deals 2; a Bear cast under the Counsel enters with a +1/+1 counter; the Agent is not indestructible before attacking, is while attacking, and still is in the second main phase. **Faults** caught: the creature filter dropped; the plural refused; the attacked condition never true.
+
+Coverage: 21,644 of 31,906 cards (+5 over D2272's 21,639), 46,546 of 59,887 lines (+6).
