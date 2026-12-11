@@ -17156,13 +17156,18 @@ function untargetedEffect(clause: string, name: string): ReadEffect | null {
   if (/^damage can'?t be prevented this turn$/i.test(text)) {
     return { effect: (c) => ({ ...c.state, damageUnpreventableThisTurn: true }) };
   }
-  const noGain = /^(players|your opponents|each opponent|target player|target opponent) can'?t gain life this turn$/i.exec(text);
+  // And "for the rest of the game" (D2289): Stigma Lasher's "that player", Welcome the Darkness's "You".
+  const noGain = /^(players|your opponents|each opponent|target player|target opponent|you) can'?t gain life (this turn|for the rest of the game)$/i.exec(text);
   if (noGain !== null) {
     const who = noGain[1]!.toLowerCase();
-    const block = (state: GameState, seats: readonly SeatIndex[]): GameState => ({
-      ...state,
-      lifeGainBlockedThisTurn: { ...(state.lifeGainBlockedThisTurn ?? {}), ...Object.fromEntries(seats.map((seat) => [String(seat), true as const])) },
-    });
+    const forGame = noGain[2]!.toLowerCase() !== 'this turn';
+    const block = (state: GameState, seats: readonly SeatIndex[]): GameState => {
+      const marks = Object.fromEntries(seats.map((seat) => [String(seat), true as const]));
+      return forGame
+        ? { ...state, lifeGainBlockedForGame: { ...(state.lifeGainBlockedForGame ?? {}), ...marks } }
+        : { ...state, lifeGainBlockedThisTurn: { ...(state.lifeGainBlockedThisTurn ?? {}), ...marks } };
+    };
+    if (who === 'you') return { effect: (c) => block(c.state, [c.controller]) };
     if (who.startsWith('target')) {
       const spec = targetSpecFrom(who, false);
       if (spec !== null) {

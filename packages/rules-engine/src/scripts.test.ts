@@ -129211,3 +129211,45 @@ describe('Commander one-liners: "target non-Human creature card", "any other tar
       .toEqual([false, true, true]);
   });
 });
+
+describe('Commander one-liners: "can\'t gain life for the rest of the game", a Treasure with each Food (D2289-D2290)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const LASHER = row('Test Lasher', 'Creature — Devil', '{0}: Test Lasher deals 1 damage to any target.\nWhenever Test Lasher deals damage to a player, that player can\'t gain life for the rest of the game.', { colors: ['R'], power: '2', toughness: '2' });
+  const DARK = row('Test Dark', 'Sorcery', 'You can\'t gain life for the rest of the game.', { colors: ['B'] });
+  const BALM = row('Test Balm', 'Instant', 'Target player gains 3 life.', { colors: ['W'] });
+  const SNACK = row('Test Snack', 'Instant', 'Create a Food token.', { colors: ['G'] });
+  const COIN = row('Test Coin', 'Instant', 'Create a Treasure token.', { colors: ['R'] });
+  const HOBBIT = row('Test Hobbit', 'Legendary Creature — Halfling', 'If you would create a Food token, instead create a Food token and a Treasure token.', { colors: ['B'], power: '1', toughness: '1' });
+  const ROWS = [LASHER, DARK, BALM, SNACK, COIN, HOBBIT];
+  const deck = customDeck({ id: 'd2289', name: 'Commanders', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 42 }], data: ROWS as never[] });
+  const setup = (mine: string[], hand: string[]) => advanceTo(arena({ decks: { 0: 'd2289', 1: 'd2289' }, deckSpecs: { d2289: deck.deck }, hands: { 0: hand }, battlefield: { 0: mine, 1: [] }, turn: 3, firstSeat: 0 }), 'precombat-main');
+  const cast = (s: GameState, name: string, targets?: Target[]) => drain(passBoth(apply(s, { type: 'auto:cast', by: 0, card: find(s, 0, 'hand', name), ...(targets === undefined ? {} : { targets }) } as Action)), 20);
+  const named = (s: GameState, name: string) => Object.keys(s.instances).filter((id) => s.instances[id]!.zone === 'battlefield' && s.cardDefs[s.instances[id]!.defKey]?.name === name).length;
+
+  it('all three read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [LASHER, DARK, HOBBIT]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('D2289: pinged by the Lasher, the opponent gains no life from a Balm; untouched, they would', () => {
+    const s = setup(['Test Lasher'], ['Test Balm', 'Test Balm']);
+    const t = drain(passBoth(apply(s, { type: 'auto:activate', by: 0, card: find(s, 0, 'battlefield', 'Test Lasher'), abilityIndex: 0, targets: [{ kind: 'player', seat: 1 }] } as Action)), 20);
+    const healed = cast(t, 'Test Balm', [{ kind: 'player', seat: 1 }]);
+    const healedFirst = cast(s, 'Test Balm', [{ kind: 'player', seat: 1 }]);
+    expect([life(healed, 1) - life(t, 1), life(healedFirst, 1) - life(s, 1), t.lifeGainBlockedForGame?.['0']]).toEqual([0, 3, undefined]);
+  });
+
+  it('D2289: "You can\'t gain life for the rest of the game" stops your own gain', () => {
+    const s = cast(setup([], ['Test Dark', 'Test Balm']), 'Test Dark');
+    expect(life(cast(s, 'Test Balm', [{ kind: 'player', seat: 0 }]), 0) - life(s, 0)).toBe(0);
+    // For the game, not the turn: the turn's record is not where it is kept.
+    expect([s.lifeGainBlockedForGame?.['0'], s.lifeGainBlockedThisTurn?.['0']]).toEqual([true, undefined]);
+  });
+
+  it('D2290: a Food comes with a Treasure; a Treasure comes alone', () => {
+    const s = setup(['Test Hobbit'], ['Test Snack', 'Test Coin']);
+    const food = cast(s, 'Test Snack');
+    const coin = cast(s, 'Test Coin');
+    expect([named(food, 'Food'), named(food, 'Treasure'), named(coin, 'Food'), named(coin, 'Treasure')]).toEqual([1, 1, 0, 1]);
+  });
+});

@@ -983,6 +983,8 @@ export function gainLife(state: GameState, seat: SeatIndex, gained0: number): Ga
   if (lifeLocked(state, seat)) return state;
   // "Players can't gain life this turn" (D1212, Skullcrack).
   if (state.lifeGainBlockedThisTurn?.[String(seat)] === true) return state;
+  // And for the rest of the game (D2289).
+  if (state.lifeGainBlockedForGame?.[String(seat)] === true) return state;
   /*
     The replacements on gaining life (D1127, CR 614.1a). The gaining player orders them (CR 616.1),
     and the order that gains the most is taken: "gains no life" ends it, "loses that much life
@@ -3897,10 +3899,15 @@ export function addTokens(
   if (first.created.length === 0) return first;
   let next = first.state;
   const created = [...first.created];
-  for (const name of tokenAddOns(state, seat)) {
+  for (const { name, onlyFor } of tokenAddOns(state, seat)) {
     const def = ADD_ON_TOKENS[name];
     if (def === undefined) continue;
-    const extra = addTokensOnce(next, seat, def, 1);
+    /*
+      Only on one named token's creation (D2290, Bilbo, Fellow Conspirator: "If you would create a
+      Food token, instead create a Food token and a Treasure token"): one more for each of those made.
+    */
+    if (onlyFor !== undefined && card.name !== onlyFor) continue;
+    const extra = addTokensOnce(next, seat, def, onlyFor === undefined ? 1 : first.created.length);
     next = extra.state;
     created.push(...extra.created);
   }

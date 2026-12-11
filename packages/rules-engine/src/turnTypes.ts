@@ -1907,6 +1907,11 @@ export interface AutomationState {
   /** "Players can't gain life this turn" (D1212): the seats, by index. Cleared with the turn's facts. */
   readonly lifeGainBlockedThisTurn?: Readonly<Record<string, true>>;
   /**
+   * "… can't gain life for the rest of the game" (D2289, Stigma Lasher, Welcome the Darkness): the
+   * seats, by index. Never cleared.
+   */
+  readonly lifeGainBlockedForGame?: Readonly<Record<string, true>>;
+  /**
    * "If you descended this turn" (D612): how many **permanent cards** each seat has had put into
    * its graveyard this turn, from anywhere — which is what "descend" means on the cards that print it.
    * Keyed by the **owner**, since a graveyard is its owner's; a token is not a card and

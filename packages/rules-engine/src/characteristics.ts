@@ -553,7 +553,7 @@ type PrintedPart =
   /** "… instead create those tokens plus an additional Treasure token" (D866, Xorn). */
   | { readonly kind: 'treasure-plus' }
   /** "… those tokens plus an additional Food token" (D2270): one more of the named token on any creation. */
-  | { readonly kind: 'token-plus'; readonly name: string }
+  | { readonly kind: 'token-plus'; readonly name: string; readonly onlyFor?: string }
   /**
    * "If one or more creature tokens would be created under your control, that many 4/4 white Angel
    * creature tokens with flying and vigilance are created instead." (D1860, Divine Visitation),
@@ -854,6 +854,12 @@ function printedParts(
     if (TREASURE_PLUS.test(line)) { found.push({ kind: 'treasure-plus' }); continue; }
     const tokenPlus = TOKEN_PLUS.exec(line) ?? TOKEN_PLUS_YOU.exec(line);
     if (tokenPlus !== null && ADD_ON_TOKEN_NAMES.includes(tokenPlus[1]!)) { found.push({ kind: 'token-plus', name: tokenPlus[1]! }); continue; }
+    // And one named token's (D2290): "If you would create a Food token, instead create a Food token and a Treasure token" (Bilbo, Fellow Conspirator).
+    const namedPlus = TOKEN_PLUS_NAMED.exec(line);
+    if (namedPlus !== null && namedPlus[1] === namedPlus[2] && ADD_ON_TOKEN_NAMES.includes(namedPlus[1]!) && ADD_ON_TOKEN_NAMES.includes(namedPlus[3]!)) {
+      found.push({ kind: 'token-plus', name: namedPlus[3]!, onlyFor: namedPlus[1]! });
+      continue;
+    }
     if (ANGELS_INSTEAD.test(line)) { found.push({ kind: 'creature-tokens-angels' }); continue; }
     const replaced = counterReplacementLine(line, name);
     if (replaced !== null) { found.push(replaced); continue; }
@@ -928,6 +934,7 @@ const TREASURE_PLUS = /^If you would create one or more Treasure tokens, instead
 */
 const TOKEN_PLUS = /^If one or more tokens would be created under your control, those tokens plus an additional (\w+) token are created instead\.?$/;
 const TOKEN_PLUS_YOU = /^If you would create one or more tokens, instead create those tokens plus an additional (\w+) token\.?$/;
+const TOKEN_PLUS_NAMED = /^If you would create an? (\w+) token, instead create an? (\w+) token and an? (\w+) token\.?$/;
 const ADD_ON_TOKEN_NAMES: readonly string[] = ['Treasure', 'Clue', 'Food', 'Blood', 'Powerstone', 'Gold', 'Lander', 'Mutagen', 'Junk', 'Shard', 'Map'];
 const ANGELS_INSTEAD = /^If one or more creature tokens would be created under your control, that many 4\/4 white Angel creature tokens with flying and vigilance are created instead\.?$/i;
 
@@ -949,13 +956,15 @@ export function creatureTokensBecomeAngels(state: GameState, seat: SeatIndex): b
  * The named tokens this seat's add-ons make with every creation of tokens (D2270): one entry per
  * printed add-on, face up and with its abilities.
  */
-export function tokenAddOns(state: GameState, seat: SeatIndex): readonly string[] {
-  const names: string[] = [];
+export function tokenAddOns(state: GameState, seat: SeatIndex): readonly { readonly name: string; readonly onlyFor?: string }[] {
+  const names: { readonly name: string; readonly onlyFor?: string }[] = [];
   for (const id of state.zones?.[zoneKey(seat, 'battlefield')] ?? []) {
     const inst = state.instances[id];
     if (inst === undefined || isFaceDownPermanent(inst) || allAbilitiesLost(state, inst)) continue;
     const def = state.cardDefs[inst.defKey];
-    for (const part of printedParts(def?.oracleText, def?.name)) if (part.kind === 'token-plus') names.push(part.name);
+    for (const part of printedParts(def?.oracleText, def?.name)) {
+      if (part.kind === 'token-plus') names.push(part.onlyFor === undefined ? { name: part.name } : { name: part.name, onlyFor: part.onlyFor });
+    }
   }
   return names;
 }
