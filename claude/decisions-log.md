@@ -94244,3 +94244,13 @@ Coverage: 21,627 of 31,906 cards (+6 over D2267's 21,621), 46,527 of 59,887 line
 **Tests.** 3 engine tests: both read whole; under the Food add-on a Treasure spell makes a Treasure and a Food, and a Food spell makes two Foods (not more); under the Ally doubler an Ally's enter trigger gains 2 life and a non-Ally's gains 1. **Faults** caught: the add-on ignored; the add-on's own token added to again; every type doubled; the type doubler's count dropped.
 
 Coverage: 21,633 of 31,906 cards (+6 over D2269's 21,627), 46,534 of 59,887 lines (+7).
+
+## D2272 — Commander one-liners: "that much damage plus 1" from any source, "another", and "noncombat"
+
+**D2272 — the damage-plus replacement widened.** Torbran, Thane of Red Fell's "If a red source you control would deal damage to an opponent or a permanent an opponent controls, it deals that much damage plus 2 instead" now reads with any colour or none ("a source you control"), with "another source" (the permanent's own damage is not increased: Embermaw Hellion, Jaya, Venerated Firemage, Thor, Asgard's Avenger), with "noncombat damage" (Solphim, Mayhem Dominus; Tomik, Izzet Sparkmage; Tor Wauki the Younger), and with the "to a permanent or player … to that permanent or player" wording. `damageMultiplier` gains `noncombatOnly` (combat damage skipped, CR 510.2) and `notSelf` (the replacement's source skipped); the doubling form ("deals double that damage") takes "noncombat" too. These are replacement effects (CR 614.1a); the controller of the damaged object orders several of them, as before (CR 616.1).
+
+**Read now.** 6 lines, none lost; 6 more cards whole in the full corpus. All six are commanders.
+
+**Tests.** 3 engine tests: both read whole; under the noncombat plus-1 a Shock deals 3 and an unblocked Bear deals its 2; under the "another" plus-1 a Shock deals 3 and the permanent's own ping deals 1. **Faults** caught: noncombat ignored; "another" ignored; the plus dropped.
+
+Coverage: 21,639 of 31,906 cards (+6 over D2271's 21,633), 46,540 of 59,887 lines (+6).
