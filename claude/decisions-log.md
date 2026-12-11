@@ -94268,3 +94268,19 @@ Coverage: 21,639 of 31,906 cards (+6 over D2271's 21,633), 46,540 of 59,887 line
 **Tests.** 4 engine tests: all three read whole; under the doubler its creature's ping deals 2 and a Shock still deals 2; a Bear cast under the Counsel enters with a +1/+1 counter; the Agent is not indestructible before attacking, is while attacking, and still is in the second main phase. **Faults** caught: the creature filter dropped; the plural refused; the attacked condition never true.
 
 Coverage: 21,644 of 31,906 cards (+5 over D2272's 21,639), 46,546 of 59,887 lines (+6).
+
+## D2276 to D2279 — Commander one-liners: damage to creature tokens prevented, no spells during combat, "double its power and toughness", and a Food for each player being attacked
+
+**D2276 — "Prevent all damage that would be dealt to creature tokens you control"** (Emmara Tandris). D752's printed prevention static on the controller's creatures, with D655's token kind (`onlyKind: ['token']`) so only tokens are kept from damage (CR 615.1a).
+
+**D2277 — "Players can't cast spells during combat"** (Basandra, Battle Seraph). D2191's "Your opponents can't cast spells during combat" (Marisi, Megatron) for every player, the permanent's controller too: a new cast limit, `players-no-spells-combat`, refused in any combat step, whoever's turn it is.
+
+**D2278 — "double its power and toughness until end of turn"** on a permanent's trigger (Grunn, the Lonely King's "Whenever Grunn attacks alone, …"). D2123's "Double <name>'s power and toughness" with "its": the creature the event is about, else the permanent the ability is on. It gets +X/+X where X is its power and toughness as the ability resolves (CR 701.10e); a negative value gives +0.
+
+**D2279 — "for each player being attacked"** (Apothecary White's "Whenever you attack, you create a Food token for each player being attacked"). The players the current combat's attacks are aimed at, each counted once (CR 506.2); an attack on a planeswalker is not an attack on its controller for this count.
+
+**Read now.** 8 lines, none lost; 6 more cards whole in the full corpus. Besides the four commanders above, "double its power" reads Overclocked Electromancer, Two-Handed Axe ("its" is the equipped creature the attack is about) and Wolverine, Claws Out (the attacking Mutant), and the players-attacked count reads Amber Gristle O'Maul's "draw a card for each player being attacked".
+
+**Tests.** 5 engine tests: all four read whole; under the Warden a Shock leaves a Bear token alive and kills a nontoken Bear; under the Seraph its own controller may cast a Shock in the main phase and is refused during combat; a 3/3 attacking alone becomes 6/6; attacking one player makes one Food. **Faults** caught: the token filter dropped; the combat limit never applied; the toughness not doubled; the player count one too many.
+
+Coverage: 21,650 of 31,906 cards (+6 over D2275's 21,644), 46,554 of 59,887 lines (+8).
