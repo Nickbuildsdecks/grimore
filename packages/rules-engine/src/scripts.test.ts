@@ -129253,3 +129253,33 @@ describe('Commander one-liners: "can\'t gain life for the rest of the game", a T
     expect([named(food, 'Food'), named(food, 'Treasure'), named(coin, 'Food'), named(coin, 'Treasure')]).toEqual([1, 1, 0, 1]);
   });
 });
+
+describe('The Apocalypse Sanctuaries: a smaller effect for either colour, a larger one for both (D2291)', () => {
+  const row = (name: string, type: string, text: string, extra: Record<string, unknown> = {}) => ({ name, type_line: type, mana_cost: '{0}', cmc: 0, colors: [], layout: 'normal', oracle_text: text, ...extra });
+  const DEGA = row('Test Dega', 'Enchantment', 'At the beginning of your upkeep, if you control a black or red permanent, you gain 2 life. If you control a black permanent and a red permanent, you gain 4 life instead.');
+  const SHAPES = [
+    row('Test Ana', 'Enchantment', 'At the beginning of your upkeep, if you control a blue or black permanent, target creature gets +1/+1 until end of turn. If you control a blue permanent and a black permanent, that creature gets +5/+5 until end of turn instead.'),
+    row('Test Ceta', 'Enchantment', 'At the beginning of your upkeep, if you control a red or green permanent, draw a card, then discard a card. If you control a red permanent and a green permanent, instead draw two cards, then discard a card.'),
+    row('Test Raka', 'Enchantment', 'At the beginning of your upkeep, if you control a white or blue permanent, Test Raka deals 1 damage to target creature. If you control a white permanent and a blue permanent, Test Raka deals 3 damage instead.'),
+  ];
+  const BLACK = row('Test Black', 'Creature — Zombie', '', { colors: ['B'], power: '1', toughness: '1' });
+  const RED = row('Test Red', 'Creature — Goblin', '', { colors: ['R'], power: '1', toughness: '1' });
+  const GREEN = row('Test Green', 'Creature — Elf', '', { colors: ['G'], power: '1', toughness: '1' });
+  const ROWS = [DEGA, ...SHAPES, BLACK, RED, GREEN];
+  const deck = customDeck({ id: 'd2291', name: 'Sanctuaries', entries: [...ROWS.map((r) => ({ name: r.name, count: 3 })), { name: 'Swamp', count: 39 }], data: ROWS as never[] });
+  const upkeep = (mine: string[]) => {
+    let s = advanceTo(arena({ decks: { 0: 'd2291', 1: 'd2291' }, deckSpecs: { d2291: deck.deck }, battlefield: { 0: mine, 1: [] }, turn: 3, firstSeat: 1 }), 'precombat-main');
+    const before = life(s, 0);
+    s = drain(passBoth(nextTurn(s)), 20);
+    return life(s, 0) - before;
+  };
+
+  it('all four shapes read whole', () => {
+    expect(deck.unknown).toEqual([]);
+    for (const r of [DEGA, ...SHAPES]) expect(compileCard(r as never), r.name).toMatchObject({ ok: true, unread: [] });
+  });
+
+  it('with a black permanent, 2 life; with black and red, 4; with neither, none', () => {
+    expect([upkeep(['Test Dega', 'Test Black']), upkeep(['Test Dega', 'Test Black', 'Test Red']), upkeep(['Test Dega', 'Test Green'])]).toEqual([2, 4, 0]);
+  });
+});

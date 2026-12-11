@@ -57039,6 +57039,8 @@ function sagaChapterLine(line: string, name: string): Partial<CardScript> | null
 export function lineScriptFor(line: string, name: string): Partial<CardScript> | null {
   const printed = lineScriptForPrinted(line, name);
   if (printed !== null) return printed;
+  const sanctuary = sanctuaryLine(line, name);
+  if (sanctuary !== null) return sanctuary;
   /*
     A character card's pronouns for itself on any line (D1389), as D1380 reads them on a trigger:
     "Gargantos enters with three +1/+1 counters on him", Gideon's "Prevent all damage that would be
@@ -57180,6 +57182,46 @@ function opponentsSide(line: string): string {
     .replace(/\b(each(?: other)?) ((?:non)?[a-z]+(?: [a-z]+)?) you don['’]t control\b/gi, '$1 $2 your opponents control')
     .replace(/\b(a|an|another|target|that) ((?:non)?[a-z]+(?: [a-z]+)?) you don['’]t control\b/gi, '$1 $2 an opponent controls')
     .replace(/\b([A-Za-z]+s) you don['’]t control\b/g, '$1 your opponents control');
+}
+
+/**
+ * The Apocalypse Sanctuaries (D2291): "At the beginning of your upkeep, if you control a white or blue
+ * permanent, Raka Sanctuary deals 1 damage to target creature. If you control a white permanent and
+ * a blue permanent, Raka Sanctuary deals 3 damage instead." (and Ana, Ceta, Dega, Necra). The first
+ * sentence is read as itself, an intervening-if trigger (CR 603.4); the second replaces its effect
+ * when, as it resolves, its controller controls a permanent of each colour (a single permanent of
+ * both colours is both). The larger effect's "that creature" / "that player" is the first one's
+ * target, and a bare "deals 3 damage" deals it to that target, so the two must aim at the same kind
+ * of thing; otherwise the line is refused.
+ */
+function sanctuaryLine(line: string, name: string): Partial<CardScript> | null {
+  const m = /^(At the beginning of your upkeep, if you control an? (white|blue|black|red|green) or (white|blue|black|red|green) permanent, )(.+?)\. If you control an? \2 permanent and an? \3 permanent, (?:instead (.+?)|(.+?) instead)\.?$/i
+    .exec(plain(line).trim());
+  if (m === null) return null;
+  const small = lineScriptForPrinted(`${m[1]!}${m[4]!}.`, name);
+  const trigger = small?.triggers?.[0];
+  if (small === null || trigger === undefined || small.triggers!.length !== 1 || Object.keys(small).length !== 1) return null;
+  let bigText = (m[5] ?? m[6])!.replace(/\bthat creature\b/i, 'target creature').replace(/\bthat player\b/i, 'target player');
+  const aimedAt = / to (target [a-z ]+)$/i.exec(m[4]!);
+  if (aimedAt !== null && /\bdeals \d+ damage$/i.test(bigText)) bigText = `${bigText} to ${aimedAt[1]!}`;
+  // The larger effect read the way the smaller one is, as the same trigger with its own effect.
+  const bigScript = lineScriptForPrinted(`${m[1]!}${bigText}.`, name);
+  const big = bigScript?.triggers?.[0];
+  if (bigScript === null || big === undefined || bigScript.triggers!.length !== 1 || Object.keys(bigScript).length !== 1) return null;
+  const kinds = (specs: readonly TargetSpec[] | undefined) => JSON.stringify((specs ?? []).map((spec) => spec.kind));
+  if (kinds(big.targets) !== kinds(trigger.targets)) return null;
+  if ((big.decisions ?? []).length !== (trigger.decisions ?? []).length) return null;
+  const colours = [COLOUR_WORDS[m[2]!.toLowerCase()]!, COLOUR_WORDS[m[3]!.toLowerCase()]!];
+  const controlsColour = (state: GameState, seat: SeatIndex, colour: Color) => listAt(state, zoneKey(seat, 'battlefield'))
+    .some((id) => { const inst = state.instances[id]; return inst !== undefined && characteristicsOf(state, inst).colors.includes(colour); });
+  const smallEffect = trigger.effect;
+  return {
+    triggers: [{
+      ...trigger,
+      description: plain(line).trim(),
+      effect: (c) => (colours.every((colour) => controlsColour(c.state, c.controller, colour)) ? big.effect(c) : smallEffect(c)),
+    }],
+  };
 }
 
 function lineScriptForPrinted(line: string, name: string): Partial<CardScript> | null {
