@@ -76872,3 +76872,13 @@ Coverage: 21,670 of 31,906 cards (+5 over D2286's 21,665), 46,585 of 59,887 line
 **Tests.** 4 engine tests: all three read whole; after the Lasher pings the opponent a Balm gains them nothing, and before it the same Balm gains them 3, while the Lasher's controller is not blocked; "You can't gain life for the rest of the game" stops the caster's own Balm and is kept as the game's record, not the turn's; under the Hobbit a Food comes with a Treasure and a Treasure comes alone. **Faults** caught: the game's record not checked; the rest of the game kept as this turn; the add-on on every creation.
 
 Coverage: 21,672 of 31,906 cards (+2 over D2288's 21,670), 46,587 of 59,887 lines (+2).
+
+## D2291 — The Apocalypse Sanctuaries
+
+"At the beginning of your upkeep, if you control a black or red permanent, you gain 2 life. If you control a black permanent and a red permanent, you gain 4 life instead." (Dega Sanctuary), and Ana, Ceta, Necra and Raka Sanctuary. One line, two sentences: the first is read as itself, an intervening-if trigger (CR 603.4) the engine already reads; the second replaces its effect when, as the ability resolves, its controller controls a permanent of each colour. A single permanent of both colours counts for both (the cycle's ruling). The larger effect is read as the same trigger with its own effect, with "that creature" / "that player" as the first sentence's target, and Raka's bare "deals 3 damage" dealt to that same target; the two must aim at the same kinds of thing and ask the same number of questions, or the line is refused.
+
+**Read now.** 5 lines, none lost; the five Sanctuaries whole.
+
+**Tests.** 2 engine tests: four shapes of the cycle read whole (Dega's, Ana's "that creature … instead", Ceta's "instead draw two cards, then discard a card", Raka's bare damage); with a black permanent the Dega gains 2, with black and red 4, with neither none. **Faults** caught: the larger effect never used; either colour taken for both.
+
+Coverage: 21,677 of 31,906 cards (+5 over D2290's 21,672), 46,592 of 59,887 lines (+5).
