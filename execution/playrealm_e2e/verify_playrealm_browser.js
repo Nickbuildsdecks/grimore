@@ -336,6 +336,30 @@ async function suitePod(browser, base, r) {
     const w0 = await page.locator(`.seat-opp[data-seat="${o[0]}"] .bf`).boundingBox();
     assert(w && w0 && w.width > w0.width * 1.3, 'focused board is not wider than the others');
   });
+  await r.step(page, 'opponent board card sizes (logged)', async () => {
+    await page.evaluate(() => {
+      const s = Arena._state();
+      s.seats.filter(k => k !== 'me').forEach(k => {
+        const p = s.players[k];
+        for (let i = 0; i < 9 && p.zones.library.length; i++) {
+          const c = p.zones.library.shift();
+          c.row = /Land/.test(c.typeLine || '') ? 'back' : 'front';
+          p.zones.battlefield.push(c);
+        }
+      });
+      Arena.openTool('dice'); Arena.closeTool();
+    });
+    const sizes = async () => page.evaluate(() => Array.from(document.querySelectorAll('.seat-opp')).map(seat => ({
+      seat: seat.dataset.seat, focused: seat.classList.contains('focused'),
+      boardW: Math.round(seat.querySelector('.bf').getBoundingClientRect().width),
+      rows: Array.from(seat.querySelectorAll('.bf-row')).map(r => `${r.dataset.row}:${r.querySelectorAll('.slot').length}x${getComputedStyle(r).getPropertyValue('--cw').trim()} ov${getComputedStyle(r).getPropertyValue('--ov').trim()}`).join(' '),
+    })));
+    for (const vp of [{ width: 1366, height: 768 }, { width: 1920, height: 1080 }]) {
+      await page.setViewportSize(vp); await wait(page, 700);
+      console.log(`  pod sizes at ${vp.width}x${vp.height}: ${JSON.stringify(await sizes())}`);
+    }
+    await page.setViewportSize({ width: 1366, height: 768 }); await wait(page, 500);
+  });
   if (SHOTS) await page.screenshot({ path: `${OUT}/pod.png` });
   await r.step(page, 'no script errors', async () => assert(!errs.length, errs.join(' | ')));
   await ctx.close();
