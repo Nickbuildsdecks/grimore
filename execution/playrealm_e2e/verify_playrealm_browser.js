@@ -166,6 +166,15 @@ async function suiteTable(browser, base, r) {
     await wait(page, 300);
     await page.locator(`.seat-me .card[data-uid="${eqUid}"]`).click({ button: 'right' }); await menuClick(page, 'Equip'); await wait(page, 300);
     const modeBefore = await page.evaluate(() => JSON.stringify(Arena._state().mode2));
+    await page.evaluate(() => {
+      window.__clickSeen = [];
+      for (const type of ['pointerdown', 'pointerup', 'click']) {
+        document.addEventListener(type, (e) => {
+          const c = e.target.closest && e.target.closest('.card');
+          window.__clickSeen.push(`${type}:${e.target.tagName}.${e.target.className}${c ? ' card=' + c.dataset.uid + '/' + c.dataset.zone : ' no-card'}`);
+        }, { capture: true, once: true });
+      }
+    });
     await creature.click(); await wait(page, 500);
     const att = await page.evaluate(u => Arena._state().players.me.zones.battlefield.find(c => c.uid === u).attachedTo, eqUid);
     if (att !== creatureUid) {
@@ -175,7 +184,7 @@ async function suiteTable(browser, base, r) {
         const st = Arena._state(); const z = Object.entries(st.players.me.zones).find(([, cs]) => cs.some(c => c.uid === cu));
         const n = document.querySelector(`.seat-me .card[data-uid="${cu}"]`); const r = n && n.getBoundingClientRect();
         const top = r && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-        return `mode after click ${JSON.stringify(st.mode2)}, creature zone ${z && z[0]}, data-zone ${n && n.dataset.zone}, under click ${top ? top.tagName + '.' + top.className : 'nothing'}`;
+        return `events ${(window.__clickSeen || []).join(' ; ')}; mode after click ${JSON.stringify(st.mode2)}, creature zone ${z && z[0]}, data-zone ${n && n.dataset.zone}, under click ${top ? top.tagName + '.' + top.className : 'nothing'}`;
       }, [creatureUid]);
       assert(false, `equipment attached to ${att}; mode before click ${modeBefore}; ${why}`);
     }
