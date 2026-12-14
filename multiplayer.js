@@ -31,7 +31,7 @@ const MAX_CHAT_LEN = 280;
 const MAX_SNAPSHOT_BYTES = 64 * 1024; // guard against oversized state payloads
 const MAX_ACTION_BYTES = 32 * 1024;   // guard against oversized mp:action payloads
 const POD_IDLE_TTL_MS = 2 * 60 * 60 * 1000; // reap pods idle > 2h
-const RECONNECT_GRACE_MS = 90 * 1000; // hold a seat this long after an in-game disconnect
+const RECONNECT_GRACE_MS = 3 * 60 * 1000; // hold a seat this long after an in-game disconnect (a closed tab too)
 const RATE_WINDOW_MS = 1000;
 const RATE_MAX_MSGS = 40;             // per socket, per window, across state/action/chat
 
@@ -263,7 +263,11 @@ function attach(io) {
       socket.join(podRoom(pod));
       pod.lastActivity = Date.now();
       broadcastPodUpdate(io, pod);
-      ack({ ok: true, pod: podDetail(pod), you: { seat: seatPlayer.seat, isHost: pod.hostId === socket.id, rejoinToken: seatPlayer.rejoinToken, code: pod.code } });
+      socket.to(podRoom(pod)).emit('mp:player-back', { seat: seatPlayer.seat, name: seatPlayer.name });
+      const snapshots = pod.players
+        .filter(p => p !== seatPlayer && p.lastSnapshot)
+        .map(p => ({ seat: p.seat, name: p.name, snapshot: p.lastSnapshot }));
+      ack({ ok: true, pod: podDetail(pod), you: { seat: seatPlayer.seat, isHost: pod.hostId === socket.id, rejoinToken: seatPlayer.rejoinToken, code: pod.code }, snapshots });
     });
 
     // ── Leave pod ──
@@ -305,6 +309,8 @@ function attach(io) {
       const player = pod.players.find(p => p.id === socket.id);
       if (!player) return;
       pod.lastActivity = Date.now();
+      // Kept so a player who reloads or reopens the tab sees everyone's board straight away.
+      player.lastSnapshot = snapshot;
       socket.to(podRoom(pod)).emit('mp:state', { seat: player.seat, name: player.name, snapshot });
     });
 

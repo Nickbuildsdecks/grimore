@@ -475,6 +475,21 @@ async function suiteMultiplayer(browser, base, r) {
     assert(!(await who.page.locator('#dialog-modal.open').count()), 'attacker fell back to the manual damage dialog');
     assert((await st(other)).players.me.life === lifeBefore, 'blocked attacker still dealt damage');
   });
+  await r.step(other.page, 'reload mid-game puts you back in your seat', async () => {
+    const mine = p => p.evaluate(() => { const s = Arena._state(), m = s.players.me; return { mode: s.mode, started: s.started, life: m.life, hand: m.zones.hand.map(c => c.uid).join(','), lib: m.zones.library.length, bf: m.zones.battlefield.length, opps: Object.keys(s.players).length, oppBf: Object.values(s.players).filter(p => p.id !== 'me').reduce((n, p) => n + p.zones.battlefield.length, 0) }; });
+    await wait(other.page, 2000); // let the session save
+    const before = await mine(other.page);
+    await other.page.reload(); await wait(other.page, 3500);
+    const after = await mine(other.page);
+    assert(after.mode === 'mp' && after.started, `not back in the match (mode ${after.mode})`);
+    assert(after.hand === before.hand, 'hand changed across the reload');
+    assert(after.lib === before.lib && after.bf === before.bf && after.life === before.life, `board changed: ${JSON.stringify(before)} vs ${JSON.stringify(after)}`);
+    assert(after.opps === before.opps && after.oppBf === before.oppBf, `opponent board not restored: ${before.oppBf} vs ${after.oppBf}`);
+    assert(!(await other.page.locator('#deck-select-panel').isVisible()), 'deck picker shown after reload');
+    // The rejoined seat still syncs: a life change reaches the other player.
+    await other.page.evaluate(() => Arena.changeLife('me', -1)); await wait(other.page, 1500);
+    assert((await st(who)).players[oppOf(await st(who))].life === before.life - 1, 'rejoined seat no longer syncs');
+  });
   if (SHOTS) { await A.page.screenshot({ path: `${OUT}/mp-a.png` }); await B.page.screenshot({ path: `${OUT}/mp-b.png` }); }
   await r.step(A.page, 'no script errors', async () => assert(!A.errs.length && !B.errs.length, [...A.errs, ...B.errs].join(' | ')));
   await A.ctx.close(); await B.ctx.close();

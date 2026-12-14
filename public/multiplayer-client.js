@@ -14,6 +14,63 @@ const MP = (() => {
   let syncTimer = null;
   let lastSnapshotJson = '';
   let chatOpen = false;
+  let lastSaveAt = 0;
+  let lastSavedJson = '';
+
+  // ── Resume after a reload or closed tab ───────────────────
+  // The server keeps a seat for a few minutes after its socket drops. We keep the seat token
+  // and our own private cards (hand, library order) in this browser so a reload can take the
+  // seat back with nothing lost.
+  const SESSION_KEY = 'grimore.mp.session.v1';
+  const SESSION_MAX_AGE_MS = 3 * 60 * 1000;
+  function saveSession(force) {
+    if (!inGame || !you || !you.rejoinToken || !you.code) return;
+    const now = Date.now();
+    if (!force && now - lastSaveAt < 1500) return;
+    let local = null;
+    try { local = typeof Arena._mpExportLocal === 'function' ? Arena._mpExportLocal() : null; } catch (e) { local = null; }
+    const json = JSON.stringify(local);
+    if (!force && json === lastSavedJson && now - lastSaveAt < 30000) return;
+    lastSaveAt = now; lastSavedJson = json;
+    try {
+      localStorage.setItem(SESSION_KEY, JSON.stringify({ code: you.code, token: you.rejoinToken, seat: you.seat, savedAt: now, local }));
+    } catch (e) { /* storage full or blocked: rejoin after a drop still works */ }
+  }
+  function clearSession() {
+    lastSavedJson = '';
+    try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
+  }
+  function readSession() {
+    try {
+      const raw = localStorage.getItem(SESSION_KEY);
+      if (!raw) return null;
+      const s = JSON.parse(raw);
+      if (!s || !s.code || !s.token || Date.now() - (s.savedAt || 0) > SESSION_MAX_AGE_MS) { clearSession(); return null; }
+      return s;
+    } catch (e) { clearSession(); return null; }
+  }
+  function resumeSavedMatch() {
+    const saved = readSession();
+    if (!saved) return;
+    const sock = ensureSocket();
+    if (!sock) return;
+    const tryRejoin = () => {
+      sock.emit('mp:rejoin', { code: saved.code, token: saved.token }, (res) => {
+        if (!res || !res.ok) {
+          clearSession();
+          Arena._mpNotify(`Your last match could not be resumed: ${escapeMp(res && res.error ? res.error : 'it has ended')}.`, 'warning');
+          return;
+        }
+        pod = res.pod; you = res.you; inGame = true;
+        const opts = { seats: pod.players.map(p => ({ seat: p.seat, name: p.name })), mySeat: you.seat, format: pod.format };
+        try { Arena._mpResume(opts, saved.local, res.snapshots || []); } catch (e) { Arena._mpBegin(opts); }
+        document.getElementById('mp-chat-dock').classList.add('active');
+        startSync();
+        saveSession(true);
+      });
+    };
+    if (sock.connected) tryRejoin(); else sock.once('connect', tryRejoin);
+  }
 
   // ── Socket lifecycle ──────────────────────────────────────
   function ensureSocket() {
@@ -55,6 +112,10 @@ const MP = (() => {
       if (inGame && typeof Arena._mpOnAction === 'function') Arena._mpOnAction(payload);
     });
 
+    socket.on('mp:player-back', ({ name }) => {
+      if (inGame) Arena._mpNotify(`${escapeMp(name)} is back.`, 'info');
+    });
+
     socket.on('mp:player-left', ({ name, reason }) => {
       Arena._mpNotify(`${escapeMp(name)} ${reason === 'disconnected' ? 'disconnected from' : 'left'} the pod.`, 'warning');
     });
@@ -71,8 +132,10 @@ const MP = (() => {
           if (res && res.ok) {
             pod = res.pod; you = res.you;
             Arena._mpNotify('Reconnected to your match.', 'info');
+            saveSession(true);
           } else {
             inGame = false; pod = null; you = null;
+            clearSession();
             showView('mp-view-main');
             Arena._mpNotify(`Could not rejoin: ${res && res.error ? res.error : 'match ended'}.`, 'warning');
           }
@@ -332,6 +395,7 @@ const MP = (() => {
     pod = null; you = null;
     stopSync();
     inGame = false;
+    clearSession();
     showView('mp-view-main');
     refreshList();
   }
@@ -348,8 +412,9 @@ const MP = (() => {
     closeLobby();
     Arena._mpBegin({ seats: pod.players.map(p => ({ seat: p.seat, name: p.name })), mySeat: you.seat, format: (format && format.key) || pod.format });
     document.getElementById('mp-chat-dock').classList.add('active');
-    Arena._mpNotify(`Match started: ${pod.name} (${format ? format.label : pod.formatLabel}). Pick your deck and battle.`, 'success');
+    Arena._mpNotify(`Match started: ${escapeMp(pod.name)} (${format ? format.label : pod.formatLabel}). Pick your deck and battle.`, 'success');
     startSync();
+    saveSession(true);
   }
 
   function startSync() {
@@ -364,6 +429,7 @@ const MP = (() => {
         lastSnapshotJson = json;
         socket.emit('mp:state', snap);
       }
+      saveSession(false);
     }, 400);
   }
 
@@ -414,6 +480,12 @@ const MP = (() => {
     div.textContent = String(text == null ? '' : text);
     return div.innerHTML;
   }
+
+  // A reload mid-match lands back in the same seat.
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', resumeSavedMatch);
+  else setTimeout(resumeSavedMatch, 0);
+  // Save one last time when the tab goes away, so the newest hand is kept.
+  window.addEventListener('pagehide', () => saveSession(true));
 
   return {
     openLobby, closeLobby, createPod, joinByCode, refreshList, copyCode,

@@ -4213,6 +4213,58 @@ const Arena = (() => {
       default: break;
     }
   }
+  // ── Resume after a reload or a closed tab ────────────────
+  // Your own cards (hand and library order included) live only in this browser, so the
+  // multiplayer client saves them with your seat token and hands them back here on rejoin.
+  function _mpExportLocal() {
+    if (state.mode !== 'mp' || !state.started) return null;
+    return {
+      v: 1,
+      me: me(),
+      stack: state.stack.filter(s => s.controller === 'me'),
+      turn: state.turn, phase: state.phase, phaseIdx: state.phaseIdx,
+      activeSeat: state.activeSeat, firstSeat: state.firstSeat, myTurnCount: state.myTurnCount,
+      nextUid: state.nextUid, gameOver: state.gameOver, format: state.format,
+      lastDeck: state.lastDeck,
+    };
+  }
+  function _mpResume(opts, saved, snapshots) {
+    _mpBegin(opts);
+    if (!saved || saved.v !== 1 || !saved.me || !saved.me.zones) return false; // still picking a deck
+    const life = isCommanderFormat() ? 40 : 20;
+    const mine = Object.assign(makePlayer('me', me().name || 'You', { life }), saved.me, { id: 'me', mpSeat: state.mpMySeat });
+    state.players = { me: mine };
+    (state._mpRemoteSeats || []).forEach(rs => { state.players[rs.slot] = makePlayer(rs.slot, rs.name, { isRemote: true, life, mpSeat: rs.seat }); });
+    state.seats = state._mpOrder.slice();
+    state.stack = Array.isArray(saved.stack) ? saved.stack : [];
+    state.arrows = []; state.undo = []; state.selection.clear(); state.attackers.clear(); state.blocks.clear(); state.incoming = null;
+    state.turn = int(saved.turn, 1); state.phase = PHASE_ORDER.includes(saved.phase) ? saved.phase : 'main1';
+    state.phaseIdx = Math.max(0, PHASE_ORDER.indexOf(state.phase));
+    state.activeSeat = state.players[saved.activeSeat] ? saved.activeSeat : state.seats[0];
+    state.firstSeat = state.players[saved.firstSeat] ? saved.firstSeat : state.seats[0];
+    state.myTurnCount = int(saved.myTurnCount, 0);
+    state.nextUid = Math.max(state.nextUid, int(saved.nextUid, 1, 1e9));
+    state.gameOver = !!saved.gameOver;
+    state.lastDeck = saved.lastDeck || null;
+    state.focusOpp = state.seats.find(s => s !== 'me') || 'p2';
+    (snapshots || []).forEach(x => { if (x && x.snapshot) _mpApplyRemote(x.seat, x.snapshot); });
+    // Whoever is furthest along knows whose turn it is now (it may have passed while you were away).
+    const latest = (snapshots || []).map(x => x && x.snapshot).filter(Boolean).sort((a, b) => int(b.turn) - int(a.turn))[0];
+    if (latest && int(latest.turn) >= state.turn) {
+      const k = localKeyForSeat(parseInt(latest.active));
+      if (k && state.players[k]) { state.activeSeat = k; state.turn = int(latest.turn); if (k !== 'me' && PHASE_ORDER.includes(latest.phase)) state.phase = latest.phase; }
+    }
+    state.started = true;
+    splash(false);
+    $('#deck-select-panel').style.display = 'none';
+    document.title = `${mine.deckName || 'Play'} — Grimore Play Realm`;
+    seatLayoutKey = '';
+    requestRender();
+    hydrateAll();
+    advise('Back in your game. Your hand, library and board are as you left them.', 'success');
+    return true;
+  }
+
   function _mpNotify(msg, type) { toast(msg, type || 'info'); advise(msg, type === 'error' ? 'error' : type === 'warning' ? 'warning' : 'log'); }
 
   // ── AI rules judge (Grim) ──────────────────────────────────
@@ -4318,7 +4370,7 @@ const Arena = (() => {
     // undo
     undo,
     // multiplayer bridge
-    _mpBegin, _mpGetSnapshot, _mpApplyRemote, _mpNotify, _mpOnAction,
+    _mpBegin, _mpGetSnapshot, _mpApplyRemote, _mpNotify, _mpOnAction, _mpExportLocal, _mpResume,
     // debug / tests
     _state: () => state, executeAITurn,
   };
