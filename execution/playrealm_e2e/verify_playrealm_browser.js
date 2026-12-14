@@ -13,7 +13,7 @@
 //       Runs against a running Grimore server instead.
 //   REAL_ART=1      fetch real Scryfall images instead of placeholders.
 //   SUITES=layout,table   run only some suites (layout, table, combat,
-//                         commander, pod, replay, touch, multiplayer).
+//                         commander, pod, replay, touch, multiplayer, livepod).
 //   SHOTS=1         save a screenshot after each suite to playrealm_e2e/out/.
 //
 // Exits 0 when every step passes, 1 otherwise.
@@ -519,6 +519,76 @@ async function suiteMultiplayer(browser, base, r) {
   await A.ctx.close(); await B.ctx.close();
 }
 
+// Four people in one live Commander pod: everyone sees the same three opponents, the same turn
+// order, and a life change made by one player on all four screens.
+async function suiteLivePod(browser, base, r) {
+  const names = ['Alice', 'Bob', 'Cara', 'Dev'];
+  const P = [];
+  for (let i = 0; i < 4; i++) { const x = await newPage(browser, { width: 1366, height: 768 }); await x.page.goto(base + '/sandbox'); await wait(x.page, 500); P.push(x); }
+  const view = x => x.page.evaluate(() => {
+    const s = Arena._state();
+    const seatOf = k => k === 'me' ? s.mpMySeat : s.players[k].mpSeat;
+    const players = {};
+    for (const [k, p] of Object.entries(s.players)) players[seatOf(k)] = { name: p.name, life: p.life, slot: k };
+    return { mode: s.mode, started: s.started, mySeat: s.mpMySeat, active: s.activeSeat ? seatOf(s.activeSeat) : null, turn: s.turn, order: s.seats.map(seatOf), players };
+  });
+  await r.step(P[0].page, 'four players create, join and start a Commander pod', async () => {
+    const A = P[0].page;
+    await A.click('.mp-header-btn'); await wait(A, 400);
+    await A.fill('#mp-player-name', names[0]); await A.fill('#mp-pod-name', 'E2E Commander');
+    await A.selectOption('#mp-format', 'pod'); await wait(A, 200);
+    await A.fill('#mp-max-players', '4');
+    await A.click('button:has-text("Create Pod")'); await wait(A, 600);
+    const code = (await A.textContent('#mp-room-code')).trim();
+    for (let i = 1; i < 4; i++) {
+      const pg = P[i].page;
+      await pg.click('.mp-header-btn'); await wait(pg, 400);
+      await pg.fill('#mp-player-name', names[i]); await pg.fill('#mp-join-code', code);
+      await pg.click('button:has-text("Join")'); await wait(pg, 700);
+    }
+    await A.click('#mp-start-btn'); await wait(A, 1200);
+    for (const x of P) {
+      await pickDeck(x.page, 'player-deck-grid', /Atraxa|Commander|EDH/i);
+      await x.page.click('.btn-launch-match'); await wait(x.page, 1500);
+      const keep = x.page.locator('#mull-actions button', { hasText: 'Keep' }); if (await keep.count()) await keep.click();
+      await wait(x.page, 600);
+    }
+    await wait(A, 2000);
+    for (const x of P) {
+      const v = await view(x);
+      assert(v.mode === 'mp' && v.started, `${names[P.indexOf(x)]} is not in the game`);
+      assert(Object.keys(v.players).length === 4, `${names[P.indexOf(x)]} sees ${Object.keys(v.players).length} players`);
+      assert(v.players[v.mySeat].life === 40, 'starting life is not 40');
+    }
+  });
+  await r.step(P[0].page, 'all four agree on names, seats and turn order', async () => {
+    const vs = await Promise.all(P.map(view));
+    const nameBySeat = vs[0].players;
+    for (const v of vs) {
+      for (const [seat, p] of Object.entries(v.players)) assert(p.name === nameBySeat[seat].name, `seat ${seat} is "${p.name}" on one screen and "${nameBySeat[seat].name}" on another`);
+      assert(JSON.stringify(v.order) === JSON.stringify(vs[0].order), `turn order differs: ${JSON.stringify(v.order)} vs ${JSON.stringify(vs[0].order)}`);
+      assert(v.active === vs[0].active, `active seat differs: ${v.active} vs ${vs[0].active}`);
+    }
+  });
+  await r.step(P[0].page, 'ending a turn passes it to the next seat on every screen', async () => {
+    const v0 = await view(P[0]);
+    const activeIdx = (await Promise.all(P.map(view))).findIndex(v => v.active === v.mySeat);
+    assert(activeIdx >= 0, 'nobody is the active player');
+    const order = v0.order, next = order[(order.indexOf(v0.active) + 1) % order.length];
+    await P[activeIdx].page.click('#btn-end-turn'); await wait(P[0].page, 2500);
+    for (const x of P) { const v = await view(x); assert(v.active === next, `${names[P.indexOf(x)]} shows seat ${v.active} active, expected ${next}`); }
+  });
+  await r.step(P[0].page, 'one player\'s life change shows on all four screens', async () => {
+    const vA = await view(P[0]);
+    const target = Object.keys(vA.players).map(Number).find(sn => sn !== vA.mySeat);
+    await P[0].page.evaluate(slot => Arena.changeLife(slot, -7), vA.players[target].slot); await wait(P[0].page, 2500);
+    for (const x of P) { const v = await view(x); assert(v.players[target].life === 33, `${names[P.indexOf(x)]} shows ${v.players[target].life} for seat ${target}`); }
+  });
+  if (SHOTS) for (let i = 0; i < 4; i++) await P[i].page.screenshot({ path: `${OUT}/livepod-${i + 1}.png` });
+  await r.step(P[0].page, 'no script errors', async () => { const e = P.flatMap(x => x.errs); assert(!e.length, e.join(' | ')); });
+  for (const x of P) await x.ctx.close();
+}
+
 (async () => {
   let stub = null;
   let base = process.env.BASE_URL;
@@ -526,7 +596,7 @@ async function suiteMultiplayer(browser, base, r) {
   console.log(`Play Realm browser test against ${base}${stub ? ' (offline stub)' : ''}, art: ${MOCK_ART ? 'placeholders' : 'Scryfall'}`);
   const browser = await chromium.launch();
   const all = [];
-  const suites = { layout: suiteLayout, table: suiteTable, combat: suiteCombat, commander: suiteCommander, pod: suitePod, replay: suiteReplay, touch: suiteTouch, multiplayer: suiteMultiplayer };
+  const suites = { layout: suiteLayout, table: suiteTable, combat: suiteCombat, commander: suiteCommander, pod: suitePod, replay: suiteReplay, touch: suiteTouch, multiplayer: suiteMultiplayer, livepod: suiteLivePod };
   for (const [name, fn] of Object.entries(suites)) {
     if (!want(name)) continue;
     const r = runner(name, OUT);
