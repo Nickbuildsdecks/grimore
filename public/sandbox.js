@@ -3856,7 +3856,8 @@ const Arena = (() => {
       if (section === 'side') return;
       const m = t.match(/^(\d+)\s*x?\s+(.+)$/i);
       const qty = m ? parseInt(m[1]) : 1;
-      let name = (m ? m[2] : t).replace(/\s*\([A-Z0-9]{2,6}\)\s*[\w-]*\s*$/, '').replace(/\*F\*|\*CMDR\*|\[.*?\]|#\S+/gi, '').trim();
+      // Markers first ("1 Forest (UND) 89 *F*"), so the set and collector number are at the end when stripped.
+      let name = (m ? m[2] : t).replace(/\*F\*|\*E\*|\*CMDR\*|\[.*?\]|#\S+/gi, '').trim().replace(/\s*\([A-Za-z0-9]{2,6}\)\s*[\w\u2605-]*\s*$/, '').trim();
       const isCmd = section === 'cmd' || /\*cmdr\*/i.test(t);
       if (name) cards.push({ name, qty, isCommander: isCmd });
     });
