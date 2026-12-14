@@ -63,6 +63,7 @@ const MP = (() => {
         }
         pod = res.pod; you = res.you; inGame = true;
         const opts = { seats: pod.players.map(p => ({ seat: p.seat, name: p.name })), mySeat: you.seat, format: pod.format };
+        injectLobby(); // the chat dock lives in the lobby markup, which a fresh page has not built yet
         try { Arena._mpResume(opts, saved.local, res.snapshots || []); } catch (e) { Arena._mpBegin(opts); }
         document.getElementById('mp-chat-dock').classList.add('active');
         startSync();
