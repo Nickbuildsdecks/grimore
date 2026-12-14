@@ -4278,7 +4278,11 @@ const Arena = (() => {
       if (lp && t && Math.hypot(t.clientX - lpX, t.clientY - lpY) > 10) { clearTimeout(lp); lp = null; }
     }, { passive: true });
     ['touchend', 'touchcancel'].forEach(ev => document.addEventListener(ev, () => { clearTimeout(lp); lp = null; }, { passive: true }));
-    document.addEventListener('contextmenu', () => { clearTimeout(lp); lp = null; suppressClickUntil = Math.max(suppressClickUntil, Date.now() + 700); }, true);
+    // Only a touch long-press needs the click after it swallowed. A mouse right-click must not: it
+    // made the next real click (say, picking the creature for Equip... inside 0.7s) do nothing.
+    let lastPointerType = 'mouse';
+    document.addEventListener('pointerdown', (e) => { lastPointerType = e.pointerType || 'mouse'; }, true);
+    document.addEventListener('contextmenu', () => { clearTimeout(lp); lp = null; if (lastPointerType === 'touch') suppressClickUntil = Math.max(suppressClickUntil, Date.now() + 700); }, true);
     document.addEventListener('click', (e) => { if (Date.now() < suppressClickUntil) return; const m = $('#card-ctx-menu'); if (m && m.style.display === 'block' && !m.contains(e.target)) hideCtxMenu(); }, true);
     $$('.arena-modal-overlay, .fullscreen-overlay').forEach(o => o.addEventListener('click', (e) => { if (e.target === o && o.id !== 'mulligan-overlay' && o.id !== 'scry-overlay' && o.id !== 'sandbox-game-over') o.classList.remove('open'); if (e.target === o && o.id === 'dialog-modal' && dialogResolve) { const r = dialogResolve; dialogResolve = null; r(null); } }));
     // placeholder table behind the setup hub
