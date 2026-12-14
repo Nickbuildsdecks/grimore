@@ -135,6 +135,9 @@ jobs:
       REDIS_URL: redis://127.0.0.1:6379
       # play.mjs binds to the address it prints, and the drivers connect to 127.0.0.1.
       PLAY_HOST: 127.0.0.1
+      # e2e-table and check-hybrid drive the solo lobby, which PlayTable.tsx hides unless the build
+      # sets this (computer opponents are off for players since 516f310).
+      VITE_COMPUTER_OPPONENTS: '1'
       # The drivers resolve playwright from wherever it lives (they take no dependency on it, since
       # it ships a browser); this is where the install step below puts it. A wrong value here is
       # harmless rather than fatal: loadPlaywright try/catches each candidate and falls through to a
