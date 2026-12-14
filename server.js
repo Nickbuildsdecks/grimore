@@ -6974,7 +6974,8 @@ app.get('/api/decks', async (req, res) => {
          LIMIT 20`
       );
     }
-    res.json({ success: true, decks: decks || [] });
+    // signedIn tells the play table whether these are the player's own decks or community ones.
+    res.json({ success: true, signedIn: !!(req.session && req.session.player), decks: decks || [] });
   } catch (err) {
     console.error("Error fetching /api/decks:", err);
     console.error(err); res.status(500).json({ error: "Internal server error." });

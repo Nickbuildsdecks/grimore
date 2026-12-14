@@ -3677,15 +3677,21 @@ const Arena = (() => {
       if (userRes.ok && (userRes.headers.get('content-type') || '').includes('application/json')) {
         const userData = await userRes.json();
         const userDecks = userData.decks || (Array.isArray(userData) ? userData : []);
-        userDecks.forEach(d => { d._isPreset = false; });
+        // Signed out, the server sends other players' public decks: label them and list the starter decks first.
+        const community = userData.signedIn === false;
+        userDecks.forEach(d => { d._isPreset = false; d._isCommunity = community; });
         loadedDecksList.user = userDecks;
+        loadedDecksList.signedIn = !community;
       }
     } catch (e) { console.warn('Could not load user decks:', e); }
-    renderDeckGrid('player', [...loadedDecksList.user, ...loadedDecksList.meta]);
+    renderDeckGrid('player', playerDeckList());
     renderDeckGrid('opp', filteredOppDecks(''));
-    const all = [...loadedDecksList.user, ...loadedDecksList.meta];
+    const all = playerDeckList();
     if (all.length && !state.selectedPlayerDeck) selectPlayerDeck(all[0]);
     if (loadedDecksList.meta.length && !state.selectedAIDeck) selectOpponentDeck(loadedDecksList.meta[0]);
+  }
+  function playerDeckList() {
+    return loadedDecksList.signedIn === false ? [...loadedDecksList.meta, ...loadedDecksList.user] : [...loadedDecksList.user, ...loadedDecksList.meta];
   }
   function filteredOppDecks(q) {
     q = (q || '').toLowerCase();
@@ -3711,6 +3717,7 @@ const Arena = (() => {
       if (deck.commander) left.appendChild(el('div', 'tile-cmd', deck.commander));
       tile.appendChild(left);
       if (deck._isPreset) tile.appendChild(el('span', 'preset-badge', 'Preset'));
+      else if (deck._isCommunity) tile.appendChild(el('span', 'preset-badge', 'Community'));
       tile.addEventListener('click', () => target === 'player' ? selectPlayerDeck(deck) : selectOpponentDeck(deck));
       grid.appendChild(tile);
     });
@@ -3718,7 +3725,7 @@ const Arena = (() => {
   function selectPlayerDeck(deck) {
     state.selectedPlayerDeck = deck;
     const label = $('#player-selected-label'); if (label) label.textContent = deck.name || deck.deck_name || 'Selected';
-    renderDeckGrid('player', [...loadedDecksList.user, ...loadedDecksList.meta].filter(d => (d.name || d.deck_name || '').toLowerCase().includes(($('#player-deck-search') || {}).value ? $('#player-deck-search').value.toLowerCase() : '')));
+    renderDeckGrid('player', playerDeckList().filter(d => (d.name || d.deck_name || '').toLowerCase().includes(($('#player-deck-search') || {}).value ? $('#player-deck-search').value.toLowerCase() : '')));
   }
   function selectOpponentDeck(deck) {
     state.selectedAIDeck = deck;
@@ -3727,7 +3734,7 @@ const Arena = (() => {
   }
   function filterPlayerDecks(query) {
     const q = (query || '').toLowerCase().trim();
-    renderDeckGrid('player', [...loadedDecksList.user, ...loadedDecksList.meta].filter(d => (d.name || d.deck_name || '').toLowerCase().includes(q) || (d.commander || '').toLowerCase().includes(q)));
+    renderDeckGrid('player', playerDeckList().filter(d => (d.name || d.deck_name || '').toLowerCase().includes(q) || (d.commander || '').toLowerCase().includes(q)));
   }
   function filterOpponentDecks(query) { renderDeckGrid('opp', filteredOppDecks(query)); }
 
