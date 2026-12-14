@@ -3577,6 +3577,23 @@ function invalidateDeckCache(deckId) {
   deckCardsCache.delete(deckId);
 }
 
+// Many write paths change deck_cards without calling invalidateDeckCache, which left the Play
+// table dealing an old list after a deck edit. Any write that touches a deck now empties both
+// caches, before and after it runs, so a read racing the write can't re-cache the old list.
+{
+  const runUncached = db.run;
+  const touchesDecks = /\bdeck_cards\b|\b(update|delete\s+from|insert\s+into)\s+decks\b/i;
+  const clearDeckCaches = () => { deckMetaCache.clear(); deckCardsCache.clear(); };
+  db.run = function runAndInvalidateDecks(sql, ...rest) {
+    if (typeof sql !== 'string' || !touchesDecks.test(sql)) return runUncached.call(this, sql, ...rest);
+    clearDeckCaches();
+    return Promise.resolve(runUncached.call(this, sql, ...rest)).then(
+      (r) => { clearDeckCaches(); return r; },
+      (e) => { clearDeckCaches(); throw e; }
+    );
+  };
+}
+
 // Atomic single-query deck details endpoint with embedded cards & stats
 app.get('/api/decks/:deckId', async (req, res) => {
   const { deckId } = req.params;
