@@ -65,3 +65,4 @@ dist/
 .turbo/
 dump.rdb
 e2e-shots/
+execution/playrealm_e2e/out/

@@ -82,6 +82,9 @@ You operate within a 3-layer architecture that separates concerns to maximize re
 - **3D Card Tilt Physics**: Perspective rotation (`perspective(600px)`), foil sheen specular highlights, and gold glow elevation on mousemove.
 - **Web Audio API Sound Engine**: Low-latency synthesized sound cues for `card_draw`, `land_play`, `spell_cast`, `creature_cast`, `combat_hit`, `tap_mana`, `phase_step`, and `game_over`.
 - **Rules Enforcement (CR 704 / CR 903.10)**: Automated SBAs (0 life, library loss, 10 poison, creature lethal damage, Legend rule, 21+ Commander damage).
+- **Battlefield Layout (Arena-style table)**: Each seat is a playmat with two auto-arranged rows: `front` (creatures, planeswalkers, battles) facing the midline and `back` (lands, other permanents). Cards auto-size to fill the row (`--cw`), identical lands/tokens stack with a xN badge, and attachments tuck under their host. Left column: player plate (life, counters, opponent hand count) plus command zone. Right column: library, graveyard, exile piles (click to open the zone viewer). Hand fans from the bottom and enlarges on hover.
+- **Table Controls**: Double-click taps/untaps; right-click opens the card menu (counters, P/T, flip, face down, attach, arrows, notes, move to zone, inspect). The left tool rail opens a drawer for tokens (Scryfall search plus presets), counters (brush, proliferate, player counters), dice, library actions, game options and settings. Drag and drop works between every zone (library top or bottom halves included), marquee multi-select, Ctrl+Z undo, and keyboard shortcuts (`?` lists them).
+- **Turn Flow**: The midline phase track plus the bottom-right Next and End turn buttons drive phases. Combat covers attacker selection, AI blocks, and a block prompt when the AI attacks. Rules mode (Settings) is assist (warn), strict (block) or off.
 
 ---
 
@@ -106,6 +109,12 @@ This runs all 14 automated Python test suites in `execution/`:
 12. `simulate_100_mtg_arena_matches.py` (100-Game Match Simulation)
 13. `verify_full_ui_button_and_modal_suite.py` (Full-Surface UI & Modal Audit)
 14. `verify_master_suite_orchestrator.py` (Master Suite Validation)
+
+---
+
+### Play Realm Browser Test
+
+`npm run test:playrealm` (`execution/playrealm_e2e/verify_playrealm_browser.js`) drives the real battlefield in headless Chromium: layout at 1366/1920/2560 widths, every table control, combat vs AI, Commander, replays, tablet touch (double-tap, long-press, drag), and a two-player multiplayer game with remote blocking. With no `BASE_URL` it starts an offline stub server (fixture decks, the real `multiplayer.js`) and placeholder card art. Set `BASE_URL=http://localhost:3000` to test a running server, `REAL_ART=1` for Scryfall images, `SUITES=layout,table` to run a subset, and `SHOTS=1` to save screenshots to `execution/playrealm_e2e/out/`.
 
 ---
 

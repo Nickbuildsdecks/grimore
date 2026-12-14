@@ -10496,9 +10496,9 @@ function initGoogleSignInButtons() {
     if (modal) modal.style.display = 'none';
 
     if (mode === '4p') {
-      // The rules-engine table (apps/web + apps/realtime) resolves cards automatically; the legacy
-      // /sandbox.html does not. It needs the realtime service up (compose profile v2).
-      window.location.href = '/react/play';
+      // 1.0 ships the Arena-style table, where players run the rules. The rules-engine table at
+      // /react/play waits for a later release.
+      window.location.href = '/sandbox.html';
     } else if (mode === 'ai') {
       const aiPanel = document.getElementById('sandbox-ai-panel');
       if (aiPanel) aiPanel.style.display = 'flex';

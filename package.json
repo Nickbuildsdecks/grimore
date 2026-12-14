@@ -29,7 +29,8 @@
     "play:e2e:pod": "node scripts/e2e-pod.mjs",
     "play:e2e:solo": "node scripts/e2e-solo.mjs",
     "v2:migrate": "pnpm --filter @grimore/db migrate",
-    "test:parity": "node --test --test-reporter=spec test/account-tokens-parity.test.js"
+    "test:parity": "node --test --test-reporter=spec test/account-tokens-parity.test.js",
+    "test:playrealm": "node execution/playrealm_e2e/verify_playrealm_browser.js"
   },
   "dependencies": {
     "@google/generative-ai": "^0.24.1",
