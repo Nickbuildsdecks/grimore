@@ -2207,9 +2207,13 @@ function initGoogleSignInButtons() {
   window.inspectDeckCards = async function(deckId, deckName, pushHistory = true) {
     try {
       const res = await fetch(`/api/decks/${deckId}/cards`);
+      if (!res.ok) {
+        window.showSlideNotification(res.status === 404 ? 'This deck is private or no longer exists.' : 'Could not load this deck.', 'error');
+        return;
+      }
       const cards = await res.json();
 
-      currentInspectorCards = cards || [];
+      currentInspectorCards = Array.isArray(cards) ? cards : [];
       document.getElementById('inspector-deck-title').textContent = deckName;
 
       // Keep track of previous section

@@ -3594,9 +3594,26 @@ function invalidateDeckCache(deckId) {
   };
 }
 
+// A private deck's cards are for its owner only. Public decks stay readable by anyone.
+// NULL counts as private, matching the Private badge on the deck list.
+async function deckReadableBy(req, deckId) {
+  const deck = await db.get("SELECT player_id, is_public FROM decks WHERE id = ?", [deckId]);
+  if (!deck) return { found: false, ok: false };
+  const ownerId = req.session && req.session.player ? req.session.player.id : null;
+  const ok = Number(deck.is_public) === 1 || (ownerId != null && String(ownerId) === String(deck.player_id));
+  return { found: true, ok };
+}
+
 // Atomic single-query deck details endpoint with embedded cards & stats
 app.get('/api/decks/:deckId', async (req, res) => {
   const { deckId } = req.params;
+  try {
+    const access = await deckReadableBy(req, deckId);
+    if (!access.found || !access.ok) return res.status(404).json({ error: "Deck not found" });
+  } catch (e) {
+    console.error("Error checking deck access:", e);
+    return res.status(500).json({ error: "Internal server error." });
+  }
   if (deckMetaCache.has(deckId)) {
     return res.json(deckMetaCache.get(deckId));
   }
@@ -3643,6 +3660,14 @@ app.get('/api/decks/:deckId', async (req, res) => {
 
 app.get('/api/decks/:deckId/cards', async (req, res) => {
   const { deckId } = req.params;
+  try {
+    const access = await deckReadableBy(req, deckId);
+    if (!access.found) return res.json([]);
+    if (!access.ok) return res.status(404).json({ error: "Deck not found" });
+  } catch (e) {
+    console.error("Error checking deck access:", e);
+    return res.status(500).json({ error: "Internal server error." });
+  }
   if (deckCardsCache.has(deckId)) {
     return res.json(deckCardsCache.get(deckId));
   }
@@ -4072,6 +4097,8 @@ app.post('/api/decks/:deckId/clone', async (req, res) => {
   try {
     const deck = await db.get("SELECT * FROM decks WHERE id = ?", [deckId]);
     if (!deck) return res.status(404).json({ error: "Original deck not found." });
+    // A private deck can be copied by its owner only.
+    if (Number(deck.is_public) !== 1 && String(deck.player_id) !== String(playerId)) return res.status(404).json({ error: "Original deck not found." });
     
     const owner = await db.get("SELECT store_nickname FROM players WHERE id = ?", [deck.player_id]);
     const creatorName = deck.original_creator_name || (owner ? owner.store_nickname : "Unknown Creator");
@@ -4119,6 +4146,8 @@ app.post('/api/decks/:deckId/share', async (req, res) => {
   try {
     const deck = await db.get("SELECT * FROM decks WHERE id = ? AND player_id = ?", [deckId, senderId]);
     if (!deck) return res.status(404).json({ error: "Deck not found in your collection." });
+    // Private decks are readable by their owner only, so a share would arrive as a dead button.
+    if (Number(deck.is_public) !== 1) return res.status(400).json({ error: "This deck is private. Make it public to share it." });
 
     const recipient = await db.get("SELECT id, store_nickname FROM players WHERE username = ?", [recipientUsername.trim().toLowerCase()]);
     if (!recipient) return res.status(404).json({ error: "Recipient username not found." });
@@ -4196,6 +4225,9 @@ app.get('/api/decks/:deckId/suggestions', async (req, res) => {
   const playerId = req.session.player.id;
 
   try {
+    const access = await deckReadableBy(req, deckId);
+    if (access.found && !access.ok) return res.status(404).json({ error: "Deck not found" });
+
     // Find commander cards for the deck
     const commanders = await db.query(
       `SELECT dc.card_name, dc.scryfall_id, sc.scryfall_id as sc_id 
