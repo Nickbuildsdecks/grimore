@@ -584,6 +584,29 @@ async function suiteLivePod(browser, base, r) {
     await P[0].page.evaluate(slot => Arena.changeLife(slot, -7), vA.players[target].slot); await wait(P[0].page, 2500);
     for (const x of P) { const v = await view(x); assert(v.players[target].life === 33, `${names[P.indexOf(x)]} shows ${v.players[target].life} for seat ${target}`); }
   });
+  const left = new Set();
+  const stillIn = () => P.filter((x, i) => !left.has(i));
+  const passOn = async (label, act) => {
+    const vs = await Promise.all(P.map(view));
+    const idx = vs.findIndex((v, i) => !left.has(i) && v.active === v.mySeat);
+    assert(idx >= 0, 'nobody is the active player');
+    const order = vs[idx].order, gone = vs[idx].mySeat;
+    let next = gone;
+    for (let k = 1; k < order.length; k++) { const sn = order[(order.indexOf(gone) + k) % order.length]; const i = vs.findIndex(v => v.mySeat === sn); if (!left.has(i)) { next = sn; break; } }
+    await act(P[idx].page); left.add(idx); await wait(P[0].page, 2500);
+    for (const x of stillIn()) {
+      const v = await view(x);
+      assert(v.active === next, `after ${label}, ${names[P.indexOf(x)]} shows seat ${v.active} active, expected ${next}`);
+      const out = await x.page.evaluate(sn => { const s = Arena._state(); const k = Object.keys(s.players).find(k => s.players[k].mpSeat === sn); return !!(k && s.players[k].eliminated); }, gone);
+      assert(out, `after ${label}, ${names[P.indexOf(x)]} still shows seat ${gone} in the game`);
+    }
+  };
+  await r.step(P[0].page, 'the active player leaving passes the turn and marks their seat out', async () => {
+    await passOn('a leave', pg => pg.evaluate(() => MP.leavePod()));
+  });
+  await r.step(P[0].page, 'the active player conceding passes the turn too', async () => {
+    await passOn('a concession', pg => pg.evaluate(() => Arena._mpConcede()));
+  });
   if (SHOTS) for (let i = 0; i < 4; i++) await P[i].page.screenshot({ path: `${OUT}/livepod-${i + 1}.png` });
   await r.step(P[0].page, 'no script errors', async () => { const e = P.flatMap(x => x.errs); assert(!e.length, e.join(' | ')); });
   for (const x of P) await x.ctx.close();

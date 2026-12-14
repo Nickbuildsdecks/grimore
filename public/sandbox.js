@@ -3404,7 +3404,7 @@ const Arena = (() => {
     if (state.mode !== 'mp') toolButton(g, 'Rematch (same decks)', rematch, 'primary');
     toolButton(g, 'New setup', newGame);
     toolButton(g, 'Replay Theater', openReplayModal);
-    if (state.mode === 'mp') toolButton(g, 'Concede', async () => { if (await confirmDialog('Concede this game?', 'Your opponents will be told you conceded.', 'Concede')) { mpSend('concede', {}); eliminate('me', 'concession'); } }, 'danger');
+    if (state.mode === 'mp') toolButton(g, 'Concede', async () => { if (await confirmDialog('Concede this game?', 'Your opponents will be told you conceded.', 'Concede')) _mpConcede(); }, 'danger');
     const st = toolSection(body, 'Turn order');
     const ol = el('ol', 'turn-order');
     state.seats.forEach(sk => { const li = el('li', state.activeSeat === sk ? 'on' : '', `${P(sk).name}${sk === 'me' && P(sk).name !== 'You' ? ' (you)' : ''}${P(sk).eliminated ? ' — out' : ''}`); ol.appendChild(li); });
@@ -4173,6 +4173,34 @@ const Arena = (() => {
     requestRender();
   }
 
+  // A seat leaves the live game for good (concession, left the pod, or never came back).
+  // Every client marks it out; if it was that seat's turn, the next live seat in turn
+  // order picks the turn up itself so the table never stalls on an empty chair.
+  function mpSeatOut(slot, why) {
+    if (state.mode !== 'mp' || !slot || slot === 'me' || !P(slot)) return;
+    eliminate(slot, why);
+    if (state.gameOver) return;
+    const alive = opponents().filter(o => !o.eliminated);
+    if (!alive.length) {
+      state.gameOver = true;
+      playAudioSound('victory');
+      showGameOver('Victory', 'You win', 'Everyone else has left or conceded.');
+      return;
+    }
+    if (state.activeSeat === slot && nextAliveSeat(slot) === 'me') {
+      state.turn++;
+      mpSend('turn', { active: state.mpMySeat, turn: state.turn });
+      startMyTurn();
+      toast('Your turn!', 'info');
+    }
+  }
+  function _mpConcede() { if (state.mode !== 'mp' || state.gameOver) return; mpSend('concede', {}); eliminate('me', 'concession'); }
+  function _mpSeatGone(seatNum, reason) {
+    if (state.mode !== 'mp') return;
+    const slot = state._mpSlotBySeat[parseInt(seatNum)];
+    if (!slot) return;
+    mpSeatOut(slot, reason === 'timeout' ? 'did not come back' : 'left the game');
+  }
   function _mpOnAction(payload) {
     if (!payload || state.mode !== 'mp') return;
     const slot = state._mpSlotBySeat[payload.seat];
@@ -4205,7 +4233,7 @@ const Arena = (() => {
       }
       case 'roll': advise(`${who} rolled ${escapeHtml(String(d.sides === 2 ? 'a coin' : 'd' + int(d.sides, 2, 1000)))}: <strong>${escapeHtml(str(String(d.result), 12))}</strong>`, 'info'); toast(`${who} rolled ${escapeHtml(str(String(d.result), 12))}`, 'info'); break;
       case 'reveal': { const names = Array.isArray(d.cards) ? d.cards.slice(0, 20).map(c => escapeHtml(str(c && c.n, 120))) : []; if (names.length) { advise(`${who} revealed: <strong>${names.join(', ')}</strong>`, 'info'); toast(`${who} revealed ${names.length === 1 ? names[0] : names.length + ' cards'}`, 'info'); } break; }
-      case 'concede': if (slot) eliminate(slot, 'concession'); break;
+      case 'concede': if (slot) mpSeatOut(slot, 'concession'); break;
       case 'attack': if (slot && parseInt(d.target) === state.mpMySeat) mpDefend(slot, parseInt(payload.seat), d); break;
       case 'blocks': {
         if (parseInt(d.to) !== state.mpMySeat || !mpPendingBlocks || String(d.id) !== mpPendingBlocks.id || slot !== mpPendingBlocks.def) break;
@@ -4378,7 +4406,7 @@ const Arena = (() => {
     // undo
     undo,
     // multiplayer bridge
-    _mpBegin, _mpGetSnapshot, _mpApplyRemote, _mpNotify, _mpOnAction, _mpExportLocal, _mpResume,
+    _mpBegin, _mpGetSnapshot, _mpApplyRemote, _mpNotify, _mpOnAction, _mpSeatGone, _mpConcede, _mpExportLocal, _mpResume,
     // debug / tests
     _state: () => state, executeAITurn,
   };

@@ -117,8 +117,12 @@ const MP = (() => {
       if (inGame) Arena._mpNotify(`${escapeMp(name)} is back.`, 'info');
     });
 
-    socket.on('mp:player-left', ({ name, reason }) => {
-      Arena._mpNotify(`${escapeMp(name)} ${reason === 'disconnected' ? 'disconnected from' : 'left'} the pod.`, 'warning');
+    socket.on('mp:player-left', ({ seat, name, reason }) => {
+      const msg = reason === 'disconnected' ? 'disconnected from the pod. Their seat is held for 3 minutes.'
+        : reason === 'timeout' ? 'did not reconnect and is out of the game.'
+        : 'left the pod.';
+      Arena._mpNotify(`${escapeMp(name)} ${msg}`, 'warning');
+      if (inGame && reason !== 'disconnected' && typeof Arena._mpSeatGone === 'function') Arena._mpSeatGone(seat, reason);
     });
 
     socket.on('disconnect', () => {

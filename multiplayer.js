@@ -359,6 +359,7 @@ function attach(io) {
                 socketToPod.delete(deadId);
                 if (stillPod.players.length === 0) { pods.delete(stillPod.code); return; }
                 if (stillPod.hostId === deadId) stillPod.hostId = stillPod.players[0].id;
+                io.to(podRoom(stillPod)).emit('mp:player-left', { seat: player.seat, name: player.name, reason: 'timeout' });
                 broadcastPodUpdate(io, stillPod);
               }
             }
