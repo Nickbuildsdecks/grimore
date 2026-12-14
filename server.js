@@ -4106,10 +4106,12 @@ app.post('/api/decks/:deckId/clone', async (req, res) => {
     
     const newDeckId = 'd_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
     
+    // moxfield_url is UNIQUE, so the copy gets its own key (as builder decks do with 'visual-'),
+    // rather than the original's link, which made every clone fail.
     await db.run(`
       INSERT INTO decks (id, player_id, moxfield_url, deck_name, cheapest_total_price, last_checked, is_legal, cloned_from_deck_id, original_creator_name, budget_limit, is_public, format, keep_cheapest, custom_tags, featured_card_name)
       VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?, ?, ?, ?, 0, ?, ?, ?, ?)
-    `, [newDeckId, playerId, deck.moxfield_url, `${deck.deck_name} (Copy)`, deck.cheapest_total_price, deck.is_legal, sourceDeckId, creatorName, deck.budget_limit, deck.format || 'commander', deck.keep_cheapest || 0, deck.custom_tags || '[]', deck.featured_card_name || null]);
+    `, [newDeckId, playerId, 'clone-' + newDeckId, `${deck.deck_name} (Copy)`, deck.cheapest_total_price, deck.is_legal, sourceDeckId, creatorName, deck.budget_limit, deck.format || 'commander', deck.keep_cheapest || 0, deck.custom_tags || '[]', deck.featured_card_name || null]);
     
     const cards = await db.query("SELECT * FROM deck_cards WHERE deck_id = ?", [deckId]);
     for (let card of cards) {
