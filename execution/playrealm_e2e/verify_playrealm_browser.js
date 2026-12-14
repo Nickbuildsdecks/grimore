@@ -13,7 +13,7 @@
 //       Runs against a running Grimore server instead.
 //   REAL_ART=1      fetch real Scryfall images instead of placeholders.
 //   SUITES=layout,table   run only some suites (layout, table, combat,
-//                         commander, replay, touch, multiplayer).
+//                         commander, pod, replay, touch, multiplayer).
 //   SHOTS=1         save a screenshot after each suite to playrealm_e2e/out/.
 //
 // Exits 0 when every step passes, 1 otherwise.
@@ -285,6 +285,42 @@ async function suiteCommander(browser, base, r) {
   await ctx.close();
 }
 
+// ---------------------------------------------------------------- pod
+// Four seats: every opponent board stays on screen, and O / Shift+O / 1-3 move the focus.
+async function suitePod(browser, base, r) {
+  const { page, errs, ctx } = await newPage(browser, { width: 1366, height: 768 });
+  const focus = () => page.evaluate(() => Arena._state().focusOpp);
+  const opps = () => page.evaluate(() => Arena._state().seats.filter(s => s !== 'me'));
+  await r.step(page, 'start 4-player pod', async () => {
+    await startGame(page, base, { format: 'pod', deck: /Atraxa|Commander|EDH/i });
+    assert((await opps()).length === 3, `expected 3 opponents, got ${(await opps()).length}`);
+  });
+  await r.step(page, 'all three opponent boards on screen', async () => {
+    const boards = page.locator('.seat-opp .bf');
+    assert(await boards.count() === 3, `expected 3 opponent boards, got ${await boards.count()}`);
+    for (let i = 0; i < 3; i++) {
+      const b = await boards.nth(i).boundingBox();
+      assert(b && b.width > 150 && b.x >= -1 && b.x + b.width <= 1367, `opponent board ${i + 1} off screen or too narrow ${JSON.stringify(b)}`);
+    }
+  });
+  await r.step(page, 'O cycles the focused opponent', async () => {
+    const o = await opps();
+    assert(await focus() === o[0], 'first opponent not focused at start');
+    await page.keyboard.press('o'); await wait(page, 300);
+    assert(await focus() === o[1], `O did not move focus to the second opponent (got ${await focus()})`);
+    await page.keyboard.press('Shift+O'); await wait(page, 300);
+    assert(await focus() === o[0], 'Shift+O did not move focus back');
+    await page.keyboard.press('3'); await wait(page, 300);
+    assert(await focus() === o[2], '3 did not focus the third opponent');
+    const w = await page.locator(`.seat-opp[data-seat="${o[2]}"] .bf`).boundingBox();
+    const w0 = await page.locator(`.seat-opp[data-seat="${o[0]}"] .bf`).boundingBox();
+    assert(w && w0 && w.width > w0.width * 1.3, 'focused board is not wider than the others');
+  });
+  if (SHOTS) await page.screenshot({ path: `${OUT}/pod.png` });
+  await r.step(page, 'no script errors', async () => assert(!errs.length, errs.join(' | ')));
+  await ctx.close();
+}
+
 // ---------------------------------------------------------------- replay
 async function suiteReplay(browser, base, r) {
   const { page, errs, ctx } = await newPage(browser);
@@ -431,7 +467,7 @@ async function suiteMultiplayer(browser, base, r) {
   console.log(`Play Realm browser test against ${base}${stub ? ' (offline stub)' : ''}, art: ${MOCK_ART ? 'placeholders' : 'Scryfall'}`);
   const browser = await chromium.launch();
   const all = [];
-  const suites = { layout: suiteLayout, table: suiteTable, combat: suiteCombat, commander: suiteCommander, replay: suiteReplay, touch: suiteTouch, multiplayer: suiteMultiplayer };
+  const suites = { layout: suiteLayout, table: suiteTable, combat: suiteCombat, commander: suiteCommander, pod: suitePod, replay: suiteReplay, touch: suiteTouch, multiplayer: suiteMultiplayer };
   for (const [name, fn] of Object.entries(suites)) {
     if (!want(name)) continue;
     const r = runner(name, OUT);

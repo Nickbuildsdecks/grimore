@@ -3535,10 +3535,34 @@ const Arena = (() => {
         case 'delete': case 'backspace': { const t = targetsOf().filter(u => { const f = findCard(u); return f && canControl(f.seat) && f.zone !== 'library'; }); if (t.length) { e.preventDefault(); checkpoint('To graveyard'); t.forEach(u => moveCard(u, findCard(u).seat, 'graveyard')); } break; }
         case 'x': { const t = targetsOf().filter(u => { const f = findCard(u); return f && canControl(f.seat); }); if (t.length) { checkpoint('Exile'); t.forEach(u => moveCard(u, findCard(u).seat, 'exile')); } break; }
         case 'h': { const t = targetsOf().filter(u => { const f = findCard(u); return f && canControl(f.seat) && f.zone !== 'hand'; }); if (t.length) { checkpoint('To hand'); t.forEach(u => moveCard(u, 'me', 'hand')); } break; }
+        case 'o': if (focusNextOpponent(e.shiftKey ? -1 : 1)) e.preventDefault(); break;
+        case '1': case '2': case '3': case '4': case '5': { if (focusOpponentAt(parseInt(k, 10) - 1)) e.preventDefault(); break; }
         case '?': showHelp(); break;
         default: return;
       }
     });
+  }
+
+  // Opponents in seat order, skipping anyone already out of the game.
+  function liveOpponents() {
+    return state.seats.filter(s => s !== 'me' && P(s) && !P(s).eliminated);
+  }
+  // O / Shift+O cycles the focused (widened) opponent board in a pod.
+  function focusNextOpponent(dir) {
+    const opps = liveOpponents();
+    if (opps.length < 2) return false;
+    const i = opps.indexOf(state.focusOpp);
+    state.focusOpp = opps[((i < 0 ? 0 : i + dir) % opps.length + opps.length) % opps.length];
+    requestRender();
+    return true;
+  }
+  // 1 to 5 focus that opponent, counted left to right as the seats are laid out.
+  function focusOpponentAt(n) {
+    const opps = state.seats.filter(s => s !== 'me');
+    if (liveOpponents().length < 2 || !opps[n] || !P(opps[n]) || P(opps[n]).eliminated || state.focusOpp === opps[n]) return false;
+    state.focusOpp = opps[n];
+    requestRender();
+    return true;
   }
 
   function showHelp() {
@@ -3553,7 +3577,8 @@ const Arena = (() => {
       ['D', 'Draw'], ['T', 'Tap selected / hovered'], ['U', 'Untap all'], ['S', 'Shuffle library'],
       ['+ / −', '+1/+1 or −1/−1 counter on selected / hovered'], ['F', 'Transform hovered card'],
       ['A', 'Draw an arrow from the hovered card'], ['I', 'Inspect hovered card'],
-      ['H · X · Del', 'Selected to hand · exile · graveyard'], ['K · C · L', 'Tokens · Counters · Log'], ['Esc', 'Cancel / close'],
+      ['H · X · Del', 'Selected to hand · exile · graveyard'], ['K · C · L', 'Tokens · Counters · Log'],
+      ['O · Shift+O · 1 to 5', 'Focus the next or previous opponent, or opponent 1 to 5 (pods)'], ['Esc', 'Cancel / close'],
     ];
     const body = $('#dialog-body');
     body.innerHTML = `<div class="help-grid">${rows.map(([k, v]) => `<kbd>${k}</kbd><span>${v}</span>`).join('')}</div>`;
