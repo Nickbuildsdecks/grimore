@@ -1,6 +1,6 @@
 name: ci
 on:
-  push: { branches: [main, 'v2/**', 'dev/**'] }
+  push: { branches: [main, 'v2/**', 'dev/**', 'claude/release-*'] }
   pull_request:
 jobs:
   legacy:
@@ -12,6 +12,34 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run preflight
       - run: npm run test:unit
+  # The 1.0 table: the Arena-style Play Realm in public/sandbox.*, where players run the rules.
+  # Its browser test starts its own offline stub server (fixture decks, the real multiplayer.js),
+  # so it needs no database and no network beyond the Chromium download.
+  playrealm:
+    runs-on: ubuntu-24.04
+    env:
+      NODE_PATH: /tmp/pw/node_modules
+      SHOTS: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: npm ci --ignore-scripts
+      # Outside the repository, as in the browser job below, so the test tool and its browser stay
+      # out of package.json.
+      - name: Install playwright and Chromium
+        run: |
+          mkdir -p /tmp/pw
+          cd /tmp/pw
+          npm i --no-save playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - run: npm run test:playrealm
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playrealm-shots
+          path: execution/playrealm_e2e/out/
+          if-no-files-found: ignore
   # The legacy job above runs server.js on SQLite. Production runs it on Postgres, and db.js builds a
   # *different* table under the same name for each dialect -- so a route can be green there and 500
   # for every real user. This job is the only place the legacy server is exercised on the dialect it
