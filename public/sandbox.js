@@ -1082,6 +1082,8 @@ const Arena = (() => {
     if (seat === 'me') {
       if (state.gameOver) return;
       state.gameOver = true;
+      // Tell the table, so a loss on your own turn passes the turn instead of stalling it.
+      if (state.mode === 'mp') mpSend('concede', { why: str(String(why || ''), 40) });
       advise(`You lose — ${escapeHtml(why)}.`, 'error', rule || null);
       playAudioSound('game_over');
       showGameOver('Defeat', 'You lost', `${why.charAt(0).toUpperCase()}${why.slice(1)}.`);
@@ -4194,7 +4196,7 @@ const Arena = (() => {
       toast('Your turn!', 'info');
     }
   }
-  function _mpConcede() { if (state.mode !== 'mp' || state.gameOver) return; mpSend('concede', {}); eliminate('me', 'concession'); }
+  function _mpConcede() { if (state.mode !== 'mp' || state.gameOver) return; eliminate('me', 'concession'); }
   function _mpSeatGone(seatNum, reason) {
     if (state.mode !== 'mp') return;
     const slot = state._mpSlotBySeat[parseInt(seatNum)];
@@ -4233,7 +4235,7 @@ const Arena = (() => {
       }
       case 'roll': advise(`${who} rolled ${escapeHtml(String(d.sides === 2 ? 'a coin' : 'd' + int(d.sides, 2, 1000)))}: <strong>${escapeHtml(str(String(d.result), 12))}</strong>`, 'info'); toast(`${who} rolled ${escapeHtml(str(String(d.result), 12))}`, 'info'); break;
       case 'reveal': { const names = Array.isArray(d.cards) ? d.cards.slice(0, 20).map(c => escapeHtml(str(c && c.n, 120))) : []; if (names.length) { advise(`${who} revealed: <strong>${names.join(', ')}</strong>`, 'info'); toast(`${who} revealed ${names.length === 1 ? names[0] : names.length + ' cards'}`, 'info'); } break; }
-      case 'concede': if (slot) mpSeatOut(slot, 'concession'); break;
+      case 'concede': if (slot) mpSeatOut(slot, ['0 or less life', 'ten poison counters', '21 commander damage'].includes(d.why) ? d.why : 'concession'); break;
       case 'attack': if (slot && parseInt(d.target) === state.mpMySeat) mpDefend(slot, parseInt(payload.seat), d); break;
       case 'blocks': {
         if (parseInt(d.to) !== state.mpMySeat || !mpPendingBlocks || String(d.id) !== mpPendingBlocks.id || slot !== mpPendingBlocks.def) break;

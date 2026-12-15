@@ -607,6 +607,16 @@ async function suiteLivePod(browser, base, r) {
   await r.step(P[0].page, 'the active player conceding passes the turn too', async () => {
     await passOn('a concession', pg => pg.evaluate(() => Arena._mpConcede()));
   });
+  await r.step(P[0].page, 'a player losing on their own turn hands the win to the last player', async () => {
+    const vs = await Promise.all(P.map(view));
+    const idx = vs.findIndex((v, i) => !left.has(i) && v.active === v.mySeat);
+    assert(idx >= 0, 'nobody is the active player');
+    await P[idx].page.evaluate(() => Arena.changeLife('me', -99)); left.add(idx); await wait(P[0].page, 2500);
+    const winners = stillIn();
+    assert(winners.length === 1, `expected one player left, found ${winners.length}`);
+    const over = await winners[0].page.evaluate(() => Arena._state().gameOver);
+    assert(over, `${names[P.indexOf(winners[0])]} was not shown the win`);
+  });
   if (SHOTS) for (let i = 0; i < 4; i++) await P[i].page.screenshot({ path: `${OUT}/livepod-${i + 1}.png` });
   await r.step(P[0].page, 'no script errors', async () => { const e = P.flatMap(x => x.errs); assert(!e.length, e.join(' | ')); });
   for (const x of P) await x.ctx.close();
