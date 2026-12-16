@@ -1,7 +1,7 @@
 # Grimore 1.0: accounts and keys to set up (Dec 16 to 17)
 
 Written Dec 16, 2026 for Nick. Every value below goes only into the server's own `.env` file
-(`/opt/grimore/.env` on the new VM), never into chat, the repo or a doc.
+(`~/grimore/.env` on the new VM), never into chat, the repo or a doc.
 
 Order: do Part 1 first, then Parts 2 to 4 in any order. Each part ends with the settings lines it
 produces. Nothing here costs money on the free plans named.
