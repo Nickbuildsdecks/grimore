@@ -638,6 +638,12 @@ async function suiteLivePod(browser, base, r) {
     all.push(...r.results);
   }
   await browser.close();
+  // On a claude/ branch in GitHub Actions, also play the two-player showcase and print its
+  // pictures into the log, so the table can be reviewed by eye without downloading artifacts.
+  if (process.env.GITHUB_ACTIONS && /^claude\//.test(process.env.GITHUB_HEAD_REF || process.env.GITHUB_REF_NAME || '')) {
+    process.env.DUMP_SHOTS = '1';
+    try { await require('./showcase_2p').run(base); } catch (e) { console.log('NOTE showcase crashed: ' + e.message); }
+  }
   if (stub) await stub.close();
   const failed = all.filter(x => !x.ok);
   console.log(`\n${all.length - failed.length}/${all.length} steps passed`);
