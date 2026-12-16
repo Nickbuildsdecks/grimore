@@ -323,6 +323,10 @@ app.get('/sandbox', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'sandbox.html'));
 });
 
+// Legal pages (1.0 drafts; placeholders filled in before launch).
+app.get('/privacy', (req, res) => res.sendFile(path.join(__dirname, 'public', 'privacy.html')));
+app.get('/terms', (req, res) => res.sendFile(path.join(__dirname, 'public', 'terms.html')));
+
 const { createClient } = require('redis');
 const { RedisStore } = require('connect-redis');
 
