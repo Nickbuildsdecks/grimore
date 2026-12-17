@@ -1313,6 +1313,62 @@ async function suiteRules(browser, base, r) {
     assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
   });
+  await r.step(page, 'Round 42: Sea Gate Restoration, Monument to Endurance and Cankerbloom', async () => {
+    await toMain();
+    const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    // Sea Gate Restoration: draw the hand size plus one, and no maximum hand size for the rest of the game
+    const sg = await inject('Sea Gate Restoration', 'Sorcery', 'Draw cards equal to the number of cards in your hand plus one. You have no maximum hand size for the rest of the game.'); await wait(page, 300);
+    const h0 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    await handCard(sg).click(); await wait(page, 500); await drain();
+    const h1 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    assert(h1 === (h0 - 1) * 2 + 1, `Sea Gate Restoration should draw ${h0 - 1} + 1: hand ${h0} -> ${h1}`);
+    assert(await page.evaluate(() => !!Arena._state().players.me.noMaxHand), 'Sea Gate Restoration should remove the maximum hand size');
+    await page.evaluate(() => { const me = Arena._state().players.me; me.noMaxHand = false; while (me.zones.hand.length > 7) me.zones.library.push(me.zones.hand.pop()); });
+    // Monument to Endurance: each discard picks a mode, and a mode chosen this turn is not offered again
+    await myCreature('Monument to Endurance', 'Artifact', "Whenever you discard a card, choose one that hasn't been chosen this turn —\n• Draw a card.\n• Create a Treasure token.\n• Each opponent loses 3 life.", null, null); await wait(page, 200);
+    await page.evaluate(() => { const p2 = Arena._state().players.p2; p2.life = 30; if (p2.prot) p2.prot = null; });
+    const discardOne = async (name) => {
+      const d = await inject(name, 'Sorcery', 'Discard a card.'); const fodder = await inject(name + ' Fodder', 'Sorcery', 'Draw a card.'); await wait(page, 300);
+      await handCard(d).click(); await wait(page, 500);
+      for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) { await settle(); await wait(page, 200); }
+      assert(await page.locator('#fx-picker.open').count(), 'the discard should ask which card');
+      await page.locator(`#fx-picker.open .fx-pick[data-uid="${fodder}"]`).click(); await wait(page, 150);
+      await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 500);
+      for (let i = 0; i < 20 && !(await page.locator('#dialog-modal.open select').count()); i++) { await settle(); await wait(page, 200); }
+      assert(await page.locator('#dialog-modal.open select').count(), 'Monument to Endurance should ask for a mode');
+      return page.evaluate(() => [...document.querySelectorAll('#dialog-modal.open select option')].map(o => o.value));
+    };
+    const first = await discardOne('Test Discard One');
+    assert(first.includes('2'), 'the first discard should offer the life loss mode: ' + JSON.stringify(first));
+    await page.selectOption('#dialog-modal.open select', '2');
+    await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 400);
+    await drain();
+    assert((await life('p2')) === 27, `the life loss mode should cost the opponent 3: 30 -> ${await life('p2')}`);
+    const second = await discardOne('Test Discard Two');
+    assert(!second.includes('2') && second.includes('0'), 'the second discard this turn should not offer the life loss mode again: ' + JSON.stringify(second));
+    const hd = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    await page.selectOption('#dialog-modal.open select', '0');
+    await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 400);
+    await drain();
+    assert((await page.evaluate(() => Arena._state().players.me.zones.hand.length)) === hd + 1, 'the draw mode should draw a card');
+    await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (/Monument to Endurance/.test(bf[i].name)) bf.splice(i, 1); });
+    // Cankerbloom: pay {1} and sacrifice it, choose a mode, then destroy the chosen artifact
+    const relic = await page.evaluate(() => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'testrelic' + Math.floor(Math.random() * 1e6); c.name = 'Test Relic'; c.typeLine = 'Artifact'; c.oracle = ''; c.oracleText = ''; c.oracle_text = ''; c.power = null; c.toughness = null; c.counters = {}; c.tapped = false; c.faces = null; c.owner = 'p2'; for (const k of ['eotKws','attachedTo','faceDown','isToken','keywords']) delete c[k]; s.players.p2.zones.battlefield.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; });
+    const cb = await myCreature('Cankerbloom', 'Creature — Phyrexian Fungus', '{1}, Sacrifice Cankerbloom: Choose one —\n• Destroy target artifact.\n• Destroy target enchantment.\n• Proliferate.', '3', '2'); await wait(page, 300);
+    await page.locator(`.seat-me .card[data-uid="${cb}"]`).click({ button: 'right' }); await wait(page, 250);
+    const item = page.locator('#card-ctx-menu .ctx-item', { hasText: 'choose one' });
+    assert(await item.count(), 'no Cankerbloom ability in the menu');
+    await item.first().click(); await wait(page, 400);
+    for (let i = 0; i < 20 && !(await page.locator('#dialog-modal.open select').count()); i++) await wait(page, 200);
+    assert(await page.locator('#dialog-modal.open select').count(), 'Cankerbloom should ask for a mode');
+    await page.selectOption('#dialog-modal.open select', '0');
+    await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 400);
+    assert(await choosing(), 'no target prompt for destroy target artifact');
+    await page.locator(`.seat-opp .card[data-uid="${relic}"]`).click(); await wait(page, 300);
+    await drain();
+    assert((await where(cb)) === 'me:graveyard', `Cankerbloom should be sacrificed, it is in ${await where(cb)}`);
+    assert((await where(relic)) === 'p2:graveyard', `the artifact should be destroyed, it is in ${await where(relic)}`);
+  });
   await r.step(page, "Round 41: Torment of Hailfire, a gift, fabricate, Rise of the Dark Realms and Terrasymbiosis", async () => {
     await toMain();
     const primary = async () => { for (let i = 0; i < 20 && !(await page.locator('#dialog-modal.open').count()); i++) await wait(page, 200); const b = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await b.count()) { await b.click(); await wait(page, 400); return true; } return false; };

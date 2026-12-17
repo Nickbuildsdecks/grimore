@@ -718,6 +718,12 @@
     [/^investigate$/, () => [{ op: 'tokens', amt: { n: 1 }, named: 'Clue' }]],
     [/^bottomdraw (\d+)$/, (m) => [{ op: 'bottomDraw', plus: +m[1] }]],
     [/^put all creature cards from all graveyards onto the battlefield under your control$/, () => [{ op: 'massReanimate', kind: 'creature' }]],
+    [/^exile the top card of each (player|opponent)'s library$/, (m) => [{ op: 'exileTop', who: { group: { each: m[1] } }, amt: { n: 1 } }]],
+    [/^exile the top card of each (player|opponent)'s library, then you may cast any number of spells from among (?:the )?cards exiled this way without paying their mana costs$/, (m) => [{ op: 'exileTop', who: { group: { each: m[1] } }, amt: { n: 1 } }, { op: 'castExiledFree' }]],
+    [/^(?:you may )?cast any number of spells from among (?:the )?cards exiled this way without paying their mana costs$/, () => [{ op: 'castExiledFree' }]],
+    [/^draw cards equal to the number of cards in your hand plus (one|two|\d+)$/, (m) => [{ op: 'drawHandPlus', plus: num(m[1]) }]],
+    [/^you have no maximum hand size for the rest of the game$/, () => [{ op: 'noMaxHandGame' }]],
+    [/^braids$/, () => [{ op: 'braids', life: 2 }]],
     [/^punish x (\d+)$/, (m, ctx) => { ctx.x = true; return [{ op: 'punish', who: { group: { each: 'opponent' } }, life: +m[1], times: { x: true } }]; }],
     [new RegExp(`^twister (you|each) ${NUM}$`), (m) => { const n = num(m[2]); if (n == null) return null; return [{ op: 'twister', who: m[1] === 'you' ? { you: true } : { group: { each: 'player' } }, n }]; }],
     [/^living death$/, () => [{ op: 'livingDeath' }]],
@@ -1040,6 +1046,8 @@
     if (/^create a token that's a copy of equipped creature, except the token isn't legendary\. that token gains haste$/.test(whole)) sents.splice(0, sents.length, 'create a token that\'s a copy of equipped creature, except it isn\'t legendary and has haste');
     if (/^its controller may draw a card if its power is greater than each other creature's power$/.test(whole)) sents.splice(0, sents.length, 'selvala draw');
     if (/^reveal the top card of your library and put that card into your hand\. you lose life equal to its mana value\. you may repeat this process any number of times$/.test(whole)) sents.splice(0, sents.length, 'ad nauseam');
+    // Braids, Arisen Nightmare: one sacrifice, then each opponent matches a type of it or pays 2 life and you draw
+    if (/^you may sacrifice an artifact, creature, enchantment, land, or planeswalker\. if you do, each opponent may sacrifice a permanent that shares a card type with it\. for each opponent who doesn't, that player loses 2 life and you draw a card$/.test(whole)) sents.splice(0, sents.length, 'braids');
     // Torment of Hailfire: one repeated choice for each opponent
     { const tm = /^repeat the following process x times\. each opponent loses (\d+) life unless that player sacrifices a nonland permanent(?: of their choice)? or discards a card$/.exec(whole); if (tm) sents.splice(0, sents.length, 'punish x ' + tm[1]); }
     // Dauthi Voidwalker: in a live game the card sits on its owner's screen, so that case is by hand
@@ -1762,7 +1770,7 @@
   // ── Modal spells ───────────────────────────────────────
   function parseModal(lines, i) {
     const head = lines[i];
-    const m = /^choose (one|two|three|one or both|one or more|any number|up to (?:one|two|three))(?: that hasn't been chosen)?(?: at random)? ?—?$/.exec(head.replace(/\s*—\s*$/, ' —').replace(/ —$/, ''));
+    const m = /^choose (one|two|three|one or both|one or more|any number|up to (?:one|two|three))(?: that hasn't been chosen(?: this turn)?)?(?: at random)? ?—?$/.exec(head.replace(/\s*—\s*$/, ' —').replace(/ —$/, ''));
     if (!/^choose (one|two|three|one or both|one or more|any number|up to \w+)\b/.test(head)) return null;
     const modes = [];
     let j = i + 1;
@@ -1778,7 +1786,8 @@
     });
     const status = effects.every(e => e.status === 'auto' || e.status === 'none') ? 'auto' : effects.some(e => e.status !== 'manual') ? 'assist' : 'manual';
     const cmdBoth = /if you control a commander as you cast/.test(head);
-    return { node: { kind: 'modal', text: head, choose: count, upTo: !pick, cmdBoth: cmdBoth || undefined, effects, status, noRepeat: true }, next: j };
+    const notChosen = /that hasn't been chosen this turn/.test(head) ? 'turn' : /that hasn't been chosen/.test(head) ? 'ever' : undefined;
+    return { node: { kind: 'modal', text: head, choose: count, upTo: !pick, cmdBoth: cmdBoth || undefined, notChosen, effects, status, noRepeat: true }, next: j };
   }
 
   // ── The whole card ─────────────────────────────────────
@@ -1912,8 +1921,21 @@
         const r = parseModal(lines, i);
         if (r) { (isSpell ? spellParts : out.nodes).push(r.node); if (!isSpell) out.statics.push(r.node); i = r.next - 1; if (isSpell) out.nodes.push(r.node); continue; }
       }
+      // "{1}, sacrifice ~: choose one —" with the modes on the lines below
+      const ma = !/^(?:when|whenever|at) /.test(body) && /^([^"]+?): (choose (?:one|two|three|one or both|one or more|any number|up to \w+)(?: that hasn't been chosen(?: this turn)?)?)(?: —)?$/.exec(body);
+      if (ma) {
+        const r = parseModal([ma[2] + ' —'].concat(lines.slice(i + 1)), 0);
+        const a = r ? parseActivated(ma[1] + ': draw a card') : null;
+        if (r && a) {
+          a.text = body; a.effect = { modal: r.node, targets: [], ops: [], unparsed: [], status: r.node.status };
+          a.status = a.status === 'manual' ? 'manual' : r.node.status;
+          out.activated.push(a); out.nodes.push(a);
+          i += r.next - 1;
+          continue;
+        }
+      }
       // "when ~ enters, choose one —" with the modes on the lines below
-      const mt = /^((?:when|whenever|at) .+?), (choose (?:one|two|three|one or both|one or more|any number|up to \w+)(?: that hasn't been chosen)?)(?: —|:)?$/.exec(body);
+      const mt = /^((?:when|whenever|at) .+?), (choose (?:one|two|three|one or both|one or more|any number|up to \w+)(?: that hasn't been chosen(?: this turn)?)?)(?: —|:)?$/.exec(body);
       if (mt) {
         const r = parseModal([mt[2] + ' —'].concat(lines.slice(i + 1)), 0);
         if (r) {

@@ -5202,6 +5202,51 @@ const Arena = (() => {
           fxDiscardHandLocal(o.seat);
         }
         return;
+      case 'castExiledFree': {
+        // Etali, Primal Storm: any number of the exiled cards, cast for free as this resolves (CR 608.2g)
+        const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        const pool = (ctx.exiled || []).map(cardByUid).filter(c => c && (findCard(c.uid) || {}).zone === 'exile' && !typesOf(c).isLand);
+        if (!pool.length) return;
+        let uids;
+        if (fxHuman(seat)) uids = (await fxPick({ title: `${ctx.srcName}: cast any number of these for free`, cards: pool.map(card => ({ card })), min: 0, max: pool.length, ok: 'Cast', allowCancel: true })) || [];
+        else uids = pool.map(c => c.uid);
+        for (const u of uids) { const c = cardByUid(u); const f = c && findCard(u); if (c && f && f.zone === 'exile') { c.faceDown = false; await fxCast(c, seat, { fromZone: 'exile', free: true }); } }
+        return;
+      }
+      case 'noMaxHandGame': {
+        // Sea Gate Restoration: no maximum hand size for the rest of the game
+        if (P(ctx.controller)) { P(ctx.controller).noMaxHand = true; log(`${pname(ctx.controller)} ${ctx.controller === 'me' ? 'have' : 'has'} no maximum hand size for the rest of the game.`); }
+        return;
+      }
+      case 'drawHandPlus': {
+        // Sea Gate Restoration: as many cards as are in your hand as it resolves, plus one
+        const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        drawCard(seat, P(seat).zones.hand.length + (op.plus || 0), { noCheckpoint: true });
+        return;
+      }
+      case 'braids': {
+        // you may sacrifice; each opponent may sacrifice a permanent sharing a type, or loses 2 life and you draw
+        const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        const pool = P(seat).zones.battlefield.filter(c => { const t = typesOf(c); return t.isArtifact || t.isCreature || t.isEnchantment || t.isLand || t.isPlaneswalker; });
+        if (!pool.length) return;
+        let uid = null;
+        if (fxHuman(seat)) { const got = await fxPick({ title: `${ctx.srcName}: you may sacrifice an artifact, creature, enchantment, land or planeswalker`, cards: pool.map(card => ({ card })), min: 0, max: 1, ok: 'Sacrifice', allowCancel: true }); uid = got && got[0] || null; }
+        else { const tok = pool.filter(c => c.isToken).sort(fxWorst)[0]; uid = tok ? tok.uid : null; }
+        if (!uid) return;
+        const sc = cardByUid(uid); const tt = typesOf(sc);
+        const types = FX_PERM_TYPES.filter(k => tt['is' + k[0].toUpperCase() + k.slice(1)]);
+        moveCard(uid, (sc && sc.owner) || seat, 'graveyard', { silent: true }); fxSacrificed(seat, sc);
+        log(`${pname(seat)} sacrificed ${nm(sc)} (${escapeHtml(ctx.srcName)}).`);
+        for (const o of fxOppsOf(seat)) {
+          if (!P(o) || P(o).eliminated) continue;
+          if (!isLocalSeat(o)) { fxRemote({ kind: 'player', seat: o }, 'braids', { types, life: op.life }); continue; }
+          if (await fxShareSacLocal(o, types, ctx.srcName)) continue;
+          P(o).life -= op.life; log(`${pname(o)} didn't sacrifice, so ${o === 'me' ? 'you lose' : 'they lose'} ${op.life} life and ${pname(seat)} ${seat === 'me' ? 'draw' : 'draws'} a card.`); floatNumber(fxNodeOf({ kind: 'player', seat: o }), -op.life);
+          drawCard(seat, 1, { noCheckpoint: true });
+          runSBA();
+        }
+        return;
+      }
       case 'punish': {
         // Torment of Hailfire: repeat X times; each opponent loses 3 life unless they sacrifice a nonland permanent or discard
         const times = op.times ? fxAmount(op.times, ctx) : 1;
@@ -6427,6 +6472,26 @@ const Arena = (() => {
     }
     if (!nonland) { P(seat).life -= life; log(`${pname(seat)} didn't discard a nonland card, so ${seat === 'me' ? 'you lose' : 'they lose'} ${life} life (${escapeHtml(by || '')}).`); floatNumber(fxNodeOf({ kind: 'player', seat }), -life); runSBA(); }
   }
+  // Braids, Arisen Nightmare: may this opponent sacrifice a permanent sharing a type with the one sacrificed? (true if they did)
+  const FX_PERM_TYPES = ['artifact', 'creature', 'enchantment', 'land', 'planeswalker', 'battle'];
+  async function fxShareSacLocal(seat, types, by) {
+    const p = P(seat); if (!p) return false;
+    const pool = p.zones.battlefield.filter(c => { const t = typesOf(c); return types.some(k => t['is' + k[0].toUpperCase() + k.slice(1)]); });
+    if (!pool.length) return false;
+    let uid = null;
+    if (fxHuman(seat)) {
+      const got = await fxPick({ title: `${by}: sacrifice a permanent that shares a type (${types.join(', ')}), or lose 2 life and let them draw`, cards: pool.map(card => ({ card })), min: 0, max: 1, ok: 'Sacrifice', allowCancel: true });
+      uid = got && got[0] || null;
+    } else {
+      // the computer gives up a token, or anything when 2 life would be too much
+      const cheap = pool.filter(c => c.isToken).sort(fxWorst)[0] || (p.life <= 6 ? pool.slice().sort(fxWorst)[0] : null);
+      uid = cheap ? cheap.uid : null;
+    }
+    if (!uid) return false;
+    const c = cardByUid(uid);
+    moveCard(uid, (c && c.owner) || seat, 'graveyard', { silent: true }); if (c) { fxSacrificed(seat, c); log(`${pname(seat)} sacrificed ${nm(c)} (${escapeHtml(by)}).`); }
+    return true;
+  }
   // Torment of Hailfire: lose the life unless they sacrifice a nonland permanent or discard a card (the player chooses)
   async function fxPunishLocal(seat, life, by) {
     const p = P(seat); if (!p) return;
@@ -6837,7 +6902,7 @@ const Arena = (() => {
     if (onceSrc) onceSrc._doOnce = state.turn;
     const asked = {};
     for (const op of eff.ops || []) {
-      if (op.optional && op.op !== 'unlessPay' && op.op !== 'ifDo' && op.op !== 'playExiled' && fxHuman(ctx.controller)) {
+      if (op.optional && op.op !== 'unlessPay' && op.op !== 'ifDo' && op.op !== 'playExiled' && op.op !== 'castExiledFree' && fxHuman(ctx.controller)) {
         const g = op.og != null ? op.og : 'op' + eff.ops.indexOf(op);
         if (asked[g] == null) asked[g] = await confirmDialog(`${ctx.srcName}`, `Do you want to ${String((eff.optTexts && eff.optTexts[op.og]) || fxDescribeOp(op)).replace(/~/g, ctx.srcName)}?`, 'Yes');
         if (!asked[g]) continue;
@@ -7475,23 +7540,26 @@ const Arena = (() => {
   async function fxChooseModes(md, src, seat, label) {
     const labels = md.effects.map((e2, i) => ({ label: String(e2.label || e2.text || 'Mode ' + (i + 1)).replace(/~/g, label).replace(/\.$/, ''), value: String(i) }));
     const need = md.choose === 'any' ? labels.length : (md.choose || 1);
-    const usable = (i) => md.effects[i].status !== 'manual' && fxCandidatesOk(md.effects[i], seat, src.uid);
+    const used = md.notChosen && src ? (md.notChosen === 'turn' ? (src._modesUsed && src._modesUsed.turn === state.turn ? src._modesUsed.list : []) : (src._modesEver || [])) : [];
+    const usable = (i) => !used.includes(i) && md.effects[i].status !== 'manual' && fxCandidatesOk(md.effects[i], seat, src.uid);
     const picks = [];
+    const remember = (ps) => { if (md.notChosen && src && ps && ps.length) { if (md.notChosen === 'turn') src._modesUsed = { turn: state.turn, list: used.concat(ps) }; else src._modesEver = used.concat(ps); } return ps; };
     if (!fxHuman(seat)) {
       // AI: modes that hurt it go last
       const order = md.effects.map((e2, i) => i).filter(usable).sort((a, b) => fxModeCost(md.effects[a]) - fxModeCost(md.effects[b]));
       picks.push(...order.slice(0, md.upTo ? Math.min(need, Math.max(1, order.filter(i => fxModeCost(md.effects[i]) <= 1).length)) : need));
-      return picks;
+      return remember(picks);
     }
     for (let k = 0; k < need; k++) {
-      const left = labels.filter(l => !picks.includes(+l.value));
+      const left = labels.filter(l => !picks.includes(+l.value) && !used.includes(+l.value));
       if (!left.length) break;
       const v = await ask({ title: `${label}: choose ${need > 1 ? `mode ${k + 1}${md.upTo ? '' : ` of ${need}`}` : 'one'}`, fields: [{ key: 'm', type: 'select', label: 'Mode', options: ((md.upTo && k > 0) ? [{ label: 'No more modes', value: '-1' }] : []).concat(left), value: left[0].value }], ok: 'Choose' });
-      if (!v) return k ? picks : null;
+      if (!v) return k ? remember(picks) : null;
       if (v.m === '-1') break;
+      if (used.includes(+v.m)) continue;
       picks.push(+v.m);
     }
-    return picks;
+    return remember(picks);
   }
   function fxModeCost(e) { return (e.ops || []).reduce((s, o) => s + (o.op === 'loseLife' && o.who && o.who.you ? (o.amt && o.amt.n) || 1 : 0), 0); }
   // several chosen modes as one effect: their targets in a row, each mode's target numbers moved along
@@ -7593,7 +7661,10 @@ const Arena = (() => {
     if (cost.removeCounters && (c.counters[cost.removeCounters.kind] || 0) < cost.removeCounters.n && !rulesGate(false, `${escapeHtml(name)} doesn't have enough counters.`, '602.5a')) return;
     let x = 0;
     if (cost.loyalty === 'X' || ab.effect.x) { const n = await askNumber(`${name}: choose X`, 1, 'X', 0, 99); if (n === null) return; x = n; }
-    const tg = await fxChooseTargets(ab.effect, c, seat, x);
+    // a modal ability chooses its modes as it's activated (CR 700.2)
+    let abEff = ab.effect;
+    if (abEff && abEff.modal) { const picks = await fxChooseModes(abEff.modal, c, seat, name); if (!picks || !picks.length) return; abEff = fxMergeModes(abEff.modal, picks); }
+    const tg = await fxChooseTargets(abEff, c, seat, x);
     if (tg === null) return;
     let discards = [];
     if (cost.discard) {
@@ -7652,7 +7723,7 @@ const Arena = (() => {
     if (cost.sacSelf) { sacPower = lk ? Math.max(0, lk.power) : 0; sacMv = c.cmc || 0; moveCard(c.uid, c.owner || seat, 'graveyard', { silent: true }); log(`${pname(seat)} sacrificed ${nm(c)}.`); fxSacrificed(seat, c); }
     if (cost.exileSelf) moveCard(c.uid, c.owner || seat, 'exile', { silent: true });
     if (cost.mana) log(`${nm(c)}: pay ${escapeHtml(cost.mana.toUpperCase())} (tap your mana).`);
-    const item = fxPushAbility(c, seat, ab.effect, tg, { x, sacPower, sacMv, kindLabel: ab.kind === 'loyalty' ? 'loyalty ability' : 'ability' });
+    const item = fxPushAbility(c, seat, abEff, tg, { x, sacPower, sacMv, kindLabel: ab.kind === 'loyalty' ? 'loyalty ability' : 'ability' });
     if (ab.status === 'assist' || ab.status === 'manual' || (ab.effect.unparsed || []).length) advise(`${escapeHtml(name)}: part of this ability is done by hand.`, 'info');
     runSBA();
     fxAfterStackChange();
@@ -7687,7 +7758,7 @@ const Arena = (() => {
   }
   function fxNoMaxHand(seat) {
     if (!FX || !P(seat)) return false;
-    return P(seat).zones.battlefield.some(c => { const fx = fxOf(c); return fx && fx.statics.some(s => s.noMaxHand); });
+    return !!P(seat).noMaxHand || P(seat).zones.battlefield.some(c => { const fx = fxOf(c); return fx && fx.statics.some(s => s.noMaxHand); });
   }
   // a static ability on any permanent on the table: [{card, seat, st}]
   // Damage replacement (CR 614.1a, 616.1): Torbran adds, Fiery Emancipation and Furnace of Rath multiply.
@@ -8105,6 +8176,7 @@ const Arena = (() => {
       case 'discardHand': { const n = fxDiscardHandLocal('me'); done(`you discarded your hand (${n}).`); return; }
       case 'discardOrLose': fxDiscardOrLoseLocal('me', int(d.life, 0, 99), who).then(() => done('you discarded a card.')); return;
       case 'punish': fxPunishLocal('me', int(d.life, 0, 99), who).then(() => done('you chose how to answer it.')); return;
+      case 'braids': { const types = Array.isArray(d.types) ? d.types.filter(t => FX_PERM_TYPES.includes(t)).slice(0, 6) : []; const life = int(d.life, 0, 20); fxShareSacLocal('me', types, who).then(sacd => { if (!sacd) { me().life -= life; floatNumber(fxNodeOf({ kind: 'player', seat: 'me' }), -life); runSBA(); fxRemote({ kind: 'player', seat: slot }, 'draw', { n: 1 }); } done(sacd ? 'you sacrificed a permanent to it.' : `you lost ${life} life and they drew a card.`); }); return; }
       case 'mill': fxMillLocal('me', int(d.n, 0, 60)); done(`you milled ${int(d.n, 0, 60)}.`); return;
       case 'gyToBottom': fxGyToBottomLocal('me'); done('your graveyard went to the bottom of your library.'); return;
       case 'sacAll': { const n = fxSacAllLocal('me', str(d.kind, 40) || 'permanent', !!d.colored); done(`you sacrificed ${n} permanent${n === 1 ? '' : 's'}.`); return; }
