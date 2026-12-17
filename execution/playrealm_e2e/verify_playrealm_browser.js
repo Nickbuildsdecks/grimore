@@ -1313,6 +1313,76 @@ async function suiteRules(browser, base, r) {
     assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
   });
+  await r.step(page, "Round 41: Torment of Hailfire, a gift, fabricate, Rise of the Dark Realms and Terrasymbiosis", async () => {
+    await toMain();
+    const primary = async () => { for (let i = 0; i < 20 && !(await page.locator('#dialog-modal.open').count()); i++) await wait(page, 200); const b = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await b.count()) { await b.click(); await wait(page, 400); return true; } return false; };
+    const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    // Torment of Hailfire with X = 2: the computer opponent with plenty of life takes 3 twice
+    await page.evaluate(() => { const p2 = Arena._state().players.p2; p2.life = 30; if (p2.prot) p2.prot = null; });
+    const th = await inject('Torment of Hailfire', 'Sorcery', 'Repeat the following process X times. Each opponent loses 3 life unless that player sacrifices a nonland permanent of their choice or discards a card.'); await wait(page, 300);
+    await handCard(th).click(); await wait(page, 400);
+    for (let i = 0; i < 15 && !(await page.locator('#dialog-modal.open').count()); i++) await wait(page, 200);
+    assert(await page.locator('#dialog-modal.open').count(), 'Torment of Hailfire should ask for X');
+    await page.fill('#dialog-modal.open #dialog-body input', '2');
+    await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 400);
+    await drain();
+    assert((await life('p2')) === 24, `Torment of Hailfire with X = 2 should cost the opponent 6 life: 30 -> ${await life('p2')}`);
+    // Dawn's Truce with the gift promised: the opponent draws first, then your permanents gain hexproof and indestructible
+    const bear = await myCreature('Grizzly Bears', 'Creature — Bear', '', '2', '2'); await wait(page, 200);
+    const oh = await page.evaluate(() => Arena._state().players.p2.zones.hand.length);
+    const dt = await inject("Dawn's Truce", 'Instant', "Gift a card (You may promise an opponent a gift as you cast this spell. If you do, they draw a card before its other effects.)\nPermanents you control gain hexproof until end of turn. If the gift was promised, permanents you control also gain indestructible until end of turn."); await wait(page, 300);
+    await handCard(dt).click(); await wait(page, 400);
+    assert(await primary(), "Dawn's Truce should ask whether to promise the gift");
+    await drain();
+    assert((await page.evaluate(() => Arena._state().players.p2.zones.hand.length)) === oh + 1, 'the opponent should draw the promised card');
+    const kws = await page.evaluate(u => (Arena._state().players.me.zones.battlefield.find(x => x.uid === u) || {}).eotKws || [], bear);
+    assert(kws.includes('hexproof') && kws.includes('indestructible'), `the bear should have hexproof and indestructible: ${JSON.stringify(kws)}`);
+    // Marionette Apprentice: fabricate asks counters or a Servo; then another creature of yours dying drains each opponent
+    const ma = await inject('Marionette Apprentice', 'Creature — Human Artificer', 'Fabricate 1 (When this creature enters, put a +1/+1 counter on it or create a 1/1 colorless Servo artifact creature token.)\nWhenever another creature or artifact you control is put into a graveyard from the battlefield, each opponent loses 1 life.');
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.hand.find(x => x.uid === u); c.power = '1'; c.toughness = '2'; }, ma); await wait(page, 300);
+    await handCard(ma).click(); await wait(page, 500);
+    for (let i = 0; i < 20 && !(await page.locator('#dialog-modal.open select').count()); i++) { await settle(); await wait(page, 200); }
+    assert(await page.locator('#dialog-modal.open select').count(), 'fabricate should ask counters or a Servo');
+    await page.selectOption('#dialog-modal.open select', 's');
+    await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 400);
+    await drain();
+    const servos = await page.evaluate(() => Arena._state().players.me.zones.battlefield.filter(c => c.name === 'Servo').length);
+    assert(servos === 1, `fabricate with a Servo should make one Servo, got ${servos}`);
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); c.eotKws = null; }, bear);
+    const l0 = await life('p2');
+    const sh = await inject('Test Shock', 'Instant', 'Test Shock deals 2 damage to any target.'); await wait(page, 300);
+    await handCard(sh).click(); await wait(page, 400);
+    assert(await choosing(), 'no target prompt for the damage spell');
+    await page.locator(`.seat-me .card[data-uid="${bear}"]`).click(); await wait(page, 300);
+    await drain(); await drain();
+    assert((await where(bear)) === 'me:graveyard', `the bear should die, it is in ${await where(bear)}`);
+    assert((await life('p2')) === l0 - 1, `the bear dying should drain 1: ${l0} -> ${await life('p2')}`);
+    // Rise of the Dark Realms: the creature card in the opponent's graveyard comes to your side
+    const oc = await page.evaluate(() => { const s = Arena._state(); const src = s.players.me.zones.library.find(c => /Creature/.test(c.typeLine)); const c = JSON.parse(JSON.stringify(src)); c.uid = 'oppgy' + Math.floor(Math.random() * 1e6); c.name = 'Test Graveyard Ogre'; c.typeLine = 'Creature — Ogre'; c.oracle = ''; c.oracleText = ''; c.oracle_text = ''; c.power = '3'; c.toughness = '3'; c.owner = 'p2'; c.faces = null; c.counters = {}; s.players.p2.zones.graveyard.push(c); return c.uid; });
+    await page.evaluate(([a, b]) => { const s = Arena._state(); window._gyStash = {}; for (const seat of ['me', 'p2']) { const g = s.players[seat].zones.graveyard; window._gyStash[seat] = g.filter(c => /Creature/.test(c.typeLine) && c.uid !== a && c.uid !== b); for (let i = g.length - 1; i >= 0; i--) if (window._gyStash[seat].includes(g[i])) g.splice(i, 1); } }, [bear, oc]);
+    const rd = await inject('Rise of the Dark Realms', 'Sorcery', 'Put all creature cards from all graveyards onto the battlefield under your control.'); await wait(page, 300);
+    await handCard(rd).click(); await wait(page, 500); await drain();
+    assert((await where(oc)) === 'me:battlefield', `the opponent's creature card should be on your battlefield, it is in ${await where(oc)}`);
+    assert((await where(bear)) === 'me:battlefield', `your own creature card should come back too, it is in ${await where(bear)}`);
+    await page.evaluate(() => { const s = Arena._state(); for (const seat of ['me', 'p2']) (window._gyStash[seat] || []).forEach(c => s.players[seat].zones.graveyard.push(c)); });
+    // Terrasymbiosis: putting two +1/+1 counters on a creature draws two, once a turn
+    await myCreature('Terrasymbiosis', 'Enchantment', 'Whenever you put one or more +1/+1 counters on a creature you control, you may draw that many cards. Do this only once each turn.', null, null); await wait(page, 200);
+    const h0 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    const gr = await inject('Test Growth', 'Instant', 'Put two +1/+1 counters on target creature you control.'); await wait(page, 300);
+    await handCard(gr).click(); await wait(page, 400);
+    assert(await choosing(), 'no target prompt for the counters spell');
+    await page.locator(`.seat-me .card[data-uid="${bear}"]`).click(); await wait(page, 300);
+    await drain(); await drain();
+    const h1 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    assert(h1 === h0 - 1 + 2, `Terrasymbiosis should draw two: hand ${h0} -> ${h1}`);
+    const gr2 = await inject('Test Growth Again', 'Instant', 'Put a +1/+1 counter on target creature you control.'); await wait(page, 300);
+    await handCard(gr2).click(); await wait(page, 400);
+    if (await choosing()) { await page.locator(`.seat-me .card[data-uid="${bear}"]`).click(); await wait(page, 300); }
+    await drain(); await drain();
+    const h2 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    assert(h2 === h1 - 1, `Terrasymbiosis should not draw a second time this turn: hand ${h1} -> ${h2}`);
+    await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (/Terrasymbiosis|Marionette|Servo|Grizzly|Graveyard Ogre/.test(bf[i].name)) bf.splice(i, 1); });
+  });
   await r.step(page, "Round 39: Valakut Awakening, Teferi's Ageless Insight, Clever Concealment and Bloodchief Ascension", async () => {
     await toMain();
     const opts = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };

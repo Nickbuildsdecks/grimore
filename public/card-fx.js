@@ -456,6 +456,7 @@
     if ((m = new RegExp(`^you have ${NUM} or more cards in hand$`).exec(t))) return { handMin: num(m[1]) };
     if ((m = new RegExp(`^you have ${NUM} or fewer cards in hand$`).exec(t))) return { handMax: num(m[1]) };
     if (/^(?:~|it|this spell) was kicked$/.test(t)) return { kicked: true };
+    if (/^the gift was promised$/.test(t)) return { kicked: true };
     if (/^(?:~|it) was evoked$/.test(t)) return { evoked: true };
     if (/^you cast it$/.test(t)) return { castIt: true };
     if ((m = /^creatures you control have total power (\d+) or greater$/.exec(t))) return { totalPowerMin: +m[1] };
@@ -631,6 +632,7 @@
     [/^(@t\d+|you|each opponent|that player) mills? cards equal to (.+)$/, (m, ctx) => { const w = readRef(m[1], ctx), a = readCount(m[2], ctx); return w && a ? [{ op: 'mill', who: w, amt: a }] : null; }],
     // Sanguine Bond, Exquisite Blood: "that much" is the life the event gained or lost
     // Old Gnawbone: "create that many Treasure tokens" (as much as the trigger counted)
+    [/^(?:you )?draw that many cards$/, (m, ctx) => ctx.evAmt ? [{ op: 'draw', who: { you: true }, amt: { evAmt: true } }] : null],
     [/^create that many (.+?) tokens?$/, (m, ctx) => { if (!ctx.evAmt) return null; const r = readTokens('a ' + m[1] + ' token'); if (!r || r.ptX) return null; const o = { op: 'tokens', amt: { evAmt: true }, tapped: !!r.tapped }; if (r.named) o.named = r.named; else o.def = r.def; return [o]; }],
     [/^(you|@t\d+|each opponent|that player) (gains?|loses?) that much life$/, (m, ctx) => { if (!ctx.evAmt) return null; const w = readRef(m[1], ctx); return w ? [{ op: /gain/.test(m[2]) ? 'gainLife' : 'loseLife', who: w, amt: { evAmt: true } }] : null; }],
     [new RegExp(`^scry ${NUM}$`), (m, ctx) => [{ op: 'scry', amt: amount(m[1], ctx) }]],
@@ -715,6 +717,7 @@
     [/^create (.+?) token tapped and attacking each opponent$/, (m, ctx) => { const r = readTokens(m[1]); if (!r || typeof r.amt !== 'number') return null; ctx.last = 'created'; return [Object.assign({ op: 'tokens' }, r, { amt: { n: r.amt }, perOpp: true, attacking: true, tapped: true })]; }],
     [/^investigate$/, () => [{ op: 'tokens', amt: { n: 1 }, named: 'Clue' }]],
     [/^bottomdraw (\d+)$/, (m) => [{ op: 'bottomDraw', plus: +m[1] }]],
+    [/^put all creature cards from all graveyards onto the battlefield under your control$/, () => [{ op: 'massReanimate', kind: 'creature' }]],
     [/^punish x (\d+)$/, (m, ctx) => { ctx.x = true; return [{ op: 'punish', who: { group: { each: 'opponent' } }, life: +m[1], times: { x: true } }]; }],
     [new RegExp(`^twister (you|each) ${NUM}$`), (m) => { const n = num(m[2]); if (n == null) return null; return [{ op: 'twister', who: m[1] === 'you' ? { you: true } : { group: { each: 'player' } }, n }]; }],
     [/^living death$/, () => [{ op: 'livingDeath' }]],
@@ -1069,7 +1072,8 @@
       if (/^search your library and\/or graveyard for /.test(s)) { s = s.replace(/^search your library and\/or graveyard for (.+?) and put it onto the battlefield$/, 'search your library for $1, put it onto the battlefield'); ctx._grave = true; }
       if (/^(?:it|they|(?:a|the) creature destroyed this way|creatures destroyed this way) can't be regenerated$/.test(s)) { eff.ops.forEach(o => { if (o.op === 'destroy') o.noRegen = true; }); continue; }
       // "if ~ was kicked, X" / "if <condition>, X instead" (replaces the sentence before)
-      const mk = /^if (?:~|this spell|it) was kicked, (.+)$/.exec(s);
+      s = s.replace(/^(if the gift was promised, .+?) also (gains?|gets?) /, '$1 $2 ');
+      const mk = /^if (?:(?:~|this spell|it) was kicked|the gift was promised), (.+)$/.exec(s);
       if (mk) {
         const r = condOps({ kicked: true }, mk[1], eff, ctx);
         if (r) continue;
@@ -1167,7 +1171,7 @@
         if (n && tail.length === n && tail.every((o, i) => o.op === sub.ops[i].op)) { eff.ops.splice(-n, n); eff.ops.push({ op: 'if', cond, ops: sub.ops, orElse: tail }); continue; }
         eff.unparsed.push(raw); continue;
       }
-      if ((m0 = /^if (.+?), (.+)$/.exec(s)) && !/^if (?:you do|you don't|~ was kicked|this spell was kicked|it was kicked)/.test(s)) {
+      if ((m0 = /^if (.+?), (.+)$/.exec(s)) && !/^if (?:you do|you don't|~ was kicked|this spell was kicked|it was kicked|the gift was promised)/.test(s)) {
         const cond = parseCond(m0[1]);
         if (cond && condOps(cond, m0[2], eff, ctx)) continue;
         eff.unparsed.push(raw); continue;
@@ -1242,6 +1246,8 @@
     // Nadier's Nightblade: "a token you control leaves the battlefield"
     [/^a (creature )?token you control leaves the battlefield$|^(another )?(nontoken )?(creature|permanent) you control leaves the battlefield$/, (m) => ({ event: ['ltbOther'], filter: m[1] !== undefined || /^a (creature )?token/.test(m[0]) ? { token: true, kind: m[1] ? 'creature' : null, ctrl: 'you', other: true } : { kind: m[4] === 'creature' ? 'creature' : null, nontoken: !!m[3], ctrl: 'you', other: true } })],
     [/^~ dies$|^~ is put into a graveyard from the battlefield$/, () => ({ event: ['dies'] })],
+    [/^you put one or more \+1\/\+1 counters on a creature you control$/, () => ({ event: ['counterAdded'], filter: { kind: '+1/+1', mine: true, creature: true } })],
+    [/^(another )?(nontoken )?(creature or artifact|artifact or creature|artifact|enchantment|permanent|nonland permanent) you control is put into a graveyard from the battlefield$/, (m) => ({ event: ['permToGy'], filter: { kind: { 'creature or artifact': '(?:creature|artifact)', 'artifact or creature': '(?:creature|artifact)', 'nonland permanent': '(?:creature|artifact|enchantment|planeswalker|battle)' }[m[3]] || (m[3] === 'permanent' ? null : m[3]), other: !!m[1], nontoken: !!m[2], ctrl: 'you' } })],
     [/^~ enters(?: the battlefield)? untapped$/, () => ({ event: ['etb'], ifCond: { selfTapped: false } })],
     [/^~ leaves the battlefield$/, () => ({ event: ['ltb'] })],
     [/^~ attacks(?: or blocks)?$/, (m) => ({ event: /blocks/.test(m[0]) ? ['attack', 'block'] : ['attack'] })],
@@ -1377,14 +1383,18 @@
     for (const [re, fn] of TRIGGERS) { const mm = re.exec(cond); if (mm) { trig = fn(mm); if (trig) break; } }
     if (!trig && /^an? (?=(?:nontoken )?(?:creature|land) )/.test(cond)) { const c2 = cond.replace(/^an? /, ''); for (const [re, fn] of TRIGGERS) { const mm = re.exec(c2); if (mm) { trig = fn(mm); if (trig) break; } } }
     if (!trig) return { kind: 'trigger', text: line, status: 'manual', cond };
-    const hint = trig.event.includes('attachedDies') && !trig.active ? { last: 'ev' } : trig.active ? { thatPlayer: 'caster' } : trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('sacrifice') || trig.event.includes('cardToGy') || (trig.event.includes('diesOther') && trig.filter && trig.filter.ctrl === 'opp') ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') ? { thatPlayer: 'caster' } : trig.event.includes('combatDamagePlayer') || trig.event.includes('dmgPlayer') ? { thatPlayer: 'damagedPlayer', defending: true, evAmt: true } : trig.event.includes('youCombatDamage') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;
+    const hint = trig.event.includes('attachedDies') && !trig.active ? { last: 'ev' } : trig.active ? { thatPlayer: 'caster' } : trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('counterAdded') && trig.filter && trig.filter.mine ? { evAmt: true } : trig.event.includes('sacrifice') || trig.event.includes('cardToGy') || (trig.event.includes('diesOther') && trig.filter && trig.filter.ctrl === 'opp') ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') ? { thatPlayer: 'caster' } : trig.event.includes('combatDamagePlayer') || trig.event.includes('dmgPlayer') ? { thatPlayer: 'damagedPlayer', defending: true, evAmt: true } : trig.event.includes('youCombatDamage') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;
     const once = /(?:^|\.\s*)this ability triggers only once each turn$/.test(body);
     if (once) body = body.replace(/\.?\s*this ability triggers only once each turn$/, '');
+    // "do this only once each turn": the choice is checked as it resolves, so a turn's first yes uses it up
+    const doOnce = /\.\s*do this only once each turn$/.test(body);
+    if (doOnce) body = body.replace(/\.\s*do this only once each turn$/, '');
     // "it" and "that creature" in "whenever a creature you control enters/dies/attacks" mean the one that did
     const evHint = !/^~ /.test(cond) && !trig.attached && trig.event.some(e => e === 'etbOther' || e === 'diesOther' || e === 'attackOther' || e === 'discard') && !trig.batch ? { last: 'ev' } : null;
     let effHint = /^~ /.test(cond) ? Object.assign({ last: 'self' }, hint || {}) : evHint ? Object.assign(evHint, hint || {}) : hint;
     if (trig.event.includes('attachedDies')) effHint = Object.assign({}, effHint || {}, { attachedEv: true });
     const eff = parseEffect(body, null, effHint);
+    if (doOnce) { eff.doOnce = true; if (eff.ops.length && eff.ops.every(o => o.optional)) { eff.ops.forEach(o => { delete o.optional; delete o.og; }); eff.optional = true; eff.text = body.replace(/^you may /, ''); } }
     // "if X, do A. otherwise, do B" is one conditional effect, not an intervening "if" (Tribute to the World Tree)
     if (ifClause && eff.unparsed.length === 1 && /^otherwise, /.test(eff.unparsed[0])) {
       const c2 = parseCond(ifClause);
@@ -1829,6 +1839,21 @@
             out.activated.push({ kind: 'activated', text: 'crew ' + k.param, costText: 'crew ' + k.param, cost: { tap: false, mana: '', other: [], crew: +k.param }, effect: { targets: [], ops: [{ op: 'animate', to: { self: true } }], unparsed: [], status: 'auto', text: '~ becomes an artifact creature until end of turn' }, status: 'auto', crew: true });
           }
           if (k.name === 'kicker') { if (/^(\{[^}]+\})+$/.test(k.param)) { k.status = 'auto'; out.kicker = k.param; } }
+          // gift (CR 702.174): promised as the spell is cast; the chosen opponent gets it before the spell's other effects, or when the permanent enters
+          if (k.name === 'gift') {
+            const g = String(k.param || '').trim();
+            const gops = g === 'a card' ? [{ op: 'draw', who: { giftee: true }, amt: { n: 1 } }]
+              : /^an? (food|treasure|clue)$/.test(g) ? [{ op: 'tokens', amt: { n: 1 }, tapped: false, named: g.replace(/^an? /, '').replace(/^./, c => c.toUpperCase()), who: { giftee: true } }]
+              : /^a (tapped )?fish$/.test(g) ? [{ op: 'tokens', amt: { n: 1 }, tapped: /tapped/.test(g), def: { name: 'Fish', power: 1, toughness: 1, colors: 'U', typeLine: 'Token Creature — Fish', oracle: '' }, who: { giftee: true } }]
+              : g === 'an octopus' ? [{ op: 'tokens', amt: { n: 1 }, tapped: false, def: { name: 'Octopus', power: 8, toughness: 8, colors: 'U', typeLine: 'Token Creature — Octopus', oracle: '' }, who: { giftee: true } }]
+              : null;
+            if (gops) { k.status = 'auto'; out.gift = { kind: g, ops: gops }; }
+          }
+          // fabricate N (CR 702.123): when it enters, N +1/+1 counters on it or N 1/1 Servos
+          if (k.name === 'fabricate' && /^\d+$/.test(k.param || '')) {
+            k.status = 'auto';
+            out.triggers.push({ kind: 'trigger', text: 'fabricate ' + k.param, cond: '~ enters', event: ['etb'], effect: { targets: [], ops: [{ op: 'fabricate', n: +k.param }], unparsed: [], status: 'auto', text: 'fabricate ' + k.param }, once: false, status: 'auto', keyword: true });
+          }
           if (k.name === 'multikicker') { if (/^(\{[^}]+\})+$/.test(k.param)) { k.status = 'auto'; out.kicker = k.param; out.multikicker = true; } }
           // evoke: an alternative cost, then "when it enters, if it was evoked, sacrifice it" (CR 702.74)
           if (k.name === 'evoke') {
@@ -1921,6 +1946,7 @@
       const n = { kind: 'static', text: body, status: 'manual' };
       out.statics.push(n); out.nodes.push(n);
     }
+    if (out.gift && !isSpell) out.triggers.push({ kind: 'trigger', text: 'gift', cond: '~ enters', event: ['etb'], ifCond: { kicked: true }, effect: { targets: [], ops: out.gift.ops.slice(), unparsed: [], status: 'auto', text: 'the chosen opponent gets the gift' }, once: false, status: 'auto', keyword: true });
     if (isSpell) {
       const modal = spellParts.find(p => p && p.kind === 'modal');
       const textParts = spellParts.filter(p => typeof p === 'string');
@@ -1929,6 +1955,7 @@
       } else if (textParts.length) {
         out.spell = parseEffect(textParts.join('. '));
         out.nodes.push({ kind: 'spell', text: textParts.join('. '), status: out.spell.status, effect: out.spell });
+        if (out.gift) out.spell.ops.unshift({ op: 'if', cond: { kicked: true }, ops: out.gift.ops.slice() });
         // overload: the same text with "target" changed to "each" (CR 702.96)
         const ov = out.keywords.find(k => k.name === 'overload');
         if (ov && /^(\{[^}]+\})+$/.test(ov.param)) {
