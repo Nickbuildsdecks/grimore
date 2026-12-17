@@ -2331,6 +2331,14 @@
           continue;
         }
       }
+      // Necromancy (CR 303.4j by its own text): on entering it becomes an Aura, returns target creature card from any
+      // graveyard under your control and attaches to it; when it leaves, that creature is sacrificed (the animateDead rule)
+      if (/^when ~ enters, if it's on the battlefield, it becomes an aura with "enchant creature put onto the battlefield with ~\.?" put target creature card from a graveyard onto the battlefield under your control and attach ~ to it\. when ~ leaves the battlefield, that creature's controller sacrifices it$/.test(body)) {
+        const t = { kind: 'trigger', text: body, cond: '~ enters', event: ['etb'], effect: { targets: [{ kinds: ['card'], ctrl: null, adj: [], cardTypes: ['creature'], zone: 'graveyard' }], ops: [{ op: 'reanimate', to: { t: 0 }, tapped: false }, { op: 'attach', src: { self: true }, to: { t: 0 } }], unparsed: [], status: 'auto', text: body }, status: 'auto' };
+        out.triggers.push(t); out.nodes.push(t);
+        const n = { kind: 'static', text: 'when ~ leaves the battlefield, that creature\'s controller sacrifices it', animateDead: true, status: 'auto' }; out.statics.push(n); out.nodes.push(n);
+        continue;
+      }
       if (/^when ~ enters, if it's on the battlefield, it loses "enchant creature card in a graveyard"/.test(body)) { const n = { kind: 'static', text: body, animateDead: true, status: 'auto' }; out.statics.push(n); out.nodes.push(n); continue; }
       // Pact of Negation: "at the beginning of your next upkeep, pay {3}{u}{u}. if you don't, you lose the game" (a delayed trigger the spell sets up)
       const pact = isSpell && /^at the beginning of your next upkeep, pay ((?:\{[^}]+\})+)\. if you don't, you lose the game$/.exec(body);

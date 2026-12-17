@@ -1417,6 +1417,33 @@ async function suiteRules(browser, base, r) {
     assert((await page.evaluate(() => Arena._state().players.p2.life)) === lifeOpp, 'the returned spell should not resolve');
     await tidy([rock, swamp, mine, s1, s2, theirs]);
   });
+  await r.step(page, "Round 75: Necromancy returns a creature from an opponent's graveyard and takes it away when it leaves", async () => {
+    await toMain();
+    const mk = (zone, seat, name, tl, oracle, extra) => page.evaluate(([z, st, n, t, o, x]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r75' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 0; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil']) delete c[k]; Object.assign(c, x || {}); s.players[st].zones[z].push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [zone, seat, name, tl, oracle, extra]);
+    const tidy = (uids) => page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, uids);
+    const zoneOf = (u) => page.evaluate(x => { for (const [st, p] of Object.entries(Arena._state().players)) for (const [z, cs] of Object.entries(p.zones)) if (cs.some(c => c.uid === x)) return st + ':' + z; return Arena._state().stack.some(s => s.card.uid === x) ? 'stack' : null; }, u);
+    const choosingNow = () => page.evaluate(() => document.body.classList.contains('fx-choosing'));
+    const pickTarget = async (u) => { for (let k = 0; k < 25; k++) { if (await page.locator('#fx-picker.open').count()) { await page.locator(`#fx-picker.open .fx-pick[data-uid="${u}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; } if (await choosingNow()) { await page.locator(`.card[data-uid="${u}"]`).first().click(); await wait(page, 400); return true; } const d = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await d.count()) { await d.click(); await wait(page, 250); continue; } await wait(page, 200); } return false; };
+    const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const NECRO = "You may cast Necromancy as though it had flash. If you cast it any time a sorcery couldn't have been cast, the controller of the permanent it becomes sacrifices it at the beginning of the next cleanup step.\nWhen Necromancy enters, if it's on the battlefield, it becomes an Aura with \"enchant creature put onto the battlefield with Necromancy.\" Put target creature card from a graveyard onto the battlefield under your control and attach Necromancy to it. When Necromancy leaves the battlefield, that creature's controller sacrifices it.";
+    const dead = await mk('graveyard', 'p2', 'Test Grave Giant', 'Creature — Giant', '', { power: '5', toughness: '5', cmc: 5 });
+    const necro = await inject('Necromancy', 'Enchantment', NECRO); await wait(page, 300);
+    await handCard(necro).click(); await wait(page, 500);
+    assert(await pickTarget(dead), "Necromancy's enters trigger should ask for a creature card in a graveyard");
+    await drain();
+    const giant = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); return c ? { owner: c.owner } : null; }, dead);
+    assert(giant, "the Giant should be on my battlefield: it is in " + (await zoneOf(dead)));
+    const att = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); return c ? c.attachedTo : null; }, necro);
+    assert(att === dead, 'Necromancy should be attached to the Giant: ' + att);
+    // destroying Necromancy takes the Giant with it, to its owner's graveyard
+    const dis = await inject('Test Disenchant', 'Instant', 'Destroy target enchantment.'); await wait(page, 300);
+    await handCard(dis).click(); await wait(page, 500);
+    assert(await pickTarget(necro), 'the Disenchant should ask for a target');
+    await drain(); await wait(page, 400);
+    assert((await zoneOf(necro)) === 'me:graveyard', 'Necromancy should be destroyed: ' + (await zoneOf(necro)));
+    assert((await zoneOf(dead)) === 'p2:graveyard', "the Giant should be sacrificed to its owner's graveyard: " + (await zoneOf(dead)));
+    await tidy([dead, necro, dis]);
+  });
   await r.step(page, "Round 73: Liliana's -9 leaves the opponent one permanent of each type", async () => {
     await toMain();
     const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
