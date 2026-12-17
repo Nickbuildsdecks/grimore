@@ -1330,6 +1330,65 @@ async function suiteRules(browser, base, r) {
     assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
   });
+  await r.step(page, 'Round 64: energy, Harnessed Lightning, a prevention shield, a coin flip and an extra turn', async () => {
+    await toMain();
+    const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const pickMany = async (uids) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; for (const u of uids) { await page.locator(`#fx-picker.open .fx-pick[data-uid="${u}"]`).click(); await wait(page, 120); } await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const mk = (zone, seat, name, tl, oracle, extra) => page.evaluate(([z, st, n, t, o, x]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r64' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 0; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil']) delete c[k]; Object.assign(c, x || {}); if (z === 'libtop') s.players[st].zones.library.unshift(c); else s.players[st].zones[z].push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [zone, seat, name, tl, oracle, extra]);
+    const perm = (seat, name, tl, oracle, extra) => mk('battlefield', seat, name, tl, oracle, extra);
+    const tidy = (uids) => page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, uids);
+    const cast = async (name, tl, oracle) => { const u = await inject(name, tl, oracle); await wait(page, 300); await handCard(u).click(); await wait(page, 500); return u; };
+    const zoneOf = (u) => page.evaluate(x => { for (const [st, p] of Object.entries(Arena._state().players)) for (const [z, cs] of Object.entries(p.zones)) if (cs.some(c => c.uid === x)) return st + ':' + z; return null; }, u);
+    const answer = async (yes) => { for (let i = 0; i < 20; i++) { const d = page.locator('#dialog-modal.open'); if (await d.count()) { await page.locator(`#dialog-modal.open #dialog-foot ${yes ? '.arena-btn-primary' : '.arena-btn-ghost'}`).click(); await wait(page, 300); return true; } if (!(await page.evaluate(() => Arena._state().stack.length))) return false; await wait(page, 300); } return false; };
+    const hand = () => page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    const life = (st) => page.evaluate(x => Arena._state().players[x].life, st);
+    const pick = async (u) => { for (let k = 0; k < 10 && !(await choosing()); k++) await wait(page, 300); if (await choosing()) { await page.locator(`.card[data-uid="${u}"]`).first().click(); await wait(page, 400); } };
+    // energy: you get {E}{E}
+    const e0 = await page.evaluate(() => Arena._state().players.me.counters.energy || 0);
+    await cast('Test Energy', 'Sorcery', 'You get {E}{E}.'); await drain();
+    const e1 = await page.evaluate(() => Arena._state().players.me.counters.energy || 0);
+    assert(e1 === e0 + 2, `you should get two energy (${e0} -> ${e1})`);
+    // Harnessed Lightning: three more energy, pay it all, that much damage kills a 3/3
+    const ogre = await perm('p2', 'Test Lightning Ogre', 'Creature — Ogre', '', { power: '3', toughness: '3' });
+    await cast('Harnessed Lightning', 'Instant', 'Choose target creature. You get {E}{E}{E}, then you may pay any amount of {E}. Harnessed Lightning deals that much damage to that creature.');
+    await pick(ogre);
+    for (let k = 0; k < 20; k++) { const num = page.locator('#dialog-modal.open input[type="number"]'); if (await num.count()) { await num.fill('3'); await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 400); break; } const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 300); }
+    await drain();
+    assert((await zoneOf(ogre)) === 'p2:graveyard', 'Harnessed Lightning paying 3 energy should kill the 3/3: ' + (await zoneOf(ogre)));
+    const e2 = await page.evaluate(() => Arena._state().players.me.counters.energy || 0);
+    assert(e2 === e1, `three energy in and three paid should leave ${e1}, it is ${e2}`);
+    await tidy([ogre]);
+    // a prevention shield: the next 3 damage to the bear this turn is prevented
+    const bear = await perm('me', 'Test Shield Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+    await cast('Test Shield', 'Instant', 'Prevent the next 3 damage that would be dealt to any target this turn.');
+    await pick(bear); await drain();
+    await cast('Test Shock', 'Instant', 'Test Shock deals 2 damage to any target.');
+    await pick(bear); await drain();
+    const d1 = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); return c ? c.damage || 0 : -1; }, bear);
+    assert(d1 === 0, 'the shield should prevent all 2 damage: ' + d1);
+    await cast('Test Shock', 'Instant', 'Test Shock deals 2 damage to any target.');
+    await pick(bear); await drain();
+    const d2 = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); return c ? c.damage || 0 : -1; }, bear);
+    assert(d2 === 1, 'the shield had 1 left, so the bear should take 1: ' + d2);
+    await tidy([bear]);
+    // a coin flip: exactly one of the two results happens
+    const h0 = await hand(), l0 = await life('me');
+    await cast('Test Coin', 'Sorcery', 'Flip a coin. If you win the flip, draw two cards. If you lose the flip, you lose 2 life.'); await drain();
+    const h1 = await hand(), l1 = await life('me');
+    const won = h1 === h0 - 1 + 2 && l1 === l0, lost = h1 === h0 - 1 && l1 === l0 - 2;
+    assert(won !== lost, `the flip should draw two or lose 2 life, not both or neither (hand ${h0} -> ${h1}, life ${l0} -> ${l1})`);
+    // an extra turn: ending the turn comes back to you, not the opponent
+    const t0 = await page.evaluate(() => Arena._state().turn);
+    await cast('Test Extra Turn', 'Sorcery', 'Take an extra turn after this one.'); await drain();
+    assert((await page.evaluate(() => (Arena._state().extraTurns || []).slice())).includes('me'), 'the extra turn should be queued for you');
+    await clickEndTurn(page); await wait(page, 1500);
+    for (let k = 0; k < 40; k++) { const st = await page.evaluate(() => ({ a: Arena._state().activeSeat, t: Arena._state().turn, ph: Arena._state().phase })); if (st.a === 'me' && st.t > t0 && /main1|draw/.test(st.ph)) break; const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) await dlg.click(); await wait(page, 400); }
+    const after = await page.evaluate(() => ({ a: Arena._state().activeSeat, t: Arena._state().turn }));
+    assert(after.a === 'me' && after.t === t0 + 1, 'the next turn should be your extra turn: ' + JSON.stringify(after) + ' from turn ' + t0);
+    await page.evaluate(() => Arena._phase('main1', 'me')); await wait(page, 400);
+    await toMain();
+  });
   await r.step(page, 'Round 63: Banishing Light and Oblivion Ring', async () => {
     await toMain();
     const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };

@@ -438,6 +438,8 @@
     t = String(t || '').trim();
     let m;
     if (/^it was a creature$/.test(t)) return { evWasCreature: true };
+    if (/^you (?:win|won) the flip$/.test(t)) return { flipWon: true };
+    if (/^you lose the flip$|^you lost the flip$/.test(t)) return { flipWon: false };
     if ((m = /^you put an? ([a-z]+) onto the battlefield this way$/.exec(t))) return { foundIs: m[1] };
     if (/^it's the first combat phase of the turn$/.test(t)) return { firstCombat: true };
     if (/^it's your main phase$/.test(t)) return { yourMain: true };
@@ -596,6 +598,9 @@
     // Aggravated Assault, Relentless Assault: one more combat this turn (CR 500.8)
     [/^after (?:this|the) (?:main )?phase, there is an additional combat phase(?: followed by an additional main phase)?$/, () => [{ op: 'extraCombat' }]],
     [/^there(?:'s| is) an additional combat phase after this phase$/, () => [{ op: 'extraCombat' }]],
+    // Time Warp, Temporal Mastery, Nexus of Fate: an extra turn after this one (CR 500.7)
+    [/^(?:you )?take an extra turn after this one$/, () => [{ op: 'extraTurn', to: 'you' }]],
+    [/^(@t\d+) takes an extra turn after this one$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'extraTurn', to }] : null; }],
     // Moraug: "at the beginning of that combat, untap all creatures you control"
     [/^at the beginning of that combat, untap all creatures you control$/, () => [{ op: 'extraCombatUntap' }]],
     // planeswalker ultimates: "you get an emblem with \"creatures you control get +2/+2 and have flying.\"" (CR 114)
@@ -818,9 +823,19 @@
     [/^search your library for (?:a|an) (.+?)(?:, reveal it)? and-top$/, (m) => { const f = searchFilter(m[1]); return f ? [Object.assign({ op: 'search', amt: { n: 1 }, dest: 'top', shuffleFirst: true }, f)] : null; }],
     [/^(?:then )?if you control (\w+) or more lands, untap (?:that land|those lands|it)$/, (m) => [{ op: 'untapFound', cond: { count: [{ each: 'land', ctrl: 'you', adj: [] }], min: num(m[1]) } }]],
     [/^(?:then )?shuffle(?: your library)?$/, () => [{ op: 'shuffle' }]],
+    [/^(?:then )?(@t\d+|that player|each player|each opponent|its controller|its owner|their controller) shuffles(?: (?:their|his or her) library)?$/, (m, ctx) => { const who = readRef(m[1], ctx); return who ? [{ op: 'shuffle', who }] : null; }],
     // Ripples of Undeath: "pay {1} and 3 life"
     [/^pay ((?:\{(?:\d+|[wubrgc])\})+) and (\d+) life$/, (m, ctx) => { const syms = m[1].match(/\{([^}]+)\}/g).map(x => x.slice(1, -1)); return [{ op: 'payMana', n: syms.reduce((s, x) => s + (/^\d+$/.test(x) ? +x : 1), 0), cost: m[1] }, { op: 'payLife', amt: amount(m[2], ctx) }]; }],
     [/^pay \{(\d+)\}$/, (m) => [{ op: 'payMana', n: +m[1] }]],
+    [/^(?:you )?flip a coin$/, () => [{ op: 'coinFlip' }]],
+    [/^monstrosity (\d+|x)$/, (m, ctx) => [{ op: 'monstrosity', amt: amount(m[1], ctx) }]],
+    // energy counters (CR 107.14, 122.1)
+    [/^(?:you )?get ((?:\{e\})+)$/, (m) => [{ op: 'energy', n: m[1].match(/\{e\}/g).length }]],
+    [/^(?:you )?get (?:that many|x) \{e\}$/, (m, ctx) => [{ op: 'energy', amt: amount(/that many/.test(m[0]) ? 'that many' : 'x', ctx) }]],
+    [/^pay ((?:\{e\})+)$/, (m) => [{ op: 'payEnergy', n: m[1].match(/\{e\}/g).length }]],
+    // Harnessed Lightning: "you get {e}{e}{e}, then you may pay any amount of {e}. ~ deals that much damage to that creature"
+    [/^(?:you get ((?:\{e\})+), then )?(?:you may )?pay any amount of \{e\}$/, (m, ctx) => { ctx._paidAny = true; return (m[1] ? [{ op: 'energy', n: m[1].match(/\{e\}/g).length }] : []).concat([{ op: 'payEnergyAny' }]); }],
+    [/^(?:~|it) deals that much damage to (@t\d+|that creature|that player)$/, (m, ctx) => { if (!ctx._paidAny) return null; const to = readRef(m[1], ctx) || (m[1] === 'that creature' ? { t: 0 } : null); return to ? [{ op: 'damage', to, amt: { paid: true } }] : null; }],
     [/^pay ((?:\{(?:\d+|[wubrgc]|[wubrg]\/[wubrgp])\})+)$/, (m) => { const syms = m[1].match(/\{([^}]+)\}/g).map(x => x.slice(1, -1)); return [{ op: 'payMana', n: syms.reduce((s, x) => s + (/^\d+$/.test(x) ? +x : 1), 0), cost: m[1].toUpperCase() }]; }],
     [/^(its controller|that player|@t\d+|that land's controller|that creature's controller|that permanent's controller) (?:may )?search(?:es)? their library for (?:a|an) (.+?), puts? (?:it|that card) onto the battlefield( tapped)?(?:, then shuffles?)?$/, (m, ctx) => { const w = readRef(m[1], ctx); const f = searchFilter(m[2]); return w && f ? [Object.assign({ op: 'search', who: w, amt: { n: 1 }, dest: 'battlefield', tapped: !!m[3], optional: true }, f)] : null; }],
     // Field of Ruin: "each player searches their library for a basic land card, puts it onto the battlefield, then shuffles" (the search shuffles)
@@ -963,6 +978,8 @@
     [/^(?:untap (@t\d+) and )?gain control of (@t\d+|it|that creature)( until end of turn)?$/, (m, ctx) => { const to = readRef(m[2], ctx) || (m[1] && readRef(m[1], ctx)); if (!to) return null; const op = { op: 'control', to, eot: !!m[3] }; if (m[1]) op.untap = true; return [op]; }],
     [/^you become the monarch$/, () => [{ op: 'monarch' }]],
     [/^prevent all combat damage that would be dealt this turn$/, () => [{ op: 'fog' }]],
+    // a prevention shield (CR 615.7): "prevent the next 3 damage that would be dealt to any target this turn"
+    [new RegExp(`^prevent the next ${NUM} damage that would be dealt to (@t\\d+|~|you|it|that creature|each of up to (?:one|two|three) @t\\d+) this turn$`), (m, ctx) => { const to = m[2] === 'you' ? { you: true } : readRef(m[2], ctx); return to ? [{ op: 'prevShield', to, amt: amount(m[1], ctx) }] : null; }],
     // Maze of Ith: one creature neither deals nor is dealt combat damage this turn
     [/^prevent all combat damage that would be dealt to and dealt by (@t\d+|that creature|it) this turn$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'flagEOT', to: r, flag: 'noCombatDmg' }] : null; }],
     [/^spells have flash this turn$/, () => [{ op: 'flashTurn' }]],
@@ -1396,6 +1413,8 @@
   const TRIGGERS = [
     // Classes (CR 716): "when this Class becomes level N"
     [/^~ becomes level (\d+)$/, (m) => ({ event: ['classLevel'], filter: { lv: +m[1] } })],
+    // monstrosity (CR 701.37)
+    [/^~ becomes monstrous$/, () => ({ event: ['monstrous'] })],
     // Orcish Bowmasters
     [/^~ enters(?: the battlefield)? and whenever an opponent draws a card except the first one they draw in each of their draw steps$/, () => ({ event: ['etb', 'oppDraw'], filter: { notFirstDraw: true } })],
     [/^~ enters(?: the battlefield)?(?: or attacks)?$/, (m) => ({ event: /attacks/.test(m[0]) ? ['etb', 'attack'] : ['etb'] })],
@@ -1601,6 +1620,7 @@
       part = part.trim();
       if (part === '{t}') c.tap = true;
       else if (part === '{q}') c.untap = true;
+      else if (/^(?:pay )?(\{e\})+$/.test(part)) c.energy = (part.match(/\{e\}/g) || []).length;   // energy (CR 107.14)
       else if (/^(\{[^}]+\})+$/.test(part)) c.mana += part;
       else if (/^sacrifice ~$/.test(part)) c.sacSelf = true;
       else if (/^exile ~ from your graveyard$/.test(part)) c.exileSelf = true;

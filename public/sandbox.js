@@ -774,7 +774,7 @@ const Arena = (() => {
   }
 
   function resetOnLeave(c) {
-    delete c.notCreature; delete c.earthbent; delete c._wasAtk; delete c.exileOnLeave; delete c.evoked; delete c.dashed; delete c.escaped; delete c.giftTo; c.kicked = 0;
+    delete c.notCreature; delete c.earthbent; delete c.monstrous; delete c._wasAtk; delete c.exileOnLeave; delete c.evoked; delete c.dashed; delete c.escaped; delete c.giftTo; c.kicked = 0;
     c.tapped = false; c.counters = {}; c.ptMod = { p: 0, t: 0 }; c.damage = 0;
     c.attachedTo = null; c.sick = false; c.faceDown = false; c.flipped = false; c.row = null; c.doesntUntap = false;
   }
@@ -3189,13 +3189,17 @@ const Arena = (() => {
   }
 
   function passTurn() {
-    const next = nextAliveSeat(state.activeSeat);
+    // extra turns go most recent first, then the normal order picks up where it left off (CR 500.7)
+    let next = null;
+    while (state.extraTurns && state.extraTurns.length && !next) { const x = state.extraTurns.pop(); if (P(x) && !P(x).eliminated) next = x; }
+    if (next) { if (!state.turnResume) state.turnResume = state.activeSeat; log(`${next === 'me' ? 'You take' : pname(next) + ' takes'} an extra turn.`); }
+    else { const from = state.turnResume && P(state.turnResume) ? state.turnResume : state.activeSeat; state.turnResume = null; next = nextAliveSeat(from); }
     if (!(P(next) && P(next).isDummy)) state.turn++;
     state.activeSeat = next;
     state.phase = 'untap'; state.phaseIdx = 0;
     playAudioSound('phase_step');
     if (state.mode === 'mp') {
-      mpSend('turn', { active: P(next).mpSeat || state.mpMySeat, turn: state.turn });
+      mpSend('turn', { active: P(next).mpSeat || state.mpMySeat, turn: state.turn, resume: state.turnResume ? (P(state.turnResume).mpSeat || state.mpMySeat) : null });
       if (next === 'me') startMyTurn();
       else { log(`${pname(next)}'s turn.`); requestRender(); }
       return;
@@ -4918,6 +4922,7 @@ const Arena = (() => {
     if (a.n != null) return a.n === 'X' ? (ctx.x || 0) : a.n;
     if (a.evMv) return ctx.evMv || 0;
     if (a.evAmt) return ctx.evAmt || 0;
+    if (a.paid) return ctx.paid || 0;
     const cnt = fxCountOf(a, ctx);
     if (cnt != null) return cnt;
     if (a.x) return (ctx.x || 0) * (a.x === -1 ? -1 : 1);
@@ -5023,12 +5028,24 @@ const Arena = (() => {
   // ── The effects themselves ───────────────────────────────
   // Damage from a source (CR 120): players lose life (or get poison from infect), creatures
   // get damage marked (or -1/-1 counters from infect and wither), planeswalkers lose loyalty.
+  // a prevention shield on a player or permanent: the next N damage this turn is prevented (CR 615.7). Returns how much it stops.
+  function fxShield(holder, n, consume) {
+    const sh = holder && holder.prevShield;
+    if (!sh || sh.turn !== state.turn || !(sh.n > 0) || !(n > 0)) return 0;
+    const k = Math.min(n, sh.n);
+    if (consume) { sh.n -= k; if (!sh.n) delete holder.prevShield; }
+    return k;
+  }
+  function fxAddShield(holder, n) { const sh = holder.prevShield && holder.prevShield.turn === state.turn ? holder.prevShield : { turn: state.turn, n: 0 }; sh.n += n; holder.prevShield = sh; }
   function fxDamage(o, n, ctx, srcTypes) {
     if (n <= 0) return 0;
     { const vf = o.kind === 'player' ? null : findCard(o.uid); n = fxDmgRepl(n, ctx && ctx.srcUid ? cardByUid(ctx.srcUid) : null, ctx && ctx.controller, o.kind === 'player' ? o.seat : vf ? vf.seat : null, false); }
     const infect = !!(srcTypes && srcTypes.hasInfect), wither = !!(srcTypes && srcTypes.hasWither), dt = !!(srcTypes && srcTypes.hasDeathtouch);
     if (o.kind === 'player' && fxProtected(o.seat)) { log(`${n} damage to ${pname(o.seat)} was prevented: protection from everything.`); return 0; }
     fxBeam(ctx, o);
+    { const lf = o.kind === 'player' ? (isLocalSeat(o.seat) ? P(o.seat) : null) : (() => { const x = findCard(o.uid); return x && x.zone === 'battlefield' && isLocalSeat(x.seat) ? x.card : null; })();
+      const pv = fxShield(lf, n, true);
+      if (pv) { log(`${pv} damage to ${o.kind === 'player' ? pname(o.seat) : nm(lf)} was prevented.`); n -= pv; if (!n) return 0; } }
     if (o.kind === 'player') {
       if (!isLocalSeat(o.seat)) {
         if (infect) fxRemote(o, 'poison', { n });
@@ -5157,6 +5174,12 @@ const Arena = (() => {
         const pa = Math.max(0, (effectivePT(ca) || { power: 0 }).power), pb = Math.max(0, (effectivePT(cb) || { power: 0 }).power);
         fxDamage(b, pa, ctx, typesOf(ca)); fxDamage(a, pb, ctx, typesOf(cb));
         return;
+      }
+      case 'extraTurn': {
+        const o = op.to === 'you' ? { kind: 'player', seat: ctx.controller } : (fxCardsOf(fxRef(op.to, ctx)).concat([fxRef(op.to, ctx)]).find(x => x && x.kind === 'player'));
+        if (!o || !P(o.seat)) return;
+        (state.extraTurns || (state.extraTurns = [])).push(o.seat);
+        log(`${o.seat === 'me' ? 'You take' : pname(o.seat) + ' takes'} an extra turn after this one.`); return;
       }
       case 'extraCombatUntap':
         if (!state.extraCombat || state.extraCombat.turn !== state.turn) state.extraCombat = { turn: state.turn, n: 0 };
@@ -5696,6 +5719,37 @@ const Arena = (() => {
         });
         return;
       }
+      case 'coinFlip': {
+        // a fair flip (CR 705); everyone at the table sees the result
+        ctx.flipWon = Math.random() < 0.5;
+        const res = ctx.flipWon ? 'won' : 'lost';
+        log(`${ctx.controller === 'me' ? 'You' : pname(ctx.controller)} flipped a coin for ${escapeHtml(ctx.srcName || 'an effect')} and ${res}.`);
+        if (state.mode === 'mp' && ctx.controller === 'me') mpSend('roll', { sides: 2, result: ctx.flipWon ? 'win' : 'loss' });
+        playAudioSound('dice'); return;
+      }
+      case 'monstrosity': {
+        // if it isn't monstrous, put N +1/+1 counters on it and it becomes monstrous (CR 701.37a)
+        const src = ctx.srcUid ? cardByUid(ctx.srcUid) : null; const f = src ? findCard(src.uid) : null;
+        if (!src || !f || f.zone !== 'battlefield') return;
+        if (src.monstrous) { log(`${nm(src)} is already monstrous.`); return; }
+        const n = fxAmount(op.amt, ctx);
+        src.monstrous = true;
+        if (n) fxCountersLocal(src, '+1/+1', n);
+        log(`${nm(src)} became monstrous.`);
+        fxEvent('monstrous', { uid: src.uid, seat: f.seat }); requestRender(); return;
+      }
+      case 'prevShield': {
+        const n = fxAmount(op.amt, ctx); if (!n) return;
+        const objs = op.to && op.to.you ? [{ kind: 'player', seat: ctx.controller }] : fxRef(op.to, ctx);
+        objs.forEach(o => {
+          const local = o.kind === 'player' ? isLocalSeat(o.seat) : (() => { const f = findCard(o.uid); return f && isLocalSeat(f.seat); })();
+          const holder = o.kind === 'player' ? P(o.seat) : cardByUid(o.uid);
+          if (!holder) return;
+          if (local) fxAddShield(holder, n); else fxRemote(o, 'shield', { n });
+          log(`The next ${n} damage to ${o.kind === 'player' ? pname(o.seat) : nm(holder)} this turn will be prevented.`);
+        });
+        return;
+      }
       case 'classLevel': {
         const src = cardByUid(ctx.srcUid); const loc = src && findCard(src.uid);
         if (!src || !loc || loc.zone !== 'battlefield') return;
@@ -5844,6 +5898,27 @@ const Arena = (() => {
         moveCard(f.card.uid, ow, 'library', { silent: true }); shuffleLibrary(ow, true);
         log(`${escapeHtml(ctx.srcName)} was shuffled into ${ow === 'me' ? 'your' : pname(ow) + "'s"} library.`);
         return;
+      }
+      case 'energy': {
+        const seat = ctx.controller, n = op.amt != null ? fxAmount(op.amt, ctx) : op.n;
+        if (!n || !isLocalSeat(seat)) return;
+        P(seat).counters.energy = (P(seat).counters.energy || 0) + n;
+        log(`${pname(seat)} got ${n} energy (${P(seat).counters.energy} in all).`); requestRender(); return;
+      }
+      case 'payEnergyAny': {
+        const seat = ctx.controller, have = P(seat).counters.energy || 0;
+        let n = 0;
+        if (have && fxHuman(seat)) n = Math.max(0, Math.min(have, (await askNumber(`${ctx.srcName || 'Pay energy'}: how much energy? (you have ${have})`, have)) || 0));
+        else if (have) n = have;
+        ctx.paid = n;
+        if (n) { P(seat).counters.energy = have - n; if (!P(seat).counters.energy) delete P(seat).counters.energy; log(`${pname(seat)} paid ${n} energy.`); }
+        requestRender(); return;
+      }
+      case 'payEnergy': {
+        const seat = ctx.controller, have = P(seat).counters.energy || 0;
+        if (have < op.n) { if (fxHuman(seat)) advise(`You need ${op.n} energy, and you have ${have}.`, 'warning', '107.14'); return false; }
+        P(seat).counters.energy = have - op.n; if (!P(seat).counters.energy) delete P(seat).counters.energy;
+        log(`${pname(seat)} paid ${op.n} energy.`); requestRender(); return;
       }
       case 'payLife': {
         // you can pay life only if your life total is at least that much (CR 119.4)
@@ -6521,7 +6596,11 @@ const Arena = (() => {
         }
         return;
       }
-      case 'shuffle': if (isLocalSeat(ctx.controller)) shuffleLibrary(ctx.controller, true); return;
+      case 'shuffle': {
+        if (!op.who) { if (isLocalSeat(ctx.controller)) shuffleLibrary(ctx.controller, true); return; }
+        for (const pl of fxPlayersOf(fxRef(op.who, ctx))) { if (isLocalSeat(pl.seat)) shuffleLibrary(pl.seat, true); else fxRemote(pl, 'shuffleLib'); }
+        return;
+      }
       case 'exileTop': {
         if (op.who) {
           ctx.exiled = [];
@@ -7180,6 +7259,7 @@ const Arena = (() => {
     if (cond.count) { const n = cond.count.reduce((s, g) => s + fxCardsOf(fxGroup(g, ctx)).length, 0); if (cond.min != null && n < cond.min) return false; if (cond.max != null && n > cond.max) return false; }
     if (cond.selfTapped != null) { const c = cardByUid(ctx.srcUid); if (!c || !!c.tapped !== cond.selfTapped) return false; }
     if (cond.evWasCreature && !ctx.evWasCreature) return false;
+    if (cond.flipWon != null && !!ctx.flipWon !== cond.flipWon) return false;
     if (cond.foundIs) { if (!(ctx.found || []).some(u => { const x = cardByUid(u); return x && fxMatches(x, cond.foundIs); })) return false; }
     if (cond.sameNameArtMin) { const n = {}; (p ? p.zones.battlefield : []).forEach(x => { if (typesOf(x).isArtifact) n[x.name] = (n[x.name] || 0) + 1; }); if (!Object.values(n).some(v => v >= cond.sameNameArtMin)) return false; }
     if (cond.yourMain && !(/main/.test(state.phase) && state.activeSeat === ctx.controller)) return false;
@@ -7823,6 +7903,7 @@ const Arena = (() => {
         return ev.uid === perm.uid;
       case 'chapter': return ev.uid === perm.uid && (f.ch || []).includes(ev.n);
       case 'classLevel': return ev.uid === perm.uid && f.lv === ev.n;
+      case 'monstrous': return ev.uid === perm.uid;
       case 'tappedManaAny': { if (f.mine && ev.seat !== seat) return false; if (f.kind && !new RegExp(`\\b${f.kind}\\b`).test(String(ev.typeLine || '').toLowerCase())) return false; return true; }
       case 'etb': case 'dies': case 'ltb': case 'block': case 'blocked': case 'unblocked': case 'tapped': case 'tappedMana': case 'attachedDies': case 'attachedExiled':
         return ev.uid === perm.uid && (!f.attacking || !!ev.wasAttacking);
@@ -8179,6 +8260,7 @@ const Arena = (() => {
         for (const x of pool.slice().sort((a, b) => pw(a) - pw(b))) { if (tot >= cost.crew) break; crewUids.push(x.uid); tot += pw(x); }
       }
     }
+    if (cost.energy && ((P(seat).counters.energy || 0) < cost.energy)) { toast(`You need ${cost.energy} energy, and you have ${P(seat).counters.energy || 0}.`, 'warn', '107.14'); return; }
     if (cost.discardSelf && loc.zone !== 'hand') { toast(`${escapeHtml(name)}'s ability is used from your hand.`, 'warn'); return; }
     checkpoint(`Activate ${name}`);
     sacUids.forEach(u => { const x = cardByUid(u); const pt = x ? effectivePT(x) : null; sacPower += pt ? Math.max(0, pt.power) : 0; sacMv += (x && x.cmc) || 0; moveCard(u, (x && x.owner) || seat, 'graveyard', { silent: true }); if (x) log(`${pname(seat)} sacrificed ${nm(x)}.`); fxSacrificed(seat, x); });
@@ -8196,6 +8278,7 @@ const Arena = (() => {
     if (cost.putCounters) fxCountersLocal(c, cost.putCounters.kind, cost.putCounters.n);   // Devoted Druid: "put a -1/-1 counter on ~" is part of the cost (CR 118.3)
     if (cost.removeCounters) { c.counters[cost.removeCounters.kind] -= cost.removeCounters.n; if (c.counters[cost.removeCounters.kind] <= 0) delete c.counters[cost.removeCounters.kind]; }
     if (cost.life) changeLife(seat, -cost.life, { noCheckpoint: true });
+    if (cost.energy) { P(seat).counters.energy = (P(seat).counters.energy || 0) - cost.energy; if (P(seat).counters.energy <= 0) delete P(seat).counters.energy; }
     if (cost.lifeCmdColors) { const n = fxCmdColors(seat); if (n) changeLife(seat, -n, { noCheckpoint: true }); }
     gyExile.forEach(u => moveCard(u, seat, 'exile', { silent: true }));
     if (gyExile.length) log(`${pname(seat)} exiled ${gyExile.length} card${gyExile.length === 1 ? '' : 's'} from ${seat === 'me' ? 'your' : 'their'} graveyard to pay for ${nm(c)}.`);
@@ -8642,7 +8725,8 @@ const Arena = (() => {
     checkpoint(`${who}'s effect`);
     switch (d.op) {
       case 'damage': {
-        const n = int(d.n, 0, 999); if (!n) return;
+        let n = int(d.n, 0, 999); if (!n) return;
+        { const pv = fxShield(card, n, true); if (pv) { n -= pv; log(`${pv} damage to ${nm(card)} was prevented.`); if (!n) { requestRender(); return; } } }
         const t = typesOf(card);
         if (t.isCreature) { if (d.inf) card.counters['-1/-1'] = (card.counters['-1/-1'] || 0) + n; else { card.damage = (card.damage || 0) + n; if (d.dt) card._deathtouched = true; } }
         if (t.isPlaneswalker && card.counters.loyalty != null) card.counters.loyalty = Math.max(0, card.counters.loyalty - n);
@@ -8668,6 +8752,7 @@ const Arena = (() => {
       case 'chaos': fxChaosLocal(card).then(t => done(t)); return;
       case 'manifest': { const got = fxManifestLocal('me'); done(got ? 'you manifested the top card of your library.' : 'your library is empty.'); return; }
       case 'mustAttack': { state.fxMustAttack = { turn: state.turn, seats: ['me'] }; fxDirty(); requestRender(); done('your creatures attack this turn if able.'); return; }
+      case 'shield': { const n = int(d.n, 0, 99); if (!n) return; if (d.u != null) { if (!card || loc.zone !== 'battlefield') return; fxAddShield(card, n); done(`the next ${n} damage to ${nm(card)} this turn will be prevented.`); } else { fxAddShield(me(), n); done(`the next ${n} damage to you this turn will be prevented.`); } return; }
       case 'poison': { const n = int(d.n, 0, 99); me().counters.poison = (me().counters.poison || 0) + n; runSBA(); done(`${n} poison counter${n === 1 ? '' : 's'} on you.`); return; }
       case 'draw': drawCard('me', int(d.n, 0, 20), { noCheckpoint: true }); done(`you drew ${int(d.n, 0, 20)}.`); return;
       case 'drawMay': { const n = int(d.n, 0, 20); ask({ title: `${who}'s ${escapeHtml(str(d.by, 60))}: draw ${n === 1 ? 'a card' : n + ' cards'}?`, ok: 'Continue', fields: [{ key: 'v', type: 'select', label: 'Choice', value: 'y', options: [{ label: 'Draw', value: 'y' }, { label: "Don't draw", value: 'n' }] }] }).then(r => { if (r && r.v === 'y') { drawCard('me', n, { noCheckpoint: true }); done(`you drew ${n}.`); } else done('you chose not to draw.'); }); return; }
@@ -8712,6 +8797,7 @@ const Arena = (() => {
         log(`${pname(k)} became the monarch.`); requestRender();
         return;
       }
+      case 'shuffleLib': shuffleLibrary('me', true); done('shuffled your library.'); return;
       case 'revealTop': fxRevealTopLocal('me', !!d.land, str(d.by, 80)); done(`revealed the top card of your library.`); return;
       case 'lend': {
         if (!card || loc.zone !== 'battlefield') return;
@@ -9068,6 +9154,7 @@ const Arena = (() => {
     const hitCreature = (src, k, victim, n, apply) => {
       if (n <= 0 || fog) return false;
       n = fxDmgRepl(n, src, seatOfC(src), seatOfC(victim), true);
+      if (isLocalSeat(seatOfC(victim))) { n -= fxShield(victim, n, apply); if (n <= 0) { lines.push(`${nm(src)}'s damage to ${nm(victim)} is prevented`); return false; } }
       if (noCD(src) || noCD(victim)) { lines.push(`${nm(src)}'s damage to ${nm(victim)} is prevented`); return false; }
       if (fxProtFrom(victim, src)) { lines.push(`${nm(src)}'s damage to ${nm(victim)} is prevented by protection`); return false; }
       const s = simOf(victim);
@@ -9083,6 +9170,7 @@ const Arena = (() => {
       n = fxDmgRepl(n, a, seatOfC(a), def, true);
       if (noCD(a)) { lines.push(`${nm(a)}'s damage to ${pname(def)} is prevented`); return; }
       if (fxProtected(def)) { lines.push(`${nm(a)}'s damage to ${pname(def)} is prevented`); return; }
+      if (isLocalSeat(def)) { const pv = fxShield(P(def), n, true); if (pv) { n -= pv; lines.push(`${pv} of ${nm(a)}'s damage to ${pname(def)} is prevented`); if (n <= 0) return; } }
       if (doAtt && !ycd.has(def)) { ycd.add(def); fxEvent('youCombatDamage', { seat: attSeat, damaged: def }); }
       // Thopter Spy Network: one or more artifact creatures dealt combat damage to that player
       if (doAtt && !ycd.has('art:' + def) && typesOf(a).isArtifact) { ycd.add('art:' + def); fxEvent('youArtCombatDamage', { seat: attSeat, damaged: def }); }
@@ -9486,6 +9574,7 @@ const Arena = (() => {
         const key = localKeyForSeat(parseInt(d.active));
         if (!key) return;
         state.turn = Math.max(state.turn, int(d.turn, 1, 9999));
+        state.turnResume = d.resume != null ? localKeyForSeat(parseInt(d.resume)) : null;
         cleanupDamage('me');          // the turn that just ended had its cleanup step (CR 514.2)
         if (key === 'me') { startMyTurn(); toast('Your turn!', 'info'); }
         else { state.activeSeat = key; state.phase = (P(key).phase && P(key).phase !== 'cleanup') ? P(key).phase : 'untap'; log(`${escapeHtml(P(key).name)}'s turn.`); fxSeedborn(key); requestRender(); }
@@ -9502,7 +9591,8 @@ const Arena = (() => {
       }
       case 'damage': {
         if (parseInt(d.target) !== state.mpMySeat) return;
-        const delta = int(d.delta, -999, 999);
+        let delta = int(d.delta, -999, 999);
+        if (delta < 0) { const pv = fxShield(me(), -delta, true); if (pv) { delta += pv; log(`${pv} damage to you was prevented.`); } }
         if (!delta) return;
         changeLife('me', delta, { cmdFrom: d.cmd ? slot : null, silentLog: true });
         advise(`${who} ${delta < 0 ? `dealt you ${-delta} ${d.cmd ? 'commander ' : ''}damage` : `gave you ${delta} life`}.`, delta < 0 ? 'warning' : 'info');
