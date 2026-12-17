@@ -821,6 +821,7 @@ const Arena = (() => {
     const c = loc.card;
     const fromZone = loc.zone, fromSeat = loc.seat;
     if (toZone !== 'stack') delete c.splitHalf;
+    if (toZone !== 'stack' && toZone !== 'battlefield' && c._bestowTl) fxBestow(c, false);
     if (fromZone === 'battlefield' && toZone !== 'battlefield' && c.ringBearer) { delete c.ringBearer; if (P(fromSeat) && P(fromSeat).ringBearer === c.uid) P(fromSeat).ringBearer = null; }
     // Grafdigger's Cage: creature cards in graveyards and libraries can't enter the battlefield
     if (toZone === 'battlefield' && (fromZone === 'graveyard' || fromZone === 'library') && !opts.force && typesOf(c).isCreature) {
@@ -865,7 +866,7 @@ const Arena = (() => {
       state.attackers.delete(c.uid);
       state.blocks.delete(c.uid);
       // an Aura left attached to nothing goes to its owner's graveyard (CR 704.5m)
-      c._hadAttached.forEach(a => { const af = findCard(a); if (af && af.zone === 'battlefield' && isLocalSeat(af.seat) && /\baura\b/i.test(faceOf(af.card).typeLine || af.card.typeLine || '')) { moveCard(a, af.card.owner || af.seat, 'graveyard', { silent: true }); log(`${nm(af.card)} went to the graveyard because what it enchanted left the battlefield.`); } });
+      c._hadAttached.forEach(a => { const af = findCard(a); if (af && af.zone === 'battlefield' && isLocalSeat(af.seat) && af.card._bestowTl) { fxBestow(af.card, false); delete af.card.attachedTo; log(`${nm(af.card)} is no longer attached, so it's a creature again.`); return; } if (af && af.zone === 'battlefield' && isLocalSeat(af.seat) && /\baura\b/i.test(faceOf(af.card).typeLine || af.card.typeLine || '')) { moveCard(a, af.card.owner || af.seat, 'graveyard', { silent: true }); log(`${nm(af.card)} went to the graveyard because what it enchanted left the battlefield.`); } });
       // Control Magic left the battlefield: the creature it held goes back (CR 611.2b)
       Object.entries(state.players).forEach(([s2, p2]) => { if (p2.isRemote) return; p2.zones.battlefield.slice().forEach(o => { if (o.borrowed && o.borrowed.aura === c.uid) { fxGiveBack(o, p2); fxDirty(); } }); });
       fxOnLeave(c, fromSeat, toZone);
@@ -8116,7 +8117,9 @@ const Arena = (() => {
     }
     if (fx && fx.auraTarget) {
       const o = fx.auraTarget;
-      const spec = fxOf(c) && fxOf(c).enchant;
+      const spec = (fxOf(c) && fxOf(c).enchant) || (c.bestowed ? BESTOW_SPEC : null);
+      // a bestowed Aura whose target is gone resolves as a creature (CR 702.103e)
+      if (c.bestowed && (!spec || !fxStillLegal(o, spec, seat, c.uid, 0))) { fxBestow(c, false); c._wasCast = true; moveCard(c.uid, seat, 'battlefield', { silent: true, noTax: true }); log(`${nm(c)} had nothing to enchant, so it enters as a creature.`); return; }
       if (!spec || !fxStillLegal(o, spec, seat, c.uid, 0)) { moveCard(c.uid, c.owner || seat, 'graveyard', { silent: true }); advise(`${nm(c)} had nothing to enchant and went to the graveyard.`, 'warning', '608.3b'); return; }
       moveCard(c.uid, seat, 'battlefield', { silent: true, noTax: true });
       // an Aura with enchant player (a Curse) is attached to that player (CR 303.4, 702.5)
@@ -8172,8 +8175,24 @@ const Arena = (() => {
   // ── Casting ──────────────────────────────────────────────
   // CR 601.2: announce → modes (b) → X → targets (c) → costs (h) → it's cast, and
   // "whenever you cast" abilities trigger (i). Returns false if the player backed out.
+  // bestow (CR 702.103b): while bestowed it's an Aura enchantment with enchant creature, not a creature
+  var BESTOW_SPEC = { kinds: ['creature'], ctrl: null, adj: [] };
+  function fxBestow(c, on) {
+    if (!c) return;
+    if (on && !c._bestowTl) { c._bestowTl = c.typeLine; c.typeLine = 'Enchantment \u2014 Aura'; c.bestowed = true; }
+    else if (!on && c._bestowTl) { c.typeLine = c._bestowTl; delete c._bestowTl; delete c.bestowed; }
+    if (typeof fxDirty === 'function') fxDirty();
+  }
   async function fxCast(c, seat, opts = {}) {
-    const fx = fxOn() ? fxOf(c) : null;
+    const fx0 = fxOn() ? fxOf(c) : null;
+    // bestow: choose how to cast it before anything else is announced (CR 601.2b)
+    if (fx0 && fx0.bestow && !c._bestowTl && (opts.fromZone || (findCard(c.uid) || {}).zone) === 'hand' && fxHuman(seat)
+      && Object.values(state.players).some(p => p.zones.battlefield.some(x => x.uid !== c.uid && typesOf(x).isCreature))) {
+      const r = await ask({ title: `Cast ${escapeHtml(c.name)}`, message: `Cast it as a creature, or for its bestow cost ${escapeHtml(fx0.bestow)} as an Aura on a creature. If that creature leaves the battlefield, it becomes a creature again.`, fields: [{ key: 'b', type: 'select', label: 'Cast as', options: [{ label: 'Creature', value: '0' }, { label: `Aura (bestow ${fx0.bestow})`, value: '1' }], value: '0' }] });
+      if (!r) return false;
+      if (r.b === '1') { fxBestow(c, true); log(`${nm(c)} is cast for its bestow cost ${escapeHtml(fx0.bestow)}.`); }
+    }
+    const fx = fx0;
     const t = typesOf(c);
     const isSpell = t.isInstant || t.isSorcery;
     const extra = { srcUid: c.uid, srcName: faceOf(c).name || c.name, x: 0, flashback: !!opts.flashback };
@@ -8343,12 +8362,13 @@ const Arena = (() => {
       extra.permX = true;
     }
     // an Aura targets what it will enchant (CR 303.4a)
-    if (fx && t.isAura && fx.enchant) {
-      const cands = fxCandidates(fx.enchant, seat, c.uid, 0);
-      if (!cands.length) { if (seat === 'me') toast(`There's nothing for ${escapeHtml(c.name)} to enchant.`, 'warn', '303.4a'); return false; }
+    const enchSpec = fx && (fx.enchant || (c.bestowed ? BESTOW_SPEC : null));
+    if (fx && t.isAura && enchSpec) {
+      const cands = fxCandidates(enchSpec, seat, c.uid, 0);
+      if (!cands.length) { if (seat === 'me') toast(`There's nothing for ${escapeHtml(c.name)} to enchant.`, 'warn', '303.4a'); fxBestow(c, false); return false; }
       let pick;
-      if (!fxHuman(seat)) pick = fxAutoPick(fx.enchant, cands, seat, { ops: fx.statics.some(s => s.restrict || s.overlay) ? [{ op: 'tap', to: { t: 0 } }] : [{ op: 'pump', to: { t: 0 }, p: 1, t: 1 }] }, 0, 0);
-      else { pick = await fxClickTarget(fx.enchant, cands, c, FX.describeTarget(fx.enchant) + ' to enchant', false); if (!pick) return false; }
+      if (!fxHuman(seat)) pick = fxAutoPick(enchSpec, cands, seat, { ops: fx.statics.some(s => s.restrict || s.overlay) ? [{ op: 'tap', to: { t: 0 } }] : [{ op: 'pump', to: { t: 0 }, p: 1, t: 1 }] }, 0, 0);
+      else { pick = await fxClickTarget(enchSpec, cands, c, FX.describeTarget(enchSpec) + ' to enchant', false); if (!pick) { fxBestow(c, false); return false; } }
       extra.auraTarget = pick;
     }
     // additional costs (CR 601.2h): sacrifice, discard, life

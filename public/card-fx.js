@@ -1388,6 +1388,14 @@
         eff.ops = eff.ops.concat(prev);
         eff.unparsed.push(raw); continue;
       }
+      // "you may X. if you do, Y. otherwise, Z": Z happens when you don't (CR 608.2c)
+      if ((m0 = /^otherwise, (.+)$/.exec(s)) && eff.ops.length) {
+        const lo = eff.ops[eff.ops.length - 1];
+        if (lo.op === 'ifDo' && lo.then && !lo.orElse && !lo.reflex) {
+          const els = subOps(extractTargets(m0[1], eff.targets), ctx);
+          if (els && els.length) { lo.orElse = els; continue; }
+        }
+      }
       if ((m0 = /^if you (do|don't), (.+)$/.exec(s)) && eff.ops.length) {
         const prev = [];
         while (eff.ops.length && eff.ops[eff.ops.length - 1].optional && eff.ops[eff.ops.length - 1]._sent === si - 1) prev.unshift(eff.ops.pop());
@@ -2315,6 +2323,8 @@
             k.status = 'auto';
             out.activated.push({ kind: 'activated', text: 'saddle ' + k.param, costText: 'saddle ' + k.param, cost: { tap: false, mana: '', other: [], crew: +k.param, saddle: true }, effect: { targets: [], ops: [{ op: 'saddle' }], unparsed: [], status: 'auto', text: '~ becomes saddled until end of turn' }, limit: 'activate only as a sorcery', sorcery: true, status: 'auto', saddle: true });
           }
+          // bestow (CR 702.103): may be cast for this cost as an Aura spell with enchant creature
+          if (k.name === 'bestow' && /^(\{[^}]+\})+$/.test(k.param || '')) { k.status = 'auto'; out.bestow = k.param.toUpperCase(); }
           if (k.name === 'kicker') { if (/^(\{[^}]+\})+$/.test(k.param)) { k.status = 'auto'; out.kicker = k.param; } }
           // bargain (CR 702.166): you may sacrifice an artifact, enchantment or token as you cast it
           if (k.name === 'bargain') { k.status = 'auto'; out.bargain = true; }
