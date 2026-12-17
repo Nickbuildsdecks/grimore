@@ -155,8 +155,8 @@
     ['artifact spell', ['spell'], null, { spellTypes: ['artifact'] }], ['enchantment spell', ['spell'], null, { spellTypes: ['enchantment'] }],
     ['artifacts and/or enchantments', ['artifact', 'enchantment']],
     ['activated or triggered ability', ['ability']],
-    ['activated ability', ['ability']], ['triggered ability', ['ability']],
-    ['spell or ability', ['spell', 'ability']],
+    ['activated ability', ['ability'], null, { abilityKind: 'activated' }], ['triggered ability', ['ability'], null, { abilityKind: 'trigger' }],
+    ['spell or ability', ['spell', 'ability']], ['spell, activated ability, or triggered ability', ['spell', 'ability']],
     ['noncreature spell', ['spell'], null, { notSpellTypes: ['creature'] }],
     ['creature spell', ['spell'], null, { spellTypes: ['creature'] }],
     ['artifact or enchantment spell', ['spell'], null, { spellTypes: ['artifact', 'enchantment'] }],
@@ -1453,7 +1453,7 @@
     if (ctx.x) eff.x = true;
     if (extra) Object.assign(eff, extra);
     eff.status = eff.manaOnly && !eff.ops.length && !eff.unparsed.length ? 'none' : !eff.ops.length ? 'manual' : eff.unparsed.length || eff.ops.some(o => o.assist) ? 'assist' : 'auto';
-    if (eff.targets.some(t => t.unknown || (t.kinds && t.kinds.includes('ability') && !(t.kinds.includes('spell') && eff.ops.every(o => o.op === 'retarget' || o.op === 'counter'))))) eff.status = 'manual';
+    if (eff.targets.some((t, ti) => t.unknown || (t.kinds && t.kinds.includes('ability') && !eff.ops.every(o => !(o.to && o.to.t === ti) || o.op === 'retarget' || o.op === 'counter' || (o.op === 'copySpell' && !t.kinds.includes('spell')))))) eff.status = 'manual';
     return eff;
   }
 
@@ -2429,6 +2429,13 @@
     }
     const zone = obj.zone || 'battlefield';
     const t = obj.types || {};
+    // an activated or triggered ability on the stack (Stifle, Strionic Resonator: CR 113.1, 707.10)
+    if (obj.isAbility) {
+      if (!spec.kinds.includes('ability') || zone !== 'stack') return false;
+      if (spec.abilityKind === 'trigger' && !obj.isTrigger) return false;
+      if (spec.abilityKind === 'activated' && obj.isTrigger) return false;
+      return !spec.ctrl || (spec.ctrl === 'opp' ? obj.ctrl === 'opp' : obj.ctrl === 'you');
+    }
     if (spec.kinds.includes('spell')) {
       if (zone !== 'stack') return false;
       if (spec.spellTypes && !spec.spellTypes.some(x => t['is' + x[0].toUpperCase() + x.slice(1)])) return false;

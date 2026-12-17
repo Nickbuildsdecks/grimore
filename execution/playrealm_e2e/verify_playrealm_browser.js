@@ -1353,6 +1353,52 @@ async function suiteRules(browser, base, r) {
     assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
   });
+  await r.step(page, 'Round 72: Strionic Resonator copies a trigger and Stifle counters one', async () => {
+    await toMain();
+    const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const pickMany = async (uids) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; for (const u of uids) { await page.locator(`#fx-picker.open .fx-pick[data-uid="${u}"]`).click(); await wait(page, 120); } await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const mk = (zone, seat, name, tl, oracle, extra) => page.evaluate(([z, st, n, t, o, x]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r72' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 0; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil']) delete c[k]; Object.assign(c, x || {}); if (z === 'libtop') s.players[st].zones.library.unshift(c); else s.players[st].zones[z].push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [zone, seat, name, tl, oracle, extra]);
+    const perm = (seat, name, tl, oracle, extra) => mk('battlefield', seat, name, tl, oracle, extra);
+    const tidy = (uids) => page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, uids);
+    const cast = async (name, tl, oracle) => { const u = await inject(name, tl, oracle); await wait(page, 300); await handCard(u).click(); await wait(page, 500); return u; };
+    const zoneOf = (u) => page.evaluate(x => { for (const [st, p] of Object.entries(Arena._state().players)) for (const [z, cs] of Object.entries(p.zones)) if (cs.some(c => c.uid === x)) return st + ':' + z; return null; }, u);
+    const answer = async (yes) => { for (let i = 0; i < 20; i++) { const d = page.locator('#dialog-modal.open'); if (await d.count()) { await page.locator(`#dialog-modal.open #dialog-foot ${yes ? '.arena-btn-primary' : '.arena-btn-ghost'}`).click(); await wait(page, 300); return true; } if (!(await page.evaluate(() => Arena._state().stack.length))) return false; await wait(page, 300); } return false; };
+    const hand = () => page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    const life = (st) => page.evaluate(x => Arena._state().players[x].life, st);
+    const choosingNow = () => page.evaluate(() => document.body.classList.contains('fx-choosing'));
+    const trigUid = () => page.evaluate(() => { const it = Arena._state().stack.find(s => s.trigger); return it ? it.card.uid : null; });
+    const pickStack = async (u) => { for (let k = 0; k < 20; k++) { if (await choosingNow()) { await page.locator(`#stack-cards-container .card[data-uid="${u}"]`).first().click(); await wait(page, 400); return true; } const d = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await d.count()) { await d.click(); await wait(page, 250); continue; } await wait(page, 150); } return false; };
+    // Strionic Resonator: the enters trigger resolves twice
+    const res = await perm('me', 'Strionic Resonator', 'Artifact', '{2}, {T}: Copy target triggered ability you control. You may choose new targets for the copy.');
+    const gain = await perm('me', 'Test Life Healer', 'Creature — Cleric', 'When Test Life Healer enters, you gain 3 life.', { power: '1', toughness: '1' });
+    await toMain();
+    const l0 = await life('me');
+    await page.locator(`.seat-me .card[data-uid="${res}"]`).click({ button: 'right' }); await wait(page, 200);
+    await page.evaluate(u => Arena._enter(u, 'me'), gain);
+    let tu = null; for (let k = 0; k < 10 && !(tu = await trigUid()); k++) await wait(page, 60);
+    const item = page.locator('#card-ctx-menu .ctx-item', { hasText: 'Copy target' });
+    assert(tu && await item.count(), 'the trigger should be on the stack and Strionic Resonator should offer its ability: ' + tu);
+    await item.first().click(); await wait(page, 250);
+    await pickStack(tu);
+    await drain();
+    assert((await life('me')) === l0 + 6, `the trigger and its copy should each gain 3: life ${l0} -> ${await life('me')}`);
+    const tapped = await page.evaluate(u => Arena._state().players.me.zones.battlefield.find(c => c.uid === u).tapped, res);
+    assert(tapped === true, 'Strionic Resonator should be tapped after use');
+    await tidy([res]);
+    // Stifle: the trigger is countered, so no life
+    const gain2 = await perm('me', 'Test Life Healer Two', 'Creature — Cleric', 'When Test Life Healer Two enters, you gain 3 life.', { power: '1', toughness: '1' });
+    const stifle = await inject('Stifle', 'Instant', "Counter target activated or triggered ability. (Mana abilities can't be targeted.)"); await wait(page, 300);
+    const l1 = await life('me');
+    await page.evaluate(u => Arena._enter(u, 'me'), gain2);
+    let tu2 = null; for (let k = 0; k < 10 && !(tu2 = await trigUid()); k++) await wait(page, 60);
+    await handCard(stifle).click(); await wait(page, 200);
+    await pickStack(tu2);
+    await drain();
+    assert((await life('me')) === l1, `Stifle should counter the trigger: life ${l1} -> ${await life('me')}`);
+    assert((await zoneOf(stifle)) === 'me:graveyard', 'Stifle goes to the graveyard: ' + (await zoneOf(stifle)));
+    await tidy([gain, gain2, stifle]);
+  });
   await r.step(page, 'Round 71: changelings and Maskwood Nexus count as every creature type', async () => {
     await toMain();
     const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };

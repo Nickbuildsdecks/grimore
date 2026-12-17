@@ -4767,11 +4767,17 @@ const Arena = (() => {
         if (FX.targetOk(spec, fxObjOf(c, seat, z, forSeat), x)) out.push({ kind: 'card', uid: c.uid, seat, zone: z });
       }));
     });
-    if (spec.kinds.includes('spell')) state.stack.forEach(s => {
+    if (spec.kinds.includes('spell') || spec.kinds.includes('ability')) state.stack.forEach(s => {
       if (s.card.uid === srcUid || (s.ability && !spec.kinds.includes('ability'))) return;
-      if (FX.targetOk(spec, fxObjOf(s.card, s.controller, 'stack', forSeat), x)) out.push({ kind: 'card', uid: s.card.uid, seat: s.controller, zone: 'stack' });
+      if (FX.targetOk(spec, fxStackObj(s, forSeat), x)) out.push({ kind: 'card', uid: s.card.uid, seat: s.controller, zone: 'stack' });
     });
     return out;
+  }
+  // a stack object as targeting sees it: a spell, or an activated or triggered ability (CR 113.1a)
+  function fxStackObj(s, forSeat) {
+    const o = fxObjOf(s.card, s.controller, 'stack', forSeat);
+    if (s.ability || s.card.isAbility) { o.isAbility = true; o.isTrigger = !!s.trigger; }
+    return o;
   }
   var fxKey = (o) => o.kind === 'player' ? 'p:' + o.seat : 'c:' + o.uid;
   function fxDescribe(o) {
@@ -4788,6 +4794,7 @@ const Arena = (() => {
     if (f.zone !== o.zone) return false;
     if (f.zone === 'battlefield' && srcUid && fxProtFrom(f.card, cardByUid(srcUid))) return false;
     if (f.zone === 'battlefield' && fxHexFrom(f.seat, forSeat, srcUid)) return false;
+    if (f.zone === 'stack') { const it = state.stack.find(s => s.card.uid === o.uid); if (it) return FX.targetOk(spec, fxStackObj(it, forSeat), x); }
     return FX.targetOk(spec, fxObjOf(f.card, f.seat, f.zone, forSeat), x);
   }
 
@@ -5359,6 +5366,7 @@ const Arena = (() => {
           const n = op.unless === 'X' ? (ctx.x || 0) : op.unless;
           if (n != null) { fxCounterUnless(o, f, n, ctx); return; }
           fxBeam(ctx, o);
+          if (f.card.isAbility && isLocalSeat(f.seat)) { const i = state.stack.findIndex(s => s.card.uid === o.uid); if (i >= 0) state.stack.splice(i, 1); fxClearArrows(o.uid); advise(`${nm(f.card)} was countered.`, 'warning', '701.5'); requestRender(); return; }
           if (!isLocalSeat(f.seat)) fxRemote(o, 'counter', op.exile ? { exile: 1 } : {});
           else { moveCard(o.uid, f.card.owner || f.seat, op.exile ? 'exile' : 'graveyard', { silent: true }); advise(`${nm(f.card)} was countered${op.exile ? ' and exiled' : ''}.`, 'warning', '701.5'); }
         });
@@ -6875,7 +6883,7 @@ const Arena = (() => {
       newTargets = true;
     }
     const card = Object.assign({}, src, { uid: 'cp' + (state.nextUid++), owner: ctx.controller, isToken: true, isCopy: true, counters: {}, ptMod: { p: 0, t: 0 } });
-    const copyFx = Object.assign({}, fx, { srcUid: card.uid, caster: null, copy: true, fromZone: null, flashback: false, targets: (fx.targets || []).map(a => a.slice()) });
+    const copyFx = Object.assign({}, fx, { srcUid: item.ability ? fx.srcUid : card.uid, caster: null, copy: true, fromZone: null, flashback: false, targets: (fx.targets || []).map(a => a.slice()) });
     if (fx.modeTargets) copyFx.modeTargets = Object.fromEntries(Object.entries(fx.modeTargets).map(([k, v]) => [k, v.map(a => a.slice())]));
     if (copyFx.copy && ctx.newTargetsOp) newTargets = true;
     if (newTargets && (copyFx.eff.targets || []).length) {
@@ -6884,6 +6892,7 @@ const Arena = (() => {
       copyFx.targets = tg;
     }
     const it = { id: 's' + (state.nextUid++), card, controller: ctx.controller, at: fxNextAt(), fx: copyFx };
+    if (item.ability) { it.ability = true; it.trigger = !!item.trigger; card.isToken = false; card.name = 'Copy of ' + src.name; }
     state.stack.push(it);
     fxArrows(it);
     ctx.copied = it;
@@ -7633,7 +7642,7 @@ const Arena = (() => {
       typeLine: 'Ability', oracle: String(eff.text || '').replace(/~/g, f.name || src.name), manaCost: '', cmc: 0, power: null, toughness: null, loyalty: null, colors: src.colors || '',
       isToken: false, isCommander: false, tapped: false, faceDown: false, counters: {}, ptMod: { p: 0, t: 0 }, damage: 0, row: null, attachedTo: null, sick: false, note: '', isAbility: true, hydrated: true,
     };
-    const item = { id: 's' + (state.nextUid++), card, controller: seat, at: fxNextAt(), ability: true, fx: Object.assign({ eff, targets, srcUid: src.uid, srcName: f.name || src.name, x: 0 }, extra) };
+    const item = { id: 's' + (state.nextUid++), card, controller: seat, at: fxNextAt(), ability: true, trigger: !!(extra.isTrigger || extra.kindLabel === 'trigger'), fx: Object.assign({ eff, targets, srcUid: src.uid, srcName: f.name || src.name, x: 0 }, extra) };
     state.stack.push(item);
     fxArrows(item);
     log(`${nm(card)} goes on the stack.`);
@@ -8313,6 +8322,7 @@ const Arena = (() => {
     if (tg === null) { if ((trig.effect.targets || []).length) advise(`${nm(perm)}'s trigger had no legal target and was removed.`, 'log', '603.3d'); if (!(trig.effect.targets || []).every(s => s.upTo)) return; }
     if (trig.once) perm._onceDone = Object.assign({}, perm._onceDone, { [trig.text]: state.turn });
     const eff2 = trig.ifCond ? Object.assign({}, trig.effect, { ops: [{ op: 'if', cond: trig.ifCond, ops: trig.effect.ops || [] }] }) : trig.effect;
+    extra.isTrigger = true;
     fxPushAbility(perm, seat, eff2, tg || [], extra);
   }
   // choose modes for a modal ability; returns mode indexes, null if cancelled
@@ -9044,7 +9054,7 @@ const Arena = (() => {
       case 'counters': { const kind = str(d.kind, 18); if (!kind) return; fxCountersLocal(card, kind, int(d.n, 1, 99)); done(`put ${escapeHtml(kind)} counters on ${nm(card)}.`); return; }
       case 'tap': case 'untap': case 'freeze': fxTapLocal(card, d.op); done(`${d.op === 'untap' ? 'untapped' : 'tapped'} ${nm(card)}.`); return;
       case 'flag': if (d.flag === 'regen') { card.regen = (card.regen || 0) + 1; done(`${nm(card)} has a regeneration shield.`); return; } if (d.flag === 'unblockable' || d.flag === 'cantBlock') { card.eotFlags = Object.assign({}, card.eotFlags, { [d.flag]: true }); done(`${nm(card)} ${d.flag === 'cantBlock' ? "can't block" : "can't be blocked"} this turn.`); } if (d.flag === 'noCombatDmg') { card.eotFlags = Object.assign({}, card.eotFlags, { noCombatDmg: true }); done(`${nm(card)} deals and is dealt no combat damage this turn.`); } return;
-      case 'counter': if (loc.zone === 'stack' && fxUncounterable(card, 'me')) { done(`tried to counter ${nm(card)}, but it can't be countered.`); return; } if (loc.zone === 'stack') { moveCard(card.uid, card.owner || 'me', d.exile ? 'exile' : 'graveyard', { silent: true }); fxClearArrows(card.uid); done(`countered ${nm(card)}${d.exile ? ' and exiled it' : ''}.`); } return;
+      case 'counter': if (loc.zone === 'stack' && fxUncounterable(card, 'me')) { done(`tried to counter ${nm(card)}, but it can't be countered.`); return; } if (loc.zone === 'stack' && card.isAbility) { const i = state.stack.findIndex(s => s.card.uid === card.uid); if (i >= 0) state.stack.splice(i, 1); fxClearArrows(card.uid); done(`countered ${nm(card)}.`); return; } if (loc.zone === 'stack') { moveCard(card.uid, card.owner || 'me', d.exile ? 'exile' : 'graveyard', { silent: true }); fxClearArrows(card.uid); done(`countered ${nm(card)}${d.exile ? ' and exiled it' : ''}.`); } return;
       case 'counterUnless': if (loc.zone === 'stack') { const n = int(d.n, 0, 99); fxCounterUnless({ kind: 'card', uid: card.uid }, loc, n, { srcUid: null }); advise(`${who}'s ${escapeHtml(str(d.by, 80))}: pay {${n}} or ${nm(card)} is countered.`, 'warning'); } return;
       case 'chaos': fxChaosLocal(card).then(t => done(t)); return;
       case 'manifest': { const got = fxManifestLocal('me'); done(got ? 'you manifested the top card of your library.' : 'your library is empty.'); return; }
