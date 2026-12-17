@@ -774,7 +774,7 @@ const Arena = (() => {
   }
 
   function resetOnLeave(c) {
-    delete c.notCreature; delete c.exileOnLeave; delete c.evoked; delete c.dashed; c.kicked = 0;
+    delete c.notCreature; delete c.exileOnLeave; delete c.evoked; delete c.dashed; delete c.escaped; c.kicked = 0;
     c.tapped = false; c.counters = {}; c.ptMod = { p: 0, t: 0 }; c.damage = 0;
     c.attachedTo = null; c.sick = false; c.faceDown = false; c.flipped = false; c.row = null; c.doesntUntap = false;
   }
@@ -953,6 +953,28 @@ const Arena = (() => {
     return drawn;
   }
 
+  // dredge (CR 702.52): a draw can be replaced by milling N and returning the dredge card to hand.
+  // You choose before each draw; dredge isn't a draw, so draw triggers don't fire for it.
+  function fxDredgeOptions(seat) {
+    if (!FX || typeof fxOn !== 'function' || !fxOn() || settings.rulesMode === 'off' || !fxHuman(seat) || !P(seat)) return [];
+    const lib = P(seat).zones.library.length;
+    return P(seat).zones.graveyard.map(c => { const f = fxOf(c); const k = f && f.keywords.find(x => x.name === 'dredge' && /^\d+$/.test(String(x.param))); return k && lib >= +k.param ? { card: c, n: +k.param } : null; }).filter(Boolean);
+  }
+  async function fxDrawOrDredge(seat, n, opts = {}) {
+    let left = n;
+    while (left > 0) {
+      const opt = fxDredgeOptions(seat);
+      if (!opt.length) { drawCard(seat, left, opts); return; }
+      const v = await ask({ title: 'Draw or dredge?', message: 'Dredge mills cards and returns the dredge card to your hand instead of drawing.', ok: 'Continue', fields: [{ key: 'd', type: 'select', label: 'Instead of drawing', value: '', options: [{ label: 'Draw a card', value: '' }].concat(opt.map((o, i) => ({ label: `Dredge ${o.card.name} (mill ${o.n})`, value: String(i) }))) }] });
+      const pick = v && v.d !== '' ? opt[+v.d] : null;
+      if (!pick || !findCard(pick.card.uid) || findCard(pick.card.uid).zone !== 'graveyard') { drawCard(seat, 1, opts); left--; continue; }
+      fxMillLocal(seat, pick.n);
+      moveCard(pick.card.uid, seat, 'hand', { silent: true });
+      log(`${pname(seat)} dredged ${nm(pick.card)}: milled ${pick.n} and returned it to hand instead of drawing.`);
+      left--;
+      requestRender();
+    }
+  }
   function shuffleLibrary(seat = 'me', silent) {
     const lib = P(seat).zones.library;
     for (let i = lib.length - 1; i > 0; i--) {
@@ -2344,7 +2366,10 @@ const Arena = (() => {
 
   // ── Generic dialog ────────────────────────────────────────
   let dialogResolve = null;
+  // dialog text is plain text: undo any HTML escaping a caller applied, so "Urza's" never shows as "Urza&#039;s"
+  const plainText = (t) => String(t == null ? '' : t).replace(/<\/?strong>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&amp;/g, '&');
   function ask({ title, fields = [], ok = 'OK', message = '' }) {
+    title = plainText(title); message = plainText(message); ok = plainText(ok);
     return new Promise(resolve => {
       if (dialogResolve) dialogResolve(null);
       dialogResolve = resolve;
@@ -2891,7 +2916,7 @@ const Arena = (() => {
     for (const [seat, p] of Object.entries(state.players)) {
       if (!isLocalSeat(seat) || p.eliminated) continue;
       for (const c of p.zones.hand.filter(isLey)) {
-        const go = fxHuman(seat) ? await confirmDialog(c.name, `Begin the game with ${escapeHtml(c.name)} on the battlefield?`, 'Put it onto the battlefield') : true;
+        const go = fxHuman(seat) ? await confirmDialog(c.name, `Begin the game with ${c.name} on the battlefield?`, 'Put it onto the battlefield') : true;
         if (!go) continue;
         moveCard(c.uid, seat, 'battlefield', { silent: true });
         log(`${pname(seat)} began the game with ${nm(c)} on the battlefield.`);
@@ -2926,7 +2951,7 @@ const Arena = (() => {
         me().zones.battlefield.forEach(c => { c.sick = false; });
         me().landsThisTurn = -fxExtraLands('me');
       }
-      if (phase === 'draw' && !opts.skipDraw && settings.autoDraw) { const sk = fxSkipDraw('me'); if (sk) log(`${escapeHtml(sk)}: you skip your draw step.`); else drawCard('me', 1, { noCheckpoint: true }); }
+      if (phase === 'draw' && !opts.skipDraw && settings.autoDraw) { const sk = fxSkipDraw('me'); if (sk) log(`${escapeHtml(sk)}: you skip your draw step.`); else if (fxDredgeOptions('me').length) fxDrawOrDredge('me', 1, { noCheckpoint: true }); else drawCard('me', 1, { noCheckpoint: true }); }
       if (phase === 'cleanup') {
         cleanupDamage('me');
         if (me().zones.hand.length > 7 && !fxNoMaxHand('me')) {
@@ -2949,11 +2974,14 @@ const Arena = (() => {
       if (state.mode === 'mp' && s !== 'me') return;
       // Bender's Waterskin: "untap ~ during each other player's untap step"
       P(s).zones.battlefield.forEach(o => { if (o.faceDown || !o.tapped || o.doesntUntap) return; const f = fxOf(o); if (f && f.statics.some(st => st.untapOthers === 'self' && st.status === 'auto') && !typesOf(o).noUntap) { o.tapped = false; log(`${nm(o)} untapped during ${pname(active)}'s untap step.`); } });
-      const src = P(s).zones.battlefield.find(o => { if (o.faceDown) return false; const f = fxOf(o); return f && f.statics.some(st => st.seedborn); });
-      if (!src) return;
-      let n = 0;
-      P(s).zones.battlefield.forEach(c => { if (c.tapped && !c.doesntUntap && !typesOf(c).noUntap) { c.tapped = false; n++; } });
-      if (n) log(`${pname(s)} untapped ${n} permanent${n === 1 ? '' : 's'} with ${nm(src)}.`);
+      // every Seedborn-style source: "permanents" untaps all, "artifacts" (Unwinding Clock) only that kind
+      const srcs = [];
+      P(s).zones.battlefield.forEach(o => { if (o.faceDown) return; const f = fxOf(o); if (f) f.statics.forEach(st => { if (st.seedborn && st.status === 'auto') srcs.push({ o, kind: st.seedborn === true ? null : st.seedborn }); }); });
+      srcs.forEach(({ o: src, kind }) => {
+        let n = 0;
+        P(s).zones.battlefield.forEach(c => { if (c.tapped && !c.doesntUntap && !typesOf(c).noUntap && (!kind || fxMatches(c, kind))) { c.tapped = false; n++; } });
+        if (n) log(`${pname(s)} untapped ${n} ${kind ? kind : 'permanent'}${n === 1 ? '' : 's'} with ${nm(src)}.`);
+      });
     });
   }
   // "you gain protection from everything" (The One Ring): no damage, no targeting (CR 702.16)
@@ -5144,9 +5172,41 @@ const Arena = (() => {
           let n = fxAmount(op.amt, ctx);
           if (op.upTo && fxHuman(o.seat) && n > 0) { const got = await askNumber(`Draw up to ${n} cards`, n, 'Cards to draw', 0, n); n = Math.max(0, Math.min(n, parseInt(got, 10) || 0)); }
           if (!isLocalSeat(o.seat)) fxRemote(o, 'draw', { n });
+          else if (fxDredgeOptions(o.seat).length) await fxDrawOrDredge(o.seat, n, { noCheckpoint: true });
           else drawCard(o.seat, n, { noCheckpoint: true });
         }
         return;
+      case 'discardHand':
+        // "discard your hand" (CR 701.8): every card, no choice
+        for (const o of fxPlayersOf(fxRef(op.who, ctx))) {
+          if (!isLocalSeat(o.seat)) { fxRemote(o, 'discardHand', {}); continue; }
+          fxDiscardHandLocal(o.seat);
+        }
+        return;
+      case 'discardOrLose':
+        // Kroxa: each opponent discards a card; one who didn't discard a nonland card loses life
+        for (const o of fxPlayersOf(fxRef(op.who, ctx))) {
+          if (!isLocalSeat(o.seat)) { fxRemote(o, 'discardOrLose', { life: op.life }); continue; }
+          await fxDiscardOrLoseLocal(o.seat, op.life, ctx.srcName);
+        }
+        return;
+      case 'ifType': {
+        // Cling to Dust: what the exiled card was decides which half happens
+        const o = fxCardsOf(fxRef(op.to, ctx))[0];
+        const c = o && ((ctx.lki[o.uid] && ctx.lki[o.uid].card) || cardByUid(o.uid));
+        const where = o && findCard(o.uid);
+        if (!c || !where || where.zone !== 'exile') return;
+        const yes = fxMatches(c, op.type);
+        for (const sub of (yes ? op.then : op.otherwise) || []) await fxRunOp(sub, ctx);
+        return;
+      }
+      case 'ward': {
+        // ward (CR 702.21): counter the spell or ability that targeted this unless its controller pays the cost
+        const it = state.stack.find(x => x.id === op.item);
+        if (!it) { log('The spell or ability that targeted it is already gone.'); return; }
+        await fxWardPay(it, op.cost, ctx.srcName);
+        return;
+      }
       case 'discard':
         for (const o of fxPlayersOf(fxRef(op.who, ctx))) {
           const n = fxAmount(op.amt, ctx);
@@ -5226,7 +5286,7 @@ const Arena = (() => {
         }
         return;
       }
-      case 'sacSelf': { const f = findCard(ctx.srcUid); if (f && f.zone === 'battlefield' && isLocalSeat(f.seat)) { moveCard(ctx.srcUid, f.card.owner || f.seat, 'graveyard'); fxSacrificed(f.seat, f.card); } return; }
+      case 'sacSelf': { const f = findCard(ctx.srcUid); if (op.unlessEscaped && f && f.card.escaped) { log(`${nm(f.card)} escaped, so it stays.`); return; } if (f && f.zone === 'battlefield' && isLocalSeat(f.seat)) { moveCard(ctx.srcUid, f.card.owner || f.seat, 'graveyard'); fxSacrificed(f.seat, f.card); } return; }
       case 'tokens': {
         const n = fxAmount(op.amt, ctx);
         if (n <= 0) return;
@@ -6230,6 +6290,27 @@ const Arena = (() => {
     fxDiscarded(seat, uids);
     pulsePile(seat, 'graveyard');
   }
+  function fxDiscardHandLocal(seat) {
+    const hand = P(seat).zones.hand.slice();
+    if (!hand.length) { log(`${pname(seat)} had no cards to discard.`); return 0; }
+    hand.forEach(c => moveCard(c.uid, seat, 'graveyard', { silent: true }));
+    log(`${pname(seat)} discarded ${seat === 'me' ? 'your' : 'their'} hand (${hand.length} card${hand.length === 1 ? '' : 's'}).`);
+    fxDiscarded(seat, hand.map(c => c.uid));
+    pulsePile(seat, 'graveyard');
+    return hand.length;
+  }
+  async function fxDiscardOrLoseLocal(seat, life, by) {
+    const hand = P(seat).zones.hand;
+    let nonland = false;
+    if (hand.length) {
+      const before = new Set(P(seat).zones.graveyard.map(c => c.uid));
+      // the computer keeps lands and pitches its cheapest spell only when losing the life would hurt more
+      await fxDiscardLocal(seat, 1, false);
+      const got = P(seat).zones.graveyard.filter(c => !before.has(c.uid));
+      nonland = got.some(c => !typesOf(c).isLand);
+    }
+    if (!nonland) { P(seat).life -= life; log(`${pname(seat)} didn't discard a nonland card, so ${seat === 'me' ? 'you lose' : 'they lose'} ${life} life (${escapeHtml(by || '')}).`); floatNumber(fxNodeOf({ kind: 'player', seat }), -life); runSBA(); }
+  }
   // the graveyard goes under the library in a random order (Endurance)
   function fxGyToBottomLocal(seat) {
     const gy = P(seat).zones.graveyard.slice().sort(() => Math.random() - 0.5);
@@ -6843,6 +6924,7 @@ const Arena = (() => {
     }
     // dash: cast it for its dash cost; it gains haste and goes back to your hand at the next end step (CR 702.109)
     c.dashed = false;
+    c.escaped = !!opts.escape;   // CR 702.138c: "escaped" for Uro, Kroxa and "escapes with"
     if (fx && fx.dash && !isSpell && (fromZ || 'hand') === 'hand' && fxHuman(seat)) {
       const v = await ask({ title: `${extra.srcName}: dash`, message: `Dash ${fx.dash.toUpperCase()}: pay this instead of its mana cost. It gains haste, and it returns to your hand at the beginning of the next end step.`, fields: [{ key: 'd', type: 'select', label: 'Cast', options: [{ label: 'Normally', value: '0' }, { label: `With dash (${fx.dash.toUpperCase()})`, value: '1' }], value: '0' }], ok: 'Cast' });
       if (!v) return false;
@@ -7514,6 +7596,11 @@ const Arena = (() => {
     if (!fx || seat !== 'me') return [];
     const fb = fx.keywords.find(k => k.name === 'flashback');
     const items = fb ? [{ label: `Cast with flashback${fb.param ? ' (' + fb.param.toUpperCase() + ')' : ''}`, fn: () => fxCastFrom(c, 'graveyard', { flashback: true }) }] : [];
+    // escape (CR 702.138): its own escape cost, or Underworld Breach's (its mana cost plus exiling other cards)
+    const esc = fx.keywords.find(k => k.name === 'escape' && k.status === 'auto' && k.exileN);
+    if (esc) items.push({ label: `Cast with escape (${String(esc.param).toUpperCase()}, exile ${esc.exileN} other cards)`, fn: () => fxEscape(c, esc.exileN, esc.param) });
+    const br = !typesOf(c).isLand ? fxStaticsWhere(st => !!st.breachEscape && st.status === 'auto').find(x => x.seat === 'me') : null;
+    if (br) items.push({ label: `Cast with escape from ${br.card.name} (${String(c.manaCost || faceOf(c).manaCost || '{0}').toUpperCase()}, exile ${br.st.breachEscape} other cards)`, fn: () => fxEscape(c, br.st.breachEscape, c.manaCost || faceOf(c).manaCost || '') });
     // unearth (CR 702.84): return it with haste, exile it at the next end step or if it would leave
     const ue = fx.keywords.find(k => k.name === 'unearth' && k.status === 'auto');
     if (ue) items.push({ label: `Unearth (${String(ue.param).toUpperCase()})`, fn: () => {
@@ -7582,6 +7669,24 @@ const Arena = (() => {
     const t = typesOf(c);
     return P(seat).zones.battlefield.some(p => { const fx = fxOf(p); return fx && fx.statics.some(st => st.flashAll && !(st.flashAll.not === 'creature' && t.isCreature) && (!st.flashAll.kinds || st.flashAll.kinds.some(k => t['is' + k[0].toUpperCase() + k.slice(1)]))); });
   }
+  // escape: exile the other cards as part of the cost; nothing is exiled if the cast is called off
+  async function fxEscape(c, n, cost) {
+    const t = typesOf(c);
+    if (!(t.isInstant || t.hasFlash || fxFlashFor('me', c)) && !rulesGate(isMyTurn() && MAIN_PHASES.includes(state.phase) && state.stack.length === 0, `${escapeHtml(c.name)} can only be cast at sorcery speed.`, '307.1')) return;
+    if (state.fxBusy) return;
+    const others = me().zones.graveyard.filter(x => x.uid !== c.uid);
+    if (others.length < n) { toast(`Escape needs ${n} other cards in your graveyard. You have ${others.length}.`, 'warn', '702.138'); return; }
+    const pick = await fxPick({ title: `Escape ${c.name}: exile ${n} other card${n === 1 ? '' : 's'} from your graveyard`, sub: `Then pay ${String(cost || '').toUpperCase() || 'its cost'}.`, cards: others.map(card => ({ card })), min: n, max: n, ok: 'Exile and cast' });
+    if (!pick || pick.length !== n) return;
+    state.fxBusy = true;
+    try {
+      if (await fxCast(c, 'me', { fromZone: 'graveyard', escape: true, escapeCost: cost })) {
+        pick.forEach(u => { const g = findCard(u); if (g && g.zone === 'graveyard') moveCard(u, 'me', 'exile', { silent: true }); });
+        log(`You cast ${nm(c)} with escape: pay ${escapeHtml(String(cost || '').toUpperCase())} and exiled ${n} other card${n === 1 ? '' : 's'} from your graveyard.`);
+        fxAfterStackChange();
+      }
+    } finally { state.fxBusy = false; }
+  }
   async function fxCastFrom(c, zone, opts) {
     const t = typesOf(c);
     if (!(t.isInstant || t.hasFlash || fxFlashFor('me', c)) && !rulesGate(isMyTurn() && MAIN_PHASES.includes(state.phase) && state.stack.length === 0, `${escapeHtml(c.name)} can only be cast at sorcery speed.`, '307.1')) return;
@@ -7594,7 +7699,77 @@ const Arena = (() => {
   // Solo: the AI never responds, so the stack resolves after a beat. Live games: your spell
   // resolves on its own after a short window unless another player holds the stack to respond.
   var fxResolveTimer = null, fxArmed = null;
+  // ward (CR 702.21): "whenever this permanent becomes the target of a spell or ability an opponent controls,
+  // counter it unless that player pays" the cost. Ward on your own table goes on the stack as a trigger; when
+  // you target another player's permanent in a live game, you answer its ward here as you cast.
+  function fxWardCosts(c) {
+    const out = [];
+    const add = (k) => { const m = /^ward(?:\s*—\s*|\s+)(.+)$/.exec(String(k || '')); if (m) out.push(m[1].trim()); };
+    const fo = fxOf(c); if (fo) fo.keywords.forEach(k => { if (k.name === 'ward' && k.param) out.push(String(k.param).trim()); });
+    if (!isRemoteUid(c.uid)) { const g = fxGrants().get(c.uid); if (g) g.kws.forEach(add); }
+    (c.eotKws || []).forEach(add);
+    (c.kwWire || []).forEach(add);
+    return [...new Set(out)];
+  }
+  function fxWardScan() {
+    if (!FX || !fxOn()) return;
+    state.stack.slice().forEach(it => {
+      if (it._ward || !it.fx || !it.fx.targets || !isLocalSeat(it.controller)) return;
+      it._ward = true;
+      const seen = new Set();
+      it.fx.targets.flat().forEach(o => {
+        if (!o || o.kind !== 'card' || seen.has(o.uid)) return;
+        seen.add(o.uid);
+        const f = findCard(o.uid);
+        if (!f || f.zone !== 'battlefield' || f.card.faceDown || f.seat === it.controller) return;
+        fxWardCosts(f.card).forEach(cost => {
+          if (isLocalSeat(f.seat)) {
+            fxPushAbility(f.card, f.seat, { text: `ward — counter that spell or ability unless its controller pays ${cost}`, targets: [], ops: [{ op: 'ward', item: it.id, cost }], unparsed: [], status: 'auto' }, [], { kindLabel: 'ward trigger' });
+          } else fxWardPay(it, cost, f.card.name);
+        });
+      });
+    });
+  }
+  async function fxWardPay(it, cost, by) {
+    const payer = it.controller;
+    const what = nm(it.card);
+    const counterIt = () => {
+      const i = state.stack.indexOf(it); if (i < 0) return;
+      if (!it.ability && fxUncounterable(it.card, payer)) { log(`${what} can't be countered, so ward does nothing.`); return; }
+      if (it.ability) { state.stack.splice(i, 1); fxClearArrows(it.card.uid); }
+      else { const f = findCard(it.card.uid); if (f && f.zone === 'stack') { moveCard(it.card.uid, it.card.owner || payer, 'graveyard', { silent: true }); fxClearArrows(it.card.uid); } }
+      advise(`${what} was countered by ward (${escapeHtml(by)}).`, 'warning', '702.21');
+      requestRender();
+    };
+    const c = String(cost || '').toLowerCase();
+    let m;
+    if ((m = /^((?:\{[^}]+\})+)$/.exec(c))) {
+      const n = fxManaCount(m[1]);
+      if (fxIsAI(payer)) {
+        const open = P(payer).zones.battlefield.filter(x => !x.tapped && typesOf(x).isLand);
+        if (open.length >= n) { open.slice(0, n).forEach(x => { x.tapped = true; }); log(`${pname(payer)} paid ${m[1].toUpperCase()} for ward.`); } else counterIt();
+        return;
+      }
+      const yes = await confirmDialog('Ward', `${by} has ward ${m[1].toUpperCase()}. Pay it or ${it.card.name} is countered. Tap the mana yourself.`, `Pay ${m[1].toUpperCase()}`);
+      if (yes) log(`${pname(payer)} paid ${m[1].toUpperCase()} for ward. Tap that much mana.`); else counterIt();
+      return;
+    }
+    if ((m = /^pay (\d+) life$/.exec(c))) {
+      const n = +m[1];
+      const pay = fxIsAI(payer) ? P(payer).life > n + 4 : await confirmDialog('Ward', `${by} has ward: pay ${n} life or ${it.card.name} is countered.`, `Pay ${n} life`);
+      if (pay) { P(payer).life -= n; log(`${pname(payer)} paid ${n} life for ward.`); floatNumber(fxNodeOf({ kind: 'player', seat: payer }), -n); runSBA(); } else counterIt();
+      return;
+    }
+    if (/^discard a card$/.test(c)) {
+      if (!P(payer).zones.hand.length) { counterIt(); return; }
+      const pay = fxIsAI(payer) ? true : await confirmDialog('Ward', `${by} has ward: discard a card or ${it.card.name} is countered.`, 'Discard a card');
+      if (pay) await fxDiscardLocal(payer, 1, false); else counterIt();
+      return;
+    }
+    advise(`${escapeHtml(by)} has ward (${escapeHtml(cost)}). Pay it or counter ${what} by hand.`, 'warning', '702.21');
+  }
   function fxAfterStackChange() {
+    fxWardScan();
     requestRender(); runSBA();
     if (!state.stack.length) { clearTimeout(fxResolveTimer); fxArmed = null; return; }
     if (state.mode !== 'mp') { scheduleAutoResolve(); return; }
@@ -7720,6 +7895,8 @@ const Arena = (() => {
       case 'poison': { const n = int(d.n, 0, 99); me().counters.poison = (me().counters.poison || 0) + n; runSBA(); done(`${n} poison counter${n === 1 ? '' : 's'} on you.`); return; }
       case 'draw': drawCard('me', int(d.n, 0, 20), { noCheckpoint: true }); done(`you drew ${int(d.n, 0, 20)}.`); return;
       case 'discard': fxDiscardLocal('me', int(d.n, 0, 20), !!d.random).then(() => done(`you discarded ${int(d.n, 0, 20)}.`)); return;
+      case 'discardHand': { const n = fxDiscardHandLocal('me'); done(`you discarded your hand (${n}).`); return; }
+      case 'discardOrLose': fxDiscardOrLoseLocal('me', int(d.life, 0, 99), who).then(() => done('you discarded a card.')); return;
       case 'mill': fxMillLocal('me', int(d.n, 0, 60)); done(`you milled ${int(d.n, 0, 60)}.`); return;
       case 'gyToBottom': fxGyToBottomLocal('me'); done('your graveyard went to the bottom of your library.'); return;
       case 'sacAll': { const n = fxSacAllLocal('me', str(d.kind, 40) || 'permanent', !!d.colored); done(`you sacrificed ${n} permanent${n === 1 ? '' : 's'}.`); return; }
@@ -7879,6 +8056,7 @@ const Arena = (() => {
     }
     if (fx && fxOn()) {
       fx.statics.forEach(st => {
+        if (st.escapeCounters && c.escaped) fxCountersLocal(c, '+1/+1', st.escapeCounters);
         if (st.entersTapped === true) c.tapped = true;
         else if (st.entersTapped === 'shock') {
           const L = st.shockLife || 2;

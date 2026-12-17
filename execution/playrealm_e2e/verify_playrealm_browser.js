@@ -1302,6 +1302,54 @@ async function suiteRules(browser, base, r) {
     assert((await hand()) === h1 - 1, `a second small creature the same turn should not draw (hand ${h1} -> ${await hand()})`);
     await dropMine("Tocasia's Welcome"); await dropMine('Test Bird One'); await dropMine('Test Bird Two');
   });
+  await r.step(page, 'Round 35: Woe Strider escapes with two counters; ward makes you pay life or the spell is countered', async () => {
+    await toMain();
+    // four other cards to exile, then Woe Strider on top of the graveyard
+    const fill = [];
+    for (let i = 0; i < 4; i++) fill.push(await inject('Test Filler ' + i, 'Sorcery', 'Draw a card.'));
+    const ws = await inject('Woe Strider', 'Creature — Horror', 'When Woe Strider enters, create a 0/1 white Goat creature token.\nSacrifice another creature: Scry 1.\nEscape—{3}{B}{B}, Exile four other cards from your graveyard. (You may cast this card from your graveyard for its escape cost.)\nWoe Strider escapes with two +1/+1 counters on it.');
+    await page.evaluate(([f, w]) => { const me = Arena._state().players.me; for (const u of f.concat([w])) { const i = me.zones.hand.findIndex(c => c.uid === u); const [c] = me.zones.hand.splice(i, 1); if (u === w) { c.power = '3'; c.toughness = '2'; c.manaCost = '{2}{B}'; c.cmc = 3; } me.zones.graveyard.push(c); } Arena.openTool('dice'); Arena.closeTool(); }, [fill, ws]);
+    await wait(page, 300);
+    await page.locator('.seat-me .pile-graveyard').click({ button: 'right' }); await wait(page, 300);
+    assert(await page.locator('#card-ctx-menu .ctx-item', { hasText: 'Cast with escape' }).count(), 'no escape item on Woe Strider in the graveyard');
+    await menuClick(page, 'Cast with escape'); await wait(page, 400);
+    for (let i = 0; i < 15 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200);
+    assert(await page.locator('#fx-picker.open').count(), 'no picker for the cards to exile');
+    for (const u of fill) { await page.locator(`#fx-picker.open .fx-pick[data-uid="${u}"]`).click(); await wait(page, 120); }
+    await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 500);
+    await settle(); await wait(page, 600); await settle();
+    assert((await where(ws)) === 'me:battlefield', `the escaped Woe Strider is in ${await where(ws)}`);
+    for (const u of fill) assert((await where(u)) === 'me:exile', `${u} should be exiled for escape, is in ${await where(u)}`);
+    const pt = await page.evaluate(u => Arena._types(u).pt, ws);
+    assert(pt.power === 5 && pt.toughness === 4, 'Woe Strider should escape with two +1/+1 counters (5/4): ' + JSON.stringify(pt));
+    // ward: Shock on a creature with "Ward—Pay 2 life"
+    const bear = await oppBear(); await wait(page, 200);
+    await page.evaluate(u => { const c = Arena._state().players.p2.zones.battlefield.find(x => x.uid === u); c.oracle = c.oracleText = c.oracle_text = 'Ward—Pay 2 life.'; }, bear);
+    const shock = await inject('Test Shock', 'Instant', 'Test Shock deals 2 damage to any target.'); await wait(page, 300);
+    const lifeBefore = await life('me');
+    await handCard(shock).click(); await wait(page, 400);
+    assert(await choosing(), 'no target prompt for the shock');
+    await page.locator(`.seat-opp .card[data-uid="${bear}"]`).click(); await wait(page, 400);
+    for (let i = 0; i < 30 && !(await page.locator('#dialog-modal.open').count()); i++) await wait(page, 300);
+    assert(await page.locator('#dialog-modal.open', { hasText: 'ward' }).count(), 'ward did not ask to pay 2 life');
+    await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 400);
+    await settle(); await wait(page, 500); await settle();
+    assert((await life('me')) === lifeBefore - 2, `paying ward should cost 2 life: ${lifeBefore} -> ${await life('me')}`);
+    assert((await where(bear)) === 'p2:graveyard', `after paying ward the shock should kill the bear; it is in ${await where(bear)}`);
+    // not paying counters the spell
+    const bear2 = await oppBear(); await wait(page, 200);
+    await page.evaluate(u => { const c = Arena._state().players.p2.zones.battlefield.find(x => x.uid === u); c.oracle = c.oracleText = c.oracle_text = 'Ward {2}'; }, bear2);
+    const shock2 = await inject('Test Shock', 'Instant', 'Test Shock deals 2 damage to any target.'); await wait(page, 300);
+    await handCard(shock2).click(); await wait(page, 400);
+    await page.locator(`.seat-opp .card[data-uid="${bear2}"]`).click(); await wait(page, 400);
+    for (let i = 0; i < 30 && !(await page.locator('#dialog-modal.open').count()); i++) await wait(page, 300);
+    assert(await page.locator('#dialog-modal.open', { hasText: 'ward' }).count(), 'ward {2} did not ask to pay');
+    await page.locator('#dialog-modal.open #dialog-foot .arena-btn-ghost').click(); await wait(page, 400);
+    await settle(); await wait(page, 500);
+    assert((await where(shock2)) === 'me:graveyard', `the unpaid shock should be countered; it is in ${await where(shock2)}`);
+    assert((await where(bear2)) === 'p2:battlefield', `the bear should survive a countered shock; it is in ${await where(bear2)}`);
+    await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Woe Strider' || /Goat/.test(bf[i].typeLine || '')) bf.splice(i, 1); const ob = Arena._state().players.p2.zones.battlefield; for (let i = ob.length - 1; i >= 0; i--) if (/^testbear/.test(ob[i].uid)) ob.splice(i, 1); });
+  });
   await r.step(page, 'Round 34: History of Benalia gets lore counters, makes two Knights, pumps them and is sacrificed', async () => {
     await toMain();
     const hob = await inject('History of Benalia', 'Enchantment — Saga', '(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI, II — Create a 2/2 white Knight creature token with vigilance.\nIII — Knights you control get +2/+1 until end of turn.'); await wait(page, 300);

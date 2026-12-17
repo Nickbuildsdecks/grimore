@@ -49,7 +49,7 @@
     extort: 'manual', dethrone: 'manual', renown: 'manual', outlast: 'assist', scavenge: 'manual',
     transmute: 'manual', forecast: 'manual', transfigure: 'manual', echo: 'assist', cumulative: 'manual',
     vanishing: 'manual', fading: 'manual', amplify: 'manual', modular: 'manual', graft: 'manual',
-    sunburst: 'manual', bloodthirst: 'manual', dredge: 'manual', 'hidden agenda': 'manual', banding: 'manual',
+    sunburst: 'manual', bloodthirst: 'manual', dredge: 'auto', 'hidden agenda': 'manual', banding: 'manual',
     phasing: 'manual', islandwalk: 'auto', swampwalk: 'auto', forestwalk: 'auto', mountainwalk: 'auto',
     plainswalk: 'auto', 'nonbasic landwalk': 'auto', landwalk: 'assist', daybound: 'manual', nightbound: 'manual', ravenous: 'manual',
     compleated: 'none', 'read ahead': 'manual', enlist: 'manual', specialize: 'manual', discover: 'manual',
@@ -62,6 +62,8 @@
     if (!p) return null;
     // landcycling (CR 702.29e): discard it to search for a land card of that type
     const lc = /^(basic )?(plains|island|swamp|mountain|forest|land)cycling (\{[^ ]+\})$/.exec(p);
+    const es = /^escape—((?:\{[^}]+\})+), exile (\w+) other cards? from your graveyard$/.exec(p);
+    if (es && num(es[2]) != null) return { name: 'escape', param: es[1], exileN: num(es[2]), status: 'auto' };
     if (lc) return { name: 'landcycling', param: lc[3], find: (lc[1] ? 'basic ' : '') + lc[2], status: 'auto' };
     for (const k of KW_NAMES) {
       if (p === k || p.startsWith(k + ' ') || p.startsWith(k + '—') || p.startsWith(k + ' —')) {
@@ -77,6 +79,7 @@
   }
   function keywordLine(line) {
     // A line made only of keywords ("flying, haste", "ward {2}", "protection from black and from red")
+    if (/^escape—/.test(line)) { const w = keywordOf(line); return w ? [w] : null; }
     const parts = line.split(/[,;](?![^{]*\})\s*/).map(s => s.trim()).filter(Boolean);
     if (!parts.length) return null;
     const out = [];
@@ -534,7 +537,7 @@
     }
     return out.length ? out : null;
   }
-  const KWLIST = `(flying|first strike|double strike|deathtouch|lifelink|trample|haste|vigilance|reach|menace|indestructible|hexproof|shroud|infect|defender|prowess|changeling|ward \\{\\d+\\}|nonbasic landwalk|(?:island|swamp|forest|mountain|plains)walk|protection from ${PROT_Q}(?:&from ${PROT_Q})*)`;
+  const KWLIST = `(flying|first strike|double strike|deathtouch|lifelink|trample|haste|vigilance|reach|menace|indestructible|hexproof|shroud|infect|defender|prowess|changeling|ward \\{\\d+\\}|ward—pay \\d+ life|ward—discard a card|nonbasic landwalk|(?:island|swamp|forest|mountain|plains)walk|protection from ${PROT_Q}(?:&from ${PROT_Q})*)`;
   function kwSplit(s, walk) { s = String(s).replace(/protection from ([a-z ]+?)(?:,)? and from /g, (m0, a) => `protection from ${a}&from `).replace(/&from ([a-z ]+?)(?:,)? and from /g, (m0, a) => `&from ${a}&from `);
   // Strict: every part must be a keyword, so "gains flying and gets +2/+2" never silently drops the pump
     const parts = s.split(/,? and |, /).map(x => x.trim()).filter(Boolean); const re = new RegExp(`^${KWLIST}$`); const wk = /^(?:island|swamp|forest|mountain|plains)walk$/; return parts.every(x => re.test(x) || (walk && wk.test(x))) ? parts : []; }
@@ -682,6 +685,12 @@
     [/^(each player|each opponent|you) sacrifices? all (colored permanents|permanents|creatures|artifacts|enchantments|lands|nonland permanents|planeswalkers)(?: they control| you control)?(?: that are one or more colors)?$/, (m, ctx) => { const w = readRef(m[1], ctx); if (!w) return null; const colored = /colored|one or more colors/.test(m[0]); const k = m[2].replace(/^colored /, '').replace(/s$/, '').replace(/^nonland permanent$/, 'nonland permanent'); return [{ op: 'sacAll', who: w, kind: k, colored }]; }],
     [new RegExp(`^(each opponent|each other player|each player|@t\\d+|that player|you) sacrifices? ${NUM} (creatures?|permanents?|artifacts?|enchantments?|lands?|nonland permanents?|creatures? or planeswalkers?|attacking creatures?|nontoken creatures?)(?: (?:they|you) control)?(?: of (?:their|your) choice)?$`), (m, ctx) => { const w = readRef(m[1], ctx); const k = m[3].replace(/s$/, '').replace(/s or /, ' or '); return w ? [{ op: 'sacrifice', who: w, amt: amount(m[2], ctx), kind: k }] : null; }],
     [/^sacrifice ~$/, () => [{ op: 'sacSelf' }]],
+    // Uro, Kroxa (CR 702.138c): a permanent that escaped stays
+    [/^sacrifice (?:it|~) unless it escaped$/, () => [{ op: 'sacSelf', unlessEscaped: true }]],
+    // Wheel of Fortune, Ox of Agonas, Windfall
+    [/^(?:(@t\d+|each player|each opponent|that player|you) )?discards? (?:their|your) hands?$/, (m, ctx) => { const w = m[1] ? readRef(m[1], ctx) : { you: true }; return w ? [{ op: 'discardHand', who: w }] : null; }],
+    // Kroxa: "each opponent discards a card, then each opponent who didn't discard a nonland card this way loses 3 life"
+    [/^kroxa-discard (\d+)$/, (m) => [{ op: 'discardOrLose', who: { group: { each: 'opponent' } }, life: +m[1] }]],
     // Wurmcoil Engine: "create a 3/3 ... token with deathtouch and a 3/3 ... token with lifelink": two different tokens
     [/^create (an? .+? tokens?)(?: with (.+?))? and (an? .+? tokens?)(?: with (.+?))?$/, (m, ctx) => {
       const r1 = readTokens(m[1].replace(/ tokens?$/, ''), m[2]), r2 = readTokens(m[3].replace(/ tokens?$/, ''), m[4]);
@@ -920,6 +929,7 @@
     // blink: "exile X, then return it to the battlefield ..." is one act (CR 400.7)
     s = s.replace(/^exile ((?:@t\d+|~)(?: and @t\d+)?), then return (?:it|that card|the exiled card|those cards|them|that creature|the exiled cards) to the battlefield under (its owner's|their owners'|their owner's|your) control( tapped)?$/, (m, a, b, c) => `flicker ${a} under ${b === 'your' ? 'your' : 'owner'}${c || ''}`);
     s = s.replace(/^exile ~, then return it to the battlefield transformed under (your|its owner's) control$/, 'flicker-transform ~');
+    s = s.replace(/^each opponent discards a card, then each opponent who didn't discard a nonland card this way loses (\d+) life$/, 'kroxa-discard $1');
     s = s.replace(/ and (it|~) can't be blocked this turn$/, '; $1 can\'t be blocked this turn');
     return s.split(new RegExp(`(?:,? then |; |(?<!gets? [+-][\\dx]+/[+-][\\dx]+),? and (?=${VERB})|,? and (?=(?:put )?the rest\\b)|,? and (?=they (?:gain|get) [^.]* until end of turn$)|,? and (?=(?:you|that player|each opponent|each player|its controller) (?:may )?(?:gain|lose|draw|create|untap|mill|discard|return|search|sacrifice|exile|put|scry|surveil)s? ))`)).map(x => x.trim().replace(/^then /, '').replace(/^you (create|investigate|proliferate|surveil|scry|untap) /, '$1 ').replace(/^they (lose|gain(?! (?:[a-z ,]+ )?until end of turn$)|draw|discard|mill|sacrifice|create)\b/, (q, v) => 'that player ' + v + 's').replace(/^you (investigate|proliferate)$/, '$1')).filter(Boolean);
   }
@@ -982,6 +992,15 @@
     const sents = sentences(text);
     if (/^you may draw two additional cards\. if you do, choose two cards in your hand drawn this turn\. for each of those cards, pay 4 life or put the card on top of your library$/.test(String(text || '').trim().replace(/\.$/, ''))) sents.splice(0, sents.length, 'sylvan library');
     const whole = String(text || '').trim().replace(/\.$/, '');
+    // Cling to Dust: the exiled card's type picks the second half
+    {
+      const cd = /^target player exiles target card from their graveyard\. if a (creature|land|artifact|instant|sorcery) card was exiled this way, you gain (\d+) life\. otherwise, you draw a card$/.exec(whole);
+      if (cd) {
+        eff.targets.push({ kinds: ['card'], ctrl: null, adj: [], zone: 'graveyard' });
+        eff.ops.push({ op: 'exile', to: { t: 0 } }, { op: 'ifType', to: { t: 0 }, type: cd[1], then: [{ op: 'gainLife', who: { you: true }, amt: { n: +cd[2] } }], otherwise: [{ op: 'draw', who: { you: true }, amt: { n: 1 } }] });
+        eff.status = 'auto'; return eff;
+      }
+    }
     // Fable of the Mirror-Breaker chapter II: discard up to N, then draw that many (one act: the draw counts the discard)
     {
       const rm = /^(?:you may )?discard (up to (one|two|three|four)|any number of) cards?(?:, then|\. if you do,) draw that many cards$/.exec(whole);
@@ -1447,6 +1466,9 @@
     return ov;
   }
   function parseStatic(line) {
+    // Hexing Squelcher: 'other creatures you control have "ward—pay 2 life."' grants a plain keyword
+    const qk = / ha(?:ve|s) "([^"]+?)\.?"$/.exec(line);
+    if (qk && keywordOf(qk[1])) line = line.slice(0, qk.index) + (/ has "/.test(qk[0]) ? ' has ' : ' have ') + qk[1];
     // "as long as X, Y", "Y as long as X", "during your turn, Y" (CR 611.3a): Y applies only while X is true
     let cm = /^as long as (.+?), (.+)$/.exec(line) || /^during your turn, (.+)$/.exec(line) || /^(.+) as long as (.+)$/.exec(line);
     if (cm && !/^(?:as long as|during your turn)/.test(cm[2] || '')) {
@@ -1495,6 +1517,8 @@
     if (/^if an? (artifact or creature|permanent) entering(?: the battlefield)? causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, repl: { etbDouble: /permanent entering/.test(line) ? 'permanent' : 'artifact or creature' }, status: 'auto' };
     if (/^if you would create a clue, food, or treasure token, instead create one of each$/.test(line)) return { kind: 'static', text: line, repl: { manufactor: true }, status: 'auto' };
     if (/^untap all permanents you control during each other player's untap step$/.test(line)) return { kind: 'static', text: line, seedborn: true, status: 'auto' };
+    // Unwinding Clock, Quest for Renewal-style: only one kind untaps
+    if ((m = /^untap all (artifacts|creatures|lands) you control during each other player's untap step$/.exec(line))) return { kind: 'static', text: line, seedborn: m[1].replace(/s$/, ''), status: 'auto' };
     // Heraldic Banner, Caged Sun: "creatures you control of the chosen color get +1/+0"
     if ((m = /^(other )?creatures you control of the chosen color get \+(\d+)\/\+(\d+)(?: and have (.+))?$/.exec(line))) { const kws = m[4] ? kwSplit(m[4]) : []; if (!m[4] || kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], color: '@chosen', p: +m[2], t: +m[3], kws }, status: 'auto' }; }
     if ((m = /^(other )?creatures you control of the chosen type get \+(\d+)\/\+(\d+)(?: and have (.+))?$/.exec(line))) { const kws = m[4] ? kwSplit(m[4]) : []; return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], subtype: '@chosen', p: +m[2], t: +m[3], kws }, status: m[4] && !kws.length ? 'assist' : 'auto' }; }
@@ -1567,6 +1591,9 @@
     // Laboratory Maniac, Jace, Wielder of Mysteries (CR 614.1a)
     if (/^if you would draw a card while your library has no cards in it, you win the game instead$/.test(line)) return { kind: 'static', text: line, labMan: true, status: 'auto' };
     // Crucible of Worlds, Ramunap Excavator
+    // escape (CR 702.138): "escapes with N +1/+1 counters on it" (CR 614.1c), Underworld Breach
+    if ((m = /^~ escapes with (a|an|one|two|three|four|five|\d+) \+1\/\+1 counters? on it$/.exec(line)) && num(m[1] === 'an' ? 'a' : m[1]) != null) return { kind: 'static', text: line, escapeCounters: num(m[1] === 'an' ? 'a' : m[1]), status: 'auto' };
+    if ((m = /^each nonland card in your graveyard has escape\. the escape cost is equal to the card's mana cost plus exile (\w+) other cards from your graveyard$/.exec(line)) && num(m[1]) != null) return { kind: 'static', text: line, breachEscape: num(m[1]), status: 'auto' };
     if (/^you may play lands from your graveyard$/.test(line)) return { kind: 'static', text: line, playLandsGy: true, status: 'auto' };
     // Intangible Virtue, Caretaker's Talent
     if ((m = /^creature tokens you control get ([+-]\d+)\/([+-]\d+)(?: and have (.+))?$/.exec(line))) { const kws = m[3] ? kwSplit(m[3]) : []; return { kind: 'static', text: line, buff: { who: 'mine', token: true, p: +m[1], t: +m[2], kws }, status: m[3] && !kws.length ? 'assist' : 'auto' }; }
