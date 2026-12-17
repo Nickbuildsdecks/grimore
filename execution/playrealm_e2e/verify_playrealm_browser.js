@@ -1318,6 +1318,43 @@ async function suiteRules(browser, base, r) {
     assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
   });
+  await r.step(page, 'Round 52: Moraug counts each attack, its landfall adds a combat that untaps, Mechanized Production copies its artifact without a false win', async () => {
+    await toMain();
+    const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const pickMany = async (uids) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; for (const u of uids) { await page.locator(`#fx-picker.open .fx-pick[data-uid="${u}"]`).click(); await wait(page, 120); } await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const mk = (zone, seat, name, tl, oracle, extra) => page.evaluate(([z, st, n, t, o, x]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r52' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 0; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil']) delete c[k]; Object.assign(c, x || {}); if (z === 'libtop') s.players[st].zones.library.unshift(c); else s.players[st].zones[z].push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [zone, seat, name, tl, oracle, extra]);
+    const perm = (seat, name, tl, oracle, extra) => mk('battlefield', seat, name, tl, oracle, extra);
+    const tidy = (uids) => page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, uids);
+    const cast = async (name, tl, oracle) => { const u = await inject(name, tl, oracle); await wait(page, 300); await handCard(u).click(); await wait(page, 500); return u; };
+    // Moraug: each creature you control gets +1/+0 for each time it attacked this turn
+    const moraug = await perm('me', 'Moraug, Fury of Akoum', 'Legendary Creature — Minotaur Warrior', "Each creature you control gets +1/+0 for each time it has attacked this turn.\nLandfall — Whenever a land you control enters, if it's your main phase, there's an additional combat phase after this phase. At the beginning of that combat, untap all creatures you control.", { power: '6', toughness: '6' });
+    const vet = await perm('me', 'Test Veteran', 'Creature — Soldier', '', { power: '2', toughness: '2' });
+    const p0 = await page.evaluate(u => Arena._types(u).pt.power, vet);
+    assert(p0 === 2, `before attacking the creature should have 2 power, it has ${p0}`);
+    await page.evaluate(u => { const s = Arena._state(); const c = s.players.me.zones.battlefield.find(x => x.uid === u); c._attackN = { turn: s.turn, n: 2 }; Arena.openTool('dice'); Arena.closeTool(); }, vet);
+    const p2 = await page.evaluate(u => Arena._types(u).pt.power, vet);
+    assert(p2 === 4, `after attacking twice this turn the creature should have 4 power, it has ${p2}`);
+    // Moraug landfall in your main phase sets up one more combat that untaps your creatures
+    await page.evaluate(() => { Arena._state().extraCombat = null; });
+    const land = await inject('Test Plains', 'Basic Land — Plains', '({T}: Add {W}.)'); await wait(page, 300);
+    await handCard(land).click(); await wait(page, 600); await drain();
+    const ec = await page.evaluate(() => { const e = Arena._state().extraCombat; return e ? { n: e.n, untap: e.untap || [] } : null; });
+    assert(ec && ec.n === 1 && ec.untap.includes('me'), 'a land entering in your main phase should add one combat that untaps your creatures: ' + JSON.stringify(ec));
+    await page.evaluate(() => { Arena._state().extraCombat = null; });
+    await tidy([moraug, vet, land]);
+    // Mechanized Production: at your upkeep it copies the enchanted artifact; seven of a name is not a win
+    const gizmos = [];
+    for (let i = 0; i < 6; i++) gizmos.push(await perm('me', 'Test Gizmo', 'Artifact', ''));
+    const mp = await perm('me', 'Mechanized Production', 'Enchantment — Aura', "Enchant artifact you control\nAt the beginning of your upkeep, create a token that's a copy of enchanted artifact. Then if you control eight or more artifacts with the same name as one another, you win the game.", { attachedTo: gizmos[0] });
+    await page.evaluate(() => Arena._phase('upkeep', 'me')); await wait(page, 400); await drain();
+    const gz = await page.evaluate(() => Arena._state().players.me.zones.battlefield.filter(c => c.name === 'Test Gizmo').length);
+    assert(gz === 7, `Mechanized Production should add one copy of the Gizmo: 6 -> ${gz}`);
+    const over = await page.evaluate(() => !!Arena._state().gameOver);
+    assert(!over, 'seven Gizmos must not win the game');
+    await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Gizmo') bf.splice(i, 1); });
+    await tidy(gizmos.concat([mp]));
+  });
   await r.step(page, 'Round 51: Expressive Iteration splits three cards, Essence Flux counters a Spirit, Mines of Moria exiles three graveyard cards, Herd Heirloom grants a card draw', async () => {
     await toMain();
     const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };

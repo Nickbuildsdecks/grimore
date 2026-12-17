@@ -3157,7 +3157,7 @@ const Arena = (() => {
     if (ph === 'declareAttackers' || ph === 'declareBlockers' || ph === 'combat') { resolveMyCombat(); return; }
     if (ph === 'endCombat') { setPhase('main2'); mpSendPhase(); return; }
     // an additional combat phase followed by an additional main phase (CR 500.8)
-    if (ph === 'main2' && state.extraCombat && state.extraCombat.turn === state.turn && state.extraCombat.n > 0) { state.extraCombat.n--; state.attackers.clear(); state.blocks.clear(); setPhase('beginCombat', { silent: true }); setPhase('declareAttackers'); log('Additional combat — declare attackers.'); mpSendPhase(); return; }
+    if (ph === 'main2' && state.extraCombat && state.extraCombat.turn === state.turn && state.extraCombat.n > 0) { state.extraCombat.n--; state.extraCombat.done = (state.extraCombat.done || 0) + 1; if (state.extraCombat.untap && state.extraCombat.untap.length) { const us = state.extraCombat.untap.shift(); if (isLocalSeat(us)) { P(us).zones.battlefield.forEach(x => { if (x.tapped && typesOf(x).isCreature) setTapped(x, false); }); log(`${pname(us)} untapped all creatures they control for the additional combat.`); } } state.attackers.clear(); state.blocks.clear(); setPhase('beginCombat', { silent: true }); setPhase('declareAttackers'); log('Additional combat — declare attackers.'); mpSendPhase(); return; }
     if (ph === 'main2' || ph === 'end' || ph === 'cleanup') { endTurn(); return; }
     const ni = state.phaseIdx + 1;
     setPhase(PHASE_ORDER[ni] || 'main1');
@@ -4526,6 +4526,7 @@ const Arena = (() => {
             // Banner of Kinship: +1/+1 for each fellowship counter on the source
             // Coat of Arms: +1/+1 for each other creature on the battlefield sharing a creature type with it
             if (b.sharedTypes) { const k = all.filter(o => o.c.uid !== c.uid && isCreature(o.c) && !o.c.faceDown && fxSharesCreatureType(c, o.c)).length; if (!k) return; addBuff(get(c.uid), Object.assign({}, b, { p: b.p * k, t: b.t * k })); return; }
+            if (b.perAttack) { const k = c._attackN && c._attackN.turn === state.turn ? c._attackN.n : 0; if (!k) return; addBuff(get(c.uid), Object.assign({}, b, { p: b.p * k, t: b.t * k })); return; }
             if (b.perSrcCounter) { const k = (src.counters || {})[b.perSrcCounter] || 0; if (!k) return; addBuff(get(c.uid), Object.assign({}, b, { p: b.p * k, t: b.t * k })); return; }
             addBuff(get(c.uid), b);
             if (b.unblockable) get(c.uid).unblockable = true;
@@ -5131,6 +5132,10 @@ const Arena = (() => {
         fxDamage(b, pa, ctx, typesOf(ca)); fxDamage(a, pb, ctx, typesOf(cb));
         return;
       }
+      case 'extraCombatUntap':
+        if (!state.extraCombat || state.extraCombat.turn !== state.turn) state.extraCombat = { turn: state.turn, n: 0 };
+        state.extraCombat.untap = (state.extraCombat.untap || []).concat([ctx.controller]);
+        return;
       case 'extraCombat':
         if (!state.extraCombat || state.extraCombat.turn !== state.turn) state.extraCombat = { turn: state.turn, n: 0 };
         state.extraCombat.n++;
@@ -7020,6 +7025,9 @@ const Arena = (() => {
     if (cond.count) { const n = cond.count.reduce((s, g) => s + fxCardsOf(fxGroup(g, ctx)).length, 0); if (cond.min != null && n < cond.min) return false; if (cond.max != null && n > cond.max) return false; }
     if (cond.selfTapped != null) { const c = cardByUid(ctx.srcUid); if (!c || !!c.tapped !== cond.selfTapped) return false; }
     if (cond.evWasCreature && !ctx.evWasCreature) return false;
+    if (cond.sameNameArtMin) { const n = {}; (p ? p.zones.battlefield : []).forEach(x => { if (typesOf(x).isArtifact) n[x.name] = (n[x.name] || 0) + 1; }); if (!Object.values(n).some(v => v >= cond.sameNameArtMin)) return false; }
+    if (cond.yourMain && !(/main/.test(state.phase) && state.activeSeat === ctx.controller)) return false;
+    if (cond.firstCombat && state.extraCombat && state.extraCombat.turn === state.turn && state.extraCombat.done) return false;
     if (cond.refSub) { const cs = fxCardsOf(fxRef(cond.refSub.ref, ctx)).map(o => cardByUid(o.uid)).filter(Boolean); const w = cond.refSub.sub; if (!cs.length || !cs.every(x => new RegExp('\\b' + w + 's?\\b', 'i').test(String(x.typeLine || '')))) return false; }
     if (cond.castMain && !(/main/.test(state.phase) && state.activeSeat === ctx.controller)) return false;
     if (cond.ctrlCommander && !(p && p.zones.battlefield.some(c => c.isCommander))) return false;
@@ -8765,7 +8773,7 @@ const Arena = (() => {
     fxEvent('youAttack', { seat: attSeat, alone: uids.length === 1 ? uids[0] : null, atSeat });
     const pa = state.fxAttacked;
     state.fxAttacked = { turn: state.turn, seat: attSeat, n: (pa && pa.turn === state.turn && pa.seat === attSeat ? pa.n : 0) + uids.length };
-    uids.forEach(u => { const c = cardByUid(u); if (c) c._attackedTurn = state.turn; });   // boast (CR 702.142a)
+    uids.forEach(u => { const c = cardByUid(u); if (c) { c._attackedTurn = state.turn; c._attackN = { turn: state.turn, n: (c._attackN && c._attackN.turn === state.turn ? c._attackN.n : 0) + 1 }; } });   // boast (CR 702.142a)
     uids.forEach(u => {
       // the defending player is the one attacked, or the controller of the planeswalker or battle attacked (CR 506.2)
       let dp = targets[u]; if (dp && !P(dp)) { const f = findCard(dp); dp = f ? f.seat : null; }

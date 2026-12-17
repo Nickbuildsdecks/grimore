@@ -338,7 +338,7 @@
       return null;
     }
     if (r === 'defending player' && ctx.defending) return { defending: true };
-    if (/^(enchanted|equipped) creature$/.test(r)) return { attached: true };
+    if (/^(enchanted|equipped) (creature|artifact|permanent|land)$/.test(r)) return { attached: true };
     if (/^(enchanted|equipped) creature's controller$/.test(r)) return { attachedController: true };
     const g = readGroup(r);
     if (g === 'you') return { you: true };
@@ -422,6 +422,10 @@
     t = String(t || '').trim();
     let m;
     if (/^it was a creature$/.test(t)) return { evWasCreature: true };
+    if (/^it's the first combat phase of the turn$/.test(t)) return { firstCombat: true };
+    if (/^it's your main phase$/.test(t)) return { yourMain: true };
+    // Mechanized Production
+    if ((m = new RegExp(`^you control ${NUM} or more artifacts with the same name as one another$`).exec(t))) return { sameNameArtMin: num(m[1]) };
     // Essence Flux: "if it's a spirit, ..." asks about the card the sentence before acted on
     if ((m = /^it's an? ([a-z]+)(?: card)?$/.exec(t)) && !/^(?:land|permanent|nonland|token)$/.test(m[1])) return { itSub: m[1] };
     // Morbid (Tragic Slip): any creature, on any side, died this turn
@@ -563,6 +567,9 @@
   const PATTERNS = [
     // Aggravated Assault, Relentless Assault: one more combat this turn (CR 500.8)
     [/^after (?:this|the) (?:main )?phase, there is an additional combat phase(?: followed by an additional main phase)?$/, () => [{ op: 'extraCombat' }]],
+    [/^there(?:'s| is) an additional combat phase after this phase$/, () => [{ op: 'extraCombat' }]],
+    // Moraug: "at the beginning of that combat, untap all creatures you control"
+    [/^at the beginning of that combat, untap all creatures you control$/, () => [{ op: 'extraCombatUntap' }]],
     // planeswalker ultimates: "you get an emblem with \"creatures you control get +2/+2 and have flying.\"" (CR 114)
     [/^you get an emblem with "(.+?)\.?"$/, (m) => { const st = parseStatic(m[1]); return st && st.status === 'auto' && st.kind === 'static' ? [{ op: 'emblem', text: m[1] }] : null; }],
     // damage
@@ -888,7 +895,7 @@
     // Kiki-Jiki, Spark Double style token copies (CR 707.2)
     // Second Harvest: "for each token you control, create a token that's a copy of that permanent"
     [/^for each (?:token|creature token|artifact token) you control, create a token that's a copy of that (?:permanent|token|creature)$/, (m, ctx) => { const adj = ['token']; const each = /creature token/.test(m[0]) ? 'creature' : /artifact token/.test(m[0]) ? 'artifact' : 'permanent'; ctx.last = 'created'; return [{ op: 'copyToken', to: { group: { each, adj, ctrl: 'you' } }, amt: { n: 1 } }]; }],
-    [new RegExp(`^create (?:${NUM}) tokens? that(?:'s| are) (?:a )?cop(?:y|ies) of (@t\\d+|~|it|that creature|equipped creature|enchanted creature)(?:, except (?:it has|they have) haste|, except it isn't legendary(?: and has haste)?| that's tapped and attacking)?$`), (m, ctx) => { const to = readRef(m[2], ctx); if (!to) return null; const op = { op: 'copyToken', to, amt: amount(m[1], ctx) }; if (/haste/.test(m[0])) op.haste = true; if (/isn't legendary/.test(m[0])) op.notLegendary = true; ctx.last = 'created'; return [op]; }],
+    [new RegExp(`^create (?:${NUM}) tokens? that(?:'s| are) (?:a )?cop(?:y|ies) of (@t\\d+|~|it|that creature|equipped creature|enchanted creature|enchanted artifact|enchanted permanent)(?:, except (?:it has|they have) haste|, except it isn't legendary(?: and has haste)?| that's tapped and attacking)?$`), (m, ctx) => { const to = readRef(m[2], ctx); if (!to) return null; const op = { op: 'copyToken', to, amt: amount(m[1], ctx) }; if (/haste/.test(m[0])) op.haste = true; if (/isn't legendary/.test(m[0])) op.notLegendary = true; ctx.last = 'created'; return [op]; }],
     [/^sacrifice (it|them|that token|those tokens|the token|the tokens)$/, (m, ctx) => { const r = readRef(m[1], ctx); if (!r) return null; return r.self ? [{ op: 'sacSelf' }] : [{ op: 'sacRef', to: r }]; }],
     // Ephemerate, Cloudshift, Restoration Angel: blink (exile, then back right away)
     [/^flicker (@t\d+|~)(?: and (@t\d+))? under (your|owner)( tapped)?$/, (m, ctx) => { const ops = [m[1], m[2]].filter(Boolean).map(r => readRef(r, ctx)); if (ops.some(x => !x)) return null; return ops.map(to => ({ op: 'flicker', to, tapped: !!m[4], yours: m[3] === 'your' })); }],
@@ -1493,7 +1500,7 @@
     const doOnce = /\.\s*do this only once each turn$/.test(body);
     if (doOnce) body = body.replace(/\.\s*do this only once each turn$/, '');
     // "it" and "that creature" in "whenever a creature you control enters/dies/attacks" mean the one that did
-    const evHint = !/^~ /.test(cond) && !trig.attached && trig.event.some(e => e === 'etbOther' || e === 'diesOther' || e === 'attackOther' || e === 'discard') && !trig.batch ? { last: 'ev' } : null;
+    const evHint = (!/^~ /.test(cond) && !trig.attached && trig.event.some(e => e === 'etbOther' || e === 'diesOther' || e === 'attackOther' || e === 'discard') && !trig.batch) || (trig.attached && trig.event.includes('attack')) ? { last: 'ev' } : null;   // Genji Glove: "untap it" is the equipped creature that attacked
     let effHint = /^~ /.test(cond) ? Object.assign({ last: 'self' }, hint || {}) : evHint ? Object.assign(evHint, hint || {}) : hint;
     if (trig.event.includes('attachedDies')) effHint = Object.assign({}, effHint || {}, { attachedEv: true });
     const eff = parseEffect(body, null, effHint);
@@ -1785,6 +1792,8 @@
     // Thriving lands: "~ enters tapped. as it enters, choose a color other than blue"
     if ((m = /^~ enters(?: the battlefield)? tapped\. as it enters(?: the battlefield)?, choose a color other than (white|blue|black|red|green)$/.exec(line))) return { kind: 'static', text: line, entersTapped: true, chooseOnEnter: 'color', chooseNot: m[1], status: 'auto' };
     if ((m = /^as ~ enters(?: the battlefield)?, choose a creature type\. ~ enters(?: the battlefield)? with an? (\w+) counter on it for each creature you control of the chosen type$/.exec(line))) return { kind: 'static', text: line, chooseOnEnter: 'creature type', countersChosen: m[1], status: 'auto' };
+    // Moraug, Fury of Akoum
+    if ((m = /^each creature you control gets \+(\d+)\/\+(\d+) for each time it has attacked this turn$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'mine', other: false, p: +m[1], t: +m[2], kws: [], perAttack: true }, status: 'auto' };
     if ((m = /^each creature gets \+(\d+)\/\+(\d+) for each other creature on the battlefield that shares at least one creature type with it$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'all', other: false, p: +m[1], t: +m[2], kws: [], sharedTypes: true }, status: 'auto' };
     if ((m = /^creatures you control of the chosen type get \+(\d+)\/\+(\d+) for each (\w+) counter on ~$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'mine', other: false, subtype: '@chosen', p: +m[1], t: +m[2], kws: [], perSrcCounter: m[3] }, status: 'auto' };
     if ((m = /^as ~ enters(?: the battlefield)?, choose a (creature type|color|basic land type|card type|opponent|player)$/.exec(line))) return { kind: 'static', text: line, chooseOnEnter: m[1], status: 'auto' };
