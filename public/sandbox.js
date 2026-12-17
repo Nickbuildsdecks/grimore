@@ -6518,7 +6518,7 @@ const Arena = (() => {
           const zn = op.zone || 'graveyard';
           if (!c || !f || f.zone !== zn) continue;
           const how = op.free ? ' without paying its mana cost' : '';
-          const after = op.exileAfter ? ' It goes to exile instead of your graveyard afterwards.' : '';
+          const after = op.copy ? ' The card itself stays in exile.' : op.exileAfter ? ' It goes to exile instead of your graveyard afterwards.' : '';
           const go = !fxHuman(seat) ? fxCanCast(c, seat) : await confirmDialog(`${escapeHtml(ctx.srcName)}: cast ${escapeHtml(c.name)}`, `Cast ${escapeHtml(c.name)} from ${zn === 'exile' ? 'exile' : 'your graveyard'}${how}?${after}`, op.free ? 'Cast it free' : 'Cast it');
           if (!go) { log(`${pname(seat)} chose not to cast ${nm(c)}.`); continue; }
           if (await fxCast(c, seat, { fromZone: zn, free: !!op.free, flashback: !!op.exileAfter })) log(`${pname(seat)} cast ${nm(c)} from ${zn === 'exile' ? 'exile' : 'the graveyard'} with ${escapeHtml(ctx.srcName)}.`);
