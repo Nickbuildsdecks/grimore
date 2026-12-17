@@ -1176,5 +1176,8 @@ card('Then You Return Test', 'Sorcery', 'Target player mills three cards. Then y
 card('Heartless Test', 'Instant', 'Choose one —\n• Destroy target creature with no counters on it.\n• Remove up to three counters from target creature.', a => { assert.equal(a.coverage, 'full'); const md = a.spell.modal || a.nodes.find(n => n.kind === 'modal'); assert.equal(md.effects[0].targets[0].noCounters, true); assert.deepEqual(md.effects[1].ops[0].op, 'removeCounters'); assert.equal(md.effects[1].ops[0].upTo, true); });
 card('Untapped Forest Unless Test', 'Creature — Horror', "When this creature enters, sacrifice it unless you return an untapped Forest you control to its owner's hand.", a => { assert.equal(a.coverage, 'full'); });
 card('Tap Island Unless Test', 'Creature — Horror', 'At the beginning of your upkeep, sacrifice this creature unless you tap an untapped Island you control.', a => { assert.equal(a.coverage, 'full'); });
+card('Target Player Group Test', 'Instant', 'Tap all creatures target player controls.', a => { assert.equal(a.coverage, 'full'); assert.equal(a.spell.ops[0].to.group.ofT, 0); });
+card('Lose Toughness Test', 'Instant', 'Destroy target creature and you lose life equal to its toughness.', a => { assert.equal(a.coverage, 'full'); assert.deepEqual(a.spell.ops.map(o => o.op), ['destroy', 'loseLife']); assert.deepEqual(a.spell.ops[1].amt, { toughnessOf: { t: 0 } }); });
+card('Top Or Bottom Test', 'Instant', "Put target creature on top or bottom of its owner's library.", a => { assert.equal(a.coverage, 'full'); assert.equal(a.spell.ops[0].choose, true); });
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);

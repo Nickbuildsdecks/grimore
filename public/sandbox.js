@@ -5039,7 +5039,7 @@ const Arena = (() => {
   function fxHarmful(eff, i) {
     return (eff.ops || []).some(op => {
       const refs = [op.to, op.who, op.a, op.b].filter(Boolean);
-      const hits = refs.some(r => r.t === i || r.controllerOf === i);
+      const hits = refs.some(r => r.t === i || r.controllerOf === i || (r.group && r.group.ofT === i));
       if (!hits) return false;
       if (op.op === 'pump') return (op.p || 0) < 0 || (op.t || 0) < 0;
       if (op.op === 'counters') return /^-/.test(op.kind);
@@ -5231,6 +5231,8 @@ const Arena = (() => {
     const out = [];
     let seats = state.seats.filter(s => P(s) && !P(s).eliminated);
     if (g.ofPlayer) { const who = ctx[g.ofPlayer]; seats = seats.filter(s => s === who); }
+    // "all creatures target player controls" (Naya Charm): only the chosen player's permanents
+    if (g.ofT != null) { const ps = ((ctx.targets || [])[g.ofT] || []).filter(o => o.kind === 'player').map(o => o.seat); seats = seats.filter(s => ps.includes(s)); }
     if (g.each === 'opponent') return fxOppsOf(ctx.controller).map(seat => ({ kind: 'player', seat }));
     if (g.each === 'player') return seats.map(seat => ({ kind: 'player', seat }));
     const chosenT = String(ctx.chosenType || '').toLowerCase().replace(/[^a-z]/g, '').replace(/ves$/, 'f').replace(/(?<!s)s$/, '');
@@ -5517,7 +5519,18 @@ const Arena = (() => {
         fxDirty();
         return;
       }
-      case 'tuck': fxCardsOf(fxRef(op.to, ctx)).forEach(o => fxMoveTo(o, 'library', { bottom: !!op.bottom })); return;
+      case 'tuck': {
+        for (const o of fxCardsOf(fxRef(op.to, ctx))) {
+          let bottom = !!op.bottom;
+          if (op.choose) {
+            const f = findCard(o.uid); if (!f) continue;
+            if (fxHuman(ctx.controller)) { const v = await ask({ title: `${ctx.srcName}: put ${nm(f.card)} where?`, ok: 'Put it there', fields: [{ key: 'w', type: 'select', label: 'Library', options: [{ label: 'On top', value: 'top' }, { label: 'On the bottom', value: 'bottom' }] }] }); bottom = !v || v.w !== 'top'; }
+            else bottom = f.seat !== ctx.controller;
+          }
+          fxMoveTo(o, 'library', { bottom });
+        }
+        return;
+      }
       case 'reanimate':
         fxCardsOf(fxRef(op.to, ctx)).forEach(o => {
           const f = findCard(o.uid); if (!f) return;

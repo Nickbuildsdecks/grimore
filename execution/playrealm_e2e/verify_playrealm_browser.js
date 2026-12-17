@@ -1617,6 +1617,27 @@ async function suiteRules(browser, base, r) {
     assert(st.opCreatures === 1 && st.opVow === 1 && st.opNoAtk === 'me', "the opponent keeps one creature with a vow counter that can't attack me: " + JSON.stringify(st));
     await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, [af, s1, s2, keepMe, loseMe, opA, opB, pl]);
   });
+  await r.step(page, 'Round 108: "destroy target creature and you lose life equal to its toughness"; "on top or bottom of its owner\'s library" asks which', async () => {
+    await toMain();
+    const opp = await page.evaluate(() => Arena._state().seats.find(s => s !== 'me'));
+    const mk = (seat, name, tl, o, extra) => page.evaluate(([seat, name, tl, o, extra]) => { const s = Arena._state(); const c = JSON.parse(JSON.stringify(s.players.me.zones.library[0])); c.uid = 'r108' + Math.floor(Math.random() * 1e7); c.name = name; c.typeLine = tl; c.oracle = c.oracleText = c.oracle_text = o; c.faces = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = seat; c.row = /Creature/.test(tl) ? 'front' : 'back'; delete c.keywords; Object.assign(c, extra); s.players[seat].zones.battlefield.push(c); return c.uid; }, [seat, name, tl, o, extra]);
+    const big = await mk(opp, 'Test Tall Bear', 'Creature — Bear', '', { power: '3', toughness: '4' });
+    const small = await mk(opp, 'Test Small Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+    const kill = await mk('me', 'Test Grim Rod', 'Artifact', '{T}: Destroy target creature and you lose life equal to its toughness.', {});
+    const tuck = await mk('me', 'Test Tuck Rod', 'Artifact', "{T}: Put target creature on top or bottom of its owner's library.", {});
+    await page.evaluate(() => { Arena.openTool('dice'); Arena.closeTool(); }); await wait(page, 400);
+    const menu = async (u, label) => { await page.locator(`.card[data-uid="${u}"]`).first().click({ button: 'right' }); await wait(page, 300); await page.locator('#card-ctx-menu .ctx-item', { hasText: label }).first().click(); await wait(page, 500); };
+    let asked = null;
+    const resolveAll = async () => { for (let i = 0; i < 20; i++) { const sel = page.locator('#dialog-modal.open select'); if (await sel.count()) { asked = await sel.locator('option').allTextContents(); await sel.selectOption('top'); } const d = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await d.count()) { await d.click(); await wait(page, 300); continue; } const dn = page.locator('button', { hasText: /^Done$/ }); if (await page.evaluate(() => !!(Arena._state().mode2 && Arena._state().mode2.kind === 'fx')) && await dn.count()) { await dn.first().click(); await wait(page, 300); continue; } if (await page.evaluate(() => Arena._state().stack.length)) { await page.evaluate(() => Arena.nextPhase()); await wait(page, 400); continue; } break; } };
+    const l0 = await page.evaluate(() => Arena._state().players.me.life);
+    await menu(kill, '{T}'); await page.locator(`.card[data-uid="${big}"]`).first().click(); await wait(page, 300); await resolveAll();
+    const l1 = await page.evaluate(() => Arena._state().players.me.life);
+    assert((await where(big)) === opp + ':graveyard' && l0 - l1 === 4, 'the 3/4 is destroyed and you lose 4 life, got ' + (await where(big)) + ' and ' + (l0 - l1));
+    await menu(tuck, '{T}'); await page.locator(`.card[data-uid="${small}"]`).first().click(); await wait(page, 300); await resolveAll();
+    const top = await page.evaluate(([seat, u]) => (Arena._state().players[seat].zones.library[0] || {}).uid === u, [opp, small]);
+    assert(asked && asked.join(',') === 'On top,On the bottom' && top, 'you pick top or bottom and it goes on top, got ' + JSON.stringify(asked) + ' ' + top);
+    await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); }, [big, small, kill, tuck]);
+  });
   await r.step(page, 'Round 107: "target creature with no counters on it" skips a creature with counters; "remove up to three counters" takes them off', async () => {
     await toMain();
     const opp = await page.evaluate(() => Arena._state().seats.find(s => s !== 'me'));

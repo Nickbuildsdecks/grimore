@@ -346,7 +346,7 @@
     if (/^(each|all) players?$/.test(g)) return { each: 'player' };
     if (/^each other player$/.test(g)) return { each: 'opponent' };
     if (/^you$/.test(g)) return 'you';
-    const m = /^(?:(?:each|all) )?(other )?((?:non\w+ |tapped |untapped |attacking |blocking |white |blue |black |red |green |colorless |multicolored |legendary |token |artifact (?=creatures?\b)|enchantment (?=creatures?\b))*)(creatures?|planeswalkers?|permanents?|artifacts?|enchantments?|lands?|nonland permanents?|creatures? and planeswalkers?|creatures? and each player|creatures? and each planeswalker|other creatures?|permanents)(?: (you control|you don't control|your opponents control|an opponent controls|target player controls|target opponent controls|defending player controls|that player controls))?( with (?:power|toughness|mana value) \d+ or (?:less|greater)| with flying| without flying)?$/.exec(g);
+    const m = /^(?:(?:each|all) )?(other )?((?:non\w+ |tapped |untapped |attacking |blocking |white |blue |black |red |green |colorless |multicolored |legendary |token |artifact (?=creatures?\b)|enchantment (?=creatures?\b))*)(creatures?|planeswalkers?|permanents?|artifacts?|enchantments?|lands?|nonland permanents?|creatures? and planeswalkers?|creatures? and each player|creatures? and each planeswalker|other creatures?|permanents)(?: (you control|you don't control|your opponents control|an opponent controls|target player controls|target opponent controls|defending player controls|that player controls|@t\d+ controls))?( with (?:power|toughness|mana value) \d+ or (?:less|greater)| with flying| without flying)?$/.exec(g);
     if (!m) return null;
     const what = m[3];
     const grp = { each: /planeswalker/.test(what) && !/creature/.test(what) ? 'planeswalker' : /creature/.test(what) ? 'creature' : /artifact/.test(what) ? 'artifact' : /enchantment/.test(what) ? 'enchantment' : /^lands?$/.test(what) ? 'land' : 'permanent', adj: m[2].trim() ? m[2].trim().split(' ') : [] };
@@ -355,6 +355,7 @@
     if (/and each player/.test(what)) grp.andPlayers = true;
     if (/and (each )?planeswalker/.test(what)) grp.andWalkers = true;
     if (m[4] === 'that player controls') grp.ctrlThat = true;
+    else if (/^@t\d+ controls$/.test(m[4] || '')) grp.ofT = +/\d+/.exec(m[4])[0];
     else if (m[4]) grp.ctrl = /you control/.test(m[4]) && !/don't/.test(m[4]) ? 'you' : 'opp';
     if (m[5]) { const r = /(power|toughness|mana value) (\d+) or (less|greater)/.exec(m[5]); if (r) grp[{ power: 'pow', toughness: 'tou', 'mana value': 'mv' }[r[1]] + (r[3] === 'less' ? 'Max' : 'Min')] = +r[2]; if (/with flying/.test(m[5])) grp.withKw = 'flying'; if (/without flying/.test(m[5])) grp.withoutKw = 'flying'; }
     return grp;
@@ -694,6 +695,8 @@
     [/^extra land drop (\d)$/, (m) => [{ op: 'extraLand', n: +m[1] }]],
     [/^wheel (greatest|\d+)$/, (m) => [{ op: 'wheel', n: m[1] === 'greatest' ? 'greatest' : +m[1] }]],
     [/^attach (~|it|that equipment|that aura|@t\d+) to (@t\d+)$/, (m, ctx) => { const a = /^that /.test(m[1]) ? { ev: true } : m[1] === 'it' ? (ctx.last === 'ev' ? { ev: true } : { self: true }) : readRef(m[1], ctx); const b = readRef(m[2], ctx); return a && b ? [{ op: 'attach', src: a, to: b }] : null; }],
+    // Azorius Charm: "on top or bottom of its owner's library" (the caster picks)
+    [/^put (@t\d+) on (?:the )?top or (?:the )?bottom of (?:its|their) owner's library$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'tuck', to: r, choose: true }] : null; }],
     [/^put (@t\d+|~) on (top|the bottom) of (?:(?:its|their) owner's|your) library$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'tuck', to: r, bottom: m[2] !== 'top' }] : null; }],
     [/^(?:@t\d+'s owner|its owner) puts it on (?:the )?(top|bottom) of (?:their|its) library$/, (m, ctx) => ctx.last ? [{ op: 'tuck', to: { t: +ctx.last.slice(1) }, bottom: m[1] !== 'top' }] : null],
     [/^counter (@t\d+)(?: unless its controller pays \{(\d+|x)\})?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'counter', to: r, unless: m[2] ? (m[2] === 'x' ? 'X' : +m[2]) : null }] : null; }],
@@ -1322,6 +1325,7 @@
     if (/^search your library for an? ([a-z]+ or [a-z]+) card and reveal it\. put it onto the battlefield tapped if it's a land card\. otherwise, put it into your hand\. then shuffle$/.test(whole)) sents.splice(0, sents.length, `search your library for a ${/^search your library for an? ([a-z]+ or [a-z]+) card/.exec(whole)[1]} card landbf`);
     if (/^until your next turn, your life total can't change and you gain protection from everything\. all permanents you control phase out\b/.test(whole)) sents.splice(0, sents.length, 'teferi protection', ...sents.filter(x => /^exile ~$/.test(x.trim())));
     // "sacrifice ~ unless you sacrifice a land" (The Gitrog Monster): a choice to pay, then the sacrifice if you don't (CR 118.12)
+    for (let si = 0; si < sents.length; si++) { const am = /^((?:destroy|exile) target [a-z ]+?) and you (lose|gain) life equal to its (power|toughness)\.?$/.exec(String(sents[si]).trim()); if (am) sents.splice(si, 1, am[1], `you ${am[2]} life equal to its ${am[3]}`); }
     for (let si = 0; si < sents.length; si++) { const um = /^sacrifice (?:it|~) unless you (.+?)\.?$/.exec(String(sents[si]).trim()); if (um) sents.splice(si, 1, 'you may ' + um[1], "if you don't, sacrifice ~"); }
     // the sentences after "when you do, X" belong to that reflexive trigger
     { const wi = sents.findIndex(x => /^when you do, /.test(String(x).trim())); if (wi >= 0 && wi < sents.length - 1) sents.splice(wi, sents.length - wi, sents.slice(wi).map(x => String(x).trim().replace(/\.$/, '')).join('. ')); }
@@ -1499,6 +1503,8 @@
       }
       if ((m0 = /^if it's a land card, (?:that player|you|they) puts? it into (?:their|your) hand$/.exec(s)) && ctx._top) { ctx._top.ifLand = 'hand'; continue; }
       // Noxious Gearhulk: "if a creature is destroyed this way, you gain life equal to its toughness"
+      // Orzhov Charm, Dread Slaver-style: "you lose life equal to its toughness" after destroying or exiling the target
+      if ((m0 = /^you (lose|gain) life equal to (?:its|that creature's) (power|toughness)$/.exec(s))) { const lo = [...eff.ops].reverse().find(o => (o.op === 'destroy' || o.op === 'exile' || o.op === 'bounce') && o.to && o.to.t != null); if (lo) { eff.ops.push({ op: m0[1] === 'lose' ? 'loseLife' : 'gainLife', who: { you: true }, amt: { [m0[2] === 'power' ? 'powerOf' : 'toughnessOf']: { t: lo.to.t } } }); continue; } }
       if ((m0 = /^if (?:a creature|that creature|it) (?:is|was) destroyed this way, you gain life equal to its toughness$/.exec(s)) && eff.ops.some(o => o.op === 'destroy')) { eff.ops.push({ op: 'if', cond: { destroyedMin: 1 }, ops: [{ op: 'gainLife', who: { you: true }, amt: { destroyedTough: true } }] }); continue; }
       // Entish Restoration: "if you control a creature with power 4 or greater, instead search your library for up to three ..."
       if ((m0 = /^if (.+?), instead (?:only )?(.+)$/.exec(s)) && eff.ops.length) {
