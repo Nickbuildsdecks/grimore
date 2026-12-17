@@ -76,7 +76,10 @@ function runner(suite, outDir) {
       const t = Date.now();
       try { await fn(); results.push({ ok: true, suite, label, ms: Date.now() - t }); }
       catch (e) {
-        results.push({ ok: false, suite, label, err: e.message.split('\n')[0] });
+        // keep Playwright's call log (what was waited for, what covered the element) and what the table showed
+        const why = String(e.message || '').split('\n').map(x => x.trim()).filter(Boolean).slice(0, 8).join(' | ').slice(0, 900);
+        const ui = await page.evaluate(() => { try { const s = window.Arena && Arena._state && Arena._state(); const banner = (document.querySelector('#mode-banner') || {}).textContent || ''; const dlg = document.querySelector('.modal.open, #dialog-modal.open'); return JSON.stringify({ phase: s && s.phase, active: s && s.activeSeat, stack: s && s.stack.length, mode2: s && s.mode2 && s.mode2.kind, banner: banner.trim().slice(0, 120), dialog: dlg ? (dlg.id || dlg.className) + ': ' + dlg.textContent.trim().slice(0, 160) : null }); } catch (x) { return 'ui?'; } }).catch(() => 'ui?');
+        results.push({ ok: false, suite, label, err: why + ' || ui ' + ui });
         if (outDir) await page.screenshot({ path: `${outDir}/FAIL-${suite}-${label.replace(/\W+/g, '_')}.png` }).catch(() => {});
         await page.keyboard.press('Escape').catch(() => {});
       }
