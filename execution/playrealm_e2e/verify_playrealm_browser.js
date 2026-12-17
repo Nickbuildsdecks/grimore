@@ -1302,6 +1302,32 @@ async function suiteRules(browser, base, r) {
     assert((await hand()) === h1 - 1, `a second small creature the same turn should not draw (hand ${h1} -> ${await hand()})`);
     await dropMine("Tocasia's Welcome"); await dropMine('Test Bird One'); await dropMine('Test Bird Two');
   });
+  await r.step(page, 'Round 33: Ragavan cast with dash has haste and returns at end step; Bitter Triumph lets you pay life', async () => {
+    await toMain();
+    const rg = await inject('Ragavan, Nimble Pilferer', 'Legendary Creature — Monkey Pirate', "Whenever Ragavan, Nimble Pilferer deals combat damage to a player, create a Treasure token and exile the top card of that player's library. Until end of turn, you may cast that card.\nDash {1}{R}"); await wait(page, 300);
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.hand.find(x => x.uid === u); c.power = '2'; c.toughness = '1'; }, rg);
+    await handCard(rg).click(); await wait(page, 400);
+    await dialogPick('1');
+    await settle(); await wait(page, 600);
+    assert((await where(rg)) === 'me:battlefield', `the dashed Ragavan is in ${await where(rg)}`);
+    const st = await page.evaluate(u => { const s = Arena._state(); const c = s.players.me.zones.battlefield.find(x => x.uid === u); return { dashed: !!c.dashed, haste: (c.eotKws || []).includes('haste'), back: (s.fxDelayed || []).some(d => d.srcUid === u && d.when === 'nextEnd') }; }, rg);
+    assert(st.dashed && st.haste && st.back, 'dash did not give haste and a return at end step: ' + JSON.stringify(st));
+    await page.evaluate(() => { const s = Arena._state(); s.fxDelayed = []; });
+    await dropMine('Ragavan, Nimble Pilferer');
+    // Bitter Triumph: discard a card or pay 3 life
+    const bear = await oppBear(); await wait(page, 300);
+    const bt = await inject('Bitter Triumph', 'Instant', 'As an additional cost to cast this spell, discard a card or pay 3 life.\nDestroy target creature or planeswalker.'); await wait(page, 300);
+    const life0 = await life('me'), h0 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    await handCard(bt).click(); await wait(page, 400);
+    await dialogPick('1');
+    for (let i = 0; i < 10 && !(await choosing()); i++) await wait(page, 200);
+    assert(await choosing(), 'no target prompt after paying the additional cost');
+    await page.locator(`.seat-opp .card[data-uid="${bear}"]`).click(); await wait(page, 300);
+    await settle(); await wait(page, 600);
+    assert((await life('me')) === life0 - 3, `paying life should cost 3 (life ${life0} -> ${await life('me')})`);
+    assert((await page.evaluate(() => Arena._state().players.me.zones.hand.length)) === h0 - 1, 'a card was discarded even though you paid life');
+    assert((await where(bear)) === 'p2:graveyard', `the bear is in ${await where(bear)}`);
+  });
   await r.step(page, 'Round 32: tapping Forbidden Orchard for mana gives the opponent a Spirit', async () => {
     await toMain();
     const fo = await myCreature('Forbidden Orchard', 'Land', '{T}: Add one mana of any color.\nWhenever you tap Forbidden Orchard for mana, target opponent creates a 1/1 colorless Spirit creature token.', null, null);

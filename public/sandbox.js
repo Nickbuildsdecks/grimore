@@ -773,7 +773,7 @@ const Arena = (() => {
   }
 
   function resetOnLeave(c) {
-    delete c.notCreature; delete c.exileOnLeave; delete c.evoked; c.kicked = 0;
+    delete c.notCreature; delete c.exileOnLeave; delete c.evoked; delete c.dashed; c.kicked = 0;
     c.tapped = false; c.counters = {}; c.ptMod = { p: 0, t: 0 }; c.damage = 0;
     c.attachedTo = null; c.sick = false; c.faceDown = false; c.flipped = false; c.row = null; c.doesntUntap = false;
   }
@@ -4486,7 +4486,7 @@ const Arena = (() => {
     });
     return map;
   }
-  function fxPerCount(per, seat) { const p = P(seat); return p ? p.zones.battlefield.filter(o => !o.faceDown && new RegExp(`\\b${per.kind}\\b`, 'i').test(faceOf(o).typeLine || o.typeLine || '')).length : 0; }
+  function fxPerCount(per, seat) { const p = P(seat); return p ? p.zones.battlefield.filter(o => !o.faceDown && new RegExp(`\\b(?:${per.kind})\\b`, 'i').test(faceOf(o).typeLine || o.typeLine || '')).length : 0; }
   function fxControlsLandType(seat, type) {
     const p = P(seat); if (!p) return false;
     const every = p.zones.battlefield.some(o => { const f = fxOf(o); return f && f.statics.some(st => st.allBasicTypes); });
@@ -6498,6 +6498,7 @@ const Arena = (() => {
     }
     if (cond.kicked) { const c = cardByUid(ctx.srcUid); if (!ctx.kicked && !(c && c.kicked)) return false; }
     if (cond.evoked) { const c = cardByUid(ctx.srcUid); if (!(c && c.evoked)) return false; }
+    if (cond.dashed) { const c = cardByUid(ctx.srcUid); const f = c && findCard(c.uid); if (!(c && c.dashed && f && f.zone === 'battlefield')) return false; }
     if (cond.castIt) { const c = cardByUid(ctx.srcUid); if (!c || !c._wasCast) return false; }
     if (cond.totalPowerMin != null) { const tp = p.zones.battlefield.filter(x => typesOf(x).isCreature).reduce((s, x) => s + Math.max(0, (effectivePT(x) || {}).power || 0), 0); if (tp < cond.totalPowerMin) return false; }
     if (cond.libMax != null && !state.seats.some(s => P(s) && !P(s).eliminated && (P(s).isRemote ? (P(s).libraryCount != null ? P(s).libraryCount : P(s).zones.library.length) : P(s).zones.library.length) <= cond.libMax)) return false;
@@ -6800,6 +6801,13 @@ const Arena = (() => {
       }
       c.evoked = evoke;
     }
+    // dash: cast it for its dash cost; it gains haste and goes back to your hand at the next end step (CR 702.109)
+    c.dashed = false;
+    if (fx && fx.dash && !isSpell && (fromZ || 'hand') === 'hand' && fxHuman(seat)) {
+      const v = await ask({ title: `${extra.srcName}: dash`, message: `Dash ${fx.dash.toUpperCase()}: pay this instead of its mana cost. It gains haste, and it returns to your hand at the beginning of the next end step.`, fields: [{ key: 'd', type: 'select', label: 'Cast', options: [{ label: 'Normally', value: '0' }, { label: `With dash (${fx.dash.toUpperCase()})`, value: '1' }], value: '0' }], ok: 'Cast' });
+      if (!v) return false;
+      c.dashed = v.d === '1';
+    }
     if (fx && fx.rebound && isSpell && (opts.fromZone || 'hand') === 'hand') extra.rebound = true;   // CR 702.88a
     // overload: pay the overload cost and "target" becomes "each" (CR 702.96)
     if (fx && isSpell && fx.overload) {
@@ -6866,7 +6874,23 @@ const Arena = (() => {
     // additional costs (CR 601.2h): sacrifice, discard, life
     const addl = fx && fx.statics.find(s => s.additionalCost && s.cost && s.status !== 'manual');
     if (addl) {
-      const cost = addl.cost;
+      let cost = addl.cost;
+      if (cost.or) {
+        // one of two additional costs (CR 601.2b): the caster picks which to pay
+        const can = (k) => k.life ? P(seat).life >= 1 : k.discard ? P(seat).zones.hand.filter(x => x.uid !== c.uid).length >= k.discard : k.sac ? P(seat).zones.battlefield.filter(x => x.uid !== c.uid && (k.sac.kind === 'permanent' || fxMatches(x, k.sac.kind))).length >= k.sac.n : true;
+        let pick;
+        if (!fxHuman(seat)) pick = cost.or.findIndex(k => (k.life ? P(seat).life > k.life + 5 : true) && can(k) && !k.mana); else {
+          const opts = cost.or.map((k, i) => ({ label: cost.labels[i].replace(/^./, ch => ch.toUpperCase()), value: String(i) })).filter((o, i) => can(cost.or[i]));
+          if (!opts.length) { toast(`You can't pay the additional cost to cast ${escapeHtml(c.name)}.`, 'warn', '601.2h'); return false; }
+          const v = await ask({ title: `${extra.srcName}: additional cost`, message: `As an additional cost to cast it, ${escapeHtml(addl.additionalCost)}.`, fields: [{ key: 'k', type: 'select', label: 'Pay', options: opts, value: opts[0].value }], ok: 'Pay' });
+          if (!v) return false;
+          pick = +v.k;
+        }
+        if (pick < 0) pick = cost.or.findIndex(can);
+        if (pick < 0) return false;
+        cost = cost.or[pick];
+        if (cost.mana) log(`${pname(seat)} paid ${escapeHtml(cost.mana.toUpperCase())} more to cast ${nm(c)}. Tap that much mana.`);
+      }
       if (cost.sac) {
         const pool = P(seat).zones.battlefield.filter(x => x.uid !== c.uid && (cost.sac.kind === 'permanent' || fxMatches(x, cost.sac.kind)));
         if (pool.length < cost.sac.n) { if (seat === 'me') toast(`You need to sacrifice ${cost.sac.n} ${escapeHtml(cost.sac.kind)} to cast ${escapeHtml(c.name)}.`, 'warn', '601.2h'); return false; }
@@ -7044,7 +7068,7 @@ const Arena = (() => {
         if (f.nth != null && (f.not === 'creature' ? ev.nNon : ev.nAll) !== f.nth) return false;
         return true;
       }
-      case 'attackOther': { if (ev.seat !== seat || (f.other && ev.uid === perm.uid)) return false; if (f.chosen) { const c = cardByUid(ev.uid); if (!c || !fxIsChosenType(faceOf(c).typeLine || c.typeLine, perm)) return false; } return true; }
+      case 'attackOther': { if (ev.seat !== seat || (f.other && ev.uid === perm.uid)) return false; if (f.kind) { const c = cardByUid(ev.uid); if (!c || !new RegExp(`\\b${f.kind}s?\\b`).test(String(faceOf(c).typeLine || c.typeLine || '').toLowerCase())) return false; } if (f.chosen) { const c = cardByUid(ev.uid); if (!c || !fxIsChosenType(faceOf(c).typeLine || c.typeLine, perm)) return false; } return true; }
       case 'targeted': return ev.uid === perm.uid && (f.ability || ev.spell) && (!f.opp || ev.seat !== seat);
       case 'youAttack': if (f.opp) return ev.seat !== seat && ((ev.atSeat || {})[seat] || 0) >= (f.atMin || 1); if (f.alone && !ev.alone) return false; return ev.seat === seat;
       case 'lifeGain': case 'draw': case 'discard': case 'cycle': return ev.seat === seat;
@@ -7425,6 +7449,10 @@ const Arena = (() => {
       const best = Object.entries(types).sort((a, b) => b[1] - a[1]).map(([t]) => t);
       if (fxHuman(seat)) { const r = await ask({ title: `${c.name}: choose a creature type`, fields: [{ key: 'v', type: 'text', label: 'Creature type', value: best[0] || 'Human' }] }); v = r && String(r.v || '').trim().slice(0, 30); }
       else v = best[0] || 'Human';
+    } else if (what === 'card type') {
+      const TYPES = ['Artifact', 'Creature', 'Enchantment', 'Instant', 'Sorcery'];
+      if (fxHuman(seat)) v = await ask({ title: `${c.name}: choose a card type`, fields: [{ key: 'v', type: 'select', label: 'Card type', options: TYPES, value: 'Creature' }] }).then(r => r && r.v);
+      else { const cnt = {}; P(seat).zones.library.concat(P(seat).zones.hand).forEach(x => TYPES.forEach(t => { if (new RegExp(t, 'i').test(faceOf(x).typeLine || x.typeLine || '')) cnt[t] = (cnt[t] || 0) + 1; })); v = Object.entries(cnt).sort((a, b) => b[1] - a[1]).map(e => e[0])[0] || 'Creature'; }
     } else if (fxHuman(seat)) { const r = await ask({ title: `${c.name}: choose a ${what}`, fields: [{ key: 'v', type: 'text', label: what, value: '' }] }); v = r && String(r.v || '').trim().slice(0, 30); }
     if (!v) return;
     const x = cardByUid(c.uid); if (!x) return;
@@ -7926,8 +7954,10 @@ const Arena = (() => {
     const pa = state.fxAttacked;
     state.fxAttacked = { turn: state.turn, seat: attSeat, n: (pa && pa.turn === state.turn && pa.seat === attSeat ? pa.n : 0) + uids.length };
     uids.forEach(u => {
-      fxEvent('attack', { uid: u, seat: attSeat, defending: targets[u] });
-      fxEvent('attackOther', { uid: u, seat: attSeat, defending: targets[u] });
+      // the defending player is the one attacked, or the controller of the planeswalker or battle attacked (CR 506.2)
+      let dp = targets[u]; if (dp && !P(dp)) { const f = findCard(dp); dp = f ? f.seat : null; }
+      fxEvent('attack', { uid: u, seat: attSeat, defending: dp });
+      fxEvent('attackOther', { uid: u, seat: attSeat, defending: dp });
     });
   }
 
@@ -7944,7 +7974,8 @@ const Arena = (() => {
     });
     attackerUids.forEach(u => {
       const f = findCard(u);
-      fxEvent(blocked.has(u) ? 'blocked' : 'unblocked', { uid: u, seat: f ? f.seat : null });
+      let dp = null; blocks.forEach((att, blk) => { if (att === u && !dp) { const fb = findCard(blk); dp = fb ? fb.seat : null; } });
+      fxEvent(blocked.has(u) ? 'blocked' : 'unblocked', { uid: u, seat: f ? f.seat : null, defending: dp });
     });
   }
 

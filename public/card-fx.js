@@ -54,6 +54,7 @@
     plainswalk: 'auto', 'nonbasic landwalk': 'auto', landwalk: 'assist', daybound: 'manual', nightbound: 'manual', ravenous: 'manual',
     compleated: 'none', 'read ahead': 'manual', enlist: 'manual', specialize: 'manual', discover: 'manual',
     gift: 'manual', impending: 'manual', 'job select': 'manual', freerunning: 'manual', ascend: 'manual',
+    mobilize: 'manual',
   };
   const KW_NAMES = Object.keys(KEYWORDS).sort((a, b) => b.length - a.length);
   function keywordOf(part) {
@@ -629,7 +630,7 @@
     [new RegExp(`^scry ${NUM}$`), (m, ctx) => [{ op: 'scry', amt: amount(m[1], ctx) }]],
     [new RegExp(`^surveil ${NUM}$`), (m, ctx) => [{ op: 'surveil', amt: amount(m[1], ctx) }]],
     // life
-    [new RegExp(`^(you|@t\\d+|each player|each opponent|that player|its controller|enchanted creature's controller) (gains?|loses?) ${NUM} life$`), (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: /gain/.test(m[2]) ? 'gainLife' : 'loseLife', who: w, amt: amount(m[3], ctx) }] : null; }],
+    [new RegExp(`^(you|@t\\d+|each player|each opponent|that player|defending player|its controller|enchanted creature's controller) (gains?|loses?) ${NUM} life$`), (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: /gain/.test(m[2]) ? 'gainLife' : 'loseLife', who: w, amt: amount(m[3], ctx) }] : null; }],
     [/^(you|its controller|that player|that creature's controller|that permanent's controller|@t\d+) gains? life equal to (?:its|that creature's|the exiled creature's) (power|toughness)$/, (m, ctx) => { const w = readRef(m[1], ctx); return w && ctx.last ? [{ op: 'gainLife', who: w, amt: { [m[2] + 'Of']: { t: +ctx.last.slice(1) } } }] : null; }],
     [/^(each opponent|@t\d+|that player) loses (\w+) life and you gain (\w+) life$/, (m, ctx) => { const w = readRef(m[1], ctx); const a = amount(m[2], ctx), b = amount(m[3], ctx); return w && a && b ? [{ op: 'loseLife', who: w, amt: a }, { op: 'gainLife', who: { you: true }, amt: b }] : null; }],
     [/^(?:~ )?deals damage equal to the sacrificed creature's power to (.+)$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'damage', amt: { sacrificedPower: true }, to, src: { self: true } }] : null; }],
@@ -1271,6 +1272,8 @@
     // Mangara, the Diplomat: "if two or more of those creatures are attacking you and/or planeswalkers you control"
     [/^an opponent attacks (?:you|with creatures)(?:, if (two|three) or more of those creatures are attacking you(?: and\/or planeswalkers you control)?)?$/, (m) => ({ event: ['youAttack'], filter: { opp: true, atMin: m[1] === 'three' ? 3 : m[1] === 'two' ? 2 : 1 } })],
     [/^(another )?creature you control attacks$/, (m) => ({ event: ['attackOther'], filter: { other: !!m[1] } })],
+    // Kolaghan: "whenever a Dragon you control attacks"
+    [/^(?:a|an|another) (?!creature\b)([a-z]+) you control attacks$/, (m) => ({ event: ['attackOther'], filter: { other: /^another/.test(m[0]), kind: m[1] } })],
     // Kindred Discovery: "whenever a creature you control of the chosen type enters or attacks"
     [/^a creature you control( of the chosen type)? (enters or attacks|enters|attacks)$/, (m) => ({ event: (/enters/.test(m[2]) ? ['etbOther'] : []).concat(/attacks/.test(m[2]) ? ['attackOther'] : []), filter: { kind: 'creature', ctrl: 'you', chosen: !!m[1] } })],
     // Goldspan Dragon: "whenever ~ attacks or becomes the target of a spell"
@@ -1616,7 +1619,8 @@
       return { kind: 'static', text: line, clone, status: ok ? 'auto' : 'assist' };
     }
     if ((m = /^(enchanted|equipped) creature can't be blocked(?: and has (.+))?$/.exec(line))) { const kws = m[2] ? kwSplit(m[2]) : []; return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws }, restrict: { who: 'attached', unblockable: true }, status: m[2] && !kws.length ? 'assist' : 'auto' }; }
-    if ((m = /^equipped creature gets \+(\d+)\/\+(\d+) for each (land|artifact|creature) you control$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws: [], per: { kind: m[3], p: +m[1], t: +m[2] } }, status: 'auto' };
+    if ((m = /^(?:equipped|enchanted) creature gets \+(\d+)\/\+(\d+) for each (land|artifact|creature|enchantment|artifact and\/or enchantment|artifact and enchantment) you control$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws: [], per: { kind: / and/.test(m[3]) ? 'artifact|enchantment' : m[3], p: +m[1], t: +m[2] } }, status: 'auto' };
+    if ((m = /^as ~ enters(?: the battlefield)?, choose artifact, creature, enchantment, instant, or sorcery$/.exec(line))) return { kind: 'static', text: line, chooseOnEnter: 'card type', status: 'auto' };
     if (/^as long as ~ is in your graveyard and you control an? (?:mountain|forest|plains|island|swamp), creatures you control have haste$/.test(line)) return { kind: 'static', text: line, graveHaste: /an? (\w+), creatures/.exec(line)[1], status: 'auto' };
     if (/^lands you control are every basic land type in addition to their other types$/.test(line)) return { kind: 'static', text: line, allBasicTypes: true, status: 'none' };
     if (/^treasures you control have "/.test(line)) return { kind: 'static', text: line, status: 'none' };
@@ -1632,9 +1636,13 @@
         const add = /additional cost to cast (?:this spell|~), (.+)$/.exec(line);
         const ac = add ? add[1] : '';
         let cost = null, mm;
-        if ((mm = new RegExp(`^sacrifice ${NUM} (.+?)$`).exec(ac))) cost = { sac: { n: num(mm[1]), kind: mm[2].replace(/s$/, '') } };
-        else if ((mm = new RegExp(`^discard ${NUM} cards?$`).exec(ac))) cost = { discard: num(mm[1]) };
-        else if ((mm = /^pay (\d+) life$/.exec(ac))) cost = { life: +mm[1] };
+        const one = (t) => { let q; if ((q = new RegExp(`^sacrifice ${NUM} (.+?)$`).exec(t))) return { sac: { n: num(q[1]), kind: q[2].replace(/s$/, '') } }; if ((q = new RegExp(`^discard ${NUM} cards?$`).exec(t))) return { discard: num(q[1]) }; if ((q = /^pay (\d+) life$/.exec(t))) return { life: +q[1] }; if ((q = /^pay ((?:\{[^}]+\})+)$/.exec(t))) return { mana: q[1] }; return null; };
+        if ((mm = /^(.+?) or (.+)$/.exec(ac))) {
+          // Bitter Triumph, Redirect Lightning: the caster picks one of two additional costs
+          const b = mm[2].replace(/^pay (\{)/, 'pay $1'), a2 = one(mm[1]), b2 = one(/^\{/.test(b) ? 'pay ' + b : b);
+          if (a2 && b2 && typeof (a2.sac ? a2.sac.n : 1) === 'number' && typeof (b2.sac ? b2.sac.n : 1) === 'number') cost = { or: [a2, b2], labels: [mm[1], /^\{/.test(b) ? 'pay ' + b : b] };
+        } else cost = one(ac);
+        if (cost && cost.mana) cost = null;
         return { kind: 'static', text: line, additionalCost: ac, cost, status: cost && typeof (cost.sac ? cost.sac.n : 1) === 'number' ? 'auto' : 'manual' };
       }
       return { kind: 'static', text: line, status: 'none' };
@@ -1707,6 +1715,11 @@
               out.triggers.push({ kind: 'trigger', text: 'evoke', cond: '~ enters', event: ['etb'], ifCond: { evoked: true }, effect: { targets: [], ops: [{ op: 'sacSelf' }], unparsed: [], status: 'auto', text: 'sacrifice ~' }, once: false, status: 'auto', keyword: true });
             }
           }
+          // dash (CR 702.109): an alternative cost; it gains haste and returns to its owner's hand at the next end step
+          if (k.name === 'dash' && /^(\{[^}]+\})+$/.test(k.param || '')) {
+            k.status = 'auto'; out.dash = k.param;
+            out.triggers.push({ kind: 'trigger', text: 'dash', cond: '~ enters', event: ['etb'], ifCond: { dashed: true }, effect: { targets: [], ops: [{ op: 'pump', to: { self: true }, p: 0, t: 0, kws: ['haste'] }, { op: 'delayed', when: 'nextEnd', ops: [{ op: 'if', cond: { dashed: true }, ops: [{ op: 'bounce', to: { self: true } }], orElse: [] }] }], unparsed: [], status: 'auto', text: '~ gains haste. return it to its owner\'s hand at the beginning of the next end step' }, once: false, status: 'auto', keyword: true });
+          }
           if (k.name === 'cascade') { k.status = 'auto'; out.cascade = (out.cascade || 0) + 1; }
           if (k.name === 'storm') out.storm = (out.storm || 0) + 1;
           if (k.name === 'riot') out.riot = true;
@@ -1714,6 +1727,14 @@
           if (k.name === 'exalted') out.triggers.push({ kind: 'trigger', text: 'exalted', event: ['youAttack'], filter: { alone: true }, effect: { targets: [], ops: [{ op: 'pump', to: { ev: true }, p: 1, t: 1, kws: [] }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
           if (k.name === 'bushido' && /^\d+$/.test(k.param)) out.triggers.push({ kind: 'trigger', text: 'bushido ' + k.param, event: ['block', 'blocked'], effect: { targets: [], ops: [{ op: 'pump', to: { self: true }, p: +k.param, t: +k.param, kws: [] }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
           if (k.name === 'bushido' && !/^\d+$/.test(k.param)) k.status = 'manual';
+          // attack keywords spelled out as the triggered abilities they are (CR 702.181 mobilize, 702.91 battle cry, 702.130 afflict)
+          {
+            const N = ['zero', 'one', 'two', 'three', 'four', 'five', 'six'];
+            const kw = (text, event, body) => { const e = parseEffect(body, null, { defending: true, last: 'self' }); if (e.status !== 'auto') return false; out.triggers.push({ kind: 'trigger', text, event, effect: e, status: 'auto', keyword: true }); return true; };
+            if (k.name === 'mobilize' && /^\d+$/.test(k.param)) { const n = +k.param; if (kw('mobilize ' + n, ['attack'], `create ${N[n] || n} 1/1 red warrior creature token${n === 1 ? ' that\'s' : 's that are'} tapped and attacking. sacrifice ${n === 1 ? 'it' : 'them'} at the beginning of the next end step`)) k.status = 'auto'; }
+            if (k.name === 'battle cry') { if (kw('battle cry', ['attack'], 'each other attacking creature gets +1/+0 until end of turn')) k.status = 'auto'; }
+            if (k.name === 'afflict' && /^\d+$/.test(k.param)) { if (kw('afflict ' + k.param, ['blocked'], `defending player loses ${k.param} life`)) k.status = 'auto'; }
+          }
           if (k.name === 'evolve') out.triggers.push({ kind: 'trigger', text: 'evolve', event: ['etbOther'], filter: { kind: 'creature', ctrl: 'you', other: true, evolve: true }, effect: { targets: [], ops: [{ op: 'counters', to: { self: true }, kind: '+1/+1', amt: { n: 1 } }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
           if (k.name === 'rebound') { k.status = 'auto'; out.rebound = true; }
           if (k.name === 'hideaway') { const n = /^\d+$/.test(k.param) ? +k.param : 4; k.status = 'auto'; out.triggers.push({ kind: 'trigger', text: 'hideaway ' + n, event: ['etb'], effect: { targets: [], ops: [{ op: 'hideaway', n }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true }); }
