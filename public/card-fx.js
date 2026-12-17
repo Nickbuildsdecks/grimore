@@ -1766,6 +1766,8 @@
     { const pl = /\. if you cast a spell this way, pay life equal to its mana value rather than pay its mana cost$/; if (/from the top of your library\. if you cast/.test(line) && pl.test(line)) { line = line.replace(pl, ''); payLifeTop = true; } }
     // the table leaves mana colors to the players, so this needs nothing from it
     if (/^you (?:can|may) spend mana as though it were mana of any (?:type|color) to cast (?:[a-z ]+ )?spells$/.test(line)) return { kind: 'static', text: line, anyMana: true, status: 'auto' };
+    // Realmwalker, Vivien's Arkbow-style: creature spells of the chosen type from the top
+    if (/^you may cast creature spells of the chosen type from the top of your library$/.test(line)) return { kind: 'static', text: line, top: { lands: false, spells: ['@chosen'] }, status: 'auto' };
     if ((m = /^you may (play lands|cast ([a-z, ]+?) spells|play lands and cast ([a-z, ]+?)spells|play lands and cast spells|play the top card of your library|cast spells) from the top of your library$/.exec(line)) || (m = /^you may (play the top card) of your library$/.exec(line))) {
       const lands = /play lands|play the top card/.test(m[1]);
       let spells = /cast|play the top card/.test(m[1]) ? null : false;
@@ -1885,13 +1887,15 @@
     if (/^~ can't block and can't be blocked$/.test(line)) return { kind: 'static', text: line, self: { cantBlock: true, unblockable: true }, status: 'auto' };
     // Clone, Phyrexian Metamorph, Spark Double (CR 707.2, 614.1c)
     if (/^as ~ enters(?: the battlefield)?, you may have it become a copy of any creature on the battlefield until end of turn, except it has haste$/.test(line)) return { kind: 'static', text: line, clone: { kind: 'creature', mine: false, eot: true, haste: true }, status: 'auto' };
-    if ((m = /^you may have ~ enter(?: the battlefield)?( tapped)? as a copy of (?:any|a|an) (artifact or creature|creature or planeswalker|creature|artifact|enchantment|land|permanent|nonland permanent)( you control)?(?: on the battlefield)?(?:, except (.+))?$/.exec(line))) {
-      const tapped = !!m[1]; m = [m[0]].concat(m.slice(2));
-      const clone = { kind: m[1], mine: !!m[2] }; if (tapped) clone.tapped = true;
+    if ((m = /^you may have ~ enter(?: the battlefield)?( tapped)? as a copy of (?:any|a|an) (artifact or creature|creature or planeswalker|creature|artifact|enchantment|land|permanent|nonland permanent)( you control)?(?: on the battlefield)?( with mana value less than or equal to the amount of mana spent to cast ~)?(?:, except (.+))?$/.exec(line))) {
+      const tapped = !!m[1]; const spentCap = !!m[4]; m = [m[0], m[2], m[3], m[5]];
+      const clone = { kind: m[1], mine: !!m[2] }; if (tapped) clone.tapped = true; if (spentCap) clone.mvMaxSpent = true;
       let ex = m[3] || '', ok = true;
       ex = ex.replace(/it's an? (artifact|enchantment|creature) in addition to its other types/, (_, t) => { clone.addType = t[0].toUpperCase() + t.slice(1); return ''; });
       ex = ex.replace(/it enters with an additional \+1\/\+1 counter on it if it's a creature, it enters with an additional loyalty counter on it if it's a planeswalker/, () => { clone.plus = true; return ''; });
       ex = ex.replace(/(?:,? and )?it isn't legendary/, () => { clone.notLegendary = true; return ''; });
+      // Mockingbird: "it's a Bird in addition to its other types and it has flying"
+      ex = ex.replace(/it's an? ([a-z]+) in addition to its other types(?:,? and it has ([a-z ]+))?/, (_, t, k) => { clone.addSub = t[0].toUpperCase() + t.slice(1); if (k) clone.addKws = kwSplit(k); return ''; });
       if (ex.replace(/[ ,]|and/g, '')) ok = false;
       return { kind: 'static', text: line, clone, status: ok ? 'auto' : 'assist' };
     }

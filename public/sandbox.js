@@ -824,7 +824,7 @@ const Arena = (() => {
       c._hadAttached.forEach(a => { const af = findCard(a); if (af && af.zone === 'battlefield' && isLocalSeat(af.seat) && /\baura\b/i.test(faceOf(af.card).typeLine || af.card.typeLine || '')) { moveCard(a, af.card.owner || af.seat, 'graveyard', { silent: true }); log(`${nm(af.card)} went to the graveyard because what it enchanted left the battlefield.`); } });
       fxOnLeave(c, fromSeat, toZone);
       resetOnLeave(c);
-      if (c._orig) { Object.assign(c, c._orig); delete c._orig; }   // a copy is itself again off the battlefield (CR 707.2)
+      if (c._orig) { Object.assign(c, c._orig); delete c._orig; delete c._cloneKws; }   // a copy is itself again off the battlefield (CR 707.2)
       if (c.borrowed) {
         const b = c.borrowed; delete c.borrowed;
         if (b.remote) { mpSend('fx', { to: P(b.from) ? P(b.from).mpSeat : null, op: 'giveBack', id: b.id, dest: toZone }); fxDirty(); requestRender(); return null; }
@@ -6557,7 +6557,7 @@ const Arena = (() => {
     return true;
   }
   // keywords that last until end of turn, or until a player's next turn (Elspeth, Storm Slayer)
-  function fxTempKws(c) { return (c.eotKws || []).concat(c.ntKws && c.ntKws.kws ? c.ntKws.kws : []); }
+  function fxTempKws(c) { return (c.eotKws || []).concat(c.ntKws && c.ntKws.kws ? c.ntKws.kws : [], c._cloneKws || []); }
   function fxEndNextTurnKws(seat) { Object.values(state.players).forEach(p => p.zones.battlefield.forEach(c => { if (c.ntKws && c.ntKws.seat === seat && c.ntKws.turn < state.turn) c.ntKws = null; })); }
   function fxPumpLocal(c, p, t, kws) {
     c.ptMod = { p: (c.ptMod.p || 0) + p, t: (c.ptMod.t || 0) + t };
@@ -6599,7 +6599,8 @@ const Arena = (() => {
         if (t.look) out.look = true;
         if (t.reveal) out.reveal = true;
         if (t.lands) out.lands = true;
-        if (t.spells !== false && t.spells !== undefined) out.spells.push({ kinds: t.spells, payLife: !!t.payLife, src: p.name });
+        if (Array.isArray(t.spells) && t.spells.includes('@chosen')) { if (p.chosen) out.spells.push({ kinds: ['chosen:' + String(p.chosen).toLowerCase()], payLife: false, src: p.name }); }
+        else if (t.spells !== false && t.spells !== undefined) out.spells.push({ kinds: t.spells, payLife: !!t.payLife, src: p.name });
         out.srcs.push(p.name);
       });
     });
@@ -6610,7 +6611,7 @@ const Arena = (() => {
     const t = typesOf(c);
     const cols = faceOf(c).colors || c.colors || '';
     const colorless = !(Array.isArray(cols) ? cols.length : String(cols).replace(/[^WUBRG]/g, '').length);
-    return kinds.some(k => k === 'colorless' ? colorless : k === 'noncreature' ? !t.isCreature : k === 'nonland' ? true : k === 'historic' ? (t.isArtifact || /legendary|saga/i.test(faceOf(c).typeLine || c.typeLine || '')) : k === 'legendary' ? /legendary/i.test(faceOf(c).typeLine || c.typeLine || '') : !!t['is' + k[0].toUpperCase() + k.slice(1)]);
+    return kinds.some(k => /^chosen:/.test(k) ? (t.isCreature && fxMatches(c, k.slice(7))) : k === 'colorless' ? colorless : k === 'noncreature' ? !t.isCreature : k === 'nonland' ? true : k === 'historic' ? (t.isArtifact || /legendary|saga/i.test(faceOf(c).typeLine || c.typeLine || '')) : k === 'legendary' ? /legendary/i.test(faceOf(c).typeLine || c.typeLine || '') : !!t['is' + k[0].toUpperCase() + k.slice(1)]);
   }
   function fxTopItems(seat) {
     if (seat !== 'me') return [];
@@ -7267,7 +7268,7 @@ const Arena = (() => {
     fxClearArrows(c.uid);
     const cfx0 = fxOf(c);
     const cl = cfx0 && fxOn() ? cfx0.statics.find(st => st.clone && st.status !== 'manual') : null;
-    if (cl) await fxCloneEnter(c, seat, cl.clone);
+    if (cl) { if (cl.clone.mvMaxSpent) { const syms = String(faceOf(c).manaCost || c.manaCost || '').match(/\{[^}]+\}/g) || []; const fixed = syms.reduce((n, y) => /^\{x\}$/i.test(y) ? n : n + (/^\{\d+\}$/.test(y) ? +y.slice(1, -1) : 1), 0); c._spent = fixed + (fx && fx.permX ? (fx.x || 0) : 0); } await fxCloneEnter(c, seat, cl.clone); delete c._spent; }
     if (cfx0 && fxOn() && cfx0.statics.some(st => st.moxDiamond)) {
       // Mox Diamond: discard a land card, or it goes to the graveyard instead (CR 614.1c)
       const lands = P(seat).zones.hand.filter(x => typesOf(x).isLand);
@@ -7314,6 +7315,7 @@ const Arena = (() => {
     const ok = (o) => {
       if (o.uid === c.uid || o.isAbility || o.faceDown) return false;
       const tl = String(faceOf(o).typeLine || o.typeLine || '').toLowerCase();
+      if (spec.mvMaxSpent && (o.cmc || 0) > (c._spent || 0)) return false;
       if (spec.kind === 'permanent') return true;
       if (spec.kind === 'nonland permanent') return !/\bland\b/.test(tl);
       return spec.kind.split(' or ').some(k => new RegExp(`\\b${k}\\b`).test(tl));
@@ -7338,6 +7340,8 @@ const Arena = (() => {
     c.faces = null; c.flipped = false;
     if (spec.addType && !new RegExp(`\\b${spec.addType}\\b`, 'i').test(c.typeLine)) c.typeLine = c.typeLine.replace(/^((?:Legendary |Snow |Basic |World )*)/, `$1${spec.addType} `);
     if (spec.notLegendary) c.typeLine = c.typeLine.replace(/\bLegendary /, '');
+    if (spec.addSub && !new RegExp(`\\b${spec.addSub}\\b`, 'i').test(c.typeLine)) c.typeLine = /—/.test(c.typeLine) ? c.typeLine + ' ' + spec.addSub : c.typeLine + ' — ' + spec.addSub;
+    if (spec.addKws && spec.addKws.length) c._cloneKws = spec.addKws.slice();
     if (spec.tapped) c.tapped = true;
     if (spec.eot) c._cloneEOT = spec.haste ? 'haste' : true;
     if (spec.plus) { if (/creature/i.test(c.typeLine)) c._clonePlus = '+1/+1'; else if (/planeswalker/i.test(c.typeLine) && c.loyalty != null) c.loyalty = (+c.loyalty || 0) + 1; }
@@ -7472,7 +7476,7 @@ const Arena = (() => {
     }
     // a permanent that "enters with X counters" needs X announced as it's cast (CR 601.2b)
     // ... and so does one whose enters trigger uses X (The Meathook Massacre)
-    if (fx && !isSpell && (fx.statics.some(st => st.entersWith && st.entersWith.n === 'X') || (/\{X\}/i.test(String(faceOf(c).manaCost || c.manaCost || '')) && fx.triggers.some(t => t.event && t.event.includes('etb') && t.effect && t.effect.x)))) {
+    if (fx && !isSpell && (fx.statics.some(st => (st.entersWith && st.entersWith.n === 'X') || (st.clone && st.clone.mvMaxSpent && /\{X\}/i.test(String(faceOf(c).manaCost || c.manaCost || '')))) || (/\{X\}/i.test(String(faceOf(c).manaCost || c.manaCost || '')) && fx.triggers.some(t => t.event && t.event.includes('etb') && t.effect && t.effect.x)))) {
       if (!fxHuman(seat)) extra.x = Math.max(0, P(seat).zones.battlefield.filter(l => typesOf(l).isLand && !l.tapped).length - Math.max(0, (c.cmc || 0)));
       else { const n = await askNumber(`${extra.srcName}: choose X`, 1, 'X', 0, 99); if (n === null) return false; extra.x = n; }
       extra.permX = true;

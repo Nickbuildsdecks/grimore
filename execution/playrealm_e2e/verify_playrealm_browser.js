@@ -1318,6 +1318,48 @@ async function suiteRules(browser, base, r) {
     assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
   });
+  await r.step(page, 'Round 55: Mockingbird copies only what the mana spent allows and flies, Realmwalker casts the chosen type from the top', async () => {
+    await toMain();
+    const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const pickMany = async (uids) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; for (const u of uids) { await page.locator(`#fx-picker.open .fx-pick[data-uid="${u}"]`).click(); await wait(page, 120); } await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const mk = (zone, seat, name, tl, oracle, extra) => page.evaluate(([z, st, n, t, o, x]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r55' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 0; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil']) delete c[k]; Object.assign(c, x || {}); if (z === 'libtop') s.players[st].zones.library.unshift(c); else s.players[st].zones[z].push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [zone, seat, name, tl, oracle, extra]);
+    const perm = (seat, name, tl, oracle, extra) => mk('battlefield', seat, name, tl, oracle, extra);
+    const tidy = (uids) => page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, uids);
+    const cast = async (name, tl, oracle) => { const u = await inject(name, tl, oracle); await wait(page, 300); await handCard(u).click(); await wait(page, 500); return u; };
+    // Mockingbird with X = 2: three mana spent, so a mana value 2 creature can be copied and a 4 can't
+    const small = await perm('p2', 'Test Small Bear', 'Creature — Bear', '', { power: '2', toughness: '2', cmc: 2, manaCost: '{1}{G}' });
+    const big = await perm('p2', 'Test Big Giant', 'Creature — Giant', '', { power: '5', toughness: '5', cmc: 4, manaCost: '{3}{R}' });
+    const mb = await inject('Mockingbird', 'Creature — Bird Bard', "Flash\nYou may have Mockingbird enter as a copy of any creature on the battlefield with mana value less than or equal to the amount of mana spent to cast Mockingbird, except it's a Bird in addition to its other types and it has flying."); await wait(page, 300);
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.hand.find(x => x.uid === u); c.manaCost = '{X}{U}'; c.cmc = 1; c.power = '1'; c.toughness = '1'; }, mb);
+    await handCard(mb).click(); await wait(page, 500);
+    for (let i = 0; i < 20 && !(await page.locator('#dialog-modal.open #dialog-body input').count()); i++) await wait(page, 200);
+    assert(await page.locator('#dialog-modal.open #dialog-body input').count(), 'Mockingbird should ask for X');
+    await page.locator('#dialog-modal.open #dialog-body input').first().fill('2');
+    await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 400);
+    for (let i = 0; i < 30 && !(await page.locator('#fx-picker.open').count()); i++) { if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 300); }
+    assert(await page.locator('#fx-picker.open').count(), 'Mockingbird should offer creatures to copy');
+    assert(await page.locator(`#fx-picker.open .fx-pick[data-uid="${small}"]`).count(), 'the mana value 2 creature should be offered');
+    assert(!(await page.locator(`#fx-picker.open .fx-pick[data-uid="${big}"]`).count()), 'the mana value 4 creature should not be offered with three mana spent');
+    await page.locator(`#fx-picker.open .fx-pick[data-uid="${small}"]`).click(); await wait(page, 150);
+    await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); await drain();
+    const mt = await page.evaluate(u => Arena._types(u), mb);
+    assert(mt && mt.name === 'Test Small Bear' && /Bird/.test(mt.typeLine) && mt.flying, 'Mockingbird should be a flying Bird copy of the Bear: ' + JSON.stringify(mt));
+    await tidy([small, big, mb]);
+    // Realmwalker: an Elf on top can be cast, a Goblin on top can't
+    const rw = await perm('me', 'Realmwalker', 'Creature — Shapeshifter', "Changeling\nAs Realmwalker enters, choose a creature type.\nYou may look at the top card of your library any time.\nYou may cast creature spells of the chosen type from the top of your library.", { power: '2', toughness: '3', chosen: 'Elf' });
+    const gt = await mk('libtop', 'me', 'Test Top Goblin', 'Creature — Goblin', '', { power: '1', toughness: '1' });
+    await lib.click({ button: 'right' }); await wait(page, 300);
+    assert(!(await page.locator('#card-ctx-menu .ctx-item', { hasText: 'from the top' }).count()), 'a Goblin on top should not be castable with Elf chosen');
+    await page.keyboard.press('Escape'); await wait(page, 200);
+    await tidy([gt]);
+    const et = await mk('libtop', 'me', 'Test Top Elf', 'Creature — Elf Warrior', '', { power: '1', toughness: '1' });
+    await lib.click({ button: 'right' }); await wait(page, 300);
+    assert(await page.locator('#card-ctx-menu .ctx-item', { hasText: 'from the top' }).count(), 'an Elf on top should be castable with Elf chosen');
+    await menuClick(page, 'from the top'); await wait(page, 500); await drain();
+    assert((await where(et)) === 'me:battlefield', `the Elf should be cast from the top, it is in ${await where(et)}`);
+    await tidy([rw, et]);
+  });
   await r.step(page, 'Round 54: Veyran doubles spell triggers, Wonder gives flying from the graveyard, Spelunking untaps lands, Six gives retrace', async () => {
     await toMain();
     const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
