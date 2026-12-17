@@ -1,0 +1,69 @@
+// Card-pool audit for the Grimore table's card-text engine (public/card-fx.js).
+// Usage: node execution/card_audit/audit.js <scryfall oracle-cards.json> [--samples]
+// Reads every real card (no tokens, art cards or un-sets), runs CardFx.analyze on each face, and prints
+// how many cards the table plays by itself, in part, or only by hand, overall and by mechanic.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const CardFx = require('../../public/card-fx.js');
+
+const file = process.argv[2];
+if (!file) { console.error('usage: audit.js <oracle-cards.json>'); process.exit(2); }
+const all = JSON.parse(fs.readFileSync(file, 'utf8'));
+const SKIP_LAYOUTS = new Set(['token', 'double_faced_token', 'emblem', 'art_series', 'vanguard', 'scheme', 'planar', 'augment', 'host', 'reversible_card']);
+const real = all.filter(c => !SKIP_LAYOUTS.has(c.layout) && c.set_type !== 'funny' && c.set_type !== 'memorabilia' && c.legalities && Object.values(c.legalities).some(v => v === 'legal' || v === 'restricted'));
+
+const RANK = { full: 0, partial: 1, manual: 2 };
+const tally = { full: 0, partial: 0, manual: 0 };
+const groups = {};
+const unparsed = new Map();
+const byRank = [];
+function bump(g, st) { const o = groups[g] = groups[g] || { cards: 0, auto: 0, none: 0, assist: 0, manual: 0 }; o.cards++; o[st]++; }
+function shape(t) {
+  return t.replace(/\{[^}]+\}/g, '{N}').replace(/\b\d+\b/g, 'N').replace(/\b(one|two|three|four|five|six|x)\b/g, 'N').replace(/@t\d/g, 'target').slice(0, 110);
+}
+for (const c of real) {
+  const faces = c.card_faces && c.layout !== 'flip' ? c.card_faces : [c];
+  let worst = 'full';
+  for (const f of faces) {
+    const a = CardFx.analyze({ name: f.name || c.name, oracle: f.oracle_text || '', typeLine: f.type_line || c.type_line || '' });
+    const cov = a.coverage === 'vanilla' ? 'full' : a.coverage;
+    if (RANK[cov] > RANK[worst]) worst = cov;
+    for (const n of a.nodes) {
+      let g;
+      if (n.kind === 'keyword') g = 'keyword: ' + n.keyword.name;
+      else if (n.kind === 'trigger') g = 'trigger: ' + (n.event ? n.event.join('/') : 'other');
+      else if (n.kind === 'spell') g = 'spell: ' + ([...new Set((n.effect.ops || []).map(o => o.op))].join('+') || 'other');
+      else if (n.kind === 'modal') g = 'modal spell';
+      else g = n.kind + (n.kind === 'static' && n.status !== 'manual' ? ': ' + (n.buff ? 'buff' : n.restrict ? 'restriction' : n.entersTapped ? 'enters tapped' : n.additionalCost ? 'additional cost' : 'other') : '');
+      bump(g, n.status);
+      if (n.status === 'manual' || n.status === 'assist') {
+        const texts = n.effect && n.effect.unparsed && n.effect.unparsed.length ? n.effect.unparsed : [n.text];
+        for (const t of texts) { const k = shape(String(t)); unparsed.set(k, (unparsed.get(k) || 0) + 1); }
+      }
+    }
+  }
+  tally[worst]++;
+  byRank.push([c.edhrec_rank || 1e9, worst, c.name]);
+}
+byRank.sort((a, b) => a[0] - b[0]);
+const pct = (n, d) => (100 * n / d).toFixed(1) + '%';
+const total = real.length;
+console.log(`CARD AUDIT: ${total} cards`);
+console.log(`  plays itself (full):   ${tally.full} (${pct(tally.full, total)})`);
+console.log(`  partly (assisted):     ${tally.partial} (${pct(tally.partial, total)})`);
+console.log(`  by hand (manual):      ${tally.manual} (${pct(tally.manual, total)})`);
+for (const top of [100, 500, 1000, 5000]) {
+  const s = byRank.slice(0, top); const f = s.filter(x => x[1] === 'full').length, p = s.filter(x => x[1] === 'partial').length;
+  console.log(`  top ${top} by EDHREC play: full ${pct(f, top)}, partial ${pct(p, top)}, manual ${pct(top - f - p, top)}`);
+}
+console.log('\nBY MECHANIC (abilities, not cards): name | count | auto+none | assist | manual');
+Object.entries(groups).sort((a, b) => b[1].cards - a[1].cards).slice(0, 90).forEach(([g, o]) => {
+  console.log(`  ${g.padEnd(42)} ${String(o.cards).padStart(6)}  ${pct(o.auto + o.none, o.cards).padStart(6)}  ${pct(o.assist, o.cards).padStart(6)}  ${pct(o.manual, o.cards).padStart(6)}`);
+});
+console.log('\nTOP NOT-YET-AUTOMATED TEXT SHAPES:');
+[...unparsed.entries()].sort((a, b) => b[1] - a[1]).slice(0, process.argv.includes('--samples') ? 200 : 80).forEach(([k, n]) => console.log(`  ${String(n).padStart(5)}  ${k}`));
+console.log('\nTOP 60 MOST-PLAYED CARDS NOT FULLY AUTOMATED:');
+byRank.filter(x => x[1] !== 'full').slice(0, 60).forEach(x => console.log(`  #${x[0]} ${x[2]} (${x[1]})`));
+const out = path.join(__dirname, 'out'); fs.mkdirSync(out, { recursive: true });
+fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify({ total, tally, groups, top: [...unparsed.entries()].sort((a, b) => b[1] - a[1]).slice(0, 400) }, null, 1));

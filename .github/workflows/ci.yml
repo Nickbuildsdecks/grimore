@@ -40,6 +40,20 @@ jobs:
           name: playrealm-shots
           path: execution/playrealm_e2e/out/
           if-no-files-found: ignore
+  # How much of the card pool the table's card-text engine (public/card-fx.js) plays by itself.
+  # Downloads Scryfall's Oracle bulk file (one entry per card) and prints coverage by mechanic.
+  card-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: node execution/card_audit/unit.js
+      - name: Download Scryfall oracle cards
+        run: |
+          URL=$(curl -sf -H 'User-Agent: grimore-ci/1.0' -H 'Accept: application/json' https://api.scryfall.com/bulk-data/oracle-cards | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>console.log(JSON.parse(d).download_uri))")
+          curl -sfL -H 'User-Agent: grimore-ci/1.0' -o /tmp/oracle.json "$URL"
+      - run: node execution/card_audit/audit.js /tmp/oracle.json --samples
   # The legacy job above runs server.js on SQLite. Production runs it on Postgres, and db.js builds a
   # *different* table under the same name for each dialect -- so a route can be green there and 500
   # for every real user. This job is the only place the legacy server is exercised on the dialect it
