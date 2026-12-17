@@ -3145,6 +3145,7 @@ const Arena = (() => {
     if (state.activeSeat === 'me') {
       if (phase === 'untap') {
         fxPhaseIn('me');
+        if (me().flashSorc != null && me().flashSorc < state.turn) delete me().flashSorc;
         if (me().prot && me().prot.turn < state.turn) { delete me().prot; log('Your protection from everything ended.'); }
         fxEndNextTurnKws('me');
         if (settings.autoUntap) untapAll('me', true);
@@ -7135,6 +7136,10 @@ const Arena = (() => {
         }
         return;
       }
+      case 'flashSorc':
+        // Teferi, Time Raveler +1: until your next turn (CR 611.2b)
+        if (P(ctx.controller)) { P(ctx.controller).flashSorc = state.turn; log(`${pname(ctx.controller)} may cast sorcery spells as though they had flash until their next turn.`); }
+        return;
       case 'flashTurn':
         if (P(ctx.controller)) P(ctx.controller).flashTurn = state.turn;
         log(`${escapeHtml(ctx.srcName)}: ${pname(ctx.controller)} may cast spells as though they had flash this turn.`);
@@ -9063,6 +9068,8 @@ const Arena = (() => {
     if (!fxOn()) return null;
     const s = state.fxSilence;
     if (s && s.turn === state.turn && s.seat !== seat && !(s.nonCreature && card && typesOf(card).isCreature)) return escapeHtml(s.name || 'Silence');
+    // Teferi, Time Raveler: opponents cast only at sorcery speed (CR 307.1)
+    if (!(state.activeSeat === seat && MAIN_PHASES.includes(state.phase) && state.stack.length === 0)) { const tf = fxOppsOf(seat).map(P).filter(Boolean).flatMap(p => p.zones.battlefield).find(x => !x.faceDown && ((fxOf(x) || {}).statics || []).some(st => st.oppSorceryOnly)); if (tf) return nm(tf); }
     const act = state.activeSeat;
     if (act == null || act === seat || !P(act)) return null;
     const o = P(act).zones.battlefield.find(x => !x.faceDown && ((fxOf(x) || {}).statics || []).some(st => st.oppCastLock === 'yourTurn'));
@@ -9894,6 +9901,7 @@ const Arena = (() => {
     if (!fxOn() || !P(seat)) return false;
     if (P(seat).flashTurn === state.turn) return true;
     const t = typesOf(c);
+    if (P(seat).flashSorc != null && t.isSorcery && (state.turn === P(seat).flashSorc || state.activeSeat !== seat)) return true;
     return P(seat).zones.battlefield.some(p => { const fx = fxOf(p); return fx && fx.statics.some(st => st.flashAll && !(st.flashAll.not === 'creature' && t.isCreature) && (!st.flashAll.kinds || st.flashAll.kinds.some(k => t['is' + k[0].toUpperCase() + k.slice(1)])) && (!st.flashAll.subs || st.flashAll.subs.some(k => new RegExp('\\b' + k + '\\b', 'i').test(faceOf(c).typeLine || c.typeLine || '')))); });
   }
   // escape: exile the other cards as part of the cost; nothing is exiled if the cast is called off

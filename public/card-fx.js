@@ -1119,6 +1119,7 @@
     // Maze of Ith: one creature neither deals nor is dealt combat damage this turn
     [/^prevent all combat damage that would be dealt to and dealt by (@t\d+|that creature|it) this turn$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'flagEOT', to: r, flag: 'noCombatDmg' }] : null; }],
     [/^spells have flash this turn$/, () => [{ op: 'flashTurn' }]],
+    [/^until your next turn, you may cast sorcery spells as though they had flash$/, () => [{ op: 'flashSorc' }]],
     [/^creatures without flying can't block this turn$/, () => [{ op: 'groundNoBlock' }]],
     // Veil of Summer, Mistrise Village (CR 101.2)
     [/^spells you control can't be countered this turn$/, () => [{ op: 'uncounterTurn' }]],
@@ -2159,6 +2160,8 @@
     if ((m = /^~'s power (and toughness are each|is) equal to (the number of .+)$/.exec(line))) { const cnt = readCount(m[2], {}); if (cnt && cnt.count) return { kind: 'static', text: line, self: { cda: { both: m[1] !== 'is', cnt } }, status: 'auto' }; }
     // Silence-likes on a permanent: Kutzil, Grand Abolisher (CR 101.2)
     if (/^your opponents can't cast spells from anywhere other than their hands$/.test(line)) return { kind: 'static', text: line, oppCastHandOnly: true, status: 'auto' };
+    // Teferi, Time Raveler (CR 307.1)
+    if (/^each opponent can cast spells only any time they could cast a sorcery$/.test(line)) return { kind: 'static', text: line, oppSorceryOnly: true, status: 'auto' };
     if (/^your opponents can't cast spells during your turn$/.test(line)) return { kind: 'static', text: line, oppCastLock: 'yourTurn', status: 'auto' };
     if (/^during your turn, your opponents can't cast spells or activate abilities of artifacts, creatures, (?:or enchantments|enchantments, or planeswalkers)$/.test(line)) return { kind: 'static', text: line, oppCastLock: 'yourTurn', oppAbilityLock: /planeswalkers$/.test(line) ? 'yourTurn' : 'yourTurnNoPw', status: 'auto' };   // tapping an artifact or creature for mana is stopped at the tap too
     // Murktide Regent: "~ enters with a +1/+1 counter on it for each instant and sorcery card exiled with it" (the cards it delved)
