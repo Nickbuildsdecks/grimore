@@ -1081,5 +1081,7 @@ card('Bolster Test', 'Creature \u2014 Human', "When this creature enters, bolste
 card('Vanishing Test', 'Creature \u2014 Spirit', "Vanishing 3 (This creature enters with three time counters on it. At the beginning of your upkeep, remove a time counter from it. When the last is removed, sacrifice it.)", a => { assert.equal(a.coverage, 'full'); assert.deepEqual(a.statics[0].entersWith, { n: 3, kind: 'time' }); assert.equal(a.triggers[0].effect.ops[0].op, 'vanish'); });
 card('Fading Test', 'Creature \u2014 Beast', "Fading 3 (This creature enters with three fade counters on it. At the beginning of your upkeep, remove a fade counter from it. If you can't, sacrifice it.)", a => { assert.equal(a.coverage, 'full'); assert.deepEqual(a.statics[0].entersWith, { n: 3, kind: 'fade' }); assert.equal(a.triggers[0].effect.ops[0].op, 'fade'); });
 card('Renown Test', 'Creature \u2014 Human Knight', "Renown 1 (When this creature deals combat damage to a player, if it isn't renowned, put a +1/+1 counter on it and it becomes renowned.)", a => { assert.equal(a.coverage, 'full'); const t = a.triggers[0]; assert.deepEqual(t.ifCond, { notRenowned: true }); assert.deepEqual(t.effect.ops.map(o => o.op), ['counters', 'renowned']); });
+// round 83: you control enchanted creature
+card('Control Magic', 'Enchantment \u2014 Aura', "Enchant creature\nYou control enchanted creature.", a => { assert.equal(a.coverage, 'full'); assert.ok(a.statics.some(s => s.controlAttached)); });
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);

@@ -830,6 +830,8 @@ const Arena = (() => {
       state.blocks.delete(c.uid);
       // an Aura left attached to nothing goes to its owner's graveyard (CR 704.5m)
       c._hadAttached.forEach(a => { const af = findCard(a); if (af && af.zone === 'battlefield' && isLocalSeat(af.seat) && /\baura\b/i.test(faceOf(af.card).typeLine || af.card.typeLine || '')) { moveCard(a, af.card.owner || af.seat, 'graveyard', { silent: true }); log(`${nm(af.card)} went to the graveyard because what it enchanted left the battlefield.`); } });
+      // Control Magic left the battlefield: the creature it held goes back (CR 611.2b)
+      Object.entries(state.players).forEach(([s2, p2]) => { if (p2.isRemote) return; p2.zones.battlefield.slice().forEach(o => { if (o.borrowed && o.borrowed.aura === c.uid) { fxGiveBack(o, p2); fxDirty(); } }); });
       fxOnLeave(c, fromSeat, toZone);
       resetOnLeave(c);
       if (c._orig) { Object.assign(c, c._orig); delete c._orig; delete c._cloneKws; }   // a copy is itself again off the battlefield (CR 707.2)
@@ -7446,7 +7448,7 @@ const Arena = (() => {
     if (!isLocalSeat(loc.seat)) {
       const id = 'g' + (state.nextUid++);
       state.fxLend = state.fxLend || {};
-      state.fxLend[id] = { seat: loc.seat, eot, untap: !!op.untap, haste: !!op.haste, turn: state.turn };
+      state.fxLend[id] = { seat: loc.seat, eot, untap: !!op.untap, haste: !!op.haste, turn: state.turn, aura: op.aura || null };
       fxRemote({ kind: 'card', uid: o.uid, seat: loc.seat }, 'lend', { id, eot: eot ? 1 : 0, by: ctx.srcName });
       advise(`Taking control of ${nm(loc.card)}…`, 'info');
       return;
@@ -7454,7 +7456,7 @@ const Arena = (() => {
     const c = loc.card;
     P(loc.seat).zones.battlefield.splice(loc.index, 1);
     state.attackers.delete(c.uid); state.blocks.delete(c.uid);
-    c.borrowed = { from: loc.seat, eot, turn: state.turn };
+    c.borrowed = { from: loc.seat, eot, turn: state.turn, aura: op.aura || null };
     c.sick = true;
     c.row = defaultRow(c);
     P(to).zones.battlefield.push(c);
@@ -7469,17 +7471,21 @@ const Arena = (() => {
       if (p.isRemote) return;
       p.zones.battlefield.slice().forEach(c => {
         if (!c.borrowed || !(all || c.borrowed.eot)) return;
-        const b = c.borrowed;
-        p.zones.battlefield.splice(p.zones.battlefield.indexOf(c), 1);
-        delete c.borrowed;
-        state.attackers.delete(c.uid); state.blocks.delete(c.uid);
-        Object.values(state.players).forEach(q => q.zones.battlefield.forEach(x => { if (x.attachedTo === c.uid) x.attachedTo = null; }));
-        if (b.remote) { mpSend('fx', { to: P(b.from) ? P(b.from).mpSeat : null, op: 'giveBack', id: b.id, dest: 'battlefield', tp: c.tapped ? 1 : 0, c: c.counters }); }
-        else if (P(b.from)) { c.sick = false; P(b.from).zones.battlefield.push(c); }
-        log(`${nm(c)} went back to ${pname(b.from)}.`);
+        fxGiveBack(c, p);
       });
     });
     fxDirty();
+  }
+  // a borrowed permanent goes back to the player it came from (an effect ended, or Control Magic left)
+  function fxGiveBack(c, p) {
+    const b = c.borrowed;
+    p.zones.battlefield.splice(p.zones.battlefield.indexOf(c), 1);
+    delete c.borrowed;
+    state.attackers.delete(c.uid); state.blocks.delete(c.uid);
+    Object.values(state.players).forEach(q => q.zones.battlefield.forEach(x => { if (x.attachedTo === c.uid) x.attachedTo = null; }));
+    if (b.remote) { mpSend('fx', { to: P(b.from) ? P(b.from).mpSeat : null, op: 'giveBack', id: b.id, dest: 'battlefield', tp: c.tapped ? 1 : 0, c: c.counters }); }
+    else if (P(b.from)) { c.sick = false; P(b.from).zones.battlefield.push(c); }
+    log(`${nm(c)} went back to ${pname(b.from)}.`);
   }
   function fxPlayableNow(c) {
     const u = c && c.playUntil;
@@ -7917,6 +7923,8 @@ const Arena = (() => {
       if (o.kind === 'player') c.enchantedPlayer = o.seat; else c.attachedTo = o.uid;
       fxDirty();
       log(`${nm(c)} enters attached to ${fxDescribe(o)}.`);
+      // Control Magic: you control what it enchants while it stays attached (CR 613.1b)
+      if (o.kind === 'card' && fxOf(c) && fxOf(c).statics.some(st => st.controlAttached && st.status === 'auto')) fxGainControl(o, { controller: seat, srcName: c.name }, { eot: false, aura: c.uid });
     } else { if (fx && fx.permX) c._castX = fx.x || 0; c._wasCast = true; const fdk = c.faceDown && c._fdChars ? c._fdKind : null; moveCard(c.uid, seat, 'battlefield', { silent: true, noTax: true, faceDown: !!(c.faceDown && c._fdChars), row: c.faceDown && c._fdChars ? 'front' : undefined }); if (fdk) c._fdKind = fdk; }
     if (c._clonePlus) { c.counters[c._clonePlus] = (c.counters[c._clonePlus] || 0) + 1; delete c._clonePlus; requestRender(); }
     if (c._cloneEOT === 'haste') { c._cloneEOT = true; fxPumpLocal(c, 0, 0, ['haste']); }
@@ -9326,10 +9334,11 @@ const Arena = (() => {
           power: x.p != null ? str(String(x.p), 4) : null, toughness: x.t != null ? str(String(x.t), 4) : null, loyalty: x.l != null ? int(x.l, 0, 99) : null,
           colors: str(x.cl, 5).replace(/[^WUBRGC]/g, ''), faces: null, tokenParts: null, isToken: !!x.k, isCommander: !!x.cm,
           tapped: !!x.tp, faceDown: false, flipped: false, counters: readCounters(x.c), ptMod: { p: 0, t: 0 }, damage: 0, row: null, attachedTo: null, sick: true, note: '', hydrated: true,
-          borrowed: { from: slot, eot: w.eot, turn: w.turn, remote: true, id } };
+          borrowed: { from: slot, eot: w.eot, turn: w.turn, remote: true, id, aura: w.aura || null } };
         c.oracleText = c.oracle;
         c.row = defaultRow(c);
         me().zones.battlefield.push(c);
+        if (w.aura) { const af = findCard(w.aura); if (af && af.zone === 'battlefield') af.card.attachedTo = c.uid; }
         if (w.untap) c.tapped = false;
         log(`You gained control of ${nm(c)}${w.eot ? ' until end of turn' : ''}.`);
         if (w.haste) fxPumpLocal(c, 0, 0, ['haste']);

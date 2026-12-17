@@ -2093,6 +2093,8 @@
     if (/^~ is every creature type$/.test(line)) return { kind: 'static', text: line, everyTypeSelf: true, status: 'auto' };
     if (/^~ can't block$/.test(line)) return { kind: 'static', text: line, self: { cantBlock: true }, status: 'auto' };
     if (/^~ attacks each (?:combat|turn) if able$/.test(line)) return { kind: 'static', text: line, self: { mustAttack: true }, status: 'auto' };
+    // Control Magic, Mind Control: "you control enchanted creature" for as long as the Aura stays on it (CR 613.1b, 303.4)
+    if (/^you control enchanted (?:creature|permanent|artifact|land|planeswalker)$/.test(line)) return { kind: 'static', text: line, controlAttached: true, status: 'auto' };
     // Sea Serpent: "~ can't attack unless defending player controls an Island" (CR 508.1c)
     if ((m = /^~ can't attack unless defending player controls an? (\w+)$/.exec(line))) return { kind: 'static', text: line, atkUnlessDef: m[1], status: 'auto' };
     // Familiar Ground, Charging Rhino: "~ can't be blocked by more than one creature" (CR 509.1c)

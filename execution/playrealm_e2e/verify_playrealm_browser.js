@@ -1600,6 +1600,33 @@ async function suiteRules(browser, base, r) {
     assert(st.opCreatures === 1 && st.opVow === 1 && st.opNoAtk === 'me', "the opponent keeps one creature with a vow counter that can't attack me: " + JSON.stringify(st));
     await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, [af, s1, s2, keepMe, loseMe, opA, opB, pl]);
   });
+  await r.step(page, "Round 83: Control Magic takes the creature it enchants, and it goes back when the Aura is destroyed", async () => {
+    await toMain();
+    const mk = (seat, name, tl, oracle) => page.evaluate(([st, n, t, o]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r83' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = /Creature/.test(t) ? 3 : null; c.toughness = /Creature/.test(t) ? 3 : null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 3; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil','borrowed']) delete c[k]; s.players[st].zones.battlefield.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [seat, name, tl, oracle]);
+    const choosingNow = () => page.evaluate(() => document.body.classList.contains('fx-choosing'));
+    const waitChoose = async () => { for (let k = 0; k < 20; k++) { if (await choosingNow()) return true; await wait(page, 150); } return false; };
+    const drain = async () => { for (let i = 0; i < 14; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const zoneOf = (u) => page.evaluate(x => { for (const [st, p] of Object.entries(Arena._state().players)) for (const [z, cs] of Object.entries(p.zones)) if (cs.some(c => c.uid === x)) return st + ':' + z; return null; }, u);
+    const ox = await mk('p2', 'Test Stolen Ox', 'Creature — Ox', '');
+    const cm = await inject('Control Magic', 'Enchantment — Aura', 'Enchant creature\nYou control enchanted creature.'); await wait(page, 300);
+    await handCard(cm).click(); await wait(page, 400);
+    assert(await waitChoose(), 'Control Magic should ask what to enchant');
+    await page.locator(`.seat-opp .card[data-uid="${ox}"]`).first().click(); await wait(page, 400);
+    await drain();
+    assert((await zoneOf(cm)) === 'me:battlefield', 'Control Magic should be on the battlefield: ' + (await zoneOf(cm)));
+    assert((await zoneOf(ox)) === 'me:battlefield', 'the enchanted creature should be under your control: ' + (await zoneOf(ox)));
+    const att = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(c => c.uid === u); return c && c.attachedTo; }, cm);
+    assert(att === ox, 'Control Magic should stay attached to the creature: ' + att);
+    // destroying the Aura sends the creature back
+    const dis = await inject('Test Disenchant', 'Instant', 'Destroy target enchantment.'); await wait(page, 300);
+    await handCard(dis).click(); await wait(page, 400);
+    assert(await waitChoose(), 'the enchantment removal should ask for a target');
+    await page.locator(`.card[data-uid="${cm}"]`).first().click(); await wait(page, 400);
+    await drain();
+    assert((await zoneOf(cm)) === 'me:graveyard', 'Control Magic should be destroyed: ' + (await zoneOf(cm)));
+    assert((await zoneOf(ox)) === 'p2:battlefield', 'the creature should go back to its owner: ' + (await zoneOf(ox)));
+    await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); s.stack.length = 0; Arena.openTool('dice'); Arena.closeTool(); }, [ox, cm, dis]);
+  });
   await r.step(page, "Round 82: bolster picks the creature with the least toughness; vanishing and fading sacrifice at upkeep when the counters run out", async () => {
     await toMain();
     const mk = (seat, name, tl, oracle, pt, counters) => page.evaluate(([st, n, t, o, p, cs]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r82' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = p ? p[0] : null; c.toughness = p ? p[1] : null; c.counters = cs || {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 2; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil']) delete c[k]; s.players[st].zones.battlefield.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [seat, name, tl, oracle, pt, counters]);
