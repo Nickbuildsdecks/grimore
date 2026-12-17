@@ -92,5 +92,50 @@ card('Hasty token maker', 'Sorcery', 'Create a 1/1 red Goblin creature token. It
   assert.equal(a.coverage, 'full'); assert.deepEqual(a.spell.ops[1].to, { created: true }); assert.deepEqual(a.spell.ops[1].kws, ['haste']);
 });
 
+// ── round 2: the most-played Commander cards ──
+card('Cultivate', 'Sorcery', 'Search your library for up to two basic land cards, reveal those cards, put one onto the battlefield tapped and the other into your hand, then shuffle.', a => {
+  assert.equal(a.coverage, 'full'); assert.equal(op(a.spell).dest, 'split'); assert.equal(op(a.spell).filter, 'basic land'); assert.deepEqual(op(a.spell).amt, { n: 2 });
+});
+card('Beast Within', 'Instant', 'Destroy target permanent. Its controller creates a 3/3 green Beast creature token.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(op(a.spell, 1).who, { controllerOf: 0 }); assert.equal(op(a.spell, 1).def.power, 3);
+});
+card('Rhystic Study', 'Enchantment', 'Whenever an opponent casts a spell, you may draw a card unless that player pays {1}.', a => {
+  const o = op(a.triggers[0].effect); assert.equal(o.op, 'unlessPay'); assert.deepEqual(o.payer, { caster: true }); assert.deepEqual(o.mana, { n: 1 }); assert.ok(o.optional);
+});
+card('Smothering Tithe (pay sentence)', 'Instant', "Target player may pay {2}. If they don't, you create a Treasure token.", a => {
+  assert.notEqual(a.coverage, 'full');
+});
+card('Ponder', 'Sorcery', 'Look at the top three cards of your library, then put them back in any order. You may shuffle.\nDraw a card.', a => {
+  assert.equal(a.coverage, 'full'); assert.equal(op(a.spell).op, 'dig'); assert.equal(op(a.spell).rest, 'top'); assert.ok(op(a.spell, 1).optional);
+});
+card('Impulse', 'Instant', 'Look at the top four cards of your library. Put one of them into your hand and the rest on the bottom of your library in any order.', a => {
+  const d = op(a.spell); assert.equal(d.op, 'dig'); assert.equal(d.take.n, 1); assert.equal(d.rest, 'bottom');
+});
+card('Vampiric Tutor', 'Instant', 'Search your library for a card, then shuffle and put that card on top. You lose 2 life.', a => {
+  assert.equal(op(a.spell).dest, 'top'); assert.ok(op(a.spell).shuffleFirst); assert.equal(op(a.spell, 1).op, 'loseLife');
+});
+card('Reanimate', 'Sorcery', 'Put target creature card from a graveyard onto the battlefield under your control. You lose life equal to its mana value.', a => {
+  assert.equal(op(a.spell).op, 'reanimate'); assert.deepEqual(op(a.spell, 1).amt, { mvOf: { t: 0 } });
+});
+card('Fabled Passage', 'Land', '{T}, Sacrifice Fabled Passage: Search your library for a basic land card, put it onto the battlefield tapped, then shuffle. Then if you control four or more lands, untap that land.', a => {
+  const e = a.activated[0].effect; const last = e.ops[e.ops.length - 1]; assert.equal(last.op, 'if'); assert.equal(last.cond.min, 4); assert.deepEqual(last.ops[0].to, { found: true });
+});
+card('Arcane Denial', 'Instant', "Counter target spell. Its controller may draw up to two cards at the beginning of the next turn's upkeep.\nYou draw a card at the beginning of the next turn's upkeep.", a => {
+  assert.equal(op(a.spell, 1).op, 'delayed'); assert.equal(op(a.spell, 1).when, 'nextUpkeep'); assert.ok(op(a.spell, 1).ops[0].upTo);
+});
+card('Mana Vault', 'Artifact', "Mana Vault doesn't untap during your untap step.\nAt the beginning of your upkeep, you may pay {4}. If you do, untap Mana Vault.\nAt the beginning of your draw step, if Mana Vault is tapped, it deals 1 damage to you.\n{T}: Add {C}{C}{C}.", a => {
+  assert.equal(a.coverage, 'full'); assert.equal(op(a.triggers[0].effect).op, 'ifDo'); assert.deepEqual(a.triggers[1].ifCond, { selfTapped: true });
+});
+card('Sign in Blood', 'Sorcery', 'Target player draws two cards and loses 2 life.', a => { assert.deepEqual(a.spell.ops.map(o => o.op), ['draw', 'loseLife']); assert.deepEqual(op(a.spell, 1).who, { t: 0 }); });
+card('Blood Artist', 'Creature — Vampire', 'Whenever Blood Artist or another creature dies, target player loses 1 life and you gain 1 life.', a => { assert.deepEqual(a.triggers[0].event, ['dies', 'diesOther']); assert.equal(a.coverage, 'full'); });
+card('Skullclamp', 'Artifact — Equipment', 'Equipped creature gets +1/-1.\nWhenever equipped creature dies, draw two cards.\nEquip {1}', a => assert.deepEqual(a.triggers[0].event, ['attachedDies']));
+card('Toxic Deluge', 'Sorcery', 'As an additional cost to cast this spell, pay X life.\nAll creatures get -X/-X until end of turn.', a => { assert.equal(a.coverage, 'full'); assert.deepEqual(op(a.spell).p, { x: -1 }); });
+card('Reliquary Tower', 'Land', 'You have no maximum hand size.\n{T}: Add {C}.', a => assert.equal(a.coverage, 'full'));
+card('Viscera Seer', 'Creature — Vampire Wizard', 'Sacrifice a creature: Scry 1.', a => assert.deepEqual(a.activated[0].cost.sac, { kind: 'creature', other: false }));
+card('Sunken Hollow', 'Land — Island Swamp', '({T}: Add {U} or {B}.)\nSunken Hollow enters tapped unless you control two or more basic lands.', a => assert.deepEqual(a.statics[0].entersTapped, { basicMin: 2 }));
+card('Frantic Search', 'Instant', 'Draw two cards, then discard two cards. Untap up to three lands.', a => assert.equal(op(a.spell, 2).op, 'untapChoose'));
+card('Bojuka Bog', 'Land', 'Bojuka Bog enters tapped.\nWhen Bojuka Bog enters, exile target player\'s graveyard.\n{T}: Add {B}.', a => assert.equal(op(a.triggers[0].effect).op, 'exileGy'));
+card('Skullclamp-style count', 'Sorcery', 'Draw a card for each artifact you control.', a => assert.deepEqual(op(a.spell).amt, { mul: 1, count: [{ each: 'artifact', adj: [], ctrl: 'you' }] }));
+
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);

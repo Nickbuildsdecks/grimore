@@ -334,6 +334,64 @@ async function suiteRules(browser, base, r) {
     await settle(); await wait(page, 400);
     assert((await life('p2')) === before - 4, `Boros Charm: life ${before} -> ${await life('p2')}`);
   });
+  // Puts a made-up copy of a card into my hand, built from a library card with new text.
+  const inject = (name, typeLine, oracle) => page.evaluate(([n, t, o]) => {
+    const s = Arena._state(); const me = s.players.me; const src = me.zones.library[0];
+    const c = JSON.parse(JSON.stringify(src)); c.uid = 'inj' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t;
+    c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {};
+    me.zones.hand.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid;
+  }, [name, typeLine, oracle]);
+  const toMain = async () => { for (let i = 0; i < 8; i++) { if (await page.evaluate(() => /main/.test(Arena._state().phase) && Arena._state().activeSeat === 'me')) return; await page.click('#btn-pass-phase'); await wait(page, 300); } };
+  await r.step(page, 'Beast Within destroys a creature and its controller gets a 3/3 Beast', async () => {
+    const bear = await oppBear(); await wait(page, 300);
+    const bw = await inject('Beast Within', 'Instant', 'Destroy target permanent. Its controller creates a 3/3 green Beast creature token.'); await wait(page, 300);
+    await handCard(bw).click(); await wait(page, 400);
+    assert(await choosing(), 'no target prompt');
+    await page.locator(`.seat-opp .card[data-uid="${bear}"]`).click(); await wait(page, 300);
+    await settle(); await wait(page, 600);
+    assert((await where(bear)) === 'p2:graveyard', `bear is in ${await where(bear)}`);
+    const beasts = await page.evaluate(() => Arena._state().players.p2.zones.battlefield.filter(c => /Beast/.test(c.name)).map(c => [c.power, c.toughness]));
+    assert(beasts.length === 1 && String(beasts[0][0]) === '3' && String(beasts[0][1]) === '3', 'opponent Beast tokens: ' + JSON.stringify(beasts));
+    const mine = await page.evaluate(() => Arena._state().players.me.zones.battlefield.filter(c => /Beast/.test(c.name)).length);
+    assert(!mine, 'I got a Beast token instead of the opponent');
+  });
+  await r.step(page, 'Sign in Blood on myself draws two and loses 2 life', async () => {
+    await toMain();
+    const sib = await inject('Sign in Blood', 'Sorcery', 'Target player draws two cards and loses 2 life.'); await wait(page, 300);
+    const hand0 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    const life0 = await life('me');
+    await handCard(sib).click(); await wait(page, 400);
+    assert(await choosing(), 'no target prompt');
+    await page.locator('.plate[data-seat="me"] .plate-name').first().click(); await wait(page, 300);
+    await settle(); await wait(page, 500);
+    const hand1 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    assert(hand1 === hand0 - 1 + 2, `hand ${hand0} -> ${hand1}, wanted +1 net`);
+    assert((await life('me')) === life0 - 2, `life ${life0} -> ${await life('me')}`);
+  });
+  await r.step(page, 'Impulse shows the top four, one goes to hand and three to the bottom', async () => {
+    const imp = await inject('Impulse', 'Instant', 'Look at the top four cards of your library. Put one of them into your hand and the rest on the bottom of your library in any order.'); await wait(page, 300);
+    const top4 = await page.evaluate(() => Arena._state().players.me.zones.library.slice(0, 4).map(c => c.uid));
+    const hand0 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    await handCard(imp).click(); await wait(page, 400);
+    for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 300);
+    assert(await page.locator('#fx-picker.open').count(), 'no look-at-the-top picker');
+    assert((await page.locator('#fx-picker.open .fx-pick').count()) === 4, 'picker does not show four cards');
+    const pickUid = await page.locator('#fx-picker.open .fx-pick').first().getAttribute('data-uid');
+    await page.locator('#fx-picker.open .fx-pick').first().click(); await wait(page, 200);
+    await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400);
+    for (let i = 0; i < 6 && await page.locator('#fx-picker.open').count(); i++) {
+      const picks = page.locator('#fx-picker.open .fx-pick:not(.on)');
+      for (let k = await picks.count(); k > 0; k--) { await picks.first().click(); await wait(page, 120); }
+      await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400);
+    }
+    await settle(); await wait(page, 500);
+    assert(top4.includes(pickUid), 'picked card was not from the top four');
+    assert((await where(pickUid)) === 'me:hand', `picked card is in ${await where(pickUid)}`);
+    const st = await page.evaluate((t) => { const lib = Arena._state().players.me.zones.library; return { bottom: lib.slice(-3).map(c => c.uid), top: lib.slice(0, 4).map(c => c.uid) }; }, top4);
+    const rest = top4.filter(u => u !== pickUid);
+    assert(rest.every(u => st.bottom.includes(u)), 'the other three are not on the bottom');
+    assert((await page.evaluate(() => Arena._state().players.me.zones.hand.length)) === hand0, 'hand size changed wrongly');
+  });
   if (SHOTS) await page.screenshot({ path: `${OUT}/rules.png` });
   await r.step(page, 'no script errors', async () => assert(!errs.length, errs.join(' | ')));
   await ctx.close();
