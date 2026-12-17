@@ -875,6 +875,8 @@ const Arena = (() => {
     if (toZone === 'hand' || toZone === 'graveyard' || toZone === 'library') c.faceDown = false;
     if (voidCounter) c.counters.void = (c.counters.void || 0) + 1;
 
+    // "when ~ is put into a graveyard from anywhere" (Eldrazi titans): only its owner's table runs it
+    if (toZone === 'graveyard' && fxOn() && isLocalSeat(toSeat) && !c.isToken) { const gfx = fxOf(c); const gt = gfx && (gfx.triggers || []).find(t => (t.event || []).includes('toGraveSelf')); if (gt) queueMicrotask(() => fxPutTrigger(c, toSeat, gt, { name: 'toGraveSelf', seat: toSeat, uid: c.uid }).then(() => { if (state.stack.length) fxAfterStackChange(); }).catch(e => console.warn(e))); }
     if (toZone === 'battlefield' && fromZone !== 'battlefield') fxOnEnter(c, toSeat, fromZone);
     else fxDirty();
     // Syr Konrad, Desecrated Tomb: a card reaching a graveyard from somewhere other than the battlefield, or leaving one
@@ -4998,6 +5000,18 @@ const Arena = (() => {
           srcTypes = typesOf(sc);
           if (op.src.ev) dctx = Object.assign({}, ctx, { srcUid: sc.uid });
         }
+        if (op.trampleExcess && srcTypes && srcTypes.hasTrample) {
+          // Ram Through: lethal damage to the creature, the rest to its controller (CR 702.19c)
+          const o = fxRef(op.to, ctx)[0]; const tc = o && o.uid ? cardByUid(o.uid) : null;
+          if (tc && findCard(tc.uid) && findCard(tc.uid).zone === 'battlefield') {
+            const pt = effectivePT(tc) || { toughness: 0 };
+            const lethal = srcTypes.hasDeathtouch ? Math.min(1, n) : Math.max(0, Math.min(n, (+pt.toughness || 0) - (tc.damage || 0)));
+            fxDamage(o, lethal, dctx, srcTypes);
+            if (n - lethal > 0) { const ctl = fxCtrlOf(tc.uid); if (ctl) fxDamage({ kind: 'player', seat: ctl }, n - lethal, dctx, srcTypes); }
+            if (dctx !== ctx) ctx.lastDamage = dctx.lastDamage;
+            return;
+          }
+        }
         fxRef(op.to, ctx).forEach(o => fxDamage(o, op.divided ? Math.max(0, o.amt || 0) : n, dctx, srcTypes));
         if (dctx !== ctx) ctx.lastDamage = dctx.lastDamage;
         return;
@@ -5157,6 +5171,21 @@ const Arena = (() => {
         }
         // "sacrifice a creature. if you do, ...": nothing sacrificed means it didn't happen (CR 608.2c)
         if (op.who && op.who.you && !got) return false;
+        return;
+      }
+      case 'sacAll': {
+        // "each player sacrifices all colored permanents they control" (All Is Dust): indestructible doesn't help (CR 701.21a)
+        for (const pl of fxPlayersOf(fxRef(op.who, ctx))) {
+          if (!isLocalSeat(pl.seat)) { fxRemote(pl, 'sacAll', { kind: op.kind || 'permanent', colored: op.colored ? 1 : 0 }); continue; }
+          fxSacAllLocal(pl.seat, op.kind || 'permanent', !!op.colored);
+        }
+        return;
+      }
+      case 'shuffleGraveIn': {
+        for (const pl of fxPlayersOf(fxRef(op.who, ctx))) {
+          if (!isLocalSeat(pl.seat)) { fxRemote(pl, 'shuffleGraveIn', {}); continue; }
+          fxShuffleGraveLocal(pl.seat);
+        }
         return;
       }
       case 'sacSelf': { const f = findCard(ctx.srcUid); if (f && f.zone === 'battlefield' && isLocalSeat(f.seat)) { moveCard(ctx.srcUid, f.card.owner || f.seat, 'graveyard'); fxSacrificed(f.seat, f.card); } return; }
@@ -6183,6 +6212,20 @@ const Arena = (() => {
     return uids.length;
   }
   // "whenever a player sacrifices a permanent" (Mayhem Devil): one event per permanent (CR 701.17)
+  function fxSacAllLocal(seat, kind, colored) {
+    const p = P(seat); if (!p) return 0;
+    const k = String(kind || '').replace(/ ?permanent$/, ''); const list = p.zones.battlefield.filter(c => (!k || fxMatches(c, k)) && (!colored || (!c.faceDown && String(c.colors || '').replace(/[^WUBRG]/g, '').length > 0)));
+    list.forEach(c => { moveCard(c.uid, c.owner || seat, 'graveyard'); fxSacrificed(seat, c); });
+    if (list.length) log(`${pname(seat)} sacrificed ${list.length} permanent${list.length === 1 ? '' : 's'}.`);
+    return list.length;
+  }
+  function fxShuffleGraveLocal(seat) {
+    const p = P(seat); if (!p) return;
+    const n = p.zones.graveyard.length;
+    p.zones.graveyard.slice().forEach(c => moveCard(c.uid, seat, 'library', { silent: true }));
+    shuffleLibrary(seat, true);
+    log(`${pname(seat)} shuffled their graveyard (${n} card${n === 1 ? '' : 's'}) into their library.`);
+  }
   function fxSacrificed(seat, c) {
     const tok = !!(c && c.isToken);
     const sk = c ? (String(c.name || '').toLowerCase() + ' ' + String(faceOf(c).typeLine || c.typeLine || '').toLowerCase()).slice(0, 120) : '';
@@ -7137,6 +7180,8 @@ const Arena = (() => {
       const n = Object.values(lg).reduce((s, e) => s + (e && e.turn === state.turn ? e.all : 0), 0) - 1;
       if (n > 0) for (let i = 0; i < cfx.storm; i++) fxPushAbility(c, seat, { ops: [{ op: 'storm', uid: c.uid, n }], targets: [], text: `Storm: copy it ${n} time${n === 1 ? '' : 's'}` }, [], { kindLabel: 'storm trigger' });
     }
+    // "when you cast this spell" (Kozilek, Emrakul): the trigger goes on the stack above the spell (CR 603.2)
+    if (cfx) for (const tr of (cfx.triggers || [])) if ((tr.event || []).includes('castSelf')) fxPutTrigger(c, seat, tr, Object.assign({ name: 'castSelf' }, ev)).catch(e => console.warn(e));
     fxEvent('cast', ev);
     fxEvent('oppCast', ev);
     // "whenever ~ becomes the target of a spell" (Goldspan Dragon): targets were chosen as the spell was cast (CR 601.2c)
@@ -7590,6 +7635,8 @@ const Arena = (() => {
       case 'discard': fxDiscardLocal('me', int(d.n, 0, 20), !!d.random).then(() => done(`you discarded ${int(d.n, 0, 20)}.`)); return;
       case 'mill': fxMillLocal('me', int(d.n, 0, 60)); done(`you milled ${int(d.n, 0, 60)}.`); return;
       case 'gyToBottom': fxGyToBottomLocal('me'); done('your graveyard went to the bottom of your library.'); return;
+      case 'sacAll': { const n = fxSacAllLocal('me', str(d.kind, 40) || 'permanent', !!d.colored); done(`you sacrificed ${n} permanent${n === 1 ? '' : 's'}.`); return; }
+      case 'shuffleGraveIn': fxShuffleGraveLocal('me'); done('you shuffled your graveyard into your library.'); return;
       case 'sacrifice': fxSacrificeLocal('me', int(d.n, 0, 20), str(d.kind, 40) || 'permanent', !!d.orDiscard).then(() => done(`you sacrificed.`)); return;
       case 'search': fxSearchLocal('me', { filter: str(d.filter, 60), mvMax: d.mvMax == null ? undefined : int(d.mvMax, 0, 99), powMax: d.powMax == null ? undefined : int(d.powMax, 0, 99), powMin: d.powMin == null ? undefined : int(d.powMin, 0, 99), basicType: !!d.basic }, d.dest === 'hand' ? 'hand' : d.dest === 'top' ? 'top' : d.dest === 'graveyard' ? 'graveyard' : d.dest === 'landBf' ? 'landBf' : 'battlefield', !!d.tapped, int(d.n, 1, 5), true).then(() => done('you searched your library.')); return;
       case 'tokens': {

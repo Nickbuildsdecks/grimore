@@ -1232,6 +1232,51 @@ async function suiteRules(browser, base, r) {
     await page.evaluate(u => { const p = Arena._state().players.p2; p.zones.battlefield = p.zones.battlefield.filter(x => x.uid !== u); }, bear);
     await dropMine('Elesh Norn, Grand Cenobite'); await dropMine('Test Squire');
   });
+  await r.step(page, 'Round 30: Kozilek draws four on cast, All Is Dust takes colored permanents, Ram Through tramples over', async () => {
+    await toMain();
+    const hand = () => page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    const kz = await inject('Kozilek, Butcher of Truth', 'Legendary Creature — Eldrazi', "When you cast this spell, draw four cards.\nAnnihilator 4 (Whenever this creature attacks, defending player sacrifices four permanents.)\nWhen Kozilek, Butcher of Truth is put into a graveyard from anywhere, its owner shuffles their graveyard into their library."); await wait(page, 300);
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.hand.find(x => x.uid === u); c.manaCost = ''; c.cmc = 0; c.power = '12'; c.toughness = '12'; }, kz);
+    const h0 = await hand();
+    await handCard(kz).click(); await wait(page, 500); await settle(); await wait(page, 600);
+    assert((await hand()) === h0 - 1 + 4, `casting Kozilek should draw four (hand ${h0} -> ${await hand()}, wanted ${h0 + 3})`);
+    assert(/battlefield/.test(String(await where(kz))), 'Kozilek should resolve onto the battlefield, it is in ' + (await where(kz)));
+    // put into a graveyard from anywhere: the graveyard goes back into the library
+    const total0 = await page.evaluate(() => { const me = Arena._state().players.me; return me.zones.library.length + me.zones.graveyard.length; });
+    const kill = await inject('Test Murder', 'Instant', 'Destroy target creature.'); await wait(page, 300);
+    await handCard(kill).click(); await wait(page, 400);
+    assert(await choosing(), 'Test Murder asked for no target');
+    await page.locator(`.seat-me .card[data-uid="${kz}"]`).click(); await wait(page, 300);
+    await settle(); await wait(page, 600); await settle(); await wait(page, 600);
+    const gz = await page.evaluate(() => { const me = Arena._state().players.me; return { gy: me.zones.graveyard.length, total: me.zones.library.length + me.zones.graveyard.length }; });
+    assert(gz.gy === 0, 'Kozilek going to the graveyard should shuffle the graveyard into the library, ' + gz.gy + ' cards are left there');
+    assert(gz.total === total0 + 2, `the library should hold the old graveyard plus Kozilek and Test Murder (${total0} -> ${gz.total})`);
+    const dust = await inject('All Is Dust', 'Kindred Sorcery — Eldrazi', 'Each player sacrifices all permanents they control that are one or more colors.'); await wait(page, 300);
+    const red = await myCreature('Test Red Bear', 'Creature — Bear', '', '2', '2');
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); c.colors = 'R'; }, red);
+    const rock = await myCreature('Test Rock', 'Artifact', '', null, null);
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); c.colors = ''; }, rock);
+    const bear = await oppBear(); await page.evaluate(u => { const c = Arena._state().players.p2.zones.battlefield.find(x => x.uid === u); c.colors = 'G'; }, bear);
+    await handCard(dust).click(); await wait(page, 500); await settle(); await wait(page, 600);
+    assert(!/battlefield/.test(String(await where(red))), 'All Is Dust should take your red creature, it is in ' + (await where(red)));
+    assert(!/battlefield/.test(String(await where(bear))), "All Is Dust should take the opponent's green creature, it is in " + (await where(bear)));
+    assert(/battlefield/.test(String(await where(rock))), 'All Is Dust should leave a colorless artifact, it is in ' + (await where(rock)));
+    await dropMine('Test Rock');
+    // Ram Through with a trampler: 2 to the 2/2, 3 to its controller
+    await page.evaluate(() => { const p2 = Arena._state().players.p2; if (p2.prot) p2.prot = null; });
+    const tr = await myCreature('Test Trampler', 'Creature — Beast', 'Trample', '5', '5');
+    const bear2 = await oppBear(); await wait(page, 300);
+    const life0 = await life('p2');
+    const ram = await inject('Ram Through', 'Sorcery', "Target creature you control deals damage equal to its power to target creature you don't control. If the creature you control has trample, excess damage is dealt to that creature's controller instead."); await wait(page, 300);
+    await handCard(ram).click(); await wait(page, 400);
+    assert(await choosing(), 'Ram Through asked for no target');
+    await page.locator(`.seat-me .card[data-uid="${tr}"]`).click(); await wait(page, 300);
+    await page.locator(`.seat-opp .card[data-uid="${bear2}"]`).click(); await wait(page, 300);
+    await settle(); await wait(page, 600);
+    assert((await where(bear2)) === 'p2:graveyard', 'the 2/2 should die to Ram Through, it is in ' + (await where(bear2)));
+    assert((await life('p2')) === life0 - 3, `the excess 3 should hit the opponent (${life0} -> ${await life('p2')})`);
+    await dropMine('Test Trampler');
+  });
   await r.step(page, 'Round 24: Veil of Summer, Mistrise Village and Haywire Mite', async () => {
     await toMain();
     // Veil of Summer: a card only if an opponent cast a blue or black spell, no counters this turn, hexproof from blue and black

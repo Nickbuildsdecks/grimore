@@ -31,7 +31,7 @@
     convoke: 'none', delve: 'none', improvise: 'none', affinity: 'none', 'split second': 'none',
     devoid: 'none', 'can\'t be countered': 'none',
     hideaway: 'manual', protection: 'assist', kicker: 'assist', multikicker: 'assist', exalted: 'auto', landfall: 'auto',
-    cascade: 'manual', storm: 'auto', annihilator: 'manual', crew: 'assist', ninjutsu: 'manual',
+    cascade: 'manual', storm: 'auto', annihilator: 'auto', crew: 'assist', ninjutsu: 'manual',
     madness: 'manual', evoke: 'assist', escape: 'manual', bestow: 'manual', dash: 'assist', unearth: 'assist',
     embalm: 'manual', eternalize: 'manual', mutate: 'manual', morph: 'manual', megamorph: 'manual',
     disguise: 'manual', cloak: 'manual', suspend: 'manual', 'living weapon': 'assist', reconfigure: 'assist',
@@ -560,7 +560,7 @@
       return [{ op: 'fight', a, b }];
     }],
     // destroy / exile / bounce
-    [/^destroy (.+?)(?:\. (?:it|they) can't be regenerated)?$/, (m, ctx) => { const parts = m[1].split(/ and (?=@t)/); const ops = []; for (const p of parts) { const r = readRef(p, ctx); if (!r) return null; ops.push({ op: 'destroy', to: r }); } return ops; }],
+    [/^destroy (.+?)(?:\. (?:it|they) can't be regenerated)?$/, (m, ctx) => { const parts = m[1].split(/(?:,? and |, )(?=@t)/); const ops = []; for (const p of parts) { const r = readRef(p, ctx); if (!r) return null; ops.push({ op: 'destroy', to: r }); } return ops; }],
     [/^exile (.+?)(?: until .*)?$/, (m, ctx) => {
       if (/ until /.test(m[0]) || /top|library|hand|from your graveyard$|cards? from/.test(m[1])) return null;
       const parts = m[1].split(/ and (?=@t)/); const ops = []; for (const p of parts) { const r = readRef(p, ctx); if (!r) return null; ops.push({ op: 'exile', to: r }); } return ops;
@@ -663,6 +663,9 @@
     [/^(tap|untap) (.+?)(?:\. (?:it|that creature|those creatures) doesn't untap during its controller's next untap step)?$/, (m, ctx) => { const parts = m[2].split(/ and (?=@t)/); const ops = []; for (const p of parts) { const r = readRef(p, ctx); if (!r) return null; ops.push({ op: m[1], to: r }); } return ops; }],
     [/^(@t\d+|it|that creature|those creatures) (?:doesn't|don't) untap during (?:its|their) controller'?s'? next untap step$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'freeze', to: r }] : null; }],
     // sacrifice
+    [/^(?:(you|each player|@t\d+|its owner) )?shuffles? (?:your|their|his or her) graveyard into (?:your|their|his or her) library$/, (m, ctx) => { const w = !m[1] || m[1] === 'its owner' ? { you: true } : readRef(m[1], ctx); return w ? [{ op: 'shuffleGraveIn', who: w }] : null; }],
+    // All Is Dust, Bane of Progress-style "sacrifices all X they control" (CR 701.21: sacrifice ignores indestructible)
+    [/^(each player|each opponent|you) sacrifices? all (colored permanents|permanents|creatures|artifacts|enchantments|lands|nonland permanents|planeswalkers)(?: they control| you control)?(?: that are one or more colors)?$/, (m, ctx) => { const w = readRef(m[1], ctx); if (!w) return null; const colored = /colored|one or more colors/.test(m[0]); const k = m[2].replace(/^colored /, '').replace(/s$/, '').replace(/^nonland permanent$/, 'nonland permanent'); return [{ op: 'sacAll', who: w, kind: k, colored }]; }],
     [new RegExp(`^(each opponent|each other player|each player|@t\\d+|that player|you) sacrifices? ${NUM} (creatures?|permanents?|artifacts?|enchantments?|lands?|nonland permanents?|creatures? or planeswalkers?|attacking creatures?|nontoken creatures?)(?: (?:they|you) control)?(?: of (?:their|your) choice)?$`), (m, ctx) => { const w = readRef(m[1], ctx); const k = m[3].replace(/s$/, '').replace(/s or /, ' or '); return w ? [{ op: 'sacrifice', who: w, amt: amount(m[2], ctx), kind: k }] : null; }],
     [/^sacrifice ~$/, () => [{ op: 'sacSelf' }]],
     // Wurmcoil Engine: "create a 3/3 ... token with deathtouch and a 3/3 ... token with lifelink": two different tokens
@@ -971,6 +974,8 @@
     if (/^reveal the top card of your library and put that card into your hand\. you lose life equal to its mana value\. you may repeat this process any number of times$/.test(whole)) sents.splice(0, sents.length, 'ad nauseam');
     // Dauthi Voidwalker: in a live game the card sits on its owner's screen, so that case is by hand
     if (/^choose an exiled card an opponent owns with a void counter on it\. you may play it this turn without paying its mana cost$/.test(whole)) sents.splice(0, sents.length, 'void play');
+    // Decimate: "choose target A, target B ... destroy the chosen permanents" is one destroy of each target
+    { const dm = /^choose ((?:target [a-z]+, )+(?:and )?target [a-z]+|target [a-z]+ and target [a-z]+)\. destroy the chosen permanents$/.exec(whole); if (dm) sents.splice(0, sents.length, 'destroy ' + dm[1]); }
     if (/^each player exiles all creature cards from their graveyard, then sacrifices all creatures they control, then puts all cards they exiled this way onto the battlefield$/.test(whole)) sents.splice(0, sents.length, 'living death');
     // Archdruid's Charm: a land goes onto the battlefield tapped, anything else into your hand
     if (/^search your library for an? ([a-z]+ or [a-z]+) card and reveal it\. put it onto the battlefield tapped if it's a land card\. otherwise, put it into your hand\. then shuffle$/.test(whole)) sents.splice(0, sents.length, `search your library for a ${/^search your library for an? ([a-z]+ or [a-z]+) card/.exec(whole)[1]} card landbf`);
@@ -985,6 +990,8 @@
       if (/^add (?:\{[^}]+\})+ instead if there are seven or more cards in your graveyard$/.test(s)) continue;
       // Plaguecrafter: "each player who can't discards a card"
       if (/^if (?:it|that creature) would leave the battlefield, exile it instead of putting it anywhere else$/.test(s)) { const r = readRef('it', ctx); if (r) { eff.ops.push({ op: 'exileOnLeave', to: r }); continue; } }
+      // Ram Through: with trample, damage past lethal goes to the creature's controller (CR 702.19)
+      if (/^if the creature you control has trample, excess damage is dealt to that creature's controller instead$/.test(s) && eff.ops.length && eff.ops[eff.ops.length - 1].op === 'damage') { eff.ops[eff.ops.length - 1].trampleExcess = true; continue; }
       if (/^each (?:player|opponent) who can't discards a card$/.test(s) && eff.ops.length && eff.ops[eff.ops.length - 1].op === 'sacrifice') { eff.ops[eff.ops.length - 1].orDiscard = 1; continue; }   // Cabal Ritual: mana is tapped by hand
       // "choose target creature card in your graveyard": the target was chosen on cast (CR 601.2c)
       if (/^choose (?:one |two |three )?target [a-z ]+ cards? in (?:your|a) graveyard$/.test(s)) { extractTargets(s, eff.targets); ctx.last = 'T' + (eff.targets.length - 1); continue; }
@@ -1168,6 +1175,8 @@
     [/^~ becomes blocked$/, () => ({ event: ['blocked'] })],
     [/^~ deals combat damage to a player(?: or battle)?$/, () => ({ event: ['combatDamagePlayer'] })],
     [/^~ deals combat damage to an opponent$/, () => ({ event: ['combatDamagePlayer'] })],
+    [/^~ is put into a graveyard from anywhere$/, () => ({ event: ['toGraveSelf'] })],
+    [/^you cast (?:~|this spell)$/, () => ({ event: ['castSelf'] })],
     [/^you cast a noncreature spell$/, () => ({ event: ['cast'], filter: { not: 'creature' } })],
     [/^you cast an instant or sorcery spell$/, () => ({ event: ['cast'], filter: { is: ['instant', 'sorcery'] } })],
     [/^you cast a creature spell$/, () => ({ event: ['cast'], filter: { is: ['creature'] } })],
@@ -1677,6 +1686,7 @@
           if (k.name === 'cascade') { k.status = 'auto'; out.cascade = (out.cascade || 0) + 1; }
           if (k.name === 'storm') out.storm = (out.storm || 0) + 1;
           if (k.name === 'riot') out.riot = true;
+          if (k.name === 'annihilator') { if (/^\d+$/.test(k.param)) out.triggers.push({ kind: 'trigger', text: 'annihilator ' + k.param, event: ['attack'], effect: { targets: [], ops: [{ op: 'sacrifice', who: { defending: true }, amt: { n: +k.param }, kind: 'permanent' }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true }); else k.status = 'manual'; }
           if (k.name === 'exalted') out.triggers.push({ kind: 'trigger', text: 'exalted', event: ['youAttack'], filter: { alone: true }, effect: { targets: [], ops: [{ op: 'pump', to: { ev: true }, p: 1, t: 1, kws: [] }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
           if (k.name === 'bushido' && /^\d+$/.test(k.param)) out.triggers.push({ kind: 'trigger', text: 'bushido ' + k.param, event: ['block', 'blocked'], effect: { targets: [], ops: [{ op: 'pump', to: { self: true }, p: +k.param, t: +k.param, kws: [] }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
           if (k.name === 'bushido' && !/^\d+$/.test(k.param)) k.status = 'manual';
