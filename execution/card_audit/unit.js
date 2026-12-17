@@ -478,5 +478,41 @@ card('Once each turn limit', 'Artifact', '{1}: Scry 1. Activate only once each t
 card('During your turn limit', 'Artifact', '{1}: Scry 1. Activate only during your turn.', a => { assert.ok(a.activated[0].limitYourTurn); assert.ok(!a.activated[0].limitOnce); });
 card('Unparsed only-if limit', 'Artifact', '{1}: Scry 1. Activate only if a dragon died this turn.', a => { assert.equal(a.activated[0].limitCond.text, 'a dragon died this turn'); assert.equal(a.activated[0].status, 'assist'); });
 
+card('Rest in Peace', 'Enchantment', 'When Rest in Peace enters, exile all graveyards.\nIf a card or token would be put into a graveyard from anywhere, exile it instead.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.statics[0].graveExile, { who: 'all', counter: null });
+});
+card('Leyline of the Void', 'Enchantment', "If Leyline of the Void is in your opening hand, you may begin the game with it on the battlefield.\nIf a card would be put into an opponent's graveyard from anywhere, exile it instead.", a => {
+  assert.equal(a.coverage, 'full'); assert.ok(a.statics[0].leyline); assert.equal(a.statics[1].graveExile.who, 'opp');
+});
+card('Dauthi Voidwalker', 'Creature — Dauthi Minion', "Shadow (This creature can block or be blocked by only creatures with shadow.)\nIf a card would be put into an opponent's graveyard from anywhere, instead exile it with a void counter on it.\n{T}, Sacrifice Dauthi Voidwalker: Choose an exiled card an opponent owns with a void counter on it. You may play it this turn without paying its mana cost.", a => {
+  assert.deepEqual(a.statics[0].graveExile, { who: 'opp', counter: 'void' }); assert.equal(op(a.activated[0].effect).op, 'voidPlay'); assert.equal(a.activated[0].status, 'assist');
+});
+card('Leyline of Sanctity', 'Enchantment', 'If Leyline of Sanctity is in your opening hand, you may begin the game with it on the battlefield.\nYou have hexproof.', a => {
+  assert.equal(a.coverage, 'full'); assert.equal(a.statics[1].playerHexproof, 'hexproof');
+});
+card('Necropotence', 'Enchantment', 'Skip your draw step.\nWhenever you discard a card, exile that card from your graveyard.\nPay 1 life: Exile the top card of your library face down. Put that card into your hand at the beginning of your next end step.', a => {
+  assert.equal(a.coverage, 'full'); assert.ok(a.statics[0].skipDraw); assert.deepEqual(a.triggers[0].event, ['discard']); assert.deepEqual(op(a.triggers[0].effect), { op: 'exile', to: { ev: true } });
+  const ops = a.activated[0].effect.ops; assert.ok(ops[0].faceDown); assert.equal(ops[1].op, 'delayed'); assert.equal(ops[1].when, 'yourEnd'); assert.deepEqual(ops[1].ops[0], { op: 'bounce', to: { exiled: true } });
+});
+card("Grafdigger's Cage", 'Artifact', "Creature cards in graveyards and libraries can't enter the battlefield.\nPlayers can't cast spells from graveyards or libraries.", a => {
+  assert.equal(a.coverage, 'full'); assert.ok(a.statics[0].cageEnter); assert.ok(a.statics[1].cageCast);
+});
+card("Thassa's Oracle", 'Creature — Merfolk Wizard', "When Thassa's Oracle enters, look at the top X cards of your library, where X is your devotion to blue. Put up to one of them on top of your library and the rest on the bottom of your library in a random order. If X is greater than or equal to the number of cards in your library, you win the game.", a => {
+  assert.equal(a.coverage, 'full'); const ops = a.triggers[0].effect.ops;
+  assert.deepEqual(ops[0].n, { devotion: 'U' }); assert.equal(ops[0].take.dest, 'top'); assert.ok(ops[0].take.upTo); assert.equal(ops[0].rest, 'bottom'); assert.ok(ops[0].random);
+  assert.deepEqual(ops[1], { op: 'if', cond: { geLib: { devotion: 'U' } }, ops: [{ op: 'winGame' }] });
+});
+card('Ad Nauseam', 'Instant', 'Reveal the top card of your library and put that card into your hand. You lose life equal to its mana value. You may repeat this process any number of times.', a => {
+  assert.equal(a.coverage, 'full'); assert.equal(op(a.spell).op, 'adNauseam');
+});
+card('Shark Typhoon', 'Enchantment', "Whenever you cast a noncreature spell, create an X/X blue Shark creature token with flying, where X is that spell's mana value.\nCycling {X}{1}{U} ({X}{1}{U}, Discard this card: Draw a card.)\nWhen you cycle Shark Typhoon, create an X/X blue Shark creature token with flying.", a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(op(a.triggers[0].effect).ptX, { evMv: true }); assert.deepEqual(a.triggers[1].event, ['cycleSelf']); assert.deepEqual(op(a.triggers[1].effect).ptX, { x: true });
+});
+card('Ophiomancer', 'Creature — Human Shaman', 'At the beginning of each upkeep, if you control no Snakes, create a 1/1 black Snake creature token with deathtouch.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.triggers[0].ifCond, { count: [{ each: 'permanent', adj: [], ctrl: 'you', subtype: 'snake' }], max: 0 });
+});
+card('Drake Haven', 'Enchantment', 'Whenever you cycle or discard a card, you may pay {1}. If you do, create a 2/2 blue Drake creature token with flying.', a => assert.deepEqual(a.triggers[0].event, ['discard']));
+card('Avenger of Zendikar X/X check: Ooze token', 'Sorcery', 'Create an X/X green Ooze creature token.', a => { assert.equal(a.coverage, 'full'); assert.deepEqual(op(a.spell).ptX, { x: true }); });
+
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);

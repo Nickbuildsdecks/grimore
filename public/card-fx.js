@@ -324,6 +324,7 @@
     let m;
     if (/^(?:~'s|its) power$/.test(t)) return { powerOf: t[0] === '~' || !ctx.last ? { self: true } : ctx.last === 'self' ? { self: true } : { t: +ctx.last.slice(1) } };
     if (/^the number of cards in your hand$/.test(t)) return { hand: true };
+    if (/^that spell's mana value$/.test(t)) return { evMv: true };
     if ((m = /^the number of ([+-]1\/[+-]1|\w+) counters on ~$/.exec(t))) return { countersOn: m[1] };
     if (/^the number of opponents you have$/.test(t)) return { opponents: true };
     if (/^the number of basic land types among lands you control$/.test(t)) return { domain: true };
@@ -361,7 +362,12 @@
       let tail = '';
       if (w) { tail = ' ' + w[1]; what = what.slice(0, w.index); }
       if (/ you control$|commander|basic land type/.test(what)) return null;
-      const g = readGroup(what + ' you control' + tail);
+      let g = readGroup(what + ' you control' + tail);
+      // "you control no Snakes", "you control a Goblin": a creature type stands alone
+      if (!g && !tail && /^[a-z]+$/.test(what) && !/^(?:lands?|artifacts?|creatures?|enchantments?|planeswalkers?|permanents?|tokens?|cards?|spells?|battles?|equipment|auras?)$/.test(what)) {
+        const sing = /ves$/.test(what) ? what.replace(/ves$/, 'f') : /(?:ss|us)$/.test(what) ? what : what.replace(/s$/, '');
+        g = { each: 'permanent', adj: [], ctrl: 'you', subtype: sing };
+      }
       if (!g || g === 'you' || g.each === 'player' || g.each === 'opponent') return null;
       if (m[1] === 'another') g.other = true;
       if (m[1] === 'no') return { count: [g], max: 0 };
@@ -383,6 +389,7 @@
     if ((m = /^you attacked with (two|three|four) or more creatures this turn$/.exec(t))) return { attackedMin: num(m[1]) };
     if (/^you attacked this turn$/.test(t)) return { attackedMin: 1 };
     if (/^an opponent controls more lands than you$/.test(t)) return { oppMoreLands: true };
+    if (/^x is greater than or equal to the number of cards in your library$/.test(t)) return { xGeLib: true };
     if ((m = /^x is (\d+) or (?:more|greater)$/.exec(t))) return { xMin: +m[1] };
     if (/^it doesn't have the same name as another creature you control or a creature card in your graveyard$/.test(t)) return { uniqueName: true };
     if (/^it's not your turn$/.test(t)) return { yourTurn: false };
@@ -403,6 +410,8 @@
   }
   // "if COND, X" and "if COND, X instead": X replaces the sentence before it when the condition holds
   function condOps(cond, text, eff, ctx) {
+    // Thassa's Oracle: "if X is ..." means the X a sentence before defined
+    if (cond && cond.xGeLib) { if (!ctx.xIsLast) return false; cond = { geLib: Object.assign({}, ctx.xIsLast) }; }
     let t = String(text).trim();
     const instead = / instead$/.test(t);
     if (instead) t = t.replace(/ instead$/, '');
@@ -542,6 +551,7 @@
       if (m[1] && !who) return null;
       if (/attacking/.test(m[0])) r.note = 'attacking';
       if (!who) ctx.last = 'created';
+      if (r.ptX) ctx.x = true;
       const o = Object.assign({ op: 'tokens' }, r, { amt: r.amt === 'X' ? (ctx.x = true, { x: true }) : { n: r.amt } });
       if (who) o.who = who;
       return [o];
@@ -566,7 +576,17 @@
     [/^(its controller|that player|@t\d+|that land's controller|that creature's controller|that permanent's controller) (?:may )?search(?:es)? their library for (?:a|an) (.+?), puts? (?:it|that card) onto the battlefield( tapped)?(?:, then shuffles?)?$/, (m, ctx) => { const w = readRef(m[1], ctx); const f = searchFilter(m[2]); return w && f ? [Object.assign({ op: 'search', who: w, amt: { n: 1 }, dest: 'battlefield', tapped: !!m[3], optional: true }, f)] : null; }],
     [/^destroy (@t\d+) if it has mana value (\d+) or less$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'destroy', to: r, ifMvMax: +m[2] }] : null; }],
     [new RegExp(`^exile the top ${NUM} cards? of your library$`), (m, ctx) => { ctx.last = 'exiled'; return [{ op: 'exileTop', amt: amount(m[1], ctx) }]; }],
-    [/^exile the top card of your library$/, (m, ctx) => { ctx.last = 'exiled'; return [{ op: 'exileTop', amt: { n: 1 } }]; }],
+    [/^exile the top card of your library( face down)?$/, (m, ctx) => { ctx.last = 'exiled'; return [{ op: 'exileTop', amt: { n: 1 }, faceDown: !!m[1] }]; }],
+    // Necropotence: the exiled card goes to your hand later
+    [/^put (?:it|them|that card|those cards) into your hand$/, (m, ctx) => ctx.last === 'exiled' && !ctx.dig ? [{ op: 'bounce', to: { exiled: true } }] : null],
+    // Necropotence's discard trigger, Bojuka-style removal of one card
+    [/^exile (it|that card|@t\d+) from (?:your|its owner's|their|that player's) graveyard$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'exile', to: r }] : null; }],
+    // Thassa's Oracle (CR 104.2a)
+    [/^you win the game$/, () => [{ op: 'winGame' }]],
+    [new RegExp(`^put (up to ${NUM}|${NUM}) of them on top of your library and the rest on the bottom of your library(?: in (any|a random) order)?$`), (m, ctx) => { if (!ctx.dig) return null; ctx.dig.take = { n: num(m[2] || m[3]), upTo: !!m[2], dest: 'top', filter: 'card' }; ctx.dig.rest = 'bottom'; if (m[4] === 'a random') ctx.dig.random = true; return []; }],
+    [new RegExp(`^put (up to ${NUM}|${NUM}) of them on top of your library$`), (m, ctx) => { if (!ctx.dig) return null; ctx.dig.take = { n: num(m[2] || m[3]), upTo: !!m[2], dest: 'top', filter: 'card' }; return []; }],
+    [/^ad nauseam$/, () => [{ op: 'adNauseam' }]],
+    [/^void play$/, () => [{ op: 'voidPlay', assist: true }]],
     // "you may play that card this turn", "until the end of your next turn, you may play those cards" (CR 611.2)
     [/^(?:play|cast) (?:that card|those cards|them|it|the exiled cards?) (?:this turn|until (?:the )?end of (your next )?turn)$/, (m, ctx) => ctx.last === 'exiled' ? [{ op: 'playExiled', next: !!m[1] }] : null],
     // Tireless Provisioner: "create a food token or a treasure token"
@@ -678,9 +698,11 @@
       const kws = withText ? kwSplit(withText) : [];
       if (withText && !kws.length) return null;
       if (!pw && /creature/.test(typeWord)) return null;
-      if (pw === 'x' || tg === 'x') return null;
+      // an X/X token: X is counted as the effect resolves
+      const ptX = pw === 'x' && tg === 'x';
+      if ((pw === 'x' || tg === 'x') && !ptX) return null;
       const cap = (w) => w.replace(/\b\w/g, c => c.toUpperCase());
-      return { amt, tapped: !!tappedW, def: { name: cap(subtypes || typeWord), power: pw != null ? +pw : undefined, toughness: tg != null ? +tg : undefined, colors: colors.join('') || 'C', typeLine: `Token ${legendW ? 'Legendary ' : ''}${cap(typeWord)}${subtypes ? ' — ' + cap(subtypes) : ''}`, oracle: kws.map(cap).join(', ') } };
+      return { amt, tapped: !!tappedW, ptX: ptX ? { x: true } : undefined, def: { name: cap(subtypes || typeWord), power: ptX ? 0 : pw != null ? +pw : undefined, toughness: ptX ? 0 : tg != null ? +tg : undefined, colors: colors.join('') || 'C', typeLine: `Token ${legendW ? 'Legendary ' : ''}${cap(typeWord)}${subtypes ? ' — ' + cap(subtypes) : ''}`, oracle: kws.map(cap).join(', ') } };
     }
     m = new RegExp(`^${NUM} (tapped )?(${TOKEN_NAMED.join('|')})$`).exec(s.replace(/ tokens?$/, ''));
     if (m) return { amt: num(m[1]), tapped: !!m[2], named: m[3].replace(/\b\w/, c => c.toUpperCase()) };
@@ -738,6 +760,8 @@
       if (o.p != null) o.p = fix(o.p);
       if (o.t != null) o.t = fix(o.t);
       if (o.mana && o.mana.x) o.mana = Object.assign({}, cnt);
+      if (o.op === 'dig' && o.n) o.n = fix(o.n);
+      if (o.ptX) o.ptX = fix(o.ptX);
       if (o.ops) replaceX(o.ops, cnt);
       if (o.then) replaceX(o.then, cnt);
     }
@@ -754,6 +778,9 @@
     if (/^look at the top card of your library\. if it's a creature card of the chosen type, you may reveal it and put it into your hand$/.test(whole)) sents.splice(0, sents.length, 'horn top');
     if (/^create a token that's a copy of equipped creature, except the token isn't legendary\. that token gains haste$/.test(whole)) sents.splice(0, sents.length, 'create a token that\'s a copy of equipped creature, except it isn\'t legendary and has haste');
     if (/^its controller may draw a card if its power is greater than each other creature's power$/.test(whole)) sents.splice(0, sents.length, 'selvala draw');
+    if (/^reveal the top card of your library and put that card into your hand\. you lose life equal to its mana value\. you may repeat this process any number of times$/.test(whole)) sents.splice(0, sents.length, 'ad nauseam');
+    // Dauthi Voidwalker: in a live game the card sits on its owner's screen, so that case is by hand
+    if (/^choose an exiled card an opponent owns with a void counter on it\. you may play it this turn without paying its mana cost$/.test(whole)) sents.splice(0, sents.length, 'void play');
     if (/^until your next turn, your life total can't change and you gain protection from everything\. all permanents you control phase out\b/.test(whole)) sents.splice(0, sents.length, 'teferi protection', ...sents.filter(x => /^exile ~$/.test(x.trim())));
     for (let raw of sents) {
       let s = raw.trim().replace(/^change the target of (target spell or ability) with a single target\.?$/, 'choose new targets for $1');
@@ -838,7 +865,7 @@
       }
       if (!ok) { const tm = /@t(\d+)/.exec(t); if (tm) ctx.last = 'T' + tm[1]; eff.unparsed.push(raw); continue; }
       if (all.length && all.every(o => o.op === 'mana')) { eff.manaOnly = true; continue; }
-      if (xIs) { replaceX(all, xIs); ctx.x = ctx._xBefore || false; }
+      if (xIs) { replaceX(all, xIs); ctx.x = ctx._xBefore || false; ctx.xIsLast = xIs; }
       if (optional) { all.forEach(o => { o.optional = true; o._sent = si; }); eff._lastText = s; (eff._optT = eff._optT || {})[si] = s; }
       eff._lastStart = eff.ops.length;
       eff.ops = eff.ops.concat(all);
@@ -860,7 +887,7 @@
     if (eff._optT) { eff.optTexts = eff._optT; delete eff._optT; }
     if (ctx.x) eff.x = true;
     if (extra) Object.assign(eff, extra);
-    eff.status = eff.manaOnly && !eff.ops.length && !eff.unparsed.length ? 'none' : !eff.ops.length ? 'manual' : eff.unparsed.length ? 'assist' : 'auto';
+    eff.status = eff.manaOnly && !eff.ops.length && !eff.unparsed.length ? 'none' : !eff.ops.length ? 'manual' : eff.unparsed.length || eff.ops.some(o => o.assist) ? 'assist' : 'auto';
     if (eff.targets.some(t => t.unknown || (t.kinds && t.kinds.includes('ability') && !(t.kinds.includes('spell') && eff.ops.every(o => o.op === 'retarget' || o.op === 'counter'))))) eff.status = 'manual';
     return eff;
   }
@@ -914,6 +941,9 @@
     [/^(another )?(nontoken )?creature you control dies$/, (m) => ({ event: ['diesOther'], filter: { kind: 'creature', other: !!m[1], nontoken: !!m[2], ctrl: 'you' } })],
     [/^(another )?creature dies$/, (m) => ({ event: ['diesOther'], filter: { kind: 'creature', other: !!m[1] } })],
     [/^you gain life$/, () => ({ event: ['lifeGain'] })],
+    [/^you (?:cycle or )?discard (?:a|one or more|another) cards?$/, () => ({ event: ['discard'] })],
+    [/^you cycle (?:a|another) card$/, () => ({ event: ['cycle'] })],
+    [/^you cycle ~$/, () => ({ event: ['cycleSelf'] })],
     [/^an opponent draws a card$/, () => ({ event: ['oppDraw'] })],
     [/^an opponent draws their (second|third) card each turn$/, (m) => ({ event: ['oppDraw'], filter: { nth: m[1] === 'second' ? 2 : 3 } })],
     [/^(?:a|an) (creature|artifact|land|permanent|nontoken creature) an opponent controls enters(?: the battlefield)?$|^(?:a|an) (creature|artifact|land|permanent) enters(?: the battlefield)? under an opponent's control$/, (m) => ({ event: ['etbOther'], filter: { kind: (m[1] || m[2]).replace(/^nontoken /, '').replace('permanent', ''), nontoken: /nontoken/.test(m[0]), ctrl: 'opp' } })],
@@ -948,14 +978,13 @@
     const once = /(?:^|\.\s*)this ability triggers only once each turn$/.test(body);
     if (once) body = body.replace(/\.?\s*this ability triggers only once each turn$/, '');
     // "it" and "that creature" in "whenever a creature you control enters/dies/attacks" mean the one that did
-    const evHint = !/^~ /.test(cond) && !trig.attached && trig.event.some(e => e === 'etbOther' || e === 'diesOther' || e === 'attackOther') && !trig.batch ? { last: 'ev' } : null;
+    const evHint = !/^~ /.test(cond) && !trig.attached && trig.event.some(e => e === 'etbOther' || e === 'diesOther' || e === 'attackOther' || e === 'discard') && !trig.batch ? { last: 'ev' } : null;
     const eff = parseEffect(body, null, /^~ /.test(cond) ? Object.assign({ last: 'self' }, hint || {}) : evHint ? Object.assign(evHint, hint || {}) : hint);
     const out = Object.assign({ kind: 'trigger', text: line, cond, effect: eff, once }, trig);
     const ifCond = ifClause ? parseCond(ifClause) : null;
     if (ifCond) { out.ifCond = ifCond; out.status = eff.status; }
     else if (ifClause) { out.ifClause = ifClause; out.status = eff.status === 'auto' ? 'assist' : eff.status; }
     else out.status = eff.status;
-    if (trig.each) out.status = out.status === 'auto' ? 'assist' : out.status;
     return out;
   }
 
@@ -1017,6 +1046,17 @@
     if (/^if ~ would enter(?: the battlefield)?, you may discard a land card instead\. if you do, put ~ onto the battlefield\. if you don't, put it into its owner's graveyard$/.test(line)) return { kind: 'static', text: line, moxDiamond: true, status: 'auto' };
     // Fierce Guardianship, Deflecting Swat: free when you control a commander (mana is paid by hand)
     if (/^if you control a commander, you may cast (?:~|this spell) without paying its mana cost$/.test(line)) return { kind: 'static', text: line, freeIfCommander: true, status: 'none' };
+    // Rest in Peace, Leyline of the Void, Dauthi Voidwalker: a replacement effect on the way to a graveyard (CR 614.1a)
+    if ((m = /^if a card(?: or token)? would be put into (a|an opponent's) graveyard from anywhere, (?:exile it instead|instead exile it with a void counter on it)$/.exec(line))) return { kind: 'static', text: line, graveExile: { who: m[1] === 'a' ? 'all' : 'opp', counter: /void counter/.test(line) ? 'void' : null }, status: 'auto' };
+    // the Leylines (CR 103.6a)
+    if (/^if ~ is in your opening hand, you may begin the game with it on the battlefield$/.test(line)) return { kind: 'static', text: line, leyline: true, status: 'auto' };
+    // Leyline of Sanctity, True Believer (CR 702.11c)
+    if ((m = /^you have (hexproof|shroud)$/.exec(line))) return { kind: 'static', text: line, playerHexproof: m[1], status: 'auto' };
+    // Necropotence
+    if (/^skip your draw step$/.test(line)) return { kind: 'static', text: line, skipDraw: true, status: 'auto' };
+    // Grafdigger's Cage
+    if (/^creature cards in graveyards and libraries can't enter(?: the battlefield)?$/.test(line)) return { kind: 'static', text: line, cageEnter: true, status: 'auto' };
+    if (/^players can't cast spells from graveyards or libraries$/.test(line)) return { kind: 'static', text: line, cageCast: true, status: 'auto' };
     if (/^~ enters(?: the battlefield)? tapped$/.test(line)) return { kind: 'static', text: line, entersTapped: true, status: 'auto' };
     if ((m = /^as ~ enters(?: the battlefield)?, you may pay (\d) life\. if you don't, (?:it|~) enters(?: the battlefield)? tapped$/.exec(line))) return { kind: 'static', text: line, entersTapped: 'shock', shockLife: +m[1], status: 'auto' };
     if ((m = /^as ~ enters(?: the battlefield)?, you may reveal an? (\w+)(?: or (\w+))? card from your hand\. if you don't, (?:it|~) enters(?: the battlefield)? tapped$/.exec(line))) return { kind: 'static', text: line, entersTapped: { reveal: [m[1], m[2]].filter(Boolean) }, status: 'auto' };

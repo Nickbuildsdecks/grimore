@@ -63,7 +63,7 @@ Object.entries(groups).sort((a, b) => b[1].cards - a[1].cards).slice(0, 90).forE
 });
 console.log('\nTOP NOT-YET-AUTOMATED TEXT SHAPES:');
 [...unparsed.entries()].sort((a, b) => b[1] - a[1]).slice(0, process.argv.includes('--samples') ? 200 : 80).forEach(([k, n]) => console.log(`  ${String(n).padStart(5)}  ${k}`));
-console.log('\nTOP 60 MOST-PLAYED CARDS NOT FULLY AUTOMATED:');
-byRank.filter(x => x[1] !== 'full').slice(0, 60).forEach(x => console.log(`  #${x[0]} ${x[2]} (${x[1]})`));
+console.log('\nTOP 150 MOST-PLAYED CARDS NOT FULLY AUTOMATED:');
+byRank.filter(x => x[1] !== 'full').slice(0, 150).forEach(x => console.log(`  #${x[0]} ${x[2]} (${x[1]})`));
 const out = path.join(__dirname, 'out'); fs.mkdirSync(out, { recursive: true });
 fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify({ total, tally, groups, top: [...unparsed.entries()].sort((a, b) => b[1] - a[1]).slice(0, 400) }, null, 1));

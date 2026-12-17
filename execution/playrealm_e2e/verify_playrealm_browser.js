@@ -699,6 +699,37 @@ async function suiteRules(browser, base, r) {
     assert(got.prot, 'you did not get protection');
     assert((await where(tp)) === 'me:exile', "Teferi's Protection was not exiled");
   });
+  const dropMine = (name) => page.evaluate(n => { const bf = Arena._state().players.me.zones.battlefield; const i = bf.findIndex(c => c.name === n); if (i >= 0) bf.splice(i, 1); Arena.openTool('dice'); Arena.closeTool(); }, name);
+  await r.step(page, 'Rest in Peace exiles a destroyed creature instead of putting it in the graveyard', async () => {
+    await toMain();
+    const rip = await inject('Rest in Peace', 'Enchantment', 'When Rest in Peace enters, exile all graveyards.\nIf a card or token would be put into a graveyard from anywhere, exile it instead.'); await wait(page, 300);
+    await handCard(rip).click(); await wait(page, 400);
+    await settle(); await wait(page, 400);
+    assert((await where(rip)) === 'me:battlefield', `Rest in Peace is in ${await where(rip)}`);
+    const bear = await oppBear(); await wait(page, 300);
+    const mu = await inject('Murder', 'Instant', 'Destroy target creature.'); await wait(page, 300);
+    await handCard(mu).click(); await wait(page, 400);
+    assert(await choosing(), 'no target prompt');
+    await page.locator(`.seat-opp .card[data-uid="${bear}"]`).click(); await wait(page, 300);
+    await settle(); await wait(page, 500);
+    assert((await where(bear)) === 'p2:exile', `the destroyed creature is in ${await where(bear)}`);
+    assert((await where(mu)) === 'me:exile', `Murder went to ${await where(mu)} after resolving`);
+    await dropMine('Rest in Peace');
+  });
+  await r.step(page, 'Necropotence exiles a card you discard', async () => {
+    await toMain();
+    const ne = await inject('Necropotence', 'Enchantment', 'Skip your draw step.\nWhenever you discard a card, exile that card from your graveyard.\nPay 1 life: Exile the top card of your library face down. Put that card into your hand at the beginning of your next end step.'); await wait(page, 300);
+    await handCard(ne).click(); await wait(page, 400);
+    await settle(); await wait(page, 400);
+    assert((await where(ne)) === 'me:battlefield', `Necropotence is in ${await where(ne)}`);
+    await inject('Filler One', 'Sorcery', ''); await inject('Filler Two', 'Sorcery', '');
+    const dc = await inject('Test Discard', 'Sorcery', 'Discard a card.'); await wait(page, 300);
+    await handCard(dc).click(); await wait(page, 400);
+    const took = await pickFirst();
+    await settle(); await wait(page, 600);
+    assert((await where(took)) === 'me:exile', `the discarded card is in ${await where(took)}`);
+    await dropMine('Necropotence');
+  });
   await r.step(page, 'Windfall: everyone discards and draws the biggest hand size', async () => {
     const wf = await inject('Windfall', 'Sorcery', 'Each player discards their hand, then draws cards equal to the greatest number of cards a player discarded this way.'); await wait(page, 300);
     const sizes = await page.evaluate(u => { const s = Arena._state(); return { me: s.players.me.zones.hand.filter(c => c.uid !== u).length, p2: s.players.p2.zones.hand.length }; }, wf);
@@ -707,6 +738,18 @@ async function suiteRules(browser, base, r) {
     const want = Math.max(sizes.me, sizes.p2);
     const got = await page.evaluate(() => { const s = Arena._state(); return { me: s.players.me.zones.hand.length, p2: s.players.p2.zones.hand.length }; });
     assert(got.me === want && got.p2 === want, `expected both hands at ${want}, got ${JSON.stringify(got)}`);
+  });
+  await r.step(page, "Thassa's Oracle wins the game when your devotion to blue covers your library", async () => {
+    await toMain();
+    const to = await inject("Thassa's Oracle", 'Creature — Merfolk Wizard', "When Thassa's Oracle enters, look at the top X cards of your library, where X is your devotion to blue. Put up to one of them on top of your library and the rest on the bottom of your library in a random order. If X is greater than or equal to the number of cards in your library, you win the game."); await wait(page, 300);
+    await page.evaluate(u => { const s = Arena._state(); const c = s.players.me.zones.hand.find(x => x.uid === u); c.manaCost = '{U}{U}'; c.cmc = 2; c.power = '1'; c.toughness = '3'; s.players.me.zones.battlefield.forEach(x => { x.manaCost = ''; }); s.players.me.zones.library.splice(2); }, to);
+    await handCard(to).click(); await wait(page, 400);
+    for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 300);
+    if (await page.locator('#fx-picker.open').count()) await pickFirst();
+    await settle(); await wait(page, 600);
+    const over = await page.evaluate(() => Arena._state().gameOver);
+    assert(over, 'the game did not end');
+    assert(/Victory/.test(await page.locator('#go-kicker').textContent()), 'the game-over screen does not say Victory');
   });
   if (SHOTS) await page.screenshot({ path: `${OUT}/rules.png` });
   await r.step(page, 'no script errors', async () => assert(!errs.length, errs.join(' | ')));
