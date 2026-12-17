@@ -1133,6 +1133,7 @@ const Arena = (() => {
     if (p.prot && p.prot.lifeLock) { log(`${pname(seat)}'s life total can't change.`); return; }
     // replacement effects on gaining or losing life from game effects, not hand-set totals or paid costs (CR 614.1a, 119.4)
     if (opts.repl && typeof fxOn === 'function' && fxOn()) {
+      if (delta > 0) fxStaticsWhere(st => !!st.lifeGainPlus).filter(h => h.seat === seat).forEach(h => { delta += h.st.lifeGainPlus; log(`${nm(h.card)}: ${pname(seat)} gains ${h.st.lifeGainPlus} more life.`); });
       if (delta > 0) fxStaticsWhere(st => !!st.lifeGainMult).filter(h => h.seat === seat).forEach(h => { delta *= h.st.lifeGainMult; log(`${nm(h.card)}: ${pname(seat)} gains twice that much life instead.`); });
       else fxStaticsWhere(st => !!st.oppLossMultYourTurn).filter(h => h.seat !== seat && state.activeSeat === h.seat).forEach(h => { delta *= h.st.oppLossMultYourTurn; log(`${nm(h.card)}: ${pname(seat)} loses twice that much life instead.`); });
     }
@@ -1458,6 +1459,7 @@ const Arena = (() => {
     const tags = [];
     if (c.note) tags.push(c.note);
     if (c.doesntUntap && ctx.zone === 'battlefield') tags.push("Doesn't untap");
+    if (c.classLevel > 1 && ctx.zone === 'battlefield') tags.push(`Level ${c.classLevel}`);
     if (ctx.zone === 'command' && P(c.owner)) { const tax = (P(c.owner).cmdTax[c.uid] || 0) * 2; if (tax) tags.push(`Tax +${tax}`); }
     if (tags.length) { note.style.display = ''; note.textContent = tags.join(' · '); } else note.style.display = 'none';
   }
@@ -4460,6 +4462,11 @@ const Arena = (() => {
     if (!oracle || /\n\/\/\n/.test(oracle)) return null;          // split and adventure cards stay by hand
     let a;
     try { a = FX.analyze({ name: f.name || c.name, oracle, typeLine: f.typeLine || c.typeLine || '' }); } catch (e) { return null; }
+    // a Class has only the abilities of the levels it has reached, and can gain only the next level (CR 716.2)
+    if (a && a.classMax) {
+      const lv = c.classLevel || 1;
+      a = Object.assign({}, a, { triggers: a.triggers.filter(t => (t.level || 1) <= lv), statics: a.statics.filter(st => (st.level || 1) <= lv), activated: a.activated.filter(ab => ab.levelUp ? ab.levelUp === lv + 1 : (ab.level || 1) <= lv) });
+    }
     // "as long as ...": a conditional static applies only while its condition holds (CR 611.3a)
     if (a && a.statics.some(st => st.cond)) {
       const where = findCard(c.uid);
@@ -4523,7 +4530,7 @@ const Arena = (() => {
             if (colC && !String(c.colors || '').includes(colC)) return;
             if (b.token && !c.isToken) return;
             if (b.attacking && !fxIsAttacking(c, s2)) return;
-            if (b.withCounter && !(c.counters && c.counters[b.withCounter] > 0)) return;
+            if (b.withCounter && !(b.withCounter === '*' ? Object.values(c.counters || {}).some(v => v > 0) : (c.counters && c.counters[b.withCounter] > 0))) return;
             if (b.modified && !fxIsModified(c, s2)) return;
             // Banner of Kinship: +1/+1 for each fellowship counter on the source
             // Coat of Arms: +1/+1 for each other creature on the battlefield sharing a creature type with it
@@ -5098,7 +5105,12 @@ const Arena = (() => {
     });
   }
 
+  var fxPutBy = null;   // who is putting counters right now (Innkeeper's Talent)
   async function fxRunOp(op, ctx) {
+    const prevPut = fxPutBy; fxPutBy = ctx && ctx.controller || null;
+    try { return await fxRunOp0(op, ctx); } finally { fxPutBy = prevPut; }
+  }
+  async function fxRunOp0(op, ctx) {
     const srcCard = cardByUid(ctx.srcUid) || (ctx.lki && ctx.lki[ctx.srcUid] && ctx.lki[ctx.srcUid].card);
     const srcT = srcCard ? typesOf(srcCard) : null;
     switch (op.op) {
@@ -5605,6 +5617,15 @@ const Arena = (() => {
         Object.entries(ctx.evCounters).forEach(([k, v]) => { if (v > 0) { src.counters[k] = (src.counters[k] || 0) + v; got.push(`${v} ${k}`); } });
         if (got.length) log(`${escapeHtml(ctx.srcName)} gets ${got.join(', ')} counter${got.length > 1 || !/^1 /.test(got[0]) ? 's' : ''}.`);
         fxDirty(); requestRender();
+        return;
+      }
+      case 'classLevel': {
+        const src = cardByUid(ctx.srcUid); const loc = src && findCard(src.uid);
+        if (!src || !loc || loc.zone !== 'battlefield') return;
+        if ((src.classLevel || 1) >= op.n) return;
+        src.classLevel = op.n; fxDirty(); requestRender();
+        log(`${nm(src)} is now level ${op.n}.`);
+        fxEvent('classLevel', { uid: src.uid, seat: loc.seat, n: op.n });
         return;
       }
       case 'becomeCopy': {
@@ -6711,6 +6732,8 @@ const Arena = (() => {
     if (kind === '+1/+1') reps.forEach(r => { if (r.plusOneAdd && (isCr || r.perm)) n += r.plusOneAdd; });   // Kami of Whispered Hopes: any permanent
     if (kind === '+1/+1' && isCr) reps.forEach(r => { if (r.plusOneMult) n *= r.plusOneMult; });
     reps.forEach(r => { if (r.counterMult) n *= r.counterMult; });
+    // Innkeeper's Talent: counters its controller puts, on any permanent
+    if (fxPutBy && P(fxPutBy)) fxReplStatics(fxPutBy).forEach(r => { if (r.counterMultYou) n *= r.counterMultYou; });
     return n;
   }
   function fxCountersLocal(c, kind, n) {
@@ -7694,6 +7717,7 @@ const Arena = (() => {
         if (trig.anyMine) { if (ev.seat !== seat) return false; if (f.modified && !fxIsModified(cardByUid(ev.uid), seat)) return false; if (f.pumped) { const c = cardByUid(ev.uid), pt = c && effectivePT(c); if (!pt || !(pt.power > pt.base.power)) return false; } return true; }
         return ev.uid === perm.uid;
       case 'chapter': return ev.uid === perm.uid && (f.ch || []).includes(ev.n);
+      case 'classLevel': return ev.uid === perm.uid && f.lv === ev.n;
       case 'tappedManaAny': { if (f.mine && ev.seat !== seat) return false; if (f.kind && !new RegExp(`\\b${f.kind}\\b`).test(String(ev.typeLine || '').toLowerCase())) return false; return true; }
       case 'etb': case 'dies': case 'ltb': case 'block': case 'blocked': case 'unblocked': case 'tapped': case 'tappedMana': case 'attachedDies': case 'attachedExiled':
         return ev.uid === perm.uid;
@@ -8620,7 +8644,7 @@ const Arena = (() => {
         delete state.fxLent[id];
         const c = w.card;
         const dest = ['battlefield', 'graveyard', 'exile', 'hand', 'library'].includes(d.dest) ? d.dest : 'graveyard';
-        c.damage = 0; c.attachedTo = null; c.ptMod = { p: 0, t: 0 }; c.eotFlags = null; c.eotKws = null; c.ntKws = null;
+        c.damage = 0; c.attachedTo = null; c.ptMod = { p: 0, t: 0 }; c.eotFlags = null; c.eotKws = null; c.ntKws = null; c.classLevel = null;
         if (dest === 'battlefield') { c.tapped = !!d.tp; c.counters = readCounters(d.c); me().zones.battlefield.push(c); }
         else if (!c.isToken) { c.tapped = false; c.counters = {}; if (dest === 'library') me().zones.library.unshift(c); else me().zones[dest].push(c); }
         done(`${dest === 'battlefield' ? 'gave back' : 'sent'} ${nm(c)}${dest === 'battlefield' ? '' : ' to your ' + dest}.`);

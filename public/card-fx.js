@@ -174,6 +174,7 @@
     ['opponent', ['opponent']], ['spell', ['spell']], ['battle', ['battle']], ['card', ['card']],
   ];
   const POST = [
+    [/^ tokens?(?= |$)/, (s) => { if (!s.adj.includes('token')) s.adj.push('token'); }],
     [/^ you control/, (s) => { s.ctrl = 'you'; }],
     [/^ you don't control/, (s) => { s.ctrl = 'opp'; }],
     [/^ (?:an opponent|your opponents|that player|target opponent|target player|defending player) controls?/, (s) => { s.ctrl = 'opp'; }],
@@ -217,6 +218,8 @@
       const m = re.exec(rest);
       if (m) { noun = { w, kinds, ctrl, extra, len: m[0].length }; break; }
     }
+    // "target token you control": the adjective is the whole noun
+    if (!noun && spec.adj[spec.adj.length - 1] === 'token' && /^(?:you|an opponent|that|$)/.test(rest)) { noun = { kinds: ['permanent'], len: 0 }; i -= 1; rest = text.slice(i); }
     if (!noun) {
       const sub = /^([a-z]+) (creature|permanent)s?\b/.exec(rest);
       if (sub && !ADJ.has(sub[1])) { spec.subtype = sub[1]; noun = { kinds: [sub[2]], len: sub[0].length }; }
@@ -914,6 +917,7 @@
     [/^(it|that creature) gets \+(\d+)\/\+(\d+) until end of turn for each other attacking creature that shares a creature type with it$/, (m, ctx) => { const to = readRef(m[1], ctx); if (!to) return null; const cnt = { sharesTypeAttacking: true }; return [{ op: 'pump', to, p: +m[2] ? { mul: +m[2], cnt } : 0, t: +m[3] ? { mul: +m[3], cnt } : 0, kws: [] }]; }],
     // Fury, Fire // Ice: "deals N damage divided as you choose among ..." (the split is announced with the targets, CR 601.2d)
     // The Earth Crystal, Biogenic Upgrade: "distribute two +1/+1 counters among one or two target creatures" (split announced with the targets, CR 601.2d)
+    [/^~ becomes level (\d+)$/, (m) => [{ op: 'classLevel', n: +m[1] }]],
     [/^~ becomes a copy of (@t\d+)(, except it has this ability)?$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'becomeCopy', to, keepAbility: !!m[2] }] : null; }],
     [/^move an? (?:([+-]\d+\/[+-]\d+) )?counter from (@t\d+) onto (@t\d+)$/, (m, ctx) => { const from = readRef(m[2], ctx), to = readRef(m[3], ctx); return from && to && !m[1] ? [{ op: 'moveCounter', from, to }] : null; }],
     [/^distribute (\w+) ([+-]\d+\/[+-]\d+) counters among (@t\d+)$/, (m, ctx) => { const to = readRef(m[3], ctx); const n = num(m[1]); return to && to.t != null && n ? [{ op: 'counters', kind: m[2], amt: { n }, to, divided: true }] : null; }],
@@ -1349,6 +1353,8 @@
 
   // ── Triggers ─────────────────────────────────────────────
   const TRIGGERS = [
+    // Classes (CR 716): "when this Class becomes level N"
+    [/^~ becomes level (\d+)$/, (m) => ({ event: ['classLevel'], filter: { lv: +m[1] } })],
     // Orcish Bowmasters
     [/^~ enters(?: the battlefield)? and whenever an opponent draws a card except the first one they draw in each of their draw steps$/, () => ({ event: ['etb', 'oppDraw'], filter: { notFirstDraw: true } })],
     [/^~ enters(?: the battlefield)?(?: or attacks)?$/, (m) => ({ event: /attacks/.test(m[0]) ? ['etb', 'attack'] : ['etb'] })],
@@ -1447,6 +1453,7 @@
     [/^you create or sacrifice a token$/, () => ({ event: ['etbOther', 'sacrifice'], filter: { token: true, ctrl: 'you', mine: true } })],
     [/^you sacrifice a token$/, () => ({ event: ['sacrifice'], filter: { token: true, mine: true } })],
     // Welcoming Vampire
+    [/^one or more (creature |artifact )?tokens you control enter(?: the battlefield)?$/, (m) => ({ event: ['etbOther'], filter: Object.assign({ ctrl: 'you', token: true }, m[1] ? { kind: m[1].trim() } : {}), batch: true })],
     [/^one or more (other )?creatures (?:you control )?with mana value (\d+) or (less|greater) (?:you control )?enter(?: the battlefield)?(?: under your control)?$/, (m) => ({ event: ['etbOther'], filter: Object.assign({ kind: 'creature', ctrl: 'you', other: !!m[1] }, m[3] === 'less' ? { mvMax: +m[2] } : { mvMin: +m[2] }), batch: true })],
     [/^one or more (other )?creatures (?:you control )?with power (\d+) or less (?:you control )?enter(?: the battlefield)?(?: under your control)?$/, (m) => ({ event: ['etbOther'], filter: { kind: 'creature', ctrl: 'you', other: !!m[1], powMax: +m[2] }, batch: true })],
     [/^you gain life$/, () => ({ event: ['lifeGain'] })],
@@ -1748,6 +1755,7 @@
     if (/^if a land entering(?: the battlefield)? (?:under your control )?causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDoubleEv: { land: true }, status: 'auto' };
     if (/^if an ability of a shaman or another wizard you control triggers, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDouble: { types: ['shaman', 'wizard'], otherOf: 'wizard' }, status: 'auto' };
     // Alhammarret's Archive, Boon Reflection, Rhox Faithmender: life you gain is doubled (CR 614.1a)
+    if ((m = /^if you would gain life, you gain that much life plus (\d+) instead$/.exec(line))) return { kind: 'static', text: line, lifeGainPlus: +m[1], status: 'auto' };
     if (/^if you would gain life, you gain twice that much life instead$/.test(line)) return { kind: 'static', text: line, lifeGainMult: 2, status: 'auto' };
     // Bloodletter of Aclazotz
     if (/^if an opponent would lose life during your turn, they lose twice that much life instead$/.test(line)) return { kind: 'static', text: line, oppLossMultYourTurn: 2, status: 'auto' };
@@ -1879,6 +1887,10 @@
       if (kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], subtype: COLORS[m[2]] ? null : m[2], color: COLORS[m[2]] || null, p: 0, t: 0, kws }, status: 'auto' };
     }
     // Herald of Secret Streams: "creatures you control with +1/+1 counters on them can't be blocked"
+    // Innkeeper's Talent, Rishkar: "creatures/permanents you control with (+1/+1) counters on them have ward {1}"
+    if ((m = /^(other )?(creatures|permanents) you control with (?:(?:a|one or more) )?(?:(\+1\/\+1|-1\/-1|[a-z]+) )?counters? on (?:it|them) (?:have|gain) (.+)$/.exec(line)) && !/"/.test(line)) { const kws = kwSplit(m[4]); if (kws.length) return { kind: 'static', text: line, buff: Object.assign({ who: 'mine', other: !!m[1], p: 0, t: 0, kws, withCounter: m[3] || '*' }, m[2] === 'permanents' ? { perms: true } : {}), status: 'auto' }; }
+    if ((m = /^(other )?creatures you control with (?:a |one or more )?(?:(\+1\/\+1|-1\/-1|[a-z]+) )?counters? on (?:it|them) get ([+-]\d+)\/([+-]\d+)$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], p: +m[3], t: +m[4], kws: [], withCounter: m[2] || '*' }, status: 'auto' };
+    if (/^if you would put one or more counters on a permanent or player, put twice that many of each of those kinds of counters on that permanent or player instead$/.test(line)) return { kind: 'static', text: line, repl: { counterMultYou: 2 }, status: 'auto' };
     if ((m = /^(other )?creatures you control with (?:a )?(\+1\/\+1|-1\/-1|\w+) counters? on (?:it|them) can't be blocked$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], p: 0, t: 0, kws: [], withCounter: m[2], unblockable: true }, status: 'auto' };
     if ((m = /^creatures your opponents control get ([+-]\d+)\/([+-]\d+)$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'theirs', p: +m[1], t: +m[2], kws: [] }, status: 'auto' };
     if (/^~ can't block$/.test(line)) return { kind: 'static', text: line, self: { cantBlock: true }, status: 'auto' };
@@ -1973,7 +1985,15 @@
     const out = { name, keywords: [], spell: null, triggers: [], activated: [], statics: [], nodes: [], typeLine };
     const isSpell = /\b(instant|sorcery)\b/.test(typeLine);
     const spellParts = [];
+    // Classes (CR 716): "{cost}: level N" is a sorcery-speed ability; the lines after it work only from that level on
+    const isClass = /\bclass\b/.test(typeLine) && /\benchantment\b/.test(typeLine);
+    let classLv = 1; const classMarks = [];
     for (let i = 0; i < lines.length; i++) {
+      if (isClass) {
+        const lm = /^((?:\{[^}]+\})+): level (\d+)\.?$/.exec(lines[i]);
+        if (lm) { classLv = +lm[2]; lines[i] = `${lm[1]}: ~ becomes level ${classLv}. activate only as a sorcery`; }
+        classMarks.push({ lv: classLv, up: !!lm, t: out.triggers.length, a: out.activated.length, s: out.statics.length });
+      }
       const line = lines[i].replace(/\.$/, '');
       // saga chapters (CR 714.2): "i, ii — effect" triggers when the lore counter reaches that number
       const chm = /\bsaga\b/.test(typeLine) && /^((?:i|ii|iii|iv|v|vi|vii)(?:, (?:i|ii|iii|iv|v|vi|vii))*) — (.+)$/.exec(line);
@@ -2141,6 +2161,15 @@
       const n = { kind: 'static', text: body, status: 'manual' };
       out.statics.push(n); out.nodes.push(n);
     }
+    if (isClass && classMarks.some(m => m.up)) {
+      out.classMax = classLv;
+      classMarks.forEach((m, k) => {
+        const nx = classMarks[k + 1] || { t: out.triggers.length, a: out.activated.length, s: out.statics.length };
+        for (let j = m.t; j < nx.t; j++) out.triggers[j].level = m.lv;
+        for (let j = m.s; j < nx.s; j++) out.statics[j].level = m.lv;
+        for (let j = m.a; j < nx.a; j++) { if (m.up) out.activated[j].levelUp = m.lv; else out.activated[j].level = m.lv; }
+      });
+    }
     if (out.gift && !isSpell) out.triggers.push({ kind: 'trigger', text: 'gift', cond: '~ enters', event: ['etb'], ifCond: { kicked: true }, effect: { targets: [], ops: out.gift.ops.slice(), unparsed: [], status: 'auto', text: 'the chosen opponent gets the gift' }, once: false, status: 'auto', keyword: true });
     if (isSpell) {
       const modal = spellParts.find(p => p && p.kind === 'modal');
@@ -2218,7 +2247,7 @@
     }
     if (spec.ctrl && obj.ctrl !== spec.ctrl) return false;
     const card = obj.card || {};
-    if (spec.withCounter && !((card.counters || {})[spec.withCounter] > 0)) return false;
+    if (spec.withCounter && !(spec.withCounter === '*' ? Object.entries(card.counters || {}).some(([k, v]) => k !== 'loyalty' ? v > 0 : v > 0) : (card.counters || {})[spec.withCounter] > 0)) return false;
     for (const a of spec.adj || []) {
       if (spec.adjOr && (a === 'attacking' || a === 'blocking')) { if (!(obj.attacking || obj.blocking)) return false; continue; }
       if (a === 'attacking' && !obj.attacking) return false;
