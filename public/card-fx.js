@@ -268,7 +268,7 @@
     s = s.replace(/\bearthbend (\d+|x)\b(?! onto)/g, 'earthbend $1 onto target land you control');
     let out = '';
     let i = 0;
-    const re = /\b(?:(up to (one|two|three|four|five|x|\d+)|any number of|one or two|one, two, or three|one or more|(one|two|three|four|five|\d+)) )?(another |other )?(target|any target)\b/g;
+    const re = /\b(?:(up to (one|two|three|four|five|x|\d+)|any number of|one or two|one, two, or three|one or more|(one|two|three|four|five|x|\d+)) )?(another |other )?(target|any target)\b/g;
     let m;
     while ((m = re.exec(s))) {
       let spec, end;
@@ -883,6 +883,11 @@
     [/^split dig (\d+)$/, (m, ctx) => { ctx.last = 'exiled'; return [{ op: 'digSplit', n: +m[1], dests: ['hand', 'bottom', 'exile'] }]; }],
     // Myr Battlesphere: tap any number of untapped Myr; X is how many you tapped
     [/^battlesphere tap (\w+)$/, (m, ctx) => { ctx.x = true; return [{ op: 'tapGroupX', sub: m[1] }, { op: 'pump', to: { self: true }, p: { x: true }, t: 0 }, { op: 'damage', amt: { x: true }, to: { defending: true }, src: { self: true } }]; }],
+    // the real Malakir Rebirth: the creature gains a dies trigger until end of turn, which works as a delayed trigger watching it
+    [/^(?:until end of turn, )?(?:that creature|it|(@t\d+)) gains "when (?:~|this creature|it) dies, return it to the battlefield (tapped )?under (your|its owner's) control\.?"(?: until end of turn)?$/, (m, ctx) => {
+      const w = m[1] ? readRef(m[1], ctx) : { t: 0 };
+      return w ? [{ op: 'delayed', when: 'dies', watch: w, ops: [{ op: 'reanimate', to: w, fromGrave: true, owner: m[3] !== 'your', tapped: !!m[2] }] }] : null;
+    }],
     // Herd Heirloom: "until end of turn, target creature gains trample and \"whenever this creature ...\"" (a granted triggered ability, CR 613.1f)
     [/^(?:until end of turn, )?(@t\d+|it|that creature) gains? (?:(.+?) and )?"((?:when|whenever|at) [^"]+?)\.?"( until end of turn)?$/, (m, ctx) => {
       if (!/^until end of turn, /.test(m[0]) && !m[4]) return null;
@@ -1044,15 +1049,10 @@
     [/^put (?:it|them|that card|those cards) (into your hand|onto the battlefield( tapped)?)$/, (m, ctx) => { if (!ctx.dig || !ctx.dig.take) return null; ctx.dig.take.dest = /hand/.test(m[1]) ? 'hand' : 'battlefield'; ctx.dig.take.tapped = !!m[2]; return []; }],
     [/^(?:and )?(?:put )?the rest (on the bottom of your library|into your graveyard|on top of your library|back on top of your library)(?: in (any|a random) order)?$/, (m, ctx) => { if (!ctx.dig) return null; ctx.dig.rest = /graveyard/.test(m[1]) ? 'graveyard' : /bottom/.test(m[1]) ? 'bottom' : 'top'; if (m[2] === 'a random') ctx.dig.random = true; return []; }],
     // Malakir Rebirth: "choose target creature" only names the target; the delayed trigger watches it (CR 603.7)
-    [/^choose (@t\d+)$/, () => []],
+    [/^choose (@t\d+)$/, (m, ctx) => { ctx.last = 'T' + m[1].slice(2); return []; }],
     [/^when (?:that creature|it|(@t\d+)) dies this turn, return (?:it|that card) to the battlefield under (your|its owner's) control$/, (m, ctx) => {
       const w = m[1] ? readRef(m[1], ctx) : { t: 0 };
       return w ? [{ op: 'delayed', when: 'dies', watch: w, ops: [{ op: 'reanimate', to: w, fromGrave: true, owner: m[2] !== 'your' }] }] : null;
-    }],
-    // the real Malakir Rebirth: the creature gains a dies trigger until end of turn, which works as a delayed trigger watching it
-    [/^(?:until end of turn, )?(?:that creature|it|(@t\d+)) gains "when (?:~|this creature|it) dies, return it to the battlefield (tapped )?under (your|its owner's) control\.?"(?: until end of turn)?$/, (m, ctx) => {
-      const w = m[1] ? readRef(m[1], ctx) : { t: 0 };
-      return w ? [{ op: 'delayed', when: 'dies', watch: w, ops: [{ op: 'reanimate', to: w, fromGrave: true, owner: m[3] !== 'your', tapped: !!m[2] }] }] : null;
     }],
     // effects that wait for a later moment (CR 603.7)
     [/^(.+?) at the beginning of (the next turn's upkeep|the next end step|your next upkeep|your next end step)$|^at the beginning of (the next turn's upkeep|the next end step|your next upkeep|your next end step), (.+)$/, (m, ctx) => {
@@ -1311,6 +1311,8 @@
         eff.unparsed.push(raw); continue;
       }
       s = s.replace(/^then /, '');
+      // Curse of the Swine, Pongify-style: "for each creature exiled this way, its controller creates ..." is one token per target, made by that target's controller
+      if (/^for each (?:creature|permanent|nonland permanent|artifact) (?:exiled|destroyed) this way, its controller creates /.test(s) && eff.ops.some(o => (o.op === 'exile' || o.op === 'destroy') && o.to && o.to.t != null)) s = s.replace(/^for each [a-z ]+? (?:exiled|destroyed) this way, /, '');
       // "until end of turn, X" reads the same as "X until end of turn"
       if (/^until end of turn, /.test(s) && !/until end of turn(?:, where x is .+)?$/.test(s.slice(19))) { s = s.slice(19); const w = /, where x is .+$/.exec(s); s = w ? s.slice(0, w.index) + ' until end of turn' + w[0] : s + ' until end of turn'; }
       // "gain trample and get +2/+2" reads the same as "get +2/+2 and gain trample"
@@ -2518,7 +2520,8 @@
     if (!spec) return 'a target';
     if (spec.any) return 'any target (creature, player, planeswalker or battle)';
     const words = [];
-    if (spec.upTo) words.push('up to ' + spec.count);
+    if (spec.upTo) words.push('up to ' + (spec.count === 'X' ? 'X' : spec.count));
+    else if (spec.count === 'X') words.push('X');
     if (spec.other) words.push('another');
     words.push(...(spec.adj || []));
     if (spec.notSubtype) words.push('non-' + spec.notSubtype);

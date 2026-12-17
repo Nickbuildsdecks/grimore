@@ -1495,6 +1495,50 @@ async function suiteRules(browser, base, r) {
     assert(tapped === true, 'Isochron Scepter should be tapped');
     await tidy([sc, shock, big]);
   });
+  await r.step(page, 'Round 77: Curse of the Swine exiles X creatures and each controller gets a Boar; "choose target creature" then "it"', async () => {
+    await toMain();
+    const mk = (zone, seat, name, tl, oracle, extra) => page.evaluate(([z, st, n, t, o, x]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r77' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = 2; c.toughness = 2; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 2; c.manaCost = ''; c.row = 'front'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil']) delete c[k]; Object.assign(c, x || {}); s.players[st].zones[z].push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [zone, seat, name, tl, oracle, extra]);
+    const tidy = (uids) => page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid) || (z[i].isToken && z[i].name === 'Boar')) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, uids);
+    const zoneOf = (u) => page.evaluate(x => { for (const [st, p] of Object.entries(Arena._state().players)) for (const [z, cs] of Object.entries(p.zones)) if (cs.some(c => c.uid === x)) return st + ':' + z; return null; }, u);
+    const choosingNow = () => page.evaluate(() => document.body.classList.contains('fx-choosing'));
+    const legal = () => page.evaluate(() => { const m = Arena._state().mode2; return m && m.legal ? Array.from(m.legal) : []; });
+    const waitChoose = async () => { for (let k = 0; k < 20; k++) { if (await choosingNow()) return true; await wait(page, 150); } return false; };
+    const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const boars = (st) => page.evaluate(x => Arena._state().players[x].zones.battlefield.filter(c => c.name === 'Boar').length, st);
+    const a = await mk('battlefield', 'p2', 'Test Bear A', 'Creature — Bear', '');
+    const b = await mk('battlefield', 'p2', 'Test Bear B', 'Creature — Bear', '');
+    const c3 = await mk('battlefield', 'p2', 'Test Bear C', 'Creature — Bear', '');
+    const mine = await mk('battlefield', 'me', 'Test My Bear', 'Creature — Bear', '');
+    const boarsMe0 = await boars('me');
+    const sw = await inject('Curse of the Swine', 'Sorcery', 'Exile X target creatures. For each creature exiled this way, its controller creates a 2/2 green Boar creature token.'); await wait(page, 300);
+    await handCard(sw).click(); await wait(page, 400);
+    // X is chosen first (CR 601.2b), then exactly X targets (CR 601.2c)
+    let asked = false;
+    for (let k = 0; k < 20; k++) { const num = page.locator('#dialog-modal.open #dialog-body input'); if (await num.count()) { await num.first().fill('2'); await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); asked = true; await wait(page, 400); break; } await wait(page, 200); }
+    assert(asked, 'Curse of the Swine should ask for X when cast');
+    assert(await waitChoose(), 'Curse of the Swine should ask for its first target');
+    const l1 = await legal();
+    assert(l1.includes('c:' + a) && l1.includes('c:' + mine), 'any creature can be chosen: ' + JSON.stringify(l1));
+    await page.locator(`.seat-opp .card[data-uid="${a}"]`).first().click(); await wait(page, 400);
+    assert(await waitChoose(), 'with X = 2 it should ask for a second target');
+    await page.locator(`.seat-opp .card[data-uid="${b}"]`).first().click(); await wait(page, 400);
+    await drain();
+    assert((await zoneOf(a)) === 'p2:exile' && (await zoneOf(b)) === 'p2:exile', 'both chosen creatures should be exiled: ' + (await zoneOf(a)) + ' ' + (await zoneOf(b)));
+    assert((await zoneOf(c3)) === 'p2:battlefield', 'the third creature was not chosen and stays: ' + (await zoneOf(c3)));
+    assert((await boars('p2')) === 2, 'the opponent should get one Boar for each exiled creature: ' + (await boars('p2')));
+    assert((await boars('me')) === boarsMe0, 'I get no Boar: ' + (await boars('me')));
+    // "Choose target creature. It gains hexproof and indestructible until end of turn. You gain 3 life."
+    const life0 = await page.evaluate(() => Arena._state().players.me.life);
+    const rm = await inject('Test Shield', 'Instant', 'Choose target creature. It gains hexproof and indestructible until end of turn. You gain 3 life.'); await wait(page, 300);
+    await handCard(rm).click(); await wait(page, 400);
+    assert(await waitChoose(), 'the shield spell should ask for a target');
+    await page.locator(`.seat-me .card[data-uid="${mine}"]`).first().click(); await wait(page, 400);
+    await drain();
+    const kws = await page.evaluate(u => Arena._state().players.me.zones.battlefield.find(c => c.uid === u).eotKws || [], mine);
+    assert(kws.includes('hexproof') && kws.includes('indestructible'), 'the chosen creature gains hexproof and indestructible: ' + JSON.stringify(kws));
+    assert((await page.evaluate(() => Arena._state().players.me.life)) === life0 + 3, 'I gain 3 life');
+    await tidy([a, b, c3, mine, sw, rm]);
+  });
   await r.step(page, "Round 73: Liliana's -9 leaves the opponent one permanent of each type", async () => {
     await toMain();
     const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };

@@ -4914,7 +4914,8 @@ const Arena = (() => {
       // "divided as you choose": each target gets at least 1, so no more targets than damage (CR 601.2d)
       const div = (eff.ops || []).find(o => (o.op === 'damage' || o.op === 'counters') && o.divided && o.to && o.to.t === i);
       const divN = div ? Math.max(0, div.amt && div.amt.x ? (x || 0) : (div.amt && div.amt.n) || 0) : 0;
-      let need = spec.count === 'any' ? 99 : spec.count || 1;
+      // "X target creatures" / "up to X target ...": X was chosen before targets (CR 601.2b, 601.2c)
+      let need = spec.count === 'X' ? Math.max(0, x || 0) : spec.count === 'any' ? 99 : spec.count || 1;
       if (div) need = Math.min(need, Math.max(1, divN));
       const list = [];
       for (let k = 0; k < need; k++) {
@@ -7971,7 +7972,7 @@ const Arena = (() => {
       extra.eff = { ops: [], targets: [], text: md.text };
       extra.targets = Object.values(extra.modeTargets).flat();
     } else if (eff) {
-      if (eff.x || /\bx\b/.test(eff.text || '')) {
+      if (eff.x || (eff.targets || []).some(t => t.count === 'X') || /\bx\b/.test(eff.text || '')) {
         if (!fxHuman(seat)) extra.x = Math.max(0, P(seat).zones.battlefield.filter(l => typesOf(l).isLand && !l.tapped).length - Math.max(0, (c.cmc || 0)));
         else { const n = await askNumber(`${extra.srcName}: choose X`, 1, 'X', 0, 99); if (n === null) return false; extra.x = n; }
       }
@@ -8092,7 +8093,7 @@ const Arena = (() => {
     requestRender();
     return true;
   }
-  var fxCandidatesOk = (eff, seat, uid) => (eff.targets || []).every(spec => spec.upTo || fxCandidates(spec, seat, uid, 0).length);
+  var fxCandidatesOk = (eff, seat, uid) => (eff.targets || []).every(spec => spec.upTo || spec.count === 'X' || fxCandidates(spec, seat, uid, 0).length);
   // Can this card be cast right now as far as its targets go? (AI uses this before trying.)
   function fxCanCast(c, seat) {
     const fx = fxOf(c);
