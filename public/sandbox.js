@@ -3073,7 +3073,14 @@ const Arena = (() => {
     requestRender();
   }
 
+  // one combat at a time: a second press of the phase button while attack triggers resolve must not declare the attack again
+  var combatBusy = false;
   async function resolveMyCombat() {
+    if (combatBusy) return;
+    combatBusy = true;
+    try { await resolveMyCombatNow(); } finally { combatBusy = false; }
+  }
+  async function resolveMyCombatNow() {
     if (!state.attackers.size) { setPhase('endCombat', { silent: true }); setPhase('main2'); log('No attackers — on to main phase 2.'); mpSendPhase(); return; }
     let byDef = {};
     state.attackers.forEach((def, uid) => { (byDef[def] = byDef[def] || []).push(uid); });
@@ -5090,7 +5097,17 @@ const Arena = (() => {
         let yes = true;
         if (fxHuman(ctx.controller)) yes = await confirmDialog(ctx.srcName, `Do you want to ${String(op.ask || 'do this').replace(/~/g, ctx.srcName)}?`, 'Yes');
         else if (op.ops.some(o => o.op === 'payMana')) yes = fxCanPayAI(ctx.controller, op.ops.filter(o => o.op === 'payMana').reduce((s, o) => s + (o.n || 0), 0));
-        if (yes) { let paid = true; for (const o of op.ops) { if (await fxRunOp(o, ctx) === false) { paid = false; break; } } if (paid && op.then) for (const o of op.then) await fxRunOp(o, ctx); }
+        if (yes) {
+          let paid = true; for (const o of op.ops) { if (await fxRunOp(o, ctx) === false) { paid = false; break; } }
+          if (paid && op.then) for (const o of op.then) await fxRunOp(o, ctx);
+          // "when you do": a reflexive trigger goes on the stack now and chooses its own targets (CR 603.12)
+          if (paid && op.reflex) {
+            const src = cardByUid(ctx.srcUid) || { uid: ctx.srcUid, name: ctx.srcName, colors: '' };
+            const tg = await fxChooseTargets(op.reflex, src, ctx.controller, ctx.x || 0);
+            if (tg === null && (op.reflex.targets || []).length && !op.reflex.targets.every(t => t.upTo)) advise(`${escapeHtml(ctx.srcName)}'s reflexive trigger had no legal target.`, 'log', '603.3d');
+            else fxPushAbility(src, ctx.controller, Object.assign({}, op.reflex, { text: 'When you do, ' + op.reflex.text }), tg || [], { kindLabel: 'trigger', evUid: ctx.evUid || null, x: ctx.x || 0 });
+          }
+        }
         else if (op.orElse) for (const o of op.orElse) await fxRunOp(o, ctx);
         return;
       }
@@ -5117,6 +5134,13 @@ const Arena = (() => {
         const ow = f.card.owner || ctx.controller;
         moveCard(f.card.uid, ow, 'library', { silent: true }); shuffleLibrary(ow, true);
         log(`${escapeHtml(ctx.srcName)} was shuffled into ${ow === 'me' ? 'your' : pname(ow) + "'s"} library.`);
+        return;
+      }
+      case 'payLife': {
+        // you can pay life only if your life total is at least that much (CR 119.4)
+        const seat = ctx.controller, n = fxAmount(op.amt, ctx);
+        if (P(seat).life < n) { if (fxHuman(seat)) advise(`You can't pay ${n} life with ${P(seat).life}.`, 'warning', '119.4'); return false; }
+        if (n) changeLife(seat, -n, { noCheckpoint: true });
         return;
       }
       case 'payMana': {
@@ -5225,11 +5249,14 @@ const Arena = (() => {
         return;
       case 'playExiled': {
         const cards = (ctx.exiled || []).map(cardByUid).filter(Boolean);
-        cards.forEach(c => { c.playUntil = { turn: state.turn, seat: ctx.controller, next: !!op.next, nextTurn: null }; });
+        // "until your next end step": it stops when that end step begins; one made during your own end step lasts to the next one
+        const skipEnd = op.endStep && state.phase === 'end' && state.activeSeat === ctx.controller ? state.turn : null;
+        cards.forEach(c => { c.playUntil = { turn: state.turn, seat: ctx.controller, next: !!op.next, nextTurn: null, endStep: !!op.endStep, skipEnd }; });
         if (cards.length) {
           const names = cards.map(c => escapeHtml(c.name)).join(', ');
-          log(`${pname(ctx.controller)} may play ${names} ${op.next ? 'until the end of their next turn' : 'this turn'}.`);
-          if (ctx.controller === 'me') toast(`You may play ${names} ${op.next ? 'until the end of your next turn' : 'this turn'}. Open your exile and right-click it.`, 'info');
+          const span = op.endStep ? 'until their next end step' : op.next ? 'until the end of their next turn' : 'this turn';
+          log(`${pname(ctx.controller)} may play ${names} ${span}.`);
+          if (ctx.controller === 'me') toast(`You may play ${names} ${span.replace('their', 'your')}. Open your exile and right-click it.`, 'info');
         }
         return;
       }
@@ -5961,6 +5988,7 @@ const Arena = (() => {
     if (!u) return false;
     if (u.next && u.nextTurn == null && state.activeSeat === u.seat && state.turn > u.turn) u.nextTurn = state.turn;
     if (state.turn < u.turn) return false;
+    if (u.endStep) return !u.ended;
     // "this turn", or "until the end of your next turn": every turn up to and including that one
     return u.next ? (u.nextTurn == null || state.turn <= u.nextTurn) : state.turn === u.turn;
   }
@@ -6072,6 +6100,12 @@ const Arena = (() => {
     if (cond.count) { const n = cond.count.reduce((s, g) => s + fxCardsOf(fxGroup(g, ctx)).length, 0); if (cond.min != null && n < cond.min) return false; if (cond.max != null && n > cond.max) return false; }
     if (cond.selfTapped != null) { const c = cardByUid(ctx.srcUid); if (!c || !!c.tapped !== cond.selfTapped) return false; }
     if (cond.evWasCreature && !ctx.evWasCreature) return false;
+    if (cond.evPowMin != null || cond.evPowMax != null) {
+      const c = ctx.evUid && (cardByUid(ctx.evUid) || (ctx.lki && ctx.lki[ctx.evUid] && ctx.lki[ctx.evUid].card));
+      const pw = c ? (effectivePT(c) || { power: 0 }).power : 0;
+      if (cond.evPowMin != null && pw < cond.evPowMin) return false;
+      if (cond.evPowMax != null && pw > cond.evPowMax) return false;
+    }
     if (cond.lifeMin != null && (p.life || 0) < cond.lifeMin) return false;
     if (cond.lifeMax != null && (p.life || 0) > cond.lifeMax) return false;
     if (cond.handMin != null && p.zones.hand.length < cond.handMin) return false;
@@ -6166,7 +6200,7 @@ const Arena = (() => {
     }
     const asked = {};
     for (const op of eff.ops || []) {
-      if (op.optional && op.op !== 'unlessPay' && op.op !== 'ifDo' && fxHuman(ctx.controller)) {
+      if (op.optional && op.op !== 'unlessPay' && op.op !== 'ifDo' && op.op !== 'playExiled' && fxHuman(ctx.controller)) {
         const g = op.og != null ? op.og : 'op' + eff.ops.indexOf(op);
         if (asked[g] == null) asked[g] = await confirmDialog(`${ctx.srcName}`, `Do you want to ${String((eff.optTexts && eff.optTexts[op.og]) || fxDescribeOp(op)).replace(/~/g, ctx.srcName)}?`, 'Yes');
         if (!asked[g]) continue;
@@ -7378,6 +7412,7 @@ const Arena = (() => {
     if (ev) fxEvent(ev, { active });
     // mark when "your next turn" for cards you may play from exile has come
     P(active) && P(active).zones.exile.forEach(c => { const u = c.playUntil; if (u && u.next && u.nextTurn == null && u.seat === active && state.turn > u.turn) u.nextTurn = state.turn; });
+    if (phase === 'end') P(active) && P(active).zones.exile.forEach(c => { const u = c.playUntil; if (u && u.endStep && u.seat === active && u.skipEnd !== state.turn) u.ended = true; });
     // "attacks each combat if able" (CR 508.1d): your able creatures start out declared
     if (phase === 'declareAttackers' && active === 'me' && fxOn()) {
       const must = P('me').zones.battlefield.filter(c => { const t = typesOf(c); return t.isCreature && t.mustAttack && !c.tapped && !(c.sick && !t.hasHaste) && !t.hasDefender && !t.cantAttack && !state.attackers.has(c.uid); });

@@ -694,5 +694,14 @@ card('Shared Animosity', 'Enchantment', 'Whenever a creature you control attacks
 card('Hellkite Tyrant', 'Creature — Dragon', 'Flying, trample\nWhenever Hellkite Tyrant deals combat damage to a player, gain control of all artifacts that player controls.\nAt the beginning of your upkeep, if you control twenty or more artifacts, you win the game.', a => {
   assert.equal(a.coverage, 'full'); assert.equal(op(a.triggers[0].effect).to.group.ofPlayer, 'damagedPlayer'); assert.equal(a.triggers[1].ifCond.min, 20);
 });
+card('Tribute to the World Tree', 'Enchantment', 'Whenever a creature you control enters, if its power is 3 or greater, draw a card. Otherwise, put two +1/+1 counters on it.', a => {
+  assert.equal(a.coverage, 'full'); const p = a.triggers[0].effect.ops[0]; assert.equal(p.op, 'if'); assert.equal(p.cond.evPowMin, 3); assert.equal(p.ops[0].op, 'draw'); assert.ok(p.orElse && p.orElse.length === 1);
+});
+card('Inti, Seneschal of the Sun', 'Legendary Creature — Human Knight', 'Whenever you attack, you may discard a card. When you do, put a +1/+1 counter on target attacking creature. It gains trample until end of turn.\nWhenever you discard one or more cards, exile the top card of your library. You may play that card until your next end step.', a => {
+  assert.equal(a.coverage, 'full'); const r = a.triggers[0].effect.ops[0]; assert.equal(r.op, 'ifDo'); assert.equal(r.reflex.targets.length, 1); assert.equal(r.reflex.ops.length, 2); assert.equal(a.triggers[0].effect.targets.length, 0);
+  assert.ok(a.triggers[1].effect.ops.some(o => o.op === 'playExiled' && o.endStep));
+});
+card("Eladamri's Call", 'Instant', 'Search your library for a creature card, reveal that card, put it into your hand, then shuffle.', a => { assert.equal(a.coverage, 'full'); assert.equal(a.spell.ops[0].dest, 'hand'); });
+card('Test Reflex', 'Sorcery', 'You may pay 2 life. When you do, Test Reflex deals 2 damage to any target.', a => { assert.equal(a.coverage, 'full'); assert.equal(a.spell.targets.length, 0); assert.equal(a.spell.ops[0].ops[0].op, 'payLife'); });
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);

@@ -868,6 +868,22 @@ async function suiteRules(browser, base, r) {
     const hand1 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
     assert(hand1 === hand0 + 2, `your hand went from ${hand0} to ${hand1}, wanted ${hand0 + 2} (Mulldrifter left the hand, two were drawn)`);
   });
+  await r.step(page, 'When you do: you pay first, then the reflexive trigger asks for its target', async () => {
+    await toMain();
+    await page.evaluate(() => { const s = Arena._state(); if (s.players.p2.prot) s.players.p2.prot = null; if (s.players.me.prot) s.players.me.prot = null; });
+    const me0 = await life('me'), opp0 = await life('p2');
+    const rf = await inject('Test Reflex', 'Sorcery', 'You may pay 2 life. When you do, Test Reflex deals 2 damage to any target.'); await wait(page, 300);
+    await handCard(rf).click(); await wait(page, 500);
+    assert(!(await choosing()), 'it asked for a target on cast, but the reflexive trigger picks its target later');
+    let asked = false;
+    for (let i = 0; i < 20 && !(await choosing()); i++) { const yes = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await yes.count()) { asked = true; await yes.click(); } await wait(page, 400); }
+    assert(asked, 'you were not asked whether to pay 2 life');
+    assert(await choosing(), 'the reflexive trigger did not ask for a target');
+    await page.locator('.seat-opp .plate .plate-name').first().click(); await wait(page, 400);
+    await settle(); await wait(page, 500);
+    assert((await life('me')) === me0 - 2, `you went from ${me0} to ${await life('me')}, wanted ${me0 - 2}`);
+    assert((await life('p2')) === opp0 - 2, `the opponent went from ${opp0} to ${await life('p2')}, wanted ${opp0 - 2}`);
+  });
   await r.step(page, "Thassa's Oracle wins the game when your devotion to blue covers your library", async () => {
     await toMain();
     const to = await inject("Thassa's Oracle", 'Creature — Merfolk Wizard', "When Thassa's Oracle enters, look at the top X cards of your library, where X is your devotion to blue. Put up to one of them on top of your library and the rest on the bottom of your library in a random order. If X is greater than or equal to the number of cards in your library, you win the game."); await wait(page, 300);

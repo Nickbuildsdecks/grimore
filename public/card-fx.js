@@ -380,6 +380,7 @@
     t = String(t || '').trim();
     let m;
     if (/^it was a creature$/.test(t)) return { evWasCreature: true };
+    if ((m = /^(?:its|that creature's) power is (\d+) or (greater|less)$/.exec(t))) return m[2] === 'greater' ? { evPowMin: +m[1] } : { evPowMax: +m[1] };
     if ((m = new RegExp(`^you control (a|an|another|no|${NUM} or more|${NUM} or fewer) (.+)$`).exec(t))) {
       let what = m[4];
       const w = / (with (?:power|toughness|mana value) \d+ or (?:less|greater)|with flying)$/.exec(what);
@@ -637,7 +638,7 @@
     }],
     [/^search your library for (.+?) landbf$/, (m) => { const f = searchFilter(m[1]); return f ? [Object.assign({ op: 'search', amt: { n: 1 }, dest: 'landBf', tapped: true }, f)] : null; }],
     // library search: the table opens a picker with the matching cards
-    [/^search your library for (?:up to (one|two|three|four|five|x|\d+) |a |an )?(.+?)(?:,? reveal (?:it|them|those cards))?, (?:and )?put (?:it|that card|them|those cards|(one)) (into your hand|into your graveyard|onto the battlefield(?: tapped)?|on top of your library)( and the other into your hand)?(?:,? then shuffle)?$/, (m, ctx) => {
+    [/^search your library for (?:up to (one|two|three|four|five|x|\d+) |a |an )?(.+?)(?:,? reveal (?:it|them|those cards|that card))?, (?:and )?put (?:it|that card|them|those cards|(one)) (into your hand|into your graveyard|onto the battlefield(?: tapped)?|on top of your library)( and the other into your hand)?(?:,? then shuffle)?$/, (m, ctx) => {
       const n = m[1] ? num(m[1]) : 1;
       const f = searchFilter(m[2]); if (!f) return null;
       if (n === 'X' || f.mvMax === 'X') ctx.x = true;
@@ -670,11 +671,14 @@
     [/^ad nauseam$/, () => [{ op: 'adNauseam' }]],
     [/^void play$/, () => [{ op: 'voidPlay', assist: true }]],
     // "you may play that card this turn", "until the end of your next turn, you may play those cards" (CR 611.2)
-    [/^(?:play|cast) (?:that card|those cards|them|it|the exiled cards?) (?:this turn|until (?:the )?end of (your next )?turn)$/, (m, ctx) => ctx.last === 'exiled' ? [{ op: 'playExiled', next: !!m[1] }] : null],
+    [/^(?:play|cast) (?:that card|those cards|them|it|the exiled cards?) (?:this turn|until (?:the )?end of (your next )?turn|(until your next end step))$/, (m, ctx) => ctx.last === 'exiled' ? [m[2] ? { op: 'playExiled', endStep: true } : { op: 'playExiled', next: !!m[1] }] : null],
     // Tireless Provisioner: "create a food token or a treasure token"
     [/^create an? (food|treasure|clue|blood|map|gold) token or an? (food|treasure|clue|blood|map|gold) token$/, (m) => [{ op: 'tokenChoice', names: [m[1], m[2]].map(w => w[0].toUpperCase() + w.slice(1)) }]],
     [/^(?:until (?:the )?end of (your next )?turn, )?you may (?:play|cast) (?:that card|those cards|them|it|the exiled cards?)(?: this turn| until (?:the )?end of (your next )?turn)?$/, (m, ctx) => ctx.last === 'exiled' ? [{ op: 'playExiled', next: !!(m[1] || m[2]) }] : null],
+    [/^(?:until your next end step, you may (?:play|cast) (?:that card|those cards|them|it|the exiled cards?)|you may (?:play|cast) (?:that card|those cards|them|it|the exiled cards?) until your next end step)$/, (m, ctx) => ctx.last === 'exiled' ? [{ op: 'playExiled', endStep: true }] : null],
     [/^proliferate$/, () => [{ op: 'proliferate' }]],
+    // "you may pay 2 life. if you do / when you do, ..."
+    [/^pay (\d+|x) life$/, (m, ctx) => [{ op: 'payLife', amt: amount(m[1], ctx) }]],
     // Growth Spiral, Sneak Attack: "put a land card from your hand onto the battlefield"
     [/^put (?:a|an|up to one) (.+?) cards? from your hand onto the battlefield( tapped)?$/, (m, ctx) => { const f = searchFilter(m[1] + ' card'); if (!f) return null; ctx.last = 'found'; return [Object.assign({ op: 'putFromHand', tapped: !!m[2] }, f)]; }],
     // Takenuma, Satyr Wayfinder: "return a creature card from your graveyard to your hand" (no target)
@@ -877,6 +881,8 @@
     // Archdruid's Charm: a land goes onto the battlefield tapped, anything else into your hand
     if (/^search your library for an? ([a-z]+ or [a-z]+) card and reveal it\. put it onto the battlefield tapped if it's a land card\. otherwise, put it into your hand\. then shuffle$/.test(whole)) sents.splice(0, sents.length, `search your library for a ${/^search your library for an? ([a-z]+ or [a-z]+) card/.exec(whole)[1]} card landbf`);
     if (/^until your next turn, your life total can't change and you gain protection from everything\. all permanents you control phase out\b/.test(whole)) sents.splice(0, sents.length, 'teferi protection', ...sents.filter(x => /^exile ~$/.test(x.trim())));
+    // the sentences after "when you do, X" belong to that reflexive trigger
+    { const wi = sents.findIndex(x => /^when you do, /.test(String(x).trim())); if (wi >= 0 && wi < sents.length - 1) sents.splice(wi, sents.length - wi, sents.slice(wi).map(x => String(x).trim().replace(/\.$/, '')).join('. ')); }
     for (let raw of sents) {
       let s = raw.trim().replace(/^change the target of (target spell or ability) with a single target\.?$/, 'choose new targets for $1').replace(/^for each opponent, create (.+?) tokens? that's tapped and attacking that player(?: or a planeswalker they control)?$/, 'create $1 token tapped and attacking each opponent');
       if (!s) continue;
@@ -909,6 +915,19 @@
       let optional = false;
       // "if you do, X" / "if you don't, X" after a "you may ..." sentence
       let m0;
+      // "you may discard a card. when you do, X": a reflexive trigger (CR 603.12); its targets are chosen when it triggers
+      if ((m0 = /^when you do, (.+)$/.exec(s)) && eff.ops.length) {
+        const prev = [];
+        while (eff.ops.length && eff.ops[eff.ops.length - 1].optional && eff.ops[eff.ops.length - 1]._sent === si - 1) prev.unshift(eff.ops.pop());
+        const sub = prev.length ? parseEffect(m0[1], null, { thatPlayer: ctx.thatPlayer, evAmt: ctx.evAmt }) : null;
+        if (sub && sub.status === 'auto' && (sub.ops || []).length) {
+          prev.forEach(o => { delete o.optional; delete o._sent; });
+          eff.ops.push({ op: 'ifDo', ops: prev, reflex: Object.assign(sub, { text: m0[1] }), optional: true, ask: eff._lastText });
+          continue;
+        }
+        eff.ops = eff.ops.concat(prev);
+        eff.unparsed.push(raw); continue;
+      }
       if ((m0 = /^if you (do|don't), (.+)$/.exec(s)) && eff.ops.length) {
         const prev = [];
         while (eff.ops.length && eff.ops[eff.ops.length - 1].optional && eff.ops[eff.ops.length - 1]._sent === si - 1) prev.unshift(eff.ops.pop());
@@ -1111,6 +1130,15 @@
     // "it" and "that creature" in "whenever a creature you control enters/dies/attacks" mean the one that did
     const evHint = !/^~ /.test(cond) && !trig.attached && trig.event.some(e => e === 'etbOther' || e === 'diesOther' || e === 'attackOther' || e === 'discard') && !trig.batch ? { last: 'ev' } : null;
     const eff = parseEffect(body, null, /^~ /.test(cond) ? Object.assign({ last: 'self' }, hint || {}) : evHint ? Object.assign(evHint, hint || {}) : hint);
+    // "if X, do A. otherwise, do B" is one conditional effect, not an intervening "if" (Tribute to the World Tree)
+    if (ifClause && eff.unparsed.length === 1 && /^otherwise, /.test(eff.unparsed[0])) {
+      const c2 = parseCond(ifClause);
+      const h2 = /^~ /.test(cond) ? Object.assign({ last: 'self' }, hint || {}) : evHint ? Object.assign({ last: 'ev' }, hint || {}) : hint ? Object.assign({}, hint) : null;
+      const e2 = parseEffect(eff.unparsed[0].replace(/^otherwise, /, ''), null, h2);
+      if (c2 && e2.status === 'auto' && !e2.targets.length && eff.ops.length) {
+        eff.ops = [{ op: 'if', cond: c2, ops: eff.ops, orElse: e2.ops }]; eff.unparsed = []; eff.status = 'auto'; ifClause = null;
+      }
+    }
     const out = Object.assign({ kind: 'trigger', text: line, cond, effect: eff, once }, trig);
     const ifCond = ifClause ? parseCond(ifClause) : null;
     if (ifCond) { out.ifCond = ifCond; out.status = eff.status; }
