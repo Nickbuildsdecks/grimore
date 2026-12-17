@@ -119,6 +119,9 @@
     'multicolored', 'monocolored', 'nonwhite', 'nonblue', 'nonblack', 'nonred', 'nongreen', 'snow', 'token', 'nonhuman', 'face-down']);
   // longest first; value = kinds the target may be
   const NOUNS = [
+    ['creature or planeswalker card', ['card'], null, { cardTypes: ['creature', 'planeswalker'] }],
+    ['artifact or enchantment card', ['card'], null, { cardTypes: ['artifact', 'enchantment'] }],
+    ['creature or land card', ['card'], null, { cardTypes: ['creature', 'land'] }],
     ['enchantment card', ['card'], null, { cardTypes: ['enchantment'] }],
     ['planeswalker card', ['card'], null, { cardTypes: ['planeswalker'] }],
     ['instant card', ['card'], null, { cardTypes: ['instant'] }],
@@ -835,7 +838,11 @@
     [/^if it's a land card, (?:that player|you|they) puts? it into (?:their|your) hand$/, (m, ctx) => { if (!ctx._top) return null; ctx._top.ifLand = 'hand'; return []; }],
     [/^add (?:\{[^}]+\})+(?: or (?:\{[^}]+\})+)*$|^add (?:one|two|three|x) mana .*$/, () => [{ op: 'mana' }]],
     [/^(@t\d+|you|each player|each opponent) loses? half (?:their|your) life, rounded up$/, (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'loseLife', who: w, amt: { halfLife: true } }] : null; }],
+    // Splendid Reclamation, Living Death-style mass returns from your own graveyard (CR 400.7)
+    [/^return all (land|creature|artifact|enchantment|permanent) cards from your graveyard to the battlefield( tapped)?$/, (m) => [{ op: 'gyAllToBf', kind: m[1], tapped: !!m[2] }]],
     [/^transform ~$/, () => [{ op: 'transform' }]],
+    // Fable of the Mirror-Breaker: "exile this saga, then return it to the battlefield transformed" (CR 712.14)
+    [/^flicker-transform ~$/, () => [{ op: 'flickerTransform' }]],
     [/^return ~ to its owner's hand$/, () => [{ op: 'bounce', to: { self: true } }]],
     [/^(?:~|it) can't be blocked this turn$/, (m, ctx) => [{ op: 'flagEOT', to: m[0][0] === '~' ? { self: true } : (readRef('it', ctx) || { self: true }), flag: 'unblockable' }]],
     [/^(@t\d+|~) can't be blocked this turn$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'flagEOT', to: r, flag: 'unblockable' }] : null; }],
@@ -883,14 +890,18 @@
       const amt = num(amtW);
       const colors = colorW ? colorW.split(/,? and |, /).map(c => COLORS[c.trim()]).filter(Boolean) : [];
       const subtypes = (subW || '').trim();
-      const kws = withText ? kwSplit(withText, true) : [];
-      if (withText && !kws.length) return null;
+      // a token with a quoted ability: "with \"whenever this creature attacks, create a treasure token.\"" (CR 111.4)
+      const qm = withText && /^(?:(.+?) and )?["'](.+?)\.?["']$/.exec(withText.trim());
+      const quoted = qm ? qm[2].replace(/~/g, 'this creature').replace(/^./, ch => ch.toUpperCase()) + '.' : null;
+      const kws = withText ? kwSplit(qm ? (qm[1] || '') : withText, true) : [];
+      if (withText && !kws.length && !(qm && !qm[1])) return null;
+      if (quoted) { const qa = analyze({ name: 'Token', typeLine: 'Token Creature', oracle: quoted }); if (!qa || qa.coverage !== 'full') return null; }
       if (!pw && /creature/.test(typeWord)) return null;
       // an X/X token: X is counted as the effect resolves
       const ptX = pw === 'x' && tg === 'x';
       if ((pw === 'x' || tg === 'x') && !ptX) return null;
       const cap = (w) => w.replace(/\b\w/g, c => c.toUpperCase());
-      return { amt, tapped: !!tappedW, ptX: ptX ? { x: true } : undefined, def: { name: cap(subtypes || typeWord), power: ptX ? 0 : pw != null ? +pw : undefined, toughness: ptX ? 0 : tg != null ? +tg : undefined, colors: colors.join('') || 'C', typeLine: `Token ${legendW ? 'Legendary ' : ''}${cap(typeWord)}${subtypes ? ' — ' + cap(subtypes) : ''}`, oracle: kws.map(cap).join(', ') } };
+      return { amt, tapped: !!tappedW, ptX: ptX ? { x: true } : undefined, def: { name: cap(subtypes || typeWord), power: ptX ? 0 : pw != null ? +pw : undefined, toughness: ptX ? 0 : tg != null ? +tg : undefined, colors: colors.join('') || 'C', typeLine: `Token ${legendW ? 'Legendary ' : ''}${cap(typeWord)}${subtypes ? ' — ' + cap(subtypes) : ''}`, oracle: kws.map(cap).join(', ') + (quoted ? (kws.length ? '\n' : '') + quoted : '') } };
     }
     m = new RegExp(`^${NUM} (tapped )?(${TOKEN_NAMED.join('|')})$`).exec(s.replace(/ tokens?$/, ''));
     if (m) return { amt: num(m[1]), tapped: !!m[2], named: m[3].replace(/\b\w/, c => c.toUpperCase()) };
@@ -908,6 +919,7 @@
     s = s.replace(/^each player discards their hand, then draws (?:cards equal to the greatest number of cards a player discarded this way|(seven|\d+) cards)$/, (q, n) => `wheel ${n ? num(n) : 'greatest'}`);
     // blink: "exile X, then return it to the battlefield ..." is one act (CR 400.7)
     s = s.replace(/^exile ((?:@t\d+|~)(?: and @t\d+)?), then return (?:it|that card|the exiled card|those cards|them|that creature|the exiled cards) to the battlefield under (its owner's|their owners'|their owner's|your) control( tapped)?$/, (m, a, b, c) => `flicker ${a} under ${b === 'your' ? 'your' : 'owner'}${c || ''}`);
+    s = s.replace(/^exile ~, then return it to the battlefield transformed under (your|its owner's) control$/, 'flicker-transform ~');
     s = s.replace(/ and (it|~) can't be blocked this turn$/, '; $1 can\'t be blocked this turn');
     return s.split(new RegExp(`(?:,? then |; |(?<!gets? [+-][\\dx]+/[+-][\\dx]+),? and (?=${VERB})|,? and (?=(?:put )?the rest\\b)|,? and (?=they (?:gain|get) [^.]* until end of turn$)|,? and (?=(?:you|that player|each opponent|each player|its controller) (?:may )?(?:gain|lose|draw|create|untap|mill|discard|return|search|sacrifice|exile|put|scry|surveil)s? ))`)).map(x => x.trim().replace(/^then /, '').replace(/^you (create|investigate|proliferate|surveil|scry|untap) /, '$1 ').replace(/^they (lose|gain(?! (?:[a-z ,]+ )?until end of turn$)|draw|discard|mill|sacrifice|create)\b/, (q, v) => 'that player ' + v + 's').replace(/^you (investigate|proliferate)$/, '$1')).filter(Boolean);
   }
@@ -922,6 +934,7 @@
     let m;
     if ((m = / with (?:mana value|converted mana cost) (\d+|x) or (less|greater)$/.exec(s))) { o[m[2] === 'less' ? 'mvMax' : 'mvMin'] = m[1] === 'x' ? 'X' : +m[1]; s = s.slice(0, m.index); }
     else if ((m = / with (?:mana value|converted mana cost) (?:equal to )?(\d+|x)$/.exec(s))) { o.mvMin = o.mvMax = m[1] === 'x' ? 'X' : +m[1]; s = s.slice(0, m.index); }
+    if (/ with mana cost \{0\} or \{1\}$/.test(s)) { o.mvMax = 1; o.costZeroOne = true; s = s.replace(/ with mana cost \{0\} or \{1\}$/, ''); }
     if ((m = / with power (\d+) or (less|greater)$/.exec(s))) { o[m[2] === 'less' ? 'powMax' : 'powMin'] = +m[1]; s = s.slice(0, m.index); }
     if (/ with a basic land type$/.test(s)) { o.basicType = true; s = s.replace(/ with a basic land type$/, ''); }
     s = s.replace(/ cards?$/, '').replace(/^(?:a|an) /, '').trim();
@@ -969,6 +982,11 @@
     const sents = sentences(text);
     if (/^you may draw two additional cards\. if you do, choose two cards in your hand drawn this turn\. for each of those cards, pay 4 life or put the card on top of your library$/.test(String(text || '').trim().replace(/\.$/, ''))) sents.splice(0, sents.length, 'sylvan library');
     const whole = String(text || '').trim().replace(/\.$/, '');
+    // Fable of the Mirror-Breaker chapter II: discard up to N, then draw that many (one act: the draw counts the discard)
+    {
+      const rm = /^(?:you may )?discard (up to (one|two|three|four)|any number of) cards?(?:, then|\. if you do,) draw that many cards$/.exec(whole);
+      if (rm) { eff.ops.push({ op: 'rummage', max: rm[2] ? num(rm[2]) : 99 }); eff.status = 'auto'; return eff; }
+    }
     // Eldritch Evolution, Birthing Pod, Neoform: the found card goes onto the battlefield in the next sentence, and its
     // mana value is counted from the sacrificed creature ("where x is 2 plus ...", "equal to 1 plus ...")
     for (let i = 0; i < sents.length; i++) {
@@ -1688,6 +1706,32 @@
     const spellParts = [];
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i].replace(/\.$/, '');
+      // saga chapters (CR 714.2): "i, ii — effect" triggers when the lore counter reaches that number
+      const chm = /\bsaga\b/.test(typeLine) && /^((?:i|ii|iii|iv|v|vi|vii)(?:, (?:i|ii|iii|iv|v|vi|vii))*) — (.+)$/.exec(line);
+      if (chm) {
+        const R = { i: 1, ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7 };
+        const nums = chm[1].split(', ').map(x => R[x]);
+        out.sagaMax = Math.max(out.sagaMax || 0, ...nums);
+        // Urza's Saga: "~ gains \"{2}, {t}: ...\"" adds that ability from this chapter on
+        const gm = /^~ gains "(.+?)\.?"$/.exec(chm[2].replace(/\.$/, ''));
+        if (gm) {
+          const inner = gm[1].replace(/'/g, '"');
+          const ab = /:/.test(inner) ? parseActivated(inner) : null;
+          const isMana = ab && /^add /.test(String(ab.effect && ab.effect.text || inner.split(': ').slice(1).join(': ')));
+          if (ab && (isMana || ab.status === 'auto')) {
+            if (isMana) { ab.status = 'none'; ab.kind = 'mana'; }
+            ab.minLore = Math.min(...nums);
+            out.activated.push(ab);
+            const t = { kind: 'trigger', text: line, cond: 'chapter ' + chm[1], event: ['chapter'], filter: { ch: nums }, effect: null, once: false, status: 'none', chapter: true, grants: true };
+            out.nodes.push(t);
+            continue;
+          }
+        }
+        const e = parseEffect(chm[2].replace(/\.$/, ''), null, { last: 'self' });
+        const t = { kind: 'trigger', text: line, cond: 'chapter ' + chm[1], event: ['chapter'], filter: { ch: nums }, effect: e, once: false, status: e.status === 'auto' ? 'auto' : e.status, chapter: true };
+        out.triggers.push(t); out.nodes.push(t);
+        continue;
+      }
       // ability words ("landfall — whenever ...", "heroic — whenever ...") just label a trigger
       const aw = /^([a-z' ]{3,30}) — (.+)$/.exec(line);
       const body = aw && (!keywordLine(aw[1]) || /^(when|whenever|at) /.test(aw[2])) ? aw[2].replace(/\.$/, '') : line;

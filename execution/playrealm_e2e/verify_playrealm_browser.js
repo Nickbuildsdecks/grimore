@@ -1302,6 +1302,29 @@ async function suiteRules(browser, base, r) {
     assert((await hand()) === h1 - 1, `a second small creature the same turn should not draw (hand ${h1} -> ${await hand()})`);
     await dropMine("Tocasia's Welcome"); await dropMine('Test Bird One'); await dropMine('Test Bird Two');
   });
+  await r.step(page, 'Round 34: History of Benalia gets lore counters, makes two Knights, pumps them and is sacrificed', async () => {
+    await toMain();
+    const hob = await inject('History of Benalia', 'Enchantment — Saga', '(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI, II — Create a 2/2 white Knight creature token with vigilance.\nIII — Knights you control get +2/+1 until end of turn.'); await wait(page, 300);
+    const knights = () => page.evaluate(() => Arena._state().players.me.zones.battlefield.filter(c => c.isToken && /Knight/.test(c.typeLine || '')).map(c => c.uid));
+    const k0 = (await knights()).length;
+    await handCard(hob).click(); await wait(page, 400);
+    await settle(); await wait(page, 600); await settle();
+    assert((await where(hob)) === 'me:battlefield', `History of Benalia is in ${await where(hob)}`);
+    const lore = () => page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); return c ? (c.counters.lore || 0) : null; }, hob);
+    assert((await lore()) === 1, `chapter I: lore should be 1, is ${await lore()}`);
+    assert((await knights()).length === k0 + 1, `chapter I should make one Knight (had ${k0}, now ${(await knights()).length})`);
+    await page.evaluate(() => Arena._phase('main1', 'me')); await wait(page, 300); await settle(); await wait(page, 400);
+    assert((await lore()) === 2 && (await knights()).length === k0 + 2, `chapter II: lore ${await lore()}, knights ${(await knights()).length - k0}`);
+    await page.evaluate(() => Arena._phase('main1', 'me')); await wait(page, 300); await settle();
+    assert((await lore()) === 2, 'a second lore counter was added in the same turn');
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); c._loreTurn = -1; }, hob);
+    await page.evaluate(() => Arena._phase('main1', 'me')); await wait(page, 300); await settle(); await wait(page, 800); await settle();
+    const pumped = await page.evaluate(ks => ks.map(u => Arena._pt(Arena._state().players.me.zones.battlefield.find(x => x.uid === u))), await knights());
+    assert(pumped.length >= 2 && pumped.every(pt => pt && pt.power === 4 && pt.toughness === 3), 'chapter III did not give the Knights +2/+1: ' + JSON.stringify(pumped));
+    for (let i = 0; i < 10 && (await where(hob)) === 'me:battlefield'; i++) await wait(page, 300);
+    assert((await where(hob)) === 'me:graveyard', `after chapter III the Saga should be sacrificed; it is in ${await where(hob)}`);
+    await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].isToken && /Knight/.test(bf[i].typeLine || '')) bf.splice(i, 1); });
+  });
   await r.step(page, 'Round 33: Ragavan cast with dash has haste and returns at end step; Bitter Triumph lets you pay life', async () => {
     await toMain();
     const rg = await inject('Ragavan, Nimble Pilferer', 'Legendary Creature — Monkey Pirate', "Whenever Ragavan, Nimble Pilferer deals combat damage to a player, create a Treasure token and exile the top card of that player's library. Until end of turn, you may cast that card.\nDash {1}{R}"); await wait(page, 300);
