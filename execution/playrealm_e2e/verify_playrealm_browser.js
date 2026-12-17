@@ -2012,7 +2012,7 @@ async function suiteRules(browser, base, r) {
     while ((await bfn()) > 9) { const u = await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; const c = bf.pop(); Arena._state().players.me.zones.library.unshift(c); return c.uid; }); fill.push(u); }
     const a0 = await hand();
     await cast('Secrets of the Golden City', 'Sorcery', SEC); await drain();
-    assert((await hand()) === a0 - 1 + 2, `with fewer than ten permanents Secrets should draw two (hand ${a0} -> ${await hand()})`);
+    assert((await hand()) === a0 + 2, `with fewer than ten permanents Secrets should draw two (hand ${a0} -> ${await hand()})`);
     const extra = []; while ((await bfn()) < 10) extra.push(await perm('me', 'Test Relic', 'Artifact', ''));
     const a1 = await hand();
     await cast('Secrets of the Golden City', 'Sorcery', SEC); await drain();
@@ -3304,7 +3304,7 @@ async function suiteRules(browser, base, r) {
     await page.locator(`.seat-me .card[data-uid="${bear}"]`).click(); await wait(page, 300);
     await drain(); await drain();
     const h1 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
-    assert(h1 === h0 - 1 + 2, `Terrasymbiosis should draw two: hand ${h0} -> ${h1}`);
+    assert(h1 === h0 + 2, `Terrasymbiosis should draw two: hand ${h0} -> ${h1}`);
     const gr2 = await inject('Test Growth Again', 'Instant', 'Put a +1/+1 counter on target creature you control.'); await wait(page, 300);
     await handCard(gr2).click(); await wait(page, 400);
     if (await choosing()) { await page.locator(`.seat-me .card[data-uid="${bear}"]`).click(); await wait(page, 300); }
