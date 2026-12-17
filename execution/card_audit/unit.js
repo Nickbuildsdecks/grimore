@@ -1116,5 +1116,8 @@ card('Station Planet Test', 'Land \u2014 Planet', "This land enters tapped.\n{T}
 // round 93: start your engines! and max speed
 card('Engines Test', 'Creature \u2014 Human Pilot', "Start your engines! (If you have no speed, it starts at 1. It increases once on each of your turns when an opponent loses life. Max speed is 4.)\nHaste\nMax speed \u2014 Whenever this creature attacks, draw a card.", a => { assert.equal(a.coverage, 'full'); assert.ok(a.engines && a.maxSpeed); assert.ok(a.triggers[0].maxSpeed); assert.ok(!a.keywords.find(k => k.name === 'haste').maxSpeed); });
 card('Max Speed Static Test', 'Creature \u2014 Goblin', "Start your engines!\nMax speed \u2014 This creature gets +2/+0.", a => { assert.equal(a.coverage, 'full'); assert.ok(a.statics[0].maxSpeed); });
+// round 94: two-half cards, each half parsed on its own (the table splits name, cost and text on " // ")
+card('Fuse Half Test', 'Instant', "Destroy target artifact.\nFuse (You may cast one or both halves of this card from your hand.)", a => { assert.equal(a.coverage, 'full'); assert.ok(a.fuse); });
+card('Aftermath Half Test', 'Sorcery', "Aftermath (Cast this spell only from your graveyard. Then exile it.)\nReturn all creature cards with power 2 or less from your graveyard to your hand.", a => { assert.equal(a.coverage, 'full'); assert.ok(a.aftermath); assert.deepEqual(a.spell.ops[0], { op: 'massReturn', powMax: 2, creatureOnly: true, toHand: true }); });
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);

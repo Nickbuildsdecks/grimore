@@ -951,6 +951,7 @@
     // bounce lands: "return a land you control to its owner's hand" (no target)
     [/^return (?:a|an) (land|creature|artifact|enchantment|permanent|nonland permanent) you control to its owner's hand$/, (m) => [{ op: 'returnOwn', kind: m[1] }]],
     [/^return all permanent cards with mana value (\d+) or less from your graveyard to the battlefield$/, (m) => [{ op: 'massReturn', mvMax: +m[1] }]],
+    [/^return all creature cards with power (\d+) or less from your graveyard to your hand$/, (m) => [{ op: 'massReturn', powMax: +m[1], creatureOnly: true, toHand: true }]],
     [/^you and (@t\d+) each draw a card$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'draw', who: { you: true }, amt: { n: 1 } }, { op: 'draw', who: r, amt: { n: 1 } }] : null; }],
     // Aetherflux Reservoir (current wording): "for each other spell you've cast this turn" counts on resolution (CR 608.2h)
     [/^you gain 1 life for each other spell you've cast this turn$/, () => [{ op: 'gainLife', who: { you: true }, amt: { otherSpellsCast: true } }]],
@@ -2227,6 +2228,8 @@
       { const kl = lines[i].replace(/\.$/, ''); let km;
         // level up (CR 711): a sorcery-speed level counter; "level n-m" / "level n+" bands set P/T and abilities for those levels
         if ((km = /^level up ((?:\{[^}]+\})+)$/.exec(kl))) { lines[i] = `${km[1]}: put a level counter on ~. activate only as a sorcery`; out.levelUp = km[1]; }
+        // fuse (CR 702.102) and aftermath (CR 702.127): how a split card's halves are cast; the table offers them
+        else if (kl === 'fuse' || kl === 'aftermath') { out[kl] = true; continue; }
         else if (kl === 'station') { out.station = true; const ab = { kind: 'activated', text: 'station', costText: 'station', cost: { tap: false, untap: false, mana: '', sacSelf: false, life: 0, discard: 0, loyalty: null, removeCounters: null, other: [], exileSelf: false, station: true }, effect: { targets: [], ops: [{ op: 'counters', to: { self: true }, kind: 'charge', amt: { sacrificedPower: true } }], unparsed: [], status: 'auto', text: 'put charge counters equal to the tapped creature\'s power on ~' }, limit: 'activate only as a sorcery', sorcery: true, status: 'auto', stationAb: true }; out.activated.push(ab); out.nodes.push(ab); continue; }
         else if (out.station && (km = /^station (\d+)\+$/.exec(kl))) { lvMarks.push({ band: [+km[1], 999], t: out.triggers.length, a: out.activated.length, s: out.statics.length, k: out.keywords.length }); continue; }
         else if (out.station && lvMarks.length && /^\d+\/\d+$/.test(kl)) continue;

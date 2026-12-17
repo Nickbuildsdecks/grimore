@@ -299,9 +299,39 @@ const Arena = (() => {
     return c;
   }
   const FD_CHARS = { name: '', typeLine: 'Creature', power: 2, toughness: 2, oracle: '', manaCost: '', colors: '', cmc: 0, faces: null, flipped: false };
+  // split, aftermath, fuse, adventure, omen and flip cards print two halves on one face (CR 709, 715, 702.127, 702.102, 710)
+  const halvesCache = new Map();
+  function splitHalves(c) {
+    if (!c || c.faces || !c.name || c.name.indexOf(' // ') < 0) return null;
+    const o = String(c.oracle || ''); if (o.indexOf('\n//\n') < 0) return null;
+    const key = c.name + '\u0001' + o + '\u0001' + (c.typeLine || '') + '\u0001' + (c.manaCost || '');
+    if (halvesCache.has(key)) return halvesCache.get(key);
+    const names = c.name.split(' // '), oras = o.split('\n//\n'), types = String(c.typeLine || '').split(' // '), costs = String(c.manaCost || '').split(' // ');
+    let out = null;
+    if (names.length === 2 && oras.length === 2) {
+      const halves = [0, 1].map(i => ({ name: names[i], oracle: oras[i], typeLine: types[i] || types[0] || '', manaCost: costs.length === 2 ? costs[i] : (i === 0 ? costs[0] : '') }));
+      const spellT = (h) => /\b(instant|sorcery)\b/i.test(h.typeLine);
+      let layout = null;
+      if (/\badventure\b/i.test(halves[1].typeLine)) layout = 'adventure';
+      else if (/\bomen\b/i.test(halves[1].typeLine)) layout = 'omen';
+      else if (spellT(halves[0]) && spellT(halves[1])) layout = /^aftermath\b/im.test(halves[1].oracle) ? 'aftermath' : /^fuse\b/im.test(halves[0].oracle) ? 'fuse' : 'split';
+      else if (!/\broom\b/i.test(halves[0].typeLine) && !spellT(halves[0])) layout = 'flip';
+      if (layout) out = { layout, halves };
+    }
+    halvesCache.set(key, out);
+    return out;
+  }
   function faceOf(c) {
     let f = c;
     if (c.flipped && c.faces && c.faces[1]) f = Object.assign({}, c, c.faces[1]);
+    if (!c.faces && c.name && c.name.indexOf(' // ') >= 0) {
+      const hs = splitHalves(c);
+      if (hs) {
+        const k = c.splitHalf != null ? c.splitHalf : (hs.layout === 'flip' ? (c.flipped ? 1 : 0) : (hs.layout === 'adventure' || hs.layout === 'omen') ? 0 : null);
+        if (k === 'fused') f = Object.assign({}, f, { name: c.name, typeLine: hs.halves[0].typeLine, manaCost: hs.halves[0].manaCost + hs.halves[1].manaCost, oracle: hs.halves.map(h => h.oracle.split('\n').filter(l => !/^fuse\b/i.test(l)).join('\n')).join('\n') });
+        else if (k === 0 || k === 1) f = Object.assign({}, f, hs.halves[k]);
+      }
+    }
     // a face-down permanent or spell is a 2/2 creature with no name, text, subtypes, color or mana cost (CR 708.2)
     if (c.faceDown && c._fdChars) f = Object.assign({}, c, FD_CHARS);
     if (c && c.uid && !fxOvBusy && typeof fxOverlays === 'function') { const ov = fxOverlays().get(c.uid); if (ov) f = fxApplyOv(f, ov); }
@@ -790,6 +820,7 @@ const Arena = (() => {
     if (!loc) return null;
     const c = loc.card;
     const fromZone = loc.zone, fromSeat = loc.seat;
+    if (toZone !== 'stack') delete c.splitHalf;
     // Grafdigger's Cage: creature cards in graveyards and libraries can't enter the battlefield
     if (toZone === 'battlefield' && (fromZone === 'graveyard' || fromZone === 'library') && !opts.force && typesOf(c).isCreature) {
       const cage = fxCage('cageEnter');
@@ -1032,6 +1063,18 @@ const Arena = (() => {
     if (!loc || loc.zone !== 'hand' || loc.seat !== 'me') return;
     if (state.gameOver && !state.keepPlaying) { toast('The game is over. Start a rematch or keep playing from the game-over screen.', 'warn'); return; }
     const c = loc.card;
+    // a split or adventure card: choose which half to cast (CR 709.3, 715.3)
+    { const hs = splitHalves(c);
+      if (hs && c.splitHalf == null && !opts.tapped && !opts.faceDown && hs.layout !== 'flip' && typeof fxOn === 'function' && fxOn()) {
+        const H = hs.halves; const lab = (h) => `${h.name}${h.manaCost ? ' ' + h.manaCost : ''}`;
+        const options = hs.layout === 'aftermath' ? null : [{ label: lab(H[0]), value: '0' }, { label: lab(H[1]), value: '1' }];
+        if (hs.layout === 'fuse') options.push({ label: `Both, fused (${H[0].manaCost}${H[1].manaCost})`, value: 'fused' });
+        if (!options) { c.splitHalf = 0; return playFromHand(uid, opts); }
+        ask({ title: `Cast ${escapeHtml(c.name)}`, message: hs.layout === 'adventure' ? `Cast the creature, or go on the adventure first: ${escapeHtml(H[1].name)} is exiled as it resolves, and you may cast ${escapeHtml(H[0].name)} from exile later.` : hs.layout === 'omen' ? `Cast the permanent, or the omen: ${escapeHtml(H[1].name)} is shuffled into your library as it resolves.` : 'Choose which half to cast.', fields: [{ key: 'h', type: 'select', label: 'Cast', options, value: '0' }] })
+          .then(r => { if (!r || r.h == null) return; const f2 = findCard(uid); if (!f2 || f2.zone !== 'hand') return; f2.card.splitHalf = r.h === 'fused' ? 'fused' : +r.h; playFromHand(uid, opts); const f3 = findCard(uid); if (f3 && f3.zone === 'hand' && !state.fxBusy) delete f3.card.splitHalf; });
+        return;
+      }
+    }
     const t = typesOf(c);
     const p = me();
     if (t.isLand) {
@@ -1051,7 +1094,7 @@ const Arena = (() => {
     if (state.fxBusy) return;
     state.fxBusy = true;
     // CR 601.2: modes, X and targets are chosen as it's cast, then it goes on the stack
-    fxCast(c, 'me', { fromZone: 'hand' }).then(ok => { if (ok) fxAfterStackChange(); }).catch(e => console.warn('cast failed', e)).finally(() => { state.fxBusy = false; requestRender(); });
+    fxCast(c, 'me', { fromZone: 'hand' }).then(ok => { if (ok) fxAfterStackChange(); else { const f = findCard(uid); if (f && f.zone === 'hand') delete f.card.splitHalf; } }).catch(e => console.warn('cast failed', e)).finally(() => { state.fxBusy = false; requestRender(); });
   }
 
   let autoResolveTimer = null;
@@ -6433,9 +6476,12 @@ const Arena = (() => {
       case 'massReturn': {
         // Sevinne's Reclamation: every permanent card with mana value N or less, all at once
         const seat = ctx.controller; if (!isLocalSeat(seat)) return;
-        const back = P(seat).zones.graveyard.filter(c => { const t = typesOf(c); return (t.isCreature || t.isArtifact || t.isEnchantment || t.isLand || t.isPlaneswalker || t.isBattle) && (c.cmc || 0) <= op.mvMax; });
-        back.forEach(c => moveCard(c.uid, seat, 'battlefield', { silent: true }));
-        log(`${escapeHtml(ctx.srcName)}: ${back.length} card${back.length === 1 ? '' : 's'} returned to the battlefield${back.length ? ': ' + back.map(nm).join(', ') : ''}.`);
+        const back = P(seat).zones.graveyard.filter(c => { const t = typesOf(c);
+          if (op.creatureOnly) { if (!t.isCreature) return false; const pw = parseInt(c.power != null ? c.power : 0, 10); return (isNaN(pw) ? 0 : pw) <= op.powMax; }
+          return (t.isCreature || t.isArtifact || t.isEnchantment || t.isLand || t.isPlaneswalker || t.isBattle) && (c.cmc || 0) <= op.mvMax; });
+        const dest = op.toHand ? 'hand' : 'battlefield';
+        back.forEach(c => moveCard(c.uid, seat, dest, { silent: true }));
+        log(`${escapeHtml(ctx.srcName)}: ${back.length} card${back.length === 1 ? '' : 's'} returned to ${op.toHand ? 'your hand' : 'the battlefield'}${back.length ? ': ' + back.map(nm).join(', ') : ''}.`);
         return;
       }
       case 'topToHandIf': {
@@ -7570,6 +7616,7 @@ const Arena = (() => {
     if (!u) return false;
     if (u.next && u.nextTurn == null && state.activeSeat === u.seat && state.turn > u.turn) u.nextTurn = state.turn;
     if (state.turn < u.turn) return false;
+    if (u.forever) return true;
     if (u.endStep) return !u.ended;
     // "this turn", or "until the end of your next turn": every turn up to and including that one
     return u.next ? (u.nextTurn == null || state.turn <= u.nextTurn) : state.turn === u.turn;
@@ -7600,6 +7647,7 @@ const Arena = (() => {
       checkpoint(`Play ${c.name}`); p.landsThisTurn++; delete c.playUntil; moveCard(c.uid, 'me', 'battlefield');
     } }];
     const free = !!(c.playUntil && c.playUntil.free);
+    if (c.playUntil && c.playUntil.adventure) { const hs = splitHalves(c); return [{ label: `Cast ${hs ? hs.halves[0].name : 'the creature'} (from its adventure)`, fn: () => { const was = c.playUntil; delete c.playUntil; fxCastFrom(c, zone, {}).then(() => { const f = findCard(c.uid); if (f && f.zone === zone) c.playUntil = was; }); } }]; }
     return [{ label: free ? 'Cast it without paying its mana cost' : 'Cast it (you may play it)', fn: () => { delete c.playUntil; fxCastFrom(c, zone, free ? { free: true } : {}); } }];
   }
   // Thoughtseize, Duress, Gitaxian Probe: show a hand, and the spell's controller may take a card from it.
@@ -7935,7 +7983,18 @@ const Arena = (() => {
         else await fxRun(eff, ctx);
       }
       fxClearArrows(c.uid);
+      const hsr = !c.isCopy && c.splitHalf === 1 ? splitHalves(c) : null;
       if (c.isCopy) fxDropCopy(c);
+      // an adventure goes to exile, and its creature may be cast from there later (CR 715.4); an omen is shuffled into its owner's library
+      else if (hsr && hsr.layout === 'adventure' && !(fx && fx.flashback) && findCard(c.uid) && findCard(c.uid).zone === 'stack') {
+        moveCard(c.uid, c.owner || seat, 'exile', { silent: true });
+        c.playUntil = { turn: state.turn, seat: c.owner || seat, forever: true, castOnly: true, adventure: true };
+        log(`${nm(c)} went on an adventure. ${(c.owner || seat) === 'me' ? 'You' : pname(c.owner || seat)} may cast ${escapeHtml(hsr.halves[0].name)} from exile.`);
+      }
+      else if (hsr && hsr.layout === 'omen' && findCard(c.uid) && findCard(c.uid).zone === 'stack') {
+        const ow = c.owner || seat; moveCard(c.uid, ow, 'library', { silent: true }); shuffleLibrary(ow, true);
+        log(`${escapeHtml(hsr.halves[1].name)} was shuffled into ${ow === 'me' ? 'your' : pname(ow) + "'s"} library.`);
+      }
       else if (findCard(c.uid) && findCard(c.uid).zone === 'stack') {
         const back = fx && fx.buyback && !fx.flashback;
         moveCard(c.uid, c.owner || seat, fx && (fx.flashback || fx.rebound) ? 'exile' : back ? 'hand' : 'graveyard', { silent: true });
@@ -9028,6 +9087,9 @@ const Arena = (() => {
     requestRender();
   }
   function fxGraveItems(c, seat) {
+    // aftermath (CR 702.127): the second half is cast only from your graveyard, then exiled
+    { const hs = seat === 'me' && fxOn() ? splitHalves(c) : null;
+      if (hs && hs.layout === 'aftermath') return [{ label: `Cast ${hs.halves[1].name} (aftermath${hs.halves[1].manaCost ? ', ' + hs.halves[1].manaCost : ''})`, fn: () => { c.splitHalf = 1; fxCastFrom(c, 'graveyard', { flashback: true }).then(() => { const f = findCard(c.uid); if (f && f.zone === 'graveyard') delete c.splitHalf; }); } }]; }
     // Crucible of Worlds, Ramunap Excavator: a land from your graveyard is your land for the turn (CR 305.2)
     if (seat === 'me' && fxOn() && typesOf(c).isLand && fxStaticsWhere(st => !!st.playLandsGy).some(x => x.seat === 'me')) return [{ label: 'Play this land', fn: () => {
       const p = me();
