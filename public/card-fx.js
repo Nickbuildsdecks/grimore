@@ -916,6 +916,8 @@
     [/^monstrosity (\d+|x)$/, (m, ctx) => [{ op: 'monstrosity', amt: amount(m[1], ctx) }]],
     // energy counters (CR 107.14, 122.1)
     [/^(?:you )?get ((?:\{e\})+)$/, (m) => [{ op: 'energy', n: m[1].match(/\{e\}/g).length }]],
+    // Guide of Souls: "you gain 1 life and get {e}"
+    [/^you gain (\d+) life and get ((?:\{e\})+)$/, (m) => [{ op: 'gainLife', who: { you: true }, amt: { n: +m[1] } }, { op: 'energy', n: m[2].match(/\{e\}/g).length }]],
     [/^(?:you )?get (?:that many|x) \{e\}$/, (m, ctx) => [{ op: 'energy', amt: amount(/that many/.test(m[0]) ? 'that many' : 'x', ctx) }]],
     [/^pay ((?:\{e\})+)$/, (m) => [{ op: 'payEnergy', n: m[1].match(/\{e\}/g).length }]],
     // Harnessed Lightning: "you get {e}{e}{e}, then you may pay any amount of {e}. ~ deals that much damage to that creature"
@@ -1732,6 +1734,8 @@
     [/^(another )?(nontoken )?creature you control enters(?: the battlefield)?$/, (m) => ({ event: ['etbOther'], filter: { kind: 'creature', other: !!m[1], nontoken: !!m[2], ctrl: 'you' } })],
     [/^(another )?creature enters(?: the battlefield)?(?: under your control)?$/, (m) => ({ event: ['etbOther'], filter: { kind: 'creature', other: !!m[1], ctrl: /your control/.test(m[0]) ? 'you' : null } })],
     [/^(another|a) (nontoken )?(?:nonland )?permanent you control enters(?: the battlefield)?$|^(another|a) (nontoken )?(?:nonland )?permanent enters(?: the battlefield)? under your control$/, (m) => ({ event: ['etbOther'], filter: { kind: /nonland/.test(m[0]) ? '(?:creature|artifact|enchantment|planeswalker|battle)' : null, other: (m[1] || m[3]) === 'another', nontoken: !!(m[2] || m[4]), ctrl: 'you' } })],
+    // Amulet of Vigor
+    [/^a permanent you control enters(?: the battlefield)? tapped$/, () => ({ event: ['etbOther'], filter: { ctrl: 'you', tapped: true } })],
     [/^a land you control enters$|^a land enters(?: the battlefield)? under your control$/, () => ({ event: ['etbOther'], filter: { kind: 'land', ctrl: 'you' } })],
     // Cruel Celebrant: "~ or another creature or planeswalker you control dies"
     [/^~ or another creature or planeswalker( you control)? dies$/, (m) => ({ event: ['dies', 'diesOther'], filter: { kind: '(?:creature|planeswalker)', other: true, ctrl: m[1] ? 'you' : null } })],

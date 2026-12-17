@@ -9131,6 +9131,7 @@ const Arena = (() => {
         if (f.ctrl === 'opp' && ev.seat === seat) return false;
         if (f.nontoken && ev.isToken) return false;
         if (f.token && !ev.isToken) return false;
+        if (f.tapped) { const c = cardByUid(ev.uid); if (!c || !c.tapped) return false; }   // Amulet of Vigor: "enters tapped"
         if (f.attacking && !ev.wasAttacking) return false;   // Kardur: "whenever an attacking creature dies"
         const tl = String(ev.typeLine || '').toLowerCase();
         if (f.kind && !new RegExp(`\\b${f.kind}\\b`).test(tl)) return false;
