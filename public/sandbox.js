@@ -6320,6 +6320,38 @@ const Arena = (() => {
         if (tg) { fxClearArrows(it.card.uid); it.fx.targets = tg; fxArrows(it); log(`The copy of ${nm(it.card)} now targets ${tg.flat().map(fxDescribe).join(', ') || 'nothing'}.`); requestRender(); }
         return;
       }
+      case 'enlist': {
+        // tap a nonattacking creature you control that could attack (no summoning sickness, or haste); this one gets its power until end of turn
+        const me = findCard(ctx.srcUid); if (!me || me.zone !== 'battlefield' || !isLocalSeat(me.seat)) break;
+        const pool = P(me.seat).zones.battlefield.filter(o => o.uid !== ctx.srcUid && !o.tapped && !o.faceDown && typesOf(o).isCreature && !fxIsAttacking(o, me.seat) && !(o.sick && !typesOf(o).hasHaste));
+        if (!pool.length) break;
+        let pick = null;
+        if (fxHuman(me.seat)) { const got = await fxPick({ title: `${ctx.srcName}: enlist?`, sub: 'You may tap a creature that isn\'t attacking. This creature gets its power until end of turn.', cards: pool.map(card => ({ card })), min: 0, max: 1, ok: 'Enlist', allowCancel: true }); pick = got && got[0]; }
+        else { const best = pool.slice().sort((a, b) => ((effectivePT(b) || {}).power || 0) - ((effectivePT(a) || {}).power || 0))[0]; if (((effectivePT(best) || {}).power || 0) >= 2 && !typesOf(best).hasDefender) pick = best.uid; }
+        const e = pick && cardByUid(pick); if (!e) break;
+        e.tapped = true;
+        const pw = Math.max(0, (effectivePT(e) || {}).power || 0);
+        if (pw) await fxRunOp0({ op: 'pump', to: { self: true }, p: pw, t: 0, kws: [] }, ctx);
+        log(`${escapeHtml(ctx.srcName)} enlisted ${nm(e)} and gets +${pw}/+0 until end of turn.`);
+        requestRender();
+        break;
+      }
+      case 'learn': {
+        // no sideboard at this table: offer "discard a card, then draw a card", and leave a Lesson from outside the game to the player
+        const seat = ctx.controller; if (!isLocalSeat(seat)) break;
+        const hand = P(seat).zones.hand;
+        if (!fxHuman(seat)) break;
+        const opts = [{ label: 'Discard a card, then draw a card', value: 'rummage' }, { label: 'Put a Lesson from outside the game into my hand (I will do it by hand)', value: 'lesson' }, { label: 'Do nothing', value: 'none' }].filter(o => o.value !== 'rummage' || hand.length);
+        const v = await ask({ title: `${ctx.srcName}: learn`, message: 'You may reveal a Lesson card you own from outside the game and put it into your hand, or discard a card to draw a card.', fields: [{ key: 'v', type: 'select', label: 'Learn', options: opts, value: opts[0].value }], ok: 'OK' });
+        if (!v || v.v === 'none') break;
+        if (v.v === 'lesson') { advise(`${escapeHtml(ctx.srcName)}: put the Lesson card into your hand from outside the game.`, 'info', '701.48'); break; }
+        const got = await fxPick({ title: `${ctx.srcName}: discard a card`, cards: hand.map(card => ({ card })), min: 1, max: 1, ok: 'Discard', allowCancel: false });
+        const d = got && got[0] && cardByUid(got[0]); if (!d) break;
+        moveCard(d.uid, seat, 'graveyard'); log(`${pname(seat)} discarded ${nm(d)} to learn.`);
+        fxEvent('discard', { seat, uid: d.uid });
+        drawCard(seat, 1, { noCheckpoint: true });
+        break;
+      }
       case 'populate': {
         // choose a creature token you control and create a copy of it; with none, nothing happens (CR 701.36a-b)
         const pool = P(ctx.controller).zones.battlefield.filter(o => o.isToken && typesOf(o).isCreature && !o.faceDown);
