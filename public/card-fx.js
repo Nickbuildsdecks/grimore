@@ -532,6 +532,9 @@
     if (/^you have the city's blessing$/.test(t)) return { blessing: true };
     if (/^you don't have the city's blessing$/.test(t)) return { blessing: false };
     if (/^there is no monarch$/.test(t)) return { noMonarch: true };
+    if (/^you(?:'ve| have) completed a dungeon$/.test(t)) return { dungeonDone: true };
+    if (/^you(?:'ve| have) completed (\w+) or more dungeons$/.test(t) && num(/^you(?:'ve| have) completed (\w+)/.exec(t)[1]) != null) return { dungeonsMin: num(/^you(?:'ve| have) completed (\w+)/.exec(t)[1]) };
+    if (/^you have the initiative$/.test(t)) return { initiative: true };
     if ((m = /^an opponent has (\d+) or less life$/.exec(t))) return { oppLifeMax: +m[1] };
     if ((m = new RegExp(`^~ has ${NUM} or more ([a-z+\\-/0-9]+) counters on it$`).exec(t)) && num(m[1]) != null) return { selfCounterMin: { kind: m[2], n: num(m[1]) } };
     if ((m = new RegExp(`^(?:there are ${NUM} or more cards in your graveyard|${NUM} or more cards are in your graveyard)$`).exec(t))) return { gyMin: num(m[1] || m[2]) };
@@ -1038,6 +1041,10 @@
     [/^gain control of all (.+)$/, (m, ctx) => { const r = readRef('all ' + m[1], ctx); return r && r.group ? [{ op: 'control', to: r }] : null; }],
     [/^(?:untap (@t\d+) and )?gain control of (@t\d+|it|that creature)( until end of turn)?$/, (m, ctx) => { const to = readRef(m[2], ctx) || (m[1] && readRef(m[1], ctx)); if (!to) return null; const op = { op: 'control', to, eot: !!m[3] }; if (m[1]) op.untap = true; return [op]; }],
     [/^you become the monarch$/, () => [{ op: 'monarch' }]],
+    // dungeons (CR 309, 701.49) and the initiative (CR 725)
+    [/^venture into the dungeon$/, () => [{ op: 'venture' }]],
+    [/^venture into undercity$/, () => [{ op: 'venture', undercity: true }]],
+    [/^(?:you )?take the initiative$/, () => [{ op: 'initiative' }]],
     [/^prevent all combat damage that would be dealt this turn$/, () => [{ op: 'fog' }]],
     // a prevention shield (CR 615.7): "prevent the next 3 damage that would be dealt to any target this turn"
     [new RegExp(`^prevent the next ${NUM} damage that would be dealt to (@t\\d+|~|you|it|that creature|each of up to (?:one|two|three) @t\\d+) this turn$`), (m, ctx) => { const to = m[2] === 'you' ? { you: true } : readRef(m[2], ctx); return to ? [{ op: 'prevShield', to, amt: amount(m[1], ctx) }] : null; }],
@@ -1669,6 +1676,8 @@
     [/^you cycle ~$/, () => ({ event: ['cycleSelf'] })],
     [/^an opponent draws a card$/, () => ({ event: ['oppDraw'] })],
     [/^the ring tempts you$/, () => ({ event: ['ringTempts'] })],
+    [/^you complete a dungeon$/, () => ({ event: ['dungeonDone'] })],
+    [/^you take the initiative$/, () => ({ event: ['initiativeTaken'] })],
     [/^an opponent searches their library$/, () => ({ event: ['oppSearch'] })],
     [/^an opponent draws their (second|third) card each turn$/, (m) => ({ event: ['oppDraw'], filter: { nth: m[1] === 'second' ? 2 : 3 } })],
     [/^(?:a|an) (creature|artifact|land|permanent|nontoken creature) an opponent controls enters(?: the battlefield)?$|^(?:a|an) (creature|artifact|land|permanent) enters(?: the battlefield)? under an opponent's control$/, (m) => ({ event: ['etbOther'], filter: { kind: (m[1] || m[2]).replace(/^nontoken /, '').replace('permanent', ''), nontoken: /nontoken/.test(m[0]), ctrl: 'opp' } })],

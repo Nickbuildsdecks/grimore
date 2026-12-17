@@ -1617,6 +1617,35 @@ async function suiteRules(browser, base, r) {
     assert(st.opCreatures === 1 && st.opVow === 1 && st.opNoAtk === 'me', "the opponent keeps one creature with a vow counter that can't attack me: " + JSON.stringify(st));
     await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, [af, s1, s2, keepMe, loseMe, opA, opB, pl]);
   });
+  await r.step(page, 'Round 98: venturing into the dungeon asks which dungeon, each room does its ability, and a branch asks which room is next', async () => {
+    await toMain();
+    const V = 'When this creature enters, venture into the dungeon. (Enter the first room or advance to the next room.)';
+    const play = async (uid, dungeon, room) => {
+      await handCard(uid).click(); await wait(page, 400);
+      let idle = 0;
+      for (let i = 0; i < 90; i++) {
+        const sel = page.locator('#dialog-modal.open select');
+        if (await sel.count()) { const t = await page.locator('#dialog-modal.open #dialog-title').textContent(); if (/Venture/.test(t) && dungeon) { await sel.selectOption(dungeon); dungeon = null; } else if (/next room/.test(t) && room != null) { await sel.selectOption(String(room)); room = null; } }
+        const sc = page.locator('#scry-overlay.open [data-act="finishScry"]'); if (await sc.count()) { await sc.click(); await wait(page, 300); continue; }
+        const d = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await d.count()) { await d.click(); await wait(page, 300); continue; }
+        if (!(await page.evaluate(() => Arena._state().stack.length))) { if (++idle >= 6) break; } else idle = 0;
+        await wait(page, 300);
+      }
+      await settle(); await wait(page, 300);
+    };
+    const a = await inject('Test Delver One', 'Creature — Dwarf', V); await wait(page, 300);
+    await play(a, 'lost');
+    const d1 = await page.evaluate(() => Arena._state().players.me.dungeon);
+    assert(d1 && d1.id === 'lost' && d1.room === 0, 'the first venture should put you in the top room of the chosen dungeon, got ' + JSON.stringify(d1));
+    const b = await inject('Test Delver Two', 'Creature — Dwarf', V); await wait(page, 300);
+    await play(b, null, 1);
+    const st = await page.evaluate(() => ({ d: Arena._state().players.me.dungeon, goblins: Arena._state().players.me.zones.battlefield.filter(c => c.isToken && c.name === 'Goblin').length }));
+    assert(st.d && st.d.room === 1, 'the chosen next room should be Goblin Lair, got ' + JSON.stringify(st.d));
+    assert(st.goblins === 1, 'Goblin Lair should create a Goblin token, found ' + st.goblins);
+    const chip = await page.evaluate(() => [...document.querySelectorAll('.plate-chips *')].some(x => /Goblin Lair/.test(x.textContent)));
+    assert(chip, 'the player plate should show the dungeon room');
+    await page.evaluate(us => { const s = Arena._state(); s.players.me.dungeon = null; Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid) || (z[i].isToken && z[i].name === 'Goblin')) z.splice(i, 1); })); s.stack.length = 0; Arena.openTool('dice'); Arena.closeTool(); }, [a, b]);
+  });
   await r.step(page, 'Round 97: costs inside an effect: sacrificing an artifact or creature draws, and with no land card to discard nothing is drawn', async () => {
     await toMain();
     const drain = async () => { for (let i = 0; i < 14; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };

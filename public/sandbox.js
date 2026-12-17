@@ -1690,6 +1690,9 @@ const Arena = (() => {
     Object.entries(p.counters).forEach(([k, v]) => { if (v) chipData.push({ k, label: `${v} ${k}`, cls: k === 'poison' ? 'chip-poison' : '' }); });
     Object.entries(p.cmdDamage).forEach(([from, v]) => { if (v) chipData.push({ k: 'cmd:' + from, label: `${v} cmd · ${initials(P(from) ? P(from).name : from)}`, cls: 'chip-cmd' + (v >= 15 ? ' hot' : '') }); });
     if (p.monarch) chipData.push({ k: 'monarch', label: 'Monarch', cls: 'chip-gold' });
+    if (p.initiative) chipData.push({ k: 'initiative', label: 'Initiative', cls: 'chip-gold' });
+    if (p.dungeon && DUNGEONS[p.dungeon.id]) chipData.push({ k: 'dungeon', label: `${DUNGEONS[p.dungeon.id].name.replace(/^Dungeon of the /, '')}: ${DUNGEONS[p.dungeon.id].rooms[p.dungeon.room][0]}`, cls: '' });
+    if (p.dungeonsDone) chipData.push({ k: 'dungeonsDone', label: `${p.dungeonsDone} dungeon${p.dungeonsDone === 1 ? '' : 's'} done`, cls: '' });
     if (p.ring) chipData.push({ k: 'ring', label: `Ring ${p.ring}`, cls: p.ring >= 4 ? 'chip-gold' : '' });
     if (p.speed != null) chipData.push({ k: 'speed', label: `Speed ${p.speed}`, cls: p.speed >= 4 ? 'chip-gold' : '' });
     const chipSig = JSON.stringify(chipData);
@@ -6828,6 +6831,18 @@ const Arena = (() => {
         return;
       }
       case 'monarch': fxSetMonarch(ctx.controller); return;
+      case 'venture': await fxVenture(ctx.controller, !!op.undercity); return;
+      case 'initiative': fxTakeInitiative(ctx.controller); return;
+      case 'roomNote': advise(`${escapeHtml(op.room || 'Room')}: ${escapeHtml(op.text || '')} Do this by hand.`, 'info', '309.4c'); log(`${escapeHtml(op.room || 'Room')}: ${escapeHtml(op.text || '')}`); return;
+      case 'dungeonDone': {
+        const p = P(ctx.controller); if (!p) return;
+        const nm2 = p.dungeon && DUNGEONS[p.dungeon.id] ? DUNGEONS[p.dungeon.id].name : 'the dungeon';
+        p.dungeon = null; p.dungeonsDone = (p.dungeonsDone || 0) + 1;
+        log(`${pname(ctx.controller)} completed ${nm2}.`);
+        fxMpDungeon(ctx.controller);
+        fxEvent('dungeonDone', { seat: ctx.controller });
+        requestRender(); return;
+      }
       case 'ringSac': { const r = state.fxRingSac && state.fxRingSac.turn === state.turn ? state.fxRingSac : (state.fxRingSac = { turn: state.turn, uids: [] }); if (op.uid && !r.uids.includes(op.uid)) r.uids.push(op.uid); const b = cardByUid(op.uid); if (b) log(`${nm(b)} will be sacrificed at end of combat.`); return; }
       case 'ringTempts': {
         // CR 701.54: you choose a creature you control as your Ring-bearer; the Ring gains its next ability (up to four)
@@ -7625,6 +7640,124 @@ const Arena = (() => {
     advise(`${seat === 'me' ? 'You are' : escapeHtml(P(seat).name) + ' is'} the monarch: draw a card at the beginning of ${seat === 'me' ? 'your' : 'their'} end step.`, 'info', '724.2');
     requestRender();
   }
+  // Dungeons (CR 309, 701.49). Venturing moves your marker into a dungeon's top room or on to the next one;
+  // each room's ability goes on the stack as you enter it (309.4c). Leaving the bottom room's ability completes the dungeon (309.6, 704.5t).
+  var DUNGEONS = {
+    lost: { name: 'Lost Mine of Phandelver', rooms: [
+      ['Cave Entrance', 'Scry 1.', [1, 2]],
+      ['Goblin Lair', 'Create a 1/1 red Goblin creature token.', [3, 4]],
+      ['Mine Tunnels', 'Create a Treasure token.', [4, 5]],
+      ['Storeroom', 'Put a +1/+1 counter on target creature.', [6]],
+      ['Dark Pool', 'Each opponent loses 1 life and you gain 1 life.', [6]],
+      ['Fungi Cavern', 'Target creature gets -4/-0 until your next turn.', [6]],
+      ['Temple of Dumathoin', 'Draw a card.', []],
+    ] },
+    mage: { name: 'Dungeon of the Mad Mage', rooms: [
+      ['Yawning Portal', 'You gain 1 life.', [1]],
+      ['Dungeon Level', 'Scry 1.', [2, 3]],
+      ['Goblin Bazaar', 'Create a Treasure token.', [4]],
+      ['Twisted Caverns', "Target creature can't attack until your next turn.", [4]],
+      ['Lost Level', 'Scry 2.', [5, 6]],
+      ['Runestone Caverns', 'Exile the top two cards of your library. You may play them.', [7]],
+      ["Muiral's Graveyard", 'Create two 1/1 black Skeleton creature tokens.', [7]],
+      ['Deep Mines', 'Scry 3.', [8]],
+      ["Mad Wizard's Lair", 'Draw three cards and reveal them. You may cast one of them without paying its mana cost.', []],
+    ] },
+    tomb: { name: 'Tomb of Annihilation', rooms: [
+      ['Trapped Entry', 'Each player loses 1 life.', [1, 2]],
+      ['Veils of Fear', 'Each player loses 2 life unless they discard a card.', [3]],
+      ['Oubliette', 'Discard a card and sacrifice an artifact, a creature, and a land.', [4]],
+      ['Sandfall Cell', 'Each player loses 2 life unless they sacrifice an artifact, a creature, or a land.', [4]],
+      ['Cradle of the Death God', 'Create The Atropal, a legendary 4/4 black God Horror creature token with deathtouch.', []],
+    ] },
+    under: { name: 'Undercity', rooms: [
+      ['Secret Entrance', 'Search your library for a basic land card, reveal it, put it into your hand, then shuffle.', [1, 2]],
+      ['Forge', 'Put two +1/+1 counters on target creature.', [3, 4]],
+      ['Lost Well', 'Scry 2.', [4, 5]],
+      ['Trap!', 'Target player loses 5 life.', [6]],
+      ['Arena', 'Goad target creature.', [6, 7]],
+      ['Stash', 'Create a Treasure token.', [7]],
+      ['Archives', 'Draw a card.', [8]],
+      ['Catacombs', 'Create a 4/1 black Skeleton creature token with menace.', [8]],
+      ['Throne of the Dead Three', 'Reveal the top ten cards of your library. Put a creature card from among them onto the battlefield with three +1/+1 counters on it. It gains hexproof until your next turn. Then shuffle.', []],
+    ] },
+  };
+  // rooms whose text the effect reader doesn't cover: exact ops written here
+  var DUNGEON_OPS = {
+    'Cradle of the Death God': [{ op: 'tokens', amt: { n: 1 }, tapped: false, def: { name: 'The Atropal', power: 4, toughness: 4, colors: 'B', typeLine: 'Legendary Token Creature — God Horror', oracle: 'Deathtouch' } }],
+  };
+  function fxRoomEffect(id, i) {
+    const D = DUNGEONS[id], r = D.rooms[i];
+    if (DUNGEON_OPS[r[0]]) return { targets: [], ops: DUNGEON_OPS[r[0]], text: r[1], status: 'auto' };
+    let e = null; try { e = FX && FX.analyze({ name: D.name, oracle: r[1], typeLine: 'Sorcery' }).spell; } catch (err) { e = null; }
+    if (e && e.status === 'auto' && (e.ops || []).length) return { targets: e.targets || [], ops: e.ops, text: r[1], status: 'auto' };
+    // not automated yet: the room still triggers and resolves, and tells its controller what to do by hand
+    return { targets: [], ops: [{ op: 'roomNote', text: r[1], room: r[0] }], text: r[1], status: 'manual' };
+  }
+  async function fxPushRoom(seat, id, i) {
+    const D = DUNGEONS[id], r = D.rooms[i];
+    const eff = fxRoomEffect(id, i);
+    const last = !r[2].length;
+    const ops = last ? eff.ops.concat([{ op: 'dungeonDone', id }]) : eff.ops;
+    const src = { uid: 'dungeon-' + seat, name: `${D.name}: ${r[0]}`, colors: '' };
+    let tg = [];
+    if (eff.targets.length) {
+      tg = await fxChooseTargets(eff, src, seat, 0);
+      if (tg === null) {
+        advise(`${escapeHtml(r[0])} had no legal target, so its ability was removed.`, 'log', '603.3d');
+        if (last) await fxRunOp({ op: 'dungeonDone', id }, { controller: seat, srcName: D.name, srcUid: src.uid });
+        return;
+      }
+    }
+    fxPushAbility(src, seat, { ops, text: r[1], targets: eff.targets }, tg, { kindLabel: 'room', isTrigger: true });
+  }
+  async function fxVenture(seat, undercity) {
+    const p = P(seat); if (!p || !isLocalSeat(seat)) return;
+    let d = p.dungeon && DUNGEONS[p.dungeon.id] ? p.dungeon : null;
+    let room = 0;
+    if (!d) {
+      // "venture into the dungeon" can't choose Undercity (309.2a); "venture into Undercity" always does (701.49c)
+      let id = undercity ? 'under' : 'lost';
+      if (!undercity && fxHuman(seat)) {
+        const r = await ask({ title: 'Venture into the dungeon', message: 'Choose a dungeon. You start in its top room, and that room\'s ability happens now.', fields: [{ key: 'd', label: 'Dungeon', type: 'select', options: ['lost', 'mage', 'tomb'].map(k => ({ label: DUNGEONS[k].name, value: k })), value: 'lost' }], ok: 'Enter' });
+        if (r && ['lost', 'mage', 'tomb'].includes(r.d)) id = r.d;
+      }
+      d = p.dungeon = { id, room: 0 };
+      log(`${pname(seat)} ${seat === 'me' ? 'enter' : 'enters'} ${DUNGEONS[id].name}.`);
+    } else {
+      // already in a dungeon: move on in that one, even when told to venture into Undercity (701.49c)
+      const rooms = DUNGEONS[d.id].rooms, nx = rooms[d.room][2];
+      if (!nx.length) return;
+      room = nx[0];
+      if (nx.length > 1 && fxHuman(seat)) {
+        const r = await ask({ title: `${DUNGEONS[d.id].name}: choose the next room`, fields: [{ key: 'r', label: 'Room', type: 'select', options: nx.map(k => ({ label: `${rooms[k][0]}: ${rooms[k][1]}`, value: String(k) })), value: String(nx[0]) }], ok: 'Move' });
+        if (r && nx.includes(+r.r)) room = +r.r;
+      }
+      d.room = room;
+    }
+    const rm = DUNGEONS[d.id].rooms[room];
+    log(`${pname(seat)} ${seat === 'me' ? 'move' : 'moves'} into ${rm[0]} (${DUNGEONS[d.id].name}).`);
+    fxMpDungeon(seat);
+    requestRender();
+    await fxPushRoom(seat, d.id, room);
+  }
+  function fxMpDungeon(seat) {
+    const p = P(seat); if (!p) return;
+    const m = seat === 'me' ? state.mpMySeat : p.mpSeat;
+    Object.values(state.players).forEach(pl => { if (pl.isRemote && pl.mpSeat != null) mpSend('fx', { to: pl.mpSeat, op: 'dungeon', m, d: p.dungeon ? p.dungeon.id : null, r: p.dungeon ? p.dungeon.room : 0, n: p.dungeonsDone || 0, i: p.initiative ? 1 : 0 }); });
+  }
+  // The initiative (CR 725): one player at a time; taking it and each of that player's upkeeps venture into Undercity;
+  // combat damage to that player hands it to the attacker.
+  function fxTakeInitiative(seat) {
+    if (!P(seat) || !isLocalSeat(seat)) return;
+    Object.entries(state.players).forEach(([k, p]) => { p.initiative = k === seat; });
+    log(`${pname(seat)} ${seat === 'me' ? 'take' : 'takes'} the initiative.`);
+    advise(`${seat === 'me' ? 'You have' : escapeHtml(P(seat).name) + ' has'} the initiative: venture into Undercity now and at the beginning of each of ${seat === 'me' ? 'your' : 'their'} upkeeps. Deal combat damage to that player to take it.`, 'info', '725.2');
+    fxMpDungeon(seat);
+    fxEvent('initiativeTaken', { seat });
+    fxPushAbility({ uid: 'initiative', name: 'The initiative', colors: '' }, seat, { ops: [{ op: 'venture', undercity: true }], text: 'Venture into Undercity.', targets: [] }, [], { kindLabel: 'trigger', isTrigger: true });
+    requestRender();
+  }
   // Threaten, Act of Treason, Zealous Conscripts: control changes, the card doesn't enter again (CR 110.2, 302.6).
   // a permanent's face as it travels to another player's table (Act of Treason, Wishclaw Talisman)
   function fxCardWire(f) { return { n: f.name, tl: f.typeLine, o: String(f.oracle || f.oracleText || '').slice(0, 1500), mc: f.manaCost || '', cmc: f.cmc || 0, p: f.power, t: f.toughness, l: f.loyalty, cl: f.colors || '', s: f.sid || null, img: f.img || null, c: f.counters, tp: f.tapped ? 1 : 0, k: f.isToken ? 1 : 0, cm: f.isCommander ? 1 : 0 }; }
@@ -7846,6 +7979,9 @@ const Arena = (() => {
       if (mine < 0 || mine < hi) return false;
     }
     if (cond.monarch && !p.monarch) return false;
+    if (cond.initiative && !p.initiative) return false;
+    if (cond.dungeonDone && !(p.dungeonsDone > 0)) return false;
+    if (cond.dungeonsMin && !((p.dungeonsDone || 0) >= cond.dungeonsMin)) return false;
     if (cond.gainedLifeTurn && !(p && p.gainTurn === state.turn)) return false;
     if (cond.lostLifeTurn && !(p && p.lossTurn === state.turn)) return false;
     if (cond.blessing != null) { const sc = cardByUid(ctx.srcUid); const sf = sc && fxOf(sc); fxBlessCheck(ctx.controller, !!(sf && sf.ascend)); if (!!(p && p.blessed) !== cond.blessing) return false; }
@@ -8599,7 +8735,7 @@ const Arena = (() => {
       case 'attackOther': { if (ev.seat !== seat || (f.other && ev.uid === perm.uid)) return false; if (f.kind) { const c = cardByUid(ev.uid); if (!c || !new RegExp(`\\b${f.kind}s?\\b`).test(String(faceOf(c).typeLine || c.typeLine || '').toLowerCase())) return false; } if (f.chosen) { const c = cardByUid(ev.uid); if (!c || !fxIsChosenType(faceOf(c).typeLine || c.typeLine, perm)) return false; } return true; }
       case 'targeted': return ev.uid === perm.uid && (f.ability || ev.spell) && (!f.opp || ev.seat !== seat);
       case 'youAttack': if (f.cursed) return !!perm.enchantedPlayer && ((ev.atSeat || {})[perm.enchantedPlayer] || 0) > 0; if (f.opp) return ev.seat !== seat && ((ev.atSeat || {})[seat] || 0) >= (f.atMin || 1); if (f.alone && !ev.alone) return false; return ev.seat === seat;
-      case 'lifeGain': case 'draw': case 'discard': case 'cycle': case 'ringTempts': return ev.seat === seat;
+      case 'lifeGain': case 'draw': case 'discard': case 'cycle': case 'ringTempts': case 'dungeonDone': case 'initiativeTaken': return ev.seat === seat;
       case 'lifeLoss': return f.opp ? ev.seat !== seat : ev.seat === seat;
       case 'landPlayed': return f.opp ? ev.seat !== seat : (ev.seat === seat && !(f.other && ev.uid === perm.uid));
       case 'sacrifice': if (f.token && !ev.isToken) return false; if (f.sacKind && f.sacKind !== 'permanent' && !new RegExp('\\b' + f.sacKind + '\\b').test(ev.sk || '')) return false; return f.mine ? ev.seat === seat : true;
@@ -9598,6 +9734,17 @@ const Arena = (() => {
         log(`${pname(k)} became the monarch.`); requestRender();
         return;
       }
+      case 'dungeon': {
+        const k = localKeyForSeat(int(d.m, 0, 99));
+        if (!k || !P(k)) return;
+        const id = DUNGEONS[d.d] ? d.d : null;
+        P(k).dungeon = id ? { id, room: int(d.r, 0, DUNGEONS[id].rooms.length - 1) } : null;
+        P(k).dungeonsDone = int(d.n, 0, 99);
+        if (d.i) Object.entries(state.players).forEach(([kk, p]) => { p.initiative = kk === k; });
+        else if (P(k).initiative) P(k).initiative = false;
+        requestRender();
+        return;
+      }
       case 'shuffleLib': shuffleLibrary('me', true); done('shuffled your library.'); return;
       case 'revealTop': fxRevealTopLocal('me', !!d.land, str(d.by, 80)); done(`revealed the top card of your library.`); return;
       case 'topCard': {
@@ -9905,6 +10052,10 @@ const Arena = (() => {
       fxPushAbility({ uid: 'monarch', name: 'The monarch', colors: '' }, active, { ops: [{ op: 'draw', who: { you: true }, amt: { n: 1 } }], text: 'At the beginning of your end step, draw a card.', targets: [] }, [], { kindLabel: 'draw' });
       fxAfterStackChange();
     }
+    if (ev === 'upkeep' && P(active) && P(active).initiative && isLocalSeat(active)) {
+      fxPushAbility({ uid: 'initiative', name: 'The initiative', colors: '' }, active, { ops: [{ op: 'venture', undercity: true }], text: 'At the beginning of your upkeep, venture into Undercity.', targets: [] }, [], { kindLabel: 'trigger', isTrigger: true });
+      fxAfterStackChange();
+    }
     if (ev === 'upkeep' && fxOn() && isLocalSeat(active) && P(active) && (state.mode !== 'mp' || active === 'me')) {
       const sus = P(active).zones.exile.filter(c => c.suspended && (c.counters.time || 0) > 0);
       sus.forEach(c => fxPushAbility(c, active, { text: `suspend — remove a time counter from ${c.name}`, ops: [{ op: 'suspendTick', uid: c.uid }], targets: [] }, [], { kindLabel: 'suspend' }));
@@ -10019,6 +10170,7 @@ const Arena = (() => {
       // Thopter Spy Network: one or more artifact creatures dealt combat damage to that player
       if (doAtt && !ycd.has('art:' + def) && typesOf(a).isArtifact) { ycd.add('art:' + def); fxEvent('youArtCombatDamage', { seat: attSeat, damaged: def }); }
       if (doAtt && P(def).monarch && isLocalSeat(attSeat)) fxSetMonarch(attSeat);
+      if (doAtt && P(def).initiative && isLocalSeat(attSeat) && !ycd.has('ini:' + def)) { ycd.add('ini:' + def); fxTakeInitiative(attSeat); }
       if (doAtt && k.ll) changeLife(attSeat, n, { noCheckpoint: true, repl: true, silentLog: true });
       if (doAtt) { fxEvent('combatDamagePlayer', { uid: a.uid, seat: attSeat, damaged: def, n }); fxEvent('dmgPlayer', { uid: a.uid, seat: attSeat, damaged: def, n }); }
       if (!doDef) { lines.push(`${nm(a)} hits ${pname(def)} for ${n}`); return; }
@@ -10296,7 +10448,7 @@ const Arena = (() => {
       counters: m.counters,
       poison: m.counters.poison || 0,
       cmdDamage: Object.fromEntries(Object.entries(m.cmdDamage).map(([k, v]) => [seatOf(k), v])),
-      monarch: m.monarch ? 1 : 0, speed: m.speed != null ? m.speed : null, ring: m.ring || 0, ringBearer: m.ringBearer || null,
+      monarch: m.monarch ? 1 : 0, initiative: m.initiative ? 1 : 0, dungeon: m.dungeon ? { id: m.dungeon.id, room: m.dungeon.room } : null, dungeonsDone: m.dungeonsDone || 0, speed: m.speed != null ? m.speed : null, ring: m.ring || 0, ringBearer: m.ringBearer || null,
       prot: m.prot ? (m.prot.lifeLock ? 2 : 1) : 0,
       commander: m.zones.command[0] ? m.zones.command[0].name : null,
       deckName: (m.deckName || '').slice(0, 40),
@@ -10353,7 +10505,7 @@ const Arena = (() => {
     p.counters = readCounters(snap.counters || (snap.poison ? { poison: snap.poison } : {}));
     p.cmdDamage = {};
     if (snap.cmdDamage && typeof snap.cmdDamage === 'object') Object.entries(snap.cmdDamage).forEach(([sn, v]) => { const k = localKeyForSeat(parseInt(sn)); if (k) p.cmdDamage[k] = int(v, 0, 999); });
-    p.monarch = !!snap.monarch; p.speed = snap.speed != null ? Math.max(1, Math.min(4, +snap.speed || 1)) : null; p.ring = Math.max(0, Math.min(4, +snap.ring || 0)); p.ringBearer = snap.ringBearer ? String(snap.ringBearer).slice(0, 40).replace(/^\d+:/, '') : null;
+    p.monarch = !!snap.monarch; p.initiative = !!snap.initiative; p.dungeon = snap.dungeon && DUNGEONS[snap.dungeon.id] ? { id: snap.dungeon.id, room: Math.max(0, Math.min(DUNGEONS[snap.dungeon.id].rooms.length - 1, +snap.dungeon.room || 0)) } : null; p.dungeonsDone = Math.max(0, Math.min(99, +snap.dungeonsDone || 0)); p.speed = snap.speed != null ? Math.max(1, Math.min(4, +snap.speed || 1)) : null; p.ring = Math.max(0, Math.min(4, +snap.ring || 0)); p.ringBearer = snap.ringBearer ? String(snap.ringBearer).slice(0, 40).replace(/^\d+:/, '') : null;
     p.prot = snap.prot ? { turn: Infinity, lifeLock: snap.prot === 2 } : null;
     p.handCount = int(snap.handCount, 0, 999);
     p.libraryCount = int(snap.libraryCount, 0, 999);
