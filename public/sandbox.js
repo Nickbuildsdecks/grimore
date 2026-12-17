@@ -304,9 +304,20 @@ const Arena = (() => {
   function basePT(c) {
     const ap = (c.eotFlags && c.eotFlags.pt) || c._ap;     // a manland's set P/T this turn
     if (ap) return { power: ap[0], toughness: ap[1] };
+    const hn = fxPtHand(c);
+    if (hn != null) return { power: hn, toughness: hn };
     const f = faceOf(c);
     if (f.power === null || f.power === undefined || f.toughness === null || f.toughness === undefined) return null;
     return { power: Number(f.power) || 0, toughness: Number(f.toughness) || 0 };
+  }
+  // "~'s power and toughness are each equal to the number of cards in your hand" (CR 604.3)
+  function fxPtHand(c) {
+    if (!c || !c.uid || typeof fxOn !== 'function' || !fxOn() || isRemoteUid(c.uid)) return null;
+    const fx = fxOf(c);
+    if (!fx || !fx.statics.some(st => st.self && st.self.ptHand)) return null;
+    const f = findCard(c.uid);
+    if (!f || f.zone !== 'battlefield' || !P(f.seat)) return null;
+    return P(f.seat).zones.hand.length;
   }
   function effectivePT(c) {
     const b = basePT(c);
@@ -2836,7 +2847,7 @@ const Arena = (() => {
   function fxDrawCount(seat) { const p = P(seat); if (!p) return 1; if (p._drawT !== state.turn) { p._drawT = state.turn; p._drawN = 0; } p._drawN = (p._drawN || 0) + 1; return p._drawN; }
   function cleanupDamage(seat) {
     // CR 514.2: damage wears off and "until end of turn" effects end — for every local board
-    Object.values(state.players).forEach(p => { if (!p.isRemote) p.zones.battlefield.forEach(c => { c.damage = 0; c._deathtouched = false; c.ptMod = { p: 0, t: 0 }; c.eotKws = null; c.eotFlags = null; c.regen = 0; }); });
+    Object.values(state.players).forEach(p => { if (!p.isRemote) p.zones.battlefield.forEach(c => { c.damage = 0; c._deathtouched = false; c.ptMod = { p: 0, t: 0 }; c.eotKws = null; c.eotFlags = null; c.regen = 0; if (c._cloneEOT && c._orig) { const was = c.name; Object.assign(c, c._orig); delete c._orig; delete c._cloneEOT; fxDirty(); log(`${escapeHtml(was)} is ${nm(c)} again.`); } }); });
     fxReturnBorrowed(false);
   }
   // CR 701.15b: a regeneration shield replaces one destruction (not toughness 0 or sacrifice).
@@ -4269,6 +4280,7 @@ const Arena = (() => {
     const sb = fxStaticPT(c);
     if (sb.p || sb.t) out.sb = [sb.p, sb.t];
     if (c.eotFlags && c.eotFlags.pt) out.ap = c.eotFlags.pt.slice(0, 2);
+    else { const hn = fxPtHand(c); if (hn != null) out.ap = [Math.min(99, hn), Math.min(99, hn)]; }
     const fx = fxOf(c);
     if (fx && c.attachedTo && isRemoteUid(c.attachedTo)) {
       const ab = { p: 0, t: 0, k: [] };
@@ -5277,6 +5289,49 @@ const Arena = (() => {
         return;
       }
       case 'monarch': fxSetMonarch(ctx.controller); return;
+      case 'silence':
+        state.fxSilence = { turn: state.turn, seat: ctx.controller, name: ctx.srcName };
+        Object.values(state.players).forEach(pl => { if (pl.isRemote && pl.mpSeat != null) mpSend('fx', { to: pl.mpSeat, op: 'silence', by: String(ctx.srcName || '').slice(0, 80) }); });
+        log(`${escapeHtml(ctx.srcName)}: ${pname(ctx.controller)}'s opponents can't cast spells this turn.`);
+        return;
+      case 'selvalaDraw': {
+        // Selvala: checked as it resolves; only a creature with more power than every other creature counts
+        const c = ctx.evUid && cardByUid(ctx.evUid);
+        const f = c && findCard(c.uid);
+        if (!c || !f || f.zone !== 'battlefield') return;
+        const pw = (effectivePT(c) || {}).power;
+        if (pw == null) return;
+        const others = Object.values(state.players).flatMap(p => p.zones.battlefield).filter(o => o.uid !== c.uid && typesOf(o).isCreature);
+        if (others.some(o => ((effectivePT(o) || {}).power || 0) >= pw)) { log(`${escapeHtml(ctx.srcName)}: ${nm(c)} doesn't have the greatest power, so no card is drawn.`); return; }
+        if (!isLocalSeat(f.seat)) { fxRemote({ kind: 'player', seat: f.seat }, 'draw', { n: 1 }); log(`${escapeHtml(ctx.srcName)}: ${pname(f.seat)} may draw a card for ${nm(c)}.`); return; }
+        if (fxHuman(f.seat) && !(await confirmDialog(ctx.srcName, `${c.name} has the greatest power. Draw a card?`, 'Draw'))) return;
+        drawCard(f.seat, 1, { noCheckpoint: true });
+        return;
+      }
+      case 'spreadCounters': {
+        // Forgotten Ancient: move any number of its counters onto other creatures, one creature at a time
+        const src = cardByUid(ctx.srcUid);
+        const sf = src && findCard(src.uid);
+        if (!src || !sf || sf.zone !== 'battlefield' || !fxHuman(ctx.controller)) return;
+        while ((src.counters[op.kind] || 0) > 0) {
+          const pool = Object.values(state.players).flatMap(p => p.zones.battlefield).filter(o => o.uid !== src.uid && typesOf(o).isCreature && !o.faceDown);
+          if (!pool.length) return;
+          const got = await fxPick({ title: `${nm(src)}: move ${op.kind} counters?`, sub: `It has ${src.counters[op.kind]}. Choose a creature, or none to stop.`, cards: pool.map(card => ({ card })), min: 0, max: 1, ok: 'Move counters', allowCancel: false });
+          const to = got && got[0] && cardByUid(got[0]);
+          if (!to) return;
+          const have = src.counters[op.kind] || 0;
+          const k = have === 1 ? 1 : await askNumber(`Move how many onto ${to.name}?`, have, 'Counters', 1, have);
+          const n = Math.max(0, Math.min(have, parseInt(k, 10) || 0));
+          if (!n) return;
+          src.counters[op.kind] = have - n; if (!src.counters[op.kind]) delete src.counters[op.kind];
+          const tf = findCard(to.uid);
+          if (tf && !isLocalSeat(tf.seat)) fxRemote({ kind: 'card', uid: to.uid }, 'counters', { kind: op.kind, n });
+          else fxCountersLocal(to, op.kind, n);
+          log(`${pname(ctx.controller)} moved ${n} ${op.kind} counter${n === 1 ? '' : 's'} from ${nm(src)} onto ${nm(to)}.`);
+          requestRender();
+        }
+        return;
+      }
       case 'fog':
         state.fogTurn = state.turn;
         Object.values(state.players).forEach(pl => { if (pl.isRemote && pl.mpSeat != null) mpSend('fx', { to: pl.mpSeat, op: 'fog' }); });
@@ -5755,6 +5810,7 @@ const Arena = (() => {
     if (cond.oppMonarch && !fxOppsOf(ctx.controller).some(s => P(s) && P(s).monarch)) return false;
     if (cond.oppMoreLands) { const lands = (s) => (P(s) ? P(s).zones.battlefield : []).filter(c => typesOf(c).isLand).length; const mine = lands(ctx.controller); if (!fxOppsOf(ctx.controller).some(s => lands(s) > mine)) return false; }
     if (cond.xMin != null && (ctx.x || 0) < cond.xMin) return false;
+    if (cond.attackedMin != null) { const a = state.fxAttacked; if (!a || a.turn !== state.turn || a.seat !== ctx.controller || a.n < cond.attackedMin) return false; }
     if (cond.uniqueName) {
       // Guardian Project: the creature that entered shares no name with another creature you control or a creature card in your graveyard
       const c = ctx.evUid && cardByUid(ctx.evUid); if (!c) return false;
@@ -5965,6 +6021,7 @@ const Arena = (() => {
       log(`${nm(c)} enters attached to ${fxDescribe(o)}.`);
     } else { if (fx && fx.permX) c._castX = fx.x || 0; c._wasCast = true; moveCard(c.uid, seat, 'battlefield', { silent: true, noTax: true }); }
     if (c._clonePlus) { c.counters[c._clonePlus] = (c.counters[c._clonePlus] || 0) + 1; delete c._clonePlus; requestRender(); }
+    if (c._cloneEOT === 'haste') { c._cloneEOT = true; fxPumpLocal(c, 0, 0, ['haste']); }
     advise(`${nm(c)} resolved.`, 'success');
   }
 
@@ -5997,6 +6054,7 @@ const Arena = (() => {
     c.faces = null; c.flipped = false;
     if (spec.addType && !new RegExp(`\\b${spec.addType}\\b`, 'i').test(c.typeLine)) c.typeLine = c.typeLine.replace(/^((?:Legendary |Snow |Basic |World )*)/, `$1${spec.addType} `);
     if (spec.notLegendary) c.typeLine = c.typeLine.replace(/\bLegendary /, '');
+    if (spec.eot) c._cloneEOT = spec.haste ? 'haste' : true;
     if (spec.plus) { if (/creature/i.test(c.typeLine)) c._clonePlus = '+1/+1'; else if (/planeswalker/i.test(c.typeLine) && c.loyalty != null) c.loyalty = (+c.loyalty || 0) + 1; }
     fxDirty();
     log(`${escapeHtml(was)} enters as a copy of ${nm(pick)}.`);
@@ -6011,8 +6069,17 @@ const Arena = (() => {
     const extra = { srcUid: c.uid, srcName: faceOf(c).name || c.name, x: 0, flashback: !!opts.flashback };
     let eff = null;
     if (fx && isSpell && fx.spell && fx.spell.status !== 'manual') eff = fx.spell;
+    // Silence, Kutzil, Grand Abolisher: can this player cast a spell right now? (CR 101.2)
+    const lock = fxCastLock(seat);
+    if (lock) { if (!fxHuman(seat)) return false; if (!rulesGate(false, `${lock} stops you casting spells right now.`, '101.2')) return false; }
+    // multikicker: any number of times (CR 702.33c)
+    if (fx && fx.kicker && fx.multikicker) {
+      const cost = fx.kicker.toUpperCase(), per = fxManaCount(cost);
+      if (!fxHuman(seat)) { let k = 0; while (k < 10 && fxCanPayAI(seat, (c.cmc || 0) + per * (k + 1))) k++; extra.kicked = k; }
+      else { const n = await askNumber(`${extra.srcName}: multikicker ${cost}`, 0, 'Times kicked', 0, 20); if (n === null) return false; extra.kicked = Math.max(0, Math.min(20, parseInt(n, 10) || 0)); }
+    }
     // kicker is announced first (CR 601.2b, 702.33)
-    if (fx && fx.kicker) {
+    else if (fx && fx.kicker) {
       const cost = fx.kicker.toUpperCase();
       if (!fxHuman(seat)) extra.kicked = fxCanPayAI(seat, (c.cmc || 0) + fxManaCount(cost)) ? 1 : 0;
       else {
@@ -6139,7 +6206,7 @@ const Arena = (() => {
       if (extra.eff || extra.auraTarget || extra.flashback || extra.permX || extra.kicked || extra.rebound) { item.fx = extra; if (extra.auraTarget) item.fx.targets = [[extra.auraTarget]]; fxArrows(item); }
     }
     const tgtText = extra.targets && extra.targets.flat().length ? ` targeting ${extra.targets.flat().map(fxDescribe).join(', ')}` : extra.auraTarget ? ` on ${fxDescribe(extra.auraTarget)}` : '';
-    advise(`${seat === 'me' ? 'You cast' : pname(seat) + ' casts'} ${nm(c)}${extra.kicked ? ' with kicker' : ''}${extra.overloaded ? ' with overload' : ''}${tgtText}.`, 'info');
+    advise(`${seat === 'me' ? 'You cast' : pname(seat) + ' casts'} ${nm(c)}${extra.kicked ? (extra.kicked > 1 ? ` kicked ${extra.kicked} times` : ' with kicker') : ''}${extra.overloaded ? ' with overload' : ''}${tgtText}.`, 'info');
     playAudioSound('spell_cast');
     if (fx && isSpell && fx.spell && fx.spell.status === 'manual' && seat === 'me') advise(`${nm(c)}: its effect is done by hand when it resolves.`, 'info');
     fxCastTriggers(c, seat);
@@ -6171,6 +6238,25 @@ const Arena = (() => {
     fxQueue.push(Object.assign({ name }, data));
     if (!fxFlushing) queueMicrotask(fxFlush);
   }
+  // Silence, Kutzil, Grand Abolisher (CR 101.2): who stops this player casting a spell right now
+  function fxCastLock(seat) {
+    if (!fxOn()) return null;
+    const s = state.fxSilence;
+    if (s && s.turn === state.turn && s.seat !== seat) return escapeHtml(s.name || 'Silence');
+    const act = state.activeSeat;
+    if (act == null || act === seat || !P(act)) return null;
+    const o = P(act).zones.battlefield.find(x => !x.faceDown && ((fxOf(x) || {}).statics || []).some(st => st.oppCastLock === 'yourTurn'));
+    return o ? nm(o) : null;
+  }
+  function fxAbilityLock(seat, c) {
+    if (!fxOn()) return null;
+    const act = state.activeSeat;
+    if (act == null || act === seat || !P(act)) return null;
+    const t = typesOf(c);
+    if (!(t.isArtifact || t.isCreature || t.isEnchantment || t.isPlaneswalker)) return null;
+    const o = P(act).zones.battlefield.find(x => !x.faceDown && ((fxOf(x) || {}).statics || []).some(st => st.oppAbilityLock === 'yourTurn'));
+    return o ? nm(o) : null;
+  }
   function fxIsChosenType(typeLine, perm) {
     const sub = String(perm.chosen || '').toLowerCase().replace(/[^a-z]/g, '');
     return !!sub && new RegExp(`\\b${sub.replace(/s$/, '')}s?\\b`).test(String(typeLine || '').toLowerCase().replace(/[^a-z ]/g, ' '));
@@ -6182,6 +6268,8 @@ const Arena = (() => {
       case 'attack': case 'combatDamagePlayer':
         // "whenever equipped creature attacks / deals combat damage to a player"
         if (trig.attached) return !!perm.attachedTo && perm.attachedTo === ev.uid;
+        // Toski: any creature you control; Kutzil: only one whose power is above its base power
+        if (trig.anyMine) { if (ev.seat !== seat) return false; if (f.pumped) { const c = cardByUid(ev.uid), pt = c && effectivePT(c); if (!pt || !(pt.power > pt.base.power)) return false; } return true; }
         return ev.uid === perm.uid;
       case 'etb': case 'dies': case 'ltb': case 'block': case 'blocked': case 'unblocked': case 'tapped': case 'attachedDies':
         return ev.uid === perm.uid;
@@ -6205,6 +6293,7 @@ const Arena = (() => {
         if (f.not && ty.includes(f.not)) return false;
         if (f.is && f.is.length && !f.is.some(x => ty.includes(x))) return false;
         if (f.mvMax != null && (ev.mv || 0) > f.mvMax) return false;
+        if (f.chosen && !fxIsChosenType(ev.typeLine, perm)) return false;
         if (f.nth != null && (f.not === 'creature' ? ev.nNon : ev.nAll) !== f.nth) return false;
         return true;
       }
@@ -6343,7 +6432,7 @@ const Arena = (() => {
     const types = ['creature', 'artifact', 'enchantment', 'instant', 'sorcery', 'planeswalker', 'land', 'battle'].filter(k => t['is' + k[0].toUpperCase() + k.slice(1)]);
     if ((c.colors || '').length > 1) types.push('multicolored');
     if (t.isLegendary) types.push('legendary');
-    const ev = Object.assign({ seat, uid: c.uid, mv: c.cmc || 0, types }, fxCountCast(seat, types));
+    const ev = Object.assign({ seat, uid: c.uid, mv: c.cmc || 0, types, typeLine: faceOf(c).typeLine || c.typeLine || '' }, fxCountCast(seat, types));
     const cfx = fxOn() ? fxOf(c) : null;
     for (let i = 0; cfx && i < (cfx.cascade || 0); i++) fxPushAbility(c, seat, { ops: [{ op: 'cascade', mv: c.cmc || 0 }], targets: [], text: 'Cascade' }, [], { kindLabel: 'cascade trigger' });
     if (cfx && cfx.storm) {
@@ -6388,7 +6477,12 @@ const Arena = (() => {
       if (!rulesGate(isMyTurn() && MAIN_PHASES.includes(state.phase) && state.stack.length === 0, `${escapeHtml(name)}'s ability can only be activated at sorcery speed.`, ab.kind === 'loyalty' ? '606.3' : '602.5d')) return;
     }
     if (ab.kind === 'loyalty' && c._loyaltyTurn === state.turn && !rulesGate(false, `${escapeHtml(name)} has already used a loyalty ability this turn.`, '606.3')) return;
-    if (ab.limit && c._abUsed && c._abUsed[idx] === state.turn && !rulesGate(false, `That ability can only be activated once each turn.`, '602.5b')) return;
+    if (ab.limitOnce && c._abUsed && c._abUsed[idx] === state.turn && !rulesGate(false, `That ability can only be activated once each turn.`, '602.5b')) return;
+    if (ab.limitYourTurn && !rulesGate(state.activeSeat === seat, `${escapeHtml(name)}'s ability can only be activated during your turn.`, '602.5b')) return;
+    if (ab.limitCond && !ab.limitCond.text && !rulesGate(fxCond(ab.limitCond, { controller: seat, srcUid: c.uid, x: 0 }), `${escapeHtml(name)}: ${escapeHtml(ab.limit)}.`, '602.5b')) return;
+    if (ab.limitCond && ab.limitCond.text && fxHuman(seat) && !(await confirmDialog(name, `Activate only if ${ab.limitCond.text}. Is that true now?`, 'Activate'))) return;
+    const abLock = fxAbilityLock(seat, c);
+    if (abLock && !rulesGate(false, `${abLock} stops you activating that ability during its controller's turn.`, '101.2')) return;
     if (cost.tap && c.tapped && !rulesGate(false, `${escapeHtml(name)} is already tapped.`, '602.5a')) return;
     if (cost.tap && t.isCreature && c.sick && !t.hasHaste && !rulesGate(false, `${escapeHtml(name)} has summoning sickness, so it can't use {T} abilities yet.`, '302.6')) return;
     if (cost.untap && !c.tapped && !rulesGate(false, `${escapeHtml(name)} must be tapped to pay {Q}.`, '602.5a')) return;
@@ -6443,7 +6537,7 @@ const Arena = (() => {
     if (typeof cost.loyalty === 'number') { c.counters.loyalty = (c.counters.loyalty || 0) + cost.loyalty; }
     if (cost.loyalty === 'X') c.counters.loyalty = (c.counters.loyalty || 0) - x;
     if (ab.kind === 'loyalty') c._loyaltyTurn = state.turn;
-    if (ab.limit) c._abUsed = Object.assign({}, c._abUsed, { [idx]: state.turn });
+    if (ab.limitOnce) c._abUsed = Object.assign({}, c._abUsed, { [idx]: state.turn });
     if (cost.removeCounters) { c.counters[cost.removeCounters.kind] -= cost.removeCounters.n; if (c.counters[cost.removeCounters.kind] <= 0) delete c.counters[cost.removeCounters.kind]; }
     if (cost.life) changeLife(seat, -cost.life, { noCheckpoint: true });
     if (cost.lifeCmdColors) { const n = fxCmdColors(seat); if (n) changeLife(seat, -n, { noCheckpoint: true }); }
@@ -6661,6 +6755,7 @@ const Arena = (() => {
         return;
       }
       case 'fog': state.fogTurn = state.turn; done('prevented all combat damage this turn.'); return;
+      case 'silence': state.fxSilence = { turn: state.turn, seat: slot, name: str(d.by, 80) || 'Silence' }; done(`you can't cast spells this turn.`); return;
       case 'monarch': {
         const k = localKeyForSeat(int(d.m, 0, 99));
         if (!k || !P(k)) return;
@@ -6815,13 +6910,15 @@ const Arena = (() => {
         } else if (st.entersTapped && st.entersTapped.typeMin) {
           const n = P(seat).zones.battlefield.filter(o => o.uid !== c.uid && fxMatches(o, st.entersTapped.type)).length;
           if (n < st.entersTapped.typeMin) c.tapped = true;
+        } else if (st.entersTapped && st.entersTapped.legendaryCreature) {
+          if (!P(seat).zones.battlefield.some(o => o.uid !== c.uid && typesOf(o).isCreature && typesOf(o).isLegendary)) c.tapped = true;
         } else if (st.entersTapped && st.entersTapped.unless) {
           const have = P(seat).zones.battlefield.some(o => o.uid !== c.uid && st.entersTapped.unless.some(w => fxMatches(o, w)));
           if (!have) c.tapped = true;
         }
         if (st.chooseOnEnter && !c.chosen) fxChooseOnEnter(c, seat, st.chooseOnEnter);
         if (st.entersWith && st.entersWith.kind) {
-          const n = st.entersWith.n === 'X' ? (c._castX || 0) : (st.entersWith.n || 0);
+          const n = st.entersWith.n === 'X' ? (c._castX || 0) : st.entersWith.n === 'kicked' ? (c.kicked || 0) : (st.entersWith.n || 0);
           if (n > 0) c.counters[st.entersWith.kind] = (c.counters[st.entersWith.kind] || 0) + fxCounterAmount(c, st.entersWith.kind, n);
         }
       });
@@ -6890,6 +6987,8 @@ const Arena = (() => {
   function fxOnAttack(attSeat, uids, targets) {
     if (!uids.length) return;
     fxEvent('youAttack', { seat: attSeat, alone: uids.length === 1 ? uids[0] : null });
+    const pa = state.fxAttacked;
+    state.fxAttacked = { turn: state.turn, seat: attSeat, n: (pa && pa.turn === state.turn && pa.seat === attSeat ? pa.n : 0) + uids.length };
     uids.forEach(u => {
       fxEvent('attack', { uid: u, seat: attSeat, defending: targets[u] });
       fxEvent('attackOther', { uid: u, seat: attSeat, defending: targets[u] });
@@ -7480,7 +7579,7 @@ const Arena = (() => {
     // multiplayer bridge
     _mpBegin, _mpGetSnapshot, _mpApplyRemote, _mpNotify, _mpOnAction, _mpSeatGone, _mpConcede, _mpExportLocal, _mpResume,
     // debug / tests
-    _state: () => state, executeAITurn,
+    _state: () => state, executeAITurn, _fxCastLock: (s) => fxCastLock(s), _pt: (c) => effectivePT(c),
   };
 })();
 

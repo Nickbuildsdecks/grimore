@@ -631,6 +631,36 @@ async function suiteRules(browser, base, r) {
     await settle(); await wait(page, 400);
     assert((await where(took)) === 'me:graveyard', `the chosen card is in ${await where(took)}`);
   });
+  await r.step(page, 'Everflowing Chalice kicked twice enters with two charge counters', async () => {
+    await toMain();
+    const ch = await inject('Everflowing Chalice', 'Artifact', 'Multikicker {2}\nEverflowing Chalice enters with a charge counter on it for each time it was kicked.\n{T}: Add {C} for each charge counter on Everflowing Chalice.'); await wait(page, 300);
+    await handCard(ch).click(); await wait(page, 400);
+    for (let i = 0; i < 15 && !(await page.locator('#dialog-modal.open').count()); i++) await wait(page, 200);
+    assert(await page.locator('#dialog-modal.open').count(), 'no multikicker question');
+    await page.fill('#dialog-modal.open #dialog-body input', '2');
+    await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 400);
+    await settle(); await wait(page, 400);
+    const got = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); return c ? (c.counters.charge || 0) : -1; }, ch);
+    assert(got === 2, `Everflowing Chalice has ${got} charge counters, wanted 2`);
+  });
+  await r.step(page, "Psychosis Crawler's power and toughness follow your hand size", async () => {
+    await toMain();
+    const pc = await inject('Psychosis Crawler', 'Artifact Creature — Phyrexian Horror', "Psychosis Crawler's power and toughness are each equal to the number of cards in your hand.\nWhenever you draw a card, each opponent loses 1 life."); await wait(page, 300);
+    await handCard(pc).click(); await wait(page, 500);
+    await settle(); await wait(page, 400);
+    const got = await page.evaluate(u => { const s = Arena._state(); const c = s.players.me.zones.battlefield.find(x => x.uid === u); const pt = c && Arena._pt(c); return { p: pt ? pt.power : null, t: pt ? pt.toughness : null, hand: s.players.me.zones.hand.length }; }, pc);
+    assert(got.p === got.hand && got.t === got.hand, `Psychosis Crawler is ${got.p}/${got.t} with ${got.hand} cards in hand`);
+  });
+  await r.step(page, 'Silence stops the opponent casting spells this turn', async () => {
+    await toMain();
+    const si = await inject('Silence', 'Instant', "Your opponents can't cast spells this turn."); await wait(page, 300);
+    await handCard(si).click(); await wait(page, 400);
+    await settle(); await wait(page, 400);
+    const got = await page.evaluate(() => ({ opp: !!Arena._fxCastLock('p2'), me: !!Arena._fxCastLock('me') }));
+    assert(got.opp && !got.me, `lock for the opponent ${got.opp}, for you ${got.me}`);
+    assert((await where(si)) === 'me:graveyard', 'Silence did not go to the graveyard');
+    await page.evaluate(() => { Arena._state().fxSilence = null; });   // later steps let the opponent respond
+  });
   await r.step(page, 'Clone enters as a copy of the creature you choose', async () => {
     await toMain();
     const target = await page.evaluate(() => { const c = Arena._state().players.me.zones.battlefield.find(x => /Creature/.test(x.typeLine)); return c ? c.uid : null; });

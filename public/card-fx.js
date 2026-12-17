@@ -380,6 +380,8 @@
     if ((m = /^creatures you control have total power (\d+) or greater$/.exec(t))) return { totalPowerMin: +m[1] };
     if (/^a library has twenty or fewer cards in it$/.test(t)) return { libMax: 20 };
     if (/^it's your turn$/.test(t)) return { yourTurn: true };
+    if ((m = /^you attacked with (two|three|four) or more creatures this turn$/.exec(t))) return { attackedMin: num(m[1]) };
+    if (/^you attacked this turn$/.test(t)) return { attackedMin: 1 };
     if (/^an opponent controls more lands than you$/.test(t)) return { oppMoreLands: true };
     if ((m = /^x is (\d+) or (?:more|greater)$/.exec(t))) return { xMin: +m[1] };
     if (/^it doesn't have the same name as another creature you control or a creature card in your graveyard$/.test(t)) return { uniqueName: true };
@@ -578,6 +580,12 @@
     // Command Beacon
     [new RegExp(`^sacrifice (a|an|another|one|two|three|four|five|x|\\d+) (creatures?|artifacts?|lands?|permanents?|enchantments?|nonland permanents?)$`), (m, ctx) => [{ op: 'sacrifice', who: { you: true }, amt: amount(m[1] === 'another' || m[1] === 'an' ? 'a' : m[1], ctx), kind: m[2].replace(/s$/, ''), other: m[1] === 'another' }]],
     [/^horn top$/, () => [{ op: 'topToHandIf', filter: 'creature', chosen: true, optional: true }]],
+    // Selvala: the creature that entered must have the greatest power, then its controller may draw
+    [/^selvala draw$/, () => [{ op: 'selvalaDraw' }]],
+    // Silence
+    [/^your opponents can't cast spells this turn$/, () => [{ op: 'silence' }]],
+    // Forgotten Ancient
+    [/^(?:you may )?move any number of \+1\/\+1 counters from ~ onto other creatures$/, () => [{ op: 'spreadCounters', kind: '+1/+1' }]],
     [/^pact pay ((?:\{[^}]+\})+)$/, (m) => [{ op: 'delayed', when: 'yourUpkeep', ops: [{ op: 'payOrLose', mana: m[1].toUpperCase() }] }]],
     // bounce lands: "return a land you control to its owner's hand" (no target)
     [/^return (?:a|an) (land|creature|artifact|enchantment|permanent|nonland permanent) you control to its owner's hand$/, (m) => [{ op: 'returnOwn', kind: m[1] }]],
@@ -607,7 +615,7 @@
     [/^copy (@t\d+)(?: (?:once|twice))?$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'copySpell', to }] : null; }],
     [/^(?:you may )?choose new targets for (?:the|that) cop(?:y|ies)$/, () => [{ op: 'copyRetarget' }]],
     // Kiki-Jiki, Spark Double style token copies (CR 707.2)
-    [new RegExp(`^create (?:${NUM}) tokens? that(?:'s| are) (?:a )?cop(?:y|ies) of (@t\\d+|~|it|that creature)(?:, except (?:it has|they have) haste|, except it isn't legendary| that's tapped and attacking)?$`), (m, ctx) => { const to = readRef(m[2], ctx); if (!to) return null; const op = { op: 'copyToken', to, amt: amount(m[1], ctx) }; if (/haste/.test(m[0])) op.haste = true; if (/isn't legendary/.test(m[0])) op.notLegendary = true; ctx.last = 'created'; return [op]; }],
+    [new RegExp(`^create (?:${NUM}) tokens? that(?:'s| are) (?:a )?cop(?:y|ies) of (@t\\d+|~|it|that creature|equipped creature|enchanted creature)(?:, except (?:it has|they have) haste|, except it isn't legendary(?: and has haste)?| that's tapped and attacking)?$`), (m, ctx) => { const to = readRef(m[2], ctx); if (!to) return null; const op = { op: 'copyToken', to, amt: amount(m[1], ctx) }; if (/haste/.test(m[0])) op.haste = true; if (/isn't legendary/.test(m[0])) op.notLegendary = true; ctx.last = 'created'; return [op]; }],
     [/^sacrifice (it|them|that token|those tokens|the token|the tokens)$/, (m, ctx) => { const r = readRef(m[1], ctx); if (!r) return null; return r.self ? [{ op: 'sacSelf' }] : [{ op: 'sacRef', to: r }]; }],
     // Ephemerate, Cloudshift, Restoration Angel: blink (exile, then back right away)
     [/^flicker (@t\d+|~)(?: and (@t\d+))? under (your|owner)( tapped)?$/, (m, ctx) => { const ops = [m[1], m[2]].filter(Boolean).map(r => readRef(r, ctx)); if (ops.some(x => !x)) return null; return ops.map(to => ({ op: 'flicker', to, tapped: !!m[4], yours: m[3] === 'your' })); }],
@@ -744,12 +752,15 @@
     const whole = String(text || '').trim().replace(/\.$/, '');
     if (/^the owner of target permanent shuffles it into their library, then reveals the top card of their library\. if it's a permanent card, they put it onto the battlefield$/.test(whole)) sents.splice(0, sents.length, 'chaos warp target permanent');
     if (/^look at the top card of your library\. if it's a creature card of the chosen type, you may reveal it and put it into your hand$/.test(whole)) sents.splice(0, sents.length, 'horn top');
+    if (/^create a token that's a copy of equipped creature, except the token isn't legendary\. that token gains haste$/.test(whole)) sents.splice(0, sents.length, 'create a token that\'s a copy of equipped creature, except it isn\'t legendary and has haste');
+    if (/^its controller may draw a card if its power is greater than each other creature's power$/.test(whole)) sents.splice(0, sents.length, 'selvala draw');
     if (/^until your next turn, your life total can't change and you gain protection from everything\. all permanents you control phase out\b/.test(whole)) sents.splice(0, sents.length, 'teferi protection', ...sents.filter(x => /^exile ~$/.test(x.trim())));
     for (let raw of sents) {
       let s = raw.trim().replace(/^change the target of (target spell or ability) with a single target\.?$/, 'choose new targets for $1');
       if (!s) continue;
       if (/^(?:it|~) can't be countered$/.test(s) || /^this spell can't be countered$/.test(s)) { eff.uncounterable = true; continue; }
       if (/^it's still an? (?:land|artifact|enchantment)$|^if you search your library this way, shuffle$/.test(s)) continue;
+      if (/^add (?:\{[^}]+\})+ instead if there are seven or more cards in your graveyard$/.test(s)) continue;   // Cabal Ritual: mana is tapped by hand
       // "choose target creature card in your graveyard": the target was chosen on cast (CR 601.2c)
       if (/^choose (?:one |two |three )?target [a-z ]+ cards? in (?:your|a) graveyard$/.test(s)) { extractTargets(s, eff.targets); ctx.last = 'T' + (eff.targets.length - 1); continue; }
       // Force of Negation, Dissipate: "if that spell is countered this way, exile it instead of putting it into its owner's graveyard"
@@ -872,6 +883,10 @@
     [/^you cast a noncreature spell$/, () => ({ event: ['cast'], filter: { not: 'creature' } })],
     [/^you cast an instant or sorcery spell$/, () => ({ event: ['cast'], filter: { is: ['instant', 'sorcery'] } })],
     [/^you cast a creature spell$/, () => ({ event: ['cast'], filter: { is: ['creature'] } })],
+    [/^you cast a creature spell of the chosen type$/, () => ({ event: ['cast'], filter: { is: ['creature'], chosen: true } })],
+    // Toski: any creature you control; Kutzil: once for the batch, only creatures above their base power
+    [/^a creature you control deals combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true })],
+    [/^one or more creatures you control with power greater than their base power deal combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { pumped: true }, batch: true })],
     [/^you cast an? (artifact|enchantment|instant|sorcery|legendary|multicolored|historic|kicked) spell$/, (m) => ({ event: ['cast'], filter: { is: [m[1]] } })],
     [/^you cast a spell$/, () => ({ event: ['cast'], filter: {} })],
     [/^an opponent casts a spell$/, () => ({ event: ['oppCast'], filter: {} })],
@@ -975,7 +990,12 @@
     let body = m[2];
     let limit = null;
     const lim = /\.? activate (?:only as a sorcery|only once each turn|only during your turn|only if .+?|this ability only .+?)$/.exec(body);
-    if (lim) { limit = lim[0].replace(/^\.? /, ''); body = body.slice(0, lim.index); }
+    let limitCond = null;
+    if (lim) {
+      limit = lim[0].replace(/^\.? /, ''); body = body.slice(0, lim.index);
+      const li = /^activate only if (.+?)(?: and only (?:as a sorcery|once each turn))?$/.exec(limit);
+      if (li) limitCond = parseCond(li[1]) || { text: li[1] };
+    }
     let costLess = null;
     const cl = /\.? this ability costs \{(\d+)\} less to activate for each (.+?)$/.exec(body);
     if (cl) { costLess = { n: +cl[1], each: cl[2] }; body = body.slice(0, cl.index); }
@@ -984,7 +1004,8 @@
     const eff = parseEffect(body);
     let status = eff.status;
     if (cost.other.length && status === 'auto') status = 'assist';
-    return { kind: cost.loyalty != null ? 'loyalty' : 'activated', text: line, costText, cost, effect: eff, limit, costLess, status, sorcery: /sorcery/.test(limit || '') || cost.loyalty != null };
+    if (limitCond && limitCond.text && status === 'auto') status = 'assist';
+    return { kind: cost.loyalty != null ? 'loyalty' : 'activated', text: line, costText, cost, effect: eff, limit, limitCond, limitOnce: /once each turn/.test(limit || ''), limitYourTurn: /during your turn/.test(limit || ''), costLess, status, sorcery: /sorcery/.test(limit || '') || cost.loyalty != null };
   }
 
   // ── Static abilities ────────────────────────────────────
@@ -1014,16 +1035,23 @@
     if ((m = /^~ enters(?: the battlefield)? tapped unless you control (two|three) or more basic lands$/.exec(line))) return { kind: 'static', text: line, entersTapped: { basicMin: num(m[1]) }, status: 'auto' };
     if ((m = /^~ enters(?: the battlefield)? tapped unless you control (two|three) or more other lands$/.exec(line))) return { kind: 'static', text: line, entersTapped: { otherLandsMin: num(m[1]) }, status: 'auto' };
     if ((m = /^~ enters(?: the battlefield)? tapped unless you control (two|three) or fewer other lands$/.exec(line))) return { kind: 'static', text: line, entersTapped: { otherLandsMax: num(m[1]) }, status: 'auto' };
+    if (/^~ enters(?: the battlefield)? tapped unless you control a legendary creature$/.test(line)) return { kind: 'static', text: line, entersTapped: { legendaryCreature: true }, status: 'auto' };
     if (/^~ enters(?: the battlefield)? tapped unless you have two or more opponents$/.test(line)) return { kind: 'static', text: line, entersTapped: { oppsMin: 2 }, status: 'auto' };
     if ((m = /^~ enters(?: the battlefield)? tapped unless you control (two|three|four) or more other (plains|islands|swamps|mountains|forests|lands)$/.exec(line))) return { kind: 'static', text: line, entersTapped: { typeMin: num(m[1]), type: m[2].replace(/s$/, '').replace(/^island$/, 'island') }, status: 'auto' };
     if (/^~ enters(?: the battlefield)? tapped unless /.test(line)) return { kind: 'static', text: line, entersTapped: 'ask', status: 'assist' };
     // token and counter doublers (CR 614.1): applied by the table when the effect happens
     if (/^if an effect would create one or more tokens under your control, it creates twice that many of those tokens instead$|^if one or more tokens would be created under your control, twice that many of those tokens are created instead$/.test(line)) return { kind: 'static', text: line, repl: { tokenMult: 2 }, status: 'auto' };
     if (/^if an effect would put one or more counters on a permanent you control, it puts twice that many of those counters on that permanent instead$/.test(line)) return { kind: 'static', text: line, repl: { counterMult: 2 }, status: 'auto' };
-    if (/^if one or more \+1\/\+1 counters would be put on a creature you control, that many plus one \+1\/\+1 counters are put on it instead$/.test(line)) return { kind: 'static', text: line, repl: { plusOneAdd: 1 }, status: 'auto' };
+    if (/^if one or more \+1\/\+1 counters would be put on a (?:creature|permanent) you control, that many plus one \+1\/\+1 counters are put on it instead$/.test(line)) return { kind: 'static', text: line, repl: { plusOneAdd: 1 }, status: 'auto' };
     if (/^if one or more \+1\/\+1 counters would be put on a creature you control, twice that many \+1\/\+1 counters are put on (?:it|that creature) instead$/.test(line)) return { kind: 'static', text: line, repl: { plusOneMult: 2 }, status: 'auto' };
     if ((m = /^you may play (an|two) additional lands? on each of your turns$/.exec(line))) return { kind: 'static', text: line, extraLands: m[1] === 'two' ? 2 : 1, status: 'auto' };
     if ((m = /^~ gets \+(\d+)\/\+(\d+) for each (other )?(artifact|creature|land|enchantment|equipment|aura)s? you control$/.exec(line))) return { kind: 'static', text: line, self: { per: { p: +m[1], t: +m[2], kind: m[4], other: !!m[3] } }, status: 'auto' };
+    // Psychosis Crawler, Maro (CR 604.3): a characteristic-defining ability
+    if (/^~'s power and toughness are each equal to the number of cards in your hand$/.test(line)) return { kind: 'static', text: line, self: { ptHand: true }, status: 'auto' };
+    // Silence-likes on a permanent: Kutzil, Grand Abolisher (CR 101.2)
+    if (/^your opponents can't cast spells during your turn$/.test(line)) return { kind: 'static', text: line, oppCastLock: 'yourTurn', status: 'auto' };
+    if (/^during your turn, your opponents can't cast spells or activate abilities of artifacts, creatures, enchantments, or planeswalkers$/.test(line)) return { kind: 'static', text: line, oppCastLock: 'yourTurn', oppAbilityLock: 'yourTurn', status: 'assist' };   // mana abilities are tapped by hand
+    if (/^~ enters(?: the battlefield)? with a charge counter on it for each time it was kicked$/.test(line)) return { kind: 'static', text: line, entersWith: { n: 'kicked', kind: 'charge' }, status: 'auto' };
     if (/^you have no maximum hand size$/.test(line)) return { kind: 'static', text: line, noMaxHand: true, status: 'auto' };
     if (/^~ doesn't untap during your untap step$/.test(line)) return { kind: 'static', text: line, self: { noUntap: true }, status: 'auto' };
     if (/^as an additional cost to cast (?:~|this spell), pay x life$/.test(line)) return { kind: 'static', text: line, addCost: { life: 'X' }, status: 'auto' };
@@ -1051,6 +1079,7 @@
     if (/^~ can't attack$|^~ can't attack or block$/.test(line)) return { kind: 'static', text: line, self: { cantAttack: true, cantBlock: /block/.test(line) }, status: 'auto' };
     if (/^~ can't be blocked$/.test(line)) return { kind: 'static', text: line, self: { unblockable: true }, status: 'auto' };
     // Clone, Phyrexian Metamorph, Spark Double (CR 707.2, 614.1c)
+    if (/^as ~ enters(?: the battlefield)?, you may have it become a copy of any creature on the battlefield until end of turn, except it has haste$/.test(line)) return { kind: 'static', text: line, clone: { kind: 'creature', mine: false, eot: true, haste: true }, status: 'auto' };
     if ((m = /^you may have ~ enter(?: the battlefield)? as a copy of (?:any|a|an) (artifact or creature|creature or planeswalker|creature|artifact|enchantment|land|permanent|nonland permanent)( you control)?(?: on the battlefield)?(?:, except (.+))?$/.exec(line))) {
       const clone = { kind: m[1], mine: !!m[2] };
       let ex = m[3] || '', ok = true;
@@ -1138,6 +1167,7 @@
             out.activated.push({ kind: 'activated', text: 'crew ' + k.param, costText: 'crew ' + k.param, cost: { tap: false, mana: '', other: [], crew: +k.param }, effect: { targets: [], ops: [{ op: 'animate', to: { self: true } }], unparsed: [], status: 'auto', text: '~ becomes an artifact creature until end of turn' }, status: 'auto', crew: true });
           }
           if (k.name === 'kicker') { if (/^(\{[^}]+\})+$/.test(k.param)) { k.status = 'auto'; out.kicker = k.param; } }
+          if (k.name === 'multikicker') { if (/^(\{[^}]+\})+$/.test(k.param)) { k.status = 'auto'; out.kicker = k.param; out.multikicker = true; } }
           if (k.name === 'cascade') { k.status = 'auto'; out.cascade = (out.cascade || 0) + 1; }
           if (k.name === 'storm') out.storm = (out.storm || 0) + 1;
           if (k.name === 'riot') out.riot = true;

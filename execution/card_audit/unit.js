@@ -425,5 +425,58 @@ card('Finale of Devastation', 'Sorcery', 'Search your library and/or graveyard f
 });
 card('Loran of the Third Path', 'Legendary Creature — Human Artificer', 'Vigilance\nWhen Loran of the Third Path enters, destroy up to one target artifact or enchantment.\n{T}: You and target opponent each draw a card.', a => assert.equal(a.coverage, 'full'));
 
+// round 9
+card('Silence', 'Instant', "Your opponents can't cast spells this turn.", a => { assert.equal(a.coverage, 'full'); assert.equal(sp(a)[0].op, 'silence'); });
+card('Kutzil, Malamet Exemplar', 'Legendary Creature — Cat Warrior', "Your opponents can't cast spells during your turn.\nWhenever one or more creatures you control with power greater than their base power deal combat damage to a player, draw a card.", a => {
+  assert.equal(a.coverage, 'full'); assert.equal(a.statics[0].oppCastLock, 'yourTurn'); assert.ok(a.triggers[0].anyMine && a.triggers[0].batch && a.triggers[0].filter.pumped);
+});
+card('Grand Abolisher', 'Creature — Human Cleric', 'During your turn, your opponents can\'t cast spells or activate abilities of artifacts, creatures, enchantments, or planeswalkers.', a => {
+  assert.equal(a.statics[0].oppCastLock, 'yourTurn'); assert.equal(a.statics[0].oppAbilityLock, 'yourTurn'); assert.equal(a.coverage, 'partial');
+});
+card('Helm of the Host', 'Legendary Artifact — Equipment', "At the beginning of combat on your turn, create a token that's a copy of equipped creature, except the token isn't legendary. That token gains haste.\nEquip {5}", a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(op(a.triggers[0].effect), { op: 'copyToken', to: { attached: true }, amt: { n: 1 }, haste: true, notLegendary: true });
+});
+card('Toski, Bearer of Secrets', 'Legendary Creature — Squirrel', "This spell can't be countered.\nIndestructible\nToski, Bearer of Secrets attacks each combat if able.\nWhenever a creature you control deals combat damage to a player, draw a card.", a => {
+  assert.equal(a.coverage, 'full'); assert.ok(a.triggers[0].anyMine); assert.ok(!a.triggers[0].batch);
+});
+card("Vanquisher's Banner", 'Artifact', "As Vanquisher's Banner enters, choose a creature type.\nCreatures you control of the chosen type get +1/+1.\nWhenever you cast a creature spell of the chosen type, draw a card.", a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.triggers[0].filter, { is: ['creature'], chosen: true });
+});
+card('Selvala, Heart of the Wilds', 'Legendary Creature — Elf Scout', "Whenever another creature enters, its controller may draw a card if its power is greater than each other creature's power.\n{G}, {T}: Add X mana in any combination of colors, where X is the greatest power among creatures you control.", a => {
+  assert.equal(a.coverage, 'full'); assert.equal(op(a.triggers[0].effect).op, 'selvalaDraw'); assert.ok(a.triggers[0].filter.other);
+});
+card('Forgotten Ancient', 'Creature — Elemental', 'Whenever a player casts a spell, you may put a +1/+1 counter on Forgotten Ancient.\nAt the beginning of your upkeep, you may move any number of +1/+1 counters from Forgotten Ancient onto other creatures.', a => {
+  assert.equal(a.coverage, 'full'); assert.equal(op(a.triggers[1].effect).op, 'spreadCounters');
+});
+card('Kami of Whispered Hopes', 'Creature — Spirit', 'If one or more +1/+1 counters would be put on a permanent you control, that many plus one +1/+1 counters are put on it instead.\n{T}: Add X mana of any one color, where X is Kami of Whispered Hopes\'s power.', a => assert.equal(a.statics[0].repl.plusOneAdd, 1));
+card('Psychosis Crawler', 'Artifact Creature — Phyrexian Horror', "Psychosis Crawler's power and toughness are each equal to the number of cards in your hand.\nWhenever you draw a card, each opponent loses 1 life.", a => {
+  assert.equal(a.coverage, 'full'); assert.ok(a.statics[0].self.ptHand);
+});
+card('Minas Tirith', 'Legendary Land', 'Minas Tirith enters tapped unless you control a legendary creature.\n{T}: Add {W}.\n{1}{W}, {T}: Draw a card. Activate only if you attacked with two or more creatures this turn.', a => {
+  assert.equal(a.coverage, 'full'); assert.ok(a.statics[0].entersTapped.legendaryCreature); assert.deepEqual(a.activated[1].limitCond, { attackedMin: 2 }); assert.ok(!a.activated[1].limitOnce);
+});
+card('Cabal Ritual', 'Instant', 'Add {B}{B}{B}.\nThreshold — Add {B}{B}{B}{B}{B} instead if there are seven or more cards in your graveyard.', a => assert.equal(a.coverage, 'full'));
+card('Everflowing Chalice', 'Artifact', 'Multikicker {2}\nEverflowing Chalice enters with a charge counter on it for each time it was kicked.\n{T}: Add {C} for each charge counter on Everflowing Chalice.', a => {
+  assert.equal(a.coverage, 'full'); assert.ok(a.multikicker); assert.equal(a.kicker, '{2}'); assert.deepEqual(a.statics[0].entersWith, { n: 'kicked', kind: 'charge' });
+});
+card('Cursed Mirror', 'Artifact', '{T}: Add {R}.\nAs Cursed Mirror enters, you may have it become a copy of any creature on the battlefield until end of turn, except it has haste.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.statics[0].clone, { kind: 'creature', mine: false, eot: true, haste: true });
+});
+card('Grim Lavamancer', 'Creature — Human Wizard', '{R}, {T}, Exile two cards from your graveyard: Grim Lavamancer deals 2 damage to any target.', a => assert.ok(!a.activated[0].limitOnce));
+card('Arcane Signet', 'Artifact', "{T}: Add one mana of any color in your commander's color identity.", a => assert.equal(a.coverage, 'full'));
+card('Bloodghast', 'Creature — Vampire Spirit', "Bloodghast can't block.\nBloodghast has haste as long as an opponent has 10 or less life.\nLandfall — Whenever a land you control enters, you may return Bloodghast from your graveyard to the battlefield.", a => assert.ok(a.statics[0].self.cantBlock));
+card('Liliana of the Veil', 'Legendary Planeswalker — Liliana', '+1: Each player discards a card.\n−2: Target player sacrifices a creature.\n−6: Separate all permanents target player controls into two piles. That player sacrifices all permanents in the pile of their choice.', a => assert.ok(!a.activated[0].limitOnce));
+card('Gemstone Mine', 'Land', 'Gemstone Mine enters with three mining counters on it.\n{T}, Remove a mining counter from Gemstone Mine: Add one mana of any color. If there are no mining counters on Gemstone Mine, sacrifice it.', a => assert.deepEqual(a.statics[0].entersWith, { n: 3, kind: 'mining' }));
+card('Mother of Runes', 'Creature — Human Cleric', '{T}: Target creature you control gains protection from the color of your choice until end of turn.', a => assert.ok(!a.activated[0].limitOnce));
+card('Rofellos, Llanowar Emissary', 'Legendary Creature — Elf Druid', '{T}: Add {G} for each Forest you control.', a => assert.equal(a.activated.length + a.nodes.filter(n => n.kind === 'mana').length > 0, true));
+card('Kessig Wolf Run', 'Land', '{T}: Add {C}.\n{X}{R}{G}, {T}: Target creature gets +X/+0 and gains trample until end of turn.', a => assert.ok(!a.activated[0].limitOnce && !a.activated[0].limitYourTurn));
+card('Basalt Monolith', 'Artifact', "Basalt Monolith doesn't untap during your untap step.\n{T}: Add {C}{C}{C}.\n{3}: Untap Basalt Monolith.", a => assert.ok(a.statics[0].self.noUntap));
+card('Walking Ballista', 'Artifact Creature — Construct', 'Walking Ballista enters with X +1/+1 counters on it.\n{4}: Put a +1/+1 counter on Walking Ballista.\nRemove a +1/+1 counter from Walking Ballista: It deals 1 damage to any target.', a => assert.ok(!a.activated[0].limitOnce));
+card('Skullclamp', 'Artifact — Equipment', 'Equipped creature gets +1/-1.\nWhenever equipped creature dies, draw two cards.\nEquip {1}', a => assert.equal(a.coverage, 'full'));
+card('Equip test: sorcery limit does not make it once each turn', 'Artifact', '{1}: Scry 1. Activate only as a sorcery.', a => { assert.ok(a.activated[0].sorcery); assert.ok(!a.activated[0].limitOnce); });
+card('Once each turn limit', 'Artifact', '{1}: Scry 1. Activate only once each turn.', a => assert.ok(a.activated[0].limitOnce));
+card('During your turn limit', 'Artifact', '{1}: Scry 1. Activate only during your turn.', a => { assert.ok(a.activated[0].limitYourTurn); assert.ok(!a.activated[0].limitOnce); });
+card('Unparsed only-if limit', 'Artifact', '{1}: Scry 1. Activate only if a dragon died this turn.', a => { assert.equal(a.activated[0].limitCond.text, 'a dragon died this turn'); assert.equal(a.activated[0].status, 'assist'); });
+
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);
