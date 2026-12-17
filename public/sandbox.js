@@ -777,7 +777,7 @@ const Arena = (() => {
   }
 
   function resetOnLeave(c) {
-    delete c.notCreature; delete c.vowNoAtk; delete c._skipUntap; delete c._exertedTurn; delete c.earthbent; delete c.monstrous; delete c._wasAtk; delete c.exileOnLeave; delete c.evoked; delete c.dashed; delete c.escaped; delete c.giftTo; c.kicked = 0;
+    delete c.notCreature; delete c.renowned; delete c.vowNoAtk; delete c._skipUntap; delete c._exertedTurn; delete c.earthbent; delete c.monstrous; delete c._wasAtk; delete c.exileOnLeave; delete c.evoked; delete c.dashed; delete c.escaped; delete c.giftTo; c.kicked = 0;
     c.tapped = false; c.counters = {}; c.ptMod = { p: 0, t: 0 }; c.damage = 0;
     c.attachedTo = null; c.sick = false; c.faceDown = false; c.flipped = false; c.row = null; c.doesntUntap = false; c._fdChars = false; delete c._fdKind; delete c._permKws; delete c.enchantedPlayer;
   }
@@ -4762,9 +4762,16 @@ const Arena = (() => {
     const cols = String(faceOf(src).colors || src.colors || '');
     return [...String(h.colors || '')].some(k => cols.includes(k));
   }
+  // mentor: "target attacking creature with lesser power" compares with the source's power (CR 702.134a)
+  function fxSpecNow(spec, srcUid) {
+    if (!spec || !spec.powLtSrc) return spec;
+    const src = cardByUid(srcUid); const pt = src ? effectivePT(src) : null;
+    return Object.assign({}, spec, { powMax: pt && pt.power != null ? +pt.power - 1 : -999 });
+  }
   function fxCandidates(spec, forSeat, srcUid, x) {
     const out = [];
     if (!spec) return out;
+    spec = fxSpecNow(spec, srcUid);
     Object.entries(state.players).forEach(([seat, p]) => {
       if (p.eliminated) return;
       const hexed = fxHexFrom(seat, forSeat, srcUid);
@@ -4799,6 +4806,7 @@ const Arena = (() => {
   }
   // Is a chosen target still legal as the spell or ability resolves? (CR 608.2b)
   function fxStillLegal(o, spec, forSeat, srcUid, x) {
+    spec = fxSpecNow(spec, srcUid);
     if (o.kind === 'player') return !!(P(o.seat) && !P(o.seat).eliminated) && !fxHexFrom(o.seat, forSeat, srcUid) && !fxPlayerHexproof(o.seat, forSeat) && FX.targetOk(spec, { kind: 'player', ctrl: o.seat === forSeat ? 'you' : 'opp' }, x);
     const f = findCard(o.uid);
     if (!f) return false;
@@ -5590,6 +5598,32 @@ const Arena = (() => {
         log(`${pname(seat)} returned ${back.length} ${op.kind} card${back.length === 1 ? '' : 's'} from the graveyard to the battlefield${op.tapped ? ' tapped' : ''}.`);
         return;
       }
+      case 'bolster': {
+        // CR 701.39a: choose a creature you control with the least toughness among them, then put N +1/+1 counters on it
+        const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        const n = fxAmount(op.amt, ctx); if (n <= 0) return;
+        const mine = P(seat).zones.battlefield.filter(c => typesOf(c).isCreature);
+        if (!mine.length) { log(`${escapeHtml(ctx.srcName)}: bolster found no creature.`); return; }
+        const tou = (c) => +((effectivePT(c) || { toughness: 0 }).toughness) || 0;
+        const least = Math.min(...mine.map(tou));
+        const pool = mine.filter(c => tou(c) === least);
+        let uid = pool[0].uid;
+        if (pool.length > 1 && fxHuman(seat)) { const got = await fxPick({ title: `${ctx.srcName}: bolster ${n}. Choose a creature with the least toughness`, cards: pool.map(card => ({ card })), min: 1, max: 1, ok: 'Bolster', allowCancel: false }); if (got && got[0]) uid = got[0]; }
+        else if (pool.length > 1) uid = pool.slice().sort((a, b) => fxWorst(b, a))[0].uid;
+        const f = findCard(uid); if (f && f.zone === 'battlefield') { fxCountersLocal(f.card, '+1/+1', n); log(`${escapeHtml(ctx.srcName)} bolstered ${nm(f.card)}.`); }
+        fxDirty(); return;
+      }
+      case 'vanish': case 'fade': {
+        // vanishing: remove a time counter; when the last is removed, sacrifice it (CR 702.63a). fading: remove a fade counter; if you can't, sacrifice it (CR 702.32a)
+        const c = cardByUid(ctx.srcUid); const f = c && findCard(c.uid); if (!f || f.zone !== 'battlefield' || !isLocalSeat(f.seat)) return;
+        const kind = op.op === 'vanish' ? 'time' : 'fade';
+        const had = c.counters[kind] || 0;
+        if (op.op === 'fade' && !had) { log(`${nm(c)} has no fade counter to remove, so it's sacrificed.`); await fxRunOp({ op: 'sacSelf' }, ctx); return; }
+        if (had) { c.counters[kind] = had - 1; if (!c.counters[kind]) delete c.counters[kind]; log(`Removed a ${kind} counter from ${nm(c)} (${had - 1} left).`); }
+        if (op.op === 'vanish' && had === 1) fxPushAbility(c, f.seat, { text: 'when the last time counter is removed from ~, sacrifice it', ops: [{ op: 'sacSelf' }] }, [], { kindLabel: 'trigger' });
+        fxDirty(); return;
+      }
+      case 'renowned': { const c = cardByUid(ctx.srcUid); if (c && findCard(c.uid) && findCard(c.uid).zone === 'battlefield') { c.renowned = true; log(`${nm(c)} is renowned.`); } fxDirty(); return; }
       case 'explore': {
         // CR 701.44a: reveal the top card of your library. A land goes to your hand; otherwise put a +1/+1 counter on the creature, then you may put the card into your graveyard
         const who = fxCardsOf(fxRef(op.to, ctx))[0]; if (!who) return;
@@ -7647,6 +7681,7 @@ const Arena = (() => {
       if (!Object.values(state.players).some(q => q.zones.battlefield.some(x => x.attachedTo === c.uid && re.test(faceOf(x).typeLine || x.typeLine || '')))) return false;
     }
     if (cond.kicked) { const c = cardByUid(ctx.srcUid); if (!ctx.kicked && !(c && c.kicked)) return false; }
+    if (cond.notRenowned) { const c = cardByUid(ctx.srcUid); if (c && c.renowned) return false; }
     if (cond.castFrom && ctx.fromZone !== cond.castFrom) return false;
     if (cond.notPutByThis) { const c = cardByUid(ctx.evUid); if (c && c._putBy === ctx.srcUid) return false; }
     if (cond.evHadCounters && !(ctx.evCounters && Object.values(ctx.evCounters).some(v => v > 0))) return false;
@@ -8238,6 +8273,8 @@ const Arena = (() => {
         // "whenever equipped creature attacks / deals combat damage to a player"
         if (trig.attached) return !!perm.attachedTo && perm.attachedTo === ev.uid;
         // Toski: any creature you control; Kutzil: only one whose power is above its base power
+        // training: another attacking creature has greater power (CR 702.149a)
+        if (f.withGreater) { if (ev.uid !== perm.uid) return false; const mp = (effectivePT(perm) || { power: 0 }).power; return [...state.attackers.keys()].some(u => u !== perm.uid && cardByUid(u) && ((effectivePT(cardByUid(u)) || { power: 0 }).power > mp)); }
         if (trig.anyMine) { if (ev.seat !== seat) return false; if (f.modified && !fxIsModified(cardByUid(ev.uid), seat)) return false; if (f.pumped) { const c = cardByUid(ev.uid), pt = c && effectivePT(c); if (!pt || !(pt.power > pt.base.power)) return false; } return true; }
         return ev.uid === perm.uid;
       case 'dealtDmg': return ev.uid === perm.uid;

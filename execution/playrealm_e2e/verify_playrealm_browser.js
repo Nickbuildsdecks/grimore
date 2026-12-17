@@ -1600,6 +1600,31 @@ async function suiteRules(browser, base, r) {
     assert(st.opCreatures === 1 && st.opVow === 1 && st.opNoAtk === 'me', "the opponent keeps one creature with a vow counter that can't attack me: " + JSON.stringify(st));
     await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, [af, s1, s2, keepMe, loseMe, opA, opB, pl]);
   });
+  await r.step(page, "Round 82: bolster picks the creature with the least toughness; vanishing and fading sacrifice at upkeep when the counters run out", async () => {
+    await toMain();
+    const mk = (seat, name, tl, oracle, pt, counters) => page.evaluate(([st, n, t, o, p, cs]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r82' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = p ? p[0] : null; c.toughness = p ? p[1] : null; c.counters = cs || {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 2; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil']) delete c[k]; s.players[st].zones.battlefield.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [seat, name, tl, oracle, pt, counters]);
+    const drain = async () => { for (let i = 0; i < 14; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const zoneOf = (u) => page.evaluate(x => { for (const [st, p] of Object.entries(Arena._state().players)) for (const [z, cs] of Object.entries(p.zones)) if (cs.some(c => c.uid === x)) return st + ':' + z; return null; }, u);
+    const plus = (u) => page.evaluate(x => { const c = Arena._state().players.me.zones.battlefield.find(c => c.uid === x); return c ? (c.counters['+1/+1'] || 0) : null; }, u);
+    // only my creatures for bolster: a 3/3 and a 1/1
+    const keep = await page.evaluate(() => { const b = Arena._state().players.me.zones.battlefield; const out = b.filter(c => /Creature/.test(c.typeLine || '')); out.forEach(c => b.splice(b.indexOf(c), 1)); Arena.openTool('dice'); Arena.closeTool(); return out; });
+    const big = await mk('me', 'Test Big Ox', 'Creature — Ox', '', [3, 3]);
+    const small = await mk('me', 'Test Small Mouse', 'Creature — Mouse', '', [1, 1]);
+    const bo = await inject('Test Bolster', 'Sorcery', 'Bolster 2.'); await wait(page, 300);
+    await handCard(bo).click(); await wait(page, 400); await drain();
+    assert((await plus(small)) === 2 && (await plus(big)) === 0, 'bolster 2 should go on the 1/1: small ' + (await plus(small)) + ', big ' + (await plus(big)));
+    // vanishing with one time counter left: the upkeep removes it, then a trigger sacrifices it
+    const van = await mk('me', 'Test Vanisher', 'Creature — Spirit', 'Vanishing 3', [2, 2], { time: 1 });
+    // fading with no fade counter left: the upkeep can't remove one, so it's sacrificed
+    const fad = await mk('me', 'Test Fader', 'Creature — Beast', 'Fading 3', [2, 2], {});
+    const fad2 = await mk('me', 'Test Fader Two', 'Creature — Beast', 'Fading 3', [2, 2], { fade: 2 });
+    await page.evaluate(() => Arena._phase('upkeep', 'me')); await wait(page, 500); await drain(); await drain();
+    assert((await zoneOf(van)) === 'me:graveyard', 'vanishing should sacrifice it when the last time counter goes: ' + (await zoneOf(van)));
+    assert((await zoneOf(fad)) === 'me:graveyard', "fading should sacrifice it when it can't remove a fade counter: " + (await zoneOf(fad)));
+    const f2 = await page.evaluate(x => { const c = Arena._state().players.me.zones.battlefield.find(c => c.uid === x); return c ? (c.counters.fade || 0) : -1; }, fad2);
+    assert(f2 === 1, 'fading with two counters should keep it with one: ' + f2);
+    await page.evaluate(([us, back]) => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); back.forEach(c => s.players.me.zones.battlefield.push(c)); s.stack.length = 0; Arena.openTool('dice'); Arena.closeTool(); }, [[big, small, bo, van, fad, fad2], keep]);
+  });
   await r.step(page, "Round 81: Magma Spray exiles the creature it kills; a creature that explores takes a land or gets a counter", async () => {
     await toMain();
     const mk = (seat, name, tl, oracle) => page.evaluate(([st, n, t, o]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r81' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = /Creature/.test(t) ? 2 : null; c.toughness = /Creature/.test(t) ? 2 : null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 2; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil']) delete c[k]; s.players[st].zones.battlefield.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [seat, name, tl, oracle]);

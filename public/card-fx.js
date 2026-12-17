@@ -194,6 +194,7 @@
     [/^ (?:an opponent|your opponents|that player|target opponent|target player|defending player) controls?/, (s) => { s.ctrl = 'opp'; }],
     [/^ you own/, (s) => { s.ctrl = 'you'; }],
     [/^ an opponent owns/, (s) => { s.ctrl = 'opp'; }],
+    [/^ with lesser power/, (s) => { s.powLtSrc = true; }],
     [/^ with power (\d+) or less/, (s, m) => { s.powMax = +m[1]; }],
     [/^ with power (\d+) or greater/, (s, m) => { s.powMin = +m[1]; }],
     [/^ with toughness (\d+) or less/, (s, m) => { s.touMax = +m[1]; }],
@@ -953,6 +954,8 @@
     [/^you gain 1 life for each other spell you've cast this turn$/, () => [{ op: 'gainLife', who: { you: true }, amt: { otherSpellsCast: true } }]],
     [/^you gain (?:1 life for each (?:other )?spells? you've cast (?:before it this turn|this turn before it)|life equal to the number of (?:other )?spells you've cast (?:before it this turn|this turn before it))$/, () => [{ op: 'gainLife', who: { you: true }, amt: { spellsBefore: true } }]],
     [/^each creature deals 1 damage to its controller$/, () => [{ op: 'selfPing', n: 1 }]],
+    // bolster N (CR 701.39): N +1/+1 counters on the creature you control with the least toughness
+    [/^bolster (\w+)$/, (m, ctx) => [{ op: 'bolster', amt: amount(m[1], ctx) }]],
     // explore (CR 701.44): reveal the top card; a land goes to hand, otherwise a +1/+1 counter and the card may go to the graveyard
     [/^(~|it|that creature|@t\d+) explores(?:, then (?:it|~) explores again| twice| again)?$/, (m, ctx) => { const r = m[1] === '~' || (m[1] === 'it' && !ctx.last) ? { self: true } : readRef(m[1], ctx); if (!r) return null; const o = { op: 'explore', to: r }; return /then|twice/.test(m[0]) ? [o, Object.assign({}, o)] : [o]; }],
     // connive (CR 701.50): draw, then discard; a nonland discard puts a +1/+1 counter on it
@@ -1645,6 +1648,7 @@
     [/^you draw a card$/, () => ({ event: ['draw'] })],
     [/^a player draws a card$/, () => ({ event: ['draw', 'oppDraw'] })],
     [/^you attack$/, () => ({ event: ['youAttack'] })],
+    [/^~ attacks with another creature with greater power$/, () => ({ event: ['attack'], filter: { withGreater: true } })],
     // Mangara, the Diplomat: "if two or more of those creatures are attacking you and/or planeswalkers you control"
     [/^an opponent attacks (?:you|with creatures)(?:, if (two|three) or more of those creatures are attacking you(?: and\/or planeswalkers you control)?)?$/, (m) => ({ event: ['youAttack'], filter: { opp: true, atMin: m[1] === 'three' ? 3 : m[1] === 'two' ? 2 : 1 } })],
     [/^(another )?creature you control attacks$/, (m) => ({ event: ['attackOther'], filter: { other: !!m[1] } })],
@@ -2198,6 +2202,12 @@
         if (lm) { classLv = +lm[2]; lines[i] = `${lm[1]}: ~ becomes level ${classLv}. activate only as a sorcery`; }
         classMarks.push({ lv: classLv, up: !!lm, t: out.triggers.length, a: out.activated.length, s: out.statics.length });
       }
+      // support N (CR 701.41), mentor (CR 702.134), training (CR 702.149): the abilities these keywords stand for
+      { const kl = lines[i].replace(/\.$/, ''); let km;
+        if ((km = /^support (one|two|three|four|five|\d)$/.exec(kl))) { const w = { 1: 'one', 2: 'two', 3: 'three', 4: 'four', 5: 'five' }[km[1]] || km[1]; lines[i] = isSpell ? `put a +1/+1 counter on each of up to ${w} target creatures` : `when ~ enters, put a +1/+1 counter on each of up to ${w} other target creatures`; }
+        else if (kl === 'mentor') lines[i] = 'whenever ~ attacks, put a +1/+1 counter on target attacking creature with lesser power';
+        else if (kl === 'training') lines[i] = 'whenever ~ attacks with another creature with greater power, put a +1/+1 counter on ~';
+      }
       const line = lines[i].replace(/\.$/, '');
       // saga chapters (CR 714.2): "i, ii — effect" triggers when the lore counter reaches that number
       const chm = /\bsaga\b/.test(typeLine) && /^((?:i|ii|iii|iv|v|vi|vii)(?:, (?:i|ii|iii|iv|v|vi|vii))*) — (.+)$/.exec(line);
@@ -2316,6 +2326,18 @@
             if (k.name === 'afflict' && /^\d+$/.test(k.param)) { if (kw('afflict ' + k.param, ['blocked'], `defending player loses ${k.param} life`)) k.status = 'auto'; }
           }
           if (k.name === 'evolve') out.triggers.push({ kind: 'trigger', text: 'evolve', event: ['etbOther'], filter: { kind: 'creature', ctrl: 'you', other: true, evolve: true }, effect: { targets: [], ops: [{ op: 'counters', to: { self: true }, kind: '+1/+1', amt: { n: 1 } }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
+          // vanishing N (CR 702.63) and fading N (CR 702.32): it enters with counters that run out at your upkeeps
+          if ((k.name === 'vanishing' || k.name === 'fading') && /^\d+$/.test(k.param || '')) {
+            const kind = k.name === 'vanishing' ? 'time' : 'fade';
+            k.status = 'auto';
+            out.statics.push({ kind: 'static', text: k.name + ' ' + k.param, entersWith: { n: +k.param, kind }, status: 'auto' });
+            out.triggers.push({ kind: 'trigger', text: k.name + ' ' + k.param, cond: 'the beginning of your upkeep', event: ['upkeep'], effect: { targets: [], ops: [{ op: k.name === 'vanishing' ? 'vanish' : 'fade' }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
+          }
+          // renown N (CR 702.112): the first time it deals combat damage to a player, it gets N +1/+1 counters and becomes renowned
+          if (k.name === 'renown' && /^\d+$/.test(k.param || '')) {
+            k.status = 'auto';
+            out.triggers.push({ kind: 'trigger', text: 'renown ' + k.param, cond: '~ deals combat damage to a player', event: ['combatDamagePlayer'], ifCond: { notRenowned: true }, effect: { targets: [], ops: [{ op: 'counters', to: { self: true }, kind: '+1/+1', amt: { n: +k.param } }, { op: 'renowned' }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
+          }
           if (k.name === 'rebound') { k.status = 'auto'; out.rebound = true; }
           if (k.name === 'ascend') { k.status = 'auto'; out.ascend = true; }
           if (k.name === 'hideaway') { const n = /^\d+$/.test(k.param) ? +k.param : 4; k.status = 'auto'; out.triggers.push({ kind: 'trigger', text: 'hideaway ' + n, event: ['etb'], effect: { targets: [], ops: [{ op: 'hideaway', n }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true }); }
@@ -2572,6 +2594,7 @@
     if (spec.ctrl === 'you') words.push('you control');
     if (spec.ctrl === 'opp') words.push('an opponent controls');
     if (spec.zone === 'graveyard') words.push('in a graveyard');
+    if (spec.powLtSrc) words.push('with lesser power');
     if (spec.powMax != null) words.push(`with power ${spec.powMax} or less`);
     if (spec.mvMax != null) words.push(`with mana value ${spec.mvMax} or less`);
     if (spec.withKw) words.push('with ' + spec.withKw);
