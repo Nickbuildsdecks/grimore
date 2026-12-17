@@ -579,7 +579,7 @@
       }
       return { kind: 'static', text: line, status: 'none' };
     }
-    if ((m = /^enchant (.+)$/.exec(line))) return { kind: 'keyword', text: line, status: 'auto' };
+    if ((m = /^enchant (.+)$/.exec(line))) return { kind: 'keyword', text: line, status: 'auto', keyword: { name: 'enchant', param: m[1], status: 'auto' } };
     return null;
   }
 

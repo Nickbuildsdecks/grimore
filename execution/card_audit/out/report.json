@@ -1,0 +1,18 @@
+{
+ "total": 1,
+ "tally": {
+  "full": 1,
+  "partial": 0,
+  "manual": 0
+ },
+ "groups": {
+  "spell: damage": {
+   "cards": 1,
+   "auto": 1,
+   "none": 0,
+   "assist": 0,
+   "manual": 0
+  }
+ },
+ "top": []
+}

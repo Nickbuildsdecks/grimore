@@ -31,7 +31,7 @@ for (const c of real) {
     if (RANK[cov] > RANK[worst]) worst = cov;
     for (const n of a.nodes) {
       let g;
-      if (n.kind === 'keyword') g = 'keyword: ' + n.keyword.name;
+      if (n.kind === 'keyword') g = 'keyword: ' + ((n.keyword && n.keyword.name) || String(n.text).split(' ')[0]);
       else if (n.kind === 'trigger') g = 'trigger: ' + (n.event ? n.event.join('/') : 'other');
       else if (n.kind === 'spell') g = 'spell: ' + ([...new Set((n.effect.ops || []).map(o => o.op))].join('+') || 'other');
       else if (n.kind === 'modal') g = 'modal spell';

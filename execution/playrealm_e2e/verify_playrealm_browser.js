@@ -361,15 +361,19 @@ async function suiteCombat(browser, base, r) {
     assert(after < before || myDead, `no combat outcome (life ${before} -> ${after})`);
   });
   await r.step(page, 'AI takes its turn', async () => {
-    await clickEndTurn(page); await wait(page, 6000);
-    for (let i = 0; i < 10; i++) {
+    await clickEndTurn(page); await wait(page, 4000);
+    // The AI's spells now go on the stack and resolve one at a time, so its turn takes longer.
+    for (let i = 0; i < 40; i++) {
       const block = page.locator('#btn-pass-phase');
       const st = await page.evaluate(() => ({ a: Arena._state().activeSeat, inc: !!Arena._state().incoming }));
       if (st.a === 'me') break;
-      if (st.inc) await block.click();
+      const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary');
+      if (await dlg.count()) await dlg.click();
+      else if (st.inc) await block.click();
       await wait(page, 1000);
     }
-    const st = await page.evaluate(() => ({ a: Arena._state().activeSeat, t: Arena._state().turn }));
+    const st = await page.evaluate(() => { const s = Arena._state(); return { a: s.activeSeat, t: s.turn, phase: s.phase, stack: s.stack.map(x => x.card.name), mode: s.mode2 && s.mode2.kind, busy: !!s.fxBusy, dialog: !!document.querySelector('#dialog-modal.open'), picker: !!document.querySelector('#fx-picker.open'), log: [...document.querySelectorAll('#log-list li, .log-entry')].slice(-6).map(n => n.textContent.slice(0, 80)) }; });
+    if (SHOTS && st.a !== 'me') await page.screenshot({ path: `${OUT}/combat-stuck.png` });
     assert(st.a === 'me' && st.t >= 3, `turn did not come back (${JSON.stringify(st)})`);
   });
   if (SHOTS) await page.screenshot({ path: `${OUT}/combat.png` });
