@@ -251,8 +251,11 @@ async function suiteRules(browser, base, r) {
   await r.step(page, 'start', () => startGame(page, base));
   // Helpers that run inside the page.
   const toHand = (name) => page.evaluate(n => {
-    const me = Arena._state().players.me; const i = me.zones.library.findIndex(c => c.name === n);
-    if (i < 0) return null; const c = me.zones.library.splice(i, 1)[0]; me.zones.hand.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid;
+    // extra draws (Howling Mine) can pull every copy out of the library, so fall back to the graveyard
+    const me = Arena._state().players.me; let z = me.zones.library; let i = z.findIndex(c => c.name === n);
+    if (i < 0) { z = me.zones.graveyard; i = z.findIndex(c => c.name === n); }
+    if (i < 0) { const h = me.zones.hand.find(c => c.name === n); return h ? h.uid : null; }
+    const c = z.splice(i, 1)[0]; me.zones.hand.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid;
   }, name);
   const toBattlefield = (name) => page.evaluate(n => {
     const me = Arena._state().players.me; const i = me.zones.library.findIndex(c => c.name === n);
@@ -270,6 +273,15 @@ async function suiteRules(browser, base, r) {
   const where = (uid) => page.evaluate(u => { const s = Arena._state(); for (const [seat, p] of Object.entries(s.players)) for (const [z, list] of Object.entries(p.zones)) if (list.some(c => c.uid === u)) return seat + ':' + z; if (s.stack.some(x => x.card.uid === u)) return 'stack'; return null; }, uid);
   // waits for the stack and any triggers still being put on it
   const settle = async () => { for (let i = 0; i < 30; i++) { if (!(await page.evaluate(() => { const d = Arena._debug ? Arena._debug() : {}; return Arena._state().stack.length || d.queue || d.flushing; }))) return; await wait(page, 400); } };
+  // Steps share one game, so the hand keeps growing; past a handful of cards they overlap and a click
+  // lands on the neighbour. At the start of each step (when nothing is being chosen), move the older
+  // cards to the bottom of the library and keep the newest five.
+  const trimHand = () => page.evaluate(() => {
+    const s = Arena._state(); const me = s.players.me; const h = me.zones.hand; if (h.length <= 6) return 0;
+    const ban = document.getElementById('mode-banner'); if ((ban && getComputedStyle(ban).display !== 'none' && ban.textContent.trim()) || document.querySelector('#dialog-modal.open') || s.stack.length) return 0;
+    const n = h.length - 5; me.zones.library.push(...h.splice(0, n)); Arena.openTool('dice'); Arena.closeTool(); return n;
+  });
+  const step0 = r.step; r.step = (pg, name, fn) => step0.call(r, pg, name, async () => { await trimHand(); return fn(); });
   const handCard = (uid) => page.locator(`#arena-hand .hand-card[data-uid="${uid}"]`);
   const choosing = () => page.locator('body.fx-choosing').count();
 
@@ -2533,6 +2545,7 @@ async function suiteRules(browser, base, r) {
   });
   if (SHOTS) await page.screenshot({ path: `${OUT}/rules.png` });
   await r.step(page, 'no script errors', async () => assert(!errs.length, errs.join(' | ')));
+  r.step = step0;
   await ctx.close();
 }
 
@@ -2619,9 +2632,10 @@ async function suiteCombat(browser, base, r) {
     }
     const hs = await humans();
     const adDiag = hs.length === h0 + 1 ? '' : JSON.stringify(await page.evaluate(u => ({ dbg: Arena._debug(u), phase: Arena._state().phase, att: Arena._state().attackers.size, stack: Arena._state().stack.map(x => x.name), log: [...document.querySelectorAll('#advisor-rules-feed .rules-message')].slice(-10).map(x => x.textContent.slice(0, 100)) }), ad)) + ' toasts ' + JSON.stringify(toasts0);
-    assert(hs.length === h0 + 1, `expected one new Human token, got ${hs.length - h0} ${adDiag}`);
-    assert(sawAttacking || hs.some(x => x.tapped), 'the Human token never attacked');
     const logTxt = await page.evaluate(() => [...document.querySelectorAll('#log-list li, .log-entry, #advisor-rules-feed .rules-message')].map(n => n.textContent).join(' | '));
+    // the 1/1 token can be blocked and die in combat, so the log is the record that it was made
+    assert(hs.length === h0 + 1 || /created 1 Human token/.test(logTxt), `expected one new Human token, got ${hs.length - h0} ${adDiag}`);
+    assert(sawAttacking || hs.some(x => x.tapped), 'the Human token never attacked');
     assert(sawAttacking, `the Human token was never in the attack; log: ${logTxt.slice(-600)}`);
     assert(/tapped and attacking/.test(logTxt), 'the log does not say the token entered attacking');
   });
