@@ -514,5 +514,69 @@ card('Ophiomancer', 'Creature — Human Shaman', 'At the beginning of each upkee
 card('Drake Haven', 'Enchantment', 'Whenever you cycle or discard a card, you may pay {1}. If you do, create a 2/2 blue Drake creature token with flying.', a => assert.deepEqual(a.triggers[0].event, ['discard']));
 card('Avenger of Zendikar X/X check: Ooze token', 'Sorcery', 'Create an X/X green Ooze creature token.', a => { assert.equal(a.coverage, 'full'); assert.deepEqual(op(a.spell).ptX, { x: true }); });
 
+// round 11
+card('Sanguine Bond', 'Enchantment', 'Whenever you gain life, target opponent loses that much life.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.triggers[0].event, ['lifeGain']); assert.deepEqual(op(a.triggers[0].effect), { op: 'loseLife', who: { t: 0 }, amt: { evAmt: true } });
+});
+card('Exquisite Blood', 'Enchantment', 'Whenever an opponent loses life, you gain that much life.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.triggers[0].event, ['lifeLoss']); assert.ok(a.triggers[0].filter.opp); assert.deepEqual(op(a.triggers[0].effect).amt, { evAmt: true });
+});
+card('"That much" outside a life trigger stays by hand', 'Sorcery', 'Target player loses that much life.', a => assert.notEqual(a.coverage, 'full'));
+card('Mayhem Devil', 'Creature — Devil', 'Whenever a player sacrifices a permanent, Mayhem Devil deals 1 damage to any target.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.triggers[0].event, ['sacrifice']); assert.ok(a.triggers[0].effect.targets[0].any);
+});
+card('Intangible Virtue', 'Enchantment', 'Creature tokens you control get +1/+1 and have vigilance.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.statics[0].buff, { who: 'mine', token: true, p: 1, t: 1, kws: ['vigilance'] });
+});
+card('Laboratory Maniac', 'Creature — Human Wizard', 'If you would draw a card while your library has no cards in it, you win the game instead.', a => { assert.equal(a.coverage, 'full'); assert.ok(a.statics[0].labMan); });
+card('Greater Good', 'Enchantment', "Sacrifice a creature: Draw cards equal to the sacrificed creature's power, then discard three cards.", a => {
+  assert.equal(a.coverage, 'full'); const ops = a.activated[0].effect.ops; assert.deepEqual(ops[0].amt, { sacrificedPower: true }); assert.deepEqual(ops[1].amt, { n: 3 }); assert.equal(ops[1].op, 'discard');
+});
+card('Altar of Dementia', 'Artifact', "Sacrifice a creature: Target player mills cards equal to the sacrificed creature's power.", a => { assert.equal(a.coverage, 'full'); assert.deepEqual(op(a.activated[0].effect), { op: 'mill', who: { t: 0 }, amt: { sacrificedPower: true } }); });
+card('Mental Misstep', 'Instant', '({U/P} can be paid with either {U} or 2 life.)\nCounter target spell with mana value 1.', a => {
+  assert.equal(a.coverage, 'full'); const t = a.spell.targets[0]; assert.equal(t.mvMin, 1); assert.equal(t.mvMax, 1);
+});
+card('Mana value "or less" still wins over the exact form', 'Instant', 'Counter target spell with mana value 2 or less.', a => { const t = a.spell.targets[0]; assert.equal(t.mvMax, 2); assert.equal(t.mvMin, undefined); });
+card('Sram, Senior Edificer', 'Legendary Creature — Dwarf Advisor', 'Whenever you cast an Aura, Equipment, or Vehicle spell, draw a card.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.triggers[0].filter.is, ['aura', 'equipment', 'vehicle']); assert.equal(a.triggers[0].text, 'whenever you cast an aura, equipment, or vehicle spell, draw a card');
+});
+card('Reckless Fireweaver', 'Creature — Human Artificer', 'Whenever an artifact you control enters, Reckless Fireweaver deals 1 damage to each opponent.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.triggers[0].filter, { kind: 'artifact', ctrl: 'you', other: false });
+});
+card('Crucible of Worlds', 'Artifact', 'You may play lands from your graveyard.', a => { assert.equal(a.coverage, 'full'); assert.ok(a.statics[0].playLandsGy); });
+card('Arbor Elf', 'Creature — Elf Druid', '{T}: Untap target Forest.', a => { assert.equal(a.coverage, 'full'); assert.deepEqual(a.activated[0].effect.targets[0].kinds, ['land']); assert.equal(a.activated[0].effect.targets[0].subtype, 'forest'); });
+card('Accursed Marauder', 'Creature — Zombie Warrior', 'When this creature enters, each player sacrifices a nontoken creature of their choice.', a => { assert.equal(a.coverage, 'full'); assert.equal(op(a.triggers[0].effect).kind, 'nontoken creature'); });
+card('Bedevil', 'Instant', 'Destroy target artifact, creature, or planeswalker.', a => { assert.equal(a.coverage, 'full'); assert.deepEqual(a.spell.targets[0].kinds, ['artifact', 'creature', 'planeswalker']); });
+
+// round 11, part 2
+card('Pyroblast', 'Instant', "Choose one —\n• Counter target spell if it's blue.\n• Destroy target permanent if it's blue.", a => {
+  assert.equal(a.coverage, 'full'); const md = a.spell.modal || a.nodes.find(n => n.kind === 'modal'); assert.ok(md);
+});
+card('Overwhelming Stampede', 'Sorcery', 'Until end of turn, creatures you control gain trample and get +X/+X, where X is the greatest power among creatures you control.', a => {
+  assert.equal(a.coverage, 'full'); const o = op(a.spell); assert.equal(o.op, 'pump'); assert.deepEqual(o.kws, ['trample']); assert.ok(o.p.maxPower);
+});
+card('"Gain trample and get +2/+2" keeps the pump', 'Instant', 'Creatures you control gain trample and get +2/+2 until end of turn.', a => { const o = op(a.spell); assert.equal(o.p, 2); assert.equal(o.t, 2); assert.deepEqual(o.kws, ['trample']); });
+card('A keyword list with a non-keyword is not a keyword grant', 'Instant', 'Target creature gains flying and can block an additional creature until end of turn.', a => assert.notEqual(a.coverage, 'full'));
+card('Protection from two colors', 'Creature — Bird', 'Flying, protection from black and from red', a => {
+  assert.equal(a.coverage, 'full'); const k = a.keywords.find(x => x.name === 'protection'); assert.deepEqual(k.prot, ['B', 'R']); assert.equal(k.status, 'auto');
+});
+card('Mother of Runes', 'Creature — Human Cleric', '{T}: Target creature you control gains protection from the color of your choice until end of turn.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(op(a.activated[0].effect).kws, ['protection from the color of your choice']);
+});
+card('Sword of Fire and Ice', 'Artifact — Equipment', 'Equipped creature gets +2/+2 and has protection from red and from blue.\nWhenever equipped creature deals combat damage to a player, Sword of Fire and Ice deals 2 damage to any target and you draw a card.\nEquip {2}', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.statics[0].buff.kws, ['protection from red&from blue']);
+});
+card('Sword of Feast and Famine', 'Artifact — Equipment', 'Equipped creature gets +2/+2 and has protection from black and from green.\nWhenever equipped creature deals combat damage to a player, that player discards a card and you untap all lands you control.\nEquip {2}', a => {
+  assert.equal(a.coverage, 'full'); const ops = a.triggers[0].effect.ops; assert.deepEqual(ops[0].who, { damagedPlayer: true }); assert.equal(ops[1].op, 'untap');
+});
+card('Sword of Light and Shadow: only the return is optional', 'Artifact — Equipment', 'Equipped creature gets +2/+2 and has protection from white and from black.\nWhenever equipped creature deals combat damage to a player, you gain 3 life and you may return up to one target creature card from your graveyard to your hand.\nEquip {2}', a => {
+  assert.equal(a.coverage, 'full'); const ops = a.triggers[0].effect.ops; assert.ok(!ops[0].optional); assert.ok(ops[1].optional);
+});
+card('Sword of Body and Mind: "that player" after a token is the damaged player', 'Artifact — Equipment', 'Equipped creature gets +2/+2 and has protection from green and from blue.\nWhenever equipped creature deals combat damage to a player, you create a 2/2 green Wolf creature token and that player mills ten cards.\nEquip {2}', a => {
+  assert.deepEqual(a.triggers[0].effect.ops[1].who, { damagedPlayer: true });
+});
+card('Sword of War and Peace', 'Artifact — Equipment', 'Equipped creature gets +2/+2 and has protection from red and from white.\nWhenever equipped creature deals combat damage to a player, Sword of War and Peace deals damage to that player equal to the number of cards in their hand and you gain 1 life for each card in your hand.\nEquip {2}', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.triggers[0].effect.ops[0].amt, { handOf: { damagedPlayer: true } });
+});
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);

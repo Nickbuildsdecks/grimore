@@ -730,6 +730,55 @@ async function suiteRules(browser, base, r) {
     assert((await where(took)) === 'me:exile', `the discarded card is in ${await where(took)}`);
     await dropMine('Necropotence');
   });
+  await r.step(page, 'Sanguine Bond: gaining life makes the opponent lose that much', async () => {
+    await toMain();
+    const sb = await myCreature('Sanguine Bond', 'Enchantment', 'Whenever you gain life, target opponent loses that much life.', null, null); await wait(page, 300);
+    const life0 = await page.evaluate(() => Arena._state().players.p2.life);
+    const g = await inject('Test Gain', 'Sorcery', 'You gain 3 life.'); await wait(page, 300);
+    await handCard(g).click(); await wait(page, 500);
+    for (let i = 0; i < 12; i++) {
+      if (await choosing()) { await page.locator('.seat-opp .plate .plate-name').first().click(); await wait(page, 300); }
+      if (!(await page.evaluate(() => Arena._state().stack.length)) && !(await choosing())) break;
+      await wait(page, 400);
+    }
+    await settle(); await wait(page, 400);
+    const life1 = await page.evaluate(() => Arena._state().players.p2.life);
+    assert(life1 === life0 - 3, `the opponent went from ${life0} to ${life1}, wanted ${life0 - 3}`);
+    await dropMine('Sanguine Bond');
+  });
+  const redShock = () => inject('Test Shock', 'Instant', 'Test Shock deals 2 damage to any target.').then(async u => { await page.evaluate(x => { const c = Arena._state().players.me.zones.hand.find(y => y.uid === x); c.colors = 'R'; c.manaCost = '{R}'; c.cmc = 1; }, u); await wait(page, 200); return u; });
+  await r.step(page, "Protection from red: a red spell can't target that creature", async () => {
+    await toMain();
+    const bear = await oppBear(); await wait(page, 200);
+    await page.evaluate(u => { const c = Arena._state().players.p2.zones.battlefield.find(x => x.uid === u); c.name = 'Red Ward Bear'; c.oracle = c.oracleText = c.oracle_text = 'Protection from red'; Arena.openTool('dice'); Arena.closeTool(); }, bear); await wait(page, 300);
+    const pr = await page.evaluate(u => Arena._prot(u), bear);
+    assert(pr.includes('R'), 'the creature does not show protection from red: ' + JSON.stringify(pr));
+    const sh = await redShock();
+    await handCard(sh).click(); await wait(page, 400);
+    assert(await choosing(), 'no target prompt');
+    assert(!(await page.locator(`.seat-opp .card[data-uid="${bear}"].fx-legal`).count()), 'the protected creature is offered as a target');
+    await page.locator('.seat-opp .plate .plate-name').first().click(); await wait(page, 300);
+    await settle(); await wait(page, 400);
+    assert((await where(bear)) === 'p2:battlefield', 'the protected creature left the battlefield');
+  });
+  await r.step(page, 'Mother of Runes gives protection from the color you choose', async () => {
+    await toMain();
+    const mor = await myCreature('Mother of Runes', 'Creature — Human Cleric', '{T}: Target creature you control gains protection from the color of your choice until end of turn.', '1', '1'); await wait(page, 300);
+    await page.locator(`.seat-me .card[data-uid="${mor}"]`).click({ button: 'right' }); await wait(page, 250);
+    const item = page.locator('#card-ctx-menu .ctx-item', { hasText: 'protection' });
+    assert(await item.count(), 'no Mother of Runes ability in the menu');
+    await item.first().click(); await wait(page, 400);
+    assert(await choosing(), 'no target prompt');
+    await page.locator(`.seat-me .card[data-uid="${mor}"]`).click(); await wait(page, 300);
+    for (let i = 0; i < 25 && !(await page.locator('#dialog-modal.open #dialog-body select').count()); i++) await wait(page, 300);
+    assert(await page.locator('#dialog-modal.open #dialog-body select').count(), 'no color choice');
+    await page.locator('#dialog-modal.open #dialog-body select').first().selectOption('red'); await wait(page, 150);
+    await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 400);
+    await settle(); await wait(page, 400);
+    const pr = await page.evaluate(u => Arena._prot(u), mor);
+    assert(pr.includes('R'), 'Mother of Runes did not get protection from red: ' + JSON.stringify(pr));
+    await dropMine('Mother of Runes');
+  });
   await r.step(page, 'Windfall: everyone discards and draws the biggest hand size', async () => {
     const wf = await inject('Windfall', 'Sorcery', 'Each player discards their hand, then draws cards equal to the greatest number of cards a player discarded this way.'); await wait(page, 300);
     const sizes = await page.evaluate(u => { const s = Arena._state(); return { me: s.players.me.zones.hand.filter(c => c.uid !== u).length, p2: s.players.p2.zones.hand.length }; }, wf);
