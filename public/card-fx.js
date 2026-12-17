@@ -800,6 +800,7 @@
     [/^selvala draw$/, () => [{ op: 'selvalaDraw' }]],
     // Silence
     [/^your opponents can't cast spells this turn$/, () => [{ op: 'silence' }]],
+    [/^your opponents can't cast noncreature spells this turn$/, () => [{ op: 'silence', nonCreature: true }]],
     // Forgotten Ancient
     [/^(?:you may )?move any number of \+1\/\+1 counters from ~ onto other creatures$/, () => [{ op: 'spreadCounters', kind: '+1/+1' }]],
     [/^pact pay ((?:\{[^}]+\})+)$/, (m) => [{ op: 'delayed', when: 'yourUpkeep', ops: [{ op: 'payOrLose', mana: m[1].toUpperCase() }] }]],
@@ -847,6 +848,7 @@
     [/^(it|that creature) gets \+(\d+)\/\+(\d+) until end of turn for each other attacking creature that shares a creature type with it$/, (m, ctx) => { const to = readRef(m[1], ctx); if (!to) return null; const cnt = { sharesTypeAttacking: true }; return [{ op: 'pump', to, p: +m[2] ? { mul: +m[2], cnt } : 0, t: +m[3] ? { mul: +m[3], cnt } : 0, kws: [] }]; }],
     // Fury, Fire // Ice: "deals N damage divided as you choose among ..." (the split is announced with the targets, CR 601.2d)
     [/^(~|it|[a-z]+) deals (\d+|x) damage divided as you choose among (@t\d+)$/, (m, ctx) => { const to = readRef(m[3], ctx); return to && to.t != null ? [{ op: 'damage', amt: m[2] === 'x' ? { x: true } : { n: +m[2] }, to, divided: true }] : null; }],
+    [/^an opponent gains control of ~$/, () => [{ op: 'giveControl' }]],
     [/^gain control of all (.+)$/, (m, ctx) => { const r = readRef('all ' + m[1], ctx); return r && r.group ? [{ op: 'control', to: r }] : null; }],
     [/^(?:untap (@t\d+) and )?gain control of (@t\d+|it|that creature)( until end of turn)?$/, (m, ctx) => { const to = readRef(m[2], ctx) || (m[1] && readRef(m[1], ctx)); if (!to) return null; const op = { op: 'control', to, eot: !!m[3] }; if (m[1]) op.untap = true; return [op]; }],
     [/^you become the monarch$/, () => [{ op: 'monarch' }]],
@@ -881,12 +883,12 @@
     // look at / reveal the top N cards ("dig"): later clauses say what to take and where the rest go
     [new RegExp(`^(look at|reveal) the top ${NUM} cards? of your library$`), (m, ctx) => { const o = { op: 'dig', n: amount(m[2], ctx), reveal: m[1] === 'reveal', take: null, rest: null }; ctx.dig = o; return [o]; }],
     [/^(?:then )?put them back in any order$/, (m, ctx) => { if (!ctx.dig) return null; ctx.dig.rest = 'top'; return []; }],
-    [new RegExp(`^(?:you may )?(?:reveal|choose|put|exile) (up to ${NUM}|any number of|${NUM}) (?:(.+?) )?cards? from among (?:them|those cards|the revealed cards|the cards revealed this way)( into your hand| onto the battlefield(?: tapped)?)?$`), (m, ctx) => {
+    [new RegExp(`^(?:you may )?(?:reveal|choose|put|exile) (up to ${NUM}|any number of|${NUM}) (?:(.+?) )?cards?((?: with .+?)?) from among (?:them|those cards|the revealed cards|the cards revealed this way)( into your hand| onto the battlefield(?: tapped)?| and put (?:it|them) (?:into your hand|onto the battlefield(?: tapped)?))?$`), (m, ctx) => {
       if (!ctx.dig) return null;
-      const f = m[4] ? searchFilter(m[4] + ' card') : { filter: 'card' }; if (!f) return null;
+      const f = m[4] ? searchFilter(m[4] + ' card' + m[5]) : m[5] ? searchFilter('card' + m[5]) : { filter: 'card' }; if (!f) return null;
       const n = m[1] === 'any number of' ? 99 : num(m[2] || m[3]);
       if (n === 'X') return null;
-      ctx.dig.take = Object.assign({ n, upTo: !!m[2] || m[1] === 'any number of' || /^you may/.test(m[0]), dest: m[5] ? (/battlefield/.test(m[5]) ? 'battlefield' : 'hand') : 'hand', tapped: /tapped/.test(m[5] || '') }, f);
+      ctx.dig.take = Object.assign({ n, upTo: !!m[2] || m[1] === 'any number of' || /^you may/.test(m[0]) || !!ctx.mayNow, dest: m[6] ? (/battlefield/.test(m[6]) ? 'battlefield' : 'hand') : 'hand', tapped: /tapped/.test(m[6] || '') }, f);
       if (/^exile/.test(m[0])) ctx.dig.take.dest = 'exile';
       return [];
     }],
@@ -898,6 +900,11 @@
     [/^when (?:that creature|it|(@t\d+)) dies this turn, return (?:it|that card) to the battlefield under (your|its owner's) control$/, (m, ctx) => {
       const w = m[1] ? readRef(m[1], ctx) : { t: 0 };
       return w ? [{ op: 'delayed', when: 'dies', watch: w, ops: [{ op: 'reanimate', to: w, fromGrave: true, owner: m[2] !== 'your' }] }] : null;
+    }],
+    // the real Malakir Rebirth: the creature gains a dies trigger until end of turn, which works as a delayed trigger watching it
+    [/^(?:until end of turn, )?(?:that creature|it|(@t\d+)) gains "when (?:~|this creature|it) dies, return it to the battlefield (tapped )?under (your|its owner's) control\.?"(?: until end of turn)?$/, (m, ctx) => {
+      const w = m[1] ? readRef(m[1], ctx) : { t: 0 };
+      return w ? [{ op: 'delayed', when: 'dies', watch: w, ops: [{ op: 'reanimate', to: w, fromGrave: true, owner: m[3] !== 'your', tapped: !!m[2] }] }] : null;
     }],
     // effects that wait for a later moment (CR 603.7)
     [/^(.+?) at the beginning of (the next turn's upkeep|the next end step|your next upkeep|your next end step)$|^at the beginning of (the next turn's upkeep|the next end step|your next upkeep|your next end step), (.+)$/, (m, ctx) => {
@@ -966,7 +973,9 @@
     s = String(s || '').trim();
     const o = {};
     let m;
-    if ((m = / with (?:mana value|converted mana cost) (\d+|x) or (less|greater)$/.exec(s))) { o[m[2] === 'less' ? 'mvMax' : 'mvMin'] = m[1] === 'x' ? 'X' : +m[1]; s = s.slice(0, m.index); }
+    // Loot: "with mana value less than or equal to the number of lands you control"
+    if ((m = / with mana value less than or equal to (the number of .+)$/.exec(s))) { const a = readCount(m[1], { last: null }); if (!a) return null; o.mvMaxAmt = a; s = s.slice(0, m.index); }
+    else if ((m = / with (?:mana value|converted mana cost) (\d+|x) or (less|greater)$/.exec(s))) { o[m[2] === 'less' ? 'mvMax' : 'mvMin'] = m[1] === 'x' ? 'X' : +m[1]; s = s.slice(0, m.index); }
     else if ((m = / with (?:mana value|converted mana cost) (?:equal to )?(\d+|x)$/.exec(s))) { o.mvMin = o.mvMax = m[1] === 'x' ? 'X' : +m[1]; s = s.slice(0, m.index); }
     if (/ with mana cost \{0\} or \{1\}$/.test(s)) { o.mvMax = 1; o.costZeroOne = true; s = s.replace(/ with mana cost \{0\} or \{1\}$/, ''); }
     if ((m = / with power (\d+) or (less|greater)$/.exec(s))) { o[m[2] === 'less' ? 'powMax' : 'powMin'] = +m[1]; s = s.slice(0, m.index); }
@@ -1018,6 +1027,15 @@
     const whole = String(text || '').trim().replace(/\.$/, '');
     // Sevinne's Reclamation: a copy of a mass return resolves first and returns the same cards, so the original finds nothing more (CR 707.10)
     if (/^return all permanent cards with mana value \d+ or less from your graveyard to the battlefield\. if (?:~|this spell) was cast from a graveyard, you may copy (?:~|this spell)(?: and may choose a new target for the copy)?$/.test(whole)) sents.splice(1);
+    // Emry, Lurker of the Loch: "choose target artifact card in your graveyard. you may cast that card this turn" (CR 601.3)
+    {
+      const em = /^choose target (artifact|creature|instant|sorcery|enchantment|permanent|instant or sorcery) card in your graveyard\. you may cast (?:that card|it) this turn$/.exec(whole);
+      if (em) {
+        eff.targets.push({ kinds: ['card'], ctrl: 'you', adj: [], cardTypes: em[1].split(' or '), zone: 'graveyard' });
+        eff.ops.push({ op: 'playTarget', to: { t: 0 }, castOnly: true });
+        eff.status = 'auto'; return eff;
+      }
+    }
     // Cling to Dust: the exiled card's type picks the second half
     {
       const cd = /^target player exiles target card from their graveyard\. if a (creature|land|artifact|instant|sorcery) card was exiled this way, you gain (\d+) life\. otherwise, you draw a card$/.exec(whole);
@@ -1196,6 +1214,7 @@
       s = s.replace(/^(?:(each player|you) )?shuffles? (?:their|your) hand and graveyard into (?:their|your) library, then draws? (seven|six|five|four|three|two|one|\d+) cards?$/, (q, w, n) => `twister ${w === 'each player' ? 'each' : 'you'} ${n}`);
       s = s.replace(/^(each player|each opponent) search(?:es)? their library for (an? .+?), puts? (?:it|that card) onto the battlefield( tapped)?(?:, then shuffles?)?$/, (q, w, f, tp) => `${w} eachsearch ${f}${tp ? ' tapped' : ''}`);
       if (/^you may /.test(s)) { optional = true; s = s.replace(/^you may /, ''); }
+      ctx.mayNow = optional;
       if (/^(if|as long as|unless|for each(?! (?:token|creature token|artifact token) you control, create a token that's a copy)|where|this ability|activate|spend|cast(?! a spell with mana value| (?:that card|those cards|them|it|the exiled cards?)\b)|you can't|it costs|~ costs|this spell costs)\b/.test(s)) { eff.unparsed.push(raw); continue; }
       let t = extractTargets(s, eff.targets);
       t = carrySubject(t);
@@ -1250,7 +1269,7 @@
     // Ichor Wellspring, Mind Stone-likes
     [/^~ enters(?: the battlefield)? or is put into a graveyard from the battlefield$/, () => ({ event: ['etb', 'dies'] })],
     // Eidolon of Blossoms, Hammer of Nazahn, Omnath: "~ or another <type> you control enters/dies"
-    [/^~ or another (nontoken )?([a-z]+) you control (enters|dies)(?: the battlefield)?$/, (m) => m[2] === 'creature' && m[3] === 'dies' ? null : ({ event: m[3] === 'enters' ? ['etb', 'etbOther'] : ['dies', 'diesOther'], filter: { kind: m[2], other: true, nontoken: !!m[1], ctrl: 'you' } })],
+    [/^~ or another (nontoken )?(?:(white|blue|black|red|green) )?([a-z]+) you control (enters|dies)(?: the battlefield)?$/, (m) => m[3] === 'creature' && m[4] === 'dies' && !m[2] ? null : ({ event: m[4] === 'enters' ? ['etb', 'etbOther'] : ['dies', 'diesOther'], filter: Object.assign({ kind: m[3], other: true, nontoken: !!m[1], ctrl: 'you' }, m[2] ? { color: m[2] } : {}) })],
     // Nadier's Nightblade: "a token you control leaves the battlefield"
     [/^a (creature )?token you control leaves the battlefield$|^(another )?(nontoken )?(creature|permanent) you control leaves the battlefield$/, (m) => ({ event: ['ltbOther'], filter: m[1] !== undefined || /^a (creature )?token/.test(m[0]) ? { token: true, kind: m[1] ? 'creature' : null, ctrl: 'you', other: true } : { kind: m[4] === 'creature' ? 'creature' : null, nontoken: !!m[3], ctrl: 'you', other: true } })],
     [/^~ dies$|^~ is put into a graveyard from the battlefield$/, () => ({ event: ['dies'] })],
@@ -1437,7 +1456,7 @@
       else if (/^discard (a|one|two) cards?$/.test(part)) c.discard = num(/discard (\w+)/.exec(part)[1]);
       else if (/^discard ~$/.test(part)) c.discardSelf = true;
       else if (/^pay life equal to the number of colors in your commanders?'? color identity$/.test(part)) c.lifeCmdColors = true;
-      else if (/^sacrifice (a|an|another) ([a-z]+|nonland permanent|nontoken creature)$/.test(part) && !/^sacrifice \w+ (this|that|it)$/.test(part)) { const r = /^sacrifice (\w+) (.+)$/.exec(part); c.sac = { kind: r[2], other: r[1] === 'another' }; }
+      else if (/^sacrifice (a|an|another) ((?:(?:white|blue|black|red|green|nonblack|nonwhite|nonred|nongreen|nonblue) )?[a-z]+|nonland permanent|nontoken creature)$/.test(part) && !/^sacrifice \w+ (this|that|it)$/.test(part)) { const r = /^sacrifice (\w+) (.+)$/.exec(part); c.sac = { kind: r[2], other: r[1] === 'another' }; }
       else if (/^sacrifice (two|three|four|five|six|seven|eight|nine|ten) (other )?(creatures|artifacts|lands|enchantments|permanents|nonland permanents|tokens|nontoken creatures)$/.test(part)) { const r = /^sacrifice (\w+) (other )?(.+)$/.exec(part); c.sac = { kind: r[3].replace(/s$/, ''), other: !!r[2], n: num(r[1]) }; }
       else if (/^sacrifice (an?|another|two|three) (other )?(artifacts?|creatures?|enchantments?|lands?)(?: and\/or | or )(artifacts?|creatures?|enchantments?|lands?)$/.test(part)) { const r = /^sacrifice (\S+) (other )?(\w+?)s?(?: and\/or | or )(\w+?)s?$/.exec(part); c.sac = { kind: r[3] + ' or ' + r[4], other: !!r[2] || r[1] === 'another', n: /^an?$|^another$/.test(r[1]) ? 1 : num(r[1]) }; }
       else if (/^remove (a|one|two|three|x) ([+-]1\/[+-]1|\w+) counters? from ~$/.test(part)) { const r = /^remove (\w+) (\S+)/.exec(part); c.removeCounters = { n: num(r[1]), kind: r[2] }; }

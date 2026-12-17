@@ -67,5 +67,17 @@ console.log('\nTOP NOT-YET-AUTOMATED TEXT SHAPES:');
 [...unparsed.entries()].sort((a, b) => b[1] - a[1]).slice(0, process.argv.includes('--samples') ? 200 : 80).forEach(([k, n]) => console.log(`  ${String(n).padStart(5)}  ${k}`));
 console.log('\nTOP 250 MOST-PLAYED CARDS NOT FULLY AUTOMATED (with the kind of ability that is not):');
 byRank.filter(x => x[1] !== 'full').slice(0, 250).forEach(x => console.log(`  #${x[0]} ${x[2]} (${x[1]}) [${x[3].join('; ')}]`));
+// structure only (no card text): which ops and statuses a few named cards parse to, to find gaps that tests with hand-typed text miss
+const EXPLAIN = (process.env.AUDIT_EXPLAIN || "Dawn's Truce|Etali, Primal Storm|Braids, Arisen Nightmare|Sea Gate Restoration // Sea Gate, Reborn|Malakir Rebirth // Malakir Mire|Sevinne's Reclamation").split('|');
+const opNames = (ops) => (ops || []).map(o => o.op + (o.op === 'if' ? '(' + Object.keys(o.cond || {}).join(',') + ':' + opNames(o.ops) + ')' : '') + (o.optional ? '?' : '')).join(',');
+console.log('\nSTRUCTURE OF SELECTED CARDS (ops and statuses only):');
+for (const c of real.filter(c => EXPLAIN.includes(c.name))) {
+  const faces = c.card_faces && c.layout !== 'flip' ? c.card_faces : [c];
+  for (const f of faces) {
+    const a = CardFx.analyze({ name: f.name || c.name, oracle: f.oracle_text || '', typeLine: f.type_line || c.type_line || '' });
+    console.log(`  ${f.name || c.name}: ${a.coverage}`);
+    for (const n of a.nodes) console.log(`    ${n.kind} ${n.status} ${n.event ? n.event.join('/') : ''} targets=${n.effect && n.effect.targets ? n.effect.targets.length : 0} ops=[${n.effect ? opNames(n.effect.ops) : ''}] unparsed=${n.effect && n.effect.unparsed ? n.effect.unparsed.length : 0}${n.keyword ? ' kw=' + n.keyword.name + ':' + n.keyword.status : ''}`);
+  }
+}
 const out = path.join(__dirname, 'out'); fs.mkdirSync(out, { recursive: true });
 fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify({ total, tally, groups, top: [...unparsed.entries()].sort((a, b) => b[1] - a[1]).slice(0, 400) }, null, 1));

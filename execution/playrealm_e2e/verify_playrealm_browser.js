@@ -1313,6 +1313,77 @@ async function suiteRules(browser, base, r) {
     assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
   });
+  await r.step(page, 'Round 43: Ayara, Ranger-Captain of Eos, Malakir Rebirth, Emry and Wishclaw Talisman', async () => {
+    await toMain();
+    const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const activate = async (uid, text) => {
+      await page.locator(`.seat-me .card[data-uid="${uid}"]`).click({ button: 'right' }); await wait(page, 250);
+      const item = page.locator('#card-ctx-menu .ctx-item', { hasText: text });
+      assert(await item.count(), `no "${text}" ability in the menu`);
+      await item.first().click(); await wait(page, 400);
+    };
+    // Ayara: a black creature entering drains each opponent 1; a green one doesn't
+    await myCreature('Ayara, First of Locthwain', 'Legendary Creature — Elf Noble', 'Whenever Ayara, First of Locthwain or another black creature you control enters, each opponent loses 1 life and you gain 1 life.\n{T}, Sacrifice another black creature: Draw a card.', '2', '3'); await wait(page, 200);
+    await page.evaluate(() => { const p2 = Arena._state().players.p2; p2.life = 30; if (p2.prot) p2.prot = null; Arena._state().players.me.life = 20; });
+    const blk = await inject('Test Black Knight', 'Creature — Human Knight', '');
+    const grn = await inject('Test Green Elf', 'Creature — Elf', '');
+    await page.evaluate(([b, g]) => { const h = Arena._state().players.me.zones.hand; const x = h.find(c => c.uid === b), y = h.find(c => c.uid === g); x.colors = 'B'; x.power = '2'; x.toughness = '2'; y.colors = 'G'; y.power = '1'; y.toughness = '1'; }, [blk, grn]); await wait(page, 300);
+    await handCard(blk).click(); await wait(page, 500); await drain();
+    assert((await life('p2')) === 29 && (await life('me')) === 21, `a black creature entering should drain 1: opponent ${await life('p2')}, you ${await life('me')}`);
+    await handCard(grn).click(); await wait(page, 500); await drain();
+    assert((await life('p2')) === 29, `a green creature entering should not drain: opponent ${await life('p2')}`);
+    // Ranger-Captain of Eos: sacrificing it stops the opponent's noncreature spells this turn, not their creatures
+    const rc = await myCreature('Ranger-Captain of Eos', 'Creature — Human Soldier', "When Ranger-Captain of Eos enters, you may search your library for a creature card with mana value 1 or less, reveal it, put it into your hand, then shuffle.\nSacrifice Ranger-Captain of Eos: Your opponents can't cast noncreature spells this turn.", '3', '3'); await wait(page, 200);
+    const pair = await page.evaluate(() => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const mk = (n, tl) => { const c = JSON.parse(JSON.stringify(src)); c.uid = 'opph' + Math.floor(Math.random() * 1e6); c.name = n; c.typeLine = tl; c.oracle = ''; c.oracleText = ''; c.oracle_text = ''; c.faces = null; c.owner = 'p2'; s.players.p2.zones.hand.push(c); return c.uid; }; return [mk('Test Opp Bolt', 'Instant'), mk('Test Opp Bear', 'Creature — Bear')]; });
+    assert(!(await page.evaluate(u => Arena._fxCastLock('p2', u), pair[0])), 'nothing should stop the opponent casting yet');
+    await activate(rc, 'your opponents'); await drain();
+    assert((await where(rc)) === 'me:graveyard', `Ranger-Captain should be sacrificed, it is in ${await where(rc)}`);
+    assert(await page.evaluate(u => Arena._fxCastLock('p2', u), pair[0]), 'the opponent should not be able to cast an instant this turn');
+    assert(!(await page.evaluate(u => Arena._fxCastLock('p2', u), pair[1])), 'the opponent should still be able to cast a creature');
+    await page.evaluate((u) => { const s = Arena._state(); s.fxSilence = null; const h = s.players.p2.zones.hand; for (let i = h.length - 1; i >= 0; i--) if (u.includes(h[i].uid)) h.splice(i, 1); }, pair);
+    // Malakir Rebirth: the chosen creature comes back tapped when it dies this turn
+    const bear = await myCreature('Grizzly Bears', 'Creature — Bear', '', '2', '2'); await wait(page, 200);
+    const mr = await inject('Malakir Rebirth', 'Instant', 'Choose target creature. You lose 2 life. Until end of turn, that creature gains "When this creature dies, return it to the battlefield tapped under its owner\'s control."'); await wait(page, 300);
+    const l0 = await life('me');
+    await handCard(mr).click(); await wait(page, 400);
+    assert(await choosing(), 'no target prompt for Malakir Rebirth');
+    await page.locator(`.seat-me .card[data-uid="${bear}"]`).click(); await wait(page, 300);
+    await drain();
+    assert((await life('me')) === l0 - 2, `Malakir Rebirth should cost 2 life: ${l0} -> ${await life('me')}`);
+    const sh = await inject('Test Shock', 'Instant', 'Test Shock deals 2 damage to any target.'); await wait(page, 300);
+    await handCard(sh).click(); await wait(page, 400);
+    assert(await choosing(), 'no target prompt for the damage spell');
+    await page.locator(`.seat-me .card[data-uid="${bear}"]`).click(); await wait(page, 300);
+    await drain(); await drain();
+    const back = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); return c ? { tapped: !!c.tapped } : null; }, bear);
+    assert(back && back.tapped, `the bear should be back on the battlefield tapped: ${JSON.stringify(back)} (in ${await where(bear)})`);
+    // Emry: choose an artifact card in your graveyard and cast it this turn
+    const em = await myCreature('Emry, Lurker of the Loch', 'Legendary Creature — Merfolk Wizard', 'This spell costs {1} less to cast for each artifact you control.\nWhen Emry enters, mill four cards.\n{T}: Choose target artifact card in your graveyard. You may cast that card this turn.', '1', '2'); await wait(page, 200);
+    const trinket = await page.evaluate(() => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'gyart' + Math.floor(Math.random() * 1e6); c.name = 'Test Trinket'; c.typeLine = 'Artifact'; c.oracle = ''; c.oracleText = ''; c.oracle_text = ''; c.power = null; c.toughness = null; c.faces = null; c.owner = 'me'; c.counters = {}; s.players.me.zones.graveyard.push(c); return c.uid; });
+    await activate(em, 'artifact card');
+    for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200);
+    assert(await page.locator('#fx-picker.open').count(), 'Emry should ask which artifact card in your graveyard');
+    await page.locator(`#fx-picker.open .fx-pick[data-uid="${trinket}"]`).click(); await wait(page, 150);
+    await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400);
+    await drain();
+    const pu = await page.evaluate(u => { const c = Arena._state().players.me.zones.graveyard.find(x => x.uid === u); return c && c.playUntil ? c.playUntil.zone : null; }, trinket);
+    assert(pu === 'graveyard', `the artifact card should be castable from the graveyard this turn: ${pu}`);
+    // the graveyard pile shows its top card, the artifact card, and right-clicking it offers that card's actions
+    await page.locator('.seat-me .pile-graveyard').click({ button: 'right' }); await wait(page, 300);
+    const castIt = page.locator('#card-ctx-menu .ctx-item', { hasText: 'Cast it' });
+    assert(await castIt.count(), 'the graveyard card should offer Cast it');
+    await castIt.first().click(); await wait(page, 500); await drain();
+    assert((await where(trinket)) === 'me:battlefield', `the cast artifact should be on the battlefield, it is in ${await where(trinket)}`);
+    // Wishclaw Talisman: after it finds a card, the opponent gains control of it
+    const wc = await myCreature('Wishclaw Talisman', 'Artifact', 'Wishclaw Talisman enters with three wish counters on it.\n{1}, {T}, Remove a wish counter from Wishclaw Talisman: Search your library for a card, put it into your hand, then shuffle. An opponent gains control of Wishclaw Talisman. Activate only during your turn.', null, null); await wait(page, 200);
+    await page.evaluate(u => { Arena._state().players.me.zones.battlefield.find(x => x.uid === u).counters = { wish: 3 }; }, wc);
+    await activate(wc, 'wish counter');
+    for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) { await settle(); await wait(page, 200); }
+    if (await page.locator('#fx-picker.open').count()) { await page.locator('#fx-picker.open .fx-pick').first().click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); }
+    await drain();
+    assert((await where(wc)) === 'p2:battlefield', `the opponent should control Wishclaw Talisman, it is in ${await where(wc)}`);
+    await page.evaluate(() => { const s = Arena._state(); for (const seat of ['me', 'p2']) { const bf = s.players[seat].zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (/Ayara|Test Black Knight|Test Green Elf|Grizzly|Emry|Test Trinket|Wishclaw/.test(bf[i].name)) bf.splice(i, 1); } });
+  });
   await r.step(page, 'Round 42: Sea Gate Restoration, Monument to Endurance and Cankerbloom', async () => {
     await toMain();
     const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
