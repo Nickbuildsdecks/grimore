@@ -1598,7 +1598,7 @@ const Arena = (() => {
     if (state.mode2) stat = modeHint();
     if (label) label.textContent = lbl;
     if (next) { next.disabled = disabled; next.classList.toggle('attack', isMyTurn() && state.phase === 'declareAttackers' && state.attackers.size > 0); next.classList.toggle('block', !!state.incoming); }
-    if (end) end.style.display = state.started && isMyTurn() && !state.incoming ? '' : 'none';
+    if (end) end.style.display = state.started && isMyTurn() && !state.incoming && lbl !== 'End turn' && lbl !== 'Pass turn' ? '' : 'none';
     if (hint) hint.innerHTML = h;
     if (status) status.textContent = stat;
   }
@@ -2034,12 +2034,21 @@ const Arena = (() => {
 
   // ── Hover preview ─────────────────────────────────────────
   let previewTimer = null;
+  let previewQuietUid = null;
+  function quietPreview(e) {
+    const node = e.target && e.target.closest && e.target.closest('.card');
+    if (!node || !node.dataset.uid || node.classList.contains('hand-card')) return;
+    previewQuietUid = node.dataset.uid; hidePreview();
+  }
   function onMouseOver(e) {
     if (dragState && dragState.started) return;
     const node = e.target.closest('.card');
     if (!node || !node.dataset.uid) return;
     state.hoverUid = node.dataset.uid;
     if (!settings.hoverPreview) return;
+    // A card that was just clicked (to attack, block, tap or target) shows no preview until the
+    // pointer leaves it, so the big picture never covers the creatures the player is choosing.
+    if (previewQuietUid === node.dataset.uid) return;
     // hand cards enlarge in place (Arena-style); only double-faced cards also get the side preview
     if (node.classList.contains('hand-card') && !node.classList.contains('dfc')) { clearTimeout(previewTimer); hidePreview(); return; }
     clearTimeout(previewTimer);
@@ -2051,6 +2060,7 @@ const Arena = (() => {
     if (!node) return;
     if (e.relatedTarget && node.contains(e.relatedTarget)) return;
     if (state.hoverUid === node.dataset.uid) state.hoverUid = null;
+    if (previewQuietUid === node.dataset.uid) previewQuietUid = null;
     clearTimeout(previewTimer);
     previewTimer = setTimeout(hidePreview, 60);
   }
@@ -2093,14 +2103,21 @@ const Arena = (() => {
     meta.style.display = lines.length ? '' : 'none';
     pv.classList.toggle('two', hasBackFace(c));
     pv.classList.add('visible');
-    // position beside the hovered card, never over it
     const r = node.getBoundingClientRect();
     const pw = pv.offsetWidth, ph = pv.offsetHeight;
-    let x = r.right + 14;
-    if (x + pw > window.innerWidth - 8) x = r.left - pw - 14;
-    if (x < 8) x = clamp(r.left + r.width / 2 - pw / 2, 8, window.innerWidth - pw - 8);
-    let y = clamp(r.top + r.height / 2 - ph / 2, 52, window.innerHeight - ph - 8);
-    if (node.dataset.zone === 'hand') y = clamp(r.top - ph - 12, 52, window.innerHeight - ph - 8);
+    let x, y = clamp(r.top + r.height / 2 - ph / 2, 52, window.innerHeight - ph - 8);
+    if (node.dataset.zone === 'hand') {
+      // beside the hovered card, never over it
+      x = r.right + 14;
+      if (x + pw > window.innerWidth - 8) x = r.left - pw - 14;
+      if (x < 8) x = clamp(r.left + r.width / 2 - pw / 2, 8, window.innerWidth - pw - 8);
+      y = clamp(r.top - ph - 12, 52, window.innerHeight - ph - 8);
+    } else {
+      // Docked at the edge of the table on the far side from the card, the way Arena shows a
+      // close-up: over the life plates or the piles, never over the creatures in play.
+      const rail = $('#tool-rail') ? $('#tool-rail').getBoundingClientRect().right : 0;
+      x = (r.left + r.width / 2) > window.innerWidth / 2 ? rail + 10 : window.innerWidth - pw - 10;
+    }
     pv.style.left = x + 'px'; pv.style.top = y + 'px';
   }
 
@@ -4339,6 +4356,7 @@ const Arena = (() => {
     document.addEventListener('dblclick', onDblClick);
     document.addEventListener('contextmenu', onContextMenu);
     document.addEventListener('mouseover', onMouseOver);
+    document.addEventListener('pointerdown', quietPreview, true);
     document.addEventListener('mouseout', onMouseOut);
     document.addEventListener('wheel', (e) => {
       const life = e.target.closest('.plate-life');

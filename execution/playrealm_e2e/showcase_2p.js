@@ -145,6 +145,21 @@ async function run(base) {
     } else note('defender was not asked to block');
     await shot(atk, 'after-combat'); await shot(def, 'after-combat');
 
+    // Back on the attacker's turn: cast an instant from the hand and show the stack.
+    {
+      const d = deckOf(atk);
+      await rig(atk, [d.spell.source]); await wait(atk.page, 300);
+      const uid = await atk.page.evaluate(src => { const re = new RegExp(src); const c = Arena._state().players.me.zones.hand.find(c => re.test(c.name)); return c && c.uid; }, d.spell.source);
+      if (uid) {
+        await atk.page.locator(`#arena-hand .hand-card[data-uid="${uid}"]`).click(); await wait(atk.page, 900);
+        await shot(atk, 'spell-cast'); await shot(def, 'sees-spell');
+        const dlg = atk.page.locator('#dialog-modal.open');
+        if (await dlg.count()) { note('casting opened a dialog'); await shot(atk, 'spell-dialog'); }
+        const res = atk.page.locator('#btn-pass-phase'); await res.click(); await wait(atk.page, 1200);
+        await shot(atk, 'spell-resolved');
+      }
+    }
+
     // A burn spell to the face and a removal spell, so the graveyard and exile fill up.
     await atk.page.evaluate(() => { const s = Arena._state(); const me = s.players.me;
       const mv = (from, to, n) => { for (let i = 0; i < n && me.zones[from].length; i++) me.zones[to].push(me.zones[from].shift()); };
@@ -162,8 +177,10 @@ async function run(base) {
     // Same table on a common laptop screen.
     await A.page.setViewportSize({ width: 1366, height: 768 }); await wait(A.page, 1200);
     await shot(A, 'laptop-1366');
-    await B.page.setViewportSize({ width: 1536, height: 864 }); await wait(B.page, 1200);
-    await shot(B, 'laptop-1536');
+    await B.page.setViewportSize({ width: 1536, height: 730 }); await wait(B.page, 1200);
+    await shot(B, 'windows-laptop-1536x730');
+    await B.page.setViewportSize({ width: 1280, height: 640 }); await wait(B.page, 1200);
+    await shot(B, 'small-1280x640');
 
     for (const x of [A, B]) if (x.errs.length) note(`${x.name} script errors: ${x.errs.join(' | ').slice(0, 400)}`);
   } catch (e) {
