@@ -5632,6 +5632,13 @@ const Arena = (() => {
         }
         return;
       }
+      case 'keepEachType': {
+        for (const pl of fxPlayersOf(fxRef(op.who, ctx))) {
+          if (!isLocalSeat(pl.seat)) { fxRemote(pl, 'keepEachType', { by: ctx.srcName || '' }); continue; }
+          await fxKeepEachTypeLocal(pl.seat, FX_PERM_TYPES, ctx.srcName || 'It');
+        }
+        return;
+      }
       case 'twister': {
         // Timetwister, Midnight Clock: hand and graveyard shuffled into the library, then draw
         for (const pl of fxPlayersOf(fxRef(op.who, ctx))) {
@@ -7125,6 +7132,25 @@ const Arena = (() => {
     const c = cardByUid(uid);
     moveCard(uid, (c && c.owner) || seat, 'graveyard', { silent: true }); if (c) { fxSacrificed(seat, c); log(`${pname(seat)} sacrificed ${nm(c)} (${escapeHtml(by)}).`); }
     return true;
+  }
+  // Liliana, Dreadhorde General -9: the player chooses a permanent they control of each permanent type and sacrifices the rest (CR 701.21)
+  async function fxKeepEachTypeLocal(seat, types, by) {
+    const p = P(seat); if (!p) return 0;
+    const keep = new Set();
+    for (const k of types) {
+      const key = 'is' + k[0].toUpperCase() + k.slice(1);
+      const pool = p.zones.battlefield.filter(c => typesOf(c)[key]);
+      if (!pool.length) continue;
+      let uid = null;
+      if (pool.length === 1) uid = pool[0].uid;
+      else if (fxHuman(seat)) { const got = await fxPick({ title: `${by}: choose ${/^[aeiou]/.test(k) ? 'an' : 'a'} ${k} to keep`, sub: 'Every permanent you don\'t choose for some type is sacrificed.', cards: pool.map(card => ({ card })), min: 1, max: 1, ok: 'Keep', allowCancel: false }); uid = got && got[0] || pool[0].uid; }
+      else { const fresh = pool.filter(c => !keep.has(c.uid)); uid = (fresh.length ? fresh : pool).slice().sort((a, b) => fxWorst(b, a))[0].uid; }
+      keep.add(uid);
+    }
+    const gone = p.zones.battlefield.filter(c => !keep.has(c.uid));
+    gone.forEach(c => { moveCard(c.uid, c.owner || seat, 'graveyard', { silent: true }); fxSacrificed(seat, c); });
+    log(`${pname(seat)} kept ${keep.size} permanent${keep.size === 1 ? '' : 's'} and sacrificed ${gone.length} (${escapeHtml(by)}).`);
+    return gone.length;
   }
   // Torment of Hailfire: lose the life unless they sacrifice a nonland permanent or discard a card (the player chooses)
   async function fxPunishLocal(seat, life, by) {
@@ -9071,6 +9097,7 @@ const Arena = (() => {
       case 'mill': fxMillLocal('me', int(d.n, 0, 60)); done(`you milled ${int(d.n, 0, 60)}.`); return;
       case 'gyToBottom': fxGyToBottomLocal('me'); done('your graveyard went to the bottom of your library.'); return;
       case 'sacAll': { const n = fxSacAllLocal('me', str(d.kind, 40) || 'permanent', !!d.colored); done(`you sacrificed ${n} permanent${n === 1 ? '' : 's'}.`); return; }
+      case 'keepEachType': { fxKeepEachTypeLocal('me', FX_PERM_TYPES, str(d.by, 80) || 'their card').then(n => done(`made you keep one permanent of each type and sacrifice the rest (${n}).`)); return; }
       case 'shuffleGraveIn': fxShuffleGraveLocal('me'); done('you shuffled your graveyard into your library.'); return;
       case 'twister': { const n = int(d.n, 0, 20); fxTwisterLocal('me', n); done(`made you shuffle your hand and graveyard into your library and draw ${n}.`); return; }
       case 'sacrifice': fxSacrificeLocal('me', int(d.n, 0, 20), str(d.kind, 40) || 'permanent', !!d.orDiscard).then(() => done(`you sacrificed.`)); return;

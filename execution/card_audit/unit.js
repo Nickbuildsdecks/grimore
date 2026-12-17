@@ -1040,5 +1040,7 @@ card('Wayward Swordtooth', 'Creature — Dinosaur', "Ascend (If you control ten 
 card('Strionic Resonator', 'Artifact', "{2}, {T}: Copy target triggered ability you control. You may choose new targets for the copy.", a => { assert.equal(a.coverage, 'full'); const t = a.activated[0].effect.targets[0]; assert.deepEqual(t.kinds, ['ability']); assert.equal(t.abilityKind, 'trigger'); assert.equal(t.ctrl, 'you'); });
 card('Stifle', 'Instant', "Counter target activated or triggered ability. (Mana abilities can't be targeted.)", a => { assert.equal(a.coverage, 'full'); assert.equal(op(a.spell).op, 'counter'); assert.deepEqual(a.spell.targets[0].kinds, ['ability']); });
 card('Disallow', 'Instant', "Counter target spell, activated ability, or triggered ability. (Mana abilities can't be targeted.)", a => { assert.equal(a.coverage, 'full'); assert.deepEqual(a.spell.targets[0].kinds, ['spell', 'ability']); });
+// round 73: one permanent of each type stays
+card('Liliana, Dreadhorde General', 'Legendary Planeswalker — Liliana', "Whenever a creature you control dies, draw a card.\n+1: Create a 2/2 black Zombie creature token.\n\u22124: Each player sacrifices two creatures.\n\u22129: Each opponent chooses a permanent they control of each permanent type and sacrifices the rest.", a => { assert.equal(a.coverage, 'full'); assert.deepEqual(a.nodes[3].effect.ops, [{ op: 'keepEachType', who: { group: { each: 'opponent' } } }]); });
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);

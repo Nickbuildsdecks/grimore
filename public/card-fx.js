@@ -1254,6 +1254,7 @@
         let tcm2;
         if ((tcm2 = /^(?:you )?(look at|reveal) the top card of your library and put (?:that card|it) into your hand$/.exec(s))) { const op = { op: 'topCard', who: { you: true }, look: tcm2[1] === 'look at', steps: [{ dest: 'hand' }] }; ctx._tc = op; ctx._top = null; ctx.last = 'topCard'; eff.ops.push(op); continue; }
         // "you lose life equal to its mana value", "each opponent loses X life and you gain X life, where X is that card's mana value"
+        { const ket = /^(each player|each opponent) chooses a permanent they control of each permanent type and sacrifices the rest$/.exec(s); if (ket) { eff.ops.push({ op: 'keepEachType', who: { group: { each: ket[1] === 'each player' ? 'player' : 'opponent' } } }); continue; } }
         if (ctx._tc && (tcm2 = /^you lose life equal to (?:its|that card's) mana value$/.exec(s))) { eff.ops.push({ op: 'loseLife', who: { you: true }, amt: { topMv: true } }); continue; }
         if (ctx._tc && /^each opponent loses x life and you gain x life, where x is (?:its|that card's) mana value$/.test(s)) { eff.ops.push({ op: 'loseLife', who: { group: { each: 'opponent' } }, amt: { topMv: true } }, { op: 'gainLife', who: { you: true }, amt: { topMv: true } }); continue; }
         const tcs = /^(?:you )?(?:look at|reveal) the top card of target (?:player|opponent)'s library$/.test(s) ? extractTargets(s, eff.targets) : s;
