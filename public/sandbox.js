@@ -804,7 +804,9 @@ const Arena = (() => {
     // Whip of Erebos, unearth: "if it would leave the battlefield, exile it instead" (CR 614.1a)
     if (fromZone === 'battlefield' && toZone !== 'battlefield' && toZone !== 'exile' && toZone !== 'stack' && c.exileOnLeave) { toZone = 'exile'; log(`${nm(c)} was exiled instead of leaving the battlefield another way.`); }
     // Rest in Peace, Leyline of the Void: the card is exiled instead (CR 614.1a), so it never "dies"
-    let voidCounter = false;
+    let voidCounter = false, selfShuffle = false;
+    // Blightsteel Colossus: "shuffle it into its owner's library instead" (CR 614.1a)
+    if (toZone === 'graveyard' && !c.isToken && FX && fxOn() && !c.faceDown) { const fo = fxOf(c); if (fo && fo.statics.some(st => st.selfShuffle && st.status === 'auto')) { toZone = 'library'; selfShuffle = true; log(`${nm(c)} was revealed and shuffled into its owner's library instead of going to the graveyard.`); } }
     if (toZone === 'graveyard') {
       const red = fxGraveRedirect(c.owner || toSeat);
       if (red) { toZone = 'exile'; voidCounter = red.counter === 'void'; log(`${escapeHtml(red.name)}: ${nm(c)} was exiled instead of going to the graveyard.`); }
@@ -877,6 +879,7 @@ const Arena = (() => {
     }
     if (toZone === 'hand' || toZone === 'graveyard' || toZone === 'library') c.faceDown = false;
     if (voidCounter) c.counters.void = (c.counters.void || 0) + 1;
+    if (selfShuffle) shuffleLibrary(toSeat, true);
 
     // "when ~ is put into a graveyard from anywhere" (Eldrazi titans): only its owner's table runs it
     if (toZone === 'graveyard' && fxOn() && isLocalSeat(toSeat) && !c.isToken) { const gfx = fxOf(c); const gt = gfx && (gfx.triggers || []).find(t => (t.event || []).includes('toGraveSelf')); if (gt) queueMicrotask(() => fxPutTrigger(c, toSeat, gt, { name: 'toGraveSelf', seat: toSeat, uid: c.uid }).then(() => { if (state.stack.length) fxAfterStackChange(); }).catch(e => console.warn(e))); }
@@ -929,6 +932,9 @@ const Arena = (() => {
     // Teferi's Ageless Insight: each draw except your first in your draw step is replaced by two (CR 614.11)
     const insight = !opts.noReplace && typeof fxStaticsWhere === 'function' && state.mode !== 'replay' ? fxStaticsWhere(st => !!st.drawTwoNotFirst).filter(x => x.seat === seat).length : 0;
     if (insight && n > 0) { const dsFirst = state.phase === 'draw' && state.activeSeat === seat && p._dsT !== state.turn ? 1 : 0; n += (n - dsFirst) * (Math.pow(2, insight) - 1); }
+    // Narset, Parter of Veils: an opponent's static caps this player at one draw a turn (CR 101.2)
+    const capBy = !opts.noReplace && typeof fxStaticsWhere === 'function' && state.mode !== 'replay' ? fxStaticsWhere(st => !!st.drawCapOpp).find(x => x.seat !== seat) : null;
+    if (capBy) { const sofar = p._drawT === state.turn ? (p._drawN || 0) : 0; const room = Math.max(0, capBy.st.drawCapOpp - sofar); if (n > room) { log(`${nm(capBy.card)}: ${pname(seat)} can't draw more than one card each turn.`); n = room; } }
     for (let i = 0; i < n; i++) {
       if (p.zones.library.length === 0) {
         // Laboratory Maniac: the draw is replaced by a win (CR 614.1a, 104.2b)
@@ -4471,11 +4477,11 @@ const Arena = (() => {
     fxGrantCache = map;                       // set first: typesOf() below must not recurse
     queueMicrotask(fxDirty);
     if (!FX) return map;
-    const get = (uid) => { let g = map.get(uid); if (!g) { g = { p: 0, t: 0, kws: new Set(), cantAttack: false, cantBlock: false, noUntap: false, unblockable: false }; map.set(uid, g); } return g; };
+    const get = (uid) => { let g = map.get(uid); if (!g) { g = { p: 0, t: 0, kws: new Set(), lose: new Set(), cantAttack: false, cantBlock: false, noUntap: false, unblockable: false }; map.set(uid, g); } return g; };
     const all = [];
     Object.entries(state.players).forEach(([seat, p]) => p.zones.battlefield.forEach(c => all.push({ c, seat })));
     const isCreature = (c) => /creature/i.test(faceOf(c).typeLine || c.typeLine || '') && !c.faceDown;
-    const addBuff = (g, b) => { g.p += b.p || 0; g.t += b.t || 0; (b.kws || b.k || []).forEach(k => g.kws.add(k)); };
+    const addBuff = (g, b) => { g.p += b.p || 0; g.t += b.t || 0; (b.kws || b.k || []).forEach(k => g.kws.add(k)); (b.lose || []).forEach(k => g.lose.add(k)); };
     // emblems are static sources in the command zone (CR 114.4)
     const emb = [];
     Object.entries(state.players).forEach(([seat, p]) => (p.emblems || []).forEach(e => { if (isLocalSeat(seat)) emb.push({ c: e, seat }); }));
@@ -5351,6 +5357,12 @@ const Arena = (() => {
           fxGyToBottomLocal(o.seat);
         }
         return;
+      case 'basePTAll': {   // Mirror Entity (CR 613.4b): a base P/T set until end of turn, under counters and pumps
+        const n = fxAmount(op.amt, ctx);
+        P(ctx.controller).zones.battlefield.forEach(c => { if (typesOf(c).isCreature) c.eotFlags = Object.assign({}, c.eotFlags, { pt: [n, n] }); });
+        log(`Creatures ${ctx.controller === 'me' ? 'you control' : pname(ctx.controller) + ' controls'} have base power and toughness ${n}/${n} until end of turn.`);
+        fxDirty(); requestRender(); return;
+      }
       case 'mill':
         for (const o of fxPlayersOf(fxRef(op.who, ctx))) {
           const n = fxAmount(op.amt, ctx);
@@ -6476,14 +6488,16 @@ const Arena = (() => {
       ['Clue', 'Food', 'Treasure'].forEach(k => { const got = createToken(FX_NAMED_TOKEN(k), n * fxTokenMult(seat), Object.assign({ seat }, opts)); (Array.isArray(got) ? got : []).forEach(x => out.push(x)); });
       return out;
     }
-    return createToken(def, n * fxTokenMult(seat), Object.assign({ seat }, opts));
+    // Xorn: one more Treasure each time you would create one or more (CR 614.1a)
+    const plus = w === 'treasure' && n > 0 ? fxReplStatics(seat).reduce((a, r) => a + (r.treasurePlus || 0), 0) : 0;
+    return createToken(def, n * fxTokenMult(seat) + plus, Object.assign({ seat }, opts));
   }
   function fxTokenMult(seat) { return fxReplStatics(seat).reduce((m, r) => m * (r.tokenMult || 1), 1); }
   function fxCounterAmount(c, kind, n) {
     const f = findCard(c.uid); if (!f || f.zone !== 'battlefield' || n <= 0) return n;
     const reps = fxReplStatics(f.seat);
     const isCr = /creature/i.test(faceOf(c).typeLine || c.typeLine || '');
-    if (kind === '+1/+1' && isCr) reps.forEach(r => { if (r.plusOneAdd) n += r.plusOneAdd; });
+    if (kind === '+1/+1') reps.forEach(r => { if (r.plusOneAdd && (isCr || r.perm)) n += r.plusOneAdd; });   // Kami of Whispered Hopes: any permanent
     if (kind === '+1/+1' && isCr) reps.forEach(r => { if (r.plusOneMult) n *= r.plusOneMult; });
     reps.forEach(r => { if (r.counterMult) n *= r.counterMult; });
     return n;
@@ -7478,6 +7492,7 @@ const Arena = (() => {
         if (f.token && !ev.isToken) return false;
         const tl = String(ev.typeLine || '').toLowerCase();
         if (f.kind && !new RegExp(`\\b${f.kind}\\b`).test(tl)) return false;
+        if (ev.name === 'diesOther' && !f.kind && !/\bcreature\b/.test(tl)) return false;   // a planeswalker dying is "diesOther" only for triggers that name planeswalkers
         if (f.color) { const c = cardByUid(ev.uid); if (!c || !fxHasColor(c, FX_COLOR_WORDS[f.color])) return false; }
         if (f.kw) { const c = cardByUid(ev.uid); if (!c || !typesOf(c)['has' + f.kw[0].toUpperCase() + f.kw.slice(1)]) return false; }
         if (f.powMin != null) { const c = cardByUid(ev.uid); const pt = c ? effectivePT(c) : null; if (!pt || pt.power < f.powMin) return false; }
@@ -7785,6 +7800,7 @@ const Arena = (() => {
     if (cost.loyalty === 'X') c.counters.loyalty = (c.counters.loyalty || 0) - x;
     if (ab.kind === 'loyalty') c._loyaltyTurn = state.turn;
     if (ab.limitOnce) c._abUsed = Object.assign({}, c._abUsed, { [idx]: state.turn });
+    if (cost.putCounters) fxCountersLocal(c, cost.putCounters.kind, cost.putCounters.n);   // Devoted Druid: "put a -1/-1 counter on ~" is part of the cost (CR 118.3)
     if (cost.removeCounters) { c.counters[cost.removeCounters.kind] -= cost.removeCounters.n; if (c.counters[cost.removeCounters.kind] <= 0) delete c.counters[cost.removeCounters.kind]; }
     if (cost.life) changeLife(seat, -cost.life, { noCheckpoint: true });
     if (cost.lifeCmdColors) { const n = fxCmdColors(seat); if (n) changeLife(seat, -n, { noCheckpoint: true }); }
@@ -8485,7 +8501,7 @@ const Arena = (() => {
     if (dies && !c.isToken) fxEvent('cardToGy', { uid: c.uid, seat: c.owner || seat, typeLine: ev.typeLine });
     if (dies) fxEvent('permToGy', ev);
     if (dies && typesOf(c).isCreature) { fxNoteDeath(); fxEvent('dies', ev); fxEvent('diesOther', ev); (c._hadAttached || []).forEach(a => { const af = findCard(a); fxEvent('attachedDies', { uid: a, seat: af ? af.seat : seat, dead: c.uid, card: af ? af.card : null }); }); }
-    else if (dies) { fxEvent('dies', ev); (c._hadAttached || []).forEach(a => { const af = findCard(a); fxEvent('attachedDies', { uid: a, seat: af ? af.seat : seat, dead: c.uid, card: af ? af.card : null }); }); }
+    else if (dies) { fxEvent('dies', ev); if (/planeswalker/i.test(String(ev.typeLine || ''))) fxEvent('diesOther', ev); (c._hadAttached || []).forEach(a => { const af = findCard(a); fxEvent('attachedDies', { uid: a, seat: af ? af.seat : seat, dead: c.uid, card: af ? af.card : null }); }); }
     if (toZone === 'exile' && typesOf(c).isCreature) (c._hadAttached || []).forEach(a => { const af = findCard(a); fxEvent('attachedExiled', { uid: a, seat: af ? af.seat : seat, dead: c.uid, card: af ? af.card : null }); });
     delete c._hadAttached;
     fxEvent('ltb', ev); fxEvent('ltbOther', ev);
@@ -8718,6 +8734,7 @@ const Arena = (() => {
         if (g.noUntap) t.noUntap = true;
         if (g.unblockable) t.isUnblockable = true;
         if (g.mustAttack) t.mustAttack = true;
+        if (g.lose) g.lose.forEach(k => { if (KW_FLAG[k]) t[KW_FLAG[k]] = false; });   // Colossus Hammer: "loses flying"
       }
     }
     if (state.fxMustAttack && state.fxMustAttack.turn === state.turn && t.isCreature) {

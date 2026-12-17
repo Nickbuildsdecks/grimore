@@ -1313,6 +1313,82 @@ async function suiteRules(browser, base, r) {
     assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
   });
+  await r.step(page, 'Round 45: Narset, Xorn, Kami, Mindcrank, Cruel Celebrant, Colossus Hammer, Blightsteel and Devoted Druid', async () => {
+    await toMain();
+    const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const perm = (seat, name, tl, oracle, extra) => page.evaluate(([st, n, t, o, x]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r45' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords']) delete c[k]; Object.assign(c, x || {}); s.players[st].zones.battlefield.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [seat, name, tl, oracle, extra]);
+    const tidy = (uids) => page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, uids);
+    const castFree = async (name, tl, oracle) => { const u = await inject(name, tl, oracle); await wait(page, 300); await handCard(u).click(); await wait(page, 400); return u; };
+    // Narset, Parter of Veils on the opponent's side: you draw one card this turn, not two
+    const narset = await perm('p2', 'Narset, Parter of Veils', 'Legendary Planeswalker — Narset', "Each opponent can't draw more than one card each turn.", { counters: { loyalty: 5 } });
+    const h0 = await page.evaluate(() => { const me = Arena._state().players.me; me._drawT = Arena._state().turn; me._drawN = 0; return me.zones.hand.length; });
+    await page.evaluate(() => { Arena.drawCard(); Arena.drawCard(); });
+    await wait(page, 300);
+    const h1 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    assert(h1 === h0 + 1, `with Narset out you should draw only one card this turn: hand ${h0} -> ${h1}`);
+    await tidy([narset]);
+    // Xorn: a Treasure you make comes with one more
+    const xorn = await perm('me', 'Xorn', 'Creature — Elemental', 'If you would create one or more Treasure tokens, instead create those tokens plus an additional Treasure token.', { power: '3', toughness: '2' });
+    const t0 = await page.evaluate(() => Arena._state().players.me.zones.battlefield.filter(c => c.name === 'Treasure').length);
+    await castFree('Test Treasure Spell', 'Sorcery', 'Create a Treasure token.'); await drain();
+    const t1 = await page.evaluate(() => Arena._state().players.me.zones.battlefield.filter(c => c.name === 'Treasure').length);
+    assert(t1 - t0 === 2, `with Xorn, one Treasure should become two: ${t0} -> ${t1}`);
+    await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Treasure') bf.splice(i, 1); });
+    await tidy([xorn]);
+    // Kami of Whispered Hopes: a +1/+1 counter on a noncreature artifact becomes two
+    const kami = await perm('me', 'Kami of Whispered Hopes', 'Creature — Spirit', 'If one or more +1/+1 counters would be put on a permanent you control, that many plus one +1/+1 counters are put on that permanent instead.', { power: '2', toughness: '2' });
+    const relic = await perm('me', 'Test Relic', 'Artifact', '');
+    await castFree('Test Counter Spell', 'Instant', 'Put a +1/+1 counter on target artifact.');
+    for (let i = 0; i < 10 && !(await choosing()); i++) await wait(page, 200);
+    await page.locator(`.seat-me .card[data-uid="${relic}"]`).click(); await wait(page, 300);
+    await drain();
+    const rc = await page.evaluate(u => { for (const p of Object.values(Arena._state().players)) { const c = p.zones.battlefield.find(x => x.uid === u); if (c) return (c.counters || {})['+1/+1'] || 0; } return -1; }, relic);
+    assert(rc === 2, `Kami should make one +1/+1 counter on an artifact into two, it has ${rc}`);
+    await tidy([kami, relic]);
+    // Mindcrank: the opponent loses 2 life, so they mill 2
+    const crank = await perm('me', 'Mindcrank', 'Artifact', 'Whenever an opponent loses life, that player mills that many cards. (Damage dealt by sources without infect causes loss of life.)');
+    const g0 = await page.evaluate(() => Arena._state().players.p2.zones.graveyard.length);
+    const l0 = await life('p2');
+    await castFree('Test Drain Spell', 'Sorcery', 'Each opponent loses 2 life.'); await drain();
+    const g1 = await page.evaluate(() => Arena._state().players.p2.zones.graveyard.length);
+    assert((await life('p2')) === l0 - 2, `the opponent should lose 2 life, ${l0} -> ${await life('p2')}`);
+    assert(g1 - g0 === 2, `Mindcrank should mill the opponent 2: graveyard ${g0} -> ${g1}`);
+    await tidy([crank]);
+    // Cruel Celebrant: your planeswalker dying drains each opponent 1
+    const cel = await perm('me', 'Cruel Celebrant', 'Creature — Vampire', 'Whenever Cruel Celebrant or another creature or planeswalker you control dies, each opponent loses 1 life and you gain 1 life.', { power: '1', toughness: '2' });
+    const pw = await perm('me', 'Test Walker', 'Legendary Planeswalker — Test', '', { counters: { loyalty: 3 } });
+    const me0 = await life('me'), op0 = await life('p2');
+    await page.locator(`.seat-me .card[data-uid="${pw}"]`).click({ button: 'right' }); await wait(page, 250);
+    await page.locator('#card-ctx-menu .ctx-item', { hasText: 'Graveyard' }).first().click(); await wait(page, 400);
+    await drain();
+    assert((await life('me')) === me0 + 1 && (await life('p2')) === op0 - 1, `a planeswalker dying should drain 1: you ${me0} -> ${await life('me')}, opponent ${op0} -> ${await life('p2')}`);
+    await tidy([cel, pw]);
+    // Colossus Hammer: +10/+10 and the creature loses flying
+    const bird = await perm('me', 'Test Bird', 'Creature — Bird', 'Flying', { power: '1', toughness: '1', keywords: ['Flying'] });
+    assert((await page.evaluate(u => Arena._types(u), bird)).flying, 'the bird should fly before the Hammer');
+    const hammer = await perm('me', 'Colossus Hammer', 'Artifact — Equipment', 'Equipped creature gets +10/+10 and loses flying.\nEquip {8}');
+    await page.evaluate(([h, b]) => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === h); c.attachedTo = b; Arena.openTool('dice'); Arena.closeTool(); }, [hammer, bird]); await wait(page, 300);
+    const bt = await page.evaluate(u => Arena._types(u), bird);
+    assert(!bt.flying && bt.pt && bt.pt.power === 11 && bt.pt.toughness === 11, `the equipped bird should be an 11/11 without flying: ${JSON.stringify(bt)}`);
+    await tidy([bird, hammer]);
+    // Blightsteel Colossus: put into a graveyard, it shuffles into your library instead
+    const blight = await perm('me', 'Blightsteel Colossus', 'Artifact Creature — Phyrexian Golem', "Trample, infect, indestructible\nIf Blightsteel Colossus would be put into a graveyard from anywhere, reveal Blightsteel Colossus and shuffle it into its owner's library instead.", { power: '11', toughness: '11' });
+    await page.locator(`.seat-me .card[data-uid="${blight}"]`).click({ button: 'right' }); await wait(page, 250);
+    await page.locator('#card-ctx-menu .ctx-item', { hasText: 'Graveyard' }).first().click(); await wait(page, 400);
+    await drain();
+    assert((await where(blight)) === 'me:library', `Blightsteel should shuffle into the library, it is in ${await where(blight)}`);
+    await tidy([blight]);
+    // Devoted Druid: put a -1/-1 counter on it to untap it
+    const druid = await perm('me', 'Devoted Druid', 'Creature — Elf Druid', '{T}: Add {G}.\nPut a -1/-1 counter on Devoted Druid: Untap Devoted Druid.', { power: '0', toughness: '2', tapped: true });
+    await page.locator(`.seat-me .card[data-uid="${druid}"]`).click({ button: 'right' }); await wait(page, 250);
+    const un = page.locator('#card-ctx-menu .ctx-item', { hasText: '-1/-1 counter' });
+    assert(await un.count(), 'Devoted Druid should offer its untap ability');
+    await un.first().click(); await wait(page, 400);
+    await drain();
+    const dd = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); return c ? { tapped: !!c.tapped, minus: (c.counters || {})['-1/-1'] || 0 } : null; }, druid);
+    assert(dd && !dd.tapped && dd.minus === 1, `Devoted Druid should be untapped with one -1/-1 counter: ${JSON.stringify(dd)}`);
+    await tidy([druid]);
+  });
   await r.step(page, "Round 44: Sevinne's Reclamation with flashback copies itself for new targets; Dawn's Truce gives you hexproof", async () => {
     await toMain();
     const picker = async (uid) => {
