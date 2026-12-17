@@ -1487,12 +1487,14 @@ const Arena = (() => {
     if (!fan) return;
     const cards = Array.from(fan.children);
     const n = cards.length;
-    const avail = fan.clientWidth;
     const cw = parseFloat(getComputedStyle(fan).getPropertyValue('--hand-cw')) || 150;
+    // Keep a margin so the tilted end cards never slide under the left rail or off the edge.
+    const pad = Math.round(cw * 0.22);
+    const avail = Math.max(cw, fan.clientWidth - pad * 2);
     let step = cw * 0.92;
     if (n > 1 && step * (n - 1) + cw > avail) step = Math.max(26, (avail - cw) / (n - 1));
     const totalW = step * (n - 1) + cw;
-    const startX = (avail - totalW) / 2;
+    const startX = pad + (avail - totalW) / 2;
     const mid = (n - 1) / 2;
     cards.forEach((c, i) => {
       const off = i - mid;
@@ -1598,7 +1600,8 @@ const Arena = (() => {
     if (state.mode2) stat = modeHint();
     if (label) label.textContent = lbl;
     if (next) { next.disabled = disabled; next.classList.toggle('attack', isMyTurn() && state.phase === 'declareAttackers' && state.attackers.size > 0); next.classList.toggle('block', !!state.incoming); }
-    if (end) end.style.display = state.started && isMyTurn() && !state.incoming ? '' : 'none';
+    // Hide the small End turn button when the main button already says the same thing.
+    if (end) end.style.display = state.started && isMyTurn() && !state.incoming && !/^(End|Pass) turn$/.test(lbl) ? '' : 'none';
     if (hint) hint.innerHTML = h;
     if (status) status.textContent = stat;
   }

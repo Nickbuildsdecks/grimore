@@ -86,4 +86,11 @@ function runner(suite, outDir) {
 
 const assert = (cond, msg) => { if (!cond) throw new Error(msg); };
 
-module.exports = { setup, startGame, pickDeck, menuClick, putOnBattlefield, zones, runner, assert };
+// End the turn the way a player would: the small End turn button, or the main
+// button when it already reads End turn / Pass turn (the small one hides then).
+async function clickEndTurn(page) {
+  if (await page.isVisible('#btn-end-turn')) return page.click('#btn-end-turn');
+  return page.click('#btn-pass-phase');
+}
+
+module.exports = { setup, startGame, pickDeck, menuClick, putOnBattlefield, zones, runner, assert, clickEndTurn };

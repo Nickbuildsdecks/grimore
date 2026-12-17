@@ -8,7 +8,7 @@
 const path = require('path');
 const fs = require('fs');
 const { chromium } = require('playwright');
-const { setup, pickDeck } = require('./lib');
+const { setup, pickDeck, clickEndTurn } = require('./lib');
 
 const OUT = path.join(__dirname, 'out', 'showcase');
 const wait = (p, ms) => p.waitForTimeout(ms);
@@ -64,7 +64,7 @@ const view = x => x.page.evaluate(() => {
     me: { life: s.players.me.life, hand: s.players.me.zones.hand.length, bf: s.players.me.zones.battlefield.length } };
 });
 
-async function endTurn(x) { await x.page.click('#btn-end-turn'); await wait(x.page, 1800); }
+async function endTurn(x) { await clickEndTurn(x.page); await wait(x.page, 1800); }
 
 async function run(base) {
   fs.rmSync(OUT, { recursive: true, force: true });

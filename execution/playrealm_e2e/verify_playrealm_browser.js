@@ -20,7 +20,7 @@
 const path = require('path');
 const fs = require('fs');
 const { chromium } = require('playwright');
-const { setup, startGame, pickDeck, menuClick, putOnBattlefield, zones, runner, assert } = require('./lib');
+const { setup, startGame, pickDeck, menuClick, putOnBattlefield, zones, runner, assert, clickEndTurn } = require('./lib');
 
 const OUT = path.join(__dirname, 'out');
 fs.mkdirSync(OUT, { recursive: true });
@@ -265,7 +265,7 @@ async function suiteCombat(browser, base, r) {
     assert(after < before || myDead, `no combat outcome (life ${before} -> ${after})`);
   });
   await r.step(page, 'AI takes its turn', async () => {
-    await page.click('#btn-end-turn'); await wait(page, 6000);
+    await clickEndTurn(page); await wait(page, 6000);
     for (let i = 0; i < 10; i++) {
       const block = page.locator('#btn-pass-phase');
       const st = await page.evaluate(() => ({ a: Arena._state().activeSeat, inc: !!Arena._state().incoming }));
@@ -478,7 +478,7 @@ async function suiteMultiplayer(browser, base, r) {
     assert((await st(other)).players.me.life === 17, 'damage not applied on the other client');
   });
   await r.step(who.page, 'turn passes and phase syncs', async () => {
-    await who.page.click('#btn-end-turn'); await wait(who.page, 1800);
+    await clickEndTurn(who.page); await wait(who.page, 1800);
     assert((await st(other)).active === 'me', 'other player is not active');
     await other.page.click('#btn-pass-phase'); await wait(other.page, 1200);
     const [p1, p2] = [(await st(other)).phase, (await st(who)).phase];
@@ -486,7 +486,7 @@ async function suiteMultiplayer(browser, base, r) {
   });
   await r.step(other.page, 'remote blocking resolves combat on both sides', async () => {
     await putOnBattlefield(other.page, 'Creature'); await wait(other.page, 800);
-    await other.page.click('#btn-end-turn'); await wait(other.page, 2000);
+    await clickEndTurn(other.page); await wait(other.page, 2000);
     await who.page.click('#btn-pass-phase'); await wait(who.page, 500);
     if ((await st(who)).phase !== 'declareAttackers') { await who.page.click('#btn-pass-phase'); await wait(who.page, 500); }
     await who.page.locator('.seat-me .bf-front .card').first().click(); await wait(who.page, 600);
@@ -575,7 +575,7 @@ async function suiteLivePod(browser, base, r) {
     const activeIdx = (await Promise.all(P.map(view))).findIndex(v => v.active === v.mySeat);
     assert(activeIdx >= 0, 'nobody is the active player');
     const order = v0.order, next = order[(order.indexOf(v0.active) + 1) % order.length];
-    await P[activeIdx].page.click('#btn-end-turn'); await wait(P[0].page, 2500);
+    await clickEndTurn(P[activeIdx].page); await wait(P[0].page, 2500);
     for (const x of P) { const v = await view(x); assert(v.active === next, `${names[P.indexOf(x)]} shows seat ${v.active} active, expected ${next}`); }
   });
   await r.step(P[0].page, 'one player\'s life change shows on all four screens', async () => {
