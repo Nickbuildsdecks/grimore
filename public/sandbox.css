@@ -303,6 +303,8 @@ body.tool-open .table { left: calc(var(--rail) + var(--tool-w)); }
 }
 .seat-opp .slot > .card.attached { transform: translate(-50%, -50%) translate(calc(var(--ai) * var(--cw) * -0.12), calc(var(--ai) * var(--cw) * 0.2)); }
 .slot > .card.attached:hover { z-index: 20; filter: none; }
+/* choosing a target: an Aura or Equipment that can be chosen comes in front of a host that can't */
+body.fx-choosing .slot:not(:has(> .card:not(.attached).fx-legal)) > .card.attached.fx-legal { z-index: 20; filter: none; }
 .stack-layer {
   z-index: 5; border-radius: 4.75% / 3.4%;
   background: linear-gradient(160deg, #2a2540, #14121f);

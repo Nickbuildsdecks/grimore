@@ -5260,6 +5260,9 @@ const Arena = (() => {
     return alts.some(alt => alt.split(/\s+/).filter(w => !['a', 'an', 'card', 'cards'].includes(w)).every(w => {
       if (w === 'basic') return /\bbasic\b/.test(tl);
       if (w === 'nonland') return !/\bland\b/.test(tl);
+      // a permanent card is any card that isn't an instant or sorcery (CR 110.4a)
+      if (w === 'permanent' || w === 'permanents') return /\b(?:artifact|creature|enchantment|land|planeswalker|battle)\b/.test(tl);
+      if (w === 'nonpermanent') return !/\b(?:artifact|creature|enchantment|land|planeswalker|battle)\b/.test(tl);
       if (w === 'noncreature') return !/\bcreature\b/.test(tl);
       if (FX_COLOR_WORDS[w]) return fxHasColor(c, FX_COLOR_WORDS[w]);
       if (/^non(white|blue|black|red|green)$/.test(w)) return !fxHasColor(c, FX_COLOR_WORDS[w.slice(3)]);
@@ -7406,6 +7409,7 @@ const Arena = (() => {
     if (seat === 'me' && state.mode === 'mp' && fxOn()) mpSend('fx', { op: 'sacd', tok: tok ? 1 : 0, sk });
   }
   function fxDescribeOp(op) {
+    if (op && op.op === 'putFromHand') return `put a${/^[aeiou]/.test(String(op.filter || 'card')) ? 'n' : ''} ${op.filter || 'card'} card${op.mvMaxEv ? ' with equal or lesser mana value' : ''} from your hand onto the battlefield`;
     const words = { draw: 'draw', tokens: 'create the token', search: 'search your library', shuffle: 'shuffle your library', sacrifice: 'sacrifice', destroy: 'destroy it', exile: 'exile it', bounce: 'return it to its owner\'s hand', toHand: 'return it to your hand', tap: 'tap it', untap: 'untap it', counters: 'put the counters on', pump: 'give the bonus', gainLife: 'gain the life', loseLife: 'make them lose life', mill: 'mill', discard: 'discard', reanimate: 'put it onto the battlefield', damage: 'deal the damage', scry: 'scry', surveil: 'surveil', flicker: 'exile it and return it to the battlefield', copyRetarget: 'choose new targets for the copy', copySpell: op.newTargets ? 'copy it and choose new targets for the copy' : 'copy it', copyToken: 'create the copy', proliferate: 'proliferate', control: 'gain control of it', payMana: `pay {${op.n}}` };
     return words[op.op] || 'do this';
   }

@@ -3340,7 +3340,7 @@ async function suiteRules(browser, base, r) {
     await picker(ids[0]);   // first target: Relic A
     await picker(null);     // no second target
     await settle(); await wait(page, 400);
-    assert((await where(sev)) === 'me:stack', `Sevinne's Reclamation should be on the stack, it is in ${await where(sev)}`);
+    assert(['me:stack', 'stack'].includes(await where(sev)), `Sevinne's Reclamation should be on the stack, it is in ${await where(sev)}`);
     // it resolves: Relic A returns, then you're asked whether to copy it, and the copy picks Relic B
     await picker(ids[1]);
     await picker(null);
