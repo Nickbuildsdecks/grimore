@@ -34,7 +34,7 @@
     cascade: 'manual', storm: 'auto', annihilator: 'auto', crew: 'assist', ninjutsu: 'manual',
     madness: 'manual', evoke: 'assist', escape: 'manual', bestow: 'manual', dash: 'assist', unearth: 'assist',
     embalm: 'manual', eternalize: 'manual', mutate: 'manual', morph: 'manual', megamorph: 'manual',
-    disguise: 'manual', cloak: 'manual', suspend: 'manual', 'living weapon': 'assist', reconfigure: 'assist',
+    disguise: 'manual', cloak: 'manual', suspend: 'manual', 'living weapon': 'auto', reconfigure: 'assist',
     fear: 'auto', intimidate: 'auto', shadow: 'auto', horsemanship: 'auto', skulk: 'auto',
     flanking: 'manual', bushido: 'auto', rampage: 'manual', afflict: 'manual', 'battle cry': 'assist',
     mentor: 'manual', riot: 'auto', evolve: 'auto', exploit: 'manual', fabricate: 'manual',
@@ -1790,6 +1790,13 @@
           if (k.name === 'dash' && /^(\{[^}]+\})+$/.test(k.param || '')) {
             k.status = 'auto'; out.dash = k.param;
             out.triggers.push({ kind: 'trigger', text: 'dash', cond: '~ enters', event: ['etb'], ifCond: { dashed: true }, effect: { targets: [], ops: [{ op: 'pump', to: { self: true }, p: 0, t: 0, kws: ['haste'] }, { op: 'delayed', when: 'nextEnd', ops: [{ op: 'if', cond: { dashed: true }, ops: [{ op: 'bounce', to: { self: true } }], orElse: [] }] }], unparsed: [], status: 'auto', text: '~ gains haste. return it to its owner\'s hand at the beginning of the next end step' }, once: false, status: 'auto', keyword: true });
+          }
+          // living weapon (CR 702.92) and for mirrodin! (CR 702.163): a token enters, then this Equipment attaches to it
+          if (k.name === 'living weapon' || k.name === 'for mirrodin!') {
+            k.status = 'auto';
+            const germ = k.name === 'living weapon';
+            const def = germ ? { name: 'Phyrexian Germ', power: 0, toughness: 0, colors: 'B', typeLine: 'Token Creature — Phyrexian Germ', oracle: '' } : { name: 'Rebel', power: 2, toughness: 2, colors: 'R', typeLine: 'Token Creature — Rebel', oracle: '' };
+            out.triggers.push({ kind: 'trigger', text: k.name, cond: '~ enters', event: ['etb'], effect: { targets: [], ops: [{ op: 'tokens', amt: { n: 1 }, tapped: false, def }, { op: 'attach', src: { self: true }, to: { created: true } }], unparsed: [], status: 'auto', text: germ ? 'create a 0/0 black phyrexian germ creature token, then attach ~ to it' : 'create a 2/2 red rebel creature token, then attach ~ to it' }, once: false, status: 'auto', keyword: true });
           }
           if (k.name === 'cascade') { k.status = 'auto'; out.cascade = (out.cascade || 0) + 1; }
           if (k.name === 'storm') out.storm = (out.storm || 0) + 1;

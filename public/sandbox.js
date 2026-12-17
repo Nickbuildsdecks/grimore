@@ -7702,6 +7702,15 @@ const Arena = (() => {
   // ward (CR 702.21): "whenever this permanent becomes the target of a spell or ability an opponent controls,
   // counter it unless that player pays" the cost. Ward on your own table goes on the stack as a trigger; when
   // you target another player's permanent in a live game, you answer its ward here as you cast.
+  // total of every toxic instance on a creature (CR 702.164c: they add up)
+  function fxToxicN(c) {
+    let n = 0;
+    const add = (k) => { const m = /^toxic (\d+)$/.exec(String(k || '').trim()); if (m) n += +m[1]; };
+    const fo = fxOf(c); if (fo) fo.keywords.forEach(k => { if (k.name === 'toxic' && /^\d+$/.test(String(k.param || ''))) n += +k.param; });
+    if (!isRemoteUid(c.uid)) { const g = fxGrants().get(c.uid); if (g) g.kws.forEach(add); }
+    (c.eotKws || []).forEach(add);
+    return n;
+  }
   function fxWardCosts(c) {
     const out = [];
     const add = (k) => { const m = /^ward(?:\s*—\s*|\s+)(.+)$/.exec(String(k || '')); if (m) out.push(m[1].trim()); };
@@ -8274,6 +8283,13 @@ const Arena = (() => {
       if (doAtt && k.ll) changeLife(attSeat, n, { noCheckpoint: true, silentLog: true });
       if (doAtt) { fxEvent('combatDamagePlayer', { uid: a.uid, seat: attSeat, damaged: def, n }); fxEvent('dmgPlayer', { uid: a.uid, seat: attSeat, damaged: def, n }); }
       if (!doDef) { lines.push(`${nm(a)} hits ${pname(def)} for ${n}`); return; }
+      // toxic N (CR 702.164): combat damage to a player also gives that player N poison counters
+      const tox = fxToxicN(a);
+      if (tox > 0) {
+        if (isLocalSeat(def)) P(def).counters.poison = (P(def).counters.poison || 0) + tox;
+        else fxRemote({ kind: 'player', seat: def }, 'poison', { n: tox });
+        lines.push(`${nm(a)}'s toxic gives ${pname(def)} ${tox} poison`);
+      }
       if (k.inf) {
         if (isLocalSeat(def)) { P(def).counters.poison = (P(def).counters.poison || 0) + n; }
         else fxRemote({ kind: 'player', seat: def }, 'poison', { n });

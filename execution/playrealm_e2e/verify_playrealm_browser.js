@@ -1302,6 +1302,17 @@ async function suiteRules(browser, base, r) {
     assert((await hand()) === h1 - 1, `a second small creature the same turn should not draw (hand ${h1} -> ${await hand()})`);
     await dropMine("Tocasia's Welcome"); await dropMine('Test Bird One'); await dropMine('Test Bird Two');
   });
+  await r.step(page, 'Round 36: living weapon makes a Germ and attaches the Equipment to it', async () => {
+    await toMain();
+    const bs = await inject('Test Batterskull', 'Artifact — Equipment', 'Living weapon (When this Equipment enters, create a 0/0 black Phyrexian Germ creature token, then attach this to it.)\nEquipped creature gets +4/+4 and has vigilance and lifelink.\nEquip {5}'); await wait(page, 300);
+    await handCard(bs).click(); await wait(page, 400);
+    await settle(); await wait(page, 600); await settle(); await wait(page, 400);
+    assert((await where(bs)) === 'me:battlefield', `the Equipment is in ${await where(bs)}`);
+    const g = await page.evaluate(u => { const bf = Arena._state().players.me.zones.battlefield; const e = bf.find(x => x.uid === u); const germ = bf.find(x => x.isToken && /Germ/.test(x.name || '')); return { att: e && e.attachedTo, germ: germ && germ.uid, pt: germ ? Arena._pt(germ) : null }; }, bs);
+    assert(g.germ && g.att === g.germ, 'the Equipment should be attached to a new Germ: ' + JSON.stringify(g));
+    assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
+    await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
+  });
   await r.step(page, 'Round 35: Woe Strider escapes with two counters; ward makes you pay life or the spell is countered', async () => {
     await toMain();
     // four other cards to exile, then Woe Strider on top of the graveyard
