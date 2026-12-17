@@ -1131,6 +1131,11 @@ const Arena = (() => {
     const p = P(seat);
     if (!p || !delta) return;
     if (p.prot && p.prot.lifeLock) { log(`${pname(seat)}'s life total can't change.`); return; }
+    // replacement effects on gaining or losing life from game effects, not hand-set totals or paid costs (CR 614.1a, 119.4)
+    if (opts.repl && typeof fxOn === 'function' && fxOn()) {
+      if (delta > 0) fxStaticsWhere(st => !!st.lifeGainMult).filter(h => h.seat === seat).forEach(h => { delta *= h.st.lifeGainMult; log(`${nm(h.card)}: ${pname(seat)} gains twice that much life instead.`); });
+      else fxStaticsWhere(st => !!st.oppLossMultYourTurn).filter(h => h.seat !== seat && state.activeSeat === h.seat).forEach(h => { delta *= h.st.oppLossMultYourTurn; log(`${nm(h.card)}: ${pname(seat)} loses twice that much life instead.`); });
+    }
     if (p.isRemote) { mpSendDamage(seat, delta, opts); return; }
     if (!opts.noCheckpoint) checkpoint(`Life ${delta > 0 ? '+' : ''}${delta}`);
     p.life += delta;
@@ -4995,7 +5000,7 @@ const Arena = (() => {
         if (infect) fxRemote(o, 'poison', { n });
         else mpSendDamage(o.seat, -n, {});
       } else if (infect) { const p = P(o.seat); p.counters.poison = (p.counters.poison || 0) + n; log(`${pname(o.seat)} got ${n} poison counter${n === 1 ? '' : 's'}.`); floatNumber(fxNodeOf(o), -n); runSBA(); }
-      else changeLife(o.seat, -n, { noCheckpoint: true });
+      else changeLife(o.seat, -n, { noCheckpoint: true, repl: true });
       if (ctx && ctx.srcUid) fxEvent('dmgPlayer', { uid: ctx.srcUid, seat: ctx.controller, damaged: o.seat, n });
     } else {
       const f = findCard(o.uid);
@@ -5016,7 +5021,7 @@ const Arena = (() => {
         runSBA();
       }
     }
-    if (srcTypes && srcTypes.hasLifelink) changeLife(ctx.controller, n, { noCheckpoint: true });
+    if (srcTypes && srcTypes.hasLifelink) changeLife(ctx.controller, n, { noCheckpoint: true, repl: true });
     ctx.lastDamage = (ctx.lastDamage || 0) + n;
     return n;
   }
@@ -5376,7 +5381,7 @@ const Arena = (() => {
         for (const o of fxPlayersOf(fxRef(op.who, ctx))) {
           let n = op.amt && op.amt.halfLife ? Math.ceil(Math.max(0, P(o.seat).life) / 2) : fxAmount(op.amt, ctx);
           if (!n) continue;
-          changeLife(o.seat, op.op === 'gainLife' ? n : -n, { noCheckpoint: true });
+          changeLife(o.seat, op.op === 'gainLife' ? n : -n, { noCheckpoint: true, repl: true });
           if (op.op === 'loseLife') ctx.lifeLost = (ctx.lifeLost || 0) + n;
         }
         return;
@@ -6489,8 +6494,16 @@ const Arena = (() => {
       return out;
     }
     // Xorn: one more Treasure each time you would create one or more (CR 614.1a)
-    const plus = w === 'treasure' && n > 0 ? fxReplStatics(seat).reduce((a, r) => a + (r.treasurePlus || 0), 0) : 0;
-    return createToken(def, n * fxTokenMult(seat) + plus, Object.assign({ seat }, opts));
+    const reps = fxReplStatics(seat);
+    const plus = w === 'treasure' && n > 0 ? reps.reduce((a, r) => a + (r.treasurePlus || 0), 0) : 0;
+    // Ojer Taq, Deepest Foundation: creature tokens are tripled (CR 614.1a)
+    const isCr = def && (/creature/i.test(String(def.typeLine || '')) || def.power != null);
+    const crMult = isCr ? reps.reduce((m, r) => m * (r.creatureTokenMult || 1), 1) : 1;
+    const made = createToken(def, n * fxTokenMult(seat) * crMult + plus, Object.assign({ seat }, opts));
+    // Peregrin Took: those tokens plus an additional Food
+    const food = n > 0 ? reps.reduce((a, r) => a + (r.foodPlus || 0), 0) : 0;
+    if (food) { const f = createToken(FX_NAMED_TOKEN('Food'), food, Object.assign({ seat }, opts)); if (Array.isArray(made) && Array.isArray(f)) return made.concat(f); }
+    return made;
   }
   function fxTokenMult(seat) { return fxReplStatics(seat).reduce((m, r) => m * (r.tokenMult || 1), 1); }
   function fxCounterAmount(c, kind, n) {
@@ -7588,6 +7601,12 @@ const Arena = (() => {
       const tf = fxOf(t); if (!tf || !tf.statics.some(s => s.trigDoubleChosen)) return;
       if (fxMatches(perm, String(t.chosen))) n++;
     });
+    // Annie Joins Up (legendary creatures), Harmonic Prodigy (Shamans, and Wizards other than itself)
+    fxStaticsWhere(st => !!st.trigDouble).filter(h => h.seat === seat).forEach(({ card: src, st }) => {
+      const d = st.trigDouble, tl = String(faceOf(perm).typeLine || perm.typeLine || '').toLowerCase();
+      if (d.legendary && typesOf(perm).isLegendary) n++;
+      else if (d.types && d.types.some(w => new RegExp(`\\b${w}\\b`).test(tl) && !(w === d.otherOf && perm.uid === src.uid && !d.types.some(v => v !== w && new RegExp(`\\b${v}\\b`).test(tl))))) n++;
+    });
     return n;
   }
   // Panharmonicon, Yarok: "that ability triggers an additional time" (CR 603.2d)
@@ -7741,7 +7760,7 @@ const Arena = (() => {
     const abLock = fxAbilityLock(seat, c);
     if (abLock && !rulesGate(false, `${abLock} stops you activating that ability during its controller's turn.`, '101.2')) return;
     if (cost.tap && c.tapped && !rulesGate(false, `${escapeHtml(name)} is already tapped.`, '602.5a')) return;
-    if (cost.tap && t.isCreature && c.sick && !t.hasHaste && !rulesGate(false, `${escapeHtml(name)} has summoning sickness, so it can't use {T} abilities yet.`, '302.6')) return;
+    if (cost.tap && t.isCreature && c.sick && !t.hasHaste && !fxStaticsWhere(st => !!st.abilityHaste).some(h => h.seat === seat) && !rulesGate(false, `${escapeHtml(name)} has summoning sickness, so it can't use {T} abilities yet.`, '302.6')) return;
     if (cost.untap && !c.tapped && !rulesGate(false, `${escapeHtml(name)} must be tapped to pay {Q}.`, '602.5a')) return;
     if (typeof cost.loyalty === 'number' && cost.loyalty < 0 && (c.counters.loyalty || 0) < -cost.loyalty && !rulesGate(false, `${escapeHtml(name)} doesn't have enough loyalty.`, '606.6')) return;
     if (cost.removeCounters && (c.counters[cost.removeCounters.kind] || 0) < cost.removeCounters.n && !rulesGate(false, `${escapeHtml(name)} doesn't have enough counters.`, '602.5a')) return;
@@ -8472,6 +8491,11 @@ const Arena = (() => {
       const tapper = state.seats.filter(s => s !== seat && P(s) && !P(s).eliminated).map(s => P(s).zones.battlefield.find(o => { if (o.faceDown) return false; const of = fxOf(o); return of && of.statics.some(st => st.oppEnterTapped && st.oppEnterTapped.some(k => k === 'permanent' || (k === 'nonbasic land' ? tt.isLand && !/\bbasic\b/i.test(faceOf(c).typeLine || c.typeLine || '') : tt['is' + k[0].toUpperCase() + k.slice(1)]))); })).find(Boolean);
       if (tapper && !c.tapped) { c.tapped = true; log(`${nm(c)} entered tapped because of ${nm(tapper)}.`); }
     }
+    // Metallic Mimic, Grumgully: each other creature you control enters with an additional +1/+1 counter (CR 614.1c)
+    if (fxOn() && typesOf(c).isCreature && !c.faceDown) P(seat).zones.battlefield.forEach(o => {
+      if (o.uid === c.uid || o.faceDown) return; const of = fxOf(o); if (!of) return;
+      of.statics.forEach(st => { const e = st.otherEntersPlus; if (!e || st.status !== 'auto') return; if (e.chosen && (!o.chosen || !fxMatches(c, String(o.chosen)))) return; if (e.nonHuman && /\bhuman\b/i.test(faceOf(c).typeLine || c.typeLine || '')) return; c.counters['+1/+1'] = (c.counters['+1/+1'] || 0) + fxCounterAmount(c, '+1/+1', 1); });
+    });
     const castX = c._castX || 0;
     delete c._castX;
     if (state.mode === 'mp' && seat === 'me' && fxOn()) mpSend('fx', { op: 'entered', u: c.uid, tl: String(faceOf(c).typeLine || c.typeLine || '').slice(0, 80), tok: c.isToken ? 1 : 0 });
@@ -8642,7 +8666,7 @@ const Arena = (() => {
       if (fxProtected(def)) { lines.push(`${nm(a)}'s damage to ${pname(def)} is prevented`); return; }
       if (doAtt && !ycd.has(def)) { ycd.add(def); fxEvent('youCombatDamage', { seat: attSeat, damaged: def }); }
       if (doAtt && P(def).monarch && isLocalSeat(attSeat)) fxSetMonarch(attSeat);
-      if (doAtt && k.ll) changeLife(attSeat, n, { noCheckpoint: true, silentLog: true });
+      if (doAtt && k.ll) changeLife(attSeat, n, { noCheckpoint: true, repl: true, silentLog: true });
       if (doAtt) { fxEvent('combatDamagePlayer', { uid: a.uid, seat: attSeat, damaged: def, n }); fxEvent('dmgPlayer', { uid: a.uid, seat: attSeat, damaged: def, n }); }
       if (!doDef) { lines.push(`${nm(a)} hits ${pname(def)} for ${n}`); return; }
       // toxic N (CR 702.164): combat damage to a player also gives that player N poison counters
@@ -8658,7 +8682,7 @@ const Arena = (() => {
         lines.push(`${nm(a)} gives ${pname(def)} ${n} poison`);
         return;
       }
-      changeLife(def, -n, { noCheckpoint: true, silentLog: true, cmdFrom: a.isCommander ? attSeat : null });
+      changeLife(def, -n, { noCheckpoint: true, repl: true, silentLog: true, cmdFrom: a.isCommander ? attSeat : null });
       lines.push(`${nm(a)} hits ${pname(def)} for ${n}`);
     };
 
@@ -8683,7 +8707,7 @@ const Arena = (() => {
           if (assign > 0) {
             events.push(() => {
               const hit = hitCreature(a, k, b, assign, doDef);
-              if (hit && doAtt && k.ll) changeLife(attSeat, hit, { noCheckpoint: true, silentLog: true });
+              if (hit && doAtt && k.ll) changeLife(attSeat, hit, { noCheckpoint: true, repl: true, silentLog: true });
             });
             lines.push(`${nm(a)} deals ${assign} to ${nm(b)}`);
           }
@@ -8699,7 +8723,7 @@ const Arena = (() => {
         if (n <= 0) return;
         events.push(() => {
           const hit = hitCreature(b, k, att, n, doAtt);
-          if (hit && doDef && k.ll) { const bs = blockerSeat(b); if (bs) changeLife(bs, hit, { noCheckpoint: true, silentLog: true }); }
+          if (hit && doDef && k.ll) { const bs = blockerSeat(b); if (bs) changeLife(bs, hit, { noCheckpoint: true, repl: true, silentLog: true }); }
         });
         lines.push(`${nm(b)} deals ${n} to ${nm(att)}`);
       });

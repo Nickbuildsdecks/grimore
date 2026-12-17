@@ -1313,6 +1313,58 @@ async function suiteRules(browser, base, r) {
     assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
   });
+  await r.step(page, "Round 46: Alhammarret's Archive, Bloodletter, Ojer Taq with Peregrin Took, Thousand-Year Elixir, Metallic Mimic and Annie Joins Up", async () => {
+    await toMain();
+    const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const perm = (seat, name, tl, oracle, extra) => page.evaluate(([st, n, t, o, x]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r46' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords']) delete c[k]; Object.assign(c, x || {}); s.players[st].zones.battlefield.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [seat, name, tl, oracle, extra]);
+    const tidy = (uids) => page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, uids);
+    const castFree = async (name, tl, oracle) => { const u = await inject(name, tl, oracle); await wait(page, 300); await handCard(u).click(); await wait(page, 400); return u; };
+    // Alhammarret's Archive: gaining 3 life gains 6
+    const arch = await perm('me', "Alhammarret's Archive", 'Legendary Artifact', 'If you would gain life, you gain twice that much life instead.\nIf you would draw a card except the first one you draw in each of your draw steps, draw two cards instead.');
+    const l0 = await life('me');
+    await castFree('Test Heal Spell', 'Sorcery', 'You gain 3 life.'); await drain();
+    assert((await life('me')) === l0 + 6, `with the Archive, gaining 3 life should gain 6: ${l0} -> ${await life('me')}`);
+    await tidy([arch]);
+    // Bloodletter of Aclazotz: on your turn the opponent loses twice as much
+    const blood = await perm('me', 'Bloodletter of Aclazotz', 'Creature — Vampire Demon', 'Flying\nIf an opponent would lose life during your turn, they lose twice that much life instead.', { power: '2', toughness: '4' });
+    const o0 = await life('p2');
+    await castFree('Test Drain Spell', 'Sorcery', 'Each opponent loses 2 life.'); await drain();
+    assert((await life('p2')) === o0 - 4, `with Bloodletter, losing 2 life on your turn should be 4: ${o0} -> ${await life('p2')}`);
+    await tidy([blood]);
+    // Ojer Taq triples creature tokens, and Peregrin Took adds a Food
+    const ojer = await perm('me', 'Ojer Taq, Deepest Foundation', 'Legendary Creature — God', 'Vigilance\nIf one or more creature tokens would be created under your control, three times that many of those tokens are created instead.', { power: '6', toughness: '6' });
+    const pip = await perm('me', 'Peregrin Took', 'Legendary Creature — Halfling Citizen', 'If one or more tokens would be created under your control, those tokens plus an additional Food token are created instead.', { power: '2', toughness: '3' });
+    const count = () => page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; return { sol: bf.filter(c => c.isToken && /Soldier/.test(c.name + ' ' + c.typeLine)).length, food: bf.filter(c => c.isToken && /Food/.test(c.name)).length }; });
+    const c0 = await count();
+    await castFree('Test Token Spell', 'Sorcery', 'Create a 1/1 white Soldier creature token.'); await drain();
+    const c1 = await count();
+    assert(c1.sol - c0.sol === 3 && c1.food - c0.food === 1, `Ojer Taq and Peregrin Took should make 3 Soldiers and a Food: ${JSON.stringify(c0)} -> ${JSON.stringify(c1)}`);
+    await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].isToken) bf.splice(i, 1); });
+    await tidy([ojer, pip]);
+    // Thousand-Year Elixir: a creature that just arrived can use its {T} ability
+    const elix = await perm('me', 'Thousand-Year Elixir', 'Artifact', 'You may activate abilities of creatures you control as though those creatures had haste.\n{1}, {T}: Untap target creature.');
+    const sage = await perm('me', 'Test Sage', 'Creature — Human Wizard', '{T}: Draw a card.', { power: '1', toughness: '1', sick: true });
+    const h0 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    await page.locator(`.seat-me .card[data-uid="${sage}"]`).click({ button: 'right' }); await wait(page, 250);
+    const dr = page.locator('#card-ctx-menu .ctx-item', { hasText: 'Draw a card' });
+    assert(await dr.count(), 'the new creature should offer its {T} ability');
+    await dr.first().click(); await wait(page, 400); await drain();
+    const h1 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    assert(h1 === h0 + 1, `with the Elixir, a creature that just arrived should tap to draw: hand ${h0} -> ${h1}`);
+    await tidy([elix, sage]);
+    // Metallic Mimic (Elf) gives an entering Elf a +1/+1 counter; Annie Joins Up doubles a legendary creature's trigger
+    const mimic = await perm('me', 'Metallic Mimic', 'Artifact Creature — Shapeshifter', 'As Metallic Mimic enters, choose a creature type.\nMetallic Mimic is the chosen type in addition to its other types.\nEach other creature you control of the chosen type enters with an additional +1/+1 counter on it.', { power: '2', toughness: '1', chosen: 'Elf' });
+    const lord = await perm('me', 'Test Lord', 'Legendary Creature — Human Noble', 'Whenever another creature you control enters, you gain 1 life.', { power: '2', toughness: '2' });
+    const annie = await perm('me', 'Annie Joins Up', 'Legendary Enchantment', 'If a triggered ability of a legendary creature you control triggers, that ability triggers an additional time.');
+    const elf = await inject('Test Elf', 'Creature — Elf Warrior', ''); await page.evaluate(u => { const c = Arena._state().players.me.zones.hand.find(x => x.uid === u); c.power = '1'; c.toughness = '1'; }, elf); await wait(page, 200);
+    const l1 = await life('me');
+    await handCard(elf).click(); await wait(page, 400); await drain(); await drain();
+    assert((await where(elf)) === 'me:battlefield', `the Elf should be on the battlefield, it is in ${await where(elf)}`);
+    const ec = await page.evaluate(u => (Arena._state().players.me.zones.battlefield.find(x => x.uid === u).counters || {})['+1/+1'] || 0, elf);
+    assert(ec === 1, `Metallic Mimic should give the Elf a +1/+1 counter, it has ${ec}`);
+    assert((await life('me')) === l1 + 2, `Annie Joins Up should make the legendary creature's trigger happen twice: life ${l1} -> ${await life('me')}`);
+    await tidy([mimic, lord, annie, elf]);
+  });
   await r.step(page, 'Round 45: Narset, Xorn, Kami, Mindcrank, Cruel Celebrant, Colossus Hammer, Blightsteel and Devoted Druid', async () => {
     await toMain();
     const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };

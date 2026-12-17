@@ -684,7 +684,7 @@
     // "mill three cards. you may put a land card from among them into your hand" (Six, Satyr Wayfinder)
     [/^(?:put|return) (?:a|an|one|up to one) ((?:[a-z]+ )*?)card from among (?:them|those cards|the milled cards|the cards milled this way) (?:into|to) your hand$/, (m) => [{ op: 'fromMilled', filter: m[1].trim(), dest: 'hand' }]],
     [/^double the number of ([+-]1\/[+-]1|\w+) counters on (.+)$/, (m, ctx) => { const to = readRef(m[2], ctx); return to ? [{ op: 'counters', to, kind: m[1], amt: { n: 1 }, double: true }] : null; }],
-    [new RegExp(`^put ${NUM} ([+-]1/[+-]1|\\w+) counters? on (.+)$`), (m, ctx) => { const to = readRef(m[3], ctx); if (to && to.group) ctx.lastGroup = to.group; return to ? [{ op: 'counters', to, kind: m[2], amt: amount(m[1], ctx) }] : null; }],
+    [new RegExp(`^put ${NUM} ([+-]1/[+-]1|\\w+) counters? on (.+)$`), (m, ctx) => { const to = readRef(m[3].replace(/^each of (@t\d+)$/, '$1'), ctx); if (to && to.group) ctx.lastGroup = to.group; return to ? [{ op: 'counters', to, kind: m[2], amt: amount(m[1], ctx) }] : null; }],
     [new RegExp(`^(@t\\d+|~) gets? ${NUM} ([+-]1/[+-]1) counters?$`), (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'counters', to, kind: m[3], amt: amount(m[2], ctx) }] : null; }],
     // tap / untap
     [/^(tap|untap) (.+?)(?:\. (?:it|that creature|those creatures) doesn't untap during its controller's next untap step)?$/, (m, ctx) => { const parts = m[2].split(/ and (?=@t)/); const ops = []; for (const p of parts) { const r = readRef(p, ctx); if (!r) return null; ops.push({ op: m[1], to: r }); } return ops; }],
@@ -1605,7 +1605,7 @@
     if ((m = /^((?:artifacts|creatures|lands|nonbasic lands|permanents)(?:(?:,| and|, and) (?:artifacts|creatures|lands|nonbasic lands))*) your opponents control enter(?: the battlefield)? tapped$/.exec(line))) return { kind: 'static', text: line, oppEnterTapped: m[1].split(/,? and |, /).map(w => w.trim().replace(/s$/, '')), status: 'auto' };
     // Roaming Throne: it's the chosen type too, and that type's creature triggers happen twice (CR 603.2d)
     if (/^~ is the chosen type in addition to its other types$/.test(line)) return { kind: 'static', text: line, selfChosenType: true, status: 'auto' };
-    if (/^if a triggered ability of a creature you control of the chosen type triggers, it triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDoubleChosen: true, status: 'auto' };
+    if (/^if a triggered ability of (?:a|another) creature you control of the chosen type triggers, (?:it|that ability) triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDoubleChosen: true, status: 'auto' };
     if (/^if an? (artifact or creature|permanent) entering(?: the battlefield)? causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, repl: { etbDouble: /permanent entering/.test(line) ? 'permanent' : 'artifact or creature' }, status: 'auto' };
     if (/^if you would create a clue, food, or treasure token, instead create one of each$/.test(line)) return { kind: 'static', text: line, repl: { manufactor: true }, status: 'auto' };
     if (/^untap all permanents you control during each other player's untap step$/.test(line)) return { kind: 'static', text: line, seedborn: true, status: 'auto' };
@@ -1650,6 +1650,22 @@
     if (/^if one or more \+1\/\+1 counters would be put on a (?:creature|permanent) you control, that many plus one \+1\/\+1 counters are put on (?:it|that (?:creature|permanent)) instead$/.test(line)) return { kind: 'static', text: line, repl: /a permanent you control/.test(line) ? { plusOneAdd: 1, perm: true } : { plusOneAdd: 1 }, status: 'auto' };
     // Blightsteel Colossus, Darksteel Colossus, Progenitus: the card shuffles into its owner's library instead (CR 614.1a)
     if (/^if ~ would be put into a graveyard from anywhere, (?:reveal ~ and )?shuffle it into its owner's library instead$/.test(line)) return { kind: 'static', text: line, selfShuffle: true, status: 'auto' };
+    // Annie Joins Up, Harmonic Prodigy: triggers of some of your creatures trigger an additional time (CR 603.2d)
+    if (/^if a triggered ability of a legendary creature you control triggers, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDouble: { legendary: true }, status: 'auto' };
+    if (/^if an ability of a shaman or another wizard you control triggers, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDouble: { types: ['shaman', 'wizard'], otherOf: 'wizard' }, status: 'auto' };
+    // Alhammarret's Archive, Boon Reflection, Rhox Faithmender: life you gain is doubled (CR 614.1a)
+    if (/^if you would gain life, you gain twice that much life instead$/.test(line)) return { kind: 'static', text: line, lifeGainMult: 2, status: 'auto' };
+    // Bloodletter of Aclazotz
+    if (/^if an opponent would lose life during your turn, they lose twice that much life instead$/.test(line)) return { kind: 'static', text: line, oppLossMultYourTurn: 2, status: 'auto' };
+    // Peregrin Took
+    if (/^if one or more tokens would be created under your control, those tokens plus an additional food token are created instead$/.test(line)) return { kind: 'static', text: line, repl: { foodPlus: 1 }, status: 'auto' };
+    // Ojer Taq, Deepest Foundation
+    if (/^if one or more creature tokens would be created under your control, three times that many of those tokens are created instead$/.test(line)) return { kind: 'static', text: line, repl: { creatureTokenMult: 3 }, status: 'auto' };
+    // Thousand-Year Elixir (CR 302.6)
+    if (/^you may activate abilities of creatures you control as though those creatures had haste$/.test(line)) return { kind: 'static', text: line, abilityHaste: true, status: 'auto' };
+    // Metallic Mimic
+    if (/^each other creature you control of the chosen type enters with an additional \+1\/\+1 counter on it$/.test(line)) return { kind: 'static', text: line, otherEntersPlus: { chosen: true }, status: 'auto' };
+    if (/^each other (non-human )?creature you control enters with an additional \+1\/\+1 counter on it$/.test(line)) return { kind: 'static', text: line, otherEntersPlus: { nonHuman: /non-human/.test(line) }, status: 'auto' };
     if (/^if you would create one or more treasure tokens, instead create those tokens plus an additional treasure token$/.test(line)) return { kind: 'static', text: line, repl: { treasurePlus: 1 }, status: 'auto' };
     if (/^each opponent can't draw more than one card each turn$/.test(line)) return { kind: 'static', text: line, drawCapOpp: 1, status: 'auto' };
     if (/^if one or more \+1\/\+1 counters would be put on a creature you control, twice that many \+1\/\+1 counters are put on (?:it|that creature) instead$/.test(line)) return { kind: 'static', text: line, repl: { plusOneMult: 2 }, status: 'auto' };
@@ -1701,7 +1717,7 @@
     // Thriving lands: "~ enters tapped. as it enters, choose a color other than blue"
     if ((m = /^~ enters(?: the battlefield)? tapped\. as it enters(?: the battlefield)?, choose a color other than (white|blue|black|red|green)$/.exec(line))) return { kind: 'static', text: line, entersTapped: true, chooseOnEnter: 'color', chooseNot: m[1], status: 'auto' };
     if ((m = /^as ~ enters(?: the battlefield)?, choose a (creature type|color|basic land type|card type|opponent|player)$/.exec(line))) return { kind: 'static', text: line, chooseOnEnter: m[1], status: 'auto' };
-    if (/^(?:lands|creatures|artifacts|permanents|other creatures|nontoken creatures) you control have "\{t\}: add [^"]+\."?$|^each land is an? (?:plains|island|swamp|mountain|forest) in addition to its other land types$/.test(line)) return { kind: 'static', text: line, status: 'none' };
+    if (/^(?:lands|creatures|artifacts|permanents|other creatures|nontoken creatures|each creature you control with a counter on it) (?:you control )?ha(?:ve|s) "\{t\}: add [^"]+\."?$|^each land is an? (?:plains|island|swamp|mountain|forest) in addition to its other land types$/.test(line)) return { kind: 'static', text: line, status: 'none' };
     if ((m = /^(?:~ enters(?: the battlefield)? with|~ enters with) (\w+) ([+-]1\/[+-]1|\w+) counters? on it$/.exec(line))) return { kind: 'static', text: line, entersWith: { n: num(m[1]), kind: m[2] }, status: 'auto' };
     if (/^(?:~|this spell) can't be countered$/.test(line)) return { kind: 'static', text: line, selfUncounter: true, status: 'auto' };
     // Champion of Lambholt: "creatures with power less than ~'s power can't block creatures you control"
@@ -1752,6 +1768,7 @@
     if ((m = /^~ and other (permanents|creatures) you control have (.+)$/.exec(line))) { const kws = kwSplit(m[2]); return kws.length ? { kind: 'static', text: line, buff: { who: 'mine', p: 0, t: 0, kws, perms: m[1] === 'permanents' }, status: 'auto' } : null; }
     // Avacyn, Angel of Hope: "other permanents you control have indestructible"
     if ((m = /^(other )?(?:nonland )?permanents you control have (.+)$/.exec(line)) && !/nonland/.test(line)) { const kws = kwSplit(m[2]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], p: 0, t: 0, kws, perms: true }, status: 'auto' }; }
+    if ((m = /^(other )?(artifacts|enchantments|lands) you control have (.+)$/.exec(line)) && !/"/.test(line)) { const kws = kwSplit(m[3]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], p: 0, t: 0, kws, perms: true, subtype: m[2].replace(/s$/, '') }, status: 'auto' }; }
     if ((m = /^(other )?creatures you control have (.+)$/.exec(line))) { const kws = kwSplit(m[2]); return kws.length ? { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], p: 0, t: 0, kws }, status: 'auto' } : null; }
     // Herald of Secret Streams: "creatures you control with +1/+1 counters on them can't be blocked"
     if ((m = /^(other )?creatures you control with (?:a )?(\+1\/\+1|-1\/-1|\w+) counters? on (?:it|them) can't be blocked$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], p: 0, t: 0, kws: [], withCounter: m[2], unblockable: true }, status: 'auto' };
