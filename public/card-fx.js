@@ -2269,6 +2269,8 @@
             out.activated.push({ kind: 'activated', text: 'crew ' + k.param, costText: 'crew ' + k.param, cost: { tap: false, mana: '', other: [], crew: +k.param }, effect: { targets: [], ops: [{ op: 'animate', to: { self: true } }], unparsed: [], status: 'auto', text: '~ becomes an artifact creature until end of turn' }, status: 'auto', crew: true });
           }
           if (k.name === 'kicker') { if (/^(\{[^}]+\})+$/.test(k.param)) { k.status = 'auto'; out.kicker = k.param; } }
+          // entwine (CR 702.42): pay the extra cost as you cast the modal spell and choose all modes
+          if (k.name === 'entwine' && /^(\{[^}]+\})+$/.test(k.param || '')) { k.status = 'auto'; out.entwine = k.param; }
           // gift (CR 702.174): promised as the spell is cast; the chosen opponent gets it before the spell's other effects, or when the permanent enters
           if (k.name === 'gift') {
             const g = String(k.param || '').trim();

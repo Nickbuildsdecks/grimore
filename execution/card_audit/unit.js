@@ -1095,5 +1095,8 @@ card('Backup Mana Test', 'Creature \u2014 Human', "Backup 1\n{T}: Add {G}.", a =
 // round 86: day and night
 card('Daybound Test', 'Creature \u2014 Human Werewolf', "Daybound (If a player casts no spells during their own turn, it becomes night next turn.)", a => { assert.equal(a.coverage, 'full'); assert.ok(a.has('daybound')); });
 card('Nightbound Test', 'Creature \u2014 Werewolf', "Trample\nNightbound (If a player casts at least two spells during their own turn, it becomes day next turn.)", a => { assert.equal(a.coverage, 'full'); assert.ok(a.has('nightbound')); });
+// round 87: entwine
+card('Entwine Test', 'Sorcery', "Choose one \u2014\n\u2022 Draw two cards.\n\u2022 You gain 4 life.\nEntwine {2}", a => { assert.equal(a.coverage, 'full'); assert.equal(a.entwine, '{2}'); assert.equal(a.spell.modal.effects.length, 2); });
+card('Entwine Damage Test', 'Sorcery', "Choose one \u2014\n\u2022 This spell deals 3 damage to target creature.\n\u2022 This spell deals 3 damage to target player or planeswalker.\nEntwine {2}", a => { assert.equal(a.coverage, 'full'); assert.equal(a.entwine, '{2}'); });
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);

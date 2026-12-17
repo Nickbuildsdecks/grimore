@@ -8129,7 +8129,20 @@ const Arena = (() => {
       const cmd2 = md.cmdBoth && P(seat).zones.battlefield.some(x => x.isCommander);
       const need = cmd2 ? 2 : md.choose === 'any' ? labels.length : (md.choose || 1);
       if (cmd2) md = Object.assign({}, md, { upTo: true });
-      if (!fxHuman(seat)) picks.push(...md.effects.map((e2, i) => i).filter(i => fxCandidatesOk(md.effects[i], seat, c.uid)).slice(0, need));
+      // entwine (CR 702.42): announced with the modes; paying it chooses every mode
+      let entwined = false;
+      if (fx && fx.entwine && md.effects.length > 1) {
+        const cost = fx.entwine.toUpperCase();
+        if (!fxHuman(seat)) entwined = fxCanPayAI(seat, (c.cmc || 0) + fxManaCount(cost)) && md.effects.every(e2 => fxCandidatesOk(e2, seat, c.uid));
+        else {
+          const v = await ask({ title: `${extra.srcName}: entwine`, message: `Entwine ${cost}. Pay it as you cast this spell to choose all of its modes.`, fields: [{ key: 'k', type: 'select', label: 'Entwine', options: [{ label: 'Choose modes normally', value: '0' }, { label: `Entwine (${cost} more, all modes)`, value: '1' }], value: '0' }] });
+          if (!v) return false;
+          entwined = v.k === '1';
+        }
+        extra.entwined = entwined;
+      }
+      if (entwined) picks.push(...md.effects.map((e2, i) => i));
+      else if (!fxHuman(seat)) picks.push(...md.effects.map((e2, i) => i).filter(i => fxCandidatesOk(md.effects[i], seat, c.uid)).slice(0, need));
       else for (let k = 0; k < need; k++) {
         const left = labels.filter(l => !picks.includes(+l.value) || !md.noRepeat);
         const v = await ask({ title: `${extra.srcName}: choose ${need > 1 ? `mode ${k + 1} of ${need}` : 'one'}`, fields: [{ key: 'm', type: 'select', label: 'Mode', options: (md.upTo && k > 0 ? [{ label: 'No more modes', value: '-1' }] : []).concat(left), value: left[0] && left[0].value }], ok: 'Choose' });
