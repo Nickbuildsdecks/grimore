@@ -1013,6 +1013,88 @@ async function suiteRules(browser, base, r) {
     assert((await where(two)) === 'me:hand', `the mana value 2 card is in ${await where(two)}`);
     assert((await where(mu)) === 'me:graveyard', `Muddle the Mixture is in ${await where(mu)}`);
   });
+  await r.step(page, "Round 23: Idol of Oblivion, Commander's Plate, Starting Town, Maze of Ith, Borne Upon a Wind and Disciple of Freyalise", async () => {
+    await toMain();
+    const toastHas = (re) => page.evaluate(src => [...document.querySelectorAll('#toast-container .arena-toast')].some(t => new RegExp(src, 'i').test(t.textContent)), re);
+    // Idol of Oblivion: the draw asks that you made a token this turn
+    const idol = await myCreature('Idol of Oblivion', 'Artifact', '{T}: Draw a card. Activate only if you created a token this turn.\n{8}, {T}, Sacrifice Idol of Oblivion: Create a 10/10 colorless Eldrazi creature token.', null, null); await wait(page, 300);
+    await page.evaluate(() => { Arena._state().players.me.tokenTurn = 0; document.querySelectorAll('#toast-container .arena-toast').forEach(t => t.remove()); });
+    await page.locator(`.seat-me .card[data-uid="${idol}"]`).click({ button: 'right' }); await wait(page, 300);
+    await menuClick(page, 'draw a card'); await wait(page, 500);
+    assert(await toastHas('created a token this turn'), 'activating Idol of Oblivion with no token made this turn gave no warning');
+    await settle(); await wait(page, 300);
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); c.tapped = false; document.querySelectorAll('#toast-container .arena-toast').forEach(t => t.remove()); }, idol);
+    const tk = await inject('Test Token Maker', 'Sorcery', 'Create a 1/1 white Soldier creature token.'); await wait(page, 300);
+    await handCard(tk).click(); await wait(page, 400); await settle(); await wait(page, 400);
+    assert(await page.evaluate(() => Arena._state().players.me.tokenTurn === Arena._state().turn), 'making a token was not noted for the turn');
+    const h0 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    await page.locator(`.seat-me .card[data-uid="${idol}"]`).click({ button: 'right' }); await wait(page, 300);
+    await menuClick(page, 'draw a card'); await wait(page, 500); await settle(); await wait(page, 400);
+    assert(!(await toastHas('created a token this turn')), 'Idol of Oblivion still warned after a token was made');
+    assert((await page.evaluate(() => Arena._state().players.me.zones.hand.length)) === h0 + 1, 'Idol of Oblivion did not draw a card');
+    await dropMine('Idol of Oblivion');
+    await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].isToken) bf.splice(i, 1); Arena.openTool('dice'); Arena.closeTool(); });
+    // Commander's Plate: protection from every color outside your commanders' color identity
+    const knight = await myCreature('Test Knight', 'Creature — Human Knight', '', '2', '2');
+    const plate = await myCreature("Commander's Plate", 'Artifact — Equipment', "Equipped creature gets +3/+3 and has protection from each color that's not in your commander's color identity.\nEquip commander {3}\nEquip {5}", null, null);
+    await page.evaluate(([k, pl]) => { const bf = Arena._state().players.me.zones.battlefield; bf.find(x => x.uid === pl).attachedTo = k; Arena.openTool('dice'); Arena.closeTool(); }, [knight, plate]); await wait(page, 300);
+    const pt = await page.evaluate(u => Arena._types(u).pt, knight);
+    assert(pt.power === 5 && pt.toughness === 5, "Commander's Plate did not give +3/+3: " + JSON.stringify(pt));
+    const prot0 = (await page.evaluate(u => Arena._prot(u), knight)).filter(x => /^[WUBRG]$/.test(x)).sort().join('');
+    assert(prot0 === 'BGRUW', 'with no commander the knight should have protection from all five colors, got ' + prot0);
+    const cmdr = await myCreature('Test Commander', 'Legendary Creature — Elf', '', '1', '1');
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); c.isCommander = true; c.ci = 'G'; Arena.openTool('dice'); Arena.closeTool(); }, cmdr); await wait(page, 300);
+    const prot1 = (await page.evaluate(u => Arena._prot(u), knight)).filter(x => /^[WUBRG]$/.test(x)).sort().join('');
+    assert(prot1 === 'BRUW', 'with a green commander the knight should have protection from white, blue, black and red, got ' + prot1);
+    await dropMine("Commander's Plate"); await dropMine('Test Commander');
+    // Starting Town: untapped during your first three turns, tapped after
+    const st1 = await inject('Starting Town', 'Land — Town', "This land enters tapped unless it's your first, second, or third turn of the game.\n{T}: Add {C}.\n{T}, Pay 1 life: Add one mana of any color."); await wait(page, 300);
+    await page.evaluate(() => { const me = Arena._state().players.me; me.turnsBegun = 2; me.landsThisTurn = 0; });
+    await handCard(st1).click(); await wait(page, 500);
+    assert((await where(st1)) === 'me:battlefield', 'Starting Town was not played: ' + (await where(st1)));
+    assert(!(await page.evaluate(u => Arena._state().players.me.zones.battlefield.find(x => x.uid === u).tapped, st1)), 'Starting Town entered tapped on your second turn');
+    const st2 = await inject('Starting Town', 'Land — Town', "This land enters tapped unless it's your first, second, or third turn of the game.\n{T}: Add {C}.\n{T}, Pay 1 life: Add one mana of any color."); await wait(page, 300);
+    await page.evaluate(() => { const me = Arena._state().players.me; me.turnsBegun = 4; me.landsThisTurn = 0; });
+    await handCard(st2).click(); await wait(page, 500);
+    assert((await page.evaluate(u => Arena._state().players.me.zones.battlefield.find(x => x.uid === u).tapped, st2)), 'Starting Town entered untapped on your fourth turn');
+    await dropMine('Starting Town'); await dropMine('Starting Town');
+    // Maze of Ith: untap an attacking creature, and it deals and takes no combat damage this turn
+    const maze = await myCreature('Maze of Ith', 'Land', '{T}: Untap target attacking creature. Prevent all combat damage that would be dealt to and dealt by that creature this turn.', null, null);
+    await page.evaluate(u => { const s = Arena._state(); const c = s.players.me.zones.battlefield.find(x => x.uid === u); c.tapped = true; s.attackers.set(u, 'p2'); Arena.openTool('dice'); Arena.closeTool(); }, knight); await wait(page, 300);
+    await page.locator(`.seat-me .card[data-uid="${maze}"]`).click({ button: 'right' }); await wait(page, 300);
+    await menuClick(page, 'untap target attacking'); await wait(page, 400);
+    assert(await choosing(), 'Maze of Ith asked for no target');
+    await page.locator(`.seat-me .card[data-uid="${knight}"]`).click(); await wait(page, 300);
+    await settle(); await wait(page, 400);
+    const kn = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); return { tapped: c.tapped, flag: !!(c.eotFlags && c.eotFlags.noCombatDmg) }; }, knight);
+    assert(!kn.tapped && kn.flag, 'Maze of Ith did not untap the attacker and stop its combat damage: ' + JSON.stringify(kn));
+    await page.evaluate(() => Arena._state().attackers.clear());
+    await dropMine('Maze of Ith'); await dropMine('Test Knight');
+    // Borne Upon a Wind: flash for the rest of the turn, and a card
+    const bw = await inject('Borne Upon a Wind', 'Instant', 'You may cast spells this turn as though they had flash.\nDraw a card.'); await wait(page, 300);
+    const h1 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    await handCard(bw).click(); await wait(page, 400); await settle(); await wait(page, 400);
+    const bws = await page.evaluate(() => ({ flash: Arena._state().players.me.flashTurn === Arena._state().turn, hand: Arena._state().players.me.zones.hand.length }));
+    assert(bws.flash && bws.hand === h1, 'Borne Upon a Wind did not give flash this turn and draw: ' + JSON.stringify(bws));
+    // Disciple of Freyalise: sacrifice ANOTHER creature, gain and draw its power
+    const bear = await myCreature('Test Bear', 'Creature — Bear', '', '2', '2');
+    await myCreature('Test Squirrel', 'Creature — Squirrel', '', '1', '1');
+    const dis = await inject('Disciple of Freyalise', 'Creature — Elf Druid', "When Disciple of Freyalise enters, you may sacrifice another creature. If you do, you gain X life and draw X cards, where X is that creature's power.");
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.hand.find(x => x.uid === u); c.power = '3'; c.toughness = '3'; }, dis); await wait(page, 300);
+    const s0 = await page.evaluate(() => ({ life: Arena._state().players.me.life, hand: Arena._state().players.me.zones.hand.length }));
+    await handCard(dis).click(); await wait(page, 500);
+    await settle(); await wait(page, 300);
+    await confirmYes();
+    for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 300);
+    const offered = await page.locator('#fx-picker.open .fx-pick').evaluateAll(els => els.map(e => e.getAttribute('data-uid')));
+    assert(!offered.includes(dis), 'Disciple of Freyalise offered itself to sacrifice');
+    await pickFirst(bear);
+    await settle(); await wait(page, 500);
+    const s1 = await page.evaluate(() => ({ life: Arena._state().players.me.life, hand: Arena._state().players.me.zones.hand.length }));
+    assert((await where(bear)) === 'me:graveyard', 'the bear was not sacrificed');
+    assert(s1.life === s0.life + 2 && s1.hand === s0.hand - 1 + 2, `Disciple went from ${JSON.stringify(s0)} to ${JSON.stringify(s1)}, wanted 2 life and 2 cards for the 2-power bear`);
+    await dropMine('Disciple of Freyalise'); await dropMine('Test Squirrel');
+  });
   await r.step(page, "Thassa's Oracle wins the game when your devotion to blue covers your library", async () => {
     await toMain();
     const to = await inject("Thassa's Oracle", 'Creature — Merfolk Wizard', "When Thassa's Oracle enters, look at the top X cards of your library, where X is your devotion to blue. Put up to one of them on top of your library and the rest on the bottom of your library in a random order. If X is greater than or equal to the number of cards in your library, you win the game."); await wait(page, 300);

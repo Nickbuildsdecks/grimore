@@ -448,6 +448,10 @@
     if ((m = new RegExp(`^~ has ${NUM} or more ([a-z+\\-/0-9]+) counters on it$`).exec(t)) && num(m[1]) != null) return { selfCounterMin: { kind: m[2], n: num(m[1]) } };
     if ((m = new RegExp(`^(?:there are ${NUM} or more cards in your graveyard|${NUM} or more cards are in your graveyard)$`).exec(t))) return { gyMin: num(m[1] || m[2]) };
     if (/^~ is equipped$/.test(t)) return { selfEquipped: true };
+    if (/^you(?:'ve)? created a token this turn$/.test(t)) return { tokenTurn: true };
+    if ((m = new RegExp(`^an opponent cast ${NUM} or more spells this turn$`).exec(t))) return { oppSpellsMin: num(m[1]) };
+    if ((m = new RegExp(`^an opponent lost ${NUM} or more life this turn$`).exec(t))) return { oppLostMin: num(m[1]) };
+    if (/^an opponent lost life this turn$/.test(t)) return { oppLostMin: 1 };
     if (/^~ is enchanted$/.test(t)) return { selfEnchanted: true };
     return null;
   }
@@ -534,7 +538,7 @@
       const to = readRef(m[3], ctx); if (!to || !src || !pw) return null;
       return [{ op: 'damage', amt: { powerOf: pw }, to, src }];
     }],
-    [/^(@t\d+|~) fights? (@t\d+|~|another target creature|up to one target creature)$/, (m, ctx) => {
+    [/^(@t\d+|~|it) fights? (@t\d+|~|another target creature|up to one target creature)$/, (m, ctx) => {
       const a = readRef(m[1], ctx), b = readRef(m[2], ctx); if (!a || !b) return null;
       return [{ op: 'fight', a, b }];
     }],
@@ -545,6 +549,7 @@
       const parts = m[1].split(/ and (?=@t)/); const ops = []; for (const p of parts) { const r = readRef(p, ctx); if (!r) return null; ops.push({ op: 'exile', to: r }); } return ops;
     }],
     [/^return (.+?) to (?:its|their) owners?'s? hands?$/, (m, ctx) => { const parts = m[1].split(/ and (?=@t)/); const ops = []; for (const p of parts) { const r = readRef(p, ctx); if (!r) return null; ops.push({ op: 'bounce', to: r }); } return ops; }],
+    [/^return that card to your hand$/, (m, ctx) => { const r = readRef('that card', ctx); return r ? [{ op: 'toHand', to: r }] : null; }],
     [/^return (@t\d+|~) (?:from your graveyard )?to (?:your|its owner's) hand$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'toHand', to: r }] : null; }],
     [/^return (@t\d+|~) (?:from your graveyard )?to the battlefield(?: under (?:your|its owner's) control)?( tapped)?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'reanimate', to: r, tapped: !!m[2] }] : null; }],
     [/^put (@t\d+) onto the battlefield under your control( tapped)?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'reanimate', to: r, tapped: !!m[2] }] : null; }],
@@ -774,6 +779,10 @@
     [/^(?:untap (@t\d+) and )?gain control of (@t\d+|it|that creature)( until end of turn)?$/, (m, ctx) => { const to = readRef(m[2], ctx) || (m[1] && readRef(m[1], ctx)); if (!to) return null; const op = { op: 'control', to, eot: !!m[3] }; if (m[1]) op.untap = true; return [op]; }],
     [/^you become the monarch$/, () => [{ op: 'monarch' }]],
     [/^prevent all combat damage that would be dealt this turn$/, () => [{ op: 'fog' }]],
+    // Maze of Ith: one creature neither deals nor is dealt combat damage this turn
+    [/^prevent all combat damage that would be dealt to and dealt by (@t\d+|that creature|it) this turn$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'flagEOT', to: r, flag: 'noCombatDmg' }] : null; }],
+    [/^spells have flash this turn$/, () => [{ op: 'flashTurn' }]],
+    [/^creatures without flying can't block this turn$/, () => [{ op: 'groundNoBlock' }]],
     // Goblin Guide, Dark Confidant style: reveal the top card, a land goes to hand
     [/^(defending player|each opponent|@t\d+|you) reveals? the top card of (?:their|your) library$/, (m, ctx) => { const who = readRef(m[1], ctx); if (!who) return null; const op = { op: 'revealTop', who }; ctx._top = op; ctx.last = 'revealedTop'; return [op]; }],
     [/^if it's a land card, (?:that player|you|they) puts? it into (?:their|your) hand$/, (m, ctx) => { if (!ctx._top) return null; ctx._top.ifLand = 'hand'; return []; }],
@@ -975,8 +984,16 @@
         let mandatory = false;
         const lo = eff.ops[eff.ops.length - 1];
         if (!prev.length && m0[1] === 'do' && lo && lo.op === 'sacrifice' && lo.who && lo.who.you && !lo.optional) { prev.push(eff.ops.pop()); mandatory = true; }
-        const t2 = extractTargets(m0[2], eff.targets);
+        let thenText = m0[2], xCnt = null;
+        const wx = /, where x is (.+)$/.exec(thenText);
+        if (wx) {
+          const sacPrev = prev.some(o => o.op === 'sacrifice');
+          xCnt = sacPrev && /^(?:that creature's|the sacrificed creature's) power$/.test(wx[1]) ? { sacrificedPower: true } : readCount(wx[1], ctx);
+          if (xCnt) thenText = thenText.slice(0, wx.index);
+        }
+        const t2 = extractTargets(thenText, eff.targets);
         const then = subOps(t2, ctx);
+        if (then && xCnt) replaceX(then, xCnt);
         if (prev.length && then && then.length) {
           prev.forEach(o => { delete o.optional; delete o._sent; });
           if (mandatory) eff.ops.push({ op: 'ifDo', ops: prev, then, mandatory: true });
@@ -1017,6 +1034,8 @@
       }
       // a permission, not a choice: nothing to ask on resolution (CR 305.2)
       s = s.replace(/^(?:you may )?play (an|up to two|two|up to three|three) additional lands? this turn$/, (q, a) => `extra land drop ${/three/.test(a) ? 3 : /two/.test(a) ? 2 : 1}`);
+      // Borne Upon a Wind: a permission for the rest of the turn, nothing to choose on resolution
+      s = s.replace(/^you may cast spells this turn as though they had flash$/, 'spells have flash this turn');
       if (/^you may /.test(s)) { optional = true; s = s.replace(/^you may /, ''); }
       if (/^(if|as long as|unless|for each|where|this ability|activate|spend|cast(?! a spell with mana value| (?:that card|those cards|them|it|the exiled cards?)\b)|you can't|it costs|~ costs|this spell costs)\b/.test(s)) { eff.unparsed.push(raw); continue; }
       let t = extractTargets(s, eff.targets);
@@ -1222,12 +1241,14 @@
       else if (/^(\{[^}]+\})+$/.test(part)) c.mana += part;
       else if (/^sacrifice ~$/.test(part)) c.sacSelf = true;
       else if (/^exile ~ from your graveyard$/.test(part)) c.exileSelf = true;
+      else if (/^exile ~$/.test(part)) { c.exileSelf = true; c.exileSelfBf = true; }
       else if (/^pay (\d+) life$/.test(part)) c.life = +/(\d+)/.exec(part)[1];
       else if (/^discard (a|one|two) cards?$/.test(part)) c.discard = num(/discard (\w+)/.exec(part)[1]);
       else if (/^discard ~$/.test(part)) c.discardSelf = true;
       else if (/^pay life equal to the number of colors in your commanders?'? color identity$/.test(part)) c.lifeCmdColors = true;
       else if (/^sacrifice (a|an|another) ([a-z]+|nonland permanent|nontoken creature)$/.test(part) && !/^sacrifice \w+ (this|that|it)$/.test(part)) { const r = /^sacrifice (\w+) (.+)$/.exec(part); c.sac = { kind: r[2], other: r[1] === 'another' }; }
       else if (/^sacrifice (two|three|four|five|six|seven|eight|nine|ten) (other )?(creatures|artifacts|lands|enchantments|permanents|nonland permanents|tokens|nontoken creatures)$/.test(part)) { const r = /^sacrifice (\w+) (other )?(.+)$/.exec(part); c.sac = { kind: r[3].replace(/s$/, ''), other: !!r[2], n: num(r[1]) }; }
+      else if (/^sacrifice (an?|another|two|three) (other )?(artifacts?|creatures?|enchantments?|lands?)(?: and\/or | or )(artifacts?|creatures?|enchantments?|lands?)$/.test(part)) { const r = /^sacrifice (\S+) (other )?(\w+?)s?(?: and\/or | or )(\w+?)s?$/.exec(part); c.sac = { kind: r[3] + ' or ' + r[4], other: !!r[2] || r[1] === 'another', n: /^an?$|^another$/.test(r[1]) ? 1 : num(r[1]) }; }
       else if (/^remove (a|one|two|three|x) ([+-]1\/[+-]1|\w+) counters? from ~$/.test(part)) { const r = /^remove (\w+) (\S+)/.exec(part); c.removeCounters = { n: num(r[1]), kind: r[2] }; }
       else c.other.push(part);
     }
@@ -1364,6 +1385,7 @@
       return { kind: 'static', text: line, altCost: alt, status: 'auto' };
     }
     // Blasphemous Edict: "you may pay {b} rather than pay ~'s mana cost if there are thirteen or more creatures on the battlefield"
+    if ((m = /^if (.+?), you may pay ((?:\{[^}]+\})+) rather than pay (?:~'s|this spell's) mana cost$/.exec(line))) { const c = parseCond(m[1]); return { kind: 'static', text: line, altCost: { mana: m[2], condFx: c }, status: c ? 'auto' : 'assist' }; }
     if ((m = /^you may pay ((?:\{[^}]+\})+) rather than pay (?:~'s|this spell's) mana cost if (.+)$/.exec(line))) { const c = parseCond(m[2]); return { kind: 'static', text: line, altCost: { mana: m[1], condFx: c }, status: c ? 'auto' : 'assist' }; }
     if ((m = /^~ enters(?: the battlefield)? tapped unless you control an? (\w+)(?: or an? (\w+))?$/.exec(line))) return { kind: 'static', text: line, entersTapped: { unless: [m[1], m[2]].filter(Boolean) }, status: 'auto' };
     if ((m = /^~ enters(?: the battlefield)? tapped unless you control (two|three) or more basic lands$/.exec(line))) return { kind: 'static', text: line, entersTapped: { basicMin: num(m[1]) }, status: 'auto' };
@@ -1372,6 +1394,7 @@
     if (/^~ enters(?: the battlefield)? tapped unless you control a legendary creature$/.test(line)) return { kind: 'static', text: line, entersTapped: { legendaryCreature: true }, status: 'auto' };
     if (/^~ enters(?: the battlefield)? tapped unless you have two or more opponents$/.test(line)) return { kind: 'static', text: line, entersTapped: { oppsMin: 2 }, status: 'auto' };
     if ((m = /^~ enters(?: the battlefield)? tapped unless you control (two|three|four) or more other (plains|islands|swamps|mountains|forests|lands)$/.exec(line))) return { kind: 'static', text: line, entersTapped: { typeMin: num(m[1]), type: m[2].replace(/s$/, '').replace(/^island$/, 'island') }, status: 'auto' };
+    if (/^~ enters(?: the battlefield)? tapped unless it's your first, second, or third turn of the game$/.test(line)) return { kind: 'static', text: line, entersTapped: { firstTurns: 3 }, status: 'auto' };
     if (/^~ enters(?: the battlefield)? tapped unless /.test(line)) return { kind: 'static', text: line, entersTapped: 'ask', status: 'assist' };
     // token and counter doublers (CR 614.1): applied by the table when the effect happens
     if (/^if an effect would create one or more tokens under your control, it creates twice that many of those tokens instead$|^if one or more tokens would be created under your control, twice that many of those tokens are created instead$/.test(line)) return { kind: 'static', text: line, repl: { tokenMult: 2 }, status: 'auto' };
@@ -1438,6 +1461,8 @@
     { const ov = parseOverlay(line); if (ov) return { kind: 'static', text: line, overlay: ov, status: 'auto' }; }
     // Champion's Helm: "as long as equipped creature is legendary, it has hexproof"
     if ((m = /^as long as (?:enchanted|equipped) creature is legendary, it has (.+)$/.exec(line))) { const kws = kwSplit(m[1]); return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws, ifLegendary: true }, status: kws.length ? 'auto' : 'manual' }; }
+    // Commander's Plate: protection from the colors outside its controller's commanders' color identity
+    if ((m = /^equipped creature gets ([+-]\d+)\/([+-]\d+) and has protection from each color that's not in your commander's color identity$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'attached', p: +m[1], t: +m[2], kws: [], protOutsideCmd: true }, status: 'auto' };
     if ((m = /^(enchanted|equipped) creature gets ([+-]\d+)\/([+-]\d+)(?: and has (.+))?$/.exec(line))) { const kws = m[4] ? kwSplit(m[4]) : []; return { kind: 'static', text: line, buff: { who: 'attached', p: +m[2], t: +m[3], kws }, status: m[4] && !kws.length ? 'assist' : 'auto' }; }
     if ((m = /^(enchanted|equipped) creature has (.+)$/.exec(line))) { const kws = kwSplit(m[2]); return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws }, status: kws.length ? 'auto' : 'manual' }; }
     if (/^enchanted creature can't attack or block(?:, and its activated abilities can't be activated)?$/.test(line)) return { kind: 'static', text: line, restrict: { who: 'attached', cantAttack: true, cantBlock: true }, status: /activated/.test(line) ? 'assist' : 'auto' };
