@@ -79,7 +79,16 @@ function runner(suite, outDir) {
         // keep Playwright's call log (what was waited for, what covered the element) and what the table showed
         const why = String(e.message || '').split('\n').map(x => x.trim()).filter(Boolean).slice(0, 8).join(' | ').slice(0, 900);
         const ui = await page.evaluate(() => { try { const s = typeof Arena !== 'undefined' && Arena._state ? Arena._state() : null; const bn = document.querySelector('#mode-banner'); const banner = bn ? bn.textContent || '' : ''; const dlg = document.querySelector('.modal.open, #dialog-modal.open'); const anims = (document.getAnimations ? document.getAnimations() : []).slice(0, 8).map(a => (a.animationName || a.transitionProperty || '?') + '@' + ((a.effect && a.effect.target && (a.effect.target.id || a.effect.target.className)) || '').toString().slice(0, 40)); return JSON.stringify({ phase: s && s.phase, active: s && s.activeSeat, stack: s && s.stack.length, mode2: s && s.mode2 ? s.mode2.kind : null, bannerShown: bn ? getComputedStyle(bn).display : null, banner: banner.trim().slice(0, 80), dialog: dlg ? (dlg.id || dlg.className) + ': ' + dlg.textContent.trim().slice(0, 160) : null, body: document.body.className.slice(0, 120), scroll: [scrollX, scrollY, document.scrollingElement.scrollHeight, innerHeight], anims, nAnims: document.getAnimations ? document.getAnimations().length : -1 }); } catch (x) { return 'ui?'; } }).catch(() => 'ui?');
-        results.push({ ok: false, suite, label, err: why + ' || ui ' + ui });
+        // which cards move from frame to frame, and why (hover, classes, transform)
+        const jit = /not stable/.test(why) ? await page.evaluate(() => new Promise(res => {
+          const els = [...document.querySelectorAll('.card, .hand-card')]; const fr = []; let renders = 0;
+          const R = window.Arena && Arena._renders ? Arena._renders() : -1;
+          const snap = () => els.map(e => { const r = e.getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)].join(','); });
+          let n = 0; const tick = () => { fr.push(snap()); if (++n < 8) requestAnimationFrame(tick); else done(); }; requestAnimationFrame(tick);
+          function done() { const moved = []; els.forEach((e, i) => { const seq = fr.map(f => f[i]); if (new Set(seq).size > 1 && moved.length < 3) { const cs = getComputedStyle(e); moved.push({ cls: e.className.slice(0, 90), uid: e.dataset.uid, hover: e.matches(':hover'), seq: seq.slice(0, 5), tf: cs.transform.slice(0, 60), tr: cs.transitionDuration, parent: (e.parentElement && e.parentElement.className || '').slice(0, 50), ptf: e.parentElement ? getComputedStyle(e.parentElement).transform.slice(0, 40) : '' }); } });
+            res(JSON.stringify({ moved: moved.length, rendersDuring: window.Arena && Arena._renders ? Arena._renders() - R : -1, sample: moved })); }
+        })).catch(() => 'jit?') : '';
+        results.push({ ok: false, suite, label, err: why + ' || ui ' + ui + (jit ? ' || jitter ' + jit : '') });
         if (outDir) await page.screenshot({ path: `${outDir}/FAIL-${suite}-${label.replace(/\W+/g, '_')}.png` }).catch(() => {});
         await page.keyboard.press('Escape').catch(() => {});
       }
