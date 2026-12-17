@@ -6905,9 +6905,11 @@ const Arena = (() => {
         // Rishkar's Expertise: cast a spell from your hand without paying its mana cost
         const seat = ctx.controller; if (!fxHuman(seat)) return;
         const mvMax = op.mvAmt ? fxAmount(op.mvAmt, ctx) : op.mvMax;   // Buster Sword: "less than or equal to that damage"
-        const pool = P(seat).zones.hand.filter(x => !typesOf(x).isLand && (x.cmc || 0) <= mvMax);
-        if (!pool.length) { toast(`You have no spell with mana value ${mvMax} or less in your hand.`, 'info'); return; }
-        const got = await fxPick({ title: `${ctx.srcName}: cast a spell with mana value ${mvMax} or less for free`, cards: pool.map(card => ({ card })), min: op.may ? 0 : 1, max: 1, ok: 'Cast it' });
+        const tyOk = x => { if (!op.types) return true; const tl = String((faceOf(x) || x).typeLine || '').toLowerCase(); return op.types.some(t => t === 'noncreature' ? !/\bcreature\b/.test(tl) : t === 'historic' ? /\b(?:artifact|legendary|saga)\b/.test(tl) : new RegExp(`\\b${t}\\b`).test(tl)); };
+        const pool = P(seat).zones.hand.filter(x => !typesOf(x).isLand && (x.cmc || 0) <= mvMax && tyOk(x));
+        const kindTxt = op.types ? op.types.join(' or ') + ' ' : '';
+        if (!pool.length) { toast(`You have no ${kindTxt}spell with mana value ${mvMax} or less in your hand.`, 'info'); return; }
+        const got = await fxPick({ title: `${ctx.srcName}: cast a ${kindTxt}spell with mana value ${mvMax} or less for free`, cards: pool.map(card => ({ card })), min: op.may ? 0 : 1, max: 1, ok: 'Cast it' });
         const x = got && got[0] && cardByUid(got[0]);
         if (x) await fxCast(x, seat, { fromZone: 'hand', free: true });
         return;

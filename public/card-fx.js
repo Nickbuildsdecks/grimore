@@ -1016,6 +1016,8 @@
     [/^(?:if you do, )?(?:you may )?cast the copy without paying its mana cost$/, () => []],
     [/^exile an? ([a-z, ]+?) card from your hand$/, (m, ctx) => { ctx.last = 'exiled'; return [{ op: 'exileFromHand', filter: m[1].replace(/,/g, '') }]; }],
     [/^cast a spell with mana value (\d+) or less from your hand without paying its mana cost$/, (m) => [{ op: 'freeCast', mvMax: +m[1] }]],
+    // "you may cast an instant or sorcery spell with mana value 3 or less from your hand without paying its mana cost"
+    [/^(?:you may )?cast (?:a|an) ((?:artifact|creature|enchantment|instant|sorcery|planeswalker|battle|noncreature|historic)(?:,? (?:or|and\/or) (?:artifact|creature|enchantment|instant|sorcery|planeswalker|battle))?) spell with mana value (\d+) or less from your hand without paying its mana cost$/, (m) => [{ op: 'freeCast', mvMax: +m[2], types: m[1].split(/,? (?:or|and\/or) /), may: true }]],
     [/^play the exiled card without paying its mana cost(?: if (.+))?$/, (m) => { const c = m[1] ? parseCond(m[1]) : null; return [{ op: 'playHideaway', cond: c, condText: m[1] && !c ? m[1] : null }]; }],
     [/^put your commander into your hand from the command zone$/, () => [{ op: 'cmdToHand' }]],
     // Myriad Landscape: two basics that share a land type
@@ -1560,7 +1562,7 @@
       s = s.replace(/^(each player|each opponent) search(?:es)? their library for (an? .+?), puts? (?:it|that card) onto the battlefield( tapped)?(?:, then shuffles?)?$/, (q, w, f, tp) => `${w} eachsearch ${f}${tp ? ' tapped' : ''}`);
       if (/^you may /.test(s)) { optional = true; s = s.replace(/^you may /, ''); }
       ctx.mayNow = optional;
-      if (/^(if|as long as|unless|for each(?! (?:token|creature token|artifact token) you control, create a token that's a copy)|where|this ability|activate|spend|cast(?! a spell with mana value| (?:that card|those cards|them|it|the exiled cards?)\b)|you can't|it costs|~ costs|this spell costs)\b/.test(s)) { eff.unparsed.push(raw); continue; }
+      if (/^(if|as long as|unless|for each(?! (?:token|creature token|artifact token) you control, create a token that's a copy)|where|this ability|activate|spend|cast(?! (?:a|an) (?:[a-z]+(?:,? (?:or|and\/or) [a-z]+)? )?spell with mana value| (?:that card|those cards|them|it|the exiled cards?)\b)|you can't|it costs|~ costs|this spell costs)\b/.test(s)) { eff.unparsed.push(raw); continue; }
       let t = extractTargets(s, eff.targets);
       t = carrySubject(t);
       let all = [];
