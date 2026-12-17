@@ -269,16 +269,18 @@
     g = g.trim();
     let mm, sub = null, wc = null;
     if ((mm = / with (?:an? )?([+-]1\/[+-]1|\w+) counters? on (?:it|them)$/.exec(g))) { wc = mm[1]; g = g.slice(0, mm.index); }
+    let et = false;
+    if ((mm = / that entered(?: the battlefield)?(?: under your control)? this turn$/.exec(g))) { et = true; g = g.slice(0, mm.index); }
     if ((mm = /^((?:each|all) )?(other )?([a-z]+) (creatures?(?: you control| you don't control| your opponents control| an opponent controls)?)$/.exec(g)) && !GROUP_NOT_SUB.has(mm[3]) && !/^non/.test(mm[3])) { sub = mm[3]; g = (mm[1] || '') + (mm[2] || '') + mm[4]; }
     // "Dragons you control", "other Elves you control": a creature type standing alone
     if (!sub && (mm = /^((?:each|all) )?(other )?([a-z]+) (you control|your opponents control|an opponent controls)$/.exec(g)) && /s$/.test(mm[3]) && !GROUP_NOT_SUB.has(mm[3]) && !/^non/.test(mm[3]) && !TYPE_PLURALS.test(mm[3])) {
       const grp = { each: 'permanent', adj: [], ctrl: mm[4] === 'you control' ? 'you' : 'opp', subtype: singular(mm[3]) };
-      if (mm[2]) grp.other = true; if (wc) grp.withCounter = wc;
+      if (mm[2]) grp.other = true; if (wc) grp.withCounter = wc; if (et) grp.enteredTurn = true;
       return grp;
     }
     const grp0 = readGroup0(g);
-    if (grp0 && typeof grp0 === 'object' && grp0.adj) { if (sub) grp0.subtype = sub; if (wc) grp0.withCounter = wc; }
-    else if ((sub || wc) && grp0) return null;
+    if (grp0 && typeof grp0 === 'object' && grp0.adj) { if (sub) grp0.subtype = sub; if (wc) grp0.withCounter = wc; if (et) grp0.enteredTurn = true; }
+    else if ((sub || wc || et) && grp0) return null;
     return grp0;
   }
   function readGroup0(g) {
@@ -528,6 +530,10 @@
   // Every pattern runs on a clause whose targets are already @tN placeholders.
   const SUBJ = '(~|it|you|@t\\d+|that creature|that player|each opponent|each player|its controller|target player|enchanted creature|equipped creature)';
   const PATTERNS = [
+    // Aggravated Assault, Relentless Assault: one more combat this turn (CR 500.8)
+    [/^after (?:this|the) (?:main )?phase, there is an additional combat phase(?: followed by an additional main phase)?$/, () => [{ op: 'extraCombat' }]],
+    // planeswalker ultimates: "you get an emblem with \"creatures you control get +2/+2 and have flying.\"" (CR 114)
+    [/^you get an emblem with "(.+?)\.?"$/, (m) => { const st = parseStatic(m[1]); return st && st.status === 'auto' && st.kind === 'static' ? [{ op: 'emblem', text: m[1] }] : null; }],
     // damage
     [new RegExp(`^(?:${SUBJ} )?deals? ${NUM} damage to (.+?)(?: and ${NUM} damage to (.+?))?(?: and (\\d+|x) damage to (.+?))?$`), (m, ctx) => {
       const src = m[1] === 'it' && ctx.last === 'ev' ? { ev: true } : m[1] && m[1] !== '~' && m[1] !== 'it' ? readRef(m[1], ctx) : { self: true };
@@ -1065,6 +1071,15 @@
       if ((m0 = /^if it's a land card, (?:that player|you|they) puts? it into (?:their|your) hand$/.exec(s)) && ctx._top) { ctx._top.ifLand = 'hand'; continue; }
       // Noxious Gearhulk: "if a creature is destroyed this way, you gain life equal to its toughness"
       if ((m0 = /^if (?:a creature|that creature|it) (?:is|was) destroyed this way, you gain life equal to its toughness$/.exec(s)) && eff.ops.some(o => o.op === 'destroy')) { eff.ops.push({ op: 'if', cond: { destroyedMin: 1 }, ops: [{ op: 'gainLife', who: { you: true }, amt: { destroyedTough: true } }] }); continue; }
+      // Entish Restoration: "if you control a creature with power 4 or greater, instead search your library for up to three ..."
+      if ((m0 = /^if (.+?), instead (.+)$/.exec(s)) && eff.ops.length) {
+        const cond = parseCond(m0[1]);
+        const sub = cond && parseEffect(m0[2], null, { thatPlayer: ctx.thatPlayer, evAmt: ctx.evAmt });
+        const n = sub && sub.status === 'auto' && !(sub.targets || []).length ? sub.ops.length : 0;
+        const tail = n ? eff.ops.slice(-n) : [];
+        if (n && tail.length === n && tail.every((o, i) => o.op === sub.ops[i].op)) { eff.ops.splice(-n, n); eff.ops.push({ op: 'if', cond, ops: sub.ops, orElse: tail }); continue; }
+        eff.unparsed.push(raw); continue;
+      }
       if ((m0 = /^if (.+?), (.+)$/.exec(s)) && !/^if (?:you do|you don't|~ was kicked|this spell was kicked|it was kicked)/.test(s)) {
         const cond = parseCond(m0[1]);
         if (cond && condOps(cond, m0[2], eff, ctx)) continue;
@@ -1311,7 +1326,7 @@
     const cl = /\.? this ability costs \{(\d+)\} less to activate for each (.+?)$/.exec(body);
     if (cl) { costLess = { n: +cl[1], each: cl[2] }; body = body.slice(0, cl.index); }
     // mana abilities: nothing for the table to do but tap
-    if (/^add \{|^add (one|two|three|x) mana|^add mana|^add an amount of/.test(body)) return { kind: 'mana', text: line, cost, status: 'none' };
+    if (/^add \{|^add (one|two|three|x) mana|^add mana|^add an amount of|^add (?:two|three|four|five|six|seven|eight|ten) \{[wubrgc]\}(?:\. spend this mana only .+)?$/.test(body)) return { kind: 'mana', text: line, cost, status: 'none' };
     const eff = parseEffect(body);
     let status = eff.status;
     if (cost.other.length && status === 'auto') status = 'assist';
@@ -1433,6 +1448,8 @@
     if (/^~ enters(?: the battlefield)? tapped unless you have two or more opponents$/.test(line)) return { kind: 'static', text: line, entersTapped: { oppsMin: 2 }, status: 'auto' };
     if ((m = /^~ enters(?: the battlefield)? tapped unless you control (two|three|four) or more other (plains|islands|swamps|mountains|forests|lands)$/.exec(line))) return { kind: 'static', text: line, entersTapped: { typeMin: num(m[1]), type: m[2].replace(/s$/, '').replace(/^island$/, 'island') }, status: 'auto' };
     if (/^~ enters(?: the battlefield)? tapped unless it's your first, second, or third turn of the game$/.test(line)) return { kind: 'static', text: line, entersTapped: { firstTurns: 3 }, status: 'auto' };
+    // Castle Garenbrig (2023 wording): "if you control a forest, ~ enters untapped. otherwise, it enters tapped"
+    if ((m = /^if you control an? (\w+)(?: or an? (\w+))?, ~ enters(?: the battlefield)? untapped\. otherwise, (?:it|~) enters(?: the battlefield)? tapped$/.exec(line))) return { kind: 'static', text: line, entersTapped: { unless: [m[1], m[2]].filter(Boolean) }, status: 'auto' };
     if (/^~ enters(?: the battlefield)? tapped unless /.test(line)) return { kind: 'static', text: line, entersTapped: 'ask', status: 'assist' };
     // token and counter doublers (CR 614.1): applied by the table when the effect happens
     if (/^if an effect would create one or more tokens under your control, it creates twice that many of those tokens instead$|^if one or more tokens would be created under your control, twice that many of those tokens are created instead$/.test(line)) return { kind: 'static', text: line, repl: { tokenMult: 2 }, status: 'auto' };
@@ -1526,6 +1543,8 @@
     }
     if ((m = /^attacking creatures you control (?:get ([+-]\d+)\/([+-]\d+)(?: and )?)?(?:have (.+))?$/.exec(line)) && (m[1] || m[3])) { const kws = m[3] ? kwSplit(m[3]) : []; return !m[3] || kws.length ? { kind: 'static', text: line, buff: { who: 'mine', attacking: true, p: m[1] ? +m[1] : 0, t: m[2] ? +m[2] : 0, kws }, status: 'auto' } : null; }
     if ((m = /^~ and other (permanents|creatures) you control have (.+)$/.exec(line))) { const kws = kwSplit(m[2]); return kws.length ? { kind: 'static', text: line, buff: { who: 'mine', p: 0, t: 0, kws, perms: m[1] === 'permanents' }, status: 'auto' } : null; }
+    // Avacyn, Angel of Hope: "other permanents you control have indestructible"
+    if ((m = /^(other )?(?:nonland )?permanents you control have (.+)$/.exec(line)) && !/nonland/.test(line)) { const kws = kwSplit(m[2]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], p: 0, t: 0, kws, perms: true }, status: 'auto' }; }
     if ((m = /^(other )?creatures you control have (.+)$/.exec(line))) { const kws = kwSplit(m[2]); return kws.length ? { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], p: 0, t: 0, kws }, status: 'auto' } : null; }
     if ((m = /^creatures your opponents control get ([+-]\d+)\/([+-]\d+)$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'theirs', p: +m[1], t: +m[2], kws: [] }, status: 'assist' };
     if (/^~ can't block$/.test(line)) return { kind: 'static', text: line, self: { cantBlock: true }, status: 'auto' };

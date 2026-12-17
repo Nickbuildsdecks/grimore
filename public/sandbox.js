@@ -3082,6 +3082,8 @@ const Arena = (() => {
     if (ph === 'beginCombat') { setPhase('declareAttackers'); mpSendPhase(); return; }
     if (ph === 'declareAttackers' || ph === 'declareBlockers' || ph === 'combat') { resolveMyCombat(); return; }
     if (ph === 'endCombat') { setPhase('main2'); mpSendPhase(); return; }
+    // an additional combat phase followed by an additional main phase (CR 500.8)
+    if (ph === 'main2' && state.extraCombat && state.extraCombat.turn === state.turn && state.extraCombat.n > 0) { state.extraCombat.n--; state.attackers.clear(); state.blocks.clear(); setPhase('beginCombat', { silent: true }); setPhase('declareAttackers'); log('Additional combat — declare attackers.'); mpSendPhase(); return; }
     if (ph === 'main2' || ph === 'end' || ph === 'cleanup') { endTurn(); return; }
     const ni = state.phaseIdx + 1;
     setPhase(PHASE_ORDER[ni] || 'main1');
@@ -4399,7 +4401,10 @@ const Arena = (() => {
     Object.entries(state.players).forEach(([seat, p]) => p.zones.battlefield.forEach(c => all.push({ c, seat })));
     const isCreature = (c) => /creature/i.test(faceOf(c).typeLine || c.typeLine || '') && !c.faceDown;
     const addBuff = (g, b) => { g.p += b.p || 0; g.t += b.t || 0; (b.kws || b.k || []).forEach(k => g.kws.add(k)); };
-    all.forEach(({ c: src, seat }) => {
+    // emblems are static sources in the command zone (CR 114.4)
+    const emb = [];
+    Object.entries(state.players).forEach(([seat, p]) => (p.emblems || []).forEach(e => { if (isLocalSeat(seat)) emb.push({ c: e, seat }); }));
+    all.concat(emb).forEach(({ c: src, seat }) => {
       if (src.faceDown) return;
       if (!isLocalSeat(seat)) {
         // a remote aura/equipment on one of our creatures, or "creatures your opponents control get -1/-1"
@@ -4856,6 +4861,7 @@ const Arena = (() => {
     seats.forEach(seat => P(seat).zones.battlefield.forEach(c => {
       if (g.other && c.uid === ctx.srcUid) return;
       if (notT.includes(c.uid)) return;
+      if (g.enteredTurn && c._etbTurn !== state.turn) return;
       const obj = fxObjOf(c, seat, 'battlefield', ctx.controller);
       obj.kws = obj.kws.filter(k => k !== 'hexproof' && k !== 'shroud');     // "each" doesn't target
       if (g.andWalkers && obj.types.isPlaneswalker) { out.push({ kind: 'card', uid: c.uid, seat, zone: 'battlefield' }); return; }
@@ -4999,6 +5005,15 @@ const Arena = (() => {
         const pa = Math.max(0, (effectivePT(ca) || { power: 0 }).power), pb = Math.max(0, (effectivePT(cb) || { power: 0 }).power);
         fxDamage(b, pa, ctx, typesOf(ca)); fxDamage(a, pb, ctx, typesOf(cb));
         return;
+      }
+      case 'extraCombat':
+        if (!state.extraCombat || state.extraCombat.turn !== state.turn) state.extraCombat = { turn: state.turn, n: 0 };
+        state.extraCombat.n++;
+        log(`${escapeHtml(ctx.srcName || 'It')}: there will be an additional combat phase this turn, after main phase 2 begins.`); return;
+      case 'emblem': {
+        const p = P(ctx.controller); if (!p) return;
+        p.emblems = (p.emblems || []).concat([{ uid: 'emblem' + Math.floor(Math.random() * 1e9), name: (ctx.srcName || 'Planeswalker') + ' emblem', typeLine: 'Emblem', oracle: op.text, colors: '' }]);
+        log(`${pname(ctx.controller)} got an emblem: "${escapeHtml(op.text)}".`); fxDirty(); return;
       }
       case 'destroy':
         fxCardsOf(fxRef(op.to, ctx)).forEach(o => {
@@ -7707,6 +7722,7 @@ const Arena = (() => {
   // A permanent entered the battlefield (CR 603.6a, 614.1c/d).
   function fxOnEnter(c, seat, fromZone) {
     fxDirty();
+    c._etbTurn = state.turn;
     if (!FX || c.faceDown || c.isAbility || !isLocalSeat(seat)) return;
     const fx = fxOf(c);
     if (fx && fxOn() && typesOf(c).isCreature) {

@@ -1177,6 +1177,36 @@ async function suiteRules(browser, base, r) {
     assert(/battlefield/.test(String(await where(big2))), 'without a death this turn, Tragic Slip should only give -1/-1, but the 6/6 left the battlefield');
     await page.evaluate(u => { const p = Arena._state().players.p2; p.zones.battlefield = p.zones.battlefield.filter(x => x.uid !== u); }, big2);
   });
+  await r.step(page, 'Round 28: emblems, Avacyn shares indestructible, an additional combat phase', async () => {
+    await toMain();
+    const knight = await myCreature('Test Squire', 'Creature — Human Soldier', '', '2', '2');
+    const em = await inject('Test Emblem', 'Sorcery', 'You get an emblem with "Creatures you control get +2/+2 and have flying."'); await wait(page, 300);
+    await handCard(em).click(); await wait(page, 400); await settle(); await wait(page, 500);
+    const pt = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); const p = Arena._pt(c); return [p.power, p.toughness]; }, knight);
+    assert(pt[0] === 4 && pt[1] === 4, 'the emblem should make a 2/2 into a 4/4, it is ' + pt.join('/'));
+    assert(await page.evaluate(() => (Arena._state().players.me.emblems || []).length === 1), 'no emblem was recorded');
+    await page.evaluate(() => { Arena._state().players.me.emblems = []; });
+    // Avacyn: other permanents you control have indestructible, so a destroy spell on your artifact does nothing
+    await myCreature('Avacyn, Angel of Hope', 'Legendary Creature — Angel', 'Flying, vigilance, indestructible\nOther permanents you control have indestructible.', '8', '8');
+    const rock = await myCreature('Test Rock', 'Artifact', '', null, null);
+    const sh = await inject('Test Shatter', 'Instant', 'Destroy target artifact.'); await wait(page, 300);
+    await handCard(sh).click(); await wait(page, 400);
+    assert(await choosing(), 'Test Shatter asked for no target');
+    await page.locator(`.seat-me .card[data-uid="${rock}"]`).click(); await wait(page, 300);
+    await settle(); await wait(page, 500);
+    assert(/battlefield/.test(String(await where(rock))), 'with Avacyn out, your artifact should be indestructible, it is in ' + (await where(rock)));
+    await dropMine('Avacyn, Angel of Hope'); await dropMine('Test Rock'); await dropMine('Test Squire');
+    // Aggravated Assault's effect: after main phase 2 comes one more combat
+    const aa = await inject('Test Assault', 'Sorcery', 'Untap all creatures you control. After this main phase, there is an additional combat phase followed by an additional main phase.'); await wait(page, 300);
+    await handCard(aa).click(); await wait(page, 400); await settle(); await wait(page, 400);
+    assert(await page.evaluate(() => { const e = Arena._state().extraCombat; return e && e.n === 1; }), 'the additional combat was not recorded');
+    await page.evaluate(() => { const s = Arena._state(); s.phase = 'main2'; });
+    await page.click('#btn-pass-phase'); await wait(page, 500);
+    const ph = await page.evaluate(() => Arena._state().phase);
+    assert(/declareAttackers|beginCombat/.test(ph), 'after main phase 2 the table should go to the additional combat, it went to ' + ph);
+    for (let i = 0; i < 6 && !/main2/.test(await page.evaluate(() => Arena._state().phase)); i++) { await page.click('#btn-pass-phase'); await wait(page, 400); }
+    assert(await page.evaluate(() => Arena._state().phase === 'main2'), 'the additional combat should end in an additional main phase');
+  });
   await r.step(page, 'Round 24: Veil of Summer, Mistrise Village and Haywire Mite', async () => {
     await toMain();
     // Veil of Summer: a card only if an opponent cast a blue or black spell, no counters this turn, hexproof from blue and black
