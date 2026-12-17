@@ -382,6 +382,8 @@
     if (/^(that player|its controller|that creature's controller|that permanent's controller|that land's controller|that artifact's controller|its owner|that spell's controller|that card's owner|its owner)$/.test(r)) {
       if (/^T\d+$/.test(ctx.last || '')) return { controllerOf: +ctx.last.slice(1) };
       if (r === 'that player' && ctx.thatPlayer) return { [ctx.thatPlayer]: true };
+      // Bonecrusher Giant: "that spell's controller" is the player whose spell made the trigger happen
+      if (r === "that spell's controller" && ctx.thatPlayer === 'caster') return { caster: true };
       return null;
     }
     if (r === 'defending player' && ctx.defending) return { defending: true };
@@ -485,6 +487,10 @@
     if ((m = new RegExp(`^you control ${NUM} or more artifacts with the same name as one another$`).exec(t))) return { sameNameArtMin: num(m[1]) };
     // Essence Flux: "if it's a spirit, ..." asks about the card the sentence before acted on
     if ((m = /^it's an? ([a-z]+)(?: card)?$/.exec(t)) && !/^(?:land|permanent|nonland|token)$/.test(m[1])) return { itSub: m[1] };
+    // Revolt (Fatal Push): a permanent you controlled left the battlefield this turn
+    if (/^a permanent you controlled left the battlefield this turn$/.test(t)) return { revolt: true };
+    // Delirium (Unholy Heat): four or more card types among cards in your graveyard
+    { const dm = new RegExp(`^there are ${NUM} or more card types among cards in your graveyard$`).exec(t); if (dm) return { gyTypesMin: num(dm[1]) }; }
     // Morbid (Tragic Slip): any creature, on any side, died this turn
     if (/^(?:a|another) creature died this turn$/.test(t)) return { diedTurn: true };
     // addendum: the spell resolves in the main phase it was cast in, so checking the phase now is the same test
@@ -602,6 +608,10 @@
       const p = /^(?:it|that creature|@t\d+) gets ([+-]\d+)\/([+-]\d+) until end of turn$/.exec(t2);
       const pumps = prev.filter(o => o.op === 'pump');
       if (p && pumps.length === 1) ops = prev.map(o => o.op === 'pump' ? Object.assign({}, o, { p: +p[1], t: +p[2] }) : o);
+      // Fatal Push: "destroy that creature if it has mana value 4 or less instead" (same target, new limit)
+      const dv = /^destroy (?:that creature|it|@t\d+) if it has mana value (\d+) or less$/.exec(t2);
+      const dests = prev.filter(o => o.op === 'destroy' && o.ifMvMax != null);
+      if (dv && dests.length === 1) ops = prev.map(o => o === dests[0] ? Object.assign({}, o, { ifMvMax: +dv[1] }) : o);
       // Rite of Replication: "create five of those tokens instead"
       const ct = new RegExp(`^create (${NUM}) of those tokens$`).exec(t2);
       const mades = prev.filter(o => o.op === 'copyToken' || o.op === 'tokens');
@@ -1010,7 +1020,7 @@
     // explore (CR 701.44): reveal the top card; a land goes to hand, otherwise a +1/+1 counter and the card may go to the graveyard
     [/^(~|it|that creature|@t\d+) explores(?:, then (?:it|~) explores again| twice| again)?$/, (m, ctx) => { const r = m[1] === '~' || (m[1] === 'it' && !ctx.last) ? { self: true } : readRef(m[1], ctx); if (!r) return null; const o = { op: 'explore', to: r }; return /then|twice/.test(m[0]) ? [o, Object.assign({}, o)] : [o]; }],
     // connive (CR 701.50): draw, then discard; a nonland discard puts a +1/+1 counter on it
-    [/^(~|it|target creature you control) connives?$/, (m, ctx) => { const r = m[1] === '~' || m[1] === 'it' ? { self: true } : readRef(m[1], ctx); return r ? [{ op: 'connive', to: r }] : null; }],
+    [/^(?:(~|it|target creature you control) )?connives?$/, (m, ctx) => { const r = !m[1] || m[1] === '~' || m[1] === 'it' ? { self: true } : readRef(m[1], ctx); return r ? [{ op: 'connive', to: r }] : null; }],
     [/^permanents your opponents control lose hexproof and indestructible until end of turn$/, () => [{ op: 'shadowspear' }]],
     // Arcane Lighthouse
     [/^lighthouse$/, () => [{ op: 'lighthouse' }]],
@@ -1095,6 +1105,8 @@
     [/^venture into undercity$/, () => [{ op: 'venture', undercity: true }]],
     [/^(?:you )?take the initiative$/, () => [{ op: 'initiative' }]],
     [/^prevent all combat damage that would be dealt this turn$/, () => [{ op: 'fog' }]],
+    // Stomp, Skullcrack: "damage can't be prevented this turn" (CR 615.12)
+    [/^damage can't be prevented this turn$/, () => [{ op: 'noPrevent' }]],
     // a prevention shield (CR 615.7): "prevent the next 3 damage that would be dealt to any target this turn"
     [new RegExp(`^prevent the next ${NUM} damage that would be dealt to (@t\\d+|~|you|it|that creature|each of up to (?:one|two|three) @t\\d+) this turn$`), (m, ctx) => { const to = m[2] === 'you' ? { you: true } : readRef(m[2], ctx); return to ? [{ op: 'prevShield', to, amt: amount(m[1], ctx) }] : null; }],
     // Maze of Ith: one creature neither deals nor is dealt combat damage this turn
@@ -1427,6 +1439,8 @@
       // "choose target creature card in your graveyard": the target was chosen on cast (CR 601.2c)
       if (/^choose (?:one |two |three )?target [a-z ]+ cards? in (?:your|a) graveyard$/.test(s)) { extractTargets(s, eff.targets); ctx.last = 'T' + (eff.targets.length - 1); continue; }
       // Force of Negation, Dissipate: "if that spell is countered this way, exile it instead of putting it into its owner's graveyard"
+      // Memory Lapse, Remand-style: "if that spell is countered this way, put it on top of its owner's library instead of into that player's graveyard"
+      if (/^if that spell is countered this way, put it on top of its owner's library instead of into (?:that player's|its owner's) graveyard$/.test(s) && eff.ops.some(o => o.op === 'counter')) { eff.ops.forEach(o => { if (o.op === 'counter') o.libTop = true; }); continue; }
       if (/^(?:if that spell is countered this way, )?exile it instead of putting it into its owner's graveyard$/.test(s) && eff.ops.some(o => o.op === 'counter')) { eff.ops.forEach(o => { if (o.op === 'counter') o.exile = true; }); continue; }
       if (/^search your library and\/or graveyard for /.test(s)) { s = s.replace(/^search your library and\/or graveyard for (.+?) and put it onto the battlefield$/, 'search your library for $1, put it onto the battlefield'); ctx._grave = true; }
       if (/^(?:it|they|(?:a|the) creature destroyed this way|creatures destroyed this way) can't be regenerated$/.test(s)) { eff.ops.forEach(o => { if (o.op === 'destroy') o.noRegen = true; }); continue; }
@@ -1811,7 +1825,7 @@
     for (const [re, fn] of TRIGGERS) { const mm = re.exec(cond); if (mm) { trig = fn(mm); if (trig) break; } }
     if (!trig && /^an? (?=(?:nontoken )?(?:creature|land) )/.test(cond)) { const c2 = cond.replace(/^an? /, ''); for (const [re, fn] of TRIGGERS) { const mm = re.exec(c2); if (mm) { trig = fn(mm); if (trig) break; } } }
     if (!trig) return { kind: 'trigger', text: line, status: 'manual', cond };
-    const hint = trig.event.includes('attachedDies') && !trig.active ? { last: 'ev' } : trig.active ? { thatPlayer: 'caster' } : trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('counterAdded') && trig.filter && trig.filter.mine ? { evAmt: true } : trig.event.includes('sacrifice') || trig.event.includes('cardToGy') || ((trig.event.includes('diesOther') || trig.event.includes('etbOther')) && trig.filter && trig.filter.ctrl === 'opp') ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') ? { thatPlayer: 'caster' } : trig.event.includes('dealtDmg') ? { evAmt: true } : trig.event.includes('combatDamagePlayer') || trig.event.includes('dmgPlayer') ? { thatPlayer: 'damagedPlayer', defending: true, evAmt: true } : trig.event.includes('youCombatDamage') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;
+    const hint = trig.event.includes('attachedDies') && !trig.active ? { last: 'ev' } : trig.active ? { thatPlayer: 'caster' } : trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('counterAdded') && trig.filter && trig.filter.mine ? { evAmt: true } : trig.event.includes('sacrifice') || trig.event.includes('cardToGy') || ((trig.event.includes('diesOther') || trig.event.includes('etbOther')) && trig.filter && trig.filter.ctrl === 'opp') ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') || (trig.event.length === 1 && trig.event[0] === 'targeted') ? { thatPlayer: 'caster' } : trig.event.includes('dealtDmg') ? { evAmt: true } : trig.event.includes('combatDamagePlayer') || trig.event.includes('dmgPlayer') ? { thatPlayer: 'damagedPlayer', defending: true, evAmt: true } : trig.event.includes('youCombatDamage') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;
     const once = /(?:^|\.\s*)this ability triggers only once each turn$/.test(body);
     if (once) body = body.replace(/\.?\s*this ability triggers only once each turn$/, '');
     // "do this only once each turn": the choice is checked as it resolves, so a turn's first yes uses it up
@@ -2021,6 +2035,11 @@
     // Heraldic Banner, Caged Sun: "creatures you control of the chosen color get +1/+0"
     if ((m = /^(other )?creatures you control of the chosen color get \+(\d+)\/\+(\d+)(?: and have (.+))?$/.exec(line))) { const kws = m[4] ? kwSplit(m[4]) : []; if (!m[4] || kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], color: '@chosen', p: +m[2], t: +m[3], kws }, status: 'auto' }; }
     if ((m = /^(other )?creatures you control of the chosen type get \+(\d+)\/\+(\d+)(?: and have (.+))?$/.exec(line))) { const kws = m[4] ? kwSplit(m[4]) : []; return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], subtype: '@chosen', p: +m[2], t: +m[3], kws }, status: m[4] && !kws.length ? 'assist' : 'auto' }; }
+    // Fireblast: "you may sacrifice two mountains rather than pay this spell's mana cost" (CR 118.9)
+    if ((m = new RegExp(`^you may sacrifice ${NUM} (plains|islands|swamps|mountains|forests|lands|artifacts|creatures)(?: you control)? rather than pay (?:~'s|this spell's) mana cost$`).exec(line))) {
+      const what = { plains: 'plains', islands: 'island', swamps: 'swamp', mountains: 'mountain', forests: 'forest', lands: 'land', artifacts: 'artifact', creatures: 'creature' }[m[2]];
+      return { kind: 'static', text: line, altCost: { sac: { n: num(m[1]), what } }, status: 'auto' };
+    }
     if ((m = /^(?:if (it's not your turn|you control an? (?:plains|island|swamp|mountain|forest)), )?you may (?:pay (\d+) life and exile|pay (\d+) life|exile) (?:an? (white|blue|black|red|green) card from your hand )?rather than pay (?:~'s|this spell's) mana cost$/.exec(line)) && (m[2] || m[3] || m[4])) {
       const alt = { life: +(m[2] || m[3] || 0), exileColor: m[4] ? COLORS[m[4]] : null };
       if (/exile/.test(line) && !m[4]) return null;
