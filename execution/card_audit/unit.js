@@ -1108,5 +1108,7 @@ card('Return Or Sac Test', 'Creature \u2014 Horror', "When this creature enters,
 card('Student of Warfare', 'Creature \u2014 Human Knight', "Level up {W} ({W}: Put a level counter on this. Level up only as a sorcery.)\nLEVEL 2-6\n3/3\nFirst strike\nLEVEL 7+\n4/4\nDouble strike", a => { assert.equal(a.coverage, 'full'); assert.equal(a.levelUp, '{w}'); assert.deepEqual(a.keywords.find(k => k.name === 'first strike').lvBand, [2, 6]); assert.deepEqual(a.statics.find(s => s.levelPT && s.levelPT[0] === 4).lvBand, [7, 999]); assert.equal(a.activated[0].effect.ops[0].op, 'counters'); });
 assert.deepEqual(F.keywordsOf({ name: 'Student of Warfare', typeLine: 'Creature', oracle: "Level up {W}\nLEVEL 2-6\n3/3\nFirst strike\nLEVEL 7+\n4/4\nDouble strike", _level: 0 }), []); n++;
 assert.deepEqual(F.keywordsOf({ name: 'Student of Warfare', typeLine: 'Creature', oracle: "Level up {W}\nLEVEL 2-6\n3/3\nFirst strike\nLEVEL 7+\n4/4\nDouble strike", _level: 3 }), ['first strike']); n++;
+// round 91: deck-building text only
+card('Commander Text Test', 'Planeswalker \u2014 Test', "+1: Draw a card.\nThis card can be your commander.", a => { assert.equal(a.coverage, 'full'); });
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);

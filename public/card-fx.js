@@ -1854,7 +1854,7 @@
   function parseStatic0(line) {
     let m;
     // deck-building rules only, nothing happens at the table (CR 702.124, 702.124j)
-    if (/^(?:choose a background|friends forever|doctor's companion)$/.test(line)) return { kind: 'static', text: line, status: 'none' };
+    if (/^(?:choose a background|friends forever|doctor's companion|~ can be your commander)$/.test(line)) return { kind: 'static', text: line, status: 'none' };
     // "~ has haste", "~ gets +2/+2 and has flying": used with "as long as" (CR 611.3a)
     { const KWS = 'flying|reach|deathtouch|lifelink|vigilance|haste|first strike|double strike|trample|indestructible|menace|hexproof|shroud';
       const kwl = `(?:${KWS})(?:(?:, | and |, and )(?:${KWS}))*`;
