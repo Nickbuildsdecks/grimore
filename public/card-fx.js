@@ -367,6 +367,8 @@
     if (ctx.last === 'found' && /^(it|them|that land|those lands|that card|those cards|the card|that creature)$/.test(r)) return { found: true };
     if (ctx.last === 'exiled' && /^(it|them|that card|those cards|the exiled card|the exiled cards)$/.test(r)) return { exiled: true };
     if (ctx.lastGroup && /^(?:each of )?(those creatures|those permanents|they)$/.test(r)) return { group: ctx.lastGroup };
+    // "whenever an opponent draws a card, ~ deals 1 damage to them": with no object named before it, "them" is the player who did it
+    if (r === 'them' && ctx.thatPlayer && !ctx.last) return { [ctx.thatPlayer]: true };
     if (/^(it|that creature|that permanent|that card|the creature|the permanent|them|those creatures|that spell|the chosen cards?|those cards)$/.test(r)) return ctx.last === 'self' ? { self: true } : /^T\d+$/.test(ctx.last || '') ? { t: +ctx.last.slice(1) } : null;
     if (r === 'you') return { you: true };
     if (/^(that player|its controller|that creature's controller|that permanent's controller|that land's controller|that artifact's controller|its owner|that spell's controller|that card's owner|its owner)$/.test(r)) {
@@ -726,6 +728,7 @@
     [/^(?:you )?discards? (a|an|one) (land|creature|artifact|enchantment|instant|sorcery|nonland|legendary|instant or sorcery|artifact or creature|creature or land) card$/, (m) => [{ op: 'discard', who: { you: true }, amt: { n: 1 }, random: false, kind: m[2] }]],
     [new RegExp(`^discards? ${NUM} cards?( at random)?$`), (m, ctx) => [{ op: 'discard', who: { you: true }, amt: amount(m[1], ctx), random: !!m[2] }]],
     [new RegExp(`^(?:you )?put ${NUM} cards? from your hand on top of your library(?: in any order)?$`), (m, ctx) => [{ op: 'putBack', amt: amount(m[1], ctx) }]],
+    [new RegExp(`^(?:you )?put ${NUM} cards? from your hand on the bottom of your library(?: in any order)?$`), (m, ctx) => [{ op: 'putBack', amt: amount(m[1], ctx), bottom: true }]],
     [/^regenerate (~|@t\d+|it|enchanted creature|equipped creature)$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'regen', to }] : null; }],
     [new RegExp(`^(@t\\d+|each player|each opponent|that player|you) discards? ${NUM} cards?( at random)?$`), (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'discard', who: w, amt: amount(m[2], ctx), random: !!m[3] }] : null; }],
     [new RegExp(`^(@t\\d+|each player|each opponent|that player|you) mills? ${NUM} cards?$`), (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'mill', who: w, amt: amount(m[2], ctx) }] : null; }],
@@ -1754,6 +1757,8 @@
     // "do this only once each turn": the choice is checked as it resolves, so a turn's first yes uses it up
     const doOnce = /\.\s*do this only once each turn$/.test(body);
     if (doOnce) body = body.replace(/\.\s*do this only once each turn$/, '');
+    // "when ~ enters, support N" (CR 701.41): a permanent's support counts only other creatures
+    body = body.replace(/(^|\.\s)support (one|two|three|four|five|\d)(?=$|\.)/, (m, pre, n) => `${pre}put a +1/+1 counter on each of up to ${({ 1: 'one', 2: 'two', 3: 'three', 4: 'four', 5: 'five' })[n] || n} other target creatures`);
     // "it" and "that creature" in "whenever a creature you control enters/dies/attacks" mean the one that did
     const evHint = (!/^~ /.test(cond) && !trig.attached && trig.event.some(e => e === 'etbOther' || e === 'diesOther' || e === 'attackOther' || e === 'discard') && !trig.batch) || (trig.attached && trig.event.includes('attack')) ? { last: 'ev' } : null;   // Genji Glove: "untap it" is the equipped creature that attacked
     let effHint = /^~ /.test(cond) ? Object.assign({ last: 'self' }, hint || {}) : evHint ? Object.assign(evHint, hint || {}) : hint;
@@ -2754,14 +2759,16 @@
     const words = [];
     if (spec.upTo) words.push('up to ' + (spec.count === 'X' ? 'X' : spec.count));
     else if (spec.count === 'X') words.push('X');
-    if (spec.other) words.push('another');
+    const plural = spec.count === 'X' || (+spec.count > 1);
+    if (spec.other) words.push(plural ? 'other' : 'another');
     words.push(...(spec.adj || []));
     if (spec.notSubtype) words.push('non-' + spec.notSubtype);
     if (spec.subtype) words.push(spec.subtype);
-    words.push((spec.kinds || ['target']).join(' or '));
-    if (spec.ctrl === 'you') words.push('you control');
+    const kinds = (spec.zone === 'graveyard' && spec.cardTypes && spec.cardTypes.length ? [spec.cardTypes.join(' or ') + ' card'] : (spec.kinds || ['target']));
+    words.push(kinds.map((k, i) => plural && i === kinds.length - 1 ? k + 's' : k).join(' or '));
+    if (spec.zone === 'graveyard') words.push(spec.ctrl === 'you' ? 'in your graveyard' : 'in a graveyard');
+    else if (spec.ctrl === 'you') words.push('you control');
     if (spec.ctrl === 'opp') words.push('an opponent controls');
-    if (spec.zone === 'graveyard') words.push('in a graveyard');
     if (spec.powLtSrc) words.push('with lesser power');
     if (spec.powMax != null) words.push(`with power ${spec.powMax} or less`);
     if (spec.mvMax != null) words.push(`with mana value ${spec.mvMax} or less`);

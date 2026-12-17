@@ -1617,6 +1617,37 @@ async function suiteRules(browser, base, r) {
     assert(st.opCreatures === 1 && st.opVow === 1 && st.opNoAtk === 'me', "the opponent keeps one creature with a vow counter that can't attack me: " + JSON.stringify(st));
     await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, [af, s1, s2, keepMe, loseMe, opA, opB, pl]);
   });
+  await r.step(page, 'Round 104: putting a card from your hand on the bottom then drawing; a creature\'s support counts only other creatures; "deals 1 damage to them" hits the opponent who drew', async () => {
+    await toMain();
+    const run = async () => { let idle = 0; for (let i = 0; i < 40; i++) { const pk = page.locator('#fx-picker.open'); if (await pk.count()) { const c = page.locator('#fx-picker.open [data-uid]').first(); if (await c.count()) await c.click(); await page.locator('#fx-picker.open .arena-btn-primary').click(); await wait(page, 300); continue; } const d = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await d.count()) { await d.click(); await wait(page, 300); continue; } if (await page.evaluate(() => Arena._state().stack.length)) { await page.evaluate(() => Arena.nextPhase()); await wait(page, 400); idle = 0; continue; } if (++idle >= 4) return; await wait(page, 300); } };
+    const prep = (u) => page.evaluate(u => { const c = Arena._state().players.me.zones.hand.find(x => x.uid === u); c.manaCost = ''; c.cmc = 0; c.power = '1'; c.toughness = '1'; }, u);
+    const counts = () => page.evaluate(() => { const p = Arena._state().players.me; return { hand: p.zones.hand.length, lib: p.zones.library.length }; });
+    const bl = await inject('Test Bottom Looter', 'Creature — Human', 'When this creature enters, you may put a card from your hand on the bottom of your library. If you do, draw a card.'); await wait(page, 300); await prep(bl);
+    const c0 = await counts();
+    await handCard(bl).click(); await wait(page, 500); await run(); await wait(page, 300);
+    const c1 = await counts();
+    assert(c1.lib === c0.lib && c1.hand === c0.hand - 1, 'one card goes to the bottom and one is drawn, got ' + JSON.stringify([c0, c1]));
+    const ally = await inject('Test Ally', 'Creature — Elf', ''); await wait(page, 200);
+    await page.evaluate(u => { const s = Arena._state(); const i = s.players.me.zones.hand.findIndex(x => x.uid === u); const c = s.players.me.zones.hand.splice(i, 1)[0]; c.power = '1'; c.toughness = '1'; c.counters = {}; s.players.me.zones.battlefield.push(c); }, ally);
+    const sup = await inject('Test Supporter', 'Creature — Human', 'When this creature enters, support 2. (Put a +1/+1 counter on each of up to two other target creatures.)'); await wait(page, 300); await prep(sup);
+    await handCard(sup).click(); await wait(page, 500);
+    for (let i = 0; i < 20; i++) { if (await page.evaluate(() => document.body.classList.contains('fx-choosing'))) break; if (await page.evaluate(() => Arena._state().stack.length)) await page.evaluate(() => Arena.nextPhase()); await wait(page, 300); }
+    const legal = await page.evaluate(() => [...document.querySelectorAll('.card.fx-legal')].map(x => x.dataset.uid));
+    assert(legal.includes(ally) && !legal.includes(sup), 'support should offer the other creature and not itself, got ' + JSON.stringify([legal.includes(ally), legal.includes(sup)]));
+    await page.locator(`.card[data-uid="${ally}"]`).first().click(); await wait(page, 300);
+    const done = page.locator('button', { hasText: /^Done$/ }); if (await done.count()) { await done.first().click(); await wait(page, 300); }
+    await run();
+    const ctr = await page.evaluate(u => (Arena._state().players.me.zones.battlefield.find(x => x.uid === u) || {}).counters, ally);
+    assert(ctr && ctr['+1/+1'] === 1, 'the other creature gets a +1/+1 counter, got ' + JSON.stringify(ctr));
+    const nd = await inject('Test Needle', 'Creature — Phyrexian Mercenary', 'This creature has first strike during your turn.\nWhenever an opponent draws a card, this creature deals 1 damage to them.'); await wait(page, 300);
+    await page.evaluate(u => { const s = Arena._state(); const i = s.players.me.zones.hand.findIndex(x => x.uid === u); const c = s.players.me.zones.hand.splice(i, 1)[0]; c.power = '2'; c.toughness = '2'; s.players.me.zones.battlefield.push(c); }, nd);
+    const opp = await page.evaluate(() => Arena._state().seats.find(s => s !== 'me'));
+    const l0 = await page.evaluate(o => Arena._state().players[o].life, opp);
+    await page.evaluate(o => Arena._ev('oppDraw', { seat: o, nth: 1 }), opp); await wait(page, 300); await run();
+    const l1 = await page.evaluate(o => Arena._state().players[o].life, opp);
+    assert(l1 === l0 - 1, 'the opponent who drew takes 1, life went ' + l0 + ' to ' + l1);
+    await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); }, [bl, ally, sup, nd]);
+  });
   await r.step(page, 'Round 103: a creature that casts a cheap instant from your graveyard offers only the cards that fit, casts it free, and exiles it afterwards', async () => {
     await toMain();
     const run = async (want) => { let idle = 0; for (let i = 0; i < 40; i++) { const pk = page.locator('#fx-picker.open'); if (await pk.count()) { const c = want ? page.locator(`#fx-picker.open [data-uid="${want}"]`) : page.locator('#fx-picker.open [data-uid]').first(); if (await c.count()) await c.first().click(); await page.locator('#fx-picker.open .arena-btn-primary').click(); await wait(page, 300); continue; } const d = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await d.count()) { await d.click(); await wait(page, 300); continue; } if (await page.evaluate(() => Arena._state().stack.length)) { await page.evaluate(() => Arena.nextPhase()); await wait(page, 400); idle = 0; continue; } if (++idle >= 4) return; await wait(page, 300); } };

@@ -7136,12 +7136,12 @@ const Arena = (() => {
         const seat = ctx.controller; const p = P(seat);
         if (!p || !isLocalSeat(seat)) return;
         const hand = p.zones.hand.slice();
-        if (!hand.length) return;
+        if (!hand.length) return false;   // "if you do": with no card to put back, you didn't (CR 608.2c)
         let uids;
-        if (fxHuman(seat) && hand.length > n) uids = await fxPick({ title: `Put ${n === 1 ? 'a card' : n + ' cards'} from your hand on top of your library`, sub: 'The last one you pick ends up on top.', cards: hand.map(card => ({ card })), min: n, max: n, ok: 'Put back', allowCancel: false });
+        if (fxHuman(seat) && hand.length > n) uids = await fxPick({ title: `Put ${n === 1 ? 'a card' : n + ' cards'} from your hand on ${op.bottom ? 'the bottom' : 'top'} of your library`, sub: op.bottom ? 'They go under the rest of your library.' : 'The last one you pick ends up on top.', cards: hand.map(card => ({ card })), min: n, max: n, ok: 'Put back', allowCancel: false });
         else uids = hand.slice().sort((a, b) => (typesOf(b).isLand ? 1 : 0) - (typesOf(a).isLand ? 1 : 0)).slice(0, n).map(c => c.uid);
-        (uids || []).forEach(u => moveCard(u, seat, 'library', { silent: true, top: true }));
-        log(`${pname(seat)} put ${(uids || []).length} card${(uids || []).length === 1 ? '' : 's'} on top of their library.`);
+        (uids || []).forEach(u => moveCard(u, seat, 'library', op.bottom ? { silent: true, toBottom: true } : { silent: true, top: true }));
+        log(`${pname(seat)} put ${(uids || []).length} card${(uids || []).length === 1 ? '' : 's'} on ${op.bottom ? 'the bottom' : 'top'} of their library.`);
         return;
       }
       case 'search': {
