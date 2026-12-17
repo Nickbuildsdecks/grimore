@@ -8105,7 +8105,7 @@ const Arena = (() => {
     // multiplayer bridge
     _mpBegin, _mpGetSnapshot, _mpApplyRemote, _mpNotify, _mpOnAction, _mpSeatGone, _mpConcede, _mpExportLocal, _mpResume,
     // debug / tests
-    _state: () => state, executeAITurn, _fxCastLock: (s) => fxCastLock(s), _pt: (c) => effectivePT(c), _prot: (u) => { const c = cardByUid(u); return c ? (typesOf(c).prot || []) : []; },
+    _state: () => state, executeAITurn, _fxCastLock: (s) => fxCastLock(s), _pt: (c) => effectivePT(c), _prot: (u) => { const c = cardByUid(u); return c ? (typesOf(c).prot || []) : []; }, _debug: (u) => { const c = u ? cardByUid(u) : null; const t = c ? typesOf(c) : {}; return { flushing: fxFlushing, queue: fxQueue.length, sba: sbaQueued, combat: combatBusy, mode: state.mode2 ? state.mode2.kind : null, card: c ? { damage: c.damage, pt: effectivePT(c), indestructible: !!t.hasIndestructible, creature: !!t.isCreature, faceDown: !!c.faceDown } : null, bf: Object.fromEntries(Object.entries(state.players).map(([k, p]) => [k, p.zones.battlefield.map(x => x.name).slice(0, 20)])) }; },
   };
 })();
 

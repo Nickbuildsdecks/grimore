@@ -745,7 +745,7 @@ async function suiteRules(browser, base, r) {
     }
     await settle(); await wait(page, 400);
     const life1 = await page.evaluate(() => Arena._state().players.p2.life);
-    const why = life1 === life0 - 3 ? '' : await page.evaluate(() => { const s = Arena._state(); return JSON.stringify({ meLife: s.players.me.life, meProt: s.players.me.prot, p2Prot: s.players.p2.prot, stack: s.stack.length, phase: s.phase, log: [...document.querySelectorAll('#advisor-rules-feed .rules-message')].slice(-8).map(x => x.textContent.slice(0, 120)) }); });
+    const why = life1 === life0 - 3 ? '' : await page.evaluate(() => { const s = Arena._state(); return JSON.stringify({ dbg: Arena._debug(), meLife: s.players.me.life, meProt: s.players.me.prot, p2Prot: s.players.p2.prot, stack: s.stack.length, phase: s.phase, log: [...document.querySelectorAll('#advisor-rules-feed .rules-message')].slice(-8).map(x => x.textContent.slice(0, 120)) }); });
     assert(life1 === life0 - 3, `the opponent went from ${life0} to ${life1}, wanted ${life0 - 3} ${why}`);
     await dropMine('Sanguine Bond');
   });
@@ -849,7 +849,7 @@ async function suiteRules(browser, base, r) {
     await fields.nth(0).fill('2'); await fields.nth(1).fill('1');
     await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 400);
     await settle(); await wait(page, 500);
-    assert((await where(bear)) === 'p2:graveyard', `the 2/2 took its 2 and is in ${await where(bear)}`);
+    if ((await where(bear)) !== 'p2:graveyard') assert(false, `the 2/2 took its 2 and is in ${await where(bear)} ${JSON.stringify(await page.evaluate(u => Arena._debug(u), bear))} life ${life0}->${await life('p2')}`);
     assert((await life('p2')) === life0 - 1, `the opponent went from ${life0} to ${await life('p2')}, wanted ${life0 - 1}`);
   });
   await r.step(page, "Evoke: Mulldrifter draws two, then it's sacrificed when it enters", async () => {
