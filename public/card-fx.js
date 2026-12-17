@@ -503,7 +503,7 @@
     if (/^you have no cards in hand$/.test(t)) return { handMax: 0 };
     if ((m = new RegExp(`^you have ${NUM} or more cards in hand$`).exec(t))) return { handMin: num(m[1]) };
     if ((m = new RegExp(`^you have ${NUM} or fewer cards in hand$`).exec(t))) return { handMax: num(m[1]) };
-    if (/^(?:~|it|this spell) was kicked$/.test(t)) return { kicked: true };
+    if (/^(?:~|it|this spell) was (?:kicked|bargained)$/.test(t)) return { kicked: true };
     if (/^the gift was promised$/.test(t)) return { kicked: true };
     if (/^(?:~|it) was evoked$/.test(t)) return { evoked: true };
     if (/^(?:~|it|this spell) was cast from (?:a|your) graveyard$/.test(t)) return { castFrom: 'graveyard' };
@@ -1346,7 +1346,7 @@
       if (/^(?:it|they|(?:a|the) creature destroyed this way|creatures destroyed this way) can't be regenerated$/.test(s)) { eff.ops.forEach(o => { if (o.op === 'destroy') o.noRegen = true; }); continue; }
       // "if ~ was kicked, X" / "if <condition>, X instead" (replaces the sentence before)
       s = s.replace(/^(if the gift was promised, .+?) also (gains?|gets?) /, '$1 $2 ');
-      const mk = /^if (?:(?:~|this spell|it) was kicked|the gift was promised), (.+)$/.exec(s);
+      const mk = /^if (?:(?:~|this spell|it) was (?:kicked|bargained)|the gift was promised), (.+)$/.exec(s);
       if (mk) {
         const r = condOps({ kicked: true }, mk[1], eff, ctx);
         if (r) continue;
@@ -1453,7 +1453,7 @@
         if (n && tail.length === n && tail.every((o, i) => o.op === sub.ops[i].op)) { eff.ops.splice(-n, n); eff.ops.push({ op: 'if', cond, ops: sub.ops, orElse: tail }); continue; }
         eff.unparsed.push(raw); continue;
       }
-      if ((m0 = /^if (.+?), (.+)$/.exec(s)) && !/^if (?:you do|you don't|~ was kicked|this spell was kicked|it was kicked|the gift was promised)/.test(s)) {
+      if ((m0 = /^if (.+?), (.+)$/.exec(s)) && !/^if (?:you do|you don't|~ was kicked|this spell was kicked|it was kicked|~ was bargained|this spell was bargained|it was bargained|the gift was promised)/.test(s)) {
         const cond = parseCond(m0[1]);
         if (cond && condOps(cond, m0[2], eff, ctx)) continue;
         eff.unparsed.push(raw); continue;
@@ -2228,6 +2228,8 @@
         classMarks.push({ lv: classLv, up: !!lm, t: out.triggers.length, a: out.activated.length, s: out.statics.length });
       }
       // support N (CR 701.41), mentor (CR 702.134), training (CR 702.149): the abilities these keywords stand for
+      // station symbols as Oracle text writes them: "7+ | Flying" starts the band and holds its first ability (CR 721.2a)
+      { const ss = out.station ? /^(\d+)\+\s*\|\s*(.+)$/.exec(lines[i]) : null; if (ss) { lvMarks.push({ band: [+ss[1], 999], t: out.triggers.length, a: out.activated.length, s: out.statics.length, k: out.keywords.length }); lines[i] = ss[2]; } }
       { const kl = lines[i].replace(/\.$/, ''); let km;
         // level up (CR 711): a sorcery-speed level counter; "level n-m" / "level n+" bands set P/T and abilities for those levels
         if ((km = /^level up ((?:\{[^}]+\})+)$/.exec(kl))) { lines[i] = `${km[1]}: put a level counter on ~. activate only as a sorcery`; out.levelUp = km[1]; }
@@ -2300,6 +2302,8 @@
             out.activated.push({ kind: 'activated', text: 'crew ' + k.param, costText: 'crew ' + k.param, cost: { tap: false, mana: '', other: [], crew: +k.param }, effect: { targets: [], ops: [{ op: 'animate', to: { self: true } }], unparsed: [], status: 'auto', text: '~ becomes an artifact creature until end of turn' }, status: 'auto', crew: true });
           }
           if (k.name === 'kicker') { if (/^(\{[^}]+\})+$/.test(k.param)) { k.status = 'auto'; out.kicker = k.param; } }
+          // bargain (CR 702.166): you may sacrifice an artifact, enchantment or token as you cast it
+          if (k.name === 'bargain') { k.status = 'auto'; out.bargain = true; }
           // entwine (CR 702.42): pay the extra cost as you cast the modal spell and choose all modes
           if (k.name === 'entwine' && /^(\{[^}]+\})+$/.test(k.param || '')) { k.status = 'auto'; out.entwine = k.param; }
           // gift (CR 702.174): promised as the spell is cast; the chosen opponent gets it before the spell's other effects, or when the permanent enters

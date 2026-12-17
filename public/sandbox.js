@@ -8161,6 +8161,16 @@ const Arena = (() => {
         extra.kicked = v.k === '1' ? 1 : 0;
       }
     }
+    // bargain (CR 702.166): sacrifice an artifact, enchantment or token as an additional cost; "if this spell was bargained" reads it like kicked
+    if (fx && fx.bargain && !extra.kicked) {
+      const pool = (P(seat) ? P(seat).zones.battlefield : []).filter(x => { if (x.uid === c.uid) return false; const t = typesOf(x); return t.isArtifact || t.isEnchantment || x.isToken; });
+      if (pool.length && fxHuman(seat)) {
+        const v = await ask({ title: `${extra.srcName}: bargain`, message: 'You may sacrifice an artifact, enchantment or token as you cast this spell. If you do, it was bargained.', fields: [{ key: 'b', type: 'select', label: 'Bargain', options: [{ label: "Don't bargain", value: '' }].concat(pool.map(x => ({ label: 'Sacrifice ' + (faceOf(x).name || x.name), value: x.uid }))) }] });
+        if (!v) return false;
+        const sac = v.b && pool.find(x => x.uid === v.b);
+        if (sac) { moveCard(sac.uid, sac.owner || seat, 'graveyard', { silent: true }); fxSacrificed(seat, sac); extra.kicked = 1; log(`${pname(seat)} bargained, sacrificing ${nm(sac)}.`); }
+      }
+    }
     // gift (CR 702.174): promise it to one opponent as the spell is cast
     if (fx && fx.gift) {
       const opps = fxOppsOf(seat).filter(s => P(s) && !P(s).eliminated);

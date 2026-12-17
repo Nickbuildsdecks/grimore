@@ -1122,5 +1122,8 @@ card('Aftermath Half Test', 'Sorcery', "Aftermath (Cast this spell only from you
 // round 95: the Ring tempts you
 card('Ring Tempt Test', 'Creature \u2014 Halfling', "When this creature enters, the Ring tempts you.", a => { assert.equal(a.coverage, 'full'); assert.equal(a.triggers[0].effect.ops[0].op, 'ringTempts'); });
 card('Ring Watcher Test', 'Creature \u2014 Elf', "Whenever the Ring tempts you, you gain 2 life.", a => { assert.equal(a.coverage, 'full'); assert.deepEqual(a.triggers[0].event, ['ringTempts']); });
+// round 96: bargain, and station symbols written "N+ | ability" as Oracle text has them
+card('Bargain Test', 'Sorcery', "Bargain (You may sacrifice an artifact, enchantment, or token as you cast this spell.)\nDraw two cards. If this spell was bargained, draw three cards instead.", a => { assert.equal(a.coverage, 'full'); assert.ok(a.bargain); assert.deepEqual(a.spell.ops[0].cond, { kicked: true }); });
+card('Station Pipe Test', 'Artifact \u2014 Spacecraft', "Station (Tap another creature you control: Put charge counters equal to its power on this Spacecraft. Station only as a sorcery. It's an artifact creature at 8+.)\n3+ | Whenever you cast an artifact spell, draw a card.\n8+ | Flying\n4/6", a => { assert.equal(a.coverage, 'full'); assert.equal(a.stationCreature, 8); assert.deepEqual(a.triggers[0].lvBand, [3, 999]); assert.deepEqual(a.keywords.find(k => k.name === 'flying').lvBand, [8, 999]); });
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);
