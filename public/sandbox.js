@@ -6598,6 +6598,18 @@ const Arena = (() => {
         fxDirty();
         return;
       }
+      case 'rmCounterOwn': {
+        const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        const pool = P(seat).zones.battlefield.filter(c => !c.isAbility && (c.counters || {})[op.kind] > 0 && fxMatches(c, String(op.among || 'creature')) && (!op.other || c.uid !== ctx.srcUid));
+        if (!pool.length) { log(`${pname(seat)} has no ${escapeHtml(op.among || 'creature')} with a ${escapeHtml(op.kind)} counter.`); return false; }
+        const uids = await fxPlayerChooses(seat, pool, 1, `${ctx.srcName}: remove a ${op.kind} counter from a ${op.among || 'creature'} you control`, (a, b) => (b.counters[op.kind] || 0) - (a.counters[op.kind] || 0));
+        const c = uids && uids[0] ? cardByUid(uids[0]) : null;
+        if (!c) return false;
+        c.counters[op.kind] -= 1; if (!c.counters[op.kind]) delete c.counters[op.kind];
+        log(`${pname(seat)} removed a ${escapeHtml(op.kind)} counter from ${nm(c)}.`);
+        runSBA();
+        return;
+      }
       case 'tapOwn': {
         // "tap an untapped creature you control" as a cost inside an effect: nothing to tap means it didn't happen
         const seat = ctx.controller; if (!isLocalSeat(seat)) return;

@@ -966,6 +966,8 @@
     [/^return (?:a|an|up to one) (.+?) cards? from your graveyard to (?:your hand|the battlefield( tapped)?)$/, (m, ctx) => { const f = searchFilter(m[1] + ' card'); if (!f) return null; return [Object.assign({ op: 'graveToHand', dest: /battlefield/.test(m[0]) ? 'battlefield' : 'hand', tapped: !!m[2] }, f)]; }],
     // Command Beacon
     // costs paid inside an effect ("you may tap an untapped creature you control. if you do, ...")
+    // "remove a +1/+1 counter from a creature you control" as a cost inside an effect (you choose which; nothing to remove means it didn't happen)
+    [/^remove (a|an|one) ([+\-]1\/[+\-]1|[a-z]+) counter from (a creature|an artifact|a permanent|a creature or artifact|another creature) you control$/, (m) => [{ op: 'rmCounterOwn', kind: m[2], among: m[3].replace(/^(?:an?|another) /, ''), other: /^another/.test(m[3]) }]],
     [/^tap (an|one|two|three|another) untapped (creature|artifact|land|permanent|artifact or creature|plains|island|swamp|mountain|forest)(?:e?s)? you control$/, (m) => [{ op: 'tapOwn', n: ({ an: 1, one: 1, another: 1, two: 2, three: 3 })[m[1]], kind: m[2], other: m[1] === 'another' }]],
     [/^exile (a|one|two|three) (?:(creature|land|artifact|instant or sorcery|nonland|permanent) )?cards? from your graveyard$/, (m) => [{ op: 'exileGyCard', n: ({ a: 1, one: 1, two: 2, three: 3 })[m[1]], kind: m[2] || null }]],
     // "sacrifice an artifact or creature", "sacrifice another creature or artifact": either kind will do
