@@ -1318,6 +1318,62 @@ async function suiteRules(browser, base, r) {
     assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
   });
+  await r.step(page, 'Round 53: Raise the Palisade keeps the named type, protection from Humans, Peregrin Took sacrifices three Foods, flying until your next turn', async () => {
+    await toMain();
+    const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const pickMany = async (uids) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; for (const u of uids) { await page.locator(`#fx-picker.open .fx-pick[data-uid="${u}"]`).click(); await wait(page, 120); } await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const mk = (zone, seat, name, tl, oracle, extra) => page.evaluate(([z, st, n, t, o, x]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r53' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 0; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil']) delete c[k]; Object.assign(c, x || {}); if (z === 'libtop') s.players[st].zones.library.unshift(c); else s.players[st].zones[z].push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [zone, seat, name, tl, oracle, extra]);
+    const perm = (seat, name, tl, oracle, extra) => mk('battlefield', seat, name, tl, oracle, extra);
+    const tidy = (uids) => page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, uids);
+    const cast = async (name, tl, oracle) => { const u = await inject(name, tl, oracle); await wait(page, 300); await handCard(u).click(); await wait(page, 500); return u; };
+    // Raise the Palisade: every creature that isn't the chosen type goes back to its owner's hand
+    const elf = await perm('me', 'Test Elf', 'Creature — Elf Druid', '', { power: '1', toughness: '1' });
+    const gob = await perm('me', 'Test Goblin', 'Creature — Goblin', '', { power: '1', toughness: '1' });
+    const bear = await perm('p2', 'Test Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+    await cast('Raise the Palisade', 'Sorcery', "Choose a creature type. Return all creatures that aren't of the chosen type to their owners' hands.");
+    let asked = false;
+    for (let i = 0; i < 20; i++) {
+      const inp = page.locator('#dialog-modal.open #dialog-body input');
+      if (await inp.count()) { asked = true; await inp.first().fill('Elf'); await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 300); }
+      if (!(await page.evaluate(() => Arena._state().stack.length))) break;
+      await wait(page, 400);
+    }
+    await settle(); await wait(page, 400);
+    assert(asked, 'Raise the Palisade should ask for a creature type');
+    assert((await where(elf)) === 'me:battlefield', `the Elf should stay, it is in ${await where(elf)}`);
+    assert((await where(gob)) === 'me:hand', `the Goblin should return to your hand, it is in ${await where(gob)}`);
+    assert((await where(bear)) === 'p2:hand', `the opponent's Bear should return to their hand, it is in ${await where(bear)}`);
+    await tidy([elf, gob, bear]);
+    // Yawgmoth: protection from Humans stops a Human source from targeting it, but not a Bear
+    const yaw = await perm('me', 'Yawgmoth, Thran Physician', 'Legendary Creature — Human Cleric', "Protection from Humans\nPay 1 life, Sacrifice another creature: Put a -1/-1 counter on up to one target creature and draw a card.\n{B}{B}, Discard a card: Proliferate.", { power: '2', toughness: '4' });
+    const human = await perm('p2', 'Test Soldier', 'Creature — Human Soldier', '', { power: '1', toughness: '1' });
+    const beast = await perm('p2', 'Test Beast', 'Creature — Beast', '', { power: '1', toughness: '1' });
+    const ch = await page.evaluate(u => Arena._cands('p2', u), human);
+    assert(!ch.includes('c:' + yaw), 'a Human source should not be able to target Yawgmoth');
+    const cb = await page.evaluate(u => Arena._cands('p2', u), beast);
+    assert(cb.includes('c:' + yaw), 'a Beast source should still be able to target Yawgmoth');
+    await tidy([yaw, human, beast]);
+    // Peregrin Took: sacrifice three Foods to draw a card
+    const foods = [];
+    for (let i = 0; i < 3; i++) foods.push(await perm('me', 'Food', 'Token Artifact — Food', '{2}, {T}, Sacrifice this artifact: You gain 3 life.', { isToken: true }));
+    const pip = await perm('me', 'Peregrin Took', 'Legendary Creature — Halfling Citizen', 'If one or more tokens would be created under your control, those tokens plus an additional Food token are created instead.\nSacrifice three Foods: Draw a card.', { power: '2', toughness: '3' });
+    const h0 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    await page.locator(`.seat-me .card[data-uid="${pip}"]`).click({ button: 'right' }); await wait(page, 300);
+    await menuClick(page, 'draw a card'); await wait(page, 500);
+    assert(await pickMany(foods), 'Peregrin Took should ask for three Foods to sacrifice');
+    await drain();
+    for (const u of foods) assert(!(await page.evaluate(x => Arena._state().players.me.zones.battlefield.some(c => c.uid === x), u)), 'each chosen Food should be sacrificed');
+    const h1 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    assert(h1 === h0 + 1, `Peregrin Took should draw one card: hand ${h0} -> ${h1}`);
+    await tidy(foods.concat([pip]));
+    // flying until your next turn: it survives the end of this turn
+    const kn = await perm('me', 'Test Knight', 'Creature — Human Knight', '', { power: '2', toughness: '2' });
+    await cast('Test Wings', 'Sorcery', 'Creatures you control gain flying until your next turn.'); await drain();
+    const fl = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); return { fly: Arena._types(u).flying, eot: (c.eotKws || []).includes('flying'), nt: c.ntKws ? c.ntKws.kws : null }; }, kn);
+    assert(fl.fly && !fl.eot && fl.nt && fl.nt.includes('flying'), 'the creature should have flying that lasts until your next turn: ' + JSON.stringify(fl));
+    await tidy([kn]);
+  });
   await r.step(page, 'Round 52: Moraug counts each attack, its landfall adds a combat that untaps, Mechanized Production copies its artifact without a false win', async () => {
     await toMain();
     const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };

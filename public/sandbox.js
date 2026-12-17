@@ -2975,6 +2975,7 @@ const Arena = (() => {
       if (phase === 'untap') {
         fxPhaseIn('me');
         if (me().prot && me().prot.turn < state.turn) { delete me().prot; log('Your protection from everything ended.'); }
+        fxEndNextTurnKws('me');
         if (settings.autoUntap) untapAll('me', true);
         me().zones.battlefield.forEach(c => { c.sick = false; });
         me().landsThisTurn = -fxExtraLands('me');
@@ -3453,7 +3454,7 @@ const Arena = (() => {
     if (!FX || !fxOn()) return '';
     const af = fxOf(attacker), bf = fxOf(blocker);
     const akw = new Set(af ? af.keywords.map(k => k.name) : []), bkw = new Set(bf ? bf.keywords.map(k => k.name) : []);
-    (attacker.eotKws || []).forEach(k => akw.add(k));
+    fxTempKws(attacker).forEach(k => akw.add(k));
     if (FX && !isRemoteUid(attacker.uid)) { const ga = fxGrants().get(attacker.uid); if (ga) ga.kws.forEach(k => akw.add(k)); }
     (attacker.kwWire || []).forEach(k => akw.add(k));
     const an = escapeHtml(faceOf(attacker).name || attacker.name);
@@ -3548,6 +3549,7 @@ const Arena = (() => {
       p.landsThisTurn = -fxExtraLands(seat);
       fxPhaseIn(seat);
       if (p.prot && p.prot.turn < state.turn) { delete p.prot; log(`${pname(seat)}'s protection from everything ended.`); }
+      fxEndNextTurnKws(seat);
       requestRender();
       await sleep(500);
       setPhase('upkeep', { silent: true });
@@ -4591,7 +4593,7 @@ const Arena = (() => {
     if (c.eotFlags && c.eotFlags.noCombatDmg) kws.push('nocombatdmg');
     if (fxGodAsleep(c) || c.notCreature) kws.push('noncreature');
     // landwalk from the card itself, a pump or an equipment, so the defending player's browser can check blocks
-    { const lw = new Set((c.eotKws || []).filter(k => /walk$/.test(k))); const fo = fxOf(c); if (fo) fo.keywords.forEach(k => /walk$/.test(k.name) && lw.add(k.name)); const g = FX && !isRemoteUid(c.uid) ? fxGrants().get(c.uid) : null; if (g) g.kws.forEach(k => /walk$/.test(k) && lw.add(k)); lw.forEach(k => kws.push(k)); }
+    { const lw = new Set(fxTempKws(c).filter(k => /walk$/.test(k))); const fo = fxOf(c); if (fo) fo.keywords.forEach(k => /walk$/.test(k.name) && lw.add(k.name)); const g = FX && !isRemoteUid(c.uid) ? fxGrants().get(c.uid) : null; if (g) g.kws.forEach(k => /walk$/.test(k) && lw.add(k)); lw.forEach(k => kws.push(k)); }
     if (kws.length) out.kw = kws.join(',').slice(0, 200);
     const sb = fxStaticPT(c);
     if (sb.p || sb.t) out.sb = [sb.p, sb.t];
@@ -5204,6 +5206,7 @@ const Arena = (() => {
           // CR 701.10d: doubling power gives +X/+0 where X is the power now
           if (op.double) { const cur = effectivePT(f.card); pv = cur.power || 0; tv = op.double === 'pt' ? (cur.toughness || 0) : 0; }
           if (!isLocalSeat(f.seat)) { fxRemote(o, 'pump', { p: pv, t: tv, k: kws }); return; }
+          if (op.untilNext) { const ks = kws.filter(fxKwOk); if (ks.length) { const old = f.card.ntKws && f.card.ntKws.seat === ctx.controller ? f.card.ntKws.kws : []; f.card.ntKws = { seat: ctx.controller, turn: state.turn, kws: [...new Set(old.concat(ks))] }; log(`${nm(f.card)} gains ${ks.join(', ')} until ${pname(ctx.controller) === 'You' ? 'your' : 'its controller\'s'} next turn.`); } return; }
           fxPumpLocal(f.card, pv, tv, kws);
         });
         return;
@@ -6550,6 +6553,9 @@ const Arena = (() => {
     log(`${pname(seat)} manifested the top card of ${seat === 'me' ? 'your' : 'their'} library.`);
     return true;
   }
+  // keywords that last until end of turn, or until a player's next turn (Elspeth, Storm Slayer)
+  function fxTempKws(c) { return (c.eotKws || []).concat(c.ntKws && c.ntKws.kws ? c.ntKws.kws : []); }
+  function fxEndNextTurnKws(seat) { Object.values(state.players).forEach(p => p.zones.battlefield.forEach(c => { if (c.ntKws && c.ntKws.seat === seat && c.ntKws.turn < state.turn) c.ntKws = null; })); }
   function fxPumpLocal(c, p, t, kws) {
     c.ptMod = { p: (c.ptMod.p || 0) + p, t: (c.ptMod.t || 0) + t };
     if (kws && kws.length) c.eotKws = [...new Set([...(c.eotKws || []), ...kws.filter(fxKwOk)])];
@@ -8150,8 +8156,9 @@ const Arena = (() => {
     } }];
     const fx = fxOn() ? fxOf(c) : null;
     if (!fx || seat !== 'me') return [];
-    const fb = fx.keywords.find(k => k.name === 'flashback');
-    const items = fb ? [{ label: `Cast with flashback${fb.param ? ' (' + fb.param.toUpperCase() + ')' : ''}`, fn: () => fxCastFrom(c, 'graveyard', { flashback: true }) }] : [];
+    // flashback (CR 702.34) and harmonize (CR 702.180): cast it from your graveyard, then it's exiled
+    const fb = fx.keywords.find(k => k.name === 'flashback' || k.name === 'harmonize');
+    const items = fb ? [{ label: `Cast with ${fb.name}${fb.param ? ' (' + fb.param.toUpperCase() + ')' : ''}`, fn: () => { if (fb.name === 'harmonize') log(`You may tap an untapped creature you control to pay ${escapeHtml(fb.param.toUpperCase())} for less: {1} less for each point of its power.`); fxCastFrom(c, 'graveyard', { flashback: true }); } }] : [];
     // escape (CR 702.138): its own escape cost, or Underworld Breach's (its mana cost plus exiling other cards)
     const esc = fx.keywords.find(k => k.name === 'escape' && k.status === 'auto' && k.exileN);
     if (esc) items.push({ label: `Cast with escape (${String(esc.param).toUpperCase()}, exile ${esc.exileN} other cards)`, fn: () => fxEscape(c, esc.exileN, esc.param) });
@@ -8264,7 +8271,7 @@ const Arena = (() => {
     const add = (k) => { const m = /^toxic (\d+)$/.exec(String(k || '').trim()); if (m) n += +m[1]; };
     const fo = fxOf(c); if (fo) fo.keywords.forEach(k => { if (k.name === 'toxic' && /^\d+$/.test(String(k.param || ''))) n += +k.param; });
     if (!isRemoteUid(c.uid)) { const g = fxGrants().get(c.uid); if (g) g.kws.forEach(add); }
-    (c.eotKws || []).forEach(add);
+    fxTempKws(c).forEach(add);
     return n;
   }
   function fxWardCosts(c) {
@@ -8272,7 +8279,7 @@ const Arena = (() => {
     const add = (k) => { const m = /^ward(?:\s*—\s*|\s+)(.+)$/.exec(String(k || '')); if (m) out.push(m[1].trim()); };
     const fo = fxOf(c); if (fo) fo.keywords.forEach(k => { if (k.name === 'ward' && k.param) out.push(String(k.param).trim()); });
     if (!isRemoteUid(c.uid)) { const g = fxGrants().get(c.uid); if (g) g.kws.forEach(add); }
-    (c.eotKws || []).forEach(add);
+    fxTempKws(c).forEach(add);
     (c.kwWire || []).forEach(add);
     return [...new Set(out)];
   }
@@ -8545,7 +8552,7 @@ const Arena = (() => {
         delete state.fxLent[id];
         const c = w.card;
         const dest = ['battlefield', 'graveyard', 'exile', 'hand', 'library'].includes(d.dest) ? d.dest : 'graveyard';
-        c.damage = 0; c.attachedTo = null; c.ptMod = { p: 0, t: 0 }; c.eotFlags = null; c.eotKws = null;
+        c.damage = 0; c.attachedTo = null; c.ptMod = { p: 0, t: 0 }; c.eotFlags = null; c.eotKws = null; c.ntKws = null;
         if (dest === 'battlefield') { c.tapped = !!d.tp; c.counters = readCounters(d.c); me().zones.battlefield.push(c); }
         else if (!c.isToken) { c.tapped = false; c.counters = {}; if (dest === 'library') me().zones.library.unshift(c); else me().zones[dest].push(c); }
         done(`${dest === 'battlefield' ? 'gave back' : 'sent'} ${nm(c)}${dest === 'battlefield' ? '' : ' to your ' + dest}.`);
@@ -8936,7 +8943,7 @@ const Arena = (() => {
       else if (k === 'unblockable') t.isUnblockable = true;
       else if (k.startsWith('prot-')) (t.prot || (t.prot = [])).push(k.slice(5));
     });
-    (c.eotKws || []).forEach(k => { if (KW_FLAG[k]) t[KW_FLAG[k]] = true; else fxAddProt(t, k); });
+    fxTempKws(c).forEach(k => { if (KW_FLAG[k]) t[KW_FLAG[k]] = true; else fxAddProt(t, k); });
     if (c.eotFlags) { if (c.eotFlags.unblockable) t.isUnblockable = true; if (c.eotFlags.cantBlock) t.cantBlock = true; if (c.eotFlags.creature) { t.isCreature = true; if (!c.eotFlags.noArt) t.isArtifact = true; } }
     if (c.kwWire && c.kwWire.includes('animated')) t.isCreature = true;
     if (FX && !c.faceDown && !isRemoteUid(c.uid)) {
@@ -9003,6 +9010,7 @@ const Arena = (() => {
     const tl = String(faceOf(src).typeLine || src.typeLine || '').toLowerCase();
     return pr.some(q => q === 'everything' || (q.length === 1 && cols.includes(q)) || (q === 'multicolored' && cols.length > 1) || (q === 'monocolored' && cols.length === 1)
       || (q === 'creatures' && /creature/.test(tl)) || (q === 'artifacts' && /artifact/.test(tl)) || (q === 'enchantments' && /enchantment/.test(tl))
+      || (q.startsWith('sub:') && /creature|kindred|tribal/.test(tl) && new RegExp('\\b' + q.slice(4) + 's?\\b').test(tl.split(/—|-/).slice(1).join(' ')))
       || (q === 'instants' && /instant/.test(tl)) || (q === 'sorceries' && /sorcery/.test(tl)) || (q === 'planeswalkers' && /planeswalker/.test(tl)));
   }
 

@@ -27,7 +27,7 @@
     lifelink: 'auto', trample: 'auto', haste: 'auto', vigilance: 'auto', defender: 'auto',
     indestructible: 'auto', hexproof: 'auto', shroud: 'auto', flash: 'auto', prowess: 'auto',
     menace: 'auto', infect: 'auto', changeling: 'auto', enchant: 'auto', equip: 'auto', cycling: 'auto',
-    ward: 'auto', flashback: 'auto', undying: 'auto', persist: 'auto', toxic: 'auto', wither: 'auto',
+    ward: 'auto', flashback: 'auto', harmonize: 'auto', undying: 'auto', persist: 'auto', toxic: 'auto', wither: 'auto',
     convoke: 'none', delve: 'none', improvise: 'none', affinity: 'none', 'split second': 'none',
     devoid: 'none', 'can\'t be countered': 'none',
     hideaway: 'manual', protection: 'assist', kicker: 'assist', multikicker: 'assist', exalted: 'auto', landfall: 'auto',
@@ -542,6 +542,10 @@
   }
   // protection (CR 702.16): "protection from red and from blue" is one keyword
   const PROT_Q = '(?:white|blue|black|red|green|each color|everything|creatures|artifacts|enchantments|multicolored|monocolored|instants|sorceries|planeswalkers|the color of your choice)';
+  function singular(w) {
+    const irr = { elves: 'elf', dwarves: 'dwarf', wolves: 'wolf', werewolves: 'werewolf', faeries: 'faerie', allies: 'ally', mice: 'mouse', foxes: 'fox', sphinxes: 'sphinx', octopuses: 'octopus', walruses: 'walrus' };
+    return irr[w] || w.replace(/s$/, '');
+  }
   function protTokens(param) {
     const s = String(param || '').trim().replace(/&from /g, ' and from ');
     if (!/^from /.test(s)) return null;
@@ -552,6 +556,7 @@
       else if (q === 'the color of your choice') out.push('choice');
       else if (q === 'each color') out.push('W', 'U', 'B', 'R', 'G');
       else if (/^(everything|creatures|artifacts|enchantments|multicolored|monocolored|instants|sorceries|planeswalkers)$/.test(q)) out.push(q);
+      else if (/^[a-z]+s$/.test(q) && !/^(lands|spells|permanents|players|abilities|colors|tokens)$/.test(q)) out.push('sub:' + singular(q));
       else return null;
     }
     return out.length ? out : null;
@@ -636,6 +641,8 @@
       if (m[4] && !kws.length) return null;
       return [{ op: 'pump', to, p, t, kws }];
     }],
+    // "those creatures gain flying until your next turn" (Elspeth, Storm Slayer): keywords that last until the controller's next turn begins
+    [/^(?!you )(.+?) (?:gains?|have) ([a-z ,]+?) until your next turn$/, (m, ctx) => { const to = readRef(m[1], ctx); const kws = kwSplit(m[2]); return to && kws.length ? [{ op: 'pump', to, p: 0, t: 0, kws, untilNext: true }] : null; }],
     [new RegExp(`^(.+?) gains? (.+?) until end of turn$`), (m, ctx) => { const to = readRef(m[1], ctx); const kws = kwSplit(m[2]); return to && kws.length ? [{ op: 'pump', to, p: 0, t: 0, kws }] : null; }],
     // cards
     [new RegExp(`^(?:you )?draws? ${NUM} cards?$`), (m, ctx) => [{ op: 'draw', who: { you: true }, amt: amount(m[1], ctx) }]],
@@ -685,6 +692,7 @@
     [/^double the power and toughness of (each creature you control|@t\d+|~|each other creature you control)(?: until end of turn)?$/, (m, ctx) => { const to = readRef(m[1].replace(/^each (other )?creature you control$/, (q, o) => (o ? 'other ' : '') + 'creatures you control'), ctx); return to ? [{ op: 'pump', to, double: 'pt', p: 0, t: 0, kws: [] }] : null; }],
     [/^double the power of (each creature you control|@t\d+|~)(?: until end of turn)?$/, (m, ctx) => { const to = readRef(m[1] === 'each creature you control' ? 'creatures you control' : m[1], ctx); return to ? [{ op: 'pump', to, double: 'p', p: 0, t: 0, kws: [] }] : null; }],
     [/^choose a creature type$/, (m, ctx) => { ctx.typeChosen = true; return [{ op: 'chooseType' }]; }],
+    [/^return all creatures that aren't of the chosen type to their owners' hands$/, (m, ctx) => ctx.typeChosen ? [{ op: 'bounce', to: { group: { each: 'creature', adj: [], notSubtype: '@chosen' } } }] : null],
     [/^destroy all creatures that aren't of the chosen type$/, (m, ctx) => ctx.typeChosen ? [{ op: 'destroy', to: { group: { each: 'creature', adj: [], notSubtype: '@chosen' } } }] : null],
     [/^draw a card for each (permanent|creature) you control of that type$/, (m, ctx) => ctx.typeChosen ? [{ op: 'draw', who: { you: true }, amt: { count: [{ each: m[1], adj: [], ctrl: 'you', subtype: '@chosen' }] } }] : null],
     // adapt N: +1/+1 counters only if it has none (CR 701.46)
@@ -1543,6 +1551,7 @@
       else if (/^pay life equal to the number of colors in your commanders?'? color identity$/.test(part)) c.lifeCmdColors = true;
       else if (/^sacrifice (a|an|another) ((?:(?:white|blue|black|red|green|nonblack|nonwhite|nonred|nongreen|nonblue) )?[a-z]+|nonland permanent|nontoken creature)$/.test(part) && !/^sacrifice \w+ (this|that|it)$/.test(part)) { const r = /^sacrifice (\w+) (.+)$/.exec(part); c.sac = { kind: r[2], other: r[1] === 'another' }; }
       else if (/^sacrifice (two|three|four|five|six|seven|eight|nine|ten) (other )?(creatures|artifacts|lands|enchantments|permanents|nonland permanents|tokens|nontoken creatures)$/.test(part)) { const r = /^sacrifice (\w+) (other )?(.+)$/.exec(part); c.sac = { kind: r[3].replace(/s$/, ''), other: !!r[2], n: num(r[1]) }; }
+      else if (/^sacrifice (two|three|four|five|six|seven|eight|nine|ten) (other )?([a-z]+s)$/.test(part) && !/^sacrifice \w+ (other )?(creatures|artifacts|lands|enchantments|permanents|tokens)$/.test(part)) { const r = /^sacrifice (\w+) (other )?([a-z]+)$/.exec(part); c.sac = { kind: singular(r[3]), other: !!r[2], n: num(r[1]) }; }
       else if (/^sacrifice (an?|another|two|three) (other )?(artifacts?|creatures?|enchantments?|lands?)(?: and\/or | or )(artifacts?|creatures?|enchantments?|lands?)$/.test(part)) { const r = /^sacrifice (\S+) (other )?(\w+?)s?(?: and\/or | or )(\w+?)s?$/.exec(part); c.sac = { kind: r[3] + ' or ' + r[4], other: !!r[2] || r[1] === 'another', n: /^an?$|^another$/.test(r[1]) ? 1 : num(r[1]) }; }
       else if (/^put (a|one|two|three) ([+-]1\/[+-]1|\w+) counters? on ~$/.test(part)) { const r = /^put (\w+) (\S+)/.exec(part); c.putCounters = { n: num(r[1]), kind: r[2] }; }
       else if (/^remove (a|one|two|three|x) ([+-]1\/[+-]1|\w+) counters? from ~$/.test(part)) { const r = /^remove (\w+) (\S+)/.exec(part); c.removeCounters = { n: num(r[1]), kind: r[2] }; }
