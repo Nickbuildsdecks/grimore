@@ -176,9 +176,11 @@ async function run(base) {
   if (process.env.DUMP_SHOTS === '1') {
     for (const f of shots) {
       const b = fs.readFileSync(f).toString('base64');
-      console.log('@@SHOT ' + path.basename(f));
-      for (let i = 0; i < b.length; i += 6000) console.log('@@B ' + b.slice(i, i + 6000));
-      console.log('@@END');
+      // Written synchronously: the test exits right after, and a piped stdout would drop the rest.
+      const w = s => fs.writeSync(1, s + '\n');
+      w('@@SHOT ' + path.basename(f));
+      for (let i = 0; i < b.length; i += 6000) w('@@B ' + b.slice(i, i + 6000));
+      w('@@END');
     }
   }
   return { shots, notes };
