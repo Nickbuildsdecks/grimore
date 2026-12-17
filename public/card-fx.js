@@ -230,6 +230,8 @@
   function extractTargets(s, specs) {
     // "divided as you choose among one or two targets": "targets" there means any target
     s = s.replace(/ among (one or two|one, two, or three|any number of) targets\b/g, ' among $1 any target');
+    // Haywire Mite: "target noncreature artifact or noncreature enchantment" is one adjective over both nouns
+    s = s.replace(/\btarget (non[a-z]+) ([a-z]+) or \1 ([a-z]+)\b/g, 'target $1 $2 or $3');
     let out = '';
     let i = 0;
     const re = /\b(?:(up to (one|two|three|four|five|x|\d+)|any number of|one or two|one, two, or three|one or more|(one|two|three|four|five|\d+)) )?(another |other )?(target|any target)\b/g;
@@ -452,6 +454,8 @@
     if ((m = new RegExp(`^an opponent cast ${NUM} or more spells this turn$`).exec(t))) return { oppSpellsMin: num(m[1]) };
     if ((m = new RegExp(`^an opponent lost ${NUM} or more life this turn$`).exec(t))) return { oppLostMin: num(m[1]) };
     if (/^an opponent lost life this turn$/.test(t)) return { oppLostMin: 1 };
+    // Veil of Summer: "if an opponent has cast a blue or black spell this turn"
+    if ((m = /^an opponent has cast an? (white|blue|black|red|green)(?: or (white|blue|black|red|green))? spell this turn$/.exec(t))) { const C = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' }; return { oppCastCol: C[m[1]] + (m[2] ? C[m[2]] : '') }; }
     if (/^~ is enchanted$/.test(t)) return { selfEnchanted: true };
     return null;
   }
@@ -783,6 +787,11 @@
     [/^prevent all combat damage that would be dealt to and dealt by (@t\d+|that creature|it) this turn$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'flagEOT', to: r, flag: 'noCombatDmg' }] : null; }],
     [/^spells have flash this turn$/, () => [{ op: 'flashTurn' }]],
     [/^creatures without flying can't block this turn$/, () => [{ op: 'groundNoBlock' }]],
+    // Veil of Summer, Mistrise Village (CR 101.2)
+    [/^spells you control can't be countered this turn$/, () => [{ op: 'uncounterTurn' }]],
+    [/^the next spell you cast this turn can't be countered$/, () => [{ op: 'uncounterNext' }]],
+    // Veil of Summer: hexproof from colors for you and your permanents (CR 702.11d)
+    [/^you and permanents you control gain hexproof from (white|blue|black|red|green)(?: and from (white|blue|black|red|green))? until end of turn$/, (m) => { const C = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' }; return [{ op: 'hexFromTurn', colors: C[m[1]] + (m[2] ? C[m[2]] : '') }]; }],
     // Goblin Guide, Dark Confidant style: reveal the top card, a land goes to hand
     [/^(defending player|each opponent|@t\d+|you) reveals? the top card of (?:their|your) library$/, (m, ctx) => { const who = readRef(m[1], ctx); if (!who) return null; const op = { op: 'revealTop', who }; ctx._top = op; ctx.last = 'revealedTop'; return [op]; }],
     [/^if it's a land card, (?:that player|you|they) puts? it into (?:their|your) hand$/, (m, ctx) => { if (!ctx._top) return null; ctx._top.ifLand = 'hand'; return []; }],
@@ -1025,6 +1034,11 @@
         const cond = parseCond(m0[2]);
         if (cond && condOps(cond, m0[1] + ' instead', eff, ctx)) continue;
         eff.unparsed.push(raw); continue;
+      }
+      // Veil of Summer: "draw a card if an opponent has cast a blue or black spell this turn" (the condition comes last)
+      if ((m0 = /^((?:draw|you gain|create|scry) .+?) if (.+)$/.exec(s))) {
+        const cond = parseCond(m0[2]);
+        if (cond && condOps(cond, m0[1], eff, ctx)) continue;
       }
       if ((m0 = /^if it's a land card, (?:that player|you|they) puts? it into (?:their|your) hand$/.exec(s)) && ctx._top) { ctx._top.ifLand = 'hand'; continue; }
       if ((m0 = /^if (.+?), (.+)$/.exec(s)) && !/^if (?:you do|you don't|~ was kicked|this spell was kicked|it was kicked)/.test(s)) {

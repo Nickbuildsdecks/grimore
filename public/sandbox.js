@@ -2992,6 +2992,7 @@ const Arena = (() => {
     if (tfx && tfx.statics.some(st => st.selfUncounter)) return true;
     const p = P(seat); if (!p) return false;
     if (p.eotUncounter === state.turn) return true;
+    if (card._uncounterTurn === state.turn) return true;   // Mistrise Village: "the next spell you cast this turn"
     const t = typesOf(card), col = String(card.colors || '');
     return p.zones.battlefield.some(o => {
       if (o.faceDown) return false; const f = fxOf(o);
@@ -4536,16 +4537,26 @@ const Arena = (() => {
   }
   function fxIsAttacking(c, seat) { return state.attackers.has(c.uid) || !!(state.incoming && state.incoming.attackers.includes(c.uid)) || !!(P(seat) && (P(seat).attacking || []).some(x => x.uid === c.uid)); }
   // Every legal choice for one target spec: [{kind:'card',uid,seat,zone} | {kind:'player',seat}]
+  // Veil of Summer: an opponent's source of one of these colors can't target that player or their permanents (CR 702.11d)
+  function fxHexFrom(seat, forSeat, srcUid) {
+    const p = P(seat); const h = p && p.hexFrom;
+    if (!h || h.turn !== state.turn || seat === forSeat || !srcUid) return false;
+    const src = cardByUid(srcUid); if (!src) return false;
+    const cols = String(faceOf(src).colors || src.colors || '');
+    return [...String(h.colors || '')].some(k => cols.includes(k));
+  }
   function fxCandidates(spec, forSeat, srcUid, x) {
     const out = [];
     if (!spec) return out;
     Object.entries(state.players).forEach(([seat, p]) => {
       if (p.eliminated) return;
-      if (!fxProtected(seat) && !fxPlayerHexproof(seat, forSeat) && FX.targetOk(spec, { kind: 'player', ctrl: seat === forSeat ? 'you' : 'opp' }, x)) out.push({ kind: 'player', seat });
+      const hexed = fxHexFrom(seat, forSeat, srcUid);
+      if (!fxProtected(seat) && !hexed && !fxPlayerHexproof(seat, forSeat) && FX.targetOk(spec, { kind: 'player', ctrl: seat === forSeat ? 'you' : 'opp' }, x)) out.push({ kind: 'player', seat });
       const zones = spec.kinds.includes('spell') ? [] : spec.zone === 'graveyard' || spec.kinds.includes('card') ? ['graveyard'] : ['battlefield'];
       zones.forEach(z => (p.zones[z] || []).forEach(c => {
         if (spec.other && c.uid === srcUid) return;
         if (z === 'battlefield' && srcUid && fxProtFrom(c, cardByUid(srcUid))) return;   // protection: can't be targeted (702.16b)
+        if (z === 'battlefield' && hexed) return;
         if (c.faceDown && z === 'battlefield' && !spec.kinds.includes('permanent') && !spec.kinds.includes('creature')) return;
         if (FX.targetOk(spec, fxObjOf(c, seat, z, forSeat), x)) out.push({ kind: 'card', uid: c.uid, seat, zone: z });
       }));
@@ -4565,11 +4576,12 @@ const Arena = (() => {
   }
   // Is a chosen target still legal as the spell or ability resolves? (CR 608.2b)
   function fxStillLegal(o, spec, forSeat, srcUid, x) {
-    if (o.kind === 'player') return !!(P(o.seat) && !P(o.seat).eliminated) && !fxPlayerHexproof(o.seat, forSeat) && FX.targetOk(spec, { kind: 'player', ctrl: o.seat === forSeat ? 'you' : 'opp' }, x);
+    if (o.kind === 'player') return !!(P(o.seat) && !P(o.seat).eliminated) && !fxHexFrom(o.seat, forSeat, srcUid) && !fxPlayerHexproof(o.seat, forSeat) && FX.targetOk(spec, { kind: 'player', ctrl: o.seat === forSeat ? 'you' : 'opp' }, x);
     const f = findCard(o.uid);
     if (!f) return false;
     if (f.zone !== o.zone) return false;
     if (f.zone === 'battlefield' && srcUid && fxProtFrom(f.card, cardByUid(srcUid))) return false;
+    if (f.zone === 'battlefield' && fxHexFrom(f.seat, forSeat, srcUid)) return false;
     return FX.targetOk(spec, fxObjOf(f.card, f.seat, f.zone, forSeat), x);
   }
 
@@ -5720,6 +5732,23 @@ const Arena = (() => {
         if (P(ctx.controller)) P(ctx.controller).flashTurn = state.turn;
         log(`${escapeHtml(ctx.srcName)}: ${pname(ctx.controller)} may cast spells as though they had flash this turn.`);
         return;
+      case 'uncounterTurn':
+        if (P(ctx.controller)) P(ctx.controller).eotUncounter = state.turn;
+        log(`${escapeHtml(ctx.srcName)}: spells ${ctx.controller === 'me' ? 'you control' : 'of ' + pname(ctx.controller)} can't be countered this turn.`);
+        return;
+      case 'uncounterNext':
+        if (P(ctx.controller)) P(ctx.controller).nextUncounter = state.turn;
+        log(`${escapeHtml(ctx.srcName)}: the next spell ${ctx.controller === 'me' ? 'you cast' : pname(ctx.controller) + ' casts'} this turn can't be countered.`);
+        return;
+      case 'hexFromTurn': {
+        const seat = ctx.controller; if (!P(seat)) return;
+        const colors = String(op.colors || '').replace(/[^WUBRG]/g, '');
+        P(seat).hexFrom = { turn: state.turn, colors };
+        if (seat === 'me') mpSend('fx', { op: 'hexFrom', c: colors });
+        const W = { W: 'white', U: 'blue', B: 'black', R: 'red', G: 'green' };
+        log(`${escapeHtml(ctx.srcName)}: ${seat === 'me' ? 'you and permanents you control have' : pname(seat) + ' and their permanents have'} hexproof from ${[...colors].map(k => W[k]).join(' and from ')} until end of turn.`);
+        return;
+      }
       case 'groundNoBlock':
         state.groundNoBlockTurn = state.turn;
         Object.values(state.players).forEach(pl => { if (pl.isRemote && pl.mpSeat != null) mpSend('fx', { to: pl.mpSeat, op: 'groundNoBlock' }); });
@@ -6363,6 +6392,7 @@ const Arena = (() => {
     if (cond.selfCounterMin) { const c = cardByUid(ctx.srcUid); if (!c || ((c.counters || {})[cond.selfCounterMin.kind] || 0) < cond.selfCounterMin.n) return false; }
     if (cond.gyMin != null && (!p || p.zones.graveyard.length < cond.gyMin)) return false;
     if (cond.tokenTurn && !(p && p.tokenTurn === state.turn)) return false;
+    if (cond.oppCastCol && !fxOppsOf(ctx.controller).some(s => { const e = state.fxCastLog && state.fxCastLog[s]; return e && e.turn === state.turn && [...cond.oppCastCol].some(k => String(e.cols || '').includes(k)); })) return false;
     if (cond.oppSpellsMin != null && !fxOppsOf(ctx.controller).some(s => { const e = state.fxCastLog && state.fxCastLog[s]; return e && e.turn === state.turn && e.all >= cond.oppSpellsMin; })) return false;
     if (cond.oppLostMin != null && !fxOppsOf(ctx.controller).some(s => { const e = state.fxLifeLost && state.fxLifeLost[s]; return e && e.turn === state.turn && e.n >= cond.oppLostMin; })) return false;
     if (cond.selfEquipped || cond.selfEnchanted) {
@@ -7040,10 +7070,11 @@ const Arena = (() => {
     return out;
   }
   // how many spells (and noncreature spells) each player has cast this turn, this one included
-  function fxCountCast(seat, types) {
+  function fxCountCast(seat, types, colors) {
     const log = state.fxCastLog || (state.fxCastLog = {});
-    const e = log[seat] && log[seat].turn === state.turn ? log[seat] : (log[seat] = { turn: state.turn, all: 0, non: 0 });
+    const e = log[seat] && log[seat].turn === state.turn ? log[seat] : (log[seat] = { turn: state.turn, all: 0, non: 0, cols: '' });
     e.all++; if (!types.includes('creature')) e.non++;
+    String(colors || '').replace(/[^WUBRG]/g, '').split('').forEach(k => { if (k && !(e.cols || '').includes(k)) e.cols = (e.cols || '') + k; });
     return { nAll: e.all, nNon: types.includes('creature') ? 0 : e.non };
   }
   function fxCastTriggers(c, seat, x) {
@@ -7054,7 +7085,8 @@ const Arena = (() => {
     if ((c.colors || '').length > 1) types.push('multicolored');
     if (t.isLegendary) types.push('legendary');
     ['aura', 'equipment', 'vehicle'].forEach(s => { if (new RegExp(`\\b${s}\\b`, 'i').test(faceOf(c).typeLine || c.typeLine || '')) types.push(s); });
-    const ev = Object.assign({ seat, uid: c.uid, mv, types, typeLine: faceOf(c).typeLine || c.typeLine || '' }, fxCountCast(seat, types));
+    const ev = Object.assign({ seat, uid: c.uid, mv, types, typeLine: faceOf(c).typeLine || c.typeLine || '' }, fxCountCast(seat, types, c.colors));
+    { const pc = P(seat); if (pc && pc.nextUncounter === state.turn) { pc.nextUncounter = null; c._uncounterTurn = state.turn; } }
     const cfx = fxOn() ? fxOf(c) : null;
     for (let i = 0; cfx && i < (cfx.cascade || 0); i++) fxPushAbility(c, seat, { ops: [{ op: 'cascade', mv: c.cmc || 0 }], targets: [], text: 'Cascade' }, [], { kindLabel: 'cascade trigger' });
     if (cfx && cfx.storm) {
@@ -7069,7 +7101,7 @@ const Arena = (() => {
     const it = state.stack.find(x => x.card && x.card.uid === c.uid);
     const seen = new Set();
     ((it && it.fx && it.fx.targets) || []).flat().forEach(o => { if (!o || !o.uid || o.kind === 'player' || seen.has(o.uid)) return; seen.add(o.uid); const f = findCard(o.uid); if (f && f.zone === 'battlefield' && isLocalSeat(f.seat)) fxEvent('targeted', { uid: o.uid, seat, spell: true }); });
-    if (seat === 'me') mpSend('fx', { op: 'cast', n: String(c.name).slice(0, 80), mv, ty: types });
+    if (seat === 'me') mpSend('fx', { op: 'cast', n: String(c.name).slice(0, 80), mv, ty: types, co: String(c.colors || '').replace(/[^WUBRG]/g, '').slice(0, 5) });
   }
 
   // ── Activated abilities (CR 602) and loyalty abilities (CR 606) ──
@@ -7418,9 +7450,14 @@ const Arena = (() => {
     const who = escapeHtml(String(payload.name || (slot && P(slot) ? P(slot).name : 'A player')));
     if (d.op === 'cast') {
       const types = Array.isArray(d.ty) ? d.ty.slice(0, 8).map(x => str(x, 16)) : [];
-      const cnt = fxCountCast(slot, types);
+      const cnt = fxCountCast(slot, types, str(d.co, 5));
       fxEvent('oppCast', Object.assign({ seat: slot, mv: int(d.mv, 0, 99), types }, cnt));
       fxEvent('cast', Object.assign({ seat: slot, mv: int(d.mv, 0, 99), types }, cnt));
+      return;
+    }
+    if (d.op === 'hexFrom') {
+      // Veil of Summer on their side: they and their permanents have hexproof from these colors this turn (CR 702.11d)
+      if (P(slot)) P(slot).hexFrom = { turn: state.turn, colors: str(d.c, 5).replace(/[^WUBRG]/g, '') };
       return;
     }
     if (d.op === 'drew') {
@@ -8408,7 +8445,7 @@ const Arena = (() => {
     // multiplayer bridge
     _mpBegin, _mpGetSnapshot, _mpApplyRemote, _mpNotify, _mpOnAction, _mpSeatGone, _mpConcede, _mpExportLocal, _mpResume,
     // debug / tests
-    _state: () => state, executeAITurn, _fxCastLock: (s) => fxCastLock(s), _pt: (c) => effectivePT(c), _prot: (u) => { const c = cardByUid(u); return c ? (typesOf(c).prot || []) : []; }, _types: (u) => { const c = cardByUid(u); if (!c) return null; const t = typesOf(c), f = faceOf(c); return { flying: !!t.hasFlying, creature: !!t.isCreature, land: !!t.isLand, artifact: !!t.isArtifact, indestructible: !!t.hasIndestructible, typeLine: f.typeLine, colors: f.colors, name: f.name, pt: effectivePT(c) }; }, _debug: (u) => { const c = u ? cardByUid(u) : null; const t = c ? typesOf(c) : {}; return { flushing: fxFlushing, queue: fxQueue.length, sba: sbaQueued, combat: combatBusy, mode: state.mode2 ? state.mode2.kind : null, card: c ? { damage: c.damage, pt: effectivePT(c), indestructible: !!t.hasIndestructible, creature: !!t.isCreature, faceDown: !!c.faceDown } : null, bf: Object.fromEntries(Object.entries(state.players).map(([k, p]) => [k, p.zones.battlefield.map(x => x.name).slice(0, 20)])) }; },
+    _state: () => state, executeAITurn, _fxCastLock: (s) => fxCastLock(s), _pt: (c) => effectivePT(c), _cands: (seat, srcUid) => fxCandidates({ kinds: ['creature', 'player'], ctrl: null, adj: [] }, seat, srcUid, 0).map(fxKey), _prot: (u) => { const c = cardByUid(u); return c ? (typesOf(c).prot || []) : []; }, _types: (u) => { const c = cardByUid(u); if (!c) return null; const t = typesOf(c), f = faceOf(c); return { flying: !!t.hasFlying, creature: !!t.isCreature, land: !!t.isLand, artifact: !!t.isArtifact, indestructible: !!t.hasIndestructible, typeLine: f.typeLine, colors: f.colors, name: f.name, pt: effectivePT(c) }; }, _debug: (u) => { const c = u ? cardByUid(u) : null; const t = c ? typesOf(c) : {}; return { flushing: fxFlushing, queue: fxQueue.length, sba: sbaQueued, combat: combatBusy, mode: state.mode2 ? state.mode2.kind : null, card: c ? { damage: c.damage, pt: effectivePT(c), indestructible: !!t.hasIndestructible, creature: !!t.isCreature, faceDown: !!c.faceDown } : null, bf: Object.fromEntries(Object.entries(state.players).map(([k, p]) => [k, p.zones.battlefield.map(x => x.name).slice(0, 20)])) }; },
   };
 })();
 

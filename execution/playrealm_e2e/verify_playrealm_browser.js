@@ -1095,6 +1095,53 @@ async function suiteRules(browser, base, r) {
     assert(s1.life === s0.life + 2 && s1.hand === s0.hand - 1 + 2, `Disciple went from ${JSON.stringify(s0)} to ${JSON.stringify(s1)}, wanted 2 life and 2 cards for the 2-power bear`);
     await dropMine('Disciple of Freyalise'); await dropMine('Test Squirrel');
   });
+  await r.step(page, 'Round 24: Veil of Summer, Mistrise Village and Haywire Mite', async () => {
+    await toMain();
+    // Veil of Summer: a card only if an opponent cast a blue or black spell, no counters this turn, hexproof from blue and black
+    await page.evaluate(() => { const s = Arena._state(); s.fxCastLog = { p2: { turn: s.turn, all: 1, non: 1, cols: 'U' } }; const me = s.players.me; me.eotUncounter = 0; me.hexFrom = null; });
+    const veil = await inject('Veil of Summer', 'Instant', "Draw a card if an opponent has cast a blue or black spell this turn. Spells you control can't be countered this turn. You and permanents you control gain hexproof from blue and from black until end of turn."); await wait(page, 300);
+    const h0 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    await handCard(veil).click(); await wait(page, 400); await settle(); await wait(page, 400);
+    const vs = await page.evaluate(() => { const s = Arena._state(), me = s.players.me; return { hand: me.zones.hand.length, unc: me.eotUncounter === s.turn, hex: me.hexFrom && me.hexFrom.turn === s.turn ? me.hexFrom.colors : null }; });
+    assert(vs.hand === h0, `Veil of Summer should draw after a blue spell (hand ${h0} -> ${vs.hand})`);
+    assert(vs.unc, "Veil of Summer did not stop your spells being countered this turn");
+    assert(vs.hex === 'UB', 'Veil of Summer did not give hexproof from blue and black: ' + JSON.stringify(vs));
+    const knight = await myCreature('Test Knight', 'Creature — Human Knight', '', '2', '2');
+    const bear = await oppBear(); await wait(page, 300);
+    await page.evaluate(u => { const c = Arena._state().players.p2.zones.battlefield.find(x => x.uid === u); c.colors = 'B'; }, bear);
+    const cB = await page.evaluate(u => Arena._cands('p2', u), bear);
+    assert(!cB.includes('p:me'), 'a black source could still target you through Veil of Summer');
+    const kKey = 'c:' + knight;
+    assert(!cB.includes(kKey), 'a black source could still target your creature through Veil of Summer');
+    await page.evaluate(u => { const c = Arena._state().players.p2.zones.battlefield.find(x => x.uid === u); c.colors = 'R'; }, bear);
+    const cR = await page.evaluate(u => Arena._cands('p2', u), bear);
+    assert(cR.includes('p:me') && cR.includes(kKey), 'a red source should still be able to target you and your creature');
+    await page.evaluate(() => { Arena._state().players.me.hexFrom = null; });
+    // Veil without a blue or black spell from an opponent: no card
+    await page.evaluate(() => { const s = Arena._state(); s.fxCastLog = { p2: { turn: s.turn, all: 1, non: 1, cols: 'R' } }; });
+    const veil2 = await inject('Veil of Summer', 'Instant', "Draw a card if an opponent has cast a blue or black spell this turn. Spells you control can't be countered this turn. You and permanents you control gain hexproof from blue and from black until end of turn."); await wait(page, 300);
+    const h1 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    await handCard(veil2).click(); await wait(page, 400); await settle(); await wait(page, 400);
+    assert((await page.evaluate(() => Arena._state().players.me.zones.hand.length)) === h1 - 1, 'Veil of Summer drew a card with no blue or black spell from an opponent');
+    await page.evaluate(() => { const me = Arena._state().players.me; me.eotUncounter = 0; me.hexFrom = null; });
+    await dropMine('Test Knight');
+    // Mistrise Village: the next spell you cast this turn can't be countered
+    const mv = await myCreature('Mistrise Village', 'Land', "Mistrise Village enters tapped unless you control a Mountain or a Forest.\n{T}: Add {U}.\n{U}, {T}: The next spell you cast this turn can't be countered.", null, null);
+    await page.locator(`.seat-me .card[data-uid="${mv}"]`).click({ button: 'right' }); await wait(page, 300);
+    await menuClick(page, "can't be countered"); await wait(page, 400); await settle(); await wait(page, 400);
+    assert(await page.evaluate(() => Arena._state().players.me.nextUncounter === Arena._state().turn), 'Mistrise Village did not set up the next spell');
+    await dropMine('Mistrise Village');
+    await page.evaluate(() => { Arena._state().players.me.nextUncounter = null; });
+    // Haywire Mite: exile target noncreature artifact or noncreature enchantment
+    const mite = await myCreature('Haywire Mite', 'Artifact Creature — Insect', 'When Haywire Mite dies, you gain 2 life.\n{G}, Sacrifice Haywire Mite: Exile target noncreature artifact or noncreature enchantment.', '1', '1');
+    const rock = await myCreature('Test Rock', 'Artifact', '', null, null);
+    await page.locator(`.seat-me .card[data-uid="${mite}"]`).click({ button: 'right' }); await wait(page, 300);
+    await menuClick(page, 'exile target'); await wait(page, 400);
+    assert(await choosing(), 'Haywire Mite asked for no target');
+    await page.locator(`.seat-me .card[data-uid="${rock}"]`).click(); await wait(page, 300);
+    await settle(); await wait(page, 500);
+    assert((await where(rock)) === 'me:exile', 'Haywire Mite did not exile the artifact: ' + (await where(rock)));
+  });
   await r.step(page, "Thassa's Oracle wins the game when your devotion to blue covers your library", async () => {
     await toMain();
     const to = await inject("Thassa's Oracle", 'Creature — Merfolk Wizard', "When Thassa's Oracle enters, look at the top X cards of your library, where X is your devotion to blue. Put up to one of them on top of your library and the rest on the bottom of your library in a random order. If X is greater than or equal to the number of cards in your library, you win the game."); await wait(page, 300);
