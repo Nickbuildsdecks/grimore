@@ -817,6 +817,8 @@ const Arena = (() => {
       state.arrows = state.arrows.filter(a => a.from.uid !== c.uid && a.to.uid !== c.uid);
       state.attackers.delete(c.uid);
       state.blocks.delete(c.uid);
+      // an Aura left attached to nothing goes to its owner's graveyard (CR 704.5m)
+      c._hadAttached.forEach(a => { const af = findCard(a); if (af && af.zone === 'battlefield' && isLocalSeat(af.seat) && /\baura\b/i.test(faceOf(af.card).typeLine || af.card.typeLine || '')) { moveCard(a, af.card.owner || af.seat, 'graveyard', { silent: true }); log(`${nm(af.card)} went to the graveyard because what it enchanted left the battlefield.`); } });
       fxOnLeave(c, fromSeat, toZone);
       resetOnLeave(c);
       if (c._orig) { Object.assign(c, c._orig); delete c._orig; }   // a copy is itself again off the battlefield (CR 707.2)
