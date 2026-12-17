@@ -7,7 +7,7 @@ const redAggro = [
   C('Eidolon of the Great Revel', 4, 'Enchantment Creature — Spirit', 'Whenever a player casts a spell with mana value 3 or less, Eidolon deals 2 damage to that player.', 2, { power: '2', toughness: '2' }),
   C('Lightning Bolt', 4, 'Instant', 'Lightning Bolt deals 3 damage to any target.', 1),
   C('Rift Bolt', 4, 'Sorcery', 'Suspend 1. Rift Bolt deals 3 damage to any target.', 3),
-  C('Boros Charm', 4, 'Instant', 'Choose one: 4 damage to target player; permanents gain indestructible; target creature gains double strike.', 2),
+  C('Boros Charm', 4, 'Instant', 'Choose one —\n• Boros Charm deals 4 damage to target player or planeswalker.\n• Permanents you control gain indestructible until end of turn.\n• Target creature gains double strike until end of turn.', 2),
   C('Lava Spike', 4, 'Sorcery', 'Lava Spike deals 3 damage to target player or planeswalker.', 1),
   C('Skewer the Critics', 4, 'Sorcery', 'Spectacle {R}. Skewer the Critics deals 3 damage to any target.', 3),
   C('Inspiring Vantage', 4, 'Land', '{T}: Add {R} or {W}.'),

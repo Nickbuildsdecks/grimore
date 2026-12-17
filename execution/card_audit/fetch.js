@@ -20,12 +20,20 @@ async function get(url, asJson) {
   const item = (list.data || []).find(d => d.type === 'oracle_cards');
   if (!item) { console.log(JSON.stringify(list).slice(0, 500)); throw new Error('no oracle_cards entry'); }
   const uri = item.download_uri || item.download_url || item.uri && item.uri.endsWith('.json') && item.uri
-    || Object.values(item).find(v => typeof v === 'string' && /^https:\/\/[^ ]+\.json(\.gz)?$/.test(v));
+    || item.jsonl_download_uri
+    || Object.values(item).find(v => typeof v === 'string' && /^https:\/\/[^ ]+\.jsonl?(\.gz)?$/.test(v));
   console.log('entry fields:', Object.keys(item).join(', '));
   if (!uri) { console.log(JSON.stringify(item).slice(0, 600)); throw new Error('no download address in the oracle_cards entry'); }
   console.log('downloading', uri, item.size || item.compressed_size || '?', 'bytes');
   let buf = await get(uri, false);
   if (buf[0] === 0x1f && buf[1] === 0x8b) buf = require('zlib').gunzipSync(buf);
+  let text = buf.toString('utf8');
+  // Scryfall now ships JSON Lines (one card per line); the audit reads a JSON array.
+  if (/\.jsonl(\.gz)?$/.test(uri) || !/^\s*\[/.test(text)) {
+    const cards = text.split('\n').map(l => l.trim()).filter(Boolean).map(l => JSON.parse(l));
+    text = JSON.stringify(cards); buf = Buffer.from(text);
+    console.log('converted', cards.length, 'lines to a JSON array');
+  }
   fs.writeFileSync(out, buf);
   console.log('saved', out, buf.length, 'bytes');
 })().catch(e => { console.error(e.message); process.exit(1); });

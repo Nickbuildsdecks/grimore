@@ -388,6 +388,8 @@ async function suiteCommander(browser, base, r) {
     const card = page.locator('.seat-me .cmd-zone .card').first();
     assert(await card.count(), 'no commander in command zone');
     await card.dblclick(); await wait(page, 600);
+    // It goes on the stack first and resolves when no one responds.
+    for (let i = 0; i < 20 && !(await page.evaluate(() => Arena._state().players.me.zones.battlefield.some(c => c.isCommander))); i++) await wait(page, 400);
     assert(await page.evaluate(() => Arena._state().players.me.zones.battlefield.some(c => c.isCommander)), 'commander not on battlefield');
   });
   await r.step(page, 'commander damage table opens', async () => {
@@ -563,6 +565,8 @@ async function suiteMultiplayer(browser, base, r) {
     const hand = who.page.locator('#arena-hand .hand-card');
     await hand.nth((await hand.count()) - 2).click(); await wait(who.page, 400);
     await hand.nth((await hand.count()) - 1).click(); await wait(who.page, 500);
+    // The creature goes on the stack; with no response it resolves after the pass window.
+    for (let i = 0; i < 25 && (await who.page.evaluate(() => Arena._state().stack.length)); i++) await wait(who.page, 400);
     await who.page.locator('.seat-me .bf .card').first().dblclick(); await wait(who.page, 1500);
     const o = await st(other); const seen = o.players[oppOf(o)];
     assert(seen.bf >= 2, `other sees ${seen.bf} permanents`);
