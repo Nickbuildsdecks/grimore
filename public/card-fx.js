@@ -1512,6 +1512,8 @@
     if ((m = /^if a card(?: or token)? would be put into (a|an opponent's) graveyard from anywhere, (?:exile it instead|instead exile it with a void counter on it)$/.exec(line))) return { kind: 'static', text: line, graveExile: { who: m[1] === 'a' ? 'all' : 'opp', counter: /void counter/.test(line) ? 'void' : null }, status: 'auto' };
     // the Leylines (CR 103.6a)
     if (/^if ~ is in your opening hand, you may begin the game with it on the battlefield$/.test(line)) return { kind: 'static', text: line, leyline: true, status: 'auto' };
+    // Gemstone Caverns (CR 103.6b): only a player who isn't starting, and it costs a card from hand
+    if (/^if ~ is in your opening hand and you're not the starting player, you may begin the game with ~ on the battlefield with a luck counter on it\. if you do, exile a card from your hand$/.test(line)) return { kind: 'static', text: line, leyline: true, notFirst: true, luck: true, gemExile: true, status: 'auto' };
     // Leyline of Sanctity, True Believer (CR 702.11c)
     if ((m = /^you have (hexproof|shroud)$/.exec(line))) return { kind: 'static', text: line, playerHexproof: m[1], status: 'auto' };
     // Necropotence
@@ -1523,6 +1525,9 @@
     if ((m = /^as ~ enters(?: the battlefield)?, you may pay (\d) life\. if you don't, (?:it|~) enters(?: the battlefield)? tapped$/.exec(line))) return { kind: 'static', text: line, entersTapped: 'shock', shockLife: +m[1], status: 'auto' };
     if ((m = /^as ~ enters(?: the battlefield)?, you may reveal an? (\w+)(?: or (\w+))? card from your hand\. if you don't, (?:it|~) enters(?: the battlefield)? tapped$/.exec(line))) return { kind: 'static', text: line, entersTapped: { reveal: [m[1], m[2]].filter(Boolean) }, status: 'auto' };
     if ((m = /^((?:artifacts|creatures|lands|nonbasic lands|permanents)(?:(?:,| and|, and) (?:artifacts|creatures|lands|nonbasic lands))*) your opponents control enter(?: the battlefield)? tapped$/.exec(line))) return { kind: 'static', text: line, oppEnterTapped: m[1].split(/,? and |, /).map(w => w.trim().replace(/s$/, '')), status: 'auto' };
+    // Roaming Throne: it's the chosen type too, and that type's creature triggers happen twice (CR 603.2d)
+    if (/^~ is the chosen type in addition to its other types$/.test(line)) return { kind: 'static', text: line, selfChosenType: true, status: 'auto' };
+    if (/^if a triggered ability of a creature you control of the chosen type triggers, it triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDoubleChosen: true, status: 'auto' };
     if (/^if an? (artifact or creature|permanent) entering(?: the battlefield)? causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, repl: { etbDouble: /permanent entering/.test(line) ? 'permanent' : 'artifact or creature' }, status: 'auto' };
     if (/^if you would create a clue, food, or treasure token, instead create one of each$/.test(line)) return { kind: 'static', text: line, repl: { manufactor: true }, status: 'auto' };
     if (/^untap all permanents you control during each other player's untap step$/.test(line)) return { kind: 'static', text: line, seedborn: true, status: 'auto' };

@@ -2916,10 +2916,23 @@ const Arena = (() => {
     for (const [seat, p] of Object.entries(state.players)) {
       if (!isLocalSeat(seat) || p.eliminated) continue;
       for (const c of p.zones.hand.filter(isLey)) {
-        const go = fxHuman(seat) ? await confirmDialog(c.name, `Begin the game with ${c.name} on the battlefield?`, 'Put it onto the battlefield') : true;
+        if (!p.zones.hand.some(x => x.uid === c.uid)) continue;
+        const st = fxOf(c).statics.find(s => s.leyline);
+        if (st.notFirst && seat === state.firstSeat) continue;
+        const gem = !!st.gemExile;
+        if (gem && p.zones.hand.length < 2) continue;
+        const go = fxHuman(seat) ? await confirmDialog(c.name, `Begin the game with ${c.name} on the battlefield?${gem ? ' You exile another card from your hand.' : ''}`, 'Put it onto the battlefield') : true;
         if (!go) continue;
         moveCard(c.uid, seat, 'battlefield', { silent: true });
+        if (st.luck) { const bc = cardByUid(c.uid); if (bc) bc.counters.luck = (bc.counters.luck || 0) + 1; }
         log(`${pname(seat)} began the game with ${nm(c)} on the battlefield.`);
+        if (gem) {
+          const pool = p.zones.hand.slice();
+          let uid = null;
+          if (fxHuman(seat)) { const got = await fxPick({ title: `${c.name}: exile a card from your hand`, cards: pool.map(card => ({ card })), min: 1, max: 1, ok: 'Exile', allowCancel: false }); uid = got && got[0]; }
+          if (!uid && pool.length) uid = pool.slice().sort(fxWorst)[0].uid;
+          if (uid) { const ex = cardByUid(uid); moveCard(uid, seat, 'exile', { silent: true }); log(`${pname(seat)} exiled ${ex ? nm(ex) : 'a card'} from their hand for ${nm(c)}.`); }
+        }
       }
     }
     requestRender();
@@ -5006,7 +5019,8 @@ const Arena = (() => {
   }
   var fxWorst = (a, b) => ((effectivePT(a) || { power: 0 }).power + (a.cmc || 0)) - ((effectivePT(b) || { power: 0 }).power + (b.cmc || 0));
   function fxMatches(c, filter) {
-    const tl = String(faceOf(c).typeLine || c.typeLine || '').toLowerCase();
+    let tl = String(faceOf(c).typeLine || c.typeLine || '').toLowerCase();
+    if (c.chosen && FX) { const cf = fxOf(c); if (cf && cf.statics.some(s => s.selfChosenType)) tl += ' ' + String(c.chosen).toLowerCase(); }
     const f = String(filter || '').toLowerCase().replace(/ cards?$/, '').trim();
     if (!f || f === 'a' || f === 'card') return true;
     // "basic Swamp, Mountain, or Forest": "basic" covers every choice, not just the first (Riveteers Overlook)
@@ -7271,11 +7285,22 @@ const Arena = (() => {
         if ((ev.name === 'attachedDies' || ev.name === 'attachedExiled') && ev.card && isLocalSeat(ev.seat) && (state.mode !== 'mp' || ev.seat === 'me')) { const af = findCard(ev.uid); if (!af || af.zone !== 'battlefield') consider(ev.card, ev.seat); }
         for (const { perm, seat, trig } of found) {
           await fxPutTrigger(perm, seat, trig, ev);
-          for (let k = fxEtbExtra(ev, seat); k > 0; k--) await fxPutTrigger(perm, seat, trig, ev);
+          for (let k = fxEtbExtra(ev, seat) + fxChosenTrigExtra(perm, seat); k > 0; k--) await fxPutTrigger(perm, seat, trig, ev);
         }
       }
     } finally { fxFlushing = false; }
     if (state.stack.length) fxAfterStackChange();
+  }
+  // Roaming Throne: a creature of the chosen type has its triggered abilities trigger an additional time (CR 603.2d)
+  function fxChosenTrigExtra(perm, seat) {
+    if (!P(seat) || !typesOf(perm).isCreature) return 0;
+    let n = 0;
+    P(seat).zones.battlefield.forEach(t => {
+      if (!t.chosen || t.faceDown) return;
+      const tf = fxOf(t); if (!tf || !tf.statics.some(s => s.trigDoubleChosen)) return;
+      if (fxMatches(perm, String(t.chosen))) n++;
+    });
+    return n;
   }
   // Panharmonicon, Yarok: "that ability triggers an additional time" (CR 603.2d)
   function fxEtbExtra(ev, seat) {
