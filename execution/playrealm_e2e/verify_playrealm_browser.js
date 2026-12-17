@@ -297,12 +297,37 @@ async function suiteRules(browser, base, r) {
     Object.keys(sn.players).forEach(k => { s.players[k] = sn.players[k]; });
     Object.keys(s).forEach(k => { if (/^fx/.test(k) && !(k in sn.other) && k !== 'fxBusy') delete s[k]; });
     Object.entries(sn.other).forEach(([k, v]) => { s[k] = v; });
+    // a target choice left open must be cancelled, not dropped: its effect waits on the answer and holds every later one
+    if (s.mode2 && s.mode2._pending && s.mode2.settle) { s.mode2._pending = false; try { s.mode2.settle(null); } catch (e) {} }
     s.stack.length = 0; s.mode2 = null; s.incoming = null; s.viewer = null;
+    document.body.classList.remove('mode-active', 'fx-choosing'); { const b = document.getElementById('mode-banner'); if (b) b.style.display = 'none'; }
     if (s.attackers && s.attackers.clear) s.attackers.clear(); if (s.blocks && s.blocks.clear) s.blocks.clear(); if (s.selection && s.selection.clear) s.selection.clear();
     document.querySelectorAll('.overlay.open, #sandbox-game-over.open').forEach(el => el.classList.remove('open'));
     Arena.openTool('dice'); Arena.closeTool();
   } catch (x) {} }, slot).catch(() => {});
-  const step0 = r.step; r.step = (pg, name, fn) => /^Round \d/.test(name) ? step0.call(r, pg, name, async () => { await snapTable('outer'); await restoreTable('base'); await wait(page, 200); await trimHand(); try { return await fn(); } catch (e) { await page.keyboard.press('Escape').catch(() => {}); throw e; } finally { await restoreTable('outer'); await wait(page, 200); } }) : step0.call(r, pg, name, fn);
+  // Answers anything a failed check left open (a target choice, a card picker, a question), so the effects queue
+  // behind it can finish and the next check starts from a table that is waiting on nobody.
+  const unstick = async () => {
+    for (let i = 0; i < 15; i++) {
+      const st = await page.evaluate(() => ({ mode: !!Arena._state().mode2, picker: !!document.querySelector('#fx-picker.open'), dlg: !!document.querySelector('#dialog-modal.open'), scry: !!document.querySelector('#scry-overlay.open') })).catch(() => null);
+      if (!st) return;
+      if (st.picker) {
+        const cancel = page.locator('#fx-picker.open .fx-picker-foot .arena-btn-ghost');
+        if (await cancel.count()) await cancel.first().click().catch(() => {});
+        else {
+          const ok = page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').first();
+          const picks = page.locator('#fx-picker.open .fx-pick');
+          for (let k = 0, n = await picks.count(); k < n && await ok.isDisabled().catch(() => false); k++) await picks.nth(k).click().catch(() => {});
+          await ok.click().catch(() => {});
+        }
+      } else if (st.scry) { await page.locator('#scry-overlay.open .arena-btn-primary').first().click().catch(() => {}); }
+      else if (st.dlg || st.mode) await page.keyboard.press('Escape').catch(() => {});
+      else break;
+      await wait(page, 200);
+    }
+    for (let i = 0; i < 20; i++) { const busy = await page.evaluate(() => { const d = Arena._debug ? Arena._debug() : {}; return !!(d.flushing || d.queue); }).catch(() => false); if (!busy) return; await wait(page, 250); }
+  };
+  const step0 = r.step; r.step = (pg, name, fn) => /^Round \d/.test(name) ? step0.call(r, pg, name, async () => { await unstick(); await snapTable('outer'); await restoreTable('base'); await wait(page, 200); await trimHand(); try { return await fn(); } catch (e) { await page.keyboard.press('Escape').catch(() => {}); throw e; } finally { await unstick(); await restoreTable('outer'); await wait(page, 200); } }) : step0.call(r, pg, name, async () => { await unstick(); await trimHand(); return fn(); });
   // every Round check starts from the table as it stood right after the game started
   await snapTable('base');
   const handCard = (uid) => page.locator(`#arena-hand .hand-card[data-uid="${uid}"]`);
