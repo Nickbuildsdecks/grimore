@@ -1126,6 +1126,7 @@
     else if ((m = / with (?:mana value|converted mana cost) (?:equal to )?(\d+|x)$/.exec(s))) { o.mvMin = o.mvMax = m[1] === 'x' ? 'X' : +m[1]; s = s.slice(0, m.index); }
     if (/ with mana cost \{0\} or \{1\}$/.test(s)) { o.mvMax = 1; o.costZeroOne = true; s = s.replace(/ with mana cost \{0\} or \{1\}$/, ''); }
     if ((m = / with power (\d+) or (less|greater)$/.exec(s))) { o[m[2] === 'less' ? 'powMax' : 'powMin'] = +m[1]; s = s.slice(0, m.index); }
+    if ((m = / with toughness (\d+) or (less|greater)$/.exec(s))) { o[m[2] === 'less' ? 'touMax' : 'touMin'] = +m[1]; s = s.slice(0, m.index); }
     if (/ with a basic land type$/.test(s)) { o.basicType = true; s = s.replace(/ with a basic land type$/, ''); }
     s = s.replace(/ cards?$/, '').replace(/^(?:a|an) /, '').trim();
     if (/\b(with|named|that|from|of|without|different|which|total)\b/.test(s)) return null;
@@ -1247,6 +1248,12 @@
         if (/^each opponent attacking (?:that player|enchanted player) does the same$/.test(s) && eff.ops.length && eff.ops.every(o => ['draw', 'tokens', 'gainLife'].includes(o.op))) { eff.ops = eff.ops.concat(eff.ops.map(o => Object.assign(JSON.parse(JSON.stringify(o)), { who: { attacker: true } }))); continue; }
         // High Tide: extra mana when lands are tapped; players add mana by hand, so nothing is left to do
         if (/^until end of turn, whenever (?:a player|you) taps? an? (?:island|swamp|mountain|forest|plains|land) for mana, (?:that player|you) adds? an (?:additional|extra) \{[wubrgc]\}$/.test(s)) { eff.manaOnly = true; continue; }
+        // Dark Confidant, Twilight Prophet: "reveal the top card of your library and put that card into your hand"
+        let tcm2;
+        if ((tcm2 = /^(?:you )?(look at|reveal) the top card of your library and put (?:that card|it) into your hand$/.exec(s))) { const op = { op: 'topCard', who: { you: true }, look: tcm2[1] === 'look at', steps: [{ dest: 'hand' }] }; ctx._tc = op; ctx._top = null; ctx.last = 'topCard'; eff.ops.push(op); continue; }
+        // "you lose life equal to its mana value", "each opponent loses X life and you gain X life, where X is that card's mana value"
+        if (ctx._tc && (tcm2 = /^you lose life equal to (?:its|that card's) mana value$/.exec(s))) { eff.ops.push({ op: 'loseLife', who: { you: true }, amt: { topMv: true } }); continue; }
+        if (ctx._tc && /^each opponent loses x life and you gain x life, where x is (?:its|that card's) mana value$/.test(s)) { eff.ops.push({ op: 'loseLife', who: { group: { each: 'opponent' } }, amt: { topMv: true } }, { op: 'gainLife', who: { you: true }, amt: { topMv: true } }); continue; }
         const tcs = /^(?:you )?(?:look at|reveal) the top card of target (?:player|opponent)'s library$/.test(s) ? extractTargets(s, eff.targets) : s;
         const tcm = /^(?:you )?(look at|reveal) the top card of (your|@t\d+'s|each player's|each opponent's) library$/.exec(tcs);
         if (tcm) {
@@ -1768,6 +1775,9 @@
     const qk = / ha(?:ve|s) "([^"]+?)\.?"$/.exec(line);
     if (qk && keywordOf(qk[1])) line = line.slice(0, qk.index) + (/ has "/.test(qk[0]) ? ' has ' : ' have ') + qk[1];
     // "as long as X, Y", "Y as long as X", "during your turn, Y" (CR 611.3a): Y applies only while X is true
+    // "~ has first strike during your turn" (Razorkin Needlehead) reads the same as "during your turn, ~ has first strike"
+    const dyt = /^(.+?) during (your|each opponent's|an opponent's) turn$/.exec(line);
+    if (dyt && /^(?:~|creatures you control|other creatures you control|[a-z ]+ you control) (?:has|have|gets?) /.test(dyt[1])) line = (dyt[2] === 'your' ? 'during your turn, ' : "as long as it's not your turn, ") + dyt[1];
     let cm = /^as long as (.+?), (.+)$/.exec(line) || /^during your turn, (.+)$/.exec(line) || /^(.+) as long as (.+)$/.exec(line);
     if (cm && !/^(?:as long as|during your turn)/.test(cm[2] || '')) {
       let condText, rest;
@@ -1782,6 +1792,8 @@
   }
   function parseStatic0(line) {
     let m;
+    // deck-building rules only, nothing happens at the table (CR 702.124, 702.124j)
+    if (/^(?:choose a background|friends forever|doctor's companion)$/.test(line)) return { kind: 'static', text: line, status: 'none' };
     // "~ has haste", "~ gets +2/+2 and has flying": used with "as long as" (CR 611.3a)
     { const KWS = 'flying|reach|deathtouch|lifelink|vigilance|haste|first strike|double strike|trample|indestructible|menace|hexproof|shroud';
       const kwl = `(?:${KWS})(?:(?:, | and |, and )(?:${KWS}))*`;
@@ -1817,6 +1829,8 @@
     // Roaming Throne: it's the chosen type too, and that type's creature triggers happen twice (CR 603.2d)
     if (/^~ is the chosen type in addition to its other types$/.test(line)) return { kind: 'static', text: line, selfChosenType: true, status: 'auto' };
     if (/^if a triggered ability of (?:a|another) creature you control of the chosen type triggers, (?:it|that ability) triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDoubleChosen: true, status: 'auto' };
+    // Torpor Orb, Hushbringer, Elesh Norn: entering doesn't cause abilities to trigger (CR 603.2g)
+    if ((m = /^(creatures|permanents|creatures entering the battlefield or dying|creatures entering or dying) (?:entering(?: the battlefield)? )?(?:and dying )?don't cause abilities(?: of permanents your opponents control)? to trigger$/.exec(line))) return { kind: 'static', text: line, etbNoTrig: { who: / of permanents your opponents control /.test(line) ? 'opp' : 'all', creatures: /^creatures/.test(m[1]), dying: /dying/.test(line) }, status: 'auto' };
     if (/^if an? (artifact or creature|permanent) entering(?: the battlefield)? causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, repl: { etbDouble: /permanent entering/.test(line) ? 'permanent' : 'artifact or creature' }, status: 'auto' };
     if (/^if you would create a clue, food, or treasure token, instead create one of each$/.test(line)) return { kind: 'static', text: line, repl: { manufactor: true }, status: 'auto' };
     if (/^untap all permanents you control during each other player's untap step$/.test(line)) return { kind: 'static', text: line, seedborn: true, status: 'auto' };
@@ -1850,6 +1864,8 @@
     if (/^~ enters(?: the battlefield)? tapped unless /.test(line)) return { kind: 'static', text: line, entersTapped: 'ask', status: 'assist' };
     // token and counter doublers (CR 614.1): applied by the table when the effect happens
     if (/^if an effect would create one or more tokens under your control, it creates twice that many of those tokens instead$|^if one or more tokens would be created under your control, twice that many of those tokens are created instead$/.test(line)) return { kind: 'static', text: line, repl: { tokenMult: 2 }, status: 'auto' };
+    // Chatterfang: those tokens plus that many 1/1 green Squirrels (CR 614.1a)
+    if (/^if one or more tokens would be created under your control, those tokens plus that many 1\/1 green squirrel creature tokens are created instead$/.test(line)) return { kind: 'static', text: line, repl: { squirrelPlus: 1 }, status: 'auto' };
     // damage replacement (CR 614.1a): Torbran, Fiery Emancipation, City on Fire, Twinflame Tyrant, Solphim, Furnace of Rath
     if ((m = /^if an? (?:(white|blue|black|red|green) )?source( you control)? would deal (noncombat |combat )?damage to (an opponent or a permanent an opponent controls|a permanent or player|a player or permanent), it deals (double that damage|triple that damage|that much damage plus (\d+))(?: to that (?:permanent or player|player or permanent))? instead$/.exec(line))) {
       const C = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
@@ -2146,6 +2162,15 @@
         }
         const e = parseEffect(chm[2].replace(/\.$/, ''), null, { last: 'self' });
         const t = { kind: 'trigger', text: line, cond: 'chapter ' + chm[1], event: ['chapter'], filter: { ch: nums }, effect: e, once: false, status: e.status === 'auto' ? 'auto' : e.status, chapter: true };
+        out.triggers.push(t); out.nodes.push(t);
+        continue;
+      }
+      // exert (CR 701.43): "you may exert ~ as it attacks. when you do, Y": a choice made as the creature attacks; an exerted
+      // creature doesn't untap during its controller's next untap step, and Y is a reflexive trigger (CR 603.12)
+      const exm = /^(?:if ~ hasn't been exerted this turn, )?you may exert (?:~|it) as it attacks(?:\. when you do, (.+))?$/.exec(line);
+      if (exm) {
+        const e = exm[1] ? parseEffect(exm[1].replace(/ and (after this phase, there is an additional combat phase)$/, '. $1'), null, { last: 'self' }) : { targets: [], ops: [], unparsed: [], text: '', status: 'auto' };
+        const t = { kind: 'trigger', text: line, cond: '~ attacks', event: ['attack'], effect: e, once: false, exert: true, exertOnce: /^if ~ hasn't been exerted this turn, /.test(line), status: e.status === 'auto' ? 'auto' : e.status };
         out.triggers.push(t); out.nodes.push(t);
         continue;
       }

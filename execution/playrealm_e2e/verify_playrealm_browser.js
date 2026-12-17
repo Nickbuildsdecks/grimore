@@ -1353,6 +1353,78 @@ async function suiteRules(browser, base, r) {
     assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
   });
+  await r.step(page, 'Round 69: Dark Confidant, exert, Torpor Orb, Chatterfang and a toughness search', async () => {
+    await toMain();
+    const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const pickMany = async (uids) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; for (const u of uids) { await page.locator(`#fx-picker.open .fx-pick[data-uid="${u}"]`).click(); await wait(page, 120); } await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const mk = (zone, seat, name, tl, oracle, extra) => page.evaluate(([z, st, n, t, o, x]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r69' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 0; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil']) delete c[k]; Object.assign(c, x || {}); if (z === 'libtop') s.players[st].zones.library.unshift(c); else s.players[st].zones[z].push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [zone, seat, name, tl, oracle, extra]);
+    const perm = (seat, name, tl, oracle, extra) => mk('battlefield', seat, name, tl, oracle, extra);
+    const tidy = (uids) => page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, uids);
+    const cast = async (name, tl, oracle) => { const u = await inject(name, tl, oracle); await wait(page, 300); await handCard(u).click(); await wait(page, 500); return u; };
+    const zoneOf = (u) => page.evaluate(x => { for (const [st, p] of Object.entries(Arena._state().players)) for (const [z, cs] of Object.entries(p.zones)) if (cs.some(c => c.uid === x)) return st + ':' + z; return null; }, u);
+    const answer = async (yes) => { for (let i = 0; i < 20; i++) { const d = page.locator('#dialog-modal.open'); if (await d.count()) { await page.locator(`#dialog-modal.open #dialog-foot ${yes ? '.arena-btn-primary' : '.arena-btn-ghost'}`).click(); await wait(page, 300); return true; } if (!(await page.evaluate(() => Arena._state().stack.length))) return false; await wait(page, 300); } return false; };
+    const hand = () => page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    const life = (st) => page.evaluate(x => Arena._state().players[x].life, st);
+    const choosingNow = () => page.evaluate(() => document.body.classList.contains('fx-choosing'));
+    // Dark Confidant: the top card goes to your hand and you lose life equal to its mana value
+    const bob = await perm('me', 'Dark Confidant', 'Creature — Human Wizard', 'At the beginning of your upkeep, reveal the top card of your library and put that card into your hand. You lose life equal to its mana value.', { power: '2', toughness: '1' });
+    const three = await mk('libtop', 'me', 'Test Three Drop', 'Creature — Bear', '', { power: '3', toughness: '3', cmc: 3 });
+    const l0 = await life('me');
+    await page.evaluate(() => Arena._phase('upkeep', 'me')); await wait(page, 500); await drain();
+    assert((await zoneOf(three)) === 'me:hand', 'Dark Confidant should put the top card into your hand: ' + (await zoneOf(three)));
+    assert((await life('me')) === l0 - 3, `Dark Confidant should cost life equal to the card's mana value: ${l0} -> ${await life('me')}`);
+    await tidy([bob, three]); await toMain();
+    // exert: asked as the creature attacks; yes deals the damage and the creature won't untap next time
+    const dragon = await perm('me', 'Test Exert Dragon', 'Creature — Dragon', 'Flying\nYou may exert Test Exert Dragon as it attacks. When you do, it deals 4 damage to target non-Dragon creature an opponent controls.', { power: '4', toughness: '4' });
+    const victim = await perm('p2', 'Test Exert Victim', 'Creature — Ogre', '', { power: '4', toughness: '4' });
+    await page.evaluate(x => Arena._attack([x], { [x]: 'p2' }), dragon); await wait(page, 500);
+    let asked = false;
+    for (let k = 0; k < 30; k++) {
+      const d = page.locator('#dialog-modal.open');
+      if (await d.count()) { const t = await d.innerText(); if (/exert/i.test(t)) asked = true; await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 300); continue; }
+      if (await choosingNow()) { await page.locator(`.seat-opp .card[data-uid="${victim}"]`).first().click(); await wait(page, 400); continue; }
+      if (!(await page.evaluate(() => Arena._state().stack.length)) && k > 4) break;
+      await wait(page, 300);
+    }
+    await settle();
+    assert(asked, 'attacking with an exert creature should ask whether to exert it');
+    assert((await zoneOf(victim)) === 'p2:graveyard', 'the exerted dragon should deal 4 to the target: ' + (await zoneOf(victim)));
+    const ex = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); return c ? !!c._skipUntap : null; }, dragon);
+    assert(ex === true, 'an exerted creature should not untap during the next untap step: ' + ex);
+    await page.evaluate(() => { const s = Arena._state(); if (s.attackers && s.attackers.clear) s.attackers.clear(); });
+    await tidy([dragon, victim]); await toMain();
+    // Torpor Orb: a creature entering doesn't make its own enters trigger happen
+    const orb = await perm('me', 'Torpor Orb', 'Artifact', "Creatures entering the battlefield don't cause abilities to trigger.");
+    const drawer = await perm('me', 'Test Enter Drawer', 'Creature — Elf', 'When Test Enter Drawer enters, draw a card.', { power: '1', toughness: '1' });
+    const h0 = await hand();
+    await page.evaluate(u => Arena._enter(u, 'me'), drawer); await wait(page, 500); await drain();
+    assert((await hand()) === h0, `with Torpor Orb out, the enters trigger should not happen: hand ${h0} -> ${await hand()}`);
+    await tidy([orb]);
+    const h1 = await hand();
+    await page.evaluate(u => Arena._enter(u, 'me'), drawer); await wait(page, 500); await drain();
+    assert((await hand()) === h1 + 1, `without Torpor Orb, the enters trigger should draw: hand ${h1} -> ${await hand()}`);
+    await tidy([drawer]);
+    // Chatterfang: two Soldiers come with two Squirrels
+    const cf = await perm('me', 'Chatterfang, Squirrel General', 'Legendary Creature — Squirrel Warrior', 'Forestwalk\nIf one or more tokens would be created under your control, those tokens plus that many 1/1 green Squirrel creature tokens are created instead.', { power: '3', toughness: '3' });
+    const sq0 = await page.evaluate(() => Arena._state().players.me.zones.battlefield.filter(c => c.isToken && /Squirrel/.test(c.typeLine || '')).length);
+    await cast('Test Two Soldiers', 'Sorcery', 'Create two 1/1 white Soldier creature tokens.'); await drain();
+    const toks = await page.evaluate(() => { const b = Arena._state().players.me.zones.battlefield; return { sq: b.filter(c => c.isToken && /Squirrel/.test(c.typeLine || '')).length, so: b.filter(c => c.isToken && /Soldier/.test(c.typeLine || '')).map(c => c.uid) }; });
+    assert(toks.sq - sq0 === 2, `Chatterfang should add two Squirrels to the two Soldiers: ${toks.sq - sq0}`);
+    await page.evaluate(() => { const s = Arena._state(); const b = s.players.me.zones.battlefield; for (let i = b.length - 1; i >= 0; i--) if (b[i].isToken && /Squirrel|Soldier/.test(b[i].typeLine || '')) b.splice(i, 1); });
+    await tidy([cf]);
+    // Recruiter of the Guard: the search offers only creatures with toughness 2 or less
+    const small = await mk('library', 'me', 'Test Small Recruit', 'Creature — Human', '', { power: '1', toughness: '2' });
+    const big = await mk('library', 'me', 'Test Big Recruit', 'Creature — Giant', '', { power: '5', toughness: '5' });
+    const rec = await perm('me', 'Recruiter of the Guard', 'Creature — Human Soldier', 'When Recruiter of the Guard enters, you may search your library for a creature card with toughness 2 or less, reveal it, put it into your hand, then shuffle.', { power: '1', toughness: '1' });
+    await page.evaluate(u => Arena._enter(u, 'me'), rec); await wait(page, 500);
+    for (let k = 0; k < 20 && !(await page.locator('#fx-picker.open').count()); k++) { const d = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await d.count()) await d.click(); await wait(page, 250); }
+    const offered = await page.evaluate(([a, b]) => ({ a: !!document.querySelector(`#fx-picker.open .fx-pick[data-uid="${a}"]`), b: !!document.querySelector(`#fx-picker.open .fx-pick[data-uid="${b}"]`) }), [small, big]);
+    assert(offered.a && !offered.b, 'the search should offer the toughness 2 creature and not the toughness 5 one: ' + JSON.stringify(offered));
+    await pickOne(small); await drain();
+    assert((await zoneOf(small)) === 'me:hand', 'the chosen creature should go to your hand: ' + (await zoneOf(small)));
+    await tidy([rec, small, big]);
+  });
   await r.step(page, 'Round 68: Curses on players, and looking at or revealing the top card of a library', async () => {
     await toMain();
     const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };

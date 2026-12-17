@@ -777,7 +777,7 @@ const Arena = (() => {
   }
 
   function resetOnLeave(c) {
-    delete c.notCreature; delete c.earthbent; delete c.monstrous; delete c._wasAtk; delete c.exileOnLeave; delete c.evoked; delete c.dashed; delete c.escaped; delete c.giftTo; c.kicked = 0;
+    delete c.notCreature; delete c._skipUntap; delete c._exertedTurn; delete c.earthbent; delete c.monstrous; delete c._wasAtk; delete c.exileOnLeave; delete c.evoked; delete c.dashed; delete c.escaped; delete c.giftTo; c.kicked = 0;
     c.tapped = false; c.counters = {}; c.ptMod = { p: 0, t: 0 }; c.damage = 0;
     c.attachedTo = null; c.sick = false; c.faceDown = false; c.flipped = false; c.row = null; c.doesntUntap = false; c._fdChars = false; delete c._fdKind; delete c._permKws; delete c.enchantedPlayer;
   }
@@ -1514,6 +1514,7 @@ const Arena = (() => {
     const tags = [];
     if (c.note) tags.push(c.note);
     if (c.doesntUntap && ctx.zone === 'battlefield') tags.push("Doesn't untap");
+    else if (c._skipUntap && ctx.zone === 'battlefield') tags.push("Won't untap next turn");
     if (c.classLevel > 1 && ctx.zone === 'battlefield') tags.push(`Level ${c.classLevel}`);
     if (c.goaded && c.goaded.length && ctx.zone === 'battlefield') tags.push('Goaded');
     if (c.enchantedPlayer && ctx.zone === 'battlefield' && P(c.enchantedPlayer)) tags.push(`On ${pname(c.enchantedPlayer)}`);
@@ -4963,6 +4964,7 @@ const Arena = (() => {
     if (a.opponents) return fxOppsOf(ctx.controller).length;
     if (a.domain) { const seen = new Set(); (me ? me.zones.battlefield : []).forEach(c => { if (!typesOf(c).isLand) return; const tl = String(faceOf(c).typeLine || c.typeLine || ''); ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest'].forEach(b => { if (new RegExp('\\b' + b + '\\b').test(tl)) seen.add(b); }); }); return seen.size; }
     if (a.devotion) { let n = 0; (me ? me.zones.battlefield : []).forEach(c => { if (c.faceDown) return; String(faceOf(c).manaCost || c.manaCost || '').replace(/\{([^}]+)\}/g, (_, s) => { if ([...a.devotion].some(col => s.toUpperCase().includes(col))) n++; return ''; }); }); return n; }
+    if (a.topMv) return ctx.topMv || 0;
     if (a.countersOn) {
       // a card that has left the battlefield keeps the counters it had as it left (last known information, CR 608.2h)
       const f = findCard(ctx.srcUid);
@@ -6631,6 +6633,7 @@ const Arena = (() => {
           }
           const top = P(pl.seat).zones.library[0];
           if (!top) { log(`${escapeHtml(ctx.srcName)}: ${pname(pl.seat)} has no cards in their library.`); continue; }
+          ctx.topMv = top.isToken ? 0 : (faceOf(top).cmc != null ? faceOf(top).cmc : (top.cmc || 0));   // "its mana value" in a later sentence
           await fxTopCardDo(pl.seat, top, op, ctx, (dest, tapped) => fxTopCardMove(pl.seat, top.uid, dest, tapped));
         }
         return;
@@ -6687,7 +6690,7 @@ const Arena = (() => {
       case 'search': {
         const who = op.who ? fxPlayersOf(fxRef(op.who, ctx)) : [{ kind: 'player', seat: ctx.controller }];
         for (const o of who) {
-          const spec = { filter: op.filter, mvMax: op.mvMaxAmt ? fxAmount(op.mvMaxAmt, ctx) : op.mvMax === 'X' ? (ctx.x || 0) : op.mvMax, mvMin: op.mvMinAmt ? fxAmount(op.mvMinAmt, ctx) : op.mvMin === 'X' ? (ctx.x || 0) : op.mvMin, powMax: op.powMax, powMin: op.powMin, basicType: op.basicType, alsoGrave: !!op.alsoGrave, costZeroOne: !!op.costZeroOne };
+          const spec = { filter: op.filter, mvMax: op.mvMaxAmt ? fxAmount(op.mvMaxAmt, ctx) : op.mvMax === 'X' ? (ctx.x || 0) : op.mvMax, mvMin: op.mvMinAmt ? fxAmount(op.mvMinAmt, ctx) : op.mvMin === 'X' ? (ctx.x || 0) : op.mvMin, powMax: op.powMax, powMin: op.powMin, touMax: op.touMax, touMin: op.touMin, basicType: op.basicType, alsoGrave: !!op.alsoGrave, costZeroOne: !!op.costZeroOne };
           if (op.shareType && isLocalSeat(o.seat)) {
             const TYPES = ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest'];
             const cnt = (t) => P(o.seat).zones.library.filter(x => fxMatches(x, 'basic ' + t.toLowerCase())).length;
@@ -6698,7 +6701,7 @@ const Arena = (() => {
             spec.filter = 'basic ' + pick.toLowerCase();
           }
           const n = op.amt && op.amt.x ? (ctx.x || 0) : (fxAmount(op.amt, ctx) || 1);
-          if (!isLocalSeat(o.seat)) { fxRemote(o, 'search', { filter: String(op.filter || '').slice(0, 60), mvMax: spec.mvMax, powMax: spec.powMax, powMin: spec.powMin, basic: op.basicType ? 1 : 0, dest: op.dest, tapped: op.tapped ? 1 : 0, n }); continue; }
+          if (!isLocalSeat(o.seat)) { fxRemote(o, 'search', { filter: String(op.filter || '').slice(0, 60), mvMax: spec.mvMax, powMax: spec.powMax, powMin: spec.powMin, touMax: spec.touMax, touMin: spec.touMin, basic: op.basicType ? 1 : 0, dest: op.dest, tapped: op.tapped ? 1 : 0, n }); continue; }
           const got = await fxSearchLocal(o.seat, spec, op.dest, !!op.tapped, n, !!op.optional || n > 1, !!op.shuffleFirst);
           if (o.seat === ctx.controller) ctx.found = got;
         }
@@ -6987,8 +6990,15 @@ const Arena = (() => {
     const made = createToken(def, n * fxTokenMult(seat) * crMult + plus, Object.assign({ seat }, opts));
     // Peregrin Took: those tokens plus an additional Food
     const food = n > 0 ? reps.reduce((a, r) => a + (r.foodPlus || 0), 0) : 0;
-    if (food) { const f = createToken(FX_NAMED_TOKEN('Food'), food, Object.assign({ seat }, opts)); if (Array.isArray(made) && Array.isArray(f)) return made.concat(f); }
-    return made;
+    let all = made;
+    if (food) { const f = createToken(FX_NAMED_TOKEN('Food'), food, Object.assign({ seat }, opts)); if (Array.isArray(made) && Array.isArray(f)) all = made.concat(f); }
+    // Chatterfang: plus that many 1/1 green Squirrels, once for the whole event
+    const sq = reps.reduce((a, r) => a + (r.squirrelPlus || 0), 0);
+    if (sq && Array.isArray(all) && all.length) {
+      const s2 = createToken({ name: 'Squirrel', typeLine: 'Token Creature — Squirrel', power: 1, toughness: 1, colors: 'G' }, all.length * sq, Object.assign({ seat }, opts));
+      if (Array.isArray(s2)) all = all.concat(s2);
+    }
+    return all;
   }
   function fxTokenMult(seat) { return fxReplStatics(seat).reduce((m, r) => m * (r.tokenMult || 1), 1); }
   function fxCounterAmount(c, kind, n) {
@@ -7357,6 +7367,7 @@ const Arena = (() => {
     if (spec.mvMax != null && mv > spec.mvMax) return false;
     if (spec.mvMin != null && mv < spec.mvMin) return false;
     if (spec.powMax != null || spec.powMin != null) { const pw = parseInt(faceOf(c).power != null ? faceOf(c).power : c.power, 10); if (isNaN(pw)) return false; if (spec.powMax != null && pw > spec.powMax) return false; if (spec.powMin != null && pw < spec.powMin) return false; }
+    if (spec.touMax != null || spec.touMin != null) { const tg = parseInt(faceOf(c).toughness != null ? faceOf(c).toughness : c.toughness, 10); if (isNaN(tg)) return false; if (spec.touMax != null && tg > spec.touMax) return false; if (spec.touMin != null && tg < spec.touMin) return false; }
     if (spec.basicType && !/\b(plains|island|swamp|mountain|forest)\b/i.test(String(faceOf(c).typeLine || c.typeLine || ''))) return false;
     // Urza's Saga: "mana cost {0} or {1}" is the printed cost, so a card with {X} or no mana cost doesn't count
     if (spec.costZeroOne && !/^(\{0\}|\{1\})$/.test(String(faceOf(c).manaCost || c.manaCost || '').trim())) return false;
@@ -8191,6 +8202,7 @@ const Arena = (() => {
         // an Aura that went to the graveyard with its creature still sees it die (CR 603.10a)
         if ((ev.name === 'attachedDies' || ev.name === 'attachedExiled') && ev.card && isLocalSeat(ev.seat) && (state.mode !== 'mp' || ev.seat === 'me')) { const af = findCard(ev.uid); if (!af || af.zone !== 'battlefield') consider(ev.card, ev.seat); }
         for (const { perm, seat, trig } of found) {
+          if (fxTrigSuppressed(ev, seat)) continue;
           await fxPutTrigger(perm, seat, trig, ev);
           for (let k = fxEtbExtra(ev, seat) + fxChosenTrigExtra(perm, seat) + fxEvTrigExtra(ev, seat); k > 0; k--) await fxPutTrigger(perm, seat, trig, ev);
         }
@@ -8246,6 +8258,16 @@ const Arena = (() => {
     if (trig.ifClause && fxHuman(seat)) {
       const yes = await confirmDialog(`${name} triggered`, `Only if ${String(trig.ifClause).replace(/~/g, name)}. Is that true right now?`, 'Yes');
       if (!yes) return;
+    }
+    // exert (CR 701.43): chosen as the creature attacks; it won't untap during its controller's next untap step
+    if (trig.exert) {
+      if (trig.exertOnce && perm._exertedTurn === state.turn) return;
+      const what = String(trig.text || '').split('. when you do, ')[1];
+      const yes = fxHuman(seat) ? await confirmDialog(`Exert ${name}?`, `If you exert ${name}, it won't untap during your next untap step.${what ? ' When you do: ' + what.replace(/~/g, name) + '.' : ''}`, 'Exert') : true;
+      if (!yes) return;
+      perm._exertedTurn = state.turn; perm._skipUntap = true; fxDirty(); requestRender();
+      log(`${nm(perm)} is exerted. It won't untap during its controller's next untap step.`);
+      if (!(trig.effect.ops || []).length) return;
     }
     const extra = { evCounters: ev.counters || null, evWasCreature: !!ev.wasCreature, x: ev.name === 'etb' && ev.uid === perm.uid ? (ev.x || 0) : 0, castN: ev.nAll || 0, evMv: ev.mv || 0, evAmt: ev.amt || ev.n || 0, evUid: ev.evTarget || ((ev.name === 'attachedDies' || ev.name === 'attachedExiled') ? ev.dead || null : ev.alone || ev.uid || null), caster: trig.filter && trig.filter.cursed ? perm.enchantedPlayer || null : trig.active ? ev.active || null : ev.seat && (ev.name === 'cast' || ev.name === 'oppCast' || ev.name === 'oppDraw' || ev.name === 'draw' || ev.name === 'lifeLoss' || ev.name === 'lifeGain' || ev.name === 'sacrifice' || ev.name === 'diesOther' || ev.name === 'cardToGy' || ev.name === 'etbOther') ? ev.seat : null, damagedPlayer: ev.damaged || null, defending: ev.defending || null, attacker: ev.name === 'youAttack' ? ev.seat || null : null, kindLabel: trig.keyword ? `(${trig.text})` : 'trigger' };
     // a modal trigger chooses its modes as it goes on the stack (CR 700.2b)
@@ -8561,6 +8583,15 @@ const Arena = (() => {
       if (r.add) add += r.add;
     });
     return n * mul + add;
+  }
+  // Torpor Orb, Hushbringer, Elesh Norn: a permanent entering (or a creature dying) doesn't cause abilities to trigger (CR 603.2g)
+  function fxTrigSuppressed(ev, trigSeat) {
+    const entering = ev.name === 'etb' || ev.name === 'etbOther', dying = ev.name === 'dies' || ev.name === 'diesOther';
+    if (!entering && !dying) return false;
+    const locks = fxStaticsWhere(st => !!st.etbNoTrig && st.status === 'auto'); if (!locks.length) return false;
+    const c = ev.card || cardByUid(ev.uid);
+    const isCre = dying ? /creature/i.test(String(ev.typeLine || '')) : !!(c && typesOf(c).isCreature);
+    return locks.some(({ seat, st }) => { const n = st.etbNoTrig; if (dying && !n.dying) return false; if (n.creatures && !isCre) return false; if (n.who === 'opp' && trigSeat === seat) return false; return true; });
   }
   function fxStaticsWhere(test) {
     const out = [];
@@ -9002,7 +9033,7 @@ const Arena = (() => {
       case 'shuffleGraveIn': fxShuffleGraveLocal('me'); done('you shuffled your graveyard into your library.'); return;
       case 'twister': { const n = int(d.n, 0, 20); fxTwisterLocal('me', n); done(`made you shuffle your hand and graveyard into your library and draw ${n}.`); return; }
       case 'sacrifice': fxSacrificeLocal('me', int(d.n, 0, 20), str(d.kind, 40) || 'permanent', !!d.orDiscard).then(() => done(`you sacrificed.`)); return;
-      case 'search': fxSearchLocal('me', { filter: str(d.filter, 60), mvMax: d.mvMax == null ? undefined : int(d.mvMax, 0, 99), powMax: d.powMax == null ? undefined : int(d.powMax, 0, 99), powMin: d.powMin == null ? undefined : int(d.powMin, 0, 99), basicType: !!d.basic }, d.dest === 'hand' ? 'hand' : d.dest === 'top' ? 'top' : d.dest === 'graveyard' ? 'graveyard' : d.dest === 'landBf' ? 'landBf' : 'battlefield', !!d.tapped, int(d.n, 1, 5), true).then(() => done('you searched your library.')); return;
+      case 'search': fxSearchLocal('me', { filter: str(d.filter, 60), mvMax: d.mvMax == null ? undefined : int(d.mvMax, 0, 99), powMax: d.powMax == null ? undefined : int(d.powMax, 0, 99), powMin: d.powMin == null ? undefined : int(d.powMin, 0, 99), touMax: d.touMax == null ? undefined : int(d.touMax, 0, 99), touMin: d.touMin == null ? undefined : int(d.touMin, 0, 99), basicType: !!d.basic }, d.dest === 'hand' ? 'hand' : d.dest === 'top' ? 'top' : d.dest === 'graveyard' ? 'graveyard' : d.dest === 'landBf' ? 'landBf' : 'battlefield', !!d.tapped, int(d.n, 1, 5), true).then(() => done('you searched your library.')); return;
       case 'tokens': {
         const n = int(d.n, 1, 20);
         let def;
