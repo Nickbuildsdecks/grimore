@@ -19,8 +19,13 @@ async function get(url, asJson) {
   const list = await get('https://api.scryfall.com/bulk-data', true);
   const item = (list.data || []).find(d => d.type === 'oracle_cards');
   if (!item) { console.log(JSON.stringify(list).slice(0, 500)); throw new Error('no oracle_cards entry'); }
-  console.log('downloading', item.download_uri, item.size, 'bytes');
-  const buf = await get(item.download_uri, false);
+  const uri = item.download_uri || item.download_url || item.uri && item.uri.endsWith('.json') && item.uri
+    || Object.values(item).find(v => typeof v === 'string' && /^https:\/\/[^ ]+\.json(\.gz)?$/.test(v));
+  console.log('entry fields:', Object.keys(item).join(', '));
+  if (!uri) { console.log(JSON.stringify(item).slice(0, 600)); throw new Error('no download address in the oracle_cards entry'); }
+  console.log('downloading', uri, item.size || item.compressed_size || '?', 'bytes');
+  let buf = await get(uri, false);
+  if (buf[0] === 0x1f && buf[1] === 0x8b) buf = require('zlib').gunzipSync(buf);
   fs.writeFileSync(out, buf);
   console.log('saved', out, buf.length, 'bytes');
 })().catch(e => { console.error(e.message); process.exit(1); });

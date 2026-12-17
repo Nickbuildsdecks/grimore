@@ -1088,3 +1088,20 @@ body.replay-mode .table { bottom: 80px; }
 html, body { touch-action: manipulation; }
 .table, .hand-zone, .card, .pile, .cmd-zone, .plate { touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 @media (hover: none) and (pointer: coarse) { .ctx-kbd, .tc-kbd, .kbd-hint { display: none; } }
+
+/* ---- Card effects: target choosing ---- */
+body.fx-choosing .card.fx-legal { outline: 2px solid #8b7bff; outline-offset: 2px; box-shadow: 0 0 0 4px rgba(139,123,255,0.28), 0 0 18px rgba(139,123,255,0.55); cursor: crosshair; }
+body.fx-choosing .card.fx-illegal { filter: grayscale(0.7) brightness(0.55); }
+body.fx-choosing .fx-legal:not(.card) { outline: 2px solid #8b7bff; outline-offset: 3px; border-radius: 10px; cursor: crosshair; box-shadow: 0 0 16px rgba(139,123,255,0.5); }
+.fx-done { height: 26px; padding: 0 12px; border-radius: 999px; border: 1px solid #8b7bff; background: rgba(139,123,255,0.18); color: var(--text); font-size: 0.74rem; font-weight: 700; cursor: pointer; margin-right: 6px; }
+#fx-picker { display: none; }
+#fx-picker.open { display: flex; }
+.fx-picker-box { background: var(--panel, #15161c); border: 1px solid var(--line-2, #333); border-radius: 14px; padding: 18px; max-width: min(900px, 92vw); max-height: 82vh; overflow: auto; box-shadow: 0 20px 60px rgba(0,0,0,0.6); }
+.fx-picker-box h3 { margin: 0 0 4px; font-size: 1rem; }
+.fx-picker-box p { margin: 0 0 12px; color: var(--muted, #aaa); font-size: 0.82rem; }
+.fx-picker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
+.fx-pick { background: rgba(255,255,255,0.04); border: 2px solid transparent; border-radius: 10px; padding: 4px; cursor: pointer; color: var(--text); font-size: 0.74rem; text-align: center; }
+.fx-pick img { width: 100%; border-radius: 6px; display: block; }
+.fx-pick:hover { border-color: rgba(139,123,255,0.6); }
+.fx-pick.on { border-color: #8b7bff; background: rgba(139,123,255,0.16); }
+.fx-picker-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }

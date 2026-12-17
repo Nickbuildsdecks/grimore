@@ -212,6 +212,8 @@ async function suiteTable(browser, base, r) {
     await page.evaluate(() => { const me = Arena._state().players.me; const i = me.zones.library.findIndex(c => /Instant/.test(c.typeLine)); me.zones.hand.push(me.zones.library.splice(i, 1)[0]); Arena.openTool('dice'); Arena.closeTool(); });
     await wait(page, 300);
     await page.locator('#arena-hand .hand-card').last().click(); await wait(page, 300);
+    if (await page.locator('#dialog-modal.open').count()) { await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 300); }
+    if (await page.locator('body.fx-choosing').count()) { await page.locator('.seat-opp .plate .plate-name').first().click(); await wait(page, 300); }
     const z = await zones(page);
     assert(z.stack >= 1 || z.gy >= 1, 'instant went nowhere');
     await wait(page, 2500);
@@ -235,6 +237,100 @@ async function suiteTable(browser, base, r) {
     await page.click('[data-act="goKeepPlaying"]'); await wait(page, 300);
   });
   if (SHOTS) await page.screenshot({ path: `${OUT}/table.png` });
+  await r.step(page, 'no script errors', async () => assert(!errs.length, errs.join(' | ')));
+  await ctx.close();
+}
+
+// ---------------------------------------------------------------- card rules (targets, triggers, resolution)
+async function suiteRules(browser, base, r) {
+  const { page, errs, ctx } = await newPage(browser);
+  await r.step(page, 'start', () => startGame(page, base));
+  // Helpers that run inside the page.
+  const toHand = (name) => page.evaluate(n => {
+    const me = Arena._state().players.me; const i = me.zones.library.findIndex(c => c.name === n);
+    if (i < 0) return null; const c = me.zones.library.splice(i, 1)[0]; me.zones.hand.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid;
+  }, name);
+  const toBattlefield = (name) => page.evaluate(n => {
+    const me = Arena._state().players.me; const i = me.zones.library.findIndex(c => c.name === n);
+    if (i < 0) return null; const c = me.zones.library.splice(i, 1)[0]; c.row = 'front'; c.sick = false; me.zones.battlefield.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid;
+  }, name);
+  // Gives the opponent a vanilla 2/2 built from one of my creature cards.
+  const oppBear = () => page.evaluate(() => {
+    const s = Arena._state(); const src = s.players.me.zones.library.find(c => /Creature/.test(c.typeLine));
+    const c = JSON.parse(JSON.stringify(src)); c.uid = 'testbear' + Math.floor(Math.random() * 1e6); c.name = 'Grizzly Bears';
+    c.oracle = ''; c.oracleText = ''; c.oracle_text = ''; c.typeLine = 'Creature — Bear'; c.power = '2'; c.toughness = '2'; c.row = 'front'; c.sick = false;
+    c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.faces = null; c.owner = 'p2';
+    s.players.p2.zones.battlefield.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid;
+  });
+  const life = (seat) => page.evaluate(s => Arena._state().players[s].life, seat);
+  const where = (uid) => page.evaluate(u => { const s = Arena._state(); for (const [seat, p] of Object.entries(s.players)) for (const [z, list] of Object.entries(p.zones)) if (list.some(c => c.uid === u)) return seat + ':' + z; if (s.stack.some(x => x.card.uid === u)) return 'stack'; return null; }, uid);
+  const settle = async () => { for (let i = 0; i < 30; i++) { if (!(await page.evaluate(() => Arena._state().stack.length))) return; await wait(page, 400); } };
+  const handCard = (uid) => page.locator(`#arena-hand .hand-card[data-uid="${uid}"]`);
+  const choosing = () => page.locator('body.fx-choosing').count();
+
+  await r.step(page, 'Lightning Bolt asks for a target before it goes anywhere', async () => {
+    await toBattlefield('Monastery Swiftspear');
+    const bolt = await toHand('Lightning Bolt'); await wait(page, 300);
+    await handCard(bolt).click(); await wait(page, 400);
+    assert(await choosing(), 'no target prompt');
+    assert(await page.locator('.seat-opp .plate.fx-legal').count(), 'opponent not offered as a target');
+    assert((await where(bolt)) === 'me:hand', `Bolt left the hand before a target was chosen (${await where(bolt)})`);
+  });
+  await r.step(page, 'Bolt goes on the stack with a prowess trigger above it', async () => {
+    const before = await life('p2');
+    await page.locator('.seat-opp .plate .plate-name').first().click(); await wait(page, 300);
+    const st = await page.evaluate(() => Arena._state().stack.map(x => ({ n: x.card.name, ab: !!x.card.isAbility })));
+    assert(st.some(x => x.n === 'Lightning Bolt'), 'Bolt not on the stack ' + JSON.stringify(st));
+    assert(st.some(x => x.ab && /Swiftspear|Prowess/i.test(x.n)), 'no prowess trigger on the stack ' + JSON.stringify(st));
+    await settle(); await wait(page, 400);
+    assert((await life('p2')) === before - 3, `opponent life ${before} -> ${await life('p2')}, wanted -3`);
+    const sw = await page.evaluate(() => { const c = Arena._state().players.me.zones.battlefield.find(c => c.name === 'Monastery Swiftspear'); return c && c.ptMod; });
+    assert(sw && sw.p === 1 && sw.t === 1, 'Swiftspear did not get +1/+1: ' + JSON.stringify(sw));
+    const gy = await page.evaluate(() => Arena._state().players.me.zones.graveyard.map(c => c.name));
+    assert(gy.includes('Lightning Bolt'), 'Bolt not in the graveyard after resolving');
+  });
+  await r.step(page, 'Bolt on a creature destroys it', async () => {
+    const bear = await oppBear(); await wait(page, 300);
+    const bolt = await toHand('Lightning Bolt'); await wait(page, 300);
+    await handCard(bolt).click(); await wait(page, 400);
+    await page.locator(`.seat-opp .card[data-uid="${bear}"]`).click(); await wait(page, 300);
+    await settle(); await wait(page, 600);
+    assert((await where(bear)) === 'p2:graveyard', `bear is in ${await where(bear)}`);
+  });
+  await r.step(page, 'Escape cancels a cast and the card stays in hand', async () => {
+    const bolt = await toHand('Lightning Bolt'); await wait(page, 300);
+    await handCard(bolt).click(); await wait(page, 400);
+    assert(await choosing(), 'no target prompt');
+    await page.keyboard.press('Escape'); await wait(page, 400);
+    assert(!(await choosing()), 'still choosing after Escape');
+    assert((await where(bolt)) === 'me:hand', `Bolt is in ${await where(bolt)}`);
+    await page.evaluate(() => Arena._state().players.me.zones.hand.splice(0)); // tidy up
+  });
+  await r.step(page, 'Lava Spike can only target a player', async () => {
+    const bear = await oppBear(); await wait(page, 300);
+    const spike = await toHand('Lava Spike'); await wait(page, 300);
+    if (await page.evaluate(() => !/main/.test(Arena._state().phase))) for (let i = 0; i < 4; i++) { if (await page.evaluate(() => /main/.test(Arena._state().phase))) break; await page.click('#btn-pass-phase'); await wait(page, 300); }
+    await handCard(spike).click(); await wait(page, 400);
+    assert(await choosing(), 'no target prompt');
+    assert(!(await page.locator(`.seat-opp .card[data-uid="${bear}"].fx-legal`).count()), 'a creature was offered to Lava Spike');
+    await page.locator(`.seat-opp .card[data-uid="${bear}"]`).click(); await wait(page, 300);
+    assert(await choosing(), 'clicking an illegal target ended the choice');
+    const before = await life('p2');
+    await page.locator('.seat-opp .plate .plate-name').first().click(); await wait(page, 300);
+    await settle(); await wait(page, 400);
+    assert((await life('p2')) === before - 3, `Lava Spike: life ${before} -> ${await life('p2')}`);
+  });
+  await r.step(page, 'Boros Charm asks for a mode, then deals 4', async () => {
+    const charm = await toHand('Boros Charm'); await wait(page, 300);
+    await handCard(charm).click(); await wait(page, 400);
+    assert(await page.locator('#dialog-modal.open').count(), 'no mode choice');
+    await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 400);
+    const before = await life('p2');
+    if (await choosing()) { await page.locator('.seat-opp .plate .plate-name').first().click(); await wait(page, 300); }
+    await settle(); await wait(page, 400);
+    assert((await life('p2')) === before - 4, `Boros Charm: life ${before} -> ${await life('p2')}`);
+  });
+  if (SHOTS) await page.screenshot({ path: `${OUT}/rules.png` });
   await r.step(page, 'no script errors', async () => assert(!errs.length, errs.join(' | ')));
   await ctx.close();
 }
@@ -629,7 +725,7 @@ async function suiteLivePod(browser, base, r) {
   console.log(`Play Realm browser test against ${base}${stub ? ' (offline stub)' : ''}, art: ${MOCK_ART ? 'placeholders' : 'Scryfall'}`);
   const browser = await chromium.launch();
   const all = [];
-  const suites = { layout: suiteLayout, table: suiteTable, combat: suiteCombat, commander: suiteCommander, pod: suitePod, replay: suiteReplay, touch: suiteTouch, multiplayer: suiteMultiplayer, livepod: suiteLivePod };
+  const suites = { layout: suiteLayout, table: suiteTable, combat: suiteCombat, rules: suiteRules, commander: suiteCommander, pod: suitePod, replay: suiteReplay, touch: suiteTouch, multiplayer: suiteMultiplayer, livepod: suiteLivePod };
   for (const [name, fn] of Object.entries(suites)) {
     if (!want(name)) continue;
     const r = runner(name, OUT);
