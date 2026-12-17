@@ -1207,6 +1207,31 @@ async function suiteRules(browser, base, r) {
     for (let i = 0; i < 6 && !/main2/.test(await page.evaluate(() => Arena._state().phase)); i++) { await page.click('#btn-pass-phase'); await wait(page, 400); }
     assert(await page.evaluate(() => Arena._state().phase === 'main2'), 'the additional combat should end in an additional main phase');
   });
+  await r.step(page, 'Round 29: Wurmcoil leaves two tokens, Elesh Norn shrinks the other side', async () => {
+    await toMain();
+    const wurm = await myCreature('Wurmcoil Engine', 'Artifact Creature — Phyrexian Wurm', 'Deathtouch, lifelink\nWhen Wurmcoil Engine dies, create a 3/3 colorless Phyrexian Wurm artifact creature token with deathtouch and a 3/3 colorless Phyrexian Wurm artifact creature token with lifelink.', '6', '6');
+    const kill = await inject('Test Murder', 'Instant', 'Destroy target creature.'); await wait(page, 300);
+    await handCard(kill).click(); await wait(page, 400);
+    assert(await choosing(), 'Test Murder asked for no target');
+    await page.locator(`.seat-me .card[data-uid="${wurm}"]`).click(); await wait(page, 300);
+    await settle(); await wait(page, 600); await settle(); await wait(page, 600);
+    assert(!/battlefield/.test(String(await where(wurm))), 'Wurmcoil Engine should have died');
+    const toks = await page.evaluate(() => Arena._state().players.me.zones.battlefield.filter(c => c.name === 'Phyrexian Wurm').map(c => ((c.oracle || '') + ' ' + (c.oracleText || '') + ' ' + JSON.stringify(c.keywords || [])).toLowerCase()));
+    assert(toks.length === 2, 'Wurmcoil Engine should leave two Wurm tokens, found ' + toks.length);
+    assert(toks.some(t => /deathtouch/.test(t)) && toks.some(t => /lifelink/.test(t)), 'one Wurm should have deathtouch and the other lifelink: ' + JSON.stringify(toks));
+    await page.evaluate(() => { const p = Arena._state().players.me; p.zones.battlefield = p.zones.battlefield.filter(c => c.name !== 'Phyrexian Wurm'); });
+    const norn = await myCreature('Elesh Norn, Grand Cenobite', 'Legendary Creature — Phyrexian Praetor', 'Vigilance\nOther creatures you control get +2/+2.\nCreatures your opponents control get -2/-2.', '4', '7');
+    const squire = await myCreature('Test Squire', 'Creature — Human Soldier', '', '2', '2');
+    const bear = await oppBear(); await wait(page, 600);
+    const sq = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); const p = Arena._pt(c); return [p.power, p.toughness]; }, squire);
+    assert(sq[0] === 4 && sq[1] === 4, 'Elesh Norn should make your 2/2 a 4/4, it is ' + sq.join('/'));
+    const nn = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); const p = Arena._pt(c); return [p.power, p.toughness]; }, norn);
+    assert(nn[0] === 4 && nn[1] === 7, 'Elesh Norn should not pump itself, it is ' + nn.join('/'));
+    const bp = await page.evaluate(u => { const c = Arena._state().players.p2.zones.battlefield.find(x => x.uid === u); if (!c) return null; const p = Arena._pt(c); return [p.power, p.toughness]; }, bear);
+    assert(bp === null || bp[1] <= 0, 'an opposing 2/2 should get -2/-2 from Elesh Norn, it is ' + JSON.stringify(bp));
+    await page.evaluate(u => { const p = Arena._state().players.p2; p.zones.battlefield = p.zones.battlefield.filter(x => x.uid !== u); }, bear);
+    await dropMine('Elesh Norn, Grand Cenobite'); await dropMine('Test Squire');
+  });
   await r.step(page, 'Round 24: Veil of Summer, Mistrise Village and Haywire Mite', async () => {
     await toMain();
     // Veil of Summer: a card only if an opponent cast a blue or black spell, no counters this turn, hexproof from blue and black

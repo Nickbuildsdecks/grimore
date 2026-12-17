@@ -665,6 +665,13 @@
     // sacrifice
     [new RegExp(`^(each opponent|each other player|each player|@t\\d+|that player|you) sacrifices? ${NUM} (creatures?|permanents?|artifacts?|enchantments?|lands?|nonland permanents?|creatures? or planeswalkers?|attacking creatures?|nontoken creatures?)(?: (?:they|you) control)?(?: of (?:their|your) choice)?$`), (m, ctx) => { const w = readRef(m[1], ctx); const k = m[3].replace(/s$/, '').replace(/s or /, ' or '); return w ? [{ op: 'sacrifice', who: w, amt: amount(m[2], ctx), kind: k }] : null; }],
     [/^sacrifice ~$/, () => [{ op: 'sacSelf' }]],
+    // Wurmcoil Engine: "create a 3/3 ... token with deathtouch and a 3/3 ... token with lifelink": two different tokens
+    [/^create (an? .+? tokens?)(?: with (.+?))? and (an? .+? tokens?)(?: with (.+?))?$/, (m, ctx) => {
+      const r1 = readTokens(m[1].replace(/ tokens?$/, ''), m[2]), r2 = readTokens(m[3].replace(/ tokens?$/, ''), m[4]);
+      if (!r1 || !r2 || typeof r1.amt !== 'number' || typeof r2.amt !== 'number' || r1.ptX || r2.ptX) return null;
+      ctx.last = 'created';
+      return [Object.assign({ op: 'tokens' }, r1, { amt: { n: r1.amt } }), Object.assign({ op: 'tokens' }, r2, { amt: { n: r2.amt } })];
+    }],
     // tokens
     [/^(?:(its controller|that creature's controller|that permanent's controller|that spell's controller|that land's controller|that player|@t\d+|each opponent|each player|each other player) )?creates? (.+?) tokens?(?: with (.+?))?(?: that(?:'s| are| is) (?:tapped and )?attacking)?$/, (m, ctx) => {
       const r = readTokens(m[2], m[3]);
@@ -713,6 +720,8 @@
     [/^pay \{(\d+)\}$/, (m) => [{ op: 'payMana', n: +m[1] }]],
     [/^pay ((?:\{(?:\d+|[wubrgc]|[wubrg]\/[wubrgp])\})+)$/, (m) => { const syms = m[1].match(/\{([^}]+)\}/g).map(x => x.slice(1, -1)); return [{ op: 'payMana', n: syms.reduce((s, x) => s + (/^\d+$/.test(x) ? +x : 1), 0), cost: m[1].toUpperCase() }]; }],
     [/^(its controller|that player|@t\d+|that land's controller|that creature's controller|that permanent's controller) (?:may )?search(?:es)? their library for (?:a|an) (.+?), puts? (?:it|that card) onto the battlefield( tapped)?(?:, then shuffles?)?$/, (m, ctx) => { const w = readRef(m[1], ctx); const f = searchFilter(m[2]); return w && f ? [Object.assign({ op: 'search', who: w, amt: { n: 1 }, dest: 'battlefield', tapped: !!m[3], optional: true }, f)] : null; }],
+    // Field of Ruin: "each player searches their library for a basic land card, puts it onto the battlefield, then shuffles" (the search shuffles)
+    [/^(each player|each opponent) eachsearch (an? .+?)( tapped)?$/, (m, ctx) => { const w = readRef(m[1], ctx); const f = searchFilter(m[2]); return w && w.group && f ? [Object.assign({ op: 'search', who: w, amt: { n: 1 }, dest: 'battlefield', tapped: !!m[3] }, f)] : null; }],
     // Pyroblast / Red Elemental Blast style: the color check happens on resolution
     [/^(counter|destroy) (@t\d+) if it's (white|blue|black|red|green)$/, (m, ctx) => { const r = readRef(m[2], ctx); return r ? [{ op: m[1], to: r, ifColor: ({ white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' })[m[3]] }] : null; }],
     [/^destroy (@t\d+) if it has mana value (\d+) or less$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'destroy', to: r, ifMvMax: +m[2] }] : null; }],
@@ -741,6 +750,8 @@
     // "you may pay 2 life. if you do / when you do, ..."
     [/^pay (\d+|x) life$/, (m, ctx) => [{ op: 'payLife', amt: amount(m[1], ctx) }]],
     // Growth Spiral, Sneak Attack: "put a land card from your hand onto the battlefield"
+    // Ghalta, Stampede Tyrant: "put any number of creature cards from your hand onto the battlefield"
+    [/^put any number of (.+?) cards from your hand onto the battlefield( tapped)?$/, (m, ctx) => { const f = searchFilter(m[1] + ' card'); if (!f) return null; ctx.last = 'found'; return [Object.assign({ op: 'putFromHand', tapped: !!m[2], any: true }, f)]; }],
     [/^put (?:a|an|up to one) (.+?) cards? from your hand onto the battlefield( tapped)?$/, (m, ctx) => { const f = searchFilter(m[1] + ' card'); if (!f) return null; ctx.last = 'found'; return [Object.assign({ op: 'putFromHand', tapped: !!m[2] }, f)]; }],
     // Takenuma, Satyr Wayfinder: "return a creature card from your graveyard to your hand" (no target)
     [/^return (?:a|an|up to one) (.+?) cards? from your graveyard to (?:your hand|the battlefield( tapped)?)$/, (m, ctx) => { const f = searchFilter(m[1] + ' card'); if (!f) return null; return [Object.assign({ op: 'graveToHand', dest: /battlefield/.test(m[0]) ? 'battlefield' : 'hand', tapped: !!m[2] }, f)]; }],
@@ -1089,6 +1100,7 @@
       s = s.replace(/^(?:you may )?play (an|up to two|two|up to three|three) additional lands? this turn$/, (q, a) => `extra land drop ${/three/.test(a) ? 3 : /two/.test(a) ? 2 : 1}`);
       // Borne Upon a Wind: a permission for the rest of the turn, nothing to choose on resolution
       s = s.replace(/^you may cast spells this turn as though they had flash$/, 'spells have flash this turn');
+      s = s.replace(/^(each player|each opponent) search(?:es)? their library for (an? .+?), puts? (?:it|that card) onto the battlefield( tapped)?(?:, then shuffles?)?$/, (q, w, f, tp) => `${w} eachsearch ${f}${tp ? ' tapped' : ''}`);
       if (/^you may /.test(s)) { optional = true; s = s.replace(/^you may /, ''); }
       if (/^(if|as long as|unless|for each|where|this ability|activate|spend|cast(?! a spell with mana value| (?:that card|those cards|them|it|the exiled cards?)\b)|you can't|it costs|~ costs|this spell costs)\b/.test(s)) { eff.unparsed.push(raw); continue; }
       let t = extractTargets(s, eff.targets);
@@ -1430,6 +1442,8 @@
     if (/^if an? (artifact or creature|permanent) entering(?: the battlefield)? causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, repl: { etbDouble: /permanent entering/.test(line) ? 'permanent' : 'artifact or creature' }, status: 'auto' };
     if (/^if you would create a clue, food, or treasure token, instead create one of each$/.test(line)) return { kind: 'static', text: line, repl: { manufactor: true }, status: 'auto' };
     if (/^untap all permanents you control during each other player's untap step$/.test(line)) return { kind: 'static', text: line, seedborn: true, status: 'auto' };
+    // Heraldic Banner, Caged Sun: "creatures you control of the chosen color get +1/+0"
+    if ((m = /^(other )?creatures you control of the chosen color get \+(\d+)\/\+(\d+)(?: and have (.+))?$/.exec(line))) { const kws = m[4] ? kwSplit(m[4]) : []; if (!m[4] || kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], color: '@chosen', p: +m[2], t: +m[3], kws }, status: 'auto' }; }
     if ((m = /^(other )?creatures you control of the chosen type get \+(\d+)\/\+(\d+)(?: and have (.+))?$/.exec(line))) { const kws = m[4] ? kwSplit(m[4]) : []; return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], subtype: '@chosen', p: +m[2], t: +m[3], kws }, status: m[4] && !kws.length ? 'assist' : 'auto' }; }
     if ((m = /^(?:if (it's not your turn|you control an? (?:plains|island|swamp|mountain|forest)), )?you may (?:pay (\d+) life and exile|pay (\d+) life|exile) (?:an? (white|blue|black|red|green) card from your hand )?rather than pay (?:~'s|this spell's) mana cost$/.exec(line)) && (m[2] || m[3] || m[4])) {
       const alt = { life: +(m[2] || m[3] || 0), exileColor: m[4] ? COLORS[m[4]] : null };
@@ -1505,6 +1519,8 @@
     if (/^~ doesn't untap during your untap step$/.test(line)) return { kind: 'static', text: line, self: { noUntap: true }, status: 'auto' };
     if (/^as an additional cost to cast (?:~|this spell), pay x life$/.test(line)) return { kind: 'static', text: line, addCost: { life: 'X' }, status: 'auto' };
     if ((m = /^as an additional cost to cast (?:~|this spell), pay (\d+) life$/.exec(line))) return { kind: 'static', text: line, addCost: { life: +m[1] }, status: 'auto' };
+    // Thriving lands: "~ enters tapped. as it enters, choose a color other than blue"
+    if ((m = /^~ enters(?: the battlefield)? tapped\. as it enters(?: the battlefield)?, choose a color other than (white|blue|black|red|green)$/.exec(line))) return { kind: 'static', text: line, entersTapped: true, chooseOnEnter: 'color', chooseNot: m[1], status: 'auto' };
     if ((m = /^as ~ enters(?: the battlefield)?, choose a (creature type|color|basic land type|card type|opponent|player)$/.exec(line))) return { kind: 'static', text: line, chooseOnEnter: m[1], status: 'auto' };
     if (/^(?:lands|creatures|artifacts|permanents|other creatures|nontoken creatures) you control have "\{t\}: add [^"]+\."?$|^each land is an? (?:plains|island|swamp|mountain|forest) in addition to its other land types$/.test(line)) return { kind: 'static', text: line, status: 'none' };
     if ((m = /^(?:~ enters(?: the battlefield)? with|~ enters with) (\w+) ([+-]1\/[+-]1|\w+) counters? on it$/.exec(line))) return { kind: 'static', text: line, entersWith: { n: num(m[1]), kind: m[2] }, status: 'auto' };
@@ -1546,7 +1562,9 @@
     // Avacyn, Angel of Hope: "other permanents you control have indestructible"
     if ((m = /^(other )?(?:nonland )?permanents you control have (.+)$/.exec(line)) && !/nonland/.test(line)) { const kws = kwSplit(m[2]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], p: 0, t: 0, kws, perms: true }, status: 'auto' }; }
     if ((m = /^(other )?creatures you control have (.+)$/.exec(line))) { const kws = kwSplit(m[2]); return kws.length ? { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], p: 0, t: 0, kws }, status: 'auto' } : null; }
-    if ((m = /^creatures your opponents control get ([+-]\d+)\/([+-]\d+)$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'theirs', p: +m[1], t: +m[2], kws: [] }, status: 'assist' };
+    // Herald of Secret Streams: "creatures you control with +1/+1 counters on them can't be blocked"
+    if ((m = /^(other )?creatures you control with (?:a )?(\+1\/\+1|-1\/-1|\w+) counters? on (?:it|them) can't be blocked$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], p: 0, t: 0, kws: [], withCounter: m[2], unblockable: true }, status: 'auto' };
+    if ((m = /^creatures your opponents control get ([+-]\d+)\/([+-]\d+)$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'theirs', p: +m[1], t: +m[2], kws: [] }, status: 'auto' };
     if (/^~ can't block$/.test(line)) return { kind: 'static', text: line, self: { cantBlock: true }, status: 'auto' };
     if (/^~ attacks each (?:combat|turn) if able$/.test(line)) return { kind: 'static', text: line, self: { mustAttack: true }, status: 'auto' };
     if (/^~ can't attack$|^~ can't attack or block$/.test(line)) return { kind: 'static', text: line, self: { cantAttack: true, cantBlock: /block/.test(line) }, status: 'auto' };

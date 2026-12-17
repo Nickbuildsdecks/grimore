@@ -4428,10 +4428,14 @@ const Arena = (() => {
             if (b.other && c.uid === src.uid) return;
             const tl = String(faceOf(c).typeLine || c.typeLine || '').toLowerCase();
             if (subT && !new RegExp(`\\b${subT.replace(/s$/, '')}s?\\b`).test(tl)) return;
-            if (b.color && !String(c.colors || '').includes(b.color)) return;
+            const colC = b.color === '@chosen' ? ({ white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' })[String(src.chosen || '').toLowerCase()] : b.color;
+            if (b.color === '@chosen' && !colC) return;
+            if (colC && !String(c.colors || '').includes(colC)) return;
             if (b.token && !c.isToken) return;
             if (b.attacking && !fxIsAttacking(c, s2)) return;
+            if (b.withCounter && !(c.counters && c.counters[b.withCounter] > 0)) return;
             addBuff(get(c.uid), b);
+            if (b.unblockable) get(c.uid).unblockable = true;
           });
         }
         if (st.restrict && st.restrict.who === 'attached' && src.attachedTo && !isRemoteUid(src.attachedTo)) {
@@ -5632,6 +5636,15 @@ const Arena = (() => {
         const seat = ctx.controller; if (!isLocalSeat(seat)) return;
         const pool = P(seat).zones.hand.filter(x => fxMatches(x, op.filter) && (op.mvMax == null || (x.cmc || 0) <= op.mvMax));
         if (!pool.length) { if (fxHuman(seat)) toast(`You have no ${escapeHtml(op.filter)} card in your hand.`, 'info'); return; }
+        // Ghalta: "any number of" (CR 107.1c): choose none, some or all
+        if (op.any) {
+          let uids;
+          if (fxHuman(seat)) uids = await fxPick({ title: `${ctx.srcName}: put any number of ${op.filter} cards onto the battlefield`, cards: pool.map(card => ({ card })), min: 0, max: pool.length, ok: 'Put them onto the battlefield' });
+          else uids = pool.map(x => x.uid);
+          (uids || []).forEach(u => { const x = cardByUid(u); moveCard(u, seat, 'battlefield', { tapped: !!op.tapped, silent: true }); if (x) log(`${pname(seat)} put ${nm(x)} onto the battlefield from ${seat === 'me' ? 'your' : 'their'} hand.`); });
+          ctx.found = (uids || []).slice();
+          return;
+        }
         let uid;
         if (fxHuman(seat)) { const got = await fxPick({ title: `${ctx.srcName}: put a ${op.filter} card onto the battlefield`, cards: pool.map(card => ({ card })), min: 1, max: 1, ok: 'Put it onto the battlefield' }); uid = got && got[0]; }
         else uid = pool.slice().sort((a, b) => (b.cmc || 0) - (a.cmc || 0))[0].uid;
@@ -7339,10 +7352,10 @@ const Arena = (() => {
     }
     if (isLocalSeat(seat)) eliminate('me', `${pname(seat)} won the game with ${by || 'an effect'}`, '104.2a');
   }
-  async function fxChooseOnEnter(c, seat, what) {
+  async function fxChooseOnEnter(c, seat, what, not) {
     let v = null;
-    const COLORS5 = ['White', 'Blue', 'Black', 'Red', 'Green'];
-    if (what === 'color') v = fxHuman(seat) ? await ask({ title: `${c.name}: choose a color`, fields: [{ key: 'v', type: 'select', label: 'Color', options: COLORS5, value: 'White' }] }).then(r => r && r.v) : 'Green';
+    const COLORS5 = ['White', 'Blue', 'Black', 'Red', 'Green'].filter(k => !not || k.toLowerCase() !== String(not).toLowerCase());
+    if (what === 'color') v = fxHuman(seat) ? await ask({ title: `${c.name}: choose a color`, fields: [{ key: 'v', type: 'select', label: 'Color', options: COLORS5, value: COLORS5[0] }] }).then(r => r && r.v) : (COLORS5.includes('Green') ? 'Green' : COLORS5[0]);
     else if (what === 'creature type') {
       const types = {};
       P(seat).zones.library.concat(P(seat).zones.hand, P(seat).zones.battlefield).forEach(x => { const m = /—\s*(.+)$/.exec(faceOf(x).typeLine || x.typeLine || ''); if (m && /creature/i.test(faceOf(x).typeLine || x.typeLine || '')) m[1].split(/\s+/).forEach(t => { types[t] = (types[t] || 0) + 1; }); });
@@ -7765,7 +7778,7 @@ const Arena = (() => {
           const have = P(seat).zones.battlefield.some(o => o.uid !== c.uid && st.entersTapped.unless.some(w => fxMatches(o, w)));
           if (!have) c.tapped = true;
         }
-        if (st.chooseOnEnter && !c.chosen) fxChooseOnEnter(c, seat, st.chooseOnEnter);
+        if (st.chooseOnEnter && !c.chosen) fxChooseOnEnter(c, seat, st.chooseOnEnter, st.chooseNot);
         if (st.entersWith && st.entersWith.kind) {
           const n = st.entersWith.n === 'X' ? (c._castX || 0) : st.entersWith.n === 'kicked' ? (c.kicked || 0) : (st.entersWith.n || 0);
           if (n > 0) c.counters[st.entersWith.kind] = (c.counters[st.entersWith.kind] || 0) + fxCounterAmount(c, st.entersWith.kind, n);
