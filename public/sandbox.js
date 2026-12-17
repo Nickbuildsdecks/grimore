@@ -821,6 +821,7 @@ const Arena = (() => {
     const c = loc.card;
     const fromZone = loc.zone, fromSeat = loc.seat;
     if (toZone !== 'stack') delete c.splitHalf;
+    if (fromZone === 'battlefield' && toZone !== 'battlefield' && c.ringBearer) { delete c.ringBearer; if (P(fromSeat) && P(fromSeat).ringBearer === c.uid) P(fromSeat).ringBearer = null; }
     // Grafdigger's Cage: creature cards in graveyards and libraries can't enter the battlefield
     if (toZone === 'battlefield' && (fromZone === 'graveyard' || fromZone === 'library') && !opts.force && typesOf(c).isCreature) {
       const cage = fxCage('cageEnter');
@@ -1688,6 +1689,7 @@ const Arena = (() => {
     Object.entries(p.counters).forEach(([k, v]) => { if (v) chipData.push({ k, label: `${v} ${k}`, cls: k === 'poison' ? 'chip-poison' : '' }); });
     Object.entries(p.cmdDamage).forEach(([from, v]) => { if (v) chipData.push({ k: 'cmd:' + from, label: `${v} cmd · ${initials(P(from) ? P(from).name : from)}`, cls: 'chip-cmd' + (v >= 15 ? ' hot' : '') }); });
     if (p.monarch) chipData.push({ k: 'monarch', label: 'Monarch', cls: 'chip-gold' });
+    if (p.ring) chipData.push({ k: 'ring', label: `Ring ${p.ring}`, cls: p.ring >= 4 ? 'chip-gold' : '' });
     if (p.speed != null) chipData.push({ k: 'speed', label: `Speed ${p.speed}`, cls: p.speed >= 4 ? 'chip-gold' : '' });
     const chipSig = JSON.stringify(chipData);
     if (chips._sig !== chipSig) {
@@ -3627,6 +3629,7 @@ const Arena = (() => {
     const ap = effectivePT(attacker), bp = effectivePT(blocker);
     // Delney: your creatures with power 2 or less can't be blocked by creatures with power 3 or greater
     if (ap && bp && typeof fxStaticsWhere === 'function') { const as2 = fxCtrlOf(attacker.uid); const dl = fxStaticsWhere(st => !!st.evadeBigBlockers).find(x => x.seat === as2 && ap.power <= x.st.evadeBigBlockers.max && bp.power >= x.st.evadeBigBlockers.min); if (dl) return `${an} has power ${ap.power}: ${escapeHtml(dl.card.name)} says creatures with power ${dl.st.evadeBigBlockers.min} or greater can't block it.`; }
+    if (attacker.ringBearer && ap && bp && bp.power > ap.power) { const rs = fxCtrlOf(attacker.uid); if (rs && P(rs) && (P(rs).ring || 0) >= 1) return `${an} is the Ring-bearer: creatures with greater power can't block it.`; }
     if (akw.has('skulk') && ap && bp && bp.power > ap.power) return `${an} has skulk: creatures with greater power can't block it.`;
     const dseat = fxCtrlOf(blocker.uid);
     const walk = ['plains', 'island', 'swamp', 'mountain', 'forest'].find(w => akw.has(w + 'walk') && dseat && P(dseat) && P(dseat).zones.battlefield.some(l => new RegExp(`\\b${w}\\b`, 'i').test(faceOf(l).typeLine || l.typeLine || '')));
@@ -6793,6 +6796,25 @@ const Arena = (() => {
         return;
       }
       case 'monarch': fxSetMonarch(ctx.controller); return;
+      case 'ringSac': { const r = state.fxRingSac && state.fxRingSac.turn === state.turn ? state.fxRingSac : (state.fxRingSac = { turn: state.turn, uids: [] }); if (op.uid && !r.uids.includes(op.uid)) r.uids.push(op.uid); const b = cardByUid(op.uid); if (b) log(`${nm(b)} will be sacrificed at end of combat.`); return; }
+      case 'ringTempts': {
+        // CR 701.54: you choose a creature you control as your Ring-bearer; the Ring gains its next ability (up to four)
+        const seat = ctx.controller; const p = P(seat); if (!p || !isLocalSeat(seat)) return;
+        p.ring = Math.min(4, (p.ring || 0) + 1);
+        const mine = p.zones.battlefield.filter(x => !x.faceDown && typesOf(x).isCreature);
+        let pickU = null;
+        if (mine.length === 1) pickU = mine[0].uid;
+        else if (mine.length > 1) {
+          if (!fxHuman(seat)) { const cur = mine.find(x => x.uid === p.ringBearer); pickU = (cur || mine.slice().sort((x, y) => ((effectivePT(y) || {}).power || 0) - ((effectivePT(x) || {}).power || 0))[0]).uid; }
+          else { const ch = await fxPick({ title: 'The Ring tempts you: choose your Ring-bearer', cards: mine.map(card => ({ card })), min: 1, max: 1, ok: 'Choose', allowCancel: false }); pickU = (ch && ch[0]) || (mine.find(x => x.uid === p.ringBearer) || mine[0]).uid; }
+        }
+        p.zones.battlefield.forEach(x => { if (x.ringBearer) delete x.ringBearer; });
+        p.ringBearer = pickU; if (pickU) { const rb = cardByUid(pickU); if (rb) rb.ringBearer = true; }
+        const lv = ['', 'it is legendary and creatures with greater power can\'t block it', 'whenever it attacks, you draw a card, then discard a card', 'a creature blocking it is sacrificed at end of combat', 'when it deals combat damage to a player, each opponent loses 3 life'];
+        log(`The Ring tempts ${pname(seat)} (${p.ring} of 4)${pickU ? `: ${nm(cardByUid(pickU))} is the Ring-bearer` : ''}. New: ${lv[p.ring]}.`);
+        fxEvent('ringTempts', { seat });
+        requestRender(); return;
+      }
       case 'speedUp': { const p = P(ctx.controller); if (p && p.speed != null && p.speed < 4) { p.speed += 1; log(`${pname(ctx.controller)}'s speed increased to ${p.speed}.`); if (p.speed === 4) advise(`${ctx.controller === 'me' ? 'Your' : escapeHtml(p.name) + "'s"} speed is 4: max speed abilities are on.`, 'info', '702.178'); requestRender(); } return; }
       case 'silence':
         state.fxSilence = { turn: state.turn, seat: ctx.controller, name: ctx.srcName, nonCreature: !!op.nonCreature };
@@ -8506,7 +8528,7 @@ const Arena = (() => {
       case 'attackOther': { if (ev.seat !== seat || (f.other && ev.uid === perm.uid)) return false; if (f.kind) { const c = cardByUid(ev.uid); if (!c || !new RegExp(`\\b${f.kind}s?\\b`).test(String(faceOf(c).typeLine || c.typeLine || '').toLowerCase())) return false; } if (f.chosen) { const c = cardByUid(ev.uid); if (!c || !fxIsChosenType(faceOf(c).typeLine || c.typeLine, perm)) return false; } return true; }
       case 'targeted': return ev.uid === perm.uid && (f.ability || ev.spell) && (!f.opp || ev.seat !== seat);
       case 'youAttack': if (f.cursed) return !!perm.enchantedPlayer && ((ev.atSeat || {})[perm.enchantedPlayer] || 0) > 0; if (f.opp) return ev.seat !== seat && ((ev.atSeat || {})[seat] || 0) >= (f.atMin || 1); if (f.alone && !ev.alone) return false; return ev.seat === seat;
-      case 'lifeGain': case 'draw': case 'discard': case 'cycle': return ev.seat === seat;
+      case 'lifeGain': case 'draw': case 'discard': case 'cycle': case 'ringTempts': return ev.seat === seat;
       case 'lifeLoss': return f.opp ? ev.seat !== seat : ev.seat === seat;
       case 'landPlayed': return f.opp ? ev.seat !== seat : (ev.seat === seat && !(f.other && ev.uid === perm.uid));
       case 'sacrifice': if (f.token && !ev.isToken) return false; if (f.sacKind && f.sacKind !== 'permanent' && !new RegExp('\\b' + f.sacKind + '\\b').test(ev.sk || '')) return false; return f.mine ? ev.seat === seat : true;
@@ -8567,6 +8589,8 @@ const Arena = (() => {
         if (ev.name === 'dealtDmg' && ev.card && isLocalSeat(ev.seat) && (state.mode !== 'mp' || ev.seat === 'me')) { const df = findCard(ev.uid); if (!df || df.zone !== 'battlefield') consider(ev.card, ev.seat); }
         // an Aura that went to the graveyard with its creature still sees it die (CR 603.10a)
         if ((ev.name === 'attachedDies' || ev.name === 'attachedExiled') && ev.card && isLocalSeat(ev.seat) && (state.mode !== 'mp' || ev.seat === 'me')) { const af = findCard(ev.uid); if (!af || af.zone !== 'battlefield') consider(ev.card, ev.seat); }
+        // the Ring's abilities trigger off your Ring-bearer (CR 701.54c)
+        if (ev.name === 'attack' || ev.name === 'combatDamagePlayer' || ev.name === 'block') fxRingTrigs(ev).forEach(x => found.push(x));
         for (const { perm, seat, trig } of found) {
           if (fxTrigSuppressed(ev, seat)) continue;
           await fxPutTrigger(perm, seat, trig, ev);
@@ -8575,6 +8599,29 @@ const Arena = (() => {
       }
     } finally { fxFlushing = false; }
     if (state.stack.length) fxAfterStackChange();
+  }
+  function fxRingTrigs(ev) {
+    const out = [];
+    const rbUid = ev.name === 'block' ? ev.blocking : ev.uid;
+    const rb = rbUid && cardByUid(rbUid); if (!rb || !rb.ringBearer) return out;
+    const seat = fxCtrlOf(rbUid); const p = seat && P(seat);
+    if (!p || !isLocalSeat(seat) || (state.mode === 'mp' && seat !== 'me')) return out;
+    const lv = p.ring || 0;
+    if (ev.name === 'attack' && lv >= 2) out.push({ perm: rb, seat, trig: { text: 'The Ring: whenever your Ring-bearer attacks, draw a card, then discard a card.', status: 'auto', event: ['attack'], effect: { targets: [], ops: [{ op: 'draw', who: { you: true }, amt: { n: 1 } }, { op: 'discard', who: { you: true }, amt: { n: 1 }, random: false }] } } });
+    if (ev.name === 'block' && lv >= 3 && ev.uid) out.push({ perm: rb, seat, trig: { text: "The Ring: whenever your Ring-bearer becomes blocked by a creature, that creature's controller sacrifices it at end of combat.", status: 'auto', event: ['block'], effect: { targets: [], ops: [{ op: 'ringSac', uid: ev.uid }] } } });
+    if (ev.name === 'combatDamagePlayer' && lv >= 4) out.push({ perm: rb, seat, trig: { text: 'The Ring: whenever your Ring-bearer deals combat damage to a player, each opponent loses 3 life.', status: 'auto', event: ['combatDamagePlayer'], effect: { targets: [], ops: [{ op: 'loseLife', who: { group: { each: 'opponent' } }, amt: { n: 3 } }] } } });
+    return out;
+  }
+  // end of combat: creatures that blocked a Ring-bearer at level 3 are sacrificed by their controllers
+  function fxRingSacNow() {
+    const r = state.fxRingSac; if (!r || r.turn !== state.turn || !r.uids.length) return;
+    state.fxRingSac = null;
+    r.uids.forEach(u => {
+      const f = findCard(u); if (!f || f.zone !== 'battlefield') return;
+      if (isLocalSeat(f.seat)) { moveCard(u, f.card.owner || f.seat, 'graveyard', { silent: true }); fxSacrificed(f.seat, f.card); log(`${pname(f.seat)} sacrificed ${nm(f.card)} at end of combat (it blocked the Ring-bearer).`); }
+      else fxRemote({ kind: 'card', uid: u }, 'sacThis', { why: 'it blocked the Ring-bearer' });
+    });
+    requestRender();
   }
   // Roaming Throne: a creature of the chosen type has its triggered abilities trigger an additional time (CR 603.2d)
   function fxChosenTrigExtra(perm, seat) {
@@ -9397,7 +9444,7 @@ const Arena = (() => {
     const loc = u ? findCard(u) : null;
     const card = loc && loc.seat === 'me' ? loc.card : null;
     const done = (text) => { advise(`${who}: ${text}`, 'warning'); toast(`${who}: ${text}`, 'warn', null, [{ label: 'Undo', fn: undo }]); requestRender(); };
-    const needCard = ['unexile', 'goad', 'chaos', 'damage', 'destroy', 'exile', 'flicker', 'hand', 'library', 'pump', 'counters', 'tap', 'untap', 'freeze', 'flag', 'counter', 'counterUnless'];
+    const needCard = ['sacThis', 'unexile', 'goad', 'chaos', 'damage', 'destroy', 'exile', 'flicker', 'hand', 'library', 'pump', 'counters', 'tap', 'untap', 'freeze', 'flag', 'counter', 'counterUnless'];
     if (needCard.includes(d.op) && !card) return;
     checkpoint(`${who}'s effect`);
     switch (d.op) {
@@ -9445,6 +9492,7 @@ const Arena = (() => {
       case 'keepEachType': { const kty = Array.isArray(d.ty) ? d.ty.filter(t => FX_PERM_TYPES.includes(t)).slice(0, 6) : null; const ko = kty && kty.length && d.kopt ? { only: !!d.kopt.only, counter: /^[a-z]{1,16}$/.test(String(d.kopt.counter || '')) ? d.kopt.counter : '', vow: !!d.kopt.vow, caster: slot } : null; fxKeepEachTypeLocal('me', kty && kty.length ? kty : FX_PERM_TYPES, str(d.by, 80) || 'their card', ko).then(n => done(`made you keep one permanent of each type and sacrifice the rest (${n}).`)); return; }
       case 'shuffleGraveIn': fxShuffleGraveLocal('me'); done('you shuffled your graveyard into your library.'); return;
       case 'twister': { const n = int(d.n, 0, 20); fxTwisterLocal('me', n); done(`made you shuffle your hand and graveyard into your library and draw ${n}.`); return; }
+      case 'sacThis': moveCard(card.uid, card.owner || 'me', 'graveyard', { silent: true }); fxSacrificed('me', card); done(`you sacrificed ${nm(card)}${d.why ? ' (' + str(d.why, 60) + ')' : ''}.`); return;
       case 'sacrifice': fxSacrificeLocal('me', int(d.n, 0, 20), str(d.kind, 40) || 'permanent', !!d.orDiscard).then(() => done(`you sacrificed.`)); return;
       case 'search': fxSearchLocal('me', { filter: str(d.filter, 60), mvMax: d.mvMax == null ? undefined : int(d.mvMax, 0, 99), powMax: d.powMax == null ? undefined : int(d.powMax, 0, 99), powMin: d.powMin == null ? undefined : int(d.powMin, 0, 99), touMax: d.touMax == null ? undefined : int(d.touMax, 0, 99), touMin: d.touMin == null ? undefined : int(d.touMin, 0, 99), basicType: !!d.basic }, d.dest === 'hand' ? 'hand' : d.dest === 'top' ? 'top' : d.dest === 'graveyard' ? 'graveyard' : d.dest === 'landBf' ? 'landBf' : 'battlefield', !!d.tapped, int(d.n, 1, 5), true).then(() => done('you searched your library.')); return;
       case 'tokens': {
@@ -9767,6 +9815,7 @@ const Arena = (() => {
   var FX_PHASE_EVENT = { upkeep: 'upkeep', draw: 'drawStep', main1: 'main1', beginCombat: 'beginCombat', main2: 'main2', end: 'endStep' };
   function fxOnPhase(phase, active) {
     const ev = FX_PHASE_EVENT[phase];
+    if (phase === 'endCombat' || phase === 'main2' || phase === 'end') fxRingSacNow();
     if (ev) fxEvent(ev, { active });
     if (phase === 'main1' && fxOn() && isLocalSeat(active) && P(active) && (state.mode !== 'mp' || active === 'me')) P(active).zones.battlefield.slice().forEach(c => { if (c.faceDown) return; const f = fxOf(c); if (f && f.sagaMax && c._loreTurn !== state.turn) { c._loreTurn = state.turn; fxAddLore(c, active); } });
     // mark when "your next turn" for cards you may play from exile has come
@@ -9973,6 +10022,8 @@ const Arena = (() => {
   function typesOf(c) {
     const t = detectCardTypes(c && c.counters && (c.counters.level || c.counters.charge) ? Object.assign({}, faceOf(c), { _level: fxStationCard(c) ? c.counters.charge || 0 : c.counters.level || 0 }) : faceOf(c));
     if (!c || !c.uid) return t;
+    // the Ring, level 1 (CR 701.54c): your Ring-bearer is legendary
+    if (c.ringBearer) t.isLegendary = true;
     // station (CR 702.184): a Spacecraft is an artifact creature once it has enough charge counters
     { const sc = fxStationCard(c); if (sc && sc.stationCreature) t.isCreature = ((c.counters && c.counters.charge) || 0) >= sc.stationCreature; }
     if (c.kwWire) c.kwWire.forEach(k => {
@@ -10171,7 +10222,7 @@ const Arena = (() => {
       counters: m.counters,
       poison: m.counters.poison || 0,
       cmdDamage: Object.fromEntries(Object.entries(m.cmdDamage).map(([k, v]) => [seatOf(k), v])),
-      monarch: m.monarch ? 1 : 0, speed: m.speed != null ? m.speed : null,
+      monarch: m.monarch ? 1 : 0, speed: m.speed != null ? m.speed : null, ring: m.ring || 0, ringBearer: m.ringBearer || null,
       prot: m.prot ? (m.prot.lifeLock ? 2 : 1) : 0,
       commander: m.zones.command[0] ? m.zones.command[0].name : null,
       deckName: (m.deckName || '').slice(0, 40),
@@ -10228,13 +10279,14 @@ const Arena = (() => {
     p.counters = readCounters(snap.counters || (snap.poison ? { poison: snap.poison } : {}));
     p.cmdDamage = {};
     if (snap.cmdDamage && typeof snap.cmdDamage === 'object') Object.entries(snap.cmdDamage).forEach(([sn, v]) => { const k = localKeyForSeat(parseInt(sn)); if (k) p.cmdDamage[k] = int(v, 0, 999); });
-    p.monarch = !!snap.monarch; p.speed = snap.speed != null ? Math.max(1, Math.min(4, +snap.speed || 1)) : null;
+    p.monarch = !!snap.monarch; p.speed = snap.speed != null ? Math.max(1, Math.min(4, +snap.speed || 1)) : null; p.ring = Math.max(0, Math.min(4, +snap.ring || 0)); p.ringBearer = snap.ringBearer ? String(snap.ringBearer).slice(0, 40).replace(/^\d+:/, '') : null;
     p.prot = snap.prot ? { turn: Infinity, lifeLock: snap.prot === 2 } : null;
     p.handCount = int(snap.handCount, 0, 999);
     p.libraryCount = int(snap.libraryCount, 0, 999);
     p.deckName = str(snap.deckName, 40);
     p.phase = PHASE_ORDER.includes(snap.phase) ? snap.phase : p.phase;
     p.zones.battlefield = list(snap.battlefield, 150);
+    p.zones.battlefield.forEach(x => { if (p.ringBearer && String(x.uid).replace(/^\d+:/, '') === p.ringBearer) x.ringBearer = true; else delete x.ringBearer; });
     p.zones.graveyard = list(snap.graveyard, 60);
     p.zones.exile = list(snap.exile, 40);
     p.zones.command = list(snap.command, 4);
@@ -10506,7 +10558,7 @@ const Arena = (() => {
     // multiplayer bridge
     _mpBegin, _mpGetSnapshot, _mpApplyRemote, _mpNotify, _mpOnAction, _mpSeatGone, _mpConcede, _mpExportLocal, _mpResume,
     // debug / tests
-    _state: () => state, _dayAdvance: (seat) => dayNightAdvance(seat || state.activeSeat), _rules: (m) => { const was = settings.rulesMode; if (m) settings.rulesMode = m; return was; }, _renders: () => renderCount, _granted: (u) => { const c = cardByUid(u); return c ? fxGrantedTrigs(c).map(t => t.text) : null; }, executeAITurn, _phase: (ph, seat) => fxOnPhase(ph, seat), _enter: (u, seat) => { const c = cardByUid(u); if (c) fxOnEnter(c, seat, 'hand'); }, _blocks: (atts, pairs) => fxOnBlocks(atts, new Map(pairs)), _attack: (uids, tgts, seat) => fxOnAttack(seat || 'me', uids, tgts || {}), _fxCastLock: (s, u) => fxCastLock(s, u ? cardByUid(u) : null), _pt: (c) => effectivePT(c), _cands: (seat, srcUid) => fxCandidates({ kinds: ['creature', 'player'], ctrl: null, adj: [] }, seat, srcUid, 0).map(fxKey), _prot: (u) => { const c = cardByUid(u); return c ? (typesOf(c).prot || []) : []; }, _types: (u) => { const c = cardByUid(u); if (!c) return null; const t = typesOf(c), f = faceOf(c); return { flying: !!t.hasFlying, firstStrike: !!t.hasFirstStrike, doubleStrike: !!t.hasDoubleStrike, creature: !!t.isCreature, land: !!t.isLand, artifact: !!t.isArtifact, indestructible: !!t.hasIndestructible, mustAttack: !!t.mustAttack, typeLine: f.typeLine, colors: f.colors, name: f.name, pt: effectivePT(c) }; }, _debug: (u) => { const c = u ? cardByUid(u) : null; const t = c ? typesOf(c) : {}; return { flushing: fxFlushing, queue: fxQueue.length, sba: sbaQueued, combat: combatBusy, mode: state.mode2 ? state.mode2.kind : null, card: c ? { damage: c.damage, pt: effectivePT(c), indestructible: !!t.hasIndestructible, creature: !!t.isCreature, faceDown: !!c.faceDown } : null, bf: Object.fromEntries(Object.entries(state.players).map(([k, p]) => [k, p.zones.battlefield.map(x => x.name).slice(0, 20)])) }; },
+    _state: () => state, _dayAdvance: (seat) => dayNightAdvance(seat || state.activeSeat), _rules: (m) => { const was = settings.rulesMode; if (m) settings.rulesMode = m; return was; }, _renders: () => renderCount, _granted: (u) => { const c = cardByUid(u); return c ? fxGrantedTrigs(c).map(t => t.text) : null; }, executeAITurn, _phase: (ph, seat) => fxOnPhase(ph, seat), _enter: (u, seat) => { const c = cardByUid(u); if (c) fxOnEnter(c, seat, 'hand'); }, _blocks: (atts, pairs) => fxOnBlocks(atts, new Map(pairs)), _attack: (uids, tgts, seat) => fxOnAttack(seat || 'me', uids, tgts || {}), _ev: (n, d) => fxEvent(n, d || {}), _canBlock: (b, a) => { const x = cardByUid(b), y = cardByUid(a); return x && y ? canBlock(x, y) : 'missing'; }, _fxCastLock: (s, u) => fxCastLock(s, u ? cardByUid(u) : null), _pt: (c) => effectivePT(c), _cands: (seat, srcUid) => fxCandidates({ kinds: ['creature', 'player'], ctrl: null, adj: [] }, seat, srcUid, 0).map(fxKey), _prot: (u) => { const c = cardByUid(u); return c ? (typesOf(c).prot || []) : []; }, _types: (u) => { const c = cardByUid(u); if (!c) return null; const t = typesOf(c), f = faceOf(c); return { flying: !!t.hasFlying, firstStrike: !!t.hasFirstStrike, doubleStrike: !!t.hasDoubleStrike, creature: !!t.isCreature, land: !!t.isLand, artifact: !!t.isArtifact, indestructible: !!t.hasIndestructible, mustAttack: !!t.mustAttack, typeLine: f.typeLine, colors: f.colors, name: f.name, pt: effectivePT(c) }; }, _debug: (u) => { const c = u ? cardByUid(u) : null; const t = c ? typesOf(c) : {}; return { flushing: fxFlushing, queue: fxQueue.length, sba: sbaQueued, combat: combatBusy, mode: state.mode2 ? state.mode2.kind : null, card: c ? { damage: c.damage, pt: effectivePT(c), indestructible: !!t.hasIndestructible, creature: !!t.isCreature, faceDown: !!c.faceDown } : null, bf: Object.fromEntries(Object.entries(state.players).map(([k, p]) => [k, p.zones.battlefield.map(x => x.name).slice(0, 20)])) }; },
   };
 })();
 

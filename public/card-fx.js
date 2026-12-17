@@ -951,6 +951,8 @@
     // bounce lands: "return a land you control to its owner's hand" (no target)
     [/^return (?:a|an) (land|creature|artifact|enchantment|permanent|nonland permanent) you control to its owner's hand$/, (m) => [{ op: 'returnOwn', kind: m[1] }]],
     [/^return all permanent cards with mana value (\d+) or less from your graveyard to the battlefield$/, (m) => [{ op: 'massReturn', mvMax: +m[1] }]],
+    // the Ring tempts you (CR 701.54): choose a Ring-bearer, and the Ring gains its next ability
+    [/^the ring tempts you$/, () => [{ op: 'ringTempts' }]],
     [/^return all creature cards with power (\d+) or less from your graveyard to your hand$/, (m) => [{ op: 'massReturn', powMax: +m[1], creatureOnly: true, toHand: true }]],
     [/^you and (@t\d+) each draw a card$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'draw', who: { you: true }, amt: { n: 1 } }, { op: 'draw', who: r, amt: { n: 1 } }] : null; }],
     // Aetherflux Reservoir (current wording): "for each other spell you've cast this turn" counts on resolution (CR 608.2h)
@@ -1649,6 +1651,7 @@
     [/^you cycle (?:a|another) card$/, () => ({ event: ['cycle'] })],
     [/^you cycle ~$/, () => ({ event: ['cycleSelf'] })],
     [/^an opponent draws a card$/, () => ({ event: ['oppDraw'] })],
+    [/^the ring tempts you$/, () => ({ event: ['ringTempts'] })],
     [/^an opponent searches their library$/, () => ({ event: ['oppSearch'] })],
     [/^an opponent draws their (second|third) card each turn$/, (m) => ({ event: ['oppDraw'], filter: { nth: m[1] === 'second' ? 2 : 3 } })],
     [/^(?:a|an) (creature|artifact|land|permanent|nontoken creature) an opponent controls enters(?: the battlefield)?$|^(?:a|an) (creature|artifact|land|permanent) enters(?: the battlefield)? under an opponent's control$/, (m) => ({ event: ['etbOther'], filter: { kind: (m[1] || m[2]).replace(/^nontoken /, '').replace('permanent', ''), nontoken: /nontoken/.test(m[0]), ctrl: 'opp' } })],

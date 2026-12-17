@@ -1617,6 +1617,40 @@ async function suiteRules(browser, base, r) {
     assert(st.opCreatures === 1 && st.opVow === 1 && st.opNoAtk === 'me', "the opponent keeps one creature with a vow counter that can't attack me: " + JSON.stringify(st));
     await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, [af, s1, s2, keepMe, loseMe, opA, opB, pl]);
   });
+  await r.step(page, 'Round 95: the Ring tempts you asks for a Ring-bearer, bigger creatures cannot block it, and at level 2 it loots when it attacks', async () => {
+    await toMain();
+    const drain = async () => { for (let i = 0; i < 14; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const mk = (seat, name, tl, oracle, pw) => page.evaluate(([st, n, t, o, p]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r95' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = p; c.toughness = p; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 3; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil','ringBearer']) delete c[k]; s.players[st].zones.battlefield.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [seat, name, tl, oracle, pw]);
+    await page.evaluate(() => { const p = Arena._state().players.me; p.ring = 0; p.ringBearer = null; });
+    const hob = await mk('me', 'Test Hobbit', 'Creature — Halfling', '', 1);
+    const ranger = await mk('me', 'Test Ranger', 'Creature — Human', '', 3);
+    const ogre = await mk('p2', 'Test Ogre', 'Creature — Ogre', '', 4);
+    const used = [hob, ranger, ogre];
+    const tempt = async () => {
+      const t = await inject('Test Tempter', 'Sorcery', 'The Ring tempts you.'); used.push(t); await wait(page, 300);
+      await handCard(t).click(); await wait(page, 500);
+      for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 150);
+      assert(await page.locator('#fx-picker.open').count(), 'the Ring tempting you should ask which creature is your Ring-bearer');
+      await page.locator(`#fx-picker.open .fx-pick[data-uid="${hob}"]`).click(); await wait(page, 150);
+      await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); await drain();
+    };
+    await tempt();
+    const st = await page.evaluate(() => { const p = Arena._state().players.me; return { ring: p.ring, rb: p.ringBearer }; });
+    assert(st.ring === 1 && st.rb === hob, 'after one temptation the Ring is at 1 with the chosen Ring-bearer, got ' + JSON.stringify(st));
+    assert(await page.locator('.plate[data-seat="me"] .pchip', { hasText: 'Ring 1' }).count(), 'your plate should show Ring 1');
+    const cb = await page.evaluate(([b, a]) => Arena._canBlock(b, a), [ogre, hob]);
+    assert(cb !== true, 'a creature with greater power should not be able to block the Ring-bearer');
+    await tempt();
+    const before = await page.evaluate(() => { const p = Arena._state().players.me; return p.zones.graveyard.length; });
+    await page.evaluate(([u]) => { Arena._state().activeSeat = 'me'; Arena._attack([u], { [u]: 'p2' }, 'me'); }, [hob]); await wait(page, 600); await drain();
+    for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 150);
+    assert(await page.locator('#fx-picker.open').count(), 'at Ring level 2, attacking with the Ring-bearer draws then asks you to discard');
+    await page.locator('#fx-picker.open .fx-pick').first().click(); await wait(page, 150);
+    await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); await drain();
+    const after = await page.evaluate(() => Arena._state().players.me.zones.graveyard.length);
+    assert(after === before + 1, 'the loot discards one card, graveyard went ' + before + ' to ' + after);
+    await page.evaluate(us => { const s = Arena._state(); s.players.me.ring = 0; s.players.me.ringBearer = null; s.attackers && s.attackers.clear && s.attackers.clear(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); s.stack.length = 0; Arena.openTool('dice'); Arena.closeTool(); }, used);
+  });
   await r.step(page, 'Round 94: two-half cards: Wear // Tear casts one half or both fused, Dawn casts from the graveyard by aftermath, and an adventure exiles then casts the creature', async () => {
     await toMain();
     const drain = async () => { for (let i = 0; i < 14; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };

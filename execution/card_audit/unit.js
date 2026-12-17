@@ -1119,5 +1119,8 @@ card('Max Speed Static Test', 'Creature \u2014 Goblin', "Start your engines!\nMa
 // round 94: two-half cards, each half parsed on its own (the table splits name, cost and text on " // ")
 card('Fuse Half Test', 'Instant', "Destroy target artifact.\nFuse (You may cast one or both halves of this card from your hand.)", a => { assert.equal(a.coverage, 'full'); assert.ok(a.fuse); });
 card('Aftermath Half Test', 'Sorcery', "Aftermath (Cast this spell only from your graveyard. Then exile it.)\nReturn all creature cards with power 2 or less from your graveyard to your hand.", a => { assert.equal(a.coverage, 'full'); assert.ok(a.aftermath); assert.deepEqual(a.spell.ops[0], { op: 'massReturn', powMax: 2, creatureOnly: true, toHand: true }); });
+// round 95: the Ring tempts you
+card('Ring Tempt Test', 'Creature \u2014 Halfling', "When this creature enters, the Ring tempts you.", a => { assert.equal(a.coverage, 'full'); assert.equal(a.triggers[0].effect.ops[0].op, 'ringTempts'); });
+card('Ring Watcher Test', 'Creature \u2014 Elf', "Whenever the Ring tempts you, you gain 2 life.", a => { assert.equal(a.coverage, 'full'); assert.deepEqual(a.triggers[0].event, ['ringTempts']); });
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);
