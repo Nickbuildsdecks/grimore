@@ -48,7 +48,7 @@
     myriad: 'manual', melee: 'manual', provoke: 'manual', rebound: 'manual', haunt: 'manual', soulbond: 'manual',
     extort: 'manual', dethrone: 'manual', renown: 'manual', outlast: 'assist', scavenge: 'manual',
     transmute: 'manual', forecast: 'manual', transfigure: 'manual', echo: 'assist', cumulative: 'manual',
-    vanishing: 'manual', fading: 'manual', amplify: 'manual', modular: 'manual', graft: 'manual',
+    vanishing: 'manual', fading: 'manual', devour: 'manual', amplify: 'manual', modular: 'manual', graft: 'manual',
     sunburst: 'manual', bloodthirst: 'manual', dredge: 'auto', 'hidden agenda': 'manual', banding: 'manual',
     phasing: 'manual', islandwalk: 'auto', swampwalk: 'auto', forestwalk: 'auto', mountainwalk: 'auto',
     plainswalk: 'auto', 'nonbasic landwalk': 'auto', landwalk: 'assist', daybound: 'auto', nightbound: 'auto', ravenous: 'manual',
@@ -532,6 +532,8 @@
     if (/^you have the city's blessing$/.test(t)) return { blessing: true };
     if (/^you don't have the city's blessing$/.test(t)) return { blessing: false };
     if (/^there is no monarch$/.test(t)) return { noMonarch: true };
+    if (/^no spells were cast last turn$/.test(t)) return { noSpellsLastTurn: true };
+    if ((m = /^a player cast (\w+) or more spells last turn$/.exec(t)) && num(m[1]) != null) return { playerCastLastTurn: num(m[1]) };
     if (/^you(?:'ve| have) completed a dungeon$/.test(t)) return { dungeonDone: true };
     if (/^you(?:'ve| have) completed (\w+) or more dungeons$/.test(t) && num(/^you(?:'ve| have) completed (\w+)/.exec(t)[1]) != null) return { dungeonsMin: num(/^you(?:'ve| have) completed (\w+)/.exec(t)[1]) };
     if (/^you have the initiative$/.test(t)) return { initiative: true };
@@ -1041,6 +1043,8 @@
     [/^gain control of all (.+)$/, (m, ctx) => { const r = readRef('all ' + m[1], ctx); return r && r.group ? [{ op: 'control', to: r }] : null; }],
     [/^(?:untap (@t\d+) and )?gain control of (@t\d+|it|that creature)( until end of turn)?$/, (m, ctx) => { const to = readRef(m[2], ctx) || (m[1] && readRef(m[1], ctx)); if (!to) return null; const op = { op: 'control', to, eot: !!m[3] }; if (m[1]) op.untap = true; return [op]; }],
     [/^you become the monarch$/, () => [{ op: 'monarch' }]],
+    [/^incubate (\w+|x)$/, (m) => { const n = m[1] === 'x' ? null : num(m[1]); return m[1] === 'x' ? [{ op: 'incubate', amt: { x: true } }] : n != null ? [{ op: 'incubate', amt: { n } }] : null; }],
+    [/^manifest dread$/, () => [{ op: 'manifestDread' }]],
     // dungeons (CR 309, 701.49) and the initiative (CR 725)
     [/^venture into the dungeon$/, () => [{ op: 'venture' }]],
     [/^venture into undercity$/, () => [{ op: 'venture', undercity: true }]],
@@ -1677,6 +1681,7 @@
     [/^an opponent draws a card$/, () => ({ event: ['oppDraw'] })],
     [/^the ring tempts you$/, () => ({ event: ['ringTempts'] })],
     [/^you complete a dungeon$/, () => ({ event: ['dungeonDone'] })],
+    [/^you manifest dread$/, () => ({ event: ['manifestDread'] })],
     [/^you take the initiative$/, () => ({ event: ['initiativeTaken'] })],
     [/^an opponent searches their library$/, () => ({ event: ['oppSearch'] })],
     [/^an opponent draws their (second|third) card each turn$/, (m) => ({ event: ['oppDraw'], filter: { nth: m[1] === 'second' ? 2 : 3 } })],
@@ -2404,6 +2409,8 @@
             if (k.name === 'afflict' && /^\d+$/.test(k.param)) { if (kw('afflict ' + k.param, ['blocked'], `defending player loses ${k.param} life`)) k.status = 'auto'; }
           }
           if (k.name === 'evolve') out.triggers.push({ kind: 'trigger', text: 'evolve', event: ['etbOther'], filter: { kind: 'creature', ctrl: 'you', other: true, evolve: true }, effect: { targets: [], ops: [{ op: 'counters', to: { self: true }, kind: '+1/+1', amt: { n: 1 } }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
+          // devour N (CR 702.82): as it enters, sacrifice any number of other creatures; N +1/+1 counters for each
+          if (k.name === 'devour' && /^\d+$/.test(k.param || '')) { k.status = 'auto'; out.statics.push({ kind: 'static', text: 'devour ' + k.param, devour: +k.param, status: 'auto' }); }
           // vanishing N (CR 702.63) and fading N (CR 702.32): it enters with counters that run out at your upkeeps
           if ((k.name === 'vanishing' || k.name === 'fading') && /^\d+$/.test(k.param || '')) {
             const kind = k.name === 'vanishing' ? 'time' : 'fade';

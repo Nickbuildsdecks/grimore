@@ -6632,6 +6632,39 @@ const Arena = (() => {
         if (army) { fxCountersLocal(army, '+1/+1', op.n || 1); log(`${pname(seat)} amassed ${T}s ${op.n || 1}.`); }
         return;
       }
+      case 'manifestDread': {
+        // CR 701.62: look at the top two cards, manifest one, put the other into your graveyard
+        const seat = ctx.controller; const p = P(seat); if (!p || !isLocalSeat(seat)) return;
+        const top = p.zones.library.slice(0, 2);
+        if (!top.length) { log(`${pname(seat)} had no cards to manifest.`); return; }
+        let keep = top[0].uid;
+        if (top.length > 1) {
+          if (fxHuman(seat)) { const got = await fxPick({ title: 'Manifest dread: choose the card to put onto the battlefield face down as a 2/2. The other goes to your graveyard.', cards: top.map(card => ({ card })), min: 1, max: 1, ok: 'Manifest', allowCancel: false }); if (got && got[0]) keep = got[0]; }
+          else { const cr = top.find(c => typesOf(c).isCreature); keep = (cr || top[0]).uid; }
+        }
+        const other = top.find(c => c.uid !== keep);
+        const k = cardByUid(keep);
+        moveCard(keep, seat, 'battlefield', { silent: true, faceDown: true });
+        if (k) { k.faceDown = true; k.manifested = true; }
+        if (other) moveCard(other.uid, seat, 'graveyard', { silent: true });
+        log(`${pname(seat)} manifested dread${other ? `, and ${nm(other)} went to the graveyard` : ''}.`);
+        ctx.created = k ? [k.uid] : [];
+        fxEvent('manifestDread', { seat });
+        return;
+      }
+      case 'incubate': {
+        // CR 701.53: an Incubator token with N +1/+1 counters; {2} transforms it into a 0/0 Phyrexian artifact creature
+        const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        const n = Math.max(0, fxAmount(op.amt, ctx));
+        const front = { name: 'Incubator', typeLine: 'Token Artifact — Incubator', oracle: '{2}: Transform this artifact.', colors: '' };
+        const def = Object.assign({}, front, { faces: [front, { name: 'Phyrexian Token', typeLine: 'Token Artifact Creature — Phyrexian', oracle: '', power: '0', toughness: '0', colors: '' }] });
+        const got = fxMakeTokens(def, 1, seat, { noCheckpoint: true });
+        const made = [];
+        (Array.isArray(got) ? got : []).forEach(c => { if (!c) return; made.push(c.uid); if (n > 0) c.counters['+1/+1'] = (c.counters['+1/+1'] || 0) + n; });
+        if (n > 0) log(`The Incubator token has ${n} +1/+1 counter${n === 1 ? '' : 's'} on it.`);
+        ctx.created = made;
+        return;
+      }
       case 'manifest':
         for (const pl of fxPlayersOf(fxRef(op.who, ctx))) {
           if (!isLocalSeat(pl.seat)) { fxRemote(pl, 'manifest', {}); continue; }
@@ -7535,6 +7568,20 @@ const Arena = (() => {
     shuffleLibrary(seat, true);
     log(`${pname(seat)} shuffled their graveyard (${n} card${n === 1 ? '' : 's'}) into their library.`);
   }
+  // devour N (CR 702.82): sacrifice any number of other creatures as it enters; it gets N +1/+1 counters for each
+  async function fxDevour(c, seat, n) {
+    if (!isLocalSeat(seat)) return;
+    const others = P(seat).zones.battlefield.filter(o => o.uid !== c.uid && typesOf(o).isCreature);
+    if (!others.length) return;
+    let pick = [];
+    if (fxHuman(seat)) pick = (await fxPick({ title: `Devour ${n}: sacrifice any number of other creatures. ${c.name} gets ${n} +1/+1 counter${n === 1 ? '' : 's'} for each one.`, cards: others.map(card => ({ card })), min: 0, max: others.length, ok: 'Sacrifice', allowCancel: false })) || [];
+    else pick = others.filter(o => o.isToken && ((effectivePT(o) || {}).power || 0) <= 1).map(o => o.uid);
+    let k = 0;
+    pick.forEach(u => { const o = cardByUid(u); const f = o && findCard(u); if (!o || !f || f.zone !== 'battlefield' || f.seat !== seat) return; moveCard(u, o.owner || seat, 'graveyard', { silent: true }); fxSacrificed(seat, o); k++; });
+    const x = cardByUid(c.uid);
+    if (k && x) { x.counters['+1/+1'] = (x.counters['+1/+1'] || 0) + fxCounterAmount(x, '+1/+1', k * n); log(`${pname(seat)} sacrificed ${k} creature${k === 1 ? '' : 's'} to ${nm(x)}'s devour, so it enters with ${k * n} +1/+1 counter${k * n === 1 ? '' : 's'}.`); }
+    else log(`${pname(seat)} devoured nothing with ${nm(c)}.`);
+  }
   function fxSacrificed(seat, c) {
     const tok = !!(c && c.isToken);
     const sk = c ? (String(c.name || '').toLowerCase() + ' ' + String(faceOf(c).typeLine || c.typeLine || '').toLowerCase()).slice(0, 120) : '';
@@ -7979,6 +8026,8 @@ const Arena = (() => {
       if (mine < 0 || mine < hi) return false;
     }
     if (cond.monarch && !p.monarch) return false;
+    if (cond.noSpellsLastTurn) { const ht = (state.fxCastByTurn || {})[state.turn - 1]; if (ht && ht.all > 0) return false; }
+    if (cond.playerCastLastTurn) { const ht = (state.fxCastByTurn || {})[state.turn - 1]; if (!ht || !Object.values(ht.by).some(v => v >= cond.playerCastLastTurn)) return false; }
     if (cond.initiative && !p.initiative) return false;
     if (cond.dungeonDone && !(p.dungeonsDone > 0)) return false;
     if (cond.dungeonsMin && !((p.dungeonsDone || 0) >= cond.dungeonsMin)) return false;
@@ -8735,7 +8784,7 @@ const Arena = (() => {
       case 'attackOther': { if (ev.seat !== seat || (f.other && ev.uid === perm.uid)) return false; if (f.kind) { const c = cardByUid(ev.uid); if (!c || !new RegExp(`\\b${f.kind}s?\\b`).test(String(faceOf(c).typeLine || c.typeLine || '').toLowerCase())) return false; } if (f.chosen) { const c = cardByUid(ev.uid); if (!c || !fxIsChosenType(faceOf(c).typeLine || c.typeLine, perm)) return false; } return true; }
       case 'targeted': return ev.uid === perm.uid && (f.ability || ev.spell) && (!f.opp || ev.seat !== seat);
       case 'youAttack': if (f.cursed) return !!perm.enchantedPlayer && ((ev.atSeat || {})[perm.enchantedPlayer] || 0) > 0; if (f.opp) return ev.seat !== seat && ((ev.atSeat || {})[seat] || 0) >= (f.atMin || 1); if (f.alone && !ev.alone) return false; return ev.seat === seat;
-      case 'lifeGain': case 'draw': case 'discard': case 'cycle': case 'ringTempts': case 'dungeonDone': case 'initiativeTaken': return ev.seat === seat;
+      case 'lifeGain': case 'draw': case 'discard': case 'cycle': case 'ringTempts': case 'dungeonDone': case 'initiativeTaken': case 'manifestDread': return ev.seat === seat;
       case 'lifeLoss': return f.opp ? ev.seat !== seat : ev.seat === seat;
       case 'landPlayed': return f.opp ? ev.seat !== seat : (ev.seat === seat && !(f.other && ev.uid === perm.uid));
       case 'sacrifice': if (f.token && !ev.isToken) return false; if (f.sacKind && f.sacKind !== 'permanent' && !new RegExp('\\b' + f.sacKind + '\\b').test(ev.sk || '')) return false; return f.mine ? ev.seat === seat : true;
@@ -8958,6 +9007,8 @@ const Arena = (() => {
     const log = state.fxCastLog || (state.fxCastLog = {});
     const e = log[seat] && log[seat].turn === state.turn ? log[seat] : (log[seat] = { turn: state.turn, all: 0, non: 0, cols: '' });
     e.all++; if (!types.includes('creature')) e.non++;
+    // every player's spells by turn, for "if no spells were cast last turn" (Innistrad werewolves)
+    { const hh = state.fxCastByTurn || (state.fxCastByTurn = {}); const ht = hh[state.turn] || (hh[state.turn] = { all: 0, by: {} }); ht.all++; ht.by[seat] = (ht.by[seat] || 0) + 1; Object.keys(hh).forEach(k => { if (+k < state.turn - 2) delete hh[k]; }); }
     String(colors || '').replace(/[^WUBRG]/g, '').split('').forEach(k => { if (k && !(e.cols || '').includes(k)) e.cols = (e.cols || '') + k; });
     return { nAll: e.all, nNon: types.includes('creature') ? 0 : e.non };
   }
@@ -9944,6 +9995,7 @@ const Arena = (() => {
         if (st.clone && !c._orig && typesOf(c).isLand && st.status !== 'manual') fxCloneEnter(c, seat, st.clone).then(() => requestRender()).catch(e => console.warn(e));
         if (st.chooseOnEnter && !c.chosen) { const pr = fxChooseOnEnter(c, seat, st.chooseOnEnter, st.chooseNot); if (kin) pr.then(kin).catch(e => console.warn(e)); }
         else if (kin) kin();
+        if (st.devour && !c.faceDown) fxDevour(c, seat, st.devour).then(() => requestRender()).catch(e => console.warn(e));
         if (st.entersWith && st.entersWith.kind) {
           const n = (st.entersWith.ifKicked && !c.kicked) || (st.entersWith.oppDamaged && !state.seats.some(s => s !== seat && P(s) && !P(s).eliminated && P(s).dmgTurn === state.turn)) ? 0 : st.entersWith.n === 'X' ? (c._castX || 0) : st.entersWith.n === 'kicked' ? (c.kicked || 0) : (st.entersWith.n || 0);
           if (n > 0) c.counters[st.entersWith.kind] = (c.counters[st.entersWith.kind] || 0) + fxCounterAmount(c, st.entersWith.kind, n);
