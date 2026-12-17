@@ -1426,6 +1426,16 @@
     if (/^~ enters(?: the battlefield)? tapped unless /.test(line)) return { kind: 'static', text: line, entersTapped: 'ask', status: 'assist' };
     // token and counter doublers (CR 614.1): applied by the table when the effect happens
     if (/^if an effect would create one or more tokens under your control, it creates twice that many of those tokens instead$|^if one or more tokens would be created under your control, twice that many of those tokens are created instead$/.test(line)) return { kind: 'static', text: line, repl: { tokenMult: 2 }, status: 'auto' };
+    // damage replacement (CR 614.1a): Torbran, Fiery Emancipation, City on Fire, Twinflame Tyrant, Solphim, Furnace of Rath
+    if ((m = /^if an? (?:(white|blue|black|red|green) )?source( you control)? would deal (noncombat |combat )?damage to (an opponent or a permanent an opponent controls|a permanent or player|a player or permanent), it deals (double that damage|triple that damage|that much damage plus (\d+))(?: to that (?:permanent or player|player or permanent))? instead$/.exec(line))) {
+      const C = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
+      const r = { mine: !!m[2] };
+      if (m[1]) r.color = C[m[1]];
+      if (m[3]) r[m[3].trim()] = true;
+      if (/opponent/.test(m[4])) r.oppOnly = true;
+      if (m[6]) r.add = +m[6]; else r.mul = /^double/.test(m[5]) ? 2 : 3;
+      return { kind: 'static', text: line, dmgRepl: r, status: 'auto' };
+    }
     if (/^if an effect would put one or more counters on a permanent you control, it puts twice that many of those counters on that permanent instead$/.test(line)) return { kind: 'static', text: line, repl: { counterMult: 2 }, status: 'auto' };
     if (/^if one or more \+1\/\+1 counters would be put on a (?:creature|permanent) you control, that many plus one \+1\/\+1 counters are put on it instead$/.test(line)) return { kind: 'static', text: line, repl: { plusOneAdd: 1 }, status: 'auto' };
     if (/^if one or more \+1\/\+1 counters would be put on a creature you control, twice that many \+1\/\+1 counters are put on (?:it|that creature) instead$/.test(line)) return { kind: 'static', text: line, repl: { plusOneMult: 2 }, status: 'auto' };

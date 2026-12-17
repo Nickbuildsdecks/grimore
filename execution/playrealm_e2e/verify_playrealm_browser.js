@@ -1122,6 +1122,30 @@ async function suiteRules(browser, base, r) {
       Arena.openTool('dice'); Arena.closeTool();
     }, lib[0]);
   });
+  await r.step(page, 'Round 26: Torbran adds 2 to red damage, Fiery Emancipation triples it', async () => {
+    await toMain();
+    await page.evaluate(() => { const s = Arena._state(); if (s.players.p2.prot) s.players.p2.prot = null; s.players.p2.life = 40; });
+    const tor = await myCreature('Torbran, Thane of Red Fell', 'Legendary Creature — Dwarf Noble', 'If a red source you control would deal damage to an opponent or a permanent an opponent controls, it deals that much damage plus 2 instead.', '2', '4');
+    const shock = async (col) => {
+      const u = await inject('Test Shock', 'Instant', 'Test Shock deals 2 damage to any target.'); await wait(page, 300);
+      await page.evaluate(([x, c]) => { const h = Arena._state().players.me.zones.hand.find(y => y.uid === x); h.colors = c; }, [u, col]);
+      const l0 = await life('p2');
+      await handCard(u).click(); await wait(page, 400);
+      assert(await choosing(), 'Test Shock asked for no target');
+      await page.locator('.seat-opp .plate .plate-name').first().click(); await wait(page, 300);
+      await settle(); await wait(page, 500);
+      return l0 - (await life('p2'));
+    };
+    const a = await shock('R');
+    assert(a === 4, `with Torbran a red Shock should deal 4 to the opponent, it dealt ${a}`);
+    const b = await shock('U');
+    assert(b === 2, `Torbran should not change a blue spell's damage, it dealt ${b}`);
+    await myCreature('Fiery Emancipation', 'Enchantment', 'If a source you control would deal damage to a permanent or player, it deals triple that damage to that permanent or player instead.', null, null);
+    const c = await shock('R');
+    assert(c === 8, `with Torbran and Fiery Emancipation a red Shock should deal 2 x 3 + 2 = 8, it dealt ${c}`);
+    await page.evaluate(() => { Arena._state().players.p2.life = 40; });
+    await dropMine('Fiery Emancipation'); await dropMine('Torbran, Thane of Red Fell');
+  });
   await r.step(page, 'Round 24: Veil of Summer, Mistrise Village and Haywire Mite', async () => {
     await toMain();
     // Veil of Summer: a card only if an opponent cast a blue or black spell, no counters this turn, hexproof from blue and black

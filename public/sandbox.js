@@ -4891,6 +4891,7 @@ const Arena = (() => {
   // get damage marked (or -1/-1 counters from infect and wither), planeswalkers lose loyalty.
   function fxDamage(o, n, ctx, srcTypes) {
     if (n <= 0) return 0;
+    { const vf = o.kind === 'player' ? null : findCard(o.uid); n = fxDmgRepl(n, ctx && ctx.srcUid ? cardByUid(ctx.srcUid) : null, ctx && ctx.controller, o.kind === 'player' ? o.seat : vf ? vf.seat : null, false); }
     const infect = !!(srcTypes && srcTypes.hasInfect), wither = !!(srcTypes && srcTypes.hasWither), dt = !!(srcTypes && srcTypes.hasDeathtouch);
     if (o.kind === 'player' && fxProtected(o.seat)) { log(`${n} damage to ${pname(o.seat)} was prevented: protection from everything.`); return 0; }
     fxBeam(ctx, o);
@@ -7244,6 +7245,26 @@ const Arena = (() => {
     return P(seat).zones.battlefield.some(c => { const fx = fxOf(c); return fx && fx.statics.some(s => s.noMaxHand); });
   }
   // a static ability on any permanent on the table: [{card, seat, st}]
+  // Damage replacement (CR 614.1a, 616.1): Torbran adds, Fiery Emancipation and Furnace of Rath multiply.
+  // The player being dealt damage orders them, so the bonus is added after the multiplying.
+  function fxDmgRepl(n, src, srcSeat, toSeat, combat) {
+    if (!(n > 0) || !src || !srcSeat || !fxOn()) return n;
+    const hits = fxStaticsWhere(st => !!st.dmgRepl && st.status === 'auto');
+    if (!hits.length) return n;
+    const cols = String(faceOf(src).colors || src.colors || '');
+    let mul = 1, add = 0;
+    hits.forEach(({ seat, st }) => {
+      const r = st.dmgRepl;
+      if (r.mine && seat !== srcSeat) return;
+      if (r.color && !cols.includes(r.color)) return;
+      if (r.oppOnly && (!toSeat || toSeat === seat)) return;
+      if (r.noncombat && combat) return;
+      if (r.combat && !combat) return;
+      if (r.mul) mul *= r.mul;
+      if (r.add) add += r.add;
+    });
+    return n * mul + add;
+  }
   function fxStaticsWhere(test) {
     const out = [];
     if (!fxOn()) return out;
@@ -7849,20 +7870,23 @@ const Arena = (() => {
     if (fog) lines.push('combat damage is prevented this turn');
     // Maze of Ith: this creature neither deals nor is dealt combat damage this turn
     const noCD = (c) => !!c && ((c.eotFlags && c.eotFlags.noCombatDmg) || c._noCD === state.turn || (c.kwWire && c.kwWire.includes('nocombatdmg')));
+    const seatOfC = (c) => { const f = c && findCard(c.uid); return f ? f.seat : null; };
     const hitCreature = (src, k, victim, n, apply) => {
       if (n <= 0 || fog) return false;
+      n = fxDmgRepl(n, src, seatOfC(src), seatOfC(victim), true);
       if (noCD(src) || noCD(victim)) { lines.push(`${nm(src)}'s damage to ${nm(victim)} is prevented`); return false; }
       if (fxProtFrom(victim, src)) { lines.push(`${nm(src)}'s damage to ${nm(victim)} is prevented by protection`); return false; }
       const s = simOf(victim);
       if (k.inf || k.wit) s.minus += n; else { s.dmg += n; if (k.dt) s.dt = true; }
-      if (!apply) return true;
+      if (!apply) return n;
       if (k.inf || k.wit) victim.counters['-1/-1'] = (victim.counters['-1/-1'] || 0) + n;
       else { victim.damage = (victim.damage || 0) + n; if (k.dt) victim._deathtouched = true; }
-      return true;
+      return n;
     };
     const ycd = new Set();
     const hitPlayer = (a, k, def, n) => {
       if (n <= 0 || !P(def) || fog) return;
+      n = fxDmgRepl(n, a, seatOfC(a), def, true);
       if (noCD(a)) { lines.push(`${nm(a)}'s damage to ${pname(def)} is prevented`); return; }
       if (fxProtected(def)) { lines.push(`${nm(a)}'s damage to ${pname(def)} is prevented`); return; }
       if (doAtt && !ycd.has(def)) { ycd.add(def); fxEvent('youCombatDamage', { seat: attSeat, damaged: def }); }
@@ -7901,7 +7925,7 @@ const Arena = (() => {
           if (assign > 0) {
             events.push(() => {
               const hit = hitCreature(a, k, b, assign, doDef);
-              if (hit && doAtt && k.ll) changeLife(attSeat, assign, { noCheckpoint: true, silentLog: true });
+              if (hit && doAtt && k.ll) changeLife(attSeat, hit, { noCheckpoint: true, silentLog: true });
             });
             lines.push(`${nm(a)} deals ${assign} to ${nm(b)}`);
           }
@@ -7917,7 +7941,7 @@ const Arena = (() => {
         if (n <= 0) return;
         events.push(() => {
           const hit = hitCreature(b, k, att, n, doAtt);
-          if (hit && doDef && k.ll) { const bs = blockerSeat(b); if (bs) changeLife(bs, n, { noCheckpoint: true, silentLog: true }); }
+          if (hit && doDef && k.ll) { const bs = blockerSeat(b); if (bs) changeLife(bs, hit, { noCheckpoint: true, silentLog: true }); }
         });
         lines.push(`${nm(b)} deals ${n} to ${nm(att)}`);
       });
