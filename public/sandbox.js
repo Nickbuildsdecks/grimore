@@ -1036,6 +1036,13 @@ const Arena = (() => {
     if (!cards.length) return;
     checkpoint(cards.length > 1 ? `Tap ${cards.length} permanents` : `Tap ${cards[0].name}`);
     const target = !cards[0].tapped;
+    // Grand Abolisher: tapping an artifact or creature for mana is activating its ability (CR 605.1a)
+    if (target && typeof fxAbilityLock === 'function') {
+      const locked = cards.filter(c => !c.tapped && !typesOf(c).isLand && fxAbilityLock(findCard(c.uid).seat, c));
+      if (locked.length && !rulesGate(false, `${fxAbilityLock(findCard(locked[0].uid).seat, locked[0])} stops you activating abilities of artifacts, creatures and enchantments during its controller's turn, mana abilities included.`, '101.2')) {
+        const keep = cards.filter(c => !locked.includes(c)); if (!keep.length) return; cards.length = 0; keep.forEach(c => cards.push(c));
+      }
+    }
     cards.forEach(c => setTapped(c, target, true));
     playAudioSound(target ? 'tap' : 'untap');
     log(`${target ? 'Tapped' : 'Untapped'} ${cards.length === 1 ? nm(cards[0]) : cards.length + ' permanents'}.`);
@@ -4429,7 +4436,7 @@ const Arena = (() => {
             if (b.who === 'theirs' && s2 === seat) return;
             if (b.other && c.uid === src.uid) return;
             const tl = String(faceOf(c).typeLine || c.typeLine || '').toLowerCase();
-            if (subT && !new RegExp(`\\b${subT.replace(/s$/, '')}s?\\b`).test(tl)) return;
+            if (subT && !new RegExp(`\\b(?:${subT.split('|').map(x => x.replace(/s$/, '')).join('|')})s?\\b`).test(tl)) return;
             const colC = b.color === '@chosen' ? ({ white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' })[String(src.chosen || '').toLowerCase()] : b.color;
             if (b.color === '@chosen' && !colC) return;
             if (colC && !String(c.colors || '').includes(colC)) return;
@@ -6990,7 +6997,7 @@ const Arena = (() => {
         // Toski: any creature you control; Kutzil: only one whose power is above its base power
         if (trig.anyMine) { if (ev.seat !== seat) return false; if (f.pumped) { const c = cardByUid(ev.uid), pt = c && effectivePT(c); if (!pt || !(pt.power > pt.base.power)) return false; } return true; }
         return ev.uid === perm.uid;
-      case 'etb': case 'dies': case 'ltb': case 'block': case 'blocked': case 'unblocked': case 'tapped': case 'attachedDies':
+      case 'etb': case 'dies': case 'ltb': case 'block': case 'blocked': case 'unblocked': case 'tapped': case 'attachedDies': case 'attachedExiled':
         return ev.uid === perm.uid;
       case 'youCombatDamage': return ev.seat === seat;
       case 'dmgPlayer':
@@ -7014,6 +7021,7 @@ const Arena = (() => {
         if (f.kw) { const c = cardByUid(ev.uid); if (!c || !typesOf(c)['has' + f.kw[0].toUpperCase() + f.kw.slice(1)]) return false; }
         if (f.powMin != null) { const c = cardByUid(ev.uid); const pt = c ? effectivePT(c) : null; if (!pt || pt.power < f.powMin) return false; }
         if (f.powMax != null) { const c = cardByUid(ev.uid); const pt = c ? effectivePT(c) : null; if (!pt || pt.power > f.powMax) return false; }
+        if (f.mvMax != null || f.mvMin != null) { const c = cardByUid(ev.uid); const mv = c ? (c.cmc || 0) : 0; if (!c || (f.mvMax != null && mv > f.mvMax) || (f.mvMin != null && mv < f.mvMin)) return false; }
         if (f.evolve) { const c = cardByUid(ev.uid), a = c && effectivePT(c), b = effectivePT(perm); if (!a || !b || !(a.power > b.power || a.toughness > b.toughness)) return false; }
         return true;
       }
@@ -7069,6 +7077,8 @@ const Arena = (() => {
         });
         // a creature that just died or left still triggers "when this dies/leaves" (CR 603.10a)
         if ((ev.name === 'dies' || ev.name === 'ltb') && ev.card && isLocalSeat(ev.seat) && (state.mode !== 'mp' || ev.seat === 'me')) consider(ev.card, ev.seat);
+        // an Aura that went to the graveyard with its creature still sees it die (CR 603.10a)
+        if ((ev.name === 'attachedDies' || ev.name === 'attachedExiled') && ev.card && isLocalSeat(ev.seat) && (state.mode !== 'mp' || ev.seat === 'me')) { const af = findCard(ev.uid); if (!af || af.zone !== 'battlefield') consider(ev.card, ev.seat); }
         for (const { perm, seat, trig } of found) {
           await fxPutTrigger(perm, seat, trig, ev);
           for (let k = fxEtbExtra(ev, seat); k > 0; k--) await fxPutTrigger(perm, seat, trig, ev);
@@ -7096,7 +7106,7 @@ const Arena = (() => {
       const yes = await confirmDialog(`${name} triggered`, `Only if ${String(trig.ifClause).replace(/~/g, name)}. Is that true right now?`, 'Yes');
       if (!yes) return;
     }
-    const extra = { evWasCreature: !!ev.wasCreature, x: ev.name === 'etb' && ev.uid === perm.uid ? (ev.x || 0) : 0, castN: ev.nAll || 0, evMv: ev.mv || 0, evAmt: ev.amt || ev.n || 0, evUid: ev.alone || ev.uid || null, caster: trig.active ? ev.active || null : ev.seat && (ev.name === 'cast' || ev.name === 'oppCast' || ev.name === 'oppDraw' || ev.name === 'draw' || ev.name === 'lifeLoss' || ev.name === 'lifeGain' || ev.name === 'sacrifice' || ev.name === 'diesOther') ? ev.seat : null, damagedPlayer: ev.damaged || null, defending: ev.defending || null, kindLabel: trig.keyword ? `(${trig.text})` : 'trigger' };
+    const extra = { evWasCreature: !!ev.wasCreature, x: ev.name === 'etb' && ev.uid === perm.uid ? (ev.x || 0) : 0, castN: ev.nAll || 0, evMv: ev.mv || 0, evAmt: ev.amt || ev.n || 0, evUid: (ev.name === 'attachedDies' || ev.name === 'attachedExiled') ? ev.dead || null : ev.alone || ev.uid || null, caster: trig.active ? ev.active || null : ev.seat && (ev.name === 'cast' || ev.name === 'oppCast' || ev.name === 'oppDraw' || ev.name === 'draw' || ev.name === 'lifeLoss' || ev.name === 'lifeGain' || ev.name === 'sacrifice' || ev.name === 'diesOther') ? ev.seat : null, damagedPlayer: ev.damaged || null, defending: ev.defending || null, kindLabel: trig.keyword ? `(${trig.text})` : 'trigger' };
     // a modal trigger chooses its modes as it goes on the stack (CR 700.2b)
     if (trig.effect.modal) {
       const picks = await fxChooseModes(trig.effect.modal, perm, seat, name);
@@ -7493,7 +7503,7 @@ const Arena = (() => {
     if (!fxOn() || !P(seat)) return false;
     if (P(seat).flashTurn === state.turn) return true;
     const t = typesOf(c);
-    return P(seat).zones.battlefield.some(p => { const fx = fxOf(p); return fx && fx.statics.some(st => st.flashAll && (!st.flashAll.kinds || st.flashAll.kinds.some(k => t['is' + k[0].toUpperCase() + k.slice(1)]))); });
+    return P(seat).zones.battlefield.some(p => { const fx = fxOf(p); return fx && fx.statics.some(st => st.flashAll && !(st.flashAll.not === 'creature' && t.isCreature) && (!st.flashAll.kinds || st.flashAll.kinds.some(k => t['is' + k[0].toUpperCase() + k.slice(1)]))); });
   }
   async function fxCastFrom(c, zone, opts) {
     const t = typesOf(c);
@@ -7863,8 +7873,9 @@ const Arena = (() => {
     const ev = { uid: c.uid, seat, card: c, typeLine: faceOf(c).typeLine || c.typeLine, isToken: !!c.isToken, wasCreature: !!typesOf(c).isCreature, plus: !!(c.counters && c.counters['+1/+1']), minus: !!(c.counters && c.counters['-1/-1']) };
     if (c.faceDown) return;
     if (dies && typesOf(c).isCreature && state.mode === 'mp' && seat === 'me' && fxOn()) mpSend('fx', { op: 'died', u: c.uid, tl: String(ev.typeLine || '').slice(0, 80), tok: c.isToken ? 1 : 0 });
-    if (dies && typesOf(c).isCreature) { fxNoteDeath(); fxEvent('dies', ev); fxEvent('diesOther', ev); (c._hadAttached || []).forEach(a => fxEvent('attachedDies', { uid: a, seat, dead: c.uid })); }
+    if (dies && typesOf(c).isCreature) { fxNoteDeath(); fxEvent('dies', ev); fxEvent('diesOther', ev); (c._hadAttached || []).forEach(a => { const af = findCard(a); fxEvent('attachedDies', { uid: a, seat: af ? af.seat : seat, dead: c.uid, card: af ? af.card : null }); }); }
     else if (dies) fxEvent('dies', ev);
+    if (toZone === 'exile' && typesOf(c).isCreature) (c._hadAttached || []).forEach(a => { const af = findCard(a); fxEvent('attachedExiled', { uid: a, seat: af ? af.seat : seat, dead: c.uid, card: af ? af.card : null }); });
     delete c._hadAttached;
     fxEvent('ltb', ev); fxEvent('ltbOther', ev);
   }

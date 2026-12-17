@@ -273,6 +273,15 @@
     if ((mm = / that entered(?: the battlefield)?(?: under your control)? this turn$/.exec(g))) { et = true; g = g.slice(0, mm.index); }
     if ((mm = /^((?:each|all) )?(other )?([a-z]+) (creatures?(?: you control| you don't control| your opponents control| an opponent controls)?)$/.exec(g)) && !GROUP_NOT_SUB.has(mm[3]) && !/^non/.test(mm[3])) { sub = mm[3]; g = (mm[1] || '') + (mm[2] || '') + mm[4]; }
     // "Dragons you control", "other Elves you control": a creature type standing alone
+    // "Birds, Frogs, Otters, and Rats you control" (Valley Floodcaller): several creature types
+    if ((mm = /^((?:each|all) )?(other )?((?:[a-z]+, )*[a-z]+,? and [a-z]+) (you control|your opponents control)$/.exec(g))) {
+      const subs = mm[3].split(/,? and |, /).map(x => x.trim());
+      if (subs.length >= 2 && subs.every(x => /s$/.test(x) && !GROUP_NOT_SUB.has(x) && !/^non/.test(x) && !TYPE_PLURALS.test(x))) {
+        const grp = { each: 'permanent', adj: [], ctrl: mm[4] === 'you control' ? 'you' : 'opp', subtype: subs.map(singular).join('|') };
+        if (mm[2]) grp.other = true; if (wc) grp.withCounter = wc; if (et) grp.enteredTurn = true;
+        return grp;
+      }
+    }
     if (!sub && (mm = /^((?:each|all) )?(other )?([a-z]+) (you control|your opponents control|an opponent controls)$/.exec(g)) && /s$/.test(mm[3]) && !GROUP_NOT_SUB.has(mm[3]) && !/^non/.test(mm[3]) && !TYPE_PLURALS.test(mm[3])) {
       const grp = { each: 'permanent', adj: [], ctrl: mm[4] === 'you control' ? 'you' : 'opp', subtype: singular(mm[3]) };
       if (mm[2]) grp.other = true; if (wc) grp.withCounter = wc; if (et) grp.enteredTurn = true;
@@ -568,6 +577,7 @@
     [/^return (.+?) to (?:its|their) owners?'s? hands?$/, (m, ctx) => { const parts = m[1].split(/ and (?=@t)/); const ops = []; for (const p of parts) { const r = readRef(p, ctx); if (!r) return null; ops.push({ op: 'bounce', to: r }); } return ops; }],
     [/^return that card to your hand$/, (m, ctx) => { const r = readRef('that card', ctx); return r ? [{ op: 'toHand', to: r }] : null; }],
     [/^return (@t\d+|~) (?:from your graveyard )?to (?:your|its owner's) hand$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'toHand', to: r }] : null; }],
+    [/^return that card to the battlefield under your control( tapped)?$/, (m, ctx) => ctx.attachedEv ? [{ op: 'reanimate', to: { ev: true }, tapped: !!m[1] }] : null],
     [/^return (@t\d+|~) (?:from your graveyard )?to the battlefield(?: under (?:your|its owner's) control)?( tapped)?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'reanimate', to: r, tapped: !!m[2] }] : null; }],
     [/^put (@t\d+) onto the battlefield under your control( tapped)?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'reanimate', to: r, tapped: !!m[2] }] : null; }],
     [/^return (@t\d+|those cards|them|it|the chosen cards?|that card) (?:from your graveyard )?to the battlefield( tapped)?(?: under (?:your|its owner's) control)?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'reanimate', to: r, tapped: !!m[2] }] : null; }],
@@ -990,6 +1000,8 @@
       if (/^add (?:\{[^}]+\})+ instead if there are seven or more cards in your graveyard$/.test(s)) continue;
       // Plaguecrafter: "each player who can't discards a card"
       if (/^if (?:it|that creature) would leave the battlefield, exile it instead of putting it anywhere else$/.test(s)) { const r = readRef('it', ctx); if (r) { eff.ops.push({ op: 'exileOnLeave', to: r }); continue; } }
+      // "... get +1/+1 until end of turn. Untap them." (Valley Floodcaller)
+      if (/^untap them$/.test(s) && eff.ops.length && eff.ops[eff.ops.length - 1].to && eff.ops[eff.ops.length - 1].to.group) { eff.ops.push({ op: 'untap', to: eff.ops[eff.ops.length - 1].to }); continue; }
       // Ram Through: with trample, damage past lethal goes to the creature's controller (CR 702.19)
       if (/^if the creature you control has trample, excess damage is dealt to that creature's controller instead$/.test(s) && eff.ops.length && eff.ops[eff.ops.length - 1].op === 'damage') { eff.ops[eff.ops.length - 1].trampleExcess = true; continue; }
       if (/^each (?:player|opponent) who can't discards a card$/.test(s) && eff.ops.length && eff.ops[eff.ops.length - 1].op === 'sacrifice') { eff.ops[eff.ops.length - 1].orDiscard = 1; continue; }   // Cabal Ritual: mana is tapped by hand
@@ -1214,6 +1226,7 @@
     [/^(?:equipped|enchanted) creature deals damage to (a player|an opponent)$/, (m) => ({ event: ['dmgPlayer'], attached: true, filter: { opp: m[1] === 'an opponent' } })],
     [/^~ deals damage to (a player|an opponent)$/, (m) => ({ event: ['dmgPlayer'], filter: { opp: m[1] === 'an opponent' } })],
     [/^(?:equipped|enchanted) creature dies$/, () => ({ event: ['attachedDies'] })],
+    [/^(?:equipped|enchanted) creature dies or is put into exile$/, () => ({ event: ['attachedDies', 'attachedExiled'] })],
     [/^the beginning of each opponent's upkeep$/, () => ({ event: ['upkeep'], oppOnly: true, active: true })],
     [/^the beginning of each combat$/, () => ({ event: ['beginCombat'], each: true })],
     [/^the beginning of each player's (upkeep|draw step|end step)$/, (m) => ({ event: [m[1] === 'upkeep' ? 'upkeep' : m[1] === 'draw step' ? 'drawStep' : 'endStep'], each: true, active: true })],
@@ -1228,6 +1241,7 @@
     [/^you create or sacrifice a token$/, () => ({ event: ['etbOther', 'sacrifice'], filter: { token: true, ctrl: 'you', mine: true } })],
     [/^you sacrifice a token$/, () => ({ event: ['sacrifice'], filter: { token: true, mine: true } })],
     // Welcoming Vampire
+    [/^one or more (other )?creatures (?:you control )?with mana value (\d+) or (less|greater) (?:you control )?enter(?: the battlefield)?(?: under your control)?$/, (m) => ({ event: ['etbOther'], filter: Object.assign({ kind: 'creature', ctrl: 'you', other: !!m[1] }, m[3] === 'less' ? { mvMax: +m[2] } : { mvMin: +m[2] }), batch: true })],
     [/^one or more (other )?creatures (?:you control )?with power (\d+) or less (?:you control )?enter(?: the battlefield)?(?: under your control)?$/, (m) => ({ event: ['etbOther'], filter: { kind: 'creature', ctrl: 'you', other: !!m[1], powMax: +m[2] }, batch: true })],
     [/^you gain life$/, () => ({ event: ['lifeGain'] })],
     [/^an opponent loses life$/, () => ({ event: ['lifeLoss'], filter: { opp: true } })],
@@ -1285,7 +1299,9 @@
     if (once) body = body.replace(/\.?\s*this ability triggers only once each turn$/, '');
     // "it" and "that creature" in "whenever a creature you control enters/dies/attacks" mean the one that did
     const evHint = !/^~ /.test(cond) && !trig.attached && trig.event.some(e => e === 'etbOther' || e === 'diesOther' || e === 'attackOther' || e === 'discard') && !trig.batch ? { last: 'ev' } : null;
-    const eff = parseEffect(body, null, /^~ /.test(cond) ? Object.assign({ last: 'self' }, hint || {}) : evHint ? Object.assign(evHint, hint || {}) : hint);
+    let effHint = /^~ /.test(cond) ? Object.assign({ last: 'self' }, hint || {}) : evHint ? Object.assign(evHint, hint || {}) : hint;
+    if (trig.event.includes('attachedDies')) effHint = Object.assign({}, effHint || {}, { attachedEv: true });
+    const eff = parseEffect(body, null, effHint);
     // "if X, do A. otherwise, do B" is one conditional effect, not an intervening "if" (Tribute to the World Tree)
     if (ifClause && eff.unparsed.length === 1 && /^otherwise, /.test(eff.unparsed[0])) {
       const c2 = parseCond(ifClause);
@@ -1516,7 +1532,7 @@
     if ((m = /^~'s power (and toughness are each|is) equal to (the number of .+)$/.exec(line))) { const cnt = readCount(m[2], {}); if (cnt && cnt.count) return { kind: 'static', text: line, self: { cda: { both: m[1] !== 'is', cnt } }, status: 'auto' }; }
     // Silence-likes on a permanent: Kutzil, Grand Abolisher (CR 101.2)
     if (/^your opponents can't cast spells during your turn$/.test(line)) return { kind: 'static', text: line, oppCastLock: 'yourTurn', status: 'auto' };
-    if (/^during your turn, your opponents can't cast spells or activate abilities of artifacts, creatures, (?:or enchantments|enchantments, or planeswalkers)$/.test(line)) return { kind: 'static', text: line, oppCastLock: 'yourTurn', oppAbilityLock: /planeswalkers$/.test(line) ? 'yourTurn' : 'yourTurnNoPw', status: 'assist' };   // mana abilities are tapped by hand
+    if (/^during your turn, your opponents can't cast spells or activate abilities of artifacts, creatures, (?:or enchantments|enchantments, or planeswalkers)$/.test(line)) return { kind: 'static', text: line, oppCastLock: 'yourTurn', oppAbilityLock: /planeswalkers$/.test(line) ? 'yourTurn' : 'yourTurnNoPw', status: 'auto' };   // tapping an artifact or creature for mana is stopped at the tap too
     if (/^~ enters(?: the battlefield)? with a charge counter on it for each time it was kicked$/.test(line)) return { kind: 'static', text: line, entersWith: { n: 'kicked', kind: 'charge' }, status: 'auto' };
     if (/^you have no maximum hand size$/.test(line)) return { kind: 'static', text: line, noMaxHand: true, status: 'auto' };
     // Laboratory Maniac, Jace, Wielder of Mysteries (CR 614.1a)
@@ -1578,7 +1594,7 @@
     if (/^~ attacks each (?:combat|turn) if able$/.test(line)) return { kind: 'static', text: line, self: { mustAttack: true }, status: 'auto' };
     if (/^~ can't attack$|^~ can't attack or block$/.test(line)) return { kind: 'static', text: line, self: { cantAttack: true, cantBlock: /block/.test(line) }, status: 'auto' };
     if (/^~ can't be blocked$/.test(line)) return { kind: 'static', text: line, self: { unblockable: true }, status: 'auto' };
-    if ((m = /^you may cast (spells|creature spells|artifact spells|instant and sorcery spells|enchantment spells|(?:green |blue |white |black |red )?creature spells) as though they had flash$/.exec(line))) { const k = /creature/.test(m[1]) ? ['creature'] : /artifact/.test(m[1]) ? ['artifact'] : /enchantment/.test(m[1]) ? ['enchantment'] : /sorcery/.test(m[1]) ? ['sorcery'] : null; return /^(?:green|blue|white|black|red) /.test(m[1]) ? { kind: 'static', text: line, status: 'manual' } : { kind: 'static', text: line, flashAll: { kinds: k }, status: 'auto' }; }
+    if ((m = /^you may cast (spells|creature spells|artifact spells|instant and sorcery spells|enchantment spells|noncreature spells|(?:green |blue |white |black |red )?creature spells) as though they had flash$/.exec(line))) { if (m[1] === 'noncreature spells') return { kind: 'static', text: line, flashAll: { kinds: null, not: 'creature' }, status: 'auto' }; const k = /creature/.test(m[1]) ? ['creature'] : /artifact/.test(m[1]) ? ['artifact'] : /enchantment/.test(m[1]) ? ['enchantment'] : /sorcery/.test(m[1]) ? ['sorcery'] : null; return /^(?:green|blue|white|black|red) /.test(m[1]) ? { kind: 'static', text: line, status: 'manual' } : { kind: 'static', text: line, flashAll: { kinds: k }, status: 'auto' }; }
     if (/^~ can't block and can't be blocked$/.test(line)) return { kind: 'static', text: line, self: { cantBlock: true, unblockable: true }, status: 'auto' };
     // Clone, Phyrexian Metamorph, Spark Double (CR 707.2, 614.1c)
     if (/^as ~ enters(?: the battlefield)?, you may have it become a copy of any creature on the battlefield until end of turn, except it has haste$/.test(line)) return { kind: 'static', text: line, clone: { kind: 'creature', mine: false, eot: true, haste: true }, status: 'auto' };
@@ -1815,7 +1831,7 @@
       if (zone !== 'battlefield') return false;
       const kindOk = spec.kinds.some(k => k === 'permanent' || (k === 'vehicle' ? /vehicle/.test(obj.typeLine || '') : t['is' + k[0].toUpperCase() + k.slice(1)]));
       if (!kindOk) return false;
-      if (spec.subtype && !new RegExp(`\\b${spec.subtype}s?\\b`).test(String(obj.typeLine || '').toLowerCase())) return false;
+      if (spec.subtype && !new RegExp(`\\b(?:${spec.subtype})s?\\b`).test(String(obj.typeLine || '').toLowerCase())) return false;
       if (spec.notSubtype && new RegExp(`\\b${spec.notSubtype}s?\\b`).test(String(obj.typeLine || '').toLowerCase())) return false;
     }
     if (spec.ctrl && obj.ctrl !== spec.ctrl) return false;

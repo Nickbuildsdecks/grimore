@@ -1277,6 +1277,31 @@ async function suiteRules(browser, base, r) {
     assert((await life('p2')) === life0 - 3, `the excess 3 should hit the opponent (${life0} -> ${await life('p2')})`);
     await dropMine('Test Trampler');
   });
+  await r.step(page, "Round 31: Kaya's Ghostform brings a creature back, Tocasia's Welcome draws once a turn", async () => {
+    await toMain();
+    const pet = await myCreature('Test Pet', 'Creature — Cat', '', '2', '2');
+    const gf = await myCreature("Kaya's Ghostform", 'Enchantment — Aura', 'Enchant creature or planeswalker you control\nWhen enchanted creature dies or is put into exile, return that card to the battlefield under your control.', null, null);
+    await page.evaluate(([a, c]) => { const x = Arena._state().players.me.zones.battlefield.find(o => o.uid === a); x.attachedTo = c; Arena.openTool('dice'); Arena.closeTool(); }, [gf, pet]);
+    const kill = await inject('Test Murder', 'Instant', 'Destroy target creature.'); await wait(page, 300);
+    await handCard(kill).click(); await wait(page, 400);
+    assert(await choosing(), 'Test Murder asked for no target');
+    await page.locator(`.seat-me .card[data-uid="${pet}"]`).click(); await wait(page, 300);
+    await settle(); await wait(page, 600); await settle(); await wait(page, 600);
+    assert((await where(pet)) === 'me:battlefield', "Kaya's Ghostform should return the creature to the battlefield, it is in " + (await where(pet)));
+    assert(!/battlefield/.test(String(await where(gf))), "Kaya's Ghostform should be in the graveyard after its creature died, it is in " + (await where(gf)));
+    await dropMine('Test Pet');
+    // Tocasia's Welcome: a small creature entering draws, a second one the same turn does not
+    await myCreature("Tocasia's Welcome", 'Enchantment', 'Whenever one or more creatures with mana value 3 or less enter the battlefield under your control, draw a card. This ability triggers only once each turn.', null, null);
+    const hand = () => page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    const mk = async (nm) => { const u = await inject(nm, 'Creature — Bird', ''); await wait(page, 300); await page.evaluate(x => { const c = Arena._state().players.me.zones.hand.find(o => o.uid === x); c.manaCost = ''; c.cmc = 2; c.power = '1'; c.toughness = '1'; }, u); return u; };
+    const b1 = await mk('Test Bird One'); const h0 = await hand();
+    await handCard(b1).click(); await wait(page, 400); await settle(); await wait(page, 500);
+    assert((await hand()) === h0, `the first small creature should draw a card (hand ${h0} -> ${await hand()})`);
+    const b2 = await mk('Test Bird Two'); const h1 = await hand();
+    await handCard(b2).click(); await wait(page, 400); await settle(); await wait(page, 500);
+    assert((await hand()) === h1 - 1, `a second small creature the same turn should not draw (hand ${h1} -> ${await hand()})`);
+    await dropMine("Tocasia's Welcome"); await dropMine('Test Bird One'); await dropMine('Test Bird Two');
+  });
   await r.step(page, 'Round 24: Veil of Summer, Mistrise Village and Haywire Mite', async () => {
     await toMain();
     // Veil of Summer: a card only if an opponent cast a blue or black spell, no counters this turn, hexproof from blue and black
