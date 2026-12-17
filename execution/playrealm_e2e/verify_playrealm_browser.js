@@ -1318,6 +1318,75 @@ async function suiteRules(browser, base, r) {
     assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
   });
+  await r.step(page, 'Round 49: Scrap Trawler returns a cheaper artifact, The Gitrog Monster, Coat of Arms, Demonic Consultation and Vesuva', async () => {
+    await toMain();
+    const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const mk = (zone, seat, name, tl, oracle, extra) => page.evaluate(([z, st, n, t, o, x]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r49' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 0; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig']) delete c[k]; Object.assign(c, x || {}); s.players[st].zones[z].push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [zone, seat, name, tl, oracle, extra]);
+    const perm = (seat, name, tl, oracle, extra) => mk('battlefield', seat, name, tl, oracle, extra);
+    const tidy = (uids) => page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, uids);
+    const toGy = async (uid) => { await page.locator(`.seat-me .card[data-uid="${uid}"]`).click({ button: 'right' }); await wait(page, 250); await page.locator('#card-ctx-menu .ctx-item', { hasText: 'Graveyard' }).first().click(); await wait(page, 400); };
+    // Scrap Trawler (mana value 3) dies: it may return an artifact card with lesser mana value, not a bigger one
+    const trinket = await mk('graveyard', 'me', 'Test Trinket', 'Artifact', '', { cmc: 1 });
+    const relic = await mk('graveyard', 'me', 'Test Relic', 'Artifact', '', { cmc: 5 });
+    const trawl = await perm('me', 'Scrap Trawler', 'Artifact Creature — Construct', 'Whenever Scrap Trawler or another artifact you control is put into a graveyard from the battlefield, return to your hand target artifact card in your graveyard with lesser mana value.', { power: '3', toughness: '2', cmc: 3 });
+    await toGy(trawl);
+    for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200);
+    if (await page.locator('#fx-picker.open').count()) {
+      assert(!(await page.locator(`#fx-picker.open .fx-pick[data-uid="${relic}"]`).count()), 'Scrap Trawler should not offer the mana value 5 artifact');
+      await pickOne(trinket);
+    }
+    await drain();
+    assert((await where(trinket)) === 'me:hand', `Scrap Trawler dying should return the cheaper artifact to your hand, it is in ${await where(trinket)}`);
+    assert((await where(relic)) === 'me:graveyard', `the mana value 5 artifact should stay in the graveyard, it is in ${await where(relic)}`);
+    await tidy([trinket, relic, trawl]);
+    // The Gitrog Monster enters: you sacrifice a land to keep it, and the land card hitting your graveyard draws a card
+    const swamp = await perm('me', 'Test Swamp', 'Basic Land — Swamp', '({T}: Add {B}.)');
+    const h0 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    const git = await inject('The Gitrog Monster', 'Legendary Creature — Frog Horror', 'Deathtouch\nWhen The Gitrog Monster enters, sacrifice it unless you sacrifice a land.\nAt the beginning of your upkeep, sacrifice The Gitrog Monster unless you sacrifice a land.\nYou may play an additional land on each of your turns.\nWhenever one or more land cards are put into your graveyard from anywhere, draw a card.');
+    await page.evaluate(u => Object.assign(Arena._state().players.me.zones.hand.find(c => c.uid === u), { power: '6', toughness: '6' }), git);
+    await wait(page, 300); await handCard(git).click(); await wait(page, 500);
+    for (let i = 0; i < 20 && !(await page.locator('#dialog-modal.open').count()) && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 300);
+    if (await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').count()) { await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 400); }
+    await pickOne(swamp);
+    await drain();
+    assert((await where(git)) === 'me:battlefield', `The Gitrog Monster should stay after you sacrifice a land, it is in ${await where(git)}`);
+    assert((await where(swamp)) === 'me:graveyard', `the land should be sacrificed, it is in ${await where(swamp)}`);
+    const h1 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    assert(h1 === h0 + 1, `the land going to your graveyard should draw a card (hand ${h0} before The Gitrog Monster was put in it, ${h1} after it was cast)`);
+    await tidy([git, swamp]);
+    // Coat of Arms: two Kithkin are each 2/2, a lone Homunculus stays 1/1
+    const k1 = await perm('me', 'Test Kithkin One', 'Creature — Kithkin', '', { power: '1', toughness: '1' });
+    const k2 = await perm('p2', 'Test Kithkin Two', 'Creature — Kithkin', '', { power: '1', toughness: '1' });
+    const hom = await perm('me', 'Test Homunculus', 'Creature — Homunculus', '', { power: '1', toughness: '1' });
+    const coat = await perm('me', 'Coat of Arms', 'Artifact', 'Each creature gets +1/+1 for each other creature on the battlefield that shares at least one creature type with it.');
+    const kpt = await page.evaluate(u => Arena._types(u).pt, k1), hpt = await page.evaluate(u => Arena._types(u).pt, hom);
+    assert(kpt && kpt.power === 2 && kpt.toughness === 2, 'a Kithkin with another Kithkin out should be 2/2: ' + JSON.stringify(kpt));
+    assert(hpt && hpt.power === 1 && hpt.toughness === 1, 'the Homunculus shares a type with nothing, so it stays 1/1: ' + JSON.stringify(hpt));
+    await tidy([k1, k2, hom, coat]);
+    // Demonic Consultation: name a card, six go to exile, then it reveals until the named card
+    await page.evaluate(() => { const lib = Arena._state().players.me.zones.library; if (lib[8]) lib[8].name = 'Test Needle'; });
+    const lib0 = await page.evaluate(() => Arena._state().players.me.zones.library.length);
+    const needle = await page.evaluate(() => (Arena._state().players.me.zones.library[8] || {}).uid);
+    const dc = await inject('Demonic Consultation', 'Instant', 'Choose a card name. Exile the top six cards of your library, then reveal cards from the top of your library until you reveal a card with the chosen name. Put that card into your hand and exile all other cards revealed this way.');
+    await wait(page, 300); await handCard(dc).click(); await wait(page, 500);
+    for (let i = 0; i < 20 && !(await page.locator('#dialog-modal.open #dialog-body input').count()); i++) await wait(page, 300);
+    assert(await page.locator('#dialog-modal.open #dialog-body input').count(), 'Demonic Consultation should ask for a card name');
+    await page.fill('#dialog-modal.open #dialog-body input', 'Test Needle'); await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 500); await drain();
+    assert((await where(needle)) === 'me:hand', `the named card should be in your hand, it is in ${await where(needle)}`);
+    const lib1 = await page.evaluate(() => Arena._state().players.me.zones.library.length);
+    assert(lib1 === lib0 - 9, `six exiled, two more revealed and exiled, and the named card taken: library ${lib0} -> ${lib1}`);
+    // Vesuva: played as a copy of a land, and it enters tapped
+    const shrine = await perm('me', 'Test Shrine', 'Land', '{T}: Add {W}.');
+    await page.evaluate(() => { const me = Arena._state().players.me; me.landsThisTurn = 0; });
+    const ves = await inject('Vesuva', 'Land', 'You may have Vesuva enter tapped as a copy of any land on the battlefield.');
+    await wait(page, 300); await handCard(ves).click(); await wait(page, 500);
+    assert(await pickOne(shrine), 'Vesuva should ask which land to copy');
+    await drain();
+    const vc = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); return c ? { name: c.name, tapped: !!c.tapped } : null; }, ves);
+    assert(vc && vc.name === 'Test Shrine' && vc.tapped, 'Vesuva should be a tapped copy of the land: ' + JSON.stringify(vc));
+    await tidy([shrine, ves]);
+  });
   await r.step(page, 'Round 48: Banner of Kinship counts your creatures of the chosen type, Cut a Deal, Delney doubles a small creature trigger, Cyberdrive Awakener animates artifacts', async () => {
     await toMain();
     const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };

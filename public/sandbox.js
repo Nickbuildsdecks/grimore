@@ -4524,6 +4524,8 @@ const Arena = (() => {
             if (b.withCounter && !(c.counters && c.counters[b.withCounter] > 0)) return;
             if (b.modified && !fxIsModified(c, s2)) return;
             // Banner of Kinship: +1/+1 for each fellowship counter on the source
+            // Coat of Arms: +1/+1 for each other creature on the battlefield sharing a creature type with it
+            if (b.sharedTypes) { const k = all.filter(o => o.c.uid !== c.uid && isCreature(o.c) && !o.c.faceDown && fxSharesCreatureType(c, o.c)).length; if (!k) return; addBuff(get(c.uid), Object.assign({}, b, { p: b.p * k, t: b.t * k })); return; }
             if (b.perSrcCounter) { const k = (src.counters || {})[b.perSrcCounter] || 0; if (!k) return; addBuff(get(c.uid), Object.assign({}, b, { p: b.p * k, t: b.t * k })); return; }
             addBuff(get(c.uid), b);
             if (b.unblockable) get(c.uid).unblockable = true;
@@ -4636,6 +4638,9 @@ const Arena = (() => {
     return { kind: 'card', card: c, types: t, ctrl: seat === forSeat ? 'you' : 'opp', zone, typeLine: faceOf(c).typeLine || c.typeLine, colors: c.colors, power: pt ? pt.power : null, toughness: pt ? pt.toughness : null, mv: c.cmc || 0, kws: fxKwList(t), attacking, blocking };
   }
   // modified: it has a counter on it, or is equipped, or is enchanted by an Aura its controller controls (CR 700.9)
+  // creature types of a creature: '*' for a changeling, which has every type (CR 702.73a)
+  function fxCreatureSubs(x) { const tl = String(faceOf(x).typeLine || x.typeLine || ''); const t = typesOf(x); if (t.kws && t.kws.includes('changeling') || /\bchangeling\b/i.test(faceOf(x).oracle || x.oracle || '')) return '*'; const sub = tl.split(/\s+[—-]\s+/)[1]; return new Set(sub ? sub.toLowerCase().split(/\s+/).filter(Boolean) : []); }
+  function fxSharesCreatureType(a, b) { const x = fxCreatureSubs(a), y = fxCreatureSubs(b); if (x === '*') return y === '*' || y.size > 0; if (y === '*') return x.size > 0; return [...y].some(t => x.has(t)); }
   function fxIsModified(c, seat) {
     if (!c) return false;
     if (Object.values(c.counters || {}).some(n => n > 0)) return true;
@@ -4872,11 +4877,7 @@ const Arena = (() => {
     if (a.sharesTypeAttacking) {
       // other attacking creatures that share a creature type with the one this is about (changelings share every type)
       const c = cardByUid(ctx.evUid); if (!c) return 0;
-      const subs = (x) => { const tl = String(faceOf(x).typeLine || x.typeLine || ''); const t = typesOf(x); if (t.kws && t.kws.includes('changeling') || /\bchangeling\b/i.test(faceOf(x).oracle || x.oracle || '')) return '*'; const sub = tl.split(/\s+[—-]\s+/)[1]; return new Set(sub ? sub.toLowerCase().split(/\s+/).filter(Boolean) : []); };
-      const mine = subs(c);
-      return [...state.attackers.keys()].filter(u => u !== c.uid).map(u => cardByUid(u)).filter(Boolean).filter(x => {
-        const o = subs(x); if (mine === '*') return o === '*' || o.size > 0; if (o === '*') return mine.size > 0; return [...o].some(t => mine.has(t));
-      }).length;
+      return [...state.attackers.keys()].filter(u => u !== c.uid).map(u => cardByUid(u)).filter(Boolean).filter(x => fxSharesCreatureType(c, x)).length;
     }
     if (a.handOf) { const pl = fxRef(a.handOf, ctx).find(o => o.kind === 'player'); const q = pl && P(pl.seat); return q ? (q.isRemote ? q.handCount || 0 : q.zones.hand.length) : 0; }
     if (a.opponents) return fxOppsOf(ctx.controller).length;
@@ -5553,6 +5554,8 @@ const Arena = (() => {
         else if (op.ops.some(o => o.op === 'payMana')) yes = fxCanPayAI(ctx.controller, op.ops.filter(o => o.op === 'payMana').reduce((s, o) => s + (o.n || 0), 0));
         if (yes) {
           let paid = true; for (const o of op.ops) { if (await fxRunOp(o, ctx) === false) { paid = false; break; } }
+          // "you may X. if you don't, Y": choosing to but being unable to means you didn't (CR 608.2c)
+          if (!paid && op.orElse && op.optional) { for (const o of op.orElse) await fxRunOp(o, ctx); return; }
           if (paid && op.then) for (const o of op.then) await fxRunOp(o, ctx);
           // "when you do": a reflexive trigger goes on the stack now and chooses its own targets (CR 603.12)
           if (paid && op.reflex) {
@@ -5581,6 +5584,39 @@ const Arena = (() => {
         if (fxHuman(seat)) { const r = await ask({ title: `${ctx.srcName}: choose a creature type`, fields: [{ key: 'v', type: 'text', label: 'Creature type', value: best }] }); ctx.chosenType = (r && String(r.v || '').trim()) || best; }
         else ctx.chosenType = best;
         log(`${pname(seat)} chose ${escapeHtml(ctx.chosenType)} for ${escapeHtml(ctx.srcName)}.`);
+        return;
+      }
+      case 'nameDig': {
+        // Demonic Consultation (CR 201.3): name a card, exile six, then reveal until that name comes up
+        const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        const lib = P(seat).zones.library;
+        let want = '';
+        if (fxHuman(seat)) { const r = await ask({ title: `${ctx.srcName}: choose a card name`, fields: [{ key: 'v', type: 'text', label: 'Card name', value: '' }] }); want = r && String(r.v || '').trim(); }
+        else want = (lib[op.skip] || lib[0] || {}).name || '';
+        const norm = (x) => String(x || '').toLowerCase().split(' // ')[0].trim();
+        const w = norm(want);
+        log(`${pname(seat)} named ${escapeHtml(want || 'nothing')} for ${escapeHtml(ctx.srcName)}.`);
+        for (let i = 0; i < op.skip && lib.length; i++) moveCard(lib[0].uid, seat, 'exile', { silent: true });
+        let found = null, gone = op.skip;
+        while (lib.length) { const top = lib[0]; if (w && norm(top.name) === w) { found = top; break; } moveCard(top.uid, seat, 'exile', { silent: true }); gone++; }
+        if (found) { moveCard(found.uid, seat, 'hand', { silent: true }); log(`${escapeHtml(ctx.srcName)}: ${pname(seat)} found ${escapeHtml(found.name)} and exiled ${gone} other cards.`); }
+        else log(`${escapeHtml(ctx.srcName)}: no card with that name, so ${pname(seat)} exiled ${gone} cards, the rest of the library.`);
+        requestRender();
+        return;
+      }
+      case 'pactDig': {
+        // Tainted Pact: exile one at a time; keep one unless its name repeats, stop at the first repeat
+        const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        const lib = P(seat).zones.library, seen = new Set();
+        while (lib.length) {
+          const top = lib[0], key = String(top.name || '').toLowerCase();
+          moveCard(top.uid, seat, 'exile', { silent: true });
+          if (seen.has(key)) { log(`${escapeHtml(ctx.srcName)}: ${escapeHtml(top.name)} was exiled a second time, so it stops.`); break; }
+          seen.add(key);
+          const take = fxHuman(seat) ? await confirmDialog(ctx.srcName, `Put ${top.name} into your hand? (${seen.size} exiled so far)`, 'Take it') : true;
+          if (take) { const g = findCard(top.uid); if (g) moveCard(top.uid, seat, 'hand', { silent: true }); log(`${escapeHtml(ctx.srcName)}: ${pname(seat)} put ${escapeHtml(top.name)} into their hand after exiling ${seen.size - 1} cards.`); break; }
+        }
+        requestRender();
         return;
       }
       case 'selfToLibrary': {
@@ -5829,6 +5865,22 @@ const Arena = (() => {
         }
         if (servos) await fxRunOp({ op: 'tokens', amt: { n: op.n }, tapped: false, def: { name: 'Servo', power: 1, toughness: 1, colors: 'C', typeLine: 'Token Artifact Creature — Servo', oracle: '' } }, ctx);
         else await fxRunOp({ op: 'counters', to: { self: true }, kind: '+1/+1', amt: { n: op.n } }, ctx);
+        return;
+      }
+      case 'distinctMvReturn': {
+        // Agadeem's Awakening: any number of creature cards, each with a different mana value, X or less
+        const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        const X = ctx.x || 0;
+        const pool = P(seat).zones.graveyard.filter(c => typesOf(c).isCreature && (c.cmc || 0) <= X);
+        if (!pool.length) { log(`${escapeHtml(ctx.srcName)}: no creature card with mana value ${X} or less in the graveyard.`); return; }
+        let picked;
+        if (fxHuman(seat)) { const got = await fxPick({ title: `${ctx.srcName}: return creature cards with different mana values (${X} or less)`, sub: 'Each card you choose needs its own mana value.', cards: pool.map(card => ({ card })), min: 0, max: pool.length, ok: 'Return them' }); picked = pool.filter(c => got && got.includes(c.uid)); }
+        else picked = pool.slice().sort((a, b) => (b.cmc || 0) - (a.cmc || 0));
+        const seen = new Set(), back = [], dropped = [];
+        picked.forEach(c => { const mv = c.cmc || 0; if (seen.has(mv)) dropped.push(c); else { seen.add(mv); back.push(c); } });
+        back.forEach(c => moveCard(c.uid, seat, 'battlefield', { silent: true }));
+        log(`${escapeHtml(ctx.srcName)}: returned ${back.length ? back.map(nm).join(', ') : 'nothing'}.`);
+        if (dropped.length) advise(`${dropped.map(nm).join(', ')} shared a mana value with another chosen card, so it stayed in the graveyard.`, 'log', '601.2c');
         return;
       }
       case 'massReturn': {
@@ -7189,6 +7241,7 @@ const Arena = (() => {
     c.faces = null; c.flipped = false;
     if (spec.addType && !new RegExp(`\\b${spec.addType}\\b`, 'i').test(c.typeLine)) c.typeLine = c.typeLine.replace(/^((?:Legendary |Snow |Basic |World )*)/, `$1${spec.addType} `);
     if (spec.notLegendary) c.typeLine = c.typeLine.replace(/\bLegendary /, '');
+    if (spec.tapped) c.tapped = true;
     if (spec.eot) c._cloneEOT = spec.haste ? 'haste' : true;
     if (spec.plus) { if (/creature/i.test(c.typeLine)) c._clonePlus = '+1/+1'; else if (/planeswalker/i.test(c.typeLine) && c.loyalty != null) c.loyalty = (+c.loyalty || 0) + 1; }
     fxDirty();
@@ -7513,8 +7566,8 @@ const Arena = (() => {
         if (f.opp && (!ev.damaged || ev.damaged === seat)) return false;
         if (trig.attached) return !!perm.attachedTo && perm.attachedTo === ev.uid;
         return ev.uid === perm.uid;
-      case 'cardToGy': return f.opp ? ev.seat !== seat : ev.seat === seat;
-      case 'counterAdded': if (f.mine) { const cc = cardByUid(ev.uid); return ev.seat === seat && ev.kind === f.kind && (!f.creature || !!(cc && typesOf(cc).isCreature)); } return ev.uid === perm.uid && ev.kind === f.kind && ev.before < f.nth && ev.after >= f.nth;
+      case 'cardToGy': if (f.kind && !new RegExp(`\\b${f.kind}\\b`).test(String(ev.typeLine || '').toLowerCase())) return false; return f.opp ? ev.seat !== seat : ev.seat === seat;
+      case 'counterAdded': if (f.any) return ev.uid === perm.uid && ev.kind === f.kind && ev.after > ev.before; if (f.mine) { const cc = cardByUid(ev.uid); return ev.seat === seat && ev.kind === f.kind && (!f.creature || !!(cc && typesOf(cc).isCreature)); } return ev.uid === perm.uid && ev.kind === f.kind && ev.before < f.nth && ev.after >= f.nth;
       case 'toGyOther': case 'leftGy': {
         if (ev.name === 'leftGy' && f.gyMine && ev.seat !== seat) return false;
         if (f.kind && !new RegExp(`\\b${f.kind}\\b`).test(String(ev.typeLine || '').toLowerCase())) return false;
@@ -7602,10 +7655,10 @@ const Arena = (() => {
         Object.entries(state.players).forEach(([seat, p]) => {
           if (!isLocalSeat(seat) || p.eliminated) return;
           if (state.mode === 'mp' && seat !== 'me') return;
-          p.zones.battlefield.forEach(perm => { if (!perm.faceDown && !(ev.name === 'dies' || ev.name === 'ltb') || perm.uid !== ev.uid) consider(perm, seat); });
+          p.zones.battlefield.forEach(perm => { if (!perm.faceDown && !(ev.name === 'dies' || ev.name === 'ltb' || ev.name === 'permToGy') || perm.uid !== ev.uid) consider(perm, seat); });
         });
         // a creature that just died or left still triggers "when this dies/leaves" (CR 603.10a)
-        if ((ev.name === 'dies' || ev.name === 'ltb') && ev.card && isLocalSeat(ev.seat) && (state.mode !== 'mp' || ev.seat === 'me')) consider(ev.card, ev.seat);
+        if ((ev.name === 'dies' || ev.name === 'ltb' || ev.name === 'permToGy') && ev.card && isLocalSeat(ev.seat) && (state.mode !== 'mp' || ev.seat === 'me')) consider(ev.card, ev.seat);
         // an Aura that went to the graveyard with its creature still sees it die (CR 603.10a)
         if ((ev.name === 'attachedDies' || ev.name === 'attachedExiled') && ev.card && isLocalSeat(ev.seat) && (state.mode !== 'mp' || ev.seat === 'me')) { const af = findCard(ev.uid); if (!af || af.zone !== 'battlefield') consider(ev.card, ev.seat); }
         for (const { perm, seat, trig } of found) {
@@ -7660,6 +7713,8 @@ const Arena = (() => {
       if (!picks || !picks.length) { advise(`${nm(perm)}'s trigger had no mode it could use.`, 'log', '700.2b'); return; }
       trig = Object.assign({}, trig, { effect: fxMergeModes(trig.effect.modal, picks) });
     }
+    // Scrap Trawler: "target ... card with lesser mana value" than the card that triggered it
+    if ((trig.effect.targets || []).some(t => t.mvLessEv)) trig = Object.assign({}, trig, { effect: Object.assign({}, trig.effect, { targets: trig.effect.targets.map(t => t.mvLessEv ? Object.assign({}, t, { mvMax: (ev.mv || 0) - 1 }) : t) }) });
     const tg = await fxChooseTargets(trig.effect, perm, seat, 0);
     if (tg === null) { if ((trig.effect.targets || []).length) advise(`${nm(perm)}'s trigger had no legal target and was removed.`, 'log', '603.3d'); if (!(trig.effect.targets || []).every(s => s.upTo)) return; }
     if (trig.once) perm._onceDone = Object.assign({}, perm._onceDone, { [trig.text]: state.turn });
@@ -8509,6 +8564,8 @@ const Arena = (() => {
         }
         // Banner of Kinship: a counter for each creature you control of the type chosen as it enters
         const kin = st.countersChosen ? () => { const x = cardByUid(c.uid); if (!x || !x.chosen) return; const n = P(seat).zones.battlefield.filter(o => o.uid !== x.uid && typesOf(o).isCreature && fxMatches(o, String(x.chosen))).length; if (n > 0) { x.counters = x.counters || {}; x.counters[st.countersChosen] = (x.counters[st.countersChosen] || 0) + fxCounterAmount(x, st.countersChosen, n); log(`${nm(x)} entered with ${n} ${st.countersChosen} counter${n === 1 ? '' : 's'}.`); requestRender(); } } : null;
+        // Vesuva: a land isn't cast, so its copy choice is made as it's played (CR 707.9)
+        if (st.clone && !c._orig && typesOf(c).isLand && st.status !== 'manual') fxCloneEnter(c, seat, st.clone).then(() => requestRender()).catch(e => console.warn(e));
         if (st.chooseOnEnter && !c.chosen) { const pr = fxChooseOnEnter(c, seat, st.chooseOnEnter, st.chooseNot); if (kin) pr.then(kin).catch(e => console.warn(e)); }
         else if (kin) kin();
         if (st.entersWith && st.entersWith.kind) {
@@ -8551,7 +8608,7 @@ const Arena = (() => {
     fxDirty();
     if (!FX || c.isAbility || !isLocalSeat(seat)) return;
     const dies = toZone === 'graveyard';
-    const ev = { uid: c.uid, seat, card: c, typeLine: faceOf(c).typeLine || c.typeLine, isToken: !!c.isToken, wasCreature: !!typesOf(c).isCreature, plus: !!(c.counters && c.counters['+1/+1']), minus: !!(c.counters && c.counters['-1/-1']) };
+    const ev = { uid: c.uid, seat, card: c, mv: c.isToken ? 0 : (c.cmc || 0), typeLine: faceOf(c).typeLine || c.typeLine, isToken: !!c.isToken, wasCreature: !!typesOf(c).isCreature, plus: !!(c.counters && c.counters['+1/+1']), minus: !!(c.counters && c.counters['-1/-1']) };
     if (c.faceDown) return;
     if (dies && typesOf(c).isCreature && state.mode === 'mp' && seat === 'me' && fxOn()) mpSend('fx', { op: 'died', u: c.uid, tl: String(ev.typeLine || '').slice(0, 80), tok: c.isToken ? 1 : 0 });
     if (dies && !c.isToken) fxEvent('cardToGy', { uid: c.uid, seat: c.owner || seat, typeLine: ev.typeLine });
