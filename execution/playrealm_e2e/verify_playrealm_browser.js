@@ -1833,7 +1833,7 @@ async function suiteCombat(browser, base, r) {
       else if (st.inc) await block.click();
       await wait(page, 1000);
     }
-    const st = await page.evaluate(() => { const s = Arena._state(); return { a: s.activeSeat, t: s.turn, phase: s.phase, stack: s.stack.map(x => x.card.name), mode: s.mode2 && s.mode2.kind, busy: !!s.fxBusy, dialog: !!document.querySelector('#dialog-modal.open'), picker: !!document.querySelector('#fx-picker.open'), log: [...document.querySelectorAll('#log-list li, .log-entry')].slice(-6).map(n => n.textContent.slice(0, 80)) }; });
+    const st = await page.evaluate(() => { const s = Arena._state(); return { a: s.activeSeat, t: s.turn, phase: s.phase, stack: s.stack.map(x => x.card.name), mode: s.mode2 && s.mode2.kind, busy: !!s.fxBusy, aiAt: s._aiAt, aiErr: s._aiErr || null, aiBusy: !!s.aiBusy, held: s.fxHeldBy || null, holding: !!s.fxHolding, dialog: !!document.querySelector('#dialog-modal.open'), picker: !!document.querySelector('#fx-picker.open'), log: [...document.querySelectorAll('#log-list li, .log-entry')].slice(-6).map(n => n.textContent.slice(0, 80)) }; });
     if (SHOTS && st.a !== 'me') await page.screenshot({ path: `${OUT}/combat-stuck.png` });
     assert(st.a === 'me' && st.t >= 3, `turn did not come back (${JSON.stringify(st)})`);
   });

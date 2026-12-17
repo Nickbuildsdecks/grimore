@@ -77,7 +77,7 @@ function runner(suite, outDir) {
       try { await fn(); results.push({ ok: true, suite, label, ms: Date.now() - t }); }
       catch (e) {
         // keep Playwright's call log (what was waited for, what covered the element) and what the table showed
-        const why = String(e.message || '').split('\n').map(x => x.trim()).filter(Boolean).slice(0, 8).join(' | ').slice(0, 900);
+        const why = String(e.message || '').split('\n').map(x => x.trim()).filter(Boolean).slice(0, 14).join(' | ').slice(0, 1400);
         const ui = await page.evaluate(() => { try { const s = typeof Arena !== 'undefined' && Arena._state ? Arena._state() : null; const bn = document.querySelector('#mode-banner'); const banner = bn ? bn.textContent || '' : ''; const dlg = document.querySelector('.modal.open, #dialog-modal.open'); const anims = (document.getAnimations ? document.getAnimations() : []).slice(0, 8).map(a => (a.animationName || a.transitionProperty || '?') + '@' + ((a.effect && a.effect.target && (a.effect.target.id || a.effect.target.className)) || '').toString().slice(0, 40)); return JSON.stringify({ phase: s && s.phase, active: s && s.activeSeat, stack: s && s.stack.length, mode2: s && s.mode2 ? s.mode2.kind : null, bannerShown: bn ? getComputedStyle(bn).display : null, banner: banner.trim().slice(0, 80), dialog: dlg ? (dlg.id || dlg.className) + ': ' + dlg.textContent.trim().slice(0, 160) : null, body: document.body.className.slice(0, 120), scroll: [scrollX, scrollY, document.scrollingElement.scrollHeight, innerHeight], anims, nAnims: document.getAnimations ? document.getAnimations().length : -1 }); } catch (x) { return 'ui?'; } }).catch(() => 'ui?');
         // which cards move from frame to frame, and why (hover, classes, transform)
         const jit = /not stable/.test(why) ? await page.evaluate(() => new Promise(res => {
@@ -88,7 +88,16 @@ function runner(suite, outDir) {
           function done() { const moved = []; els.forEach((e, i) => { const seq = fr.map(f => f[i]); if (new Set(seq).size > 1 && moved.length < 3) { const cs = getComputedStyle(e); moved.push({ cls: e.className.slice(0, 90), uid: e.dataset.uid, hover: e.matches(':hover'), seq: seq.slice(0, 5), tf: cs.transform.slice(0, 60), tr: cs.transitionDuration, parent: (e.parentElement && e.parentElement.className || '').slice(0, 50), ptf: e.parentElement ? getComputedStyle(e.parentElement).transform.slice(0, 40) : '' }); } });
             res(JSON.stringify({ moved: moved.length, rendersDuring: window.Arena && Arena._renders ? Arena._renders() - R : -1, sample: moved })); }
         })).catch(() => 'jit?') : '';
-        results.push({ ok: false, suite, label, err: why + ' || ui ' + ui + (jit ? ' || jitter ' + jit : '') });
+        // follow the element Playwright waited for: its box over ~1.5s, whether it stays the same node, and what the pointer rests on
+        const selm = /waiting for locator\('(.+?)'\)/.exec(String(e.message || ''));
+        const follow = /not stable/.test(why) && selm ? await page.evaluate(sel => new Promise(res => {
+          const first = document.querySelector(sel); const boxes = new Map(); let swaps = 0, gone = 0, n = 0; let prev = first;
+          const tick = () => { const el = document.querySelector(sel); if (!el) gone++; else { if (el !== prev) swaps++; prev = el; const r = el.getBoundingClientRect(); const k = [r.x, r.y, r.width, r.height].map(v => Math.round(v * 10) / 10).join(','); boxes.set(k, (boxes.get(k) || 0) + 1); }
+            if (++n < 90) requestAnimationFrame(tick); else { const el = document.querySelector(sel); const cs = el ? getComputedStyle(el) : null;
+              res(JSON.stringify({ frames: n, swaps, gone, boxes: [...boxes.entries()].slice(0, 6), hovered: [...document.querySelectorAll(':hover')].slice(-3).map(x => (x.id || x.className || x.tagName).toString().slice(0, 40)), hand: document.querySelectorAll('#arena-hand .hand-card').length, vw: [innerWidth, innerHeight, document.documentElement.clientWidth, document.documentElement.scrollWidth], tf: cs ? cs.transform.slice(0, 70) : null, vis: cs ? [cs.visibility, cs.opacity, cs.pointerEvents, cs.display].join('/') : null, anims: el ? el.getAnimations().length : -1 })); } };
+          requestAnimationFrame(tick);
+        }), selm[1]).catch(x => 'follow? ' + String(x).slice(0, 80)) : '';
+        results.push({ ok: false, suite, label, err: why + ' || ui ' + ui + (jit ? ' || jitter ' + jit : '') + (follow ? ' || follow ' + follow : '') });
         if (outDir) await page.screenshot({ path: `${outDir}/FAIL-${suite}-${label.replace(/\W+/g, '_')}.png` }).catch(() => {});
         await page.keyboard.press('Escape').catch(() => {});
       }

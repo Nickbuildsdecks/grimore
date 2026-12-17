@@ -3365,12 +3365,14 @@ const Arena = (() => {
   async function aiCast(seat, c, fromZone) {
     const p = P(seat);
     const tax = fromZone === 'command' ? (p.cmdTax[c.uid] || 0) * 2 : 0;
+    state._aiAt = `casting ${c.name}`;
     const ok = await fxCast(c, seat, { fromZone });
     if (!ok) { c._aiSkip = state.turn; return; }
     aiTap(p, (c.cmc || 0) + tax);
     requestRender();
     await sleep(900);
     if (state.gameOver) return;
+    state._aiAt = `resolving ${c.name}`;
     await fxSettle();
     requestRender();
     runSBA();
@@ -3544,8 +3546,10 @@ const Arena = (() => {
       await fxSettle();
       await sleep(450);
       setPhase('main1');
+      state._aiAt = 'main1';
       await fxSettle();
       await aiMainPhase(seat, true);
+      state._aiAt = 'combat';
       if (state.gameOver) return;
 
       // combat
@@ -3596,16 +3600,23 @@ const Arena = (() => {
       }
       if (state.gameOver) return;
       setPhase('main2');
+      state._aiAt = 'main2';
       await aiMainPhase(seat, true);
+      state._aiAt = 'end';
       setPhase('end', { silent: true });
       await fxSettle();
       cleanupDamage(seat);
       // AI discards down to seven
       while (p.zones.hand.length > 7 && !fxNoMaxHand(seat)) { const worst = p.zones.hand.slice().sort((a, b) => (typesOf(a).isLand ? -1 : 0) - (typesOf(b).isLand ? -1 : 0))[0]; moveCard(worst.uid, seat, 'graveyard', { silent: true }); }
       await sleep(350);
+    } catch (e) {
+      // a card the AI can't finish must never leave the table stuck on its turn
+      console.warn('AI turn failed', e); state._aiErr = `${state._aiAt}: ${String(e && e.message || e).slice(0, 160)}`;
+      log(`${pname(seat)} couldn't finish part of its turn, so it passes.`);
     } finally {
       state.aiBusy = false;
       state.incoming = null;
+      state._aiAt = 'done';
     }
     if (state.gameOver) { requestRender(); return; }
     passTurn();
