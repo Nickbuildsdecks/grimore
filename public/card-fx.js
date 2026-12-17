@@ -249,6 +249,10 @@
     s = s.replace(/ among (one or two|one, two, or three|any number of) targets\b/g, ' among $1 any target');
     // Haywire Mite: "target noncreature artifact or noncreature enchantment" is one adjective over both nouns
     s = s.replace(/\btarget (non[a-z]+) ([a-z]+) or \1 ([a-z]+)\b/g, 'target $1 $2 or $3');
+    // Nesting Grounds: "onto a second target permanent" is another, different target
+    s = s.replace(/\ba second target\b/g, 'another target');
+    // Drakuseth: "each of up to two other targets" are other any-targets
+    s = s.replace(/\b(up to (?:one|two|three)) other targets\b/g, '$1 other any target');
     let out = '';
     let i = 0;
     const re = /\b(?:(up to (one|two|three|four|five|x|\d+)|any number of|one or two|one, two, or three|one or more|(one|two|three|four|five|\d+)) )?(another |other )?(target|any target)\b/g;
@@ -331,7 +335,7 @@
   // a reference to an object in an effect: @tN, "it", "~", "you", a group
   function readRef(r, ctx) {
     r = r.trim();
-    let m = /^@t(\d+)$/.exec(r);
+    let m = /^(?:each of )?@t(\d+)$/.exec(r);
     if (m) { ctx.last = 'T' + m[1]; return { t: +m[1] }; }
     if (r === '~' || r === 'itself') { ctx.last = 'self'; return { self: true }; }
     if (ctx.last === 'ev' && /^(it|that creature|that permanent|that card|that land|that token|the creature)$/.test(r)) return { ev: true };
@@ -668,6 +672,8 @@
     [new RegExp(`^(?:you )?discards? ${NUM} cards?, then draws? ${NUM} cards?$`), (m, ctx) => [{ op: 'discard', who: { you: true }, amt: amount(m[1], ctx) }, { op: 'draw', who: { you: true }, amt: amount(m[2], ctx) }]],
     // Syphon Mind: the others each discard one, you draw one for each card that was discarded
     [/^syphon mind$/, () => [{ op: 'syphon' }]],
+    // Secret Rendezvous: "you and target opponent each draw three cards"
+    [new RegExp(`^you and (@t\\d+) each draw ${NUM} cards?$`), (m, ctx) => { const w = readRef(m[1], ctx); const a = amount(m[2], ctx); return w && a ? [{ op: 'draw', who: { you: true }, amt: a }, { op: 'draw', who: w, amt: a }] : null; }],
     [/^(it|that creature|@t\d+)(?:'s| is) an? ([a-z]+) in addition to its other types$/, (m, ctx) => { const to = readRef(m[1], ctx); return to && !/^(?:artifact|creature|enchantment|land|planeswalker)$/.test(m[2]) ? [{ op: 'addSubtype', to, sub: m[2][0].toUpperCase() + m[2].slice(1) }] : null; }],
     // Tataru Taru: you draw, then the targeted opponent chooses whether to draw
     [/^you draw a card and (@t\d+) may draw a card$/, (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'draw', who: { you: true }, amt: 1 }, { op: 'draw', who: w, amt: 1, may: true }] : null; }],
@@ -1048,6 +1054,8 @@
     s = s.replace(/^search your library for a card, put that card into your hand, discard a card at random, then shuffle$/, 'search your library for a card, put it into your hand, then shuffle; discard a card at random');
     s = s.replace(/,? then shuffle and put (?:that card|it|the card) on top(?: of your library)?$/, ' and-top');
     s = s.replace(/ loses (\w+) life and you gain that much life$/, ' loses $1 life and you gain life equal to the life lost this way');
+    // Suture Priest: "have that player lose 1 life" is that player losing it
+    s = s.replace(/^(you may )?have (that player|@t\d+|each opponent|its controller) (lose|gain|draw|discard|mill) /, (q, may, w, v) => `${may || ''}${w} ${v}s `);
     s = s.replace(/^(that player|you|each player) draws? an additional card$/, (q, w) => `${w} draw${w === 'you' ? '' : 's'} a card`).replace(/^(that player|you|each player) draws? (two|three) additional cards$/, (q, w, n) => `${w} draw${w === 'you' ? '' : 's'} ${n} cards`);
     // Windfall, Wheel of Fortune: discard and draw are one act (the draw count depends on the discard)
     s = s.replace(/^each player discards their hand, then draws (?:cards equal to the greatest number of cards a player discarded this way|(seven|\d+) cards)$/, (q, n) => `wheel ${n ? num(n) : 'greatest'}`);
@@ -1481,6 +1489,9 @@
     [/^one or more (other )?creatures (?:you control )?with power (\d+) or less (?:you control )?enter(?: the battlefield)?(?: under your control)?$/, (m) => ({ event: ['etbOther'], filter: { kind: 'creature', ctrl: 'you', other: !!m[1], powMax: +m[2] }, batch: true })],
     [/^you gain life$/, () => ({ event: ['lifeGain'] })],
     [/^an opponent loses life$/, () => ({ event: ['lifeLoss'], filter: { opp: true } })],
+    [/^you lose life$/, () => ({ event: ['lifeLoss'] })],
+    // City of Traitors: playing a land, not other ways of putting one onto the battlefield (CR 305.1)
+    [/^you play (a|another) land$/, (m) => ({ event: ['landPlayed'], filter: { other: m[1] === 'another' } })],
     [/^a player sacrifices (?:a|another) permanent$/, () => ({ event: ['sacrifice'] })],
     [/^you sacrifice (?:a|another) permanent$/, () => ({ event: ['sacrifice'], filter: { mine: true } })],
     // Reckless Fireweaver, Puresteel Paladin
@@ -1536,7 +1547,7 @@
     for (const [re, fn] of TRIGGERS) { const mm = re.exec(cond); if (mm) { trig = fn(mm); if (trig) break; } }
     if (!trig && /^an? (?=(?:nontoken )?(?:creature|land) )/.test(cond)) { const c2 = cond.replace(/^an? /, ''); for (const [re, fn] of TRIGGERS) { const mm = re.exec(c2); if (mm) { trig = fn(mm); if (trig) break; } } }
     if (!trig) return { kind: 'trigger', text: line, status: 'manual', cond };
-    const hint = trig.event.includes('attachedDies') && !trig.active ? { last: 'ev' } : trig.active ? { thatPlayer: 'caster' } : trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('counterAdded') && trig.filter && trig.filter.mine ? { evAmt: true } : trig.event.includes('sacrifice') || trig.event.includes('cardToGy') || (trig.event.includes('diesOther') && trig.filter && trig.filter.ctrl === 'opp') ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') ? { thatPlayer: 'caster' } : trig.event.includes('combatDamagePlayer') || trig.event.includes('dmgPlayer') ? { thatPlayer: 'damagedPlayer', defending: true, evAmt: true } : trig.event.includes('youCombatDamage') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;
+    const hint = trig.event.includes('attachedDies') && !trig.active ? { last: 'ev' } : trig.active ? { thatPlayer: 'caster' } : trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('counterAdded') && trig.filter && trig.filter.mine ? { evAmt: true } : trig.event.includes('sacrifice') || trig.event.includes('cardToGy') || ((trig.event.includes('diesOther') || trig.event.includes('etbOther')) && trig.filter && trig.filter.ctrl === 'opp') ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') ? { thatPlayer: 'caster' } : trig.event.includes('combatDamagePlayer') || trig.event.includes('dmgPlayer') ? { thatPlayer: 'damagedPlayer', defending: true, evAmt: true } : trig.event.includes('youCombatDamage') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;
     const once = /(?:^|\.\s*)this ability triggers only once each turn$/.test(body);
     if (once) body = body.replace(/\.?\s*this ability triggers only once each turn$/, '');
     // "do this only once each turn": the choice is checked as it resolves, so a turn's first yes uses it up
@@ -1941,6 +1952,8 @@
       return { kind: 'static', text: line, clone, status: ok ? 'auto' : 'assist' };
     }
     if ((m = /^(enchanted|equipped) creature can't be blocked(?: and has (.+))?$/.exec(line))) { const kws = m[2] ? kwSplit(m[2]) : []; return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws }, restrict: { who: 'attached', unblockable: true }, status: m[2] && !kws.length ? 'assist' : 'auto' }; }
+    // Ethereal Armor: "... for each enchantment you control and has first strike"
+    if ((m = /^(?:equipped|enchanted) creature gets \+(\d+)\/\+(\d+) for each (land|artifact|creature|enchantment|artifact and\/or enchantment|artifact and enchantment) you control and has (.+)$/.exec(line))) { const kws = kwSplit(m[4]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws, per: { kind: / and/.test(m[3]) ? 'artifact|enchantment' : m[3], p: +m[1], t: +m[2] } }, status: 'auto' }; }
     if ((m = /^(?:equipped|enchanted) creature gets \+(\d+)\/\+(\d+) for each (land|artifact|creature|enchantment|artifact and\/or enchantment|artifact and enchantment) you control$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws: [], per: { kind: / and/.test(m[3]) ? 'artifact|enchantment' : m[3], p: +m[1], t: +m[2] } }, status: 'auto' };
     if ((m = /^as ~ enters(?: the battlefield)?, choose artifact, creature, enchantment, instant, or sorcery$/.exec(line))) return { kind: 'static', text: line, chooseOnEnter: 'card type', status: 'auto' };
     if ((m = /^as long as ~ is in your graveyard and you control an? (mountain|forest|plains|island|swamp), creatures you control have ([a-z ]+)$/.exec(line)) && kwSplit(m[2]).length) return { kind: 'static', text: line, graveHaste: m[1], graveKws: kwSplit(m[2]), status: 'auto' };
