@@ -283,19 +283,25 @@ async function suiteRules(browser, base, r) {
   });
   // Every rules check starts from the same table: whatever a check added or put onto the battlefield is taken away
   // when it ends, pass or fail, so an Eidolon left from one check can't draw an extra card in the next.
-  const snapTable = () => page.evaluate(() => { const s = Arena._state(); const all = [], bf = {}, emb = {}; Object.entries(s.players).forEach(([seat, p]) => { bf[seat] = p.zones.battlefield.map(c => c.uid); emb[seat] = (p.emblems || []).length; Object.values(p.zones).forEach(z => z.forEach(c => all.push(c.uid))); }); return { all, bf, emb }; }).catch(() => null);
-  const restoreTable = (snap) => snap && page.evaluate(sn => { try {
-    const s = Arena._state(); const all = new Set(sn.all);
-    Object.entries(s.players).forEach(([seat, p]) => {
-      Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (!all.has(z[i].uid)) z.splice(i, 1); });
-      const keep = new Set(sn.bf[seat] || []); const bf = p.zones.battlefield;
-      for (let i = bf.length - 1; i >= 0; i--) if (!keep.has(bf[i].uid)) { const c = bf.splice(i, 1)[0]; ['counters', 'tapped', 'attachedTo', 'damage', 'monstrous', 'phasedOut', 'faceDown', '_ov', 'sick', 'row'].forEach(k => delete c[k]); const o = s.players[c.owner || seat] || p; o.zones.library.unshift(c); }
-      if (p.emblems && sn.emb[seat] != null) p.emblems.length = Math.min(p.emblems.length, sn.emb[seat]);
-    });
-    s.stack.length = 0; if (s.fxDelayed) s.fxDelayed = s.fxDelayed.filter(d => all.has(d.srcUid)); s.extraTurns = []; if (s.fxLinked) Object.keys(s.fxLinked).forEach(k => { if (!all.has(k)) delete s.fxLinked[k]; });
-    if (s.attackers && s.attackers.clear) s.attackers.clear(); Arena.openTool('dice'); Arena.closeTool();
-  } catch (x) {} }, snap).catch(() => {});
-  const step0 = r.step; r.step = (pg, name, fn) => step0.call(r, pg, name, async () => { await trimHand(); const sn = await snapTable(); try { return await fn(); } finally { await page.keyboard.press('Escape').catch(() => {}); await restoreTable(sn); await wait(page, 200); } });
+  const snapTable = () => page.evaluate(() => {
+    const s = Arena._state(); const keys = Object.keys(s).filter(k => /^fx/.test(k) || ['extraTurns', 'extraCombat', 'fogTurn', 'groundNoBlockTurn', 'keepPlaying', 'gameOver', 'turn', 'phase', 'phaseIdx', 'activeSeat', 'myTurnCount', 'arrows'].includes(k));
+    const snap = { players: structuredClone(s.players), other: {} };
+    keys.forEach(k => { try { snap.other[k] = structuredClone(s[k]); } catch (e) {} });
+    window.__tableSnap = snap; return true;
+  }).catch(() => null);
+  // puts the whole table back as it was when the check started: players, every zone, life and counters, the turn,
+  // and every lasting effect the engine keeps, so nothing one check does can change the next
+  const restoreTable = (ok) => ok && page.evaluate(() => { try {
+    const s = Arena._state(); const sn = window.__tableSnap; if (!sn) return;
+    Object.keys(sn.players).forEach(k => { s.players[k] = sn.players[k]; });
+    Object.keys(s).forEach(k => { if (/^fx/.test(k) && !(k in sn.other) && k !== 'fxBusy') delete s[k]; });
+    Object.entries(sn.other).forEach(([k, v]) => { s[k] = v; });
+    s.stack.length = 0; s.mode2 = null; s.incoming = null; s.viewer = null;
+    if (s.attackers && s.attackers.clear) s.attackers.clear(); if (s.blocks && s.blocks.clear) s.blocks.clear(); if (s.selection && s.selection.clear) s.selection.clear();
+    document.querySelectorAll('.overlay.open, #sandbox-game-over.open').forEach(el => el.classList.remove('open'));
+    Arena.openTool('dice'); Arena.closeTool();
+  } catch (x) {} }).catch(() => {});
+  const step0 = r.step; r.step = (pg, name, fn) => /^Round \d/.test(name) ? step0.call(r, pg, name, async () => { await trimHand(); const sn = await snapTable(); try { return await fn(); } catch (e) { await page.keyboard.press('Escape').catch(() => {}); throw e; } finally { await restoreTable(sn); await wait(page, 200); } }) : step0.call(r, pg, name, fn);
   const handCard = (uid) => page.locator(`#arena-hand .hand-card[data-uid="${uid}"]`);
   const choosing = () => page.locator('body.fx-choosing').count();
 
@@ -1784,7 +1790,7 @@ async function suiteRules(browser, base, r) {
     const goaded = await page.evaluate(u => { const c = Arena._state().players.p2.zones.battlefield.find(x => x.uid === u); return !!(c && c.goaded && c.goaded.length); }, ot);
     assert(goaded, "Kardur should goad the opponent's creature");
     const atk = await perm('me', 'Test Kardur Attacker', 'Creature — Bear', '', { power: '2', toughness: '2' });
-    await page.evaluate(u => Arena._state().attackers.add(u), atk);
+    await page.evaluate(u => Arena._state().attackers.set(u, 'p2'), atk);
     const ol = await life('p2'), ml = await life('me');
     await cast('Test Murder', 'Instant', 'Destroy target creature.');
     await pick(atk); await drain();
