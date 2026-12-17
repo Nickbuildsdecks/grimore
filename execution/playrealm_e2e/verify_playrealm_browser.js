@@ -1318,6 +1318,54 @@ async function suiteRules(browser, base, r) {
     assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
   });
+  await r.step(page, 'Round 58: offspring makes a 1/1 copy, Rite of Replication copies once unkicked, Disrupt Decorum goads, Bloodthirsty Blade makes its creature attack', async () => {
+    await toMain();
+    const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const pickMany = async (uids) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; for (const u of uids) { await page.locator(`#fx-picker.open .fx-pick[data-uid="${u}"]`).click(); await wait(page, 120); } await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const mk = (zone, seat, name, tl, oracle, extra) => page.evaluate(([z, st, n, t, o, x]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r58' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 0; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil']) delete c[k]; Object.assign(c, x || {}); if (z === 'libtop') s.players[st].zones.library.unshift(c); else s.players[st].zones[z].push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [zone, seat, name, tl, oracle, extra]);
+    const perm = (seat, name, tl, oracle, extra) => mk('battlefield', seat, name, tl, oracle, extra);
+    const tidy = (uids) => page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, uids);
+    const cast = async (name, tl, oracle) => { const u = await inject(name, tl, oracle); await wait(page, 300); await handCard(u).click(); await wait(page, 500); return u; };
+    const mine = (name) => page.evaluate(n => Arena._state().players.me.zones.battlefield.filter(c => c.name === n).map(c => ({ uid: c.uid, token: !!c.isToken, p: c.power, t: c.toughness })), name);
+    const pickCast = async (v) => { for (let i = 0; i < 20 && !(await page.locator('#dialog-modal.open #dialog-body select').count()); i++) await wait(page, 200); const sel = page.locator('#dialog-modal.open #dialog-body select'); assert(await sel.count(), 'the cast should ask about the extra cost'); await sel.first().selectOption(v); await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 500); };
+    // Coruscation Mage cast with offspring: it enters along with a 1/1 token copy
+    const cm = await inject('Coruscation Mage', 'Creature — Otter Wizard', "Offspring {2} (You may pay an additional {2} as you cast this spell. If you do, when this creature enters, create a 1/1 token copy of it.)\nWhenever you cast a noncreature spell, this creature deals 1 damage to each opponent."); await wait(page, 300);
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.hand.find(x => x.uid === u); c.manaCost = '{1}{R}'; c.cmc = 2; c.power = '2'; c.toughness = '2'; c.colors = 'R'; }, cm);
+    await handCard(cm).click(); await wait(page, 500);
+    await pickCast('1'); await drain();
+    const mages = await mine('Coruscation Mage');
+    assert(mages.length === 2 && mages.some(x => !x.token) && mages.some(x => x.token && String(x.p) === '1' && String(x.t) === '1'), 'offspring should add a 1/1 token copy: ' + JSON.stringify(mages));
+    await tidy(mages.map(x => x.uid));
+    // Rite of Replication without kicker: one token copy of the target
+    const ogre = await perm('p2', 'Test Rite Ogre', 'Creature — Ogre', '', { power: '3', toughness: '3' });
+    const rite = await inject('Rite of Replication', 'Sorcery', "Kicker {5} (You may pay an additional {5} as you cast this spell.)\nCreate a token that's a copy of target creature. If this spell was kicked, create five of those tokens instead."); await wait(page, 300);
+    await handCard(rite).click(); await wait(page, 500);
+    await pickCast('0');
+    assert(await choosing(), 'Rite of Replication should ask for a target');
+    await page.locator(`.seat-opp .card[data-uid="${ogre}"]`).click(); await wait(page, 400); await drain();
+    const ogres = await mine('Test Rite Ogre');
+    assert(ogres.length === 1 && ogres[0].token, `unkicked Rite should make one token copy for you, made ${ogres.length}`);
+    await tidy([ogre, ...ogres.map(x => x.uid)]);
+    // Disrupt Decorum: the opponent's creature is goaded by you
+    const wolf = await perm('p2', 'Test Decorum Wolf', 'Creature — Wolf', '', { power: '2', toughness: '2' });
+    await cast('Disrupt Decorum', 'Sorcery', "Goad all creatures you don't control. (Until your next turn, those creatures attack each combat if able and attack a player other than you if able.)"); await drain();
+    const gd = await page.evaluate(u => Arena._state().players.p2.zones.battlefield.find(x => x.uid === u).goaded, wolf);
+    assert(gd && gd.length === 1 && gd[0].by === 'me', 'the Wolf should be goaded by you: ' + JSON.stringify(gd));
+    await tidy([wolf]);
+    // Bloodthirsty Blade: the equipped creature is goaded, so it is declared as an attacker
+    const gb = await perm('me', 'Test Blade Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+    const blade = await perm('me', 'Bloodthirsty Blade', 'Artifact — Equipment', "Equipped creature gets +2/+0 and is goaded.\n{1}: Attach Bloodthirsty Blade to target creature an opponent controls. Activate only as a sorcery.", { attachedTo: gb });
+    const gbp = await page.evaluate(u => Arena._types(u).pt.power, gb);
+    assert(gbp === 4, `the Blade should give +2/+0, the Bear is ${gbp} power`);
+    const ph0 = await page.evaluate(() => Arena._state().phase);
+    await page.evaluate(() => { Arena._state().phase = 'declareAttackers'; Arena._phase('declareAttackers', 'me'); });
+    await wait(page, 300);
+    const declared = await page.evaluate(u => Arena._state().attackers.has(u), gb);
+    await page.evaluate(p => { const s = Arena._state(); s.attackers.clear(); s.phase = p; }, ph0);
+    assert(declared, 'a goaded creature should be declared as an attacker');
+    await tidy([gb, blade]);
+  });
   await r.step(page, "Round 57: Wizard Class levels up as a sorcery and gains its level 2 ability only, Innkeeper's Talent doubles counters you put, Caretaker's Talent draws once for a batch of tokens", async () => {
     await toMain();
     const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };

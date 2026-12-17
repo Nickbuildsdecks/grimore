@@ -1460,6 +1460,7 @@ const Arena = (() => {
     if (c.note) tags.push(c.note);
     if (c.doesntUntap && ctx.zone === 'battlefield') tags.push("Doesn't untap");
     if (c.classLevel > 1 && ctx.zone === 'battlefield') tags.push(`Level ${c.classLevel}`);
+    if (c.goaded && c.goaded.length && ctx.zone === 'battlefield') tags.push('Goaded');
     if (ctx.zone === 'command' && P(c.owner)) { const tax = (P(c.owner).cmdTax[c.uid] || 0) * 2; if (tax) tags.push(`Tax +${tax}`); }
     if (tags.length) { note.style.display = ''; note.textContent = tags.join(' · '); } else note.style.display = 'none';
   }
@@ -4505,7 +4506,7 @@ const Arena = (() => {
       if (src.faceDown) return;
       if (!isLocalSeat(seat)) {
         // a remote aura/equipment on one of our creatures, or "creatures your opponents control get -1/-1"
-        if (src._ab && src.attachedTo && !isRemoteUid(src.attachedTo)) { const g = get(src.attachedTo); addBuff(g, src._ab); if (src._ab.ca) g.cantAttack = true; if (src._ab.cb) g.cantBlock = true; if (src._ab.nu) g.noUntap = true; if (src._ab.ub) g.unblockable = true; }
+        if (src._ab && src.attachedTo && !isRemoteUid(src.attachedTo)) { const g = get(src.attachedTo); addBuff(g, src._ab); if (src._ab.ca) g.cantAttack = true; if (src._ab.cb) g.cantBlock = true; if (src._ab.nu) g.noUntap = true; if (src._ab.ub) g.unblockable = true; if (src._ab.ma) g.mustAttack = true; }
         if (src._th) all.forEach(({ c, seat: s2 }) => { if (s2 !== seat && isLocalSeat(s2) && isCreature(c)) addBuff(get(c.uid), src._th); });
         return;
       }
@@ -4547,6 +4548,7 @@ const Arena = (() => {
           if (st.restrict.cantAttack) g.cantAttack = true;
           if (st.restrict.cantBlock) g.cantBlock = true;
           if (st.restrict.noUntap) g.noUntap = true;
+          if (st.restrict.goaded) g.mustAttack = true;
         }
         if (st.self) {
           const g = get(src.uid);
@@ -4613,9 +4615,9 @@ const Arena = (() => {
       const ab = { p: 0, t: 0, k: [] };
       fx.statics.forEach(st => {
         if (st.buff && st.buff.who === 'attached' && !(st.buff.ifLegendary && !/legendary/i.test(String((cardByUid(c.attachedTo) || {}).typeLine || '')))) { ab.p += st.buff.p || 0; ab.t += st.buff.t || 0; ab.k.push(...(st.buff.kws || [])); if (st.buff.per) { const s0 = findCard(c.uid); const n = s0 ? fxPerCount(st.buff.per, s0.seat) : 0; ab.p += st.buff.per.p * n; ab.t += st.buff.per.t * n; } }
-        if (st.restrict && st.restrict.who === 'attached') { if (st.restrict.cantAttack) ab.ca = 1; if (st.restrict.cantBlock) ab.cb = 1; if (st.restrict.noUntap) ab.nu = 1; if (st.restrict.unblockable) ab.ub = 1; }
+        if (st.restrict && st.restrict.who === 'attached') { if (st.restrict.goaded) ab.ma = 1; if (st.restrict.cantAttack) ab.ca = 1; if (st.restrict.cantBlock) ab.cb = 1; if (st.restrict.noUntap) ab.nu = 1; if (st.restrict.unblockable) ab.ub = 1; }
       });
-      if (ab.p || ab.t || ab.k.length || ab.ca || ab.cb || ab.nu || ab.ub) out.ab = ab;
+      if (ab.p || ab.t || ab.k.length || ab.ca || ab.cb || ab.nu || ab.ub || ab.ma) out.ab = ab;
     }
     if (fx && c.attachedTo && isRemoteUid(c.attachedTo)) { const st = fx.statics.find(x => x.overlay && x.status === 'auto'); if (st) out.ov = st.overlay; }
     if (fx) {
@@ -4629,7 +4631,7 @@ const Arena = (() => {
     if (typeof w.kw === 'string') c.kwWire = w.kw.slice(0, 200).split(',').map(s => s.trim()).filter(Boolean);
     if (Array.isArray(w.sb)) c._sb = [int(w.sb[0], -99, 99), int(w.sb[1], -99, 99)];
     c._ap = Array.isArray(w.ap) ? [int(w.ap[0], 0, 99), int(w.ap[1], 0, 99)] : null;
-    const rb = (b) => b && typeof b === 'object' ? { p: int(b.p, -99, 99), t: int(b.t, -99, 99), k: Array.isArray(b.k) ? b.k.slice(0, 8).map(x => str(x, 80)).filter(fxKwOk) : [], ca: !!b.ca, cb: !!b.cb, nu: !!b.nu, ub: !!b.ub } : null;
+    const rb = (b) => b && typeof b === 'object' ? { p: int(b.p, -99, 99), t: int(b.t, -99, 99), k: Array.isArray(b.k) ? b.k.slice(0, 8).map(x => str(x, 80)).filter(fxKwOk) : [], ca: !!b.ca, cb: !!b.cb, nu: !!b.nu, ub: !!b.ub, ma: !!b.ma } : null;
     c._ab = rb(w.ab); c._th = rb(w.th);
     const o = w.ov && typeof w.ov === 'object' ? w.ov : null;
     c._ov = o ? { loseAll: !!o.loseAll, pt: Array.isArray(o.pt) ? [int(o.pt[0], 0, 99), int(o.pt[1], 0, 99)] : undefined, colors: typeof o.colors === 'string' && /^[WUBRG]{0,5}$/.test(o.colors) ? o.colors : undefined, typeLine: o.typeLine ? str(o.typeLine, 80) : undefined, subtypes: o.subtypes ? str(o.subtypes, 40) : undefined, text: o.text ? str(o.text, 200) : undefined, name: o.name ? str(o.name, 40) : undefined } : null;
@@ -5619,6 +5621,21 @@ const Arena = (() => {
         fxDirty(); requestRender();
         return;
       }
+      case 'goad': {
+        // CR 701.15: goaded until the goader's next turn
+        let objs = [];
+        if (op.to) objs = fxCardsOf(fxRef(op.to, ctx));
+        else if (op.each) {
+          const seats = op.each.opp ? Object.keys(state.players).filter(s => s !== ctx.controller && !P(s).eliminated) : fxPlayersOf(fxRef(op.each.who, ctx)).map(o => o.seat);
+          seats.forEach(s => P(s) && P(s).zones.battlefield.forEach(c => { if (typesOf(c).isCreature) objs.push({ kind: 'card', uid: c.uid, seat: s }); }));
+        }
+        objs.forEach(o => {
+          const f = findCard(o.uid); if (!f || f.zone !== 'battlefield') return;
+          if (!isLocalSeat(f.seat)) { fxRemote(o, 'goad', {}); return; }
+          fxGoadLocal(f.card, ctx.controller);
+        });
+        return;
+      }
       case 'classLevel': {
         const src = cardByUid(ctx.srcUid); const loc = src && findCard(src.uid);
         if (!src || !loc || loc.zone !== 'battlefield') return;
@@ -5862,6 +5879,7 @@ const Arena = (() => {
           const def = { name: f.name || src.name, sid: src.sid, img: src.flipped ? null : src.img, faces: src.faces, typeLine: tl, oracle: f.oracle, power: f.power, toughness: f.toughness, loyalty: f.loyalty, colors: src.colors, manaCost: f.manaCost || src.manaCost, cmc: src.cmc };
           made.push(...createToken(def, Math.max(1, fxAmount(op.amt, ctx) || 1) * fxTokenMult(ctx.controller), { seat: ctx.controller, noCheckpoint: true }));
         });
+        if (op.setPT) made.forEach(c => { c.power = String(op.setPT.p); c.toughness = String(op.setPT.t); });   // offspring: a 1/1 copy (CR 702.175a)
         if (op.haste) made.forEach(c => fxPumpLocal(c, 0, 0, ['haste']));
         ctx.created = (ctx.created || []).concat(made.map(c => c.uid));
         return;
@@ -6615,7 +6633,7 @@ const Arena = (() => {
   }
   // keywords that last until end of turn, or until a player's next turn (Elspeth, Storm Slayer)
   function fxTempKws(c) { return (c.eotKws || []).concat(c.ntKws && c.ntKws.kws ? c.ntKws.kws : [], c._cloneKws || []); }
-  function fxEndNextTurnKws(seat) { Object.values(state.players).forEach(p => p.zones.battlefield.forEach(c => { if (c.ntKws && c.ntKws.seat === seat && c.ntKws.turn < state.turn) c.ntKws = null; })); }
+  function fxEndNextTurnKws(seat) { Object.values(state.players).forEach(p => p.zones.battlefield.forEach(c => { if (c.goaded) { c.goaded = c.goaded.filter(g => !(g.by === seat && g.turn < state.turn)); if (!c.goaded.length) c.goaded = null; } if (c.ntKws && c.ntKws.seat === seat && c.ntKws.turn < state.turn) c.ntKws = null; })); }
   function fxPumpLocal(c, p, t, kws) {
     c.ptMod = { p: (c.ptMod.p || 0) + p, t: (c.ptMod.t || 0) + t };
     if (kws && kws.length) c.eotKws = [...new Set([...(c.eotKws || []), ...kws.filter(fxKwOk)])];
@@ -6746,6 +6764,12 @@ const Arena = (() => {
     if (n > 0 && FX) { const f = findCard(c.uid); if (f) fxEvent('counterAdded', { uid: c.uid, seat: f.seat, kind, before: c.counters[kind] - n, after: c.counters[kind], amt: n }); }
     playAudioSound('counter');
     runSBA();
+  }
+  function fxGoadLocal(c, by) {
+    const g = (c.goaded || []).filter(x => x.by !== by);
+    g.push({ by, turn: state.turn });
+    c.goaded = g; fxDirty(); requestRender();
+    log(`${nm(c)} is goaded by ${pname(by)}: it attacks each combat if able, and a player other than ${pname(by)} if able.`);
   }
   function fxTapLocal(c, how) {
     if (how === 'untap') setTapped(c, false);
@@ -7435,7 +7459,7 @@ const Arena = (() => {
       const cost = fx.kicker.toUpperCase();
       if (!fxHuman(seat)) extra.kicked = fxCanPayAI(seat, (c.cmc || 0) + fxManaCount(cost)) ? 1 : 0;
       else {
-        const v = await ask({ title: `${extra.srcName}: kicker`, message: `Kicker ${cost}. Pay it as you cast this spell to get its kicked effect.`, fields: [{ key: 'k', type: 'select', label: 'Cast', options: [{ label: 'Without kicker', value: '0' }, { label: `With kicker (${cost} more)`, value: '1' }], value: '0' }], ok: 'Cast' });
+        const v = fx.offspring ? await ask({ title: `${extra.srcName}: offspring`, message: `Offspring ${cost}. Pay it as you cast this spell, and a 1/1 token copy of it enters with it.`, fields: [{ key: 'k', type: 'select', label: 'Cast', options: [{ label: 'Without offspring', value: '0' }, { label: `With offspring (${cost} more)`, value: '1' }], value: '0' }] }) : await ask({ title: `${extra.srcName}: kicker`, message: `Kicker ${cost}. Pay it as you cast this spell to get its kicked effect.`, fields: [{ key: 'k', type: 'select', label: 'Cast', options: [{ label: 'Without kicker', value: '0' }, { label: `With kicker (${cost} more)`, value: '1' }], value: '0' }], ok: 'Cast' });
         if (!v) return false;
         extra.kicked = v.k === '1' ? 1 : 0;
       }
@@ -7957,6 +7981,7 @@ const Arena = (() => {
     const t = typesOf(c);
     const types = ['creature', 'artifact', 'enchantment', 'instant', 'sorcery', 'planeswalker', 'land', 'battle'].filter(k => t['is' + k[0].toUpperCase() + k.slice(1)]);
     if ((c.colors || '').length > 1) types.push('multicolored');
+    if (!String(c.colors || '').replace(/[^WUBRG]/g, '').length) types.push('colorless');
     if (t.isLegendary) types.push('legendary');
     ['aura', 'equipment', 'vehicle'].forEach(s => { if (new RegExp(`\\b${s}\\b`, 'i').test(faceOf(c).typeLine || c.typeLine || '')) types.push(s); });
     const ev = Object.assign({ seat, uid: c.uid, mv, types, typeLine: faceOf(c).typeLine || c.typeLine || '' }, fxCountCast(seat, types, c.colors));
@@ -8528,7 +8553,7 @@ const Arena = (() => {
     const loc = u ? findCard(u) : null;
     const card = loc && loc.seat === 'me' ? loc.card : null;
     const done = (text) => { advise(`${who}: ${text}`, 'warning'); toast(`${who}: ${text}`, 'warn', null, [{ label: 'Undo', fn: undo }]); requestRender(); };
-    const needCard = ['chaos', 'damage', 'destroy', 'exile', 'flicker', 'hand', 'library', 'pump', 'counters', 'tap', 'untap', 'freeze', 'flag', 'counter', 'counterUnless'];
+    const needCard = ['goad', 'chaos', 'damage', 'destroy', 'exile', 'flicker', 'hand', 'library', 'pump', 'counters', 'tap', 'untap', 'freeze', 'flag', 'counter', 'counterUnless'];
     if (needCard.includes(d.op) && !card) return;
     checkpoint(`${who}'s effect`);
     switch (d.op) {
@@ -8549,6 +8574,7 @@ const Arena = (() => {
       case 'hand': moveCard(card.uid, card.owner || 'me', 'hand', { silent: true }); done(`returned ${nm(card)} to your hand.`); return;
       case 'library': moveCard(card.uid, card.owner || 'me', 'library', { silent: true, toBottom: !!d.bottom }); done(`put ${nm(card)} on the ${d.bottom ? 'bottom' : 'top'} of your library.`); return;
       case 'pump': fxPumpLocal(card, int(d.p, -99, 99), int(d.t, -99, 99), Array.isArray(d.k) ? d.k.slice(0, 6).map(x => str(x, 80)).filter(fxKwOk) : []); done(`changed ${nm(card)} until end of turn.`); return;
+      case 'goad': fxGoadLocal(card, slot); done(`goaded ${nm(card)}.`); return;
       case 'counters': { const kind = str(d.kind, 18); if (!kind) return; fxCountersLocal(card, kind, int(d.n, 1, 99)); done(`put ${escapeHtml(kind)} counters on ${nm(card)}.`); return; }
       case 'tap': case 'untap': case 'freeze': fxTapLocal(card, d.op); done(`${d.op === 'untap' ? 'untapped' : 'tapped'} ${nm(card)}.`); return;
       case 'flag': if (d.flag === 'regen') { card.regen = (card.regen || 0) + 1; done(`${nm(card)} has a regeneration shield.`); return; } if (d.flag === 'unblockable' || d.flag === 'cantBlock') { card.eotFlags = Object.assign({}, card.eotFlags, { [d.flag]: true }); done(`${nm(card)} ${d.flag === 'cantBlock' ? "can't block" : "can't be blocked"} this turn.`); } if (d.flag === 'noCombatDmg') { card.eotFlags = Object.assign({}, card.eotFlags, { noCombatDmg: true }); done(`${nm(card)} deals and is dealt no combat damage this turn.`); } return;
@@ -8644,7 +8670,7 @@ const Arena = (() => {
         delete state.fxLent[id];
         const c = w.card;
         const dest = ['battlefield', 'graveyard', 'exile', 'hand', 'library'].includes(d.dest) ? d.dest : 'graveyard';
-        c.damage = 0; c.attachedTo = null; c.ptMod = { p: 0, t: 0 }; c.eotFlags = null; c.eotKws = null; c.ntKws = null; c.classLevel = null;
+        c.damage = 0; c.attachedTo = null; c.ptMod = { p: 0, t: 0 }; c.eotFlags = null; c.eotKws = null; c.ntKws = null; c.classLevel = null; c.goaded = null;
         if (dest === 'battlefield') { c.tapped = !!d.tp; c.counters = readCounters(d.c); me().zones.battlefield.push(c); }
         else if (!c.isToken) { c.tapped = false; c.counters = {}; if (dest === 'library') me().zones.library.unshift(c); else me().zones[dest].push(c); }
         done(`${dest === 'battlefield' ? 'gave back' : 'sent'} ${nm(c)}${dest === 'battlefield' ? '' : ' to your ' + dest}.`);
@@ -9040,6 +9066,8 @@ const Arena = (() => {
     fxTempKws(c).forEach(k => { if (KW_FLAG[k]) t[KW_FLAG[k]] = true; else fxAddProt(t, k); });
     if (c.eotFlags) { if (c.eotFlags.unblockable) t.isUnblockable = true; if (c.eotFlags.cantBlock) t.cantBlock = true; if (c.eotFlags.creature) { t.isCreature = true; if (!c.eotFlags.noArt) t.isArtifact = true; } }
     if (c.kwWire && c.kwWire.includes('animated')) t.isCreature = true;
+    // goaded (CR 701.15b): it attacks each combat if able
+    if (c.goaded && c.goaded.length) { t.mustAttack = true; t.goadedBy = c.goaded.map(g => g.by); }
     if (FX && !c.faceDown && !isRemoteUid(c.uid)) {
       const g = fxGrants().get(c.uid);
       if (g) {

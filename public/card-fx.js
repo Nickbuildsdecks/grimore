@@ -537,6 +537,10 @@
       const p = /^(?:it|that creature|@t\d+) gets ([+-]\d+)\/([+-]\d+) until end of turn$/.exec(t2);
       const pumps = prev.filter(o => o.op === 'pump');
       if (p && pumps.length === 1) ops = prev.map(o => o.op === 'pump' ? Object.assign({}, o, { p: +p[1], t: +p[2] }) : o);
+      // Rite of Replication: "create five of those tokens instead"
+      const ct = new RegExp(`^create (${NUM}) of those tokens$`).exec(t2);
+      const mades = prev.filter(o => o.op === 'copyToken' || o.op === 'tokens');
+      if (ct && mades.length === 1) ops = prev.map(o => o === mades[0] ? Object.assign({}, o, { amt: amount(ct[1], ctx) }) : o);
     }
     if (!ops || !ops.length) return false;
     if (instead && prev.length) { eff.ops.splice(prevStart); eff.ops.push({ op: 'if', cond, ops, orElse: prev }); }
@@ -918,6 +922,9 @@
     // Fury, Fire // Ice: "deals N damage divided as you choose among ..." (the split is announced with the targets, CR 601.2d)
     // The Earth Crystal, Biogenic Upgrade: "distribute two +1/+1 counters among one or two target creatures" (split announced with the targets, CR 601.2d)
     [/^~ becomes level (\d+)$/, (m) => [{ op: 'classLevel', n: +m[1] }]],
+    // goad (CR 701.15): until the goader's next turn it attacks each combat if able, and a player other than the goader if able
+    [/^goad (@t\d+|it|that creature|~|enchanted creature|equipped creature)$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'goad', to }] : null; }],
+    [/^goad (?:each|all) (?:other )?creatures? (you don't control|your opponents control|(that player|defending player|@t\d+) controls)$/, (m, ctx) => { if (!m[2]) return [{ op: 'goad', each: { opp: true } }]; const who = readRef(m[2], ctx); return who ? [{ op: 'goad', each: { who } }] : null; }],
     [/^~ becomes a copy of (@t\d+)(, except it has this ability)?$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'becomeCopy', to, keepAbility: !!m[2] }] : null; }],
     [/^move an? (?:([+-]\d+\/[+-]\d+) )?counter from (@t\d+) onto (@t\d+)$/, (m, ctx) => { const from = readRef(m[2], ctx), to = readRef(m[3], ctx); return from && to && !m[1] ? [{ op: 'moveCounter', from, to }] : null; }],
     [/^distribute (\w+) ([+-]\d+\/[+-]\d+) counters among (@t\d+)$/, (m, ctx) => { const to = readRef(m[3], ctx); const n = num(m[1]); return to && to.t != null && n ? [{ op: 'counters', kind: m[2], amt: { n }, to, divided: true }] : null; }],
@@ -1396,7 +1403,7 @@
     [/^a modified creature you control deals combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { modified: true } })],
     [/^one or more artifact creatures you control deal combat damage to a player$/, () => ({ event: ['youArtCombatDamage'] })],
     [/^one or more creatures you control (?:each )?with power greater than (?:their|its) base power deals? combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { pumped: true }, batch: true })],
-    [/^you cast an? (artifact|enchantment|instant|sorcery|legendary|multicolored|historic|kicked|aura|equipment|vehicle) spell$/, (m) => ({ event: ['cast'], filter: { is: [m[1]] } })],
+    [/^you cast an? (artifact|enchantment|instant|sorcery|legendary|multicolored|colorless|historic|kicked|aura|equipment|vehicle) spell$/, (m) => ({ event: ['cast'], filter: { is: [m[1]] } })],
     // Syr Konrad (CR 603.10a, 700.4): a creature dies, reaches a graveyard from elsewhere, or leaves your graveyard
     [/^konrad-event$/, () => ({ event: ['diesOther', 'toGyOther', 'leftGy'], filter: { kind: 'creature', gyMine: true } })],
     // Desecrated Tomb
@@ -1863,6 +1870,8 @@
     if ((m = /^(enchanted|equipped) creature gets ([+-]\d+)\/([+-]\d+)(?: and has (.+))?$/.exec(line))) { const kws = m[4] ? kwSplit(m[4]) : []; return { kind: 'static', text: line, buff: { who: 'attached', p: +m[2], t: +m[3], kws }, status: m[4] && !kws.length ? 'assist' : 'auto' }; }
     if ((m = /^(enchanted|equipped) creature has (.+)$/.exec(line))) { const kws = kwSplit(m[2]); return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws }, status: kws.length ? 'auto' : 'manual' }; }
     if (/^enchanted creature can't attack or block(?:, and its activated abilities can't be activated)?$/.test(line)) return { kind: 'static', text: line, restrict: { who: 'attached', cantAttack: true, cantBlock: true }, status: /activated/.test(line) ? 'assist' : 'auto' };
+    // Bloodthirsty Blade, Shiny Impetus: "enchanted/equipped creature gets +2/+0 and is goaded" (CR 701.15)
+    if ((m = /^(?:enchanted|equipped) creature (?:gets ([+-]\d+)\/([+-]\d+) and )?is goaded$/.exec(line))) return { kind: 'static', text: line, buff: m[1] ? { who: 'attached', p: +m[1], t: +m[2], kws: [] } : undefined, restrict: { who: 'attached', goaded: true }, status: 'auto' };
     if (/^enchanted creature can't attack$/.test(line)) return { kind: 'static', text: line, restrict: { who: 'attached', cantAttack: true }, status: 'auto' };
     if (/^enchanted creature can't block$/.test(line)) return { kind: 'static', text: line, restrict: { who: 'attached', cantBlock: true }, status: 'auto' };
     if (/^enchanted creature doesn't untap during its controller's untap step$/.test(line)) return { kind: 'static', text: line, restrict: { who: 'attached', noUntap: true }, status: 'auto' };
@@ -2053,6 +2062,11 @@
             k.status = 'auto';
             out.triggers.push({ kind: 'trigger', text: 'fabricate ' + k.param, cond: '~ enters', event: ['etb'], effect: { targets: [], ops: [{ op: 'fabricate', n: +k.param }], unparsed: [], status: 'auto', text: 'fabricate ' + k.param }, once: false, status: 'auto', keyword: true });
           }
+          // offspring (CR 702.175): an optional additional cost; when it enters, if paid, a 1/1 token copy of it
+          if (k.name === 'offspring' && /^(\{[^}]+\})+$/.test(k.param || '')) {
+            k.status = 'auto'; out.kicker = k.param; out.offspring = true;
+            out.triggers.push({ kind: 'trigger', text: 'offspring', cond: '~ enters', event: ['etb'], ifCond: { kicked: true }, effect: { targets: [], ops: [{ op: 'copyToken', to: { self: true }, amt: { n: 1 }, setPT: { p: 1, t: 1 } }], unparsed: [], status: 'auto', text: 'create a 1/1 token copy of it' }, once: false, status: 'auto' });
+          }
           if (k.name === 'multikicker') { if (/^(\{[^}]+\})+$/.test(k.param)) { k.status = 'auto'; out.kicker = k.param; out.multikicker = true; } }
           // evoke: an alternative cost, then "when it enters, if it was evoked, sacrifice it" (CR 702.74)
           if (k.name === 'evoke') {
@@ -2205,7 +2219,7 @@
     out.nodes.forEach(n => {
       if (n.kind === 'activated' && n.status !== 'auto' && n.status !== 'none' && n.effect && !(n.effect.ops || []).length && (n.effect.unparsed || []).length && n.effect.unparsed.every(manaLine)) { n.status = 'none'; n.effect.status = 'none'; }
       if (n.kind === 'static' && n.status === 'manual' && /^creature spells you control can't be countered$|^(?:this spell|~) can't be countered$/.test(n.text)) n.status = 'none';
-      if (n.kind === 'trigger' && n.status === 'manual' && /^(?:enchanted|a) land (?:you control )?is tapped for mana$|^you tap a (?:land|permanent) for mana$/.test(n.cond || '')) n.status = 'none';
+      if (n.kind === 'trigger' && n.status === 'manual' && /^(?:enchanted|a) land (?:you control )?is tapped for mana$|^you tap a (?:land|permanent) for mana$|^you tap a (?:land|permanent) for \{[wubrgc]\}$/.test(n.cond || '')) n.status = 'none';
     });
     const st = out.nodes.map(n => n.status);
     out.coverage = !out.nodes.length ? 'vanilla' : st.every(s => s === 'auto' || s === 'none') ? 'full' : st.some(s => s === 'auto' || s === 'none' || s === 'assist') ? 'partial' : 'manual';
