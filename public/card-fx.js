@@ -256,6 +256,8 @@
     s = s.replace(/ among (one or two|one, two, or three|any number of) targets\b/g, ' among $1 any target');
     // Haywire Mite: "target noncreature artifact or noncreature enchantment" is one adjective over both nouns
     s = s.replace(/\btarget (non[a-z]+) ([a-z]+) or \1 ([a-z]+)\b/g, 'target $1 $2 or $3');
+    // Skyclave Apparition: "target nonland, nontoken permanent" is two adjectives on one noun
+    s = s.replace(/\btarget (non[a-z]+), (non[a-z]+) /g, 'target $1 $2 ');
     // Nesting Grounds: "onto a second target permanent" is another, different target
     s = s.replace(/\ba second target\b/g, 'another target');
     // Drakuseth: "each of up to two other targets" are other any-targets
@@ -2388,6 +2390,16 @@
       if (n.kind === 'activated' && n.status !== 'auto' && n.status !== 'none' && n.effect && !(n.effect.ops || []).length && (n.effect.unparsed || []).length && n.effect.unparsed.every(manaLine)) { n.status = 'none'; n.effect.status = 'none'; }
       if (n.kind === 'static' && n.status === 'manual' && /^creature spells you control can't be countered$|^(?:this spell|~) can't be countered$/.test(n.text)) n.status = 'none';
       if (n.kind === 'trigger' && n.status === 'manual' && /^(?:enchanted|a) land (?:you control )?is tapped for mana$|^you tap a (?:land|permanent) for mana$|^you tap a (?:land|permanent) for \{[wubrgc]\}$/.test(n.cond || '')) n.status = 'none';
+    });
+    // Skyclave Apparition: the card its enters trigger exiled is remembered; when it leaves, that card's owner gets an X/X token (CR 607.2a)
+    out.triggers.forEach(t => {
+      const tm = t.status === 'manual' && t.effect && (t.effect.unparsed || []).length === 1 && /^the exiled card's owner creates an x\/x (white|blue|black|red|green|colorless) ([a-z]+) creature token, where x is the mana value of the exiled card$/.exec(t.effect.unparsed[0]);
+      const ex = tm && out.triggers.find(u => u !== t && u.status === 'auto' && (u.event || []).includes('etb') && u.effect && u.effect.ops.length === 1 && u.effect.ops[0].op === 'exile');
+      if (!ex) return;
+      ex.effect.ops[0].remember = true;
+      const C = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G', colorless: 'C' };
+      t.effect = Object.assign({}, t.effect, { ops: [{ op: 'tokenForRemembered', color: C[tm[1]], subtype: tm[2][0].toUpperCase() + tm[2].slice(1) }], unparsed: [], status: 'auto' });
+      t.status = 'auto';
     });
     const st = out.nodes.map(n => n.status);
     out.coverage = !out.nodes.length ? 'vanilla' : st.every(s => s === 'auto' || s === 'none') ? 'full' : st.some(s => s === 'auto' || s === 'none' || s === 'assist') ? 'partial' : 'manual';

@@ -1353,6 +1353,41 @@ async function suiteRules(browser, base, r) {
     assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
   });
+  await r.step(page, 'Round 70: Skyclave Apparition exiles a small permanent and leaves a token for its owner', async () => {
+    await toMain();
+    const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const pickMany = async (uids) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; for (const u of uids) { await page.locator(`#fx-picker.open .fx-pick[data-uid="${u}"]`).click(); await wait(page, 120); } await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const mk = (zone, seat, name, tl, oracle, extra) => page.evaluate(([z, st, n, t, o, x]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r70' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 0; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil']) delete c[k]; Object.assign(c, x || {}); if (z === 'libtop') s.players[st].zones.library.unshift(c); else s.players[st].zones[z].push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [zone, seat, name, tl, oracle, extra]);
+    const perm = (seat, name, tl, oracle, extra) => mk('battlefield', seat, name, tl, oracle, extra);
+    const tidy = (uids) => page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, uids);
+    const cast = async (name, tl, oracle) => { const u = await inject(name, tl, oracle); await wait(page, 300); await handCard(u).click(); await wait(page, 500); return u; };
+    const zoneOf = (u) => page.evaluate(x => { for (const [st, p] of Object.entries(Arena._state().players)) for (const [z, cs] of Object.entries(p.zones)) if (cs.some(c => c.uid === x)) return st + ':' + z; return null; }, u);
+    const answer = async (yes) => { for (let i = 0; i < 20; i++) { const d = page.locator('#dialog-modal.open'); if (await d.count()) { await page.locator(`#dialog-modal.open #dialog-foot ${yes ? '.arena-btn-primary' : '.arena-btn-ghost'}`).click(); await wait(page, 300); return true; } if (!(await page.evaluate(() => Arena._state().stack.length))) return false; await wait(page, 300); } return false; };
+    const hand = () => page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    const life = (st) => page.evaluate(x => Arena._state().players[x].life, st);
+    const choosingNow = () => page.evaluate(() => document.body.classList.contains('fx-choosing'));
+    const drainT = async (tgt) => { for (let k = 0; k < 30; k++) { const d = page.locator('#dialog-modal.open'); if (await d.count()) { await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 300); continue; } if (tgt && await choosingNow()) { await page.locator(tgt).first().click(); await wait(page, 400); continue; } if (!(await page.evaluate(() => Arena._state().stack.length)) && k > 3) break; await wait(page, 300); } await settle(); await wait(page, 400); };
+    const big = await perm('p2', 'Test Five Drop', 'Creature — Giant', '', { power: '5', toughness: '5', cmc: 5 });
+    const three = await perm('p2', 'Test Three Rock', 'Artifact', '', { cmc: 3 });
+    const sky = await perm('me', 'Skyclave Apparition', 'Creature — Kor Spirit', "When this creature enters, exile up to one target nonland, nontoken permanent you don't control with mana value 4 or less.\nWhen this creature leaves the battlefield, the exiled card's owner creates an X/X blue Illusion creature token, where X is the mana value of the exiled card.", { power: '2', toughness: '2', cmc: 3 });
+    await page.evaluate(u => Arena._enter(u, 'me'), sky); await wait(page, 500);
+    for (let k = 0; k < 20 && !(await choosingNow()); k++) { const d = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await d.count()) await d.click(); await wait(page, 250); }
+    const cands = await page.evaluate(([a, b]) => ({ a: !!document.querySelector(`.seat-opp .card.fx-cand[data-uid="${a}"], .seat-opp .card.targetable[data-uid="${a}"]`), b: !!document.querySelector(`.seat-opp .card.fx-cand[data-uid="${b}"], .seat-opp .card.targetable[data-uid="${b}"]`) }), [three, big]);
+    await drainT(`.seat-opp .card[data-uid="${three}"]`);
+    assert((await zoneOf(three)) === 'p2:exile', 'Skyclave Apparition should exile the mana value 3 permanent: ' + (await zoneOf(three)) + ' ' + JSON.stringify(cands));
+    assert((await zoneOf(big)) === 'p2:battlefield', 'the mana value 5 creature is too big for Skyclave Apparition: ' + (await zoneOf(big)));
+    const kill = await inject('Test Murder', 'Instant', 'Destroy target creature.'); await wait(page, 300);
+    await handCard(kill).click(); await wait(page, 400);
+    await drainT(`.seat-me .card[data-uid="${sky}"]`);
+    await drainT(null);
+    assert((await zoneOf(sky)) === 'me:graveyard', 'Skyclave Apparition should have died: ' + (await zoneOf(sky)));
+    const ill = await page.evaluate(() => Arena._state().players.p2.zones.battlefield.filter(c => c.isToken && /Illusion/.test(c.typeLine || '')).map(c => [c.power, c.toughness]));
+    assert(ill.length === 1 && String(ill[0][0]) === '3' && String(ill[0][1]) === '3', 'the exiled card\'s owner should get one 3/3 Illusion: ' + JSON.stringify(ill));
+    assert((await zoneOf(three)) === 'p2:exile', 'the exiled card stays in exile: ' + (await zoneOf(three)));
+    await page.evaluate(() => { const b = Arena._state().players.p2.zones.battlefield; for (let k = b.length - 1; k >= 0; k--) if (b[k].isToken && /Illusion/.test(b[k].typeLine || '')) b.splice(k, 1); });
+    await tidy([big, three, sky, kill]);
+  });
   await r.step(page, 'Round 69: Dark Confidant, exert, Torpor Orb, Chatterfang and a toughness search', async () => {
     await toMain();
     const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };

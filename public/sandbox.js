@@ -5284,6 +5284,24 @@ const Arena = (() => {
         return;
       }
       case 'returnLinked': fxReturnLinked(ctx.srcUid, false); return;
+      case 'tokenForRemembered': {
+        // Skyclave Apparition: the owner of each card it exiled creates an X/X token, X being that card's mana value (CR 607.2a)
+        const L = state.fxLinked && state.fxLinked[ctx.srcUid]; if (!L || !L.length) { log(`${escapeHtml(ctx.srcName || 'It')}: no exiled card, so no token.`); return; }
+        const keep = [];
+        L.forEach(e => {
+          if (e.until) { keep.push(e); return; }
+          const f = findCard(e.uid); const card = f && f.card;
+          const mv = card && !card.isToken ? (+card.cmc || 0) : 0;
+          const owner = (card && card.owner && P(card.owner)) ? card.owner : (f ? f.seat : e.seat);
+          const def = { name: op.subtype, typeLine: 'Token Creature — ' + op.subtype, power: String(mv), toughness: String(mv), colors: op.color || '', oracle: '' };
+          if (isLocalSeat(owner)) fxMakeTokens(def, 1, owner, { noCheckpoint: true });
+          else fxRemote({ kind: 'player', seat: owner }, 'tokens', { n: 1, tapped: 0, named: '', def });
+          log(`${escapeHtml(ctx.srcName || 'It')} left the battlefield: ${pname(owner)} ${owner === 'me' ? 'create' : 'creates'} a ${mv}/${mv} ${escapeHtml(op.subtype)} token.`);
+        });
+        if (keep.length) state.fxLinked[ctx.srcUid] = keep; else delete state.fxLinked[ctx.srcUid];
+        requestRender();
+        return;
+      }
       case 'bounce': case 'toHand': fxCardsOf(fxRef(op.to, ctx)).forEach(o => { fxBeam(ctx, o); fxMoveTo(o, 'hand'); }); return;
       case 'animate':
         fxCardsOf(fxRef(op.to, ctx)).forEach(o => {
