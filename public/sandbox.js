@@ -725,7 +725,7 @@ const Arena = (() => {
     return structuredClone({
       players, stack: state.stack, arrows: state.arrows.filter(a => a.from.seat === 'me' || !P(a.from.seat) || !P(a.from.seat).isRemote),
       turn: state.turn, phase: state.phase, activeSeat: state.activeSeat, myTurnCount: state.myTurnCount,
-      attackers: [...state.attackers.entries()], nextUid: state.nextUid, gameOver: state.gameOver,
+      attackers: [...state.attackers.entries()], nextUid: state.nextUid, gameOver: state.gameOver, dayNight: state.dayNight || null,
     });
   }
   function checkpoint(label) {
@@ -744,7 +744,7 @@ const Arena = (() => {
     state.turn = s.turn; state.phase = s.phase; state.phaseIdx = PHASE_ORDER.indexOf(s.phase);
     state.activeSeat = s.activeSeat; state.myTurnCount = s.myTurnCount;
     state.attackers = new Map(s.attackers); state.nextUid = Math.max(state.nextUid, s.nextUid);
-    state.gameOver = s.gameOver;
+    state.gameOver = s.gameOver; state.dayNight = s.dayNight || null;
     state.selection.clear();
     hideOverlay('sandbox-game-over');
     log(`Undid: ${escapeHtml(entry.label)}`);
@@ -871,6 +871,9 @@ const Arena = (() => {
         c.sick = t.isCreature && !t.hasHaste;
         if (t.isPlaneswalker && c.loyalty != null && c.counters.loyalty === undefined) c.counters.loyalty = c.loyalty;
         c._enter = Date.now();
+        // daybound: if it's neither day nor night, it becomes day; at night it enters transformed (CR 726.2, 702.145e)
+        if (!c.faceDown && fxBound(c, 'daybound')) { if (!state.dayNight) setDayNight('day'); else if (state.dayNight === 'night') { c.flipped = true; } }
+        else if (!c.faceDown && fxBound(c, 'nightbound') && !state.dayNight) setDayNight('night');
       }
       c.row = opts.row || (enteringFresh ? defaultRow(c) : c.row) || defaultRow(c);
       const bf = dest.zones.battlefield;
@@ -1218,6 +1221,26 @@ const Arena = (() => {
     log(`${escapeHtml(c.name)} transformed to <strong>${escapeHtml(f.name || 'its back face')}</strong>.`);
     playAudioSound('spell_cast');
     requestRender();
+  }
+  // ── Day and night (CR 726) ──────────────────────────────
+  const fxBound = (c, kw) => { if (!FX || !fxOn() || c.faceDown) return false; const fo = fxOf(c); return !!(fo && fo.has && fo.has(kw)); };
+  function setDayNight(v, opts = {}) {
+    if (v !== 'day' && v !== 'night') return;
+    const was = state.dayNight; state.dayNight = v;
+    if (was !== v && !opts.silent) { log(`It becomes <strong>${v}</strong>.`); toast(`It's ${v} now.`, 'info', '726'); }
+    // daybound permanents transform when night falls; nightbound ones transform back when it's day (CR 702.145)
+    state.seats.forEach(seat => { if (!isLocalSeat(seat)) return; P(seat).zones.battlefield.forEach(c => {
+      if ((v === 'night' && fxBound(c, 'daybound')) || (v === 'day' && fxBound(c, 'nightbound'))) { c.flipped = !c.flipped; const f = faceOf(c); log(`${escapeHtml(c.name)} transformed to <strong>${escapeHtml(f.name || 'its other face')}</strong>.`); }
+    }); });
+    fxDirty(); requestRender();
+  }
+  // at the start of each turn: night if the last turn's player cast no spells, day if they cast two or more (CR 726.3a)
+  function dayNightAdvance(prevSeat) {
+    if (!state.dayNight) return;
+    const e = state.fxCastLog && state.fxCastLog[prevSeat];
+    const n = e && e.turn === state.turn ? e.all : 0;
+    if (state.dayNight === 'day' && n === 0) setDayNight('night');
+    else if (state.dayNight === 'night' && n >= 2) setDayNight('day');
   }
   function toggleFaceDown(uid) {
     const c = cardByUid(uid); if (!c) return;
@@ -3186,7 +3209,7 @@ const Arena = (() => {
 
   function beginFirstTurn() {
     state.started = true;
-    state.turn = 1;
+    state.turn = 1; state.dayNight = null;
     state.myTurnCount = 0;
     state.activeSeat = state.firstSeat;
     advise(`${state.firstSeat === 'me' ? 'You are' : pname(state.firstSeat) + ' is'} on the play. Good luck!`, 'success');
@@ -3259,12 +3282,13 @@ const Arena = (() => {
     while (state.extraTurns && state.extraTurns.length && !next) { const x = state.extraTurns.pop(); if (P(x) && !P(x).eliminated) next = x; }
     if (next) { if (!state.turnResume) state.turnResume = state.activeSeat; log(`${next === 'me' ? 'You take' : pname(next) + ' takes'} an extra turn.`); }
     else { const from = state.turnResume && P(state.turnResume) ? state.turnResume : state.activeSeat; state.turnResume = null; next = nextAliveSeat(from); }
-    if (!(P(next) && P(next).isDummy)) state.turn++;
+    const prevSeat = state.activeSeat;
+    if (!(P(next) && P(next).isDummy)) { dayNightAdvance(prevSeat); state.turn++; }
     state.activeSeat = next;
     state.phase = 'untap'; state.phaseIdx = 0;
     playAudioSound('phase_step');
     if (state.mode === 'mp') {
-      mpSend('turn', { active: P(next).mpSeat || state.mpMySeat, turn: state.turn, resume: state.turnResume ? (P(state.turnResume).mpSeat || state.mpMySeat) : null });
+      mpSend('turn', { active: P(next).mpSeat || state.mpMySeat, turn: state.turn, resume: state.turnResume ? (P(state.turnResume).mpSeat || state.mpMySeat) : null, dn: state.dayNight || null });
       if (next === 'me') startMyTurn();
       else { log(`${pname(next)}'s turn.`); requestRender(); }
       return;
@@ -5251,6 +5275,8 @@ const Arena = (() => {
     try { return await fxRunOp0(op, ctx); } finally { fxPutBy = prevPut; }
   }
   async function fxRunOp0(op, ctx) {
+    // backup: "if that's another creature, it gains ..." (CR 702.165a)
+    if (op.ifOther && fxCardsOf(fxRef(op.to, ctx)).every(o => o.uid === ctx.srcUid)) return;
     const srcCard = cardByUid(ctx.srcUid) || (ctx.lki && ctx.lki[ctx.srcUid] && ctx.lki[ctx.srcUid].card);
     const srcT = srcCard ? typesOf(srcCard) : null;
     switch (op.op) {
@@ -10138,6 +10164,7 @@ const Arena = (() => {
         if (!key) return;
         state.turn = Math.max(state.turn, int(d.turn, 1, 9999));
         state.turnResume = d.resume != null ? localKeyForSeat(parseInt(d.resume)) : null;
+        if ((d.dn === 'day' || d.dn === 'night') && d.dn !== state.dayNight) setDayNight(d.dn);
         cleanupDamage('me');          // the turn that just ended had its cleanup step (CR 514.2)
         if (key === 'me') { startMyTurn(); toast('Your turn!', 'info'); }
         else { state.activeSeat = key; state.phase = (P(key).phase && P(key).phase !== 'cleanup') ? P(key).phase : 'untap'; log(`${escapeHtml(P(key).name)}'s turn.`); fxSeedborn(key); requestRender(); }
@@ -10341,7 +10368,7 @@ const Arena = (() => {
     // multiplayer bridge
     _mpBegin, _mpGetSnapshot, _mpApplyRemote, _mpNotify, _mpOnAction, _mpSeatGone, _mpConcede, _mpExportLocal, _mpResume,
     // debug / tests
-    _state: () => state, _rules: (m) => { const was = settings.rulesMode; if (m) settings.rulesMode = m; return was; }, _renders: () => renderCount, _granted: (u) => { const c = cardByUid(u); return c ? fxGrantedTrigs(c).map(t => t.text) : null; }, executeAITurn, _phase: (ph, seat) => fxOnPhase(ph, seat), _enter: (u, seat) => { const c = cardByUid(u); if (c) fxOnEnter(c, seat, 'hand'); }, _blocks: (atts, pairs) => fxOnBlocks(atts, new Map(pairs)), _attack: (uids, tgts, seat) => fxOnAttack(seat || 'me', uids, tgts || {}), _fxCastLock: (s, u) => fxCastLock(s, u ? cardByUid(u) : null), _pt: (c) => effectivePT(c), _cands: (seat, srcUid) => fxCandidates({ kinds: ['creature', 'player'], ctrl: null, adj: [] }, seat, srcUid, 0).map(fxKey), _prot: (u) => { const c = cardByUid(u); return c ? (typesOf(c).prot || []) : []; }, _types: (u) => { const c = cardByUid(u); if (!c) return null; const t = typesOf(c), f = faceOf(c); return { flying: !!t.hasFlying, creature: !!t.isCreature, land: !!t.isLand, artifact: !!t.isArtifact, indestructible: !!t.hasIndestructible, mustAttack: !!t.mustAttack, typeLine: f.typeLine, colors: f.colors, name: f.name, pt: effectivePT(c) }; }, _debug: (u) => { const c = u ? cardByUid(u) : null; const t = c ? typesOf(c) : {}; return { flushing: fxFlushing, queue: fxQueue.length, sba: sbaQueued, combat: combatBusy, mode: state.mode2 ? state.mode2.kind : null, card: c ? { damage: c.damage, pt: effectivePT(c), indestructible: !!t.hasIndestructible, creature: !!t.isCreature, faceDown: !!c.faceDown } : null, bf: Object.fromEntries(Object.entries(state.players).map(([k, p]) => [k, p.zones.battlefield.map(x => x.name).slice(0, 20)])) }; },
+    _state: () => state, _dayAdvance: (seat) => dayNightAdvance(seat || state.activeSeat), _rules: (m) => { const was = settings.rulesMode; if (m) settings.rulesMode = m; return was; }, _renders: () => renderCount, _granted: (u) => { const c = cardByUid(u); return c ? fxGrantedTrigs(c).map(t => t.text) : null; }, executeAITurn, _phase: (ph, seat) => fxOnPhase(ph, seat), _enter: (u, seat) => { const c = cardByUid(u); if (c) fxOnEnter(c, seat, 'hand'); }, _blocks: (atts, pairs) => fxOnBlocks(atts, new Map(pairs)), _attack: (uids, tgts, seat) => fxOnAttack(seat || 'me', uids, tgts || {}), _fxCastLock: (s, u) => fxCastLock(s, u ? cardByUid(u) : null), _pt: (c) => effectivePT(c), _cands: (seat, srcUid) => fxCandidates({ kinds: ['creature', 'player'], ctrl: null, adj: [] }, seat, srcUid, 0).map(fxKey), _prot: (u) => { const c = cardByUid(u); return c ? (typesOf(c).prot || []) : []; }, _types: (u) => { const c = cardByUid(u); if (!c) return null; const t = typesOf(c), f = faceOf(c); return { flying: !!t.hasFlying, creature: !!t.isCreature, land: !!t.isLand, artifact: !!t.isArtifact, indestructible: !!t.hasIndestructible, mustAttack: !!t.mustAttack, typeLine: f.typeLine, colors: f.colors, name: f.name, pt: effectivePT(c) }; }, _debug: (u) => { const c = u ? cardByUid(u) : null; const t = c ? typesOf(c) : {}; return { flushing: fxFlushing, queue: fxQueue.length, sba: sbaQueued, combat: combatBusy, mode: state.mode2 ? state.mode2.kind : null, card: c ? { damage: c.damage, pt: effectivePT(c), indestructible: !!t.hasIndestructible, creature: !!t.isCreature, faceDown: !!c.faceDown } : null, bf: Object.fromEntries(Object.entries(state.players).map(([k, p]) => [k, p.zones.battlefield.map(x => x.name).slice(0, 20)])) }; },
   };
 })();
 

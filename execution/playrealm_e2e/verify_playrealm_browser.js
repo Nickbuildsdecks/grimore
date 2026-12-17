@@ -295,7 +295,7 @@ async function suiteRules(browser, base, r) {
   // Every rules check starts from the same table: whatever a check added or put onto the battlefield is taken away
   // when it ends, pass or fail, so an Eidolon left from one check can't draw an extra card in the next.
   const snapTable = (slot) => page.evaluate((slot) => {
-    const s = Arena._state(); const keys = Object.keys(s).filter(k => /^fx/.test(k) || ['extraTurns', 'extraCombat', 'fogTurn', 'groundNoBlockTurn', 'keepPlaying', 'gameOver', 'turn', 'phase', 'phaseIdx', 'activeSeat', 'myTurnCount', 'arrows'].includes(k));
+    const s = Arena._state(); const keys = Object.keys(s).filter(k => /^fx/.test(k) || ['extraTurns', 'extraCombat', 'fogTurn', 'groundNoBlockTurn', 'keepPlaying', 'gameOver', 'turn', 'phase', 'phaseIdx', 'activeSeat', 'myTurnCount', 'arrows', 'dayNight'].includes(k));
     const snap = { players: structuredClone(s.players), other: {} };
     keys.forEach(k => { try { snap.other[k] = structuredClone(s[k]); } catch (e) {} });
     window['__table_' + slot] = snap; return true;

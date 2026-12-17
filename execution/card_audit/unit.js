@@ -1088,5 +1088,12 @@ card('Self Exile Spell Test', 'Sorcery', "Draw two cards. If this spell would be
 card('Single Graveyard Test', 'Instant', "Exile up to two target cards from a single graveyard. Draw a card.", a => { assert.equal(a.coverage, 'full'); const t = a.spell.targets[0]; assert.ok(t.sameGy && t.upTo && t.count === 2 && t.zone === 'graveyard'); });
 card('Food Draw Test', 'Creature \u2014 Human', "When this creature enters, you may sacrifice a Food. If you do, draw a card.", a => { assert.equal(a.coverage, 'full'); assert.equal(a.triggers[0].effect.ops[0].ops[0].kind, 'food'); });
 card('Clue Pump Test', 'Creature \u2014 Human', "When this creature enters, you may sacrifice a Clue. If you do, put two +1/+1 counters on this creature.", a => { assert.equal(a.coverage, 'full'); assert.equal(a.triggers[0].effect.ops[0].ops[0].kind, 'clue'); });
+// round 85: backup
+card('Backup Keywords Test', 'Creature \u2014 Human Warrior', "Backup 1 (When this creature enters, put a +1/+1 counter on target creature. If that's another creature, it gains the following abilities until end of turn.)\nFlying, haste", a => { assert.equal(a.coverage, 'full'); const ops = a.triggers[0].effect.ops; assert.equal(ops[0].op, 'counters'); assert.deepEqual(ops[1].kws, ['flying', 'haste']); assert.ok(ops[1].ifOther); });
+card('Backup Trigger Test', 'Creature \u2014 Human', "Backup 2\nTrample\nWhenever this creature deals combat damage to a player, draw a card.", a => { assert.equal(a.coverage, 'full'); const ops = a.triggers[0].effect.ops; assert.equal(ops[0].amt.n, 2); assert.ok(ops.some(o => o.op === 'grantTrig' && o.ifOther)); });
+card('Backup Mana Test', 'Creature \u2014 Human', "Backup 1\n{T}: Add {G}.", a => { assert.equal(a.coverage, 'partial'); });
+// round 86: day and night
+card('Daybound Test', 'Creature \u2014 Human Werewolf', "Daybound (If a player casts no spells during their own turn, it becomes night next turn.)", a => { assert.equal(a.coverage, 'full'); assert.ok(a.has('daybound')); });
+card('Nightbound Test', 'Creature \u2014 Werewolf', "Trample\nNightbound (If a player casts at least two spells during their own turn, it becomes day next turn.)", a => { assert.equal(a.coverage, 'full'); assert.ok(a.has('nightbound')); });
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);

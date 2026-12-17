@@ -51,7 +51,7 @@
     vanishing: 'manual', fading: 'manual', amplify: 'manual', modular: 'manual', graft: 'manual',
     sunburst: 'manual', bloodthirst: 'manual', dredge: 'auto', 'hidden agenda': 'manual', banding: 'manual',
     phasing: 'manual', islandwalk: 'auto', swampwalk: 'auto', forestwalk: 'auto', mountainwalk: 'auto',
-    plainswalk: 'auto', 'nonbasic landwalk': 'auto', landwalk: 'assist', daybound: 'manual', nightbound: 'manual', ravenous: 'manual',
+    plainswalk: 'auto', 'nonbasic landwalk': 'auto', landwalk: 'assist', daybound: 'auto', nightbound: 'auto', ravenous: 'manual',
     compleated: 'none', 'read ahead': 'manual', enlist: 'manual', specialize: 'manual', discover: 'manual',
     gift: 'manual', impending: 'manual', 'job select': 'manual', freerunning: 'manual', ascend: 'manual',
     mobilize: 'manual', soulshift: 'manual',
@@ -2201,7 +2201,7 @@
     const spellParts = [];
     // Classes (CR 716): "{cost}: level N" is a sorcery-speed ability; the lines after it work only from that level on
     const isClass = /\bclass\b/.test(typeLine) && /\benchantment\b/.test(typeLine);
-    let classLv = 1; const classMarks = [];
+    let classLv = 1; const classMarks = []; let backup = null;
     for (let i = 0; i < lines.length; i++) {
       if (isClass) {
         const lm = /^((?:\{[^}]+\})+): level (\d+)\.?$/.exec(lines[i]);
@@ -2213,6 +2213,8 @@
         if ((km = /^support (one|two|three|four|five|\d)$/.exec(kl))) { const w = { 1: 'one', 2: 'two', 3: 'three', 4: 'four', 5: 'five' }[km[1]] || km[1]; lines[i] = isSpell ? `put a +1/+1 counter on each of up to ${w} target creatures` : `when ~ enters, put a +1/+1 counter on each of up to ${w} other target creatures`; }
         else if (kl === 'mentor') lines[i] = 'whenever ~ attacks, put a +1/+1 counter on target attacking creature with lesser power';
         else if (kl === 'training') lines[i] = 'whenever ~ attacks with another creature with greater power, put a +1/+1 counter on ~';
+        // backup N (CR 702.165): counters on target creature; another creature also gains the abilities printed below it this turn
+        else if ((km = /^backup (\d+)$/.exec(kl)) && !backup) { const n = +km[1]; const W = { 1: 'a +1/+1 counter', 2: 'two +1/+1 counters', 3: 'three +1/+1 counters', 4: 'four +1/+1 counters' }; if (W[n]) { lines[i] = `when ~ enters, put ${W[n]} on target creature`; backup = { text: lines[i], follow: lines.slice(i + 1).map(x => x.replace(/\.$/, '')) }; } }
       }
       const line = lines[i].replace(/\.$/, '');
       // saga chapters (CR 714.2): "i, ii — effect" triggers when the lore counter reaches that number
@@ -2485,6 +2487,21 @@
       if (n.kind === 'static' && n.status === 'manual' && /^creature spells you control can't be countered$|^(?:this spell|~) can't be countered$/.test(n.text)) n.status = 'none';
       if (n.kind === 'trigger' && n.status === 'manual' && /^(?:enchanted|a) land (?:you control )?is tapped for mana$|^you tap a (?:land|permanent) for mana$|^you tap a (?:land|permanent) for \{[wubrgc]\}$/.test(n.cond || '')) n.status = 'none';
     });
+    // backup: the abilities below the keyword go to the target too, if it's another creature (CR 702.165a)
+    if (backup) {
+      const bt = out.triggers.find(t => t.text === backup.text && t.status === 'auto' && t.effect && t.effect.targets.length === 1);
+      if (bt) {
+        const kws = [], trigs = []; let other = false;
+        for (const f of backup.follow) {
+          const ks = kwSplit(f); if (ks && ks.length) { kws.push(...ks); continue; }
+          if (/^(?:when|whenever|at) /.test(f)) { const qa = analyze({ name: 'Granted', typeLine: 'Creature', oracle: f + '.' }); if (qa && qa.triggers.length === 1 && qa.triggers[0].status === 'auto') { trigs.push(qa.triggers[0]); continue; } }
+          other = true;
+        }
+        if (kws.length) bt.effect.ops.push({ op: 'pump', to: { t: 0 }, p: 0, t: 0, kws, ifOther: true });
+        trigs.forEach(tr => bt.effect.ops.push({ op: 'grantTrig', to: { t: 0 }, trig: tr, ifOther: true }));
+        if (other) { bt.effect.unparsed = (bt.effect.unparsed || []).concat(['it gains the other abilities below backup until end of turn']); bt.effect.status = 'assist'; bt.status = 'assist'; }
+      }
+    }
     // Skyclave Apparition: the card its enters trigger exiled is remembered; when it leaves, that card's owner gets an X/X token (CR 607.2a)
     out.triggers.forEach(t => {
       const tm = t.status === 'manual' && t.effect && (t.effect.unparsed || []).length === 1 && /^the exiled card's owner creates an x\/x (white|blue|black|red|green|colorless) ([a-z]+) creature token, where x is the mana value of the exiled card$/.exec(t.effect.unparsed[0]);
