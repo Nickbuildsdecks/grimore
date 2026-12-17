@@ -1385,6 +1385,12 @@
         let mandatory = false;
         const lo = eff.ops[eff.ops.length - 1];
         if (!prev.length && m0[1] === 'do' && lo && lo.op === 'sacrifice' && lo.who && lo.who.you && !lo.optional) { prev.push(eff.ops.pop()); mandatory = true; }
+        // "pay {2}. if you don't, sacrifice ~": paying is a choice (CR 118.3); "return a land you control ... if you don't, ..." only fails when you can't
+        let askT = null;
+        if (!prev.length && m0[1] === "don't" && lo && !lo.optional && si > 0) {
+          if (lo.op === 'payMana') { prev.push(eff.ops.pop()); askT = 'pay ' + (lo.cost || '{' + lo.n + '}'); }
+          else if (lo.op === 'returnOwn' || (lo.op === 'sacrifice' && lo.who && lo.who.you)) { prev.push(eff.ops.pop()); mandatory = true; }
+        }
         let thenText = m0[2], xCnt = null;
         const wx = /, where x is (.+)$/.exec(thenText);
         if (wx) {
@@ -1397,9 +1403,9 @@
         if (then && xCnt) replaceX(then, xCnt);
         if (prev.length && then && then.length) {
           prev.forEach(o => { delete o.optional; delete o._sent; });
-          if (mandatory) eff.ops.push({ op: 'ifDo', ops: prev, then, mandatory: true });
+          if (mandatory) eff.ops.push(m0[1] === 'do' ? { op: 'ifDo', ops: prev, then, mandatory: true } : { op: 'ifDo', ops: prev, orElse: then, mandatory: true });
           else if (m0[1] === 'do') eff.ops.push({ op: 'ifDo', ops: prev, then, optional: true, ask: eff._lastText });
-          else eff.ops.push({ op: 'ifDo', ops: prev, orElse: then, optional: true, ask: eff._lastText });
+          else eff.ops.push({ op: 'ifDo', ops: prev, orElse: then, optional: true, ask: askT || eff._lastText });
           continue;
         }
         eff.ops = eff.ops.concat(prev);

@@ -1101,5 +1101,8 @@ card('Entwine Damage Test', 'Sorcery', "Choose one \u2014\n\u2022 This spell dea
 // round 88: spree and tiered
 card('Spree Test', 'Instant', "Spree (Choose one or more additional costs.)\n+ {1} \u2014 Draw a card.\n+ {2} \u2014 You gain 4 life.\n+ {R} \u2014 This spell deals 2 damage to any target.", a => { assert.equal(a.coverage, 'full'); const m = a.spell.modal; assert.equal(m.effects.length, 3); assert.ok(m.upTo); assert.equal(m.choose, 3); assert.ok(a.spree); });
 card('Tiered Test', 'Sorcery', "Tiered (Choose one additional cost.)\n\u2022 Cost {0} \u2014 Draw a card.\n\u2022 Cost {1} \u2014 Draw two cards.\n\u2022 Cost {3} \u2014 Draw three cards.", a => { assert.equal(a.coverage, 'full'); const m = a.spell.modal; assert.equal(m.choose, 1); assert.ok(!m.upTo); assert.equal(m.effects[2].ops[0].amt.n, 3); });
+// round 89: "pay {2}. if you don't, sacrifice ~" and "return a land ... if you don't, sacrifice ~"
+card('Pay Or Sac Test', 'Creature \u2014 Elemental', "At the beginning of your upkeep, pay {2}. If you don't, sacrifice this creature.", a => { assert.equal(a.coverage, 'full'); const o = a.triggers[0].effect.ops[0]; assert.equal(o.op, 'ifDo'); assert.ok(o.optional); assert.equal(o.ask, 'pay {2}'); assert.equal(o.orElse[0].op, 'sacSelf'); });
+card('Return Or Sac Test', 'Creature \u2014 Horror', "When this creature enters, return a land you control to its owner's hand. If you don't, sacrifice this creature.", a => { assert.equal(a.coverage, 'full'); const o = a.triggers[0].effect.ops[0]; assert.ok(o.mandatory); assert.equal(o.ops[0].op, 'returnOwn'); assert.equal(o.orElse[0].op, 'sacSelf'); });
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);

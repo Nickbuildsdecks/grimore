@@ -5905,7 +5905,7 @@ const Arena = (() => {
         if (yes) {
           let paid = true; for (const o of op.ops) { if (await fxRunOp(o, ctx) === false) { paid = false; break; } }
           // "you may X. if you don't, Y": choosing to but being unable to means you didn't (CR 608.2c)
-          if (!paid && op.orElse && op.optional) { for (const o of op.orElse) await fxRunOp(o, ctx); return; }
+          if (!paid && op.orElse && (op.optional || op.mandatory)) { for (const o of op.orElse) await fxRunOp(o, ctx); return; }
           if (paid && op.then) for (const o of op.then) await fxRunOp(o, ctx);
           // "when you do": a reflexive trigger goes on the stack now and chooses its own targets (CR 603.12)
           if (paid && op.reflex) {
@@ -6363,7 +6363,7 @@ const Arena = (() => {
         const seat = ctx.controller; if (!isLocalSeat(seat)) return;
         const kind = String(op.kind || 'permanent');
         const pool = P(seat).zones.battlefield.filter(c => !c.isAbility && fxMatches(c, kind));
-        if (!pool.length) return;
+        if (!pool.length) return false;
         let pick;
         if (fxHuman(seat)) { const got = await fxPick({ title: `${ctx.srcName}: return a ${kind} you control to its owner's hand`, cards: pool.map(card => ({ card })), min: 1, max: 1, ok: 'Return', allowCancel: false }); pick = got && got[0]; }
         else { const other = pool.filter(c => c.uid !== ctx.srcUid); pick = (other.find(c => c.tapped) || other[0] || pool[0]).uid; }
