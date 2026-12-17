@@ -681,11 +681,12 @@
     [/^exile (@t\d+|each opponent|each player|that player)'s graveyard$|^exile all graveyards$|^exile all cards from (@t\d+)'s graveyard$/, (m, ctx) => { const who = m[1] || m[2] ? readRef(m[1] || m[2], ctx) : { group: { each: 'player' } }; return who ? [{ op: 'exileGy', who }] : null; }],
     [new RegExp(`^untap up to ${NUM} (lands|creatures|permanents|artifacts)$`), (m, ctx) => [{ op: 'untapChoose', amt: amount(m[1], ctx), kind: m[2].replace(/s$/, '') }]],
     // manlands: "~ becomes a 4/4 white and blue Elemental creature with flying until end of turn" (CR 613.4b sets base P/T)
-    [/^(?:until end of turn, )?~ becomes an? (\d+)\/(\d+) ((?:[a-z]+(?:,| and)? )*?)(artifact )?creature(?: with (.+?))?(?: until end of turn)?$/, (m) => {
-      let w = (m[5] || '').replace(/(?:,? and )?all creature types/, '').trim();
+    [/^(?:until end of turn, )?(~|@t\d+) becomes an? (\d+)\/(\d+) ((?:[a-z]+(?:,| and)? )*?)(artifact )?creature(?: with (.+?))?(?: until end of turn)?$/, (m, ctx) => {
+      let w = (m[6] || '').replace(/(?:,? and )?all creature types/, '').trim();
       const kws = w ? kwSplit(w) : [];
       if (w && kws.length !== w.split(/,? and |, /).filter(Boolean).length) return null;
-      return [{ op: 'animate', to: { self: true }, p: +m[1], t: +m[2], kws, artifact: !!m[4] }];
+      const to = m[1] === '~' ? { self: true } : readRef(m[1], ctx); if (!to) return null;
+      return [{ op: 'animate', to, p: +m[2], t: +m[3], kws, artifact: !!m[5] }];
     }],
     [/^extra land drop (\d)$/, (m) => [{ op: 'extraLand', n: +m[1] }]],
     [/^wheel (greatest|\d+)$/, (m) => [{ op: 'wheel', n: m[1] === 'greatest' ? 'greatest' : +m[1] }]],
@@ -2093,7 +2094,7 @@
     // Champion of Lambholt: "creatures with power less than ~'s power can't block creatures you control"
     if (/^creatures with power less than ~'s power can't block creatures you control$/.test(line)) return { kind: 'static', text: line, blockPowLock: true, status: 'auto' };
     // Chimil, Hexing Squelcher, Allosaurus Shepherd: "(green) spells you control can't be countered" (CR 101.2)
-    if ((m = /^(?:(white|blue|black|red|green|creature|noncreature|instant and sorcery) )?spells you control can't be countered$/.exec(line))) return { kind: 'static', text: line, uncounter: { only: m[1] || null }, status: 'auto' };
+    if ((m = /^(?:(white|blue|black|red|green|creature|noncreature|instant and sorcery|creature and enchantment|artifact and creature) )?spells you control can't be countered$/.exec(line))) return { kind: 'static', text: line, uncounter: { only: m[1] || null }, status: 'auto' };
     // Sphere of Safety: "... pays {x} for each of those creatures, where x is the number of enchantments you control"
     if ((m = /^creatures can't attack you(?: or planeswalkers you control)? unless their controller pays \{x\} for each (?:creature they control that's attacking you|of those creatures), where x is the number of (artifacts|enchantments|creatures|lands) you control$/.exec(line))) return { kind: 'static', text: line, attackTax: 0, attackTaxPer: m[1].replace(/s$/, ''), status: 'auto' };
     // Brotherhood Regalia: "equipped creature has ward {2} and can't be blocked"

@@ -3244,6 +3244,8 @@ const Arena = (() => {
         if (k === 'creature') return !!t.isCreature;
         if (k === 'noncreature') return !t.isCreature;
         if (k === 'instant and sorcery') return !!(t.isInstant || t.isSorcery);
+        if (k === 'creature and enchantment') return !!(t.isCreature || t.isEnchantment);   // Destiny Spinner
+        if (k === 'artifact and creature') return !!(t.isArtifact || t.isCreature);
         return false;
       });
     });
