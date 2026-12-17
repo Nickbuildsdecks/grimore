@@ -1241,6 +1241,34 @@
     for (let raw of sents) {
       let s = raw.trim().replace(/^until end of turn, you don't lose this mana as steps and phases end$/, 'keep mana this turn').replace(/^until end of turn, each noncreature artifact you control becomes an artifact creature with base power and toughness (\d+)\/(\d+)$/, 'each noncreature artifact you control becomes a $1/$2 artifact creature until end of turn').replace(/^until end of turn, creatures you control have base power and toughness (x|\d+)\/(x|\d+)(?: and gain all creature types)?$/, 'until end of turn, creatures you control have base pt $1/$2').replace(/\bchoose a new target for (the|that) copy\b/g, 'choose new targets for $1 copy').replace(/^change the target of (target (?:instant or sorcery )?spell(?: or ability)?) with a single target\.?$/, 'choose new targets for $1').replace(/^for each opponent, create (.+?) tokens? that's tapped and attacking that player(?: or a planeswalker they control)?$/, 'create $1 token tapped and attacking each opponent');
       if (!s) continue;
+      // the top card of a library: look at or reveal it, then put it somewhere, maybe only if it's a given kind (CR 401.5)
+      {
+        // Curse of Verbosity: the attacking opponent gets the same as the Curse's controller
+        if (/^each opponent attacking (?:that player|enchanted player) does the same$/.test(s) && eff.ops.length && eff.ops.every(o => ['draw', 'tokens', 'gainLife'].includes(o.op))) { eff.ops = eff.ops.concat(eff.ops.map(o => Object.assign(JSON.parse(JSON.stringify(o)), { who: { attacker: true } }))); continue; }
+        // High Tide: extra mana when lands are tapped; players add mana by hand, so nothing is left to do
+        if (/^until end of turn, whenever (?:a player|you) taps? an? (?:island|swamp|mountain|forest|plains|land) for mana, (?:that player|you) adds? an (?:additional|extra) \{[wubrgc]\}$/.test(s)) { eff.manaOnly = true; continue; }
+        const tcs = /^(?:you )?(?:look at|reveal) the top card of target (?:player|opponent)'s library$/.test(s) ? extractTargets(s, eff.targets) : s;
+        const tcm = /^(?:you )?(look at|reveal) the top card of (your|@t\d+'s|each player's|each opponent's) library$/.exec(tcs);
+        if (tcm) {
+          const wsrc = tcm[2].replace(/'s$/, '');
+          const who = wsrc === 'your' ? { you: true } : /^each /.test(wsrc) ? { group: { each: wsrc.slice(5) } } : readRef(wsrc, ctx);
+          if (who) { const op = { op: 'topCard', who, look: tcm[1] === 'look at', steps: [] }; ctx._tc = op; ctx._top = null; ctx.last = 'topCard'; eff.ops.push(op); continue; }
+        }
+        // "each opponent reveals the top card of their library" earlier made a plain reveal; a follow-up step turns it into a top-card op
+        if (!ctx._tc && ctx._top && ctx._top.op === 'revealTop' && !ctx._top.ifLand && !/^if it's a land card, (?:that player|you|they) puts? it into (?:their|your) hand$/.test(s) && /^(?:if (?:it's|it is|that card is) |otherwise, |(?:you may |that player |they )?put (?:that card|it) )/.test(s)) { Object.assign(ctx._top, { op: 'topCard', look: false, steps: [] }); ctx._tc = ctx._top; }
+        if (ctx._tc) {
+          const DEST = (d) => /^into (?:your|their|its owner's|that player's) hand$/.test(d) ? { dest: 'hand' } : /^into (?:your|their|its owner's|that player's) graveyard$/.test(d) ? { dest: 'graveyard' } : /^onto the battlefield( tapped)?(?: under your control)?$/.test(d) ? { dest: 'battlefield', tapped: /tapped/.test(d) } : /^on the bottom of (?:your|their|its owner's|that player's) library$/.test(d) ? { dest: 'bottom' } : /^into exile|^exile it$/.test(d) ? { dest: 'exile' } : null;
+          const KIND = (k) => { k = k.replace(/ cards?$/, '').trim(); return k === 'permanent' ? 'artifact, creature, enchantment, land, planeswalker, battle' : k === 'nonland permanent' ? 'artifact, creature, enchantment, planeswalker, battle' : /^(?:(?:basic |nonland |noncreature |nonbasic )?(?:land|creature|artifact|enchantment|instant|sorcery|planeswalker|legendary|nonland|noncreature)(?:,? (?:or )?)?)+$/.test(k) ? k : null; };
+          let tm;
+          // "you may put that card into your graveyard", "put it on the bottom of your library"
+          if ((tm = /^(you may |that player may |they may )?(?:reveal (?:it|that card) and )?put (?:that card|it) (.+)$/.exec(s)) && DEST(tm[2])) { ctx._tc.steps.push(Object.assign({ may: !!tm[1] }, DEST(tm[2]))); continue; }
+          // "if it's a land card, you may put it onto the battlefield"
+          if ((tm = /^if (?:it's|it is|that card is) an? (.+?) card, (you may |that player may |they may )?(?:reveal it and )?(?:you )?put (?:that card|it) (.+)$/.exec(s)) && KIND(tm[1]) && DEST(tm[3])) { ctx._tc.steps.push(Object.assign({ cond: KIND(tm[1]), may: !!tm[2] }, DEST(tm[3]))); continue; }
+          // "otherwise, put it into your graveyard"
+          if ((tm = /^(?:otherwise|if you don't|if (?:you|they) don't), (you may )?put (?:that card|it) (.+)$/.exec(s)) && DEST(tm[2]) && ctx._tc.steps.length) { ctx._tc.steps.push(Object.assign({ otherwise: true, may: !!tm[1] }, DEST(tm[2]))); continue; }
+          if (/^(?:otherwise, )?(?:you may )?leave (?:that card|it) on top of (?:your|their) library$/.test(s)) continue;
+        }
+      }
       if (/^(?:it|~) can't be countered$/.test(s) || /^this spell can't be countered$/.test(s)) { eff.uncounterable = true; continue; }
       if (/^it's still an? (?:land|artifact|enchantment)$|^if you search your library this way, shuffle$/.test(s)) continue;
       if (/^add (?:\{[^}]+\})+ instead if there are seven or more cards in your graveyard$/.test(s)) continue;
@@ -1519,6 +1547,9 @@
     [/^(?:equipped|enchanted) creature dies$/, () => ({ event: ['attachedDies'] })],
     [/^(?:equipped|enchanted) (?:creature|creature or planeswalker|permanent) dies or is put into exile$/, () => ({ event: ['attachedDies', 'attachedExiled'] })],
     [/^the beginning of each opponent's upkeep$/, () => ({ event: ['upkeep'], oppOnly: true, active: true })],
+    // Curses: an Aura on a player (CR 303.4)
+    [/^the beginning of enchanted player's (upkeep|end step|draw step)$/, (m) => ({ event: [m[1] === 'upkeep' ? 'upkeep' : m[1] === 'draw step' ? 'drawStep' : 'endStep'], cursedActive: true, active: true })],
+    [/^enchanted player is attacked$/, () => ({ event: ['youAttack'], filter: { cursed: true } })],
     [/^the beginning of each combat$/, () => ({ event: ['beginCombat'], each: true })],
     [/^the beginning of each player's (upkeep|draw step|end step)$/, (m) => ({ event: [m[1] === 'upkeep' ? 'upkeep' : m[1] === 'draw step' ? 'drawStep' : 'endStep'], each: true, active: true })],
     [/^the beginning of each opponent's (draw step|end step)$/, (m) => ({ event: [m[1] === 'draw step' ? 'drawStep' : 'endStep'], oppOnly: true, active: true })],
