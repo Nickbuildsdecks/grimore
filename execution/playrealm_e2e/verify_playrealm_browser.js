@@ -1567,6 +1567,39 @@ async function suiteRules(browser, base, r) {
     assert(!k1.atk && !k1.tapped, 'the knight should be out of combat and untapped: ' + JSON.stringify(k1));
     await page.evaluate(us => { const s = Arena._state(); s.attackers.clear(); Object.values(s.players).forEach(p => { const z = p.zones.battlefield; for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); }); Arena.openTool('dice'); Arena.closeTool(); }, [torque, bear, recon, knight]);
   });
+  await r.step(page, "Round 79: Aetherflux Reservoir counts the other spells cast this turn, Promise of Loyalty keeps one creature each with a vow counter", async () => {
+    await toMain();
+    const mk = (seat, name, tl, oracle) => page.evaluate(([st, n, t, o]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r79' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = /Creature/.test(t) ? 2 : null; c.toughness = /Creature/.test(t) ? 2 : null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 2; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil','vowNoAtk']) delete c[k]; s.players[st].zones.battlefield.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [seat, name, tl, oracle]);
+    const drain = async () => { for (let i = 0; i < 14; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    // Aetherflux Reservoir: the first spell this turn gains 0, the second gains 1
+    const af = await mk('me', 'Aetherflux Reservoir', 'Artifact', "Whenever you cast a spell, you gain 1 life for each other spell you've cast this turn.\nPay 50 life: This artifact deals 50 damage to any target.");
+    await page.evaluate(() => { Arena._state().fxCastLog = {}; });
+    const life0 = await page.evaluate(() => Arena._state().players.me.life);
+    const s1 = await inject('Test Thought A', 'Sorcery', 'Draw a card.'); await wait(page, 300);
+    await handCard(s1).click(); await wait(page, 400); await drain();
+    const life1 = await page.evaluate(() => Arena._state().players.me.life);
+    assert(life1 === life0, 'the first spell this turn gains no life: ' + life0 + ' -> ' + life1);
+    const s2 = await inject('Test Thought B', 'Sorcery', 'Draw a card.'); await wait(page, 300);
+    await handCard(s2).click(); await wait(page, 400); await drain();
+    const life2 = await page.evaluate(() => Arena._state().players.me.life);
+    assert(life2 === life1 + 1, 'the second spell this turn gains 1 life: ' + life1 + ' -> ' + life2);
+    // Promise of Loyalty: each player keeps one creature with a vow counter; noncreature permanents stay
+    const keepMe = await mk('me', 'Test Keeper', 'Creature — Bear', '');
+    const loseMe = await mk('me', 'Test Loser', 'Creature — Bear', '');
+    const opA = await mk('p2', 'Test Opp A', 'Creature — Bear', '');
+    const opB = await mk('p2', 'Test Opp B', 'Creature — Bear', '');
+    const pl = await inject('Promise of Loyalty', 'Sorcery', "Each player puts a vow counter on a creature they control and sacrifices the rest. Each of those creatures can't attack you or planeswalkers you control for as long as it has a vow counter on it."); await wait(page, 300);
+    await handCard(pl).click(); await wait(page, 400);
+    for (let i = 0; i < 6 && !(await page.locator('#fx-picker.open').count()); i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) await dlg.click(); await wait(page, 300); }
+    await pickFirst(keepMe);
+    await drain();
+    const st = await page.evaluate(([km, lm, a]) => { const s = Arena._state(); const me = s.players.me.zones.battlefield, op = s.players.p2.zones.battlefield; const cr = (c) => /Creature/.test(c.typeLine || ''); const k = me.find(c => c.uid === km); const oc = op.filter(cr); return { meCreatures: me.filter(cr).map(c => c.uid), keptVow: k && k.counters && k.counters.vow, lost: s.players.me.zones.graveyard.some(c => c.uid === lm), artifact: me.some(c => c.uid === a), opCreatures: oc.length, opVow: oc[0] && oc[0].counters && oc[0].counters.vow, opNoAtk: oc[0] && oc[0].vowNoAtk }; }, [keepMe, loseMe, af]);
+    assert(st.meCreatures.length === 1 && st.meCreatures[0] === keepMe, 'I keep only the creature I chose: ' + JSON.stringify(st));
+    assert(st.keptVow === 1 && st.lost, 'my kept creature has a vow counter and the other was sacrificed: ' + JSON.stringify(st));
+    assert(st.artifact, 'noncreature permanents stay: ' + JSON.stringify(st));
+    assert(st.opCreatures === 1 && st.opVow === 1 && st.opNoAtk === 'me', "the opponent keeps one creature with a vow counter that can't attack me: " + JSON.stringify(st));
+    await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, [af, s1, s2, keepMe, loseMe, opA, opB, pl]);
+  });
   await r.step(page, "Round 73: Liliana's -9 leaves the opponent one permanent of each type", async () => {
     await toMain();
     const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };

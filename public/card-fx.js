@@ -938,6 +938,8 @@
     [/^return (?:a|an) (land|creature|artifact|enchantment|permanent|nonland permanent) you control to its owner's hand$/, (m) => [{ op: 'returnOwn', kind: m[1] }]],
     [/^return all permanent cards with mana value (\d+) or less from your graveyard to the battlefield$/, (m) => [{ op: 'massReturn', mvMax: +m[1] }]],
     [/^you and (@t\d+) each draw a card$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'draw', who: { you: true }, amt: { n: 1 } }, { op: 'draw', who: r, amt: { n: 1 } }] : null; }],
+    // Aetherflux Reservoir (current wording): "for each other spell you've cast this turn" counts on resolution (CR 608.2h)
+    [/^you gain 1 life for each other spell you've cast this turn$/, () => [{ op: 'gainLife', who: { you: true }, amt: { otherSpellsCast: true } }]],
     [/^you gain (?:1 life for each (?:other )?spells? you've cast (?:before it this turn|this turn before it)|life equal to the number of (?:other )?spells you've cast (?:before it this turn|this turn before it))$/, () => [{ op: 'gainLife', who: { you: true }, amt: { spellsBefore: true } }]],
     [/^each creature deals 1 damage to its controller$/, () => [{ op: 'selfPing', n: 1 }]],
     // connive (CR 701.50): draw, then discard; a nonland discard puts a +1/+1 counter on it
@@ -1265,6 +1267,9 @@
         let tcm2;
         if ((tcm2 = /^(?:you )?(look at|reveal) the top card of your library and put (?:that card|it) into your hand$/.exec(s))) { const op = { op: 'topCard', who: { you: true }, look: tcm2[1] === 'look at', steps: [{ dest: 'hand' }] }; ctx._tc = op; ctx._top = null; ctx.last = 'topCard'; eff.ops.push(op); continue; }
         // "you lose life equal to its mana value", "each opponent loses X life and you gain X life, where X is that card's mana value"
+        // Promise of Loyalty: each player keeps one creature with a vow counter, and it can't attack the caster while the counter stays
+        if (/^each player puts a vow counter on a creature they control and sacrifices the rest$/.test(s)) { eff.ops.push({ op: 'keepEachType', who: { group: { each: 'player' } }, types: ['creature'], only: true, counter: 'vow', vow: true }); continue; }
+        if (/^each of those creatures can't attack you or planeswalkers you control for as long as it has a vow counter on it$/.test(s) && eff.ops.some(o => o.op === 'keepEachType' && o.vow)) continue;
         { const ket = /^(each player|each opponent) chooses a permanent they control of each permanent type and sacrifices the rest$/.exec(s); if (ket) { eff.ops.push({ op: 'keepEachType', who: { group: { each: ket[1] === 'each player' ? 'player' : 'opponent' } } }); continue; } }
         if (ctx._tc && (tcm2 = /^you lose life equal to (?:its|that card's) mana value$/.exec(s))) { eff.ops.push({ op: 'loseLife', who: { you: true }, amt: { topMv: true } }); continue; }
         if (ctx._tc && /^each opponent loses x life and you gain x life, where x is (?:its|that card's) mana value$/.test(s)) { eff.ops.push({ op: 'loseLife', who: { group: { each: 'opponent' } }, amt: { topMv: true } }, { op: 'gainLife', who: { you: true }, amt: { topMv: true } }); continue; }

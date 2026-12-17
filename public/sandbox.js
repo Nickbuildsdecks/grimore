@@ -777,7 +777,7 @@ const Arena = (() => {
   }
 
   function resetOnLeave(c) {
-    delete c.notCreature; delete c._skipUntap; delete c._exertedTurn; delete c.earthbent; delete c.monstrous; delete c._wasAtk; delete c.exileOnLeave; delete c.evoked; delete c.dashed; delete c.escaped; delete c.giftTo; c.kicked = 0;
+    delete c.notCreature; delete c.vowNoAtk; delete c._skipUntap; delete c._exertedTurn; delete c.earthbent; delete c.monstrous; delete c._wasAtk; delete c.exileOnLeave; delete c.evoked; delete c.dashed; delete c.escaped; delete c.giftTo; c.kicked = 0;
     c.tapped = false; c.counters = {}; c.ptMod = { p: 0, t: 0 }; c.damage = 0;
     c.attachedTo = null; c.sick = false; c.faceDown = false; c.flipped = false; c.row = null; c.doesntUntap = false; c._fdChars = false; delete c._fdKind; delete c._permKws; delete c.enchantedPlayer;
   }
@@ -3302,6 +3302,8 @@ const Arena = (() => {
     const alive = opponents().filter(o => !o.eliminated);
     const def = targetSeat || (P(state.focusOpp) && !P(state.focusOpp).eliminated ? state.focusOpp : (alive[0] && alive[0].id));
     if (!def) return;
+    // Promise of Loyalty: a creature with a vow counter can't attack the player who made it promise (CR 508.1c)
+    if (fxVowBlocks(c, def) && !rulesGate(false, `${escapeHtml(c.name)} has a vow counter and can't attack ${escapeHtml(pname(def))}.`, '508.1c')) return;
     state.attackers.set(uid, def);
     if (!t.hasVigilance && !c.tapped) { c.tapped = true; c._atkTapped = true; }
     playAudioSound('combat_hit');
@@ -3582,7 +3584,7 @@ const Arena = (() => {
     const p = P(seat), dp = P(def);
     const diff = aiDifficulty();
     if (diff === 'goldfish') return [];
-    const able = (c) => { const t = typesOf(c); return t.isCreature && !c.tapped && (!c.sick || t.hasHaste) && !t.hasDefender && !t.cantAttack; };
+    const able = (c) => { const t = typesOf(c); return t.isCreature && !c.tapped && (!c.sick || t.hasHaste) && !t.hasDefender && !t.cantAttack && !fxVowBlocks(c, def); };
     const must = p.zones.battlefield.filter(c => able(c) && typesOf(c).mustAttack).map(c => c.uid);
     if (must.length) return [...new Set(must.concat(aiChooseAttackersFree(seat, def)))];
     return aiChooseAttackersFree(seat, def);
@@ -3590,7 +3592,7 @@ const Arena = (() => {
   function aiChooseAttackersFree(seat, def) {
     const p = P(seat), dp = P(def);
     const diff = aiDifficulty();
-    const mine = p.zones.battlefield.filter(c => { const t = typesOf(c); return t.isCreature && !c.tapped && (!c.sick || t.hasHaste) && !t.hasDefender && !t.cantAttack && (effectivePT(c) || {}).power > 0; });
+    const mine = p.zones.battlefield.filter(c => { const t = typesOf(c); return t.isCreature && !c.tapped && (!c.sick || t.hasHaste) && !t.hasDefender && !t.cantAttack && !fxVowBlocks(c, def) && (effectivePT(c) || {}).power > 0; });
     const blockers = dp.zones.battlefield.filter(c => typesOf(c).isCreature && !c.tapped);
     const total = mine.reduce((s, c) => s + (effectivePT(c) || {}).power, 0);
     if (total >= dp.life) return mine.map(c => c.uid);                 // lethal: alpha strike
@@ -5015,6 +5017,7 @@ const Arena = (() => {
     if (a.destroyedTough) return ctx.destroyedTough || 0;
     if (a.lastDamage) return ctx.lastDamage || 0;
     if (a.spellsBefore) return Math.max(0, (ctx.castN || 1) - 1);
+    if (a.otherSpellsCast) { const e = state.fxCastLog && state.fxCastLog[ctx.controller]; return e && e.turn === state.turn ? Math.max(0, e.all - 1) : 0; }
     if (a.lifeLost) return ctx.lifeLost || 0;
     if (a.roll) return ctx.roll || 0;
     if (a.halfLife) return null;                 // per player, see loseLife
@@ -5659,8 +5662,9 @@ const Arena = (() => {
       }
       case 'keepEachType': {
         for (const pl of fxPlayersOf(fxRef(op.who, ctx))) {
-          if (!isLocalSeat(pl.seat)) { fxRemote(pl, 'keepEachType', { by: ctx.srcName || '' }); continue; }
-          await fxKeepEachTypeLocal(pl.seat, FX_PERM_TYPES, ctx.srcName || 'It');
+          const kopt = op.types ? { only: !!op.only, counter: op.counter || '', vow: !!op.vow } : null;
+          if (!isLocalSeat(pl.seat)) { fxRemote(pl, 'keepEachType', Object.assign({ by: ctx.srcName || '' }, op.types ? { ty: op.types, kopt } : {})); continue; }
+          await fxKeepEachTypeLocal(pl.seat, op.types || FX_PERM_TYPES, ctx.srcName || 'It', kopt ? Object.assign({ caster: ctx.controller }, kopt) : null);
         }
         return;
       }
@@ -7173,7 +7177,8 @@ const Arena = (() => {
     return true;
   }
   // Liliana, Dreadhorde General -9: the player chooses a permanent they control of each permanent type and sacrifices the rest (CR 701.21)
-  async function fxKeepEachTypeLocal(seat, types, by) {
+  function fxVowBlocks(c, def) { return !!(c && c.vowNoAtk && c.counters && c.counters.vow > 0 && c.vowNoAtk === def); }
+  async function fxKeepEachTypeLocal(seat, types, by, opt) {
     const p = P(seat); if (!p) return 0;
     const keep = new Set();
     for (const k of types) {
@@ -7186,7 +7191,10 @@ const Arena = (() => {
       else { const fresh = pool.filter(c => !keep.has(c.uid)); uid = (fresh.length ? fresh : pool).slice().sort((a, b) => fxWorst(b, a))[0].uid; }
       keep.add(uid);
     }
-    const gone = p.zones.battlefield.filter(c => !keep.has(c.uid));
+    // "sacrifices the rest" means the rest of the permanents of those types when the card names them (Promise of Loyalty)
+    const ofTypes = (c) => types.some(k => typesOf(c)['is' + k[0].toUpperCase() + k.slice(1)]);
+    const gone = p.zones.battlefield.filter(c => !keep.has(c.uid) && (!(opt && opt.only) || ofTypes(c)));
+    if (opt && opt.counter) keep.forEach(u => { const c = p.zones.battlefield.find(x => x.uid === u); if (!c) return; c.counters = c.counters || {}; c.counters[opt.counter] = (c.counters[opt.counter] || 0) + 1; if (opt.vow && opt.caster) c.vowNoAtk = opt.caster; });
     gone.forEach(c => { moveCard(c.uid, c.owner || seat, 'graveyard', { silent: true }); fxSacrificed(seat, c); });
     log(`${pname(seat)} kept ${keep.size} permanent${keep.size === 1 ? '' : 's'} and sacrificed ${gone.length} (${escapeHtml(by)}).`);
     return gone.length;
@@ -9136,7 +9144,7 @@ const Arena = (() => {
       case 'mill': fxMillLocal('me', int(d.n, 0, 60)); done(`you milled ${int(d.n, 0, 60)}.`); return;
       case 'gyToBottom': fxGyToBottomLocal('me'); done('your graveyard went to the bottom of your library.'); return;
       case 'sacAll': { const n = fxSacAllLocal('me', str(d.kind, 40) || 'permanent', !!d.colored); done(`you sacrificed ${n} permanent${n === 1 ? '' : 's'}.`); return; }
-      case 'keepEachType': { fxKeepEachTypeLocal('me', FX_PERM_TYPES, str(d.by, 80) || 'their card').then(n => done(`made you keep one permanent of each type and sacrifice the rest (${n}).`)); return; }
+      case 'keepEachType': { const kty = Array.isArray(d.ty) ? d.ty.filter(t => FX_PERM_TYPES.includes(t)).slice(0, 6) : null; const ko = kty && kty.length && d.kopt ? { only: !!d.kopt.only, counter: /^[a-z]{1,16}$/.test(String(d.kopt.counter || '')) ? d.kopt.counter : '', vow: !!d.kopt.vow, caster: slot } : null; fxKeepEachTypeLocal('me', kty && kty.length ? kty : FX_PERM_TYPES, str(d.by, 80) || 'their card', ko).then(n => done(`made you keep one permanent of each type and sacrifice the rest (${n}).`)); return; }
       case 'shuffleGraveIn': fxShuffleGraveLocal('me'); done('you shuffled your graveyard into your library.'); return;
       case 'twister': { const n = int(d.n, 0, 20); fxTwisterLocal('me', n); done(`made you shuffle your hand and graveyard into your library and draw ${n}.`); return; }
       case 'sacrifice': fxSacrificeLocal('me', int(d.n, 0, 20), str(d.kind, 40) || 'permanent', !!d.orDiscard).then(() => done(`you sacrificed.`)); return;
