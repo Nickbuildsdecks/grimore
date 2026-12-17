@@ -714,6 +714,8 @@
     // Adeline: one token per opponent, each attacking that player (CR 508.4)
     [/^create (.+?) token tapped and attacking each opponent$/, (m, ctx) => { const r = readTokens(m[1]); if (!r || typeof r.amt !== 'number') return null; ctx.last = 'created'; return [Object.assign({ op: 'tokens' }, r, { amt: { n: r.amt }, perOpp: true, attacking: true, tapped: true })]; }],
     [/^investigate$/, () => [{ op: 'tokens', amt: { n: 1 }, named: 'Clue' }]],
+    [/^bottomdraw (\d+)$/, (m) => [{ op: 'bottomDraw', plus: +m[1] }]],
+    [new RegExp(`^twister (you|each) ${NUM}$`), (m) => { const n = num(m[2]); if (n == null) return null; return [{ op: 'twister', who: m[1] === 'you' ? { you: true } : { group: { each: 'player' } }, n }]; }],
     [/^living death$/, () => [{ op: 'livingDeath' }]],
     // dice (CR 706)
     [/^roll a d(4|6|8|10|12|20)$/, (m, ctx) => { ctx.rolled = true; return [{ op: 'roll', sides: +m[1] }]; }],
@@ -803,6 +805,7 @@
     [/^creatures your opponents control attack this turn if able$/, () => [{ op: 'mustAttackOpps' }]],
     [/^chaos warp (@t\d+)$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'chaos', to: r }] : null; }],
     [/^teferi protection$/, () => [{ op: 'protectPlayer', lifeLock: true }, { op: 'phaseOut' }]],
+    [/^(@t\d+) phases? out$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'phaseOut', to }] : null; }],
     [/^(?:choose new targets for|change the target of) (@t\d+)(?: with a single target)?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'retarget', to: r }] : null; }],
     [/^(?:then )?amass ([a-z]+) (\d+)$/, (m) => [{ op: 'amass', type: m[1], n: +m[2] }]],
     [/^(@t\d+|its controller|that player|that creature's controller) manifests the top card of (?:their|your|his or her) library$/, (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'manifest', who: w }] : null; }],
@@ -822,6 +825,8 @@
     [/^copy (@t\d+)(?: (?:once|twice))?$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'copySpell', to }] : null; }],
     [/^(?:you may )?choose new targets for (?:the|that) cop(?:y|ies)$/, () => [{ op: 'copyRetarget' }]],
     // Kiki-Jiki, Spark Double style token copies (CR 707.2)
+    // Second Harvest: "for each token you control, create a token that's a copy of that permanent"
+    [/^for each (?:token|creature token|artifact token) you control, create a token that's a copy of that (?:permanent|token|creature)$/, (m, ctx) => { const adj = ['token']; const each = /creature token/.test(m[0]) ? 'creature' : /artifact token/.test(m[0]) ? 'artifact' : 'permanent'; ctx.last = 'created'; return [{ op: 'copyToken', to: { group: { each, adj, ctrl: 'you' } }, amt: { n: 1 } }]; }],
     [new RegExp(`^create (?:${NUM}) tokens? that(?:'s| are) (?:a )?cop(?:y|ies) of (@t\\d+|~|it|that creature|equipped creature|enchanted creature)(?:, except (?:it has|they have) haste|, except it isn't legendary(?: and has haste)?| that's tapped and attacking)?$`), (m, ctx) => { const to = readRef(m[2], ctx); if (!to) return null; const op = { op: 'copyToken', to, amt: amount(m[1], ctx) }; if (/haste/.test(m[0])) op.haste = true; if (/isn't legendary/.test(m[0])) op.notLegendary = true; ctx.last = 'created'; return [op]; }],
     [/^sacrifice (it|them|that token|those tokens|the token|the tokens)$/, (m, ctx) => { const r = readRef(m[1], ctx); if (!r) return null; return r.self ? [{ op: 'sacSelf' }] : [{ op: 'sacRef', to: r }]; }],
     // Ephemerate, Cloudshift, Restoration Angel: blink (exile, then back right away)
@@ -1168,9 +1173,15 @@
       s = s.replace(/^(?:you may )?play (an|up to two|two|up to three|three) additional lands? this turn$/, (q, a) => `extra land drop ${/three/.test(a) ? 3 : /two/.test(a) ? 2 : 1}`);
       // Borne Upon a Wind: a permission for the rest of the turn, nothing to choose on resolution
       s = s.replace(/^you may cast spells this turn as though they had flash$/, 'spells have flash this turn');
+      // Bloodchief Ascension: "you may have that player lose 2 life" is an optional loss of life
+      s = s.replace(/^you may have (that player|each opponent|target opponent|target player) (lose|loses) /, 'you may $1 loses ');
+      // Valakut Awakening: one choice, then a draw that counts it
+      s = s.replace(/^put any number of cards from your hand on the bottom of your library(?: in any order)?, then draw that many cards plus one$/, 'bottomdraw 1');
+      // Timetwister, Midnight Clock: one shuffle-and-draw
+      s = s.replace(/^(?:(each player|you) )?shuffles? (?:their|your) hand and graveyard into (?:their|your) library, then draws? (seven|six|five|four|three|two|one|\d+) cards?$/, (q, w, n) => `twister ${w === 'each player' ? 'each' : 'you'} ${n}`);
       s = s.replace(/^(each player|each opponent) search(?:es)? their library for (an? .+?), puts? (?:it|that card) onto the battlefield( tapped)?(?:, then shuffles?)?$/, (q, w, f, tp) => `${w} eachsearch ${f}${tp ? ' tapped' : ''}`);
       if (/^you may /.test(s)) { optional = true; s = s.replace(/^you may /, ''); }
-      if (/^(if|as long as|unless|for each|where|this ability|activate|spend|cast(?! a spell with mana value| (?:that card|those cards|them|it|the exiled cards?)\b)|you can't|it costs|~ costs|this spell costs)\b/.test(s)) { eff.unparsed.push(raw); continue; }
+      if (/^(if|as long as|unless|for each(?! (?:token|creature token|artifact token) you control, create a token that's a copy)|where|this ability|activate|spend|cast(?! a spell with mana value| (?:that card|those cards|them|it|the exiled cards?)\b)|you can't|it costs|~ costs|this spell costs)\b/.test(s)) { eff.unparsed.push(raw); continue; }
       let t = extractTargets(s, eff.targets);
       t = carrySubject(t);
       let all = [];
@@ -1233,10 +1244,15 @@
     [/^~ attacks(?: or blocks)?$/, (m) => ({ event: /blocks/.test(m[0]) ? ['attack', 'block'] : ['attack'] })],
     [/^~ blocks$/, () => ({ event: ['block'] })],
     [/^~ attacks and isn't blocked$/, () => ({ event: ['unblocked'] })],
+    // Aurelia, the Warleader: only its first attack in a turn counts
+    [/^~ attacks for the first time each turn$/, () => ({ event: ['attack'], once: true })],
+    [/^the (second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth) ([a-z+\-/0-9]+) counter is put on ~$/, (m) => ({ event: ['counterAdded'], filter: { kind: m[2], nth: ['second','third','fourth','fifth','sixth','seventh','eighth','ninth','tenth','eleventh','twelfth'].indexOf(m[1]) + 2 } })],
     [/^~ becomes blocked$/, () => ({ event: ['blocked'] })],
     [/^~ deals combat damage to a player(?: or battle)?$/, () => ({ event: ['combatDamagePlayer'] })],
     [/^~ deals combat damage to an opponent$/, () => ({ event: ['combatDamagePlayer'] })],
     [/^~ is put into a graveyard from anywhere$/, () => ({ event: ['toGraveSelf'] })],
+    // Bloodchief Ascension: any card (not a token) reaching an opponent's graveyard, from any zone
+    [/^a card is put into an opponent's graveyard from anywhere$/, () => ({ event: ['cardToGy'], filter: { opp: true } })],
     [/^you cast (?:~|this spell)$/, () => ({ event: ['castSelf'] })],
     [/^you cast a noncreature spell$/, () => ({ event: ['cast'], filter: { not: 'creature' } })],
     [/^you cast an instant or sorcery spell$/, () => ({ event: ['cast'], filter: { is: ['instant', 'sorcery'] } })],
@@ -1358,7 +1374,7 @@
     for (const [re, fn] of TRIGGERS) { const mm = re.exec(cond); if (mm) { trig = fn(mm); if (trig) break; } }
     if (!trig && /^an? (?=(?:nontoken )?(?:creature|land) )/.test(cond)) { const c2 = cond.replace(/^an? /, ''); for (const [re, fn] of TRIGGERS) { const mm = re.exec(c2); if (mm) { trig = fn(mm); if (trig) break; } } }
     if (!trig) return { kind: 'trigger', text: line, status: 'manual', cond };
-    const hint = trig.event.includes('attachedDies') && !trig.active ? { last: 'ev' } : trig.active ? { thatPlayer: 'caster' } : trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('sacrifice') || (trig.event.includes('diesOther') && trig.filter && trig.filter.ctrl === 'opp') ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') ? { thatPlayer: 'caster' } : trig.event.includes('combatDamagePlayer') || trig.event.includes('dmgPlayer') ? { thatPlayer: 'damagedPlayer', defending: true, evAmt: true } : trig.event.includes('youCombatDamage') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;
+    const hint = trig.event.includes('attachedDies') && !trig.active ? { last: 'ev' } : trig.active ? { thatPlayer: 'caster' } : trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('sacrifice') || trig.event.includes('cardToGy') || (trig.event.includes('diesOther') && trig.filter && trig.filter.ctrl === 'opp') ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') ? { thatPlayer: 'caster' } : trig.event.includes('combatDamagePlayer') || trig.event.includes('dmgPlayer') ? { thatPlayer: 'damagedPlayer', defending: true, evAmt: true } : trig.event.includes('youCombatDamage') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;
     const once = /(?:^|\.\s*)this ability triggers only once each turn$/.test(body);
     if (once) body = body.replace(/\.?\s*this ability triggers only once each turn$/, '');
     // "it" and "that creature" in "whenever a creature you control enters/dies/attacks" mean the one that did
@@ -1612,6 +1628,8 @@
     if (/^you have no maximum hand size$/.test(line)) return { kind: 'static', text: line, noMaxHand: true, status: 'auto' };
     // Laboratory Maniac, Jace, Wielder of Mysteries (CR 614.1a)
     if (/^if you would draw a card while your library has no cards in it, you win the game instead$/.test(line)) return { kind: 'static', text: line, labMan: true, status: 'auto' };
+    // Teferi's Ageless Insight (CR 614.11): every draw but the first in your draw step becomes two
+    if (/^if you would draw a card except the first one you draw in each of your draw steps, draw two cards instead$/.test(line)) return { kind: 'static', text: line, drawTwoNotFirst: true, status: 'auto' };
     // Crucible of Worlds, Ramunap Excavator
     // escape (CR 702.138): "escapes with N +1/+1 counters on it" (CR 614.1c), Underworld Breach
     if ((m = /^~ escapes with (a|an|one|two|three|four|five|\d+) \+1\/\+1 counters? on it$/.exec(line)) && num(m[1] === 'an' ? 'a' : m[1]) != null) return { kind: 'static', text: line, escapeCounters: num(m[1] === 'an' ? 'a' : m[1]), status: 'auto' };
