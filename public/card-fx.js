@@ -365,6 +365,8 @@
     if (/^the number of basic land types among lands you control$/.test(t)) return { domain: true };
     if ((m = /^your devotion to (white|blue|black|red|green)(?: and (white|blue|black|red|green))?$/.exec(t))) return { devotion: COLORS[m[1]] + (m[2] ? COLORS[m[2]] : '') };
     if (/^the sacrificed creature's power$/.test(t)) return { sacrificedPower: true };
+    // Eldritch Evolution, Birthing Pod: "2 plus the sacrificed creature's mana value"
+    if ((m = /^(?:(\d+) plus )?the sacrificed (?:creature|permanent|artifact)'s mana value(?: plus (\d+))?$/.exec(t))) { const r = { sacrificedMv: true }; const k = +(m[1] || m[2] || 0); if (k) r.plus = k; return r; }
     if ((m = /^the greatest power among (.+)$/.exec(t))) { const g = readGroup(m[1]); return g && g !== 'you' && g.each !== 'player' ? { maxPower: g } : null; }
     if ((m = /^the number of (.+)$/.exec(t))) { const gs = readGroups(m[1]); return gs ? { count: gs } : null; }
     return null;
@@ -883,6 +885,7 @@
     const o = {};
     let m;
     if ((m = / with (?:mana value|converted mana cost) (\d+|x) or (less|greater)$/.exec(s))) { o[m[2] === 'less' ? 'mvMax' : 'mvMin'] = m[1] === 'x' ? 'X' : +m[1]; s = s.slice(0, m.index); }
+    else if ((m = / with (?:mana value|converted mana cost) (?:equal to )?(\d+|x)$/.exec(s))) { o.mvMin = o.mvMax = m[1] === 'x' ? 'X' : +m[1]; s = s.slice(0, m.index); }
     if ((m = / with power (\d+) or (less|greater)$/.exec(s))) { o[m[2] === 'less' ? 'powMax' : 'powMin'] = +m[1]; s = s.slice(0, m.index); }
     if (/ with a basic land type$/.test(s)) { o.basicType = true; s = s.replace(/ with a basic land type$/, ''); }
     s = s.replace(/ cards?$/, '').replace(/^(?:a|an) /, '').trim();
@@ -916,6 +919,8 @@
       if (o.mana && o.mana.x) o.mana = Object.assign({}, cnt);
       if (o.op === 'dig' && o.n) o.n = fix(o.n);
       if (o.ptX) o.ptX = fix(o.ptX);
+      if (o.mvMax === 'X') o.mvMaxAmt = Object.assign({}, cnt);
+      if (o.mvMin === 'X') o.mvMinAmt = Object.assign({}, cnt);
       if (o.ops) replaceX(o.ops, cnt);
       if (o.then) replaceX(o.then, cnt);
     }
@@ -928,6 +933,15 @@
     const sents = sentences(text);
     if (/^you may draw two additional cards\. if you do, choose two cards in your hand drawn this turn\. for each of those cards, pay 4 life or put the card on top of your library$/.test(String(text || '').trim().replace(/\.$/, ''))) sents.splice(0, sents.length, 'sylvan library');
     const whole = String(text || '').trim().replace(/\.$/, '');
+    // Eldritch Evolution, Birthing Pod, Neoform: the found card goes onto the battlefield in the next sentence, and its
+    // mana value is counted from the sacrificed creature ("where x is 2 plus ...", "equal to 1 plus ...")
+    for (let i = 0; i < sents.length; i++) {
+      sents[i] = sents[i].replace(/^(search your library for an? [a-z ]*?card) with mana value equal to (\d+ plus the sacrificed (?:creature|permanent|artifact)'s mana value)(, .+)$/, '$1 with mana value x$3, where x is $2');
+      if (/^search your library for .+ with mana value x(?: or less)?, where x is .+$/.test(sents[i]) && /^put that card onto the battlefield(?:, then shuffle)?$/.test(sents[i + 1] || '')) {
+        const mw = /^(.+), (where x is .+)$/.exec(sents[i]);
+        sents.splice(i, 2, `${mw[1]}, put it onto the battlefield, then shuffle, ${mw[2]}`);
+      }
+    }
     if (/^the owner of target permanent shuffles it into their library, then reveals the top card of their library\. if it's a permanent card, they put it onto the battlefield$/.test(whole)) sents.splice(0, sents.length, 'chaos warp target permanent');
     if (/^look at the top card of your library\. if it's a creature card of the chosen type, you may reveal it and put it into your hand$/.test(whole)) sents.splice(0, sents.length, 'horn top');
     if (/^create a token that's a copy of equipped creature, except the token isn't legendary\. that token gains haste$/.test(whole)) sents.splice(0, sents.length, 'create a token that\'s a copy of equipped creature, except it isn\'t legendary and has haste');

@@ -1095,6 +1095,33 @@ async function suiteRules(browser, base, r) {
     assert(s1.life === s0.life + 2 && s1.hand === s0.hand - 1 + 2, `Disciple went from ${JSON.stringify(s0)} to ${JSON.stringify(s1)}, wanted 2 life and 2 cards for the 2-power bear`);
     await dropMine('Disciple of Freyalise'); await dropMine('Test Squirrel');
   });
+  await r.step(page, "Round 25: Eldritch Evolution finds a creature up to 2 more than the one you sacrificed", async () => {
+    await toMain();
+    const bear = await myCreature('Test Bear', 'Creature — Bear', '', '2', '2');
+    const lib = await page.evaluate(u => {
+      const me = Arena._state().players.me; me.zones.battlefield.find(x => x.uid === u).cmc = 2;
+      window.__libSave = me.zones.library.map(c => ({ uid: c.uid, faces: c.faces, cmc: c.cmc, typeLine: c.typeLine, power: c.power, toughness: c.toughness }));
+      me.zones.library.forEach((c, i) => { c.faces = null; c.cmc = 9; c.typeLine = 'Sorcery'; if (i === 2 || i === 3) { c.typeLine = 'Creature — Test'; c.cmc = i === 2 ? 4 : 5; c.power = '3'; c.toughness = '3'; } });
+      return [me.zones.library[2].uid, me.zones.library[3].uid];
+    }, bear);
+    const ev = await inject('Eldritch Evolution', 'Sorcery', "As an additional cost to cast this spell, sacrifice a creature.\nSearch your library for a creature card with mana value X or less, where X is 2 plus the sacrificed creature's mana value. Put that card onto the battlefield, then shuffle. Exile Eldritch Evolution."); await wait(page, 300);
+    await handCard(ev).click(); await wait(page, 500);
+    await pickFirst(bear);
+    await settle(); await wait(page, 300);
+    for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 300);
+    const offered = await page.locator('#fx-picker.open .fx-pick').evaluateAll(els => els.map(e => e.getAttribute('data-uid')));
+    assert(offered.includes(lib[0]) && !offered.includes(lib[1]), `the search should offer the mana value 4 creature and not the 5 (offered ${offered.length})`);
+    await pickFirst(lib[0]);
+    await settle(); await wait(page, 500);
+    assert((await where(bear)) === 'me:graveyard', `the sacrificed bear is in ${await where(bear)}`);
+    assert((await where(lib[0])) === 'me:battlefield', `the found creature is in ${await where(lib[0])}`);
+    assert((await where(ev)) === 'me:exile', `Eldritch Evolution is in ${await where(ev)}, wanted exile`);
+    await page.evaluate(u => {
+      const me = Arena._state().players.me; const bf = me.zones.battlefield; const i = bf.findIndex(c => c.uid === u); if (i >= 0) bf.splice(i, 1);
+      (window.__libSave || []).forEach(o => { const c = me.zones.library.find(x => x.uid === o.uid); if (c) Object.assign(c, { faces: o.faces, cmc: o.cmc, typeLine: o.typeLine, power: o.power, toughness: o.toughness }); });
+      Arena.openTool('dice'); Arena.closeTool();
+    }, lib[0]);
+  });
   await r.step(page, 'Round 24: Veil of Summer, Mistrise Village and Haywire Mite', async () => {
     await toMain();
     // Veil of Summer: a card only if an opponent cast a blue or black spell, no counters this turn, hexproof from blue and black

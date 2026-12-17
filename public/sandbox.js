@@ -4754,7 +4754,8 @@ const Arena = (() => {
     if (typeof a === 'number') return a;
     if (!a) return 0;
     const b = fxAmountBase(a, ctx);
-    return a.mul != null && b != null ? a.mul * b : b;
+    const v = a.mul != null && b != null ? a.mul * b : b;
+    return a.plus && v != null ? v + a.plus : v;   // "2 plus the sacrificed creature's mana value"
   }
   // a count of things on the table right now ("for each artifact you control", "the number of ...")
   function fxCountOf(a, ctx) {
@@ -4791,6 +4792,7 @@ const Arena = (() => {
     if (cnt != null) return cnt;
     if (a.x) return (ctx.x || 0) * (a.x === -1 ? -1 : 1);
     if (a.sacrificedPower) return ctx.sacPower || 0;
+    if (a.sacrificedMv) return ctx.sacMv || 0;
     if (a.lastDamage) return ctx.lastDamage || 0;
     if (a.spellsBefore) return Math.max(0, (ctx.castN || 1) - 1);
     if (a.lifeLost) return ctx.lifeLost || 0;
@@ -5806,7 +5808,7 @@ const Arena = (() => {
       case 'search': {
         const who = op.who ? fxPlayersOf(fxRef(op.who, ctx)) : [{ kind: 'player', seat: ctx.controller }];
         for (const o of who) {
-          const spec = { filter: op.filter, mvMax: op.mvMax === 'X' ? (ctx.x || 0) : op.mvMax, mvMin: op.mvMin, powMax: op.powMax, powMin: op.powMin, basicType: op.basicType, alsoGrave: !!op.alsoGrave };
+          const spec = { filter: op.filter, mvMax: op.mvMaxAmt ? fxAmount(op.mvMaxAmt, ctx) : op.mvMax === 'X' ? (ctx.x || 0) : op.mvMax, mvMin: op.mvMinAmt ? fxAmount(op.mvMinAmt, ctx) : op.mvMin === 'X' ? (ctx.x || 0) : op.mvMin, powMax: op.powMax, powMin: op.powMin, basicType: op.basicType, alsoGrave: !!op.alsoGrave };
           if (op.shareType && isLocalSeat(o.seat)) {
             const TYPES = ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest'];
             const cnt = (t) => P(o.seat).zones.library.filter(x => fxMatches(x, 'basic ' + t.toLowerCase())).length;
@@ -6522,7 +6524,7 @@ const Arena = (() => {
     const c = item.card;
     const fx = item.fx;
     const seat = item.controller;
-    const ctx = { srcUid: fx ? fx.srcUid : c.uid, itemUid: c.uid, srcName: fx ? fx.srcName : c.name, controller: seat, targets: fx ? fx.targets || [] : [], x: fx ? fx.x || 0 : 0, sacPower: fx ? fx.sacPower || 0 : 0, caster: fx ? fx.caster : null, damagedPlayer: fx ? fx.damagedPlayer : null, kicked: fx ? fx.kicked || 0 : 0, defending: fx ? fx.defending : null, created: fx && fx.created ? fx.created.slice() : undefined, found: fx && fx.found ? fx.found.slice() : undefined, exiled: fx && fx.exiled ? fx.exiled.slice() : undefined, evUid: fx ? fx.evUid || null : null, castN: fx ? fx.castN || 0 : 0, evMv: fx ? fx.evMv || 0 : 0, evAmt: fx ? fx.evAmt || 0 : 0, lki: {}, illegal: new Set() };
+    const ctx = { srcUid: fx ? fx.srcUid : c.uid, itemUid: c.uid, srcName: fx ? fx.srcName : c.name, controller: seat, targets: fx ? fx.targets || [] : [], x: fx ? fx.x || 0 : 0, sacPower: fx ? fx.sacPower || 0 : 0, sacMv: fx ? fx.sacMv || 0 : 0, caster: fx ? fx.caster : null, damagedPlayer: fx ? fx.damagedPlayer : null, kicked: fx ? fx.kicked || 0 : 0, defending: fx ? fx.defending : null, created: fx && fx.created ? fx.created.slice() : undefined, found: fx && fx.found ? fx.found.slice() : undefined, exiled: fx && fx.exiled ? fx.exiled.slice() : undefined, evUid: fx ? fx.evUid || null : null, castN: fx ? fx.castN || 0 : 0, evMv: fx ? fx.evMv || 0 : 0, evAmt: fx ? fx.evAmt || 0 : 0, lki: {}, illegal: new Set() };
     // last known information for every target (CR 608.2h)
     ctx.targets.flat().forEach(o => { if (o.kind === 'card') { const f = findCard(o.uid); if (f) { const pt = effectivePT(f.card); ctx.lki[o.uid] = { seat: f.seat, power: pt ? Math.max(0, pt.power) : 0, toughness: pt ? pt.toughness : 0, card: f.card }; } } });
     const srcNow = findCard(ctx.srcUid);
@@ -6776,6 +6778,7 @@ const Arena = (() => {
         if (!fxHuman(seat)) uids = pool.slice().sort(fxWorst).slice(0, cost.sac.n).map(x => x.uid);
         else { uids = await fxPick({ title: `${extra.srcName}: sacrifice ${cost.sac.n === 1 ? 'a' : cost.sac.n} ${cost.sac.kind}`, cards: pool.map(card => ({ card })), min: cost.sac.n, max: cost.sac.n, ok: 'Sacrifice' }); if (!uids) return false; }
         extra.sacPower = uids.reduce((s, u) => s + Math.max(0, (effectivePT(cardByUid(u)) || { power: 0 }).power), 0);
+        extra.sacMv = uids.reduce((s, u) => s + ((cardByUid(u) || {}).cmc || 0), 0);
         extra._sac = uids;
       }
       if (cost.discard) {
@@ -7154,7 +7157,7 @@ const Arena = (() => {
       if (!got) return;
       discards = got;
     }
-    let sacPower = 0;
+    let sacPower = 0, sacMv = 0;
     let sacUids = [];
     if (cost.sac) {
       const pool = P(seat).zones.battlefield.filter(x => (!cost.sac.other || x.uid !== c.uid) && (cost.sac.kind === 'permanent' || (cost.sac.kind === 'token' ? x.isToken : cost.sac.kind === 'nonland permanent' ? !typesOf(x).isLand : fxMatches(x, cost.sac.kind))));
@@ -7182,7 +7185,7 @@ const Arena = (() => {
     }
     if (cost.discardSelf && loc.zone !== 'hand') { toast(`${escapeHtml(name)}'s ability is used from your hand.`, 'warn'); return; }
     checkpoint(`Activate ${name}`);
-    sacUids.forEach(u => { const x = cardByUid(u); const pt = x ? effectivePT(x) : null; sacPower += pt ? Math.max(0, pt.power) : 0; moveCard(u, (x && x.owner) || seat, 'graveyard', { silent: true }); if (x) log(`${pname(seat)} sacrificed ${nm(x)}.`); fxSacrificed(seat, x); });
+    sacUids.forEach(u => { const x = cardByUid(u); const pt = x ? effectivePT(x) : null; sacPower += pt ? Math.max(0, pt.power) : 0; sacMv += (x && x.cmc) || 0; moveCard(u, (x && x.owner) || seat, 'graveyard', { silent: true }); if (x) log(`${pname(seat)} sacrificed ${nm(x)}.`); fxSacrificed(seat, x); });
     if (cost.discardSelf) { moveCard(c.uid, seat, 'graveyard', { silent: true }); log(`${pname(seat)} discarded ${nm(c)}.`); fxDiscarded(seat, [c.uid]); }
     if (ab.costLess) advise(`${escapeHtml(name)} costs {${ab.costLess.n}} less for each ${escapeHtml(ab.costLess.each)}.`, 'info');
     // pay costs (CR 602.2b)
@@ -7200,10 +7203,10 @@ const Arena = (() => {
     discards.forEach(u => moveCard(u, seat, 'graveyard', { silent: true }));
     fxDiscarded(seat, discards);
     const lk = effectivePT(c);
-    if (cost.sacSelf) { sacPower = lk ? Math.max(0, lk.power) : 0; moveCard(c.uid, c.owner || seat, 'graveyard', { silent: true }); log(`${pname(seat)} sacrificed ${nm(c)}.`); fxSacrificed(seat, c); }
+    if (cost.sacSelf) { sacPower = lk ? Math.max(0, lk.power) : 0; sacMv = c.cmc || 0; moveCard(c.uid, c.owner || seat, 'graveyard', { silent: true }); log(`${pname(seat)} sacrificed ${nm(c)}.`); fxSacrificed(seat, c); }
     if (cost.exileSelf) moveCard(c.uid, c.owner || seat, 'exile', { silent: true });
     if (cost.mana) log(`${nm(c)}: pay ${escapeHtml(cost.mana.toUpperCase())} (tap your mana).`);
-    const item = fxPushAbility(c, seat, ab.effect, tg, { x, sacPower, kindLabel: ab.kind === 'loyalty' ? 'loyalty ability' : 'ability' });
+    const item = fxPushAbility(c, seat, ab.effect, tg, { x, sacPower, sacMv, kindLabel: ab.kind === 'loyalty' ? 'loyalty ability' : 'ability' });
     if (ab.status === 'assist' || ab.status === 'manual' || (ab.effect.unparsed || []).length) advise(`${escapeHtml(name)}: part of this ability is done by hand.`, 'info');
     runSBA();
     fxAfterStackChange();
