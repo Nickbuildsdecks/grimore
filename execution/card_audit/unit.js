@@ -1042,5 +1042,7 @@ card('Stifle', 'Instant', "Counter target activated or triggered ability. (Mana 
 card('Disallow', 'Instant', "Counter target spell, activated ability, or triggered ability. (Mana abilities can't be targeted.)", a => { assert.equal(a.coverage, 'full'); assert.deepEqual(a.spell.targets[0].kinds, ['spell', 'ability']); });
 // round 73: one permanent of each type stays
 card('Liliana, Dreadhorde General', 'Legendary Planeswalker — Liliana', "Whenever a creature you control dies, draw a card.\n+1: Create a 2/2 black Zombie creature token.\n\u22124: Each player sacrifices two creatures.\n\u22129: Each opponent chooses a permanent they control of each permanent type and sacrifices the rest.", a => { assert.equal(a.coverage, 'full'); assert.deepEqual(a.nodes[3].effect.ops, [{ op: 'keepEachType', who: { group: { each: 'opponent' } } }]); });
+// round 74: a spell or a nonland permanent as one target
+card('Sink into Stupor', 'Instant', "Return target spell or nonland permanent an opponent controls to its owner's hand.", a => { assert.equal(a.coverage, 'full'); const t = a.spell.targets[0]; assert.deepEqual(t.kinds, ['spell', 'permanent']); assert.ok(t.orPermNonland); assert.equal(t.ctrl, 'opp'); assert.equal(op(a.spell).op, 'bounce'); });
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);

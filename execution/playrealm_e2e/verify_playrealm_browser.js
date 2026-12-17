@@ -1353,6 +1353,45 @@ async function suiteRules(browser, base, r) {
     assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
   });
+  await r.step(page, 'Round 74: Sink into Stupor returns a spell or a nonland permanent, never a land', async () => {
+    await toMain();
+    const mk = (zone, seat, name, tl, oracle, extra) => page.evaluate(([z, st, n, t, o, x]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r74' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 0; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil']) delete c[k]; Object.assign(c, x || {}); s.players[st].zones[z].push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [zone, seat, name, tl, oracle, extra]);
+    const tidy = (uids) => page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); for (let i = s.stack.length - 1; i >= 0; i--) if (us.includes(s.stack[i].card.uid)) s.stack.splice(i, 1); Arena.openTool('dice'); Arena.closeTool(); }, uids);
+    const zoneOf = (u) => page.evaluate(x => { for (const [st, p] of Object.entries(Arena._state().players)) for (const [z, cs] of Object.entries(p.zones)) if (cs.some(c => c.uid === x)) return st + ':' + z; return Arena._state().stack.some(s => s.card.uid === x) ? 'stack' : null; }, u);
+    const choosingNow = () => page.evaluate(() => document.body.classList.contains('fx-choosing'));
+    const legal = () => page.evaluate(() => { const m = Arena._state().mode2; return m && m.legal ? Array.from(m.legal) : []; });
+    const waitChoose = async () => { for (let k = 0; k < 20; k++) { if (await choosingNow()) return true; const d = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await d.count()) { await d.click(); await wait(page, 250); continue; } await wait(page, 150); } return false; };
+    const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const SINK = "Return target spell or nonland permanent an opponent controls to its owner's hand.";
+    // a nonland permanent: the land is never a choice
+    const rock = await mk('battlefield', 'p2', 'Test Rock', 'Artifact', '', { cmc: 2 });
+    const swamp = await mk('battlefield', 'p2', 'Test Swamp', 'Basic Land — Swamp', '');
+    const mine = await mk('battlefield', 'me', 'Test My Rock', 'Artifact', '', { cmc: 2 });
+    const s1 = await inject('Sink into Stupor', 'Instant', SINK); await wait(page, 300);
+    await handCard(s1).click(); await wait(page, 500);
+    assert(await waitChoose(), 'Sink into Stupor should ask for a target when cast');
+    const l1 = await legal();
+    assert(l1.includes('c:' + rock), "the opponent's artifact should be a legal target: " + JSON.stringify(l1));
+    assert(!l1.includes('c:' + swamp), "the opponent's land should not be a legal target: " + JSON.stringify(l1));
+    assert(!l1.includes('c:' + mine), 'my own permanent should not be a legal target: ' + JSON.stringify(l1));
+    await page.locator(`.seat-opp .card[data-uid="${rock}"]`).first().click(); await wait(page, 400);
+    await drain();
+    assert((await zoneOf(rock)) === 'p2:hand', "the artifact should be back in its owner's hand: " + (await zoneOf(rock)));
+    assert((await zoneOf(swamp)) === 'p2:battlefield', 'the land stays: ' + (await zoneOf(swamp)));
+    // a spell on the stack: it goes back to its owner's hand without resolving
+    const s2 = await inject('Sink into Stupor', 'Instant', SINK); await wait(page, 300);
+    const theirs = await page.evaluate(() => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r74sp' + Math.floor(Math.random() * 1e7); c.name = 'Test Opp Sorcery'; c.typeLine = 'Sorcery'; c.oracle = 'You gain 5 life.'; c.oracleText = c.oracle; c.oracle_text = c.oracle; c.faces = null; c.owner = 'p2'; c.cmc = 1; for (const k of ['attachedTo','faceDown','isToken','_orig']) delete c[k]; s.stack.push({ card: c, controller: 'p2' }); Arena.openTool('dice'); Arena.closeTool(); return c.uid; });
+    const lifeOpp = await page.evaluate(() => Arena._state().players.p2.life);
+    await handCard(s2).click(); await wait(page, 400);
+    assert(await waitChoose(), 'the second Sink into Stupor should ask for a target');
+    const l2 = await legal();
+    assert(l2.includes('c:' + theirs), "the opponent's spell should be a legal target: " + JSON.stringify(l2));
+    await page.locator(`#stack-cards-container .card[data-uid="${theirs}"]`).first().click(); await wait(page, 400);
+    await drain();
+    assert((await zoneOf(theirs)) === 'p2:hand', "the spell should be back in its owner's hand: " + (await zoneOf(theirs)));
+    assert((await page.evaluate(() => Arena._state().players.p2.life)) === lifeOpp, 'the returned spell should not resolve');
+    await tidy([rock, swamp, mine, s1, s2, theirs]);
+  });
   await r.step(page, "Round 73: Liliana's -9 leaves the opponent one permanent of each type", async () => {
     await toMain();
     const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };

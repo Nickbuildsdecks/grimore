@@ -156,6 +156,8 @@
     ['artifacts and/or enchantments', ['artifact', 'enchantment']],
     ['activated or triggered ability', ['ability']],
     ['activated ability', ['ability'], null, { abilityKind: 'activated' }], ['triggered ability', ['ability'], null, { abilityKind: 'trigger' }],
+    // Sink into Stupor, Into the Roil-style: "target spell or nonland permanent" (a spell on the stack, or a nonland permanent)
+    ['spell or nonland permanent', ['spell', 'permanent'], null, { orPermNonland: true }],
     ['spell or ability', ['spell', 'ability']], ['spell, activated ability, or triggered ability', ['spell', 'ability']],
     ['noncreature spell', ['spell'], null, { notSpellTypes: ['creature'] }],
     ['creature spell', ['spell'], null, { spellTypes: ['creature'] }],
@@ -2437,7 +2439,9 @@
       if (spec.abilityKind === 'activated' && obj.isTrigger) return false;
       return !spec.ctrl || (spec.ctrl === 'opp' ? obj.ctrl === 'opp' : obj.ctrl === 'you');
     }
-    if (spec.kinds.includes('spell')) {
+    if (spec.orPermNonland && zone === 'battlefield') {
+      if (t.isLand) return false;
+    } else if (spec.kinds.includes('spell')) {
       if (zone !== 'stack') return false;
       if (spec.spellTypes && !spec.spellTypes.some(x => t['is' + x[0].toUpperCase() + x.slice(1)])) return false;
       if (spec.notSpellTypes && spec.notSpellTypes.some(x => t['is' + x[0].toUpperCase() + x.slice(1)])) return false;

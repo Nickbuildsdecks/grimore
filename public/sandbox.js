@@ -4758,7 +4758,7 @@ const Arena = (() => {
       if (p.eliminated) return;
       const hexed = fxHexFrom(seat, forSeat, srcUid);
       if (!fxProtected(seat) && !hexed && !fxPlayerHexproof(seat, forSeat) && FX.targetOk(spec, { kind: 'player', ctrl: seat === forSeat ? 'you' : 'opp' }, x)) out.push({ kind: 'player', seat });
-      const zones = spec.kinds.includes('spell') ? [] : spec.zone === 'graveyard' || spec.kinds.includes('card') ? ['graveyard'] : ['battlefield'];
+      const zones = spec.orPermNonland ? ['battlefield'] : spec.kinds.includes('spell') ? [] : spec.zone === 'graveyard' || spec.kinds.includes('card') ? ['graveyard'] : ['battlefield'];
       zones.forEach(z => (p.zones[z] || []).forEach(c => {
         if (spec.other && c.uid === srcUid) return;
         if (z === 'battlefield' && srcUid && fxProtFrom(c, cardByUid(srcUid))) return;   // protection: can't be targeted (702.16b)
