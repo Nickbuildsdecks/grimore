@@ -487,6 +487,8 @@
     if ((m = new RegExp(`^you control ${NUM} or more artifacts with the same name as one another$`).exec(t))) return { sameNameArtMin: num(m[1]) };
     // Essence Flux: "if it's a spirit, ..." asks about the card the sentence before acted on
     if ((m = /^it's an? ([a-z]+)(?: card)?$/.exec(t)) && !/^(?:land|permanent|nonland|token)$/.test(m[1])) return { itSub: m[1] };
+    // Arclight Phoenix: "if you've cast three or more instant and sorcery spells this turn"
+    { const im = new RegExp(`^you've cast ${NUM} or more instant and(?:/or)? sorcery spells this turn$`).exec(t); if (im) return { castISMin: num(im[1]) }; }
     // Revolt (Fatal Push): a permanent you controlled left the battlefield this turn
     if (/^a permanent you controlled left the battlefield this turn$/.test(t)) return { revolt: true };
     // Delirium (Unholy Heat): four or more card types among cards in your graveyard
@@ -1105,6 +1107,8 @@
     [/^venture into undercity$/, () => [{ op: 'venture', undercity: true }]],
     [/^(?:you )?take the initiative$/, () => [{ op: 'initiative' }]],
     [/^prevent all combat damage that would be dealt this turn$/, () => [{ op: 'fog' }]],
+    // Snapcaster Mage: "@t gains flashback until end of turn. the flashback cost is equal to its mana cost"
+    [/^(@t\d+) gains flashback until end of turn$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'grantFlashback', to: r }] : null; }],
     // Stomp, Skullcrack: "damage can't be prevented this turn" (CR 615.12)
     [/^damage can't be prevented this turn$/, () => [{ op: 'noPrevent' }]],
     // a prevention shield (CR 615.7): "prevent the next 3 damage that would be dealt to any target this turn"
@@ -1439,6 +1443,7 @@
       // "choose target creature card in your graveyard": the target was chosen on cast (CR 601.2c)
       if (/^choose (?:one |two |three )?target [a-z ]+ cards? in (?:your|a) graveyard$/.test(s)) { extractTargets(s, eff.targets); ctx.last = 'T' + (eff.targets.length - 1); continue; }
       // Force of Negation, Dissipate: "if that spell is countered this way, exile it instead of putting it into its owner's graveyard"
+      if (/^the flashback cost is equal to its mana cost$/.test(s) && eff.ops.some(o => o.op === 'grantFlashback')) continue;
       // Memory Lapse, Remand-style: "if that spell is countered this way, put it on top of its owner's library instead of into that player's graveyard"
       if (/^if that spell is countered this way, put it on top of its owner's library instead of into (?:that player's|its owner's) graveyard$/.test(s) && eff.ops.some(o => o.op === 'counter')) { eff.ops.forEach(o => { if (o.op === 'counter') o.libTop = true; }); continue; }
       if (/^(?:if that spell is countered this way, )?exile it instead of putting it into its owner's graveyard$/.test(s) && eff.ops.some(o => o.op === 'counter')) { eff.ops.forEach(o => { if (o.op === 'counter') o.exile = true; }); continue; }
@@ -1854,6 +1859,8 @@
       }
     }
     const out = Object.assign({ kind: 'trigger', text: line, cond, effect: eff, once }, trig);
+    // Arclight Phoenix, Bloodghast: a trigger that returns the card from your graveyard works only while it's there (CR 113.6k)
+    if (/^(?:you may )?return ~ from your graveyard to the battlefield\b/.test(body) && eff.ops.some(o => o.op === 'reanimate' && o.to && o.to.self)) out.zone = 'graveyard';
     const ifCond = ifClause ? parseCond(ifClause) : null;
     if (ifCond) { out.ifCond = ifCond; out.status = eff.status; }
     else if (ifClause) { out.ifClause = ifClause; out.status = eff.status === 'auto' ? 'assist' : eff.status; }
@@ -2041,9 +2048,9 @@
     if ((m = /^(other )?creatures you control of the chosen color get \+(\d+)\/\+(\d+)(?: and have (.+))?$/.exec(line))) { const kws = m[4] ? kwSplit(m[4]) : []; if (!m[4] || kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], color: '@chosen', p: +m[2], t: +m[3], kws }, status: 'auto' }; }
     if ((m = /^(other )?creatures you control of the chosen type get \+(\d+)\/\+(\d+)(?: and have (.+))?$/.exec(line))) { const kws = m[4] ? kwSplit(m[4]) : []; return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], subtype: '@chosen', p: +m[2], t: +m[3], kws }, status: m[4] && !kws.length ? 'assist' : 'auto' }; }
     // Fireblast: "you may sacrifice two mountains rather than pay this spell's mana cost" (CR 118.9)
-    if ((m = new RegExp(`^you may sacrifice ${NUM} (plains|islands|swamps|mountains|forests|lands|artifacts|creatures)(?: you control)? rather than pay (?:~'s|this spell's) mana cost$`).exec(line))) {
-      const what = { plains: 'plains', islands: 'island', swamps: 'swamp', mountains: 'mountain', forests: 'forest', lands: 'land', artifacts: 'artifact', creatures: 'creature' }[m[2]];
-      return { kind: 'static', text: line, altCost: { sac: { n: num(m[1]), what } }, status: 'auto' };
+    if ((m = new RegExp(`^you may (sacrifice|return) ${NUM} (plains|islands?|swamps?|mountains?|forests?|lands?|artifacts?|creatures?)(?: you control)?( to (?:its|their) owner's hand)? rather than pay (?:~'s|this spell's) mana cost$`).exec(line)) && (m[1] === 'sacrifice') === !m[4]) {
+      const what = m[3] === 'plains' ? 'plains' : m[3].replace(/s$/, '');
+      return { kind: 'static', text: line, altCost: { sac: Object.assign({ n: num(m[2]), what }, m[1] === 'return' ? { bounce: true } : {}) }, status: 'auto' };
     }
     if ((m = /^(?:if (it's not your turn|you control an? (?:plains|island|swamp|mountain|forest)), )?you may (?:pay (\d+) life and exile|pay (\d+) life|exile) (?:an? (white|blue|black|red|green) card from your hand )?rather than pay (?:~'s|this spell's) mana cost$/.exec(line)) && (m[2] || m[3] || m[4])) {
       const alt = { life: +(m[2] || m[3] || 0), exileColor: m[4] ? COLORS[m[4]] : null };
@@ -2186,6 +2193,10 @@
     if ((m = /^(enchanted|equipped) creature has (.+) and can't be blocked$/.exec(line))) { const kws = kwSplit(m[2]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws }, restrict: { who: 'attached', unblockable: true }, status: 'auto' }; }
     // Bender's Waterskin, Seedborn-style for itself: "untap ~ during each other player's untap step"
     if (/^untap ~ during each other player's untap step$/.test(line)) return { kind: 'static', text: line, untapOthers: 'self', status: 'auto' };
+    // Tarmogoyf: "~'s power is equal to the number of card types among cards in all graveyards and its toughness is equal to that number plus 1" (CR 604.3)
+    if (/^~'s power is equal to the number of card types among cards in all graveyards and its toughness is equal to that number plus 1$/.test(line)) return { kind: 'static', text: line, self: { cda: { both: true, gyTypesAll: true, tPlus: 1 } }, status: 'auto' };
+    // Death's Shadow: "~ gets -x/-x, where x is your life total"
+    if (/^~ gets -x\/-x, where x is your life total$/.test(line)) return { kind: 'static', text: line, self: { p: 0, t: 0, kws: [], perLife: -1 }, status: 'auto' };
     // Faeburrow Elder: "~ gets +1/+1 for each color among permanents you control"
     if (/^~ gets \+1\/\+1 for each color among permanents you control$/.test(line)) return { kind: 'static', text: line, self: { p: 0, t: 0, kws: [], perColors: 1 }, status: 'auto' };
     // Kenrith's Transformation, Darksteel Mutation, Imprisoned in the Moon, Song of the Dryads, Lignify:

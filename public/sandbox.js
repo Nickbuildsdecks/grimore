@@ -385,7 +385,7 @@ const Arena = (() => {
     if (hn != null) return { power: hn, toughness: hn };
     const f = faceOf(c);
     const cd = fxCda(c);
-    if (cd) return { power: cd.n, toughness: cd.both ? cd.n : (Number(f.toughness) || 0) };
+    if (cd) return { power: cd.n, toughness: cd.both ? cd.n + (cd.tPlus || 0) : (Number(f.toughness) || 0) };
     // a leveler's band sets its P/T (CR 711.2b)
     if (c && c.uid && c.counters && c.counters.level && typeof fxOn === 'function' && fxOn()) { const lx = fxOf(c); const lp = lx && lx.statics.find(st => st.levelPT); if (lp) return { power: lp.levelPT[0], toughness: lp.levelPT[1] }; }
     if (f.power === null || f.power === undefined || f.toughness === null || f.toughness === undefined) return null;
@@ -413,9 +413,9 @@ const Arena = (() => {
     if (fxCda._busy.has(c.uid)) return null;
     fxCda._busy.add(c.uid);
     let n;
-    try { n = fxCountOf(st.self.cda.cnt, { controller: f.seat, srcUid: c.uid, targets: [], lki: {} }); }
+    try { n = st.self.cda.gyTypesAll ? fxGyTypes(null, true) : fxCountOf(st.self.cda.cnt, { controller: f.seat, srcUid: c.uid, targets: [], lki: {} }); }
     finally { fxCda._busy.delete(c.uid); }
-    return { n: Math.max(0, n || 0), both: st.self.cda.both };
+    return { n: Math.max(0, n || 0), both: st.self.cda.both, tPlus: st.self.cda.tPlus || 0 };
   }
   fxCda._busy = new Set();
   // Theros gods: "as long as your devotion to red is less than five, ~ isn't a creature" (CR 700.5)
@@ -4779,6 +4779,7 @@ const Arena = (() => {
           if (st.self.mustAttack) g.mustAttack = true;
           if (st.self.p || st.self.t) { g.p += st.self.p || 0; g.t += st.self.t || 0; }
           if (st.self.perColors) { const n = fxColorsAmong(seat); g.p += n; g.t += n; }
+          if (st.self.perLife && P(seat)) { const n = st.self.perLife * (P(seat).life || 0); g.p += n; g.t += n; }
           if (st.self.kws) st.self.kws.forEach(k => g.kws.add(k));
           if (st.self.per) {
             const pr = st.self.per;
@@ -7158,6 +7159,11 @@ const Arena = (() => {
         Object.values(state.players).forEach(pl => { if (pl.isRemote && pl.mpSeat != null) mpSend('fx', { to: pl.mpSeat, op: 'groundNoBlock' }); });
         log(`${escapeHtml(ctx.srcName)}: creatures without flying can't block this turn.`);
         return;
+      case 'grantFlashback': {
+        // Snapcaster Mage: the card has flashback this turn, for its own mana cost (CR 702.34)
+        for (const o of fxRef(op.to, ctx)) { const f = o.kind === 'card' ? findCard(o.uid) : null; if (!f || f.zone !== 'graveyard') continue; f.card.fbGrantTurn = state.turn; log(`${nm(f.card)} has flashback until end of turn${faceOf(f.card).manaCost ? ', for ' + escapeHtml(String(faceOf(f.card).manaCost)) : ''}.`); }
+        requestRender(); return;
+      }
       case 'noPrevent':
         state.fxNoPrevTurn = state.turn;
         Object.values(state.players).forEach(pl => { if (pl.isRemote && pl.mpSeat != null) mpSend('fx', { to: pl.mpSeat, op: 'noPrev' }); });
@@ -8316,6 +8322,7 @@ const Arena = (() => {
     if (cond.gyMin != null && (!p || p.zones.graveyard.length < cond.gyMin)) return false;
     if (cond.tokenTurn && !(p && p.tokenTurn === state.turn)) return false;
     if (cond.diedTurn && fxDiedThisTurn() < 1) return false;
+    if (cond.castISMin != null) { const e = state.fxCastLog && state.fxCastLog[ctx.controller]; if (!e || e.turn !== state.turn || (e.is || 0) < cond.castISMin) return false; }
     if (cond.revolt && !(state.fxLeft && state.fxLeft[ctx.controller] === state.turn)) return false;
     if (cond.gyTypesMin != null && fxGyTypes(p) < cond.gyTypesMin) return false;
     if (cond.destroyedMin && (ctx.destroyedN || 0) < cond.destroyedMin) return false;
@@ -8945,10 +8952,12 @@ const Arena = (() => {
         // Fireblast: sacrifice the permanents instead of paying the mana cost; they're sacrificed as the cost is paid (CR 601.2h)
         const sp = P(seat).zones.battlefield.filter(x => !x.faceDown && fxMatches(x, a.sac.what));
         const wn = a.sac.what === 'plains' ? 'Plains' : a.sac.what.charAt(0).toUpperCase() + a.sac.what.slice(1) + (a.sac.n === 1 ? '' : 's');
-        if (sp.length >= a.sac.n && await confirmDialog(extra.srcName, `Cast it without paying its mana cost? You'd sacrifice ${a.sac.n} ${wn} instead.`, 'Use the alternative cost')) {
-          const got = sp.length === a.sac.n ? sp.map(x => x.uid) : await fxPick({ title: `${extra.srcName}: sacrifice ${a.sac.n} ${wn}`, cards: sp.map(card => ({ card })), min: a.sac.n, max: a.sac.n, ok: 'Sacrifice' });
+        const verb = a.sac.bounce ? 'return' : 'sacrifice';
+        if (sp.length >= a.sac.n && await confirmDialog(extra.srcName, `Cast it without paying its mana cost? You'd ${verb} ${a.sac.n} ${wn}${a.sac.bounce ? ' to your hand' : ''} instead.`, 'Use the alternative cost')) {
+          const got = sp.length === a.sac.n ? sp.map(x => x.uid) : await fxPick({ title: `${extra.srcName}: ${verb} ${a.sac.n} ${wn}`, cards: sp.map(card => ({ card })), min: a.sac.n, max: a.sac.n, ok: a.sac.bounce ? 'Return' : 'Sacrifice' });
           if (!got || got.length !== a.sac.n) return false;
-          extra._sac = (extra._sac || []).concat(got);
+          if (a.sac.bounce) got.forEach(u => { const x = cardByUid(u); moveCard(u, (x && x.owner) || seat, 'hand', { silent: true }); if (x) log(`${pname(seat)} returned ${nm(x)} to hand to cast ${escapeHtml(extra.srcName)}.`); });
+          else extra._sac = (extra._sac || []).concat(got);
           extra.altPaid = true;
         }
       }
@@ -9170,11 +9179,12 @@ const Arena = (() => {
       while (fxQueue.length) {
         const ev = fxQueue.shift();
         const found = [];
-        const consider = (perm, seat) => {
-          const fx0 = fxOf(perm), granted = fxGrantedTrigs(perm);
+        const consider = (perm, seat, inGy) => {
+          const fx0 = fxOf(perm), granted = inGy ? [] : fxGrantedTrigs(perm);
           if (!fx0 && !granted.length) return;
           const fx = fx0 || { triggers: [], keywords: [] };
           fx.triggers.concat(granted).forEach(trig => {
+            if (!!inGy !== (trig.zone === 'graveyard')) return;   // a graveyard trigger works only from the graveyard, the rest only from play
             if (!fxTriggerMatches(trig, ev, perm, seat)) return;
             if (trig.batch) { const k = perm.uid + '\u0001' + trig.text; if (batchSeen.has(k)) return; batchSeen.add(k); }
             found.push({ perm, seat, trig });
@@ -9188,6 +9198,7 @@ const Arena = (() => {
           if (!isLocalSeat(seat) || p.eliminated) return;
           if (state.mode === 'mp' && seat !== 'me') return;
           p.zones.battlefield.forEach(perm => { if (!perm.faceDown && !(ev.name === 'dies' || ev.name === 'ltb' || ev.name === 'permToGy') || perm.uid !== ev.uid) consider(perm, seat); });
+          p.zones.graveyard.forEach(card => { const gf = fxOf(card); if (gf && gf.triggers.some(t => t.zone === 'graveyard')) consider(card, seat, true); });
         });
         // a creature that just died or left still triggers "when this dies/leaves" (CR 603.10a)
         if ((ev.name === 'dies' || ev.name === 'ltb' || ev.name === 'permToGy') && ev.card && isLocalSeat(ev.seat) && (state.mode !== 'mp' || ev.seat === 'me')) consider(ev.card, ev.seat);
@@ -9356,7 +9367,7 @@ const Arena = (() => {
   function fxCountCast(seat, types, colors) {
     const log = state.fxCastLog || (state.fxCastLog = {});
     const e = log[seat] && log[seat].turn === state.turn ? log[seat] : (log[seat] = { turn: state.turn, all: 0, non: 0, cols: '' });
-    e.all++; if (!types.includes('creature')) e.non++;
+    e.all++; if (!types.includes('creature')) e.non++; if (types.includes('instant') || types.includes('sorcery')) e.is = (e.is || 0) + 1;
     // every player's spells by turn, for "if no spells were cast last turn" (Innistrad werewolves)
     { const hh = state.fxCastByTurn || (state.fxCastByTurn = {}); const ht = hh[state.turn] || (hh[state.turn] = { all: 0, by: {} }); ht.all++; ht.by[seat] = (ht.by[seat] || 0) + 1; Object.keys(hh).forEach(k => { if (+k < state.turn - 2) delete hh[k]; }); }
     String(colors || '').replace(/[^WUBRG]/g, '').split('').forEach(k => { if (k && !(e.cols || '').includes(k)) e.cols = (e.cols || '') + k; });
@@ -9761,7 +9772,7 @@ const Arena = (() => {
     const fx = fxOn() ? (fxOf(c) || { keywords: [], statics: [], activated: [], triggers: [] }) : null;
     if (!fx || seat !== 'me') return [];
     // flashback (CR 702.34) and harmonize (CR 702.180): cast it from your graveyard, then it's exiled
-    const fb = fx.keywords.find(k => k.name === 'flashback' || k.name === 'harmonize');
+    const fb = fx.keywords.find(k => k.name === 'flashback' || k.name === 'harmonize') || (c.fbGrantTurn === state.turn ? { name: 'flashback', param: String(faceOf(c).manaCost || c.manaCost || '') } : null);
     const items = fb ? [{ label: `Cast with ${fb.name}${fb.param ? ' (' + fb.param.toUpperCase() + ')' : ''}`, fn: () => { if (fb.name === 'harmonize') log(`You may tap an untapped creature you control to pay ${escapeHtml(fb.param.toUpperCase())} for less: {1} less for each point of its power.`); fxCastFrom(c, 'graveyard', { flashback: true }); } }] : [];
     // retrace (CR 702.81), and Six granting it to nonland permanent cards during your turn: discard a land card as an extra cost
     const rt = fx.keywords.some(k => k.name === 'retrace') || (isMyTurn() && !typesOf(c).isLand && !typesOf(c).isInstant && !typesOf(c).isSorcery && fxStaticsWhere(st => !!st.grantRetrace).some(h => h.seat === 'me'));
@@ -10400,10 +10411,10 @@ const Arena = (() => {
     fxEvent('etbOther', { uid: c.uid, seat, typeLine: fxTypeLine(c), isToken: !!c.isToken });
   }
   // Delirium: how many card types are among the cards in a graveyard (CR 205.2a; a card in a graveyard has only its front face's types)
-  function fxGyTypes(p) {
-    if (!p) return 0;
+  function fxGyTypes(p, all) {
+    if (!p && !all) return 0;
     const seen = new Set();
-    p.zones.graveyard.forEach(x => { String(x.typeLine || '').split('//')[0].split(/\s+[—-]\s+/)[0].toLowerCase().split(/\s+/).forEach(w => { if (/^(artifact|battle|creature|enchantment|instant|kindred|tribal|land|planeswalker|sorcery)$/.test(w)) seen.add(w === 'tribal' ? 'kindred' : w); }); });
+    (all ? state.seats.map(k => P(k)).filter(Boolean).flatMap(q => q.zones.graveyard) : p.zones.graveyard).forEach(x => { String(x.typeLine || '').split('//')[0].split(/\s+[—-]\s+/)[0].toLowerCase().split(/\s+/).forEach(w => { if (/^(artifact|battle|creature|enchantment|instant|kindred|tribal|land|planeswalker|sorcery)$/.test(w)) seen.add(w === 'tribal' ? 'kindred' : w); }); });
     return seen.size;
   }
   // Morbid and similar: how many creatures died this turn, on any side (CR 700.4)
