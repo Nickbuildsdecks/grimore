@@ -1149,6 +1149,7 @@ const Arena = (() => {
     if (p.isRemote) { mpSendDamage(seat, delta, opts); return; }
     if (!opts.noCheckpoint) checkpoint(`Life ${delta > 0 ? '+' : ''}${delta}`);
     p.life += delta;
+    if (delta > 0) p.gainTurn = state.turn; else if (delta < 0) p.lossTurn = state.turn;
     // "whenever you gain life", "whenever an opponent loses life" (CR 119.9, 120.3)
     fxEvent(delta > 0 ? 'lifeGain' : 'lifeLoss', { seat, amt: Math.abs(delta) });
     if (seat === 'me' && state.mode === 'mp' && fxOn()) mpSend('fx', { op: 'life', n: delta });
@@ -7575,6 +7576,8 @@ const Arena = (() => {
       if (mine < 0 || mine < hi) return false;
     }
     if (cond.monarch && !p.monarch) return false;
+    if (cond.gainedLifeTurn && !(p && p.gainTurn === state.turn)) return false;
+    if (cond.lostLifeTurn && !(p && p.lossTurn === state.turn)) return false;
     if (cond.blessing != null) { const sc = cardByUid(ctx.srcUid); const sf = sc && fxOf(sc); fxBlessCheck(ctx.controller, !!(sf && sf.ascend)); if (!!(p && p.blessed) !== cond.blessing) return false; }
     if (cond.oppMonarch && !fxOppsOf(ctx.controller).some(s => P(s) && P(s).monarch)) return false;
     if (cond.oppMoreLands) { const lands = (s) => (P(s) ? P(s).zones.battlefield : []).filter(c => typesOf(c).isLand).length; const mine = lands(ctx.controller); if (!fxOppsOf(ctx.controller).some(s => lands(s) > mine)) return false; }
@@ -9070,6 +9073,7 @@ const Arena = (() => {
     if (d.op === 'life') {
       // another player's life changed: Exquisite Blood and the like see it here
       const n = int(d.n, -999, 999);
+      if (n && P(slot)) { if (n > 0) P(slot).gainTurn = state.turn; else P(slot).lossTurn = state.turn; }
       if (n) fxEvent(n > 0 ? 'lifeGain' : 'lifeLoss', { seat: slot, amt: Math.abs(n) });
       return;
     }

@@ -134,6 +134,14 @@
     ['instant card', ['card'], null, { cardTypes: ['instant'] }],
     ['sorcery card', ['card'], null, { cardTypes: ['sorcery'] }],
     ['artifact or creature card', ['card'], null, { cardTypes: ['artifact', 'creature'] }],
+    // Strix Serenade, Essence Scatter-style lists: a spell of any of these types (CR 115.1)
+    ['artifact, creature, enchantment, or planeswalker spell', ['spell'], null, { spellTypes: ['artifact', 'creature', 'enchantment', 'planeswalker'] }],
+    ['artifact, creature, or planeswalker spell', ['spell'], null, { spellTypes: ['artifact', 'creature', 'planeswalker'] }],
+    ['artifact, creature, or enchantment spell', ['spell'], null, { spellTypes: ['artifact', 'creature', 'enchantment'] }],
+    ['creature or planeswalker spell', ['spell'], null, { spellTypes: ['creature', 'planeswalker'] }],
+    ['artifact or creature spell', ['spell'], null, { spellTypes: ['artifact', 'creature'] }],
+    ['creature or sorcery spell', ['spell'], null, { spellTypes: ['creature', 'sorcery'] }],
+    ['instant, sorcery, or planeswalker spell', ['spell'], null, { spellTypes: ['instant', 'sorcery', 'planeswalker'] }],
     ['artifact, creature, enchantment, or planeswalker', ['artifact', 'creature', 'enchantment', 'planeswalker']],
     ['artifact, enchantment, or nonbasic land', ['artifact', 'enchantment', 'land'], null, { landAdj: 'nonbasic' }],
     ['enchantment, instant, or sorcery spell', ['spell'], null, { spellTypes: ['enchantment', 'instant', 'sorcery'] }],
@@ -515,6 +523,9 @@
     if (/^you control the artifact with the highest mana value or tied for the highest mana value$/.test(t)) return { highestArtMv: true };
     if (/^an opponent is the monarch$/.test(t)) return { oppMonarch: true };
     if (/^you(?:'re| are) the monarch$/.test(t)) return { monarch: true };
+    // Ocelot Pride, Sanguine Brushstroke-style: "if you gained life this turn", "if you lost life this turn"
+    if (/^you gained life this turn$/.test(t)) return { gainedLifeTurn: true };
+    if (/^you lost life this turn$/.test(t)) return { lostLifeTurn: true };
     if (/^you have the city's blessing$/.test(t)) return { blessing: true };
     if (/^you don't have the city's blessing$/.test(t)) return { blessing: false };
     if (/^there is no monarch$/.test(t)) return { noMonarch: true };
@@ -978,6 +989,8 @@
     [/^copy (@t\d+)(?: (?:once|twice))?$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'copySpell', to }] : null; }],
     [/^(?:you may )?choose new targets for (?:the|that) cop(?:y|ies)$/, () => [{ op: 'copyRetarget' }]],
     // Kiki-Jiki, Spark Double style token copies (CR 707.2)
+    // Ocelot Pride: "for each token you control that entered this turn, create a token that's a copy of it"
+    [/^for each (token|creature token|artifact token) you control that entered(?: the battlefield)? this turn, create a token that's a copy of (?:it|that token)$/, (m, ctx) => { ctx.last = 'created'; return [{ op: 'copyToken', to: { group: { each: m[1] === 'creature token' ? 'creature' : m[1] === 'artifact token' ? 'artifact' : 'permanent', adj: ['token'], ctrl: 'you', enteredTurn: true } }, amt: { n: 1 } }]; }],
     // Second Harvest: "for each token you control, create a token that's a copy of that permanent"
     [/^for each (?:token|creature token|artifact token) you control, create a token that's a copy of that (?:permanent|token|creature)$/, (m, ctx) => { const adj = ['token']; const each = /creature token/.test(m[0]) ? 'creature' : /artifact token/.test(m[0]) ? 'artifact' : 'permanent'; ctx.last = 'created'; return [{ op: 'copyToken', to: { group: { each, adj, ctrl: 'you' } }, amt: { n: 1 } }]; }],
     [new RegExp(`^create (?:${NUM}) tokens? that(?:'s| are) (?:a )?cop(?:y|ies) of (@t\\d+|~|it|that creature|equipped creature|enchanted creature|enchanted artifact|enchanted permanent)(?:, except (?:it has|they have) haste|, except it isn't legendary(?: and has haste)?| that's tapped and attacking)?$`), (m, ctx) => { const to = readRef(m[2], ctx); if (!to) return null; const op = { op: 'copyToken', to, amt: amount(m[1], ctx) }; if (/haste/.test(m[0])) op.haste = true; if (/isn't legendary/.test(m[0])) op.notLegendary = true; ctx.last = 'created'; return [op]; }],

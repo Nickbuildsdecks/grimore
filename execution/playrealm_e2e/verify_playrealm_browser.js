@@ -1600,6 +1600,43 @@ async function suiteRules(browser, base, r) {
     assert(st.opCreatures === 1 && st.opVow === 1 && st.opNoAtk === 'me', "the opponent keeps one creature with a vow counter that can't attack me: " + JSON.stringify(st));
     await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, [af, s1, s2, keepMe, loseMe, opA, opB, pl]);
   });
+  await r.step(page, "Round 80: Strix Serenade counters a creature spell and its caster gets a Bird; Ocelot Pride makes a Cat after you gained life", async () => {
+    await toMain();
+    const mk = (seat, name, tl, oracle) => page.evaluate(([st, n, t, o]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r80' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = /Creature/.test(t) ? 2 : null; c.toughness = /Creature/.test(t) ? 2 : null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 2; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil']) delete c[k]; s.players[st].zones.battlefield.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [seat, name, tl, oracle]);
+    const choosingNow = () => page.evaluate(() => document.body.classList.contains('fx-choosing'));
+    const legal = () => page.evaluate(() => { const m = Arena._state().mode2; return m && m.legal ? Array.from(m.legal) : []; });
+    const waitChoose = async () => { for (let k = 0; k < 20; k++) { if (await choosingNow()) return true; await wait(page, 150); } return false; };
+    const drain = async () => { for (let i = 0; i < 14; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const birds = () => page.evaluate(() => Arena._state().players.p2.zones.battlefield.filter(c => c.isToken && c.name === 'Bird').length);
+    // the opponent's creature and sorcery spells on the stack: only the creature spell can be chosen
+    const pushSpell = (n, t) => page.evaluate(([nm, tl]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r80sp' + Math.floor(Math.random() * 1e7); c.name = nm; c.typeLine = tl; c.oracle = ''; c.oracleText = ''; c.oracle_text = ''; c.faces = null; c.owner = 'p2'; c.cmc = 2; c.power = /Creature/.test(tl) ? 2 : null; c.toughness = /Creature/.test(tl) ? 2 : null; for (const k of ['attachedTo','faceDown','isToken','_orig']) delete c[k]; s.stack.push({ card: c, controller: 'p2' }); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [n, t]);
+    const cre = await pushSpell('Test Opp Bear', 'Creature — Bear');
+    const sor = await pushSpell('Test Opp Sorcery', 'Sorcery');
+    const b0 = await birds();
+    const ss = await inject('Strix Serenade', 'Instant', 'Counter target artifact, creature, or planeswalker spell. Its controller creates a 2/2 blue Bird creature token with flying.'); await wait(page, 300);
+    await handCard(ss).click(); await wait(page, 400);
+    assert(await waitChoose(), 'Strix Serenade should ask for a target');
+    const l = await legal();
+    assert(l.includes('c:' + cre) && !l.includes('c:' + sor), 'only the creature spell can be chosen: ' + JSON.stringify(l));
+    await page.locator(`#stack-cards-container .card[data-uid="${cre}"]`).first().click(); await wait(page, 400);
+    await drain();
+    const where = await page.evaluate(u => { for (const [st, p] of Object.entries(Arena._state().players)) for (const [z, cs] of Object.entries(p.zones)) if (cs.some(c => c.uid === u)) return st + ':' + z; return Arena._state().stack.some(x => x.card.uid === u) ? 'stack' : null; }, cre);
+    assert(where === 'p2:graveyard', 'the creature spell should be countered: ' + where);
+    assert((await birds()) === b0 + 1, "the countered spell's controller gets a 2/2 Bird: " + b0 + ' -> ' + (await birds()));
+    await page.evaluate(() => { const s = Arena._state(); s.stack.length = 0; Arena.openTool('dice'); Arena.closeTool(); });
+    // Ocelot Pride: no Cat at the end step without life gained this turn, one Cat after you gained life
+    const op = await mk('me', 'Ocelot Pride', 'Creature — Cat', "First strike, lifelink\nAt the beginning of your end step, if you gained life this turn, create a 1/1 white Cat creature token. Then if you have the city's blessing, for each token you control that entered this turn, create a token that's a copy of it.");
+    const cats = () => page.evaluate(() => Arena._state().players.me.zones.battlefield.filter(c => c.isToken && c.name === 'Cat').length);
+    const c0 = await cats();
+    await page.evaluate(() => { Arena._state().players.me.gainTurn = -1; });
+    await page.evaluate(() => Arena._phase('end', 'me')); await wait(page, 500); await drain();
+    assert((await cats()) === c0, 'no Cat when you gained no life this turn: ' + c0 + ' -> ' + (await cats()));
+    const gl = await inject('Test Healing', 'Instant', 'You gain 2 life.'); await wait(page, 300);
+    await handCard(gl).click(); await wait(page, 400); await drain();
+    await page.evaluate(() => Arena._phase('end', 'me')); await wait(page, 500); await drain();
+    assert((await cats()) === c0 + 1, 'one Cat after you gained life this turn: ' + c0 + ' -> ' + (await cats()));
+    await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid) || (z[i].isToken && ['Cat', 'Bird'].includes(z[i].name))) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, [cre, sor, ss, op, gl]);
+  });
   await r.step(page, "Round 73: Liliana's -9 leaves the opponent one permanent of each type", async () => {
     await toMain();
     const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
