@@ -176,12 +176,14 @@ async function run(base) {
   if (process.env.DUMP_SHOTS === '1') {
     for (const f of shots) {
       const b = fs.readFileSync(f).toString('base64');
-      // Written synchronously: the test exits right after, and a piped stdout would drop the rest.
-      const w = s => fs.writeSync(1, s + '\n');
-      w('@@SHOT ' + path.basename(f));
-      for (let i = 0; i < b.length; i += 6000) w('@@B ' + b.slice(i, i + 6000));
-      w('@@END');
+      // Waits for the pipe to drain after each line: the test exits right after this, and a piped
+      // stdout drops whatever is still buffered at exit.
+      const w = s => new Promise(r => { if (process.stdout.write(s + '\n')) r(); else process.stdout.once('drain', r); });
+      await w('@@SHOT ' + path.basename(f));
+      for (let i = 0; i < b.length; i += 6000) await w('@@B ' + b.slice(i, i + 6000));
+      await w('@@END');
     }
+    await new Promise(r => process.stdout.write('', r));
   }
   return { shots, notes };
 }
