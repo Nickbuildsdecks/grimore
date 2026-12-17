@@ -8682,13 +8682,16 @@ const Arena = (() => {
     const f = faceOf(c); const oracle = String((f.oracle != null ? f.oracle : c.oracle) || '');
     const norm = (t) => t.toLowerCase().replace(/[−–]/g, '-').replace(/[.\s]+$/, '').trim();
     const want = norm(s);
-    if (want) for (const line of oracle.split('\n')) { const n = norm(line); if (n && (n === want || n.startsWith(want))) { s = line.trim().replace(/\.$/, ''); if (norm(s) !== want) s = s.slice(0, want.length); break; } }
-    return s;
+    if (want) for (const line of oracle.split('\n')) { const n = norm(line); if (n && (n === want || n.startsWith(want))) { s = line.trim().replace(/\.$/, ''); if (norm(s) !== want) s = s.slice(0, want.length); return s; } }
+    // looser match: the parser can drop quotes or reword "this creature", so compare letters and digits only
+    if (want) { const key = (t) => t.toLowerCase().replace(new RegExp(name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), '~').replace(/this (?:creature|artifact|enchantment|land|permanent|card)/g, '~').replace(/[^a-z0-9~{}]/g, ''); const w = key(s);
+      for (const line of oracle.split('\n')) { const k = key(line); if (w.length > 8 && k && (k === w || k.startsWith(w) || w.startsWith(k))) return line.trim().replace(/\.$/, ''); } }
+    return s.charAt(0).toUpperCase() + s.slice(1).replace(/\{([a-z0-9\/]+)\}/g, (m, x) => '{' + x.toUpperCase() + '}');
   }
   function fxAbilityLabel(c, ab) {
     if (ab.crew) return `Crew ${ab.cost.crew} (it becomes a creature this turn)`;
     const s = fxAbilityFull(c, ab);
-    return s.length > 90 ? s.slice(0, 88) + '…' : s;
+    if (s.length <= 100) return s; const cut = s.slice(0, 98); const sp = cut.lastIndexOf(' '); return (sp > 70 ? cut.slice(0, sp) : cut).replace(/[,;:\s]+$/, '') + '…';
   }
   function fxAbilityTitle(c, ab) { return ab.crew ? '' : fxAbilityFull(c, ab); }
   async function fxActivate(c, idx) {
