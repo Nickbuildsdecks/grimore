@@ -338,11 +338,16 @@ async function suiteRules(browser, base, r) {
   // Puts a made-up copy of a card into my hand, built from a library card with new text.
   const inject = (name, typeLine, oracle) => page.evaluate(([n, t, o]) => {
     const s = Arena._state(); const me = s.players.me; const src = me.zones.library[0];
+    // an earlier step that ended the game would leave the game-over screen over the table
+    if (s.gameOver) { s.gameOver = false; s.keepPlaying = false; Object.values(s.players).forEach(p => { p.eliminated = false; if (p.life <= 0) p.life = 20; }); const o = document.getElementById('sandbox-game-over'); if (o) o.classList.remove('open'); }
     const c = JSON.parse(JSON.stringify(src)); c.uid = 'inj' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t;
     c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.manaCost = ''; c.cmc = 0; c.colors = ''; for (const k of ['eotKws','eotFlags','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords']) delete c[k];
     me.zones.hand.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid;
   }, [name, typeLine, oracle]);
-  const toMain = async () => { for (let i = 0; i < 8; i++) { if (await page.evaluate(() => /main/.test(Arena._state().phase) && Arena._state().activeSeat === 'me')) return; await page.click('#btn-pass-phase'); await wait(page, 300); } };
+  // Many rules steps share one game: keep it going between steps, so a life total worn down by earlier
+  // steps (or a test win) does not end the game and leave the game-over screen over the table.
+  const keepAlive = () => page.evaluate(() => { const s = Arena._state(); if (!(s.gameOver || Object.values(s.players).some(p => p.eliminated || p.life <= 10))) return; s.gameOver = false; s.keepPlaying = false; Object.values(s.players).forEach(p => { p.eliminated = false; if (p.life <= 10) p.life = 20; }); const o = document.getElementById('sandbox-game-over'); if (o) o.classList.remove('open'); Arena.openTool('dice'); Arena.closeTool(); });
+  const toMain = async () => { await keepAlive(); for (let i = 0; i < 8; i++) { if (await page.evaluate(() => /main/.test(Arena._state().phase) && Arena._state().activeSeat === 'me')) return; await page.click('#btn-pass-phase'); await wait(page, 300); } };
   await r.step(page, 'Beast Within destroys a creature and its controller gets a 3/3 Beast', async () => {
     const bear = await oppBear(); await wait(page, 300);
     const bw = await inject('Beast Within', 'Instant', 'Destroy target permanent. Its controller creates a 3/3 green Beast creature token.'); await wait(page, 300);
@@ -1312,6 +1317,45 @@ async function suiteRules(browser, base, r) {
     assert(g.germ && g.att === g.germ, 'the Equipment should be attached to a new Germ: ' + JSON.stringify(g));
     assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
+  });
+  await r.step(page, 'Round 48: Banner of Kinship counts your creatures of the chosen type, Cut a Deal, Delney doubles a small creature trigger, Cyberdrive Awakener animates artifacts', async () => {
+    await toMain();
+    const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const perm = (seat, name, tl, oracle, extra) => page.evaluate(([st, n, t, o, x]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r48' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen']) delete c[k]; Object.assign(c, x || {}); s.players[st].zones.battlefield.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [seat, name, tl, oracle, extra]);
+    const tidy = (uids) => page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, uids);
+    const castFree = async (name, tl, oracle, extra) => { const u = await inject(name, tl, oracle); if (extra) await page.evaluate(([id, x]) => Object.assign(Arena._state().players.me.zones.hand.find(c => c.uid === id), x), [u, extra]); await wait(page, 300); await handCard(u).click(); await wait(page, 400); return u; };
+    // Banner of Kinship: choose Elf with two Elves out, so it gets two counters and each Elf gets +2/+2
+    const e1 = await perm('me', 'Test Elf One', 'Creature — Elf Warrior', '', { power: '1', toughness: '1' });
+    const e2 = await perm('me', 'Test Elf Two', 'Creature — Elf Druid', '', { power: '1', toughness: '1' });
+    const ban = await inject('Banner of Kinship', 'Artifact', 'As Banner of Kinship enters, choose a creature type. Banner of Kinship enters with a fellowship counter on it for each creature you control of the chosen type.\nCreatures you control of the chosen type get +1/+1 for each fellowship counter on Banner of Kinship.');
+    await wait(page, 300); await handCard(ban).click(); await wait(page, 600);
+    for (let i = 0; i < 10 && !(await page.locator('#dialog-modal.open #dialog-body input').count()); i++) await wait(page, 300);
+    assert(await page.locator('#dialog-modal.open #dialog-body input').count(), 'Banner of Kinship should ask for a creature type');
+    await page.fill('#dialog-modal.open #dialog-body input', 'Elf'); await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 500); await drain();
+    const fc = await page.evaluate(u => ((Arena._state().players.me.zones.battlefield.find(x => x.uid === u) || {}).counters || {}).fellowship || 0, ban);
+    assert(fc === 2, `Banner of Kinship should enter with 2 fellowship counters for 2 Elves, it has ${fc}`);
+    const ept = await page.evaluate(u => Arena._types(u).pt, e1);
+    assert(ept && ept.power === 3 && ept.toughness === 3, 'each Elf should be 3/3 with two fellowship counters: ' + JSON.stringify(ept));
+    await tidy([e1, e2, ban]);
+    // Cut a Deal: the opponent draws one, and you draw one for them
+    const hd = () => page.evaluate(() => ({ me: Arena._state().players.me.zones.hand.length, p2: Arena._state().players.p2.zones.hand.length }));
+    const d0 = await hd();
+    await castFree('Cut a Deal', 'Sorcery', 'Each opponent draws a card, then you draw a card for each opponent who drew a card this way.'); await drain();
+    const d1 = await hd();
+    assert(d1.p2 === d0.p2 + 1 && d1.me === d0.me + 1, `Cut a Deal: the opponent and you should each draw one: ${JSON.stringify(d0)} -> ${JSON.stringify(d1)}`);
+    // Delney: a power-1 creature's trigger happens twice
+    const del = await perm('me', 'Delney, Streetwise Lookout', 'Legendary Creature — Human Scout', "Creatures you control with power 2 or less can't be blocked by creatures with power 3 or greater.\nIf an ability of a creature you control with power 2 or less triggers, that ability triggers an additional time.", { power: '2', toughness: '2' });
+    const watcher = await perm('me', 'Test Watcher', 'Creature — Human Cleric', 'Whenever another creature you control enters, you gain 1 life.', { power: '1', toughness: '1' });
+    const l0 = await life('me');
+    const pup = await castFree('Test Pup', 'Creature — Dog', '', { power: '1', toughness: '1' }); await drain(); await drain();
+    assert((await life('me')) === l0 + 2, `with Delney, the 1-power Watcher's trigger should happen twice: life ${l0} -> ${await life('me')}`);
+    await tidy([del, watcher, pup]);
+    // Cyberdrive Awakener: a noncreature artifact becomes a 4/4 artifact creature, with flying from the Awakener
+    const rock = await perm('me', 'Test Rock', 'Artifact', '{T}: Add {C}.');
+    const cyb = await castFree('Cyberdrive Awakener', 'Artifact Creature — Construct', 'Flying\nOther artifact creatures you control have flying.\nWhen Cyberdrive Awakener enters, until end of turn, each noncreature artifact you control becomes an artifact creature with base power and toughness 4/4.', { power: '4', toughness: '4' }); await drain(); await drain();
+    const rt = await page.evaluate(u => Arena._types(u), rock);
+    assert(rt && rt.creature && rt.pt && rt.pt.power === 4 && rt.pt.toughness === 4 && rt.flying, 'the artifact should be a 4/4 flying artifact creature: ' + JSON.stringify(rt));
+    await tidy([rock, cyb]);
   });
   await r.step(page, 'Round 47: Approach of the Second Sun goes seventh from the top and then wins; boast needs an attack and Birgi allows it twice', async () => {
     await toMain();

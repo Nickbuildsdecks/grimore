@@ -544,7 +544,7 @@
     }
     return out.length ? out : null;
   }
-  const KWLIST = `(flying|first strike|double strike|deathtouch|lifelink|trample|haste|vigilance|reach|menace|indestructible|hexproof|shroud|infect|defender|prowess|changeling|ward \\{\\d+\\}|ward—pay \\d+ life|ward—discard a card|nonbasic landwalk|(?:island|swamp|forest|mountain|plains)walk|protection from ${PROT_Q}(?:&from ${PROT_Q})*)`;
+  const KWLIST = `(flying|first strike|double strike|deathtouch|lifelink|trample|haste|vigilance|reach|menace|fear|intimidate|skulk|indestructible|hexproof|shroud|infect|defender|prowess|changeling|ward \\{\\d+\\}|ward—pay \\d+ life|ward—discard a card|nonbasic landwalk|(?:island|swamp|forest|mountain|plains)walk|protection from ${PROT_Q}(?:&from ${PROT_Q})*)`;
   function kwSplit(s, walk) { s = String(s).replace(/protection from ([a-z ]+?)(?:,)? and from /g, (m0, a) => `protection from ${a}&from `).replace(/&from ([a-z ]+?)(?:,)? and from /g, (m0, a) => `&from ${a}&from `);
   // Strict: every part must be a keyword, so "gains flying and gets +2/+2" never silently drops the pump
     const parts = s.split(/,? and |, /).map(x => x.trim()).filter(Boolean); const re = new RegExp(`^${KWLIST}$`); const wk = /^(?:island|swamp|forest|mountain|plains)walk$/; return parts.every(x => re.test(x) || (walk && wk.test(x))) ? parts : []; }
@@ -788,6 +788,8 @@
     [/^void play$/, () => [{ op: 'voidPlay', assist: true }]],
     // the table keeps no mana pool between steps: mana you add is spent by hand, so keeping it is already the case
     [/^keep mana this turn$/, () => [{ op: 'mana' }]],
+    // Cyberdrive Awakener, Rise and Shine: noncreature artifacts become creatures with a base size
+    [/^each noncreature artifact you control becomes a (\d+)\/(\d+) artifact creature until end of turn$/, (m) => [{ op: 'animate', to: { group: { each: 'artifact', adj: ['noncreature'], ctrl: 'you' } }, p: +m[1], t: +m[2], kws: [], artifact: true }]],
     [/^approach sun (\d+)$/, (m) => [{ op: 'if', cond: { castFrom: 'hand', castNamedBefore: true }, ops: [{ op: 'winGame' }], orElse: [{ op: 'selfToLibrary', index: 6 }, { op: 'gainLife', who: { you: true }, amt: { n: +m[1] } }] }]],
     // "you may play that card this turn", "until the end of your next turn, you may play those cards" (CR 611.2)
     [/^(?:play|cast) (?:that card|those cards|them|it|the exiled cards?) (?:this turn|until (?:the )?end of (your next )?turn|(until your next end step))$/, (m, ctx) => ctx.last === 'exiled' ? [Object.assign(m[2] ? { op: 'playExiled', endStep: true } : { op: 'playExiled', next: !!m[1] }, /\bcast\b/.test(m[0]) ? { castOnly: true } : {})] : null],
@@ -1085,6 +1087,8 @@
     { const tm = /^repeat the following process x times\. each opponent loses (\d+) life unless that player sacrifices a nonland permanent(?: of their choice)? or discards a card$/.exec(whole); if (tm) sents.splice(0, sents.length, 'punish x ' + tm[1]); }
     // Dauthi Voidwalker: in a live game the card sits on its owner's screen, so that case is by hand
     if (/^choose an exiled card an opponent owns with a void counter on it\. you may play it this turn without paying its mana cost$/.test(whole)) sents.splice(0, sents.length, 'void play');
+    // Cut a Deal: every opponent draws, so you draw one for each of them
+    if (/^each opponent draws a card, then you draw a card for each opponent who drew a card this way$/.test(whole)) sents.splice(0, sents.length, 'each opponent draws a card', 'you draw cards equal to the number of opponents you have');
     // Approach of the Second Sun: the second one cast from your hand wins, otherwise it goes seventh from the top
     if (/^if (?:~|this spell) was cast from your hand and you've cast another spell named ~ this game, you win the game\. otherwise, put ~ into its owner's library seventh from the top and you gain (\d+) life$/.test(whole)) sents.splice(0, sents.length, 'approach sun ' + /gain (\d+) life$/.exec(whole)[1]);
     // Decimate: "choose target A, target B ... destroy the chosen permanents" is one destroy of each target
@@ -1096,7 +1100,7 @@
     // the sentences after "when you do, X" belong to that reflexive trigger
     { const wi = sents.findIndex(x => /^when you do, /.test(String(x).trim())); if (wi >= 0 && wi < sents.length - 1) sents.splice(wi, sents.length - wi, sents.slice(wi).map(x => String(x).trim().replace(/\.$/, '')).join('. ')); }
     for (let raw of sents) {
-      let s = raw.trim().replace(/^until end of turn, you don't lose this mana as steps and phases end$/, 'keep mana this turn').replace(/^until end of turn, creatures you control have base power and toughness (x|\d+)\/(x|\d+)(?: and gain all creature types)?$/, 'until end of turn, creatures you control have base pt $1/$2').replace(/\bchoose a new target for (the|that) copy\b/g, 'choose new targets for $1 copy').replace(/^change the target of (target (?:instant or sorcery )?spell(?: or ability)?) with a single target\.?$/, 'choose new targets for $1').replace(/^for each opponent, create (.+?) tokens? that's tapped and attacking that player(?: or a planeswalker they control)?$/, 'create $1 token tapped and attacking each opponent');
+      let s = raw.trim().replace(/^until end of turn, you don't lose this mana as steps and phases end$/, 'keep mana this turn').replace(/^until end of turn, each noncreature artifact you control becomes an artifact creature with base power and toughness (\d+)\/(\d+)$/, 'each noncreature artifact you control becomes a $1/$2 artifact creature until end of turn').replace(/^until end of turn, creatures you control have base power and toughness (x|\d+)\/(x|\d+)(?: and gain all creature types)?$/, 'until end of turn, creatures you control have base pt $1/$2').replace(/\bchoose a new target for (the|that) copy\b/g, 'choose new targets for $1 copy').replace(/^change the target of (target (?:instant or sorcery )?spell(?: or ability)?) with a single target\.?$/, 'choose new targets for $1').replace(/^for each opponent, create (.+?) tokens? that's tapped and attacking that player(?: or a planeswalker they control)?$/, 'create $1 token tapped and attacking each opponent');
       if (!s) continue;
       if (/^(?:it|~) can't be countered$/.test(s) || /^this spell can't be countered$/.test(s)) { eff.uncounterable = true; continue; }
       if (/^it's still an? (?:land|artifact|enchantment)$|^if you search your library this way, shuffle$/.test(s)) continue;
@@ -1313,6 +1317,8 @@
     [/^you cast a creature spell of the chosen type$/, () => ({ event: ['cast'], filter: { is: ['creature'], chosen: true } })],
     // Toski: any creature you control; Kutzil: once for the batch, only creatures above their base power
     [/^a creature you control deals combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true })],
+    [/^a modified creature you control deals combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { modified: true } })],
+    [/^one or more artifact creatures you control deal combat damage to a player$/, () => ({ event: ['youArtCombatDamage'] })],
     [/^one or more creatures you control (?:each )?with power greater than (?:their|its) base power deals? combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { pumped: true }, batch: true })],
     [/^you cast an? (artifact|enchantment|instant|sorcery|legendary|multicolored|historic|kicked|aura|equipment|vehicle) spell$/, (m) => ({ event: ['cast'], filter: { is: [m[1]] } })],
     // Syr Konrad (CR 603.10a, 700.4): a creature dies, reaches a graveyard from elsewhere, or leaves your graveyard
@@ -1657,6 +1663,8 @@
     // Blightsteel Colossus, Darksteel Colossus, Progenitus: the card shuffles into its owner's library instead (CR 614.1a)
     if (/^if ~ would be put into a graveyard from anywhere, (?:reveal ~ and )?shuffle it into its owner's library instead$/.test(line)) return { kind: 'static', text: line, selfShuffle: true, status: 'auto' };
     // Annie Joins Up, Harmonic Prodigy: triggers of some of your creatures trigger an additional time (CR 603.2d)
+    if ((m = /^if an ability of a creature you control with power (\d+) or less triggers, that ability triggers an additional time$/.exec(line))) return { kind: 'static', text: line, trigDouble: { powMax: +m[1] }, status: 'auto' };
+    if ((m = /^creatures you control with power (\d+) or less can't be blocked by creatures with power (\d+) or greater$/.exec(line))) return { kind: 'static', text: line, evadeBigBlockers: { max: +m[1], min: +m[2] }, status: 'auto' };
     if (/^if a triggered ability of a legendary creature you control triggers, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDouble: { legendary: true }, status: 'auto' };
     if (/^if an ability of a shaman or another wizard you control triggers, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDouble: { types: ['shaman', 'wizard'], otherOf: 'wizard' }, status: 'auto' };
     // Alhammarret's Archive, Boon Reflection, Rhox Faithmender: life you gain is doubled (CR 614.1a)
@@ -1722,6 +1730,8 @@
     if ((m = /^as an additional cost to cast (?:~|this spell), pay (\d+) life$/.exec(line))) return { kind: 'static', text: line, addCost: { life: +m[1] }, status: 'auto' };
     // Thriving lands: "~ enters tapped. as it enters, choose a color other than blue"
     if ((m = /^~ enters(?: the battlefield)? tapped\. as it enters(?: the battlefield)?, choose a color other than (white|blue|black|red|green)$/.exec(line))) return { kind: 'static', text: line, entersTapped: true, chooseOnEnter: 'color', chooseNot: m[1], status: 'auto' };
+    if ((m = /^as ~ enters(?: the battlefield)?, choose a creature type\. ~ enters(?: the battlefield)? with an? (\w+) counter on it for each creature you control of the chosen type$/.exec(line))) return { kind: 'static', text: line, chooseOnEnter: 'creature type', countersChosen: m[1], status: 'auto' };
+    if ((m = /^creatures you control of the chosen type get \+(\d+)\/\+(\d+) for each (\w+) counter on ~$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'mine', other: false, subtype: '@chosen', p: +m[1], t: +m[2], kws: [], perSrcCounter: m[3] }, status: 'auto' };
     if ((m = /^as ~ enters(?: the battlefield)?, choose a (creature type|color|basic land type|card type|opponent|player)$/.exec(line))) return { kind: 'static', text: line, chooseOnEnter: m[1], status: 'auto' };
     if (/^(?:lands|creatures|artifacts|permanents|other creatures|nontoken creatures|each creature you control with a counter on it) (?:you control )?ha(?:ve|s) "\{t\}: add [^"]+\."?$|^each land is an? (?:plains|island|swamp|mountain|forest) in addition to its other land types$/.test(line)) return { kind: 'static', text: line, status: 'none' };
     if ((m = /^(?:~ enters(?: the battlefield)? with|~ enters with) (\w+) ([+-]1\/[+-]1|\w+) counters? on it$/.exec(line))) return { kind: 'static', text: line, entersWith: { n: num(m[1]), kind: m[2] }, status: 'auto' };
@@ -1776,6 +1786,13 @@
     if ((m = /^(other )?(?:nonland )?permanents you control have (.+)$/.exec(line)) && !/nonland/.test(line)) { const kws = kwSplit(m[2]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], p: 0, t: 0, kws, perms: true }, status: 'auto' }; }
     if ((m = /^(other )?(artifacts|enchantments|lands) you control have (.+)$/.exec(line)) && !/"/.test(line)) { const kws = kwSplit(m[3]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], p: 0, t: 0, kws, perms: true, subtype: m[2].replace(/s$/, '') }, status: 'auto' }; }
     if ((m = /^(other )?creatures you control have (.+)$/.exec(line))) { const kws = kwSplit(m[2]); return kws.length ? { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], p: 0, t: 0, kws }, status: 'auto' } : null; }
+    // Kodama of the West Tree: modified means it has a counter, an Equipment, or your Aura (CR 700.9)
+    if ((m = /^(other )?modified creatures you control have (.+)$/.exec(line))) { const kws = kwSplit(m[2]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], modified: true, p: 0, t: 0, kws }, status: 'auto' }; }
+    // Cyberdrive Awakener: "other artifact creatures you control have flying"; one creature type, card type or color
+    if ((m = /^(other )?([a-z]+) creatures you control have (.+)$/.exec(line)) && !/^(?:modified|attacking|blocking|tapped|untapped|token|nontoken|equipped|enchanted|nonartifact|noncreature|non[a-z]+)$/.test(m[2])) {
+      const kws = kwSplit(m[3]);
+      if (kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], subtype: COLORS[m[2]] ? null : m[2], color: COLORS[m[2]] || null, p: 0, t: 0, kws }, status: 'auto' };
+    }
     // Herald of Secret Streams: "creatures you control with +1/+1 counters on them can't be blocked"
     if ((m = /^(other )?creatures you control with (?:a )?(\+1\/\+1|-1\/-1|\w+) counters? on (?:it|them) can't be blocked$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], p: 0, t: 0, kws: [], withCounter: m[2], unblockable: true }, status: 'auto' };
     if ((m = /^creatures your opponents control get ([+-]\d+)\/([+-]\d+)$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'theirs', p: +m[1], t: +m[2], kws: [] }, status: 'auto' };

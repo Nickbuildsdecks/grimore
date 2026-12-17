@@ -3467,6 +3467,8 @@ const Arena = (() => {
     if (akw.has('horsemanship') && !bkw.has('horsemanship')) return `${an} has horsemanship: only creatures with horsemanship can block it.`;
     if (fxProtFrom(attacker, blocker)) return `${an} has protection: ${escapeHtml(faceOf(blocker).name || blocker.name)} can't block it.`;
     const ap = effectivePT(attacker), bp = effectivePT(blocker);
+    // Delney: your creatures with power 2 or less can't be blocked by creatures with power 3 or greater
+    if (ap && bp && typeof fxStaticsWhere === 'function') { const as2 = fxCtrlOf(attacker.uid); const dl = fxStaticsWhere(st => !!st.evadeBigBlockers).find(x => x.seat === as2 && ap.power <= x.st.evadeBigBlockers.max && bp.power >= x.st.evadeBigBlockers.min); if (dl) return `${an} has power ${ap.power}: ${escapeHtml(dl.card.name)} says creatures with power ${dl.st.evadeBigBlockers.min} or greater can't block it.`; }
     if (akw.has('skulk') && ap && bp && bp.power > ap.power) return `${an} has skulk: creatures with greater power can't block it.`;
     const dseat = fxCtrlOf(blocker.uid);
     const walk = ['plains', 'island', 'swamp', 'mountain', 'forest'].find(w => akw.has(w + 'walk') && dseat && P(dseat) && P(dseat).zones.battlefield.some(l => new RegExp(`\\b${w}\\b`, 'i').test(faceOf(l).typeLine || l.typeLine || '')));
@@ -4520,6 +4522,9 @@ const Arena = (() => {
             if (b.token && !c.isToken) return;
             if (b.attacking && !fxIsAttacking(c, s2)) return;
             if (b.withCounter && !(c.counters && c.counters[b.withCounter] > 0)) return;
+            if (b.modified && !fxIsModified(c, s2)) return;
+            // Banner of Kinship: +1/+1 for each fellowship counter on the source
+            if (b.perSrcCounter) { const k = (src.counters || {})[b.perSrcCounter] || 0; if (!k) return; addBuff(get(c.uid), Object.assign({}, b, { p: b.p * k, t: b.t * k })); return; }
             addBuff(get(c.uid), b);
             if (b.unblockable) get(c.uid).unblockable = true;
           });
@@ -4629,6 +4634,12 @@ const Arena = (() => {
     const attacking = state.attackers.has(c.uid) || !!(state.incoming && state.incoming.attackers.includes(c.uid)) || (P(seat) && (P(seat).attacking || []).some(x => x.uid === c.uid));
     const blocking = state.blocks.has(c.uid);
     return { kind: 'card', card: c, types: t, ctrl: seat === forSeat ? 'you' : 'opp', zone, typeLine: faceOf(c).typeLine || c.typeLine, colors: c.colors, power: pt ? pt.power : null, toughness: pt ? pt.toughness : null, mv: c.cmc || 0, kws: fxKwList(t), attacking, blocking };
+  }
+  // modified: it has a counter on it, or is equipped, or is enchanted by an Aura its controller controls (CR 700.9)
+  function fxIsModified(c, seat) {
+    if (!c) return false;
+    if (Object.values(c.counters || {}).some(n => n > 0)) return true;
+    return Object.entries(state.players).some(([s2, p]) => p.zones.battlefield.some(o => o.attachedTo === c.uid && (/\bequipment\b/i.test(faceOf(o).typeLine || o.typeLine || '') || (/\baura\b/i.test(faceOf(o).typeLine || o.typeLine || '') && s2 === seat))));
   }
   function fxIsAttacking(c, seat) { return state.attackers.has(c.uid) || !!(state.incoming && state.incoming.attackers.includes(c.uid)) || !!(P(seat) && (P(seat).attacking || []).some(x => x.uid === c.uid)); }
   // Every legal choice for one target spec: [{kind:'card',uid,seat,zone} | {kind:'player',seat}]
@@ -7490,13 +7501,14 @@ const Arena = (() => {
         // "whenever equipped creature attacks / deals combat damage to a player"
         if (trig.attached) return !!perm.attachedTo && perm.attachedTo === ev.uid;
         // Toski: any creature you control; Kutzil: only one whose power is above its base power
-        if (trig.anyMine) { if (ev.seat !== seat) return false; if (f.pumped) { const c = cardByUid(ev.uid), pt = c && effectivePT(c); if (!pt || !(pt.power > pt.base.power)) return false; } return true; }
+        if (trig.anyMine) { if (ev.seat !== seat) return false; if (f.modified && !fxIsModified(cardByUid(ev.uid), seat)) return false; if (f.pumped) { const c = cardByUid(ev.uid), pt = c && effectivePT(c); if (!pt || !(pt.power > pt.base.power)) return false; } return true; }
         return ev.uid === perm.uid;
       case 'chapter': return ev.uid === perm.uid && (f.ch || []).includes(ev.n);
       case 'tappedManaAny': { if (f.mine && ev.seat !== seat) return false; if (f.kind && !new RegExp(`\\b${f.kind}\\b`).test(String(ev.typeLine || '').toLowerCase())) return false; return true; }
       case 'etb': case 'dies': case 'ltb': case 'block': case 'blocked': case 'unblocked': case 'tapped': case 'tappedMana': case 'attachedDies': case 'attachedExiled':
         return ev.uid === perm.uid;
       case 'youCombatDamage': return ev.seat === seat;
+      case 'youArtCombatDamage': return ev.seat === seat;
       case 'dmgPlayer':
         if (f.opp && (!ev.damaged || ev.damaged === seat)) return false;
         if (trig.attached) return !!perm.attachedTo && perm.attachedTo === ev.uid;
@@ -7617,6 +7629,7 @@ const Arena = (() => {
     fxStaticsWhere(st => !!st.trigDouble).filter(h => h.seat === seat).forEach(({ card: src, st }) => {
       const d = st.trigDouble, tl = String(faceOf(perm).typeLine || perm.typeLine || '').toLowerCase();
       if (d.legendary && typesOf(perm).isLegendary) n++;
+      else if (d.powMax != null) { const pt = effectivePT(perm); if (pt && pt.power <= d.powMax) n++; }   // Delney: power 2 or less
       else if (d.types && d.types.some(w => new RegExp(`\\b${w}\\b`).test(tl) && !(w === d.otherOf && perm.uid === src.uid && !d.types.some(v => v !== w && new RegExp(`\\b${v}\\b`).test(tl))))) n++;
     });
     return n;
@@ -8494,7 +8507,10 @@ const Arena = (() => {
           const have = P(seat).zones.battlefield.some(o => o.uid !== c.uid && st.entersTapped.unless.some(w => fxMatches(o, w)));
           if (!have) c.tapped = true;
         }
-        if (st.chooseOnEnter && !c.chosen) fxChooseOnEnter(c, seat, st.chooseOnEnter, st.chooseNot);
+        // Banner of Kinship: a counter for each creature you control of the type chosen as it enters
+        const kin = st.countersChosen ? () => { const x = cardByUid(c.uid); if (!x || !x.chosen) return; const n = P(seat).zones.battlefield.filter(o => o.uid !== x.uid && typesOf(o).isCreature && fxMatches(o, String(x.chosen))).length; if (n > 0) { x.counters = x.counters || {}; x.counters[st.countersChosen] = (x.counters[st.countersChosen] || 0) + fxCounterAmount(x, st.countersChosen, n); log(`${nm(x)} entered with ${n} ${st.countersChosen} counter${n === 1 ? '' : 's'}.`); requestRender(); } } : null;
+        if (st.chooseOnEnter && !c.chosen) { const pr = fxChooseOnEnter(c, seat, st.chooseOnEnter, st.chooseNot); if (kin) pr.then(kin).catch(e => console.warn(e)); }
+        else if (kin) kin();
         if (st.entersWith && st.entersWith.kind) {
           const n = st.entersWith.n === 'X' ? (c._castX || 0) : st.entersWith.n === 'kicked' ? (c.kicked || 0) : (st.entersWith.n || 0);
           if (n > 0) c.counters[st.entersWith.kind] = (c.counters[st.entersWith.kind] || 0) + fxCounterAmount(c, st.entersWith.kind, n);
@@ -8682,6 +8698,8 @@ const Arena = (() => {
       if (noCD(a)) { lines.push(`${nm(a)}'s damage to ${pname(def)} is prevented`); return; }
       if (fxProtected(def)) { lines.push(`${nm(a)}'s damage to ${pname(def)} is prevented`); return; }
       if (doAtt && !ycd.has(def)) { ycd.add(def); fxEvent('youCombatDamage', { seat: attSeat, damaged: def }); }
+      // Thopter Spy Network: one or more artifact creatures dealt combat damage to that player
+      if (doAtt && !ycd.has('art:' + def) && typesOf(a).isArtifact) { ycd.add('art:' + def); fxEvent('youArtCombatDamage', { seat: attSeat, damaged: def }); }
       if (doAtt && P(def).monarch && isLocalSeat(attSeat)) fxSetMonarch(attSeat);
       if (doAtt && k.ll) changeLife(attSeat, n, { noCheckpoint: true, repl: true, silentLog: true });
       if (doAtt) { fxEvent('combatDamagePlayer', { uid: a.uid, seat: attSeat, damaged: def, n }); fxEvent('dmgPlayer', { uid: a.uid, seat: attSeat, damaged: def, n }); }
