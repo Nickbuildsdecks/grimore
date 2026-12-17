@@ -2207,7 +2207,7 @@
     const spellParts = [];
     // Classes (CR 716): "{cost}: level N" is a sorcery-speed ability; the lines after it work only from that level on
     const isClass = /\bclass\b/.test(typeLine) && /\benchantment\b/.test(typeLine);
-    let classLv = 1; const classMarks = []; let backup = null;
+    let classLv = 1; const classMarks = []; let backup = null; const lvMarks = [];
     for (let i = 0; i < lines.length; i++) {
       if (isClass) {
         const lm = /^((?:\{[^}]+\})+): level (\d+)\.?$/.exec(lines[i]);
@@ -2216,7 +2216,11 @@
       }
       // support N (CR 701.41), mentor (CR 702.134), training (CR 702.149): the abilities these keywords stand for
       { const kl = lines[i].replace(/\.$/, ''); let km;
-        if ((km = /^support (one|two|three|four|five|\d)$/.exec(kl))) { const w = { 1: 'one', 2: 'two', 3: 'three', 4: 'four', 5: 'five' }[km[1]] || km[1]; lines[i] = isSpell ? `put a +1/+1 counter on each of up to ${w} target creatures` : `when ~ enters, put a +1/+1 counter on each of up to ${w} other target creatures`; }
+        // level up (CR 711): a sorcery-speed level counter; "level n-m" / "level n+" bands set P/T and abilities for those levels
+        if ((km = /^level up ((?:\{[^}]+\})+)$/.exec(kl))) { lines[i] = `${km[1]}: put a level counter on ~. activate only as a sorcery`; out.levelUp = km[1]; }
+        else if (out.levelUp && (km = /^level (\d+)(?:-(\d+)|\+)$/.exec(kl))) { lvMarks.push({ band: [+km[1], km[2] ? +km[2] : 999], t: out.triggers.length, a: out.activated.length, s: out.statics.length, k: out.keywords.length }); continue; }
+        else if (out.levelUp && lvMarks.length && (km = /^(\d+)\/(\d+)$/.exec(kl))) { const st = { kind: 'static', text: kl, levelPT: [+km[1], +km[2]], status: 'auto' }; out.statics.push(st); out.nodes.push(st); continue; }
+        else if ((km = /^support (one|two|three|four|five|\d)$/.exec(kl))) { const w = { 1: 'one', 2: 'two', 3: 'three', 4: 'four', 5: 'five' }[km[1]] || km[1]; lines[i] = isSpell ? `put a +1/+1 counter on each of up to ${w} target creatures` : `when ~ enters, put a +1/+1 counter on each of up to ${w} other target creatures`; }
         else if (kl === 'mentor') lines[i] = 'whenever ~ attacks, put a +1/+1 counter on target attacking creature with lesser power';
         else if (kl === 'training') lines[i] = 'whenever ~ attacks with another creature with greater power, put a +1/+1 counter on ~';
         // spree (CR 702.172): one or more modes, each with its own extra cost; tiered (CR 702.183): exactly one, each with its own cost
@@ -2452,6 +2456,15 @@
       const n = { kind: 'static', text: body, status: 'manual' };
       out.statics.push(n); out.nodes.push(n);
     }
+    if (lvMarks.length) {
+      lvMarks.forEach((m, k) => {
+        const nx = lvMarks[k + 1] || { t: out.triggers.length, a: out.activated.length, s: out.statics.length, k: out.keywords.length };
+        for (let j = m.t; j < nx.t; j++) out.triggers[j].lvBand = m.band;
+        for (let j = m.s; j < nx.s; j++) out.statics[j].lvBand = m.band;
+        for (let j = m.a; j < nx.a; j++) out.activated[j].lvBand = m.band;
+        for (let j = m.k; j < nx.k; j++) out.keywords[j].lvBand = m.band;
+      });
+    }
     if (isClass && classMarks.some(m => m.up)) {
       out.classMax = classLv;
       classMarks.forEach((m, k) => {
@@ -2533,7 +2546,8 @@
   // keywords printed on the card's own keyword lines (not "creatures you control have flying")
   function keywordsOf(card) {
     const a = analyze(card);
-    return a ? a.keywords.map(k => k.name) : [];
+    const lv = card && card._level || 0;
+    return a ? a.keywords.filter(k => !k.lvBand || (lv >= k.lvBand[0] && lv <= k.lvBand[1])).map(k => k.name) : [];
   }
 
   // Can this spec target this object? obj: { kind:'card'|'player', card, types, ctrl:'you'|'opp', zone, kws }

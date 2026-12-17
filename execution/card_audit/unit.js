@@ -1104,5 +1104,9 @@ card('Tiered Test', 'Sorcery', "Tiered (Choose one additional cost.)\n\u2022 Cos
 // round 89: "pay {2}. if you don't, sacrifice ~" and "return a land ... if you don't, sacrifice ~"
 card('Pay Or Sac Test', 'Creature \u2014 Elemental', "At the beginning of your upkeep, pay {2}. If you don't, sacrifice this creature.", a => { assert.equal(a.coverage, 'full'); const o = a.triggers[0].effect.ops[0]; assert.equal(o.op, 'ifDo'); assert.ok(o.optional); assert.equal(o.ask, 'pay {2}'); assert.equal(o.orElse[0].op, 'sacSelf'); });
 card('Return Or Sac Test', 'Creature \u2014 Horror', "When this creature enters, return a land you control to its owner's hand. If you don't, sacrifice this creature.", a => { assert.equal(a.coverage, 'full'); const o = a.triggers[0].effect.ops[0]; assert.ok(o.mandatory); assert.equal(o.ops[0].op, 'returnOwn'); assert.equal(o.orElse[0].op, 'sacSelf'); });
+// round 90: level up
+card('Student of Warfare', 'Creature \u2014 Human Knight', "Level up {W} ({W}: Put a level counter on this. Level up only as a sorcery.)\nLEVEL 2-6\n3/3\nFirst strike\nLEVEL 7+\n4/4\nDouble strike", a => { assert.equal(a.coverage, 'full'); assert.equal(a.levelUp, '{w}'); assert.deepEqual(a.keywords.find(k => k.name === 'first strike').lvBand, [2, 6]); assert.deepEqual(a.statics.find(s => s.levelPT && s.levelPT[0] === 4).lvBand, [7, 999]); assert.equal(a.activated[0].effect.ops[0].op, 'counters'); });
+assert.deepEqual(F.keywordsOf({ name: 'Student of Warfare', typeLine: 'Creature', oracle: "Level up {W}\nLEVEL 2-6\n3/3\nFirst strike\nLEVEL 7+\n4/4\nDouble strike", _level: 0 }), []); n++;
+assert.deepEqual(F.keywordsOf({ name: 'Student of Warfare', typeLine: 'Creature', oracle: "Level up {W}\nLEVEL 2-6\n3/3\nFirst strike\nLEVEL 7+\n4/4\nDouble strike", _level: 3 }), ['first strike']); n++;
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);

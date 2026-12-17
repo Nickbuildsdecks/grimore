@@ -124,7 +124,7 @@ function detectCardTypes(card) {
   // actually has (not "creatures with flying" or "can't block creatures with flying").
   const CF = (typeof window !== 'undefined' && window.CardFx) || null;
   let kwSet = null;
-  if (CF && oracle && !/\n\/\/\n/.test(oracle)) { try { kwSet = new Set(CF.keywordsOf({ name: card.name || '', oracle: card.oracle || card.text || card.oracle_text || card.oracleText || '', typeLine: card.typeLine || card.type_line || card.type || '' })); } catch (e) { kwSet = null; } }
+  if (CF && oracle && !/\n\/\/\n/.test(oracle)) { try { kwSet = new Set(CF.keywordsOf({ _level: card._level || 0, name: card.name || '', oracle: card.oracle || card.text || card.oracle_text || card.oracleText || '', typeLine: card.typeLine || card.type_line || card.type || '' })); } catch (e) { kwSet = null; } }
   const kw = (word) => kwSet ? kwSet.has(word) : new RegExp(`\\b${word}\\b`).test(oracle);
   const doubleStrike = kw('double strike');
   return {
@@ -354,6 +354,8 @@ const Arena = (() => {
     const f = faceOf(c);
     const cd = fxCda(c);
     if (cd) return { power: cd.n, toughness: cd.both ? cd.n : (Number(f.toughness) || 0) };
+    // a leveler's band sets its P/T (CR 711.2b)
+    if (c && c.uid && c.counters && c.counters.level && typeof fxOn === 'function' && fxOn()) { const lx = fxOf(c); const lp = lx && lx.statics.find(st => st.levelPT); if (lp) return { power: lp.levelPT[0], toughness: lp.levelPT[1] }; }
     if (f.power === null || f.power === undefined || f.toughness === null || f.toughness === undefined) return null;
     return { power: Number(f.power) || 0, toughness: Number(f.toughness) || 0 };
   }
@@ -4574,6 +4576,12 @@ const Arena = (() => {
       const lv = c.classLevel || 1;
       a = Object.assign({}, a, { triggers: a.triggers.filter(t => (t.level || 1) <= lv), statics: a.statics.filter(st => (st.level || 1) <= lv), activated: a.activated.filter(ab => ab.levelUp ? ab.levelUp === lv + 1 : (ab.level || 1) <= lv) });
     }
+    // level up (CR 711.2): only the band the level counters reach applies
+    if (a && a.levelUp) {
+      const lv = (c.counters && c.counters.level) || 0;
+      const on = (x) => !x.lvBand || (lv >= x.lvBand[0] && lv <= x.lvBand[1]);
+      a = Object.assign({}, a, { triggers: a.triggers.filter(on), statics: a.statics.filter(on), activated: a.activated.filter(on), keywords: a.keywords.filter(on) });
+    }
     // "as long as ...": a conditional static applies only while its condition holds (CR 611.3a)
     if (a && a.statics.some(st => st.cond)) {
       const where = findCard(c.uid);
@@ -8663,6 +8671,7 @@ const Arena = (() => {
     return raw.charAt(0).toUpperCase() + raw.slice(1);
   }
   function fxAbilityFull(c, ab) {
+    { const lu = /^((?:\{[^}]+\})+): put a level counter on ~\. activate only as a sorcery$/.exec(String(ab.text || '')); if (lu) return 'Level up ' + lu[1].toUpperCase(); }
     const name = faceOf(c).name || c.name;
     let s = String(ab.text || '').replace(/~/g, name);
     // show the card's own wording (the parser keeps a lower-case copy), matched line by line
@@ -9857,7 +9866,7 @@ const Arena = (() => {
 
   // ── Keywords and statics on a card right now ─────────────
   function typesOf(c) {
-    const t = detectCardTypes(faceOf(c));
+    const t = detectCardTypes(c && c.counters && c.counters.level ? Object.assign({}, faceOf(c), { _level: c.counters.level }) : faceOf(c));
     if (!c || !c.uid) return t;
     if (c.kwWire) c.kwWire.forEach(k => {
       if (KW_FLAG[k]) t[KW_FLAG[k]] = true;
@@ -10390,7 +10399,7 @@ const Arena = (() => {
     // multiplayer bridge
     _mpBegin, _mpGetSnapshot, _mpApplyRemote, _mpNotify, _mpOnAction, _mpSeatGone, _mpConcede, _mpExportLocal, _mpResume,
     // debug / tests
-    _state: () => state, _dayAdvance: (seat) => dayNightAdvance(seat || state.activeSeat), _rules: (m) => { const was = settings.rulesMode; if (m) settings.rulesMode = m; return was; }, _renders: () => renderCount, _granted: (u) => { const c = cardByUid(u); return c ? fxGrantedTrigs(c).map(t => t.text) : null; }, executeAITurn, _phase: (ph, seat) => fxOnPhase(ph, seat), _enter: (u, seat) => { const c = cardByUid(u); if (c) fxOnEnter(c, seat, 'hand'); }, _blocks: (atts, pairs) => fxOnBlocks(atts, new Map(pairs)), _attack: (uids, tgts, seat) => fxOnAttack(seat || 'me', uids, tgts || {}), _fxCastLock: (s, u) => fxCastLock(s, u ? cardByUid(u) : null), _pt: (c) => effectivePT(c), _cands: (seat, srcUid) => fxCandidates({ kinds: ['creature', 'player'], ctrl: null, adj: [] }, seat, srcUid, 0).map(fxKey), _prot: (u) => { const c = cardByUid(u); return c ? (typesOf(c).prot || []) : []; }, _types: (u) => { const c = cardByUid(u); if (!c) return null; const t = typesOf(c), f = faceOf(c); return { flying: !!t.hasFlying, creature: !!t.isCreature, land: !!t.isLand, artifact: !!t.isArtifact, indestructible: !!t.hasIndestructible, mustAttack: !!t.mustAttack, typeLine: f.typeLine, colors: f.colors, name: f.name, pt: effectivePT(c) }; }, _debug: (u) => { const c = u ? cardByUid(u) : null; const t = c ? typesOf(c) : {}; return { flushing: fxFlushing, queue: fxQueue.length, sba: sbaQueued, combat: combatBusy, mode: state.mode2 ? state.mode2.kind : null, card: c ? { damage: c.damage, pt: effectivePT(c), indestructible: !!t.hasIndestructible, creature: !!t.isCreature, faceDown: !!c.faceDown } : null, bf: Object.fromEntries(Object.entries(state.players).map(([k, p]) => [k, p.zones.battlefield.map(x => x.name).slice(0, 20)])) }; },
+    _state: () => state, _dayAdvance: (seat) => dayNightAdvance(seat || state.activeSeat), _rules: (m) => { const was = settings.rulesMode; if (m) settings.rulesMode = m; return was; }, _renders: () => renderCount, _granted: (u) => { const c = cardByUid(u); return c ? fxGrantedTrigs(c).map(t => t.text) : null; }, executeAITurn, _phase: (ph, seat) => fxOnPhase(ph, seat), _enter: (u, seat) => { const c = cardByUid(u); if (c) fxOnEnter(c, seat, 'hand'); }, _blocks: (atts, pairs) => fxOnBlocks(atts, new Map(pairs)), _attack: (uids, tgts, seat) => fxOnAttack(seat || 'me', uids, tgts || {}), _fxCastLock: (s, u) => fxCastLock(s, u ? cardByUid(u) : null), _pt: (c) => effectivePT(c), _cands: (seat, srcUid) => fxCandidates({ kinds: ['creature', 'player'], ctrl: null, adj: [] }, seat, srcUid, 0).map(fxKey), _prot: (u) => { const c = cardByUid(u); return c ? (typesOf(c).prot || []) : []; }, _types: (u) => { const c = cardByUid(u); if (!c) return null; const t = typesOf(c), f = faceOf(c); return { flying: !!t.hasFlying, firstStrike: !!t.hasFirstStrike, doubleStrike: !!t.hasDoubleStrike, creature: !!t.isCreature, land: !!t.isLand, artifact: !!t.isArtifact, indestructible: !!t.hasIndestructible, mustAttack: !!t.mustAttack, typeLine: f.typeLine, colors: f.colors, name: f.name, pt: effectivePT(c) }; }, _debug: (u) => { const c = u ? cardByUid(u) : null; const t = c ? typesOf(c) : {}; return { flushing: fxFlushing, queue: fxQueue.length, sba: sbaQueued, combat: combatBusy, mode: state.mode2 ? state.mode2.kind : null, card: c ? { damage: c.damage, pt: effectivePT(c), indestructible: !!t.hasIndestructible, creature: !!t.isCreature, faceDown: !!c.faceDown } : null, bf: Object.fromEntries(Object.entries(state.players).map(([k, p]) => [k, p.zones.battlefield.map(x => x.name).slice(0, 20)])) }; },
   };
 })();
 
