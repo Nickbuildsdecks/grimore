@@ -6453,9 +6453,23 @@ const Arena = (() => {
         for (const o of fxRef(op.to, ctx)) {
           const c = cardByUid(o.uid); const f = findCard(o.uid);
           if (!c || !f || f.zone !== 'graveyard') continue;
-          c.playUntil = { turn: state.turn, seat: ctx.controller, next: false, nextTurn: null, castOnly: !!op.castOnly, zone: 'graveyard' };
+          c.playUntil = { turn: state.turn, seat: ctx.controller, next: false, nextTurn: null, castOnly: !!op.castOnly, zone: 'graveyard', free: !!op.free, exileAfter: !!op.exileAfter };
           log(`${pname(ctx.controller)} may cast ${nm(c)} from the graveyard this turn.`);
           if (ctx.controller === 'me') toast(`You may cast ${escapeHtml(c.name)} this turn. Open your graveyard and right-click it.`, 'info');
+        }
+        return;
+      }
+      case 'castTargetNow': {
+        // "you may cast target ... card from your graveyard [without paying its mana cost]": cast it now, while this resolves (CR 608.2g)
+        const seat = ctx.controller;
+        for (const o of fxRef(op.to, ctx)) {
+          const c = cardByUid(o.uid); const f = findCard(o.uid);
+          if (!c || !f || f.zone !== 'graveyard') continue;
+          const how = op.free ? ' without paying its mana cost' : '';
+          const after = op.exileAfter ? ' It goes to exile instead of your graveyard afterwards.' : '';
+          const go = !fxHuman(seat) ? fxCanCast(c, seat) : await confirmDialog(`${escapeHtml(ctx.srcName)}: cast ${escapeHtml(c.name)}`, `Cast ${escapeHtml(c.name)} from your graveyard${how}?${after}`, op.free ? 'Cast it free' : 'Cast it');
+          if (!go) { log(`${pname(seat)} chose not to cast ${nm(c)}.`); continue; }
+          if (await fxCast(c, seat, { fromZone: 'graveyard', free: !!op.free, flashback: !!op.exileAfter })) log(`${pname(seat)} cast ${nm(c)} from the graveyard with ${escapeHtml(ctx.srcName)}.`);
         }
         return;
       }
@@ -8009,7 +8023,7 @@ const Arena = (() => {
     } }];
     const free = !!(c.playUntil && c.playUntil.free);
     if (c.playUntil && c.playUntil.adventure) { const hs = splitHalves(c); return [{ label: `Cast ${hs ? hs.halves[0].name : 'the creature'} (from its adventure)`, fn: () => { const was = c.playUntil; delete c.playUntil; fxCastFrom(c, zone, {}).then(() => { const f = findCard(c.uid); if (f && f.zone === zone) c.playUntil = was; }); } }]; }
-    return [{ label: free ? 'Cast it without paying its mana cost' : 'Cast it (you may play it)', fn: () => { delete c.playUntil; fxCastFrom(c, zone, free ? { free: true } : {}); } }];
+    return [{ label: free ? 'Cast it without paying its mana cost' : 'Cast it (you may play it)', fn: () => { const ex = !!(c.playUntil && c.playUntil.exileAfter); delete c.playUntil; fxCastFrom(c, zone, Object.assign(free ? { free: true } : {}, ex ? { flashback: true } : {})); } }];
   }
   // Thoughtseize, Duress, Gitaxian Probe: show a hand, and the spell's controller may take a card from it.
   async function fxRevealPick(seat, hand, op, ctx, take) {

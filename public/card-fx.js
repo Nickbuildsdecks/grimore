@@ -1245,6 +1245,19 @@
         eff.status = 'auto'; return eff;
       }
     }
+    // Snapcaster-style casting from your graveyard: "you may cast target instant or sorcery card [with mana value N or less] from your graveyard [this turn] [without paying its mana cost]. if that spell would be put into your graveyard, exile it instead" (CR 601.2, 614.1a)
+    {
+      const gc = /^(?:you may )?cast target (instant|sorcery|instant or sorcery|creature|artifact|enchantment) card(?: with mana value (\d+) or less)? from your graveyard( this turn)?( without paying its mana cost)?(?:\. if that (?:spell|card) would be put into your graveyard(?: this turn)?, exile it instead)?$/.exec(whole);
+      if (gc) {
+        const spec = { kinds: ['card'], ctrl: 'you', adj: [], cardTypes: gc[1].split(' or '), zone: 'graveyard' };
+        if (gc[2] != null) spec.mvMax = +gc[2];
+        eff.targets.push(spec);
+        const exile = / exile it instead$/.test(whole);
+        if (gc[3]) eff.ops.push({ op: 'playTarget', to: { t: 0 }, castOnly: true, free: !!gc[4], exileAfter: exile });
+        else eff.ops.push({ op: 'castTargetNow', to: { t: 0 }, free: !!gc[4], exileAfter: exile });
+        eff.status = 'auto'; return eff;
+      }
+    }
     // Cling to Dust: the exiled card's type picks the second half
     {
       const cd = /^target player exiles target card from their graveyard\. if a (creature|land|artifact|instant|sorcery) card was exiled this way, you gain (\d+) life\. otherwise, you draw a card$/.exec(whole);

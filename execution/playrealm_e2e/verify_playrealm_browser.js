@@ -1617,6 +1617,25 @@ async function suiteRules(browser, base, r) {
     assert(st.opCreatures === 1 && st.opVow === 1 && st.opNoAtk === 'me', "the opponent keeps one creature with a vow counter that can't attack me: " + JSON.stringify(st));
     await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, [af, s1, s2, keepMe, loseMe, opA, opB, pl]);
   });
+  await r.step(page, 'Round 103: a creature that casts a cheap instant from your graveyard offers only the cards that fit, casts it free, and exiles it afterwards', async () => {
+    await toMain();
+    const run = async (want) => { let idle = 0; for (let i = 0; i < 40; i++) { const pk = page.locator('#fx-picker.open'); if (await pk.count()) { const c = want ? page.locator(`#fx-picker.open [data-uid="${want}"]`) : page.locator('#fx-picker.open [data-uid]').first(); if (await c.count()) await c.first().click(); await page.locator('#fx-picker.open .arena-btn-primary').click(); await wait(page, 300); continue; } const d = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await d.count()) { await d.click(); await wait(page, 300); continue; } if (await page.evaluate(() => Arena._state().stack.length)) { await page.evaluate(() => Arena.nextPhase()); await wait(page, 400); idle = 0; continue; } if (++idle >= 4) return; await wait(page, 300); } };
+    const toGy = (u, cmc) => page.evaluate(([u, cmc]) => { const s = Arena._state(); const i = s.players.me.zones.hand.findIndex(x => x.uid === u); const c = s.players.me.zones.hand.splice(i, 1)[0]; c.cmc = cmc; s.players.me.zones.graveyard.push(c); }, [u, cmc]);
+    const cheap = await inject('Test Cheap Draw', 'Instant', 'Draw a card.'); await wait(page, 200); await toGy(cheap, 1);
+    const big = await inject('Test Big Draw', 'Sorcery', 'Draw two cards.'); await wait(page, 200); await toGy(big, 5);
+    const hand0 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    const w = await inject('Test Graveyard Caster', 'Creature — Human Wizard', 'When this creature enters, you may cast target instant or sorcery card with mana value 2 or less from your graveyard without paying its mana cost. If that spell would be put into your graveyard, exile it instead.'); await wait(page, 300);
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.hand.find(x => x.uid === u); c.manaCost = ''; c.cmc = 0; c.power = '2'; c.toughness = '1'; }, w);
+    await handCard(w).click(); await wait(page, 500);
+    const offered = await page.evaluate(() => [...document.querySelectorAll('#fx-picker.open [data-uid]')].map(x => x.dataset.uid));
+    await run(cheap); await wait(page, 300);
+    assert(!offered.includes(big), 'a mana value 5 sorcery should not be offered, offered ' + offered.length);
+    assert((await where(cheap)) === 'me:exile', 'the cast instant should be exiled afterwards, it is in ' + (await where(cheap)));
+    assert((await where(big)) === 'me:graveyard', 'the other card stays in the graveyard, it is in ' + (await where(big)));
+    const hand1 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    assert(hand1 - hand0 === 1, 'the free instant should draw a card, hand changed by ' + (hand1 - hand0));
+    await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); }, [w, cheap, big]);
+  });
   await r.step(page, 'Round 102: prototype asks how to cast it and the creature enters at the prototype size, color and mana value; living metal makes a Vehicle a creature on its controller\'s turn only', async () => {
     await toMain();
     const resolve = async () => { for (let i = 0; i < 12; i++) { const d = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await d.count()) { await d.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) return; await page.evaluate(() => Arena.nextPhase()); await wait(page, 400); } };
