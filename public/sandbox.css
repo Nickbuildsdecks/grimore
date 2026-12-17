@@ -432,7 +432,7 @@ body[data-mode="arrow"] .plate:hover, body[data-mode="arrow"] .card:hover { box-
   background: rgba(8, 8, 14, 0.88); border: 1px solid rgba(251, 191, 36, 0.4); color: var(--gold-2);
   font-size: max(8px, 6.8cqw); font-weight: 700; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.card-sick { display: none; position: absolute; z-index: 14; left: 5%; top: 4%; width: max(18px, 14cqw); height: max(18px, 14cqw); border-radius: 50%; background: rgba(8, 8, 14, 0.82); color: #93c5fd; place-items: center; border: 1px solid rgba(147, 197, 253, 0.45); }
+.card-sick { display: none; position: absolute; z-index: 14; left: 6%; top: 14%; width: max(18px, 14cqw); height: max(18px, 14cqw); border-radius: 50%; background: rgba(8, 8, 14, 0.82); color: #93c5fd; place-items: center; border: 1px solid rgba(147, 197, 253, 0.45); }
 .card-sick svg { width: 62%; height: 62%; }
 .card.sick .card-sick { display: grid; }
 .slot.tapped .card .card-badges, .slot.tapped .card .card-pt { rotate: -90deg; }
