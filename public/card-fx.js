@@ -1696,6 +1696,7 @@
     // "whenever a Dragon you control enters" (a subtype; types have their own patterns above)
     [/^(?:a|an|another) (nontoken )?(?!creature\b|land\b|artifact\b|enchantment\b|planeswalker\b|permanent\b|token\b)([a-z]+) you control enters(?: the battlefield)?$/, (m) => ({ event: ['etbOther'], filter: { kind: m[2], nontoken: !!m[1], ctrl: 'you', other: /^another/.test(m[0]) } })],
     [/^you draw a card$/, () => ({ event: ['draw'] })],
+    [/^you draw your (second|third) card each turn$/, (m) => ({ event: ['draw'], filter: { nth: m[1] === 'second' ? 2 : 3 } })],
     [/^a player draws a card$/, () => ({ event: ['draw', 'oppDraw'] })],
     [/^you attack$/, () => ({ event: ['youAttack'] })],
     [/^~ attacks with another creature with greater power$/, () => ({ event: ['attack'], filter: { withGreater: true } })],
@@ -2150,6 +2151,8 @@
     // Sea Serpent: "~ can't attack unless defending player controls an Island" (CR 508.1c)
     if ((m = /^~ can't attack unless defending player controls an? (\w+)$/.exec(line))) return { kind: 'static', text: line, atkUnlessDef: m[1], status: 'auto' };
     // Familiar Ground, Charging Rhino: "~ can't be blocked by more than one creature" (CR 509.1c)
+    // a blocking requirement (CR 509.1c): the defending player has to block it with at least one creature that can
+    if (line === '~ must be blocked if able') return { kind: 'static', text: line, mustBeBlocked: true, status: 'auto' };
     if ((m = /^~ can't be blocked by more than (one|two|three) creatures?$/.exec(line))) return { kind: 'static', text: line, maxBlockers: num(m[1]), status: 'auto' };
     // Rubinia Soulsinger: "you may choose not to untap ~ during your untap step". The card's "Doesn't untap" switch is that choice (CR 502.3)
     if (/^you may choose not to untap ~ during your untap step$/.test(line)) return { kind: 'static', text: line, mayNoUntap: true, status: 'auto' };
@@ -2532,6 +2535,9 @@
       if (pact) { spellParts.push('pact pay ' + pact[1]); continue; }
       // Utopia Sprawl, Wild Growth: extra mana when a land is tapped; players tap mana by hand
       if (/^whenever enchanted (?:land|forest|plains|island|swamp|mountain) is tapped for mana, its controller adds an (?:additional|extra) /.test(body)) { const n = { kind: 'static', text: body, manaExtra: true, status: 'none' }; out.statics.push(n); out.nodes.push(n); continue; }
+      // a state trigger (CR 603.8): "when you control no islands, sacrifice ~" checks all the time, and fires once until it resolves
+      { const sn = /^when you control no (\w+?)s?, sacrifice ~$/.exec(body);
+        if (sn) { const n = { kind: 'static', text: body, sacIfNone: sn[1], status: 'auto' }; out.statics.push(n); out.nodes.push(n); continue; } }
       if (/^(when|whenever|at) /.test(body)) {
         const t = parseTrigger(body);
         out.triggers.push(t); out.nodes.push(t);

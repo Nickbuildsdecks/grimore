@@ -1390,6 +1390,18 @@ const Arena = (() => {
         advise(`${nm(c)} was put into the graveyard (${why}).`, 'warning', rule);
         toast(`${escapeHtml(c.name)} died — ${why}.`, 'warn', rule, [{ label: 'Undo', fn: undo }]);
       });
+      // state triggers (CR 603.8): "when you control no islands, sacrifice ~" goes on the stack once until it resolves
+      if (FX && fxOn()) p.zones.battlefield.forEach(c => {
+        if (c.faceDown) return;
+        const fo = fxOf(c); const st = fo && fo.statics.find(x => x.sacIfNone && x.status === 'auto'); if (!st) return;
+        const want = String(st.sacIfNone).toLowerCase();
+        const none = !p.zones.battlefield.some(o => new RegExp(`\\b${want}s?\\b`).test(fxTypeLine(o).toLowerCase()));
+        if (!none) { delete c._stateSac; return; }
+        if (c._stateSac && state.stack.some(it => it.fx && it.fx.srcUid === c.uid && it.fx.stateSac)) return;
+        c._stateSac = true;
+        const it = fxPushAbility(c, seat, { text: st.text, targets: [], ops: [{ op: 'sacSelf' }], unparsed: [], status: 'auto' }, [], { kindLabel: 'trigger', isTrigger: true });
+        if (it && it.fx) it.fx.stateSac = true;
+      });
       // 704.5j legend rule — the player chooses, so offer the choice instead of guessing
       const legends = {};
       p.zones.battlefield.forEach(c => { if (typesOf(c).isLegendary && !c.faceDown && !c.isToken) (legends[c.name] = legends[c.name] || []).push(c); });
@@ -3513,6 +3525,14 @@ const Arena = (() => {
     }
   }
   function confirmBlocks() {
+    // "~ must be blocked if able" (CR 509.1c): an unblocked one with a creature free to block it breaks the requirement
+    if (FX && fxOn()) {
+      const blocked = new Set(state.blocks.values());
+      const inc = state.incoming || null; const lured = (inc ? inc.attackers : []).filter(u => !inc.targets || inc.targets[u] === 'me').map(cardByUid).filter(a => a && fxMustBeBlocked(a) && !blocked.has(a.uid));
+      const idle = (b) => !state.blocks.has(b.uid) || !fxMustBeBlocked(cardByUid(state.blocks.get(b.uid)));
+      const miss = lured.find(a => { const able = P('me').zones.battlefield.filter(b => typesOf(b).isCreature && !b.tapped && idle(b) && canBlock(b, a)); return able.length >= (typesOf(a).hasMenace ? 2 : 1); });
+      if (miss && !rulesGate(false, `${escapeHtml(miss.name)} must be blocked if able: block it with a creature that can.`, '509.1c')) return;
+    }
     // menace: a creature with menace can't be blocked except by two or more creatures (CR 702.110b)
     const count = {};
     state.blocks.forEach(att => { count[att] = (count[att] || 0) + 1; });
@@ -3656,11 +3676,22 @@ const Arena = (() => {
     }
     return '';
   }
+  // "~ must be blocked if able" (CR 509.1c)
+  function fxMustBeBlocked(a) {
+    if (!a || a.faceDown || !FX || !fxOn()) return false;
+    const fo = fxOf(a); return !!(fo && fo.statics.some(x => x.mustBeBlocked && x.status === 'auto'));
+  }
   function aiChooseBlocks(defSeat, attackerUids, attSeat) {
     const blocks = new Map();
     const dp = P(defSeat);
-    if (aiDifficulty() === 'goldfish') return blocks;
     const avail = dp.zones.battlefield.filter(c => typesOf(c).isCreature && !c.tapped);
+    // blocking requirements first: each attacker that must be blocked gets a blocker that can (two for menace), the sturdiest one
+    attackerUids.map(cardByUid).filter(a => a && fxMustBeBlocked(a)).forEach(a => {
+      const cands = avail.filter(b => !blocks.has(b.uid) && canBlock(b, a)).sort((x, y) => ((effectivePT(y) || {}).toughness || 0) - ((effectivePT(x) || {}).toughness || 0));
+      const need = typesOf(a).hasMenace ? 2 : 1;
+      if (cands.length >= need) cands.slice(0, need).forEach(b => blocks.set(b.uid, a.uid));
+    });
+    if (aiDifficulty() === 'goldfish') return blocks;
     const attackers = attackerUids.map(cardByUid).filter(Boolean).sort((a, b) => ((effectivePT(b) || {}).power || 0) - ((effectivePT(a) || {}).power || 0));
     let incoming = attackers.reduce((s, a) => s + Math.max(0, (effectivePT(a) || {}).power || 0), 0);
     attackers.forEach(a => {
@@ -8888,7 +8919,8 @@ const Arena = (() => {
       case 'attackOther': { if (ev.seat !== seat || (f.other && ev.uid === perm.uid)) return false; if (f.kind) { const c = cardByUid(ev.uid); if (!c || !new RegExp(`\\b${f.kind}s?\\b`).test(String(faceOf(c).typeLine || c.typeLine || '').toLowerCase())) return false; } if (f.chosen) { const c = cardByUid(ev.uid); if (!c || !fxIsChosenType(faceOf(c).typeLine || c.typeLine, perm)) return false; } return true; }
       case 'targeted': return ev.uid === perm.uid && (f.ability || ev.spell) && (!f.opp || ev.seat !== seat);
       case 'youAttack': if (f.cursed) return !!perm.enchantedPlayer && ((ev.atSeat || {})[perm.enchantedPlayer] || 0) > 0; if (f.opp) return ev.seat !== seat && ((ev.atSeat || {})[seat] || 0) >= (f.atMin || 1); if (f.alone && !ev.alone) return false; return ev.seat === seat;
-      case 'lifeGain': case 'draw': case 'discard': case 'cycle': case 'ringTempts': case 'dungeonDone': case 'initiativeTaken': case 'manifestDread': return ev.seat === seat;
+      case 'draw': if (f.nth != null && ev.nth !== f.nth) return false; return ev.seat === seat;
+      case 'lifeGain': case 'discard': case 'cycle': case 'ringTempts': case 'dungeonDone': case 'initiativeTaken': case 'manifestDread': return ev.seat === seat;
       case 'lifeLoss': return f.opp ? ev.seat !== seat : ev.seat === seat;
       case 'landPlayed': return f.opp ? ev.seat !== seat : (ev.seat === seat && !(f.other && ev.uid === perm.uid));
       case 'sacrifice': if (f.token && !ev.isToken) return false; if (f.sacKind && f.sacKind !== 'permanent' && !new RegExp('\\b' + f.sacKind + '\\b').test(ev.sk || '')) return false; return f.mine ? ev.seat === seat : true;
@@ -10965,7 +10997,7 @@ const Arena = (() => {
     // multiplayer bridge
     _mpBegin, _mpGetSnapshot, _mpApplyRemote, _mpNotify, _mpOnAction, _mpSeatGone, _mpConcede, _mpExportLocal, _mpResume,
     // debug / tests
-    _state: () => state, _dayAdvance: (seat) => dayNightAdvance(seat || state.activeSeat), _rules: (m) => { const was = settings.rulesMode; if (m) settings.rulesMode = m; return was; }, _renders: () => renderCount, _granted: (u) => { const c = cardByUid(u); return c ? fxGrantedTrigs(c).map(t => t.text) : null; }, executeAITurn, _phase: (ph, seat) => fxOnPhase(ph, seat), _enter: (u, seat) => { const c = cardByUid(u); if (c) fxOnEnter(c, seat, 'hand'); }, _blocks: (atts, pairs) => fxOnBlocks(atts, new Map(pairs)), _attack: (uids, tgts, seat) => fxOnAttack(seat || 'me', uids, tgts || {}), _ev: (n, d) => fxEvent(n, d || {}), _canBlock: (b, a) => { const x = cardByUid(b), y = cardByUid(a); return x && y ? canBlock(x, y) : 'missing'; }, _fxCastLock: (s, u) => fxCastLock(s, u ? cardByUid(u) : null), _pt: (c) => effectivePT(c), _cands: (seat, srcUid) => fxCandidates({ kinds: ['creature', 'player'], ctrl: null, adj: [] }, seat, srcUid, 0).map(fxKey), _prot: (u) => { const c = cardByUid(u); return c ? (typesOf(c).prot || []) : []; }, _types: (u) => { const c = cardByUid(u); if (!c) return null; const t = typesOf(c), f = faceOf(c); return { flying: !!t.hasFlying, firstStrike: !!t.hasFirstStrike, doubleStrike: !!t.hasDoubleStrike, creature: !!t.isCreature, land: !!t.isLand, artifact: !!t.isArtifact, indestructible: !!t.hasIndestructible, mustAttack: !!t.mustAttack, typeLine: f.typeLine, colors: f.colors, name: f.name, pt: effectivePT(c) }; }, _debug: (u) => { const c = u ? cardByUid(u) : null; const t = c ? typesOf(c) : {}; return { flushing: fxFlushing, queue: fxQueue.length, sba: sbaQueued, combat: combatBusy, mode: state.mode2 ? state.mode2.kind : null, card: c ? { damage: c.damage, pt: effectivePT(c), indestructible: !!t.hasIndestructible, creature: !!t.isCreature, faceDown: !!c.faceDown } : null, bf: Object.fromEntries(Object.entries(state.players).map(([k, p]) => [k, p.zones.battlefield.map(x => x.name).slice(0, 20)])) }; },
+    _state: () => state, _dayAdvance: (seat) => dayNightAdvance(seat || state.activeSeat), _rules: (m) => { const was = settings.rulesMode; if (m) settings.rulesMode = m; return was; }, _renders: () => renderCount, _granted: (u) => { const c = cardByUid(u); return c ? fxGrantedTrigs(c).map(t => t.text) : null; }, executeAITurn, _phase: (ph, seat) => fxOnPhase(ph, seat), _enter: (u, seat) => { const c = cardByUid(u); if (c) fxOnEnter(c, seat, 'hand'); }, _blocks: (atts, pairs) => fxOnBlocks(atts, new Map(pairs)), _aiBlocks: (d, atts) => [...aiChooseBlocks(d, atts)], _sbaNow: () => checkStateBasedActions(), _attack: (uids, tgts, seat) => fxOnAttack(seat || 'me', uids, tgts || {}), _ev: (n, d) => fxEvent(n, d || {}), _canBlock: (b, a) => { const x = cardByUid(b), y = cardByUid(a); return x && y ? canBlock(x, y) : 'missing'; }, _fxCastLock: (s, u) => fxCastLock(s, u ? cardByUid(u) : null), _pt: (c) => effectivePT(c), _cands: (seat, srcUid) => fxCandidates({ kinds: ['creature', 'player'], ctrl: null, adj: [] }, seat, srcUid, 0).map(fxKey), _prot: (u) => { const c = cardByUid(u); return c ? (typesOf(c).prot || []) : []; }, _types: (u) => { const c = cardByUid(u); if (!c) return null; const t = typesOf(c), f = faceOf(c); return { flying: !!t.hasFlying, firstStrike: !!t.hasFirstStrike, doubleStrike: !!t.hasDoubleStrike, creature: !!t.isCreature, land: !!t.isLand, artifact: !!t.isArtifact, indestructible: !!t.hasIndestructible, mustAttack: !!t.mustAttack, typeLine: f.typeLine, colors: f.colors, name: f.name, pt: effectivePT(c) }; }, _debug: (u) => { const c = u ? cardByUid(u) : null; const t = c ? typesOf(c) : {}; return { flushing: fxFlushing, queue: fxQueue.length, sba: sbaQueued, combat: combatBusy, mode: state.mode2 ? state.mode2.kind : null, card: c ? { damage: c.damage, pt: effectivePT(c), indestructible: !!t.hasIndestructible, creature: !!t.isCreature, faceDown: !!c.faceDown } : null, bf: Object.fromEntries(Object.entries(state.players).map(([k, p]) => [k, p.zones.battlefield.map(x => x.name).slice(0, 20)])) }; },
   };
 })();
 

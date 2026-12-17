@@ -1617,6 +1617,34 @@ async function suiteRules(browser, base, r) {
     assert(st.opCreatures === 1 && st.opVow === 1 && st.opNoAtk === 'me', "the opponent keeps one creature with a vow counter that can't attack me: " + JSON.stringify(st));
     await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, [af, s1, s2, keepMe, loseMe, opA, opB, pl]);
   });
+  await r.step(page, 'Round 101: a sea serpent with no Islands is sacrificed by its state trigger; the AI blocks a creature that must be blocked; a second-card-drawn trigger fires once', async () => {
+    await toMain();
+    const resolve = async () => { for (let i = 0; i < 12; i++) { const d = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await d.count()) { await d.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) return; await page.evaluate(() => Arena.nextPhase()); await wait(page, 400); } };
+    const toBf = (u, p, t) => page.evaluate(([u, p, t]) => { const s = Arena._state(); const i = s.players.me.zones.hand.findIndex(x => x.uid === u); const c = s.players.me.zones.hand.splice(i, 1)[0]; c.power = p; c.toughness = t; c.sick = false; s.players.me.zones.battlefield.push(c); }, [u, p, t]);
+    await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (/Island/.test(bf[i].typeLine || '')) bf.splice(i, 1); });
+    const sp = await inject('Test Serpent', 'Creature — Serpent', 'When you control no Islands, sacrifice this creature.'); await wait(page, 300);
+    await toBf(sp, '5', '5');
+    await page.evaluate(() => Arena._sbaNow()); await wait(page, 300); await page.evaluate(() => Arena._sbaNow()); await wait(page, 300);
+    const trig = await page.evaluate(() => Arena._state().stack.filter(x => /Test Serpent/.test(x.card.name)).length);
+    assert(trig === 1, 'the state trigger should go on the stack once, found ' + trig);
+    await resolve(); await wait(page, 400);
+    assert((await where(sp)) === 'me:graveyard', 'with no Islands the serpent is sacrificed, it is in ' + (await where(sp)));
+    const lure = await inject('Test Lure', 'Creature — Beast', 'This creature must be blocked if able.'); await wait(page, 300);
+    const big = await inject('Test Big', 'Creature — Beast', ''); await wait(page, 300);
+    await toBf(lure, '1', '1'); await toBf(big, '9', '9');
+    const opp = await page.evaluate(() => Arena._state().seats.find(s => s !== 'me'));
+    const wall = await page.evaluate(o => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r101w'; c.name = 'Test Wall'; c.typeLine = 'Creature — Wall'; c.oracle = 'Defender'; c.power = '0'; c.toughness = '4'; c.tapped = false; c.counters = {}; s.players[o].zones.battlefield.push(c); return c.uid; }, opp);
+    const bl = await page.evaluate(([o, a, b]) => Arena._aiBlocks(o, [a, b]), [opp, big, lure]);
+    assert(bl.length === 1 && bl[0][0] === wall && bl[0][1] === lure, 'the AI should block the creature that must be blocked, got ' + JSON.stringify(bl));
+    const dt = await inject('Test Second Draw', 'Creature — Test', 'Whenever you draw your second card each turn, put a +1/+1 counter on this creature.'); await wait(page, 300);
+    await toBf(dt, '1', '1');
+    await page.evaluate(() => Arena._ev('draw', { seat: 'me', nth: 1 })); await wait(page, 300);
+    assert(!(await page.evaluate(() => Arena._state().stack.length)), 'the first card drawn should not trigger it');
+    await page.evaluate(() => Arena._ev('draw', { seat: 'me', nth: 2 })); await wait(page, 300); await resolve(); await wait(page, 300);
+    const dc = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); return c ? c.counters : null; }, dt);
+    assert(dc && dc['+1/+1'] === 1, 'the second card drawn should put a +1/+1 counter on it, got ' + JSON.stringify(dc));
+    await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); }, [sp, lure, big, wall, dt]);
+  });
   await r.step(page, 'Round 100: a 0/0 with sunburst asks for the colors spent as you cast it and enters with that many counters; unleash and populate', async () => {
     await toMain();
     const drain = async () => { for (let i = 0; i < 30; i++) { const pk = page.locator('#fx-picker.open .fx-pick[data-uid]'); if (await pk.count()) { await pk.first().click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 300); continue; } const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 300); } await settle(); };

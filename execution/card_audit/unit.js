@@ -1152,6 +1152,9 @@ card('Enlist Test', 'Creature — Human Soldier', "Enlist (As this creature atta
 card('Learn Test', 'Sorcery', 'Draw a card.\nLearn.', a => { assert.equal(a.coverage, 'full'); assert.deepEqual(a.spell.ops.map(o => o.op), ['draw', 'learn']); });
 card('Encore Test', 'Creature — Ogre', 'Trample\nEncore {5}{R} ({5}{R}, Exile this card from your graveyard: For each opponent, create a token copy that attacks that opponent this turn if able. They gain haste. Sacrifice them at the beginning of the next end step. Activate only as a sorcery.)', a => { assert.equal(a.coverage, 'full'); assert.equal(a.encore, '{5}{r}'); });
 card('Disturb Test', 'Creature — Human Wizard', 'Flying\nDisturb {1}{U} (You may cast this card from your graveyard transformed for its disturb cost.)', a => { assert.equal(a.coverage, 'full'); assert.equal(a.disturb, '{1}{u}'); });
+card('Serpent State Test', 'Creature — Serpent', "This creature can't attack unless defending player controls an Island.\nWhen you control no Islands, sacrifice this creature.", a => { assert.equal(a.coverage, 'full'); assert.ok(a.statics.some(s => s.sacIfNone === 'island')); });
+card('Lure Static Test', 'Creature — Beast', 'This creature must be blocked if able.', a => { assert.equal(a.coverage, 'full'); assert.ok(a.statics.some(s => s.mustBeBlocked)); });
+card('Second Draw Test', 'Creature — Test', 'Whenever you draw your second card each turn, put a +1/+1 counter on this creature.', a => { assert.equal(a.coverage, 'full'); assert.deepEqual(a.triggers[0].event, ['draw']); assert.equal(a.triggers[0].filter.nth, 2); });
 card('Casualty Test', 'Instant', "Casualty 2 (As you cast this spell, you may sacrifice a creature with power 2 or greater. When you do, copy this spell.)\nTarget player draws two cards.", a => { assert.equal(a.coverage, 'full'); assert.equal(a.casualty, 2); });
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);
