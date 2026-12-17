@@ -68,7 +68,7 @@ console.log('\nTOP NOT-YET-AUTOMATED TEXT SHAPES:');
 console.log('\nTOP 250 MOST-PLAYED CARDS NOT FULLY AUTOMATED (with the kind of ability that is not):');
 byRank.filter(x => x[1] !== 'full').slice(0, 250).forEach(x => console.log(`  #${x[0]} ${x[2]} (${x[1]}) [${x[3].join('; ')}]`));
 // structure only (no card text): which ops and statuses a few named cards parse to, to find gaps that tests with hand-typed text miss
-const EXPLAIN = (process.env.AUDIT_EXPLAIN || "Dawn's Truce|Etali, Primal Storm|Braids, Arisen Nightmare|Sea Gate Restoration // Sea Gate, Reborn|Malakir Rebirth // Malakir Mire|Sevinne's Reclamation").split('|');
+const EXPLAIN = (process.env.AUDIT_EXPLAIN || "Dawn's Truce|Etali, Primal Storm|Braids, Arisen Nightmare|Sevinne's Reclamation|Aetherflux Reservoir|Dauthi Voidwalker|Opposition Agent|Birgi, God of Storytelling // Harnfik, Nightmare Smith|Isochron Scepter|Strionic Resonator").split('|');
 const opNames = (ops) => (ops || []).map(o => o.op + (o.op === 'if' ? '(' + Object.keys(o.cond || {}).join(',') + ':' + opNames(o.ops) + ')' : '') + (o.optional ? '?' : '')).join(',');
 console.log('\nSTRUCTURE OF SELECTED CARDS (ops and statuses only):');
 for (const c of real.filter(c => EXPLAIN.includes(c.name))) {

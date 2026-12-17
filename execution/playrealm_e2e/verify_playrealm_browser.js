@@ -1313,6 +1313,56 @@ async function suiteRules(browser, base, r) {
     assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
   });
+  await r.step(page, "Round 44: Sevinne's Reclamation with flashback copies itself for new targets; Dawn's Truce gives you hexproof", async () => {
+    await toMain();
+    const picker = async (uid) => {
+      for (let i = 0; i < 25 && !(await page.locator('#fx-picker.open').count()); i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } await settle(); await wait(page, 200); }
+      assert(await page.locator('#fx-picker.open').count(), `no card picker opened${uid ? ' for ' + uid : ''}`);
+      if (uid) { await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); }
+      await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400);
+    };
+    const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    // three cheap permanent cards in the graveyard, Sevinne's Reclamation on top
+    const ids = await page.evaluate(() => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const mk = (n, tl, cmc) => { const c = JSON.parse(JSON.stringify(src)); c.uid = 'sev' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = tl; c.cmc = cmc; c.manaCost = '{' + cmc + '}'; c.oracle = ''; c.oracleText = ''; c.oracle_text = ''; c.power = null; c.toughness = null; c.faces = null; c.owner = 'me'; c.counters = {}; s.players.me.zones.graveyard.push(c); return c.uid; }; return [mk('Test Relic A', 'Artifact', 1), mk('Test Relic B', 'Artifact', 2), mk('Test Relic C', 'Artifact', 3)]; });
+    const sev = await inject("Sevinne's Reclamation", 'Sorcery', "Return up to two target permanent cards with mana value 3 or less from your graveyard to the battlefield. If this spell was cast from a graveyard, you may copy this spell and may choose new targets for the copy.\nFlashback {4}{W}"); await wait(page, 300);
+    await page.evaluate(u => { const s = Arena._state(); const h = s.players.me.zones.hand; const i = h.findIndex(c => c.uid === u); const c = h.splice(i, 1)[0]; c.cmc = 1; c.manaCost = '{W}'; s.players.me.zones.graveyard.push(c); }, sev); await wait(page, 300);
+    await page.locator('.seat-me .pile-graveyard').click({ button: 'right' }); await wait(page, 300);
+    const fb = page.locator('#card-ctx-menu .ctx-item', { hasText: 'flashback' });
+    assert(await fb.count(), "Sevinne's Reclamation in the graveyard should offer Cast with flashback");
+    await fb.first().click(); await wait(page, 400);
+    await picker(ids[0]);   // first target: Relic A
+    await picker(null);     // no second target
+    await settle(); await wait(page, 400);
+    assert((await where(sev)) === 'me:stack', `Sevinne's Reclamation should be on the stack, it is in ${await where(sev)}`);
+    // it resolves: Relic A returns, then you're asked whether to copy it, and the copy picks Relic B
+    await picker(ids[1]);
+    await picker(null);
+    await drain(); await drain();
+    assert((await where(ids[0])) === 'me:battlefield', `Relic A should be back, it is in ${await where(ids[0])}`);
+    assert((await where(ids[1])) === 'me:battlefield', `the copy should return Relic B, it is in ${await where(ids[1])}`);
+    assert((await where(ids[2])) === 'me:graveyard', `Relic C was never chosen, it is in ${await where(ids[2])}`);
+    assert((await where(sev)) === 'me:exile', `a flashback spell is exiled as it resolves, it is in ${await where(sev)}`);
+    // cast from your hand, it makes no copy
+    const ids2 = await page.evaluate(() => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'sev' + Math.floor(Math.random() * 1e7); c.name = 'Test Relic D'; c.typeLine = 'Artifact'; c.cmc = 1; c.oracle = ''; c.oracleText = ''; c.oracle_text = ''; c.power = null; c.toughness = null; c.faces = null; c.owner = 'me'; c.counters = {}; s.players.me.zones.graveyard.push(c); return c.uid; });
+    const sev2 = await inject("Sevinne's Reclamation", 'Sorcery', "Return up to two target permanent cards with mana value 3 or less from your graveyard to the battlefield. If this spell was cast from a graveyard, you may copy this spell and may choose new targets for the copy.\nFlashback {4}{W}"); await wait(page, 300);
+    await handCard(sev2).click(); await wait(page, 400);
+    await picker(ids2);
+    await picker(null);
+    await drain(); await drain();
+    assert(!(await page.locator('#fx-picker.open').count()), 'cast from your hand, it should not offer a copy');
+    assert((await where(ids2)) === 'me:battlefield' && (await where(ids[2])) === 'me:graveyard', `only Relic D should return: D ${await where(ids2)}, C ${await where(ids[2])}`);
+    // Dawn's Truce: you and your permanents have hexproof until end of turn
+    const dt = await inject("Dawn's Truce", 'Instant', 'Gift a card (You may promise an opponent a gift as you cast this spell. If you do, they draw a card before its other effects.)\nYou and permanents you control gain hexproof until end of turn. If the gift was promised, permanents you control also gain indestructible until end of turn.'); await wait(page, 300);
+    await handCard(dt).click(); await wait(page, 500);
+    for (let i = 0; i < 10 && !(await page.locator('#dialog-modal.open #dialog-body select').count()); i++) await wait(page, 200);
+    assert(await page.locator('#dialog-modal.open #dialog-body select').count(), "Dawn's Truce should ask about the gift");
+    await page.locator('#dialog-modal.open #dialog-body select').first().selectOption('');
+    await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 400);
+    await drain();
+    const hx = await page.evaluate(() => { const h = Arena._state().players.me.hexFrom; return h ? { all: !!h.all, turn: h.turn === Arena._state().turn } : null; });
+    assert(hx && hx.all && hx.turn, `you should have hexproof this turn: ${JSON.stringify(hx)}`);
+    await page.evaluate(() => { const s = Arena._state(); s.players.me.hexFrom = null; const bf = s.players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (/^Test Relic/.test(bf[i].name)) bf.splice(i, 1); });
+  });
   await r.step(page, 'Round 43: Ayara, Ranger-Captain of Eos, Malakir Rebirth, Emry and Wishclaw Talisman', async () => {
     await toMain();
     const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };

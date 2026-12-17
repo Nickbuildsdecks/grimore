@@ -458,6 +458,7 @@
     if (/^(?:~|it|this spell) was kicked$/.test(t)) return { kicked: true };
     if (/^the gift was promised$/.test(t)) return { kicked: true };
     if (/^(?:~|it) was evoked$/.test(t)) return { evoked: true };
+    if (/^(?:~|it|this spell) was cast from (?:a|your) graveyard$/.test(t)) return { castFrom: 'graveyard' };
     if (/^you cast it$/.test(t)) return { castIt: true };
     if ((m = /^creatures you control have total power (\d+) or greater$/.exec(t))) return { totalPowerMin: +m[1] };
     if (/^a library has twenty or fewer cards in it$/.test(t)) return { libMax: 20 };
@@ -502,8 +503,12 @@
     let t = String(text).trim();
     const instead = / instead$/.test(t);
     if (instead) t = t.replace(/ instead$/, '');
+    // "if it was cast from a graveyard, you may copy it": the choice is made as it resolves
+    const may = /^you may /.test(t) && !/^you may (?:pay|sacrifice|discard|exile|return|tap|remove|put)\b/.test(t);
+    if (may) t = t.replace(/^you may /, '');
     const t2 = extractTargets(t, eff.targets);
     let ops = subOps(t2, ctx);
+    if (may && ops && ops.length) ops = ops.map(o => Object.assign({}, o, { optional: true, og: 'c' + eff.ops.length }));
     const prevStart = eff._lastStart != null ? eff._lastStart : eff.ops.length;
     const prev = instead ? eff.ops.slice(prevStart) : [];
     if ((!ops || !ops.length) && instead) {
@@ -719,8 +724,8 @@
     [/^bottomdraw (\d+)$/, (m) => [{ op: 'bottomDraw', plus: +m[1] }]],
     [/^put all creature cards from all graveyards onto the battlefield under your control$/, () => [{ op: 'massReanimate', kind: 'creature' }]],
     [/^exile the top card of each (player|opponent)'s library$/, (m) => [{ op: 'exileTop', who: { group: { each: m[1] } }, amt: { n: 1 } }]],
-    [/^exile the top card of each (player|opponent)'s library, then you may cast any number of spells from among (?:the )?cards exiled this way without paying their mana costs$/, (m) => [{ op: 'exileTop', who: { group: { each: m[1] } }, amt: { n: 1 } }, { op: 'castExiledFree' }]],
-    [/^(?:you may )?cast any number of spells from among (?:the )?cards exiled this way without paying their mana costs$/, () => [{ op: 'castExiledFree' }]],
+    [/^exile the top card of each (player|opponent)'s library, then you may cast any number of spells from among (?:(?:the )?cards exiled this way|those cards|them) without paying their mana costs$/, (m) => [{ op: 'exileTop', who: { group: { each: m[1] } }, amt: { n: 1 } }, { op: 'castExiledFree' }]],
+    [/^(?:you may )?cast any number of spells from among (?:(?:the )?cards exiled this way|those cards|them) without paying their mana costs$/, () => [{ op: 'castExiledFree' }]],
     [/^draw cards equal to the number of cards in your hand plus (one|two|\d+)$/, (m) => [{ op: 'drawHandPlus', plus: num(m[1]) }]],
     [/^you have no maximum hand size for the rest of the game$/, () => [{ op: 'noMaxHandGame' }]],
     [/^braids$/, () => [{ op: 'braids', life: 2 }]],
@@ -833,6 +838,8 @@
     [/^add .+ for each .+$/, () => [{ op: 'mana' }]],
     [/^discover (\d+)$/, (m) => [{ op: 'cascade', max: +m[1], discover: true }]],
     // Twincast, Reverberate: copy a spell on the stack (CR 707.10)
+    // Sevinne's Reclamation: the copy chooses its own targets, since the first ones have already been returned
+    [/^copy ~ and (?:you )?may choose new targets for the copy$/, () => [{ op: 'copySpell', to: { self: true }, newTargets: true }]],
     [/^copy (@t\d+)(?: (?:once|twice))?$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'copySpell', to }] : null; }],
     [/^(?:you may )?choose new targets for (?:the|that) cop(?:y|ies)$/, () => [{ op: 'copyRetarget' }]],
     // Kiki-Jiki, Spark Double style token copies (CR 707.2)
@@ -861,6 +868,7 @@
     [/^spells you control can't be countered this turn$/, () => [{ op: 'uncounterTurn' }]],
     [/^the next spell you cast this turn can't be countered$/, () => [{ op: 'uncounterNext' }]],
     // Veil of Summer: hexproof from colors for you and your permanents (CR 702.11d)
+    [/^you and permanents you control gain hexproof until end of turn$/, () => [{ op: 'hexFromTurn', all: true }]],
     [/^you and permanents you control gain hexproof from (white|blue|black|red|green)(?: and from (white|blue|black|red|green))? until end of turn$/, (m) => { const C = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' }; return [{ op: 'hexFromTurn', colors: C[m[1]] + (m[2] ? C[m[2]] : '') }]; }],
     // Goblin Guide, Dark Confidant style: reveal the top card, a land goes to hand
     [/^(defending player|each opponent|@t\d+|you) reveals? the top card of (?:their|your) library$/, (m, ctx) => { const who = readRef(m[1], ctx); if (!who) return null; const op = { op: 'revealTop', who }; ctx._top = op; ctx.last = 'revealedTop'; return [op]; }],
@@ -1065,7 +1073,7 @@
     if (/^its controller may draw a card if its power is greater than each other creature's power$/.test(whole)) sents.splice(0, sents.length, 'selvala draw');
     if (/^reveal the top card of your library and put that card into your hand\. you lose life equal to its mana value\. you may repeat this process any number of times$/.test(whole)) sents.splice(0, sents.length, 'ad nauseam');
     // Braids, Arisen Nightmare: one sacrifice, then each opponent matches a type of it or pays 2 life and you draw
-    if (/^you may sacrifice an artifact, creature, enchantment, land, or planeswalker\. if you do, each opponent may sacrifice a permanent that shares a card type with it\. for each opponent who doesn't, that player loses 2 life and you draw a card$/.test(whole)) sents.splice(0, sents.length, 'braids');
+    if (/^you may sacrifice an artifact, creature, enchantment, land, or planeswalker\. if you do, each opponent may sacrifice a permanent (?:of their choice |they control )?that shares a card type with it\. for each opponent who doesn't, that player loses 2 life and you draw a card$/.test(whole)) sents.splice(0, sents.length, 'braids');
     // Torment of Hailfire: one repeated choice for each opponent
     { const tm = /^repeat the following process x times\. each opponent loses (\d+) life unless that player sacrifices a nonland permanent(?: of their choice)? or discards a card$/.exec(whole); if (tm) sents.splice(0, sents.length, 'punish x ' + tm[1]); }
     // Dauthi Voidwalker: in a live game the card sits on its owner's screen, so that case is by hand

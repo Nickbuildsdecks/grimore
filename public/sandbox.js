@@ -4625,6 +4625,7 @@ const Arena = (() => {
   function fxHexFrom(seat, forSeat, srcUid) {
     const p = P(seat); const h = p && p.hexFrom;
     if (!h || h.turn !== state.turn || seat === forSeat || !srcUid) return false;
+    if (h.all) return true;
     const src = cardByUid(srcUid); if (!src) return false;
     const cols = String(faceOf(src).colors || src.colors || '');
     return [...String(h.colors || '')].some(k => cols.includes(k));
@@ -5511,7 +5512,11 @@ const Arena = (() => {
         return;
       case 'if':
         if (!fxCond(op.cond, ctx)) { if (op.orElse) for (const o of op.orElse) await fxRunOp(o, ctx); return; }
-        for (const o of op.ops) await fxRunOp(o, ctx);
+        { let asked = null;
+          for (const o of op.ops) {
+            if (o.optional && !['unlessPay', 'ifDo', 'playExiled', 'castExiledFree'].includes(o.op) && fxHuman(ctx.controller)) { if (asked == null) asked = await confirmDialog(`${ctx.srcName}`, `Do you want to ${String(fxDescribeOp(o)).replace(/~/g, ctx.srcName)}?`, 'Yes'); if (!asked) continue; }
+            await fxRunOp(o, ctx);
+          } }
         return;
       case 'ifDo': {
         let yes = true;
@@ -5614,7 +5619,10 @@ const Arena = (() => {
         if (go && await fxCast(c, seat, { fromZone: 'exile', free: true })) log(`${pname(seat)} cast ${nm(c)} from exile with rebound.`);
         return;
       }
-      case 'copySpell': for (const o of fxCardsOf(fxRef(op.to, ctx))) await fxCopySpell(o, ctx); return;
+      case 'copySpell':
+        ctx.newTargetsOp = !!op.newTargets;
+        try { for (const o of fxCardsOf(fxRef(op.to, ctx))) await fxCopySpell(o, ctx); } finally { ctx.newTargetsOp = false; }
+        return;
       case 'storm':
         for (let i = 0; i < (op.n || 0); i++) {
           if (!state.stack.some(s => s.card.uid === op.uid)) return;
@@ -6109,9 +6117,10 @@ const Arena = (() => {
       case 'hexFromTurn': {
         const seat = ctx.controller; if (!P(seat)) return;
         const colors = String(op.colors || '').replace(/[^WUBRG]/g, '');
-        P(seat).hexFrom = { turn: state.turn, colors };
-        if (seat === 'me') mpSend('fx', { op: 'hexFrom', c: colors });
+        P(seat).hexFrom = { turn: state.turn, colors, all: !!op.all };
+        if (seat === 'me') mpSend('fx', { op: 'hexFrom', c: colors, a: op.all ? 1 : 0 });
         const W = { W: 'white', U: 'blue', B: 'black', R: 'red', G: 'green' };
+        if (op.all) { log(`${escapeHtml(ctx.srcName)}: ${seat === 'me' ? 'you and permanents you control have' : pname(seat) + ' and their permanents have'} hexproof until end of turn.`); return; }
         log(`${escapeHtml(ctx.srcName)}: ${seat === 'me' ? 'you and permanents you control have' : pname(seat) + ' and their permanents have'} hexproof from ${[...colors].map(k => W[k]).join(' and from ')} until end of turn.`);
         return;
       }
@@ -6334,8 +6343,9 @@ const Arena = (() => {
       newTargets = true;
     }
     const card = Object.assign({}, src, { uid: 'cp' + (state.nextUid++), owner: ctx.controller, isToken: true, isCopy: true, counters: {}, ptMod: { p: 0, t: 0 } });
-    const copyFx = Object.assign({}, fx, { srcUid: card.uid, caster: null, copy: true, targets: (fx.targets || []).map(a => a.slice()) });
+    const copyFx = Object.assign({}, fx, { srcUid: card.uid, caster: null, copy: true, fromZone: null, flashback: false, targets: (fx.targets || []).map(a => a.slice()) });
     if (fx.modeTargets) copyFx.modeTargets = Object.fromEntries(Object.entries(fx.modeTargets).map(([k, v]) => [k, v.map(a => a.slice())]));
+    if (copyFx.copy && ctx.newTargetsOp) newTargets = true;
     if (newTargets && (copyFx.eff.targets || []).length) {
       const tg = await fxChooseTargets(copyFx.eff, card, ctx.controller, 0);
       if (tg === null) { advise(`The copy of ${nm(src)} had no targets and wasn't made.`, 'info'); return; }
@@ -6622,7 +6632,7 @@ const Arena = (() => {
     if (seat === 'me' && state.mode === 'mp' && fxOn()) mpSend('fx', { op: 'sacd', tok: tok ? 1 : 0, sk });
   }
   function fxDescribeOp(op) {
-    const words = { draw: 'draw', tokens: 'create the token', search: 'search your library', shuffle: 'shuffle your library', sacrifice: 'sacrifice', destroy: 'destroy it', exile: 'exile it', bounce: 'return it to its owner\'s hand', toHand: 'return it to your hand', tap: 'tap it', untap: 'untap it', counters: 'put the counters on', pump: 'give the bonus', gainLife: 'gain the life', loseLife: 'make them lose life', mill: 'mill', discard: 'discard', reanimate: 'put it onto the battlefield', damage: 'deal the damage', scry: 'scry', surveil: 'surveil', flicker: 'exile it and return it to the battlefield', copyRetarget: 'choose new targets for the copy', copyToken: 'create the copy', proliferate: 'proliferate', control: 'gain control of it', payMana: `pay {${op.n}}` };
+    const words = { draw: 'draw', tokens: 'create the token', search: 'search your library', shuffle: 'shuffle your library', sacrifice: 'sacrifice', destroy: 'destroy it', exile: 'exile it', bounce: 'return it to its owner\'s hand', toHand: 'return it to your hand', tap: 'tap it', untap: 'untap it', counters: 'put the counters on', pump: 'give the bonus', gainLife: 'gain the life', loseLife: 'make them lose life', mill: 'mill', discard: 'discard', reanimate: 'put it onto the battlefield', damage: 'deal the damage', scry: 'scry', surveil: 'surveil', flicker: 'exile it and return it to the battlefield', copyRetarget: 'choose new targets for the copy', copySpell: op.newTargets ? 'copy it and choose new targets for the copy' : 'copy it', copyToken: 'create the copy', proliferate: 'proliferate', control: 'gain control of it', payMana: `pay {${op.n}}` };
     return words[op.op] || 'do this';
   }
   function fxRevealTopLocal(seat, landToHand, by) {
@@ -6880,6 +6890,7 @@ const Arena = (() => {
       if (!Object.values(state.players).some(q => q.zones.battlefield.some(x => x.attachedTo === c.uid && re.test(faceOf(x).typeLine || x.typeLine || '')))) return false;
     }
     if (cond.kicked) { const c = cardByUid(ctx.srcUid); if (!ctx.kicked && !(c && c.kicked)) return false; }
+    if (cond.castFrom && ctx.fromZone !== cond.castFrom) return false;
     if (cond.evoked) { const c = cardByUid(ctx.srcUid); if (!(c && c.evoked)) return false; }
     if (cond.dashed) { const c = cardByUid(ctx.srcUid); const f = c && findCard(c.uid); if (!(c && c.dashed && f && f.zone === 'battlefield')) return false; }
     if (cond.castIt) { const c = cardByUid(ctx.srcUid); if (!c || !c._wasCast) return false; }
@@ -7007,7 +7018,7 @@ const Arena = (() => {
     const c = item.card;
     const fx = item.fx;
     const seat = item.controller;
-    const ctx = { srcUid: fx ? fx.srcUid : c.uid, itemUid: c.uid, srcName: fx ? fx.srcName : c.name, controller: seat, targets: fx ? fx.targets || [] : [], x: fx ? fx.x || 0 : 0, sacPower: fx ? fx.sacPower || 0 : 0, sacMv: fx ? fx.sacMv || 0 : 0, caster: fx ? fx.caster : null, damagedPlayer: fx ? fx.damagedPlayer : null, kicked: fx ? fx.kicked || 0 : 0, giftTo: fx ? fx.giftTo || null : null, defending: fx ? fx.defending : null, created: fx && fx.created ? fx.created.slice() : undefined, found: fx && fx.found ? fx.found.slice() : undefined, exiled: fx && fx.exiled ? fx.exiled.slice() : undefined, evUid: fx ? fx.evUid || null : null, castN: fx ? fx.castN || 0 : 0, evMv: fx ? fx.evMv || 0 : 0, evAmt: fx ? fx.evAmt || 0 : 0, lki: {}, illegal: new Set() };
+    const ctx = { srcUid: fx ? fx.srcUid : c.uid, itemUid: c.uid, srcName: fx ? fx.srcName : c.name, controller: seat, targets: fx ? fx.targets || [] : [], x: fx ? fx.x || 0 : 0, sacPower: fx ? fx.sacPower || 0 : 0, sacMv: fx ? fx.sacMv || 0 : 0, caster: fx ? fx.caster : null, damagedPlayer: fx ? fx.damagedPlayer : null, kicked: fx ? fx.kicked || 0 : 0, giftTo: fx ? fx.giftTo || null : null, defending: fx ? fx.defending : null, created: fx && fx.created ? fx.created.slice() : undefined, found: fx && fx.found ? fx.found.slice() : undefined, exiled: fx && fx.exiled ? fx.exiled.slice() : undefined, evUid: fx ? fx.evUid || null : null, castN: fx ? fx.castN || 0 : 0, evMv: fx ? fx.evMv || 0 : 0, evAmt: fx ? fx.evAmt || 0 : 0, fromZone: fx ? fx.fromZone || null : null, lki: {}, illegal: new Set() };
     // last known information for every target (CR 608.2h)
     ctx.targets.flat().forEach(o => { if (o.kind === 'card') { const f = findCard(o.uid); if (f) { const pt = effectivePT(f.card); ctx.lki[o.uid] = { seat: f.seat, power: pt ? Math.max(0, pt.power) : 0, toughness: pt ? pt.toughness : 0, card: f.card }; } } });
     const srcNow = findCard(ctx.srcUid);
@@ -7357,6 +7368,7 @@ const Arena = (() => {
     if (extra._altExile) { const x = cardByUid(extra._altExile); moveCard(extra._altExile, seat, 'exile', { silent: true }); if (x) log(`${pname(seat)} exiled ${nm(x)} to cast ${nm(c)}.`); }
     if (extra._life) changeLife(seat, -extra._life, { noCheckpoint: true });
     delete extra._sac; delete extra._discard; delete extra._life; delete extra._altExile;
+    if (opts.fromZone) extra.fromZone = opts.fromZone;
     moveCard(c.uid, seat, 'stack', { silent: true, fromZone: opts.fromZone });
     const item = state.stack[state.stack.length - 1];
     if (item && item.card.uid === c.uid) {
@@ -8162,7 +8174,7 @@ const Arena = (() => {
     }
     if (d.op === 'hexFrom') {
       // Veil of Summer on their side: they and their permanents have hexproof from these colors this turn (CR 702.11d)
-      if (P(slot)) P(slot).hexFrom = { turn: state.turn, colors: str(d.c, 5).replace(/[^WUBRG]/g, '') };
+      if (P(slot)) P(slot).hexFrom = { turn: state.turn, colors: str(d.c, 5).replace(/[^WUBRG]/g, ''), all: !!d.a };
       return;
     }
     if (d.op === 'drew') {
