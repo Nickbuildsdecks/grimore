@@ -6425,6 +6425,14 @@ const Arena = (() => {
         eliminate(seat, `you didn't pay for ${ctx.srcName}`, '104.3');
         return;
       }
+      case 'saddle': {
+        // CR 702.171b: it stays saddled until end of turn or until it leaves the battlefield
+        const c = cardByUid(ctx.srcUid); if (!c) return;
+        c.eotFlags = Object.assign({}, c.eotFlags, { saddled: true });
+        log(`${nm(c)} is saddled until end of turn.`);
+        fxDirty();
+        return;
+      }
       case 'tapOwn': {
         // "tap an untapped creature you control" as a cost inside an effect: nothing to tap means it didn't happen
         const seat = ctx.controller; if (!isLocalSeat(seat)) return;
@@ -7805,6 +7813,7 @@ const Arena = (() => {
     if (!cond) return true;
     const p = P(ctx.controller);
     if (cond.count) { const n = cond.count.reduce((s, g) => s + fxCardsOf(fxGroup(g, ctx)).length, 0); if (cond.min != null && n < cond.min) return false; if (cond.max != null && n > cond.max) return false; }
+    if (cond.selfSaddled != null) { const c = cardByUid(ctx.srcUid); if (!c || !!(c.eotFlags && c.eotFlags.saddled) !== cond.selfSaddled) return false; }
     if (cond.selfTapped != null) { const c = cardByUid(ctx.srcUid); if (!c || !!c.tapped !== cond.selfTapped) return false; }
     if (cond.evWasCreature && !ctx.evWasCreature) return false;
     if (cond.flipWon != null && !!ctx.flipWon !== cond.flipWon) return false;
@@ -8860,6 +8869,7 @@ const Arena = (() => {
   }
   function fxAbilityLabel(c, ab) {
     if (ab.crew) return `Crew ${ab.cost.crew} (it becomes a creature this turn)`;
+    if (ab.saddle) return `Saddle ${ab.cost.crew} (it becomes saddled this turn, as a sorcery)`;
     const s = fxAbilityFull(c, ab);
     if (s.length <= 100) return s; const cut = s.slice(0, 98); const sp = cut.lastIndexOf(' '); return (sp > 70 ? cut.slice(0, sp) : cut).replace(/[,;:\s]+$/, '') + '…';
   }
@@ -8936,12 +8946,14 @@ const Arena = (() => {
     if (cost.crew) {
       const pool = P(seat).zones.battlefield.filter(x => x.uid !== c.uid && !x.tapped && typesOf(x).isCreature);
       const pw = (x) => { const pt = effectivePT(x); return pt ? Math.max(0, pt.power) : 0; };
-      if (pool.reduce((s, x) => s + pw(x), 0) < cost.crew) { toast(`You need untapped creatures with total power ${cost.crew} to crew ${escapeHtml(name)}.`, 'warn', '702.122'); return; }
+      // saddle N works like crew, as a sorcery (CR 702.171)
+      const verb = cost.saddle ? 'saddle' : 'crew', Verb = cost.saddle ? 'Saddle' : 'Crew', rule = cost.saddle ? '702.171' : '702.122';
+      if (pool.reduce((s, x) => s + pw(x), 0) < cost.crew) { toast(`You need other untapped creatures with total power ${cost.crew} to ${verb} ${escapeHtml(name)}.`, 'warn', rule); return; }
       if (fxHuman(seat)) {
-        crewUids = await fxPick({ title: `${name}: crew ${cost.crew}`, sub: `Tap creatures with total power ${cost.crew} or more.`, cards: pool.map(card => ({ card })), min: 1, max: pool.length, ok: 'Crew' });
+        crewUids = await fxPick({ title: `${name}: ${verb} ${cost.crew}`, sub: `Tap creatures with total power ${cost.crew} or more.`, cards: pool.map(card => ({ card })), min: 1, max: pool.length, ok: Verb });
         if (!crewUids || !crewUids.length) return;
         const tot = crewUids.reduce((s, u) => s + pw(cardByUid(u)), 0);
-        if (tot < cost.crew) { toast(`Those creatures have total power ${tot}. Crew ${cost.crew} needs ${cost.crew}.`, 'warn', '702.122'); return; }
+        if (tot < cost.crew) { toast(`Those creatures have total power ${tot}. ${Verb} ${cost.crew} needs ${cost.crew}.`, 'warn', rule); return; }
       } else {
         let tot = 0;
         for (const x of pool.slice().sort((a, b) => pw(a) - pw(b))) { if (tot >= cost.crew) break; crewUids.push(x.uid); tot += pw(x); }
@@ -8965,7 +8977,7 @@ const Arena = (() => {
     // pay costs (CR 602.2b)
     if (cost.tap) setTapped(c, true);
     crewUids.forEach(u => { const x = cardByUid(u); if (x) setTapped(x, true); });
-    if (crewUids.length) log(`${pname(seat)} crewed ${nm(c)} with ${crewUids.map(u => nm(cardByUid(u))).join(', ')}.`);
+    if (crewUids.length) log(`${pname(seat)} ${cost.saddle ? 'saddled' : 'crewed'} ${nm(c)} with ${crewUids.map(u => nm(cardByUid(u))).join(', ')}.`);
     if (stationUid) { const x = cardByUid(stationUid); if (x) { const pt = effectivePT(x); sacPower = pt ? Math.max(0, pt.power) : 0; setTapped(x, true); log(`${pname(seat)} tapped ${nm(x)} to station ${nm(c)}.`); } }
     if (cost.untap) setTapped(c, false);
     if (typeof cost.loyalty === 'number') { c.counters.loyalty = (c.counters.loyalty || 0) + cost.loyalty; }

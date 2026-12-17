@@ -1549,6 +1549,8 @@
     [/^~ enters(?: the battlefield)? untapped$/, () => ({ event: ['etb'], ifCond: { selfTapped: false } })],
     [/^~ leaves the battlefield$/, () => ({ event: ['ltb'] })],
     [/^~ attacks(?: or blocks)?$/, (m) => ({ event: /blocks/.test(m[0]) ? ['attack', 'block'] : ['attack'] })],
+    // a saddled Mount (CR 702.171)
+    [/^~ attacks while saddled$/, () => ({ event: ['attack'], ifCond: { selfSaddled: true } })],
     [/^~ blocks$/, () => ({ event: ['block'] })],
     [/^~ attacks and isn't blocked$/, () => ({ event: ['unblocked'] })],
     // Aurelia, the Warleader: only its first attack in a turn counts
@@ -2307,6 +2309,11 @@
           if (k.name === 'crew' && /^\d+$/.test(k.param)) {
             k.status = 'auto';
             out.activated.push({ kind: 'activated', text: 'crew ' + k.param, costText: 'crew ' + k.param, cost: { tap: false, mana: '', other: [], crew: +k.param }, effect: { targets: [], ops: [{ op: 'animate', to: { self: true } }], unparsed: [], status: 'auto', text: '~ becomes an artifact creature until end of turn' }, status: 'auto', crew: true });
+          }
+          // saddle N (CR 702.171): tap other creatures with total power N or more, as a sorcery: it becomes saddled until end of turn
+          if (k.name === 'saddle' && /^\d+$/.test(k.param)) {
+            k.status = 'auto';
+            out.activated.push({ kind: 'activated', text: 'saddle ' + k.param, costText: 'saddle ' + k.param, cost: { tap: false, mana: '', other: [], crew: +k.param, saddle: true }, effect: { targets: [], ops: [{ op: 'saddle' }], unparsed: [], status: 'auto', text: '~ becomes saddled until end of turn' }, limit: 'activate only as a sorcery', sorcery: true, status: 'auto', saddle: true });
           }
           if (k.name === 'kicker') { if (/^(\{[^}]+\})+$/.test(k.param)) { k.status = 'auto'; out.kicker = k.param; } }
           // bargain (CR 702.166): you may sacrifice an artifact, enchantment or token as you cast it
