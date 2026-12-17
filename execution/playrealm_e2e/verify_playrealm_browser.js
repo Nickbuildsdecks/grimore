@@ -1674,6 +1674,8 @@ async function suiteRules(browser, base, r) {
     await toMain();
     const drain = async () => { for (let i = 0; i < 14; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
     const rock = await page.evaluate(() => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r97' + Math.floor(Math.random() * 1e7); c.name = 'Test Rock'; c.typeLine = 'Artifact'; c.oracle = c.oracleText = c.oracle_text = ''; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.tapped = false; c.owner = 'me'; c.row = 'back'; for (const k of ['attachedTo','faceDown','isToken','keywords','playUntil','ringBearer']) delete c[k]; s.players.me.zones.battlefield.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; });
+    // two choices, so the table has to ask which one
+    const rock2 = await page.evaluate(() => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r97b' + Math.floor(Math.random() * 1e7); c.name = 'Test Rock Two'; c.typeLine = 'Artifact'; c.oracle = c.oracleText = c.oracle_text = ''; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.tapped = false; c.owner = 'me'; c.row = 'back'; for (const k of ['attachedTo','faceDown','isToken','keywords','playUntil','ringBearer']) delete c[k]; s.players.me.zones.battlefield.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; });
     const sp = await inject('Test Either Draw', 'Sorcery', 'You may sacrifice an artifact or creature. If you do, draw two cards.'); await wait(page, 300);
     const h0 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
     await handCard(sp).click(); await wait(page, 400);
@@ -1694,6 +1696,7 @@ async function suiteRules(browser, base, r) {
     await handCard(sp2).click(); await wait(page, 400); await drain();
     const h2 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
     assert(h2 === h1 - 1, `with no land card in hand nothing should be drawn: hand went ${h1} to ${h2}`);
+    await page.evaluate(u => { const me = Arena._state().players.me; me.zones.battlefield = me.zones.battlefield.filter(c => c.uid !== u); }, rock2);
   });
   await r.step(page, 'Round 96: bargain asks what to sacrifice as you cast, and a bargained spell does its bigger effect', async () => {
     await toMain();

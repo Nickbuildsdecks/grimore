@@ -5882,7 +5882,7 @@ const Arena = (() => {
           if (!isLocalSeat(seat)) { fxRemote({ kind: 'player', seat }, 'tokens', { n, tapped: op.tapped ? 1 : 0, named: op.named || '', def: op.named ? null : { name: def.name, typeLine: def.typeLine, power: def.power, toughness: def.toughness, colors: def.colors, oracle: def.oracle } }); continue; }
           const got = fxMakeTokens(def, n, seat, { tapped: !!op.tapped, noCheckpoint: true });
           (Array.isArray(got) ? got : []).forEach(c => c && made.push(c.uid));
-          if (seat !== ctx.controller) log(`${pname(seat)} created ${n === 1 ? 'a' : n} ${escapeHtml(def.name)} token${n === 1 ? '' : 's'}.`);
+          if (seat !== ctx.controller) log(`${pname(seat)} created ${n === 1 ? (/^[aeiou]/i.test(String(def.name)) ? 'an' : 'a') : n} ${escapeHtml(def.name)} token${n === 1 ? '' : 's'}.`);
         }
         if (!op.who) ctx.created = made;
         return;
@@ -7569,7 +7569,7 @@ const Arena = (() => {
       return new RegExp('\\b' + k + '\\b', 'i').test(fxTypeLine(c));
     }
     if (!pool.length) { log(`${pname(seat)} has no ${escapeHtml(k)} to sacrifice.`); if (orDiscard) await fxDiscardLocal(seat, 1, false); return 0; }
-    const uids = await fxPlayerChooses(seat, pool, Math.min(n, pool.length), `Sacrifice ${n === 1 ? 'a' : n} ${k}${n === 1 ? '' : 's'}`, fxWorst);
+    const uids = await fxPlayerChooses(seat, pool, Math.min(n, pool.length), `Sacrifice ${n === 1 ? (/^[aeiou]/i.test(String(k)) ? 'an' : 'a') : n} ${k}${n === 1 ? '' : 's'}`, fxWorst);
     uids.forEach(u => { const c = cardByUid(u); if (opts.out && c) { const pt = effectivePT(c); opts.out.power += pt ? Math.max(0, pt.power || 0) : 0; } moveCard(u, (c && c.owner) || seat, 'graveyard', { silent: true }); if (c) log(`${pname(seat)} sacrificed ${nm(c)}.`); fxSacrificed(seat, c); });
     return uids.length;
   }
@@ -9810,7 +9810,7 @@ const Arena = (() => {
         if (d.named) def = FX_NAMED_TOKEN(str(d.named, 24));
         else { const x = d.def || {}; def = { name: str(x.name, 40) || 'Token', typeLine: str(x.typeLine, 80) || 'Token Creature', power: x.power == null ? undefined : int(x.power, 0, 99), toughness: x.toughness == null ? undefined : int(x.toughness, 0, 99), colors: str(x.colors, 5).replace(/[^WUBRGC]/g, '') || 'C', oracle: str(x.oracle, 160) }; }
         fxMakeTokens(def, n, 'me', { tapped: !!d.tapped, noCheckpoint: true });
-        done(`you created ${n === 1 ? 'a' : n} ${escapeHtml(def.name)} token${n === 1 ? '' : 's'}.`);
+        done(`you created ${n === 1 ? (/^[aeiou]/i.test(String(def.name)) ? 'an' : 'a') : n} ${escapeHtml(def.name)} token${n === 1 ? '' : 's'}.`);
         return;
       }
       case 'wheel': { const n = int(d.n, 0, 60); const hand = me().zones.hand.slice(); hand.forEach(c => moveCard(c.uid, 'me', 'graveyard', { silent: true })); drawCard('me', n, { noCheckpoint: true }); done(`made you discard your hand (${hand.length}) and draw ${n}.`); return; }
