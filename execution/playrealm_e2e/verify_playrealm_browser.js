@@ -1313,6 +1313,46 @@ async function suiteRules(browser, base, r) {
     assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
   });
+  await r.step(page, 'Round 47: Approach of the Second Sun goes seventh from the top and then wins; boast needs an attack and Birgi allows it twice', async () => {
+    await toMain();
+    const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const perm = (seat, name, tl, oracle, extra) => page.evaluate(([st, n, t, o, x]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r47' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','_attackedTurn','_abUsed','_abUsedN']) delete c[k]; Object.assign(c, x || {}); s.players[st].zones.battlefield.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [seat, name, tl, oracle, extra]);
+    const tidy = (uids) => page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, uids);
+    const castFree = async (name, tl, oracle) => { const u = await inject(name, tl, oracle); await wait(page, 300); await handCard(u).click(); await wait(page, 400); return u; };
+    const APPROACH = "If this spell was cast from your hand and you've cast another spell named Approach of the Second Sun this game, you win the game. Otherwise, put Approach of the Second Sun into its owner's library seventh from the top and you gain 7 life.";
+    // the first Approach: seventh from the top of your library, and 7 life
+    const l0 = await life('me');
+    const a1 = await castFree('Approach of the Second Sun', 'Sorcery', APPROACH); await drain();
+    const pos = await page.evaluate(u => Arena._state().players.me.zones.library.findIndex(x => x.uid === u), a1);
+    assert(pos === 6, `the first Approach should be seventh from the top of your library, it is at ${pos} (${await where(a1)})`);
+    assert((await life('me')) === l0 + 7, `the first Approach should gain 7 life: ${l0} -> ${await life('me')}`);
+    assert(!(await page.evaluate(() => Arena._state().gameOver)), 'the first Approach should not win the game');
+    // the second Approach cast from your hand wins
+    await castFree('Approach of the Second Sun', 'Sorcery', APPROACH); await drain();
+    const won = await page.evaluate(() => Arena._state().gameOver);
+    assert(won, 'the second Approach of the Second Sun cast from your hand should win the game');
+    assert(/Victory/.test(await page.locator('#go-kicker').textContent()), 'the game-over screen does not say Victory');
+    await page.evaluate(() => { const s = Arena._state(); s.gameOver = false; s.keepPlaying = false; Object.values(s.players).forEach(p => { p.eliminated = false; }); const o = document.getElementById('sandbox-game-over'); if (o) o.classList.remove('open'); Arena.openTool('dice'); Arena.closeTool(); });
+    await page.evaluate(() => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (z[i].name === 'Approach of the Second Sun') z.splice(i, 1); })); });
+    await wait(page, 300);
+    // boast: refused until the creature has attacked this turn, then once a turn, twice with Birgi
+    const ber = await perm('me', 'Test Berserker', 'Creature — Human Berserker', 'Boast — {1}: You gain 1 life. (Activate only if this creature attacked this turn and only once each turn.)', { power: '2', toughness: '2' });
+    const use = async () => { await page.locator(`.seat-me .card[data-uid="${ber}"]`).click({ button: 'right' }); await wait(page, 250); const it = page.locator('#card-ctx-menu .ctx-item', { hasText: 'gain 1 life' }); if (!(await it.count())) { await page.keyboard.press('Escape'); return false; } await it.first().click(); await wait(page, 400); await drain(); return true; };
+    const b0 = await life('me');
+    await use();
+    assert((await life('me')) === b0, `boast should be refused before the creature attacks: ${b0} -> ${await life('me')}`);
+    await page.evaluate(u => { const s = Arena._state(); s.players.me.zones.battlefield.find(x => x.uid === u)._attackedTurn = s.turn; }, ber);
+    await use();
+    assert((await life('me')) === b0 + 1, `boast should work after the creature attacked: ${b0} -> ${await life('me')}`);
+    await use();
+    assert((await life('me')) === b0 + 1, `boast should work only once a turn: ${b0} -> ${await life('me')}`);
+    const birgi = await perm('me', 'Birgi, God of Storytelling', 'Legendary Creature — God', "Whenever you cast a spell, add {R}. Until end of turn, you don't lose this mana as steps and phases end.\nCreatures you control can boast twice.", { power: '3', toughness: '3' });
+    await use();
+    assert((await life('me')) === b0 + 2, `with Birgi, the creature should boast a second time: ${b0} -> ${await life('me')}`);
+    await use();
+    assert((await life('me')) === b0 + 2, `with Birgi, a third boast should be refused: ${b0} -> ${await life('me')}`);
+    await tidy([ber, birgi]);
+  });
   await r.step(page, "Round 46: Alhammarret's Archive, Bloodletter, Ojer Taq with Peregrin Took, Thousand-Year Elixir, Metallic Mimic and Annie Joins Up", async () => {
     await toMain();
     const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };

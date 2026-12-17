@@ -465,6 +465,7 @@
     if (/^it's your turn$/.test(t)) return { yourTurn: true };
     if ((m = /^you attacked with (two|three|four) or more creatures this turn$/.exec(t))) return { attackedMin: num(m[1]) };
     if (/^you attacked this turn$/.test(t)) return { attackedMin: 1 };
+    if (/^(?:~|this creature) attacked this turn$/.test(t)) return { selfAttacked: true };
     if (/^an opponent controls more lands than you$/.test(t)) return { oppMoreLands: true };
     if (/^x is greater than or equal to the number of cards in your library$/.test(t)) return { xGeLib: true };
     if ((m = /^x is (\d+) or (?:more|greater)$/.exec(t))) return { xMin: +m[1] };
@@ -785,6 +786,9 @@
     [new RegExp(`^put (up to ${NUM}|${NUM}) of them on top of your library$`), (m, ctx) => { if (!ctx.dig) return null; ctx.dig.take = { n: num(m[2] || m[3]), upTo: !!m[2], dest: 'top', filter: 'card' }; return []; }],
     [/^ad nauseam$/, () => [{ op: 'adNauseam' }]],
     [/^void play$/, () => [{ op: 'voidPlay', assist: true }]],
+    // the table keeps no mana pool between steps: mana you add is spent by hand, so keeping it is already the case
+    [/^keep mana this turn$/, () => [{ op: 'mana' }]],
+    [/^approach sun (\d+)$/, (m) => [{ op: 'if', cond: { castFrom: 'hand', castNamedBefore: true }, ops: [{ op: 'winGame' }], orElse: [{ op: 'selfToLibrary', index: 6 }, { op: 'gainLife', who: { you: true }, amt: { n: +m[1] } }] }]],
     // "you may play that card this turn", "until the end of your next turn, you may play those cards" (CR 611.2)
     [/^(?:play|cast) (?:that card|those cards|them|it|the exiled cards?) (?:this turn|until (?:the )?end of (your next )?turn|(until your next end step))$/, (m, ctx) => ctx.last === 'exiled' ? [Object.assign(m[2] ? { op: 'playExiled', endStep: true } : { op: 'playExiled', next: !!m[1] }, /\bcast\b/.test(m[0]) ? { castOnly: true } : {})] : null],
     // Tireless Provisioner: "create a food token or a treasure token"
@@ -1081,6 +1085,8 @@
     { const tm = /^repeat the following process x times\. each opponent loses (\d+) life unless that player sacrifices a nonland permanent(?: of their choice)? or discards a card$/.exec(whole); if (tm) sents.splice(0, sents.length, 'punish x ' + tm[1]); }
     // Dauthi Voidwalker: in a live game the card sits on its owner's screen, so that case is by hand
     if (/^choose an exiled card an opponent owns with a void counter on it\. you may play it this turn without paying its mana cost$/.test(whole)) sents.splice(0, sents.length, 'void play');
+    // Approach of the Second Sun: the second one cast from your hand wins, otherwise it goes seventh from the top
+    if (/^if (?:~|this spell) was cast from your hand and you've cast another spell named ~ this game, you win the game\. otherwise, put ~ into its owner's library seventh from the top and you gain (\d+) life$/.test(whole)) sents.splice(0, sents.length, 'approach sun ' + /gain (\d+) life$/.exec(whole)[1]);
     // Decimate: "choose target A, target B ... destroy the chosen permanents" is one destroy of each target
     { const dm = /^choose ((?:target [a-z]+, )+(?:and )?target [a-z]+|target [a-z]+ and target [a-z]+)\. destroy the chosen permanents$/.exec(whole); if (dm) sents.splice(0, sents.length, 'destroy ' + dm[1]); }
     if (/^each player exiles all creature cards from their graveyard, then sacrifices all creatures they control, then puts all cards they exiled this way onto the battlefield$/.test(whole)) sents.splice(0, sents.length, 'living death');
@@ -1090,7 +1096,7 @@
     // the sentences after "when you do, X" belong to that reflexive trigger
     { const wi = sents.findIndex(x => /^when you do, /.test(String(x).trim())); if (wi >= 0 && wi < sents.length - 1) sents.splice(wi, sents.length - wi, sents.slice(wi).map(x => String(x).trim().replace(/\.$/, '')).join('. ')); }
     for (let raw of sents) {
-      let s = raw.trim().replace(/^until end of turn, creatures you control have base power and toughness (x|\d+)\/(x|\d+)(?: and gain all creature types)?$/, 'until end of turn, creatures you control have base pt $1/$2').replace(/\bchoose a new target for (the|that) copy\b/g, 'choose new targets for $1 copy').replace(/^change the target of (target (?:instant or sorcery )?spell(?: or ability)?) with a single target\.?$/, 'choose new targets for $1').replace(/^for each opponent, create (.+?) tokens? that's tapped and attacking that player(?: or a planeswalker they control)?$/, 'create $1 token tapped and attacking each opponent');
+      let s = raw.trim().replace(/^until end of turn, you don't lose this mana as steps and phases end$/, 'keep mana this turn').replace(/^until end of turn, creatures you control have base power and toughness (x|\d+)\/(x|\d+)(?: and gain all creature types)?$/, 'until end of turn, creatures you control have base pt $1/$2').replace(/\bchoose a new target for (the|that) copy\b/g, 'choose new targets for $1 copy').replace(/^change the target of (target (?:instant or sorcery )?spell(?: or ability)?) with a single target\.?$/, 'choose new targets for $1').replace(/^for each opponent, create (.+?) tokens? that's tapped and attacking that player(?: or a planeswalker they control)?$/, 'create $1 token tapped and attacking each opponent');
       if (!s) continue;
       if (/^(?:it|~) can't be countered$/.test(s) || /^this spell can't be countered$/.test(s)) { eff.uncounterable = true; continue; }
       if (/^it's still an? (?:land|artifact|enchantment)$|^if you search your library this way, shuffle$/.test(s)) continue;
@@ -1778,6 +1784,8 @@
     if (/^~ can't attack$|^~ can't attack or block$/.test(line)) return { kind: 'static', text: line, self: { cantAttack: true, cantBlock: /block/.test(line) }, status: 'auto' };
     if (/^~ can't be blocked$/.test(line)) return { kind: 'static', text: line, self: { unblockable: true }, status: 'auto' };
     if ((m = /^you may cast (spells|creature spells|artifact spells|instant and sorcery spells|enchantment spells|noncreature spells|(?:green |blue |white |black |red )?creature spells) as though they had flash$/.exec(line))) { if (m[1] === 'noncreature spells') return { kind: 'static', text: line, flashAll: { kinds: null, not: 'creature' }, status: 'auto' }; const k = /creature/.test(m[1]) ? ['creature'] : /artifact/.test(m[1]) ? ['artifact'] : /enchantment/.test(m[1]) ? ['enchantment'] : /sorcery/.test(m[1]) ? ['sorcery'] : null; return /^(?:green|blue|white|black|red) /.test(m[1]) ? { kind: 'static', text: line, status: 'manual' } : { kind: 'static', text: line, flashAll: { kinds: k }, status: 'auto' }; }
+    if (/^creatures you control can boast twice$/.test(line)) return { kind: 'static', text: line, boastTwice: true, status: 'auto' };
+    if ((m = /^you may cast (aura|equipment|aura and equipment|equipment and aura) spells as though they had flash$/.exec(line))) return { kind: 'static', text: line, flashAll: { kinds: null, subs: m[1].split(' and ') }, status: 'auto' };
     if (/^~ can't block and can't be blocked$/.test(line)) return { kind: 'static', text: line, self: { cantBlock: true, unblockable: true }, status: 'auto' };
     // Clone, Phyrexian Metamorph, Spark Double (CR 707.2, 614.1c)
     if (/^as ~ enters(?: the battlefield)?, you may have it become a copy of any creature on the battlefield until end of turn, except it has haste$/.test(line)) return { kind: 'static', text: line, clone: { kind: 'creature', mine: false, eot: true, haste: true }, status: 'auto' };
@@ -2016,7 +2024,10 @@
         out.triggers.push(t); out.nodes.push(t);
         continue;
       }
-      const a = /:/.test(body) && !/^".*"$/.test(body) ? parseActivated(body) : null;
+      // boast: only if this creature attacked this turn, and only once each turn (CR 702.142a)
+      const boast = aw && aw[1] === 'boast' && /:/.test(body);
+      const a = /:/.test(body) && !/^".*"$/.test(body) ? parseActivated(boast ? body + '. activate only if ~ attacked this turn and only once each turn' : body) : null;
+      if (a && boast) a.boast = true;
       if (a) { out.activated.push(a); out.nodes.push(a); continue; }
       const st = parseStatic(body);
       if (st) { out.statics.push(st); out.nodes.push(st); continue; }

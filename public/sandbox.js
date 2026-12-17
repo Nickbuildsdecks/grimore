@@ -5572,6 +5572,15 @@ const Arena = (() => {
         log(`${pname(seat)} chose ${escapeHtml(ctx.chosenType)} for ${escapeHtml(ctx.srcName)}.`);
         return;
       }
+      case 'selfToLibrary': {
+        // "put ~ into its owner's library seventh from the top": the spell leaves the stack instead of going to the graveyard
+        const f = findCard(ctx.srcUid); if (!f || f.zone !== 'stack') return;
+        const ow = f.card.owner || ctx.controller;
+        const n = op.index || 0;
+        moveCard(f.card.uid, ow, 'library', { silent: true, index: Math.min(n, P(ow).zones.library.length) });
+        log(`${escapeHtml(ctx.srcName)} was put into ${ow === 'me' ? 'your' : pname(ow) + "'s"} library ${['', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh'][n] || (n + 1) + 'th'} from the top.`);
+        return;
+      }
       case 'shuffleSelfIn': {
         const f = findCard(ctx.srcUid); if (!f || f.zone !== 'stack') return;
         const ow = f.card.owner || ctx.controller;
@@ -6918,6 +6927,9 @@ const Arena = (() => {
     }
     if (cond.kicked) { const c = cardByUid(ctx.srcUid); if (!ctx.kicked && !(c && c.kicked)) return false; }
     if (cond.castFrom && ctx.fromZone !== cond.castFrom) return false;
+    if (cond.selfAttacked) { const c = cardByUid(ctx.srcUid); if (!c || c._attackedTurn !== state.turn) return false; }
+    // Approach of the Second Sun: another spell with this name was cast earlier this game by this player (CR 201.2)
+    if (cond.castNamedBefore) { const pc = P(ctx.controller); const k = String(ctx.srcName || '').toLowerCase(); if (!pc || !pc.castNames || (pc.castNames[k] || 0) < 2) return false; }
     if (cond.evoked) { const c = cardByUid(ctx.srcUid); if (!(c && c.evoked)) return false; }
     if (cond.dashed) { const c = cardByUid(ctx.srcUid); const f = c && findCard(c.uid); if (!(c && c.dashed && f && f.zone === 'battlefield')) return false; }
     if (cond.castIt) { const c = cardByUid(ctx.srcUid); if (!c || !c._wasCast) return false; }
@@ -7707,6 +7719,8 @@ const Arena = (() => {
     ['aura', 'equipment', 'vehicle'].forEach(s => { if (new RegExp(`\\b${s}\\b`, 'i').test(faceOf(c).typeLine || c.typeLine || '')) types.push(s); });
     const ev = Object.assign({ seat, uid: c.uid, mv, types, typeLine: faceOf(c).typeLine || c.typeLine || '' }, fxCountCast(seat, types, c.colors));
     { const pc = P(seat); if (pc && pc.nextUncounter === state.turn) { pc.nextUncounter = null; c._uncounterTurn = state.turn; } }
+    // every spell's name is remembered for the rest of the game (Approach of the Second Sun)
+    { const pc = P(seat); if (pc) { const k = String(c.name || '').toLowerCase(); pc.castNames = pc.castNames || {}; pc.castNames[k] = (pc.castNames[k] || 0) + 1; } }
     const cfx = fxOn() ? fxOf(c) : null;
     for (let i = 0; cfx && i < (cfx.cascade || 0); i++) fxPushAbility(c, seat, { ops: [{ op: 'cascade', mv: c.cmc || 0 }], targets: [], text: 'Cascade' }, [], { kindLabel: 'cascade trigger' });
     if (cfx && cfx.storm) {
@@ -7753,9 +7767,11 @@ const Arena = (() => {
       if (!rulesGate(isMyTurn() && MAIN_PHASES.includes(state.phase) && state.stack.length === 0, `${escapeHtml(name)}'s ability can only be activated at sorcery speed.`, ab.kind === 'loyalty' ? '606.3' : '602.5d')) return;
     }
     if (ab.kind === 'loyalty' && c._loyaltyTurn === state.turn && !rulesGate(false, `${escapeHtml(name)} has already used a loyalty ability this turn.`, '606.3')) return;
-    if (ab.limitOnce && c._abUsed && c._abUsed[idx] === state.turn && !rulesGate(false, `That ability can only be activated once each turn.`, '602.5b')) return;
+    // Birgi: creatures you control can boast twice each turn
+    const abMax = ab.boast && t.isCreature && typeof fxStaticsWhere === 'function' && fxStaticsWhere(st => !!st.boastTwice).some(x => x.seat === seat) ? 2 : 1;
+    if (ab.limitOnce && c._abUsed && c._abUsed[idx] === state.turn && (c._abUsedN && c._abUsedN[idx] || 1) >= abMax && !rulesGate(false, abMax > 1 ? `That ability can only be activated twice each turn.` : `That ability can only be activated once each turn.`, '602.5b')) return;
     if (ab.limitYourTurn && !rulesGate(state.activeSeat === seat, `${escapeHtml(name)}'s ability can only be activated during your turn.`, '602.5b')) return;
-    if (ab.limitCond && !ab.limitCond.text && !rulesGate(fxCond(ab.limitCond, { controller: seat, srcUid: c.uid, x: 0 }), `${escapeHtml(name)}: ${escapeHtml(ab.limit)}.`, '602.5b')) return;
+    if (ab.limitCond && !ab.limitCond.text && !rulesGate(fxCond(ab.limitCond, { controller: seat, srcUid: c.uid, x: 0 }), `${escapeHtml(name)}: ${escapeHtml(String(ab.limit).replace(/~/g, name))}.`, '602.5b')) return;
     if (ab.limitCond && ab.limitCond.text && fxHuman(seat) && !(await confirmDialog(name, `Activate only if ${ab.limitCond.text}. Is that true now?`, 'Activate'))) return;
     const abLock = fxAbilityLock(seat, c);
     if (abLock && !rulesGate(false, `${abLock} stops you activating that ability during its controller's turn.`, '101.2')) return;
@@ -7818,7 +7834,7 @@ const Arena = (() => {
     if (typeof cost.loyalty === 'number') { c.counters.loyalty = (c.counters.loyalty || 0) + cost.loyalty; }
     if (cost.loyalty === 'X') c.counters.loyalty = (c.counters.loyalty || 0) - x;
     if (ab.kind === 'loyalty') c._loyaltyTurn = state.turn;
-    if (ab.limitOnce) c._abUsed = Object.assign({}, c._abUsed, { [idx]: state.turn });
+    if (ab.limitOnce) { const again = c._abUsed && c._abUsed[idx] === state.turn; c._abUsedN = Object.assign({}, c._abUsedN, { [idx]: again ? ((c._abUsedN && c._abUsedN[idx]) || 1) + 1 : 1 }); c._abUsed = Object.assign({}, c._abUsed, { [idx]: state.turn }); }
     if (cost.putCounters) fxCountersLocal(c, cost.putCounters.kind, cost.putCounters.n);   // Devoted Druid: "put a -1/-1 counter on ~" is part of the cost (CR 118.3)
     if (cost.removeCounters) { c.counters[cost.removeCounters.kind] -= cost.removeCounters.n; if (c.counters[cost.removeCounters.kind] <= 0) delete c.counters[cost.removeCounters.kind]; }
     if (cost.life) changeLife(seat, -cost.life, { noCheckpoint: true });
@@ -8041,7 +8057,7 @@ const Arena = (() => {
     if (!fxOn() || !P(seat)) return false;
     if (P(seat).flashTurn === state.turn) return true;
     const t = typesOf(c);
-    return P(seat).zones.battlefield.some(p => { const fx = fxOf(p); return fx && fx.statics.some(st => st.flashAll && !(st.flashAll.not === 'creature' && t.isCreature) && (!st.flashAll.kinds || st.flashAll.kinds.some(k => t['is' + k[0].toUpperCase() + k.slice(1)]))); });
+    return P(seat).zones.battlefield.some(p => { const fx = fxOf(p); return fx && fx.statics.some(st => st.flashAll && !(st.flashAll.not === 'creature' && t.isCreature) && (!st.flashAll.kinds || st.flashAll.kinds.some(k => t['is' + k[0].toUpperCase() + k.slice(1)])) && (!st.flashAll.subs || st.flashAll.subs.some(k => new RegExp('\\b' + k + '\\b', 'i').test(faceOf(c).typeLine || c.typeLine || '')))); });
   }
   // escape: exile the other cards as part of the cost; nothing is exiled if the cast is called off
   async function fxEscape(c, n, cost) {
@@ -8586,6 +8602,7 @@ const Arena = (() => {
     fxEvent('youAttack', { seat: attSeat, alone: uids.length === 1 ? uids[0] : null, atSeat });
     const pa = state.fxAttacked;
     state.fxAttacked = { turn: state.turn, seat: attSeat, n: (pa && pa.turn === state.turn && pa.seat === attSeat ? pa.n : 0) + uids.length };
+    uids.forEach(u => { const c = cardByUid(u); if (c) c._attackedTurn = state.turn; });   // boast (CR 702.142a)
     uids.forEach(u => {
       // the defending player is the one attacked, or the controller of the planeswalker or battle attacked (CR 506.2)
       let dp = targets[u]; if (dp && !P(dp)) { const f = findCard(dp); dp = f ? f.seat : null; }
