@@ -2388,6 +2388,11 @@
             k.status = 'auto'; out.dash = k.param;
             out.triggers.push({ kind: 'trigger', text: 'dash', cond: '~ enters', event: ['etb'], ifCond: { dashed: true }, effect: { targets: [], ops: [{ op: 'pump', to: { self: true }, p: 0, t: 0, kws: ['haste'] }, { op: 'delayed', when: 'nextEnd', ops: [{ op: 'if', cond: { dashed: true }, ops: [{ op: 'bounce', to: { self: true } }], orElse: [] }] }], unparsed: [], status: 'auto', text: '~ gains haste. return it to its owner\'s hand at the beginning of the next end step' }, once: false, status: 'auto', keyword: true });
           }
+          // blitz (CR 702.152): an alternative cost; it has haste and "when this creature dies, draw a card", and it's sacrificed at the next end step
+          if (k.name === 'blitz' && /^(\{[^}]+\})+$/.test(k.param || '')) {
+            k.status = 'auto'; out.blitz = k.param;
+            out.triggers.push({ kind: 'trigger', text: 'blitz', cond: '~ enters', event: ['etb'], ifCond: { blitzed: true }, effect: { targets: [], ops: [{ op: 'pump', to: { self: true }, p: 0, t: 0, kws: ['haste'] }, { op: 'delayed', when: 'nextEnd', ops: [{ op: 'if', cond: { blitzed: true }, ops: [{ op: 'sacSelf' }], orElse: [] }] }], unparsed: [], status: 'auto', text: '~ gains haste. sacrifice it at the beginning of the next end step' }, once: false, status: 'auto', keyword: true });
+          }
           // living weapon (CR 702.92) and for mirrodin! (CR 702.163): a token enters, then this Equipment attaches to it
           if (k.name === 'living weapon' || k.name === 'for mirrodin!') {
             k.status = 'auto';
@@ -2399,6 +2404,8 @@
           if (k.name === 'storm') out.storm = (out.storm || 0) + 1;
           if (k.name === 'riot') out.riot = true;
           if (k.name === 'annihilator') { if (/^\d+$/.test(k.param)) out.triggers.push({ kind: 'trigger', text: 'annihilator ' + k.param, event: ['attack'], effect: { targets: [], ops: [{ op: 'sacrifice', who: { defending: true }, amt: { n: +k.param }, kind: 'permanent' }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true }); else k.status = 'manual'; }
+          // melee (CR 702.121): +1/+1 for each opponent you attacked with a creature this combat
+          if (k.name === 'melee') { k.status = 'auto'; out.triggers.push({ kind: 'trigger', text: 'melee', event: ['attack'], effect: { targets: [], ops: [{ op: 'pump', to: { self: true }, p: { oppsAttacked: true }, t: { oppsAttacked: true }, kws: [] }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true }); }
           if (k.name === 'exalted') out.triggers.push({ kind: 'trigger', text: 'exalted', event: ['youAttack'], filter: { alone: true }, effect: { targets: [], ops: [{ op: 'pump', to: { ev: true }, p: 1, t: 1, kws: [] }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
           if (k.name === 'bushido' && /^\d+$/.test(k.param)) out.triggers.push({ kind: 'trigger', text: 'bushido ' + k.param, event: ['block', 'blocked'], effect: { targets: [], ops: [{ op: 'pump', to: { self: true }, p: +k.param, t: +k.param, kws: [] }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
           if (k.name === 'bushido' && !/^\d+$/.test(k.param)) k.status = 'manual';

@@ -809,7 +809,7 @@ const Arena = (() => {
   }
 
   function resetOnLeave(c) {
-    delete c.notCreature; delete c.renowned; delete c.vowNoAtk; delete c._skipUntap; delete c._exertedTurn; delete c.earthbent; delete c.monstrous; delete c._wasAtk; delete c.exileOnLeave; delete c.evoked; delete c.dashed; delete c.escaped; delete c.giftTo; c.kicked = 0;
+    delete c.notCreature; delete c.renowned; delete c.vowNoAtk; delete c._skipUntap; delete c._exertedTurn; delete c.earthbent; delete c.monstrous; delete c._wasAtk; delete c.exileOnLeave; delete c.evoked; delete c.dashed; delete c.blitzed; delete c.escaped; delete c.giftTo; c.kicked = 0;
     c.tapped = false; c.counters = {}; c.ptMod = { p: 0, t: 0 }; c.damage = 0;
     c.attachedTo = null; c.sick = false; c.faceDown = false; c.flipped = false; c.row = null; c.doesntUntap = false; c._fdChars = false; delete c._fdKind; delete c._permKws; delete c.enchantedPlayer;
   }
@@ -5131,6 +5131,7 @@ const Arena = (() => {
     if (a.destroyedTough) return ctx.destroyedTough || 0;
     if (a.lastDamage) return ctx.lastDamage || 0;
     if (a.spellsBefore) return Math.max(0, (ctx.castN || 1) - 1);
+    if (a.oppsAttacked) return state.fxOppsAttacked && state.fxOppsAttacked.turn === state.turn ? state.fxOppsAttacked.seats.length : 0;
     if (a.otherSpellsCast) { const e = state.fxCastLog && state.fxCastLog[ctx.controller]; return e && e.turn === state.turn ? Math.max(0, e.all - 1) : 0; }
     if (a.lifeLost) return ctx.lifeLost || 0;
     if (a.roll) return ctx.roll || 0;
@@ -8073,6 +8074,7 @@ const Arena = (() => {
     if (cond.castNamedBefore) { const pc = P(ctx.controller); const k = String(ctx.srcName || '').toLowerCase(); if (!pc || !pc.castNames || (pc.castNames[k] || 0) < 2) return false; }
     if (cond.evoked) { const c = cardByUid(ctx.srcUid); if (!(c && c.evoked)) return false; }
     if (cond.dashed) { const c = cardByUid(ctx.srcUid); const f = c && findCard(c.uid); if (!(c && c.dashed && f && f.zone === 'battlefield')) return false; }
+    if (cond.blitzed) { const c = cardByUid(ctx.srcUid); const f = c && findCard(c.uid); if (!(c && c.blitzed && f && f.zone === 'battlefield')) return false; }
     if (cond.castIt) { const c = cardByUid(ctx.srcUid); if (!c || !c._wasCast) return false; }
     if (cond.totalPowerMin != null) { const tp = p.zones.battlefield.filter(x => typesOf(x).isCreature).reduce((s, x) => s + Math.max(0, (effectivePT(x) || {}).power || 0), 0); if (tp < cond.totalPowerMin) return false; }
     if (cond.libMax != null && !state.seats.some(s => P(s) && !P(s).eliminated && (P(s).isRemote ? (P(s).libraryCount != null ? P(s).libraryCount : P(s).zones.library.length) : P(s).zones.library.length) <= cond.libMax)) return false;
@@ -8475,6 +8477,13 @@ const Arena = (() => {
       const v = await ask({ title: `${extra.srcName}: dash`, message: `Dash ${fx.dash.toUpperCase()}: pay this instead of its mana cost. It gains haste, and it returns to your hand at the beginning of the next end step.`, fields: [{ key: 'd', type: 'select', label: 'Cast', options: [{ label: 'Normally', value: '0' }, { label: `With dash (${fx.dash.toUpperCase()})`, value: '1' }], value: '0' }], ok: 'Cast' });
       if (!v) return false;
       c.dashed = v.d === '1';
+    }
+    // blitz: cast it for its blitz cost; it has haste and "when it dies, draw a card", and it's sacrificed at the next end step (CR 702.152)
+    c.blitzed = false;
+    if (fx && fx.blitz && !isSpell && (fromZ || 'hand') === 'hand' && fxHuman(seat) && !c.dashed) {
+      const v = await ask({ title: `${extra.srcName}: blitz`, message: `Blitz ${fx.blitz.toUpperCase()}: pay this instead of its mana cost. It gains haste and "When this creature dies, draw a card," and it's sacrificed at the beginning of the next end step.`, fields: [{ key: 'b', type: 'select', label: 'Cast', options: [{ label: 'Normally', value: '0' }, { label: `With blitz (${fx.blitz.toUpperCase()})`, value: '1' }], value: '0' }], ok: 'Cast' });
+      if (!v) return false;
+      c.blitzed = v.b === '1';
     }
     if (fx && fx.rebound && isSpell && (opts.fromZone || 'hand') === 'hand') extra.rebound = true;   // CR 702.88a
     // overload: pay the overload cost and "target" becomes "each" (CR 702.96)
@@ -10070,6 +10079,7 @@ const Arena = (() => {
     const dies = toZone === 'graveyard';
     const ev = { uid: c.uid, seat, card: c, mv: c.isToken ? 0 : (c.cmc || 0), counters: Object.keys(c.counters || {}).some(k => c.counters[k] > 0) ? Object.assign({}, c.counters) : null, typeLine: fxTypeLine(c), isToken: !!c.isToken, wasCreature: !!typesOf(c).isCreature, wasAttacking: !!c._wasAtk, plus: !!(c.counters && c.counters['+1/+1']), minus: !!(c.counters && c.counters['-1/-1']) };
     if (c.faceDown) return;
+    if (dies && c.blitzed && typesOf(c).isCreature) fxPushAbility(c, seat, { ops: [{ op: 'draw', who: { you: true }, amt: { n: 1 } }], targets: [], unparsed: [], status: 'auto', text: 'Blitz: draw a card' }, [], { kindLabel: 'blitz trigger', isTrigger: true });
     if (dies && typesOf(c).isCreature && state.mode === 'mp' && seat === 'me' && fxOn()) mpSend('fx', { op: 'died', u: c.uid, tl: String(ev.typeLine || '').slice(0, 80), tok: c.isToken ? 1 : 0 });
     if (dies && !c.isToken) fxEvent('cardToGy', { uid: c.uid, seat: c.owner || seat, typeLine: ev.typeLine });
     if (dies) fxEvent('permToGy', ev);
@@ -10143,6 +10153,8 @@ const Arena = (() => {
     const atSeat = {};
     uids.forEach(u => { const d = targets[u]; let s2 = d; if (d && !P(d)) { const f = findCard(d); s2 = f ? f.seat : null; } if (s2) atSeat[s2] = (atSeat[s2] || 0) + 1; });
     fxEvent('youAttack', { seat: attSeat, alone: uids.length === 1 ? uids[0] : null, atSeat });
+    // melee (CR 702.121a): the opponents attacked directly by a creature this combat; a planeswalker or battle isn't its controller
+    { const prev = state.fxOppsAttacked && state.fxOppsAttacked.turn === state.turn ? state.fxOppsAttacked.seats : []; const seats = new Set(prev); uids.forEach(u => { const d = targets[u]; if (d && P(d) && d !== attSeat) seats.add(d); }); state.fxOppsAttacked = { turn: state.turn, seats: [...seats] }; }
     const pa = state.fxAttacked;
     state.fxAttacked = { turn: state.turn, seat: attSeat, n: (pa && pa.turn === state.turn && pa.seat === attSeat ? pa.n : 0) + uids.length };
     uids.forEach(u => { const c = cardByUid(u); if (c) { c._attackedTurn = state.turn; c._attackN = { turn: state.turn, n: (c._attackN && c._attackN.turn === state.turn ? c._attackN.n : 0) + 1 }; } });   // boast (CR 702.142a)

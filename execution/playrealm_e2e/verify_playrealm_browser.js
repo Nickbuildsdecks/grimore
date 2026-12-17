@@ -1617,6 +1617,30 @@ async function suiteRules(browser, base, r) {
     assert(st.opCreatures === 1 && st.opVow === 1 && st.opNoAtk === 'me', "the opponent keeps one creature with a vow counter that can't attack me: " + JSON.stringify(st));
     await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, [af, s1, s2, keepMe, loseMe, opA, opB, pl]);
   });
+  await r.step(page, 'Round 99: blitz asks how to cast it, gives haste, is sacrificed at the end step and draws a card; melee gets +1/+1 for the opponent attacked', async () => {
+    await toMain();
+    const b = await inject('Test Blitzer', 'Creature — Devil', 'Blitz {1}{R} (If you cast this spell for its blitz cost, it gains haste and "When this creature dies, draw a card." Sacrifice it at the beginning of the next end step.)'); await wait(page, 300);
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.hand.find(x => x.uid === u); c.power = '3'; c.toughness = '2'; }, b);
+    await handCard(b).click(); await wait(page, 400);
+    const t = await page.locator('#dialog-modal.open #dialog-title').textContent().catch(() => '');
+    assert(/blitz/i.test(t), 'casting should ask whether to blitz, got ' + t);
+    await page.locator('#dialog-modal.open select').selectOption('1');
+    await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 400);
+    await settle(); await wait(page, 400);
+    assert((await where(b)) === 'me:battlefield', 'the blitzed creature should be on the battlefield, it is in ' + (await where(b)));
+    assert(await page.evaluate(u => Arena._types(u).creature && (Arena._state().players.me.zones.battlefield.find(x => x.uid === u).eotKws || []).includes('haste'), b), 'a blitzed creature should have haste');
+    const hand0 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    await page.evaluate(() => Arena._phase('end', 'me')); await wait(page, 400); await settle(); await wait(page, 400); await settle();
+    assert((await where(b)) === 'me:graveyard', 'at the end step a blitzed creature is sacrificed, it is in ' + (await where(b)));
+    const hand1 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    assert(hand1 === hand0 + 1, `when a blitzed creature dies you draw a card: hand ${hand0} -> ${hand1}`);
+    const m = await inject('Test Meleer', 'Creature — Human Knight', 'Melee (Whenever this creature attacks, it gets +1/+1 until end of turn for each opponent you attacked this combat.)'); await wait(page, 300);
+    await page.evaluate(u => { const s = Arena._state(); const i = s.players.me.zones.hand.findIndex(x => x.uid === u); const c = s.players.me.zones.hand.splice(i, 1)[0]; c.power = '2'; c.toughness = '2'; s.players.me.zones.battlefield.push(c); s.attackers.set(u, 'p2'); Arena._attack([u], { [u]: 'p2' }, 'me'); }, m);
+    await wait(page, 400); await settle(); await wait(page, 400);
+    const pt = await page.evaluate(u => Arena._types(u).pt, m);
+    assert(pt && pt.power === 3 && pt.toughness === 3, 'melee attacking one opponent should make it 3/3, got ' + JSON.stringify(pt));
+    await page.evaluate(us => { const s = Arena._state(); s.attackers.clear(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); }, [b, m]);
+  });
   await r.step(page, 'Round 98: venturing into the dungeon asks which dungeon, each room does its ability, and a branch asks which room is next', async () => {
     await toMain();
     const V = 'When this creature enters, venture into the dungeon. (Enter the first room or advance to the next room.)';
