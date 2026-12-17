@@ -8112,8 +8112,9 @@ const Arena = (() => {
     let pick;
     if (human) {
       const others = hand.filter(c => !pool.includes(c)).map(c => c.name);
-      const got = await fxPick({ title: `${ctx.srcName}: choose a card from ${who}'s hand`, sub: others.length ? `Also in their hand: ${others.join(', ')}.` : '', cards: pool.map(card => ({ card })), min: 1, max: 1, ok: 'Choose', allowCancel: false });
-      pick = pool.find(c => got && c.uid === got[0]) || pool[0];
+      const got = await fxPick({ title: `${ctx.srcName}: ${ch.optional ? 'you may choose' : 'choose'} a card from ${who}'s hand`, sub: others.length ? `Also in their hand: ${others.join(', ')}.` : '', cards: pool.map(card => ({ card })), min: ch.optional ? 0 : 1, max: 1, ok: 'Choose', allowCancel: !!ch.optional });
+      pick = ch.optional ? pool.find(c => got && c.uid === got[0]) : (pool.find(c => got && c.uid === got[0]) || pool[0]);
+      if (!pick) { log(`${escapeHtml(ctx.srcName)}: ${pname(ctx.controller)} chose no card.`); return; }
     } else {
       pick = pool.slice().sort((a, b) => (b.cmc || 0) - (a.cmc || 0))[0];
     }
