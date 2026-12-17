@@ -779,7 +779,7 @@ const Arena = (() => {
   function resetOnLeave(c) {
     delete c.notCreature; delete c.earthbent; delete c.monstrous; delete c._wasAtk; delete c.exileOnLeave; delete c.evoked; delete c.dashed; delete c.escaped; delete c.giftTo; c.kicked = 0;
     c.tapped = false; c.counters = {}; c.ptMod = { p: 0, t: 0 }; c.damage = 0;
-    c.attachedTo = null; c.sick = false; c.faceDown = false; c.flipped = false; c.row = null; c.doesntUntap = false; c._fdChars = false; delete c._fdKind;
+    c.attachedTo = null; c.sick = false; c.faceDown = false; c.flipped = false; c.row = null; c.doesntUntap = false; c._fdChars = false; delete c._fdKind; delete c._permKws;
   }
 
   // opts: { index, row, toBottom, tapped, faceDown, silent, fromCast }
@@ -883,6 +883,7 @@ const Arena = (() => {
     }
     if (toZone === 'hand' || toZone === 'graveyard' || toZone === 'library') c.faceDown = false;
     c._fdChars = !!c.faceDown && (toZone === 'battlefield' || toZone === 'stack');
+    if (toZone !== 'exile') { delete c.suspended; delete c.plotted; if (toZone !== 'stack') delete c.foretold; }
     if (!c._fdChars) delete c._fdKind;
     if (voidCounter) c.counters.void = (c.counters.void || 0) + 1;
     if (selfShuffle) shuffleLibrary(toSeat, true);
@@ -6364,6 +6365,33 @@ const Arena = (() => {
         ctx.exiled = [uid];
         return;
       }
+      case 'madnessCast': {
+        // madness: cast it from exile for its madness cost now, or it goes to the graveyard (CR 702.35a)
+        const f = findCard(op.uid); if (!f || f.zone !== 'exile') return;
+        const seat = f.seat;
+        let cast = false;
+        if (fxHuman(seat) && await confirmDialog(`${escapeHtml(f.card.name)}: madness`, `Cast it for its madness cost ${escapeHtml(op.cost)}? Tap that much mana. If you don't, it goes to your graveyard.`, 'Cast it')) cast = await fxCast(f.card, seat, { fromZone: 'exile', madness: true });
+        if (!cast) { const g = findCard(op.uid); if (g && g.zone === 'exile') moveCard(op.uid, f.card.owner || seat, 'graveyard', { silent: true }); }
+        return;
+      }
+      case 'suspendTick': {
+        // suspend (CR 702.62a): remove a time counter at the beginning of your upkeep; when the last is removed, you may cast it free
+        const f = findCard(op.uid); if (!f || f.zone !== 'exile' || !f.card.suspended) return;
+        const c = f.card; c.counters.time = Math.max(0, (c.counters.time || 0) - 1);
+        log(`${nm(c)} has ${c.counters.time} time counter${c.counters.time === 1 ? '' : 's'} left (suspend).`);
+        if (!c.counters.time) { fxPushAbility(c, f.seat, { text: `suspend — the last time counter was removed, so you may cast ${c.name} without paying its mana cost`, ops: [{ op: 'suspendCast', uid: c.uid }], targets: [] }, [], { kindLabel: 'suspend' }); }
+        requestRender();
+        return;
+      }
+      case 'suspendCast': {
+        const f = findCard(op.uid); if (!f || f.zone !== 'exile') return;
+        const c = f.card, seat = f.seat;
+        if (!fxHuman(seat) || !(await confirmDialog(`${escapeHtml(c.name)}: suspend`, 'Cast it now without paying its mana cost? If you don\'t, it stays exiled.', 'Cast it'))) return;
+        if (typesOf(c).isCreature) c._permKws = ['haste'];    // a creature cast this way has haste (CR 702.62a)
+        delete c.suspended; delete c.counters.time;
+        if (!(await fxCast(c, seat, { fromZone: 'exile', free: true }))) { delete c._permKws; c.suspended = true; }
+        return;
+      }
       case 'freeCast': {
         // Rishkar's Expertise: cast a spell from your hand without paying its mana cost
         const seat = ctx.controller; if (!fxHuman(seat)) return;
@@ -6827,7 +6855,7 @@ const Arena = (() => {
     return true;
   }
   // keywords that last until end of turn, or until a player's next turn (Elspeth, Storm Slayer)
-  function fxTempKws(c) { return (c.eotKws || []).concat(c.ntKws && c.ntKws.kws ? c.ntKws.kws : [], c._cloneKws || []); }
+  function fxTempKws(c) { return (c.eotKws || []).concat(c.ntKws && c.ntKws.kws ? c.ntKws.kws : [], c._cloneKws || [], c._permKws || []); }
   function fxEndNextTurnKws(seat) { Object.values(state.players).forEach(p => p.zones.battlefield.forEach(c => { if (c.goaded) { c.goaded = c.goaded.filter(g => !(g.by === seat && g.turn < state.turn)); if (!c.goaded.length) c.goaded = null; } if (c.ntKws && c.ntKws.seat === seat && c.ntKws.turn < state.turn) c.ntKws = null; })); }
   function fxPumpLocal(c, p, t, kws) {
     c.ptMod = { p: (c.ptMod.p || 0) + p, t: (c.ptMod.t || 0) + t };
@@ -7200,6 +7228,20 @@ const Arena = (() => {
   }
   function fxExileItems(c, seat, zone) {
     zone = zone || 'exile';
+    // a foretold card: cast it for its foretell cost on a turn after the one it was foretold (CR 702.143a)
+    if (zone === 'exile' && seat === 'me' && c.foretold) {
+      if (state.turn <= c.foretold.turn) return [];
+      return [{ label: `Cast it for its foretell cost (${c.foretold.cost})`, fn: () => { const fo = c.foretold; c.faceDown = false; log(`${pname('me')} cast a foretold card for ${escapeHtml(fo.cost)}. Tap that much mana.`); fxCastFrom(c, 'exile', { foretold: true }).then(() => { const f = findCard(c.uid); if (f && f.zone === 'exile') { c.faceDown = true; } else delete c.foretold; }); } }];
+    }
+    // a plotted card: cast it without paying its mana cost as a sorcery on a later turn (CR 702.170d)
+    if (zone === 'exile' && seat === 'me' && c.plotted != null) {
+      if (state.turn <= c.plotted) return [];
+      return [{ label: 'Cast it without paying its mana cost (plotted)', fn: () => {
+        if (!rulesGate(isMyTurn() && MAIN_PHASES.includes(state.phase) && state.stack.length === 0, 'A plotted card is cast as a sorcery: your main phase, with an empty stack.', '702.170d')) return;
+        const was = c.plotted; delete c.plotted;
+        fxCastFrom(c, 'exile', { free: true }).then(() => { const f = findCard(c.uid); if (f && f.zone === 'exile') c.plotted = was; });
+      } }];
+    }
     if (!(seat === 'me' || (c.playUntil && c.playUntil.seat === 'me')) || !fxPlayableNow(c)) return [];
     if ((c.playUntil.zone || 'exile') !== zone) return [];
     if (typesOf(c).isLand && c.playUntil && c.playUntil.castOnly) return [];
@@ -7543,7 +7585,9 @@ const Arena = (() => {
       fxClearArrows(c.uid);
       if (c.isCopy) fxDropCopy(c);
       else if (findCard(c.uid) && findCard(c.uid).zone === 'stack') {
-        moveCard(c.uid, c.owner || seat, fx && (fx.flashback || fx.rebound) ? 'exile' : 'graveyard', { silent: true });
+        const back = fx && fx.buyback && !fx.flashback;
+        moveCard(c.uid, c.owner || seat, fx && (fx.flashback || fx.rebound) ? 'exile' : back ? 'hand' : 'graveyard', { silent: true });
+        if (back) log(`${nm(c)} returned to ${pname(c.owner || seat) === 'You' ? 'your' : 'its owner\'s'} hand (buyback).`);
         if (fx && fx.rebound && !fx.flashback) {
           state.fxDelayed = state.fxDelayed || [];
           state.fxDelayed.push({ when: 'yourUpkeep', ops: [{ op: 'rebound', uid: c.uid }], controller: seat, srcUid: c.uid, srcName: fx.srcName || c.name, targets: [], x: 0, created: [], found: [], exiled: [], turn: state.turn, phase: state.phase });
@@ -7697,6 +7741,9 @@ const Arena = (() => {
     }
     c.giftTo = extra.giftTo || null;
     c.kicked = extra.kicked || 0;
+    // buyback (CR 702.27): an additional cost; if paid, the spell goes back to its owner's hand as it resolves
+    { const bb = fx && isSpell ? fx.keywords.find(k => k.name === 'buyback' && k.param) : null;
+      if (bb && fxHuman(seat) && !opts.flashback) { if (await confirmDialog(`${extra.srcName}: buyback`, `Pay buyback ${escapeHtml(String(bb.param).toUpperCase())} as well? If you do, it returns to your hand as it resolves.`, 'Pay buyback')) { extra.buyback = true; log(`${pname(seat)} paid buyback ${escapeHtml(String(bb.param).toUpperCase())} for ${nm(c)}. Tap that much mana too.`); } } }
     // evoke: cast it for its evoke cost, and it's sacrificed when it enters (CR 702.74)
     c.evoked = false;
     if (fx && fx.evoke && !isSpell && (fromZ || 'hand') === 'hand') {
@@ -7877,7 +7924,7 @@ const Arena = (() => {
     const item = state.stack[state.stack.length - 1];
     if (item && item.card.uid === c.uid) {
       item.at = fxNextAt();
-      if (extra.eff || extra.auraTarget || extra.flashback || extra.permX || extra.kicked || extra.rebound) { item.fx = extra; if (extra.auraTarget) item.fx.targets = [[extra.auraTarget]]; fxArrows(item); }
+      if (extra.eff || extra.auraTarget || extra.flashback || extra.permX || extra.kicked || extra.rebound || extra.buyback) { item.fx = extra; if (extra.auraTarget) item.fx.targets = [[extra.auraTarget]]; fxArrows(item); }
     }
     const tgtText = extra.targets && extra.targets.flat().length ? ` targeting ${extra.targets.flat().map(fxDescribe).join(', ')}` : extra.auraTarget ? ` on ${fxDescribe(extra.auraTarget)}` : '';
     advise(`${seat === 'me' ? 'You cast' : pname(seat) + ' casts'} ${nm(c)}${extra.kicked ? (extra.kicked > 1 ? ` kicked ${extra.kicked} times` : ' with kicker') : ''}${extra.overloaded ? ' with overload' : ''}${tgtText}.`, 'info');
@@ -8367,6 +8414,41 @@ const Arena = (() => {
     const fx = fxOn() ? fxOf(c) : null;
     if (!fx) return [];
     const items = [];
+    const t0 = typesOf(c);
+    const castable = () => t0.isInstant || t0.hasFlash || (isMyTurn() && MAIN_PHASES.includes(state.phase) && state.stack.length === 0);
+    // suspend N—cost (CR 702.62a): exile it from your hand with N time counters, any time you could cast it
+    const sus = fx.keywords.find(k => k.name === 'suspend' && /^(\d+)\s*[—-]\s*(.+)$/.test(String(k.param || '')));
+    if (sus) { const [, n, cost] = /^(\d+)\s*[—-]\s*(.+)$/.exec(String(sus.param)); items.push({ label: `Suspend ${n} (${cost.toUpperCase()})`, fn: () => {
+      const loc = findCard(c.uid); if (!loc || loc.zone !== 'hand') return;
+      if (!rulesGate(castable(), 'You can suspend it only when you could cast it.', '702.62a')) return;
+      checkpoint(`Suspend ${c.name}`);
+      moveCard(c.uid, loc.seat, 'exile', { silent: true });
+      c.suspended = true; c.counters.time = +n;
+      log(`${pname(loc.seat)} paid ${escapeHtml(cost.toUpperCase())} and suspended ${nm(c)} with ${n} time counter${+n === 1 ? '' : 's'}. Tap that much mana.`);
+      requestRender();
+    } }); }
+    // foretell (CR 702.143a): during your turn, pay {2} and exile it face down; cast it on a later turn for its foretell cost
+    const fore = fx.keywords.find(k => k.name === 'foretell' && k.param);
+    if (fore) items.push({ label: 'Foretell ({2})', fn: () => {
+      const loc = findCard(c.uid); if (!loc || loc.zone !== 'hand') return;
+      if (!rulesGate(isMyTurn(), 'You can foretell a card only during your turn.', '702.143a')) return;
+      checkpoint(`Foretell ${c.name}`);
+      moveCard(c.uid, loc.seat, 'exile', { silent: true });
+      c.faceDown = true; c.foretold = { turn: state.turn, cost: String(fore.param).toUpperCase() };
+      log(`${pname(loc.seat)} paid {2} and foretold a card. Tap that much mana.`);
+      requestRender();
+    } });
+    // plot (CR 702.170a): as a sorcery, pay the plot cost and exile it; cast it free as a sorcery on a later turn
+    const plot = fx.keywords.find(k => k.name === 'plot' && k.param);
+    if (plot) items.push({ label: `Plot (${String(plot.param).toUpperCase()})`, fn: () => {
+      const loc = findCard(c.uid); if (!loc || loc.zone !== 'hand') return;
+      if (!rulesGate(isMyTurn() && MAIN_PHASES.includes(state.phase) && state.stack.length === 0, 'You can plot a card only as a sorcery: your main phase, with an empty stack.', '702.170a')) return;
+      checkpoint(`Plot ${c.name}`);
+      moveCard(c.uid, loc.seat, 'exile', { silent: true });
+      c.plotted = state.turn;
+      log(`${pname(loc.seat)} paid ${escapeHtml(String(plot.param).toUpperCase())} and plotted ${nm(c)}. Tap that much mana.`);
+      requestRender();
+    } });
     const mk = fxMorphKw(fx);
     if (mk) items.push({ label: `Cast face down (${mk.name}, {3})`, fn: () => fxCastFaceDown(c, mk.name) });
     const cyc = fx.keywords.find(k => k.name === 'cycling' || /cycling$/.test(k.name));
@@ -8441,7 +8523,22 @@ const Arena = (() => {
   // Grafdigger's Cage
   function fxCage(kind) { const h = fxStaticsWhere(st => !!st[kind])[0]; return h ? h.card.name : null; }
   // a discard, from any cause, for "whenever you discard a card" (Necropotence, Drake Haven)
-  function fxDiscarded(seat, uids) { (uids || []).forEach(u => fxEvent('discard', { seat, uid: u })); }
+  function fxDiscarded(seat, uids) {
+    (uids || []).forEach(u => fxEvent('discard', { seat, uid: u }));
+    // madness (CR 702.35): the discarded card is exiled instead, and a trigger lets its owner cast it for its madness cost
+    if (!fxOn() || !isLocalSeat(seat)) return;
+    (uids || []).forEach(u => {
+      const f = findCard(u); if (!f || f.zone !== 'graveyard') return;
+      const mad = ((fxOf(f.card) || {}).keywords || []).find(k => k.name === 'madness' && k.param);
+      if (!mad) return;
+      for (let i = fxQueue.length - 1; i >= 0; i--) if (fxQueue[i].uid === u && /^(cardToGy|permToGy|toGyOther)$/.test(fxQueue[i].name)) fxQueue.splice(i, 1);
+      moveCard(u, f.seat, 'exile', { silent: true });
+      for (let i = fxQueue.length - 1; i >= 0; i--) if (fxQueue[i].uid === u && fxQueue[i].name === 'leftGy') fxQueue.splice(i, 1);
+      log(`${nm(f.card)} was exiled instead (madness).`);
+      fxPushAbility(f.card, f.seat, { text: `madness — you may cast ${f.card.name} for ${String(mad.param).toUpperCase()}`, ops: [{ op: 'madnessCast', uid: u, cost: String(mad.param).toUpperCase() }], targets: [] }, [], { kindLabel: 'madness' });
+      setTimeout(() => fxAfterStackChange(), 0);
+    });
+  }
   // Thassa's Oracle, Laboratory Maniac (CR 104.2a): a player wins, so everyone else loses
   function fxWinGame(seat, by) {
     if (state.gameOver) return;
@@ -8603,6 +8700,7 @@ const Arena = (() => {
     const t = typesOf(c);
     if (!(t.isInstant || t.hasFlash || fxFlashFor('me', c)) && !rulesGate(isMyTurn() && MAIN_PHASES.includes(state.phase) && state.stack.length === 0, `${escapeHtml(c.name)} can only be cast at sorcery speed.`, '307.1')) return;
     if (state.fxBusy) return;
+    if (state.viewer) closeViewer();    // casting from a zone you were looking at: show the table so you can pick targets
     state.fxBusy = true;
     try { if (await fxCast(c, 'me', Object.assign({ fromZone: zone }, opts))) fxAfterStackChange(); } finally { state.fxBusy = false; }
   }
@@ -9138,6 +9236,11 @@ const Arena = (() => {
     if (ev === 'endStep' && P(active) && P(active).monarch && isLocalSeat(active)) {
       fxPushAbility({ uid: 'monarch', name: 'The monarch', colors: '' }, active, { ops: [{ op: 'draw', who: { you: true }, amt: { n: 1 } }], text: 'At the beginning of your end step, draw a card.', targets: [] }, [], { kindLabel: 'draw' });
       fxAfterStackChange();
+    }
+    if (ev === 'upkeep' && fxOn() && isLocalSeat(active) && P(active) && (state.mode !== 'mp' || active === 'me')) {
+      const sus = P(active).zones.exile.filter(c => c.suspended && (c.counters.time || 0) > 0);
+      sus.forEach(c => fxPushAbility(c, active, { text: `suspend — remove a time counter from ${c.name}`, ops: [{ op: 'suspendTick', uid: c.uid }], targets: [] }, [], { kindLabel: 'suspend' }));
+      if (sus.length) fxAfterStackChange();
     }
     if ((ev === 'upkeep' || ev === 'endStep') && state.fxDelayed && state.fxDelayed.length) {
       const fire = state.fxDelayed.filter(d => isLocalSeat(d.controller) && !(d.turn === state.turn && d.phase === phase) && (ev === 'upkeep' ? (d.when === 'nextUpkeep' || (d.when === 'yourUpkeep' && active === d.controller)) : (d.when === 'nextEnd' || (d.when === 'yourEnd' && active === d.controller))));

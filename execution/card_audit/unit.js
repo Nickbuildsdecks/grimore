@@ -1005,5 +1005,11 @@ card('Omniscience', 'Enchantment', "You may cast spells from your hand without p
 card('Den Protector', 'Creature — Human Warrior', "Creatures with power less than Den Protector's power can't block it.\nMegamorph {1}{G}\nWhen Den Protector is turned face up, return target card from your graveyard to your hand.", a => { const k = a.keywords.find(x => x.name === 'megamorph'); assert.equal(k.status, 'auto'); assert.equal(k.param, '{1}{g}'); const t = a.triggers.find(x => x.event.includes('turnedUp')); assert.equal(t.status, 'auto'); });
 card('Test Morph Bear', 'Creature — Bear', "Morph {2}{G}", a => { assert.equal(a.coverage, 'full'); });
 card('Test Disguise Bear', 'Creature — Bear', "Disguise {1}{G}", a => { assert.equal(a.coverage, 'full'); });
+card('Fiery Temper', 'Instant', "Fiery Temper deals 3 damage to any target.\nMadness {R}", a => { assert.equal(a.coverage, 'full'); assert.equal(a.keywords.find(k => k.name === 'madness').param, '{r}'); });
+card('Capsize', 'Instant', "Buyback {3}\nReturn target permanent to its owner's hand.", a => { assert.equal(a.coverage, 'full'); assert.equal(a.keywords.find(k => k.name === 'buyback').status, 'auto'); });
+card('Ancestral Vision', 'Sorcery', "Suspend 4—{U}\nTarget player draws three cards.", a => { assert.equal(a.coverage, 'full'); assert.equal(a.keywords.find(k => k.name === 'suspend').param, '4—{u}'); });
+card('Rift Bolt', 'Sorcery', "Suspend 1—{R}\nRift Bolt deals 3 damage to any target.", a => { assert.equal(a.coverage, 'full'); });
+card('Saw It Coming', 'Instant', "Counter target spell.\nForetell {1}{U}", a => { assert.equal(a.coverage, 'full'); assert.equal(a.keywords.find(k => k.name === 'foretell').param, '{1}{u}'); });
+card('Test Plotter', 'Creature — Human Rogue', "Plot {2}{R}", a => { assert.equal(a.coverage, 'full'); });
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);
