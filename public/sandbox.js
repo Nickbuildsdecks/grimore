@@ -5184,7 +5184,18 @@ const Arena = (() => {
           fxMoveTo(o, 'graveyard', op.noRegen ? { noRegen: 1 } : {});
         });
         return;
-      case 'exile': fxCardsOf(fxRef(op.to, ctx)).forEach(o => { fxBeam(ctx, o); fxMoveTo(o, 'exile'); }); return;
+      case 'exile': {
+        // an exile from a permanent's ability is linked to it (Oblivion Ring, Banishing Light: CR 607.2a, 610.3)
+        const sf = ctx.srcUid ? findCard(ctx.srcUid) : null;
+        if (op.untilLeaves && (!sf || sf.zone !== 'battlefield')) { log(`${escapeHtml(ctx.srcName || 'The source')} already left the battlefield, so nothing was exiled.`); return; }
+        fxCardsOf(fxRef(op.to, ctx)).forEach(o => {
+          const f = findCard(o.uid); const from = f ? f.seat : o.seat;
+          fxBeam(ctx, o); fxMoveTo(o, 'exile');
+          if (sf && sf.zone === 'battlefield' && f && f.zone === 'battlefield') { const L = state.fxLinked || (state.fxLinked = {}); (L[ctx.srcUid] || (L[ctx.srcUid] = [])).push({ uid: o.uid, seat: from, until: !!op.untilLeaves }); }
+        });
+        return;
+      }
+      case 'returnLinked': fxReturnLinked(ctx.srcUid, false); return;
       case 'bounce': case 'toHand': fxCardsOf(fxRef(op.to, ctx)).forEach(o => { fxBeam(ctx, o); fxMoveTo(o, 'hand'); }); return;
       case 'animate':
         fxCardsOf(fxRef(op.to, ctx)).forEach(o => {
@@ -8626,7 +8637,7 @@ const Arena = (() => {
     const loc = u ? findCard(u) : null;
     const card = loc && loc.seat === 'me' ? loc.card : null;
     const done = (text) => { advise(`${who}: ${text}`, 'warning'); toast(`${who}: ${text}`, 'warn', null, [{ label: 'Undo', fn: undo }]); requestRender(); };
-    const needCard = ['goad', 'chaos', 'damage', 'destroy', 'exile', 'flicker', 'hand', 'library', 'pump', 'counters', 'tap', 'untap', 'freeze', 'flag', 'counter', 'counterUnless'];
+    const needCard = ['unexile', 'goad', 'chaos', 'damage', 'destroy', 'exile', 'flicker', 'hand', 'library', 'pump', 'counters', 'tap', 'untap', 'freeze', 'flag', 'counter', 'counterUnless'];
     if (needCard.includes(d.op) && !card) return;
     checkpoint(`${who}'s effect`);
     switch (d.op) {
@@ -8643,6 +8654,7 @@ const Arena = (() => {
       }
       case 'destroy': if (typesOf(card).hasIndestructible) { done(`tried to destroy ${nm(card)}, but it's indestructible.`); return; } if (!d.noRegen && fxTryRegen(card)) { done(`tried to destroy ${nm(card)}, but it regenerated.`); return; } moveCard(card.uid, card.owner || 'me', 'graveyard', { silent: true }); done(`destroyed ${nm(card)}.`); return;
       case 'exile': moveCard(card.uid, card.owner || 'me', 'exile', { silent: true }); done(`exiled ${nm(card)}.`); return;
+      case 'unexile': if (loc.zone !== 'exile') return; moveCard(card.uid, card.owner || 'me', 'battlefield', { silent: true }); done(`returned ${nm(card)} to the battlefield.`); return;
       case 'flicker': fxFlickerLocal(card, 'me', !!d.tp, null); done(`exiled ${nm(card)} and returned it to the battlefield.`); return;
       case 'hand': moveCard(card.uid, card.owner || 'me', 'hand', { silent: true }); done(`returned ${nm(card)} to your hand.`); return;
       case 'library': moveCard(card.uid, card.owner || 'me', 'library', { silent: true, toBottom: !!d.bottom }); done(`put ${nm(card)} on the ${d.bottom ? 'bottom' : 'top'} of your library.`); return;
@@ -8895,8 +8907,21 @@ const Arena = (() => {
   function fxNoteDeath() { if (!state.fxDied || state.fxDied.turn !== state.turn) state.fxDied = { turn: state.turn, n: 0 }; state.fxDied.n++; }
   function fxDiedThisTurn() { return state.fxDied && state.fxDied.turn === state.turn ? state.fxDied.n : 0; }
   // A permanent left the battlefield. "Dies" means it went to a graveyard (CR 700.4).
+  // return the cards a permanent exiled "until it leaves" (or with its O-Ring style leave trigger) to the battlefield under their owners' control
+  function fxReturnLinked(srcUid, untilOnly) {
+    const L = state.fxLinked && state.fxLinked[srcUid]; if (!L || !L.length) return;
+    const keep = [];
+    L.forEach(e => {
+      if (untilOnly && !e.until) { keep.push(e); return; }
+      const f = findCard(e.uid);
+      if (f && f.zone === 'exile' && isLocalSeat(f.seat)) { moveCard(e.uid, f.card.owner || f.seat, 'battlefield'); log(`${nm(f.card)} returned to the battlefield.`); }
+      else if (!f || !isLocalSeat(f.seat)) fxRemote({ kind: 'card', uid: e.uid, seat: e.seat }, 'unexile');
+    });
+    if (keep.length) state.fxLinked[srcUid] = keep; else delete state.fxLinked[srcUid];
+  }
   function fxOnLeave(c, seat, toZone) {
     delete c._wasCast;
+    if (state.fxLinked && state.fxLinked[c.uid] && isLocalSeat(seat)) { const u = c.uid; setTimeout(() => fxReturnLinked(u, true), 0); }
     if (c.earthbent && (toZone === 'graveyard' || toZone === 'exile') && isLocalSeat(seat)) {
       // earthbend: "when it dies or is exiled, return it to the battlefield tapped" (CR 701.66)
       const uid = c.uid, back = c.owner || seat;

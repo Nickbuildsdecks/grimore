@@ -946,6 +946,10 @@
     // The Earth Crystal, Biogenic Upgrade: "distribute two +1/+1 counters among one or two target creatures" (split announced with the targets, CR 601.2d)
     [/^~ becomes level (\d+)$/, (m) => [{ op: 'classLevel', n: +m[1] }]],
     // goad (CR 701.15): until the goader's next turn it attacks each combat if able, and a player other than the goader if able
+    // Banishing Light, Banisher Priest: exiled until this leaves the battlefield (CR 610.3)
+    [/^exile (@t\d+) until ~ leaves the battlefield$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'exile', to, untilLeaves: true }] : null; }],
+    // Oblivion Ring: "when ~ leaves the battlefield, return the exiled card ..." (CR 607.2a: the card exiled by its other ability)
+    [/^return the exiled (?:card|cards|permanent|permanents|creature|creatures) to the battlefield under (?:its owner's|their owners'|its owners') control$/, () => [{ op: 'returnLinked' }]],
     [/^earthbend (\d+|x) onto (@t\d+)$/, (m, ctx) => { const to = readRef(m[2], ctx); return to ? [{ op: 'earthbend', n: m[1] === 'x' ? null : +m[1], amt: m[1] === 'x' ? { x: true } : { n: +m[1] }, to }] : null; }],
     [/^(?:then )?(?:you may )?cast a spell from your hand with mana value less than or equal to (that damage|that much damage) without paying its mana cost$/, () => [{ op: 'freeCast', mvAmt: { evAmt: true }, may: true }]],
     [/^goad (@t\d+|it|that creature|~|enchanted creature|equipped creature)$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'goad', to }] : null; }],
