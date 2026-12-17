@@ -943,6 +943,11 @@
     [/^(?:choose new targets for|change the target of) (@t\d+)(?: with a single target)?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'retarget', to: r }] : null; }],
     [/^(?:then )?amass ([a-z]+) (\d+)$/, (m) => [{ op: 'amass', type: m[1], n: +m[2] }]],
     [/^(@t\d+|its controller|that player|that creature's controller) manifests the top card of (?:their|your|his or her) library$/, (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'manifest', who: w }] : null; }],
+    // Isochron Scepter (imprint): "you may exile an instant card with mana value 2 or less from your hand"
+    [/^(you may )?exile an? ([a-z, ]+?) card with mana value (\d+) or less from your hand$/, (m, ctx) => { ctx.last = 'exiled'; return [{ op: 'exileFromHand', filter: m[2].replace(/,/g, ''), mvMax: +m[3], may: !!m[1] }]; }],
+    // Isochron Scepter: "you may copy the exiled card. if you do, you may cast the copy without paying its mana cost" (CR 707.12)
+    [/^(?:you may )?copy the exiled card$/, () => [{ op: 'castImprintCopy' }]],
+    [/^(?:if you do, )?(?:you may )?cast the copy without paying its mana cost$/, () => []],
     [/^exile an? ([a-z, ]+?) card from your hand$/, (m, ctx) => { ctx.last = 'exiled'; return [{ op: 'exileFromHand', filter: m[1].replace(/,/g, '') }]; }],
     [/^cast a spell with mana value (\d+) or less from your hand without paying its mana cost$/, (m) => [{ op: 'freeCast', mvMax: +m[1] }]],
     [/^play the exiled card without paying its mana cost(?: if (.+))?$/, (m) => { const c = m[1] ? parseCond(m[1]) : null; return [{ op: 'playHideaway', cond: c, condText: m[1] && !c ? m[1] : null }]; }],
@@ -1312,6 +1317,7 @@
       s = s.replace(/^(.+?) (gains?) ([a-z ,]+?) and (gets?) ([+-](?:\d+|x)\/[+-](?:\d+|x)) until end of turn/, '$1 $4 $5 and $2 $3 until end of turn');
       eff._sents = (eff._sents || 0) + 1; const si = eff._sents;
       if (/^if you control a commander, you may cast (?:~|this spell) without paying its mana cost$/.test(s)) continue;
+      if (/^if you do, you may cast the copy without paying its mana cost$/.test(s) && eff.ops.some(o => o.op === 'castImprintCopy')) continue;   // Isochron Scepter: the cast is part of castImprintCopy
       let optional = false;
       // "if you do, X" / "if you don't, X" after a "you may ..." sentence
       let m0;

@@ -1444,6 +1444,57 @@ async function suiteRules(browser, base, r) {
     assert((await zoneOf(dead)) === 'p2:graveyard', "the Giant should be sacrificed to its owner's graveyard: " + (await zoneOf(dead)));
     await tidy([dead, necro, dis]);
   });
+  await r.step(page, 'Round 76: Isochron Scepter imprints a cheap instant and casts a copy of it for free', async () => {
+    await toMain();
+    const tidy = (uids) => page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, uids);
+    const zoneOf = (u) => page.evaluate(x => { for (const [st, p] of Object.entries(Arena._state().players)) for (const [z, cs] of Object.entries(p.zones)) if (cs.some(c => c.uid === x)) return st + ':' + z; return Arena._state().stack.some(s => s.card.uid === x) ? 'stack' : null; }, u);
+    const choosingNow = () => page.evaluate(() => document.body.classList.contains('fx-choosing'));
+    const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const SCEPTER = 'Imprint \u2014 When Isochron Scepter enters, you may exile an instant card with mana value 2 or less from your hand.\n{2}, {T}: You may copy the exiled card. If you do, you may cast the copy without paying its mana cost.';
+    const shock = await inject('Test Shock', 'Instant', 'Test Shock deals 2 damage to any target.');
+    const big = await inject('Test Big Blast', 'Instant', 'Test Big Blast deals 5 damage to any target.');
+    await page.evaluate(([a, b]) => { const h = Arena._state().players.me.zones.hand; h.find(c => c.uid === a).cmc = 1; h.find(c => c.uid === b).cmc = 3; }, [shock, big]);
+    const sc = await inject('Isochron Scepter', 'Artifact', SCEPTER); await wait(page, 300);
+    await handCard(sc).click(); await wait(page, 500);
+    // the enters trigger: yes, then the picker offers only the instant with mana value 2 or less
+    let picked = false;
+    for (let k = 0; k < 30 && !picked; k++) {
+      if (await page.locator('#fx-picker.open').count()) {
+        const offered = await page.locator('#fx-picker.open .fx-pick').evaluateAll(ns => ns.map(n => n.dataset.uid));
+        assert(offered.includes(shock) && !offered.includes(big), 'only the instant with mana value 2 or less should be offered: ' + JSON.stringify(offered));
+        await page.locator(`#fx-picker.open .fx-pick[data-uid="${shock}"]`).click(); await wait(page, 150);
+        await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); picked = true; break;
+      }
+      const d = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await d.count()) { await d.click(); await wait(page, 300); continue; }
+      await wait(page, 250);
+    }
+    assert(picked, 'Isochron Scepter should offer an instant to exile');
+    await drain();
+    assert((await zoneOf(shock)) === 'me:exile', 'the instant should be exiled with the Scepter: ' + (await zoneOf(shock)));
+    // activate: a copy is cast for free and deals 2 to the opponent, and the original stays exiled
+    const l0 = await page.evaluate(() => Arena._state().players.p2.life);
+    const hand0 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    await page.locator(`.seat-me .card[data-uid="${sc}"]`).click({ button: 'right' }); await wait(page, 250);
+    const item = page.locator('#card-ctx-menu .ctx-item', { hasText: 'copy the exiled' });
+    assert(await item.count(), 'Isochron Scepter should offer its ability in the menu');
+    await item.first().click(); await wait(page, 400);
+    let aimed = false;
+    for (let k = 0; k < 30 && !aimed; k++) {
+      if (await choosingNow()) { await page.locator('.seat-opp .plate .plate-name').first().click(); await wait(page, 400); aimed = true; break; }
+      const d = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await d.count()) { await d.click(); await wait(page, 300); continue; }
+      await wait(page, 250);
+    }
+    assert(aimed, 'the copy should ask for a target as it is cast');
+    await drain();
+    assert((await page.evaluate(() => Arena._state().players.p2.life)) === l0 - 2, 'the copy should deal 2 to the opponent: ' + l0 + ' -> ' + (await page.evaluate(() => Arena._state().players.p2.life)));
+    assert((await zoneOf(shock)) === 'me:exile', 'the original stays exiled: ' + (await zoneOf(shock)));
+    const left = await page.evaluate(() => { const s = Arena._state(); return Object.values(s.players).flatMap(p => Object.values(p.zones).flat()).filter(c => c.isCopy && c.name === 'Test Shock').length; });
+    assert(left === 0, 'the copy should cease to exist after it resolves: ' + left);
+    assert((await page.evaluate(() => Arena._state().players.me.zones.hand.length)) === hand0, 'nothing is left in hand');
+    const tapped = await page.evaluate(u => Arena._state().players.me.zones.battlefield.find(c => c.uid === u).tapped, sc);
+    assert(tapped === true, 'Isochron Scepter should be tapped');
+    await tidy([sc, shock, big]);
+  });
   await r.step(page, "Round 73: Liliana's -9 leaves the opponent one permanent of each type", async () => {
     await toMain();
     const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };

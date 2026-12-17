@@ -6409,10 +6409,10 @@ const Arena = (() => {
       case 'exileFromHand': {
         // Chrome Mox (imprint): exile a card from your hand
         const seat = ctx.controller; if (!isLocalSeat(seat)) return;
-        const pool = P(seat).zones.hand.filter(x => fxMatches(x, op.filter));
+        const pool = P(seat).zones.hand.filter(x => fxMatches(x, op.filter) && (op.mvMax == null || (x.cmc || 0) <= op.mvMax));
         if (!pool.length) { log(`${pname(seat)} had no ${escapeHtml(op.filter)} card to exile.`); return; }
         let uid;
-        if (fxHuman(seat)) { const got = await fxPick({ title: `${ctx.srcName}: exile a ${op.filter} card from your hand`, cards: pool.map(card => ({ card })), min: 1, max: 1, ok: 'Exile' }); uid = got && got[0]; }
+        if (fxHuman(seat)) { const got = await fxPick({ title: `${ctx.srcName}: exile a ${op.filter} card${op.mvMax != null ? ` with mana value ${op.mvMax} or less` : ''} from your hand${op.may ? '?' : ''}`, cards: pool.map(card => ({ card })), min: op.may ? 0 : 1, max: 1, ok: 'Exile' }); uid = got && got[0]; }
         else uid = pool.slice().sort((a, b) => (a.cmc || 0) - (b.cmc || 0))[0].uid;
         if (!uid) return;
         const x = cardByUid(uid);
@@ -6420,6 +6420,20 @@ const Arena = (() => {
         const src = cardByUid(ctx.srcUid); if (src) src.imprinted = (src.imprinted || []).concat(uid);
         if (x) log(`${pname(seat)} exiled ${nm(x)} with ${escapeHtml(ctx.srcName)}.`);
         ctx.exiled = [uid];
+        return;
+      }
+      case 'castImprintCopy': {
+        // Isochron Scepter: copy the imprinted card and you may cast the copy for free (CR 707.12); the copy
+        // ceases to exist if it isn't cast, and after it resolves (CR 707.10a, 704.5e)
+        const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        const src = cardByUid(ctx.srcUid);
+        const orig = ((src && src.imprinted) || []).map(u => findCard(u)).find(f => f && f.zone === 'exile');
+        if (!orig) { log(`${escapeHtml(ctx.srcName)} has no exiled card to copy.`); return; }
+        if (!fxHuman(seat)) return;
+        const copy = Object.assign(JSON.parse(JSON.stringify(orig.card)), { uid: 'cp' + (state.nextUid++), owner: seat, isToken: true, isCopy: true, faceDown: false, counters: {}, ptMod: { p: 0, t: 0 } });
+        P(seat).zones.hand.push(copy);
+        const ok = await fxCast(copy, seat, { fromZone: 'hand', free: true });
+        if (!ok) { const h = P(seat).zones.hand, i = h.findIndex(x => x.uid === copy.uid); if (i >= 0) h.splice(i, 1); requestRender(); }
         return;
       }
       case 'madnessCast': {
