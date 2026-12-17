@@ -70,7 +70,7 @@ function frameOf(stack) {
   await startGame(page, base, { format: 'modern' });
   const wait = ms => page.waitForTimeout(ms);
 
-  // Baseline: a creature, an artifact and an enchantment on each side, a creature card in each graveyard.
+  // Baseline: a creature, an artifact, an enchantment and a Forest on each side, a creature card in each graveyard, a spare card in hand.
   const base0 = await page.evaluate(() => {
     const s = Arena._state(); const src = s.players.me.zones.library[0];
     const mk = (owner, zone, name, typeLine, extra) => {
@@ -85,7 +85,10 @@ function frameOf(stack) {
       mk(o, 'battlefield', 'Smoke Rock', 'Artifact', {});
       mk(o, 'battlefield', 'Smoke Charm', 'Enchantment', {});
       mk(o, 'graveyard', 'Smoke Corpse', 'Creature — Zombie', { power: '3', toughness: '3' });
+      mk(o, 'battlefield', 'Forest', 'Basic Land — Forest', { row: 'back', manaCost: '', cmc: 0 });
     }
+    // a spare card in hand, for spells that discard as a cost
+    mk('me', 'hand', 'Smoke Spare', 'Sorcery', {});
     Arena.openTool('dice'); Arena.closeTool();
     const keep = {}; for (const [seat, p] of Object.entries(s.players)) keep[seat] = Object.fromEntries(Object.entries(p.zones).map(([z, l]) => [z, l.map(c => c.uid)]));
     return keep;
@@ -98,13 +101,15 @@ function frameOf(stack) {
     const ov = document.getElementById('sandbox-game-over'); if (ov) ov.classList.remove('open');
     s.stack.length = 0;
     { const f = document.getElementById('advisor-rules-feed'); if (f) f.textContent = ''; }
+    // every baseline card goes back to the zone it started in, wherever the last card sent it (a destroyed bear comes back)
+    const all = new Map();
+    for (const p of Object.values(s.players)) for (const [z, l] of Object.entries(p.zones)) if (z !== 'library') l.forEach(c => all.set(c.uid, c));
     for (const [seat, p] of Object.entries(s.players)) {
       p.eliminated = false; p.life = 20; p.poison = 0; p.landsThisTurn = 0;
-      for (const [z, l] of Object.entries(p.zones)) {
-        const ok = new Set((keep[seat] && keep[seat][z]) || []);
+      for (const z of Object.keys(p.zones)) {
         if (z === 'library') continue;
-        if (z === 'hand' && seat === 'me') { p.zones[z] = l.filter(c => ok.has(c.uid)); continue; }
-        p.zones[z] = l.filter(c => ok.has(c.uid));
+        p.zones[z] = ((keep[seat] && keep[seat][z]) || []).map(u => all.get(u)).filter(Boolean);
+        p.zones[z].forEach(c => { c.faceDown = false; delete c.eotKws; delete c.eotFlags; delete c.flipped; });
       }
       for (const c of p.zones.battlefield) { c.tapped = false; c.damage = 0; c.counters = {}; c.ptMod = {}; delete c.attachedTo; }
     }
