@@ -1607,6 +1607,8 @@ async function suiteCombat(browser, base, r) {
     for (let i = 0; i < 10; i++) { if ((await zones(page)).phase === 'declareAttackers') break; await page.click('#btn-pass-phase'); await wait(page, 300); }
     assert((await zones(page)).phase === 'declareAttackers', 'never reached declare attackers');
     await page.locator(`.seat-me .card[data-uid="${ad}"]`).click(); await wait(page, 300);
+    const toasts0 = await page.evaluate(() => [...document.querySelectorAll('.arena-toast')].map(t => t.textContent.slice(0, 120)));
+    if (!(await page.evaluate(u => Arena._state().attackers.has(u), ad))) { await page.locator(`.seat-me .card[data-uid="${ad}"]`).click(); await wait(page, 300); }
     const humans = () => page.evaluate(() => Arena._state().players.me.zones.battlefield.filter(c => c.isToken && /Human/.test(c.name)).map(c => ({ tapped: !!c.tapped })));
     const h0 = (await humans()).length;
     let sawAttacking = false;
@@ -1619,7 +1621,7 @@ async function suiteCombat(browser, base, r) {
       await page.click('#btn-pass-phase'); await wait(page, 600);
     }
     const hs = await humans();
-    const adDiag = hs.length === h0 + 1 ? '' : JSON.stringify(await page.evaluate(u => ({ dbg: Arena._debug(u), phase: Arena._state().phase, att: Arena._state().attackers.size, stack: Arena._state().stack.map(x => x.name), log: [...document.querySelectorAll('#advisor-rules-feed .rules-message')].slice(-10).map(x => x.textContent.slice(0, 100)) }), ad));
+    const adDiag = hs.length === h0 + 1 ? '' : JSON.stringify(await page.evaluate(u => ({ dbg: Arena._debug(u), phase: Arena._state().phase, att: Arena._state().attackers.size, stack: Arena._state().stack.map(x => x.name), log: [...document.querySelectorAll('#advisor-rules-feed .rules-message')].slice(-10).map(x => x.textContent.slice(0, 100)) }), ad)) + ' toasts ' + JSON.stringify(toasts0);
     assert(hs.length === h0 + 1, `expected one new Human token, got ${hs.length - h0} ${adDiag}`);
     assert(sawAttacking || hs.some(x => x.tapped), 'the Human token never attacked');
     const logTxt = await page.evaluate(() => [...document.querySelectorAll('#log-list li, .log-entry, #advisor-rules-feed .rules-message')].map(n => n.textContent).join(' | '));

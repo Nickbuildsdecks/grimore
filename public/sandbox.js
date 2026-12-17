@@ -1376,14 +1376,14 @@ const Arena = (() => {
     e.dataset.seat = ctx.seat;
     const hidden = ctx.hidden || (c.faceDown && ctx.seat !== 'me' && !(P(ctx.seat) && P(ctx.seat).isAI && state.mode !== 'mp'));
     const showBack = hidden || c.faceDown;
-    e.classList.toggle('back', showBack);
-    e.classList.toggle('facedown-mine', c.faceDown && !hidden);
+    e.classList.toggle('back', !!showBack);
+    e.classList.toggle('facedown-mine', !!(c.faceDown && !hidden));
     e.classList.toggle('selected', state.selection.has(c.uid));
-    e.classList.toggle('attacking', state.attackers.has(c.uid) || !!(state.incoming && state.incoming.attackers.includes(c.uid)) || (P(ctx.seat) && (P(ctx.seat).attacking || []).some(x => x.uid === c.uid)));
+    e.classList.toggle('attacking', !!(state.attackers.has(c.uid) || (state.incoming && state.incoming.attackers.includes(c.uid)) || (P(ctx.seat) && (P(ctx.seat).attacking || []).some(x => x.uid === c.uid))));
     e.classList.toggle('blocking', state.blocks.has(c.uid));
-    e.classList.toggle('sick', ctx.zone === 'battlefield' && c.sick && typesOf(c).isCreature && !c.faceDown);
+    e.classList.toggle('sick', !!(ctx.zone === 'battlefield' && c.sick && typesOf(c).isCreature && !c.faceDown));
     e.classList.toggle('token', !!c.isToken);
-    e.classList.toggle('dfc', !showBack && hasBackFace(c));
+    e.classList.toggle('dfc', !!(!showBack && hasBackFace(c)));
     e.classList.toggle('is-commander', !!c.isCommander);
     e.classList.toggle('target-candidate', !!state.mode2 && state.mode2.kind !== 'fx' && ctx.zone === 'battlefield');
     e.setAttribute('aria-label', showBack ? 'Face-down card' : c.name);
@@ -1505,7 +1505,7 @@ const Arena = (() => {
       opps.forEach(s => oppArea.appendChild(buildSeat(s, 'opp')));
       myArea.appendChild(buildSeat('me', 'me'));
       oppArea.classList.toggle('multi', opps.length > 1);
-      document.body.classList.toggle('cmd-format', isCommanderFormat());
+      document.body.classList.toggle('cmd-format', !!isCommanderFormat());
     }
     if (opps.length > 1) {
       oppArea.style.gridTemplateColumns = opps.map(s => s === state.focusOpp ? '1.9fr' : '1fr').join(' ');
@@ -1517,7 +1517,7 @@ const Arena = (() => {
     const seat = seatEl.dataset.seat;
     const p = P(seat);
     if (!p) return;
-    seatEl.classList.toggle('active-turn', state.activeSeat === seat && state.started);
+    seatEl.classList.toggle('active-turn', !!(state.activeSeat === seat && state.started));
     seatEl.classList.toggle('focused', state.focusOpp === seat);
     seatEl.classList.toggle('eliminated', !!p.eliminated);
     // plate
@@ -1546,7 +1546,7 @@ const Arena = (() => {
       fan.title = `${handN} card${handN === 1 ? '' : 's'} in hand`;
       fan.dataset.count = handN;
     }
-    plate.classList.toggle('can-edit', canControl(seat) || (state.mode === 'mp' && p.isRemote));
+    plate.classList.toggle('can-edit', !!(canControl(seat) || (state.mode === 'mp' && p.isRemote)));
 
     // command zone
     const cz = seatEl.querySelector('.cmd-zone');
@@ -1613,7 +1613,7 @@ const Arena = (() => {
     const top = s.cards[s.cards.length - 1];
     n.dataset.uid = top.uid;
     n.classList.toggle('tapped', !!top.tapped);
-    n.classList.toggle('stacked', s.stack);
+    n.classList.toggle('stacked', !!s.stack);
     n.classList.toggle('has-att', s.attachments.length > 0);
     n.style.setProperty('--att', s.attachments.length);
     n.style.setProperty('--layers', s.stack ? Math.min(3, s.cards.length - 1) : 0);
@@ -1704,7 +1704,7 @@ const Arena = (() => {
       updateCardEl(n, c, { seat: 'me', zone: 'hand' });
       const t = typesOf(c);
       const playable = state.started && (settings.rulesMode === 'off' || (t.isLand ? (isMyTurn() && MAIN_PHASES.includes(state.phase) && me().landsThisTurn < 1) : (t.isInstant || t.hasFlash || fxFlashFor('me', c)) || (isMyTurn() && MAIN_PHASES.includes(state.phase) && !state.stack.length)));
-      n.classList.toggle('playable', playable);
+      n.classList.toggle('playable', !!playable);
     });
     const count = $('#hand-count');
     if (count) count.textContent = hand.length;
@@ -2303,7 +2303,7 @@ const Arena = (() => {
     if (c.owner !== (loc && loc.seat) && P(c.owner)) lines.push(`Owner: ${pname(c.owner)}`);
     meta.innerHTML = lines.map(l => `<div>${l}</div>`).join('');
     meta.style.display = lines.length ? '' : 'none';
-    pv.classList.toggle('two', hasBackFace(c));
+    pv.classList.toggle('two', !!hasBackFace(c));
     pv.classList.add('visible');
     const r = node.getBoundingClientRect();
     const pw = pv.offsetWidth, ph = pv.offsetHeight;
