@@ -1302,6 +1302,18 @@ async function suiteRules(browser, base, r) {
     assert((await hand()) === h1 - 1, `a second small creature the same turn should not draw (hand ${h1} -> ${await hand()})`);
     await dropMine("Tocasia's Welcome"); await dropMine('Test Bird One'); await dropMine('Test Bird Two');
   });
+  await r.step(page, 'Round 32: tapping Forbidden Orchard for mana gives the opponent a Spirit', async () => {
+    await toMain();
+    const fo = await myCreature('Forbidden Orchard', 'Land', '{T}: Add one mana of any color.\nWhenever you tap Forbidden Orchard for mana, target opponent creates a 1/1 colorless Spirit creature token.', null, null);
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); c.tapped = false; Arena.openTool('dice'); Arena.closeTool(); }, fo);
+    const spirits = () => page.evaluate(() => Arena._state().players.p2.zones.battlefield.filter(c => /Spirit/.test(c.typeLine || '') && c.isToken).length);
+    const s0 = await spirits();
+    await page.locator(`.seat-me .card[data-uid="${fo}"]`).dblclick(); await wait(page, 500);
+    for (let i = 0; i < 10 && (await choosing()); i++) { await page.locator('.seat-opp .plate .plate-name').first().click(); await wait(page, 300); }
+    await settle(); await wait(page, 500);
+    assert((await spirits()) === s0 + 1, `the opponent should get one Spirit token (had ${s0}, now ${await spirits()})`);
+    await dropMine('Forbidden Orchard');
+  });
   await r.step(page, 'Round 24: Veil of Summer, Mistrise Village and Haywire Mite', async () => {
     await toMain();
     // Veil of Summer: a card only if an opponent cast a blue or black spell, no counters this turn, hexproof from blue and black

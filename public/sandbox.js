@@ -1046,6 +1046,8 @@ const Arena = (() => {
       }
     }
     cards.forEach(c => setTapped(c, target, true));
+    // A player tapping a land, or a permanent whose ability adds mana, is tapping it for mana (CR 106.12)
+    if (target && typeof fxEvent === 'function') cards.forEach(c => { const f = findCard(c.uid); const o = String(faceOf(c).oracle || c.oracle || '').toLowerCase(); if (f && isLocalSeat(f.seat) && (typesOf(c).isLand || /\{t\}[^:]*: add /.test(o))) { fxEvent('tappedMana', { uid: c.uid, seat: f.seat }); fxEvent('tappedManaAny', { uid: c.uid, seat: f.seat, typeLine: faceOf(c).typeLine || c.typeLine }); } });
     playAudioSound(target ? 'tap' : 'untap');
     log(`${target ? 'Tapped' : 'Untapped'} ${cards.length === 1 ? nm(cards[0]) : cards.length + ' permanents'}.`);
     requestRender();
@@ -3307,7 +3309,8 @@ const Arena = (() => {
   }
   function aiTap(p, n) {
     let left = n;
-    aiManaSources(p).forEach(c => { if (left > 0) { c.tapped = true; left--; } });
+    const seat = Object.keys(state.players).find(k => state.players[k] === p);
+    aiManaSources(p).forEach(c => { if (left > 0) { c.tapped = true; left--; if (seat && typeof fxEvent === 'function') { fxEvent('tappedMana', { uid: c.uid, seat }); fxEvent('tappedManaAny', { uid: c.uid, seat, typeLine: faceOf(c).typeLine || c.typeLine }); } } });
   }
   async function aiCast(seat, c, fromZone) {
     const p = P(seat);
@@ -7001,7 +7004,8 @@ const Arena = (() => {
         // Toski: any creature you control; Kutzil: only one whose power is above its base power
         if (trig.anyMine) { if (ev.seat !== seat) return false; if (f.pumped) { const c = cardByUid(ev.uid), pt = c && effectivePT(c); if (!pt || !(pt.power > pt.base.power)) return false; } return true; }
         return ev.uid === perm.uid;
-      case 'etb': case 'dies': case 'ltb': case 'block': case 'blocked': case 'unblocked': case 'tapped': case 'attachedDies': case 'attachedExiled':
+      case 'tappedManaAny': { if (f.mine && ev.seat !== seat) return false; if (f.kind && !new RegExp(`\\b${f.kind}\\b`).test(String(ev.typeLine || '').toLowerCase())) return false; return true; }
+      case 'etb': case 'dies': case 'ltb': case 'block': case 'blocked': case 'unblocked': case 'tapped': case 'tappedMana': case 'attachedDies': case 'attachedExiled':
         return ev.uid === perm.uid;
       case 'youCombatDamage': return ev.seat === seat;
       case 'dmgPlayer':
@@ -7042,7 +7046,7 @@ const Arena = (() => {
       }
       case 'attackOther': { if (ev.seat !== seat || (f.other && ev.uid === perm.uid)) return false; if (f.chosen) { const c = cardByUid(ev.uid); if (!c || !fxIsChosenType(faceOf(c).typeLine || c.typeLine, perm)) return false; } return true; }
       case 'targeted': return ev.uid === perm.uid && (f.ability || ev.spell) && (!f.opp || ev.seat !== seat);
-      case 'youAttack': if (f.alone && !ev.alone) return false; return ev.seat === seat;
+      case 'youAttack': if (f.opp) return ev.seat !== seat && ((ev.atSeat || {})[seat] || 0) >= (f.atMin || 1); if (f.alone && !ev.alone) return false; return ev.seat === seat;
       case 'lifeGain': case 'draw': case 'discard': case 'cycle': return ev.seat === seat;
       case 'lifeLoss': return f.opp ? ev.seat !== seat : ev.seat === seat;
       case 'sacrifice': if (f.token && !ev.isToken) return false; if (f.sacKind && f.sacKind !== 'permanent' && !new RegExp('\\b' + f.sacKind + '\\b').test(ev.sk || '')) return false; return f.mine ? ev.seat === seat : true;
@@ -7915,7 +7919,10 @@ const Arena = (() => {
   // Attackers were declared (CR 508.1m, 508.3a).
   function fxOnAttack(attSeat, uids, targets) {
     if (!uids.length) return;
-    fxEvent('youAttack', { seat: attSeat, alone: uids.length === 1 ? uids[0] : null });
+    // Mangara: how many attackers are coming at each player or that player's planeswalkers
+    const atSeat = {};
+    uids.forEach(u => { const d = targets[u]; let s2 = d; if (d && !P(d)) { const f = findCard(d); s2 = f ? f.seat : null; } if (s2) atSeat[s2] = (atSeat[s2] || 0) + 1; });
+    fxEvent('youAttack', { seat: attSeat, alone: uids.length === 1 ? uids[0] : null, atSeat });
     const pa = state.fxAttacked;
     state.fxAttacked = { turn: state.turn, seat: attSeat, n: (pa && pa.turn === state.turn && pa.seat === attSeat ? pa.n : 0) + uids.length };
     uids.forEach(u => {

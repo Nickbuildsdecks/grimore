@@ -1217,6 +1217,9 @@
     [/^(?:a|another) creature (?:you control )?with power (\d+) or greater (?:you control )?enters(?: the battlefield)?(?: under your control)?$/, (m) => ({ event: ['etbOther'], filter: { kind: 'creature', ctrl: 'you', powMin: +m[1], other: /another/.test(m[0]) } })],
     [/^(?:a|another) creature (?:you control )?with power (\d+) or less (?:you control )?enters(?: the battlefield)?(?: under your control)?$/, (m) => ({ event: ['etbOther'], filter: { kind: 'creature', ctrl: 'you', powMax: +m[1], other: /another/.test(m[0]) } })],
     [/^~ becomes tapped$/, () => ({ event: ['tapped'] })],
+    // Forbidden Orchard; Mana Reflection-style "whenever you tap a Forest for mana"
+    [/^you tap ~ for mana$/, () => ({ event: ['tappedMana'] })],
+    [/^(you|a player) taps? an? (land|island|forest|swamp|mountain|plains|creature|artifact|permanent) for mana$/, (m) => ({ event: ['tappedManaAny'], filter: { mine: m[1] === 'you', kind: m[2] === 'permanent' ? null : m[2] } })],
     [/^one or more other creatures die$/, () => ({ event: ['diesOther'], filter: { kind: 'creature', other: true }, batch: true })],
     [/^one or more (other )?(nontoken )?creatures you control die$/, (m) => ({ event: ['diesOther'], filter: { kind: 'creature', other: !!m[1], nontoken: !!m[2], ctrl: 'you' }, batch: true })],
     [/^one or more creatures you control deal combat damage to a player$/, () => ({ event: ['youCombatDamage'] })],
@@ -1265,6 +1268,8 @@
     [/^you draw a card$/, () => ({ event: ['draw'] })],
     [/^a player draws a card$/, () => ({ event: ['draw', 'oppDraw'] })],
     [/^you attack$/, () => ({ event: ['youAttack'] })],
+    // Mangara, the Diplomat: "if two or more of those creatures are attacking you and/or planeswalkers you control"
+    [/^an opponent attacks (?:you|with creatures)(?:, if (two|three) or more of those creatures are attacking you(?: and\/or planeswalkers you control)?)?$/, (m) => ({ event: ['youAttack'], filter: { opp: true, atMin: m[1] === 'three' ? 3 : m[1] === 'two' ? 2 : 1 } })],
     [/^(another )?creature you control attacks$/, (m) => ({ event: ['attackOther'], filter: { other: !!m[1] } })],
     // Kindred Discovery: "whenever a creature you control of the chosen type enters or attacks"
     [/^a creature you control( of the chosen type)? (enters or attacks|enters|attacks)$/, (m) => ({ event: (/enters/.test(m[2]) ? ['etbOther'] : []).concat(/attacks/.test(m[2]) ? ['attackOther'] : []), filter: { kind: 'creature', ctrl: 'you', chosen: !!m[1] } })],
@@ -1288,6 +1293,8 @@
     let cond = m[2].replace(/^you cast or copy /, 'you cast '), body = m[3], ifClause = null;
     // "draw a card if its power is 3 or greater. otherwise, ..." reads as "if ..., draw a card. otherwise, ..."
     { const tm = /^([^.]+?) if ([^.,]+)\. (otherwise, .+)$/.exec(body); if (tm) body = `if ${tm[2]}, ${tm[1]}. ${tm[3]}`; }
+    // Mangara: the attacker count is part of what the trigger looks for
+    { const am = /^if ((?:two|three) or more of those creatures are attacking you(?: and\/or planeswalkers you control)?), (.+)$/.exec(body); if (am && /^an opponent attacks/.test(cond)) { cond += ', if ' + am[1]; body = am[2]; } }
     const ifm = /^if (.+?), (.+)$/.exec(body);
     if (ifm) { ifClause = ifm[1]; body = ifm[2]; }
     let trig = null;
