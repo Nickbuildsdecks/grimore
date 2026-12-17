@@ -53,7 +53,7 @@
     phasing: 'manual', islandwalk: 'auto', swampwalk: 'auto', forestwalk: 'auto', mountainwalk: 'auto',
     plainswalk: 'auto', 'nonbasic landwalk': 'auto', landwalk: 'assist', daybound: 'auto', nightbound: 'auto', ravenous: 'manual',
     compleated: 'none', 'read ahead': 'manual', enlist: 'manual', specialize: 'manual', discover: 'manual',
-    gift: 'manual', impending: 'manual', 'job select': 'manual', freerunning: 'manual', ascend: 'manual',
+    gift: 'manual', impending: 'manual', 'job select': 'auto', freerunning: 'manual', ascend: 'manual',
     mobilize: 'manual', soulshift: 'manual',
   };
   const KW_NAMES = Object.keys(KEYWORDS).sort((a, b) => b.length - a.length);
@@ -2477,6 +2477,11 @@
             out.triggers.push({ kind: 'trigger', text: 'blitz', cond: '~ enters', event: ['etb'], ifCond: { blitzed: true }, effect: { targets: [], ops: [{ op: 'pump', to: { self: true }, p: 0, t: 0, kws: ['haste'] }, { op: 'delayed', when: 'nextEnd', ops: [{ op: 'if', cond: { blitzed: true }, ops: [{ op: 'sacSelf' }], orElse: [] }] }], unparsed: [], status: 'auto', text: '~ gains haste. sacrifice it at the beginning of the next end step' }, once: false, status: 'auto', keyword: true });
           }
           // living weapon (CR 702.92) and for mirrodin! (CR 702.163): a token enters, then this Equipment attaches to it
+          // job select (CR 702.182): a 1/1 colorless Hero token enters, then this Equipment attaches to it
+          if (k.name === 'job select') {
+            k.status = 'auto';
+            out.triggers.push({ kind: 'trigger', text: 'job select', cond: '~ enters', event: ['etb'], effect: { targets: [], ops: [{ op: 'tokens', amt: { n: 1 }, tapped: false, def: { name: 'Hero', power: 1, toughness: 1, colors: 'C', typeLine: 'Token Creature — Hero', oracle: '' } }, { op: 'attach', src: { self: true }, to: { created: true } }], unparsed: [], status: 'auto', text: 'create a 1/1 colorless hero creature token, then attach ~ to it' }, once: false, status: 'auto', keyword: true });
+          }
           if (k.name === 'living weapon' || k.name === 'for mirrodin!') {
             k.status = 'auto';
             const germ = k.name === 'living weapon';
