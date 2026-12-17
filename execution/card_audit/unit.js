@@ -1098,5 +1098,8 @@ card('Nightbound Test', 'Creature \u2014 Werewolf', "Trample\nNightbound (If a p
 // round 87: entwine
 card('Entwine Test', 'Sorcery', "Choose one \u2014\n\u2022 Draw two cards.\n\u2022 You gain 4 life.\nEntwine {2}", a => { assert.equal(a.coverage, 'full'); assert.equal(a.entwine, '{2}'); assert.equal(a.spell.modal.effects.length, 2); });
 card('Entwine Damage Test', 'Sorcery', "Choose one \u2014\n\u2022 This spell deals 3 damage to target creature.\n\u2022 This spell deals 3 damage to target player or planeswalker.\nEntwine {2}", a => { assert.equal(a.coverage, 'full'); assert.equal(a.entwine, '{2}'); });
+// round 88: spree and tiered
+card('Spree Test', 'Instant', "Spree (Choose one or more additional costs.)\n+ {1} \u2014 Draw a card.\n+ {2} \u2014 You gain 4 life.\n+ {R} \u2014 This spell deals 2 damage to any target.", a => { assert.equal(a.coverage, 'full'); const m = a.spell.modal; assert.equal(m.effects.length, 3); assert.ok(m.upTo); assert.equal(m.choose, 3); assert.ok(a.spree); });
+card('Tiered Test', 'Sorcery', "Tiered (Choose one additional cost.)\n\u2022 Cost {0} \u2014 Draw a card.\n\u2022 Cost {1} \u2014 Draw two cards.\n\u2022 Cost {3} \u2014 Draw three cards.", a => { assert.equal(a.coverage, 'full'); const m = a.spell.modal; assert.equal(m.choose, 1); assert.ok(!m.upTo); assert.equal(m.effects[2].ops[0].amt.n, 3); });
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);

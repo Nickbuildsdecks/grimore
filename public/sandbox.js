@@ -8124,7 +8124,7 @@ const Arena = (() => {
     // modes
     if (eff && eff.modal) {
       let md = eff.modal;
-      const labels = md.effects.map((e2, i) => ({ label: String(e2.label || e2.text || 'Mode ' + (i + 1)).replace(/~/g, extra.srcName).replace(/\.$/, ''), value: String(i) }));
+      const labels = md.effects.map((e2, i) => ({ label: fxModeLabel(c, e2, i, extra.srcName), value: String(i) }));
       const picks = [];
       const cmd2 = md.cmdBoth && P(seat).zones.battlefield.some(x => x.isCommander);
       const need = cmd2 ? 2 : md.choose === 'any' ? labels.length : (md.choose || 1);
@@ -8561,7 +8561,7 @@ const Arena = (() => {
   }
   // choose modes for a modal ability; returns mode indexes, null if cancelled
   async function fxChooseModes(md, src, seat, label) {
-    const labels = md.effects.map((e2, i) => ({ label: String(e2.label || e2.text || 'Mode ' + (i + 1)).replace(/~/g, label).replace(/\.$/, ''), value: String(i) }));
+    const labels = md.effects.map((e2, i) => ({ label: fxModeLabel(src, e2, i, label), value: String(i) }));
     const need = md.choose === 'any' ? labels.length : (md.choose || 1);
     const used = md.notChosen && src ? (md.notChosen === 'turn' ? (src._modesUsed && src._modesUsed.turn === state.turn ? src._modesUsed.list : []) : (src._modesEver || [])) : [];
     const usable = (i) => !used.includes(i) && md.effects[i].status !== 'manual' && fxCandidatesOk(md.effects[i], seat, src.uid);
@@ -8652,6 +8652,15 @@ const Arena = (() => {
     const fx = fxOf(c);
     if (!fx) return [];
     return fx.activated.map((ab, i) => ({ ab, i })).filter(({ ab }) => ab.kind !== 'mana' && ab.status !== 'none' && ab.effect && !(ab.minLore && ((c.counters && c.counters.lore) || 0) < ab.minLore));
+  }
+  // a mode as the card prints it: its own bullet line from the Oracle text, else the parsed wording with a capital
+  function fxModeLabel(c, e2, i, nm) {
+    const raw = String(e2.label || e2.text || 'Mode ' + (i + 1)).replace(/~/g, nm).replace(/\.$/, '');
+    const key = (t) => String(t).toLowerCase().replace(/this spell|this creature|this permanent/g, '~').split(String(nm || '\u0001').toLowerCase()).join('~').replace(/[^a-z0-9~{}+]/g, '');
+    const want = key(String(e2.label || e2.text || '').replace(/~/g, nm));
+    const f = c ? faceOf(c) : {}; const oracle = String((c && (f.oracle != null ? f.oracle : c.oracle)) || '');
+    for (const line of oracle.split('\n')) { const t = line.replace(/^\s*[•▪●]\s*/, '').trim(); if (want && t && key(t) === want) return t.replace(/\.$/, ''); }
+    return raw.charAt(0).toUpperCase() + raw.slice(1);
   }
   function fxAbilityFull(c, ab) {
     const name = faceOf(c).name || c.name;

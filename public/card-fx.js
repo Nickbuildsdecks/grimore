@@ -2213,6 +2213,9 @@
         if ((km = /^support (one|two|three|four|five|\d)$/.exec(kl))) { const w = { 1: 'one', 2: 'two', 3: 'three', 4: 'four', 5: 'five' }[km[1]] || km[1]; lines[i] = isSpell ? `put a +1/+1 counter on each of up to ${w} target creatures` : `when ~ enters, put a +1/+1 counter on each of up to ${w} other target creatures`; }
         else if (kl === 'mentor') lines[i] = 'whenever ~ attacks, put a +1/+1 counter on target attacking creature with lesser power';
         else if (kl === 'training') lines[i] = 'whenever ~ attacks with another creature with greater power, put a +1/+1 counter on ~';
+        // spree (CR 702.172): one or more modes, each with its own extra cost; tiered (CR 702.183): exactly one, each with its own cost
+        else if (kl === 'spree' && /^\+ /.test(lines[i + 1] || '')) { lines[i] = 'choose one or more —'; for (let j = i + 1; j < lines.length && /^\+ /.test(lines[j]); j++) lines[j] = '• ' + lines[j]; out.spree = true; }
+        else if (kl === 'tiered' && /^[•▪●]\s*cost /.test(lines[i + 1] || '')) { lines[i] = 'choose one —'; out.tiered = true; }
         // backup N (CR 702.165): counters on target creature; another creature also gains the abilities printed below it this turn
         else if ((km = /^backup (\d+)$/.exec(kl)) && !backup) { const n = +km[1]; const W = { 1: 'a +1/+1 counter', 2: 'two +1/+1 counters', 3: 'three +1/+1 counters', 4: 'four +1/+1 counters' }; if (W[n]) { lines[i] = `when ~ enters, put ${W[n]} on target creature`; backup = { text: lines[i], follow: lines.slice(i + 1).map(x => x.replace(/\.$/, '')) }; } }
       }
