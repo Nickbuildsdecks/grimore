@@ -913,6 +913,10 @@
     // Shared Animosity: "it gets +1/+0 until end of turn for each other attacking creature that shares a creature type with it"
     [/^(it|that creature) gets \+(\d+)\/\+(\d+) until end of turn for each other attacking creature that shares a creature type with it$/, (m, ctx) => { const to = readRef(m[1], ctx); if (!to) return null; const cnt = { sharesTypeAttacking: true }; return [{ op: 'pump', to, p: +m[2] ? { mul: +m[2], cnt } : 0, t: +m[3] ? { mul: +m[3], cnt } : 0, kws: [] }]; }],
     // Fury, Fire // Ice: "deals N damage divided as you choose among ..." (the split is announced with the targets, CR 601.2d)
+    // The Earth Crystal, Biogenic Upgrade: "distribute two +1/+1 counters among one or two target creatures" (split announced with the targets, CR 601.2d)
+    [/^~ becomes a copy of (@t\d+)(, except it has this ability)?$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'becomeCopy', to, keepAbility: !!m[2] }] : null; }],
+    [/^move an? (?:([+-]\d+\/[+-]\d+) )?counter from (@t\d+) onto (@t\d+)$/, (m, ctx) => { const from = readRef(m[2], ctx), to = readRef(m[3], ctx); return from && to && !m[1] ? [{ op: 'moveCounter', from, to }] : null; }],
+    [/^distribute (\w+) ([+-]\d+\/[+-]\d+) counters among (@t\d+)$/, (m, ctx) => { const to = readRef(m[3], ctx); const n = num(m[1]); return to && to.t != null && n ? [{ op: 'counters', kind: m[2], amt: { n }, to, divided: true }] : null; }],
     [/^(~|it|[a-z]+) deals (\d+|x) damage divided as you choose among (@t\d+)$/, (m, ctx) => { const to = readRef(m[3], ctx); return to && to.t != null ? [{ op: 'damage', amt: m[2] === 'x' ? { x: true } : { n: +m[2] }, to, divided: true }] : null; }],
     [/^an opponent gains control of ~$/, () => [{ op: 'giveControl' }]],
     [/^gain control of all (.+)$/, (m, ctx) => { const r = readRef('all ' + m[1], ctx); return r && r.group ? [{ op: 'control', to: r }] : null; }],

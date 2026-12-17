@@ -4816,7 +4816,7 @@ const Arena = (() => {
     for (let i = 0; i < specs.length; i++) {
       const spec = specs[i];
       // "divided as you choose": each target gets at least 1, so no more targets than damage (CR 601.2d)
-      const div = (eff.ops || []).find(o => o.op === 'damage' && o.divided && o.to && o.to.t === i);
+      const div = (eff.ops || []).find(o => (o.op === 'damage' || o.op === 'counters') && o.divided && o.to && o.to.t === i);
       const divN = div ? Math.max(0, div.amt && div.amt.x ? (x || 0) : (div.amt && div.amt.n) || 0) : 0;
       let need = spec.count === 'any' ? 99 : spec.count || 1;
       if (div) need = Math.min(need, Math.max(1, divN));
@@ -4851,7 +4851,7 @@ const Arena = (() => {
           for (let tries = 0; tries < 4 && !ok; tries++) {
             const name = (o) => o.kind === 'player' ? pname(o.seat) : nm(cardByUid(o.uid) || { name: 'card' }).replace(/<[^>]*>/g, '');
             const fields = list.map((o, j) => ({ key: 'd' + j, type: 'number', label: name(o), value: Math.floor(divN / list.length) + (j < divN % list.length ? 1 : 0), min: 1, max: divN }));
-            const v = await ask({ title: `${src ? src.name + ': ' : ''}divide ${divN} damage`, message: `Give each target at least 1. The total has to be ${divN}.`, fields, ok: 'Done' });
+            const v = await ask({ title: `${src ? src.name + ': ' : ''}divide ${divN} ${div.op === 'counters' ? escapeHtml(div.kind) + ' counters' : 'damage'}`, message: `Give each target at least 1. The total has to be ${divN}.`, fields, ok: 'Done' });
             if (!v) return null;
             const amts = list.map((o, j) => parseInt(v['d' + j], 10) || 0);
             ok = amts.every(a => a >= 1) && amts.reduce((a, b) => a + b, 0) === divN;
@@ -5214,6 +5214,7 @@ const Arena = (() => {
         return;
       }
       case 'counters':
+        if (op.divided) { fxRef(op.to, ctx).forEach(o => { if (o.kind !== 'card') return; const f = findCard(o.uid); const n = Math.max(0, o.amt || 0); if (!f || f.zone !== 'battlefield' || !n) return; if (!isLocalSeat(f.seat)) { fxRemote(o, 'counters', { kind: op.kind, n }); return; } fxCountersLocal(f.card, op.kind, n); }); return; }
         fxCardsOf(fxRef(op.to, ctx)).forEach(o => {
           const f = findCard(o.uid); if (!f || f.zone !== 'battlefield') return;
           // "double the number of +1/+1 counters on it": put that many more (CR 122.7)
@@ -5603,6 +5604,41 @@ const Arena = (() => {
         const got = [];
         Object.entries(ctx.evCounters).forEach(([k, v]) => { if (v > 0) { src.counters[k] = (src.counters[k] || 0) + v; got.push(`${v} ${k}`); } });
         if (got.length) log(`${escapeHtml(ctx.srcName)} gets ${got.join(', ')} counter${got.length > 1 || !/^1 /.test(got[0]) ? 's' : ''}.`);
+        fxDirty(); requestRender();
+        return;
+      }
+      case 'becomeCopy': {
+        // Thespian's Stage: it becomes a copy of the target, except it keeps this ability (CR 707.9b)
+        const src = cardByUid(ctx.srcUid); const o = fxCardsOf(fxRef(op.to, ctx))[0]; const pick = o && cardByUid(o.uid);
+        if (!src || !pick || !isLocalSeat(ctx.controller)) return;
+        const was = src.name, keepLine = op.keepAbility ? String((src._orig ? src._orig.oracle : src.oracle) || '').split('\n').find(l => /becomes a copy of/i.test(l)) : null;
+        const origName = src._orig ? src._orig.name : src.name;
+        const keys = ['name', 'sid', 'img', 'imgBack', 'typeLine', 'oracle', 'manaCost', 'cmc', 'power', 'toughness', 'loyalty', 'colors', 'faces', 'flipped'];
+        if (!src._orig) { const orig = {}; keys.forEach(k => { orig[k] = src[k]; }); src._orig = orig; }
+        const f = faceOf(pick);
+        src.name = f.name || pick.name; src.sid = pick.sid; src.img = f.img || pick.img; src.imgBack = null;
+        src.typeLine = f.typeLine || pick.typeLine || ''; src.manaCost = f.manaCost || pick.manaCost || ''; src.cmc = pick.cmc || 0;
+        src.power = f.power != null ? f.power : pick.power; src.toughness = f.toughness != null ? f.toughness : pick.toughness; src.loyalty = f.loyalty != null ? f.loyalty : pick.loyalty;
+        src.colors = pick.colors || ''; src.faces = null; src.flipped = false;
+        let orc = f.oracle != null ? f.oracle : (pick.oracle || '');
+        if (keepLine) orc = (orc ? orc + '\n' : '') + keepLine.split(origName).join(src.name);
+        src.oracle = orc; src.oracleText = orc; src.oracle_text = orc;
+        fxDirty(); requestRender();
+        log(`${escapeHtml(was)} became a copy of ${nm(pick)}${keepLine ? ' and kept its copy ability' : ''}.`);
+        return;
+      }
+      case 'moveCounter': {
+        // Nesting Grounds: one counter of the player's choice moves from the first target to the second
+        const fromO = fxCardsOf(fxRef(op.from, ctx))[0], toO = fxCardsOf(fxRef(op.to, ctx))[0];
+        const ff = fromO && findCard(fromO.uid), tf = toO && findCard(toO.uid);
+        if (!ff || !tf || ff.zone !== 'battlefield' || tf.zone !== 'battlefield' || !isLocalSeat(ff.seat)) return;
+        const kinds = Object.keys(ff.card.counters || {}).filter(k => ff.card.counters[k] > 0);
+        if (!kinds.length) { log(`${nm(ff.card)} has no counter to move.`); return; }
+        let kind = kinds[0];
+        if (kinds.length > 1 && fxHuman(ctx.controller)) { const r = await ask({ title: `${escapeHtml(ctx.srcName)}: which counter moves?`, fields: [{ key: 'v', type: 'select', label: 'Counter', options: kinds, value: kinds[0] }] }); if (r && kinds.includes(r.v)) kind = r.v; }
+        ff.card.counters[kind]--; if (!ff.card.counters[kind]) delete ff.card.counters[kind];
+        if (isLocalSeat(tf.seat)) fxCountersLocal(tf.card, kind, 1); else fxRemote(toO, 'counters', { kind, n: 1 });
+        log(`${escapeHtml(ctx.srcName)} moved a ${escapeHtml(kind)} counter from ${nm(ff.card)} to ${nm(tf.card)}.`);
         fxDirty(); requestRender();
         return;
       }

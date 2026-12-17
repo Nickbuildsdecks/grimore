@@ -1318,6 +1318,54 @@ async function suiteRules(browser, base, r) {
     assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
   });
+  await r.step(page, 'Round 56: The Earth Crystal splits two counters, Nesting Grounds moves a counter, Thespian\'s Stage copies a land and keeps its ability', async () => {
+    await toMain();
+    const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const pickMany = async (uids) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; for (const u of uids) { await page.locator(`#fx-picker.open .fx-pick[data-uid="${u}"]`).click(); await wait(page, 120); } await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const mk = (zone, seat, name, tl, oracle, extra) => page.evaluate(([z, st, n, t, o, x]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r56' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 0; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil']) delete c[k]; Object.assign(c, x || {}); if (z === 'libtop') s.players[st].zones.library.unshift(c); else s.players[st].zones[z].push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [zone, seat, name, tl, oracle, extra]);
+    const perm = (seat, name, tl, oracle, extra) => mk('battlefield', seat, name, tl, oracle, extra);
+    const tidy = (uids) => page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, uids);
+    const cast = async (name, tl, oracle) => { const u = await inject(name, tl, oracle); await wait(page, 300); await handCard(u).click(); await wait(page, 500); return u; };
+    // The Earth Crystal: two +1/+1 counters split one each between two of your creatures
+    const ca = await perm('me', 'Test Crystal Bear A', 'Creature — Bear', '', { power: '2', toughness: '2' });
+    const cb = await perm('me', 'Test Crystal Bear B', 'Creature — Bear', '', { power: '2', toughness: '2' });
+    const ec = await perm('me', 'The Earth Crystal', 'Legendary Artifact', "Green spells you cast cost {1} less to cast.\n{4}{G}{G}, {T}: Distribute two +1/+1 counters among one or two target creatures you control.");
+    await page.locator(`.seat-me .card[data-uid="${ec}"]`).click({ button: 'right' }); await wait(page, 300);
+    await menuClick(page, 'distribute'); await wait(page, 500);
+    assert(await choosing(), 'The Earth Crystal should ask for targets');
+    await page.locator(`.seat-me .card[data-uid="${ca}"]`).click(); await wait(page, 300);
+    if (await choosing()) { await page.locator(`.seat-me .card[data-uid="${cb}"]`).click(); await wait(page, 300); }
+    const ecDone = page.locator('#mode-banner .fx-done'); if (await ecDone.count()) { await ecDone.click(); await wait(page, 400); }
+    for (let i = 0; i < 20 && !(await page.locator('#dialog-modal.open #dialog-body input').count()); i++) await wait(page, 200);
+    const ecf = page.locator('#dialog-modal.open #dialog-body input');
+    assert((await ecf.count()) === 2, `the split should ask about 2 creatures, it asked about ${await ecf.count()}`);
+    await ecf.nth(0).fill('1'); await ecf.nth(1).fill('1');
+    await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 400); await drain();
+    const pa = await page.evaluate(u => Arena._types(u).pt.power, ca), pb = await page.evaluate(u => Arena._types(u).pt.power, cb);
+    assert(pa === 3 && pb === 3, `each creature should get one counter and be 3 power, they are ${pa} and ${pb}`);
+    // Nesting Grounds: the counter on Bear A moves onto an opponent's creature
+    const oc = await perm('p2', 'Test Nest Wolf', 'Creature — Wolf', '', { power: '2', toughness: '2' });
+    const ng = await perm('me', 'Nesting Grounds', 'Land', "{T}: Add {C}.\n{1}, {T}: Move a counter from target permanent you control onto another target permanent. Activate only as a sorcery.");
+    await page.locator(`.seat-me .card[data-uid="${ng}"]`).click({ button: 'right' }); await wait(page, 300);
+    await menuClick(page, 'move a counter'); await wait(page, 500);
+    assert(await choosing(), 'Nesting Grounds should ask for targets');
+    await page.locator(`.seat-me .card[data-uid="${ca}"]`).click(); await wait(page, 300);
+    await page.locator(`.seat-opp .card[data-uid="${oc}"]`).click(); await wait(page, 400); await drain();
+    const pa2 = await page.evaluate(u => Arena._types(u).pt.power, ca), po = await page.evaluate(u => Arena._types(u).pt.power, oc);
+    assert(pa2 === 2 && po === 3, `the counter should move from Bear A (now ${pa2}, wanted 2) to the Wolf (now ${po}, wanted 3)`);
+    await tidy([ca, cb, ec, oc, ng]);
+    // Thespian's Stage: becomes a copy of a land and keeps its copy ability
+    const vault = await perm('p2', 'Test Vault', 'Land', '{T}: Add {B}.\n{T}, Pay 1 life: Draw a card.');
+    const ts = await perm('me', "Thespian's Stage", 'Land', "{T}: Add {C}.\n{2}, {T}: Thespian's Stage becomes a copy of target land, except it has this ability.");
+    await page.locator(`.seat-me .card[data-uid="${ts}"]`).click({ button: 'right' }); await wait(page, 300);
+    await menuClick(page, 'becomes a copy'); await wait(page, 500);
+    assert(await choosing(), "Thespian's Stage should ask for a target land");
+    await page.locator(`.seat-opp .card[data-uid="${vault}"]`).click(); await wait(page, 400); await drain();
+    const st = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); return c ? { name: c.name, oracle: c.oracle || '' } : null; }, ts);
+    assert(st && st.name === 'Test Vault' && /becomes a copy of target land/i.test(st.oracle) && /Draw a card/.test(st.oracle), "Thespian's Stage should be a copy of the Vault that keeps its copy ability: " + JSON.stringify(st));
+    await tidy([vault, ts]);
+  });
   await r.step(page, 'Round 55: Mockingbird copies only what the mana spent allows and flies, Realmwalker casts the chosen type from the top', async () => {
     await toMain();
     const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
