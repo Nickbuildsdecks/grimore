@@ -1600,6 +1600,46 @@ async function suiteRules(browser, base, r) {
     assert(st.opCreatures === 1 && st.opVow === 1 && st.opNoAtk === 'me', "the opponent keeps one creature with a vow counter that can't attack me: " + JSON.stringify(st));
     await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, [af, s1, s2, keepMe, loseMe, opA, opB, pl]);
   });
+  await r.step(page, "Round 81: Magma Spray exiles the creature it kills; a creature that explores takes a land or gets a counter", async () => {
+    await toMain();
+    const mk = (seat, name, tl, oracle) => page.evaluate(([st, n, t, o]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r81' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = /Creature/.test(t) ? 2 : null; c.toughness = /Creature/.test(t) ? 2 : null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 2; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil']) delete c[k]; s.players[st].zones.battlefield.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [seat, name, tl, oracle]);
+    const choosingNow = () => page.evaluate(() => document.body.classList.contains('fx-choosing'));
+    const waitChoose = async () => { for (let k = 0; k < 20; k++) { if (await choosingNow()) return true; await wait(page, 150); } return false; };
+    const drain = async () => { for (let i = 0; i < 14; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const zoneOf = (u) => page.evaluate(x => { for (const [st, p] of Object.entries(Arena._state().players)) for (const [z, cs] of Object.entries(p.zones)) if (cs.some(c => c.uid === x)) return st + ':' + z; return null; }, u);
+    // Magma Spray: 2 damage kills the 2/2, and it goes to exile, not the graveyard
+    const bear = await mk('p2', 'Test Spray Bear', 'Creature — Bear', '');
+    const ms = await inject('Magma Spray', 'Instant', 'Magma Spray deals 2 damage to target creature. If that creature would die this turn, exile it instead.'); await wait(page, 300);
+    await handCard(ms).click(); await wait(page, 400);
+    assert(await waitChoose(), 'Magma Spray should ask for a target');
+    await page.locator(`.seat-opp .card[data-uid="${bear}"]`).first().click(); await wait(page, 400);
+    await drain();
+    assert((await zoneOf(bear)) === 'p2:exile', 'the creature Magma Spray killed should be exiled: ' + (await zoneOf(bear)));
+    // explore: a land on top goes to hand and no counter; a nonland gives a +1/+1 counter and can go to the graveyard
+    const scout = await mk('me', 'Test Scout', 'Creature — Merfolk Scout', '');
+    const tops = await page.evaluate(() => { const s = Arena._state(); const me = s.players.me; const mkc = (n, t, cmc) => { const c = JSON.parse(JSON.stringify(me.zones.library[0])); c.uid = 'r81t' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = ''; c.oracleText = ''; c.oracle_text = ''; c.faces = null; c.cmc = cmc; c.owner = 'me'; return c; }; const land = mkc('Test Explore Land', 'Basic Land — Forest', 0); const spell = mkc('Test Explore Spell', 'Sorcery', 3); me.zones.library.unshift(land); return { land: land.uid, spell: spell.uid, spellCard: spell }; });
+    const ex1 = await inject('Test Explore', 'Sorcery', 'Target creature you control explores.'); await wait(page, 300);
+    await handCard(ex1).click(); await wait(page, 400);
+    assert(await waitChoose(), 'explore should ask for a creature you control');
+    await page.locator(`.seat-me .card[data-uid="${scout}"]`).first().click(); await wait(page, 400);
+    await drain();
+    assert((await zoneOf(tops.land)) === 'me:hand', 'a land revealed by explore goes to your hand: ' + (await zoneOf(tops.land)));
+    let cnt = await page.evaluate(u => (Arena._state().players.me.zones.battlefield.find(c => c.uid === u).counters['+1/+1'] || 0), scout);
+    assert(cnt === 0, 'no counter when explore finds a land: ' + cnt);
+    await page.evaluate(c => { Arena._state().players.me.zones.library.unshift(c); }, tops.spellCard);
+    const ex2 = await inject('Test Explore', 'Sorcery', 'Target creature you control explores.'); await wait(page, 300);
+    await handCard(ex2).click(); await wait(page, 400);
+    assert(await waitChoose(), 'explore should ask for a creature you control the second time');
+    await page.locator(`.seat-me .card[data-uid="${scout}"]`).first().click(); await wait(page, 400);
+    for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200);
+    assert(await pickOne(tops.spell), 'explore should offer to put the nonland card into the graveyard');
+    await drain();
+    cnt = await page.evaluate(u => (Arena._state().players.me.zones.battlefield.find(c => c.uid === u).counters['+1/+1'] || 0), scout);
+    assert(cnt === 1, 'a nonland card gives the exploring creature a +1/+1 counter: ' + cnt);
+    assert((await zoneOf(tops.spell)) === 'me:graveyard', 'the nonland card went to the graveyard as chosen: ' + (await zoneOf(tops.spell)));
+    await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); s.stack.length = 0; Arena.openTool('dice'); Arena.closeTool(); }, [bear, scout, tops.land, tops.spell, ms, ex1, ex2]);
+  });
   await r.step(page, "Round 80: Strix Serenade counters a creature spell and its caster gets a Bird; Ocelot Pride makes a Cat after you gained life", async () => {
     await toMain();
     const mk = (seat, name, tl, oracle) => page.evaluate(([st, n, t, o]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r80' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = /Creature/.test(t) ? 2 : null; c.toughness = /Creature/.test(t) ? 2 : null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 2; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil']) delete c[k]; s.players[st].zones.battlefield.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [seat, name, tl, oracle]);

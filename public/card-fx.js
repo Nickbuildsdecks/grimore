@@ -953,6 +953,8 @@
     [/^you gain 1 life for each other spell you've cast this turn$/, () => [{ op: 'gainLife', who: { you: true }, amt: { otherSpellsCast: true } }]],
     [/^you gain (?:1 life for each (?:other )?spells? you've cast (?:before it this turn|this turn before it)|life equal to the number of (?:other )?spells you've cast (?:before it this turn|this turn before it))$/, () => [{ op: 'gainLife', who: { you: true }, amt: { spellsBefore: true } }]],
     [/^each creature deals 1 damage to its controller$/, () => [{ op: 'selfPing', n: 1 }]],
+    // explore (CR 701.44): reveal the top card; a land goes to hand, otherwise a +1/+1 counter and the card may go to the graveyard
+    [/^(~|it|that creature|@t\d+) explores(?:, then (?:it|~) explores again| twice| again)?$/, (m, ctx) => { const r = m[1] === '~' || (m[1] === 'it' && !ctx.last) ? { self: true } : readRef(m[1], ctx); if (!r) return null; const o = { op: 'explore', to: r }; return /then|twice/.test(m[0]) ? [o, Object.assign({}, o)] : [o]; }],
     // connive (CR 701.50): draw, then discard; a nonland discard puts a +1/+1 counter on it
     [/^(~|it|target creature you control) connives?$/, (m, ctx) => { const r = m[1] === '~' || m[1] === 'it' ? { self: true } : readRef(m[1], ctx); return r ? [{ op: 'connive', to: r }] : null; }],
     [/^permanents your opponents control lose hexproof and indestructible until end of turn$/, () => [{ op: 'shadowspear' }]],
@@ -1312,6 +1314,14 @@
       if (/^it's still an? (?:land|artifact|enchantment)$|^if you search your library this way, shuffle$/.test(s)) continue;
       if (/^add (?:\{[^}]+\})+ instead if there are seven or more cards in your graveyard$/.test(s)) continue;
       // Plaguecrafter: "each player who can't discards a card"
+      // Magma Spray, Anger of the Gods: "if that creature / a creature dealt damage this way would die this turn, exile it instead" (CR 614.1a). The flag goes first, so it's there before the damage can kill.
+      { const dm = /^if (it|that creature|that permanent|@t\d+|a creature dealt damage this way|each creature dealt damage this way) would die this turn, exile it instead$/.exec(s);
+        if (dm) {
+          let r = null;
+          if (/dealt damage this way/.test(dm[1])) { const d = [...eff.ops].reverse().find(o => o.op === 'damage' && o.to); r = d ? d.to : null; }
+          else r = readRef(dm[1], ctx);
+          if (r) { eff.ops.unshift({ op: 'flagEOT', to: r, flag: 'exileDies' }); continue; }
+        } }
       if (/^if (?:it|that creature) would leave the battlefield, exile it instead of putting it anywhere else$/.test(s)) { const r = readRef('it', ctx); if (r) { eff.ops.push({ op: 'exileOnLeave', to: r }); continue; } }
       // "... get +1/+1 until end of turn. Untap them." (Valley Floodcaller)
       if (/^untap them$/.test(s) && eff.ops.length && eff.ops[eff.ops.length - 1].to && eff.ops[eff.ops.length - 1].to.group) { eff.ops.push({ op: 'untap', to: eff.ops[eff.ops.length - 1].to }); continue; }
@@ -1739,7 +1749,7 @@
     const cost = parseCost(costText);
     let body = m[2];
     let limit = null;
-    const lim = /\.? activate (?:only as a sorcery|only once each turn|only during your turn|only if .+?|this ability only .+?)$/.exec(body);
+    const lim = /\.? activate (?:only as a sorcery|only once each turn|only during your upkeep(?: and only once each turn)?|only during your turn, before attackers are declared|only during your turn|only during combat|only before blockers are declared|only during an opponent's turn|only if .+?|this ability only .+?)$/.exec(body);
     let limitCond = null;
     if (lim) {
       limit = lim[0].replace(/^\.? /, ''); body = body.slice(0, lim.index);
@@ -1755,7 +1765,7 @@
     let status = eff.status;
     if (cost.other.length && status === 'auto') status = 'assist';
     if (limitCond && limitCond.text && status === 'auto') status = 'assist';
-    return { kind: cost.loyalty != null ? 'loyalty' : 'activated', text: line, costText, cost, effect: eff, limit, limitCond, limitOnce: /once each turn/.test(limit || ''), limitYourTurn: /during your turn/.test(limit || ''), costLess, status, sorcery: /sorcery/.test(limit || '') || cost.loyalty != null };
+    return { kind: cost.loyalty != null ? 'loyalty' : 'activated', text: line, costText, cost, effect: eff, limit, limitCond, limitOnce: /once each turn/.test(limit || ''), limitYourTurn: /during your (?:turn|upkeep)/.test(limit || ''), limitPhase: /during your upkeep/.test(limit || '') ? 'upkeep' : /before attackers are declared/.test(limit || '') ? 'preAttack' : /during combat/.test(limit || '') ? 'combat' : /before blockers are declared/.test(limit || '') ? 'preBlock' : /during an opponent's turn/.test(limit || '') ? 'oppTurn' : null, costLess, status, sorcery: /sorcery/.test(limit || '') || cost.loyalty != null };
   }
 
   // ── Static abilities ────────────────────────────────────
@@ -1917,6 +1927,8 @@
     if (/^if one or more \+1\/\+1 counters would be put on an artifact or creature you control, that many plus one \+1\/\+1 counters are put on (?:it|that permanent) instead$/.test(line)) return { kind: 'static', text: line, repl: { plusOneAdd: 1, artCr: true }, status: 'auto' };   // Ozolith
     if (/^if one or more \+1\/\+1 counters would be put on a (?:creature|permanent) you control, that many plus one \+1\/\+1 counters are put on (?:it|that (?:creature|permanent)) instead$/.test(line)) return { kind: 'static', text: line, repl: /a permanent you control/.test(line) ? { plusOneAdd: 1, perm: true } : { plusOneAdd: 1 }, status: 'auto' };
     // Blightsteel Colossus, Darksteel Colossus, Progenitus: the card shuffles into its owner's library instead (CR 614.1a)
+    // Ulamog's Crusher-style self replacement: "if ~ would be put into a graveyard from anywhere, exile it instead" (CR 614.1a)
+    if (/^if ~ would be put into a graveyard from anywhere, exile it instead$/.test(line)) return { kind: 'static', text: line, selfExile: true, status: 'auto' };
     if (/^if ~ would be put into a graveyard from anywhere, (?:reveal ~ and )?shuffle it into its owner's library instead$/.test(line)) return { kind: 'static', text: line, selfShuffle: true, status: 'auto' };
     // Annie Joins Up, Harmonic Prodigy: triggers of some of your creatures trigger an additional time (CR 603.2d)
     if ((m = /^if an ability of a creature you control with power (\d+) or less triggers, that ability triggers an additional time$/.exec(line))) return { kind: 'static', text: line, trigDouble: { powMax: +m[1] }, status: 'auto' };
@@ -2077,6 +2089,14 @@
     if (/^~ is every creature type$/.test(line)) return { kind: 'static', text: line, everyTypeSelf: true, status: 'auto' };
     if (/^~ can't block$/.test(line)) return { kind: 'static', text: line, self: { cantBlock: true }, status: 'auto' };
     if (/^~ attacks each (?:combat|turn) if able$/.test(line)) return { kind: 'static', text: line, self: { mustAttack: true }, status: 'auto' };
+    // Sea Serpent: "~ can't attack unless defending player controls an Island" (CR 508.1c)
+    if ((m = /^~ can't attack unless defending player controls an? (\w+)$/.exec(line))) return { kind: 'static', text: line, atkUnlessDef: m[1], status: 'auto' };
+    // Familiar Ground, Charging Rhino: "~ can't be blocked by more than one creature" (CR 509.1c)
+    if ((m = /^~ can't be blocked by more than (one|two|three) creatures?$/.exec(line))) return { kind: 'static', text: line, maxBlockers: num(m[1]), status: 'auto' };
+    // Rubinia Soulsinger: "you may choose not to untap ~ during your untap step". The card's "Doesn't untap" switch is that choice (CR 502.3)
+    if (/^you may choose not to untap ~ during your untap step$/.test(line)) return { kind: 'static', text: line, mayNoUntap: true, status: 'auto' };
+    // kicker: "if ~ was kicked, it enters with two +1/+1 counters on it" (CR 614.1c)
+    if ((m = /^if ~ was kicked, it enters with (\w+) ([+-]1\/[+-]1|\w+) counters? on it$/.exec(line))) return { kind: 'static', text: line, entersWith: { n: num(m[1]), kind: m[2], ifKicked: true }, status: 'auto' };
     if (/^~ can't attack$|^~ can't attack or block$/.test(line)) return { kind: 'static', text: line, self: { cantAttack: true, cantBlock: /block/.test(line) }, status: 'auto' };
     if (/^~ can't be blocked$/.test(line)) return { kind: 'static', text: line, self: { unblockable: true }, status: 'auto' };
     if ((m = /^you may cast (spells|creature spells|artifact spells|instant and sorcery spells|enchantment spells|noncreature spells|(?:green |blue |white |black |red )?creature spells) as though they had flash$/.exec(line))) { if (m[1] === 'noncreature spells') return { kind: 'static', text: line, flashAll: { kinds: null, not: 'creature' }, status: 'auto' }; const k = /creature/.test(m[1]) ? ['creature'] : /artifact/.test(m[1]) ? ['artifact'] : /enchantment/.test(m[1]) ? ['enchantment'] : /sorcery/.test(m[1]) ? ['sorcery'] : null; return /^(?:green|blue|white|black|red) /.test(m[1]) ? { kind: 'static', text: line, status: 'manual' } : { kind: 'static', text: line, flashAll: { kinds: k }, status: 'auto' }; }
