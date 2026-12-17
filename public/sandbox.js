@@ -1677,6 +1677,7 @@ const Arena = (() => {
     const slots = [];
     const groups = new Map();
     bf.forEach(c => {
+      if (c.row !== 'front' && c.row !== 'back') c.row = defaultRow(c);   // a permanent never goes missing for want of a row
       if (c.row !== row) return;
       if (c.attachedTo && hostIds.has(c.attachedTo) && c.attachedTo !== c.uid) return; // drawn under its host
       const atts = attachMap[c.uid] || [];
@@ -8606,13 +8607,22 @@ const Arena = (() => {
     if (!fx) return [];
     return fx.activated.map((ab, i) => ({ ab, i })).filter(({ ab }) => ab.kind !== 'mana' && ab.status !== 'none' && ab.effect && !(ab.minLore && ((c.counters && c.counters.lore) || 0) < ab.minLore));
   }
-  function fxAbilityLabel(c, ab) {
+  function fxAbilityFull(c, ab) {
     const name = faceOf(c).name || c.name;
-    if (ab.crew) return `Crew ${ab.cost.crew} (it becomes a creature this turn)`;
     let s = String(ab.text || '').replace(/~/g, name);
-    s = s.replace(/^\{([^}]+)\}/, (m) => m);
-    return s.length > 60 ? s.slice(0, 58) + '…' : s;
+    // show the card's own wording (the parser keeps a lower-case copy), matched line by line
+    const f = faceOf(c); const oracle = String((f.oracle != null ? f.oracle : c.oracle) || '');
+    const norm = (t) => t.toLowerCase().replace(/[−–]/g, '-').replace(/[.\s]+$/, '').trim();
+    const want = norm(s);
+    if (want) for (const line of oracle.split('\n')) { const n = norm(line); if (n && (n === want || n.startsWith(want))) { s = line.trim().replace(/\.$/, ''); if (norm(s) !== want) s = s.slice(0, want.length); break; } }
+    return s;
   }
+  function fxAbilityLabel(c, ab) {
+    if (ab.crew) return `Crew ${ab.cost.crew} (it becomes a creature this turn)`;
+    const s = fxAbilityFull(c, ab);
+    return s.length > 90 ? s.slice(0, 88) + '…' : s;
+  }
+  function fxAbilityTitle(c, ab) { return ab.crew ? '' : fxAbilityFull(c, ab); }
   async function fxActivate(c, idx) {
     const loc = findCard(c.uid);
     if (!loc || !isLocalSeat(loc.seat)) return;
@@ -8732,7 +8742,7 @@ const Arena = (() => {
   }
   function fxMenuItems(c, seat) {
     if (!fxOn() || !isLocalSeat(seat) || c.faceDown) return [];
-    const items = fxActivatedOf(c).filter(({ ab }) => !(ab.cost && ab.cost.discardSelf)).map(({ ab, i }) => ({ label: (ab.kind === 'loyalty' ? 'Loyalty: ' : 'Activate: ') + fxAbilityLabel(c, ab), fn: () => fxActivate(c, i) }));
+    const items = fxActivatedOf(c).filter(({ ab }) => !(ab.cost && ab.cost.discardSelf)).map(({ ab, i }) => ({ label: (ab.kind === 'loyalty' ? 'Loyalty: ' : 'Activate: ') + fxAbilityLabel(c, ab), title: fxAbilityTitle(c, ab), fn: () => fxActivate(c, i) }));
     return items.length ? [{ section: 'Abilities' }, ...items, { sep: true }] : [];
   }
   function fxHandItems(c) {

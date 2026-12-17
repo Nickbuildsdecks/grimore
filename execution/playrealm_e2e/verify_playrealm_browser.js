@@ -34,6 +34,17 @@ async function newPage(browser, viewport = { width: 1600, height: 900 }) {
   const ctx = await browser.newContext({ viewport });
   const page = await ctx.newPage();
   const errs = await setup(page, { mockArt: MOCK_ART });
+  // A hand card stays raised while the pointer rests on it, as it does for a player, and can cover the battlefield.
+  // A test click on the table first moves the pointer off the hand, as a player would.
+  const L = Object.getPrototypeOf(page.locator('body'));
+  if (!L.__gmClick) {
+    const orig = L.click; L.__gmClick = true;
+    L.click = async function (opts) {
+      const onTable = await this.first().evaluate(e => !e.closest('#card-ctx-menu, .ctx-submenu, #dialog-modal, #fx-picker, #mode-banner'), null, { timeout: 2000 }).catch(() => false);
+      if (onTable) await this.page().mouse.move(800, 2).catch(() => {});
+      return orig.call(this, opts);
+    };
+  }
   return { page, errs, ctx };
 }
 
@@ -1759,7 +1770,7 @@ async function suiteRules(browser, base, r) {
     const lili = await perm('me', 'Liliana, Dreadhorde General', 'Legendary Planeswalker — Liliana', "Whenever a creature you control dies, draw a card.\n+1: Create a 2/2 black Zombie creature token.\n\u22124: Each player sacrifices two creatures.\n\u22129: Each opponent chooses a permanent they control of each permanent type and sacrifices the rest.", { counters: { loyalty: 9 } });
     await toMain();
     await page.locator(`.seat-me .card[data-uid="${lili}"]`).click({ button: 'right' }); await wait(page, 250);
-    const it = page.locator('#card-ctx-menu .ctx-item', { hasText: 'Loyalty: -9' });   // the menu shortens long ability text
+    const it = page.locator('#card-ctx-menu .ctx-item', { hasText: /Loyalty: [-−]9/ });   // the menu shortens long ability text
     assert(await it.count(), "Liliana's -9 should be in the menu");
     await it.first().click(); await wait(page, 400);
     await drain();
@@ -2725,7 +2736,7 @@ async function suiteRules(browser, base, r) {
     assert(await choosing(), 'The Earth Crystal should ask for targets');
     await page.locator(`.seat-me .card[data-uid="${ca}"]`).click(); await wait(page, 300);
     if (await choosing()) { await page.locator(`.seat-me .card[data-uid="${cb}"]`).click(); await wait(page, 300); }
-    const ecDone = page.locator('#mode-banner .fx-done'); if (await ecDone.count()) { await ecDone.click(); await wait(page, 400); }
+    const ecDone = page.locator('#mode-banner .fx-done'); if (await ecDone.isVisible()) { await ecDone.click(); await wait(page, 400); }
     for (let i = 0; i < 20 && !(await page.locator('#dialog-modal.open #dialog-body input').count()); i++) await wait(page, 200);
     const ecf = page.locator('#dialog-modal.open #dialog-body input');
     assert((await ecf.count()) === 2, `the split should ask about 2 creatures, it asked about ${await ecf.count()}`);
@@ -3588,7 +3599,7 @@ async function suiteRules(browser, base, r) {
     await handCard(cc).click(); await wait(page, 400);
     assert(await choosing(), 'no target prompt for Clever Concealment');
     await page.locator(`.seat-me .card[data-uid="${bear}"]`).click(); await wait(page, 300);
-    const done = page.locator('#mode-banner .fx-done'); if (await done.count()) { await done.click(); await wait(page, 300); }
+    const done = page.locator('#mode-banner .fx-done'); if (await done.isVisible()) { await done.click(); await wait(page, 300); }
     await settle(); await wait(page, 500);
     const ph = await page.evaluate(u => ({ out: (Arena._state().players.me.phasedOut || []).some(c => c.uid === u), bf: Arena._state().players.me.zones.battlefield.some(c => c.uid === u) }), bear);
     assert(ph.out && !ph.bf, `the Bears should have phased out: ${JSON.stringify(ph)}`);
