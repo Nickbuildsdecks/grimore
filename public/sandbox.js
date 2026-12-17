@@ -6371,6 +6371,7 @@ const Arena = (() => {
         return;
       case 'dig': await fxDigLocal(op, ctx); return;
       case 'cascade': await fxCascade(op, ctx); return;
+      case 'revealUntil': await fxRevealUntil(op, ctx); return;
       case 'rebound': {
         const f = findCard(op.uid);
         if (!f || f.zone !== 'exile' || !isLocalSeat(f.seat)) return;
@@ -7350,6 +7351,39 @@ const Arena = (() => {
     for (let i = rest.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [rest[i], rest[j]] = [rest[j], rest[i]]; }
     rest.forEach(c => { const f = findCard(c.uid); if (f && f.zone === 'exile') moveCard(c.uid, seat, 'library', { silent: true, toBottom: true }); });
     if (rest.length) log(`${pname(seat)} put ${rest.length} card${rest.length === 1 ? '' : 's'} on the bottom of their library in a random order.`);
+    requestRender();
+  }
+  // "reveal cards from the top of your library until you reveal a creature card" (CR 701.20): the card found goes
+  // to your hand, the battlefield, or is cast free; the rest go to the bottom in a random order or to the graveyard
+  async function fxRevealUntil(op, ctx) {
+    const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+    const lib = P(seat).zones.library;
+    const shown = [];
+    let hit = null, guard = lib.length;
+    while (lib.length && guard-- > 0) {
+      const top = lib[0];
+      moveCard(top.uid, seat, 'exile', { silent: true });
+      shown.push(top);
+      if (fxSpecOk(top, op.spec)) { hit = top; break; }
+    }
+    log(`${escapeHtml(ctx.srcName)}: ${pname(seat)} revealed ${shown.length ? shown.map(c => nm(c)).join(', ') : 'no cards'}${hit ? '' : `, and no ${escapeHtml(op.spec)} card`}.`);
+    let used = false;
+    if (hit) {
+      if (op.dest === 'hand') { moveCard(hit.uid, seat, 'hand', { silent: true }); used = true; log(`${pname(seat)} put ${nm(hit)} into their hand.`); }
+      else if (op.dest === 'battlefield') { moveCard(hit.uid, seat, 'battlefield', { silent: true, tapped: !!op.tapped }); used = true; log(`${pname(seat)} put ${nm(hit)} onto the battlefield${op.tapped ? ' tapped' : ''}.`); }
+      else if (op.dest === 'cast') {
+        const land = typesOf(hit).isLand;
+        const go = land ? false : !fxHuman(seat) ? fxCanCast(hit, seat) : await confirmDialog(`${escapeHtml(ctx.srcName)}: ${escapeHtml(hit.name)}`, `Cast ${escapeHtml(hit.name)} without paying its mana cost? If you don't, it goes with the other revealed cards.`, 'Cast it free');
+        if (go && await fxCast(hit, seat, { fromZone: 'exile', free: true })) { used = true; log(`${pname(seat)} cast ${nm(hit)} without paying its mana cost.`); }
+      }
+    }
+    const rest = shown.filter(c => !(used && hit && c.uid === hit.uid)).filter(c => { const f = findCard(c.uid); return f && f.zone === 'exile'; });
+    if (op.rest === 'graveyard') { rest.forEach(c => moveCard(c.uid, seat, 'graveyard', { silent: true })); if (rest.length) log(`${pname(seat)} put ${rest.length} revealed card${rest.length === 1 ? '' : 's'} into their graveyard.`); }
+    else {
+      for (let i = rest.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [rest[i], rest[j]] = [rest[j], rest[i]]; }
+      rest.forEach(c => moveCard(c.uid, seat, 'library', { silent: true, toBottom: true }));
+      if (rest.length) log(`${pname(seat)} put ${rest.length} card${rest.length === 1 ? '' : 's'} on the bottom of their library in a random order.`);
+    }
     requestRender();
   }
   // Twincast, Reverberate: a copy of a spell goes on the stack above it (CR 707.10). It keeps the
