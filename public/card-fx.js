@@ -54,7 +54,7 @@
     plainswalk: 'auto', 'nonbasic landwalk': 'auto', landwalk: 'assist', daybound: 'manual', nightbound: 'manual', ravenous: 'manual',
     compleated: 'none', 'read ahead': 'manual', enlist: 'manual', specialize: 'manual', discover: 'manual',
     gift: 'manual', impending: 'manual', 'job select': 'manual', freerunning: 'manual', ascend: 'manual',
-    mobilize: 'manual',
+    mobilize: 'manual', soulshift: 'manual',
   };
   const KW_NAMES = Object.keys(KEYWORDS).sort((a, b) => b.length - a.length);
   function keywordOf(part) {
@@ -122,6 +122,10 @@
     'multicolored', 'monocolored', 'nonwhite', 'nonblue', 'nonblack', 'nonred', 'nongreen', 'snow', 'token', 'nonhuman', 'face-down']);
   // longest first; value = kinds the target may be
   const NOUNS = [
+    // both types at once: "target artifact creature", "target enchantment creature" (CR 205.2a)
+    ['artifact creature', ['creature'], null, { alsoType: 'artifact' }],
+    ['enchantment creature', ['creature'], null, { alsoType: 'enchantment' }],
+    ['artifact land', ['land'], null, { alsoType: 'artifact' }],
     ['creature or planeswalker card', ['card'], null, { cardTypes: ['creature', 'planeswalker'] }],
     ['artifact or enchantment card', ['card'], null, { cardTypes: ['artifact', 'enchantment'] }],
     ['creature or land card', ['card'], null, { cardTypes: ['creature', 'land'] }],
@@ -223,6 +227,9 @@
     if (!noun) {
       const sub = /^([a-z]+) (creature|permanent)s?\b/.exec(rest);
       if (sub && !ADJ.has(sub[1])) { spec.subtype = sub[1]; noun = { kinds: [sub[2]], len: sub[0].length }; }
+      // soulshift: "target spirit card with mana value 4 or less from your graveyard"
+      const sc = !noun && /^([a-z]+) cards?\b/.exec(rest);
+      if (sc && !ADJ.has(sc[1]) && !NOUNS.some(n => n[0] === sc[1]) && !/^(?:that|the|a|an|this|each|other|another|any)$/.test(sc[1])) { spec.subtype = sc[1]; noun = { kinds: ['card'], len: sc[0].length }; }
     }
     // Swarmyard: "target insect, rat, spider, or squirrel" names creature types only
     if (!noun) {
@@ -504,6 +511,8 @@
     if (/^you control the artifact with the highest mana value or tied for the highest mana value$/.test(t)) return { highestArtMv: true };
     if (/^an opponent is the monarch$/.test(t)) return { oppMonarch: true };
     if (/^you(?:'re| are) the monarch$/.test(t)) return { monarch: true };
+    if (/^you have the city's blessing$/.test(t)) return { blessing: true };
+    if (/^you don't have the city's blessing$/.test(t)) return { blessing: false };
     if (/^there is no monarch$/.test(t)) return { noMonarch: true };
     if ((m = /^an opponent has (\d+) or less life$/.exec(t))) return { oppLifeMax: +m[1] };
     if ((m = new RegExp(`^~ has ${NUM} or more ([a-z+\\-/0-9]+) counters on it$`).exec(t)) && num(m[1]) != null) return { selfCounterMin: { kind: m[2], n: num(m[1]) } };
@@ -1338,7 +1347,7 @@
       // Noxious Gearhulk: "if a creature is destroyed this way, you gain life equal to its toughness"
       if ((m0 = /^if (?:a creature|that creature|it) (?:is|was) destroyed this way, you gain life equal to its toughness$/.exec(s)) && eff.ops.some(o => o.op === 'destroy')) { eff.ops.push({ op: 'if', cond: { destroyedMin: 1 }, ops: [{ op: 'gainLife', who: { you: true }, amt: { destroyedTough: true } }] }); continue; }
       // Entish Restoration: "if you control a creature with power 4 or greater, instead search your library for up to three ..."
-      if ((m0 = /^if (.+?), instead (.+)$/.exec(s)) && eff.ops.length) {
+      if ((m0 = /^if (.+?), instead (?:only )?(.+)$/.exec(s)) && eff.ops.length) {
         const cond = parseCond(m0[1]);
         const sub = cond && parseEffect(m0[2], null, { thatPlayer: ctx.thatPlayer, evAmt: ctx.evAmt });
         const n = sub && sub.status === 'auto' && !(sub.targets || []).length ? sub.ops.length : 0;
@@ -1415,6 +1424,7 @@
     [/^~ becomes level (\d+)$/, (m) => ({ event: ['classLevel'], filter: { lv: +m[1] } })],
     // monstrosity (CR 701.37)
     [/^~ becomes monstrous$/, () => ({ event: ['monstrous'] })],
+    [/^~ exploits a creature$/, () => ({ event: ['exploits'] })],
     // Orcish Bowmasters
     [/^~ enters(?: the battlefield)? and whenever an opponent draws a card except the first one they draw in each of their draw steps$/, () => ({ event: ['etb', 'oppDraw'], filter: { notFirstDraw: true } })],
     [/^~ enters(?: the battlefield)?(?: or attacks)?$/, (m) => ({ event: /attacks/.test(m[0]) ? ['etb', 'attack'] : ['etb'] })],
@@ -1947,6 +1957,11 @@
       if (sub && !colorWords.length && sub.split(' ').length > 1) return null;
       return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], subtype: sub && !colorWords.length ? sub : null, color: colorWords.length ? COLORS[colorWords[0]] : null, p: +m[3], t: +m[4], kws }, status: m[5] && !kws.length ? 'assist' : 'auto' };
     }
+    // creature-type lords written with the plural type: "other elves you control get +1/+1", "saprolings you control get +2/+2 and have haste"
+    if ((m = /^(other )?([a-z]+) you control (?:get ([+-]\d+)\/([+-]\d+)(?: and have (.+))?|have (.+))$/.exec(line)) && /s$|^merfolk$|^kithkin$|^sliver$/.test(m[2]) && !TYPE_PLURALS.test(m[2]) && !GROUP_NOT_SUB.has(m[2]) && !COLORS[m[2]] && !/^(?:nontokens|nonlands|attackers|blockers|creatures)$/.test(m[2])) {
+      const kt = m[5] || m[6]; const kws = kt ? kwSplit(kt) : [];
+      if (!kt || kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], subtype: singular(m[2]), color: null, p: m[3] ? +m[3] : 0, t: m[4] ? +m[4] : 0, kws }, status: 'auto' };
+    }
     if ((m = /^attacking creatures you control (?:get ([+-]\d+)\/([+-]\d+)(?: and )?)?(?:have (.+))?$/.exec(line)) && (m[1] || m[3])) { const kws = m[3] ? kwSplit(m[3]) : []; return !m[3] || kws.length ? { kind: 'static', text: line, buff: { who: 'mine', attacking: true, p: m[1] ? +m[1] : 0, t: m[2] ? +m[2] : 0, kws }, status: 'auto' } : null; }
     if ((m = /^~ and other (permanents|creatures) you control have (.+)$/.exec(line))) { const kws = kwSplit(m[2]); return kws.length ? { kind: 'static', text: line, buff: { who: 'mine', p: 0, t: 0, kws, perms: m[1] === 'permanents' }, status: 'auto' } : null; }
     // Avacyn, Angel of Hope: "other permanents you control have indestructible"
@@ -2180,6 +2195,7 @@
           }
           if (k.name === 'evolve') out.triggers.push({ kind: 'trigger', text: 'evolve', event: ['etbOther'], filter: { kind: 'creature', ctrl: 'you', other: true, evolve: true }, effect: { targets: [], ops: [{ op: 'counters', to: { self: true }, kind: '+1/+1', amt: { n: 1 } }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
           if (k.name === 'rebound') { k.status = 'auto'; out.rebound = true; }
+          if (k.name === 'ascend') { k.status = 'auto'; out.ascend = true; }
           if (k.name === 'hideaway') { const n = /^\d+$/.test(k.param) ? +k.param : 4; k.status = 'auto'; out.triggers.push({ kind: 'trigger', text: 'hideaway ' + n, event: ['etb'], effect: { targets: [], ops: [{ op: 'hideaway', n }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true }); }
           if (k.name === 'cumulative') {
             // cumulative upkeep (CR 702.24): age counter, then pay the cost for each, or sacrifice it
@@ -2190,6 +2206,22 @@
             else if ((mm = /^pay (\d+) life$/.exec(cost))) pay = { life: +mm[1] };
             if (pay) { k.status = 'auto'; out.triggers.push({ kind: 'trigger', text: 'cumulative upkeep ' + cost, event: ['upkeep'], effect: { targets: [], ops: [{ op: 'cumUpkeep', pay }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true }); }
           }
+          // soulshift N (CR 702.46): when it dies, you may return a Spirit card with mana value N or less from your graveyard
+          if (k.name === 'soulshift' && /^\d+$/.test(k.param)) {
+            const e = parseEffect(`you may return target spirit card with mana value ${k.param} or less from your graveyard to your hand`, null, { last: 'self' });
+            if (e.status === 'auto') { k.status = 'auto'; out.triggers.push({ kind: 'trigger', text: 'soulshift ' + k.param, event: ['dies'], effect: e, status: 'auto', keyword: true }); }
+          }
+          // modular N (CR 702.43): enters with N +1/+1 counters; when it dies, its +1/+1 counters may go onto an artifact creature
+          if (k.name === 'modular' && /^\d+$/.test(k.param)) {
+            const e = parseEffect('you may put a +1/+1 counter on target artifact creature for each +1/+1 counter on ~', null, { last: 'self' });
+            if (e.status === 'auto') { k.status = 'auto'; out.statics.push({ kind: 'static', text: 'modular ' + k.param, entersWith: { n: +k.param, kind: '+1/+1' }, status: 'auto' }); out.triggers.push({ kind: 'trigger', text: 'modular ' + k.param, event: ['dies'], effect: e, status: 'auto', keyword: true }); }
+          }
+          // bloodthirst N (CR 702.54): enters with N +1/+1 counters if an opponent was dealt damage this turn
+          if (k.name === 'bloodthirst' && /^\d+$/.test(k.param)) { k.status = 'auto'; out.statics.push({ kind: 'static', text: 'bloodthirst ' + k.param, entersWith: { n: +k.param, kind: '+1/+1', oppDamaged: true }, status: 'auto' }); }
+          // exploit (CR 702.110): when it enters, you may sacrifice a creature
+          if (k.name === 'exploit') { k.status = 'auto'; out.triggers.push({ kind: 'trigger', text: 'exploit', cond: '~ enters', event: ['etb'], effect: { targets: [], ops: [{ op: 'sacrifice', who: { you: true }, amt: { n: 1 }, kind: 'creature', other: false, optional: true, exploit: true }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true }); }
+          // flanking (CR 702.25): whenever a creature without flanking blocks this creature, the blocker gets -1/-1 until end of turn
+          if (k.name === 'flanking') { k.status = 'auto'; out.flanking = (out.flanking || 0) + 1; out.triggers.push({ kind: 'trigger', text: 'flanking', event: ['flanked'], effect: { targets: [], ops: [{ op: 'pump', to: { ev: true }, p: -1, t: -1, kws: [] }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true }); }
           if (k.name === 'afterlife') out.triggers.push({ kind: 'trigger', text: 'afterlife', event: ['dies'], effect: { targets: [], ops: [{ op: 'tokens', amt: { n: num(k.param) || 1 }, def: { name: 'Spirit', typeLine: 'Token Creature — Spirit', power: 1, toughness: 1, colors: 'WB', oracle: 'Flying' } }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
           out.nodes.push({ kind: 'keyword', text: k.name + (k.param ? ' ' + k.param : ''), status: k.status, keyword: k });
         });
@@ -2326,10 +2358,12 @@
       if (zone !== (spec.zone || 'graveyard')) return false;
       if (spec.cardTypes && !spec.cardTypes.some(x => x === 'permanent' ? !(t.isInstant || t.isSorcery) : t['is' + x[0].toUpperCase() + x.slice(1)])) return false;
       if (!spec.cardTypes && !spec.kinds.includes('card') && !spec.kinds.some(k => t['is' + k[0].toUpperCase() + k.slice(1)])) return false;
+      if (spec.subtype && !new RegExp(`\\b(?:${spec.subtype})s?\\b`).test(String(obj.typeLine || '').toLowerCase())) return false;
     } else {
       if (zone !== 'battlefield') return false;
       const kindOk = spec.kinds.some(k => k === 'permanent' || (k === 'vehicle' ? /vehicle/.test(obj.typeLine || '') : t['is' + k[0].toUpperCase() + k.slice(1)]));
       if (!kindOk) return false;
+      if (spec.alsoType && !t['is' + spec.alsoType[0].toUpperCase() + spec.alsoType.slice(1)]) return false;
       if (spec.subtype && !new RegExp(`\\b(?:${spec.subtype})s?\\b`).test(String(obj.typeLine || '').toLowerCase())) return false;
       if (spec.notSubtype && new RegExp(`\\b${spec.notSubtype}s?\\b`).test(String(obj.typeLine || '').toLowerCase())) return false;
     }
