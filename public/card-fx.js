@@ -2595,7 +2595,7 @@
       if (mt) {
         // in "whenever ~ attacks, choose one — • it gets +2/+0" the mode's "it" is ~ itself
         const selfT = /^(?:when|whenever) ~ /.test(mt[1]);
-        const r = parseModal([mt[2] + ' —'].concat(lines.slice(i + 1).map(x => selfT ? x.replace(/^([•▪●]\s*)it (?=gets |gains |has |deals |fights |can't |becomes )/, '$1~ ') : x)), 0);
+        const r = parseModal([mt[2] + ' —'].concat(lines.slice(i + 1).map(x => selfT ? x.replace(/^([•▪●]\s*)it (?=gets |gains |has |deals |fights |can't |becomes )/, '$1~ ').replace(/^([•▪●]\s*put (?:a|an|one|two|three|four|five|x) [^.]*?counters? on) it(?=\.?$)/, '$1 ~') : x)), 0);
         if (r) {
           const t = parseTrigger(mt[1] + ', draw a card');
           if (t.event && t.status !== 'manual') {
