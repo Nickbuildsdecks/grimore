@@ -1146,6 +1146,37 @@ async function suiteRules(browser, base, r) {
     await page.evaluate(() => { Arena._state().players.p2.life = 40; });
     await dropMine('Fiery Emancipation'); await dropMine('Torbran, Thane of Red Fell');
   });
+  await r.step(page, 'Round 27: Fumigate gains life for each creature destroyed, Tragic Slip is bigger after a death', async () => {
+    await toMain();
+    await page.evaluate(() => { const s = Arena._state(); s.fxDied = null; s.players.me.life = 20; });
+    const mine = await myCreature('Test Knight', 'Creature — Human Knight', '', '2', '2');
+    const b1 = await oppBear(), b2 = await oppBear(); await wait(page, 300);
+    const fum = await inject('Fumigate', 'Sorcery', 'Destroy all creatures. You gain 1 life for each creature destroyed this way.'); await wait(page, 300);
+    const l0 = await life('me');
+    await handCard(fum).click(); await wait(page, 400); await settle(); await wait(page, 600);
+    for (const u of [mine, b1, b2]) assert(/graveyard/.test(String(await where(u))), 'Fumigate left a creature on the battlefield: ' + (await where(u)));
+    const gained = (await life('me')) - l0;
+    assert(gained === 3, `Fumigate destroyed 3 creatures, so it should gain 3 life, it gained ${gained}`);
+    // Morbid: a creature died this turn, so Tragic Slip gives -13/-13
+    const big = await oppBear(); await wait(page, 300);
+    await page.evaluate(u => { const c = Arena._state().players.p2.zones.battlefield.find(x => x.uid === u); c.power = '6'; c.toughness = '6'; }, big);
+    const slip = await inject('Tragic Slip', 'Instant', 'Target creature gets -1/-1 until end of turn.\nMorbid — That creature gets -13/-13 until end of turn instead if a creature died this turn.'); await wait(page, 300);
+    await handCard(slip).click(); await wait(page, 400);
+    assert(await choosing(), 'Tragic Slip asked for no target');
+    await page.locator(`.seat-opp .card[data-uid="${big}"]`).click(); await wait(page, 300);
+    await settle(); await wait(page, 700);
+    assert(/graveyard/.test(String(await where(big))), 'with morbid on, Tragic Slip should kill a 6/6, it is in ' + (await where(big)));
+    // No death this turn: only -1/-1
+    await page.evaluate(() => { Arena._state().fxDied = null; });
+    const big2 = await oppBear(); await wait(page, 300);
+    await page.evaluate(u => { const c = Arena._state().players.p2.zones.battlefield.find(x => x.uid === u); c.power = '6'; c.toughness = '6'; }, big2);
+    const slip2 = await inject('Tragic Slip', 'Instant', 'Target creature gets -1/-1 until end of turn.\nMorbid — That creature gets -13/-13 until end of turn instead if a creature died this turn.'); await wait(page, 300);
+    await handCard(slip2).click(); await wait(page, 400);
+    await page.locator(`.seat-opp .card[data-uid="${big2}"]`).click(); await wait(page, 300);
+    await settle(); await wait(page, 700);
+    assert(/battlefield/.test(String(await where(big2))), 'without a death this turn, Tragic Slip should only give -1/-1, but the 6/6 left the battlefield');
+    await page.evaluate(u => { const p = Arena._state().players.p2; p.zones.battlefield = p.zones.battlefield.filter(x => x.uid !== u); }, big2);
+  });
   await r.step(page, 'Round 24: Veil of Summer, Mistrise Village and Haywire Mite', async () => {
     await toMain();
     // Veil of Summer: a card only if an opponent cast a blue or black spell, no counters this turn, hexproof from blue and black

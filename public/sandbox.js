@@ -4793,6 +4793,8 @@ const Arena = (() => {
     if (a.x) return (ctx.x || 0) * (a.x === -1 ? -1 : 1);
     if (a.sacrificedPower) return ctx.sacPower || 0;
     if (a.sacrificedMv) return ctx.sacMv || 0;
+    if (a.destroyedN) return ctx.destroyedN || 0;
+    if (a.destroyedTough) return ctx.destroyedTough || 0;
     if (a.lastDamage) return ctx.lastDamage || 0;
     if (a.spellsBefore) return Math.max(0, (ctx.castN || 1) - 1);
     if (a.lifeLost) return ctx.lifeLost || 0;
@@ -4950,7 +4952,11 @@ const Arena = (() => {
     const tl = String(faceOf(c).typeLine || c.typeLine || '').toLowerCase();
     const f = String(filter || '').toLowerCase().replace(/ cards?$/, '').trim();
     if (!f || f === 'a' || f === 'card') return true;
-    return f.split(/,? or |, /).some(alt => alt.trim().split(/\s+/).filter(w => !['a', 'an', 'card', 'cards'].includes(w)).every(w => {
+    // "basic Swamp, Mountain, or Forest": "basic" covers every choice, not just the first (Riveteers Overlook)
+    const alts = f.split(/,? or |, /).map(x => x.trim());
+    const lead = /^((?:basic|snow|legendary) )/.exec(alts[0] || '');
+    if (lead) for (let i = 1; i < alts.length; i++) if (!alts[i].startsWith(lead[1]) && !/\s/.test(alts[i])) alts[i] = lead[1] + alts[i];
+    return alts.some(alt => alt.split(/\s+/).filter(w => !['a', 'an', 'card', 'cards'].includes(w)).every(w => {
       if (w === 'basic') return /\bbasic\b/.test(tl);
       if (w === 'nonland') return !/\bland\b/.test(tl);
       if (w === 'noncreature') return !/\bcreature\b/.test(tl);
@@ -5002,6 +5008,8 @@ const Arena = (() => {
           if (isLocalSeat(fxCtrlOf(o.uid)) && typesOf(c).hasIndestructible) { log(`${nm(c)} is indestructible.`); return; }
           fxBeam(ctx, o);
           if (isLocalSeat(fxCtrlOf(o.uid)) && !op.noRegen && fxTryRegen(c)) return;
+          // last known information for "you gain life equal to its toughness" (CR 608.2h)
+          if (!typesOf(c).hasIndestructible) { ctx.destroyedN = (ctx.destroyedN || 0) + 1; ctx.destroyedTough = Math.max(0, +((effectivePT(c) || {}).toughness) || 0); }
           fxMoveTo(o, 'graveyard', op.noRegen ? { noRegen: 1 } : {});
         });
         return;
@@ -6395,6 +6403,8 @@ const Arena = (() => {
     if (cond.selfCounterMin) { const c = cardByUid(ctx.srcUid); if (!c || ((c.counters || {})[cond.selfCounterMin.kind] || 0) < cond.selfCounterMin.n) return false; }
     if (cond.gyMin != null && (!p || p.zones.graveyard.length < cond.gyMin)) return false;
     if (cond.tokenTurn && !(p && p.tokenTurn === state.turn)) return false;
+    if (cond.diedTurn && fxDiedThisTurn() < 1) return false;
+    if (cond.destroyedMin && (ctx.destroyedN || 0) < cond.destroyedMin) return false;
     if (cond.oppCastCol && !fxOppsOf(ctx.controller).some(s => { const e = state.fxCastLog && state.fxCastLog[s]; return e && e.turn === state.turn && [...cond.oppCastCol].some(k => String(e.cols || '').includes(k)); })) return false;
     if (cond.oppSpellsMin != null && !fxOppsOf(ctx.controller).some(s => { const e = state.fxCastLog && state.fxCastLog[s]; return e && e.turn === state.turn && e.all >= cond.oppSpellsMin; })) return false;
     if (cond.oppLostMin != null && !fxOppsOf(ctx.controller).some(s => { const e = state.fxLifeLost && state.fxLifeLost[s]; return e && e.turn === state.turn && e.n >= cond.oppLostMin; })) return false;
@@ -7500,7 +7510,7 @@ const Arena = (() => {
       // another player's permanent entered or died: their "whenever a creature an opponent controls ..." work here (CR 603.2)
       const pre = P(slot) && P(slot).mpSeat != null ? P(slot).mpSeat + ':' : '';
       const ev = { uid: pre + str(String(d.u), 24), seat: slot, typeLine: str(d.tl, 80), isToken: !!d.tok };
-      if (d.op === 'entered') fxEvent('etbOther', ev); else fxEvent('diesOther', ev);
+      if (d.op === 'entered') fxEvent('etbOther', ev); else { fxNoteDeath(); fxEvent('diesOther', ev); }
       return;
     }
     if (d.op === 'hold') {
@@ -7758,6 +7768,9 @@ const Arena = (() => {
     fxEvent('etb', { uid: c.uid, seat, x: castX });
     fxEvent('etbOther', { uid: c.uid, seat, typeLine: faceOf(c).typeLine || c.typeLine, isToken: !!c.isToken });
   }
+  // Morbid and similar: how many creatures died this turn, on any side (CR 700.4)
+  function fxNoteDeath() { if (!state.fxDied || state.fxDied.turn !== state.turn) state.fxDied = { turn: state.turn, n: 0 }; state.fxDied.n++; }
+  function fxDiedThisTurn() { return state.fxDied && state.fxDied.turn === state.turn ? state.fxDied.n : 0; }
   // A permanent left the battlefield. "Dies" means it went to a graveyard (CR 700.4).
   function fxOnLeave(c, seat, toZone) {
     delete c._wasCast;
@@ -7774,7 +7787,7 @@ const Arena = (() => {
     const ev = { uid: c.uid, seat, card: c, typeLine: faceOf(c).typeLine || c.typeLine, isToken: !!c.isToken, wasCreature: !!typesOf(c).isCreature, plus: !!(c.counters && c.counters['+1/+1']), minus: !!(c.counters && c.counters['-1/-1']) };
     if (c.faceDown) return;
     if (dies && typesOf(c).isCreature && state.mode === 'mp' && seat === 'me' && fxOn()) mpSend('fx', { op: 'died', u: c.uid, tl: String(ev.typeLine || '').slice(0, 80), tok: c.isToken ? 1 : 0 });
-    if (dies && typesOf(c).isCreature) { fxEvent('dies', ev); fxEvent('diesOther', ev); (c._hadAttached || []).forEach(a => fxEvent('attachedDies', { uid: a, seat, dead: c.uid })); }
+    if (dies && typesOf(c).isCreature) { fxNoteDeath(); fxEvent('dies', ev); fxEvent('diesOther', ev); (c._hadAttached || []).forEach(a => fxEvent('attachedDies', { uid: a, seat, dead: c.uid })); }
     else if (dies) fxEvent('dies', ev);
     delete c._hadAttached;
     fxEvent('ltb', ev); fxEvent('ltbOther', ev);

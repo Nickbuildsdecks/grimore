@@ -362,6 +362,7 @@
     if (/^that spell's mana value$/.test(t)) return { evMv: true };
     if ((m = /^the number of ([+-]1\/[+-]1|\w+) counters on ~$/.exec(t))) return { countersOn: m[1] };
     if (/^the number of opponents you have$/.test(t)) return { opponents: true };
+    if (/^the number of (?:creatures|permanents|nonland permanents) destroyed this way$/.test(t)) return { destroyedN: true };
     if (/^the number of basic land types among lands you control$/.test(t)) return { domain: true };
     if ((m = /^your devotion to (white|blue|black|red|green)(?: and (white|blue|black|red|green))?$/.exec(t))) return { devotion: COLORS[m[1]] + (m[2] ? COLORS[m[2]] : '') };
     if (/^the sacrificed creature's power$/.test(t)) return { sacrificedPower: true };
@@ -377,6 +378,8 @@
     if ((m = /^([+-]1\/[+-]1|\w+) counters? on ~$/.exec(t))) return { countersOn: m[1] };
     if (/^card in your hand$/.test(t)) return { hand: true };
     if (/^opponent you have$/.test(t)) return { opponents: true };
+    // Fumigate: "you gain 1 life for each creature destroyed this way"
+    if (/^(?:creature|permanent|nonland permanent|artifact|land) destroyed this way$/.test(t)) return { destroyedN: true };
     // "for each Elf you control"
     if ((m = /^(other )?([a-z]+) (you control|your opponents control|an opponent controls)$/.exec(t)) && !/s$/.test(m[2]) && !GROUP_NOT_SUB.has(m[2]) && !/^non/.test(m[2]) && !/^(?:land|artifact|creature|enchantment|planeswalker|permanent|token|card|spell|battle|equipment|aura|opponent|player|vehicle|saga|basic|snow|historic|legendary)$/.test(m[2])) {
       const grp = { each: 'permanent', adj: [], ctrl: m[3] === 'you control' ? 'you' : 'opp', subtype: m[2] }; if (m[1]) grp.other = true;
@@ -400,6 +403,8 @@
     t = String(t || '').trim();
     let m;
     if (/^it was a creature$/.test(t)) return { evWasCreature: true };
+    // Morbid (Tragic Slip): any creature, on any side, died this turn
+    if (/^(?:a|another) creature died this turn$/.test(t)) return { diedTurn: true };
     // addendum: the spell resolves in the main phase it was cast in, so checking the phase now is the same test
     if (/^you cast (?:~|this spell) during your main phase$/.test(t)) return { castMain: true };
     if (/^you control (?:your commander|a commander)$/.test(t)) return { ctrlCommander: true };
@@ -991,10 +996,13 @@
       if ((m0 = /^when you do, (.+)$/.exec(s)) && eff.ops.length) {
         const prev = [];
         while (eff.ops.length && eff.ops[eff.ops.length - 1].optional && eff.ops[eff.ops.length - 1]._sent === si - 1) prev.unshift(eff.ops.pop());
+        // Riveteers Overlook: "sacrifice it. When you do, ..." follows a cost that isn't optional
+        let must = false;
+        if (!prev.length && /^(?:sacSelf|sacrifice|discard)$/.test(eff.ops[eff.ops.length - 1].op) && !eff.ops[eff.ops.length - 1].optional) { prev.push(eff.ops.pop()); must = true; }
         const sub = prev.length ? parseEffect(m0[1], null, { thatPlayer: ctx.thatPlayer, evAmt: ctx.evAmt }) : null;
         if (sub && sub.status === 'auto' && (sub.ops || []).length) {
           prev.forEach(o => { delete o.optional; delete o._sent; });
-          eff.ops.push({ op: 'ifDo', ops: prev, reflex: Object.assign(sub, { text: m0[1] }), optional: true, ask: eff._lastText });
+          eff.ops.push(must ? { op: 'ifDo', ops: prev, reflex: Object.assign(sub, { text: m0[1] }), mandatory: true } : { op: 'ifDo', ops: prev, reflex: Object.assign(sub, { text: m0[1] }), optional: true, ask: eff._lastText });
           continue;
         }
         eff.ops = eff.ops.concat(prev);
@@ -1055,6 +1063,8 @@
         if (cond && condOps(cond, m0[1], eff, ctx)) continue;
       }
       if ((m0 = /^if it's a land card, (?:that player|you|they) puts? it into (?:their|your) hand$/.exec(s)) && ctx._top) { ctx._top.ifLand = 'hand'; continue; }
+      // Noxious Gearhulk: "if a creature is destroyed this way, you gain life equal to its toughness"
+      if ((m0 = /^if (?:a creature|that creature|it) (?:is|was) destroyed this way, you gain life equal to its toughness$/.exec(s)) && eff.ops.some(o => o.op === 'destroy')) { eff.ops.push({ op: 'if', cond: { destroyedMin: 1 }, ops: [{ op: 'gainLife', who: { you: true }, amt: { destroyedTough: true } }] }); continue; }
       if ((m0 = /^if (.+?), (.+)$/.exec(s)) && !/^if (?:you do|you don't|~ was kicked|this spell was kicked|it was kicked)/.test(s)) {
         const cond = parseCond(m0[1]);
         if (cond && condOps(cond, m0[2], eff, ctx)) continue;
