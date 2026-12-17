@@ -438,6 +438,11 @@
     if (/^an opponent is the monarch$/.test(t)) return { oppMonarch: true };
     if (/^you(?:'re| are) the monarch$/.test(t)) return { monarch: true };
     if (/^there is no monarch$/.test(t)) return { noMonarch: true };
+    if ((m = /^an opponent has (\d+) or less life$/.exec(t))) return { oppLifeMax: +m[1] };
+    if ((m = new RegExp(`^~ has ${NUM} or more ([a-z+\\-/0-9]+) counters on it$`).exec(t)) && num(m[1]) != null) return { selfCounterMin: { kind: m[2], n: num(m[1]) } };
+    if ((m = new RegExp(`^(?:there are ${NUM} or more cards in your graveyard|${NUM} or more cards are in your graveyard)$`).exec(t))) return { gyMin: num(m[1] || m[2]) };
+    if (/^~ is equipped$/.test(t)) return { selfEquipped: true };
+    if (/^~ is enchanted$/.test(t)) return { selfEnchanted: true };
     return null;
   }
   // "you draw a card and gain 3 life", "@t0 sacrifices a creature, discards a card, and loses 3 life":
@@ -516,10 +521,12 @@
       if (m[6] && !add(m[6], m[7])) return null;
       return ops;
     }],
-    [new RegExp(`^(?:${SUBJ} )?deals? damage equal to (?:its|~'s|that creature's) power to (.+)$`), (m, ctx) => {
+    [new RegExp(`^(?:${SUBJ} )?deals? damage equal to (its|~'s|that creature's) power to (.+)$`), (m, ctx) => {
       const src = m[1] && m[1] !== '~' ? readRef(m[1], ctx) : { self: true };
-      const to = readRef(m[2], ctx); if (!to || !src) return null;
-      return [{ op: 'damage', amt: { powerOf: src }, to, src }];
+      // Terror of the Peaks: "~ deals damage equal to that creature's power" is the entering creature's power
+      const pw = m[2] === "that creature's" && (!m[1] || m[1] === '~') ? readRef('that creature', ctx) : m[2] === "~'s" ? { self: true } : src;
+      const to = readRef(m[3], ctx); if (!to || !src || !pw) return null;
+      return [{ op: 'damage', amt: { powerOf: pw }, to, src }];
     }],
     [/^(@t\d+|~) fights? (@t\d+|~|another target creature|up to one target creature)$/, (m, ctx) => {
       const a = readRef(m[1], ctx), b = readRef(m[2], ctx); if (!a || !b) return null;
@@ -677,6 +684,8 @@
     [/^(counter|destroy) (@t\d+) if it's (white|blue|black|red|green)$/, (m, ctx) => { const r = readRef(m[2], ctx); return r ? [{ op: m[1], to: r, ifColor: ({ white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' })[m[3]] }] : null; }],
     [/^destroy (@t\d+) if it has mana value (\d+) or less$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'destroy', to: r, ifMvMax: +m[2] }] : null; }],
     [new RegExp(`^exile the top ${NUM} cards? of your library$`), (m, ctx) => { ctx.last = 'exiled'; return [{ op: 'exileTop', amt: amount(m[1], ctx) }]; }],
+    // Ragavan, Gonti: the top card of another player's library
+    [/^exile the top card of (that player's|target player's|target opponent's|each opponent's|defending player's) library( face down)?$/, (m, ctx) => { const who = readRef(m[1].replace(/'s$/, ''), ctx); if (!who) return null; ctx.last = 'exiled'; return [{ op: 'exileTop', amt: { n: 1 }, who, faceDown: !!m[2] }]; }],
     [/^exile the top card of your library( face down)?$/, (m, ctx) => { ctx.last = 'exiled'; return [{ op: 'exileTop', amt: { n: 1 }, faceDown: !!m[1] }]; }],
     // Necropotence: the exiled card goes to your hand later
     [/^put (?:it|them|that card|those cards) into your hand$/, (m, ctx) => ctx.last === 'exiled' && !ctx.dig ? [{ op: 'bounce', to: { exiled: true } }] : null],
@@ -689,11 +698,11 @@
     [/^ad nauseam$/, () => [{ op: 'adNauseam' }]],
     [/^void play$/, () => [{ op: 'voidPlay', assist: true }]],
     // "you may play that card this turn", "until the end of your next turn, you may play those cards" (CR 611.2)
-    [/^(?:play|cast) (?:that card|those cards|them|it|the exiled cards?) (?:this turn|until (?:the )?end of (your next )?turn|(until your next end step))$/, (m, ctx) => ctx.last === 'exiled' ? [m[2] ? { op: 'playExiled', endStep: true } : { op: 'playExiled', next: !!m[1] }] : null],
+    [/^(?:play|cast) (?:that card|those cards|them|it|the exiled cards?) (?:this turn|until (?:the )?end of (your next )?turn|(until your next end step))$/, (m, ctx) => ctx.last === 'exiled' ? [Object.assign(m[2] ? { op: 'playExiled', endStep: true } : { op: 'playExiled', next: !!m[1] }, /\bcast\b/.test(m[0]) ? { castOnly: true } : {})] : null],
     // Tireless Provisioner: "create a food token or a treasure token"
     [/^create an? (food|treasure|clue|blood|map|gold) token or an? (food|treasure|clue|blood|map|gold) token$/, (m) => [{ op: 'tokenChoice', names: [m[1], m[2]].map(w => w[0].toUpperCase() + w.slice(1)) }]],
-    [/^(?:until (?:the )?end of (your next )?turn, )?you may (?:play|cast) (?:that card|those cards|them|it|the exiled cards?)(?: this turn| until (?:the )?end of (your next )?turn)?$/, (m, ctx) => ctx.last === 'exiled' ? [{ op: 'playExiled', next: !!(m[1] || m[2]) }] : null],
-    [/^(?:until your next end step, you may (?:play|cast) (?:that card|those cards|them|it|the exiled cards?)|you may (?:play|cast) (?:that card|those cards|them|it|the exiled cards?) until your next end step)$/, (m, ctx) => ctx.last === 'exiled' ? [{ op: 'playExiled', endStep: true }] : null],
+    [/^(?:until (?:the )?end of (your next )?turn, )?you may (?:play|cast) (?:that card|those cards|them|it|the exiled cards?)(?: this turn| until (?:the )?end of (your next )?turn)?$/, (m, ctx) => ctx.last === 'exiled' ? [Object.assign({ op: 'playExiled', next: !!(m[1] || m[2]) }, /\bcast\b/.test(m[0]) ? { castOnly: true } : {})] : null],
+    [/^(?:until your next end step, you may (?:play|cast) (?:that card|those cards|them|it|the exiled cards?)|you may (?:play|cast) (?:that card|those cards|them|it|the exiled cards?) until your next end step)$/, (m, ctx) => ctx.last === 'exiled' ? [Object.assign({ op: 'playExiled', endStep: true }, /\bcast\b/.test(m[0]) ? { castOnly: true } : {})] : null],
     [/^proliferate$/, () => [{ op: 'proliferate' }]],
     [/^gain (\d+|x) life$/, (m, ctx) => [{ op: 'gainLife', who: { you: true }, amt: amount(m[1], ctx) }]],
     // "you may pay 2 life. if you do / when you do, ..."
@@ -993,7 +1002,7 @@
       // a permission, not a choice: nothing to ask on resolution (CR 305.2)
       s = s.replace(/^(?:you may )?play (an|up to two|two|up to three|three) additional lands? this turn$/, (q, a) => `extra land drop ${/three/.test(a) ? 3 : /two/.test(a) ? 2 : 1}`);
       if (/^you may /.test(s)) { optional = true; s = s.replace(/^you may /, ''); }
-      if (/^(if|as long as|unless|for each|where|this ability|activate|spend|cast(?! a spell with mana value)|you can't|it costs|~ costs|this spell costs)\b/.test(s)) { eff.unparsed.push(raw); continue; }
+      if (/^(if|as long as|unless|for each|where|this ability|activate|spend|cast(?! a spell with mana value| (?:that card|those cards|them|it|the exiled cards?)\b)|you can't|it costs|~ costs|this spell costs)\b/.test(s)) { eff.unparsed.push(raw); continue; }
       let t = extractTargets(s, eff.targets);
       t = carrySubject(t);
       let all = [];
@@ -1066,6 +1075,10 @@
     [/^a creature you control deals combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true })],
     [/^one or more creatures you control (?:each )?with power greater than (?:their|its) base power deals? combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { pumped: true }, batch: true })],
     [/^you cast an? (artifact|enchantment|instant|sorcery|legendary|multicolored|historic|kicked|aura|equipment|vehicle) spell$/, (m) => ({ event: ['cast'], filter: { is: [m[1]] } })],
+    // Syr Konrad (CR 603.10a, 700.4): a creature dies, reaches a graveyard from elsewhere, or leaves your graveyard
+    [/^konrad-event$/, () => ({ event: ['diesOther', 'toGyOther', 'leftGy'], filter: { kind: 'creature', gyMine: true } })],
+    // Desecrated Tomb
+    [/^(?:one or more creature cards leave|a creature card leaves) your graveyard$/, (m) => ({ event: ['leftGy'], filter: { kind: 'creature', gyMine: true }, batch: /one or more/.test(m[0]) })],
     [/^you cast a spell$/, () => ({ event: ['cast'], filter: {} })],
     [/^an opponent casts a spell$/, () => ({ event: ['oppCast'], filter: {} })],
     // Esper Sentinel, Monastery Mentor-likes that count spells each turn
@@ -1144,7 +1157,7 @@
   ];
   function parseTrigger(line) {
     // a list in the condition would split at its first comma: Sram's "an aura, equipment, or vehicle spell"
-    const m = /^(when|whenever|at) (.+?), (.+)$/.exec(line.replace(/\ban aura, equipment, or vehicle spell\b/, 'an aura-equipment-or-vehicle spell'));
+    const m = /^(when|whenever|at) (.+?), (.+)$/.exec(line.replace(/\ban aura, equipment, or vehicle spell\b/, 'an aura-equipment-or-vehicle spell').replace(/^whenever another creature dies, or a creature card is put into a graveyard from anywhere other than the battlefield, or a creature card leaves your graveyard, /, 'whenever konrad-event, '));
     if (!m) return null;
     if (/^(?:you tap|a player taps|enchanted land is tapped|a land is tapped|you tap a land) .*for mana$/.test(m[2]) && /^(?:add|its controller adds|that player adds) /.test(m[3])) return { kind: 'trigger', text: line, status: 'none', mana: true };
     let cond = m[2].replace(/^you cast or copy /, 'you cast '), body = m[3], ifClause = null;
@@ -1194,6 +1207,7 @@
       else if (/^discard ~$/.test(part)) c.discardSelf = true;
       else if (/^pay life equal to the number of colors in your commanders?'? color identity$/.test(part)) c.lifeCmdColors = true;
       else if (/^sacrifice (a|an|another) ([a-z]+|nonland permanent|nontoken creature)$/.test(part) && !/^sacrifice \w+ (this|that|it)$/.test(part)) { const r = /^sacrifice (\w+) (.+)$/.exec(part); c.sac = { kind: r[2], other: r[1] === 'another' }; }
+      else if (/^sacrifice (two|three|four|five|six|seven|eight|nine|ten) (other )?(creatures|artifacts|lands|enchantments|permanents|nonland permanents|tokens|nontoken creatures)$/.test(part)) { const r = /^sacrifice (\w+) (other )?(.+)$/.exec(part); c.sac = { kind: r[3].replace(/s$/, ''), other: !!r[2], n: num(r[1]) }; }
       else if (/^remove (a|one|two|three|x) ([+-]1\/[+-]1|\w+) counters? from ~$/.test(part)) { const r = /^remove (\w+) (\S+)/.exec(part); c.removeCounters = { n: num(r[1]), kind: r[2] }; }
       else c.other.push(part);
     }
@@ -1228,7 +1242,30 @@
 
   // ── Static abilities ────────────────────────────────────
   function parseStatic(line) {
+    // "as long as X, Y", "Y as long as X", "during your turn, Y" (CR 611.3a): Y applies only while X is true
+    let cm = /^as long as (.+?), (.+)$/.exec(line) || /^during your turn, (.+)$/.exec(line) || /^(.+) as long as (.+)$/.exec(line);
+    if (cm && !/^(?:as long as|during your turn)/.test(cm[2] || '')) {
+      let condText, rest;
+      if (/^as long as /.test(line)) { condText = cm[1]; rest = cm[2]; }
+      else if (/^during your turn, /.test(line)) { condText = "it's your turn"; rest = cm[1]; }
+      else { rest = cm[1]; condText = cm[2]; }
+      const cond = parseCond(condText);
+      const inner = cond && rest && !/ as long as /.test(rest) ? parseStatic(rest) : null;
+      if (inner && inner.status === 'auto' && !inner.cond) return Object.assign({}, inner, { text: line, cond });
+    }
+    return parseStatic0(line);
+  }
+  function parseStatic0(line) {
     let m;
+    // "~ has haste", "~ gets +2/+2 and has flying": used with "as long as" (CR 611.3a)
+    { const KWS = 'flying|reach|deathtouch|lifelink|vigilance|haste|first strike|double strike|trample|indestructible|menace|hexproof|shroud';
+      const kwl = `(?:${KWS})(?:(?:, | and |, and )(?:${KWS}))*`;
+      let mm;
+      if ((mm = new RegExp(`^~ (?:gets ([+-]\\d+)/([+-]\\d+)(?: and has (${kwl}))?|has (${kwl}))$`).exec(line))) {
+        const kws = (mm[3] || mm[4] || '').split(/, and |, | and /).filter(Boolean);
+        return { kind: 'static', text: line, self: { p: mm[1] ? +mm[1] : 0, t: mm[2] ? +mm[2] : 0, kws }, status: 'auto' };
+      }
+    }
     // Propaganda, Ghostly Prison (CR 508.1h)
     if ((m = /^creatures can't attack you(?: or planeswalkers you control)? unless their controller pays \{(\d+)\} for each (?:creature they control that's attacking you|of those creatures)$/.exec(line))) return { kind: 'static', text: line, attackTax: +m[1], status: 'auto' };
     // Mox Diamond (CR 614.1c)
@@ -1273,6 +1310,23 @@
     if (/^if an effect would put one or more counters on a permanent you control, it puts twice that many of those counters on that permanent instead$/.test(line)) return { kind: 'static', text: line, repl: { counterMult: 2 }, status: 'auto' };
     if (/^if one or more \+1\/\+1 counters would be put on a (?:creature|permanent) you control, that many plus one \+1\/\+1 counters are put on it instead$/.test(line)) return { kind: 'static', text: line, repl: { plusOneAdd: 1 }, status: 'auto' };
     if (/^if one or more \+1\/\+1 counters would be put on a creature you control, twice that many \+1\/\+1 counters are put on (?:it|that creature) instead$/.test(line)) return { kind: 'static', text: line, repl: { plusOneMult: 2 }, status: 'auto' };
+    // Courser of Kruphix, Mystic Forge, Bolas's Citadel, Future Sight (CR 401.5): the top of your library
+    if (/^you may look at the top card of your library (?:at )?any time$/.test(line)) return { kind: 'static', text: line, top: { look: true }, status: 'auto' };
+    if (/^play with the top card of your library revealed$/.test(line)) return { kind: 'static', text: line, top: { reveal: true }, status: 'auto' };
+    let payLifeTop = false;
+    { const pl = /\. if you cast a spell this way, pay life equal to its mana value rather than pay its mana cost$/; if (/from the top of your library\. if you cast/.test(line) && pl.test(line)) { line = line.replace(pl, ''); payLifeTop = true; } }
+    // the table leaves mana colors to the players, so this needs nothing from it
+    if (/^you (?:can|may) spend mana as though it were mana of any (?:type|color) to cast (?:[a-z ]+ )?spells$/.test(line)) return { kind: 'static', text: line, anyMana: true, status: 'auto' };
+    if ((m = /^you may (play lands|cast ([a-z, ]+?) spells|play lands and cast ([a-z, ]+?)spells|play lands and cast spells|play the top card of your library|cast spells) from the top of your library$/.exec(line)) || (m = /^you may (play the top card) of your library$/.exec(line))) {
+      const lands = /play lands|play the top card/.test(m[1]);
+      let spells = /cast|play the top card/.test(m[1]) ? null : false;
+      const kw = m[2] || m[3];
+      if (kw && kw.trim()) spells = kw.replace(/\band\b|\bor\b|,/g, ' ').trim().split(/\s+/).filter(w => w && w !== 'spells');
+      if (Array.isArray(spells) && !spells.every(w => ['artifact', 'creature', 'colorless', 'noncreature', 'instant', 'sorcery', 'enchantment', 'planeswalker', 'nonland', 'historic', 'legendary'].includes(w))) return null;
+      return { kind: 'static', text: line, top: payLifeTop ? { lands, spells, payLife: true } : { lands, spells }, status: 'auto' };
+    }
+    if (/^if you cast a spell this way, pay life equal to its mana value rather than pay its mana cost$/.test(line)) return { kind: 'static', text: line, top: { payLife: true }, status: 'auto' };
+    if ((m = /^spells your opponents cast that target ~ cost an additional (\d+) life to cast$/.exec(line))) return { kind: 'static', text: line, targetLifeTax: +m[1], status: 'auto' };
     if ((m = /^you may play (an|two) additional lands? on each of your turns$/.exec(line))) return { kind: 'static', text: line, extraLands: m[1] === 'two' ? 2 : 1, status: 'auto' };
     if ((m = /^~ gets \+(\d+)\/\+(\d+) for each (other )?(artifact|creature|land|enchantment|equipment|aura)s? you control$/.exec(line))) return { kind: 'static', text: line, self: { per: { p: +m[1], t: +m[2], kind: m[4], other: !!m[3] } }, status: 'auto' };
     // Psychosis Crawler, Maro (CR 604.3): a characteristic-defining ability

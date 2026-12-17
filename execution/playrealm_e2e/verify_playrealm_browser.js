@@ -898,6 +898,19 @@ async function suiteRules(browser, base, r) {
     await handCard(gl).click(); await wait(page, 400); await settle(); await wait(page, 500);
     assert((await hand()) === h1, `hand went from ${h1} to ${await hand()}; the second enchantment should draw one`);
   });
+  await r.step(page, 'a conditional ability turns on and off with the opponent\'s life total', async () => {
+    await toMain();
+    const tb = await inject('Test Bear', 'Creature — Bear', 'Test Bear gets +3/+3 and has haste as long as an opponent has 10 or less life.'); await wait(page, 300);
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.hand.find(x => x.uid === u); c.manaCost = ''; c.cmc = 0; c.power = '2'; c.toughness = '2'; }, tb);
+    await handCard(tb).click(); await wait(page, 400); await settle(); await wait(page, 500);
+    const pt = () => page.evaluate(u => { const d = Arena._debug(u); return d.card && d.card.pt ? d.card.pt.power + '/' + d.card.pt.toughness : 'none'; }, tb);
+    await page.evaluate(() => { const s = Arena._state(); Arena.changeLife('p2', 15 - s.players.p2.life); }); await wait(page, 400);
+    assert((await pt()) === '2/2', `with the opponent at 15 the bear is ${await pt()}, wanted 2/2`);
+    await page.evaluate(() => Arena.changeLife('p2', -5)); await wait(page, 400);
+    assert((await pt()) === '5/5', `with the opponent at 10 the bear is ${await pt()}, wanted 5/5`);
+    await page.evaluate(() => Arena.changeLife('p2', 5)); await wait(page, 400);
+    assert((await pt()) === '2/2', `back at 15 the bear is ${await pt()}, wanted 2/2`);
+  });
   await r.step(page, "Thassa's Oracle wins the game when your devotion to blue covers your library", async () => {
     await toMain();
     const to = await inject("Thassa's Oracle", 'Creature — Merfolk Wizard', "When Thassa's Oracle enters, look at the top X cards of your library, where X is your devotion to blue. Put up to one of them on top of your library and the rest on the bottom of your library in a random order. If X is greater than or equal to the number of cards in your library, you win the game."); await wait(page, 300);
