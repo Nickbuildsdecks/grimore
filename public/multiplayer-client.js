@@ -428,6 +428,9 @@ const MP = (() => {
     lastSnapshotJson = ''; lastSnapshotAt = 0;
     syncTimer = setInterval(() => {
       if (!inGame || !socket || !socket.connected) return;
+      // Nothing goes out while this player is still picking a deck: a board that isn't dealt yet
+      // would tell everyone else it is this seat's turn.
+      if (!(Arena._state && Arena._state().started)) return;
       let snap;
       try { snap = Arena._mpGetSnapshot(); } catch (e) { return; }
       const json = JSON.stringify(snap);

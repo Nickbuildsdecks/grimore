@@ -1598,7 +1598,7 @@ const Arena = (() => {
     if (state.mode2) stat = modeHint();
     if (label) label.textContent = lbl;
     if (next) { next.disabled = disabled; next.classList.toggle('attack', isMyTurn() && state.phase === 'declareAttackers' && state.attackers.size > 0); next.classList.toggle('block', !!state.incoming); }
-    if (end) end.style.display = state.started && isMyTurn() && !state.incoming && lbl !== 'End turn' && lbl !== 'Pass turn' ? '' : 'none';
+    if (end) end.style.display = state.started && isMyTurn() && !state.incoming ? '' : 'none';
     if (hint) hint.innerHTML = h;
     if (status) status.textContent = stat;
   }
