@@ -253,6 +253,8 @@
     s = s.replace(/\ba second target\b/g, 'another target');
     // Drakuseth: "each of up to two other targets" are other any-targets
     s = s.replace(/\b(up to (?:one|two|three)) other targets\b/g, '$1 other any target');
+    // earthbend N (CR 701.66): its target is a land you control
+    s = s.replace(/\bearthbend (\d+|x)\b(?! onto)/g, 'earthbend $1 onto target land you control');
     let out = '';
     let i = 0;
     const re = /\b(?:(up to (one|two|three|four|five|x|\d+)|any number of|one or two|one, two, or three|one or more|(one|two|three|four|five|\d+)) )?(another |other )?(target|any target)\b/g;
@@ -401,6 +403,7 @@
     // Eldritch Evolution, Birthing Pod: "2 plus the sacrificed creature's mana value"
     if ((m = /^(?:(\d+) plus )?the sacrificed (?:creature|permanent|artifact)'s mana value(?: plus (\d+))?$/.exec(t))) { const r = { sacrificedMv: true }; const k = +(m[1] || m[2] || 0); if (k) r.plus = k; return r; }
     if ((m = /^the greatest power among (.+)$/.exec(t))) { const g = readGroup(m[1]); return g && g !== 'you' && g.each !== 'player' ? { maxPower: g } : null; }
+    if ((m = /^the greatest toughness among (.+)$/.exec(t))) { const g = readGroup(m[1]); return g && g !== 'you' && g.each !== 'player' ? { maxTough: g } : null; }
     if ((m = /^the number of (.+)$/.exec(t))) { const gs = readGroups(m[1]); return gs ? { count: gs } : null; }
     return null;
   }
@@ -496,6 +499,7 @@
     if (/^it doesn't have the same name as another creature you control or a creature card in your graveyard$/.test(t)) return { uniqueName: true };
     if (/^it's not your turn$/.test(t)) return { yourTurn: false };
     if (/^it(?:'s not| isn't| is not) that player's turn$/.test(t)) return { notCasterTurn: true };
+    if (/^you control the artifact with the highest mana value or tied for the highest mana value$/.test(t)) return { highestArtMv: true };
     if (/^an opponent is the monarch$/.test(t)) return { oppMonarch: true };
     if (/^you(?:'re| are) the monarch$/.test(t)) return { monarch: true };
     if (/^there is no monarch$/.test(t)) return { noMonarch: true };
@@ -924,6 +928,7 @@
     // Twincast, Reverberate: copy a spell on the stack (CR 707.10)
     // Sevinne's Reclamation: the copy chooses its own targets, since the first ones have already been returned
     [/^copy ~ and (?:you )?may choose (?:a )?new targets? for the copy$/, () => [{ op: 'copySpell', to: { self: true }, newTargets: true }]],
+    [/^copy (?:it|that spell)( and (?:you )?may choose new targets for the copy)?$/, (m, ctx) => ctx.castEv ? [{ op: 'copySpell', to: { ev: true }, newTargets: !!m[1] }] : null],
     [/^copy (@t\d+)(?: (?:once|twice))?$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'copySpell', to }] : null; }],
     [/^(?:you may )?choose new targets for (?:the|that) cop(?:y|ies)$/, () => [{ op: 'copyRetarget' }]],
     // Kiki-Jiki, Spark Double style token copies (CR 707.2)
@@ -941,6 +946,8 @@
     // The Earth Crystal, Biogenic Upgrade: "distribute two +1/+1 counters among one or two target creatures" (split announced with the targets, CR 601.2d)
     [/^~ becomes level (\d+)$/, (m) => [{ op: 'classLevel', n: +m[1] }]],
     // goad (CR 701.15): until the goader's next turn it attacks each combat if able, and a player other than the goader if able
+    [/^earthbend (\d+|x) onto (@t\d+)$/, (m, ctx) => { const to = readRef(m[2], ctx); return to ? [{ op: 'earthbend', n: m[1] === 'x' ? null : +m[1], amt: m[1] === 'x' ? { x: true } : { n: +m[1] }, to }] : null; }],
+    [/^(?:then )?(?:you may )?cast a spell from your hand with mana value less than or equal to (that damage|that much damage) without paying its mana cost$/, () => [{ op: 'freeCast', mvAmt: { evAmt: true }, may: true }]],
     [/^goad (@t\d+|it|that creature|~|enchanted creature|equipped creature)$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'goad', to }] : null; }],
     [/^goad (?:each|all) (?:other )?creatures? (you don't control|your opponents control|(that player|defending player|@t\d+) controls)$/, (m, ctx) => { if (!m[2]) return [{ op: 'goad', each: { opp: true } }]; const who = readRef(m[2], ctx); return who ? [{ op: 'goad', each: { who } }] : null; }],
     [/^~ becomes a copy of (@t\d+)(, except it has this ability)?$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'becomeCopy', to, keepAbility: !!m[2] }] : null; }],
@@ -1055,6 +1062,8 @@
     s = s.replace(/,? then shuffle and put (?:that card|it|the card) on top(?: of your library)?$/, ' and-top');
     s = s.replace(/ loses (\w+) life and you gain that much life$/, ' loses $1 life and you gain life equal to the life lost this way');
     // Suture Priest: "have that player lose 1 life" is that player losing it
+    // Kardur: "until your next turn, creatures your opponents control attack each combat if able and attack a player other than you if able" is goad (CR 701.15)
+    s = s.replace(/^until your next turn, creatures your opponents control attack each combat if able and attack a player other than you if able$/, 'goad all creatures you don\'t control');
     s = s.replace(/^(you may )?have (that player|@t\d+|each opponent|its controller) (lose|gain|draw|discard|mill) /, (q, may, w, v) => `${may || ''}${w} ${v}s `);
     s = s.replace(/^(that player|you|each player) draws? an additional card$/, (q, w) => `${w} draw${w === 'you' ? '' : 's'} a card`).replace(/^(that player|you|each player) draws? (two|three) additional cards$/, (q, w, n) => `${w} draw${w === 'you' ? '' : 's'} ${n} cards`);
     // Windfall, Wheel of Fortune: discard and draw are one act (the draw count depends on the discard)
@@ -1478,6 +1487,7 @@
     [/^the beginning of your postcombat main phase$|^the beginning of your second main phase$/, () => ({ event: ['main2'] })],
     [/^(another )?(nontoken )?creature you control dies$/, (m) => ({ event: ['diesOther'], filter: { kind: 'creature', other: !!m[1], nontoken: !!m[2], ctrl: 'you' } })],
     [/^(another )?creature dies$/, (m) => ({ event: ['diesOther'], filter: { kind: 'creature', other: !!m[1] } })],
+    [/^an? attacking creature dies$/, () => ({ event: ['diesOther', 'dies'], filter: { kind: 'creature', attacking: true } })],
     // Massacre Wurm, The Meathook Massacre
     [/^(?:a )?(nontoken )?creature an opponent controls dies$|^(?:a )?(nontoken )?creature your opponents control dies$/, (m) => ({ event: ['diesOther'], filter: { kind: 'creature', ctrl: 'opp', nontoken: !!(m[1] || m[2]) } })],
     // Mirkwood Bats: creating a token is it entering under your control
@@ -1492,6 +1502,7 @@
     [/^you lose life$/, () => ({ event: ['lifeLoss'] })],
     // City of Traitors: playing a land, not other ways of putting one onto the battlefield (CR 305.1)
     [/^you play (a|another) land$/, (m) => ({ event: ['landPlayed'], filter: { other: m[1] === 'another' } })],
+    [/^an opponent plays a land$/, () => ({ event: ['landPlayed'], filter: { opp: true } })],
     [/^a player sacrifices (?:a|another) permanent$/, () => ({ event: ['sacrifice'] })],
     [/^you sacrifice (?:a|another) permanent$/, () => ({ event: ['sacrifice'], filter: { mine: true } })],
     // Reckless Fireweaver, Puresteel Paladin
@@ -1557,6 +1568,7 @@
     const evHint = (!/^~ /.test(cond) && !trig.attached && trig.event.some(e => e === 'etbOther' || e === 'diesOther' || e === 'attackOther' || e === 'discard') && !trig.batch) || (trig.attached && trig.event.includes('attack')) ? { last: 'ev' } : null;   // Genji Glove: "untap it" is the equipped creature that attacked
     let effHint = /^~ /.test(cond) ? Object.assign({ last: 'self' }, hint || {}) : evHint ? Object.assign(evHint, hint || {}) : hint;
     if (trig.event.includes('attachedDies')) effHint = Object.assign({}, effHint || {}, { attachedEv: true });
+    if (trig.event.includes('cast')) effHint = Object.assign({}, effHint || {}, { castEv: true });   // "copy that spell": the spell that was cast
     const eff = parseEffect(body, null, effHint);
     if (doOnce) { eff.doOnce = true; if (eff.ops.length && eff.ops.every(o => o.optional)) { eff.ops.forEach(o => { delete o.optional; delete o.og; }); eff.optional = true; eff.text = body.replace(/^you may /, ''); } }
     // "if X, do A. otherwise, do B" is one conditional effect, not an intervening "if" (Tribute to the World Tree)
@@ -1598,6 +1610,7 @@
       else if (/^sacrifice (a|an|another) ((?:(?:white|blue|black|red|green|nonblack|nonwhite|nonred|nongreen|nonblue) )?[a-z]+|nonland permanent|nontoken creature)$/.test(part) && !/^sacrifice \w+ (this|that|it)$/.test(part)) { const r = /^sacrifice (\w+) (.+)$/.exec(part); c.sac = { kind: r[2], other: r[1] === 'another' }; }
       else if (/^sacrifice (two|three|four|five|six|seven|eight|nine|ten) (other )?(creatures|artifacts|lands|enchantments|permanents|nonland permanents|tokens|nontoken creatures)$/.test(part)) { const r = /^sacrifice (\w+) (other )?(.+)$/.exec(part); c.sac = { kind: r[3].replace(/s$/, ''), other: !!r[2], n: num(r[1]) }; }
       else if (/^sacrifice (two|three|four|five|six|seven|eight|nine|ten) (other )?([a-z]+s)$/.test(part) && !/^sacrifice \w+ (other )?(creatures|artifacts|lands|enchantments|permanents|tokens)$/.test(part)) { const r = /^sacrifice (\w+) (other )?([a-z]+)$/.exec(part); c.sac = { kind: singular(r[3]), other: !!r[2], n: num(r[1]) }; }
+      else if (/^sacrifice x (other )?([a-z]+s)$/.test(part)) { const r = /^sacrifice x (other )?([a-z]+)$/.exec(part); c.sac = { kind: singular(r[2]), other: !!r[1], n: 'X' }; }   // Grim Hireling: "sacrifice X Treasures"
       else if (/^sacrifice (an?|another|two|three) (other )?(artifacts?|creatures?|enchantments?|lands?)(?: and\/or | or )(artifacts?|creatures?|enchantments?|lands?)$/.test(part)) { const r = /^sacrifice (\S+) (other )?(\w+?)s?(?: and\/or | or )(\w+?)s?$/.exec(part); c.sac = { kind: r[3] + ' or ' + r[4], other: !!r[2] || r[1] === 'another', n: /^an?$|^another$/.test(r[1]) ? 1 : num(r[1]) }; }
       else if (/^put (a|one|two|three) ([+-]1\/[+-]1|\w+) counters? on ~$/.test(part)) { const r = /^put (\w+) (\S+)/.exec(part); c.putCounters = { n: num(r[1]), kind: r[2] }; }
       else if (/^remove (a|one|two|three|x) ([+-]1\/[+-]1|\w+) counters? from ~$/.test(part)) { const r = /^remove (\w+) (\S+)/.exec(part); c.removeCounters = { n: num(r[1]), kind: r[2] }; }
@@ -1777,6 +1790,7 @@
       return { kind: 'static', text: line, dmgRepl: r, status: 'auto' };
     }
     if (/^if an effect would put one or more counters on a permanent you control, it puts twice that many of those counters on that permanent instead$/.test(line)) return { kind: 'static', text: line, repl: { counterMult: 2 }, status: 'auto' };
+    if (/^if one or more \+1\/\+1 counters would be put on an artifact or creature you control, that many plus one \+1\/\+1 counters are put on (?:it|that permanent) instead$/.test(line)) return { kind: 'static', text: line, repl: { plusOneAdd: 1, artCr: true }, status: 'auto' };   // Ozolith
     if (/^if one or more \+1\/\+1 counters would be put on a (?:creature|permanent) you control, that many plus one \+1\/\+1 counters are put on (?:it|that (?:creature|permanent)) instead$/.test(line)) return { kind: 'static', text: line, repl: /a permanent you control/.test(line) ? { plusOneAdd: 1, perm: true } : { plusOneAdd: 1 }, status: 'auto' };
     // Blightsteel Colossus, Darksteel Colossus, Progenitus: the card shuffles into its owner's library instead (CR 614.1a)
     if (/^if ~ would be put into a graveyard from anywhere, (?:reveal ~ and )?shuffle it into its owner's library instead$/.test(line)) return { kind: 'static', text: line, selfShuffle: true, status: 'auto' };

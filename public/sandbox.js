@@ -344,7 +344,7 @@ const Arena = (() => {
     return out;
   }
   function basePT(c) {
-    const ap = (c.eotFlags && c.eotFlags.pt) || c._ap;     // a manland's set P/T this turn
+    const ap = (c.eotFlags && c.eotFlags.pt) || c._ap || (c.earthbent ? [0, 0] : null);     // a manland's set P/T this turn; an earthbent land is 0/0
     if (ap) return { power: ap[0], toughness: ap[1] };
     const hn = fxPtHand(c);
     if (hn != null) return { power: hn, toughness: hn };
@@ -774,7 +774,7 @@ const Arena = (() => {
   }
 
   function resetOnLeave(c) {
-    delete c.notCreature; delete c.exileOnLeave; delete c.evoked; delete c.dashed; delete c.escaped; delete c.giftTo; c.kicked = 0;
+    delete c.notCreature; delete c.earthbent; delete c._wasAtk; delete c.exileOnLeave; delete c.evoked; delete c.dashed; delete c.escaped; delete c.giftTo; c.kicked = 0;
     c.tapped = false; c.counters = {}; c.ptMod = { p: 0, t: 0 }; c.damage = 0;
     c.attachedTo = null; c.sick = false; c.faceDown = false; c.flipped = false; c.row = null; c.doesntUntap = false;
   }
@@ -818,6 +818,7 @@ const Arena = (() => {
       c._hadAttached = [];
       Object.values(state.players).forEach(p => p.zones.battlefield.forEach(o => { if (o.attachedTo === c.uid) { c._hadAttached.push(o.uid); o.attachedTo = null; } }));
       state.arrows = state.arrows.filter(a => a.from.uid !== c.uid && a.to.uid !== c.uid);
+      c._wasAtk = fxIsAttacking(c, fromSeat);
       state.attackers.delete(c.uid);
       state.blocks.delete(c.uid);
       // an Aura left attached to nothing goes to its owner's graveyard (CR 704.5m)
@@ -1020,6 +1021,7 @@ const Arena = (() => {
       p.landsThisTurn++;
       moveCard(uid, 'me', 'battlefield', opts);
       if (FX) fxEvent('landPlayed', { seat: 'me', uid });
+      if (FX && state.mode === 'mp' && fxOn()) mpSend('fx', { op: 'landPlayed' });   // Burgeoning: other tables hear about the land drop
       return;
     }
     const sorcerySpeed = !(t.isInstant || t.hasFlash || fxFlashFor('me', c));
@@ -4605,7 +4607,7 @@ const Arena = (() => {
     if (t.cantBlock) kws.push('cantblock');
     if (t.isUnblockable) kws.push('unblockable');
     if (t.prot) [...new Set(t.prot)].forEach(q => kws.push('prot-' + q));
-    if (c.eotFlags && c.eotFlags.creature) kws.push('animated');
+    if ((c.eotFlags && c.eotFlags.creature) || c.earthbent) kws.push('animated');
     if (c.eotFlags && c.eotFlags.noCombatDmg) kws.push('nocombatdmg');
     if (fxGodAsleep(c) || c.notCreature) kws.push('noncreature');
     // landwalk from the card itself, a pump or an equipment, so the defending player's browser can check blocks
@@ -4613,7 +4615,7 @@ const Arena = (() => {
     if (kws.length) out.kw = kws.join(',').slice(0, 200);
     const sb = fxStaticPT(c);
     if (sb.p || sb.t) out.sb = [sb.p, sb.t];
-    if (c.eotFlags && c.eotFlags.pt) out.ap = c.eotFlags.pt.slice(0, 2);
+    if (c.eotFlags && c.eotFlags.pt) out.ap = c.eotFlags.pt.slice(0, 2); else if (c.earthbent) out.ap = [0, 0];
     else { const hn = fxPtHand(c); if (hn != null) out.ap = [Math.min(99, hn), Math.min(99, hn)]; else if (fxCda(c)) { const b = basePT(c); out.ap = [Math.min(99, b.power), Math.min(99, b.toughness)]; } }
     const fx = fxOf(c);
     if (fx && c.attachedTo && isRemoteUid(c.attachedTo)) {
@@ -4903,6 +4905,7 @@ const Arena = (() => {
     if (a.domain) { const seen = new Set(); (me ? me.zones.battlefield : []).forEach(c => { if (!typesOf(c).isLand) return; const tl = String(faceOf(c).typeLine || c.typeLine || ''); ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest'].forEach(b => { if (new RegExp('\\b' + b + '\\b').test(tl)) seen.add(b); }); }); return seen.size; }
     if (a.devotion) { let n = 0; (me ? me.zones.battlefield : []).forEach(c => { if (c.faceDown) return; String(faceOf(c).manaCost || c.manaCost || '').replace(/\{([^}]+)\}/g, (_, s) => { if ([...a.devotion].some(col => s.toUpperCase().includes(col))) n++; return ''; }); }); return n; }
     if (a.countersOn) { const c = cardByUid(ctx.srcUid) || (ctx.lki && ctx.lki[ctx.srcUid] && ctx.lki[ctx.srcUid].card); return c && c.counters ? (c.counters[a.countersOn] || 0) : 0; }
+    if (a.maxTough) return fxCardsOf(fxGroup(a.maxTough, ctx)).reduce((m, o) => { const c = cardByUid(o.uid); const pt = c ? effectivePT(c) : null; return Math.max(m, pt ? pt.toughness : 0); }, 0);
     if (a.maxPower) return fxCardsOf(fxGroup(a.maxPower, ctx)).reduce((m, o) => { const c = cardByUid(o.uid); const pt = c ? effectivePT(c) : null; return Math.max(m, pt ? pt.power : 0); }, 0);
     if (a.mvOf) {
       const o = fxRef(a.mvOf, ctx)[0] || (a.mvOf.t != null && (ctx.targets[a.mvOf.t] || [])[0]);
@@ -5196,6 +5199,18 @@ const Arena = (() => {
         });
         fxDirty();
         return;
+      case 'earthbend': {
+        // earthbend N (CR 701.66): the land becomes a 0/0 creature with haste that's still a land, gets N +1/+1 counters, and comes back tapped when it dies or is exiled
+        const n = fxAmount(op.amt || { n: op.n || 0 }, ctx);
+        fxCardsOf(fxRef(op.to, ctx)).forEach(o => {
+          const c = cardByUid(o.uid), f = findCard(o.uid); if (!c || !f || f.zone !== 'battlefield' || !isLocalSeat(f.seat)) return;
+          c.earthbent = true; c.sick = c.sick || false;
+          if (n > 0) fxCountersLocal(c, '+1/+1', n);
+          log(`${nm(c)} was earthbent: it's a ${n}/${n} land creature with haste.`);
+        });
+        fxDirty();
+        return;
+      }
       case 'tuck': fxCardsOf(fxRef(op.to, ctx)).forEach(o => fxMoveTo(o, 'library', { bottom: !!op.bottom })); return;
       case 'reanimate':
         fxCardsOf(fxRef(op.to, ctx)).forEach(o => {
@@ -6211,9 +6226,10 @@ const Arena = (() => {
       case 'freeCast': {
         // Rishkar's Expertise: cast a spell from your hand without paying its mana cost
         const seat = ctx.controller; if (!fxHuman(seat)) return;
-        const pool = P(seat).zones.hand.filter(x => !typesOf(x).isLand && (x.cmc || 0) <= op.mvMax);
-        if (!pool.length) { toast(`You have no spell with mana value ${op.mvMax} or less in your hand.`, 'info'); return; }
-        const got = await fxPick({ title: `${ctx.srcName}: cast a spell with mana value ${op.mvMax} or less for free`, cards: pool.map(card => ({ card })), min: 1, max: 1, ok: 'Cast it' });
+        const mvMax = op.mvAmt ? fxAmount(op.mvAmt, ctx) : op.mvMax;   // Buster Sword: "less than or equal to that damage"
+        const pool = P(seat).zones.hand.filter(x => !typesOf(x).isLand && (x.cmc || 0) <= mvMax);
+        if (!pool.length) { toast(`You have no spell with mana value ${mvMax} or less in your hand.`, 'info'); return; }
+        const got = await fxPick({ title: `${ctx.srcName}: cast a spell with mana value ${mvMax} or less for free`, cards: pool.map(card => ({ card })), min: op.may ? 0 : 1, max: 1, ok: 'Cast it' });
         const x = got && got[0] && cardByUid(got[0]);
         if (x) await fxCast(x, seat, { fromZone: 'hand', free: true });
         return;
@@ -6781,7 +6797,8 @@ const Arena = (() => {
     const f = findCard(c.uid); if (!f || f.zone !== 'battlefield' || n <= 0) return n;
     const reps = fxReplStatics(f.seat);
     const isCr = /creature/i.test(faceOf(c).typeLine || c.typeLine || '');
-    if (kind === '+1/+1') reps.forEach(r => { if (r.plusOneAdd && (isCr || r.perm)) n += r.plusOneAdd; });   // Kami of Whispered Hopes: any permanent
+    const isArt = /artifact/i.test(faceOf(c).typeLine || c.typeLine || '');
+    if (kind === '+1/+1') reps.forEach(r => { if (r.plusOneAdd && (isCr || r.perm || (r.artCr && isArt))) n += r.plusOneAdd; });   // Kami of Whispered Hopes: any permanent
     if (kind === '+1/+1' && isCr) reps.forEach(r => { if (r.plusOneMult) n *= r.plusOneMult; });
     reps.forEach(r => { if (r.counterMult) n *= r.counterMult; });
     // Innkeeper's Talent: counters its controller puts, on any permanent
@@ -7173,6 +7190,12 @@ const Arena = (() => {
     if (cond.handMax != null && p.zones.hand.length > cond.handMax) return false;
     if (cond.yourTurn != null && (state.activeSeat === ctx.controller) !== cond.yourTurn) return false;
     if (cond.notCasterTurn && ctx.caster && state.activeSeat === ctx.caster) return false;
+    if (cond.highestArtMv) {
+      // Padeem: you control an artifact whose mana value is the highest (or tied) among all artifacts on the battlefield
+      let hi = -1, mine = -1;
+      Object.entries(state.players).forEach(([st, p]) => p.zones.battlefield.forEach(o => { if (o.faceDown || !typesOf(o).isArtifact) return; const mv = o.isToken ? 0 : (o.cmc || 0); if (mv > hi) hi = mv; if (st === ctx.controller && mv > mine) mine = mv; }));
+      if (mine < 0 || mine < hi) return false;
+    }
     if (cond.monarch && !p.monarch) return false;
     if (cond.oppMonarch && !fxOppsOf(ctx.controller).some(s => P(s) && P(s).monarch)) return false;
     if (cond.oppMoreLands) { const lands = (s) => (P(s) ? P(s).zones.battlefield : []).filter(c => typesOf(c).isLand).length; const mine = lands(ctx.controller); if (!fxOppsOf(ctx.controller).some(s => lands(s) > mine)) return false; }
@@ -7385,6 +7408,17 @@ const Arena = (() => {
     }
     // a permanent spell enters (CR 608.3); an Aura enters attached to its target
     fxClearArrows(c.uid);
+    if (c.isCopy && !(fx && fx.auraTarget)) {
+      // a copy of a permanent spell becomes a token as it resolves (CR 707.10f)
+      fxDropCopy(c);
+      Object.assign(c, { tapped: false, sick: true, damage: 0, attachedTo: null, row: typesOf(c).isCreature ? 'front' : 'back', _enter: Date.now() });
+      P(seat).zones.battlefield.push(c);
+      fxOnEnter(c, seat, 'stack');
+      fxDirty(); requestRender();
+      log(`${nm(c)} (a copy) entered as a token.`);
+      advise(`${nm(c)} resolved.`, 'success');
+      return;
+    }
     const cfx0 = fxOf(c);
     const cl = cfx0 && fxOn() ? cfx0.statics.find(st => st.clone && st.status !== 'manual') : null;
     if (cl) { if (cl.clone.mvMaxSpent) { const syms = String(faceOf(c).manaCost || c.manaCost || '').match(/\{[^}]+\}/g) || []; const fixed = syms.reduce((n, y) => /^\{x\}$/i.test(y) ? n : n + (/^\{\d+\}$/.test(y) ? +y.slice(1, -1) : 1), 0); c._spent = fixed + (fx && fx.permX ? (fx.x || 0) : 0); } await fxCloneEnter(c, seat, cl.clone); delete c._spent; }
@@ -7780,7 +7814,7 @@ const Arena = (() => {
       case 'classLevel': return ev.uid === perm.uid && f.lv === ev.n;
       case 'tappedManaAny': { if (f.mine && ev.seat !== seat) return false; if (f.kind && !new RegExp(`\\b${f.kind}\\b`).test(String(ev.typeLine || '').toLowerCase())) return false; return true; }
       case 'etb': case 'dies': case 'ltb': case 'block': case 'blocked': case 'unblocked': case 'tapped': case 'tappedMana': case 'attachedDies': case 'attachedExiled':
-        return ev.uid === perm.uid;
+        return ev.uid === perm.uid && (!f.attacking || !!ev.wasAttacking);
       case 'youCombatDamage': return ev.seat === seat;
       case 'youArtCombatDamage': return ev.seat === seat;
       case 'dmgPlayer':
@@ -7801,6 +7835,7 @@ const Arena = (() => {
         if (f.ctrl === 'opp' && ev.seat === seat) return false;
         if (f.nontoken && ev.isToken) return false;
         if (f.token && !ev.isToken) return false;
+        if (f.attacking && !ev.wasAttacking) return false;   // Kardur: "whenever an attacking creature dies"
         const tl = String(ev.typeLine || '').toLowerCase();
         if (f.kind && !new RegExp(`\\b${f.kind}\\b`).test(tl)) return false;
         if (ev.name === 'diesOther' && !f.kind && !/\bcreature\b/.test(tl)) return false;   // a planeswalker dying is "diesOther" only for triggers that name planeswalkers
@@ -7828,7 +7863,7 @@ const Arena = (() => {
       case 'youAttack': if (f.opp) return ev.seat !== seat && ((ev.atSeat || {})[seat] || 0) >= (f.atMin || 1); if (f.alone && !ev.alone) return false; return ev.seat === seat;
       case 'lifeGain': case 'draw': case 'discard': case 'cycle': return ev.seat === seat;
       case 'lifeLoss': return f.opp ? ev.seat !== seat : ev.seat === seat;
-      case 'landPlayed': return ev.seat === seat && !(f.other && ev.uid === perm.uid);
+      case 'landPlayed': return f.opp ? ev.seat !== seat : (ev.seat === seat && !(f.other && ev.uid === perm.uid));
       case 'sacrifice': if (f.token && !ev.isToken) return false; if (f.sacKind && f.sacKind !== 'permanent' && !new RegExp('\\b' + f.sacKind + '\\b').test(ev.sk || '')) return false; return f.mine ? ev.seat === seat : true;
       case 'oppSearch': return ev.seat !== seat;
       case 'oppDraw': if (f.nth != null && ev.nth !== f.nth) return false; if (f.notFirstDraw && ev.firstDS) return false; return ev.seat !== seat;
@@ -8109,9 +8144,9 @@ const Arena = (() => {
     }
     let sacPower = 0, sacMv = 0;
     let sacUids = [];
-    if (cost.sac) {
+    if (cost.sac && !(cost.sac.n === 'X' && !x)) {
       const pool = P(seat).zones.battlefield.filter(x => (!cost.sac.other || x.uid !== c.uid) && (cost.sac.kind === 'permanent' || (cost.sac.kind === 'token' ? x.isToken : cost.sac.kind === 'nonland permanent' ? !typesOf(x).isLand : fxMatches(x, cost.sac.kind))));
-      const sn = cost.sac.n || 1;
+      const sn = cost.sac.n === 'X' ? x : (cost.sac.n || 1);
       if (pool.length < sn) { toast(sn === 1 ? `You have no ${escapeHtml(cost.sac.kind)} to sacrifice.` : `You need ${sn} ${escapeHtml(cost.sac.kind.split(' or ').map(w => w + 's').join(' and/or '))} to sacrifice, and you have ${pool.length}.`, 'warn', '602.2b'); return; }
       const plural = cost.sac.kind.split(' or ').map(w => w + 's').join(' and/or ');
       if (fxHuman(seat)) { sacUids = await fxPick({ title: sn === 1 ? `${name}: sacrifice ${/^[aeiou]/.test(cost.sac.kind) ? 'an' : 'a'} ${cost.sac.other ? 'other ' : ''}${cost.sac.kind}` : `${name}: sacrifice ${sn} ${cost.sac.other ? 'other ' : ''}${plural}`, cards: pool.map(card => ({ card })), min: sn, max: sn, ok: 'Sacrifice' }); if (!sacUids || sacUids.length < sn) return; }
@@ -8566,6 +8601,7 @@ const Arena = (() => {
       return;
     }
     if (d.op === 'searched') { fxEvent('oppSearch', { seat: slot }); return; }
+    if (d.op === 'landPlayed') { fxEvent('landPlayed', { seat: slot }); return; }
     if (d.op === 'sacd') { fxEvent('sacrifice', { seat: slot, isToken: !!d.tok, sk: String(d.sk || '').slice(0, 120) }); return; }
     if (d.op === 'entered' || d.op === 'died') {
       // another player's permanent entered or died: their "whenever a creature an opponent controls ..." work here (CR 603.2)
@@ -8708,7 +8744,7 @@ const Arena = (() => {
         delete state.fxLent[id];
         const c = w.card;
         const dest = ['battlefield', 'graveyard', 'exile', 'hand', 'library'].includes(d.dest) ? d.dest : 'graveyard';
-        c.damage = 0; c.attachedTo = null; c.ptMod = { p: 0, t: 0 }; c.eotFlags = null; c.eotKws = null; c.ntKws = null; c.classLevel = null; c.goaded = null; c.echoDone = false; if (c._preSubTl) { c.typeLine = c._preSubTl; c._preSubTl = null; }
+        c.damage = 0; c.attachedTo = null; c.ptMod = { p: 0, t: 0 }; c.eotFlags = null; c.eotKws = null; c.ntKws = null; c.classLevel = null; c.goaded = null; c.echoDone = false; c.earthbent = false; if (c._preSubTl) { c.typeLine = c._preSubTl; c._preSubTl = null; }
         if (dest === 'battlefield') { c.tapped = !!d.tp; c.counters = readCounters(d.c); me().zones.battlefield.push(c); }
         else if (!c.isToken) { c.tapped = false; c.counters = {}; if (dest === 'library') me().zones.library.unshift(c); else me().zones[dest].push(c); }
         done(`${dest === 'battlefield' ? 'gave back' : 'sent'} ${nm(c)}${dest === 'battlefield' ? '' : ' to your ' + dest}.`);
@@ -8861,6 +8897,11 @@ const Arena = (() => {
   // A permanent left the battlefield. "Dies" means it went to a graveyard (CR 700.4).
   function fxOnLeave(c, seat, toZone) {
     delete c._wasCast;
+    if (c.earthbent && (toZone === 'graveyard' || toZone === 'exile') && isLocalSeat(seat)) {
+      // earthbend: "when it dies or is exiled, return it to the battlefield tapped" (CR 701.66)
+      const uid = c.uid, back = c.owner || seat;
+      setTimeout(() => { const g = findCard(uid); if (g && (g.zone === 'graveyard' || g.zone === 'exile')) { moveCard(uid, isLocalSeat(back) ? back : g.seat, 'battlefield', { tapped: true }); log(`${nm(g.card)} returned to the battlefield tapped (earthbend).`); } }, 0);
+    }
     if (c.attachedTo && fxOn()) {
       const af = fxOf(c);
       if (af && af.statics.some(st => st.animateDead)) {
@@ -8871,7 +8912,7 @@ const Arena = (() => {
     fxDirty();
     if (!FX || c.isAbility || !isLocalSeat(seat)) return;
     const dies = toZone === 'graveyard';
-    const ev = { uid: c.uid, seat, card: c, mv: c.isToken ? 0 : (c.cmc || 0), counters: Object.keys(c.counters || {}).some(k => c.counters[k] > 0) ? Object.assign({}, c.counters) : null, typeLine: faceOf(c).typeLine || c.typeLine, isToken: !!c.isToken, wasCreature: !!typesOf(c).isCreature, plus: !!(c.counters && c.counters['+1/+1']), minus: !!(c.counters && c.counters['-1/-1']) };
+    const ev = { uid: c.uid, seat, card: c, mv: c.isToken ? 0 : (c.cmc || 0), counters: Object.keys(c.counters || {}).some(k => c.counters[k] > 0) ? Object.assign({}, c.counters) : null, typeLine: faceOf(c).typeLine || c.typeLine, isToken: !!c.isToken, wasCreature: !!typesOf(c).isCreature, wasAttacking: !!c._wasAtk, plus: !!(c.counters && c.counters['+1/+1']), minus: !!(c.counters && c.counters['-1/-1']) };
     if (c.faceDown) return;
     if (dies && typesOf(c).isCreature && state.mode === 'mp' && seat === 'me' && fxOn()) mpSend('fx', { op: 'died', u: c.uid, tl: String(ev.typeLine || '').slice(0, 80), tok: c.isToken ? 1 : 0 });
     if (dies && !c.isToken) fxEvent('cardToGy', { uid: c.uid, seat: c.owner || seat, typeLine: ev.typeLine });
@@ -9104,6 +9145,7 @@ const Arena = (() => {
     fxTempKws(c).forEach(k => { if (KW_FLAG[k]) t[KW_FLAG[k]] = true; else fxAddProt(t, k); });
     if (c.eotFlags) { if (c.eotFlags.unblockable) t.isUnblockable = true; if (c.eotFlags.cantBlock) t.cantBlock = true; if (c.eotFlags.creature) { t.isCreature = true; if (!c.eotFlags.noArt) t.isArtifact = true; } }
     if (c.kwWire && c.kwWire.includes('animated')) t.isCreature = true;
+    if (c.earthbent) { t.isCreature = true; t.hasHaste = true; }   // earthbend (CR 701.66): a 0/0 creature with haste that's still a land
     // goaded (CR 701.15b): it attacks each combat if able
     if (c.goaded && c.goaded.length) { t.mustAttack = true; t.goadedBy = c.goaded.map(g => g.by); }
     if (FX && !c.faceDown && !isRemoteUid(c.uid)) {
