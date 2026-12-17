@@ -3981,7 +3981,7 @@ const Arena = (() => {
       goKeepPlaying: () => { hideOverlay('sandbox-game-over'); state.keepPlaying = true; },
       rematch, newGame,
       cancelMode: () => { setMode(null); renderToolPanel(); },
-      fxDone: () => { const m = state.mode2; if (m && m.kind === 'fx' && m._pending) { m._pending = false; m.settle('done'); } },
+      fxDone: () => { const m = state.mode2; if (m && m.kind === 'fx' && m._pending) m.resolve('done'); },
     };
     if (acts[act]) acts[act]();
   }
