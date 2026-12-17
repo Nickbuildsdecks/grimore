@@ -4594,6 +4594,15 @@ const Arena = (() => {
       if (!fx) return;
       fx.statics.forEach(st => {
         if (st.status === 'manual' || st.status === 'none') return;
+        // before the buff: "gets +2/+0 and is goaded" is one static, and the attached buff below returns early
+        if (st.restrict && st.restrict.who === 'attached' && src.attachedTo && !isRemoteUid(src.attachedTo)) {
+          const g = get(src.attachedTo);
+          if (st.restrict.unblockable) g.unblockable = true;
+          if (st.restrict.cantAttack) g.cantAttack = true;
+          if (st.restrict.cantBlock) g.cantBlock = true;
+          if (st.restrict.noUntap) g.noUntap = true;
+          if (st.restrict.goaded) g.mustAttack = true;
+        }
         if (st.buff) {
           const b = st.buff;
           if (b.who === 'attached') { if (b.ifLegendary && !/legendary/i.test(String((cardByUid(src.attachedTo) || {}).typeLine || ''))) return; if (src.attachedTo && !isRemoteUid(src.attachedTo)) { const g = get(src.attachedTo); addBuff(g, b); if (b.protOutsideCmd) { const id = fxCmdIdentity(seat); const out = ['white', 'blue', 'black', 'red', 'green'].filter((n, i) => !(id && id.has('WUBRG'[i]))); if (out.length) g.kws.add('protection from ' + out.join('&from ')); } if (b.per) { const n = fxPerCount(b.per, seat); g.p += b.per.p * n; g.t += b.per.t * n; } } return; }
@@ -4621,14 +4630,6 @@ const Arena = (() => {
             addBuff(get(c.uid), b);
             if (b.unblockable) get(c.uid).unblockable = true;
           });
-        }
-        if (st.restrict && st.restrict.who === 'attached' && src.attachedTo && !isRemoteUid(src.attachedTo)) {
-          const g = get(src.attachedTo);
-          if (st.restrict.unblockable) g.unblockable = true;
-          if (st.restrict.cantAttack) g.cantAttack = true;
-          if (st.restrict.cantBlock) g.cantBlock = true;
-          if (st.restrict.noUntap) g.noUntap = true;
-          if (st.restrict.goaded) g.mustAttack = true;
         }
         if (st.self) {
           const g = get(src.uid);
@@ -6994,6 +6995,16 @@ const Arena = (() => {
     const src = item.card;
     let fx = item.fx && (item.fx.eff || item.fx.modes) ? item.fx : null;
     let newTargets = false;
+    // a creature or other permanent spell with nothing to target (Reflections of Littjara): the copy becomes a token as it resolves (CR 707.10f)
+    { const tp = typesOf(src); if (!item.ability && !tp.isInstant && !tp.isSorcery && !(item.fx && item.fx.auraTarget)) {
+      const card = Object.assign(JSON.parse(JSON.stringify(src)), { uid: 'cp' + (state.nextUid++), owner: ctx.controller, isToken: true, isCopy: true, counters: {}, ptMod: { p: 0, t: 0 } });
+      const it = { id: 's' + (state.nextUid++), card, controller: ctx.controller, at: fxNextAt() };
+      if (item.fx) it.fx = Object.assign({}, item.fx, { srcUid: card.uid, copy: true, flashback: false, targets: [] });   // a kicked creature's copy is kicked too (CR 707.10)
+      state.stack.push(it); ctx.copied = it;
+      log(`${pname(ctx.controller)} copied ${nm(src)}. The copy goes on the stack and enters as a token.`);
+      playAudioSound('spell_cast'); requestRender();
+      return;
+    } }
     if (!fx) {
       // another player's spell: this table can't see the targets they chose, so the copy chooses its own
       const sp = fxOf(src) && fxOf(src).spell;
@@ -10313,7 +10324,7 @@ const Arena = (() => {
     // multiplayer bridge
     _mpBegin, _mpGetSnapshot, _mpApplyRemote, _mpNotify, _mpOnAction, _mpSeatGone, _mpConcede, _mpExportLocal, _mpResume,
     // debug / tests
-    _state: () => state, _rules: (m) => { const was = settings.rulesMode; if (m) settings.rulesMode = m; return was; }, _renders: () => renderCount, _granted: (u) => { const c = cardByUid(u); return c ? fxGrantedTrigs(c).map(t => t.text) : null; }, executeAITurn, _phase: (ph, seat) => fxOnPhase(ph, seat), _enter: (u, seat) => { const c = cardByUid(u); if (c) fxOnEnter(c, seat, 'hand'); }, _blocks: (atts, pairs) => fxOnBlocks(atts, new Map(pairs)), _attack: (uids, tgts, seat) => fxOnAttack(seat || 'me', uids, tgts || {}), _fxCastLock: (s, u) => fxCastLock(s, u ? cardByUid(u) : null), _pt: (c) => effectivePT(c), _cands: (seat, srcUid) => fxCandidates({ kinds: ['creature', 'player'], ctrl: null, adj: [] }, seat, srcUid, 0).map(fxKey), _prot: (u) => { const c = cardByUid(u); return c ? (typesOf(c).prot || []) : []; }, _types: (u) => { const c = cardByUid(u); if (!c) return null; const t = typesOf(c), f = faceOf(c); return { flying: !!t.hasFlying, creature: !!t.isCreature, land: !!t.isLand, artifact: !!t.isArtifact, indestructible: !!t.hasIndestructible, typeLine: f.typeLine, colors: f.colors, name: f.name, pt: effectivePT(c) }; }, _debug: (u) => { const c = u ? cardByUid(u) : null; const t = c ? typesOf(c) : {}; return { flushing: fxFlushing, queue: fxQueue.length, sba: sbaQueued, combat: combatBusy, mode: state.mode2 ? state.mode2.kind : null, card: c ? { damage: c.damage, pt: effectivePT(c), indestructible: !!t.hasIndestructible, creature: !!t.isCreature, faceDown: !!c.faceDown } : null, bf: Object.fromEntries(Object.entries(state.players).map(([k, p]) => [k, p.zones.battlefield.map(x => x.name).slice(0, 20)])) }; },
+    _state: () => state, _rules: (m) => { const was = settings.rulesMode; if (m) settings.rulesMode = m; return was; }, _renders: () => renderCount, _granted: (u) => { const c = cardByUid(u); return c ? fxGrantedTrigs(c).map(t => t.text) : null; }, executeAITurn, _phase: (ph, seat) => fxOnPhase(ph, seat), _enter: (u, seat) => { const c = cardByUid(u); if (c) fxOnEnter(c, seat, 'hand'); }, _blocks: (atts, pairs) => fxOnBlocks(atts, new Map(pairs)), _attack: (uids, tgts, seat) => fxOnAttack(seat || 'me', uids, tgts || {}), _fxCastLock: (s, u) => fxCastLock(s, u ? cardByUid(u) : null), _pt: (c) => effectivePT(c), _cands: (seat, srcUid) => fxCandidates({ kinds: ['creature', 'player'], ctrl: null, adj: [] }, seat, srcUid, 0).map(fxKey), _prot: (u) => { const c = cardByUid(u); return c ? (typesOf(c).prot || []) : []; }, _types: (u) => { const c = cardByUid(u); if (!c) return null; const t = typesOf(c), f = faceOf(c); return { flying: !!t.hasFlying, creature: !!t.isCreature, land: !!t.isLand, artifact: !!t.isArtifact, indestructible: !!t.hasIndestructible, mustAttack: !!t.mustAttack, typeLine: f.typeLine, colors: f.colors, name: f.name, pt: effectivePT(c) }; }, _debug: (u) => { const c = u ? cardByUid(u) : null; const t = c ? typesOf(c) : {}; return { flushing: fxFlushing, queue: fxQueue.length, sba: sbaQueued, combat: combatBusy, mode: state.mode2 ? state.mode2.kind : null, card: c ? { damage: c.damage, pt: effectivePT(c), indestructible: !!t.hasIndestructible, creature: !!t.isCreature, faceDown: !!c.faceDown } : null, bf: Object.fromEntries(Object.entries(state.players).map(([k, p]) => [k, p.zones.battlefield.map(x => x.name).slice(0, 20)])) }; },
   };
 })();
 
