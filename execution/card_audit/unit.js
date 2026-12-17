@@ -1179,5 +1179,7 @@ card('Tap Island Unless Test', 'Creature — Horror', 'At the beginning of your 
 card('Target Player Group Test', 'Instant', 'Tap all creatures target player controls.', a => { assert.equal(a.coverage, 'full'); assert.equal(a.spell.ops[0].to.group.ofT, 0); });
 card('Lose Toughness Test', 'Instant', 'Destroy target creature and you lose life equal to its toughness.', a => { assert.equal(a.coverage, 'full'); assert.deepEqual(a.spell.ops.map(o => o.op), ['destroy', 'loseLife']); assert.deepEqual(a.spell.ops[1].amt, { toughnessOf: { t: 0 } }); });
 card('Top Or Bottom Test', 'Instant', "Put target creature on top or bottom of its owner's library.", a => { assert.equal(a.coverage, 'full'); assert.equal(a.spell.ops[0].choose, true); });
+card('Mob Rule Test', 'Sorcery', 'Gain control of all creatures target opponent controls until end of turn. Untap them. They gain haste until end of turn.', a => { assert.equal(a.coverage, 'full'); const o = a.spell.ops[0]; assert.equal(o.op, 'control'); assert.equal(o.eot, true); assert.equal(o.untap, true); assert.equal(o.haste, true); assert.equal(o.to.group.ofT, 0); });
+card('Reanimate Haste Test', 'Sorcery', 'Return up to two target creature cards from your graveyard to the battlefield. They gain haste until end of turn. Exile them at the beginning of the next end step.', a => { assert.equal(a.coverage, 'full'); assert.ok(a.spell.ops.some(o => o.op === 'pump' && o.to.t === 0 && o.kws.includes('haste'))); });
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);

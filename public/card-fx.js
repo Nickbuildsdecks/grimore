@@ -371,8 +371,10 @@
     if (ctx.last === 'found' && /^(it|them|that land|those lands|that card|those cards|the card|that creature)$/.test(r)) return { found: true };
     if (ctx.last === 'exiled' && /^(it|them|that card|those cards|the exiled card|the exiled cards)$/.test(r)) return { exiled: true };
     if (ctx.lastGroup && /^(?:each of )?(those creatures|those permanents|they)$/.test(r)) return { group: ctx.lastGroup };
+    if (ctx.lastGroup && !ctx.last && r === 'them') return { group: ctx.lastGroup };
     // "whenever an opponent draws a card, ~ deals 1 damage to them": with no object named before it, "them" is the player who did it
     if (r === 'them' && ctx.thatPlayer && !ctx.last) return { [ctx.thatPlayer]: true };
+    if (/^T\d+$/.test(ctx.last || '') && r === 'they') return { t: +ctx.last.slice(1) };
     if (/^(it|that creature|that permanent|that card|the creature|the permanent|them|those creatures|that spell|the chosen cards?|those cards)$/.test(r)) return ctx.last === 'self' ? { self: true } : /^T\d+$/.test(ctx.last || '') ? { t: +ctx.last.slice(1) } : null;
     if (r === 'you') return { you: true };
     if (/^(that player|its controller|that creature's controller|that permanent's controller|that land's controller|that artifact's controller|its owner|that spell's controller|that card's owner|its owner)$/.test(r)) {
@@ -1055,6 +1057,8 @@
     [/^distribute (\w+) ([+-]\d+\/[+-]\d+) counters among (@t\d+)$/, (m, ctx) => { const to = readRef(m[3], ctx); const n = num(m[1]); return to && to.t != null && n ? [{ op: 'counters', kind: m[2], amt: { n }, to, divided: true }] : null; }],
     [/^(~|it|[a-z]+) deals (\d+|x) damage divided as you choose among (@t\d+)$/, (m, ctx) => { const to = readRef(m[3], ctx); return to && to.t != null ? [{ op: 'damage', amt: m[2] === 'x' ? { x: true } : { n: +m[2] }, to, divided: true }] : null; }],
     [/^an opponent gains control of ~$/, () => [{ op: 'giveControl' }]],
+    // Insurrection, Mob Rule: "gain control of all creatures (target opponent controls) until end of turn. untap them. they gain haste"
+    [/^gain control of all (.+?) until end of turn$/, (m, ctx) => { const r = readRef('all ' + m[1], ctx); if (!r || !r.group) return null; ctx.lastGroup = r.group; ctx.last = null; return [{ op: 'control', to: r, eot: true }]; }],
     [/^gain control of all (.+)$/, (m, ctx) => { const r = readRef('all ' + m[1], ctx); return r && r.group ? [{ op: 'control', to: r }] : null; }],
     [/^(?:untap (@t\d+) and )?gain control of (@t\d+|it|that creature)( until end of turn)?$/, (m, ctx) => { const to = readRef(m[2], ctx) || (m[1] && readRef(m[1], ctx)); if (!to) return null; const op = { op: 'control', to, eot: !!m[3] }; if (m[1]) op.untap = true; return [op]; }],
     [/^you become the monarch$/, () => [{ op: 'monarch' }]],
