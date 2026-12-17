@@ -4728,6 +4728,7 @@ const Arena = (() => {
           const g = get(src.uid);
           if (st.self.cantAttack) g.cantAttack = true;
           if (st.self.cantBlock) g.cantBlock = true;
+          if (st.self.cantBlockIfCounter && ((src.counters || {})['+1/+1'] || 0) > 0) g.cantBlock = true;
           if (st.self.unblockable) g.unblockable = true;
           if (st.self.menace) g.kws.add('menace');
           if (st.self.noUntap) g.noUntap = true;
@@ -6317,6 +6318,20 @@ const Arena = (() => {
         if (tg) { fxClearArrows(it.card.uid); it.fx.targets = tg; fxArrows(it); log(`The copy of ${nm(it.card)} now targets ${tg.flat().map(fxDescribe).join(', ') || 'nothing'}.`); requestRender(); }
         return;
       }
+      case 'populate': {
+        // choose a creature token you control and create a copy of it; with none, nothing happens (CR 701.36a-b)
+        const pool = P(ctx.controller).zones.battlefield.filter(o => o.isToken && typesOf(o).isCreature && !o.faceDown);
+        if (!pool.length) { log(`${escapeHtml(ctx.srcName)}: you control no creature token to populate.`); break; }
+        let pick = pool[0].uid;
+        if (pool.length > 1) {
+          if (fxHuman(ctx.controller)) { const got = await fxPick({ title: `${ctx.srcName}: populate`, sub: 'Choose a creature token you control to copy.', cards: pool.map(card => ({ card })), min: 1, max: 1, ok: 'Copy it', allowCancel: false }); if (got && got[0]) pick = got[0]; }
+          else pick = pool.slice().sort((a, b) => ((effectivePT(b) || {}).power || 0) - ((effectivePT(a) || {}).power || 0))[0].uid;
+        }
+        const saved = ctx.found; ctx.found = [pick];
+        await fxRunOp0({ op: 'copyToken', to: { found: true }, amt: { n: 1 } }, ctx);
+        ctx.found = saved;
+        break;
+      }
       case 'copyToken': {
         const made = [];
         fxCardsOf(fxRef(op.to, ctx)).forEach(o => {
@@ -7438,6 +7453,18 @@ const Arena = (() => {
       nonland = got.some(c => !typesOf(c).isLand);
     }
     if (!nonland) { P(seat).life -= life; log(`${pname(seat)} didn't discard a nonland card, so ${seat === 'me' ? 'you lose' : 'they lose'} ${life} life (${escapeHtml(by || '')}).`); floatNumber(fxNodeOf({ kind: 'player', seat }), -life); runSBA(); }
+  }
+  // unleash (CR 702.98): "you may have this creature enter with a +1/+1 counter on it"
+  async function fxUnleash(c, seat) {
+    let yes = true;
+    if (fxHuman(seat)) {
+      const v = await ask({ title: `${nm(c)}: unleash`, message: 'You may have it enter with a +1/+1 counter on it. It can\'t block as long as it has a +1/+1 counter on it.', fields: [{ key: 'u', type: 'select', label: 'Unleash', options: [{ label: 'Enter with a +1/+1 counter', value: '1' }, { label: 'Enter without one', value: '0' }], value: '1' }], ok: 'OK' });
+      yes = !!(v && v.u === '1');
+    }
+    const f = findCard(c.uid); if (!yes || !f || f.zone !== 'battlefield') return;
+    c.counters['+1/+1'] = (c.counters['+1/+1'] || 0) + fxCounterAmount(c, '+1/+1', 1);
+    log(`${nm(c)} entered with a +1/+1 counter (unleash), so it can't block while it has one.`);
+    fxDirty();
   }
   // Braids, Arisen Nightmare: may this opponent sacrifice a permanent sharing a type with the one sacrificed? (true if they did)
   const FX_PERM_TYPES = ['artifact', 'creature', 'enchantment', 'land', 'planeswalker', 'battle'];
@@ -10017,6 +10044,7 @@ const Arena = (() => {
         if (st.chooseOnEnter && !c.chosen) { const pr = fxChooseOnEnter(c, seat, st.chooseOnEnter, st.chooseNot); if (kin) pr.then(kin).catch(e => console.warn(e)); }
         else if (kin) kin();
         if (st.devour && !c.faceDown) fxDevour(c, seat, st.devour).then(() => requestRender()).catch(e => console.warn(e));
+        if (st.unleash && !c.faceDown) fxUnleash(c, seat).then(() => requestRender()).catch(e => console.warn(e));
         if (st.entersWith && st.entersWith.kind) {
           const n = (st.entersWith.ifKicked && !c.kicked) || (st.entersWith.oppDamaged && !state.seats.some(s => s !== seat && P(s) && !P(s).eliminated && P(s).dmgTurn === state.turn)) ? 0 : st.entersWith.n === 'X' ? (c._castX || 0) : st.entersWith.n === 'kicked' ? (c.kicked || 0) : (st.entersWith.n || 0);
           if (n > 0) c.counters[st.entersWith.kind] = (c.counters[st.entersWith.kind] || 0) + fxCounterAmount(c, st.entersWith.kind, n);

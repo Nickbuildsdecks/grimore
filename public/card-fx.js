@@ -1045,6 +1045,9 @@
     [/^you become the monarch$/, () => [{ op: 'monarch' }]],
     [/^incubate (\w+|x)$/, (m) => { const n = m[1] === 'x' ? null : num(m[1]); return m[1] === 'x' ? [{ op: 'incubate', amt: { x: true } }] : n != null ? [{ op: 'incubate', amt: { n } }] : null; }],
     [/^manifest dread$/, () => [{ op: 'manifestDread' }]],
+    // populate (CR 701.36): create a token that's a copy of a creature token you control
+    [/^populate$/, () => [{ op: 'populate' }]],
+    [/^(.+), then populate$/, (m, ctx) => { const ops = subOps(m[1], ctx); return ops && ops.length ? ops.concat([{ op: 'populate' }]) : null; }],
     // dungeons (CR 309, 701.49) and the initiative (CR 725)
     [/^venture into the dungeon$/, () => [{ op: 'venture' }]],
     [/^venture into undercity$/, () => [{ op: 'venture', undercity: true }]],
@@ -2137,6 +2140,8 @@
     if (/^creatures you control are every creature type(?:\. the same is true for creature spells you control and creature cards you own that aren't on the battlefield)?$/.test(line)) return { kind: 'static', text: line, everyType: true, status: 'auto' };
     if (/^~ is every creature type$/.test(line)) return { kind: 'static', text: line, everyTypeSelf: true, status: 'auto' };
     if (/^~ can't block$/.test(line)) return { kind: 'static', text: line, self: { cantBlock: true }, status: 'auto' };
+    // unleash (CR 702.98): you may have it enter with a +1/+1 counter; it can't block while it has one
+    if (/^unleash$/.test(line) || /^you may have ~ enter(?: the battlefield)? with a \+1\/\+1 counter on it\. it can't block as long as it has a \+1\/\+1 counter on it$/.test(line)) return { kind: 'static', text: line, unleash: true, self: { cantBlockIfCounter: true }, status: 'auto' };
     if (/^~ attacks each (?:combat|turn) if able$/.test(line)) return { kind: 'static', text: line, self: { mustAttack: true }, status: 'auto' };
     // Control Magic, Mind Control: "you control enchanted creature" for as long as the Aura stays on it (CR 613.1b, 303.4)
     if (/^you control enchanted (?:creature|permanent|artifact|land|planeswalker)$/.test(line)) return { kind: 'static', text: line, controlAttached: true, status: 'auto' };
