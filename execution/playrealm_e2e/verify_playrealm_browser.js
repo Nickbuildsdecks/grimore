@@ -614,6 +614,32 @@ async function suiteRules(browser, base, r) {
     assert(got.bf, 'the Forest is not on the battlefield');
     assert(got.h === h0 - 1, `hand went from ${h0} to ${got.h} (Growth Spiral and the Forest leave, one card comes in)`);
   });
+  await r.step(page, "Chaos Warp shuffles the opponent's creature away and reveals their top card", async () => {
+    await toMain();
+    const bear = await oppBear(); await wait(page, 300);
+    const count = () => page.evaluate(() => { const z = Arena._state().players.p2.zones; return z.library.length + z.battlefield.length; });
+    const before = await count();
+    const cw = await inject('Chaos Warp', 'Instant', "The owner of target permanent shuffles it into their library, then reveals the top card of their library. If it's a permanent card, they put it onto the battlefield."); await wait(page, 300);
+    await handCard(cw).click(); await wait(page, 400);
+    assert(await choosing(), 'no target prompt');
+    await page.locator(`.seat-opp .card[data-uid="${bear}"]`).click(); await wait(page, 300);
+    await settle(); await wait(page, 500);
+    const at = await where(bear);
+    assert(at === 'p2:library' || at === 'p2:battlefield', `the Bears ended up in ${at}`);
+    assert((await count()) === before, 'cards went missing between the library and the battlefield');
+    assert((await where(cw)) === 'me:graveyard', 'Chaos Warp did not go to the graveyard');
+  });
+  await r.step(page, "Teferi's Protection phases out your permanents and protects you", async () => {
+    await toMain();
+    const bf0 = await page.evaluate(() => Arena._state().players.me.zones.battlefield.length);
+    const tp = await inject("Teferi's Protection", 'Instant', "Until your next turn, your life total can't change and you gain protection from everything. All permanents you control phase out. (While they're phased out, they're treated as though they don't exist. They phase in before you untap during your untap step.)\nExile Teferi's Protection."); await wait(page, 300);
+    await handCard(tp).click(); await wait(page, 400);
+    await settle(); await wait(page, 500);
+    const got = await page.evaluate(() => { const me = Arena._state().players.me; return { bf: me.zones.battlefield.length, out: (me.phasedOut || []).length, prot: !!me.prot }; });
+    assert(got.bf === 0 && got.out === bf0, `battlefield ${got.bf}, phased out ${got.out}, wanted 0 and ${bf0}`);
+    assert(got.prot, 'you did not get protection');
+    assert((await where(tp)) === 'me:exile', "Teferi's Protection was not exiled");
+  });
   await r.step(page, 'Windfall: everyone discards and draws the biggest hand size', async () => {
     const wf = await inject('Windfall', 'Sorcery', 'Each player discards their hand, then draws cards equal to the greatest number of cards a player discarded this way.'); await wait(page, 300);
     const sizes = await page.evaluate(u => { const s = Arena._state(); return { me: s.players.me.zones.hand.filter(c => c.uid !== u).length, p2: s.players.p2.zones.hand.length }; }, wf);

@@ -330,5 +330,40 @@ card('The One Ring', 'Legendary Artifact', 'Indestructible\nWhen The One Ring en
 });
 card('Soul Warden', 'Creature — Human Cleric', 'Whenever another creature enters, you gain 1 life.', a => assert.equal(a.triggers[0].filter.ctrl, null));
 
+// round 7: removal that shuffles, protection, retargeting, taxes, free mana, reanimation, hideaway
+card('Chaos Warp', 'Instant', "The owner of target permanent shuffles it into their library, then reveals the top card of their library. If it's a permanent card, they put it onto the battlefield.", a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(sp(a)[0], { op: 'chaos', to: { t: 0 } }); assert.deepEqual(a.spell.targets[0].kinds, ['permanent']);
+});
+card("Teferi's Protection", 'Instant', "Until your next turn, your life total can't change and you gain protection from everything. All permanents you control phase out. (While they're phased out, they're treated as though they don't exist. They phase in before you untap during your untap step.)\nExile Teferi's Protection.", a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(sp(a).map(o => o.op), ['protectPlayer', 'phaseOut', 'exile']); assert.ok(sp(a)[0].lifeLock);
+});
+card('Deflecting Swat', 'Instant', 'If you control a commander, you may cast this spell without paying its mana cost.\nYou may choose new targets for target spell or ability.', a => {
+  assert.equal(a.coverage, 'full'); assert.equal(sp(a)[0].op, 'retarget'); assert.deepEqual(a.spell.targets[0].kinds, ['spell', 'ability']); assert.ok(a.statics[0].freeIfCommander);
+});
+card('Propaganda', 'Enchantment', "Creatures can't attack you unless their controller pays {2} for each creature they control that's attacking you.", a => assert.equal(a.statics[0].attackTax, 2));
+card('Mox Diamond', 'Artifact', "If Mox Diamond would enter, you may discard a land card instead. If you do, put Mox Diamond onto the battlefield. If you don't, put it into its owner's graveyard.\n{T}: Add one mana of any color.", a => {
+  assert.equal(a.coverage, 'full'); assert.ok(a.statics[0].moxDiamond);
+});
+card('Chrome Mox', 'Artifact', "Imprint — When Chrome Mox enters, you may exile a nonartifact, nonland card from your hand.\n{T}: Add one mana of any of the exiled card's colors.", a => {
+  const o = op(a.triggers[0].effect); assert.equal(o.op, 'exileFromHand'); assert.equal(o.filter, 'nonartifact nonland'); assert.ok(o.optional);
+});
+card('Animate Dead', 'Enchantment — Aura', 'Enchant creature card in a graveyard\nWhen Animate Dead enters, if it\'s on the battlefield, it loses "enchant creature card in a graveyard" and gains "enchant creature put onto the battlefield with Animate Dead." Return enchanted creature card to the battlefield under your control and attach Animate Dead to it. When Animate Dead leaves the battlefield, that creature\'s controller sacrifices it.\nEnchanted creature gets -1/-0.', a => {
+  assert.equal(a.coverage, 'full'); assert.ok(a.statics[0].animateDead); assert.deepEqual([a.statics[1].buff.p, a.statics[1].buff.t], [-1, 0]);
+});
+card('Orcish Bowmasters', 'Creature — Orc Archer', 'Flash\nWhen Orcish Bowmasters enters and whenever an opponent draws a card except the first one they draw in each of their draw steps, Orcish Bowmasters deals 1 damage to any target. Then amass Orcs 1.', a => {
+  const t = a.triggers[0]; assert.deepEqual(t.event, ['etb', 'oppDraw']); assert.ok(t.filter.notFirstDraw);
+  assert.deepEqual(t.effect.ops.map(o => o.op), ['damage', 'amass']); assert.deepEqual([t.effect.ops[1].type, t.effect.ops[1].n], ['orcs', 1]);
+});
+card('Mosswort Bridge', 'Land', 'Hideaway 4\nMosswort Bridge enters tapped.\n{T}: Add {G}.\n{G}, {T}: You may play the exiled card without paying its mana cost if creatures you control have total power 10 or greater.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(op(a.triggers[0].effect), { op: 'hideaway', n: 4 });
+  const o = a.activated[1].effect.ops[0]; assert.equal(o.op, 'playHideaway'); assert.deepEqual(o.cond, { totalPowerMin: 10 });
+});
+card('War Room', 'Land', "{T}: Add {C}.\n{3}, {T}, Pay life equal to the number of colors in your commanders' color identity: Draw a card.", a => {
+  assert.equal(a.coverage, 'full'); assert.ok(a.activated[1].cost.lifeCmdColors);
+});
+card("Jeska's Will", 'Sorcery', "Choose one. If you control a commander as you cast this spell, you may choose both instead.\n• Add {R} for each card in target opponent's hand.\n• Exile the top three cards of your library. You may play them this turn.", a => {
+  assert.equal(a.coverage, 'full'); assert.ok(a.spell.modal.cmdBoth); assert.equal(a.spell.modal.effects.length, 2);
+});
+
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);
