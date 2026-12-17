@@ -76,5 +76,21 @@ card('Fling', 'Instant', "As an additional cost to cast this spell, sacrifice a 
 card('Electrolyze', 'Instant', 'Electrolyze deals 2 damage divided as you choose among one or two targets.\nDraw a card.', a => assert.notEqual(a.coverage, 'full'));
 card('Murderous Rider', 'Creature — Human Knight', 'Lifelink\nWhen Murderous Rider dies, put it on the bottom of its owner\'s library.', a => assert.ok(a.has('lifelink')));
 card('Grizzly Bears', 'Creature — Bear', '', a => assert.equal(a.coverage, 'vanilla'));
+card('Faithless Looting', 'Sorcery', 'Draw two cards, then discard two cards.\nFlashback {2}{R}', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.spell.ops.map(o => o.op), ['draw', 'discard']); assert.deepEqual(a.spell.ops[1].who, { you: true });
+});
+card('Brainstorm', 'Instant', 'Draw three cards, then put two cards from your hand on top of your library in any order.', a => {
+  assert.deepEqual(a.spell.ops.map(o => o.op), ['draw', 'putBack']); assert.deepEqual(a.spell.ops[1].amt, { n: 2 });
+});
+card('River Boa', 'Creature — Snake', 'Islandwalk\n{G}: Regenerate River Boa.', a => {
+  assert.deepEqual(a.activated[0].effect.ops, [{ op: 'regen', to: { self: true } }]);
+});
+card('Wrath of God', 'Sorcery', "Destroy all creatures. They can't be regenerated.", a => {
+  assert.equal(a.spell.ops[0].op, 'destroy'); assert.ok(a.spell.ops[0].noRegen);
+});
+card('Hasty token maker', 'Sorcery', 'Create a 1/1 red Goblin creature token. It gains haste until end of turn.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.spell.ops[1].to, { created: true }); assert.deepEqual(a.spell.ops[1].kws, ['haste']);
+});
+
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);

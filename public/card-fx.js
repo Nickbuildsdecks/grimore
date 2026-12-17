@@ -254,7 +254,8 @@
     let m = /^@t(\d+)$/.exec(r);
     if (m) { ctx.last = 'T' + m[1]; return { t: +m[1] }; }
     if (r === '~' || r === 'itself') return { self: true };
-    if (/^(it|that creature|that permanent|that card|the creature|the permanent|them|those creatures|that spell)$/.test(r)) return ctx.last ? (ctx.last === 'self' ? { self: true } : { t: +ctx.last.slice(1) }) : null;
+    if (ctx.last === 'created' && /^(it|them|that token|those tokens|the token|the tokens|that creature|those creatures)$/.test(r)) return { created: true };
+    if (/^(it|that creature|that permanent|that card|the creature|the permanent|them|those creatures|that spell)$/.test(r)) return ctx.last && ctx.last !== 'created' ? (ctx.last === 'self' ? { self: true } : { t: +ctx.last.slice(1) }) : null;
     if (r === 'you') return { you: true };
     if (/^(that player|its controller|that creature's controller|that permanent's controller|its owner|that spell's controller)$/.test(r)) {
       if (ctx.last && ctx.last !== 'self') return { controllerOf: +ctx.last.slice(1) };
@@ -334,6 +335,9 @@
     [new RegExp(`^(@t\\d+|each player|each opponent|that player|its controller) draws? ${NUM} cards?$`), (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'draw', who: w, amt: amount(m[2], ctx) }] : null; }],
     [new RegExp(`^(?:you )?draws? ${NUM} cards?, then discards? ${NUM} cards?$`), (m, ctx) => [{ op: 'draw', who: { you: true }, amt: amount(m[1], ctx) }, { op: 'discard', who: { you: true }, amt: amount(m[2], ctx) }]],
     [new RegExp(`^(?:you )?discards? ${NUM} cards?, then draws? ${NUM} cards?$`), (m, ctx) => [{ op: 'discard', who: { you: true }, amt: amount(m[1], ctx) }, { op: 'draw', who: { you: true }, amt: amount(m[2], ctx) }]],
+    [new RegExp(`^discards? ${NUM} cards?( at random)?$`), (m, ctx) => [{ op: 'discard', who: { you: true }, amt: amount(m[1], ctx), random: !!m[2] }]],
+    [new RegExp(`^(?:you )?put ${NUM} cards? from your hand on top of your library(?: in any order)?$`), (m, ctx) => [{ op: 'putBack', amt: amount(m[1], ctx) }]],
+    [/^regenerate (~|@t\d+|it|enchanted creature|equipped creature)$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'regen', to }] : null; }],
     [new RegExp(`^(@t\\d+|each player|each opponent|that player|you) discards? ${NUM} cards?( at random)?$`), (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'discard', who: w, amt: amount(m[2], ctx), random: !!m[3] }] : null; }],
     [new RegExp(`^(@t\\d+|each player|each opponent|that player|you) mills? ${NUM} cards?$`), (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'mill', who: w, amt: amount(m[2], ctx) }] : null; }],
     [new RegExp(`^mill ${NUM} cards?$`), (m, ctx) => [{ op: 'mill', who: { you: true }, amt: amount(m[1], ctx) }]],
@@ -359,6 +363,7 @@
       const r = readTokens(m[1], m[2]);
       if (!r) return null;
       if (/attacking/.test(m[0])) r.note = 'attacking';
+      ctx.last = 'created';
       return [Object.assign({ op: 'tokens' }, r, { amt: r.amt === 'X' ? (ctx.x = true, { x: true }) : { n: r.amt } })];
     }],
     [/^investigate$/, () => [{ op: 'tokens', amt: { n: 1 }, named: 'Clue' }]],
@@ -418,7 +423,7 @@
       let s = raw.trim();
       if (!s) continue;
       if (/^(?:it|~) can't be countered$/.test(s) || /^this spell can't be countered$/.test(s)) { eff.uncounterable = true; continue; }
-      if (/^(?:it|they) can't be regenerated$/.test(s)) continue;
+      if (/^(?:it|they) can't be regenerated$/.test(s)) { eff.ops.forEach(o => { if (o.op === 'destroy') o.noRegen = true; }); continue; }
       if (/^if ~ was kicked, /.test(s) || /^if this spell was kicked, /.test(s)) { eff.kicked = parseEffect(s.replace(/^if (?:~|this spell) was kicked, /, '')); eff.ops.push({ op: 'note', text: 'Kicked: ' + s.replace(/^if (?:~|this spell) was kicked, /, '') }); continue; }
       let optional = false;
       if (/^you may /.test(s)) { optional = true; s = s.replace(/^you may /, ''); }

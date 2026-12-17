@@ -1068,6 +1068,7 @@ const Arena = (() => {
         if (t.isPlaneswalker && c.counters.loyalty !== undefined && c.counters.loyalty <= 0) dying.push([c, '704.5i', '0 loyalty']);
       });
       dying.forEach(([c, rule, why]) => {
+        if (rule !== '704.5f' && rule !== '704.5i' && fxTryRegen(c)) return;
         moveCard(c.uid, seat, 'graveyard', { silent: true });
         advise(`${nm(c)} was put into the graveyard (${why}).`, 'warning', rule);
         toast(`${escapeHtml(c.name)} died — ${why}.`, 'warn', rule, [{ label: 'Undo', fn: undo }]);
@@ -2772,7 +2773,17 @@ const Arena = (() => {
   }
   function cleanupDamage(seat) {
     // CR 514.2: damage wears off and "until end of turn" effects end — for every local board
-    Object.values(state.players).forEach(p => { if (!p.isRemote) p.zones.battlefield.forEach(c => { c.damage = 0; c._deathtouched = false; c.ptMod = { p: 0, t: 0 }; c.eotKws = null; c.eotFlags = null; }); });
+    Object.values(state.players).forEach(p => { if (!p.isRemote) p.zones.battlefield.forEach(c => { c.damage = 0; c._deathtouched = false; c.ptMod = { p: 0, t: 0 }; c.eotKws = null; c.eotFlags = null; c.regen = 0; }); });
+  }
+  // CR 701.15b: a regeneration shield replaces one destruction (not toughness 0 or sacrifice).
+  function fxTryRegen(c) {
+    if (!c || !(c.regen > 0)) return false;
+    c.regen--; c.tapped = true; c.damage = 0; c._deathtouched = false;
+    state.attackers && state.attackers.delete && state.attackers.delete(c.uid);
+    state.blocks && state.blocks.delete && state.blocks.delete(c.uid);
+    log(`${nm(c)} regenerated: tapped, damage removed and out of combat.`);
+    toast(`${escapeHtml(c.name)} regenerated.`, 'info', '701.15');
+    return true;
   }
   function jumpToPhase(phase) {
     if (!state.started) return;
@@ -4344,6 +4355,7 @@ const Arena = (() => {
     if (!r) return [];
     if (r.t != null) return (ctx.targets[r.t] || []).filter(o => !ctx.illegal || !ctx.illegal.has(fxKey(o)));
     if (r.self) { const f = findCard(ctx.srcUid); return f ? [{ kind: 'card', uid: ctx.srcUid, seat: f.seat, zone: f.zone }] : []; }
+    if (r.created) return (ctx.created || []).map(u => { const f = findCard(u); return f ? { kind: 'card', uid: u, seat: f.seat, zone: f.zone } : null; }).filter(Boolean);
     if (r.you) return [{ kind: 'player', seat: ctx.controller }];
     if (r.controllerOf != null) {
       return (ctx.targets[r.controllerOf] || []).map(o => {
@@ -4505,7 +4517,9 @@ const Arena = (() => {
           const c = cardByUid(o.uid); if (!c) return;
           if (op.ifMvMax != null && (c.cmc || 0) > op.ifMvMax) { log(`${nm(c)} has mana value over ${op.ifMvMax}, so it stays.`); return; }
           if (isLocalSeat(fxCtrlOf(o.uid)) && typesOf(c).hasIndestructible) { log(`${nm(c)} is indestructible.`); return; }
-          fxBeam(ctx, o); fxMoveTo(o, 'graveyard');
+          fxBeam(ctx, o);
+          if (isLocalSeat(fxCtrlOf(o.uid)) && !op.noRegen && fxTryRegen(c)) return;
+          fxMoveTo(o, 'graveyard', op.noRegen ? { noRegen: 1 } : {});
         });
         return;
       case 'exile': fxCardsOf(fxRef(op.to, ctx)).forEach(o => { fxBeam(ctx, o); fxMoveTo(o, 'exile'); }); return;
@@ -4601,7 +4615,30 @@ const Arena = (() => {
         const n = fxAmount(op.amt, ctx);
         if (n <= 0) return;
         const def = op.named ? FX_NAMED_TOKEN(op.named) : Object.assign({}, op.def);
-        createToken(def, n, { seat: ctx.controller, tapped: !!op.tapped, noCheckpoint: true });
+        const made = createToken(def, n, { seat: ctx.controller, tapped: !!op.tapped, noCheckpoint: true });
+        ctx.created = (Array.isArray(made) ? made : []).map(c => c && c.uid).filter(Boolean);
+        return;
+      }
+      case 'regen':
+        // CR 701.15: the next time it would be destroyed this turn, instead tap it, remove all damage, and remove it from combat.
+        fxCardsOf(fxRef(op.to, ctx)).forEach(o => {
+          const c = cardByUid(o.uid); if (!c) return;
+          if (!isLocalSeat(fxCtrlOf(o.uid))) { fxRemote(o, 'flag', { flag: 'regen' }); return; }
+          c.regen = (c.regen || 0) + 1;
+          log(`${nm(c)} has a regeneration shield until end of turn.`);
+        });
+        return;
+      case 'putBack': {
+        const n = fxAmount(op.amt, ctx) || 1;
+        const seat = ctx.controller; const p = P(seat);
+        if (!p || !isLocalSeat(seat)) return;
+        const hand = p.zones.hand.slice();
+        if (!hand.length) return;
+        let uids;
+        if (fxHuman(seat) && hand.length > n) uids = await fxPick({ title: `Put ${n === 1 ? 'a card' : n + ' cards'} from your hand on top of your library`, sub: 'The last one you pick ends up on top.', cards: hand.map(card => ({ card })), min: n, max: n, ok: 'Put back', allowCancel: false });
+        else uids = hand.slice().sort((a, b) => (typesOf(b).isLand ? 1 : 0) - (typesOf(a).isLand ? 1 : 0)).slice(0, n).map(c => c.uid);
+        (uids || []).forEach(u => moveCard(u, seat, 'library', { silent: true, top: true }));
+        log(`${pname(seat)} put ${(uids || []).length} card${(uids || []).length === 1 ? '' : 's'} on top of their library.`);
         return;
       }
       case 'search': {
@@ -5213,14 +5250,14 @@ const Arena = (() => {
         done(`${n} damage to ${nm(card)}.`);
         return;
       }
-      case 'destroy': if (typesOf(card).hasIndestructible) { done(`tried to destroy ${nm(card)}, but it's indestructible.`); return; } moveCard(card.uid, card.owner || 'me', 'graveyard', { silent: true }); done(`destroyed ${nm(card)}.`); return;
+      case 'destroy': if (typesOf(card).hasIndestructible) { done(`tried to destroy ${nm(card)}, but it's indestructible.`); return; } if (!d.noRegen && fxTryRegen(card)) { done(`tried to destroy ${nm(card)}, but it regenerated.`); return; } moveCard(card.uid, card.owner || 'me', 'graveyard', { silent: true }); done(`destroyed ${nm(card)}.`); return;
       case 'exile': moveCard(card.uid, card.owner || 'me', 'exile', { silent: true }); done(`exiled ${nm(card)}.`); return;
       case 'hand': moveCard(card.uid, card.owner || 'me', 'hand', { silent: true }); done(`returned ${nm(card)} to your hand.`); return;
       case 'library': moveCard(card.uid, card.owner || 'me', 'library', { silent: true, toBottom: !!d.bottom }); done(`put ${nm(card)} on the ${d.bottom ? 'bottom' : 'top'} of your library.`); return;
       case 'pump': fxPumpLocal(card, int(d.p, -99, 99), int(d.t, -99, 99), Array.isArray(d.k) ? d.k.slice(0, 6).map(x => str(x, 20)).filter(k => KW_FLAG[k]) : []); done(`changed ${nm(card)} until end of turn.`); return;
       case 'counters': { const kind = str(d.kind, 18); if (!kind) return; fxCountersLocal(card, kind, int(d.n, 1, 99)); done(`put ${escapeHtml(kind)} counters on ${nm(card)}.`); return; }
       case 'tap': case 'untap': case 'freeze': fxTapLocal(card, d.op); done(`${d.op === 'untap' ? 'untapped' : 'tapped'} ${nm(card)}.`); return;
-      case 'flag': if (d.flag === 'unblockable' || d.flag === 'cantBlock') { card.eotFlags = Object.assign({}, card.eotFlags, { [d.flag]: true }); done(`${nm(card)} ${d.flag === 'cantBlock' ? "can't block" : "can't be blocked"} this turn.`); } return;
+      case 'flag': if (d.flag === 'regen') { card.regen = (card.regen || 0) + 1; done(`${nm(card)} has a regeneration shield.`); return; } if (d.flag === 'unblockable' || d.flag === 'cantBlock') { card.eotFlags = Object.assign({}, card.eotFlags, { [d.flag]: true }); done(`${nm(card)} ${d.flag === 'cantBlock' ? "can't block" : "can't be blocked"} this turn.`); } return;
       case 'counter': if (loc.zone === 'stack') { moveCard(card.uid, card.owner || 'me', 'graveyard', { silent: true }); fxClearArrows(card.uid); done(`countered ${nm(card)}.`); } return;
       case 'counterUnless': if (loc.zone === 'stack') { const n = int(d.n, 0, 99); fxCounterUnless({ kind: 'card', uid: card.uid }, loc, n, { srcUid: null }); advise(`${who}'s ${escapeHtml(str(d.by, 80))}: pay {${n}} or ${nm(card)} is countered.`, 'warning'); } return;
       case 'poison': { const n = int(d.n, 0, 99); me().counters.poison = (me().counters.poison || 0) + n; runSBA(); done(`${n} poison counter${n === 1 ? '' : 's'} on you.`); return; }
