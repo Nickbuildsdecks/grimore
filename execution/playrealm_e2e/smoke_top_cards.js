@@ -73,6 +73,7 @@ function frameOf(stack) {
   // Baseline: a creature, an artifact, an enchantment and a Forest on each side, a creature card in each graveyard, a spare card in hand.
   const base0 = await page.evaluate(() => {
     const s = Arena._state(); const src = s.players.me.zones.library[0];
+    window.__smkSrc = JSON.parse(JSON.stringify(src));   // a fixed template: the library runs dry after a few hundred cards
     const mk = (owner, zone, name, typeLine, extra) => {
       const c = JSON.parse(JSON.stringify(src)); c.uid = 'smk' + Math.floor(Math.random() * 1e8); c.name = name; c.typeLine = typeLine;
       c.oracle = ''; c.oracleText = ''; c.oracle_text = ''; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false;
@@ -115,6 +116,8 @@ function frameOf(stack) {
     }
     if (s.mode2) s.mode2 = null;
     document.body.classList.remove('fx-choosing');
+    // keep both libraries stocked so drawing never empties them over a 500-card run
+    for (const [seat, p] of Object.entries(s.players)) while (window.__smkSrc && p.zones.library.length < 30) { const c = JSON.parse(JSON.stringify(window.__smkSrc)); c.uid = 'lib' + Math.floor(Math.random() * 1e8); c.owner = seat; p.zones.library.push(c); }
     // a card that stopped partway can leave an overlay open: close it so the next card starts clean
     document.querySelectorAll('.fullscreen-overlay.open, #fx-picker.open, #dialog-modal.open').forEach(n => n.classList.remove('open'));
     s.stack.length = 0;
@@ -122,7 +125,7 @@ function frameOf(stack) {
   }, base0);
   const toMain = async () => { for (let i = 0; i < 12; i++) { if (await page.evaluate(() => /main/.test(Arena._state().phase) && Arena._state().activeSeat === 'me')) return true; const b = page.locator('#btn-pass-phase'); if (await b.count()) await b.click({ timeout: 2000 }).catch(() => {}); await wait(300); } return false; };
   const inject = (card) => page.evaluate((cd) => {
-    const s = Arena._state(); const me = s.players.me; const src = me.zones.library[0];
+    const s = Arena._state(); const me = s.players.me; const src = window.__smkSrc || me.zones.library[0];
     const c = JSON.parse(JSON.stringify(src)); c.uid = 'smoke' + Math.floor(Math.random() * 1e8);
     Object.assign(c, cd); c.oracleText = cd.oracle; c.oracle_text = cd.oracle; c.faces = null; c.counters = {}; c.ptMod = {}; c.manaCost = ''; c.owner = 'me';
     for (const k of ['eotKws','eotFlags','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','splitHalf']) delete c[k];
