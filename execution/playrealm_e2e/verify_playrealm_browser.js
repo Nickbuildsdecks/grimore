@@ -1617,6 +1617,28 @@ async function suiteRules(browser, base, r) {
     assert(st.opCreatures === 1 && st.opVow === 1 && st.opNoAtk === 'me', "the opponent keeps one creature with a vow counter that can't attack me: " + JSON.stringify(st));
     await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, [af, s1, s2, keepMe, loseMe, opA, opB, pl]);
   });
+  await r.step(page, 'Round 93: start your engines! sets speed 1, an opponent losing life raises it once a turn, and max speed turns on at 4', async () => {
+    await toMain();
+    const drain = async () => { for (let i = 0; i < 14; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    await page.evaluate(() => { const p = Arena._state().players.me; p.speed = null; p.speedTurn = null; });
+    const racer = await inject('Test Racer', 'Creature — Goblin', "Start your engines! (If you have no speed, it starts at 1.)\nMax speed — This creature gets +2/+0."); await wait(page, 300);
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.hand.find(x => x.uid === u); c.power = 1; c.toughness = 1; }, racer);
+    await handCard(racer).click(); await wait(page, 500); await drain();
+    const sp = () => page.evaluate(() => Arena._state().players.me.speed);
+    assert((await sp()) === 1, 'casting a start-your-engines creature sets speed 1, it is ' + (await sp()));
+    const bolt = async () => { const b = await inject('Lightning Bolt', 'Instant', 'Lightning Bolt deals 3 damage to any target.'); await wait(page, 300); await handCard(b).click(); await wait(page, 500); await page.locator('.seat-opp .plate .plate-name').first().click(); await wait(page, 400); await drain(); return b; };
+    const used = [racer];
+    used.push(await bolt());
+    assert((await sp()) === 2, 'the opponent losing life on your turn raises speed to 2, it is ' + (await sp()));
+    used.push(await bolt());
+    assert((await sp()) === 2, 'speed rises only once each turn, it is ' + (await sp()));
+    for (let k = 0; k < 2; k++) { await page.evaluate(() => { Arena._state().players.me.speedTurn = null; }); used.push(await bolt()); }
+    assert((await sp()) === 4, 'speed reaches 4, it is ' + (await sp()));
+    const pw = await page.evaluate(u => (Arena._types(u).pt || {}).power, racer);
+    assert(pw === 3, 'at max speed the creature gets +2/+0, its power is ' + pw);
+    assert(await page.locator('.plate[data-seat="me"] .pchip', { hasText: 'Speed 4' }).count(), 'your plate should show Speed 4');
+    await page.evaluate(us => { const s = Arena._state(); s.players.me.speed = null; s.players.me.speedTurn = null; Object.values(s.players).forEach(p => { p.life = 20; Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); }); }); s.stack.length = 0; Arena.openTool('dice'); Arena.closeTool(); }, used);
+  });
   await r.step(page, 'Round 92: station puts charge counters equal to the tapped creature\'s power on a Spacecraft, which becomes a flying creature at 7', async () => {
     await toMain();
     const mk = (seat, name, tl, oracle, pw) => page.evaluate(([st, n, t, o, p]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r92' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = p; c.toughness = p; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 3; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil']) delete c[k]; s.players[st].zones.battlefield.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [seat, name, tl, oracle, pw]);

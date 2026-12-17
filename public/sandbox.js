@@ -876,6 +876,7 @@ const Arena = (() => {
         // daybound: if it's neither day nor night, it becomes day; at night it enters transformed (CR 726.2, 702.145e)
         if (!c.faceDown && fxBound(c, 'daybound')) { if (!state.dayNight) setDayNight('day'); else if (state.dayNight === 'night') { c.flipped = true; } }
         else if (!c.faceDown && fxBound(c, 'nightbound') && !state.dayNight) setDayNight('night');
+        if (!c.faceDown) fxSpeedStart(toSeat, c);
       }
       c.row = opts.row || (enteringFresh ? defaultRow(c) : c.row) || defaultRow(c);
       const bf = dest.zones.battlefield;
@@ -1159,6 +1160,7 @@ const Arena = (() => {
       if (delta > 0) fxStaticsWhere(st => !!st.lifeGainMult).filter(h => h.seat === seat).forEach(h => { delta *= h.st.lifeGainMult; log(`${nm(h.card)}: ${pname(seat)} gains twice that much life instead.`); });
       else fxStaticsWhere(st => !!st.oppLossMultYourTurn).filter(h => h.seat !== seat && state.activeSeat === h.seat).forEach(h => { delta *= h.st.oppLossMultYourTurn; log(`${nm(h.card)}: ${pname(seat)} loses twice that much life instead.`); });
     }
+    if (delta < 0) fxSpeedCheck(seat);
     if (p.isRemote) { mpSendDamage(seat, delta, opts); return; }
     if (!opts.noCheckpoint) checkpoint(`Life ${delta > 0 ? '+' : ''}${delta}`);
     p.life += delta;
@@ -1643,6 +1645,7 @@ const Arena = (() => {
     Object.entries(p.counters).forEach(([k, v]) => { if (v) chipData.push({ k, label: `${v} ${k}`, cls: k === 'poison' ? 'chip-poison' : '' }); });
     Object.entries(p.cmdDamage).forEach(([from, v]) => { if (v) chipData.push({ k: 'cmd:' + from, label: `${v} cmd · ${initials(P(from) ? P(from).name : from)}`, cls: 'chip-cmd' + (v >= 15 ? ' hot' : '') }); });
     if (p.monarch) chipData.push({ k: 'monarch', label: 'Monarch', cls: 'chip-gold' });
+    if (p.speed != null) chipData.push({ k: 'speed', label: `Speed ${p.speed}`, cls: p.speed >= 4 ? 'chip-gold' : '' });
     const chipSig = JSON.stringify(chipData);
     if (chips._sig !== chipSig) {
       chips._sig = chipSig; chips.textContent = '';
@@ -4582,6 +4585,11 @@ const Arena = (() => {
       const on = (x) => !x.lvBand || (lv >= x.lvBand[0] && lv <= x.lvBand[1]);
       a = Object.assign({}, a, { triggers: a.triggers.filter(on), statics: a.statics.filter(on), activated: a.activated.filter(on), keywords: a.keywords.filter(on) });
     }
+    // max speed (CR 702.178): these abilities work only while their controller's speed is 4
+    if (a && a.maxSpeed) {
+      const where = findCard(c.uid); const sp = where && P(where.seat) ? P(where.seat).speed || 0 : 0;
+      if (sp < 4) { const on = (x) => !x.maxSpeed; a = Object.assign({}, a, { triggers: a.triggers.filter(on), statics: a.statics.filter(on), activated: a.activated.filter(on), keywords: a.keywords.filter(on) }); }
+    }
     // "as long as ...": a conditional static applies only while its condition holds (CR 611.3a)
     if (a && a.statics.some(st => st.cond)) {
       const where = findCard(c.uid);
@@ -6739,6 +6747,7 @@ const Arena = (() => {
         return;
       }
       case 'monarch': fxSetMonarch(ctx.controller); return;
+      case 'speedUp': { const p = P(ctx.controller); if (p && p.speed != null && p.speed < 4) { p.speed += 1; log(`${pname(ctx.controller)}'s speed increased to ${p.speed}.`); if (p.speed === 4) advise(`${ctx.controller === 'me' ? 'Your' : escapeHtml(p.name) + "'s"} speed is 4: max speed abilities are on.`, 'info', '702.178'); requestRender(); } return; }
       case 'silence':
         state.fxSilence = { turn: state.turn, seat: ctx.controller, name: ctx.srcName, nonCreature: !!op.nonCreature };
         Object.values(state.players).forEach(pl => { if (pl.isRemote && pl.mpSeat != null) mpSend('fx', { to: pl.mpSeat, op: 'silence', by: String(ctx.srcName || '').slice(0, 80), nc: op.nonCreature ? 1 : 0 }); });
@@ -7484,6 +7493,18 @@ const Arena = (() => {
     log(`${pname(seat)} proliferated${chosen.length ? ': ' + chosen.map(x => nm(x.c)).join(', ') : ''}.`);
     runSBA();
     requestRender();
+  }
+  // speed (CR 702.179): starts at 1 with a "start your engines!" permanent; once on each of your turns an opponent's life loss raises it, up to 4
+  function fxSpeedStart(seat, c) {
+    const p = P(seat); if (!p || p.isRemote || p.speed != null || typeof fxOn !== 'function' || !fxOn()) return;
+    if (!/start your engines/i.test(String((faceOf(c) || {}).oracle || c.oracle || ''))) return;
+    p.speed = 1; log(`${pname(seat)}'s speed is 1.`); requestRender();
+  }
+  function fxSpeedCheck(loser) {
+    const a = state.activeSeat; if (!a || a === loser || typeof fxOn !== 'function' || !fxOn() || !isLocalSeat(a)) return;
+    const p = P(a); if (!p || p.speed == null || p.speed >= 4 || p.speedTurn === state.turn) return;
+    p.speedTurn = state.turn;
+    fxPushAbility({ uid: 'speed', name: 'Speed', colors: '' }, a, { ops: [{ op: 'speedUp' }], text: 'Your speed increases by 1.', targets: [] }, [], { kindLabel: 'speed' });
   }
   // The monarch (CR 724): one player at a time; draws at their end step; combat damage takes it.
   function fxSetMonarch(seat) {
@@ -10088,7 +10109,7 @@ const Arena = (() => {
       counters: m.counters,
       poison: m.counters.poison || 0,
       cmdDamage: Object.fromEntries(Object.entries(m.cmdDamage).map(([k, v]) => [seatOf(k), v])),
-      monarch: m.monarch ? 1 : 0,
+      monarch: m.monarch ? 1 : 0, speed: m.speed != null ? m.speed : null,
       prot: m.prot ? (m.prot.lifeLock ? 2 : 1) : 0,
       commander: m.zones.command[0] ? m.zones.command[0].name : null,
       deckName: (m.deckName || '').slice(0, 40),
@@ -10145,7 +10166,7 @@ const Arena = (() => {
     p.counters = readCounters(snap.counters || (snap.poison ? { poison: snap.poison } : {}));
     p.cmdDamage = {};
     if (snap.cmdDamage && typeof snap.cmdDamage === 'object') Object.entries(snap.cmdDamage).forEach(([sn, v]) => { const k = localKeyForSeat(parseInt(sn)); if (k) p.cmdDamage[k] = int(v, 0, 999); });
-    p.monarch = !!snap.monarch;
+    p.monarch = !!snap.monarch; p.speed = snap.speed != null ? Math.max(1, Math.min(4, +snap.speed || 1)) : null;
     p.prot = snap.prot ? { turn: Infinity, lifeLock: snap.prot === 2 } : null;
     p.handCount = int(snap.handCount, 0, 999);
     p.libraryCount = int(snap.libraryCount, 0, 999);

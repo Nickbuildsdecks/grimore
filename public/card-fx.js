@@ -2210,7 +2210,14 @@
     // Classes (CR 716): "{cost}: level N" is a sorcery-speed ability; the lines after it work only from that level on
     const isClass = /\bclass\b/.test(typeLine) && /\benchantment\b/.test(typeLine);
     let classLv = 1; const classMarks = []; let backup = null; const lvMarks = [];
+    // max speed (CR 702.178): "max speed — <ability>" works only while its controller's speed is 4
+    let maxOpen = null;
+    const maxMark = () => { for (const [arr, k] of [[out.triggers, 't'], [out.activated, 'a'], [out.statics, 's'], [out.keywords, 'k']]) for (let j = maxOpen[k]; j < arr.length; j++) arr[j].maxSpeed = true; out.maxSpeed = true; maxOpen = null; };
     for (let i = 0; i < lines.length; i++) {
+      if (maxOpen) maxMark();
+      { const ms = /^max speed\s*[—-]+\s*(.+)$/.exec(lines[i]); if (ms) { lines[i] = ms[1]; maxOpen = { t: out.triggers.length, a: out.activated.length, s: out.statics.length, k: out.keywords.length }; } }
+      // start your engines! (CR 702.179): its controller's speed starts at 1
+      if (/^start your engines!?\.?$/.test(lines[i])) { out.engines = true; const kn = { name: 'start your engines', param: '', status: 'auto' }; out.keywords.push(kn); out.nodes.push({ kind: 'keyword', text: 'start your engines!', keyword: kn, status: 'auto' }); continue; }
       if (isClass) {
         const lm = /^((?:\{[^}]+\})+): level (\d+)\.?$/.exec(lines[i]);
         if (lm) { classLv = +lm[2]; lines[i] = `${lm[1]}: ~ becomes level ${classLv}. activate only as a sorcery`; }
@@ -2461,6 +2468,7 @@
       const n = { kind: 'static', text: body, status: 'manual' };
       out.statics.push(n); out.nodes.push(n);
     }
+    if (maxOpen) maxMark();
     if (lvMarks.length) {
       lvMarks.forEach((m, k) => {
         const nx = lvMarks[k + 1] || { t: out.triggers.length, a: out.activated.length, s: out.statics.length, k: out.keywords.length };
