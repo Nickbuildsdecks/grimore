@@ -6756,6 +6756,8 @@ const Arena = (() => {
     const fromZ = opts.fromZone || ((findCard(c.uid) || {}).zone);
     if ((fromZ === 'graveyard' || fromZ === 'library')) { const cage = fxCage('cageCast'); if (cage) { if (!fxHuman(seat)) return false; if (!rulesGate(false, `${escapeHtml(cage)}: players can't cast spells from graveyards or libraries.`, '601.2')) return false; } }
     if (lock) { if (!fxHuman(seat)) return false; if (!rulesGate(false, `${lock} stops you casting spells right now.`, '101.2')) return false; }
+    // Drannith Magistrate: opponents cast only from their hands, so no graveyard, exile, library or command zone (CR 101.2)
+    if (fromZ && fromZ !== 'hand' && fromZ !== 'stack') { const dm = fxOppsOf(seat).map(P).filter(Boolean).flatMap(p => p.zones.battlefield).find(x => !x.faceDown && ((fxOf(x) || {}).statics || []).some(st => st.oppCastHandOnly)); if (dm) { if (!fxHuman(seat)) return false; if (!rulesGate(false, `${nm(dm)} stops you casting spells from anywhere but your hand.`, '101.2')) return false; } }
     // multikicker: any number of times (CR 702.33c)
     if (fx && fx.kicker && fx.multikicker) {
       const cost = fx.kicker.toUpperCase(), per = fxManaCount(cost);
