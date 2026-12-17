@@ -467,6 +467,9 @@
     if ((m = /^you attacked with (two|three|four) or more creatures this turn$/.exec(t))) return { attackedMin: num(m[1]) };
     if (/^you attacked this turn$/.test(t)) return { attackedMin: 1 };
     if (/^(?:~|this creature) attacked this turn$/.test(t)) return { selfAttacked: true };
+    if (/^it had (?:one or more )?counters on it$/.test(t)) return { evHadCounters: true };
+    if (/^it wasn't put onto the battlefield with this ability$/.test(t)) return { notPutByThis: true };
+    if (/^~ has (?:one or more )?counters on it$/.test(t)) return { selfHasCounters: true };
     if (/^an opponent controls more lands than you$/.test(t)) return { oppMoreLands: true };
     if (/^x is greater than or equal to the number of cards in your library$/.test(t)) return { xGeLib: true };
     if ((m = /^x is (\d+) or (?:more|greater)$/.exec(t))) return { xMin: +m[1] };
@@ -792,6 +795,8 @@
     [/^keep mana this turn$/, () => [{ op: 'mana' }]],
     // Cyberdrive Awakener, Rise and Shine: noncreature artifacts become creatures with a base size
     [/^each noncreature artifact you control becomes a (\d+)\/(\d+) artifact creature until end of turn$/, (m) => [{ op: 'animate', to: { group: { each: 'artifact', adj: ['noncreature'], ctrl: 'you' } }, p: +m[1], t: +m[2], kws: [], artifact: true }]],
+    [/^put those counters on ~$/, () => [{ op: 'takeEvCounters' }]],
+    [/^move all counters from ~ onto (@t\d+)$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'moveAllCounters', to: r }] : null; }],
     [/^name dig (\d+)$/, (m) => [{ op: 'nameDig', skip: +m[1] }]],
     [/^pact dig$/, () => [{ op: 'pactDig' }]],
     [/^agadeem return$/, (m, ctx) => { ctx.x = true; return [{ op: 'distinctMvReturn', kind: 'creature' }]; }],
@@ -809,6 +814,8 @@
     // Growth Spiral, Sneak Attack: "put a land card from your hand onto the battlefield"
     // Ghalta, Stampede Tyrant: "put any number of creature cards from your hand onto the battlefield"
     [/^put any number of (.+?) cards from your hand onto the battlefield( tapped)?$/, (m, ctx) => { const f = searchFilter(m[1] + ' card'); if (!f) return null; ctx.last = 'found'; return [Object.assign({ op: 'putFromHand', tapped: !!m[2], any: true }, f)]; }],
+    // Kodama of the East Tree: "a permanent card with equal or lesser mana value" than the one that entered
+    [/^put an? (.+?) card with equal or lesser mana value from your hand onto the battlefield$/, (m, ctx) => { const f = searchFilter(m[1] + ' card'); if (!f) return null; ctx.last = 'found'; return [Object.assign({ op: 'putFromHand', tapped: false, mvMaxEv: true, tagSrc: true }, f)]; }],
     [/^put (?:a|an|up to one) (.+?) cards? from your hand onto the battlefield( tapped)?$/, (m, ctx) => { const f = searchFilter(m[1] + ' card'); if (!f) return null; ctx.last = 'found'; return [Object.assign({ op: 'putFromHand', tapped: !!m[2] }, f)]; }],
     // Takenuma, Satyr Wayfinder: "return a creature card from your graveyard to your hand" (no target)
     [/^return (?:a|an|up to one) (.+?) cards? from your graveyard to (?:your hand|the battlefield( tapped)?)$/, (m, ctx) => { const f = searchFilter(m[1] + ' card'); if (!f) return null; return [Object.assign({ op: 'graveToHand', dest: /battlefield/.test(m[0]) ? 'battlefield' : 'hand', tapped: !!m[2] }, f)]; }],
@@ -1357,6 +1364,7 @@
     }],
     [/^(another )?(nontoken )?creature you control enters(?: the battlefield)?$/, (m) => ({ event: ['etbOther'], filter: { kind: 'creature', other: !!m[1], nontoken: !!m[2], ctrl: 'you' } })],
     [/^(another )?creature enters(?: the battlefield)?(?: under your control)?$/, (m) => ({ event: ['etbOther'], filter: { kind: 'creature', other: !!m[1], ctrl: /your control/.test(m[0]) ? 'you' : null } })],
+    [/^(another|a) (nontoken )?(?:nonland )?permanent you control enters(?: the battlefield)?$|^(another|a) (nontoken )?(?:nonland )?permanent enters(?: the battlefield)? under your control$/, (m) => ({ event: ['etbOther'], filter: { kind: /nonland/.test(m[0]) ? '(?:creature|artifact|enchantment|planeswalker|battle)' : null, other: (m[1] || m[3]) === 'another', nontoken: !!(m[2] || m[4]), ctrl: 'you' } })],
     [/^a land you control enters$|^a land enters(?: the battlefield)? under your control$/, () => ({ event: ['etbOther'], filter: { kind: 'land', ctrl: 'you' } })],
     // Cruel Celebrant: "~ or another creature or planeswalker you control dies"
     [/^~ or another creature or planeswalker( you control)? dies$/, (m) => ({ event: ['dies', 'diesOther'], filter: { kind: '(?:creature|planeswalker)', other: true, ctrl: m[1] ? 'you' : null } })],
@@ -1438,7 +1446,7 @@
     // a list in the condition would split at its first comma: Sram's "an aura, equipment, or vehicle spell"
     const m = /^(when|whenever|at) (.+?), (.+)$/.exec(line.replace(/\ban aura, equipment, or vehicle spell\b/, 'an aura-equipment-or-vehicle spell').replace(/^whenever another creature dies, or a creature card is put into a graveyard from anywhere other than the battlefield, or a creature card leaves your graveyard, /, 'whenever konrad-event, '));
     if (!m) return null;
-    if (/^(?:you tap|a player taps|enchanted land is tapped|a land is tapped|you tap a land) .*for mana$/.test(m[2]) && /^(?:add|its controller adds|that player adds) /.test(m[3])) return { kind: 'trigger', text: line, status: 'none', mana: true };
+    if (/^(?:you tap|a player taps|enchanted land is tapped|a land is tapped|you tap a land) .*for mana$|^a land's ability causes you to add one or more mana of the chosen color$/.test(m[2]) && /^(?:add|its controller adds|that player adds) /.test(m[3])) return { kind: 'trigger', text: line, status: 'none', mana: true };
     let cond = m[2].replace(/^you cast or copy /, 'you cast '), body = m[3], ifClause = null;
     // "draw a card if its power is 3 or greater. otherwise, ..." reads as "if ..., draw a card. otherwise, ..."
     { const tm = /^([^.]+?) if ([^.,]+)\. (otherwise, .+)$/.exec(body); if (tm) body = `if ${tm[2]}, ${tm[1]}. ${tm[3]}`; }
@@ -1844,6 +1852,7 @@
     if (/^~ can block only creatures with flying$/.test(line)) return { kind: 'static', text: line, self: { blockOnlyFlyers: true }, status: 'auto' };
     if ((m = /^~ can't be blocked by creatures with power (\d+) or (less|greater)$/.exec(line))) return { kind: 'static', text: line, self: m[2] === 'less' ? { evadePowMax: +m[1] } : { evadePowMin: +m[1] }, status: 'auto' };
     if ((m = /^~ can't be blocked by (artifact|black|white|blue|red|green|legendary|nontoken) creatures$/.exec(line))) return { kind: 'static', text: line, self: { evadeKind: m[1] }, status: 'auto' };
+    if (/^if you tap a permanent for mana, it produces (?:twice|three times) as much of that mana instead$|^(?:nonartifact |noncreature |creature |artifact )?spells you cast have (?:improvise|convoke|delve|affinity for artifacts)$|^activated abilities of (?:creatures|artifacts|lands|permanents|planeswalkers|[a-z]+s) you control cost \{\d+\} less to activate(?:\. this effect can't reduce the mana in that cost to less than one mana)?$/.test(line)) return { kind: 'static', text: line, status: 'none' };
     if (/^(?:~|this spell) costs \{|^spells? .* cost \{|^each spell you cast that's .* costs \{\d+\} (?:less|more) to cast$|^equipment you control have equip \{0\} as long as you control three or more artifacts$|^(?:[a-z]+ )+spells?(?: [a-z0-9 ]+?)? cost \{\d+\} (?:less|more)|^as an additional cost to cast (?:this spell|~)|^~ can't be countered$|^this spell can't be countered$|^you may cast ~ |^flash$/.test(line)) {
       // cost changes and casting permissions: nothing for the table to enforce (mana is paid by tapping)
       if (/^as an additional cost to cast/.test(line)) {

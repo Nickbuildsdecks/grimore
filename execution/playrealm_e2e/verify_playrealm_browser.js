@@ -1318,6 +1318,41 @@ async function suiteRules(browser, base, r) {
     assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
   });
+  await r.step(page, 'Round 50: The Ozolith keeps the counters of a creature that leaves, Kodama of the East Tree puts a cheaper permanent from your hand into play', async () => {
+    await toMain();
+    const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const mk = (zone, seat, name, tl, oracle, extra) => page.evaluate(([z, st, n, t, o, x]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r50' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 0; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy']) delete c[k]; Object.assign(c, x || {}); s.players[st].zones[z].push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [zone, seat, name, tl, oracle, extra]);
+    const perm = (seat, name, tl, oracle, extra) => mk('battlefield', seat, name, tl, oracle, extra);
+    const tidy = (uids) => page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, uids);
+    const toGy = async (uid) => { await page.locator(`.seat-me .card[data-uid="${uid}"]`).click({ button: 'right' }); await wait(page, 250); await page.locator('#card-ctx-menu .ctx-item', { hasText: 'Graveyard' }).first().click(); await wait(page, 400); };
+    // The Ozolith: a creature with two +1/+1 counters leaves, and the counters move onto The Ozolith
+    const oz = await perm('me', 'The Ozolith', 'Legendary Artifact', 'Whenever a creature you control leaves the battlefield, if it had counters on it, put those counters on The Ozolith.\nAt the beginning of combat on your turn, if The Ozolith has counters on it, you may move all counters from The Ozolith onto target creature.');
+    const grown = await perm('me', 'Test Grown Bear', 'Creature — Bear', '', { power: '2', toughness: '2', counters: { '+1/+1': 2 } });
+    const plain = await perm('me', 'Test Plain Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+    await toGy(grown); await drain();
+    const oc1 = await page.evaluate(u => ((Arena._state().players.me.zones.battlefield.find(x => x.uid === u) || {}).counters || {})['+1/+1'] || 0, oz);
+    assert(oc1 === 2, `The Ozolith should hold the two +1/+1 counters of the creature that left, it has ${oc1}`);
+    await toGy(plain); await drain();
+    const oc2 = await page.evaluate(u => ((Arena._state().players.me.zones.battlefield.find(x => x.uid === u) || {}).counters || {})['+1/+1'] || 0, oz);
+    assert(oc2 === 2, `a creature with no counters leaving should change nothing on The Ozolith, it has ${oc2}`);
+    await tidy([oz, grown, plain]);
+    // Kodama of the East Tree: casting a mana value 3 creature lets you put a mana value 2 permanent from your hand into play, not a mana value 5 one, and that one does not chain
+    const kod = await perm('me', 'Kodama of the East Tree', 'Legendary Creature — Spirit', "Reach\nWhenever another permanent you control enters, if it wasn't put onto the battlefield with this ability, you may put a permanent card with equal or lesser mana value from your hand onto the battlefield.", { power: '6', toughness: '6' });
+    const pebble = await mk('hand', 'me', 'Test Pebble Golem', 'Artifact Creature — Golem', '', { cmc: 2, power: '1', toughness: '1' });
+    const giant = await mk('hand', 'me', 'Test Hill Giant', 'Creature — Giant', '', { cmc: 5, power: '5', toughness: '5' });
+    const bear = await inject('Test Kodama Bear', 'Creature — Bear', '');
+    await page.evaluate(u => Object.assign(Arena._state().players.me.zones.hand.find(c => c.uid === u), { cmc: 3, power: '3', toughness: '3' }), bear);
+    await wait(page, 300); await handCard(bear).click(); await wait(page, 500);
+    for (let i = 0; i < 25 && !(await page.locator('#fx-picker.open').count()); i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); } else await wait(page, 300); }
+    assert(await page.locator('#fx-picker.open').count(), 'Kodama of the East Tree should offer a permanent card from your hand');
+    assert(!(await page.locator(`#fx-picker.open .fx-pick[data-uid="${giant}"]`).count()), 'Kodama should not offer the mana value 5 creature for a mana value 3 one');
+    await pickOne(pebble); await drain();
+    assert((await where(pebble)) === 'me:battlefield', `the mana value 2 permanent should be on the battlefield, it is in ${await where(pebble)}`);
+    assert((await where(giant)) === 'me:hand', `the mana value 5 creature should stay in your hand, it is in ${await where(giant)}`);
+    assert(!(await page.locator('#fx-picker.open').count()), 'the permanent Kodama put into play should not trigger Kodama again');
+    await tidy([kod, pebble, giant, bear]);
+  });
   await r.step(page, 'Round 49: Scrap Trawler returns a cheaper artifact, The Gitrog Monster, Coat of Arms, Demonic Consultation and Vesuva', async () => {
     await toMain();
     const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
