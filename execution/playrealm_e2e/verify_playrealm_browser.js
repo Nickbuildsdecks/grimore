@@ -912,6 +912,25 @@ async function suiteRules(browser, base, r) {
     await page.evaluate(() => Arena.changeLife('p2', 5)); await wait(page, 400);
     assert((await pt()) === '2/2', `back at 15 the bear is ${await pt()}, wanted 2/2`);
   });
+  await r.step(page, 'Tribute to the World Tree draws for a big creature and grows a small one', async () => {
+    await toMain();
+    const cast = async (u) => { await handCard(u).click(); await wait(page, 400); await settle(); await wait(page, 500); };
+    const tw = await inject('Tribute to the World Tree', 'Enchantment', 'Whenever a creature you control enters, draw a card if its power is 3 or greater. Otherwise, put two +1/+1 counters on it.'); await wait(page, 300);
+    await cast(tw);
+    const small = await inject('Test Sprout', 'Creature — Plant', ''); await wait(page, 300);
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.hand.find(x => x.uid === u); c.power = '1'; c.toughness = '1'; }, small);
+    await cast(small);
+    const ctr = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); return c ? (c.counters['+1/+1'] || 0) : -1; }, small);
+    assert(ctr === 2, `the 1/1 got ${ctr} +1/+1 counters, wanted 2`);
+    const big = await inject('Test Oak', 'Creature — Treefolk', ''); await wait(page, 300);
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.hand.find(x => x.uid === u); c.power = '4'; c.toughness = '4'; }, big);
+    const h0 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    await cast(big);
+    const h1 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    assert(h1 === h0, `hand went from ${h0} to ${h1}; casting the 4/4 should draw one card`);
+    const bctr = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); return c ? (c.counters['+1/+1'] || 0) : -1; }, big);
+    assert(bctr === 0, `the 4/4 got ${bctr} counters, wanted none`);
+  });
   await r.step(page, "Thassa's Oracle wins the game when your devotion to blue covers your library", async () => {
     await toMain();
     const to = await inject("Thassa's Oracle", 'Creature — Merfolk Wizard', "When Thassa's Oracle enters, look at the top X cards of your library, where X is your devotion to blue. Put up to one of them on top of your library and the rest on the bottom of your library in a random order. If X is greater than or equal to the number of cards in your library, you win the game."); await wait(page, 300);
