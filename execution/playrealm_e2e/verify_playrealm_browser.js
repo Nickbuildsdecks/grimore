@@ -263,7 +263,7 @@ async function suiteRules(browser, base, r) {
     const s = Arena._state(); const src = s.players.me.zones.library.find(c => /Creature/.test(c.typeLine));
     const c = JSON.parse(JSON.stringify(src)); c.uid = 'testbear' + Math.floor(Math.random() * 1e6); c.name = 'Grizzly Bears';
     c.oracle = ''; c.oracleText = ''; c.oracle_text = ''; c.typeLine = 'Creature — Bear'; c.power = '2'; c.toughness = '2'; c.row = 'front'; c.sick = false;
-    c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.faces = null; c.owner = 'p2';
+    c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.faces = null; c.owner = 'p2'; for (const k of ['eotKws','eotFlags','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords']) delete c[k];
     s.players.p2.zones.battlefield.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid;
   });
   const life = (seat) => page.evaluate(s => Arena._state().players[s].life, seat);
@@ -338,7 +338,7 @@ async function suiteRules(browser, base, r) {
   const inject = (name, typeLine, oracle) => page.evaluate(([n, t, o]) => {
     const s = Arena._state(); const me = s.players.me; const src = me.zones.library[0];
     const c = JSON.parse(JSON.stringify(src)); c.uid = 'inj' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t;
-    c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {};
+    c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.manaCost = ''; c.cmc = 0; c.colors = ''; for (const k of ['eotKws','eotFlags','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords']) delete c[k];
     me.zones.hand.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid;
   }, [name, typeLine, oracle]);
   const toMain = async () => { for (let i = 0; i < 8; i++) { if (await page.evaluate(() => /main/.test(Arena._state().phase) && Arena._state().activeSeat === 'me')) return; await page.click('#btn-pass-phase'); await wait(page, 300); } };
@@ -465,7 +465,7 @@ async function suiteRules(browser, base, r) {
   const myCreature = (name, typeLine, oracle, p, t) => page.evaluate(([n, tl, o, pw, tg]) => {
     const s = Arena._state(); const me = s.players.me; const src = me.zones.library.find(c => /Creature/.test(c.typeLine)) || me.zones.library[0];
     const c = JSON.parse(JSON.stringify(src)); c.uid = 'mine' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = tl; c.oracle = o; c.oracleText = o; c.oracle_text = o;
-    c.power = pw; c.toughness = tg; c.faces = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.row = 'front'; c.owner = 'me';
+    c.power = pw; c.toughness = tg; c.faces = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.row = 'front'; c.owner = 'me'; for (const k of ['eotKws','eotFlags','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords']) delete c[k];
     me.zones.battlefield.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid;
   }, [name, typeLine, oracle, p, t]);
   const confirmYes = async () => {
@@ -849,7 +849,8 @@ async function suiteRules(browser, base, r) {
     await fields.nth(0).fill('2'); await fields.nth(1).fill('1');
     await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 400);
     await settle(); await wait(page, 500);
-    if ((await where(bear)) !== 'p2:graveyard') assert(false, `the 2/2 took its 2 and is in ${await where(bear)} ${JSON.stringify(await page.evaluate(u => Arena._debug(u), bear))} life ${life0}->${await life('p2')}`);
+    const ui = () => page.evaluate(() => ({ banner: (document.querySelector('#mode-banner') || {}).textContent || '', dialog: document.querySelector('#dialog-modal.open') ? document.querySelector('#dialog-modal.open').textContent.slice(0, 200) : null, stack: Arena._state().stack.map(x => x.name), over: !!Arena._state().gameOver, log: [...document.querySelectorAll('#advisor-rules-feed .rules-message')].slice(-6).map(x => x.textContent.slice(0, 100)) }));
+    if ((await where(bear)) !== 'p2:graveyard') assert(false, `the 2/2 took its 2 and is in ${await where(bear)} ${JSON.stringify(await page.evaluate(u => Arena._debug(u), bear))} life ${life0}->${await life('p2')} ui ${JSON.stringify(await ui())}`);
     assert((await life('p2')) === life0 - 1, `the opponent went from ${life0} to ${await life('p2')}, wanted ${life0 - 1}`);
   });
   await r.step(page, "Evoke: Mulldrifter draws two, then it's sacrificed when it enters", async () => {
@@ -1008,9 +1009,11 @@ async function suiteCombat(browser, base, r) {
       await page.click('#btn-pass-phase'); await wait(page, 600);
     }
     const hs = await humans();
-    assert(hs.length === h0 + 1, `expected one new Human token, got ${hs.length - h0}`);
+    const adDiag = hs.length === h0 + 1 ? '' : JSON.stringify(await page.evaluate(u => ({ dbg: Arena._debug(u), phase: Arena._state().phase, att: Arena._state().attackers.size, stack: Arena._state().stack.map(x => x.name), log: [...document.querySelectorAll('#advisor-rules-feed .rules-message')].slice(-10).map(x => x.textContent.slice(0, 100)) }), ad));
+    assert(hs.length === h0 + 1, `expected one new Human token, got ${hs.length - h0} ${adDiag}`);
     assert(sawAttacking || hs.some(x => x.tapped), 'the Human token never attacked');
-    const logTxt = await page.evaluate(() => [...document.querySelectorAll('#log-list li, .log-entry')].map(n => n.textContent).join(' | '));
+    const logTxt = await page.evaluate(() => [...document.querySelectorAll('#log-list li, .log-entry, #advisor-rules-feed .rules-message')].map(n => n.textContent).join(' | '));
+    assert(sawAttacking, `the Human token was never in the attack; log: ${logTxt.slice(-600)}`);
     assert(/tapped and attacking/.test(logTxt), 'the log does not say the token entered attacking');
   });
   if (SHOTS) await page.screenshot({ path: `${OUT}/combat.png` });
