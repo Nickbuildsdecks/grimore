@@ -6379,6 +6379,7 @@ const Arena = (() => {
         });
         if (op.setPT) made.forEach(c => { c.power = String(op.setPT.p); c.toughness = String(op.setPT.t); });   // offspring: a 1/1 copy (CR 702.175a)
         if (op.haste) made.forEach(c => fxPumpLocal(c, 0, 0, ['haste']));
+        if (op.mustAttackEOT) made.forEach(c => { c.eotFlags = Object.assign({}, c.eotFlags, { mustAttack: true }); });   // encore: it attacks this turn if able
         ctx.created = (ctx.created || []).concat(made.map(c => c.uid));
         return;
       }
@@ -9541,6 +9542,25 @@ const Arena = (() => {
       fxPushAbility(c, 'me', { text: 'return ~ from your graveyard to the battlefield. it gains haste. exile it at the beginning of the next end step or if it would leave the battlefield', ops: [{ op: 'reanimate', to: { self: true }, fromGrave: true }, { op: 'pump', to: { self: true }, p: 0, t: 0, kws: ['haste'] }, { op: 'exileOnLeave', to: { self: true } }, { op: 'delayed', when: 'nextEnd', ops: [{ op: 'exile', to: { self: true } }] }] }, [], { kindLabel: 'unearth' });
       fxAfterStackChange();
     } });
+    // disturb (CR 702.146): cast it transformed (its back face) from your graveyard; the back face says it's exiled instead of going to a graveyard
+    if (fx.disturb && Array.isArray(c.faces) && c.faces.length > 1 && !c.flipped) items.push({ label: `Cast transformed with disturb (${String(fx.disturb).toUpperCase()})`, fn: async () => {
+      c.flipped = true;
+      await fxCastFrom(c, 'graveyard', { disturb: true });
+      const f = findCard(c.uid);
+      if (f && f.zone === 'graveyard') c.flipped = false;   // not cast after all
+      else log(`You cast ${nm(c)} transformed for its disturb cost ${escapeHtml(String(fx.disturb).toUpperCase())}. Tap that much mana.`);
+      requestRender();
+    } });
+    // encore (CR 702.141): exile it from your graveyard; for each opponent, a token copy with haste that attacks that opponent this turn if able, sacrificed at the next end step
+    if (fx.encore) items.push({ label: `Encore (${String(fx.encore).toUpperCase()})`, fn: () => {
+      if (!rulesGate(isMyTurn() && MAIN_PHASES.includes(state.phase) && state.stack.length === 0, 'Encore only as a sorcery: your main phase, with an empty stack.', '702.141a')) return;
+      checkpoint(`Encore ${c.name}`);
+      const n = Math.max(1, fxOppsOf('me').length);
+      log(`You paid ${escapeHtml(String(fx.encore).toUpperCase())} and exiled ${nm(c)} for its encore. Tap that much mana.`);
+      moveCard(c.uid, 'me', 'exile', { silent: true });
+      fxPushAbility(c, 'me', { text: "for each opponent, create a token that's a copy of ~ that attacks that opponent this turn if able. they gain haste. sacrifice them at the beginning of the next end step", ops: [{ op: 'copyToken', to: { self: true }, amt: { n }, haste: true, mustAttackEOT: true }, { op: 'delayed', when: 'nextEnd', ops: [{ op: 'sacRef', to: { created: true } }] }], targets: [] }, [], { kindLabel: 'encore' });
+      fxAfterStackChange();
+    } });
     // embalm and eternalize (CR 702.128, 702.129): exile it from your graveyard, then a token copy of it enters
     const em = fx.keywords.find(k => (k.name === 'embalm' || k.name === 'eternalize') && k.status === 'auto' && /^(\{[^}]+\})+$/.test(k.param || ''));
     if (em) items.push({ label: `${em.name === 'embalm' ? 'Embalm' : 'Eternalize'} (${String(em.param).toUpperCase()})`, fn: () => {
@@ -10421,7 +10441,7 @@ const Arena = (() => {
       else if (k.startsWith('prot-')) (t.prot || (t.prot = [])).push(k.slice(5));
     });
     fxTempKws(c).forEach(k => { if (KW_FLAG[k]) t[KW_FLAG[k]] = true; else fxAddProt(t, k); });
-    if (c.eotFlags) { if (c.eotFlags.unblockable) t.isUnblockable = true; if (c.eotFlags.cantBlock) t.cantBlock = true; if (c.eotFlags.creature) { t.isCreature = true; if (!c.eotFlags.noArt) t.isArtifact = true; } }
+    if (c.eotFlags) { if (c.eotFlags.unblockable) t.isUnblockable = true; if (c.eotFlags.cantBlock) t.cantBlock = true; if (c.eotFlags.mustAttack) t.mustAttack = true; if (c.eotFlags.creature) { t.isCreature = true; if (!c.eotFlags.noArt) t.isArtifact = true; } }
     if (c.kwWire && c.kwWire.includes('animated')) t.isCreature = true;
     if (c.earthbent) { t.isCreature = true; t.hasHaste = true; }   // earthbend (CR 701.66): a 0/0 creature with haste that's still a land
     // goaded (CR 701.15b): it attacks each combat if able

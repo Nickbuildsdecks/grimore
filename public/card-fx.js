@@ -2435,6 +2435,10 @@
           if (k.name === 'sunburst') { k.status = 'auto'; out.statics.push({ kind: 'static', text: 'sunburst', sunburst: true, status: 'auto' }); }
           // enlist (CR 702.154): as it attacks, you may tap a nonattacking creature you control without summoning sickness to add its power
           if (k.name === 'enlist') { k.status = 'auto'; out.triggers.push({ kind: 'trigger', text: 'enlist', event: ['attack'], effect: { targets: [], ops: [{ op: 'enlist' }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true }); }
+          // encore (CR 702.141): exile it from your graveyard as a sorcery; for each opponent a hasty token copy attacks that opponent, sacrificed at the next end step
+          if (k.name === 'encore' && /^(\{[^}]+\})+$/.test(k.param || '')) { k.status = 'auto'; out.encore = k.param; }
+          // disturb (CR 702.146): cast it transformed from your graveyard for its disturb cost
+          if (k.name === 'disturb' && /^(\{[^}]+\})+$/.test(k.param || '')) { k.status = 'auto'; out.disturb = k.param; }
           // devour N (CR 702.82): as it enters, sacrifice any number of other creatures; N +1/+1 counters for each
           if (k.name === 'devour' && /^\d+$/.test(k.param || '')) { k.status = 'auto'; out.statics.push({ kind: 'static', text: 'devour ' + k.param, devour: +k.param, status: 'auto' }); }
           // vanishing N (CR 702.63) and fading N (CR 702.32): it enters with counters that run out at your upkeeps
