@@ -1051,7 +1051,11 @@ body.mp-mode .setup-header-actions .mp-header-btn, body.mp-mode .setup-header-ac
   .tc-hint { display: none; }
   .plate { padding: 7px 8px 6px; }
   .plate-life { font-size: 1.8rem; }
-  .opp-hand-fan { display: none; }
+  /* Short screens: drop the little card backs but keep the opponent's hand count readable. */
+  .opp-hand-fan { height: auto; margin-top: 2px; }
+  .opp-hand-fan .mini-back { display: none; }
+  .opp-hand-fan[data-count]::after { content: 'Hand ' attr(data-count); margin-left: 0; font-size: 0.72rem; }
+  .opp-hand-fan[data-count="0"]::after { content: 'Empty hand'; }
 }
 @media (max-width: 900px) {
   :root { --rail: 52px; --tool-w: min(320px, 82vw); --side-l: 112px; --side-r: 70px; }
