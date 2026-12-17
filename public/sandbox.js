@@ -9800,7 +9800,7 @@ const Arena = (() => {
     const items = fb ? [{ label: `Cast with ${fb.name}${fb.param ? ' (' + fb.param.toUpperCase() + ')' : ''}`, fn: () => { if (fb.name === 'harmonize') log(`You may tap an untapped creature you control to pay ${escapeHtml(fb.param.toUpperCase())} for less: {1} less for each point of its power.`); fxCastFrom(c, 'graveyard', { flashback: true }); } }] : [];
     fx.activated.forEach((ab, i) => { if (fxGyAbility(ab) && ab.effect && ab.status !== 'none' && ab.kind !== 'mana') items.push({ label: `Activate from graveyard: ${fxAbilityLabel(c, ab)}`, fn: () => fxActivate(c, i) }); });
     // retrace (CR 702.81), and Six granting it to nonland permanent cards during your turn: discard a land card as an extra cost
-    const rt = fx.keywords.some(k => k.name === 'retrace') || (isMyTurn() && !typesOf(c).isLand && !typesOf(c).isInstant && !typesOf(c).isSorcery && fxStaticsWhere(st => !!st.grantRetrace).some(h => h.seat === 'me'));
+    const rt = fx.keywords.some(k => k.name === 'retrace') || ((typesOf(c).isInstant || typesOf(c).isSorcery) && (me().emblems || []).some(e => { const ef = fxOf(e); return !!(ef && ef.statics.some(st => st.gyRetraceIS)); })) || (isMyTurn() && !typesOf(c).isLand && !typesOf(c).isInstant && !typesOf(c).isSorcery && fxStaticsWhere(st => !!st.grantRetrace).some(h => h.seat === 'me'));
     if (rt) items.push({ label: 'Cast with retrace (discard a land card)', fn: async () => {
       { const t = typesOf(c); if (!(t.isInstant || t.hasFlash || fxFlashFor('me', c)) && !rulesGate(isMyTurn() && MAIN_PHASES.includes(state.phase) && state.stack.length === 0, `${escapeHtml(c.name)} can only be cast at sorcery speed.`, '307.1')) return; }
       const lands = me().zones.hand.filter(x => typesOf(x).isLand);

@@ -2080,6 +2080,8 @@
     if (/^~ enters(?: the battlefield)? tapped unless it's your first, second, or third turn of the game$/.test(line)) return { kind: 'static', text: line, entersTapped: { firstTurns: 3 }, status: 'auto' };
     // Castle Garenbrig (2023 wording): "if you control a forest, ~ enters untapped. otherwise, it enters tapped"
     if ((m = /^if you control an? (\w+)(?: or an? (\w+))?, ~ enters(?: the battlefield)? untapped\. otherwise, (?:it|~) enters(?: the battlefield)? tapped$/.exec(line))) return { kind: 'static', text: line, entersTapped: { unless: [m[1], m[2]].filter(Boolean) }, status: 'auto' };
+    // Wrenn and Six's emblem
+    if (/^instant and sorcery cards in your graveyard have retrace$/.test(line)) return { kind: 'static', text: line, gyRetraceIS: true, status: 'auto' };
     if (/^during your turn, nonland permanent cards in your graveyard have retrace$/.test(line)) return { kind: 'static', text: line, grantRetrace: true, status: 'auto' };
     if (/^lands you control enter(?: the battlefield)? untapped$/.test(line)) return { kind: 'static', text: line, landsEnterUntapped: true, status: 'auto' };
     if (/^~ enters(?: the battlefield)? tapped unless /.test(line)) return { kind: 'static', text: line, entersTapped: 'ask', status: 'assist' };
