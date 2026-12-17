@@ -1284,7 +1284,7 @@
     [/^(?:equipped|enchanted) creature deals damage to (a player|an opponent)$/, (m) => ({ event: ['dmgPlayer'], attached: true, filter: { opp: m[1] === 'an opponent' } })],
     [/^~ deals damage to (a player|an opponent)$/, (m) => ({ event: ['dmgPlayer'], filter: { opp: m[1] === 'an opponent' } })],
     [/^(?:equipped|enchanted) creature dies$/, () => ({ event: ['attachedDies'] })],
-    [/^(?:equipped|enchanted) creature dies or is put into exile$/, () => ({ event: ['attachedDies', 'attachedExiled'] })],
+    [/^(?:equipped|enchanted) (?:creature|creature or planeswalker|permanent) dies or is put into exile$/, () => ({ event: ['attachedDies', 'attachedExiled'] })],
     [/^the beginning of each opponent's upkeep$/, () => ({ event: ['upkeep'], oppOnly: true, active: true })],
     [/^the beginning of each combat$/, () => ({ event: ['beginCombat'], each: true })],
     [/^the beginning of each player's (upkeep|draw step|end step)$/, (m) => ({ event: [m[1] === 'upkeep' ? 'upkeep' : m[1] === 'draw step' ? 'drawStep' : 'endStep'], each: true, active: true })],
@@ -1358,7 +1358,7 @@
     for (const [re, fn] of TRIGGERS) { const mm = re.exec(cond); if (mm) { trig = fn(mm); if (trig) break; } }
     if (!trig && /^an? (?=(?:nontoken )?(?:creature|land) )/.test(cond)) { const c2 = cond.replace(/^an? /, ''); for (const [re, fn] of TRIGGERS) { const mm = re.exec(c2); if (mm) { trig = fn(mm); if (trig) break; } } }
     if (!trig) return { kind: 'trigger', text: line, status: 'manual', cond };
-    const hint = trig.active ? { thatPlayer: 'caster' } : trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('sacrifice') || (trig.event.includes('diesOther') && trig.filter && trig.filter.ctrl === 'opp') ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') ? { thatPlayer: 'caster' } : trig.event.includes('combatDamagePlayer') || trig.event.includes('dmgPlayer') ? { thatPlayer: 'damagedPlayer', defending: true, evAmt: true } : trig.event.includes('youCombatDamage') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;
+    const hint = trig.event.includes('attachedDies') && !trig.active ? { last: 'ev' } : trig.active ? { thatPlayer: 'caster' } : trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('sacrifice') || (trig.event.includes('diesOther') && trig.filter && trig.filter.ctrl === 'opp') ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') ? { thatPlayer: 'caster' } : trig.event.includes('combatDamagePlayer') || trig.event.includes('dmgPlayer') ? { thatPlayer: 'damagedPlayer', defending: true, evAmt: true } : trig.event.includes('youCombatDamage') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;
     const once = /(?:^|\.\s*)this ability triggers only once each turn$/.test(body);
     if (once) body = body.replace(/\.?\s*this ability triggers only once each turn$/, '');
     // "it" and "that creature" in "whenever a creature you control enters/dies/attacks" mean the one that did
