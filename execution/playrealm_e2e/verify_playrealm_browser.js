@@ -1617,6 +1617,32 @@ async function suiteRules(browser, base, r) {
     assert(st.opCreatures === 1 && st.opVow === 1 && st.opNoAtk === 'me', "the opponent keeps one creature with a vow counter that can't attack me: " + JSON.stringify(st));
     await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, [af, s1, s2, keepMe, loseMe, opA, opB, pl]);
   });
+  await r.step(page, 'Round 92: station puts charge counters equal to the tapped creature\'s power on a Spacecraft, which becomes a flying creature at 7', async () => {
+    await toMain();
+    const mk = (seat, name, tl, oracle, pw) => page.evaluate(([st, n, t, o, p]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r92' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = p; c.toughness = p; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 3; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil']) delete c[k]; s.players[st].zones.battlefield.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [seat, name, tl, oracle, pw]);
+    const drain = async () => { for (let i = 0; i < 14; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const station = async (ship, crew) => {
+      await page.locator(`.seat-me .card[data-uid="${ship}"]`).first().click({ button: 'right' }); await wait(page, 300);
+      await menuClick(page, 'Station'); await wait(page, 400);
+      for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 150);
+      assert(await page.locator('#fx-picker.open').count(), 'station should ask which creature to tap');
+      await page.locator(`#fx-picker.open .fx-pick[data-uid="${crew}"]`).click(); await wait(page, 150);
+      await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400);
+      await drain();
+    };
+    const info = (u) => page.evaluate(x => { const c = Arena._state().players.me.zones.battlefield.find(y => y.uid === x); const t = Arena._types(x) || {}; return { charge: (c.counters || {}).charge || 0, creature: t.creature, flying: t.flying }; }, u);
+    const ship = await mk('me', 'Test Spacecraft', 'Artifact — Spacecraft', "Station (Tap another creature you control: Put charge counters equal to its power on this Spacecraft. Station only as a sorcery. It's an artifact creature at 7+.)\nSTATION 7+\nFlying", 5);
+    const b1 = await mk('me', 'Test Big Bear', 'Creature — Bear', '', 4);
+    const b2 = await mk('me', 'Test Other Bear', 'Creature — Bear', '', 3);
+    await station(ship, b1);
+    const i1 = await info(ship);
+    assert(i1.charge === 4 && !i1.creature && !i1.flying, 'one station with a 4-power creature: 4 charge counters, not a creature yet: ' + JSON.stringify(i1));
+    assert(await page.evaluate(u => Arena._state().players.me.zones.battlefield.find(c => c.uid === u).tapped, b1), 'the creature used to station should be tapped');
+    await station(ship, b2);
+    const i2 = await info(ship);
+    assert(i2.charge === 7 && i2.creature && i2.flying, 'at 7 charge counters the Spacecraft is a creature with flying: ' + JSON.stringify(i2));
+    await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); s.stack.length = 0; Arena.openTool('dice'); Arena.closeTool(); }, [ship, b1, b2]);
+  });
   await r.step(page, "Round 83: Control Magic takes the creature it enchants, and it goes back when the Aura is destroyed", async () => {
     await toMain();
     const mk = (seat, name, tl, oracle) => page.evaluate(([st, n, t, o]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r83' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = /Creature/.test(t) ? 3 : null; c.toughness = /Creature/.test(t) ? 3 : null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 3; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil','borrowed']) delete c[k]; s.players[st].zones.battlefield.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [seat, name, tl, oracle]);

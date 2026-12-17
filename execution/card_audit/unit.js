@@ -1110,5 +1110,8 @@ assert.deepEqual(F.keywordsOf({ name: 'Student of Warfare', typeLine: 'Creature'
 assert.deepEqual(F.keywordsOf({ name: 'Student of Warfare', typeLine: 'Creature', oracle: "Level up {W}\nLEVEL 2-6\n3/3\nFirst strike\nLEVEL 7+\n4/4\nDouble strike", _level: 3 }), ['first strike']); n++;
 // round 91: deck-building text only
 card('Commander Text Test', 'Planeswalker \u2014 Test', "+1: Draw a card.\nThis card can be your commander.", a => { assert.equal(a.coverage, 'full'); });
+// round 92: station (Spacecraft and Planets)
+card('Station Ship Test', 'Artifact \u2014 Spacecraft', "When this Spacecraft enters, draw a card.\nStation (Tap another creature you control: Put charge counters equal to its power on this Spacecraft. Station only as a sorcery. It's an artifact creature at 7+.)\nSTATION 7+\nFlying\nWhenever this Spacecraft attacks, each opponent loses 2 life.", a => { assert.equal(a.coverage, 'full'); assert.equal(a.stationCreature, 7); assert.ok(a.station); assert.deepEqual(a.keywords.find(k => k.name === 'flying').lvBand, [7, 999]); assert.deepEqual(a.triggers[1].lvBand, [7, 999]); assert.ok(a.activated[0].stationAb && a.activated[0].sorcery); });
+card('Station Planet Test', 'Land \u2014 Planet', "This land enters tapped.\n{T}: Add {U}.\nStation (Tap another creature you control: Put charge counters equal to its power on this land. Station only as a sorcery.)\nSTATION 9+\n{1}{U}, {T}: Draw a card.", a => { assert.equal(a.coverage, 'full'); assert.ok(!a.stationCreature); assert.deepEqual(a.activated[2].lvBand, [9, 999]); });
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);

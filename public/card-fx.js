@@ -100,7 +100,7 @@
       names.sort((a, b) => b.length - a.length).forEach(n => { t = t.replace(new RegExp(`(^|[^\\w])${escRe(n)}(?![\\w])`, 'g'), '$1~'); });
     }
     t = t.toLowerCase().replace(/\bnon-human\b/g, 'nonhuman');
-    t = t.replace(/\bthis (creature|spell|artifact|enchantment|land|permanent|equipment|aura|vehicle|planeswalker|card|battle|saga|class|siege|token|case|room|attraction|contraption)\b/g, '~');
+    t = t.replace(/\bthis (creature|spell|artifact|enchantment|land|permanent|equipment|aura|vehicle|planeswalker|card|battle|saga|class|siege|token|case|room|attraction|contraption|spacecraft|planet)\b/g, '~');
     return t.split('\n').map(s => s.trim().replace(/\s+\./g, '.')).filter(Boolean);
   }
   function sentences(text) {
@@ -2203,6 +2203,8 @@
     if (cache.has(key)) return cache.get(key);
     const lines = normalise(oracle, name);
     const out = { name, keywords: [], spell: null, triggers: [], activated: [], statics: [], nodes: [], typeLine };
+    // station (CR 702.184): a Spacecraft's reminder text says at how many charge counters it's an artifact creature
+    { const sc = /it(?:'|’)s an artifact creature at (\d+)\+/i.exec(String(oracle)); if (sc) out.stationCreature = +sc[1]; }
     const isSpell = /\b(instant|sorcery)\b/.test(typeLine);
     const spellParts = [];
     // Classes (CR 716): "{cost}: level N" is a sorcery-speed ability; the lines after it work only from that level on
@@ -2218,6 +2220,9 @@
       { const kl = lines[i].replace(/\.$/, ''); let km;
         // level up (CR 711): a sorcery-speed level counter; "level n-m" / "level n+" bands set P/T and abilities for those levels
         if ((km = /^level up ((?:\{[^}]+\})+)$/.exec(kl))) { lines[i] = `${km[1]}: put a level counter on ~. activate only as a sorcery`; out.levelUp = km[1]; }
+        else if (kl === 'station') { out.station = true; const ab = { kind: 'activated', text: 'station', costText: 'station', cost: { tap: false, untap: false, mana: '', sacSelf: false, life: 0, discard: 0, loyalty: null, removeCounters: null, other: [], exileSelf: false, station: true }, effect: { targets: [], ops: [{ op: 'counters', to: { self: true }, kind: 'charge', amt: { sacrificedPower: true } }], unparsed: [], status: 'auto', text: 'put charge counters equal to the tapped creature\'s power on ~' }, limit: 'activate only as a sorcery', sorcery: true, status: 'auto', stationAb: true }; out.activated.push(ab); out.nodes.push(ab); continue; }
+        else if (out.station && (km = /^station (\d+)\+$/.exec(kl))) { lvMarks.push({ band: [+km[1], 999], t: out.triggers.length, a: out.activated.length, s: out.statics.length, k: out.keywords.length }); continue; }
+        else if (out.station && lvMarks.length && /^\d+\/\d+$/.test(kl)) continue;
         else if (out.levelUp && (km = /^level (\d+)(?:-(\d+)|\+)$/.exec(kl))) { lvMarks.push({ band: [+km[1], km[2] ? +km[2] : 999], t: out.triggers.length, a: out.activated.length, s: out.statics.length, k: out.keywords.length }); continue; }
         else if (out.levelUp && lvMarks.length && (km = /^(\d+)\/(\d+)$/.exec(kl))) { const st = { kind: 'static', text: kl, levelPT: [+km[1], +km[2]], status: 'auto' }; out.statics.push(st); out.nodes.push(st); continue; }
         else if ((km = /^support (one|two|three|four|five|\d)$/.exec(kl))) { const w = { 1: 'one', 2: 'two', 3: 'three', 4: 'four', 5: 'five' }[km[1]] || km[1]; lines[i] = isSpell ? `put a +1/+1 counter on each of up to ${w} target creatures` : `when ~ enters, put a +1/+1 counter on each of up to ${w} other target creatures`; }

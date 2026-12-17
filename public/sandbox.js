@@ -4577,8 +4577,8 @@ const Arena = (() => {
       a = Object.assign({}, a, { triggers: a.triggers.filter(t => (t.level || 1) <= lv), statics: a.statics.filter(st => (st.level || 1) <= lv), activated: a.activated.filter(ab => ab.levelUp ? ab.levelUp === lv + 1 : (ab.level || 1) <= lv) });
     }
     // level up (CR 711.2): only the band the level counters reach applies
-    if (a && a.levelUp) {
-      const lv = (c.counters && c.counters.level) || 0;
+    if (a && (a.levelUp || a.station)) {
+      const lv = (c.counters && (a.station ? c.counters.charge : c.counters.level)) || 0;
       const on = (x) => !x.lvBand || (lv >= x.lvBand[0] && lv <= x.lvBand[1]);
       a = Object.assign({}, a, { triggers: a.triggers.filter(on), statics: a.statics.filter(on), activated: a.activated.filter(on), keywords: a.keywords.filter(on) });
     }
@@ -8676,6 +8676,7 @@ const Arena = (() => {
   }
   function fxAbilityFull(c, ab) {
     { const lu = /^((?:\{[^}]+\})+): put a level counter on ~\. activate only as a sorcery$/.exec(String(ab.text || '')); if (lu) return 'Level up ' + lu[1].toUpperCase(); }
+    if (ab.stationAb) return 'Station (tap another creature: charge counters equal to its power)';
     const name = faceOf(c).name || c.name;
     let s = String(ab.text || '').replace(/~/g, name);
     // show the card's own wording (the parser keeps a lower-case copy), matched line by line
@@ -8777,6 +8778,15 @@ const Arena = (() => {
         for (const x of pool.slice().sort((a, b) => pw(a) - pw(b))) { if (tot >= cost.crew) break; crewUids.push(x.uid); tot += pw(x); }
       }
     }
+    // station (CR 702.184): tap another untapped creature you control; its power is how many charge counters go on
+    let stationUid = null;
+    if (cost.station) {
+      const pool = P(seat).zones.battlefield.filter(x => x.uid !== c.uid && !x.tapped && typesOf(x).isCreature);
+      const pw = (x) => { const pt = effectivePT(x); return pt ? Math.max(0, pt.power) : 0; };
+      if (!pool.length) { toast(`You need another untapped creature to station ${escapeHtml(name)}.`, 'warn', '702.184'); return; }
+      if (fxHuman(seat)) { const pk = await fxPick({ title: `${name}: station`, sub: 'Tap another creature. Its power is how many charge counters go on.', cards: pool.map(card => ({ card, note: `power ${pw(card)}` })), min: 1, max: 1, ok: 'Tap it' }); if (!pk || !pk.length) return; stationUid = pk[0]; }
+      else stationUid = pool.slice().sort((a, b) => pw(b) - pw(a))[0].uid;
+    }
     if (cost.energy && ((P(seat).counters.energy || 0) < cost.energy)) { toast(`You need ${cost.energy} energy, and you have ${P(seat).counters.energy || 0}.`, 'warn', '107.14'); return; }
     if (cost.discardSelf && loc.zone !== 'hand') { toast(`${escapeHtml(name)}'s ability is used from your hand.`, 'warn'); return; }
     checkpoint(`Activate ${name}`);
@@ -8787,6 +8797,7 @@ const Arena = (() => {
     if (cost.tap) setTapped(c, true);
     crewUids.forEach(u => { const x = cardByUid(u); if (x) setTapped(x, true); });
     if (crewUids.length) log(`${pname(seat)} crewed ${nm(c)} with ${crewUids.map(u => nm(cardByUid(u))).join(', ')}.`);
+    if (stationUid) { const x = cardByUid(stationUid); if (x) { const pt = effectivePT(x); sacPower = pt ? Math.max(0, pt.power) : 0; setTapped(x, true); log(`${pname(seat)} tapped ${nm(x)} to station ${nm(c)}.`); } }
     if (cost.untap) setTapped(c, false);
     if (typeof cost.loyalty === 'number') { c.counters.loyalty = (c.counters.loyalty || 0) + cost.loyalty; }
     if (cost.loyalty === 'X') c.counters.loyalty = (c.counters.loyalty || 0) - x;
@@ -9872,9 +9883,15 @@ const Arena = (() => {
   }
 
   // ── Keywords and statics on a card right now ─────────────
+  function fxStationCard(c) {
+    if (!c || typeof fxOn !== 'function' || !fxOn() || !/\bstation\b/i.test(String((faceOf(c) || {}).oracle || c.oracle || ''))) return null;
+    try { const f = faceOf(c); const a = FX.analyze({ name: f.name || c.name, oracle: f.oracle != null ? f.oracle : c.oracle, typeLine: f.typeLine || c.typeLine || '' }); return a && a.station ? a : null; } catch (e) { return null; }
+  }
   function typesOf(c) {
-    const t = detectCardTypes(c && c.counters && c.counters.level ? Object.assign({}, faceOf(c), { _level: c.counters.level }) : faceOf(c));
+    const t = detectCardTypes(c && c.counters && (c.counters.level || c.counters.charge) ? Object.assign({}, faceOf(c), { _level: fxStationCard(c) ? c.counters.charge || 0 : c.counters.level || 0 }) : faceOf(c));
     if (!c || !c.uid) return t;
+    // station (CR 702.184): a Spacecraft is an artifact creature once it has enough charge counters
+    { const sc = fxStationCard(c); if (sc && sc.stationCreature) t.isCreature = ((c.counters && c.counters.charge) || 0) >= sc.stationCreature; }
     if (c.kwWire) c.kwWire.forEach(k => {
       if (KW_FLAG[k]) t[KW_FLAG[k]] = true;
       else if (k === 'cantattack') t.cantAttack = true;
