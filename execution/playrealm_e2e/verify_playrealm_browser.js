@@ -1318,6 +1318,63 @@ async function suiteRules(browser, base, r) {
     assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
   });
+  await r.step(page, 'Round 51: Expressive Iteration splits three cards, Essence Flux counters a Spirit, Mines of Moria exiles three graveyard cards, Herd Heirloom grants a card draw', async () => {
+    await toMain();
+    const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const pickMany = async (uids) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; for (const u of uids) { await page.locator(`#fx-picker.open .fx-pick[data-uid="${u}"]`).click(); await wait(page, 120); } await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const mk = (zone, seat, name, tl, oracle, extra) => page.evaluate(([z, st, n, t, o, x]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r51' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 0; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil']) delete c[k]; Object.assign(c, x || {}); if (z === 'libtop') s.players[st].zones.library.unshift(c); else s.players[st].zones[z].push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [zone, seat, name, tl, oracle, extra]);
+    const perm = (seat, name, tl, oracle, extra) => mk('battlefield', seat, name, tl, oracle, extra);
+    const tidy = (uids) => page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, uids);
+    const cast = async (name, tl, oracle) => { const u = await inject(name, tl, oracle); await wait(page, 300); await handCard(u).click(); await wait(page, 500); return u; };
+    // Expressive Iteration: of the top three, one goes to hand, one to the bottom, and the last is exiled and playable this turn
+    const c3 = await mk('libtop', 'me', 'Test Third Card', 'Instant', '');
+    const c2 = await mk('libtop', 'me', 'Test Second Card', 'Instant', '');
+    const c1 = await mk('libtop', 'me', 'Test First Card', 'Instant', '');
+    await cast('Expressive Iteration', 'Sorcery', 'Look at the top three cards of your library. Put one of them into your hand, put one of them on the bottom of your library, and exile one of them. You may play the exiled card this turn.');
+    assert(await pickOne(c2), 'Expressive Iteration should ask which card goes to your hand');
+    assert(await pickOne(c1), 'Expressive Iteration should ask which card goes on the bottom');
+    await drain();
+    assert((await where(c2)) === 'me:hand', `the chosen card should be in your hand, it is in ${await where(c2)}`);
+    const bottom = await page.evaluate(u => { const l = Arena._state().players.me.zones.library; return l.length && l[l.length - 1].uid === u; }, c1);
+    assert(bottom, 'the second chosen card should be on the bottom of your library');
+    assert((await where(c3)) === 'me:exile', `the last card should be exiled, it is in ${await where(c3)}`);
+    const pu = await page.evaluate(u => !!(Arena._state().players.me.zones.exile.find(x => x.uid === u) || {}).playUntil, c3);
+    assert(pu, 'the exiled card should be playable this turn');
+    await tidy([c1, c2, c3]);
+    // Essence Flux: a Spirit comes back with a +1/+1 counter
+    const spirit = await perm('me', 'Test Spirit', 'Creature — Spirit', '', { power: '1', toughness: '1' });
+    await cast('Essence Flux', 'Instant', "Exile target creature you control, then return that card to the battlefield under its owner's control. If it's a Spirit, put a +1/+1 counter on it.");
+    await page.locator(`.seat-me .card[data-uid="${spirit}"]`).click(); await wait(page, 400); await drain();
+    const sc = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); return c ? (c.counters || {})['+1/+1'] || 0 : -1; }, spirit);
+    assert(sc === 1, `the Spirit should be back with one +1/+1 counter, it has ${sc}`);
+    await tidy([spirit]);
+    // Mines of Moria: exiling three cards from your graveyard is part of the cost
+    const gy = [];
+    for (let i = 0; i < 3; i++) gy.push(await mk('graveyard', 'me', 'Test Dust ' + i, 'Instant', ''));
+    const mines = await perm('me', 'Mines of Moria', 'Legendary Land', 'Mines of Moria enters tapped unless you control a legendary creature.\n{T}: Add {R}.\n{3}{R}, {T}, Exile three cards from your graveyard: Create two Treasure tokens.');
+    const tr0 = await page.evaluate(() => Arena._state().players.me.zones.battlefield.filter(c => /Treasure/.test(c.name || '')).length);
+    await page.locator(`.seat-me .card[data-uid="${mines}"]`).click({ button: 'right' }); await wait(page, 300);
+    await menuClick(page, 'treasure'); await wait(page, 500);
+    assert(await pickMany(gy), 'Mines of Moria should ask for three graveyard cards to exile');
+    await drain();
+    for (const u of gy) assert((await where(u)) === 'me:exile', `each chosen graveyard card should be exiled, one is in ${await where(u)}`);
+    const tr1 = await page.evaluate(() => Arena._state().players.me.zones.battlefield.filter(c => /Treasure/.test(c.name || '')).length);
+    assert(tr1 === tr0 + 2, `Mines of Moria should make two Treasures: ${tr0} -> ${tr1}`);
+    await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].isToken && /Treasure/.test(bf[i].name || '')) bf.splice(i, 1); });
+    await tidy(gy.concat([mines]));
+    // Herd Heirloom: a big creature gains trample and "whenever this creature deals combat damage to a player, draw a card" this turn
+    const big = await perm('me', 'Test Big Beast', 'Creature — Beast', '', { power: '5', toughness: '5' });
+    const herd = await perm('me', 'Herd Heirloom', 'Artifact', '{T}: Add one mana of any color. Spend this mana only to cast a creature spell.\n{T}: Until end of turn, target creature you control with power 4 or greater gains trample and "Whenever this creature deals combat damage to a player, draw a card."');
+    await page.locator(`.seat-me .card[data-uid="${herd}"]`).click({ button: 'right' }); await wait(page, 300);
+    await menuClick(page, 'gains trample'); await wait(page, 500);
+    await page.locator(`.seat-me .card[data-uid="${big}"]`).click(); await wait(page, 400); await drain();
+    const gr = await page.evaluate(u => Arena._granted(u), big);
+    assert(gr && gr.some(t => /combat damage to a player/.test(t)), 'the creature should have the card-draw trigger this turn: ' + JSON.stringify(gr));
+    const kw = await page.evaluate(u => (Arena._state().players.me.zones.battlefield.find(x => x.uid === u) || {}).eotKws || [], big);
+    assert(kw.includes('trample'), 'the creature should have trample this turn: ' + JSON.stringify(kw));
+    await tidy([big, herd]);
+  });
   await r.step(page, 'Round 50: The Ozolith keeps the counters of a creature that leaves, Kodama of the East Tree puts a cheaper permanent from your hand into play', async () => {
     await toMain();
     const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };

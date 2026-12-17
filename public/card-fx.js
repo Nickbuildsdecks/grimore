@@ -186,7 +186,7 @@
     [/^ with mana value (\d+) or less/, (s, m) => { s.mvMax = +m[1]; }],
     [/^ with mana value (\d+) or greater/, (s, m) => { s.mvMin = +m[1]; }],
     [/^ with mana value x or less/, (s) => { s.mvMax = 'X'; }],
-    [/^ with lesser mana value/, (s) => { s.mvLessEv = true; }],
+    [/^ with lesser mana value( than (that|the) (artifact|creature|card|permanent|land|enchantment))?/, (s) => { s.mvLessEv = true; }],
     // Mental Misstep: "target spell with mana value 1"
     [/^ with mana value (\d+)(?! or)/, (s, m) => { s.mvMin = +m[1]; s.mvMax = +m[1]; }],
     [/^ with flying/, (s) => { s.withKw = 'flying'; }],
@@ -326,7 +326,7 @@
     if (m) { ctx.last = 'T' + m[1]; return { t: +m[1] }; }
     if (r === '~' || r === 'itself') { ctx.last = 'self'; return { self: true }; }
     if (ctx.last === 'ev' && /^(it|that creature|that permanent|that card|that land|that token|the creature)$/.test(r)) return { ev: true };
-    if (ctx.last === 'created' && /^(it|them|that token|those tokens|the token|the tokens|that creature|those creatures)$/.test(r)) return { created: true };
+    if (ctx.last === 'created' && /^(it|them|that token|those tokens|the token|the tokens|that creature|those creatures|they)$/.test(r)) return { created: true };
     if (ctx.last === 'found' && /^(it|them|that land|those lands|that card|those cards|the card|that creature)$/.test(r)) return { found: true };
     if (ctx.last === 'exiled' && /^(it|them|that card|those cards|the exiled card|the exiled cards)$/.test(r)) return { exiled: true };
     if (ctx.lastGroup && /^(?:each of )?(those creatures|those permanents|they)$/.test(r)) return { group: ctx.lastGroup };
@@ -422,6 +422,8 @@
     t = String(t || '').trim();
     let m;
     if (/^it was a creature$/.test(t)) return { evWasCreature: true };
+    // Essence Flux: "if it's a spirit, ..." asks about the card the sentence before acted on
+    if ((m = /^it's an? ([a-z]+)(?: card)?$/.exec(t)) && !/^(?:land|permanent|nonland|token)$/.test(m[1])) return { itSub: m[1] };
     // Morbid (Tragic Slip): any creature, on any side, died this turn
     if (/^(?:a|another) creature died this turn$/.test(t)) return { diedTurn: true };
     // addendum: the spell resolves in the main phase it was cast in, so checking the phase now is the same test
@@ -497,7 +499,8 @@
     const m = /^(@t\d+|you|each opponent|each player|that player|its controller|they) (.+)$/.exec(t);
     if (!m) return t;
     const V = '(?:draws?|discards?|sacrifices?|mills?|loses?|gains?|creates?|puts?|returns?|exiles?|shuffles?|searches|scry|scries|surveils?)';
-    const parts = m[2].split(new RegExp(`(?:,? and |, )(?=${V} )`));
+    const qs = []; const body = m[2].replace(/"[^"]*"/g, q => { qs.push(q); return '\u0001' + (qs.length - 1) + '\u0001'; });
+    const parts = body.split(new RegExp(`(?:,? and |, )(?=${V} )`)).map(p => p.replace(/\u0001(\d+)\u0001/g, (_, i) => qs[+i]));
     if (parts.length < 2 || !new RegExp(`^${V} `).test(parts[0])) return t;
     return parts.map(p => m[1] + ' ' + p).join(', then ');
   }
@@ -505,6 +508,7 @@
   function condOps(cond, text, eff, ctx) {
     // Thassa's Oracle: "if X is ..." means the X a sentence before defined
     if (cond && cond.xGeLib) { if (!ctx.xIsLast) return false; cond = { geLib: Object.assign({}, ctx.xIsLast) }; }
+    if (cond && cond.itSub) { const r = readRef('it', ctx); if (!r) return false; cond = { refSub: { ref: r, sub: cond.itSub } }; }
     let t = String(text).trim();
     const instead = / instead$/.test(t);
     if (instead) t = t.replace(/ instead$/, '');
@@ -599,7 +603,7 @@
     [/^return that card to the battlefield under your control( tapped)?$/, (m, ctx) => ctx.attachedEv ? [{ op: 'reanimate', to: { ev: true }, tapped: !!m[1] }] : null],
     [/^return (@t\d+|~) (?:from your graveyard )?to the battlefield(?: under (?:your|its owner's) control)?( tapped)?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'reanimate', to: r, tapped: !!m[2] }] : null; }],
     [/^put (@t\d+) onto the battlefield under your control( tapped)?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'reanimate', to: r, tapped: !!m[2] }] : null; }],
-    [/^return (@t\d+|those cards|them|it|the chosen cards?|that card) (?:from your graveyard )?to the battlefield( tapped)?(?: under (?:your|its owner's) control)?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'reanimate', to: r, tapped: !!m[2] }] : null; }],
+    [/^return (@t\d+|those cards|them|it|the chosen cards?|that card) (?:from your graveyard )?to the battlefield( tapped)?(?: under (?:your|its owner's|their owners?'s?) control)?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'reanimate', to: r, tapped: !!m[2] }] : null; }],
     [/^exile (@t\d+|each opponent|each player|that player)'s graveyard$|^exile all graveyards$|^exile all cards from (@t\d+)'s graveyard$/, (m, ctx) => { const who = m[1] || m[2] ? readRef(m[1] || m[2], ctx) : { group: { each: 'player' } }; return who ? [{ op: 'exileGy', who }] : null; }],
     [new RegExp(`^untap up to ${NUM} (lands|creatures|permanents|artifacts)$`), (m, ctx) => [{ op: 'untapChoose', amt: amount(m[1], ctx), kind: m[2].replace(/s$/, '') }]],
     // manlands: "~ becomes a 4/4 white and blue Elemental creature with flying until end of turn" (CR 613.4b sets base P/T)
@@ -644,6 +648,8 @@
     // Sanguine Bond, Exquisite Blood: "that much" is the life the event gained or lost
     // Old Gnawbone: "create that many Treasure tokens" (as much as the trigger counted)
     [/^(?:you )?draw that many cards$/, (m, ctx) => ctx.evAmt ? [{ op: 'draw', who: { you: true }, amt: { evAmt: true } }] : null],
+    // Pest Infestation: "create twice x ..." is two batches of x
+    [/^create twice (x|that many) (.+)$/, (m, ctx) => { const ops = subOps('create ' + m[1] + ' ' + m[2], ctx); return ops && ops.length === 1 && ops[0].op === 'tokens' ? [ops[0], Object.assign({}, ops[0])] : null; }],
     [/^create that many (.+?) tokens?$/, (m, ctx) => { if (!ctx.evAmt) return null; const r = readTokens('a ' + m[1] + ' token'); if (!r || r.ptX) return null; const o = { op: 'tokens', amt: { evAmt: true }, tapped: !!r.tapped }; if (r.named) o.named = r.named; else o.def = r.def; return [o]; }],
     // Mirror Entity: "until end of turn, creatures you control have base power and toughness X/X"
     [/^(?:until end of turn, )?creatures you control have base pt (x|\d+)\/(x|\d+)(?: until end of turn)?$/, (m, ctx) => m[1] === m[2] ? [{ op: 'basePTAll', amt: amount(m[1], ctx) }] : null],
@@ -798,6 +804,20 @@
     [/^put those counters on ~$/, () => [{ op: 'takeEvCounters' }]],
     [/^move all counters from ~ onto (@t\d+)$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'moveAllCounters', to: r }] : null; }],
     [/^name dig (\d+)$/, (m) => [{ op: 'nameDig', skip: +m[1] }]],
+    // Expressive Iteration: three cards, one to hand, one to the bottom, one exiled
+    [/^split dig (\d+)$/, (m, ctx) => { ctx.last = 'exiled'; return [{ op: 'digSplit', n: +m[1], dests: ['hand', 'bottom', 'exile'] }]; }],
+    // Myr Battlesphere: tap any number of untapped Myr; X is how many you tapped
+    [/^battlesphere tap (\w+)$/, (m, ctx) => { ctx.x = true; return [{ op: 'tapGroupX', sub: m[1] }, { op: 'pump', to: { self: true }, p: { x: true }, t: 0 }, { op: 'damage', amt: { x: true }, to: { defending: true }, src: { self: true } }]; }],
+    // Herd Heirloom: "until end of turn, target creature gains trample and \"whenever this creature ...\"" (a granted triggered ability, CR 613.1f)
+    [/^(?:until end of turn, )?(@t\d+|it|that creature) gains? (?:(.+?) and )?"((?:when|whenever|at) [^"]+?)\.?"( until end of turn)?$/, (m, ctx) => {
+      if (!/^until end of turn, /.test(m[0]) && !m[4]) return null;
+      const r = readRef(m[1], ctx); if (!r) return null;
+      const qa = analyze({ name: 'Granted', typeLine: 'Creature', oracle: m[3] + '.' });
+      const tr = qa && qa.triggers.length === 1 && qa.triggers[0].status === 'auto' ? qa.triggers[0] : null;
+      const kws = m[2] ? kwSplit(m[2]) : [];
+      if (!tr || (m[2] && !kws.length)) return null;
+      return (kws.length ? [{ op: 'pump', to: r, p: 0, t: 0, kws }] : []).concat([{ op: 'grantTrig', to: r, trig: tr }]);
+    }],
     [/^pact dig$/, () => [{ op: 'pactDig' }]],
     [/^agadeem return$/, (m, ctx) => { ctx.x = true; return [{ op: 'distinctMvReturn', kind: 'creature' }]; }],
     [/^approach sun (\d+)$/, (m) => [{ op: 'if', cond: { castFrom: 'hand', castNamedBefore: true }, ops: [{ op: 'winGame' }], orElse: [{ op: 'selfToLibrary', index: 6 }, { op: 'gainLife', who: { you: true }, amt: { n: +m[1] } }] }]],
@@ -839,6 +859,8 @@
     // connive (CR 701.50): draw, then discard; a nonland discard puts a +1/+1 counter on it
     [/^(~|it|target creature you control) connives?$/, (m, ctx) => { const r = m[1] === '~' || m[1] === 'it' ? { self: true } : readRef(m[1], ctx); return r ? [{ op: 'connive', to: r }] : null; }],
     [/^permanents your opponents control lose hexproof and indestructible until end of turn$/, () => [{ op: 'shadowspear' }]],
+    // Arcane Lighthouse
+    [/^lighthouse$/, () => [{ op: 'lighthouse' }]],
     [/^creatures your opponents control attack this turn if able$/, () => [{ op: 'mustAttackOpps' }]],
     [/^chaos warp (@t\d+)$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'chaos', to: r }] : null; }],
     [/^teferi protection$/, () => [{ op: 'protectPlayer', lifeLock: true }, { op: 'phaseOut' }]],
@@ -991,7 +1013,11 @@
     s = s.replace(/^exile ~, then return it to the battlefield transformed under (your|its owner's) control$/, 'flicker-transform ~');
     s = s.replace(/^each opponent discards a card, then each opponent who didn't discard a nonland card this way loses (\d+) life$/, 'kroxa-discard $1');
     s = s.replace(/ and (it|~) can't be blocked this turn$/, '; $1 can\'t be blocked this turn');
-    return s.split(new RegExp(`(?:,? then |; |(?<!gets? [+-][\\dx]+/[+-][\\dx]+),? and (?=${VERB})|,? and (?=(?:put )?the rest\\b)|,? and (?=they (?:gain|get) [^.]* until end of turn$)|,? and (?=(?:you|that player|each opponent|each player|its controller) (?:may )?(?:gain|lose|draw|create|untap|mill|discard|return|search|sacrifice|exile|put|scry|surveil)s? ))`)).map(x => x.trim().replace(/^then /, '').replace(/^you (create|investigate|proliferate|surveil|scry|untap) /, '$1 ').replace(/^they (lose|gain(?! (?:[a-z ,]+ )?until end of turn$)|draw|discard|mill|sacrifice|create)\b/, (q, v) => 'that player ' + v + 's').replace(/^you (investigate|proliferate)$/, '$1')).filter(Boolean);
+    s = s.replace(/^(?:until end of turn, )?creatures your opponents control lose hexproof and shroud and can't have hexproof or shroud(?: until end of turn)?$/, 'lighthouse');
+    // a quoted ability ("whenever this creature ...") is one piece of text: don't split inside it
+    const qs = []; s = s.replace(/"[^"]*"/g, q => { qs.push(q); return '\u0001' + (qs.length - 1) + '\u0001'; });
+    const parts = s.split(new RegExp(`(?:,? then |; |(?<!gets? [+-][\\dx]+/[+-][\\dx]+),? and (?=${VERB})|,? and (?=(?:put )?the rest\\b)|,? and (?=they (?:gain|get) [^.]* until end of turn$)|,? and (?=(?:you|that player|each opponent|each player|its controller) (?:may )?(?:gain|lose|draw|create|untap|mill|discard|return|search|sacrifice|exile|put|scry|surveil)s? ))`)).map(x => x.trim().replace(/^then /, '').replace(/^you (create|investigate|proliferate|surveil|scry|untap) /, '$1 ').replace(/^they (lose|gain(?! (?:[a-z ,]+ )?until end of turn$)|draw|discard|mill|sacrifice|create)\b/, (q, v) => 'that player ' + v + 's').replace(/^you (investigate|proliferate)$/, '$1')).filter(Boolean);
+    return qs.length ? parts.map(p => typeof p === 'string' ? p.replace(/\u0001(\d+)\u0001/g, (_, i) => qs[+i]) : p) : parts;
   }
   function clausesOld(s) {
     return s.split(new RegExp(`(?:,? then |; |,? and (?=${VERB}))`)).map(x => x.trim().replace(/^then /, '')).filter(Boolean);
@@ -1105,6 +1131,8 @@
     // Demonic Consultation, Tainted Pact: digging the library by name
     if (/^return from your graveyard to the battlefield any number of target creature cards that each have a different mana value x or less$/.test(whole)) sents.splice(0, sents.length, 'agadeem return');
     if (/^choose a card name\. exile the top (\w+) cards of your library, then reveal cards from the top of your library until you reveal a card with the chosen name\. put that card into your hand and exile all other cards revealed this way$/.test(whole)) sents.splice(0, sents.length, 'name dig ' + num(/exile the top (\w+) cards/.exec(whole)[1]));
+    { const m0b = /^you may tap x untapped (\w+) you control\. if you do, ~ gets \+x\/\+0 until end of turn and deals x damage to the player or planeswalker it's attacking$/.exec(whole); if (m0b) sents.splice(0, sents.length, 'battlesphere tap ' + m0b[1]); }
+    if (/^look at the top three cards of your library\. put one of them into your hand, put one of them on the bottom of your library, and exile one of them(\.|$)/.test(whole)) sents.splice(0, 2, 'split dig 3');
     if (/^exile the top card of your library\. you may put that card into your hand unless it has the same name as another card exiled this way\. repeat this process until you put a card into your hand or you exile two cards with the same name, whichever comes first$/.test(whole)) sents.splice(0, sents.length, 'pact dig');
     if (/^if (?:~|this spell) was cast from your hand and you've cast another spell named ~ this game, you win the game\. otherwise, put ~ into its owner's library seventh from the top and you gain (\d+) life$/.test(whole)) sents.splice(0, sents.length, 'approach sun ' + /gain (\d+) life$/.exec(whole)[1]);
     // Decimate: "choose target A, target B ... destroy the chosen permanents" is one destroy of each target
@@ -1503,6 +1531,8 @@
       else if (/^pay (\d+) life$/.test(part)) c.life = +/(\d+)/.exec(part)[1];
       else if (/^discard (a|one|two) cards?$/.test(part)) c.discard = num(/discard (\w+)/.exec(part)[1]);
       else if (/^discard ~$/.test(part)) c.discardSelf = true;
+      // Mines of Moria: "exile three cards from your graveyard" (CR 118.3)
+      else if (/^exile (a|one|two|three|four|five|six|seven|eight) (?:other )?(?:(artifact|creature|land|instant|sorcery|enchantment|instant and\/or sorcery) )?cards? from your graveyard$/.test(part)) { const r = /^exile (\w+) (?:other )?(?:(artifact|creature|land|instant|sorcery|enchantment|instant and\/or sorcery) )?card/.exec(part); c.exileGy = { n: num(r[1]), filter: r[2] || null }; }
       else if (/^pay life equal to the number of colors in your commanders?'? color identity$/.test(part)) c.lifeCmdColors = true;
       else if (/^sacrifice (a|an|another) ((?:(?:white|blue|black|red|green|nonblack|nonwhite|nonred|nongreen|nonblue) )?[a-z]+|nonland permanent|nontoken creature)$/.test(part) && !/^sacrifice \w+ (this|that|it)$/.test(part)) { const r = /^sacrifice (\w+) (.+)$/.exec(part); c.sac = { kind: r[2], other: r[1] === 'another' }; }
       else if (/^sacrifice (two|three|four|five|six|seven|eight|nine|ten) (other )?(creatures|artifacts|lands|enchantments|permanents|nonland permanents|tokens|nontoken creatures)$/.test(part)) { const r = /^sacrifice (\w+) (other )?(.+)$/.exec(part); c.sac = { kind: r[3].replace(/s$/, ''), other: !!r[2], n: num(r[1]) }; }
@@ -1658,6 +1688,7 @@
     // Blasphemous Edict: "you may pay {b} rather than pay ~'s mana cost if there are thirteen or more creatures on the battlefield"
     if ((m = /^if (.+?), you may pay ((?:\{[^}]+\})+) rather than pay (?:~'s|this spell's) mana cost$/.exec(line))) { const c = parseCond(m[1]); return { kind: 'static', text: line, altCost: { mana: m[2], condFx: c }, status: c ? 'auto' : 'assist' }; }
     if ((m = /^you may pay ((?:\{[^}]+\})+) rather than pay (?:~'s|this spell's) mana cost if (.+)$/.exec(line))) { const c = parseCond(m[2]); return { kind: 'static', text: line, altCost: { mana: m[1], condFx: c }, status: c ? 'auto' : 'assist' }; }
+    if (/^~ enters(?: the battlefield)? tapped unless you control a basic land$/.test(line)) return { kind: 'static', text: line, entersTapped: { basicMin: 1 }, status: 'auto' };
     if ((m = /^~ enters(?: the battlefield)? tapped unless you control an? (\w+)(?: or an? (\w+))?$/.exec(line))) return { kind: 'static', text: line, entersTapped: { unless: [m[1], m[2]].filter(Boolean) }, status: 'auto' };
     if ((m = /^~ enters(?: the battlefield)? tapped unless you control (two|three) or more basic lands$/.exec(line))) return { kind: 'static', text: line, entersTapped: { basicMin: num(m[1]) }, status: 'auto' };
     if ((m = /^~ enters(?: the battlefield)? tapped unless you control (two|three) or more other lands$/.exec(line))) return { kind: 'static', text: line, entersTapped: { otherLandsMin: num(m[1]) }, status: 'auto' };
