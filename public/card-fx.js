@@ -224,6 +224,12 @@
       const sub = /^([a-z]+) (creature|permanent)s?\b/.exec(rest);
       if (sub && !ADJ.has(sub[1])) { spec.subtype = sub[1]; noun = { kinds: [sub[2]], len: sub[0].length }; }
     }
+    // Swarmyard: "target insect, rat, spider, or squirrel" names creature types only
+    if (!noun) {
+      const sub = /^([a-z]+)((?:, [a-z]+)*),? or ([a-z]+)\b/.exec(rest);
+      const words = sub ? [sub[1]].concat(sub[2].split(', ').filter(Boolean), [sub[3]]) : [];
+      if (words.length >= 2 && words.every(w => !ADJ.has(w) && !NOUNS.some(n => n[0] === w || n[0] === w.replace(/s$/, '')) && !/^(?:you|target|player|opponent|card|spell|ability)$/.test(w))) { spec.subtype = words.join('|'); noun = { kinds: ['permanent'], len: sub[0].length }; }
+    }
     if (!noun) return null;
     spec.kinds = noun.kinds.slice();
     if (noun.ctrl) spec.ctrl = noun.ctrl;
@@ -485,6 +491,7 @@
     if ((m = /^x is (\d+) or (?:more|greater)$/.exec(t))) return { xMin: +m[1] };
     if (/^it doesn't have the same name as another creature you control or a creature card in your graveyard$/.test(t)) return { uniqueName: true };
     if (/^it's not your turn$/.test(t)) return { yourTurn: false };
+    if (/^it(?:'s not| isn't| is not) that player's turn$/.test(t)) return { notCasterTurn: true };
     if (/^an opponent is the monarch$/.test(t)) return { oppMonarch: true };
     if (/^you(?:'re| are) the monarch$/.test(t)) return { monarch: true };
     if (/^there is no monarch$/.test(t)) return { noMonarch: true };
@@ -659,6 +666,10 @@
     [new RegExp(`^(@t\\d+|each player|each opponent|that player|its controller) draws? ${NUM} cards?$`), (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'draw', who: w, amt: amount(m[2], ctx) }] : null; }],
     [new RegExp(`^(?:you )?draws? ${NUM} cards?, then discards? ${NUM} cards?$`), (m, ctx) => [{ op: 'draw', who: { you: true }, amt: amount(m[1], ctx) }, { op: 'discard', who: { you: true }, amt: amount(m[2], ctx) }]],
     [new RegExp(`^(?:you )?discards? ${NUM} cards?, then draws? ${NUM} cards?$`), (m, ctx) => [{ op: 'discard', who: { you: true }, amt: amount(m[1], ctx) }, { op: 'draw', who: { you: true }, amt: amount(m[2], ctx) }]],
+    // Syphon Mind: the others each discard one, you draw one for each card that was discarded
+    [/^syphon mind$/, () => [{ op: 'syphon' }]],
+    // Tataru Taru: you draw, then the targeted opponent chooses whether to draw
+    [/^you draw a card and (@t\d+) may draw a card$/, (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'draw', who: { you: true }, amt: 1 }, { op: 'draw', who: w, amt: 1, may: true }] : null; }],
     [new RegExp(`^discards? ${NUM} cards?( at random)?$`), (m, ctx) => [{ op: 'discard', who: { you: true }, amt: amount(m[1], ctx), random: !!m[2] }]],
     [new RegExp(`^(?:you )?put ${NUM} cards? from your hand on top of your library(?: in any order)?$`), (m, ctx) => [{ op: 'putBack', amt: amount(m[1], ctx) }]],
     [/^regenerate (~|@t\d+|it|enchanted creature|equipped creature)$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'regen', to }] : null; }],
@@ -887,7 +898,7 @@
     [/^creatures your opponents control attack this turn if able$/, () => [{ op: 'mustAttackOpps' }]],
     [/^chaos warp (@t\d+)$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'chaos', to: r }] : null; }],
     [/^teferi protection$/, () => [{ op: 'protectPlayer', lifeLock: true }, { op: 'phaseOut' }]],
-    [/^(@t\d+) phases? out$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'phaseOut', to }] : null; }],
+    [/^(@t\d+|it|that creature|~) phases? out$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'phaseOut', to }] : null; }],
     [/^(?:choose new targets for|change the target of) (@t\d+)(?: with a single target)?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'retarget', to: r }] : null; }],
     [/^(?:then )?amass ([a-z]+) (\d+)$/, (m) => [{ op: 'amass', type: m[1], n: +m[2] }]],
     [/^(@t\d+|its controller|that player|that creature's controller) manifests the top card of (?:their|your|his or her) library$/, (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'manifest', who: w }] : null; }],
@@ -1148,6 +1159,7 @@
     if (/^the owner of target permanent shuffles it into their library, then reveals the top card of their library\. if it's a permanent card, they put it onto the battlefield$/.test(whole)) sents.splice(0, sents.length, 'chaos warp target permanent');
     if (/^look at the top card of your library\. if it's a creature card of the chosen type, you may reveal it and put it into your hand$/.test(whole)) sents.splice(0, sents.length, 'horn top');
     if (/^create a token that's a copy of equipped creature, except the token isn't legendary\. that token gains haste$/.test(whole)) sents.splice(0, sents.length, 'create a token that\'s a copy of equipped creature, except it isn\'t legendary and has haste');
+    if (/^each other player discards a card\. you draw a card for each card discarded this way$/.test(whole)) sents.splice(0, sents.length, 'syphon mind');
     if (/^its controller may draw a card if its power is greater than each other creature's power$/.test(whole)) sents.splice(0, sents.length, 'selvala draw');
     if (/^reveal the top card of your library and put that card into your hand\. you lose life equal to its mana value\. you may repeat this process any number of times$/.test(whole)) sents.splice(0, sents.length, 'ad nauseam');
     // Braids, Arisen Nightmare: one sacrifice, then each opponent matches a type of it or pays 2 life and you draw
@@ -1375,6 +1387,7 @@
     [/^~ dies$|^~ is put into a graveyard from the battlefield$/, () => ({ event: ['dies'] })],
     // Evolution Witness: "one or more +1/+1 counters are put on ~"
     [/^one or more ([a-z+\-/0-9]+) counters are put on ~$/, (m) => ({ event: ['counterAdded'], filter: { kind: m[1], any: true } })],
+    [/^you put one or more ([a-z+\-/0-9]+) counters on ~$/, (m) => ({ event: ['counterAdded'], filter: { kind: m[1], any: true } })],
     [/^you put one or more \+1\/\+1 counters on a creature you control$/, () => ({ event: ['counterAdded'], filter: { kind: '+1/+1', mine: true, creature: true } })],
     [/^(another |~ or another |an? )?(nontoken )?(creature or artifact|artifact or creature|artifact|enchantment|permanent|nonland permanent) you control is put into a graveyard from the battlefield$/, (m) => ({ event: ['permToGy'], filter: { kind: { 'creature or artifact': '(?:creature|artifact)', 'artifact or creature': '(?:creature|artifact)', 'nonland permanent': '(?:creature|artifact|enchantment|planeswalker|battle)' }[m[3]] || (m[3] === 'permanent' ? null : m[3]), other: m[1] === 'another ', nontoken: !!m[2], ctrl: 'you' } })],
     [/^~ enters(?: the battlefield)? untapped$/, () => ({ event: ['etb'], ifCond: { selfTapped: false } })],
@@ -1398,6 +1411,8 @@
     [/^you cast an instant or sorcery spell$/, () => ({ event: ['cast'], filter: { is: ['instant', 'sorcery'] } })],
     [/^you cast a creature spell$/, () => ({ event: ['cast'], filter: { is: ['creature'] } })],
     [/^you cast a creature spell of the chosen type$/, () => ({ event: ['cast'], filter: { is: ['creature'], chosen: true } })],
+    // Door of Destinies: any spell whose type line has the chosen creature type (Kindred spells included)
+    [/^you cast a spell of the chosen type$/, () => ({ event: ['cast'], filter: { chosen: true } })],
     // Toski: any creature you control; Kutzil: once for the batch, only creatures above their base power
     [/^a creature you control deals combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true })],
     [/^a modified creature you control deals combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { modified: true } })],

@@ -5257,12 +5257,29 @@ const Arena = (() => {
       case 'draw':
         for (const o of fxPlayersOf(fxRef(op.who, ctx))) {
           let n = fxAmount(op.amt, ctx);
+          if (op.may) {
+            // "that player may draw": their choice; a remote player is asked on their own screen
+            if (!isLocalSeat(o.seat)) { fxRemote(o, 'drawMay', { n, by: str(ctx.srcName, 60) }); continue; }
+            if (fxHuman(o.seat)) { const r = await ask({ title: `${escapeHtml(ctx.srcName)}: draw ${n === 1 ? 'a card' : n + ' cards'}?`, ok: 'Continue', fields: [{ key: 'v', type: 'select', label: 'Choice', value: 'y', options: [{ label: 'Draw', value: 'y' }, { label: "Don't draw", value: 'n' }] }] }); if (!r || r.v !== 'y') { log(`${pname(o.seat)} chose not to draw.`); continue; } }
+          }
           if (op.upTo && fxHuman(o.seat) && n > 0) { const got = await askNumber(`Draw up to ${n} cards`, n, 'Cards to draw', 0, n); n = Math.max(0, Math.min(n, parseInt(got, 10) || 0)); }
           if (!isLocalSeat(o.seat)) fxRemote(o, 'draw', { n });
           else if (fxDredgeOptions(o.seat).length) await fxDrawOrDredge(o.seat, n, { noCheckpoint: true });
           else drawCard(o.seat, n, { noCheckpoint: true });
         }
         return;
+      case 'syphon': {
+        // Syphon Mind: each other player with a card discards one, and you draw that many (CR 608.2c)
+        let n = 0;
+        for (const seat of Object.keys(state.players)) {
+          if (seat === ctx.controller) continue; const o = P(seat); if (!o || o.eliminated || !o.zones.hand.length) continue;
+          n++;
+          if (!isLocalSeat(seat)) fxRemote(o, 'discard', { n: 1, random: 0 }); else await fxDiscardLocal(seat, 1, false);
+        }
+        if (isLocalSeat(ctx.controller) && n) drawCard(ctx.controller, n, { noCheckpoint: true });
+        log(`${escapeHtml(ctx.srcName)}: ${n} card${n === 1 ? '' : 's'} discarded, ${pname(ctx.controller)} drew ${n}.`);
+        return;
+      }
       case 'discardHand':
         // "discard your hand" (CR 701.8): every card, no choice
         for (const o of fxPlayersOf(fxRef(op.who, ctx))) {
@@ -7138,6 +7155,7 @@ const Arena = (() => {
     if (cond.handMin != null && p.zones.hand.length < cond.handMin) return false;
     if (cond.handMax != null && p.zones.hand.length > cond.handMax) return false;
     if (cond.yourTurn != null && (state.activeSeat === ctx.controller) !== cond.yourTurn) return false;
+    if (cond.notCasterTurn && ctx.caster && state.activeSeat === ctx.caster) return false;
     if (cond.monarch && !p.monarch) return false;
     if (cond.oppMonarch && !fxOppsOf(ctx.controller).some(s => P(s) && P(s).monarch)) return false;
     if (cond.oppMoreLands) { const lands = (s) => (P(s) ? P(s).zones.battlefield : []).filter(c => typesOf(c).isLand).length; const mine = lands(ctx.controller); if (!fxOppsOf(ctx.controller).some(s => lands(s) > mine)) return false; }
@@ -7899,7 +7917,7 @@ const Arena = (() => {
       return;
     }
     if (trig.once && perm._onceDone && perm._onceDone[trig.text] === state.turn) return;
-    if (trig.ifCond && !fxCond(trig.ifCond, { controller: seat, srcUid: perm.uid, targets: [], evCounters: ev.counters || null, evUid: ev.uid || null, evWasCreature: !!ev.wasCreature, x: 0 })) return;
+    if (trig.ifCond && !fxCond(trig.ifCond, { controller: seat, srcUid: perm.uid, targets: [], evCounters: ev.counters || null, evUid: ev.uid || null, evWasCreature: !!ev.wasCreature, x: 0, caster: ev.seat || null })) return;
     if (trig.ifClause && fxHuman(seat)) {
       const yes = await confirmDialog(`${name} triggered`, `Only if ${String(trig.ifClause).replace(/~/g, name)}. Is that true right now?`, 'Yes');
       if (!yes) return;
@@ -8585,6 +8603,7 @@ const Arena = (() => {
       case 'mustAttack': { state.fxMustAttack = { turn: state.turn, seats: ['me'] }; fxDirty(); requestRender(); done('your creatures attack this turn if able.'); return; }
       case 'poison': { const n = int(d.n, 0, 99); me().counters.poison = (me().counters.poison || 0) + n; runSBA(); done(`${n} poison counter${n === 1 ? '' : 's'} on you.`); return; }
       case 'draw': drawCard('me', int(d.n, 0, 20), { noCheckpoint: true }); done(`you drew ${int(d.n, 0, 20)}.`); return;
+      case 'drawMay': { const n = int(d.n, 0, 20); ask({ title: `${who}'s ${escapeHtml(str(d.by, 60))}: draw ${n === 1 ? 'a card' : n + ' cards'}?`, ok: 'Continue', fields: [{ key: 'v', type: 'select', label: 'Choice', value: 'y', options: [{ label: 'Draw', value: 'y' }, { label: "Don't draw", value: 'n' }] }] }).then(r => { if (r && r.v === 'y') { drawCard('me', n, { noCheckpoint: true }); done(`you drew ${n}.`); } else done('you chose not to draw.'); }); return; }
       case 'discard': fxDiscardLocal('me', int(d.n, 0, 20), !!d.random).then(() => done(`you discarded ${int(d.n, 0, 20)}.`)); return;
       case 'discardHand': { const n = fxDiscardHandLocal('me'); done(`you discarded your hand (${n}).`); return; }
       case 'discardOrLose': fxDiscardOrLoseLocal('me', int(d.life, 0, 99), who).then(() => done('you discarded a card.')); return;

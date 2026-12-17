@@ -1330,6 +1330,68 @@ async function suiteRules(browser, base, r) {
     assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
   });
+  await r.step(page, 'Round 59: Syphon Mind, Tataru Taru, Door of Destinies, Exemplar of Light and Slip Out the Back', async () => {
+    await toMain();
+    const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const pickMany = async (uids) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; for (const u of uids) { await page.locator(`#fx-picker.open .fx-pick[data-uid="${u}"]`).click(); await wait(page, 120); } await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const mk = (zone, seat, name, tl, oracle, extra) => page.evaluate(([z, st, n, t, o, x]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r59' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 0; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil']) delete c[k]; Object.assign(c, x || {}); if (z === 'libtop') s.players[st].zones.library.unshift(c); else s.players[st].zones[z].push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [zone, seat, name, tl, oracle, extra]);
+    const perm = (seat, name, tl, oracle, extra) => mk('battlefield', seat, name, tl, oracle, extra);
+    const tidy = (uids) => page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, uids);
+    const cast = async (name, tl, oracle) => { const u = await inject(name, tl, oracle); await wait(page, 300); await handCard(u).click(); await wait(page, 500); return u; };
+    const hand = () => page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    const ohand = () => page.evaluate(() => Arena._state().players.p2.zones.hand.length);
+    // Syphon Mind: the opponent discards one and you draw one
+    const oh0 = await ohand();
+    if (!oh0) await page.evaluate(() => { const s = Arena._state(); s.players.p2.zones.hand.push(Object.assign(JSON.parse(JSON.stringify(s.players.me.zones.library[0])), { uid: 'r59opp' + Date.now() })); });
+    const oh1 = await ohand();
+    const sy = await inject('Syphon Mind', 'Sorcery', 'Each other player discards a card. You draw a card for each card discarded this way.'); await wait(page, 300);
+    const h1 = await hand();
+    await handCard(sy).click(); await wait(page, 500); await drain();
+    assert((await ohand()) === oh1 - 1, `the opponent should discard one card (${oh1} -> ${await ohand()})`);
+    assert((await hand()) === h1, `you should draw one to replace Syphon Mind (${h1} -> ${await hand()})`);
+    // Tataru Taru: you draw, and the targeted opponent may draw (the computer player takes it)
+    const tt = await inject('Tataru Taru', 'Legendary Creature — Dwarf Advisor', "When Tataru Taru enters, you draw a card and target opponent may draw a card.\nScions' Secretary — Whenever an opponent draws a card, if it isn't that player's turn, you create a tapped Treasure token. This ability triggers only once each turn."); await wait(page, 300);
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.hand.find(x => x.uid === u); c.power = '1'; c.toughness = '1'; }, tt);
+    const h2 = await hand(); const oh2 = await ohand();
+    const treas0 = await page.evaluate(() => Arena._state().players.me.zones.battlefield.filter(c => /Treasure/.test(c.name)).length);
+    await handCard(tt).click(); await wait(page, 500);
+    for (let k = 0; k < 10 && !(await choosing()); k++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) await dlg.click(); await wait(page, 300); }
+    if (await choosing()) { await page.locator('.seat-opp .plate .plate-name').first().click(); await wait(page, 300); }
+    await drain();
+    assert((await hand()) === h2, `Tataru should draw you a card (${h2} -> ${await hand()})`);
+    assert((await ohand()) === oh2 + 1, `the opponent should draw a card (${oh2} -> ${await ohand()})`);
+    const treas1 = await page.evaluate(() => Arena._state().players.me.zones.battlefield.filter(c => /Treasure/.test(c.name)).length);
+    assert(treas1 === treas0 + 1, `the opponent drew on your turn, so Tataru should make one Treasure (${treas0} -> ${treas1})`);
+    await tidy([tt]);
+    // Door of Destinies: a Goblin spell adds a charge counter, and Goblins you control get +1/+1 for it
+    const door = await perm('me', 'Door of Destinies', 'Artifact', "As Door of Destinies enters, choose a creature type.\nWhenever you cast a spell of the chosen type, put a charge counter on Door of Destinies.\nCreatures you control of the chosen type get +1/+1 for each charge counter on Door of Destinies.", { chosen: 'Goblin' });
+    const gob = await perm('me', 'Test Door Goblin', 'Creature — Goblin', '', { power: '1', toughness: '1' });
+    await cast('Test Door Raider', 'Creature — Goblin Warrior', ''); await drain();
+    const ch = await page.evaluate(u => (Arena._state().players.me.zones.battlefield.find(c => c.uid === u).counters || {}).charge || 0, door);
+    assert(ch === 1, `casting a Goblin should put a charge counter on the Door (${ch})`);
+    const gp = await page.evaluate(u => Arena._types(u).pt, gob);
+    assert(gp.power === 2 && gp.toughness === 2, `the Goblin should be 2/2, it is ${gp.power}/${gp.toughness}`);
+    const raider = await page.evaluate(() => Arena._state().players.me.zones.battlefield.filter(c => c.name === 'Test Door Raider').map(c => c.uid));
+    await tidy([door, gob, ...raider]);
+    // Exemplar of Light: gaining life puts a counter on it, and that draws a card
+    const ex = await perm('me', 'Exemplar of Light', 'Creature — Angel', "Flying\nWhenever you gain life, put a +1/+1 counter on Exemplar of Light.\nWhenever you put one or more +1/+1 counters on Exemplar of Light, draw a card. This ability triggers only once each turn.", { power: '3', toughness: '3' });
+    const h3 = await hand();
+    await page.evaluate(() => Arena.changeLife('me', 2)); await wait(page, 400); await drain();
+    const exc = await page.evaluate(u => (Arena._state().players.me.zones.battlefield.find(c => c.uid === u).counters || {})['+1/+1'] || 0, ex);
+    assert(exc === 1, `gaining life should put a +1/+1 counter on Exemplar (${exc})`);
+    assert((await hand()) === h3 + 1, `the counter should draw a card (${h3} -> ${await hand()})`);
+    await tidy([ex]);
+    // Slip Out the Back: a +1/+1 counter, then the creature phases out
+    const sb = await perm('me', 'Test Slip Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+    await cast('Slip Out the Back', 'Instant', "Put a +1/+1 counter on target creature. It phases out. (Treat it and anything attached to it as though they don't exist until your next turn.)");
+    assert(await choosing(), 'Slip Out the Back should ask for a target');
+    await page.locator(`.seat-me .card[data-uid="${sb}"]`).click(); await wait(page, 400); await drain();
+    const ph = await page.evaluate(u => { const p = Arena._state().players.me; const c = (p.phasedOut || []).find(x => x.uid === u); return c ? { out: true, n: (c.counters || {})['+1/+1'] || 0 } : { out: false }; }, sb);
+    assert(ph.out && ph.n === 1, 'the Bear should get a counter and phase out: ' + JSON.stringify(ph));
+    await page.evaluate(u => { const p = Arena._state().players.me; p.phasedOut = (p.phasedOut || []).filter(x => x.uid !== u); }, sb);
+    await tidy([sb]);
+  });
   await r.step(page, 'Round 58: offspring makes a 1/1 copy, Rite of Replication copies once unkicked, Disrupt Decorum goads, Bloodthirsty Blade makes its creature attack', async () => {
     await toMain();
     const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
