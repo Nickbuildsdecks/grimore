@@ -51,7 +51,7 @@
     vanishing: 'manual', fading: 'manual', amplify: 'manual', modular: 'manual', graft: 'manual',
     sunburst: 'manual', bloodthirst: 'manual', dredge: 'manual', 'hidden agenda': 'manual', banding: 'manual',
     phasing: 'manual', islandwalk: 'auto', swampwalk: 'auto', forestwalk: 'auto', mountainwalk: 'auto',
-    plainswalk: 'auto', landwalk: 'assist', daybound: 'manual', nightbound: 'manual', ravenous: 'manual',
+    plainswalk: 'auto', 'nonbasic landwalk': 'auto', landwalk: 'assist', daybound: 'manual', nightbound: 'manual', ravenous: 'manual',
     compleated: 'none', 'read ahead': 'manual', enlist: 'manual', specialize: 'manual', discover: 'manual',
     gift: 'manual', impending: 'manual', 'job select': 'manual', freerunning: 'manual', ascend: 'manual',
   };
@@ -504,7 +504,7 @@
     }
     return out.length ? out : null;
   }
-  const KWLIST = `(flying|first strike|double strike|deathtouch|lifelink|trample|haste|vigilance|reach|menace|indestructible|hexproof|shroud|infect|defender|prowess|changeling|ward \\{\\d+\\}|protection from ${PROT_Q}(?:&from ${PROT_Q})*)`;
+  const KWLIST = `(flying|first strike|double strike|deathtouch|lifelink|trample|haste|vigilance|reach|menace|indestructible|hexproof|shroud|infect|defender|prowess|changeling|ward \\{\\d+\\}|nonbasic landwalk|(?:island|swamp|forest|mountain|plains)walk|protection from ${PROT_Q}(?:&from ${PROT_Q})*)`;
   function kwSplit(s, walk) { s = String(s).replace(/protection from ([a-z ]+?)(?:,)? and from /g, (m0, a) => `protection from ${a}&from `).replace(/&from ([a-z ]+?)(?:,)? and from /g, (m0, a) => `&from ${a}&from `);
   // Strict: every part must be a keyword, so "gains flying and gets +2/+2" never silently drops the pump
     const parts = s.split(/,? and |, /).map(x => x.trim()).filter(Boolean); const re = new RegExp(`^${KWLIST}$`); const wk = /^(?:island|swamp|forest|mountain|plains)walk$/; return parts.every(x => re.test(x) || (walk && wk.test(x))) ? parts : []; }
@@ -1148,6 +1148,7 @@
     [/^you cycle (?:a|another) card$/, () => ({ event: ['cycle'] })],
     [/^you cycle ~$/, () => ({ event: ['cycleSelf'] })],
     [/^an opponent draws a card$/, () => ({ event: ['oppDraw'] })],
+    [/^an opponent searches their library$/, () => ({ event: ['oppSearch'] })],
     [/^an opponent draws their (second|third) card each turn$/, (m) => ({ event: ['oppDraw'], filter: { nth: m[1] === 'second' ? 2 : 3 } })],
     [/^(?:a|an) (creature|artifact|land|permanent|nontoken creature) an opponent controls enters(?: the battlefield)?$|^(?:a|an) (creature|artifact|land|permanent) enters(?: the battlefield)? under an opponent's control$/, (m) => ({ event: ['etbOther'], filter: { kind: (m[1] || m[2]).replace(/^nontoken /, '').replace('permanent', ''), nontoken: /nontoken/.test(m[0]), ctrl: 'opp' } })],
     // Dragon Tempest: "a creature you control with flying enters"
@@ -1419,6 +1420,19 @@
     if ((m = /^as ~ enters(?: the battlefield)?, choose a (creature type|color|basic land type|card type|opponent|player)$/.exec(line))) return { kind: 'static', text: line, chooseOnEnter: m[1], status: 'auto' };
     if (/^(?:lands|creatures|artifacts|permanents|other creatures|nontoken creatures) you control have "\{t\}: add [^"]+\."?$|^each land is an? (?:plains|island|swamp|mountain|forest) in addition to its other land types$/.test(line)) return { kind: 'static', text: line, status: 'none' };
     if ((m = /^(?:~ enters(?: the battlefield)? with|~ enters with) (\w+) ([+-]1\/[+-]1|\w+) counters? on it$/.exec(line))) return { kind: 'static', text: line, entersWith: { n: num(m[1]), kind: m[2] }, status: 'auto' };
+    if (/^(?:~|this spell) can't be countered$/.test(line)) return { kind: 'static', text: line, selfUncounter: true, status: 'auto' };
+    // Champion of Lambholt: "creatures with power less than ~'s power can't block creatures you control"
+    if (/^creatures with power less than ~'s power can't block creatures you control$/.test(line)) return { kind: 'static', text: line, blockPowLock: true, status: 'auto' };
+    // Chimil, Hexing Squelcher, Allosaurus Shepherd: "(green) spells you control can't be countered" (CR 101.2)
+    if ((m = /^(?:(white|blue|black|red|green|creature|noncreature|instant and sorcery) )?spells you control can't be countered$/.exec(line))) return { kind: 'static', text: line, uncounter: { only: m[1] || null }, status: 'auto' };
+    // Sphere of Safety: "... pays {x} for each of those creatures, where x is the number of enchantments you control"
+    if ((m = /^creatures can't attack you(?: or planeswalkers you control)? unless their controller pays \{x\} for each (?:creature they control that's attacking you|of those creatures), where x is the number of (artifacts|enchantments|creatures|lands) you control$/.exec(line))) return { kind: 'static', text: line, attackTax: 0, attackTaxPer: m[1].replace(/s$/, ''), status: 'auto' };
+    // Brotherhood Regalia: "equipped creature has ward {2} and can't be blocked"
+    if ((m = /^(enchanted|equipped) creature has (.+) and can't be blocked$/.exec(line))) { const kws = kwSplit(m[2]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws }, restrict: { who: 'attached', unblockable: true }, status: 'auto' }; }
+    // Bender's Waterskin, Seedborn-style for itself: "untap ~ during each other player's untap step"
+    if (/^untap ~ during each other player's untap step$/.test(line)) return { kind: 'static', text: line, untapOthers: 'self', status: 'auto' };
+    // Faeburrow Elder: "~ gets +1/+1 for each color among permanents you control"
+    if (/^~ gets \+1\/\+1 for each color among permanents you control$/.test(line)) return { kind: 'static', text: line, self: { p: 0, t: 0, kws: [], perColors: 1 }, status: 'auto' };
     // Kenrith's Transformation, Darksteel Mutation, Imprisoned in the Moon, Song of the Dryads, Lignify:
     // an aura that makes the permanent it's on into something else (CR 613: types, then abilities, then base P/T)
     { const ov = parseOverlay(line); if (ov) return { kind: 'static', text: line, overlay: ov, status: 'auto' }; }

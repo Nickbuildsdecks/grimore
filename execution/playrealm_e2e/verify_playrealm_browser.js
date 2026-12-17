@@ -964,6 +964,28 @@ async function suiteRules(browser, base, r) {
     assert((await where(drake)) === 'p2:battlefield', 'the land left the battlefield');
     await page.evaluate(([a, b]) => { const s = Arena._state(); for (const [z, u] of [['me', a], ['p2', b]]) { const bf = s.players[z].zones.battlefield; const i = bf.findIndex(c => c.uid === u); if (i >= 0) bf.splice(i, 1); } Arena.openTool('dice'); Arena.closeTool(); }, [im, drake]); await wait(page, 300);
   });
+  await r.step(page, "Archivist of Oghma draws when an opponent searches, and Faeburrow Elder counts colors", async () => {
+    await toMain();
+    const ar = await oppBear(); await page.evaluate(u => { const c = Arena._state().players.p2.zones.battlefield.find(x => x.uid === u); c.name = 'Archivist of Oghma'; c.typeLine = 'Creature — Halfling Cleric'; c.oracle = c.oracleText = c.oracle_text = 'Flash\nWhenever an opponent searches their library, you gain 1 life and draw a card.'; c.power = '2'; c.toughness = '2'; Arena.openTool('dice'); Arena.closeTool(); }, ar); await wait(page, 300);
+    const st0 = await page.evaluate(() => { const p = Arena._state().players.p2; return { life: p.life, hand: p.zones.hand.length }; });
+    const tut = await inject('Test Tutor', 'Sorcery', 'Search your library for a card, put that card into your hand, then shuffle.'); await wait(page, 300);
+    await handCard(tut).click(); await wait(page, 400);
+    await pickFirst();
+    await settle(); await wait(page, 600);
+    const st1 = await page.evaluate(() => { const p = Arena._state().players.p2; return { life: p.life, hand: p.zones.hand.length }; });
+    assert(st1.life === st0.life + 1 && st1.hand === st0.hand + 1, `the opponent's Archivist went from ${JSON.stringify(st0)} to ${JSON.stringify(st1)}, wanted 1 life and 1 card more`);
+    await page.evaluate(u => { const bf = Arena._state().players.p2.zones.battlefield; const i = bf.findIndex(c => c.uid === u); if (i >= 0) bf.splice(i, 1); Arena.openTool('dice'); Arena.closeTool(); }, ar); await wait(page, 300);
+    // Faeburrow Elder: 0/0 printed here, +1/+1 for each color among your permanents
+    await page.evaluate(() => { Arena._state().players.me.zones.battlefield.forEach(c => { c.colors = ''; }); });
+    const fe = await myCreature('Faeburrow Elder', 'Creature — Treefolk Druid', 'Vigilance\nFaeburrow Elder gets +1/+1 for each color among permanents you control.\n{T}: For each color among permanents you control, add one mana of that color.', '0', '0'); await wait(page, 300);
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); c.colors = 'GW'; Arena.openTool('dice'); Arena.closeTool(); }, fe); await wait(page, 300);
+    const pt = await page.evaluate(u => Arena._types(u).pt, fe);
+    assert(pt && pt.power === 2 && pt.toughness === 2, 'a green-white Faeburrow Elder alone is not 2/2: ' + JSON.stringify(pt));
+    const blue = await myCreature('Test Blue', 'Creature — Fish', '', '1', '1'); await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); c.colors = 'U'; Arena.openTool('dice'); Arena.closeTool(); }, blue); await wait(page, 300);
+    const pt2 = await page.evaluate(u => Arena._types(u).pt, fe);
+    assert(pt2.power === 3 && pt2.toughness === 3, 'adding a blue permanent did not make Faeburrow Elder 3/3: ' + JSON.stringify(pt2));
+    await dropMine('Faeburrow Elder'); await dropMine('Test Blue');
+  });
   await r.step(page, "Thassa's Oracle wins the game when your devotion to blue covers your library", async () => {
     await toMain();
     const to = await inject("Thassa's Oracle", 'Creature — Merfolk Wizard', "When Thassa's Oracle enters, look at the top X cards of your library, where X is your devotion to blue. Put up to one of them on top of your library and the rest on the bottom of your library in a random order. If X is greater than or equal to the number of cards in your library, you win the game."); await wait(page, 300);

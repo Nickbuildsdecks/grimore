@@ -2927,6 +2927,8 @@ const Arena = (() => {
     state.seats.forEach(s => {
       if (s === active || !isLocalSeat(s) || !P(s) || P(s).eliminated) return;
       if (state.mode === 'mp' && s !== 'me') return;
+      // Bender's Waterskin: "untap ~ during each other player's untap step"
+      P(s).zones.battlefield.forEach(o => { if (o.faceDown || !o.tapped || o.doesntUntap) return; const f = fxOf(o); if (f && f.statics.some(st => st.untapOthers === 'self' && st.status === 'auto') && !typesOf(o).noUntap) { o.tapped = false; log(`${nm(o)} untapped during ${pname(active)}'s untap step.`); } });
       const src = P(s).zones.battlefield.find(o => { if (o.faceDown) return false; const f = fxOf(o); return f && f.statics.some(st => st.seedborn); });
       if (!src) return;
       let n = 0;
@@ -2962,7 +2964,38 @@ const Arena = (() => {
   // Propaganda, Ghostly Prison: the total tax to attack a player (CR 508.1h)
   function fxAttackTax(def) {
     const p = P(def); if (!p) return 0;
-    return p.zones.battlefield.reduce((s, o) => { if (o.faceDown) return s; const f = fxOf(o); return s + (f ? f.statics.filter(st => st.attackTax).reduce((a, st) => a + st.attackTax, 0) : 0); }, 0);
+    const per = (k) => p.zones.battlefield.filter(x => !x.faceDown && new RegExp(`\\b${k}\\b`, 'i').test(faceOf(x).typeLine || '')).length;
+    return p.zones.battlefield.reduce((s, o) => { if (o.faceDown) return s; const f = fxOf(o); return s + (f ? f.statics.filter(st => st.attackTax || st.attackTaxPer).reduce((a, st) => a + (st.attackTaxPer ? per(st.attackTaxPer) : st.attackTax), 0) : 0); }, 0);
+  }
+  // Faeburrow Elder: the number of colors among permanents a player controls
+  function fxColorsAmong(seat) {
+    const p = P(seat); if (!p) return 0;
+    const set = new Set();
+    p.zones.battlefield.forEach(o => { if (!o.faceDown) String(faceOf(o).colors || '').replace(/[^WUBRG]/g, '').split('').forEach(x => x && set.add(x)); });
+    return set.size;
+  }
+  // "spells you control can't be countered" (Chimil, Allosaurus Shepherd), "~ can't be countered", Veil of Summer
+  function fxUncounterable(card, seat) {
+    const tfx = fxOf(card);
+    if (tfx && tfx.spell && tfx.spell.uncounterable) return true;
+    if (tfx && tfx.statics.some(st => st.selfUncounter)) return true;
+    const p = P(seat); if (!p) return false;
+    if (p.eotUncounter === state.turn) return true;
+    const t = typesOf(card), col = String(card.colors || '');
+    return p.zones.battlefield.some(o => {
+      if (o.faceDown) return false; const f = fxOf(o);
+      return f && f.statics.some(st => {
+        if (!st.uncounter || st.status !== 'auto') return false;
+        const k = st.uncounter.only;
+        if (!k) return true;
+        const C = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
+        if (C[k]) return col.includes(C[k]);
+        if (k === 'creature') return !!t.isCreature;
+        if (k === 'noncreature') return !t.isCreature;
+        if (k === 'instant and sorcery') return !!(t.isInstant || t.isSorcery);
+        return false;
+      });
+    });
   }
   function fxDrawCount(seat) { const p = P(seat); if (!p) return 1; if (p._drawT !== state.turn) { p._drawT = state.turn; p._drawN = 0; } p._drawN = (p._drawN || 0) + 1; return p._drawN; }
   function cleanupDamage(seat) {
@@ -3329,6 +3362,8 @@ const Arena = (() => {
     const af = fxOf(attacker), bf = fxOf(blocker);
     const akw = new Set(af ? af.keywords.map(k => k.name) : []), bkw = new Set(bf ? bf.keywords.map(k => k.name) : []);
     (attacker.eotKws || []).forEach(k => akw.add(k));
+    if (FX && !isRemoteUid(attacker.uid)) { const ga = fxGrants().get(attacker.uid); if (ga) ga.kws.forEach(k => akw.add(k)); }
+    (attacker.kwWire || []).forEach(k => akw.add(k));
     const an = escapeHtml(faceOf(attacker).name || attacker.name);
     const bcol = String(blocker.colors || ''), acol = String(attacker.colors || '');
     const btl = String(faceOf(blocker).typeLine || blocker.typeLine || '');
@@ -3343,6 +3378,9 @@ const Arena = (() => {
     if (akw.has('skulk') && ap && bp && bp.power > ap.power) return `${an} has skulk: creatures with greater power can't block it.`;
     const dseat = fxCtrlOf(blocker.uid);
     const walk = ['plains', 'island', 'swamp', 'mountain', 'forest'].find(w => akw.has(w + 'walk') && dseat && P(dseat) && P(dseat).zones.battlefield.some(l => new RegExp(`\\b${w}\\b`, 'i').test(faceOf(l).typeLine || l.typeLine || '')));
+    if (akw.has('nonbasic landwalk') && dseat && P(dseat) && P(dseat).zones.battlefield.some(l => { const tl = faceOf(l).typeLine || ''; return /\bland\b/i.test(tl) && !/\bbasic\b/i.test(tl); })) return `${an} has nonbasic landwalk: it can't be blocked while you control a nonbasic land.`;
+    // Champion of Lambholt: creatures with less power than it can't block its controller's creatures
+    { const as = fxCtrlOf(attacker.uid); const ch = as && P(as) ? P(as).zones.battlefield.find(o => !o.faceDown && ((fxOf(o) || {}).statics || []).some(st => st.blockPowLock && st.status === 'auto') && bp && (effectivePT(o) || {}).power > bp.power) : null; if (ch) return `${escapeHtml(faceOf(blocker).name || blocker.name)} has less power than ${nm(ch)}, so it can't block.`; }
     if (walk) return `${an} has ${walk}walk: it can't be blocked while you control a${walk === 'island' ? 'n' : ''} ${walk[0].toUpperCase() + walk.slice(1)}.`;
     for (const st of (af ? af.statics : [])) {
       const s = st.self; if (!s || st.status !== 'auto') continue;
@@ -4394,6 +4432,7 @@ const Arena = (() => {
           if (st.self.noUntap) g.noUntap = true;
           if (st.self.mustAttack) g.mustAttack = true;
           if (st.self.p || st.self.t) { g.p += st.self.p || 0; g.t += st.self.t || 0; }
+          if (st.self.perColors) { const n = fxColorsAmong(seat); g.p += n; g.t += n; }
           if (st.self.kws) st.self.kws.forEach(k => g.kws.add(k));
           if (st.self.per) {
             const pr = st.self.per;
@@ -4434,6 +4473,8 @@ const Arena = (() => {
     if (t.prot) [...new Set(t.prot)].forEach(q => kws.push('prot-' + q));
     if (c.eotFlags && c.eotFlags.creature) kws.push('animated');
     if (fxGodAsleep(c) || c.notCreature) kws.push('noncreature');
+    // landwalk from the card itself, a pump or an equipment, so the defending player's browser can check blocks
+    { const lw = new Set((c.eotKws || []).filter(k => /walk$/.test(k))); const fo = fxOf(c); if (fo) fo.keywords.forEach(k => /walk$/.test(k.name) && lw.add(k.name)); const g = FX && !isRemoteUid(c.uid) ? fxGrants().get(c.uid) : null; if (g) g.kws.forEach(k => /walk$/.test(k) && lw.add(k)); lw.forEach(k => kws.push(k)); }
     if (kws.length) out.kw = kws.join(',').slice(0, 200);
     const sb = fxStaticPT(c);
     if (sb.p || sb.t) out.sb = [sb.p, sb.t];
@@ -4965,7 +5006,7 @@ const Arena = (() => {
           const f = findCard(o.uid); if (!f || f.zone !== 'stack') return;
           const tfx = fxOf(f.card);
           if (op.ifColor && !String(f.card.colors || '').includes(op.ifColor)) { log(`${nm(f.card)} isn't the right color, so it isn't countered.`); return; }
-          if (tfx && tfx.spell && tfx.spell.uncounterable) { log(`${nm(f.card)} can't be countered.`); return; }
+          if (fxUncounterable(f.card, f.seat)) { log(`${nm(f.card)} can't be countered.`); return; }
           const n = op.unless === 'X' ? (ctx.x || 0) : op.unless;
           if (n != null) { fxCounterUnless(o, f, n, ctx); return; }
           fxBeam(ctx, o);
@@ -6205,6 +6246,9 @@ const Arena = (() => {
   }
   async function fxSearchLocal(seat, spec, dest, tapped, n, optional, shuffleFirst) {
     const lib = P(seat).zones.library;
+    // Archivist of Oghma: "whenever an opponent searches their library" (the search happens even if nothing is found)
+    fxEvent('oppSearch', { seat });
+    if (seat === 'me' && state.mode === 'mp' && fxOn()) mpSend('fx', { op: 'searched' });
     const label = typeof spec === 'string' ? spec : (spec && spec.filter);
     let pool = lib.filter(c => fxSpecOk(c, spec));
     // Finale of Devastation: "search your library and/or graveyard"
@@ -6844,6 +6888,7 @@ const Arena = (() => {
       case 'lifeGain': case 'draw': case 'discard': case 'cycle': return ev.seat === seat;
       case 'lifeLoss': return f.opp ? ev.seat !== seat : ev.seat === seat;
       case 'sacrifice': if (f.token && !ev.isToken) return false; if (f.sacKind && f.sacKind !== 'permanent' && !new RegExp('\\b' + f.sacKind + '\\b').test(ev.sk || '')) return false; return f.mine ? ev.seat === seat : true;
+      case 'oppSearch': return ev.seat !== seat;
       case 'oppDraw': if (f.nth != null && ev.nth !== f.nth) return false; if (f.notFirstDraw && ev.firstDS) return false; return ev.seat !== seat;
       case 'upkeep': case 'endStep': case 'beginCombat': case 'main1': case 'main2': case 'drawStep':
         if (trig.oppOnly) return ev.active !== seat;
@@ -7326,6 +7371,7 @@ const Arena = (() => {
       if (n) fxEvent(n > 0 ? 'lifeGain' : 'lifeLoss', { seat: slot, amt: Math.abs(n) });
       return;
     }
+    if (d.op === 'searched') { fxEvent('oppSearch', { seat: slot }); return; }
     if (d.op === 'sacd') { fxEvent('sacrifice', { seat: slot, isToken: !!d.tok, sk: String(d.sk || '').slice(0, 120) }); return; }
     if (d.op === 'entered' || d.op === 'died') {
       // another player's permanent entered or died: their "whenever a creature an opponent controls ..." work here (CR 603.2)
@@ -7374,7 +7420,7 @@ const Arena = (() => {
       case 'counters': { const kind = str(d.kind, 18); if (!kind) return; fxCountersLocal(card, kind, int(d.n, 1, 99)); done(`put ${escapeHtml(kind)} counters on ${nm(card)}.`); return; }
       case 'tap': case 'untap': case 'freeze': fxTapLocal(card, d.op); done(`${d.op === 'untap' ? 'untapped' : 'tapped'} ${nm(card)}.`); return;
       case 'flag': if (d.flag === 'regen') { card.regen = (card.regen || 0) + 1; done(`${nm(card)} has a regeneration shield.`); return; } if (d.flag === 'unblockable' || d.flag === 'cantBlock') { card.eotFlags = Object.assign({}, card.eotFlags, { [d.flag]: true }); done(`${nm(card)} ${d.flag === 'cantBlock' ? "can't block" : "can't be blocked"} this turn.`); } return;
-      case 'counter': if (loc.zone === 'stack') { moveCard(card.uid, card.owner || 'me', d.exile ? 'exile' : 'graveyard', { silent: true }); fxClearArrows(card.uid); done(`countered ${nm(card)}${d.exile ? ' and exiled it' : ''}.`); } return;
+      case 'counter': if (loc.zone === 'stack' && fxUncounterable(card, 'me')) { done(`tried to counter ${nm(card)}, but it can't be countered.`); return; } if (loc.zone === 'stack') { moveCard(card.uid, card.owner || 'me', d.exile ? 'exile' : 'graveyard', { silent: true }); fxClearArrows(card.uid); done(`countered ${nm(card)}${d.exile ? ' and exiled it' : ''}.`); } return;
       case 'counterUnless': if (loc.zone === 'stack') { const n = int(d.n, 0, 99); fxCounterUnless({ kind: 'card', uid: card.uid }, loc, n, { srcUid: null }); advise(`${who}'s ${escapeHtml(str(d.by, 80))}: pay {${n}} or ${nm(card)} is countered.`, 'warning'); } return;
       case 'chaos': fxChaosLocal(card).then(t => done(t)); return;
       case 'manifest': { const got = fxManifestLocal('me'); done(got ? 'you manifested the top card of your library.' : 'your library is empty.'); return; }
@@ -7832,7 +7878,7 @@ const Arena = (() => {
     const pr = FX.protTokens(String(k).slice(11));
     if (pr) pr.forEach(q => { if (q !== 'choice') (t.prot || (t.prot = [])).push(q); });
   }
-  var fxKwOk = (k) => !!KW_FLAG[k] || /^protection from [a-z]+(?:[ &][a-z]+)*$/.test(String(k));
+  var fxKwOk = (k) => !!KW_FLAG[k] || /^protection from [a-z]+(?:[ &][a-z]+)*$/.test(String(k)) || /^(?:(?:island|swamp|forest|mountain|plains)walk|nonbasic landwalk)$/.test(String(k));
   // Protection (CR 702.16): does this card have protection from that source? (damage, enchanting/equipping, blocking, targeting)
   function fxProtFrom(c, src) {
     if (!c || !src || c.uid === src.uid || !fxOn()) return false;
