@@ -6099,8 +6099,10 @@ const Arena = (() => {
         const fromO = fxCardsOf(fxRef(op.from, ctx))[0], toO = fxCardsOf(fxRef(op.to, ctx))[0];
         const ff = fromO && findCard(fromO.uid), tf = toO && findCard(toO.uid);
         if (!ff || !tf || ff.zone !== 'battlefield' || tf.zone !== 'battlefield' || !isLocalSeat(ff.seat)) return;
-        const kinds = Object.keys(ff.card.counters || {}).filter(k => ff.card.counters[k] > 0);
-        if (!kinds.length) { log(`${nm(ff.card)} has no counter to move.`); return; }
+        const kinds = Object.keys(ff.card.counters || {}).filter(k => ff.card.counters[k] > 0 && (!op.kind || k === op.kind));
+        if (!kinds.length) { if (!op.may) log(`${nm(ff.card)} has no counter to move.`); return; }
+        // graft: "you may move a +1/+1 counter"; the computer keeps its counters
+        if (op.may) { if (!fxHuman(ctx.controller)) return; if (!(await confirmDialog(ctx.srcName, `Move a ${kinds[0]} counter from ${ff.card.name} onto ${tf.card.name}?`, 'Move'))) return; }
         let kind = kinds[0];
         if (kinds.length > 1 && fxHuman(ctx.controller)) { const r = await ask({ title: `${escapeHtml(ctx.srcName)}: which counter moves?`, fields: [{ key: 'v', type: 'select', label: 'Counter', options: kinds, value: kinds[0] }] }); if (r && kinds.includes(r.v)) kind = r.v; }
         ff.card.counters[kind]--; if (!ff.card.counters[kind]) delete ff.card.counters[kind];
@@ -7454,6 +7456,26 @@ const Arena = (() => {
     }
     if (!nonland) { P(seat).life -= life; log(`${pname(seat)} didn't discard a nonland card, so ${seat === 'me' ? 'you lose' : 'they lose'} ${life} life (${escapeHtml(by || '')}).`); floatNumber(fxNodeOf({ kind: 'player', seat }), -life); runSBA(); }
   }
+  // sunburst (CR 702.44a): only a cast permanent gets counters, one for each color of mana spent. Mana is paid at the table,
+  // so the caster says how many colors as they cast it, and it enters with the counters (a 0/0 must not die first)
+  async function fxSunburstAsk(c, seat, name) {
+    const kind = typesOf(c).isCreature || /creature/i.test(String(faceOf(c).typeLine || c.typeLine || '')) ? '+1/+1' : 'charge';
+    const maxN = Math.min(5, Math.max(0, c.cmc || 0));
+    if (!fxHuman(seat)) {
+      const cols = new Set(); P(seat).zones.battlefield.forEach(o => { if (typesOf(o).isLand) String(o.colorIdentity || o.produces || '').replace(/[^WUBRG]/g, '').split('').forEach(x => cols.add(x)); });
+      return Math.min(maxN, cols.size);
+    }
+    const v = await ask({ title: `${name}: sunburst`, message: `How many colors of mana (white, blue, black, red, green) are you spending to cast it? It enters with that many ${kind} counters.`, fields: [{ key: 'n', type: 'number', label: 'Colors spent', value: maxN, min: 0, max: maxN }], ok: 'Cast' });
+    if (!v) return null;
+    return Math.max(0, Math.min(maxN, parseInt(v.n, 10) || 0));
+  }
+  function fxSunburstEnter(c) {
+    const n = c._wasCast ? (c._sunburstN || 0) : 0; delete c._sunburstN;
+    if (!n) { log(`${nm(c)} enters with no sunburst counters${c._wasCast ? '' : " because it wasn't cast"}.`); return; }
+    const kind = typesOf(c).isCreature ? '+1/+1' : 'charge';
+    c.counters[kind] = (c.counters[kind] || 0) + fxCounterAmount(c, kind, n);
+    log(`${nm(c)} entered with ${n} ${escapeHtml(kind)} counter${n === 1 ? '' : 's'} (sunburst).`);
+  }
   // unleash (CR 702.98): "you may have this creature enter with a +1/+1 counter on it"
   async function fxUnleash(c, seat) {
     let yes = true;
@@ -8505,6 +8527,8 @@ const Arena = (() => {
       if (!v) return false;
       c.dashed = v.d === '1';
     }
+    c._sunburstN = 0;
+    if (fx && !isSpell && fx.statics.some(st => st.sunburst)) { const n = await fxSunburstAsk(c, seat, extra.srcName); if (n == null) return false; c._sunburstN = n; }
     // blitz: cast it for its blitz cost; it has haste and "when it dies, draw a card", and it's sacrificed at the next end step (CR 702.152)
     c.blitzed = false;
     if (fx && fx.blitz && !isSpell && (fromZ || 'hand') === 'hand' && fxHuman(seat) && !c.dashed) {
@@ -10045,6 +10069,7 @@ const Arena = (() => {
         else if (kin) kin();
         if (st.devour && !c.faceDown) fxDevour(c, seat, st.devour).then(() => requestRender()).catch(e => console.warn(e));
         if (st.unleash && !c.faceDown) fxUnleash(c, seat).then(() => requestRender()).catch(e => console.warn(e));
+        if (st.sunburst && !c.faceDown) fxSunburstEnter(c);
         if (st.entersWith && st.entersWith.kind) {
           const n = (st.entersWith.ifKicked && !c.kicked) || (st.entersWith.oppDamaged && !state.seats.some(s => s !== seat && P(s) && !P(s).eliminated && P(s).dmgTurn === state.turn)) ? 0 : st.entersWith.n === 'X' ? (c._castX || 0) : st.entersWith.n === 'kicked' ? (c.kicked || 0) : (st.entersWith.n || 0);
           if (n > 0) c.counters[st.entersWith.kind] = (c.counters[st.entersWith.kind] || 0) + fxCounterAmount(c, st.entersWith.kind, n);

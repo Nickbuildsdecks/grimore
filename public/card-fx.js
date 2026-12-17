@@ -2423,6 +2423,14 @@
             if (k.name === 'afflict' && /^\d+$/.test(k.param)) { if (kw('afflict ' + k.param, ['blocked'], `defending player loses ${k.param} life`)) k.status = 'auto'; }
           }
           if (k.name === 'evolve') out.triggers.push({ kind: 'trigger', text: 'evolve', event: ['etbOther'], filter: { kind: 'creature', ctrl: 'you', other: true, evolve: true }, effect: { targets: [], ops: [{ op: 'counters', to: { self: true }, kind: '+1/+1', amt: { n: 1 } }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
+          // graft N (CR 702.58): it enters with N +1/+1 counters; whenever another creature enters, you may move one of them onto it
+          if (k.name === 'graft' && /^\d+$/.test(k.param || '')) {
+            k.status = 'auto';
+            out.statics.push({ kind: 'static', text: 'graft ' + k.param, entersWith: { n: +k.param, kind: '+1/+1' }, status: 'auto' });
+            out.triggers.push({ kind: 'trigger', text: 'graft', event: ['etbOther'], filter: { kind: 'creature', other: true }, effect: { targets: [], ops: [{ op: 'moveCounter', from: { self: true }, to: { ev: true }, kind: '+1/+1', may: true }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
+          }
+          // sunburst (CR 702.44): a +1/+1 counter (a charge counter if it isn't a creature) for each color of mana spent to cast it
+          if (k.name === 'sunburst') { k.status = 'auto'; out.statics.push({ kind: 'static', text: 'sunburst', sunburst: true, status: 'auto' }); }
           // devour N (CR 702.82): as it enters, sacrifice any number of other creatures; N +1/+1 counters for each
           if (k.name === 'devour' && /^\d+$/.test(k.param || '')) { k.status = 'auto'; out.statics.push({ kind: 'static', text: 'devour ' + k.param, devour: +k.param, status: 'auto' }); }
           // vanishing N (CR 702.63) and fading N (CR 702.32): it enters with counters that run out at your upkeeps

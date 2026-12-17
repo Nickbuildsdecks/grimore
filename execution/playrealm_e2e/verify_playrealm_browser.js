@@ -1617,6 +1617,30 @@ async function suiteRules(browser, base, r) {
     assert(st.opCreatures === 1 && st.opVow === 1 && st.opNoAtk === 'me', "the opponent keeps one creature with a vow counter that can't attack me: " + JSON.stringify(st));
     await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, [af, s1, s2, keepMe, loseMe, opA, opB, pl]);
   });
+  await r.step(page, 'Round 100: a 0/0 with sunburst asks for the colors spent as you cast it and enters with that many counters; unleash and populate', async () => {
+    await toMain();
+    const drain = async () => { for (let i = 0; i < 30; i++) { const pk = page.locator('#fx-picker.open .fx-pick[data-uid]'); if (await pk.count()) { await pk.first().click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 300); continue; } const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 300); } await settle(); };
+    const sun = await inject('Test Sun Golem', 'Artifact Creature — Golem', 'Sunburst (This enters with a +1/+1 counter on it for each color of mana spent to cast it.)'); await wait(page, 300);
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.hand.find(x => x.uid === u); c.power = '0'; c.toughness = '0'; c.cmc = 4; }, sun);
+    await handCard(sun).click(); await wait(page, 400);
+    const t = await page.locator('#dialog-modal.open #dialog-title').textContent().catch(() => '');
+    assert(/sunburst/i.test(t), 'casting a sunburst creature should ask how many colors were spent, got ' + t);
+    await page.locator('#dialog-modal.open input').fill('2');
+    await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 400);
+    await drain(); await wait(page, 400);
+    const sc = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); return c ? c.counters : null; }, sun);
+    assert(sc && sc['+1/+1'] === 2, 'the 0/0 should survive with two +1/+1 counters, got ' + JSON.stringify(sc) + ' in ' + (await where(sun)));
+    const ul = await inject('Test Unleashed', 'Creature — Ogre', "Unleash (You may have this creature enter with a +1/+1 counter on it. It can't block as long as it has a +1/+1 counter on it.)"); await wait(page, 300);
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.hand.find(x => x.uid === u); c.power = '2'; c.toughness = '2'; }, ul);
+    await handCard(ul).click(); await wait(page, 400); await drain(); await wait(page, 400);
+    const uc = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); return c ? c.counters : null; }, ul);
+    assert(uc && uc['+1/+1'] === 1, 'unleash should let it enter with a +1/+1 counter, got ' + JSON.stringify(uc));
+    const pop = await inject('Test Populate', 'Sorcery', 'Create a 1/1 green Saproling creature token, then populate.'); await wait(page, 300);
+    await handCard(pop).click(); await wait(page, 400); await drain(); await wait(page, 400);
+    const saps = await page.evaluate(() => Arena._state().players.me.zones.battlefield.filter(c => c.isToken && /Saproling/.test(c.name)).length);
+    assert(saps >= 2, 'populate should copy the Saproling, found ' + saps);
+    await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid) || (z[i].isToken && /Saproling/.test(z[i].name))) z.splice(i, 1); })); }, [sun, ul, pop]);
+  });
   await r.step(page, 'Round 99: blitz asks how to cast it, gives haste, is sacrificed at the end step and draws a card; melee gets +1/+1 for the opponent attacked', async () => {
     await toMain();
     const b = await inject('Test Blitzer', 'Creature — Devil', 'Blitz {1}{R} (If you cast this spell for its blitz cost, it gains haste and "When this creature dies, draw a card." Sacrifice it at the beginning of the next end step.)'); await wait(page, 300);
