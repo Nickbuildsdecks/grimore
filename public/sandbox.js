@@ -2560,7 +2560,7 @@ const Arena = (() => {
         let input;
         if (f.type === 'select') {
           input = el('select', 'setup-select');
-          (f.options || []).forEach(o => { const op = el('option', '', o.label); op.value = o.value; input.appendChild(op); });
+          (f.options || []).forEach(o => { if (typeof o !== 'object' || !o) o = { label: String(o), value: String(o) }; const op = el('option', '', o.label); op.value = o.value; input.appendChild(op); });   // a plain list of words is its own labels
           if (f.value !== undefined) input.value = f.value;
         } else if (f.type === 'number') {
           const wrap = el('div', 'num-stepper');
@@ -5647,8 +5647,9 @@ const Arena = (() => {
         const pool = (ctx.exiled || []).map(cardByUid).filter(c => c && (findCard(c.uid) || {}).zone === 'exile' && !typesOf(c).isLand);
         if (!pool.length) return;
         let uids;
-        if (fxHuman(seat)) uids = (await fxPick({ title: `${ctx.srcName}: cast any number of these for free`, cards: pool.map(card => ({ card })), min: 0, max: pool.length, ok: 'Cast', allowCancel: true })) || [];
-        else uids = pool.map(c => c.uid);
+        if (fxHuman(seat) && op.one) uids = (await confirmDialog(`${escapeHtml(ctx.srcName)}: cast ${escapeHtml(pool[0].name)}`, `Cast ${escapeHtml(pool[0].name)} from exile without paying its mana cost? If you don't, it stays in exile.`, 'Cast it free')) ? [pool[0].uid] : [];
+        else if (fxHuman(seat)) uids = (await fxPick({ title: `${ctx.srcName}: cast any number of these for free`, cards: pool.map(card => ({ card })), min: 0, max: pool.length, ok: 'Cast', allowCancel: true })) || [];
+        else uids = pool.filter(c => fxCanCast(c, seat)).map(c => c.uid);
         for (const u of uids) { const c = cardByUid(u); const f = c && findCard(u); if (c && f && f.zone === 'exile') { c.faceDown = false; await fxCast(c, seat, { fromZone: 'exile', free: true }); } }
         return;
       }
@@ -10545,6 +10546,7 @@ const Arena = (() => {
     }
     if (FX && !c.faceDown) { const fo = fxOf(c); if (fo) fo.keywords.forEach(k => { if (k.name === 'protection' && k.prot) k.prot.forEach(q => { if (q !== 'choice') (t.prot || (t.prot = [])).push(q); }); }); }
     if (c.protChosen) (t.prot || (t.prot = [])).push(...c.protChosen);
+    if (c.chosen && FX && !c.faceDown) { const fo = fxOf(c); const L = ({ white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' })[String(c.chosen).toLowerCase()]; if (L && fo && fo.statics.some(st => st.protChosenColor)) (t.prot || (t.prot = [])).push(L); }
     if (c.kwWire && c.kwWire.includes('noncreature')) t.isCreature = false;
     if (c.notCreature) t.isCreature = false;
     if (t.isCreature && fxGodAsleep(c)) t.isCreature = false;

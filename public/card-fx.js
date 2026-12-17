@@ -832,6 +832,8 @@
     [/^exile the top card of each (player|opponent)'s library$/, (m) => [{ op: 'exileTop', who: { group: { each: m[1] } }, amt: { n: 1 } }]],
     [/^exile the top card of each (player|opponent)'s library, then you may cast any number of spells from among (?:(?:the )?cards exiled this way|those cards|them) without paying their mana costs$/, (m) => [{ op: 'exileTop', who: { group: { each: m[1] } }, amt: { n: 1 } }, { op: 'castExiledFree' }]],
     [/^(?:you may )?cast any number of spells from among (?:(?:the )?cards exiled this way|those cards|them) without paying their mana costs$/, () => [{ op: 'castExiledFree' }]],
+    // "exile the top card of your library. [if it's a nonland card,] you may cast that card without paying its mana cost": now, as this resolves (CR 608.2g); a land stays in exile
+    [/^(?:if it's a nonland card, )?(?:you may )?cast (?:that card|it|the exiled card) without paying its mana cost$/, (m, ctx) => ctx.last === 'exiled' ? [{ op: 'castExiledFree', one: true }] : null],
     [/^draw cards equal to the number of cards in your hand plus (one|two|\d+)$/, (m) => [{ op: 'drawHandPlus', plus: num(m[1]) }]],
     [/^you have no maximum hand size for the rest of the game$/, () => [{ op: 'noMaxHandGame' }]],
     [/^braids$/, () => [{ op: 'braids', life: 2 }]],
@@ -1956,6 +1958,8 @@
     if (/^untap all permanents you control during each other player's untap step$/.test(line)) return { kind: 'static', text: line, seedborn: true, status: 'auto' };
     // Unwinding Clock, Quest for Renewal-style: only one kind untaps
     if ((m = /^untap all (artifacts|creatures|lands) you control during each other player's untap step$/.exec(line))) return { kind: 'static', text: line, seedborn: m[1].replace(/s$/, ''), status: 'auto' };
+    // Knight of Meadowgrain-style "as ~ enters, choose a color. ~ has protection from the chosen color" (CR 702.16)
+    if (line === '~ has protection from the chosen color') return { kind: 'static', text: line, protChosenColor: true, status: 'auto' };
     // Heraldic Banner, Caged Sun: "creatures you control of the chosen color get +1/+0"
     if ((m = /^(other )?creatures you control of the chosen color get \+(\d+)\/\+(\d+)(?: and have (.+))?$/.exec(line))) { const kws = m[4] ? kwSplit(m[4]) : []; if (!m[4] || kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], color: '@chosen', p: +m[2], t: +m[3], kws }, status: 'auto' }; }
     if ((m = /^(other )?creatures you control of the chosen type get \+(\d+)\/\+(\d+)(?: and have (.+))?$/.exec(line))) { const kws = m[4] ? kwSplit(m[4]) : []; return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], subtype: '@chosen', p: +m[2], t: +m[3], kws }, status: m[4] && !kws.length ? 'assist' : 'auto' }; }

@@ -1617,6 +1617,27 @@ async function suiteRules(browser, base, r) {
     assert(st.opCreatures === 1 && st.opVow === 1 && st.opNoAtk === 'me', "the opponent keeps one creature with a vow counter that can't attack me: " + JSON.stringify(st));
     await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, [af, s1, s2, keepMe, loseMe, opA, opB, pl]);
   });
+  await r.step(page, 'Round 105: "choose a color" lists the five colors and protection follows the pick; a card exiled from the top can be cast free as the spell resolves', async () => {
+    await toMain();
+    const kn = await inject('Test Color Knight', 'Creature — Human Knight', 'As this creature enters, choose a color.\nThis creature has protection from the chosen color.'); await wait(page, 300);
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.hand.find(x => x.uid === u); c.manaCost = ''; c.cmc = 0; c.power = '2'; c.toughness = '2'; }, kn);
+    await handCard(kn).click(); await wait(page, 500);
+    let opts = null;
+    for (let i = 0; i < 20; i++) { const sel = page.locator('#dialog-modal.open select'); if (await sel.count()) { opts = await sel.locator('option').allTextContents(); await sel.selectOption('Red'); await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 300); break; } if (await page.evaluate(() => Arena._state().stack.length)) await page.evaluate(() => Arena.nextPhase()); await wait(page, 300); }
+    assert(opts && opts.join(',') === 'White,Blue,Black,Red,Green', 'the color list should show the five colors, got ' + JSON.stringify(opts));
+    for (let i = 0; i < 10 && await page.evaluate(() => Arena._state().stack.length); i++) { await page.evaluate(() => Arena.nextPhase()); await wait(page, 300); }
+    const prot = await page.evaluate(u => Arena._prot(u), kn);
+    assert(JSON.stringify(prot) === '["R"]', 'protection from the chosen color, got ' + JSON.stringify(prot));
+    const top = await page.evaluate(() => { const c = Arena._state().players.me.zones.library[0]; c.name = 'Test Top Draw'; c.typeLine = 'Sorcery'; c.oracle = c.oracleText = c.oracle_text = 'Draw a card.'; c.faces = null; c.manaCost = '{3}'; c.cmc = 3; return c.uid; });
+    const sp = await inject('Test Exile Caster', 'Sorcery', 'Exile the top card of your library. You may cast that card without paying its mana cost.'); await wait(page, 300);
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.hand.find(x => x.uid === u); c.manaCost = ''; c.cmc = 0; }, sp);
+    const h0 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    await handCard(sp).click(); await wait(page, 500);
+    for (let i = 0; i < 20; i++) { const d = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await d.count()) { await d.click(); await wait(page, 300); continue; } if (await page.evaluate(() => Arena._state().stack.length)) { await page.evaluate(() => Arena.nextPhase()); await wait(page, 400); continue; } break; }
+    const h1 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    assert((await where(top)) === 'me:graveyard' && h1 === h0, 'the exiled card is cast free and resolves, it is in ' + (await where(top)) + ', hand ' + h0 + ' to ' + h1);
+    await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); }, [kn, sp, top]);
+  });
   await r.step(page, 'Round 104: putting a card from your hand on the bottom then drawing; a creature\'s support counts only other creatures; "deals 1 damage to them" hits the opponent who drew', async () => {
     await toMain();
     const run = async () => { let idle = 0; for (let i = 0; i < 40; i++) { const pk = page.locator('#fx-picker.open'); if (await pk.count()) { const c = page.locator('#fx-picker.open [data-uid]').first(); if (await c.count()) await c.click(); await page.locator('#fx-picker.open .arena-btn-primary').click(); await wait(page, 300); continue; } const d = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await d.count()) { await d.click(); await wait(page, 300); continue; } if (await page.evaluate(() => Arena._state().stack.length)) { await page.evaluate(() => Arena.nextPhase()); await wait(page, 400); idle = 0; continue; } if (++idle >= 4) return; await wait(page, 300); } };
