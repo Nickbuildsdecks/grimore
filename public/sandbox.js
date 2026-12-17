@@ -5303,6 +5303,7 @@ const Arena = (() => {
       } else if (infect) { const p = P(o.seat); p.counters.poison = (p.counters.poison || 0) + n; log(`${pname(o.seat)} got ${n} poison counter${n === 1 ? '' : 's'}.`); floatNumber(fxNodeOf(o), -n); runSBA(); }
       else changeLife(o.seat, -n, { noCheckpoint: true, repl: true });
       if (ctx && ctx.srcUid) fxEvent('dmgPlayer', { uid: ctx.srcUid, seat: ctx.controller, damaged: o.seat, n });
+      if (ctx) ctx.dealtPlayer = (ctx.dealtPlayer || 0) + n;   // Play with Fire: "if a player is dealt damage this way"
     } else {
       const f = findCard(o.uid);
       if (!f || f.zone !== 'battlefield') return 0;
@@ -5415,12 +5416,12 @@ const Arena = (() => {
             const lethal = srcTypes.hasDeathtouch ? Math.min(1, n) : Math.max(0, Math.min(n, (+pt.toughness || 0) - (tc.damage || 0)));
             fxDamage(o, lethal, dctx, srcTypes);
             if (n - lethal > 0) { const ctl = fxCtrlOf(tc.uid); if (ctl) fxDamage({ kind: 'player', seat: ctl }, n - lethal, dctx, srcTypes); }
-            if (dctx !== ctx) ctx.lastDamage = dctx.lastDamage;
+            if (dctx !== ctx) { ctx.lastDamage = dctx.lastDamage; ctx.dealtPlayer = dctx.dealtPlayer; }
             return;
           }
         }
         fxRef(op.to, ctx).forEach(o => fxDamage(o, op.divided ? Math.max(0, o.amt || 0) : n, dctx, srcTypes));
-        if (dctx !== ctx) ctx.lastDamage = dctx.lastDamage;
+        if (dctx !== ctx) { ctx.lastDamage = dctx.lastDamage; ctx.dealtPlayer = dctx.dealtPlayer; }
         return;
       }
       case 'fight': {
@@ -7002,6 +7003,14 @@ const Arena = (() => {
         fxDirty();
         return;
       }
+      case 'nextCreaturePlus': {
+        // a delayed trigger for this turn: the next creature spell you cast enters with an extra +1/+1 counter (CR 603.7)
+        const p = P(ctx.controller); if (!p || !isLocalSeat(ctx.controller)) return;
+        const cur = p.fxNextCrPlus && p.fxNextCrPlus.turn === state.turn ? p.fxNextCrPlus.n : 0;
+        p.fxNextCrPlus = { turn: state.turn, n: cur + (op.n || 1) };
+        log(`${pname(ctx.controller)}'s next creature spell this turn enters with an additional +1/+1 counter.`);
+        return;
+      }
       case 'protectPlayer': {
         const p = P(ctx.controller); if (!p || !isLocalSeat(ctx.controller)) return;
         p.prot = { turn: state.turn, lifeLock: !!op.lifeLock };
@@ -8245,6 +8254,7 @@ const Arena = (() => {
     if (cond.selfSaddled != null) { const c = cardByUid(ctx.srcUid); if (!c || !!(c.eotFlags && c.eotFlags.saddled) !== cond.selfSaddled) return false; }
     if (cond.selfTapped != null) { const c = cardByUid(ctx.srcUid); if (!c || !!c.tapped !== cond.selfTapped) return false; }
     if (cond.evWasCreature && !ctx.evWasCreature) return false;
+    if (cond.dealtPlayer && !ctx.dealtPlayer) return false;
     if (cond.flipWon != null && !!ctx.flipWon !== cond.flipWon) return false;
     if (cond.foundIs) { if (!(ctx.found || []).some(u => { const x = cardByUid(u); return x && fxMatches(x, cond.foundIs); })) return false; }
     if (cond.sameNameArtMin) { const n = {}; (p ? p.zones.battlefield : []).forEach(x => { if (typesOf(x).isArtifact) n[x.name] = (n[x.name] || 0) + 1; }); if (!Object.values(n).some(v => v >= cond.sameNameArtMin)) return false; }
@@ -8428,6 +8438,8 @@ const Arena = (() => {
     state.stack.push(item);
     fxArrows(item);
     log(`${nm(card)} goes on the stack.`);
+    // "whenever ~ becomes the target of a spell or ability" (CR 603.2): abilities target as they go on the stack too
+    { const seen = new Set(); (targets || []).flat().forEach(o => { if (!o || !o.uid || o.kind === 'player' || seen.has(o.uid)) return; seen.add(o.uid); const tf = findCard(o.uid); if (tf && tf.zone === 'battlefield' && isLocalSeat(tf.seat)) fxEvent('targeted', { uid: o.uid, seat, spell: false }); }); }
     playAudioSound('spell_cast');
     requestRender();
     return item;
@@ -9078,7 +9090,12 @@ const Arena = (() => {
         return true;
       }
       case 'attackOther': { if (ev.seat !== seat || (f.other && ev.uid === perm.uid)) return false; if (f.kind) { const c = cardByUid(ev.uid); if (!c || !new RegExp(`\\b${f.kind}s?\\b`).test(String(faceOf(c).typeLine || c.typeLine || '').toLowerCase())) return false; } if (f.chosen) { const c = cardByUid(ev.uid); if (!c || !fxIsChosenType(faceOf(c).typeLine || c.typeLine, perm)) return false; } return true; }
-      case 'targeted': return ev.uid === perm.uid && (f.ability || ev.spell) && (!f.opp || ev.seat !== seat);
+      case 'targeted': {
+        if (!(ev.uid === perm.uid && (f.ability || ev.spell) && (!f.opp || ev.seat !== seat) && (!f.you || ev.seat === seat))) return false;
+        // valiant: only the first time each turn one of your spells or abilities targets it
+        if (f.firstEachTurn) { const first = !(perm._tgtYou && perm._tgtYou.turn === state.turn && perm._tgtYou.ev !== ev); if (!perm._tgtYou || perm._tgtYou.turn !== state.turn) perm._tgtYou = { turn: state.turn, ev }; return first && perm._tgtYou.ev === ev; }
+        return true;
+      }
       case 'youAttack': if (f.cursed) return !!perm.enchantedPlayer && ((ev.atSeat || {})[perm.enchantedPlayer] || 0) > 0; if (f.opp) return ev.seat !== seat && ((ev.atSeat || {})[seat] || 0) >= (f.atMin || 1); if (f.alone && !ev.alone) return false; return ev.seat === seat;
       case 'draw': if (f.nth != null && ev.nth !== f.nth) return false; return ev.seat === seat;
       case 'lifeGain': case 'discard': case 'cycle': case 'ringTempts': case 'dungeonDone': case 'initiativeTaken': case 'manifestDread': return ev.seat === seat;
@@ -9320,6 +9337,7 @@ const Arena = (() => {
     ['aura', 'equipment', 'vehicle'].forEach(s => { if (new RegExp(`\\b${s}\\b`, 'i').test(faceOf(c).typeLine || c.typeLine || '')) types.push(s); });
     const ev = Object.assign({ seat, uid: c.uid, mv, types, typeLine: fxTypeLine(c) }, fxCountCast(seat, types, c.colors));
     { const pc = P(seat); if (pc && pc.nextUncounter === state.turn) { pc.nextUncounter = null; c._uncounterTurn = state.turn; } }
+    { const pc = P(seat); if (pc && pc.fxNextCrPlus && pc.fxNextCrPlus.turn === state.turn && t.isCreature) { pc.fxEnterPlus = { uid: c.uid, turn: state.turn, n: pc.fxNextCrPlus.n }; pc.fxNextCrPlus = null; } }
     // every spell's name is remembered for the rest of the game (Approach of the Second Sun)
     { const pc = P(seat); if (pc) { const k = String(c.name || '').toLowerCase(); pc.castNames = pc.castNames || {}; pc.castNames[k] = (pc.castNames[k] || 0) + 1; } }
     const cfx = fxOn() ? fxOf(c) : null;
@@ -10328,6 +10346,8 @@ const Arena = (() => {
       const tapper = state.seats.filter(s => s !== seat && P(s) && !P(s).eliminated).map(s => P(s).zones.battlefield.find(o => { if (o.faceDown) return false; const of = fxOf(o); return of && of.statics.some(st => st.oppEnterTapped && st.oppEnterTapped.some(k => k === 'permanent' || (k === 'nonbasic land' ? tt.isLand && !/\bbasic\b/i.test(faceOf(c).typeLine || c.typeLine || '') : tt['is' + k[0].toUpperCase() + k.slice(1)]))); })).find(Boolean);
       if (tapper && !c.tapped) { c.tapped = true; log(`${nm(c)} entered tapped because of ${nm(tapper)}.`); }
     }
+    // Kumano Faces Kakkazan: the creature spell that the delayed trigger saw enters with extra +1/+1 counters
+    { const pc = P(seat); if (pc && pc.fxEnterPlus && pc.fxEnterPlus.uid === c.uid && pc.fxEnterPlus.turn === state.turn) { c.counters['+1/+1'] = (c.counters['+1/+1'] || 0) + pc.fxEnterPlus.n; log(`${nm(c)} entered with ${pc.fxEnterPlus.n === 1 ? 'an additional +1/+1 counter' : `${pc.fxEnterPlus.n} additional +1/+1 counters`}.`); pc.fxEnterPlus = null; } }
     // Metallic Mimic, Grumgully: each other creature you control enters with an additional +1/+1 counter (CR 614.1c)
     if (fxOn() && typesOf(c).isCreature && !c.faceDown) P(seat).zones.battlefield.forEach(o => {
       if (o.uid === c.uid || o.faceDown) return; const of = fxOf(o); if (!of) return;

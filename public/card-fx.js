@@ -198,6 +198,8 @@
     // Heartless Act: "target creature with no counters on it"
     [/^ with no counters on it/, (s) => { s.noCounters = true; }],
     [/^ with (?:a|one or more) counters? on it/, (s) => { s.withCounter = '*'; }],
+    // Cut Down: "target creature with total power and toughness 5 or less"
+    [/^ with total power and toughness (\d+) or less/, (s, m) => { s.ptSumMax = +m[1]; }],
     [/^ with power (\d+) or less/, (s, m) => { s.powMax = +m[1]; }],
     [/^ with power (\d+) or greater/, (s, m) => { s.powMin = +m[1]; }],
     [/^ with toughness (\d+) or less/, (s, m) => { s.touMax = +m[1]; }],
@@ -403,6 +405,8 @@
   const CTRL_TAIL = /( you control| you don't control| your opponents control| an opponent controls| target player controls| on the battlefield)$/;
   function readGroups(t) {
     t = String(t || '').trim();
+    // "blood tokens", "a food token": a predefined token's name is its subtype (CR 111.10)
+    t = t.replace(new RegExp(`\\b(${TOKEN_NAMED.join('|')}) tokens?\\b`, 'g'), (q, w) => w + 's');
     let with_ = '';
     const w = / (with (?:power|toughness|mana value) \d+ or (?:less|greater)|with flying|without flying|with (?:an? )?(?:[+-]1\/[+-]1|\w+) counters? on (?:it|them))$/.exec(t);
     if (w) { with_ = ' ' + w[1]; t = t.slice(0, w.index); }
@@ -420,6 +424,8 @@
   function readCount(t, ctx) {
     t = String(t || '').trim();
     let m;
+    // Bloodtithe Harvester: "twice the number of blood tokens you control"
+    if ((m = /^twice (.+)$/.exec(t))) { const c = readCount(m[1], ctx); return c ? Object.assign({}, c, { mul: (c.mul != null ? c.mul : 1) * 2 }) : null; }
     if (/^(?:~'s|its) power$/.test(t)) return { powerOf: t[0] === '~' || !ctx.last ? { self: true } : ctx.last === 'self' ? { self: true } : { t: +ctx.last.slice(1) } };
     if (/^the number of cards in your hand$/.test(t)) return { hand: true };
     if ((m = /^the number of cards in (their|that player's|target player's|@t\d+'s) hand$/.exec(t))) { const r = m[1] === 'their' || m[1] === "that player's" ? readRef('that player', ctx) : readRef(m[1].replace(/'s$/, ''), ctx); return r ? { handOf: r } : null; }
@@ -457,7 +463,7 @@
   // multiply every plain amount in ops by a count ("draw a card for each ...")
   function scaleOps(ops, cnt) {
     for (const o of ops) {
-      if (o.amt && o.amt.n != null && typeof o.amt.n === 'number') o.amt = Object.assign({ mul: o.amt.n }, cnt);
+      if (o.amt && o.amt.n != null && typeof o.amt.n === 'number') o.amt = Object.assign({}, cnt, { mul: o.amt.n * (cnt.mul != null ? cnt.mul : 1) });
       else if (o.op === 'pump' && typeof o.p === 'number' && typeof o.t === 'number') { o.p = { mul: o.p, cnt }; o.t = { mul: o.t, cnt }; }
       else return false;
     }
@@ -466,6 +472,8 @@
   // ── Conditions ("if you control four or more lands", "if ~ is tapped") ──
   function parseCond(t) {
     t = String(t || '').trim();
+    // Play with Fire: "if a player is dealt damage this way, scry 1"
+    if (/^a player is dealt damage this way$/.test(t)) return { dealtPlayer: true };
     let m;
     if (/^it was a creature$/.test(t)) return { evWasCreature: true };
     if (/^you (?:win|won) the flip$/.test(t)) return { flipWon: true };
@@ -794,6 +802,10 @@
     [/^(it|that creature|the creature) gains haste$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'pump', to: r, p: 0, t: 0, kws: ['haste'] }] : null; }],
     [/^if (it|that creature) would leave the battlefield, exile it instead of putting it anywhere else$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'exileOnLeave', to: r }] : null; }],
     // Chandra's Ignition
+    // Kumano Faces Kakkazan II: "when you cast your next creature spell this turn, that creature enters with an additional +1/+1 counter on it"
+    [/^when you cast your next creature spell this turn, that creature enters with an additional \+1\/\+1 counter on it$/, () => [{ op: 'nextCreaturePlus', n: 1 }]],
+    // Kumano Faces Kakkazan, Sweltering Suns-style: "~ deals 1 damage to each opponent and each planeswalker they control"
+    [new RegExp(`^(?:~|it) deals ${NUM} damage to each opponent and each (creature|planeswalker|creature and planeswalker|creature and each planeswalker) they control$`), (m, ctx) => { const amt = amount(m[1], ctx); const kinds = m[2].split(/ and (?:each )?/); return [{ op: 'damage', amt, to: { group: { each: 'opponent' } }, src: { self: true } }].concat(kinds.map(k => ({ op: 'damage', amt, to: { group: { each: k, ctrl: 'opp', adj: [] } }, src: { self: true } }))); }],
     [/^(@t\d+) deals damage equal to its power to each other creature( and each opponent)?$/, (m, ctx) => { const t = +m[1].slice(2); const ops = [{ op: 'damage', amt: { powerOf: { t } }, to: { group: { each: 'creature', adj: [], notT: t } }, src: { t } }]; if (m[2]) ops.push({ op: 'damage', amt: { powerOf: { t } }, to: { group: { each: 'opponent' } }, src: { t } }); return ops; }],
     // Green Sun's Zenith, the Beacons
     [/^shuffle ~ into its owner's library$/, () => [{ op: 'shuffleSelfIn' }]],
@@ -1240,7 +1252,7 @@
   }
   // "where x is ..." : every {x} amount in the ops becomes that count
   function replaceX(ops, cnt) {
-    const fix = (v) => (v && typeof v === 'object' && v.x != null && Object.keys(v).length === 1) ? (v.x === -1 ? Object.assign({ mul: -1 }, cnt) : Object.assign({}, cnt)) : v;
+    const fix = (v) => (v && typeof v === 'object' && v.x != null && Object.keys(v).length === 1) ? (v.x === -1 ? Object.assign({}, cnt, { mul: -1 * (cnt.mul != null ? cnt.mul : 1) }) : Object.assign({}, cnt)) : v;
     for (const o of ops) {
       if (o.amt) o.amt = fix(o.amt);
       if (o.p != null) o.p = fix(o.p);
@@ -1771,6 +1783,8 @@
     [/^a creature you control( of the chosen type)? (enters or attacks|enters|attacks)$/, (m) => ({ event: (/enters/.test(m[2]) ? ['etbOther'] : []).concat(/attacks/.test(m[2]) ? ['attackOther'] : []), filter: { kind: 'creature', ctrl: 'you', chosen: !!m[1] } })],
     // Goldspan Dragon: "whenever ~ attacks or becomes the target of a spell"
     [/^~ attacks or becomes the target of a spell$/, () => ({ event: ['attack', 'targeted'] })],
+    // valiant (Bloomburrow): "whenever ~ becomes the target of a spell or ability you control for the first time each turn"
+    [/^~ becomes the target of a spell or ability you control for the first time each turn$/, () => ({ event: ['targeted'], filter: { ability: true, you: true, firstEachTurn: true } })],
     [/^~ becomes the target of a spell(?: or ability)?(?: an opponent controls)?$/, (m) => ({ event: ['targeted'], filter: { ability: /ability/.test(m[0]), opp: /opponent/.test(m[0]) } })],
     [/^the beginning of your upkeep$/, () => ({ event: ['upkeep'] })],
     [/^the beginning of each upkeep$/, () => ({ event: ['upkeep'], each: true })],
@@ -2800,6 +2814,7 @@
     if (spec.blocking && !obj.blocking) return false;
     const pw = obj.power, tg = obj.toughness, mv = obj.mv;
     if (spec.powMax != null && !(pw != null && pw <= spec.powMax)) return false;
+    if (spec.ptSumMax != null && !(pw != null && tg != null && pw + tg <= spec.ptSumMax)) return false;
     if (spec.powMin != null && !(pw != null && pw >= spec.powMin)) return false;
     if (spec.touMax != null && !(tg != null && tg <= spec.touMax)) return false;
     if (spec.touMin != null && !(tg != null && tg >= spec.touMin)) return false;
