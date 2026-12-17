@@ -283,16 +283,17 @@ async function suiteRules(browser, base, r) {
   });
   // Every rules check starts from the same table: whatever a check added or put onto the battlefield is taken away
   // when it ends, pass or fail, so an Eidolon left from one check can't draw an extra card in the next.
-  const snapTable = () => page.evaluate(() => {
+  const snapTable = (slot) => page.evaluate((slot) => {
     const s = Arena._state(); const keys = Object.keys(s).filter(k => /^fx/.test(k) || ['extraTurns', 'extraCombat', 'fogTurn', 'groundNoBlockTurn', 'keepPlaying', 'gameOver', 'turn', 'phase', 'phaseIdx', 'activeSeat', 'myTurnCount', 'arrows'].includes(k));
     const snap = { players: structuredClone(s.players), other: {} };
     keys.forEach(k => { try { snap.other[k] = structuredClone(s[k]); } catch (e) {} });
-    window.__tableSnap = snap; return true;
-  }).catch(() => null);
+    window['__table_' + slot] = snap; return true;
+  }, slot).catch(() => null);
   // puts the whole table back as it was when the check started: players, every zone, life and counters, the turn,
   // and every lasting effect the engine keeps, so nothing one check does can change the next
-  const restoreTable = (ok) => ok && page.evaluate(() => { try {
-    const s = Arena._state(); const sn = window.__tableSnap; if (!sn) return;
+  const restoreTable = (slot) => page.evaluate((slot) => { try {
+    const s = Arena._state(); const sn0 = window['__table_' + slot]; if (!sn0) return;
+    const sn = { players: structuredClone(sn0.players), other: {} }; Object.entries(sn0.other).forEach(([k, v]) => { try { sn.other[k] = structuredClone(v); } catch (e) {} });
     Object.keys(sn.players).forEach(k => { s.players[k] = sn.players[k]; });
     Object.keys(s).forEach(k => { if (/^fx/.test(k) && !(k in sn.other) && k !== 'fxBusy') delete s[k]; });
     Object.entries(sn.other).forEach(([k, v]) => { s[k] = v; });
@@ -300,8 +301,10 @@ async function suiteRules(browser, base, r) {
     if (s.attackers && s.attackers.clear) s.attackers.clear(); if (s.blocks && s.blocks.clear) s.blocks.clear(); if (s.selection && s.selection.clear) s.selection.clear();
     document.querySelectorAll('.overlay.open, #sandbox-game-over.open').forEach(el => el.classList.remove('open'));
     Arena.openTool('dice'); Arena.closeTool();
-  } catch (x) {} }).catch(() => {});
-  const step0 = r.step; r.step = (pg, name, fn) => /^Round \d/.test(name) ? step0.call(r, pg, name, async () => { await trimHand(); const sn = await snapTable(); try { return await fn(); } catch (e) { await page.keyboard.press('Escape').catch(() => {}); throw e; } finally { await restoreTable(sn); await wait(page, 200); } }) : step0.call(r, pg, name, fn);
+  } catch (x) {} }, slot).catch(() => {});
+  const step0 = r.step; r.step = (pg, name, fn) => /^Round \d/.test(name) ? step0.call(r, pg, name, async () => { await snapTable('outer'); await restoreTable('base'); await wait(page, 200); await trimHand(); try { return await fn(); } catch (e) { await page.keyboard.press('Escape').catch(() => {}); throw e; } finally { await restoreTable('outer'); await wait(page, 200); } }) : step0.call(r, pg, name, fn);
+  // every Round check starts from the table as it stood right after the game started
+  await snapTable('base');
   const handCard = (uid) => page.locator(`#arena-hand .hand-card[data-uid="${uid}"]`);
   const choosing = () => page.locator('body.fx-choosing').count();
 
@@ -1706,8 +1709,9 @@ async function suiteRules(browser, base, r) {
     assert(d2 === 1, 'the shield had 1 left, so the bear should take 1: ' + d2);
     await tidy([bear]);
     // a coin flip: exactly one of the two results happens
+    const coin = await inject('Test Coin', 'Sorcery', 'Flip a coin. If you win the flip, draw two cards. If you lose the flip, you lose 2 life.'); await wait(page, 300);
     const h0 = await hand(), l0 = await life('me');
-    await cast('Test Coin', 'Sorcery', 'Flip a coin. If you win the flip, draw two cards. If you lose the flip, you lose 2 life.'); await drain();
+    await handCard(coin).click(); await wait(page, 500); await drain();
     const h1 = await hand(), l1 = await life('me');
     const won = h1 === h0 - 1 + 2 && l1 === l0, lost = h1 === h0 - 1 && l1 === l0 - 2;
     assert(won !== lost, `the flip should draw two or lose 2 life, not both or neither (hand ${h0} -> ${h1}, life ${l0} -> ${l1})`);

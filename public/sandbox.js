@@ -4962,7 +4962,12 @@ const Arena = (() => {
     if (a.opponents) return fxOppsOf(ctx.controller).length;
     if (a.domain) { const seen = new Set(); (me ? me.zones.battlefield : []).forEach(c => { if (!typesOf(c).isLand) return; const tl = String(faceOf(c).typeLine || c.typeLine || ''); ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest'].forEach(b => { if (new RegExp('\\b' + b + '\\b').test(tl)) seen.add(b); }); }); return seen.size; }
     if (a.devotion) { let n = 0; (me ? me.zones.battlefield : []).forEach(c => { if (c.faceDown) return; String(faceOf(c).manaCost || c.manaCost || '').replace(/\{([^}]+)\}/g, (_, s) => { if ([...a.devotion].some(col => s.toUpperCase().includes(col))) n++; return ''; }); }); return n; }
-    if (a.countersOn) { const c = cardByUid(ctx.srcUid) || (ctx.lki && ctx.lki[ctx.srcUid] && ctx.lki[ctx.srcUid].card); return c && c.counters ? (c.counters[a.countersOn] || 0) : 0; }
+    if (a.countersOn) {
+      // a card that has left the battlefield keeps the counters it had as it left (last known information, CR 608.2h)
+      const f = findCard(ctx.srcUid);
+      if ((!f || f.zone !== 'battlefield') && ctx.evCounters && (!ctx.evUid || ctx.evUid === ctx.srcUid)) return ctx.evCounters[a.countersOn] || 0;
+      const c = (f && f.card) || (ctx.lki && ctx.lki[ctx.srcUid] && ctx.lki[ctx.srcUid].card); return c && c.counters ? (c.counters[a.countersOn] || 0) : 0;
+    }
     if (a.maxTough) return fxCardsOf(fxGroup(a.maxTough, ctx)).reduce((m, o) => { const c = cardByUid(o.uid); const pt = c ? effectivePT(c) : null; return Math.max(m, pt ? pt.toughness : 0); }, 0);
     if (a.maxPower) return fxCardsOf(fxGroup(a.maxPower, ctx)).reduce((m, o) => { const c = cardByUid(o.uid); const pt = c ? effectivePT(c) : null; return Math.max(m, pt ? pt.power : 0); }, 0);
     if (a.mvOf) {
