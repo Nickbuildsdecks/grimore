@@ -715,6 +715,7 @@
     [/^create (.+?) token tapped and attacking each opponent$/, (m, ctx) => { const r = readTokens(m[1]); if (!r || typeof r.amt !== 'number') return null; ctx.last = 'created'; return [Object.assign({ op: 'tokens' }, r, { amt: { n: r.amt }, perOpp: true, attacking: true, tapped: true })]; }],
     [/^investigate$/, () => [{ op: 'tokens', amt: { n: 1 }, named: 'Clue' }]],
     [/^bottomdraw (\d+)$/, (m) => [{ op: 'bottomDraw', plus: +m[1] }]],
+    [/^punish x (\d+)$/, (m, ctx) => { ctx.x = true; return [{ op: 'punish', who: { group: { each: 'opponent' } }, life: +m[1], times: { x: true } }]; }],
     [new RegExp(`^twister (you|each) ${NUM}$`), (m) => { const n = num(m[2]); if (n == null) return null; return [{ op: 'twister', who: m[1] === 'you' ? { you: true } : { group: { each: 'player' } }, n }]; }],
     [/^living death$/, () => [{ op: 'livingDeath' }]],
     // dice (CR 706)
@@ -1036,6 +1037,8 @@
     if (/^create a token that's a copy of equipped creature, except the token isn't legendary\. that token gains haste$/.test(whole)) sents.splice(0, sents.length, 'create a token that\'s a copy of equipped creature, except it isn\'t legendary and has haste');
     if (/^its controller may draw a card if its power is greater than each other creature's power$/.test(whole)) sents.splice(0, sents.length, 'selvala draw');
     if (/^reveal the top card of your library and put that card into your hand\. you lose life equal to its mana value\. you may repeat this process any number of times$/.test(whole)) sents.splice(0, sents.length, 'ad nauseam');
+    // Torment of Hailfire: one repeated choice for each opponent
+    { const tm = /^repeat the following process x times\. each opponent loses (\d+) life unless that player sacrifices a nonland permanent(?: of their choice)? or discards a card$/.exec(whole); if (tm) sents.splice(0, sents.length, 'punish x ' + tm[1]); }
     // Dauthi Voidwalker: in a live game the card sits on its owner's screen, so that case is by hand
     if (/^choose an exiled card an opponent owns with a void counter on it\. you may play it this turn without paying its mana cost$/.test(whole)) sents.splice(0, sents.length, 'void play');
     // Decimate: "choose target A, target B ... destroy the chosen permanents" is one destroy of each target
@@ -1047,7 +1050,7 @@
     // the sentences after "when you do, X" belong to that reflexive trigger
     { const wi = sents.findIndex(x => /^when you do, /.test(String(x).trim())); if (wi >= 0 && wi < sents.length - 1) sents.splice(wi, sents.length - wi, sents.slice(wi).map(x => String(x).trim().replace(/\.$/, '')).join('. ')); }
     for (let raw of sents) {
-      let s = raw.trim().replace(/^change the target of (target spell or ability) with a single target\.?$/, 'choose new targets for $1').replace(/^for each opponent, create (.+?) tokens? that's tapped and attacking that player(?: or a planeswalker they control)?$/, 'create $1 token tapped and attacking each opponent');
+      let s = raw.trim().replace(/^change the target of (target (?:instant or sorcery )?spell(?: or ability)?) with a single target\.?$/, 'choose new targets for $1').replace(/^for each opponent, create (.+?) tokens? that's tapped and attacking that player(?: or a planeswalker they control)?$/, 'create $1 token tapped and attacking each opponent');
       if (!s) continue;
       if (/^(?:it|~) can't be countered$/.test(s) || /^this spell can't be countered$/.test(s)) { eff.uncounterable = true; continue; }
       if (/^it's still an? (?:land|artifact|enchantment)$|^if you search your library this way, shuffle$/.test(s)) continue;

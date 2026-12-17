@@ -5201,6 +5201,18 @@ const Arena = (() => {
           fxDiscardHandLocal(o.seat);
         }
         return;
+      case 'punish': {
+        // Torment of Hailfire: repeat X times; each opponent loses 3 life unless they sacrifice a nonland permanent or discard
+        const times = op.times ? fxAmount(op.times, ctx) : 1;
+        for (let i = 0; i < times; i++) {
+          for (const o of fxPlayersOf(fxRef(op.who, ctx))) {
+            if (P(o.seat) && P(o.seat).eliminated) continue;
+            if (!isLocalSeat(o.seat)) { fxRemote(o, 'punish', { life: op.life }); continue; }
+            await fxPunishLocal(o.seat, op.life, ctx.srcName);
+          }
+        }
+        return;
+      }
       case 'discardOrLose':
         // Kroxa: each opponent discards a card; one who didn't discard a nonland card loses life
         for (const o of fxPlayersOf(fxRef(op.who, ctx))) {
@@ -6390,6 +6402,22 @@ const Arena = (() => {
       nonland = got.some(c => !typesOf(c).isLand);
     }
     if (!nonland) { P(seat).life -= life; log(`${pname(seat)} didn't discard a nonland card, so ${seat === 'me' ? 'you lose' : 'they lose'} ${life} life (${escapeHtml(by || '')}).`); floatNumber(fxNodeOf({ kind: 'player', seat }), -life); runSBA(); }
+  }
+  // Torment of Hailfire: lose the life unless they sacrifice a nonland permanent or discard a card (the player chooses)
+  async function fxPunishLocal(seat, life, by) {
+    const p = P(seat); if (!p) return;
+    const perms = p.zones.battlefield.filter(c => !typesOf(c).isLand);
+    const opts = [{ label: `Lose ${life} life`, value: 'life' }];
+    if (perms.length) opts.push({ label: 'Sacrifice a nonland permanent', value: 'sac' });
+    if (p.zones.hand.length) opts.push({ label: 'Discard a card', value: 'discard' });
+    let pick = 'life';
+    if (opts.length > 1) {
+      if (fxHuman(seat)) { const r = await ask({ title: `${by || 'Punisher'}: lose ${life} life unless you sacrifice a nonland permanent or discard a card`, ok: 'Choose', fields: [{ key: 'v', type: 'select', label: 'You choose', options: opts, value: opts[1].value }] }); pick = r && opts.some(o => o.value === r.v) ? r.v : 'life'; }
+      else pick = p.life > life * 3 ? 'life' : p.zones.hand.length ? 'discard' : 'sac';
+    }
+    if (pick === 'sac') await fxSacrificeLocal(seat, 1, 'nonland permanent', false);
+    else if (pick === 'discard') await fxDiscardLocal(seat, 1, false);
+    else { p.life -= life; log(`${pname(seat)} lost ${life} life (${escapeHtml(by || '')}).`); floatNumber(fxNodeOf({ kind: 'player', seat }), -life); runSBA(); }
   }
   // the graveyard goes under the library in a random order (Endurance)
   function fxGyToBottomLocal(seat) {
@@ -8033,6 +8061,7 @@ const Arena = (() => {
       case 'discard': fxDiscardLocal('me', int(d.n, 0, 20), !!d.random).then(() => done(`you discarded ${int(d.n, 0, 20)}.`)); return;
       case 'discardHand': { const n = fxDiscardHandLocal('me'); done(`you discarded your hand (${n}).`); return; }
       case 'discardOrLose': fxDiscardOrLoseLocal('me', int(d.life, 0, 99), who).then(() => done('you discarded a card.')); return;
+      case 'punish': fxPunishLocal('me', int(d.life, 0, 99), who).then(() => done('you chose how to answer it.')); return;
       case 'mill': fxMillLocal('me', int(d.n, 0, 60)); done(`you milled ${int(d.n, 0, 60)}.`); return;
       case 'gyToBottom': fxGyToBottomLocal('me'); done('your graveyard went to the bottom of your library.'); return;
       case 'sacAll': { const n = fxSacAllLocal('me', str(d.kind, 40) || 'permanent', !!d.colored); done(`you sacrificed ${n} permanent${n === 1 ? '' : 's'}.`); return; }
