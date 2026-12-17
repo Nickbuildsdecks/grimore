@@ -4301,7 +4301,7 @@ async function suiteCombat(browser, base, r) {
   let mineLibs = null;
   await r.step(page, 'Howling Mine goes on the battlefield', async () => {
     // earlier rounds can leave the AI near 0 life; its own spells (Eidolon) must not knock it out before its turn is checked
-    await page.evaluate(() => { const s = Arena._state(); Object.values(s.players).forEach(p => { if (p.life < 20) p.life = 20; }); });
+    await page.evaluate(() => { const s = Arena._state(); Object.values(s.players).forEach(p => { if (p.life < 60) p.life = 60; }); });
     await putMine('Howling Mine', 'Artifact', "At the beginning of each player's draw step, if Howling Mine is untapped, that player draws an additional card.", null, null); await wait(page, 300);
     mineLibs = await libs();
   });
