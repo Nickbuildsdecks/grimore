@@ -13,6 +13,7 @@ const MP = (() => {
   let formats = [];        // fetched from server
   let syncTimer = null;
   let lastSnapshotJson = '';
+  let lastSnapshotAt = 0;
   let chatOpen = false;
   let lastSaveAt = 0;
   let lastSavedJson = '';
@@ -424,14 +425,18 @@ const MP = (() => {
 
   function startSync() {
     stopSync();
-    lastSnapshotJson = '';
+    lastSnapshotJson = ''; lastSnapshotAt = 0;
     syncTimer = setInterval(() => {
       if (!inGame || !socket || !socket.connected) return;
       let snap;
       try { snap = Arena._mpGetSnapshot(); } catch (e) { return; }
       const json = JSON.stringify(snap);
-      if (json !== lastSnapshotJson) {
-        lastSnapshotJson = json;
+      // Sent when it changes, and again every few seconds even when it doesn't: a player who was
+      // still picking a deck when the last change went out would otherwise see an empty board,
+      // hand and library for this seat until this player did something.
+      const now = Date.now();
+      if (json !== lastSnapshotJson || now - lastSnapshotAt > 2500) {
+        lastSnapshotJson = json; lastSnapshotAt = now;
         socket.emit('mp:state', snap);
       }
       saveSession(false);
