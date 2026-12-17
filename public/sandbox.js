@@ -1204,6 +1204,13 @@ const Arena = (() => {
     if (!p || !delta) return;
     if (p.prot && p.prot.lifeLock) { log(`${pname(seat)}'s life total can't change.`); return; }
     // replacement effects on gaining or losing life from game effects, not hand-set totals or paid costs (CR 614.1a, 119.4)
+    // Sulfuric Vortex, Erebos, Atarka's Command, Skullcrack: life gain from a game effect is stopped (CR 119.7)
+    if (opts.repl && delta > 0 && typeof fxOn === 'function' && fxOn()) {
+      const stop = fxStaticsWhere(st => !!st.noGain).find(h => h.st.noGain === 'all' || h.seat !== seat);
+      const turnStop = Object.keys(state.players || {}).map(k => [k, P(k)]).find(([k, q]) => q && (q.isRemote ? q.noGainLive : q.noGainTurn === state.turn) && ((q.isRemote ? q.noGainLiveScope : q.noGainScope) === 'all' || k !== seat));
+      if (stop) { log(`${nm(stop.card)}: ${pname(seat)} can't gain life.`); return; }
+      if (turnStop) { log(`${pname(seat)} can't gain life this turn.`); return; }
+    }
     if (opts.repl && typeof fxOn === 'function' && fxOn()) {
       if (delta > 0) fxStaticsWhere(st => !!st.lifeGainPlus).filter(h => h.seat === seat).forEach(h => { delta += h.st.lifeGainPlus; log(`${nm(h.card)}: ${pname(seat)} gains ${h.st.lifeGainPlus} more life.`); });
       if (delta > 0) fxStaticsWhere(st => !!st.lifeGainMult).filter(h => h.seat === seat).forEach(h => { delta *= h.st.lifeGainMult; log(`${nm(h.card)}: ${pname(seat)} gains twice that much life instead.`); });
@@ -6923,6 +6930,13 @@ const Arena = (() => {
         if (x) log(`${pname(seat)} put ${nm(x)} into ${seat === 'me' ? 'your' : 'their'} hand from the command zone.`);
         return;
       }
+      case 'noGainTurn': {
+        const p = P(ctx.controller); if (!p || !isLocalSeat(ctx.controller)) return;
+        p.noGainTurn = state.turn; p.noGainScope = op.scope === 'all' ? 'all' : 'opp';
+        log(op.scope === 'all' ? 'Players can\'t gain life this turn.' : `${pname(ctx.controller)}'s opponents can't gain life this turn.`);
+        fxDirty();
+        return;
+      }
       case 'protectPlayer': {
         const p = P(ctx.controller); if (!p || !isLocalSeat(ctx.controller)) return;
         p.prot = { turn: state.turn, lifeLock: !!op.lifeLock };
@@ -10708,6 +10722,7 @@ const Arena = (() => {
       cmdDamage: Object.fromEntries(Object.entries(m.cmdDamage).map(([k, v]) => [seatOf(k), v])),
       monarch: m.monarch ? 1 : 0, initiative: m.initiative ? 1 : 0, dungeon: m.dungeon ? { id: m.dungeon.id, room: m.dungeon.room } : null, dungeonsDone: m.dungeonsDone || 0, speed: m.speed != null ? m.speed : null, ring: m.ring || 0, ringBearer: m.ringBearer || null,
       prot: m.prot ? (m.prot.lifeLock ? 2 : 1) : 0,
+      noGain: m.noGainTurn === state.turn ? (m.noGainScope === 'all' ? 2 : 1) : 0,
       commander: m.zones.command[0] ? m.zones.command[0].name : null,
       deckName: (m.deckName || '').slice(0, 40),
       handCount: m.zones.hand.length,
@@ -10765,6 +10780,7 @@ const Arena = (() => {
     if (snap.cmdDamage && typeof snap.cmdDamage === 'object') Object.entries(snap.cmdDamage).forEach(([sn, v]) => { const k = localKeyForSeat(parseInt(sn)); if (k) p.cmdDamage[k] = int(v, 0, 999); });
     p.monarch = !!snap.monarch; p.initiative = !!snap.initiative; p.dungeon = snap.dungeon && DUNGEONS[snap.dungeon.id] ? { id: snap.dungeon.id, room: Math.max(0, Math.min(DUNGEONS[snap.dungeon.id].rooms.length - 1, +snap.dungeon.room || 0)) } : null; p.dungeonsDone = Math.max(0, Math.min(99, +snap.dungeonsDone || 0)); p.speed = snap.speed != null ? Math.max(1, Math.min(4, +snap.speed || 1)) : null; p.ring = Math.max(0, Math.min(4, +snap.ring || 0)); p.ringBearer = snap.ringBearer ? String(snap.ringBearer).slice(0, 40).replace(/^\d+:/, '') : null;
     p.prot = snap.prot ? { turn: Infinity, lifeLock: snap.prot === 2 } : null;
+    p.noGainLive = !!snap.noGain; p.noGainLiveScope = snap.noGain === 2 ? 'all' : 'opp';
     p.handCount = int(snap.handCount, 0, 999);
     p.libraryCount = int(snap.libraryCount, 0, 999);
     p.deckName = str(snap.deckName, 40);

@@ -1169,5 +1169,9 @@ card('Chosen Color Prot Test', 'Creature — Human Knight', "As this creature en
 card('Exile Top Cast Test', 'Sorcery', "Exile the top card of your library. You may cast that card without paying its mana cost.", a => { assert.equal(a.coverage, 'full'); assert.deepEqual(a.spell.ops.map(o => o.op), ['exileTop', 'castExiledFree']); assert.equal(a.spell.ops[1].one, true); });
 card('Spinner Uncounter Test', 'Enchantment Creature — Human', "Creature and enchantment spells you control can't be countered.", a => { assert.equal(a.coverage, 'full'); assert.equal(a.statics[0].uncounter.only, 'creature and enchantment'); });
 card('Animate Target Land Test', 'Creature — Elf', "{3}{G}: Target land you control becomes a 4/4 Elemental creature with trample and haste until end of turn. It's still a land.", a => { assert.equal(a.coverage, 'full'); const o = a.activated[0].effect.ops[0]; assert.equal(o.op, 'animate'); assert.deepEqual(o.to, { t: 0 }); assert.equal(o.p, 4); assert.deepEqual(o.kws, ['trample', 'haste']); });
+card('No Gain Static Test', 'Enchantment', "Players can't gain life.", a => { assert.equal(a.coverage, 'full'); assert.equal(a.statics[0].noGain, 'all'); });
+card('No Gain Opp Static Test', 'Creature — God', "Your opponents can't gain life.", a => { assert.equal(a.coverage, 'full'); assert.equal(a.statics[0].noGain, 'opp'); });
+card('No Gain Turn Test', 'Instant', "Your opponents can't gain life this turn.\nDraw a card.", a => { assert.equal(a.coverage, 'full'); assert.deepEqual(a.spell.ops[0], { op: 'noGainTurn', scope: 'opp' }); });
+card('Then You Return Test', 'Sorcery', 'Target player mills three cards. Then you return a land card from your graveyard to your hand.', a => { assert.equal(a.coverage, 'full'); assert.equal(a.spell.ops[1].op, 'graveToHand'); });
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);

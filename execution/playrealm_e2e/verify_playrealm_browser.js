@@ -1617,6 +1617,21 @@ async function suiteRules(browser, base, r) {
     assert(st.opCreatures === 1 && st.opVow === 1 && st.opNoAtk === 'me', "the opponent keeps one creature with a vow counter that can't attack me: " + JSON.stringify(st));
     await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, [af, s1, s2, keepMe, loseMe, opA, opB, pl]);
   });
+  await r.step(page, 'Round 106: "players can\'t gain life this turn" stops a later life gain', async () => {
+    await toMain();
+    const life = () => page.evaluate(() => Arena._state().players.me.life);
+    const run = async () => { let idle = 0; for (let i = 0; i < 30; i++) { const d = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await d.count()) { await d.click(); await wait(page, 300); continue; } if (await page.evaluate(() => Arena._state().stack.length)) { await page.evaluate(() => Arena.nextPhase()); await wait(page, 400); idle = 0; continue; } if (++idle >= 3) return; await wait(page, 300); } };
+    const prep = (u) => page.evaluate(u => { const c = Arena._state().players.me.zones.hand.find(x => x.uid === u); c.manaCost = ''; c.cmc = 0; }, u);
+    const g1 = await inject('Test Healing Draught', 'Sorcery', 'You gain 3 life.'); await wait(page, 300); await prep(g1);
+    let l0 = await life(); await handCard(g1).click(); await wait(page, 500); await run();
+    assert((await life()) === l0 + 3, 'a plain life gain works, got ' + (await life() - l0));
+    const sk = await inject('Test Skull Crack', 'Instant', "Players can't gain life this turn."); await wait(page, 300); await prep(sk);
+    await handCard(sk).click(); await wait(page, 500); await run();
+    const g2 = await inject('Test Healing Draught Two', 'Sorcery', 'You gain 3 life.'); await wait(page, 300); await prep(g2);
+    l0 = await life(); await handCard(g2).click(); await wait(page, 500); await run();
+    assert((await life()) === l0, 'no life is gained after "players can\'t gain life this turn", got ' + (await life() - l0));
+    await page.evaluate(us => { const s = Arena._state(); s.players.me.noGainTurn = 0; Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); }, [g1, sk, g2]);
+  });
   await r.step(page, 'Round 105: "choose a color" lists the five colors and protection follows the pick; a card exiled from the top can be cast free as the spell resolves', async () => {
     await toMain();
     const kn = await inject('Test Color Knight', 'Creature — Human Knight', 'As this creature enters, choose a color.\nThis creature has protection from the chosen color.'); await wait(page, 300);

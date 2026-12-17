@@ -1006,6 +1006,8 @@
     [/^search your library for up to two basic land cards that share a land type, put them onto the battlefield tapped(?:, then shuffle)?$/, (m, ctx) => { ctx.last = 'found'; return [{ op: 'search', amt: { n: 2 }, dest: 'battlefield', tapped: true, filter: 'basic land', shareType: true }]; }],
     // The One Ring, Teferi's Protection
     [/^you gain protection from everything until your next turn$/, () => [{ op: 'protectPlayer' }]],
+    // Atarka's Command, Skullcrack: nobody (or no opponent) can gain life for the rest of the turn
+    [/^(your opponents|players) can't gain life this turn$/, (m) => [{ op: 'noGainTurn', scope: m[1] === 'players' ? 'all' : 'opp' }]],
     // Sylvan Library (CR 121.6: cards drawn this turn)
     [/^sylvan library$/, () => [{ op: 'sylvan' }]],
     [/^add .+ for each .+$/, () => [{ op: 'mana' }]],
@@ -1394,7 +1396,7 @@
         if (r) continue;
         eff.unparsed.push(raw); continue;
       }
-      s = s.replace(/^then /, '');
+      s = s.replace(/^then /, '').replace(/^you (return (?:a|an|up to one) [a-z ]+? cards? from your graveyard to your hand)$/, '$1');
       // Curse of the Swine, Pongify-style: "for each creature exiled this way, its controller creates ..." is one token per target, made by that target's controller
       if (/^for each (?:creature|permanent|nonland permanent|artifact) (?:exiled|destroyed) this way, its controller creates /.test(s) && eff.ops.some(o => (o.op === 'exile' || o.op === 'destroy') && o.to && o.to.t != null)) s = s.replace(/^for each [a-z ]+? (?:exiled|destroyed) this way, /, '');
       // "until end of turn, X" reads the same as "X until end of turn"
@@ -2018,6 +2020,8 @@
     if (/^if an ability of a shaman or another wizard you control triggers, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDouble: { types: ['shaman', 'wizard'], otherOf: 'wizard' }, status: 'auto' };
     // Alhammarret's Archive, Boon Reflection, Rhox Faithmender: life you gain is doubled (CR 614.1a)
     if ((m = /^if you would gain life, you gain that much life plus (\d+) instead$/.exec(line))) return { kind: 'static', text: line, lifeGainPlus: +m[1], status: 'auto' };
+    // Sulfuric Vortex, Erebos: life gain is stopped while this is out
+    if ((m = /^(players|your opponents) can't gain life$/.exec(line))) return { kind: 'static', text: line, noGain: m[1] === 'players' ? 'all' : 'opp', status: 'auto' };
     if (/^if you would gain life, you gain twice that much life instead$/.test(line)) return { kind: 'static', text: line, lifeGainMult: 2, status: 'auto' };
     // Bloodletter of Aclazotz
     if (/^if an opponent would lose life during your turn, they lose twice that much life instead$/.test(line)) return { kind: 'static', text: line, oppLossMultYourTurn: 2, status: 'auto' };
