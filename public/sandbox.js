@@ -8593,7 +8593,7 @@ const Arena = (() => {
         if (pool.length < cost.sac.n) { if (seat === 'me') toast(`You need to sacrifice ${cost.sac.n} ${escapeHtml(cost.sac.kind)} to cast ${escapeHtml(c.name)}.`, 'warn', '601.2h'); return false; }
         let uids;
         if (!fxHuman(seat)) uids = pool.slice().sort(fxWorst).slice(0, cost.sac.n).map(x => x.uid);
-        else { uids = await fxPick({ title: `${extra.srcName}: sacrifice ${cost.sac.n === 1 ? 'a' : cost.sac.n} ${cost.sac.kind}`, cards: pool.map(card => ({ card })), min: cost.sac.n, max: cost.sac.n, ok: 'Sacrifice' }); if (!uids) return false; }
+        else { uids = await fxPick({ title: `${extra.srcName}: sacrifice ${cost.sac.n === 1 ? (/^[aeiou]/i.test(cost.sac.kind) ? 'an' : 'a') : cost.sac.n} ${cost.sac.kind}`, cards: pool.map(card => ({ card })), min: cost.sac.n, max: cost.sac.n, ok: 'Sacrifice' }); if (!uids) return false; }
         extra.sacPower = uids.reduce((s, u) => s + Math.max(0, (effectivePT(cardByUid(u)) || { power: 0 }).power), 0);
         extra.sacMv = uids.reduce((s, u) => s + ((cardByUid(u) || {}).cmc || 0), 0);
         extra._sac = uids;

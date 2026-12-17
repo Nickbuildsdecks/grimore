@@ -97,6 +97,7 @@ function frameOf(stack) {
     s.gameOver = false; s.keepPlaying = false;
     const ov = document.getElementById('sandbox-game-over'); if (ov) ov.classList.remove('open');
     s.stack.length = 0;
+    { const f = document.getElementById('advisor-rules-feed'); if (f) f.textContent = ''; }
     for (const [seat, p] of Object.entries(s.players)) {
       p.eliminated = false; p.life = 20; p.poison = 0; p.landsThisTurn = 0;
       for (const [z, l] of Object.entries(p.zones)) {
@@ -109,6 +110,9 @@ function frameOf(stack) {
     }
     if (s.mode2) s.mode2 = null;
     document.body.classList.remove('fx-choosing');
+    // a card that stopped partway can leave an overlay open: close it so the next card starts clean
+    document.querySelectorAll('.fullscreen-overlay.open, #fx-picker.open, #dialog-modal.open').forEach(n => n.classList.remove('open'));
+    s.stack.length = 0;
     Arena.openTool('dice'); Arena.closeTool();
   }, base0);
   const toMain = async () => { for (let i = 0; i < 12; i++) { if (await page.evaluate(() => /main/.test(Arena._state().phase) && Arena._state().activeSeat === 'me')) return true; const b = page.locator('#btn-pass-phase'); if (await b.count()) await b.click({ timeout: 2000 }).catch(() => {}); await wait(300); } return false; };
@@ -131,6 +135,10 @@ function frameOf(stack) {
       if (await any.count()) { await any.last().click({ timeout: 2000 }).catch(() => {}); return 'acted'; }
       return 'stuck-picker';
     }
+    const scry = page.locator('#scry-overlay.open [data-act="finishScry"]');
+    if (await scry.count()) { await scry.first().click({ timeout: 2000 }).catch(() => {}); return 'acted'; }
+    const full = page.locator('.fullscreen-overlay.open .arena-btn-primary');
+    if (await full.count()) { await full.first().click({ timeout: 2000 }).catch(() => {}); return 'acted'; }
     const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary');
     if (await dlg.count()) { await dlg.first().click({ timeout: 2000 }).catch(() => {}); return 'acted'; }
     const m = await page.evaluate(() => { const m = Arena._state().mode2; if (!m) return null; return { kind: m.kind, legal: m.legal ? Array.from(m.legal) : [], chosen: m.chosen ? Array.from(m.chosen) : [], upTo: !!m.upTo }; });
@@ -176,7 +184,7 @@ function frameOf(stack) {
       else if (last !== 'idle') { res = 'stuck'; detail = last; }
       else {
         const at = await page.evaluate((u) => { const s = Arena._state(); for (const [seat, p] of Object.entries(s.players)) for (const [z, l] of Object.entries(p.zones)) if (l.some(c => c.uid === u)) return seat + ':' + z; return s.stack.some(x => x.card && x.card.uid === u) ? 'stack' : 'gone'; }, uid);
-        if (at === 'me:hand') { res = 'not-played'; detail = 'still in hand'; }
+        if (at === 'me:hand') { res = 'not-played'; const why = await page.evaluate(() => { const f = document.getElementById('advisor-rules-feed'); const l = f && f.lastElementChild; return l ? l.textContent.replace(/\s+/g, ' ').trim().slice(0, 140) : ''; }); detail = 'still in hand' + (why ? ' (table said: ' + safeMsg(why, card.oracle) + ')' : ''); }
         else detail = at;
       }
     } catch (e) { res = 'harness'; detail = String(e.message || e).split('\n')[0].slice(0, 120); }
