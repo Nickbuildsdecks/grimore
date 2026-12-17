@@ -9431,7 +9431,7 @@ const Arena = (() => {
 
   // ── Activated abilities (CR 602) and loyalty abilities (CR 606) ──
   // "{cost}, exile ~ from your graveyard: ..." works only while the card is in your graveyard (CR 602.2, 113.6k)
-  function fxGyAbility(ab) { return !!(ab && /\bfrom your graveyard\b/.test(String(ab.costText || ''))); }
+  function fxGyAbility(ab) { return !!(ab && /(?:~|\bthis card) from your graveyard\b/.test(String(ab.costText || ''))); }
   function fxActivatedOf(c) {
     const fx = fxOf(c);
     if (!fx) return [];
