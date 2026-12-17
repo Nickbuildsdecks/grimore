@@ -91,7 +91,7 @@
       if (lead && lead !== name && lead.split(' ').length <= 2 && lead.length >= 4) names.push(lead);
       names.sort((a, b) => b.length - a.length).forEach(n => { t = t.replace(new RegExp(`(^|[^\\w])${escRe(n)}(?![\\w])`, 'g'), '$1~'); });
     }
-    t = t.toLowerCase();
+    t = t.toLowerCase().replace(/\bnon-human\b/g, 'nonhuman');
     t = t.replace(/\bthis (creature|spell|artifact|enchantment|land|permanent|equipment|aura|vehicle|planeswalker|card|battle|saga|class|siege|token|case|room|attraction|contraption)\b/g, '~');
     return t.split('\n').map(s => s.trim().replace(/\s+\./g, '.')).filter(Boolean);
   }
@@ -308,6 +308,8 @@
     if (/^the number of cards in your hand$/.test(t)) return { hand: true };
     if ((m = /^the number of ([+-]1\/[+-]1|\w+) counters on ~$/.exec(t))) return { countersOn: m[1] };
     if (/^the number of opponents you have$/.test(t)) return { opponents: true };
+    if (/^the number of basic land types among lands you control$/.test(t)) return { domain: true };
+    if ((m = /^your devotion to (white|blue|black|red|green)(?: and (white|blue|black|red|green))?$/.exec(t))) return { devotion: COLORS[m[1]] + (m[2] ? COLORS[m[2]] : '') };
     if ((m = /^the greatest power among (.+)$/.exec(t))) { const g = readGroup(m[1]); return g && g !== 'you' && g.each !== 'player' ? { maxPower: g } : null; }
     if ((m = /^the number of (.+)$/.exec(t))) { const gs = readGroups(m[1]); return gs ? { count: gs } : null; }
     return null;
@@ -354,11 +356,47 @@
     if (/^you have no cards in hand$/.test(t)) return { handMax: 0 };
     if ((m = new RegExp(`^you have ${NUM} or more cards in hand$`).exec(t))) return { handMin: num(m[1]) };
     if ((m = new RegExp(`^you have ${NUM} or fewer cards in hand$`).exec(t))) return { handMax: num(m[1]) };
+    if (/^(?:~|it|this spell) was kicked$/.test(t)) return { kicked: true };
     if (/^it's your turn$/.test(t)) return { yourTurn: true };
     if (/^it's not your turn$/.test(t)) return { yourTurn: false };
     return null;
   }
-  const KWLIST = '(flying|first strike|double strike|deathtouch|lifelink|trample|haste|vigilance|reach|menace|indestructible|hexproof|shroud|infect|defender)';
+  // "you draw a card and gain 3 life", "@t0 sacrifices a creature, discards a card, and loses 3 life":
+  // every verb gets the subject again so each clause parses alone
+  function carrySubject(t) {
+    const m = /^(@t\d+|you|each opponent|each player|that player|its controller|they) (.+)$/.exec(t);
+    if (!m) return t;
+    const V = '(?:draws?|discards?|sacrifices?|mills?|loses?|gains?|creates?|puts?|returns?|exiles?|shuffles?|searches|scry|scries|surveils?)';
+    const parts = m[2].split(new RegExp(`(?:,? and |, )(?=${V} )`));
+    if (parts.length < 2 || !new RegExp(`^${V} `).test(parts[0])) return t;
+    return parts.map(p => m[1] + ' ' + p).join(', then ');
+  }
+  // "if COND, X" and "if COND, X instead": X replaces the sentence before it when the condition holds
+  function condOps(cond, text, eff, ctx) {
+    let t = String(text).trim();
+    const instead = / instead$/.test(t);
+    if (instead) t = t.replace(/ instead$/, '');
+    const t2 = extractTargets(t, eff.targets);
+    let ops = subOps(t2, ctx);
+    const prevStart = eff._lastStart != null ? eff._lastStart : eff.ops.length;
+    const prev = instead ? eff.ops.slice(prevStart) : [];
+    if ((!ops || !ops.length) && instead) {
+      // "it deals 4 damage instead": same target as before, new amount
+      const m = /^(?:it|~) deals (\d+|x) damage$/.exec(t2);
+      const dmg = prev.filter(o => o.op === 'damage');
+      if (m && dmg.length === 1) ops = prev.map(o => o.op === 'damage' ? Object.assign({}, o, { amt: amount(m[1], ctx) }) : o);
+      // "that creature gets +4/+4 instead"
+      const p = /^(?:it|that creature|@t\d+) gets ([+-]\d+)\/([+-]\d+) until end of turn$/.exec(t2);
+      const pumps = prev.filter(o => o.op === 'pump');
+      if (p && pumps.length === 1) ops = prev.map(o => o.op === 'pump' ? Object.assign({}, o, { p: +p[1], t: +p[2] }) : o);
+    }
+    if (!ops || !ops.length) return false;
+    if (instead && prev.length) { eff.ops.splice(prevStart); eff.ops.push({ op: 'if', cond, ops, orElse: prev }); }
+    else eff.ops.push({ op: 'if', cond, ops });
+    eff._lastStart = eff.ops.length - 1;
+    return true;
+  }
+  const KWLIST = '(flying|first strike|double strike|deathtouch|lifelink|trample|haste|vigilance|reach|menace|indestructible|hexproof|shroud|infect|defender|prowess|changeling|ward \\{\\d+\\})';
   function kwSplit(s) { return s.split(/,? and |, /).map(x => x.trim()).filter(x => new RegExp(`^${KWLIST}$`).test(x)); }
 
   // ── One clause → ops ─────────────────────────────────────
@@ -439,6 +477,14 @@
     [/^(you|its controller|@t\d+|that player|each opponent) (gains?|loses?) life equal to (.+)$/, (m, ctx) => { const w = readRef(m[1], ctx); const a = readCount(m[3], ctx); return w && a ? [{ op: /gain/.test(m[2]) ? 'gainLife' : 'loseLife', who: w, amt: a }] : null; }],
     [/^(?:~ )?deals damage equal to (the number of .+?|~'s power|the greatest power among .+?) to (.+)$/, (m, ctx) => { const a = readCount(m[1], ctx); const to = readRef(m[2], ctx); return a && to ? [{ op: 'damage', amt: a, to, src: { self: true } }] : null; }],
     [/^you gain life equal to the damage dealt this way$/, (m, ctx) => [{ op: 'gainLife', who: { you: true }, amt: { lastDamage: true } }]],
+    // Thoughtseize, Duress: "@t0 reveals their hand. you choose a nonland card from it. that player discards that card"
+    [/^(@t\d+|each opponent|target player|target opponent) reveals (?:their|his or her) hand$/, (m, ctx) => { const who = readRef(m[1], ctx); if (!who) return null; const op = { op: 'revealHand', who }; ctx._reveal = op; return [op]; }],
+    [/^you (?:may )?(?:choose|look at) (?:a|an|up to one|one) (.+?) (?:card )?from (?:it|them|among them)(?: with mana value (\d+) or (less|greater))?$/, (m, ctx) => { if (!ctx._reveal) return null; ctx._reveal.choose = { filter: m[1].replace(/ card$/, '').replace(/^(non\w+), (non\w+)$/, '$1 $2') }; if (m[2]) ctx._reveal.choose[m[3] === 'less' ? 'mvMax' : 'mvMin'] = +m[2]; return []; }],
+    [/^look at (@t\d+)'s hand$/, (m, ctx) => { const who = readRef(m[1], ctx); return who ? [{ op: 'revealHand', who, look: true }] : null; }],
+    [/^you (?:may )?choose a card from it$/, (m, ctx) => { if (!ctx._reveal) return null; ctx._reveal.choose = { filter: 'card' }; return []; }],
+    [/^(?:that player|they) discards? (?:that card|it)$/, (m, ctx) => { if (!ctx._reveal || !ctx._reveal.choose) return null; ctx._reveal.choose.dest = 'graveyard'; return []; }],
+    [/^exile (?:that card|it)$/, (m, ctx) => { if (!ctx._reveal || !ctx._reveal.choose || ctx._reveal.choose.dest) return null; ctx._reveal.choose.dest = 'exile'; return []; }],
+    [/^you gain life equal to the (?:total )?life lost this way$/, (m, ctx) => [{ op: 'gainLife', who: { you: true }, amt: { lifeLost: true } }]],
     // counters
     [new RegExp(`^put ${NUM} ([+-]1/[+-]1|\\w+) counters? on (.+)$`), (m, ctx) => { const to = readRef(m[3], ctx); return to ? [{ op: 'counters', to, kind: m[2], amt: amount(m[1], ctx) }] : null; }],
     [new RegExp(`^(@t\\d+|~) gets? ${NUM} ([+-]1/[+-]1) counters?$`), (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'counters', to, kind: m[3], amt: amount(m[2], ctx) }] : null; }],
@@ -544,7 +590,7 @@
   const VERB = '(?:you |target |@t\\d+ |it |~ |each |that |its controller |they )?(?:draw|draws|create|put|return|exile|destroy|tap|untap|scry|surveil|gain|gains|lose|loses|search|shuffle|sacrifice|sacrifices|mill|mills|discard|discards|deal|deals|counter|investigate|transform|fight|fights)\\b';
   function clauses(s) {
     s = s.replace(/,? then shuffle and put (?:that card|it|the card) on top(?: of your library)?$/, ' and-top');
-    return s.split(new RegExp(`(?:,? then |; |,? and (?=${VERB})|,? and (?=(?:put )?the rest\\b))`)).map(x => x.trim().replace(/^then /, '')).filter(Boolean);
+    return s.split(new RegExp(`(?:,? then |; |(?<!gets? [+-][\\dx]+/[+-][\\dx]+),? and (?=${VERB})|,? and (?=(?:put )?the rest\\b))`)).map(x => x.trim().replace(/^then /, '')).filter(Boolean);
   }
   function clausesOld(s) {
     return s.split(new RegExp(`(?:,? then |; |,? and (?=${VERB}))`)).map(x => x.trim().replace(/^then /, '')).filter(Boolean);
@@ -600,8 +646,14 @@
       let s = raw.trim();
       if (!s) continue;
       if (/^(?:it|~) can't be countered$/.test(s) || /^this spell can't be countered$/.test(s)) { eff.uncounterable = true; continue; }
-      if (/^(?:it|they) can't be regenerated$/.test(s)) { eff.ops.forEach(o => { if (o.op === 'destroy') o.noRegen = true; }); continue; }
-      if (/^if ~ was kicked, /.test(s) || /^if this spell was kicked, /.test(s)) { eff.kicked = parseEffect(s.replace(/^if (?:~|this spell) was kicked, /, '')); eff.ops.push({ op: 'note', text: 'Kicked: ' + s.replace(/^if (?:~|this spell) was kicked, /, '') }); continue; }
+      if (/^(?:it|they|(?:a|the) creature destroyed this way|creatures destroyed this way) can't be regenerated$/.test(s)) { eff.ops.forEach(o => { if (o.op === 'destroy') o.noRegen = true; }); continue; }
+      // "if ~ was kicked, X" / "if <condition>, X instead" (replaces the sentence before)
+      const mk = /^if (?:~|this spell|it) was kicked, (.+)$/.exec(s);
+      if (mk) {
+        const r = condOps({ kicked: true }, mk[1], eff, ctx);
+        if (r) continue;
+        eff.unparsed.push(raw); continue;
+      }
       s = s.replace(/^then /, '');
       eff._sents = (eff._sents || 0) + 1; const si = eff._sents;
       if (/^if you control a commander, you may cast (?:~|this spell) without paying its mana cost$/.test(s)) continue;
@@ -638,17 +690,21 @@
       ctx._xBefore = ctx.x;
       if ((m0 = /, where x is (.+)$/.exec(s))) { xIs = readCount(m0[1], ctx); if (!xIs) { eff.unparsed.push(raw); continue; } s = s.slice(0, m0.index); }
       // "if <condition>, X"
+      // "~ deals 4 damage instead if you control three or more artifacts"
+      if ((m0 = /^(.+) instead if (.+)$/.exec(s))) {
+        const cond = parseCond(m0[2]);
+        if (cond && condOps(cond, m0[1] + ' instead', eff, ctx)) continue;
+        eff.unparsed.push(raw); continue;
+      }
       if ((m0 = /^if (.+?), (.+)$/.exec(s)) && !/^if (?:you do|you don't|~ was kicked|this spell was kicked|it was kicked)/.test(s)) {
         const cond = parseCond(m0[1]);
-        const t2 = cond ? extractTargets(m0[2], eff.targets) : null;
-        const ops = t2 ? subOps(t2, ctx) : null;
-        if (ops && ops.length) { eff.ops.push({ op: 'if', cond, ops }); continue; }
+        if (cond && condOps(cond, m0[2], eff, ctx)) continue;
         eff.unparsed.push(raw); continue;
       }
       if (/^you may /.test(s)) { optional = true; s = s.replace(/^you may /, ''); }
       if (/^(if|as long as|unless|for each|where|this ability|activate|spend|cast|you can't|it costs|~ costs|this spell costs)\b/.test(s)) { eff.unparsed.push(raw); continue; }
       let t = extractTargets(s, eff.targets);
-      t = t.replace(/^(@t\d+) (draws [^,]+?) and (loses|gains|discards|mills|sacrifices) /, '$1 $2 and $1 $3 ');
+      t = carrySubject(t);
       let all = [];
       let ok = true;
       for (const cl of clauses(t)) {
@@ -661,9 +717,10 @@
       if (all.length && all.every(o => o.op === 'mana')) { eff.manaOnly = true; continue; }
       if (xIs) { replaceX(all, xIs); ctx.x = ctx._xBefore || false; }
       if (optional) { all.forEach(o => { o.optional = true; o._sent = si; }); eff._lastText = s; (eff._optT = eff._optT || {})[si] = s; }
+      eff._lastStart = eff.ops.length;
       eff.ops = eff.ops.concat(all);
     }
-    delete eff._sents; delete eff._lastText; delete eff._payer;
+    delete eff._sents; delete eff._lastText; delete eff._payer; delete eff._lastStart;
     const walk = (ops) => ops.forEach(o => { if (o._sent != null) { o.og = o._sent; delete o._sent; } ['ops', 'then', 'orElse'].forEach(k => o[k] && walk(o[k])); });
     walk(eff.ops);
     if (eff._optT) { eff.optTexts = eff._optT; delete eff._optT; }
@@ -720,7 +777,7 @@
   function parseTrigger(line) {
     const m = /^(when|whenever|at) (.+?), (.+)$/.exec(line);
     if (!m) return null;
-    let cond = m[2], body = m[3], ifClause = null;
+    let cond = m[2].replace(/^you cast or copy /, 'you cast '), body = m[3], ifClause = null;
     const ifm = /^if (.+?), (.+)$/.exec(body);
     if (ifm) { ifClause = ifm[1]; body = ifm[2]; }
     let trig = null;
@@ -879,6 +936,11 @@
         kws.forEach(k => {
           out.keywords.push(k);
           if (k.name === 'prowess') out.triggers.push({ kind: 'trigger', text: 'prowess', event: ['cast'], filter: { not: 'creature' }, effect: { targets: [], ops: [{ op: 'pump', to: { self: true }, p: 1, t: 1, kws: [] }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
+          if (k.name === 'crew' && /^\d+$/.test(k.param)) {
+            k.status = 'auto';
+            out.activated.push({ kind: 'activated', text: 'crew ' + k.param, costText: 'crew ' + k.param, cost: { tap: false, mana: '', other: [], crew: +k.param }, effect: { targets: [], ops: [{ op: 'animate', to: { self: true } }], unparsed: [], status: 'auto', text: '~ becomes an artifact creature until end of turn' }, status: 'auto', crew: true });
+          }
+          if (k.name === 'kicker') { if (/^(\{[^}]+\})+$/.test(k.param)) { k.status = 'auto'; out.kicker = k.param; } }
           if (k.name === 'afterlife') out.triggers.push({ kind: 'trigger', text: 'afterlife', event: ['dies'], effect: { targets: [], ops: [{ op: 'tokens', amt: { n: num(k.param) || 1 }, def: { name: 'Spirit', typeLine: 'Token Creature — Spirit', power: 1, toughness: 1, colors: 'WB', oracle: 'Flying' } }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
           out.nodes.push({ kind: 'keyword', text: k.name + (k.param ? ' ' + k.param : ''), status: k.status, keyword: k });
         });
@@ -887,6 +949,21 @@
       if (/^choose (one|two|three|one or both|one or more|any number|up to)/.test(body)) {
         const r = parseModal(lines, i);
         if (r) { (isSpell ? spellParts : out.nodes).push(r.node); if (!isSpell) out.statics.push(r.node); i = r.next - 1; if (isSpell) out.nodes.push(r.node); continue; }
+      }
+      // "when ~ enters, choose one —" with the modes on the lines below
+      const mt = /^((?:when|whenever|at) .+?), (choose (?:one|two|three|one or both|one or more|any number|up to \w+)(?: that hasn't been chosen)?)(?: —|:)?$/.exec(body);
+      if (mt) {
+        const r = parseModal([mt[2] + ' —'].concat(lines.slice(i + 1)), 0);
+        if (r) {
+          const t = parseTrigger(mt[1] + ', draw a card');
+          if (t.event && t.status !== 'manual') {
+            t.text = body; t.effect = { modal: r.node, targets: [], ops: [], unparsed: [], status: r.node.status };
+            t.status = r.node.status === 'auto' ? (t.ifClause && !t.ifCond ? 'assist' : 'auto') : r.node.status;
+          } else { t.status = 'manual'; t.effect = null; t.text = body; }
+          out.triggers.push(t); out.nodes.push(t);
+          i += r.next - 1;
+          continue;
+        }
       }
       if (/^(when|whenever|at) /.test(body)) {
         const t = parseTrigger(body);
@@ -909,6 +986,13 @@
       } else if (textParts.length) {
         out.spell = parseEffect(textParts.join('. '));
         out.nodes.push({ kind: 'spell', text: textParts.join('. '), status: out.spell.status, effect: out.spell });
+        // overload: the same text with "target" changed to "each" (CR 702.96)
+        const ov = out.keywords.find(k => k.name === 'overload');
+        if (ov && /^(\{[^}]+\})+$/.test(ov.param)) {
+          const t2 = textParts.join('. ').replace(/\btarget\b/g, 'each').replace(/\bits owner's hand\b/g, "its owner's hand");
+          const e2 = parseEffect(t2);
+          if (e2.status === 'auto' && !e2.targets.length) { out.overload = { cost: ov.param, eff: e2 }; ov.status = 'auto'; const kn = out.nodes.find(n => n.keyword === ov); if (kn) kn.status = 'auto'; }
+        }
       }
     }
     // aura: "enchant creature" targets on cast
@@ -970,6 +1054,7 @@
       if (a === 'nonlegendary' && t.isLegendary) return false;
       if (a === 'basic' && !t.isBasic) return false;
       if (a === 'nonbasic' && t.isBasic) return false;
+      if (a === 'nonhuman' && /\bhuman\b/i.test(String(obj.typeLine || ''))) return false;
       if (/^non(land|creature|artifact|enchantment)$/.test(a) && t['is' + a.slice(3)[0].toUpperCase() + a.slice(4)]) return false;
       const col = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
       if (col[a] && !String(obj.colors || '').includes(col[a])) return false;

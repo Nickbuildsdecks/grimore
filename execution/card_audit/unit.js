@@ -137,5 +137,36 @@ card('Frantic Search', 'Instant', 'Draw two cards, then discard two cards. Untap
 card('Bojuka Bog', 'Land', 'Bojuka Bog enters tapped.\nWhen Bojuka Bog enters, exile target player\'s graveyard.\n{T}: Add {B}.', a => assert.equal(op(a.triggers[0].effect).op, 'exileGy'));
 card('Skullclamp-style count', 'Sorcery', 'Draw a card for each artifact you control.', a => assert.deepEqual(op(a.spell).amt, { mul: 1, count: [{ each: 'artifact', adj: [], ctrl: 'you' }] }));
 
+// Round 3: kicker, overload, crew, modal triggers, hand reveal, devotion.
+card('Burst Lightning', 'Instant', 'Kicker {4} (You may pay an additional {4} as you cast this spell.)\nBurst Lightning deals 2 damage to any target. If this spell was kicked, it deals 4 damage instead.', a => {
+  assert.equal(a.coverage, 'full'); assert.equal(a.kicker, '{4}'); const o = op(a.spell);
+  assert.equal(o.op, 'if'); assert.deepEqual(o.cond, { kicked: true }); assert.equal(o.ops[0].amt.n, 4); assert.equal(o.orElse[0].amt.n, 2);
+});
+card('Galvanic Blast', 'Instant', 'Galvanic Blast deals 2 damage to any target.\nMetalcraft — Galvanic Blast deals 4 damage instead if you control three or more artifacts.', a => {
+  assert.equal(a.coverage, 'full'); const o = op(a.spell); assert.equal(o.cond.min, 3); assert.equal(o.ops[0].amt.n, 4); assert.equal(o.orElse[0].amt.n, 2);
+});
+card('Cyclonic Rift', 'Instant', "Return target nonland permanent you don't control to its owner's hand.\nOverload {6}{U} (You may cast this spell for its overload cost. If you do, change \"target\" in its text to \"each.\")", a => {
+  assert.equal(a.coverage, 'full'); assert.equal(a.spell.targets.length, 1);
+  assert.deepEqual(op(a.overload.eff).to, { group: { each: 'permanent', adj: ['nonland'], ctrl: 'opp' } });
+});
+card("Smuggler's Copter", 'Artifact — Vehicle', "Flying\nWhenever Smuggler's Copter attacks or blocks, you may draw a card. If you do, discard a card.\nCrew 1 (Tap any number of creatures you control with total power 1 or more: This Vehicle becomes an artifact creature until end of turn.)", a => {
+  assert.equal(a.coverage, 'full'); const ab = a.activated.find(x => x.crew); assert.equal(ab.cost.crew, 1); assert.equal(op(ab.effect).op, 'animate');
+});
+card('Goblin Settler', 'Creature — Goblin', 'When Goblin Settler enters, choose one —\n• Create three 1/1 red Goblin creature tokens.\n• Destroy target land.', a => {
+  assert.equal(a.coverage, 'full'); const md = a.triggers[0].effect.modal; assert.equal(md.choose, 1); assert.equal(md.effects.length, 2); assert.equal(op(md.effects[1]).op, 'destroy');
+});
+card('Thoughtseize', 'Sorcery', 'Target player reveals their hand. You choose a nonland card from it. That player discards that card. You lose 2 life.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(op(a.spell), { op: 'revealHand', who: { t: 0 }, choose: { filter: 'nonland', dest: 'graveyard' } }); assert.equal(op(a.spell, 1).op, 'loseLife');
+});
+card('Duress', 'Sorcery', 'Target opponent reveals their hand. You choose a noncreature, nonland card from it. That player discards that card.', a => {
+  assert.equal(op(a.spell).choose.filter, 'noncreature nonland');
+});
+card('Gray Merchant of Asphodel', 'Creature — Zombie', 'When Gray Merchant of Asphodel enters, each opponent loses X life, where X is your devotion to black. You gain life equal to the life lost this way.', a => {
+  const e = a.triggers[0].effect; assert.deepEqual(op(e).amt, { devotion: 'B' }); assert.deepEqual(op(e, 1).amt, { lifeLost: true });
+});
+card('Monastery Mentor', 'Creature — Human Monk', 'Prowess\nWhenever you cast a noncreature spell, create a 1/1 white Monk creature token with prowess.', a => {
+  assert.equal(a.coverage, 'full'); assert.equal(op(a.triggers[1].effect).def.oracle, 'Prowess');
+});
+
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);

@@ -392,6 +392,75 @@ async function suiteRules(browser, base, r) {
     assert(rest.every(u => st.bottom.includes(u)), 'the other three are not on the bottom');
     assert((await page.evaluate(() => Arena._state().players.me.zones.hand.length)) === hand0, 'hand size changed wrongly');
   });
+  const dialogPick = async (value) => {
+    for (let i = 0; i < 15 && !(await page.locator('#dialog-modal.open').count()); i++) await wait(page, 200);
+    assert(await page.locator('#dialog-modal.open').count(), 'no cast-choice dialog');
+    await page.locator('#dialog-modal.open #dialog-body select').first().selectOption(value); await wait(page, 150);
+    await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 400);
+  };
+  await r.step(page, 'Burst Lightning with kicker asks for a target and deals 4', async () => {
+    await toMain();
+    const bl = await inject('Burst Lightning', 'Instant', 'Kicker {4} (You may pay an additional {4} as you cast this spell.)\nBurst Lightning deals 2 damage to any target. If this spell was kicked, it deals 4 damage instead.'); await wait(page, 300);
+    const before = await life('p2');
+    await handCard(bl).click(); await wait(page, 400);
+    await dialogPick('1');
+    assert(await choosing(), 'no target prompt after choosing kicker');
+    await page.locator('.seat-opp .plate .plate-name').first().click(); await wait(page, 300);
+    await settle(); await wait(page, 500);
+    assert((await life('p2')) === before - 4, `kicked Burst Lightning: life ${before} -> ${await life('p2')}`);
+  });
+  await r.step(page, 'Cyclonic Rift with overload returns every opposing nonland permanent', async () => {
+    const a = await oppBear(), b = await oppBear(); await wait(page, 300);
+    const cr = await inject('Cyclonic Rift', 'Instant', 'Return target nonland permanent you don\'t control to its owner\'s hand.\nOverload {6}{U} (You may cast this spell for its overload cost. If you do, change "target" in its text to "each.")'); await wait(page, 300);
+    await handCard(cr).click(); await wait(page, 400);
+    await dialogPick('1');
+    assert(!(await choosing()), 'overload still asked for a target');
+    await settle(); await wait(page, 600);
+    assert((await where(a)) === 'p2:hand' && (await where(b)) === 'p2:hand', `bears are in ${await where(a)} and ${await where(b)}`);
+  });
+  await r.step(page, 'Thoughtseize shows the opponent\'s hand and they discard the chosen card', async () => {
+    const victim = await page.evaluate(() => {
+      const s = Arena._state(); const src = s.players.me.zones.library[0];
+      const c = JSON.parse(JSON.stringify(src)); c.uid = 'tsvictim' + Math.floor(Math.random() * 1e6); c.name = 'Divination'; c.typeLine = 'Sorcery'; c.oracle = 'Draw two cards.'; c.faces = null; c.owner = 'p2';
+      s.players.p2.zones.hand.push(c); return c.uid;
+    });
+    const ts = await inject('Thoughtseize', 'Sorcery', 'Target player reveals their hand. You choose a nonland card from it. That player discards that card. You lose 2 life.'); await wait(page, 300);
+    const life0 = await life('me');
+    await handCard(ts).click(); await wait(page, 400);
+    assert(await choosing(), 'no target prompt');
+    await page.locator('.seat-opp .plate .plate-name').first().click(); await wait(page, 300);
+    for (let i = 0; i < 30 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 300);
+    assert(await page.locator('#fx-picker.open').count(), 'no hand picker');
+    const pick = page.locator(`#fx-picker.open .fx-pick[data-uid="${victim}"]`);
+    assert(await pick.count(), 'the opponent\'s sorcery is not offered');
+    await pick.click(); await wait(page, 150);
+    await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400);
+    await settle(); await wait(page, 500);
+    assert((await where(victim)) === 'p2:graveyard', `chosen card is in ${await where(victim)}`);
+    assert((await life('me')) === life0 - 2, `life ${life0} -> ${await life('me')}`);
+  });
+  await r.step(page, 'Crewing a vehicle taps a creature and makes it a creature this turn', async () => {
+    const ids = await page.evaluate(() => {
+      const s = Arena._state(); const me = s.players.me; const src = me.zones.library.find(c => /Creature/.test(c.typeLine)) || me.zones.library[0];
+      const mk = (n, t, o, p, tt) => { const c = JSON.parse(JSON.stringify(src)); c.uid = 'crew' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.power = p; c.toughness = tt; c.faces = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.row = 'front'; c.owner = 'me'; me.zones.battlefield.push(c); return c.uid; };
+      const v = mk("Smuggler's Copter", 'Artifact — Vehicle', "Flying\nCrew 1 (Tap any number of creatures you control with total power 1 or more: This Vehicle becomes an artifact creature until end of turn.)", '3', '3');
+      const b = mk('Grizzly Bears', 'Creature — Bear', '', '2', '2');
+      Arena.openTool('dice'); Arena.closeTool(); return { v, b };
+    });
+    await wait(page, 300);
+    await page.locator(`.seat-me .card[data-uid="${ids.v}"]`).click({ button: 'right' }); await wait(page, 250);
+    const item = page.locator('#card-ctx-menu .ctx-item', { hasText: 'Crew 1' });
+    assert(await item.count(), 'no Crew item on the vehicle');
+    await item.first().click(); await wait(page, 400);
+    for (let i = 0; i < 15 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200);
+    assert(await page.locator('#fx-picker.open').count(), 'no crew picker');
+    await page.locator(`#fx-picker.open .fx-pick[data-uid="${ids.b}"]`).click(); await wait(page, 150);
+    await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400);
+    await settle(); await wait(page, 500);
+    const st = await page.evaluate(({ v, b }) => { const bf = Arena._state().players.me.zones.battlefield; const vc = bf.find(c => c.uid === v), bc = bf.find(c => c.uid === b); return { crewed: !!(vc && vc.eotFlags && vc.eotFlags.creature), tapped: !!(bc && bc.tapped) }; }, ids);
+    assert(st.tapped, 'the crew creature is not tapped');
+    assert(st.crewed, 'the vehicle did not become a creature');
+  });
   if (SHOTS) await page.screenshot({ path: `${OUT}/rules.png` });
   await r.step(page, 'no script errors', async () => assert(!errs.length, errs.join(' | ')));
   await ctx.close();
