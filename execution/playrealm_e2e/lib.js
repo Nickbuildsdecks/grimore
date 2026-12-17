@@ -74,6 +74,8 @@ function runner(suite, outDir) {
     results,
     async step(page, label, fn) {
       const t = Date.now();
+      // the cards on the table before this step, so a failed step can't leave its test cards behind for the next one
+      const before = await page.evaluate(() => { try { if (typeof Arena === 'undefined' || !Arena._state) return null; const s = Arena._state(); const u = []; Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => z.forEach(c => u.push(c.uid)))); return u; } catch (x) { return null; } }).catch(() => null);
       try { await fn(); results.push({ ok: true, suite, label, ms: Date.now() - t }); }
       catch (e) {
         // keep Playwright's call log (what was waited for, what covered the element) and what the table showed
@@ -99,6 +101,8 @@ function runner(suite, outDir) {
         }), selm[1]).catch(x => 'follow? ' + String(x).slice(0, 80)) : '';
         results.push({ ok: false, suite, label, err: why + ' || ui ' + ui + (jit ? ' || jitter ' + jit : '') + (follow ? ' || follow ' + follow : '') });
         if (outDir) await page.screenshot({ path: `${outDir}/FAIL-${suite}-${label.replace(/\W+/g, '_')}.png` }).catch(() => {});
+        await page.keyboard.press('Escape').catch(() => {});
+        if (before) await page.evaluate(keep => { try { const k = new Set(keep); const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (!k.has(z[i].uid)) z.splice(i, 1); })); s.stack.length = 0; if (s.attackers && s.attackers.clear) s.attackers.clear(); Arena.openTool('dice'); Arena.closeTool(); } catch (x) {} }, before).catch(() => {});
         await page.keyboard.press('Escape').catch(() => {});
       }
     },
