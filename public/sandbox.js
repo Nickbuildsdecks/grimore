@@ -8416,6 +8416,17 @@ const Arena = (() => {
         if (sac) { moveCard(sac.uid, sac.owner || seat, 'graveyard', { silent: true }); fxSacrificed(seat, sac); extra.kicked = 1; log(`${pname(seat)} bargained, sacrificing ${nm(sac)}.`); }
       }
     }
+    // casualty N (CR 702.153): you may sacrifice a creature with power N or greater as you cast it; when you do, it's copied
+    c._casualty = false;
+    if (fx && fx.casualty && fxHuman(seat)) {
+      const pool = (P(seat) ? P(seat).zones.battlefield : []).filter(x => x.uid !== c.uid && typesOf(x).isCreature && ((effectivePT(x) || {}).power || 0) >= fx.casualty);
+      if (pool.length) {
+        const v = await ask({ title: `${extra.srcName}: casualty ${fx.casualty}`, message: `You may sacrifice a creature with power ${fx.casualty} or greater as you cast this spell. If you do, the spell is copied, and you may choose new targets for the copy.`, fields: [{ key: 'b', type: 'select', label: 'Casualty', options: [{ label: "Don't sacrifice", value: '' }].concat(pool.map(x => ({ label: 'Sacrifice ' + (faceOf(x).name || x.name), value: x.uid }))) }] });
+        if (!v) return false;
+        const sac = v.b && pool.find(x => x.uid === v.b);
+        if (sac) { moveCard(sac.uid, sac.owner || seat, 'graveyard', { silent: true }); fxSacrificed(seat, sac); c._casualty = true; log(`${pname(seat)} sacrificed ${nm(sac)} for casualty.`); }
+      }
+    }
     // gift (CR 702.174): promise it to one opponent as the spell is cast
     if (fx && fx.gift) {
       const opps = fxOppsOf(seat).filter(s => P(s) && !P(s).eliminated);
@@ -9027,6 +9038,7 @@ const Arena = (() => {
     { const pc = P(seat); if (pc) { const k = String(c.name || '').toLowerCase(); pc.castNames = pc.castNames || {}; pc.castNames[k] = (pc.castNames[k] || 0) + 1; } }
     const cfx = fxOn() ? fxOf(c) : null;
     for (let i = 0; cfx && i < (cfx.cascade || 0); i++) fxPushAbility(c, seat, { ops: [{ op: 'cascade', mv: c.cmc || 0 }], targets: [], text: 'Cascade' }, [], { kindLabel: 'cascade trigger' });
+    if (c._casualty) { c._casualty = false; fxPushAbility(c, seat, { ops: [{ op: 'storm', uid: c.uid, n: 1 }], targets: [], text: 'Casualty: copy this spell. You may choose new targets for the copy.' }, [], { kindLabel: 'casualty trigger', isTrigger: true }); }
     if (cfx && cfx.storm) {
       // storm: copy it once for each other spell cast this turn, by anyone (CR 702.40)
       const lg = state.fxCastLog || {};

@@ -2342,6 +2342,8 @@
           if (k.name === 'kicker') { if (/^(\{[^}]+\})+$/.test(k.param)) { k.status = 'auto'; out.kicker = k.param; } }
           // bargain (CR 702.166): you may sacrifice an artifact, enchantment or token as you cast it
           if (k.name === 'bargain') { k.status = 'auto'; out.bargain = true; }
+          // casualty N (CR 702.153): as you cast it, you may sacrifice a creature with power N or greater; when you do, copy it
+          if (k.name === 'casualty' && /^\d+$/.test(k.param || '')) { k.status = 'auto'; out.casualty = +k.param; }
           // entwine (CR 702.42): pay the extra cost as you cast the modal spell and choose all modes
           if (k.name === 'entwine' && /^(\{[^}]+\})+$/.test(k.param || '')) { k.status = 'auto'; out.entwine = k.param; }
           // gift (CR 702.174): promised as the spell is cast; the chosen opponent gets it before the spell's other effects, or when the permanent enters
