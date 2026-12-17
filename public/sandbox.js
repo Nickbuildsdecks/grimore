@@ -4562,7 +4562,8 @@ const Arena = (() => {
     const get = (uid) => { let g = map.get(uid); if (!g) { g = { p: 0, t: 0, kws: new Set(), lose: new Set(), cantAttack: false, cantBlock: false, noUntap: false, unblockable: false }; map.set(uid, g); } return g; };
     const all = [];
     Object.entries(state.players).forEach(([seat, p]) => p.zones.battlefield.forEach(c => all.push({ c, seat })));
-    const isCreature = (c) => /creature/i.test(faceOf(c).typeLine || c.typeLine || '') && !c.faceDown;
+    // a noncreature permanent that an effect has made a creature (Cyberdrive Awakener, earthbend, a manland) counts as one here too
+    const isCreature = (c) => !c.faceDown && !c.notCreature && (/creature/i.test(faceOf(c).typeLine || c.typeLine || '') || !!(c.eotFlags && c.eotFlags.creature) || !!c.earthbent || !!(c.kwWire && c.kwWire.includes('animated')));
     const addBuff = (g, b) => { g.p += b.p || 0; g.t += b.t || 0; (b.kws || b.k || []).forEach(k => g.kws.add(k)); (b.lose || []).forEach(k => g.lose.add(k)); };
     // emblems are static sources in the command zone (CR 114.4)
     const emb = [];
