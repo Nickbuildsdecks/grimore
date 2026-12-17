@@ -25,6 +25,7 @@ function shape(t) {
 for (const c of real) {
   const faces = c.card_faces && c.layout !== 'flip' ? c.card_faces : [c];
   let worst = 'full';
+  const gaps = [];
   for (const f of faces) {
     const a = CardFx.analyze({ name: f.name || c.name, oracle: f.oracle_text || '', typeLine: f.type_line || c.type_line || '' });
     const cov = a.coverage === 'vanilla' ? 'full' : a.coverage;
@@ -37,6 +38,7 @@ for (const c of real) {
       else if (n.kind === 'modal') g = 'modal spell';
       else g = n.kind + (n.kind === 'static' && n.status !== 'manual' ? ': ' + (n.buff ? 'buff' : n.restrict ? 'restriction' : n.entersTapped ? 'enters tapped' : n.additionalCost ? 'additional cost' : 'other') : '');
       bump(g, n.status);
+      if (n.status === 'manual' || n.status === 'assist') gaps.push(g + ' ' + n.status);
       if (n.status === 'manual' || n.status === 'assist') {
         const texts = n.effect && n.effect.unparsed && n.effect.unparsed.length ? n.effect.unparsed : [n.text];
         for (const t of texts) { const k = shape(String(t)); unparsed.set(k, (unparsed.get(k) || 0) + 1); }
@@ -44,7 +46,7 @@ for (const c of real) {
     }
   }
   tally[worst]++;
-  byRank.push([c.edhrec_rank || 1e9, worst, c.name]);
+  byRank.push([c.edhrec_rank || 1e9, worst, c.name, gaps]);
 }
 byRank.sort((a, b) => a[0] - b[0]);
 const pct = (n, d) => (100 * n / d).toFixed(1) + '%';
@@ -63,7 +65,7 @@ Object.entries(groups).sort((a, b) => b[1].cards - a[1].cards).slice(0, 90).forE
 });
 console.log('\nTOP NOT-YET-AUTOMATED TEXT SHAPES:');
 [...unparsed.entries()].sort((a, b) => b[1] - a[1]).slice(0, process.argv.includes('--samples') ? 200 : 80).forEach(([k, n]) => console.log(`  ${String(n).padStart(5)}  ${k}`));
-console.log('\nTOP 150 MOST-PLAYED CARDS NOT FULLY AUTOMATED:');
-byRank.filter(x => x[1] !== 'full').slice(0, 150).forEach(x => console.log(`  #${x[0]} ${x[2]} (${x[1]})`));
+console.log('\nTOP 250 MOST-PLAYED CARDS NOT FULLY AUTOMATED (with the kind of ability that is not):');
+byRank.filter(x => x[1] !== 'full').slice(0, 250).forEach(x => console.log(`  #${x[0]} ${x[2]} (${x[1]}) [${x[3].join('; ')}]`));
 const out = path.join(__dirname, 'out'); fs.mkdirSync(out, { recursive: true });
 fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify({ total, tally, groups, top: [...unparsed.entries()].sort((a, b) => b[1] - a[1]).slice(0, 400) }, null, 1));
