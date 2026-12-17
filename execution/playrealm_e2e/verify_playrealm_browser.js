@@ -587,6 +587,33 @@ async function suiteRules(browser, base, r) {
     assert(after.l === before - 1, `lands this turn went from ${before} to ${after.l}`);
     assert(after.h === h0, `hand went from ${h0} to ${after.h} (Explore leaves, one card comes in)`);
   });
+  await r.step(page, 'Mutavault becomes a 2/2 creature until end of turn', async () => {
+    const mv = await myCreature('Mutavault', 'Land', "{T}: Add {C}.\n{1}: Mutavault becomes a 2/2 creature with all creature types until end of turn. It's still a land.", null, null); await wait(page, 300);
+    await page.locator(`.seat-me .card[data-uid="${mv}"]`).click({ button: 'right' }); await wait(page, 250);
+    const item = page.locator('#card-ctx-menu .ctx-item', { hasText: 'becomes a 2/2' });
+    assert(await item.count(), 'no Mutavault ability in the menu');
+    await item.first().click(); await wait(page, 400);
+    await settle(); await wait(page, 500);
+    const st = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); return c && c.eotFlags; }, mv);
+    assert(st && st.creature && st.pt && st.pt[0] === 2 && st.pt[1] === 2, 'Mutavault did not become a 2/2: ' + JSON.stringify(st));
+    await drop(mv);
+  });
+  await r.step(page, 'Growth Spiral draws a card and puts a land from hand onto the battlefield', async () => {
+    await toMain();
+    const forest = await inject('Forest', 'Basic Land — Forest', '({T}: Add {G}.)'); await wait(page, 200);
+    const gs = await inject('Growth Spiral', 'Instant', 'Draw a card. You may put a land card from your hand onto the battlefield.'); await wait(page, 300);
+    const h0 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    await handCard(gs).click(); await wait(page, 400);
+    await confirmYes();
+    for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 300);
+    assert(await page.locator('#fx-picker.open').count(), 'no land picker');
+    await page.locator(`#fx-picker.open .fx-pick[data-uid="${forest}"]`).click(); await wait(page, 200);
+    await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400);
+    await settle(); await wait(page, 400);
+    const got = await page.evaluate(u => { const me = Arena._state().players.me; return { bf: me.zones.battlefield.some(x => x.uid === u), h: me.zones.hand.length }; }, forest);
+    assert(got.bf, 'the Forest is not on the battlefield');
+    assert(got.h === h0 - 1, `hand went from ${h0} to ${got.h} (Growth Spiral and the Forest leave, one card comes in)`);
+  });
   await r.step(page, 'Windfall: everyone discards and draws the biggest hand size', async () => {
     const wf = await inject('Windfall', 'Sorcery', 'Each player discards their hand, then draws cards equal to the greatest number of cards a player discarded this way.'); await wait(page, 300);
     const sizes = await page.evaluate(u => { const s = Arena._state(); return { me: s.players.me.zones.hand.filter(c => c.uid !== u).length, p2: s.players.p2.zones.hand.length }; }, wf);

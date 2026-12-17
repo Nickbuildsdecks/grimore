@@ -257,5 +257,78 @@ card('Ash Barrens', 'Land', '{T}: Add {C}.\nBasic landcycling {1} ({1}, Discard 
 });
 card('Bloom Tender', 'Creature — Elf Druid', '{T}: For each color among permanents you control, add one mana of that color.', a => assert.equal(a.coverage, 'full'));
 
+// round 6: manlands, evasion, exalted, storm, bushido, evolve, riot
+card('Celestial Colonnade', 'Land', "Celestial Colonnade enters tapped.\n{T}: Add {W} or {U}.\n{3}{W}{U}: Until end of turn, Celestial Colonnade becomes a 4/4 white and blue Elemental creature with flying and vigilance. It's still a land.", a => {
+  assert.equal(a.coverage, 'full'); const o = a.activated.map(x => x.effect && x.effect.ops[0]).find(x => x && x.op === 'animate');
+  assert.deepEqual(o, { op: 'animate', to: { self: true }, p: 4, t: 4, kws: ['flying', 'vigilance'], artifact: false });
+});
+card('Mutavault', 'Land', "{T}: Add {C}.\n{1}: Mutavault becomes a 2/2 creature with all creature types until end of turn. It's still a land.", a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.activated[1].effect.ops[0], { op: 'animate', to: { self: true }, p: 2, t: 2, kws: [], artifact: false });
+});
+card('Grapeshot', 'Sorcery', 'Grapeshot deals 1 damage to any target.\nStorm (When you cast this spell, copy it for each spell cast before it this turn. You may choose new targets for the copies.)', a => {
+  assert.equal(a.coverage, 'full'); assert.equal(a.storm, 1);
+});
+card('Noble Hierarch', 'Creature — Human Druid', 'Exalted (Whenever a creature you control attacks alone, that creature gets +1/+1 until end of turn.)\n{T}: Add {G}, {W}, or {U}.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.triggers[0].filter, { alone: true }); assert.deepEqual(a.triggers[0].effect.ops[0].to, { ev: true });
+});
+card('Cloudgoat Ranger', 'Creature — Giant Warrior', 'Fear', a => assert.equal(a.coverage, 'full'));
+card('Bushi Tenderfoot', 'Creature — Human Soldier', 'Bushido 1', a => { assert.equal(a.coverage, 'full'); assert.deepEqual(a.triggers[0].event, ['block', 'blocked']); });
+card('Experiment One', 'Creature — Human Ooze', 'Evolve\nRemove two +1/+1 counters from Experiment One: Regenerate Experiment One.', a => assert.ok(a.triggers[0].filter.evolve));
+card('Rhythm of the Wild', 'Enchantment', "Creature spells you control can't be countered.\nNontoken creatures you control have riot.", a => assert.equal(a.coverage, 'full'));
+card('Questing Druid', 'Creature — Human Druid', "Questing Druid can't be blocked by creatures with power 2 or less.", a => assert.deepEqual(a.statics[0].self, { evadePowMax: 2 }));
+card('Bog Wraith', 'Creature — Wraith', 'Swampwalk', a => assert.equal(a.coverage, 'full'));
+
+// round 6b: lands, lords, alternative costs, the draw step, entering and untapping
+const sp = (a) => a.spell.ops;
+card('Smothering Tithe', 'Enchantment', "Whenever an opponent draws a card, that player may pay {2}. If the player doesn't, you create a Treasure token.", a => {
+  assert.equal(a.coverage, 'full'); const o = op(a.triggers[0].effect); assert.equal(o.op, 'unlessPay'); assert.deepEqual(o.payer, { caster: true }); assert.equal(o.ops[0].named, 'Treasure');
+});
+card('Soporific Springs', 'Land — Forest Island', "({T}: Add {G} or {U}.)\nAs Soporific Springs enters, you may pay 3 life. If you don't, it enters tapped.", a => {
+  assert.equal(a.statics[0].entersTapped, 'shock'); assert.equal(a.statics[0].shockLife, 3);
+});
+card('Choked Estuary', 'Land', "As Choked Estuary enters, you may reveal an Island or Swamp card from your hand. If you don't, Choked Estuary enters tapped.\n{T}: Add {U} or {B}.", a => {
+  assert.deepEqual(a.statics[0].entersTapped, { reveal: ['island', 'swamp'] });
+});
+card('Foundry Inspector', 'Artifact Creature — Construct', 'Artifact spells you cast cost {1} less to cast.', a => assert.equal(a.statics[0].status, 'none'));
+card('Patchwork Banner', 'Artifact', "As Patchwork Banner enters, choose a creature type.\nCreatures you control of the chosen type get +1/+1.\n{T}: Add one mana of any color.", a => {
+  assert.equal(a.coverage, 'full'); assert.equal(a.statics[1].buff.subtype, '@chosen');
+});
+card('Growth Spiral', 'Instant', 'Draw a card. You may put a land card from your hand onto the battlefield.', a => {
+  assert.equal(sp(a)[1].op, 'putFromHand'); assert.equal(sp(a)[1].filter, 'land'); assert.ok(sp(a)[1].optional);
+});
+card('Takenuma, Abandoned Mire', 'Legendary Land', '{T}: Add {B}.\nChannel — {3}{B}, Discard Takenuma, Abandoned Mire: Mill three cards, then return a creature or planeswalker card from your graveyard to your hand. This ability costs {1} less to activate for each legendary creature you control.', a => {
+  const o = a.activated[1].effect.ops; assert.equal(o[0].op, 'mill'); assert.deepEqual([o[1].op, o[1].dest, o[1].filter], ['graveToHand', 'hand', 'creature or planeswalker']);
+});
+card('Command Beacon', 'Land', '{T}: Add {C}.\n{T}, Sacrifice Command Beacon: Put your commander into your hand from the command zone.', a => assert.equal(a.activated[1].effect.ops[0].op, 'cmdToHand'));
+card('Myriad Landscape', 'Land', 'Myriad Landscape enters tapped.\n{T}: Add {C}.\n{2}, {T}, Sacrifice Myriad Landscape: Search your library for up to two basic land cards that share a land type, put them onto the battlefield tapped, then shuffle.', a => {
+  const o = a.activated[1].effect.ops[0]; assert.ok(o.shareType && o.tapped); assert.equal(o.amt.n, 2);
+});
+card('Inspiring Call', 'Instant', 'Draw a card for each creature you control with a +1/+1 counter on it. Those creatures gain indestructible until end of turn.', a => {
+  assert.equal(sp(a)[0].amt.count[0].withCounter, '+1/+1'); assert.equal(sp(a)[1].to.group.withCounter, '+1/+1'); assert.deepEqual(sp(a)[1].kws, ['indestructible']);
+});
+card('Authority of the Consuls', 'Enchantment', 'Creatures your opponents control enter tapped.\nWhenever a creature an opponent controls enters, you gain 1 life.', a => {
+  assert.deepEqual(a.statics[0].oppEnterTapped, ['creature']); assert.equal(a.triggers[0].filter.ctrl, 'opp');
+});
+card('Panharmonicon', 'Artifact', 'If an artifact or creature entering the battlefield causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time.', a => assert.equal(a.statics[0].repl.etbDouble, 'artifact or creature'));
+card('Academy Manufactor', 'Artifact Creature — Assembly-Worker', 'If you would create a Clue, Food, or Treasure token, instead create one of each.', a => assert.ok(a.statics[0].repl.manufactor));
+card('Seedborn Muse', 'Creature — Spirit', "Untap all permanents you control during each other player's untap step.", a => assert.ok(a.statics[0].seedborn));
+card('Force of Will', 'Instant', "You may pay 1 life and exile a blue card from your hand rather than pay this spell's mana cost.\nCounter target spell.", a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.statics[0].altCost, { life: 1, exileColor: 'U' });
+});
+card('Sylvan Library', 'Enchantment', 'At the beginning of your draw step, you may draw two additional cards. If you do, choose two cards in your hand drawn this turn. For each of those cards, pay 4 life or put the card on top of your library.', a => {
+  assert.deepEqual(a.triggers[0].event, ['drawStep']); assert.equal(op(a.triggers[0].effect).op, 'sylvan');
+});
+card('Mystic Remora', 'Enchantment', 'Cumulative upkeep {1}\nWhenever an opponent casts a noncreature spell, you may draw a card unless that player pays {4}.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(op(a.triggers[0].effect), { op: 'cumUpkeep', pay: { mana: '{1}' } });
+});
+card('Faerie Mastermind', 'Creature — Faerie Rogue', 'Flash\nFlying\nWhenever an opponent draws their second card each turn, you draw a card.\n{3}{U}: Each player draws a card.', a => assert.equal(a.triggers[0].filter.nth, 2));
+card('Gamble', 'Sorcery', 'Search your library for a card, put that card into your hand, discard a card at random, then shuffle.', a => {
+  assert.equal(a.coverage, 'full'); assert.ok(sp(a).some(o => o.op === 'discard' && o.random));
+});
+card('The One Ring', 'Legendary Artifact', 'Indestructible\nWhen The One Ring enters, if you cast it, you gain protection from everything until your next turn.\nAt the beginning of your upkeep, you lose 1 life for each burden counter on The One Ring.\n{T}: Put a burden counter on The One Ring, then draw a card for each burden counter on The One Ring.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.triggers[0].ifCond, { castIt: true }); assert.equal(op(a.triggers[0].effect).op, 'protectPlayer');
+});
+card('Soul Warden', 'Creature — Human Cleric', 'Whenever another creature enters, you gain 1 life.', a => assert.equal(a.triggers[0].filter.ctrl, null));
+
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);
