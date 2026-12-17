@@ -1353,6 +1353,40 @@ async function suiteRules(browser, base, r) {
     assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
   });
+  await r.step(page, 'Round 71: changelings and Maskwood Nexus count as every creature type', async () => {
+    await toMain();
+    const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const pickMany = async (uids) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; for (const u of uids) { await page.locator(`#fx-picker.open .fx-pick[data-uid="${u}"]`).click(); await wait(page, 120); } await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const mk = (zone, seat, name, tl, oracle, extra) => page.evaluate(([z, st, n, t, o, x]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r71' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 0; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil']) delete c[k]; Object.assign(c, x || {}); if (z === 'libtop') s.players[st].zones.library.unshift(c); else s.players[st].zones[z].push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [zone, seat, name, tl, oracle, extra]);
+    const perm = (seat, name, tl, oracle, extra) => mk('battlefield', seat, name, tl, oracle, extra);
+    const tidy = (uids) => page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, uids);
+    const cast = async (name, tl, oracle) => { const u = await inject(name, tl, oracle); await wait(page, 300); await handCard(u).click(); await wait(page, 500); return u; };
+    const zoneOf = (u) => page.evaluate(x => { for (const [st, p] of Object.entries(Arena._state().players)) for (const [z, cs] of Object.entries(p.zones)) if (cs.some(c => c.uid === x)) return st + ':' + z; return null; }, u);
+    const answer = async (yes) => { for (let i = 0; i < 20; i++) { const d = page.locator('#dialog-modal.open'); if (await d.count()) { await page.locator(`#dialog-modal.open #dialog-foot ${yes ? '.arena-btn-primary' : '.arena-btn-ghost'}`).click(); await wait(page, 300); return true; } if (!(await page.evaluate(() => Arena._state().stack.length))) return false; await wait(page, 300); } return false; };
+    const hand = () => page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    const life = (st) => page.evaluate(x => Arena._state().players[x].life, st);
+    const choosingNow = () => page.evaluate(() => document.body.classList.contains('fx-choosing'));
+    const ptOf = (u) => page.evaluate(x => { const c = Arena._state().players.me.zones.battlefield.find(y => y.uid === x); const p = Arena._pt(c); return [Number(p.power), Number(p.toughness)]; }, u);
+    const lord = await perm('me', 'Test Elf Lord', 'Creature — Elf', 'Other Elf creatures you control get +1/+1.', { power: '2', toughness: '2' });
+    const ch = await perm('me', 'Test Changeling', 'Creature — Shapeshifter', 'Changeling (This card is every creature type.)', { power: '1', toughness: '1' });
+    const bear = await perm('me', 'Test Plain Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+    await toMain();
+    assert(JSON.stringify(await ptOf(ch)) === '[2,2]', 'a changeling is an Elf, so the Elf lord should pump it: ' + JSON.stringify(await ptOf(ch)));
+    assert(JSON.stringify(await ptOf(bear)) === '[2,2]', 'a plain Bear is not an Elf: ' + JSON.stringify(await ptOf(bear)));
+    const nexus = await perm('me', 'Maskwood Nexus', 'Artifact', "Creatures you control are every creature type. The same is true for creature spells you control and creature cards you own that aren't on the battlefield.");
+    await toMain();
+    assert(JSON.stringify(await ptOf(bear)) === '[3,3]', 'with Maskwood Nexus out, the Bear is an Elf too: ' + JSON.stringify(await ptOf(bear)));
+    await tidy([nexus]); await toMain();
+    assert(JSON.stringify(await ptOf(bear)) === '[2,2]', 'without Maskwood Nexus the Bear is only a Bear again: ' + JSON.stringify(await ptOf(bear)));
+    // "whenever another Goblin you control enters" sees a changeling entering
+    const gob = await perm('me', 'Test Goblin Watcher', 'Creature — Goblin', 'Whenever another Goblin you control enters, you gain 2 life.', { power: '1', toughness: '1' });
+    const ch2 = await perm('me', 'Test Changeling Two', 'Creature — Shapeshifter', 'Changeling (This card is every creature type.)', { power: '1', toughness: '1' });
+    const l0 = await life('me');
+    await page.evaluate(u => Arena._enter(u, 'me'), ch2); await wait(page, 500); await drain();
+    assert((await life('me')) === l0 + 2, `a changeling entering should count as another Goblin: life ${l0} -> ${await life('me')}`);
+    await tidy([lord, ch, bear, gob, ch2]);
+  });
   await r.step(page, 'Round 70: Skyclave Apparition exiles a small permanent and leaves a token for its owner', async () => {
     await toMain();
     const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };

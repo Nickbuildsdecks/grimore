@@ -893,9 +893,9 @@ const Arena = (() => {
     if (toZone === 'battlefield' && fromZone !== 'battlefield') fxOnEnter(c, toSeat, fromZone);
     else fxDirty();
     // Syr Konrad, Desecrated Tomb: a card reaching a graveyard from somewhere other than the battlefield, or leaving one
-    if (toZone === 'graveyard' && fromZone !== 'battlefield' && fromZone !== 'graveyard') fxEvent('toGyOther', { uid: c.uid, seat: toSeat, typeLine: faceOf(c).typeLine || c.typeLine || '' });
-    if (toZone === 'graveyard' && fromZone !== 'battlefield' && fromZone !== 'graveyard' && !c.isToken && !c.isAbility) fxEvent('cardToGy', { uid: c.uid, seat: toSeat, typeLine: faceOf(c).typeLine || c.typeLine || '' });
-    if (fromZone === 'graveyard' && toZone !== 'graveyard') fxEvent('leftGy', { uid: c.uid, seat: fromSeat, typeLine: faceOf(c).typeLine || c.typeLine || '' });
+    if (toZone === 'graveyard' && fromZone !== 'battlefield' && fromZone !== 'graveyard') fxEvent('toGyOther', { uid: c.uid, seat: toSeat, typeLine: fxTypeLine(c) });
+    if (toZone === 'graveyard' && fromZone !== 'battlefield' && fromZone !== 'graveyard' && !c.isToken && !c.isAbility) fxEvent('cardToGy', { uid: c.uid, seat: toSeat, typeLine: fxTypeLine(c) });
+    if (fromZone === 'graveyard' && toZone !== 'graveyard') fxEvent('leftGy', { uid: c.uid, seat: fromSeat, typeLine: fxTypeLine(c) });
     if (!opts.silent) {
       const zl = { hand: 'hand', battlefield: 'the battlefield', graveyard: 'graveyard', exile: 'exile', library: opts.toBottom ? 'the bottom of the library' : 'the top of the library', command: 'the command zone', stack: 'the stack' };
       if (!(fromZone === 'battlefield' && toZone === 'battlefield')) {
@@ -4591,7 +4591,7 @@ const Arena = (() => {
             if (b.who === 'mine' && s2 !== seat) return;
             if (b.who === 'theirs' && s2 === seat) return;
             if (b.other && c.uid === src.uid) return;
-            const tl = String(faceOf(c).typeLine || c.typeLine || '').toLowerCase();
+            const tl = fxTypeLine(c).toLowerCase();
             if (subT && !new RegExp(`\\b(?:${subT.split('|').map(x => x.replace(/s$/, '')).join('|')})s?\\b`).test(tl)) return;
             const colC = b.color === '@chosen' ? ({ white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' })[String(src.chosen || '').toLowerCase()] : b.color;
             if (b.color === '@chosen' && !colC) return;
@@ -4716,9 +4716,22 @@ const Arena = (() => {
     const pt = effectivePT(c);
     const attacking = state.attackers.has(c.uid) || !!(state.incoming && state.incoming.attackers.includes(c.uid)) || (P(seat) && (P(seat).attacking || []).some(x => x.uid === c.uid));
     const blocking = state.blocks.has(c.uid);
-    return { kind: 'card', card: c, types: t, ctrl: seat === forSeat ? 'you' : 'opp', zone, typeLine: faceOf(c).typeLine || c.typeLine, colors: c.colors, power: pt ? pt.power : null, toughness: pt ? pt.toughness : null, mv: c.cmc || 0, kws: fxKwList(t), attacking, blocking };
+    return { kind: 'card', card: c, types: t, ctrl: seat === forSeat ? 'you' : 'opp', zone, typeLine: fxTypeLine(c), colors: c.colors, power: pt ? pt.power : null, toughness: pt ? pt.toughness : null, mv: c.cmc || 0, kws: fxKwList(t), attacking, blocking };
   }
   // modified: it has a counter on it, or is equipped, or is enchanted by an Aura its controller controls (CR 700.9)
+  // every creature type (CR 205.3m), for changelings and Maskwood Nexus: "is every creature type" in every zone (CR 702.73a)
+  const FX_ALL_CREATURE_TYPES = 'advisor aetherborn alien ally angel antelope ape archer archon armadillo army artificer assassin assembly-worker astartes atog aurochs avatar azra badger balloon barbarian bard basilisk bat bear beast beaver beeble beholder berserker bird bison blinkmoth boar bringer brushwagg camarid camel capybara caribou carrier cat centaur child chimera citizen cleric clown cockatrice construct coward coyote crab crocodile ctan custodes cyberman cyclops dalek dauthi demigod demon deserter detective devil dinosaur djinn doctor dog dragon drake dreadnought drix drone druid dryad dwarf efreet egg elder eldrazi elemental elephant elf elk employee eye faerie ferret fish flagbearer fox fractal frog fungus gamer gargoyle germ giant gith glimmer gnoll gnome goat goblin god golem gorgon graveborn gremlin griffin guest hag halfling hamster harpy hellion hero hippo hippogriff homarid homunculus horror horse human hydra hyena illusion imp incarnation inkling inquisitor insect jackal jellyfish juggernaut kavu kirin kithkin knight kobold kor kraken lamia lammasu leech leviathan lhurgoyf licid lizard llama manticore masticore mercenary merfolk metathran minion minotaur mite mole monger mongoose monk monkey moonfolk mount mouse mutant myr mystic nautilus necron nephilim nightmare nightstalker ninja noble noggle nomad nymph octopus ogre ooze orb orc orgg otter ouphe ox oyster pangolin peasant pegasus pentavite performer pest phelddagrif phoenix phyrexian pilot pincher pirate plant porcupine possum praetor primarch prism processor rabbit raccoon ranger rat rebel reflection rhino rigger robot rogue sable salamander samurai sand saproling satyr scarecrow scientist scion scorpion scout sculpture serf serpent servo shade shaman shapeshifter shark sheep siren skeleton skunk slith sliver sloth slug snail snake soldier soltari spawn specter spellshaper sphinx spider spike spirit splinter sponge squid squirrel starfish surrakar survivor synth tentacle tetravite thalakos thopter thrull tiefling toy treefolk trilobite triskelavite troll turtle tyranid unicorn vampire varmint vedalken volver wall walrus warlock warrior weasel weird werewolf whale wizard wolf wolverine wombat worm wraith wurm yeti zombie zubera';
+  function fxEveryType(c) {
+    if (!c) return false;
+    const f = faceOf(c); const tl = String(f.typeLine || c.typeLine || '');
+    if (!/\b(creature|kindred|tribal)\b/i.test(tl)) return false;
+    if (/(^|\n)\s*changeling\b|\bis every creature type\b/i.test(String(f.oracle || c.oracle || '')) || (c.eotKws || []).includes('changeling') || (c.kwWire || []).includes('changeling')) return true;
+    // Maskwood Nexus: creatures its controller controls, creature spells they control and creature cards they own are every type
+    const at = findCard(c.uid); const seats = new Set([at && at.seat, c.owner].filter(Boolean));
+    for (const st of seats) { const p = P(st); if (p && p.zones.battlefield.some(x => !x.faceDown && ((fxOf(x) || {}).statics || []).some(s => s.everyType && s.status !== 'manual'))) return true; }
+    return false;
+  }
+  function fxTypeLine(c) { if (!c) return ''; const tl = String(faceOf(c).typeLine || c.typeLine || ''); return fxEveryType(c) ? tl + ' ' + FX_ALL_CREATURE_TYPES : tl; }
   // creature types of a creature: '*' for a changeling, which has every type (CR 702.73a)
   function fxCreatureSubs(x) { const tl = String(faceOf(x).typeLine || x.typeLine || ''); const t = typesOf(x); if (t.kws && t.kws.includes('changeling') || /\bchangeling\b/i.test(faceOf(x).oracle || x.oracle || '')) return '*'; const sub = tl.split(/\s+[—-]\s+/)[1]; return new Set(sub ? sub.toLowerCase().split(/\s+/).filter(Boolean) : []); }
   function fxSharesCreatureType(a, b) { const x = fxCreatureSubs(a), y = fxCreatureSubs(b); if (x === '*') return y === '*' || y.size > 0; if (y === '*') return x.size > 0; return [...y].some(t => x.has(t)); }
@@ -5169,7 +5182,7 @@ const Arena = (() => {
     return cs.toUpperCase().includes(letter);
   }
   function fxMatches(c, filter) {
-    let tl = String(faceOf(c).typeLine || c.typeLine || '').toLowerCase();
+    let tl = fxTypeLine(c).toLowerCase();
     if (c.chosen && FX) { const cf = fxOf(c); if (cf && cf.statics.some(s => s.selfChosenType)) tl += ' ' + String(c.chosen).toLowerCase(); }
     const f = String(filter || '').toLowerCase().replace(/ cards?$/, '').trim();
     if (!f || f === 'a' || f === 'card') return true;
@@ -7754,7 +7767,7 @@ const Arena = (() => {
   async function fxCloneEnter(c, seat, spec) {
     const ok = (o) => {
       if (o.uid === c.uid || o.isAbility || o.faceDown) return false;
-      const tl = String(faceOf(o).typeLine || o.typeLine || '').toLowerCase();
+      const tl = fxTypeLine(o).toLowerCase();
       if (spec.mvMaxSpent && (o.cmc || 0) > (c._spent || 0)) return false;
       if (spec.kind === 'permanent') return true;
       if (spec.kind === 'nonland permanent') return !/\bland\b/.test(tl);
@@ -8239,7 +8252,7 @@ const Arena = (() => {
     });
     // Annie Joins Up (legendary creatures), Harmonic Prodigy (Shamans, and Wizards other than itself)
     fxStaticsWhere(st => !!st.trigDouble).filter(h => h.seat === seat).forEach(({ card: src, st }) => {
-      const d = st.trigDouble, tl = String(faceOf(perm).typeLine || perm.typeLine || '').toLowerCase();
+      const d = st.trigDouble, tl = fxTypeLine(perm).toLowerCase();
       if (d.legendary && typesOf(perm).isLegendary) n++;
       else if (d.powMax != null) { const pt = effectivePT(perm); if (pt && pt.power <= d.powMax) n++; }   // Delney: power 2 or less
       else if (d.types && d.types.some(w => new RegExp(`\\b${w}\\b`).test(tl) && !(w === d.otherOf && perm.uid === src.uid && !d.types.some(v => v !== w && new RegExp(`\\b${v}\\b`).test(tl))))) n++;
@@ -8367,7 +8380,7 @@ const Arena = (() => {
     if (!String(c.colors || '').replace(/[^WUBRG]/g, '').length) types.push('colorless');
     if (t.isLegendary) types.push('legendary');
     ['aura', 'equipment', 'vehicle'].forEach(s => { if (new RegExp(`\\b${s}\\b`, 'i').test(faceOf(c).typeLine || c.typeLine || '')) types.push(s); });
-    const ev = Object.assign({ seat, uid: c.uid, mv, types, typeLine: faceOf(c).typeLine || c.typeLine || '' }, fxCountCast(seat, types, c.colors));
+    const ev = Object.assign({ seat, uid: c.uid, mv, types, typeLine: fxTypeLine(c) }, fxCountCast(seat, types, c.colors));
     { const pc = P(seat); if (pc && pc.nextUncounter === state.turn) { pc.nextUncounter = null; c._uncounterTurn = state.turn; } }
     // every spell's name is remembered for the rest of the game (Approach of the Second Sun)
     { const pc = P(seat); if (pc) { const k = String(c.name || '').toLowerCase(); pc.castNames = pc.castNames || {}; pc.castNames[k] = (pc.castNames[k] || 0) + 1; } }
@@ -9303,7 +9316,7 @@ const Arena = (() => {
     if (state.mode === 'mp' && seat === 'me' && fxOn()) mpSend('fx', { op: 'entered', u: c.uid, tl: String(faceOf(c).typeLine || c.typeLine || '').slice(0, 80), tok: c.isToken ? 1 : 0 });
     fxEvent('etb', { uid: c.uid, seat, x: castX });
     if (fx && fx.sagaMax && fxOn()) fxAddLore(c, seat);
-    fxEvent('etbOther', { uid: c.uid, seat, typeLine: faceOf(c).typeLine || c.typeLine, isToken: !!c.isToken });
+    fxEvent('etbOther', { uid: c.uid, seat, typeLine: fxTypeLine(c), isToken: !!c.isToken });
   }
   // Morbid and similar: how many creatures died this turn, on any side (CR 700.4)
   function fxNoteDeath() { if (!state.fxDied || state.fxDied.turn !== state.turn) state.fxDied = { turn: state.turn, n: 0 }; state.fxDied.n++; }
@@ -9339,7 +9352,7 @@ const Arena = (() => {
     fxDirty();
     if (!FX || c.isAbility || !isLocalSeat(seat)) return;
     const dies = toZone === 'graveyard';
-    const ev = { uid: c.uid, seat, card: c, mv: c.isToken ? 0 : (c.cmc || 0), counters: Object.keys(c.counters || {}).some(k => c.counters[k] > 0) ? Object.assign({}, c.counters) : null, typeLine: faceOf(c).typeLine || c.typeLine, isToken: !!c.isToken, wasCreature: !!typesOf(c).isCreature, wasAttacking: !!c._wasAtk, plus: !!(c.counters && c.counters['+1/+1']), minus: !!(c.counters && c.counters['-1/-1']) };
+    const ev = { uid: c.uid, seat, card: c, mv: c.isToken ? 0 : (c.cmc || 0), counters: Object.keys(c.counters || {}).some(k => c.counters[k] > 0) ? Object.assign({}, c.counters) : null, typeLine: fxTypeLine(c), isToken: !!c.isToken, wasCreature: !!typesOf(c).isCreature, wasAttacking: !!c._wasAtk, plus: !!(c.counters && c.counters['+1/+1']), minus: !!(c.counters && c.counters['-1/-1']) };
     if (c.faceDown) return;
     if (dies && typesOf(c).isCreature && state.mode === 'mp' && seat === 'me' && fxOn()) mpSend('fx', { op: 'died', u: c.uid, tl: String(ev.typeLine || '').slice(0, 80), tok: c.isToken ? 1 : 0 });
     if (dies && !c.isToken) fxEvent('cardToGy', { uid: c.uid, seat: c.owner || seat, typeLine: ev.typeLine });

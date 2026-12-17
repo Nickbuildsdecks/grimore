@@ -1780,6 +1780,8 @@
     // "~ has first strike during your turn" (Razorkin Needlehead) reads the same as "during your turn, ~ has first strike"
     const dyt = /^(.+?) during (your|each opponent's|an opponent's) turn$/.exec(line);
     if (dyt && /^(?:~|creatures you control|other creatures you control|[a-z ]+ you control) (?:has|have|gets?) /.test(dyt[1])) line = (dyt[2] === 'your' ? 'during your turn, ' : "as long as it's not your turn, ") + dyt[1];
+    // Wayward Swordtooth: "~ can't attack or block unless you have the city's blessing"
+    { const ub = /^(~ can't (?:attack or block|attack|block)) unless you have the city's blessing$/.exec(line); if (ub) line = "as long as you don't have the city's blessing, " + ub[1]; }
     let cm = /^as long as (.+?), (.+)$/.exec(line) || /^during your turn, (.+)$/.exec(line) || /^(.+) as long as (.+)$/.exec(line);
     if (cm && !/^(?:as long as|during your turn)/.test(cm[2] || '')) {
       let condText, rest;
@@ -2037,6 +2039,9 @@
     if (/^if you would put one or more counters on a permanent or player, put twice that many of each of those kinds of counters on that permanent or player instead$/.test(line)) return { kind: 'static', text: line, repl: { counterMultYou: 2 }, status: 'auto' };
     if ((m = /^(other )?creatures you control with (?:a )?(\+1\/\+1|-1\/-1|\w+) counters? on (?:it|them) can't be blocked$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], p: 0, t: 0, kws: [], withCounter: m[2], unblockable: true }, status: 'auto' };
     if ((m = /^creatures your opponents control get ([+-]\d+)\/([+-]\d+)$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'theirs', p: +m[1], t: +m[2], kws: [] }, status: 'auto' };
+    // Maskwood Nexus, Mistform Ultimus: every creature type (CR 205.3m); the table reads it wherever creature types are checked
+    if (/^creatures you control are every creature type(?:\. the same is true for creature spells you control and creature cards you own that aren't on the battlefield)?$/.test(line)) return { kind: 'static', text: line, everyType: true, status: 'auto' };
+    if (/^~ is every creature type$/.test(line)) return { kind: 'static', text: line, everyTypeSelf: true, status: 'auto' };
     if (/^~ can't block$/.test(line)) return { kind: 'static', text: line, self: { cantBlock: true }, status: 'auto' };
     if (/^~ attacks each (?:combat|turn) if able$/.test(line)) return { kind: 'static', text: line, self: { mustAttack: true }, status: 'auto' };
     if (/^~ can't attack$|^~ can't attack or block$/.test(line)) return { kind: 'static', text: line, self: { cantAttack: true, cantBlock: /block/.test(line) }, status: 'auto' };
