@@ -281,7 +281,21 @@ async function suiteRules(browser, base, r) {
     const ban = document.getElementById('mode-banner'); if ((ban && getComputedStyle(ban).display !== 'none' && ban.textContent.trim()) || document.querySelector('#dialog-modal.open') || s.stack.length) return 0;
     const n = h.length - 5; me.zones.library.push(...h.splice(0, n)); Arena.openTool('dice'); Arena.closeTool(); return n;
   });
-  const step0 = r.step; r.step = (pg, name, fn) => step0.call(r, pg, name, async () => { await trimHand(); return fn(); });
+  // Every rules check starts from the same table: whatever a check added or put onto the battlefield is taken away
+  // when it ends, pass or fail, so an Eidolon left from one check can't draw an extra card in the next.
+  const snapTable = () => page.evaluate(() => { const s = Arena._state(); const all = [], bf = {}, emb = {}; Object.entries(s.players).forEach(([seat, p]) => { bf[seat] = p.zones.battlefield.map(c => c.uid); emb[seat] = (p.emblems || []).length; Object.values(p.zones).forEach(z => z.forEach(c => all.push(c.uid))); }); return { all, bf, emb }; }).catch(() => null);
+  const restoreTable = (snap) => snap && page.evaluate(sn => { try {
+    const s = Arena._state(); const all = new Set(sn.all);
+    Object.entries(s.players).forEach(([seat, p]) => {
+      Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (!all.has(z[i].uid)) z.splice(i, 1); });
+      const keep = new Set(sn.bf[seat] || []); const bf = p.zones.battlefield;
+      for (let i = bf.length - 1; i >= 0; i--) if (!keep.has(bf[i].uid)) { const c = bf.splice(i, 1)[0]; ['counters', 'tapped', 'attachedTo', 'damage', 'monstrous', 'phasedOut', 'faceDown', '_ov', 'sick', 'row'].forEach(k => delete c[k]); const o = s.players[c.owner || seat] || p; o.zones.library.unshift(c); }
+      if (p.emblems && sn.emb[seat] != null) p.emblems.length = Math.min(p.emblems.length, sn.emb[seat]);
+    });
+    s.stack.length = 0; if (s.fxDelayed) s.fxDelayed = s.fxDelayed.filter(d => all.has(d.srcUid)); s.extraTurns = []; if (s.fxLinked) Object.keys(s.fxLinked).forEach(k => { if (!all.has(k)) delete s.fxLinked[k]; });
+    if (s.attackers && s.attackers.clear) s.attackers.clear(); Arena.openTool('dice'); Arena.closeTool();
+  } catch (x) {} }, snap).catch(() => {});
+  const step0 = r.step; r.step = (pg, name, fn) => step0.call(r, pg, name, async () => { await trimHand(); const sn = await snapTable(); try { return await fn(); } finally { await page.keyboard.press('Escape').catch(() => {}); await restoreTable(sn); await wait(page, 200); } });
   const handCard = (uid) => page.locator(`#arena-hand .hand-card[data-uid="${uid}"]`);
   const choosing = () => page.locator('body.fx-choosing').count();
 
