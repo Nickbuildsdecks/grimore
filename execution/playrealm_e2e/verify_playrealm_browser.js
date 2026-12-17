@@ -1313,6 +1313,54 @@ async function suiteRules(browser, base, r) {
     assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
   });
+  await r.step(page, "Round 39: Valakut Awakening, Teferi's Ageless Insight, Clever Concealment and Bloodchief Ascension", async () => {
+    await toMain();
+    const opts = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    // Valakut Awakening: two cards to the bottom, then draw three
+    const va = await inject('Valakut Awakening', 'Instant', 'Put any number of cards from your hand on the bottom of your library, then draw that many cards plus one.');
+    const b1 = await inject('Test Bottom One', 'Sorcery', 'Draw a card.'); const b2 = await inject('Test Bottom Two', 'Sorcery', 'Draw a card.'); await wait(page, 300);
+    const h0 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    await handCard(va).click(); await wait(page, 500);
+    for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) { await settle(); await wait(page, 200); }
+    assert(await page.locator('#fx-picker.open').count(), 'Valakut Awakening should ask which cards go to the bottom');
+    await page.locator(`#fx-picker.open .fx-pick[data-uid="${b1}"]`).click(); await wait(page, 120);
+    await page.locator(`#fx-picker.open .fx-pick[data-uid="${b2}"]`).click(); await wait(page, 120);
+    await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 500);
+    await settle(); await wait(page, 400);
+    const h1 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    assert(h1 === h0 - 1 - 2 + 3, `hand should go ${h0} -> ${h0}, went to ${h1}`);
+    const bottom = await page.evaluate(() => Arena._state().players.me.zones.library.slice(-2).map(c => c.uid));
+    assert(bottom.includes(b1) && bottom.includes(b2), 'the two chosen cards should be on the bottom of the library');
+    // Teferi's Ageless Insight: a draw outside the draw step becomes two
+    await myCreature("Teferi's Ageless Insight", 'Legendary Enchantment', 'If you would draw a card except the first one you draw in each of your draw steps, draw two cards instead.', null, null); await wait(page, 200);
+    const dv = await inject('Test Divination', 'Sorcery', 'Draw two cards.'); await wait(page, 300);
+    const h2 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    await handCard(dv).click(); await wait(page, 500); await settle(); await wait(page, 500);
+    const h3 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    assert(h3 === h2 - 1 + 4, `with Teferi's Ageless Insight, draw two should draw four: hand ${h2} -> ${h3}`);
+    await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (/Ageless Insight/.test(bf[i].name)) bf.splice(i, 1); });
+    // Clever Concealment: the chosen creature phases out
+    const bear = await myCreature('Grizzly Bears', 'Creature — Bear', '', '2', '2'); await wait(page, 200);
+    const cc = await inject('Clever Concealment', 'Instant', 'Any number of target nonland permanents you control phase out.'); await wait(page, 300);
+    await handCard(cc).click(); await wait(page, 400);
+    assert(await choosing(), 'no target prompt for Clever Concealment');
+    await page.locator(`.seat-me .card[data-uid="${bear}"]`).click(); await wait(page, 300);
+    const done = page.locator('#mode-banner .fx-done'); if (await done.count()) { await done.click(); await wait(page, 300); }
+    await settle(); await wait(page, 500);
+    const ph = await page.evaluate(u => ({ out: (Arena._state().players.me.phasedOut || []).some(c => c.uid === u), bf: Arena._state().players.me.zones.battlefield.some(c => c.uid === u) }), bear);
+    assert(ph.out && !ph.bf, `the Bears should have phased out: ${JSON.stringify(ph)}`);
+    // Bloodchief Ascension with three quest counters: each card the opponent discards drains 2
+    const ba = await myCreature('Bloodchief Ascension', 'Enchantment', "At the beginning of each end step, if an opponent lost 2 or more life this turn, you may put a quest counter on Bloodchief Ascension. (Damage causes loss of life.)\nWhenever a card is put into an opponent's graveyard from anywhere, if Bloodchief Ascension has three or more quest counters on it, you may have that player lose 2 life. If you do, you gain 2 life.", null, null);
+    await page.evaluate(u => { const s = Arena._state(); s.players.me.zones.battlefield.find(x => x.uid === u).counters = { quest: 3 }; const p2 = s.players.p2; if (p2.prot) p2.prot = null; while (p2.zones.hand.length < 2 && p2.zones.library.length) p2.zones.hand.push(p2.zones.library.shift()); }, ba);
+    const mr = await inject('Test Mind Rot', 'Sorcery', 'Target player discards two cards.'); await wait(page, 300);
+    const lo = await life('p2'), lm = await life('me');
+    await handCard(mr).click(); await wait(page, 400);
+    assert(await choosing(), 'no target prompt for the discard spell');
+    await page.locator('.seat-opp .plate .plate-name').first().click(); await wait(page, 400);
+    await opts(); await opts();
+    assert((await life('p2')) === lo - 4 && (await life('me')) === lm + 4, `two discards should drain 4: opponent ${lo} -> ${await life('p2')}, you ${lm} -> ${await life('me')}`);
+    await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (/Bloodchief/.test(bf[i].name)) bf.splice(i, 1); });
+  });
   await r.step(page, 'Round 38: a creature that connives draws, discards, and grows when the discard is not a land', async () => {
     await toMain();
     const cv = await inject('Test Conniver', 'Creature — Rogue', 'When Test Conniver enters, it connives.');
