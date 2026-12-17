@@ -129,9 +129,11 @@ function frameOf(stack) {
     me.zones.hand.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid;
   }, card);
   // one step of answering whatever the table asks; returns 'idle' when nothing is open and nothing is pending
+  let trace = [];
   const step = async () => {
     const picker = page.locator('#fx-picker.open');
     if (await picker.count()) {
+      trace.push('picker' + (await picker.locator('.fx-pick').count()));
       const btn = picker.locator('.fx-picker-foot .arena-btn-primary');
       if (await btn.count() && await btn.isEnabled()) { await btn.click({ timeout: 2000 }).catch(() => {}); return 'acted'; }
       const pick = picker.locator('.fx-pick:not(.on)');
@@ -145,9 +147,10 @@ function frameOf(stack) {
     const full = page.locator('.fullscreen-overlay.open .arena-btn-primary');
     if (await full.count()) { await full.first().click({ timeout: 2000 }).catch(() => {}); return 'acted'; }
     const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary');
-    if (await dlg.count()) { await dlg.first().click({ timeout: 2000 }).catch(() => {}); return 'acted'; }
+    if (await dlg.count()) { trace.push('dialog'); await dlg.first().click({ timeout: 2000 }).catch(() => {}); return 'acted'; }
     const m = await page.evaluate(() => { const m = Arena._state().mode2; if (!m) return null; return { kind: m.kind, legal: m.legal ? Array.from(m.legal) : [], chosen: m.chosen ? Array.from(m.chosen) : [], upTo: !!m.upTo }; });
     if (m) {
+      trace.push(m.kind + m.legal.length);
       if (m.kind !== 'fx') { const c = page.locator('#mode-banner .mode-cancel').last(); if (await c.count()) await c.click({ timeout: 2000 }).catch(() => {}); return 'acted'; }
       const open = m.legal.filter(k => !m.chosen.includes(k));
       if (!open.length || (m.upTo && m.chosen.length)) { const d = page.locator('#mode-banner .fx-done'); if (await d.count()) { await d.click({ timeout: 2000 }).catch(() => {}); return 'acted'; } return 'stuck-target'; }
@@ -155,7 +158,14 @@ function frameOf(stack) {
       const k = open.find(x => x === 'p:p2') || open.find(x => /^c:/.test(x) && x.includes('smk')) || open[0];
       const sel = k.startsWith('p:') ? `.plate[data-seat="${k.slice(2)}"] .plate-name` : `.card[data-uid="${k.slice(2)}"]`;
       const n = page.locator(sel).first();
-      if (await n.count()) await n.click({ timeout: 2000, force: true }).catch(() => {});
+      if (await n.count()) {
+        const before = m.chosen.length;
+        await n.click({ timeout: 2000 }).catch(() => {});
+        await wait(120);
+        const after = await page.evaluate(() => { const m = Arena._state().mode2; return m && m.chosen ? m.chosen.size : -1; });
+        // a covered card (under the hand, say): press it the way the page itself would hear it
+        if (after === before) await page.evaluate((q) => { const el = document.querySelector(q); if (!el) return; for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) el.dispatchEvent(t.startsWith('pointer') ? new PointerEvent(t, { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse' }) : new MouseEvent(t, { bubbles: true, cancelable: true, button: 0 })); }, sel);
+      }
       else await page.evaluate((key) => { const m = Arena._state().mode2; if (m && m.chosen) m.chosen.add(key); }, k);
       return 'acted';
     }
@@ -174,6 +184,7 @@ function frameOf(stack) {
       await reset();
       if (!(await toMain())) { await reset(); }
       const e0 = errs.length;
+      trace = [];
       const uid = await inject(card);
       await wait(150);
       const h = page.locator(`#arena-hand .hand-card[data-uid="${uid}"]`);
@@ -189,7 +200,7 @@ function frameOf(stack) {
       else if (last !== 'idle') { res = 'stuck'; detail = last; }
       else {
         const at = await page.evaluate((u) => { const s = Arena._state(); for (const [seat, p] of Object.entries(s.players)) for (const [z, l] of Object.entries(p.zones)) if (l.some(c => c.uid === u)) return seat + ':' + z; return s.stack.some(x => x.card && x.card.uid === u) ? 'stack' : 'gone'; }, uid);
-        if (at === 'me:hand') { res = 'not-played'; const why = await page.evaluate(() => { const f = document.getElementById('advisor-rules-feed'); const l = f && f.lastElementChild; return l ? l.textContent.replace(/\s+/g, ' ').trim().slice(0, 140) : ''; }); detail = 'still in hand' + (why ? ' (table said: ' + safeMsg(why, card.oracle) + ')' : ''); }
+        if (at === 'me:hand') { res = 'not-played'; const why = await page.evaluate(() => { const f = document.getElementById('advisor-rules-feed'); const l = f && f.lastElementChild; return l ? l.textContent.replace(/\s+/g, ' ').trim().slice(0, 140) : ''; }); const mine = await page.evaluate(() => Arena._state().players.me.zones.battlefield.map(c => c.name.split(' ')[1] || c.name).join('/')); detail = 'still in hand' + (why ? ' (table said: ' + safeMsg(why, card.oracle) + ')' : '') + ` [seen: ${trace.slice(0, 8).join(',') || 'nothing'}; my side: ${mine}]`; }
         else detail = at;
       }
     } catch (e) { res = 'harness'; detail = String(e.message || e).split('\n')[0].slice(0, 120); }
