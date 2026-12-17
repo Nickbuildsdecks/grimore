@@ -51,9 +51,14 @@ jobs:
       - run: node execution/card_audit/unit.js
       - name: Download Scryfall oracle cards
         run: |
-          URL=$(curl -sf -H 'User-Agent: grimore-ci/1.0' -H 'Accept: application/json' https://api.scryfall.com/bulk-data/oracle-cards | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>console.log(JSON.parse(d).download_uri))")
-          curl -sfL -H 'User-Agent: grimore-ci/1.0' -o /tmp/oracle.json "$URL"
+          node execution/card_audit/fetch.js /tmp/oracle.json
       - run: node execution/card_audit/audit.js /tmp/oracle.json --samples
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: card-audit
+          path: execution/card_audit/out/
+          if-no-files-found: ignore
   # The legacy job above runs server.js on SQLite. Production runs it on Postgres, and db.js builds a
   # *different* table under the same name for each dialect -- so a route can be green there and 500
   # for every real user. This job is the only place the legacy server is exercised on the dialect it
