@@ -1545,6 +1545,8 @@
         kws.forEach(k => {
           out.keywords.push(k);
           if (k.name === 'unearth' && /^\{/.test(k.param || '')) k.status = 'auto';
+          if (k.name === 'transmute' && /^(\{[^}]+\})+$/.test(k.param || '')) k.status = 'auto';
+          if ((k.name === 'embalm' || k.name === 'eternalize') && /^(\{[^}]+\})+$/.test(k.param || '')) k.status = 'auto';
           if (k.name === 'extort') { const ex = parseEffect('you may pay {w/b}. if you do, each opponent loses 1 life and you gain that much life'); if (ex.status === 'auto') { k.status = 'auto'; out.triggers.push({ kind: 'trigger', text: 'extort', event: ['cast'], filter: {}, effect: ex, status: 'auto', keyword: true }); } }
           if (k.name === 'prowess') out.triggers.push({ kind: 'trigger', text: 'prowess', event: ['cast'], filter: { not: 'creature' }, effect: { targets: [], ops: [{ op: 'pump', to: { self: true }, p: 1, t: 1, kws: [] }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
           if (k.name === 'crew' && /^\d+$/.test(k.param)) {

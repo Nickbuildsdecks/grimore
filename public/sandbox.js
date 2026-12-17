@@ -7157,6 +7157,19 @@ const Arena = (() => {
     const cyc = fx.keywords.find(k => k.name === 'cycling' || /cycling$/.test(k.name));
     if (cyc) items.push({ label: `${cyc.find ? cyc.find[0].toUpperCase() + cyc.find.slice(1) + 'cycling' : 'Cycle'}${cyc.param ? ' (' + cyc.param.toUpperCase() + ')' : ''}`, fn: () => fxCycle(c, cyc) });
     fx.activated.forEach((ab, i) => { if (ab.cost && ab.cost.discardSelf && ab.effect && ab.status !== 'none') items.push({ label: `Activate from hand: ${fxAbilityLabel(c, ab)}`, fn: () => fxActivate(c, i) }); });
+    // transmute (CR 702.53): discard it as a sorcery, search for a card with the same mana value
+    const tm = fx.keywords.find(k => k.name === 'transmute' && k.status === 'auto');
+    if (tm) items.push({ label: `Transmute (${String(tm.param).toUpperCase()})`, fn: () => {
+      const loc = findCard(c.uid); if (!loc || loc.zone !== 'hand') return;
+      if (!rulesGate(isMyTurn() && MAIN_PHASES.includes(state.phase) && state.stack.length === 0, 'Transmute only as a sorcery: your main phase, with an empty stack.', '702.53a')) return;
+      checkpoint(`Transmute ${c.name}`);
+      const mv = c.cmc || 0;
+      log(`You paid ${escapeHtml(String(tm.param).toUpperCase())} and discarded ${nm(c)} to transmute it. Tap that much mana.`);
+      moveCard(c.uid, loc.seat, 'graveyard', { silent: true });
+      fxDiscarded(loc.seat, [c.uid]);
+      fxPushAbility(c, loc.seat, { text: `search your library for a card with mana value ${mv}, reveal it, put it into your hand, then shuffle`, ops: [{ op: 'search', amt: { n: 1 }, dest: 'hand', tapped: false, filter: 'card', mvMin: mv, mvMax: mv, optional: true }, { op: 'shuffle' }] });
+      fxAfterStackChange();
+    } });
     return items;
   }
   function fxNoMaxHand(seat) {
@@ -7250,6 +7263,22 @@ const Arena = (() => {
       checkpoint(`Unearth ${c.name}`);
       log(`You paid ${escapeHtml(String(ue.param).toUpperCase())} to unearth ${nm(c)}. Tap that much mana.`);
       fxPushAbility(c, 'me', { text: 'return ~ from your graveyard to the battlefield. it gains haste. exile it at the beginning of the next end step or if it would leave the battlefield', ops: [{ op: 'reanimate', to: { self: true }, fromGrave: true }, { op: 'pump', to: { self: true }, p: 0, t: 0, kws: ['haste'] }, { op: 'exileOnLeave', to: { self: true } }, { op: 'delayed', when: 'nextEnd', ops: [{ op: 'exile', to: { self: true } }] }] }, [], { kindLabel: 'unearth' });
+      fxAfterStackChange();
+    } });
+    // embalm and eternalize (CR 702.128, 702.129): exile it from your graveyard, then a token copy of it enters
+    const em = fx.keywords.find(k => (k.name === 'embalm' || k.name === 'eternalize') && k.status === 'auto' && /^(\{[^}]+\})+$/.test(k.param || ''));
+    if (em) items.push({ label: `${em.name === 'embalm' ? 'Embalm' : 'Eternalize'} (${String(em.param).toUpperCase()})`, fn: () => {
+      if (!rulesGate(isMyTurn() && MAIN_PHASES.includes(state.phase) && state.stack.length === 0, `${em.name === 'embalm' ? 'Embalm' : 'Eternalize'} only as a sorcery: your main phase, with an empty stack.`, em.name === 'embalm' ? '702.128a' : '702.129a')) return;
+      checkpoint(`${em.name === 'embalm' ? 'Embalm' : 'Eternalize'} ${c.name}`);
+      const f = faceOf(c);
+      const tl = String(f.typeLine || '').replace(/^Token\s+/i, '');
+      const parts = tl.split(/\s+[—-]\s+/);
+      const subs = (parts[1] || '').split(/\s+/).filter(Boolean);
+      if (!subs.includes('Zombie')) subs.unshift('Zombie');
+      const def = { name: f.name, sid: c.sid, img: c.img, typeLine: 'Token ' + parts[0] + ' — ' + subs.join(' '), oracle: f.oracle || '', power: em.name === 'eternalize' ? 4 : f.power, toughness: em.name === 'eternalize' ? 4 : f.toughness, colors: em.name === 'eternalize' ? 'B' : 'W', manaCost: '', cmc: 0 };
+      log(`You paid ${escapeHtml(String(em.param).toUpperCase())} and exiled ${nm(c)} to ${em.name} it. Tap that much mana.`);
+      moveCard(c.uid, 'me', 'exile', { silent: true });
+      fxPushAbility(c, 'me', { text: `create a token that's a copy of ~, except it's a ${em.name === 'eternalize' ? '4/4 black' : 'white'} zombie with no mana cost`, ops: [{ op: 'tokens', amt: { n: 1 }, def }] });
       fxAfterStackChange();
     } });
     return items;

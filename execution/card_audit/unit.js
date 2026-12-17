@@ -751,5 +751,8 @@ card("Trailblazer's Boots", 'Artifact — Equipment', 'Equipped creature has non
 card('Brotherhood Regalia', 'Artifact — Equipment', "Equipped creature has ward {2} and can't be blocked.\nEquip legendary creature {1}\nEquip {3}", a => { assert.deepEqual(a.statics[0].buff.kws, ['ward {2}']); assert.ok(a.statics[0].restrict.unblockable); });
 card("Bender's Waterskin", 'Artifact', "Untap Bender's Waterskin during each other player's untap step.\n{T}: Add one mana of any color.", a => { assert.equal(a.coverage, 'full'); assert.equal(a.statics[0].untapOthers, 'self'); });
 card('Faeburrow Elder', 'Creature — Treefolk Druid', 'Vigilance\nFaeburrow Elder gets +1/+1 for each color among permanents you control.\n{T}: For each color among permanents you control, add one mana of that color.', a => { assert.equal(a.coverage, 'full'); assert.equal(a.statics[0].self.perColors, 1); });
+card('Fanatic of Rhonas', 'Creature — Snake Druid', '{T}: Add {G}.\n{T}: Add {G}{G}{G}{G}. Activate only if you control a creature with power 4 or greater.\nEternalize {2}{G}{G}', a => { assert.equal(a.keywords.find(k => k.name === 'eternalize').status, 'auto'); });
+card('Angel of Sanctions', 'Creature — Angel', 'Flying\nWhen Angel of Sanctions enters, you may exile target nonland permanent an opponent controls until Angel of Sanctions leaves the battlefield.\nEmbalm {5}{W}', a => { assert.equal(a.keywords.find(k => k.name === 'embalm').status, 'auto'); });
+card('Muddle the Mixture', 'Instant', 'Counter target instant or sorcery spell.\nTransmute {1}{U}{U}', a => { assert.equal(a.coverage, 'full'); assert.equal(a.keywords.find(k => k.name === 'transmute').status, 'auto'); });
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);

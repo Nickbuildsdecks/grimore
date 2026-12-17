@@ -986,6 +986,33 @@ async function suiteRules(browser, base, r) {
     assert(pt2.power === 3 && pt2.toughness === 3, 'adding a blue permanent did not make Faeburrow Elder 3/3: ' + JSON.stringify(pt2));
     await dropMine('Faeburrow Elder'); await dropMine('Test Blue');
   });
+  await r.step(page, 'Eternalize makes a 4/4 black Zombie copy from the graveyard, and transmute finds a card with the same mana value', async () => {
+    await toMain();
+    const fan = await inject('Fanatic of Rhonas', 'Creature — Snake Druid', '{T}: Add {G}.\n{T}: Add {G}{G}{G}{G}. Activate only if you control a creature with power 4 or greater.\nEternalize {2}{G}{G} ({2}{G}{G}, Exile this card from your graveyard: Create a token that\'s a copy of it, except it\'s a 4/4 black Zombie Snake Druid with no mana cost. Eternalize only as a sorcery.)'); await wait(page, 300);
+    await page.evaluate(u => { const me = Arena._state().players.me; const i = me.zones.hand.findIndex(c => c.uid === u); const [c] = me.zones.hand.splice(i, 1); c.power = '1'; c.toughness = '4'; c.colors = 'G'; c.manaCost = '{3}{G}'; c.cmc = 4; me.zones.graveyard.push(c); Arena.openTool('dice'); Arena.closeTool(); }, fan); await wait(page, 300);
+    await page.locator('.seat-me .pile-graveyard').click({ button: 'right' }); await wait(page, 300);
+    assert(await page.locator('#card-ctx-menu .ctx-item', { hasText: 'Eternalize' }).count(), 'no Eternalize item on the graveyard card');
+    await menuClick(page, 'Eternalize'); await wait(page, 400);
+    await settle(); await wait(page, 500);
+    assert((await where(fan)) === 'me:exile', `the card is in ${await where(fan)}, wanted exile`);
+    const tok = await page.evaluate(() => { const c = Arena._state().players.me.zones.battlefield.find(x => x.isToken && x.name === 'Fanatic of Rhonas'); return c ? Arena._types(c.uid) : null; });
+    assert(tok, 'no Fanatic of Rhonas token entered');
+    assert(tok.pt.power === 4 && tok.pt.toughness === 4 && tok.colors === 'B' && /Zombie/.test(tok.typeLine), 'the token is not a 4/4 black Zombie: ' + JSON.stringify(tok));
+    await dropMine('Fanatic of Rhonas');
+    // transmute: Muddle the Mixture (mana value 2) finds a mana value 2 card
+    const mu = await inject('Muddle the Mixture', 'Instant', 'Counter target instant or sorcery spell.\nTransmute {1}{U}{U} ({1}{U}{U}, Discard this card: Search your library for a card with the same mana value as this card, reveal it, put it into your hand, then shuffle. Transmute only as a sorcery.)'); await wait(page, 300);
+    const two = await page.evaluate(u => { const me = Arena._state().players.me; const m = me.zones.hand.find(c => c.uid === u); m.manaCost = '{U}{U}'; m.cmc = 2; me.zones.library.forEach((c, i) => { c.cmc = i === 3 ? 2 : 5; }); return me.zones.library[3].uid; }, mu); await wait(page, 200);
+    await handCard(mu).click({ button: 'right' }); await wait(page, 300);
+    assert(await page.locator('#card-ctx-menu .ctx-item', { hasText: 'Transmute' }).count(), 'no Transmute item on the card in hand');
+    await menuClick(page, 'Transmute'); await wait(page, 400);
+    for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 300);
+    const offered = await page.locator('#fx-picker.open .fx-pick').count();
+    assert(offered === 1, `the search offered ${offered} cards, wanted only the one with mana value 2`);
+    await pickFirst(two);
+    await settle(); await wait(page, 500);
+    assert((await where(two)) === 'me:hand', `the mana value 2 card is in ${await where(two)}`);
+    assert((await where(mu)) === 'me:graveyard', `Muddle the Mixture is in ${await where(mu)}`);
+  });
   await r.step(page, "Thassa's Oracle wins the game when your devotion to blue covers your library", async () => {
     await toMain();
     const to = await inject("Thassa's Oracle", 'Creature — Merfolk Wizard', "When Thassa's Oracle enters, look at the top X cards of your library, where X is your devotion to blue. Put up to one of them on top of your library and the rest on the bottom of your library in a random order. If X is greater than or equal to the number of cards in your library, you win the game."); await wait(page, 300);
