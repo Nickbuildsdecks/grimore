@@ -1260,6 +1260,52 @@
   }
 
   // ── Static abilities ────────────────────────────────────
+  // "enchanted creature loses all abilities and is a green elk creature with base power and toughness 3/3"
+  function parseOverlay(line) {
+    let m, rest, lose = false;
+    const ov = {};
+    if (/^enchanted (?:creature|permanent) loses all abilities$/.test(line)) return { loseAll: true };
+    if ((m = /^enchanted (?:creature|permanent) loses all abilities and is (an? .+)$/.exec(line))) { lose = true; rest = m[1]; }
+    else if ((m = /^enchanted (?:creature|permanent) is (an? .+)$/.exec(line))) rest = m[1];
+    else return null;
+    const tail = /,? and (?:it )?loses all (?:other )?(?:abilities|card types and abilities)(?:, card types, and creature types)?$/.exec(rest);
+    if (tail) { lose = true; rest = rest.slice(0, tail.index); }
+    const nm = / named ([a-z][a-z' -]*)$/.exec(rest);
+    if (nm) { ov.name = nm[1].replace(/\b[a-z]/g, x => x.toUpperCase()); rest = rest.slice(0, nm.index); }
+    const texts = [];
+    const hm = /,? and has ([a-z, ]+)$/.exec(rest);
+    if (hm) { const kws = kwSplit(hm[1]); if (!kws.length) return null; texts.push(...kws); rest = rest.slice(0, hm.index); }
+    const pm = / with base power and toughness (\d+)\/(\d+)$/.exec(rest);
+    if (pm) { ov.pt = [+pm[1], +pm[2]]; rest = rest.slice(0, pm.index); }
+    const am = / with "([^"]+?),?"$/.exec(rest);
+    if (am) { texts.unshift(am[1].replace(/~/g, 'this artifact')); rest = rest.slice(0, am.index); }
+    const dm = /^an? ([a-z ]+)$/.exec(rest);
+    if (!dm) return null;
+    const words = dm[1].split(' ').filter(Boolean);
+    const COL = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
+    let colors = null;
+    while (words.length && (COL[words[0]] || words[0] === 'colorless' || (words[0] === 'and' && colors != null))) { const w = words.shift(); if (w === 'colorless') colors = ''; else if (COL[w]) colors = (colors || '') + COL[w]; }
+    if (colors != null) ov.colors = colors;
+    if (/^in addition to/.test(words.join(' '))) return null;
+    const CT = ['artifact', 'creature', 'land', 'enchantment', 'planeswalker'];
+    const cap = (w) => w[0].toUpperCase() + w.slice(1);
+    const types = words.filter(w => CT.includes(w)), subs = words.filter(w => !CT.includes(w)).map(cap);
+    if (!types.length && !subs.length) return null;
+    if (types.length) {
+      // card types are written in the usual order on a type line
+      const order = ['artifact', 'enchantment', 'land', 'planeswalker', 'creature'];
+      ov.typeLine = types.sort((a, b) => order.indexOf(a) - order.indexOf(b)).map(cap).join(' ') + (subs.length ? ' — ' + subs.join(' ') : '');
+      // a land given a basic land type loses its other abilities and taps for that color (CR 305.7)
+      const BASIC = { Plains: 'W', Island: 'U', Swamp: 'B', Mountain: 'R', Forest: 'G' };
+      const b = subs.filter(x => BASIC[x]);
+      if (types.includes('land') && b.length) { lose = true; texts.unshift(...b.map(x => `{t}: add {${BASIC[x].toLowerCase()}}`)); }
+      if (!types.includes('creature')) delete ov.pt;
+    } else ov.subtypes = subs.join(' ');
+    if (lose) ov.loseAll = true;
+    if (texts.length) ov.text = texts.join('\n');
+    if (!ov.loseAll && !ov.typeLine && !ov.subtypes) return null;
+    return ov;
+  }
   function parseStatic(line) {
     // "as long as X, Y", "Y as long as X", "during your turn, Y" (CR 611.3a): Y applies only while X is true
     let cm = /^as long as (.+?), (.+)$/.exec(line) || /^during your turn, (.+)$/.exec(line) || /^(.+) as long as (.+)$/.exec(line);
@@ -1373,6 +1419,9 @@
     if ((m = /^as ~ enters(?: the battlefield)?, choose a (creature type|color|basic land type|card type|opponent|player)$/.exec(line))) return { kind: 'static', text: line, chooseOnEnter: m[1], status: 'auto' };
     if (/^(?:lands|creatures|artifacts|permanents|other creatures|nontoken creatures) you control have "\{t\}: add [^"]+\."?$|^each land is an? (?:plains|island|swamp|mountain|forest) in addition to its other land types$/.test(line)) return { kind: 'static', text: line, status: 'none' };
     if ((m = /^(?:~ enters(?: the battlefield)? with|~ enters with) (\w+) ([+-]1\/[+-]1|\w+) counters? on it$/.exec(line))) return { kind: 'static', text: line, entersWith: { n: num(m[1]), kind: m[2] }, status: 'auto' };
+    // Kenrith's Transformation, Darksteel Mutation, Imprisoned in the Moon, Song of the Dryads, Lignify:
+    // an aura that makes the permanent it's on into something else (CR 613: types, then abilities, then base P/T)
+    { const ov = parseOverlay(line); if (ov) return { kind: 'static', text: line, overlay: ov, status: 'auto' }; }
     // Champion's Helm: "as long as equipped creature is legendary, it has hexproof"
     if ((m = /^as long as (?:enchanted|equipped) creature is legendary, it has (.+)$/.exec(line))) { const kws = kwSplit(m[1]); return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws, ifLegendary: true }, status: kws.length ? 'auto' : 'manual' }; }
     if ((m = /^(enchanted|equipped) creature gets ([+-]\d+)\/([+-]\d+)(?: and has (.+))?$/.exec(line))) { const kws = m[4] ? kwSplit(m[4]) : []; return { kind: 'static', text: line, buff: { who: 'attached', p: +m[2], t: +m[3], kws }, status: m[4] && !kws.length ? 'assist' : 'auto' }; }
@@ -1578,9 +1627,12 @@
       }
     }
     // aura: "enchant creature" targets on cast
-    const enchant = out.keywords.find(k => k.name === 'enchant');
+    const enchant = out.keywords.find(k => k.name === 'enchant') || (out.nodes.find(n => n.keyword && n.keyword.name === 'enchant') || {}).keyword;
     if (enchant) {
-      const r = readTarget(enchant.param + ' ', 0) || readTarget(enchant.param, 0);
+      const ep = String(enchant.param).replace(/, (?:or )?/g, ' or ');
+      const r = readTarget(ep + ' ', 0) || readTarget(ep, 0);
+      // "enchant creature, land, or planeswalker": every kind named
+      if (r && /\bor\b/.test(ep)) { const ks = ep.split(' or ').map(x => x.trim()); if (ks.every(k => /^(creature|land|planeswalker|artifact|enchantment|permanent)$/.test(k))) r.spec.kinds = ks; }
       out.enchant = r ? r.spec : { kinds: ['permanent'], ctrl: null, adj: [] };
     }
     const kwNames = out.keywords.map(k => k.name);

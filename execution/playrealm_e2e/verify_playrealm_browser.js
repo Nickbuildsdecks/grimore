@@ -268,7 +268,8 @@ async function suiteRules(browser, base, r) {
   });
   const life = (seat) => page.evaluate(s => Arena._state().players[s].life, seat);
   const where = (uid) => page.evaluate(u => { const s = Arena._state(); for (const [seat, p] of Object.entries(s.players)) for (const [z, list] of Object.entries(p.zones)) if (list.some(c => c.uid === u)) return seat + ':' + z; if (s.stack.some(x => x.card.uid === u)) return 'stack'; return null; }, uid);
-  const settle = async () => { for (let i = 0; i < 30; i++) { if (!(await page.evaluate(() => Arena._state().stack.length))) return; await wait(page, 400); } };
+  // waits for the stack and any triggers still being put on it
+  const settle = async () => { for (let i = 0; i < 30; i++) { if (!(await page.evaluate(() => { const d = Arena._debug ? Arena._debug() : {}; return Arena._state().stack.length || d.queue || d.flushing; }))) return; await wait(page, 400); } };
   const handCard = (uid) => page.locator(`#arena-hand .hand-card[data-uid="${uid}"]`);
   const choosing = () => page.locator('body.fx-choosing').count();
 
@@ -740,7 +741,7 @@ async function suiteRules(browser, base, r) {
     await handCard(g).click(); await wait(page, 500);
     for (let i = 0; i < 12; i++) {
       if (await choosing()) { await page.locator('.seat-opp .plate .plate-name').first().click(); await wait(page, 300); }
-      if (!(await page.evaluate(() => Arena._state().stack.length)) && !(await choosing())) break;
+      if (!(await page.evaluate(() => { const d = Arena._debug(); return Arena._state().stack.length || d.queue || d.flushing; })) && !(await choosing())) break;
       await wait(page, 400);
     }
     await settle(); await wait(page, 400);
@@ -930,6 +931,38 @@ async function suiteRules(browser, base, r) {
     assert(h1 === h0, `hand went from ${h0} to ${h1}; casting the 4/4 should draw one card`);
     const bctr = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); return c ? (c.counters['+1/+1'] || 0) : -1; }, big);
     assert(bctr === 0, `the 4/4 got ${bctr} counters, wanted none`);
+  });
+  await r.step(page, "Kenrith's Transformation turns a flier into a 3/3 Elk, and Imprisoned in the Moon turns a creature into a land", async () => {
+    await toMain();
+    const flier = async (nm) => { const u = await oppBear(); await page.evaluate(([x, n]) => { const c = Arena._state().players.p2.zones.battlefield.find(y => y.uid === x); c.name = n; c.oracle = c.oracleText = c.oracle_text = 'Flying'; c.power = '4'; c.toughness = '4'; c.colors = 'R'; Arena.openTool('dice'); Arena.closeTool(); }, [u, nm]); await wait(page, 300); return u; };
+    const enchant = async (aura, target) => {
+      await handCard(aura).click(); await wait(page, 400);
+      assert(await choosing(), 'no prompt to choose what to enchant');
+      await page.locator(`.seat-opp .card[data-uid="${target}"]`).click(); await wait(page, 400);
+      await settle(); await wait(page, 500);
+    };
+    const drake = await flier('Test Drake');
+    const t0 = await page.evaluate(u => Arena._types(u), drake);
+    assert(t0.flying && t0.pt.power === 4, 'the test creature is not a 4/4 flier to start with: ' + JSON.stringify(t0));
+    const kt = await inject("Kenrith's Transformation", 'Enchantment — Aura', "Enchant creature\nWhen Kenrith's Transformation enters, draw a card.\nEnchanted creature loses all abilities and is a green Elk creature with base power and toughness 3/3. (It loses all other card types and creature types.)"); await wait(page, 300);
+    const h0 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    await enchant(kt, drake);
+    const t1 = await page.evaluate(u => Arena._types(u), drake);
+    assert(t1.pt.power === 3 && t1.pt.toughness === 3, 'the enchanted creature is not 3/3: ' + JSON.stringify(t1));
+    assert(!t1.flying, 'the enchanted creature still has flying');
+    assert(/Elk/.test(t1.typeLine) && t1.colors === 'G', 'the enchanted creature is not a green Elk: ' + JSON.stringify(t1));
+    assert((await page.evaluate(() => Arena._state().players.me.zones.hand.length)) === h0 - 1 + 1, 'the aura did not draw a card when it entered');
+    // the aura leaves: the creature is itself again
+    await page.evaluate(u => { const bf = Arena._state().players.me.zones.battlefield; const i = bf.findIndex(c => c.uid === u); if (i >= 0) bf.splice(i, 1); Arena.openTool('dice'); Arena.closeTool(); }, kt); await wait(page, 300);
+    const t2 = await page.evaluate(u => Arena._types(u), drake);
+    assert(t2.flying && t2.pt.power === 4, 'the creature did not go back to a 4/4 flier when the aura left: ' + JSON.stringify(t2));
+    const im = await inject('Imprisoned in the Moon', 'Enchantment — Aura', 'Enchant creature, land, or planeswalker\nEnchanted permanent is a colorless land with "{T}: Add {C}" and loses all other card types and abilities.'); await wait(page, 300);
+    await enchant(im, drake);
+    const t3 = await page.evaluate(u => Arena._types(u), drake);
+    assert(!t3.creature && t3.land && !t3.flying, 'the enchanted permanent is not a land with no other types: ' + JSON.stringify(t3));
+    assert(t3.colors === '', 'the land is not colorless: ' + JSON.stringify(t3));
+    assert((await where(drake)) === 'p2:battlefield', 'the land left the battlefield');
+    await page.evaluate(([a, b]) => { const s = Arena._state(); for (const [z, u] of [['me', a], ['p2', b]]) { const bf = s.players[z].zones.battlefield; const i = bf.findIndex(c => c.uid === u); if (i >= 0) bf.splice(i, 1); } Arena.openTool('dice'); Arena.closeTool(); }, [im, drake]); await wait(page, 300);
   });
   await r.step(page, "Thassa's Oracle wins the game when your devotion to blue covers your library", async () => {
     await toMain();

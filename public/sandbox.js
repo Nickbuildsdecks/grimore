@@ -298,8 +298,49 @@ const Arena = (() => {
     return c;
   }
   function faceOf(c) {
-    if (c.flipped && c.faces && c.faces[1]) return Object.assign({}, c, c.faces[1]);
-    return c;
+    let f = c;
+    if (c.flipped && c.faces && c.faces[1]) f = Object.assign({}, c, c.faces[1]);
+    if (c && c.uid && !fxOvBusy && typeof fxOverlays === 'function') { const ov = fxOverlays().get(c.uid); if (ov) f = fxApplyOv(f, ov); }
+    return f;
+  }
+  // ── Auras that turn a permanent into something else ──
+  // Kenrith's Transformation, Darksteel Mutation, Song of the Dryads, Imprisoned in the Moon.
+  // Worked out once per moment, like the other static abilities, and applied through faceOf()
+  // so the card's types, text, colors and base P/T all read the new values (CR 613).
+  var fxOvCache = null, fxOvBusy = false;
+  function fxOverlays() {
+    if (fxOvCache) return fxOvCache;
+    const map = new Map();
+    fxOvCache = map;
+    queueMicrotask(() => { fxOvCache = null; });
+    const FXL = (typeof window !== 'undefined' && window.CardFx) || null;
+    if (!FXL || typeof state === 'undefined' || !state || !state.players) return map;
+    fxOvBusy = true;
+    try {
+      Object.entries(state.players).forEach(([seat, p]) => (p.zones.battlefield || []).forEach(src => {
+        if (src.faceDown || !src.attachedTo) return;
+        if (src._ov && !isLocalSeat(seat)) { map.set(src.attachedTo, Object.assign({}, map.get(src.attachedTo) || {}, src._ov)); return; }
+        const oracle = src.oracle;
+        if (!oracle || !/enchanted (?:creature|permanent)/i.test(oracle)) return;
+        let a; try { a = FXL.analyze({ name: src.name, oracle, typeLine: src.typeLine || '' }); } catch (e) { return; }
+        (a.statics || []).forEach(st => { if (st.overlay && st.status === 'auto') map.set(src.attachedTo, Object.assign({}, map.get(src.attachedTo) || {}, st.overlay)); });
+      }));
+    } finally { fxOvBusy = false; }
+    return map;
+  }
+  function fxApplyOv(f, ov) {
+    const out = Object.assign({}, f);
+    const tl = String(f.typeLine || '');
+    if (ov.typeLine) {
+      const sup = (tl.split(/\s+[—-]\s+/)[0].match(/\b(Legendary|Snow|World)\b/g) || []).join(' ');   // supertypes stay
+      out.typeLine = (sup ? sup + ' ' : '') + ov.typeLine;
+    } else if (ov.subtypes) out.typeLine = tl.split(/\s+[—-]\s+/)[0] + ' — ' + ov.subtypes;
+    if (ov.loseAll) { const t = ov.text || ''; out.oracle = out.oracleText = out.oracle_text = out.text = t; out.keywords = []; out.faces = null; }
+    if (ov.pt) { out.power = ov.pt[0]; out.toughness = ov.pt[1]; }
+    else if (ov.typeLine && !/creature/i.test(ov.typeLine)) { out.power = null; out.toughness = null; }
+    if (ov.colors != null) out.colors = ov.colors;
+    if (ov.name) out.name = ov.name;
+    return out;
   }
   function basePT(c) {
     const ap = (c.eotFlags && c.eotFlags.pt) || c._ap;     // a manland's set P/T this turn
@@ -4407,6 +4448,7 @@ const Arena = (() => {
       });
       if (ab.p || ab.t || ab.k.length || ab.ca || ab.cb || ab.nu || ab.ub) out.ab = ab;
     }
+    if (fx && c.attachedTo && isRemoteUid(c.attachedTo)) { const st = fx.statics.find(x => x.overlay && x.status === 'auto'); if (st) out.ov = st.overlay; }
     if (fx) {
       const th = { p: 0, t: 0, k: [] };
       fx.statics.forEach(st => { if (st.buff && st.buff.who === 'theirs') { th.p += st.buff.p || 0; th.t += st.buff.t || 0; th.k.push(...(st.buff.kws || [])); } });
@@ -4420,6 +4462,9 @@ const Arena = (() => {
     c._ap = Array.isArray(w.ap) ? [int(w.ap[0], 0, 99), int(w.ap[1], 0, 99)] : null;
     const rb = (b) => b && typeof b === 'object' ? { p: int(b.p, -99, 99), t: int(b.t, -99, 99), k: Array.isArray(b.k) ? b.k.slice(0, 8).map(x => str(x, 80)).filter(fxKwOk) : [], ca: !!b.ca, cb: !!b.cb, nu: !!b.nu, ub: !!b.ub } : null;
     c._ab = rb(w.ab); c._th = rb(w.th);
+    const o = w.ov && typeof w.ov === 'object' ? w.ov : null;
+    c._ov = o ? { loseAll: !!o.loseAll, pt: Array.isArray(o.pt) ? [int(o.pt[0], 0, 99), int(o.pt[1], 0, 99)] : undefined, colors: typeof o.colors === 'string' && /^[WUBRG]{0,5}$/.test(o.colors) ? o.colors : undefined, typeLine: o.typeLine ? str(o.typeLine, 80) : undefined, subtypes: o.subtypes ? str(o.subtypes, 40) : undefined, text: o.text ? str(o.text, 200) : undefined, name: o.name ? str(o.name, 40) : undefined } : null;
+    if (c._ov) Object.keys(c._ov).forEach(k => c._ov[k] === undefined && delete c._ov[k]);
   }
   var fxKwList = (t) => Object.entries(KW_FLAG).filter(([, f]) => t[f]).map(([k]) => k);
 
@@ -6613,7 +6658,7 @@ const Arena = (() => {
       const cands = fxCandidates(fx.enchant, seat, c.uid, 0);
       if (!cands.length) { if (seat === 'me') toast(`There's nothing for ${escapeHtml(c.name)} to enchant.`, 'warn', '303.4a'); return false; }
       let pick;
-      if (!fxHuman(seat)) pick = fxAutoPick(fx.enchant, cands, seat, { ops: fx.statics.some(s => s.restrict) ? [{ op: 'tap', to: { t: 0 } }] : [{ op: 'pump', to: { t: 0 }, p: 1, t: 1 }] }, 0, 0);
+      if (!fxHuman(seat)) pick = fxAutoPick(fx.enchant, cands, seat, { ops: fx.statics.some(s => s.restrict || s.overlay) ? [{ op: 'tap', to: { t: 0 } }] : [{ op: 'pump', to: { t: 0 }, p: 1, t: 1 }] }, 0, 0);
       else { pick = await fxClickTarget(fx.enchant, cands, c, FX.describeTarget(fx.enchant) + ' to enchant', false); if (!pick) return false; }
       extra.auraTarget = pick;
     }
@@ -8247,7 +8292,7 @@ const Arena = (() => {
     // multiplayer bridge
     _mpBegin, _mpGetSnapshot, _mpApplyRemote, _mpNotify, _mpOnAction, _mpSeatGone, _mpConcede, _mpExportLocal, _mpResume,
     // debug / tests
-    _state: () => state, executeAITurn, _fxCastLock: (s) => fxCastLock(s), _pt: (c) => effectivePT(c), _prot: (u) => { const c = cardByUid(u); return c ? (typesOf(c).prot || []) : []; }, _debug: (u) => { const c = u ? cardByUid(u) : null; const t = c ? typesOf(c) : {}; return { flushing: fxFlushing, queue: fxQueue.length, sba: sbaQueued, combat: combatBusy, mode: state.mode2 ? state.mode2.kind : null, card: c ? { damage: c.damage, pt: effectivePT(c), indestructible: !!t.hasIndestructible, creature: !!t.isCreature, faceDown: !!c.faceDown } : null, bf: Object.fromEntries(Object.entries(state.players).map(([k, p]) => [k, p.zones.battlefield.map(x => x.name).slice(0, 20)])) }; },
+    _state: () => state, executeAITurn, _fxCastLock: (s) => fxCastLock(s), _pt: (c) => effectivePT(c), _prot: (u) => { const c = cardByUid(u); return c ? (typesOf(c).prot || []) : []; }, _types: (u) => { const c = cardByUid(u); if (!c) return null; const t = typesOf(c), f = faceOf(c); return { flying: !!t.hasFlying, creature: !!t.isCreature, land: !!t.isLand, artifact: !!t.isArtifact, indestructible: !!t.hasIndestructible, typeLine: f.typeLine, colors: f.colors, name: f.name, pt: effectivePT(c) }; }, _debug: (u) => { const c = u ? cardByUid(u) : null; const t = c ? typesOf(c) : {}; return { flushing: fxFlushing, queue: fxQueue.length, sba: sbaQueued, combat: combatBusy, mode: state.mode2 ? state.mode2.kind : null, card: c ? { damage: c.damage, pt: effectivePT(c), indestructible: !!t.hasIndestructible, creature: !!t.isCreature, faceDown: !!c.faceDown } : null, bf: Object.fromEntries(Object.entries(state.players).map(([k, p]) => [k, p.zones.battlefield.map(x => x.name).slice(0, 20)])) }; },
   };
 })();
 
