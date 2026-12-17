@@ -365,5 +365,65 @@ card("Jeska's Will", 'Sorcery', "Choose one. If you control a commander as you c
   assert.equal(a.coverage, 'full'); assert.ok(a.spell.modal.cmdBoth); assert.equal(a.spell.modal.effects.length, 2);
 });
 
+// round 8: graveyard searches, upkeep conditions, pacts, bounce lands, clones, equipment
+card('Entomb', 'Instant', 'Search your library for a card, put that card into your graveyard, then shuffle.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual([sp(a)[0].op, sp(a)[0].dest, sp(a)[0].amt.n], ['search', 'graveyard', 1]);
+});
+card('Buried Alive', 'Sorcery', 'Search your library for up to three creature cards, put them into your graveyard, then shuffle.', a => {
+  assert.deepEqual([sp(a)[0].dest, sp(a)[0].filter, sp(a)[0].amt.n], ['graveyard', 'creature', 3]);
+});
+card('Land Tax', 'Enchantment', 'At the beginning of your upkeep, if an opponent controls more lands than you, you may search your library for up to three basic land cards, reveal them, put them into your hand, then shuffle.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.triggers[0].ifCond, { oppMoreLands: true });
+});
+card('Force of Negation', 'Instant', "If it's not your turn, you may exile a blue card from your hand rather than pay this spell's mana cost.\nCounter target noncreature spell. If that spell is countered this way, exile it instead of putting it into its owner's graveyard.", a => {
+  assert.equal(a.coverage, 'full'); assert.ok(sp(a)[0].exile); assert.deepEqual(a.statics[0].altCost.cond, { notYourTurn: true });
+});
+card('Pact of Negation', 'Instant', "Counter target spell.\nAt the beginning of your next upkeep, pay {3}{U}{U}. If you don't, you lose the game.", a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(sp(a)[1], { op: 'delayed', when: 'yourUpkeep', ops: [{ op: 'payOrLose', mana: '{3}{U}{U}' }] });
+});
+card("Herald's Horn", 'Artifact', "As Herald's Horn enters, choose a creature type.\nCreature spells you cast of the chosen type cost {1} less to cast.\nAt the beginning of your upkeep, look at the top card of your library. If it's a creature card of the chosen type, you may reveal it and put it into your hand.", a => {
+  assert.equal(a.coverage, 'full'); assert.equal(op(a.triggers[0].effect).op, 'topToHandIf');
+});
+card('Simic Growth Chamber', 'Land', "Simic Growth Chamber enters tapped.\nWhen Simic Growth Chamber enters, return a land you control to its owner's hand.\n{T}: Add {G}{U}.", a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(op(a.triggers[0].effect), { op: 'returnOwn', kind: 'land' });
+});
+card('Whispersilk Cloak', 'Artifact — Equipment', "Equipped creature can't be blocked and has shroud.\nEquip {2}", a => {
+  assert.ok(a.statics[0].restrict.unblockable); assert.deepEqual(a.statics[0].buff.kws, ['shroud']);
+});
+card('Blackblade Reforged', 'Legendary Artifact — Equipment', 'Equipped creature gets +1/+1 for each land you control.\nEquip legendary creature {3}\nEquip {7}', a => {
+  assert.deepEqual(a.statics[0].buff.per, { kind: 'land', p: 1, t: 1 });
+});
+card('Shadowspear', 'Legendary Artifact — Equipment', 'Equipped creature gets +1/+1 and has trample and lifelink.\n{1}: Permanents your opponents control lose hexproof and indestructible until end of turn.\nEquip {2}', a => {
+  assert.equal(a.coverage, 'full'); assert.equal(a.activated[0].effect.ops[0].op, 'shadowspear');
+});
+card('Anger', 'Creature — Incarnation', 'Haste\nAs long as Anger is in your graveyard and you control a Mountain, creatures you control have haste.', a => assert.equal(a.statics[0].graveHaste, 'mountain'));
+card('Rakdos Charm', 'Instant', "Choose one —\n• Exile target player's graveyard.\n• Destroy target artifact.\n• Each creature deals 1 damage to its controller.", a => {
+  assert.equal(a.coverage, 'full'); assert.equal(a.spell.modal.effects[2].ops[0].op, 'selfPing');
+});
+card('Kindred Discovery', 'Enchantment', 'As Kindred Discovery enters, choose a creature type.\nWhenever a creature you control of the chosen type enters or attacks, draw a card.', a => {
+  assert.deepEqual(a.triggers[0].event, ['etbOther', 'attackOther']); assert.ok(a.triggers[0].filter.chosen);
+});
+card('Guardian Project', 'Enchantment', "Whenever a nontoken creature you control enters, if it doesn't have the same name as another creature you control or a creature card in your graveyard, draw a card.", a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.triggers[0].ifCond, { uniqueName: true });
+});
+card("Sevinne's Reclamation", 'Sorcery', 'Return all permanent cards with mana value 3 or less from your graveyard to the battlefield.\nFlashback {4}{W}', a => assert.deepEqual(sp(a)[0], { op: 'massReturn', mvMax: 3 }));
+card('Aetherflux Reservoir', 'Artifact', "Whenever you cast a spell, you gain 1 life for each spell you've cast before it this turn.\nPay 50 life: Aetherflux Reservoir deals 50 damage to any target.", a => {
+  assert.equal(a.coverage, 'full'); assert.ok(op(a.triggers[0].effect).amt.spellsBefore);
+});
+card('Goldspan Dragon', 'Creature — Dragon', 'Flying, haste\nWhenever Goldspan Dragon attacks or becomes the target of a spell, create a Treasure token.\nTreasures you control have "{T}, Sacrifice this artifact: Add two mana of any one color."', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.triggers[0].event, ['attack', 'targeted']);
+});
+card('Phyrexian Metamorph', 'Artifact Creature — Phyrexian Shapeshifter', "({U/P} can be paid with either {U} or 2 life.)\nYou may have Phyrexian Metamorph enter as a copy of any artifact or creature on the battlefield, except it's an artifact in addition to its other types.", a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.statics[0].clone, { kind: 'artifact or creature', mine: false, addType: 'Artifact' });
+});
+card('Spark Double', 'Creature — Illusion', "You may have Spark Double enter as a copy of a creature or planeswalker you control, except it enters with an additional +1/+1 counter on it if it's a creature, it enters with an additional loyalty counter on it if it's a planeswalker, and it isn't legendary.", a => {
+  assert.deepEqual(a.statics[0].clone, { kind: 'creature or planeswalker', mine: true, plus: true, notLegendary: true });
+});
+card('Clone', 'Creature — Shapeshifter', 'You may have Clone enter as a copy of any creature on the battlefield.', a => assert.equal(a.coverage, 'full'));
+card('Finale of Devastation', 'Sorcery', 'Search your library and/or graveyard for a creature card with mana value X or less and put it onto the battlefield. If you search your library this way, shuffle. If X is 10 or more, creatures you control get +X/+X and gain haste until end of turn.', a => {
+  assert.equal(a.coverage, 'full'); assert.ok(sp(a)[0].alsoGrave); assert.deepEqual(sp(a)[1].cond, { xMin: 10 });
+});
+card('Loran of the Third Path', 'Legendary Creature — Human Artificer', 'Vigilance\nWhen Loran of the Third Path enters, destroy up to one target artifact or enchantment.\n{T}: You and target opponent each draw a card.', a => assert.equal(a.coverage, 'full'));
+
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);

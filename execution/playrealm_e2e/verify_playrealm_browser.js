@@ -614,6 +614,35 @@ async function suiteRules(browser, base, r) {
     assert(got.bf, 'the Forest is not on the battlefield');
     assert(got.h === h0 - 1, `hand went from ${h0} to ${got.h} (Growth Spiral and the Forest leave, one card comes in)`);
   });
+  const pickFirst = async (uid) => {
+    for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 300);
+    assert(await page.locator('#fx-picker.open').count(), 'no card picker');
+    const sel = uid ? `#fx-picker.open .fx-pick[data-uid="${uid}"]` : '#fx-picker.open .fx-pick';
+    const got = await page.locator(sel).first().getAttribute('data-uid');
+    await page.locator(sel).first().click(); await wait(page, 200);
+    await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400);
+    return got;
+  };
+  await r.step(page, 'Entomb puts the card you choose from your library into your graveyard', async () => {
+    await toMain();
+    const en = await inject('Entomb', 'Instant', 'Search your library for a card, put that card into your graveyard, then shuffle.'); await wait(page, 300);
+    await handCard(en).click(); await wait(page, 400);
+    const took = await pickFirst();
+    await settle(); await wait(page, 400);
+    assert((await where(took)) === 'me:graveyard', `the chosen card is in ${await where(took)}`);
+  });
+  await r.step(page, 'Clone enters as a copy of the creature you choose', async () => {
+    await toMain();
+    const target = await page.evaluate(() => { const c = Arena._state().players.me.zones.battlefield.find(x => /Creature/.test(x.typeLine)); return c ? c.uid : null; });
+    assert(target, 'no creature of yours to copy');
+    const want = await page.evaluate(u => Arena._state().players.me.zones.battlefield.find(x => x.uid === u).name, target);
+    const cl = await inject('Clone', 'Creature — Shapeshifter', 'You may have Clone enter as a copy of any creature on the battlefield.'); await wait(page, 300);
+    await handCard(cl).click(); await wait(page, 600);
+    await pickFirst(target);
+    await settle(); await wait(page, 400);
+    const got = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); return c && c.name; }, cl);
+    assert(got === want, `Clone is "${got}", wanted a copy of "${want}"`);
+  });
   await r.step(page, "Chaos Warp shuffles the opponent's creature away and reveals their top card", async () => {
     await toMain();
     const bear = await oppBear(); await wait(page, 300);
