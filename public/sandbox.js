@@ -813,7 +813,7 @@ const Arena = (() => {
   function resetOnLeave(c) {
     if (c._protoOrig) { Object.assign(c, c._protoOrig); delete c._protoOrig; }
     delete c.proto;
-    delete c.notCreature; delete c.renowned; delete c.vowNoAtk; delete c._skipUntap; delete c._exertedTurn; delete c.earthbent; delete c.monstrous; delete c._wasAtk; delete c.exileOnLeave; delete c.evoked; delete c.dashed; delete c.blitzed; delete c.escaped; delete c.giftTo; c.kicked = 0;
+    delete c.notCreature; delete c.renowned; delete c.warped; delete c.vowNoAtk; delete c._skipUntap; delete c._exertedTurn; delete c.earthbent; delete c.monstrous; delete c._wasAtk; delete c.exileOnLeave; delete c.evoked; delete c.dashed; delete c.blitzed; delete c.escaped; delete c.giftTo; c.kicked = 0;
     c.tapped = false; c.counters = {}; c.ptMod = { p: 0, t: 0 }; c.damage = 0;
     c.attachedTo = null; c.sick = false; c.faceDown = false; c.flipped = false; c.row = null; c.doesntUntap = false; c._fdChars = false; delete c._fdKind; delete c._permKws; delete c.enchantedPlayer;
   }
@@ -6562,6 +6562,15 @@ const Arena = (() => {
         fxDirty(); requestRender();
         return;
       }
+      case 'warpExile': {
+        const c = cardByUid(ctx.srcUid); const f = c && findCard(c.uid);
+        if (!c || !f || f.zone !== 'battlefield' || !isLocalSeat(f.seat)) return;
+        const owner = c.owner || f.seat;
+        moveCard(c.uid, owner, 'exile', { silent: true });
+        const x = cardByUid(c.uid); if (x) { delete x.warped; x.playUntil = { turn: state.turn + 1, seat: owner, forever: true, castOnly: true }; }
+        log(`${nm(c)} was exiled by warp. ${pname(owner)} may cast it from exile on a later turn.`);
+        return;
+      }
       case 'control': {
         fxCardsOf(fxRef(op.to, ctx)).forEach(o => fxGainControl(o, ctx, op));
         return;
@@ -8262,6 +8271,7 @@ const Arena = (() => {
     if (cond.castNamedBefore) { const pc = P(ctx.controller); const k = String(ctx.srcName || '').toLowerCase(); if (!pc || !pc.castNames || (pc.castNames[k] || 0) < 2) return false; }
     if (cond.evoked) { const c = cardByUid(ctx.srcUid); if (!(c && c.evoked)) return false; }
     if (cond.dashed) { const c = cardByUid(ctx.srcUid); const f = c && findCard(c.uid); if (!(c && c.dashed && f && f.zone === 'battlefield')) return false; }
+    if (cond.warped) { const c = cardByUid(ctx.srcUid); const f = c && findCard(c.uid); if (!(c && c.warped && f && f.zone === 'battlefield')) return false; }
     if (cond.blitzed) { const c = cardByUid(ctx.srcUid); const f = c && findCard(c.uid); if (!(c && c.blitzed && f && f.zone === 'battlefield')) return false; }
     if (cond.castIt) { const c = cardByUid(ctx.srcUid); if (!c || !c._wasCast) return false; }
     if (cond.totalPowerMin != null) { const tp = p.zones.battlefield.filter(x => typesOf(x).isCreature).reduce((s, x) => s + Math.max(0, (effectivePT(x) || {}).power || 0), 0); if (tp < cond.totalPowerMin) return false; }
@@ -8688,6 +8698,13 @@ const Arena = (() => {
     c._sunburstN = 0;
     if (fx && !isSpell && fx.statics.some(st => st.sunburst)) { const n = await fxSunburstAsk(c, seat, extra.srcName); if (n == null) return false; c._sunburstN = n; }
     // blitz: cast it for its blitz cost; it has haste and "when it dies, draw a card", and it's sacrificed at the next end step (CR 702.152)
+    // warp: cast it from your hand for its warp cost; it's exiled at the next end step and may be cast from exile on a later turn
+    c.warped = false;
+    if (fx && fx.warp && (fromZ || 'hand') === 'hand' && fxHuman(seat) && !c.dashed) {
+      const v = await ask({ title: `${extra.srcName}: warp`, message: `Warp ${fx.warp.toUpperCase()}: pay this instead of its mana cost. It's exiled at the beginning of the next end step, and you may cast it from exile on a later turn.`, fields: [{ key: 'w', type: 'select', label: 'Cast', options: [{ label: 'Normally', value: '0' }, { label: `With warp (${fx.warp.toUpperCase()})`, value: '1' }] }] });
+      if (!v) return false;
+      c.warped = v.w === '1';
+    }
     c.blitzed = false;
     if (fx && fx.blitz && !isSpell && (fromZ || 'hand') === 'hand' && fxHuman(seat) && !c.dashed) {
       const v = await ask({ title: `${extra.srcName}: blitz`, message: `Blitz ${fx.blitz.toUpperCase()}: pay this instead of its mana cost. It gains haste and "When this creature dies, draw a card," and it's sacrificed at the beginning of the next end step.`, fields: [{ key: 'b', type: 'select', label: 'Cast', options: [{ label: 'Normally', value: '0' }, { label: `With blitz (${fx.blitz.toUpperCase()})`, value: '1' }], value: '0' }], ok: 'Cast' });

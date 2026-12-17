@@ -43,7 +43,7 @@
     'umbra armor': 'auto', 'totem armor': 'auto', overload: 'manual', buyback: 'auto', retrace: 'auto',
     jumpstart: 'manual', aftermath: 'manual', entwine: 'manual', replicate: 'manual', splice: 'manual',
     spectacle: 'none', surge: 'none', prowl: 'none', emerge: 'assist', foretell: 'auto',
-    plot: 'auto', disturb: 'manual', blitz: 'manual', casualty: 'manual', squad: 'manual', encore: 'manual',
+    plot: 'auto', warp: 'auto', disturb: 'manual', blitz: 'manual', casualty: 'manual', squad: 'manual', encore: 'manual',
     miracle: 'manual', 'more than meets the eye': 'manual', prototype: 'manual', 'for mirrodin!': 'auto', 'living metal': 'manual',
     myriad: 'manual', melee: 'manual', provoke: 'manual', rebound: 'manual', haunt: 'manual', soulbond: 'manual',
     extort: 'manual', dethrone: 'manual', renown: 'manual', outlast: 'assist', scavenge: 'manual',
@@ -2446,6 +2446,11 @@
           // living metal (CR 702.161): during your turn this Vehicle is also a creature
           if (k.name === 'living metal') { k.status = 'auto'; out.livingMetal = true; }
           // blitz (CR 702.152): an alternative cost; it has haste and "when this creature dies, draw a card", and it's sacrificed at the next end step
+          // warp: cast it from your hand for its warp cost; exile it at the next end step, then it may be cast from exile on a later turn
+          if (k.name === 'warp' && /^(\{[^}]+\})+$/.test(k.param || '')) {
+            k.status = 'auto'; out.warp = k.param;
+            out.triggers.push({ kind: 'trigger', text: 'warp', cond: '~ enters', event: ['etb'], ifCond: { warped: true }, effect: { targets: [], ops: [{ op: 'delayed', when: 'nextEnd', ops: [{ op: 'if', cond: { warped: true }, ops: [{ op: 'warpExile' }], orElse: [] }] }], unparsed: [], status: 'auto', text: 'exile ~ at the beginning of the next end step. you may cast it from exile on a later turn' }, once: false, status: 'auto', keyword: true });
+          }
           if (k.name === 'blitz' && /^(\{[^}]+\})+$/.test(k.param || '')) {
             k.status = 'auto'; out.blitz = k.param;
             out.triggers.push({ kind: 'trigger', text: 'blitz', cond: '~ enters', event: ['etb'], ifCond: { blitzed: true }, effect: { targets: [], ops: [{ op: 'pump', to: { self: true }, p: 0, t: 0, kws: ['haste'] }, { op: 'delayed', when: 'nextEnd', ops: [{ op: 'if', cond: { blitzed: true }, ops: [{ op: 'sacSelf' }], orElse: [] }] }], unparsed: [], status: 'auto', text: '~ gains haste. sacrifice it at the beginning of the next end step' }, once: false, status: 'auto', keyword: true });
