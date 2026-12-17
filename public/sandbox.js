@@ -298,9 +298,12 @@ const Arena = (() => {
     };
     return c;
   }
+  const FD_CHARS = { name: '', typeLine: 'Creature', power: 2, toughness: 2, oracle: '', manaCost: '', colors: '', cmc: 0, faces: null, flipped: false };
   function faceOf(c) {
     let f = c;
     if (c.flipped && c.faces && c.faces[1]) f = Object.assign({}, c, c.faces[1]);
+    // a face-down permanent or spell is a 2/2 creature with no name, text, subtypes, color or mana cost (CR 708.2)
+    if (c.faceDown && c._fdChars) f = Object.assign({}, c, FD_CHARS);
     if (c && c.uid && !fxOvBusy && typeof fxOverlays === 'function') { const ov = fxOverlays().get(c.uid); if (ov) f = fxApplyOv(f, ov); }
     return f;
   }
@@ -776,7 +779,7 @@ const Arena = (() => {
   function resetOnLeave(c) {
     delete c.notCreature; delete c.earthbent; delete c.monstrous; delete c._wasAtk; delete c.exileOnLeave; delete c.evoked; delete c.dashed; delete c.escaped; delete c.giftTo; c.kicked = 0;
     c.tapped = false; c.counters = {}; c.ptMod = { p: 0, t: 0 }; c.damage = 0;
-    c.attachedTo = null; c.sick = false; c.faceDown = false; c.flipped = false; c.row = null; c.doesntUntap = false;
+    c.attachedTo = null; c.sick = false; c.faceDown = false; c.flipped = false; c.row = null; c.doesntUntap = false; c._fdChars = false; delete c._fdKind;
   }
 
   // opts: { index, row, toBottom, tapped, faceDown, silent, fromCast }
@@ -879,6 +882,8 @@ const Arena = (() => {
       else arr.push(c);
     }
     if (toZone === 'hand' || toZone === 'graveyard' || toZone === 'library') c.faceDown = false;
+    c._fdChars = !!c.faceDown && (toZone === 'battlefield' || toZone === 'stack');
+    if (!c._fdChars) delete c._fdKind;
     if (voidCounter) c.counters.void = (c.counters.void || 0) + 1;
     if (selfShuffle) shuffleLibrary(toSeat, true);
 
@@ -1207,9 +1212,43 @@ const Arena = (() => {
   function toggleFaceDown(uid) {
     const c = cardByUid(uid); if (!c) return;
     checkpoint('Face down');
+    const loc = findCard(uid);
+    const onBf = !!loc && loc.zone === 'battlefield';
+    const was = !!c.faceDown;
     c.faceDown = !c.faceDown;
+    c._fdChars = c.faceDown && onBf;
     log(c.faceDown ? 'A permanent was turned face down.' : `${nm(c)} was turned face up.`);
+    // morph, megamorph, disguise (CR 702.37e, 702.168d): turning it face up is a special action; "when ~ is turned face up" then triggers
+    if (was && onBf && fxOn() && isLocalSeat(loc.seat)) {
+      const fx = fxOf(c), up = fxMorphKw(fx);
+      if (up) log(`${pname(loc.seat)} paid ${escapeHtml(String(up.param || '').toUpperCase())} to turn ${nm(c)} face up. Tap that much mana.`);
+      if (up && up.name === 'megamorph') { c.counters['+1/+1'] = (c.counters['+1/+1'] || 0) + 1; log(`${nm(c)} got a +1/+1 counter (megamorph).`); }
+      delete c._fdKind;
+      fxDirty();
+      fxEvent('turnedUp', { uid: c.uid, seat: loc.seat, card: c });
+    }
     requestRender();
+  }
+  // the morph-style keyword that lets this card be cast face down and turned face up for a cost
+  function fxMorphKw(fx) { return fx ? fx.keywords.find(k => (k.name === 'morph' || k.name === 'megamorph' || k.name === 'disguise') && k.param) || null : null; }
+  // what this face-down card is when face up (its controller may look at it, CR 708.5)
+  function fxFaceUpOf(c) { return fxOf(Object.assign({}, c, { faceDown: false, _fdChars: false })); }
+  // casting a card face down as a 2/2 creature spell for {3} (CR 702.37c, 702.168a)
+  async function fxCastFaceDown(c, kind) {
+    const loc = findCard(c.uid); if (!loc || loc.zone !== 'hand') return;
+    if (!rulesGate(isMyTurn() && MAIN_PHASES.includes(state.phase) && state.stack.length === 0, 'A face-down creature spell can only be cast at sorcery speed.', '702.37c')) return;
+    if (state.fxBusy) return;
+    state.fxBusy = true;
+    c.faceDown = true; c._fdChars = true; c._fdKind = kind;
+    let ok = false;
+    try {
+      log(`You cast a card face down for {3}. Tap that much mana.`);
+      ok = await fxCast(c, 'me', { fromZone: 'hand', faceDown: true });
+      if (ok) fxAfterStackChange();
+    } finally {
+      state.fxBusy = false;
+      if (!ok) { const l = findCard(c.uid); if (l && l.zone === 'hand') { c.faceDown = false; c._fdChars = false; delete c._fdKind; } }
+    }
   }
   function toggleDoesntUntap(uid) {
     const c = cardByUid(uid); if (!c) return;
@@ -2583,7 +2622,8 @@ const Arena = (() => {
     ] });
     items.push({ sep: true });
     if (hasBackFace(c)) items.push({ label: c.flipped ? 'Transform to front' : 'Transform', kbd: 'F', fn: () => toggleFlip(c.uid) });
-    items.push({ label: c.faceDown ? 'Turn face up' : 'Turn face down', fn: () => toggleFaceDown(c.uid) });
+    { const mk = c.faceDown && fxOn() ? fxMorphKw(fxFaceUpOf(c)) : null;
+      items.push({ label: c.faceDown ? (mk ? `Turn face up (${mk.name} ${String(mk.param).toUpperCase()})` : 'Turn face up') : 'Turn face down', fn: () => toggleFaceDown(c.uid) }); }
     if (c.attachedTo) items.push({ label: 'Detach', fn: () => { checkpoint('Detach'); c.attachedTo = null; requestRender(); } });
     else items.push({ label: t.isAura ? 'Enchant...' : t.isEquipment ? 'Equip...' : 'Attach to...', fn: () => setMode({ kind: 'attach', uid: c.uid }) });
     items.push({ label: 'Draw arrow from this', kbd: 'A', fn: () => setMode({ kind: 'arrow', from: { seat, uid: c.uid } }) });
@@ -5081,6 +5121,7 @@ const Arena = (() => {
         if (t.isBattle && c.counters.defense != null) c.counters.defense = Math.max(0, c.counters.defense - n);
         floatNumber(fxNodeOf(o), -n);
         log(`${nm(c)} was dealt ${n} damage.`);
+        fxEvent('dealtDmg', { uid: c.uid, seat: f.seat, n, src: ctx && ctx.srcUid, card: c });
         runSBA();
       }
     }
@@ -7563,7 +7604,7 @@ const Arena = (() => {
       c.attachedTo = o.uid;
       fxDirty();
       log(`${nm(c)} enters attached to ${fxDescribe(o)}.`);
-    } else { if (fx && fx.permX) c._castX = fx.x || 0; c._wasCast = true; moveCard(c.uid, seat, 'battlefield', { silent: true, noTax: true }); }
+    } else { if (fx && fx.permX) c._castX = fx.x || 0; c._wasCast = true; const fdk = c.faceDown && c._fdChars ? c._fdKind : null; moveCard(c.uid, seat, 'battlefield', { silent: true, noTax: true, faceDown: !!(c.faceDown && c._fdChars), row: c.faceDown && c._fdChars ? 'front' : undefined }); if (fdk) c._fdKind = fdk; }
     if (c._clonePlus) { c.counters[c._clonePlus] = (c.counters[c._clonePlus] || 0) + 1; delete c._clonePlus; requestRender(); }
     if (c._cloneEOT === 'haste') { c._cloneEOT = true; fxPumpLocal(c, 0, 0, ['haste']); }
     advise(`${nm(c)} resolved.`, 'success');
@@ -7918,6 +7959,8 @@ const Arena = (() => {
         // Toski: any creature you control; Kutzil: only one whose power is above its base power
         if (trig.anyMine) { if (ev.seat !== seat) return false; if (f.modified && !fxIsModified(cardByUid(ev.uid), seat)) return false; if (f.pumped) { const c = cardByUid(ev.uid), pt = c && effectivePT(c); if (!pt || !(pt.power > pt.base.power)) return false; } return true; }
         return ev.uid === perm.uid;
+      case 'dealtDmg': return ev.uid === perm.uid;
+      case 'turnedUp': return ev.uid === perm.uid;
       case 'chapter': return ev.uid === perm.uid && (f.ch || []).includes(ev.n);
       case 'classLevel': return ev.uid === perm.uid && f.lv === ev.n;
       case 'monstrous': return ev.uid === perm.uid;
@@ -8028,6 +8071,8 @@ const Arena = (() => {
         });
         // a creature that just died or left still triggers "when this dies/leaves" (CR 603.10a)
         if ((ev.name === 'dies' || ev.name === 'ltb' || ev.name === 'permToGy') && ev.card && isLocalSeat(ev.seat) && (state.mode !== 'mp' || ev.seat === 'me')) consider(ev.card, ev.seat);
+        // Spitemare: the damage triggered it even if the damage then killed it (CR 603.2, 704.3)
+        if (ev.name === 'dealtDmg' && ev.card && isLocalSeat(ev.seat) && (state.mode !== 'mp' || ev.seat === 'me')) { const df = findCard(ev.uid); if (!df || df.zone !== 'battlefield') consider(ev.card, ev.seat); }
         // an Aura that went to the graveyard with its creature still sees it die (CR 603.10a)
         if ((ev.name === 'attachedDies' || ev.name === 'attachedExiled') && ev.card && isLocalSeat(ev.seat) && (state.mode !== 'mp' || ev.seat === 'me')) { const af = findCard(ev.uid); if (!af || af.zone !== 'battlefield') consider(ev.card, ev.seat); }
         for (const { perm, seat, trig } of found) {
@@ -8322,6 +8367,8 @@ const Arena = (() => {
     const fx = fxOn() ? fxOf(c) : null;
     if (!fx) return [];
     const items = [];
+    const mk = fxMorphKw(fx);
+    if (mk) items.push({ label: `Cast face down (${mk.name}, {3})`, fn: () => fxCastFaceDown(c, mk.name) });
     const cyc = fx.keywords.find(k => k.name === 'cycling' || /cycling$/.test(k.name));
     if (cyc) items.push({ label: `${cyc.find ? cyc.find[0].toUpperCase() + cyc.find.slice(1) + 'cycling' : 'Cycle'}${cyc.param ? ' (' + cyc.param.toUpperCase() + ')' : ''}`, fn: () => fxCycle(c, cyc) });
     fx.activated.forEach((ab, i) => { if (ab.cost && ab.cost.discardSelf && ab.effect && ab.status !== 'none') items.push({ label: `Activate from hand: ${fxAbilityLabel(c, ab)}`, fn: () => fxActivate(c, i) }); });
@@ -8580,6 +8627,8 @@ const Arena = (() => {
     const out = [];
     const add = (k) => { const m = /^ward(?:\s*—\s*|\s+)(.+)$/.exec(String(k || '')); if (m) out.push(m[1].trim()); };
     const fo = fxOf(c); if (fo) fo.keywords.forEach(k => { if (k.name === 'ward' && k.param) out.push(String(k.param).trim()); });
+    // a disguised face-down permanent has ward {2} (CR 702.168a)
+    if (c.faceDown && c._fdChars && c._fdKind === 'disguise') out.push('{2}');
     if (!isRemoteUid(c.uid)) { const g = fxGrants().get(c.uid); if (g) g.kws.forEach(add); }
     fxTempKws(c).forEach(add);
     (c.kwWire || []).forEach(add);
@@ -8751,6 +8800,7 @@ const Arena = (() => {
         if (t.isPlaneswalker && card.counters.loyalty != null) card.counters.loyalty = Math.max(0, card.counters.loyalty - n);
         if (t.isBattle && card.counters.defense != null) card.counters.defense = Math.max(0, card.counters.defense - n);
         floatNumber(fxNodeOf({ kind: 'card', uid: card.uid }), -n);
+        fxEvent('dealtDmg', { uid: card.uid, seat: 'me', n, card });
         runSBA();
         done(`${n} damage to ${nm(card)}.`);
         return;
@@ -9184,6 +9234,7 @@ const Arena = (() => {
       if (!apply) return n;
       if (k.inf || k.wit) victim.counters['-1/-1'] = (victim.counters['-1/-1'] || 0) + n;
       else { victim.damage = (victim.damage || 0) + n; if (k.dt) victim._deathtouched = true; }
+      if (isLocalSeat(seatOfC(victim))) fxEvent('dealtDmg', { uid: victim.uid, seat: seatOfC(victim), n, src: src.uid, card: victim });
       return n;
     };
     const ycd = new Set();
@@ -9503,7 +9554,7 @@ const Arena = (() => {
       power: w.p != null ? int(w.p) : null, toughness: w.t != null ? int(w.t) : null, loyalty: w.l != null ? int(w.l) : null,
       colors: str(w.cl, 1), faces: w.fn ? [null, { name: str(w.fn, 120), typeLine: str(w.ftl, 80), power: null, toughness: null }] : null,
       tokenParts: null, isToken: !!w.k, isCommander: !!w.cm,
-      tapped: !!w.tp, faceDown: !!w.fd, flipped: !!w.fl,
+      tapped: !!w.tp, faceDown: !!w.fd, _fdChars: !!w.fd, flipped: !!w.fl,
       counters: readCounters(w.c), ptMod: Array.isArray(w.pm) ? { p: int(w.pm[0]), t: int(w.pm[1]) } : { p: 0, t: 0 },
       damage: int(w.d, 0, 999), row: w.r === 'back' ? 'back' : 'front',
       attachedTo: w.a ? (w.aw != null && parseInt(w.aw) === state.mpMySeat ? str(String(w.a), 24).replace(/^\d+:/, '') : w.aw != null ? `${int(w.aw, 0, 99)}:${str(String(w.a), 24).replace(/^\d+:/, '')}` : `${seatNum}:${str(String(w.a), 24)}`) : null, sick: !!w.sk, note: str(w.nt, 60), doesntUntap: false, hydrated: true,

@@ -33,8 +33,8 @@
     hideaway: 'manual', protection: 'assist', kicker: 'assist', multikicker: 'assist', exalted: 'auto', landfall: 'auto',
     cascade: 'manual', storm: 'auto', annihilator: 'auto', crew: 'assist', ninjutsu: 'manual',
     madness: 'manual', evoke: 'assist', escape: 'manual', bestow: 'manual', dash: 'assist', unearth: 'assist',
-    embalm: 'manual', eternalize: 'manual', mutate: 'manual', morph: 'manual', megamorph: 'manual',
-    disguise: 'manual', cloak: 'manual', suspend: 'manual', 'living weapon': 'auto', reconfigure: 'assist',
+    embalm: 'manual', eternalize: 'manual', mutate: 'manual', morph: 'auto', megamorph: 'auto',
+    disguise: 'auto', cloak: 'manual', suspend: 'manual', 'living weapon': 'auto', reconfigure: 'assist',
     fear: 'auto', intimidate: 'auto', shadow: 'auto', horsemanship: 'auto', skulk: 'auto',
     flanking: 'manual', bushido: 'auto', rampage: 'manual', afflict: 'manual', 'battle cry': 'assist',
     mentor: 'manual', riot: 'auto', evolve: 'auto', exploit: 'manual', fabricate: 'manual',
@@ -844,6 +844,8 @@
     [/^pay ((?:\{e\})+)$/, (m) => [{ op: 'payEnergy', n: m[1].match(/\{e\}/g).length }]],
     // Harnessed Lightning: "you get {e}{e}{e}, then you may pay any amount of {e}. ~ deals that much damage to that creature"
     [/^(?:you get ((?:\{e\})+), then )?(?:you may )?pay any amount of \{e\}$/, (m, ctx) => { ctx._paidAny = true; return (m[1] ? [{ op: 'energy', n: m[1].match(/\{e\}/g).length }] : []).concat([{ op: 'payEnergyAny' }]); }],
+    // "it deals that much damage to any target": as much as the event counted (damage dealt to it, life lost and so on)
+    [/^(?:~|it) deals that much damage to (@t\d+|each opponent|that player|you)$/, (m, ctx) => { if (!ctx.evAmt || ctx._paidAny) return null; const to = readRef(m[1], ctx); return to ? [{ op: 'damage', to, amt: { evAmt: true } }] : null; }],
     [/^(?:~|it) deals that much damage to (@t\d+|that creature|that player)$/, (m, ctx) => { if (!ctx._paidAny) return null; const to = readRef(m[1], ctx) || (m[1] === 'that creature' ? { t: 0 } : null); return to ? [{ op: 'damage', to, amt: { paid: true } }] : null; }],
     [/^pay ((?:\{(?:\d+|[wubrgc]|[wubrg]\/[wubrgp])\})+)$/, (m) => { const syms = m[1].match(/\{([^}]+)\}/g).map(x => x.slice(1, -1)); return [{ op: 'payMana', n: syms.reduce((s, x) => s + (/^\d+$/.test(x) ? +x : 1), 0), cost: m[1].toUpperCase() }]; }],
     [/^(its controller|that player|@t\d+|that land's controller|that creature's controller|that permanent's controller) (?:may )?search(?:es)? their library for (?:a|an) (.+?), puts? (?:it|that card) onto the battlefield( tapped)?(?:, then shuffles?)?$/, (m, ctx) => { const w = readRef(m[1], ctx); const f = searchFilter(m[2]); return w && f ? [Object.assign({ op: 'search', who: w, amt: { n: 1 }, dest: 'battlefield', tapped: !!m[3], optional: true }, f)] : null; }],
@@ -1450,6 +1452,10 @@
     [/^~ attacks for the first time each turn$/, () => ({ event: ['attack'], once: true })],
     [/^the (second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth) ([a-z+\-/0-9]+) counter is put on ~$/, (m) => ({ event: ['counterAdded'], filter: { kind: m[2], nth: ['second','third','fourth','fifth','sixth','seventh','eighth','ninth','tenth','eleventh','twelfth'].indexOf(m[1]) + 2 } })],
     [/^~ becomes blocked$/, () => ({ event: ['blocked'] })],
+    // Brash Taunter, Spitemare, Boros Reckoner: "whenever ~ is dealt damage" (the amount is "that much")
+    [/^~ is dealt damage$/, () => ({ event: ['dealtDmg'] })],
+    // morph, megamorph, disguise (CR 702.37, 702.168): "when ~ is turned face up"
+    [/^~ is turned face up$/, () => ({ event: ['turnedUp'] })],
     [/^~ deals combat damage to a player(?: or battle)?$/, () => ({ event: ['combatDamagePlayer'] })],
     [/^~ deals combat damage to an opponent$/, () => ({ event: ['combatDamagePlayer'] })],
     [/^~ is put into a graveyard from anywhere$/, () => ({ event: ['toGraveSelf'] })],
@@ -1591,7 +1597,7 @@
     for (const [re, fn] of TRIGGERS) { const mm = re.exec(cond); if (mm) { trig = fn(mm); if (trig) break; } }
     if (!trig && /^an? (?=(?:nontoken )?(?:creature|land) )/.test(cond)) { const c2 = cond.replace(/^an? /, ''); for (const [re, fn] of TRIGGERS) { const mm = re.exec(c2); if (mm) { trig = fn(mm); if (trig) break; } } }
     if (!trig) return { kind: 'trigger', text: line, status: 'manual', cond };
-    const hint = trig.event.includes('attachedDies') && !trig.active ? { last: 'ev' } : trig.active ? { thatPlayer: 'caster' } : trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('counterAdded') && trig.filter && trig.filter.mine ? { evAmt: true } : trig.event.includes('sacrifice') || trig.event.includes('cardToGy') || ((trig.event.includes('diesOther') || trig.event.includes('etbOther')) && trig.filter && trig.filter.ctrl === 'opp') ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') ? { thatPlayer: 'caster' } : trig.event.includes('combatDamagePlayer') || trig.event.includes('dmgPlayer') ? { thatPlayer: 'damagedPlayer', defending: true, evAmt: true } : trig.event.includes('youCombatDamage') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;
+    const hint = trig.event.includes('attachedDies') && !trig.active ? { last: 'ev' } : trig.active ? { thatPlayer: 'caster' } : trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('counterAdded') && trig.filter && trig.filter.mine ? { evAmt: true } : trig.event.includes('sacrifice') || trig.event.includes('cardToGy') || ((trig.event.includes('diesOther') || trig.event.includes('etbOther')) && trig.filter && trig.filter.ctrl === 'opp') ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') ? { thatPlayer: 'caster' } : trig.event.includes('dealtDmg') ? { evAmt: true } : trig.event.includes('combatDamagePlayer') || trig.event.includes('dmgPlayer') ? { thatPlayer: 'damagedPlayer', defending: true, evAmt: true } : trig.event.includes('youCombatDamage') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;
     const once = /(?:^|\.\s*)this ability triggers only once each turn$/.test(body);
     if (once) body = body.replace(/\.?\s*this ability triggers only once each turn$/, '');
     // "do this only once each turn": the choice is checked as it resolves, so a turn's first yes uses it up
@@ -2019,7 +2025,7 @@
     if ((m = /^~ can't be blocked by creatures with power (\d+) or (less|greater)$/.exec(line))) return { kind: 'static', text: line, self: m[2] === 'less' ? { evadePowMax: +m[1] } : { evadePowMin: +m[1] }, status: 'auto' };
     if ((m = /^~ can't be blocked by (artifact|black|white|blue|red|green|legendary|nontoken) creatures$/.exec(line))) return { kind: 'static', text: line, self: { evadeKind: m[1] }, status: 'auto' };
     if (/^if you tap a permanent for mana, it produces (?:twice|three times) as much of that mana instead$|^(?:nonartifact |noncreature |creature |artifact )?spells you cast have (?:improvise|convoke|delve|affinity for artifacts)$|^activated abilities of (?:creatures|artifacts|lands|permanents|planeswalkers|[a-z]+s) you control cost \{\d+\} less to activate(?:\. this effect can't reduce the mana in that cost to less than one mana)?$/.test(line)) return { kind: 'static', text: line, status: 'none' };
-    if (/^(?:~|this spell) costs \{|^spells? .* cost \{|^each spell you cast that's .* costs \{\d+\} (?:less|more) to cast$|^equipment you control have equip \{0\} as long as you control three or more artifacts$|^(?:[a-z]+ )+spells?(?: [a-z0-9 ]+?)? cost \{\d+\} (?:less|more)|^as an additional cost to cast (?:this spell|~)|^~ can't be countered$|^this spell can't be countered$|^you may cast ~ |^flash$/.test(line)) {
+    if (/^(?:~|this spell) costs \{|^spells? .* cost \{|^each spell you cast that's .* costs \{\d+\} (?:less|more) to cast$|^equipment you control have equip \{0\} as long as you control three or more artifacts$|^(?:[a-z]+ )+spells?(?: [a-z0-9 ]+?)? cost \{\d+\} (?:less|more)|^as an additional cost to cast (?:this spell|~)|^you may cast spells from your hand without paying their mana costs$|^~ can't be countered$|^this spell can't be countered$|^you may cast ~ |^flash$/.test(line)) {
       // cost changes and casting permissions: nothing for the table to enforce (mana is paid by tapping)
       if (/^as an additional cost to cast/.test(line)) {
         const add = /additional cost to cast (?:this spell|~), (.+)$/.exec(line);
