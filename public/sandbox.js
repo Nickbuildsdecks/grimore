@@ -2731,7 +2731,7 @@ const Arena = (() => {
     { const mk = c.faceDown && fxOn() ? fxMorphKw(fxFaceUpOf(c)) : null;
       items.push({ label: c.faceDown ? (mk ? `Turn face up (${mk.name} ${String(mk.param).toUpperCase()})` : 'Turn face up') : 'Turn face down', fn: () => toggleFaceDown(c.uid) }); }
     if (c.attachedTo) items.push({ label: 'Detach', fn: () => { checkpoint('Detach'); c.attachedTo = null; requestRender(); } });
-    else items.push({ label: t.isAura ? 'Enchant...' : t.isEquipment ? 'Equip...' : 'Attach to...', fn: () => setMode({ kind: 'attach', uid: c.uid }) });
+    else items.push({ label: t.isAura ? 'Enchant...' : /\breconfigure\b/i.test(String(faceOf(c).oracle || c.oracle || '')) ? 'Reconfigure (attach)...' : t.isEquipment ? 'Equip...' : 'Attach to...', fn: () => setMode({ kind: 'attach', uid: c.uid }) });
     items.push({ label: 'Draw arrow from this', kbd: 'A', fn: () => setMode({ kind: 'arrow', from: { seat, uid: c.uid } }) });
     items.push({ label: 'Create token copy', fn: () => tokenCopy(c.uid) });
     items.push({ label: 'Move row', fn: () => { checkpoint('Move row'); uids.forEach(u => { const x = cardByUid(u); x.row = x.row === 'front' ? 'back' : 'front'; }); requestRender(); } });
@@ -4705,7 +4705,7 @@ const Arena = (() => {
     const all = [];
     Object.entries(state.players).forEach(([seat, p]) => p.zones.battlefield.forEach(c => all.push({ c, seat })));
     // a noncreature permanent that an effect has made a creature (Cyberdrive Awakener, earthbend, a manland) counts as one here too
-    const isCreature = (c) => !c.faceDown && !c.notCreature && (/creature/i.test(faceOf(c).typeLine || c.typeLine || '') || !!(c.eotFlags && c.eotFlags.creature) || !!c.earthbent || !!(c.kwWire && c.kwWire.includes('animated')));
+    const isCreature = (c) => !c.faceDown && !c.notCreature && !(c.attachedTo && /\breconfigure\b/i.test(String(faceOf(c).oracle || c.oracle || ''))) && (/creature/i.test(faceOf(c).typeLine || c.typeLine || '') || !!(c.eotFlags && c.eotFlags.creature) || !!c.earthbent || !!(c.kwWire && c.kwWire.includes('animated')));
     const addBuff = (g, b) => { g.p += b.p || 0; g.t += b.t || 0; (b.kws || b.k || []).forEach(k => g.kws.add(k)); (b.lose || []).forEach(k => g.lose.add(k)); };
     // emblems are static sources in the command zone (CR 114.4)
     const emb = [];
@@ -10486,6 +10486,8 @@ const Arena = (() => {
     if (!c || !c.uid) return t;
     // the Ring, level 1 (CR 701.54c): your Ring-bearer is legendary
     if (c.ringBearer) t.isLegendary = true;
+    // reconfigure (CR 702.151b): while attached to a creature, it isn't a creature
+    if (c.attachedTo && /\breconfigure\b/i.test(String((faceOf(c) || {}).oracle || c.oracle || ''))) t.isCreature = false;
     // living metal (CR 702.161): during its controller's turn this Vehicle is also an artifact creature
     if (/\bliving metal\b/i.test(String((faceOf(c) || {}).oracle || c.oracle || '')) && typeof fxOn === 'function' && fxOn()) { const f = findCard(c.uid); if (f && f.zone === 'battlefield' && f.seat === state.activeSeat) t.isCreature = true; }
     // station (CR 702.184): a Spacecraft is an artifact creature once it has enough charge counters

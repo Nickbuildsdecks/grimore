@@ -1635,6 +1635,9 @@ async function suiteRules(browser, base, r) {
     const mine = await page.evaluate(u => Arena._types(u).creature, v);
     const theirs = await page.evaluate(u => { const s = Arena._state(); const was = s.activeSeat; s.activeSeat = s.seats.find(x => x !== 'me'); const r = Arena._types(u).creature; s.activeSeat = was; return r; }, v);
     assert(mine === true && theirs === false, `living metal: a creature on my turn (${mine}), not on theirs (${theirs})`);
+    const fox = await inject('Test Reconfigure Fox', 'Artifact Creature — Equipment Fox', "Equipped creature gets +1/+1.\nReconfigure {2} ({2}: Attach to target creature you control; or unattach from a creature. Reconfigure only as a sorcery. While attached, this isn't a creature.)"); await wait(page, 300);
+    const rc = await page.evaluate(([f, pr]) => { const s = Arena._state(); const i = s.players.me.zones.hand.findIndex(x => x.uid === f); const c = s.players.me.zones.hand.splice(i, 1)[0]; c.power = '2'; c.toughness = '2'; s.players.me.zones.battlefield.push(c); const before = Arena._types(f).creature; c.attachedTo = pr; const after = Arena._types(f).creature; c.attachedTo = null; s.players.me.zones.battlefield.splice(s.players.me.zones.battlefield.indexOf(c), 1); return [before, after]; }, [fox, pr]);
+    assert(rc[0] === true && rc[1] === false, 'reconfigure: a creature on its own, not while attached, got ' + JSON.stringify(rc));
     await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); }, [pr, v]);
   });
   await r.step(page, 'Round 101: a sea serpent with no Islands is sacrificed by its state trigger; the AI blocks a creature that must be blocked; a second-card-drawn trigger fires once', async () => {

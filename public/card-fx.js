@@ -34,7 +34,7 @@
     cascade: 'manual', storm: 'auto', annihilator: 'auto', crew: 'assist', ninjutsu: 'manual',
     madness: 'auto', evoke: 'assist', escape: 'manual', bestow: 'manual', dash: 'assist', unearth: 'assist',
     embalm: 'manual', eternalize: 'manual', mutate: 'manual', morph: 'auto', megamorph: 'auto',
-    disguise: 'auto', cloak: 'manual', suspend: 'auto', 'living weapon': 'auto', reconfigure: 'assist',
+    disguise: 'auto', cloak: 'manual', suspend: 'auto', 'living weapon': 'auto', reconfigure: 'auto',
     fear: 'auto', intimidate: 'auto', shadow: 'auto', horsemanship: 'auto', skulk: 'auto',
     flanking: 'manual', bushido: 'auto', rampage: 'manual', afflict: 'manual', 'battle cry': 'assist',
     mentor: 'manual', riot: 'auto', evolve: 'auto', exploit: 'manual', fabricate: 'manual',
