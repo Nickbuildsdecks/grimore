@@ -28,7 +28,7 @@
     indestructible: 'auto', hexproof: 'auto', shroud: 'auto', flash: 'auto', prowess: 'auto',
     menace: 'auto', infect: 'auto', changeling: 'auto', enchant: 'auto', equip: 'auto', cycling: 'auto',
     ward: 'auto', flashback: 'auto', harmonize: 'auto', undying: 'auto', persist: 'auto', toxic: 'auto', wither: 'auto',
-    convoke: 'none', delve: 'none', improvise: 'none', affinity: 'none', 'split second': 'none',
+    convoke: 'none', delve: 'auto', improvise: 'none', affinity: 'none', 'split second': 'none',
     devoid: 'none', 'can\'t be countered': 'none',
     hideaway: 'manual', protection: 'assist', kicker: 'assist', multikicker: 'assist', exalted: 'auto', landfall: 'auto',
     cascade: 'manual', storm: 'auto', annihilator: 'auto', crew: 'assist', ninjutsu: 'manual',
@@ -917,7 +917,7 @@
     [/^(?:you get ((?:\{e\})+), then )?(?:you may )?pay any amount of \{e\}$/, (m, ctx) => { ctx._paidAny = true; return (m[1] ? [{ op: 'energy', n: m[1].match(/\{e\}/g).length }] : []).concat([{ op: 'payEnergyAny' }]); }],
     // "it deals that much damage to any target": as much as the event counted (damage dealt to it, life lost and so on)
     [/^(?:~|it) deals that much damage to (@t\d+|each opponent|that player|you)$/, (m, ctx) => { if (!ctx.evAmt || ctx._paidAny) return null; const to = readRef(m[1], ctx); return to ? [{ op: 'damage', to, amt: { evAmt: true } }] : null; }],
-    [/^(?:~|it) deals that much damage to (@t\d+|that creature|that player)$/, (m, ctx) => { if (!ctx._paidAny) return null; const to = readRef(m[1], ctx) || (m[1] === 'that creature' ? { t: 0 } : null); return to ? [{ op: 'damage', to, amt: { paid: true } }] : null; }],
+    [/^(?:~|it) deals that much damage to (@t\d+|that creature|that permanent|that player)$/, (m, ctx) => { if (!ctx._paidAny) return null; const to = readRef(m[1], ctx) || (m[1] === 'that creature' || m[1] === 'that permanent' ? { t: 0 } : null); return to ? [{ op: 'damage', to, amt: { paid: true } }] : null; }],
     [/^pay ((?:\{(?:\d+|[wubrgc]|[wubrg]\/[wubrgp])\})+)$/, (m) => { const syms = m[1].match(/\{([^}]+)\}/g).map(x => x.slice(1, -1)); return [{ op: 'payMana', n: syms.reduce((s, x) => s + (/^\d+$/.test(x) ? +x : 1), 0), cost: m[1].toUpperCase() }]; }],
     [/^(its controller|that player|@t\d+|that land's controller|that creature's controller|that permanent's controller) (?:may )?search(?:es)? their library for (?:a|an) (.+?), puts? (?:it|that card) onto the battlefield( tapped)?(?:, then shuffles?)?$/, (m, ctx) => { const w = readRef(m[1], ctx); const f = searchFilter(m[2]); return w && f ? [Object.assign({ op: 'search', who: w, amt: { n: 1 }, dest: 'battlefield', tapped: !!m[3], optional: true }, f)] : null; }],
     // Field of Ruin: "each player searches their library for a basic land card, puts it onto the battlefield, then shuffles" (the search shuffles)
@@ -1696,6 +1696,8 @@
     // Syr Konrad (CR 603.10a, 700.4): a creature dies, reaches a graveyard from elsewhere, or leaves your graveyard
     [/^konrad-event$/, () => ({ event: ['diesOther', 'toGyOther', 'leftGy'], filter: { kind: 'creature', gyMine: true } })],
     // Desecrated Tomb
+    // Murktide Regent: "whenever an instant or sorcery card leaves your graveyard"
+    [/^an instant or sorcery card leaves your graveyard$/, () => ({ event: ['leftGy'], filter: { kind: '(?:instant|sorcery)', gyMine: true } })],
     [/^(?:one or more creature cards leave|a creature card leaves) your graveyard$/, (m) => ({ event: ['leftGy'], filter: { kind: 'creature', gyMine: true }, batch: /one or more/.test(m[0]) })],
     [/^you cast a spell$/, () => ({ event: ['cast'], filter: {} })],
     [/^an opponent casts a spell$/, () => ({ event: ['oppCast'], filter: {} })],
@@ -1704,6 +1706,8 @@
     [/^you cast your (first|second) (noncreature )?spell each turn$/, (m) => ({ event: ['cast'], filter: Object.assign({ nth: m[1] === 'first' ? 1 : 2 }, m[2] ? { not: 'creature' } : {}) })],
     [/^a player casts their (first|second) spell each turn$/, (m) => ({ event: ['cast', 'oppCast'], filter: { nth: m[1] === 'first' ? 1 : 2 } })],
     [/^an opponent casts a noncreature spell$/, () => ({ event: ['oppCast'], filter: { not: 'creature' } })],
+    // Up the Beanstalk: "whenever you cast a spell with mana value 5 or greater"
+    [/^(you cast|an opponent casts) a spell with mana value (\d+) or (greater|less)$/, (m) => ({ event: [m[1] === 'you cast' ? 'cast' : 'oppCast'], filter: m[3] === 'greater' ? { mvMin: +m[2] } : { mvMax: +m[2] } })],
     [/^a player casts a spell with mana value (\d+) or less$/, (m) => ({ event: ['cast', 'oppCast'], filter: { mvMax: +m[1] } })],
     [/^a player casts a spell$/, () => ({ event: ['cast', 'oppCast'], filter: {} })],
     // Niv-Mizzet, Parun and friends: "whenever a player casts an instant or sorcery spell" (CR 603.2)
@@ -1992,9 +1996,10 @@
     { const KWS = 'flying|reach|deathtouch|lifelink|vigilance|haste|first strike|double strike|trample|indestructible|menace|hexproof|shroud';
       const kwl = `(?:${KWS})(?:(?:, | and |, and )(?:${KWS}))*`;
       let mm;
-      if ((mm = new RegExp(`^~ (?:gets ([+-]\\d+)/([+-]\\d+)(?: and has (${kwl}))?|has (${kwl}))$`).exec(line))) {
-        const kws = (mm[3] || mm[4] || '').split(/, and |, | and /).filter(Boolean);
-        return { kind: 'static', text: line, self: { p: mm[1] ? +mm[1] : 0, t: mm[2] ? +mm[2] : 0, kws }, status: 'auto' };
+      // Dragon's Rage Channeler: "~ gets +2/+2, has flying, and attacks each combat if able"
+      if ((mm = new RegExp(`^~ (?:gets ([+-]\\d+)/([+-]\\d+)(?:,? and has (${kwl})|, has (${kwl}),)?|has (${kwl}))( and attacks each combat if able)?$`).exec(line))) {
+        const kws = (mm[3] || mm[4] || mm[5] || '').split(/, and |, | and /).filter(Boolean);
+        return { kind: 'static', text: line, self: Object.assign({ p: mm[1] ? +mm[1] : 0, t: mm[2] ? +mm[2] : 0, kws }, mm[6] ? { mustAttack: true } : {}), status: 'auto' };
       }
     }
     // Propaganda, Ghostly Prison (CR 508.1h)
@@ -2142,6 +2147,8 @@
     if (/^your opponents can't cast spells from anywhere other than their hands$/.test(line)) return { kind: 'static', text: line, oppCastHandOnly: true, status: 'auto' };
     if (/^your opponents can't cast spells during your turn$/.test(line)) return { kind: 'static', text: line, oppCastLock: 'yourTurn', status: 'auto' };
     if (/^during your turn, your opponents can't cast spells or activate abilities of artifacts, creatures, (?:or enchantments|enchantments, or planeswalkers)$/.test(line)) return { kind: 'static', text: line, oppCastLock: 'yourTurn', oppAbilityLock: /planeswalkers$/.test(line) ? 'yourTurn' : 'yourTurnNoPw', status: 'auto' };   // tapping an artifact or creature for mana is stopped at the tap too
+    // Murktide Regent: "~ enters with a +1/+1 counter on it for each instant and sorcery card exiled with it" (the cards it delved)
+    if (/^~ enters(?: the battlefield)? with a \+1\/\+1 counter on it for each instant and sorcery card exiled with it$/.test(line)) return { kind: 'static', text: line, entersWith: { n: 'delveIS', kind: '+1/+1' }, status: 'auto' };
     if (/^~ enters(?: the battlefield)? with a charge counter on it for each time it was kicked$/.test(line)) return { kind: 'static', text: line, entersWith: { n: 'kicked', kind: 'charge' }, status: 'auto' };
     if (/^you have no maximum hand size$/.test(line)) return { kind: 'static', text: line, noMaxHand: true, status: 'auto' };
     // Laboratory Maniac, Jace, Wielder of Mysteries (CR 614.1a)

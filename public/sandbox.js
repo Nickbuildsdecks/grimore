@@ -8913,6 +8913,22 @@ const Arena = (() => {
       }
       if (cost.life) extra._life = cost.life;
     }
+    // delve (CR 702.66): exile cards from your graveyard as you cast it, each paying for {1}. Mana is paid by hand here, so this only exiles them and remembers what went.
+    if (fx && fx.keywords.some(k => k.name === 'delve') && !opts.flashback) {
+      const gyc = P(seat).zones.graveyard.filter(x => x.uid !== c.uid);
+      const gen = (String(faceOf(c).manaCost || c.manaCost || '').match(/\{(\d+)\}/g) || []).reduce((t, x) => t + parseInt(x.slice(1), 10), 0);
+      const mx = Math.min(gyc.length, gen);
+      if (mx > 0) {
+        let got;
+        if (!fxHuman(seat)) got = gyc.slice().sort((a, b) => (/instant|sorcery/i.test(b.typeLine || '') ? 1 : 0) - (/instant|sorcery/i.test(a.typeLine || '') ? 1 : 0)).slice(0, mx).map(x => x.uid);
+        else { got = await fxPick({ title: `${extra.srcName}: delve`, sub: `Exile up to ${mx} card${mx === 1 ? '' : 's'} from your graveyard. Each one pays for {1} of the cost, so pay that much less mana.`, cards: gyc.map(card => ({ card })), min: 0, max: mx, ok: 'Exile' }); if (!got) return false; }
+        const cards = got.map(u => cardByUid(u)).filter(Boolean);
+        c._delveIS = cards.filter(x => /\b(instant|sorcery)\b/i.test(String(x.typeLine || '').split('//')[0])).length;
+        c._delveN = cards.length;
+        got.forEach(u => moveCard(u, seat, 'exile', { silent: true }));
+        if (cards.length) log(`${pname(seat)} delved ${cards.length} card${cards.length === 1 ? '' : 's'} for ${nm(c)}, paying ${cards.length} less mana.`);
+      }
+    }
     const alt = fx && fx.statics.find(s => s.altCost && s.status === 'auto');
     if (alt && fxHuman(seat) && !opts.flashback && opts.fromZone !== 'graveyard') {
       const a = alt.altCost;
@@ -9104,6 +9120,7 @@ const Arena = (() => {
         if (f.not && ty.includes(f.not)) return false;
         if (f.is && f.is.length && !f.is.some(x => ty.includes(x))) return false;
         if (f.mvMax != null && (ev.mv || 0) > f.mvMax) return false;
+        if (f.mvMin != null && (ev.mv || 0) < f.mvMin) return false;
         if (f.chosen && !fxIsChosenType(ev.typeLine, perm)) return false;
         if (f.nth != null && (f.not === 'creature' ? ev.nNon : ev.nAll) !== f.nth) return false;
         return true;
@@ -10355,7 +10372,7 @@ const Arena = (() => {
         if (st.unleash && !c.faceDown) fxUnleash(c, seat).then(() => requestRender()).catch(e => console.warn(e));
         if (st.sunburst && !c.faceDown) fxSunburstEnter(c);
         if (st.entersWith && st.entersWith.kind) {
-          const n = (st.entersWith.ifKicked && !c.kicked) || (st.entersWith.oppDamaged && !state.seats.some(s => s !== seat && P(s) && !P(s).eliminated && P(s).dmgTurn === state.turn)) ? 0 : st.entersWith.n === 'X' ? (c._castX || 0) : st.entersWith.n === 'kicked' ? (c.kicked || 0) : (st.entersWith.n || 0);
+          const n = (st.entersWith.ifKicked && !c.kicked) || (st.entersWith.oppDamaged && !state.seats.some(s => s !== seat && P(s) && !P(s).eliminated && P(s).dmgTurn === state.turn)) ? 0 : st.entersWith.n === 'X' ? (c._castX || 0) : st.entersWith.n === 'kicked' ? (c.kicked || 0) : st.entersWith.n === 'delveIS' ? (c._delveIS || 0) : (st.entersWith.n || 0);
           if (n > 0) c.counters[st.entersWith.kind] = (c.counters[st.entersWith.kind] || 0) + fxCounterAmount(c, st.entersWith.kind, n);
         }
       });
