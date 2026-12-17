@@ -790,6 +790,25 @@ async function suiteRules(browser, base, r) {
     const got = await page.evaluate(() => { const s = Arena._state(); return { me: s.players.me.zones.hand.length, p2: s.players.p2.zones.hand.length }; });
     assert(got.me === want && got.p2 === want, `expected both hands at ${want}, got ${JSON.stringify(got)}`);
   });
+  await r.step(page, 'Living Death swaps the creatures in graveyards with the creatures on the battlefield', async () => {
+    await toMain();
+    const bear = await oppBear(); await wait(page, 200);
+    const setup = await page.evaluate(() => {
+      const s = Arena._state(); const me = s.players.me;
+      const i = me.zones.library.findIndex(c => /Creature/.test(c.typeLine)); const g = me.zones.library.splice(i, 1)[0];
+      g.oracle = g.oracleText = g.oracle_text = ''; g.faces = null; me.zones.graveyard.push(g);
+      const onBf = me.zones.battlefield.filter(c => /Creature/.test(c.typeLine)).map(c => c.uid);
+      Arena.openTool('dice'); Arena.closeTool(); return { g: g.uid, onBf };
+    });
+    const ld = await inject('Living Death', 'Sorcery', 'Each player exiles all creature cards from their graveyard, then sacrifices all creatures they control, then puts all cards they exiled this way onto the battlefield.'); await wait(page, 300);
+    await handCard(ld).click(); await wait(page, 500);
+    for (let i = 0; i < 20; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) await dlg.click(); if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); }
+    await settle(); await wait(page, 500);
+    assert((await where(setup.g)) === 'me:battlefield', `the creature card from your graveyard is in ${await where(setup.g)}`);
+    assert((await where(bear)) === 'p2:graveyard', `the opponent's creature is in ${await where(bear)}`);
+    for (const u of setup.onBf) { const w = await where(u); assert(w !== 'me:battlefield', `a creature you had before Living Death is still on the battlefield`); }
+    assert((await where(ld)) === 'me:graveyard', `Living Death is in ${await where(ld)}`);
+  });
   await r.step(page, "Thassa's Oracle wins the game when your devotion to blue covers your library", async () => {
     await toMain();
     const to = await inject("Thassa's Oracle", 'Creature — Merfolk Wizard', "When Thassa's Oracle enters, look at the top X cards of your library, where X is your devotion to blue. Put up to one of them on top of your library and the rest on the bottom of your library in a random order. If X is greater than or equal to the number of cards in your library, you win the game."); await wait(page, 300);

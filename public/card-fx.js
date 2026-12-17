@@ -445,7 +445,7 @@
     return true;
   }
   // protection (CR 702.16): "protection from red and from blue" is one keyword
-  const PROT_Q = '(?:white|blue|black|red|green|everything|creatures|artifacts|enchantments|multicolored|monocolored|instants|sorceries|planeswalkers|the color of your choice)';
+  const PROT_Q = '(?:white|blue|black|red|green|each color|everything|creatures|artifacts|enchantments|multicolored|monocolored|instants|sorceries|planeswalkers|the color of your choice)';
   function protTokens(param) {
     const s = String(param || '').trim().replace(/&from /g, ' and from ');
     if (!/^from /.test(s)) return null;
@@ -454,6 +454,7 @@
       const q = p.trim();
       if (COLORS[q] && q !== 'colorless') out.push(COLORS[q]);
       else if (q === 'the color of your choice') out.push('choice');
+      else if (q === 'each color') out.push('W', 'U', 'B', 'R', 'G');
       else if (/^(everything|creatures|artifacts|enchantments|multicolored|monocolored|instants|sorceries|planeswalkers)$/.test(q)) out.push(q);
       else return null;
     }
@@ -567,7 +568,7 @@
     [/^exile (?:that card|it)$/, (m, ctx) => { if (!ctx._reveal || !ctx._reveal.choose || ctx._reveal.choose.dest) return null; ctx._reveal.choose.dest = 'exile'; return []; }],
     [/^you gain life equal to the (?:total )?life lost this way$/, (m, ctx) => [{ op: 'gainLife', who: { you: true }, amt: { lifeLost: true } }]],
     // counters
-    [new RegExp(`^put ${NUM} ([+-]1/[+-]1|\\w+) counters? on (.+)$`), (m, ctx) => { const to = readRef(m[3], ctx); return to ? [{ op: 'counters', to, kind: m[2], amt: amount(m[1], ctx) }] : null; }],
+    [new RegExp(`^put ${NUM} ([+-]1/[+-]1|\\w+) counters? on (.+)$`), (m, ctx) => { const to = readRef(m[3], ctx); if (to && to.group) ctx.lastGroup = to.group; return to ? [{ op: 'counters', to, kind: m[2], amt: amount(m[1], ctx) }] : null; }],
     [new RegExp(`^(@t\\d+|~) gets? ${NUM} ([+-]1/[+-]1) counters?$`), (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'counters', to, kind: m[3], amt: amount(m[2], ctx) }] : null; }],
     // tap / untap
     [/^(tap|untap) (.+?)(?:\. (?:it|that creature|those creatures) doesn't untap during its controller's next untap step)?$/, (m, ctx) => { const parts = m[2].split(/ and (?=@t)/); const ops = []; for (const p of parts) { const r = readRef(p, ctx); if (!r) return null; ops.push({ op: m[1], to: r }); } return ops; }],
@@ -591,6 +592,18 @@
     // Adeline: one token per opponent, each attacking that player (CR 508.4)
     [/^create (.+?) token tapped and attacking each opponent$/, (m, ctx) => { const r = readTokens(m[1]); if (!r || typeof r.amt !== 'number') return null; ctx.last = 'created'; return [Object.assign({ op: 'tokens' }, r, { amt: { n: r.amt }, perOpp: true, attacking: true, tapped: true })]; }],
     [/^investigate$/, () => [{ op: 'tokens', amt: { n: 1 }, named: 'Clue' }]],
+    [/^living death$/, () => [{ op: 'livingDeath' }]],
+    // dice (CR 706)
+    [/^roll a d(4|6|8|10|12|20)$/, (m, ctx) => { ctx.rolled = true; return [{ op: 'roll', sides: +m[1] }]; }],
+    [/^(?:you )?create a number of (.+?) tokens equal to (.+)$/, (m, ctx) => {
+      const cnt = m[2] === 'the result' ? (ctx.rolled ? { roll: true } : null) : readCount(m[2], ctx);
+      if (!cnt) return null;
+      const r = /^(treasure|clue|food|blood|gold|map|powerstone)$/.test(m[1]) ? { named: m[1][0].toUpperCase() + m[1].slice(1) } : readTokens('a ' + m[1] + ' token');
+      if (!r) return null;
+      ctx.last = 'created';
+      return [Object.assign({ op: 'tokens' }, r, { amt: cnt })];
+    }],
+    [/^search your library for (.+?) landbf$/, (m) => { const f = searchFilter(m[1]); return f ? [Object.assign({ op: 'search', amt: { n: 1 }, dest: 'landBf', tapped: true }, f)] : null; }],
     // library search: the table opens a picker with the matching cards
     [/^search your library for (?:up to (one|two|three|four|five|x|\d+) |a |an )?(.+?)(?:,? reveal (?:it|them|those cards))?, (?:and )?put (?:it|that card|them|those cards|(one)) (into your hand|into your graveyard|onto the battlefield(?: tapped)?|on top of your library)( and the other into your hand)?(?:,? then shuffle)?$/, (m, ctx) => {
       const n = m[1] ? num(m[1]) : 1;
@@ -819,13 +832,18 @@
     if (/^reveal the top card of your library and put that card into your hand\. you lose life equal to its mana value\. you may repeat this process any number of times$/.test(whole)) sents.splice(0, sents.length, 'ad nauseam');
     // Dauthi Voidwalker: in a live game the card sits on its owner's screen, so that case is by hand
     if (/^choose an exiled card an opponent owns with a void counter on it\. you may play it this turn without paying its mana cost$/.test(whole)) sents.splice(0, sents.length, 'void play');
+    if (/^each player exiles all creature cards from their graveyard, then sacrifices all creatures they control, then puts all cards they exiled this way onto the battlefield$/.test(whole)) sents.splice(0, sents.length, 'living death');
+    // Archdruid's Charm: a land goes onto the battlefield tapped, anything else into your hand
+    if (/^search your library for an? ([a-z]+ or [a-z]+) card and reveal it\. put it onto the battlefield tapped if it's a land card\. otherwise, put it into your hand\. then shuffle$/.test(whole)) sents.splice(0, sents.length, `search your library for a ${/^search your library for an? ([a-z]+ or [a-z]+) card/.exec(whole)[1]} card landbf`);
     if (/^until your next turn, your life total can't change and you gain protection from everything\. all permanents you control phase out\b/.test(whole)) sents.splice(0, sents.length, 'teferi protection', ...sents.filter(x => /^exile ~$/.test(x.trim())));
     for (let raw of sents) {
       let s = raw.trim().replace(/^change the target of (target spell or ability) with a single target\.?$/, 'choose new targets for $1').replace(/^for each opponent, create (.+?) tokens? that's tapped and attacking that player(?: or a planeswalker they control)?$/, 'create $1 token tapped and attacking each opponent');
       if (!s) continue;
       if (/^(?:it|~) can't be countered$/.test(s) || /^this spell can't be countered$/.test(s)) { eff.uncounterable = true; continue; }
       if (/^it's still an? (?:land|artifact|enchantment)$|^if you search your library this way, shuffle$/.test(s)) continue;
-      if (/^add (?:\{[^}]+\})+ instead if there are seven or more cards in your graveyard$/.test(s)) continue;   // Cabal Ritual: mana is tapped by hand
+      if (/^add (?:\{[^}]+\})+ instead if there are seven or more cards in your graveyard$/.test(s)) continue;
+      // Plaguecrafter: "each player who can't discards a card"
+      if (/^each (?:player|opponent) who can't discards a card$/.test(s) && eff.ops.length && eff.ops[eff.ops.length - 1].op === 'sacrifice') { eff.ops[eff.ops.length - 1].orDiscard = 1; continue; }   // Cabal Ritual: mana is tapped by hand
       // "choose target creature card in your graveyard": the target was chosen on cast (CR 601.2c)
       if (/^choose (?:one |two |three )?target [a-z ]+ cards? in (?:your|a) graveyard$/.test(s)) { extractTargets(s, eff.targets); ctx.last = 'T' + (eff.targets.length - 1); continue; }
       // Force of Negation, Dissipate: "if that spell is countered this way, exile it instead of putting it into its owner's graveyard"
@@ -959,7 +977,7 @@
     [/^you cast a creature spell of the chosen type$/, () => ({ event: ['cast'], filter: { is: ['creature'], chosen: true } })],
     // Toski: any creature you control; Kutzil: once for the batch, only creatures above their base power
     [/^a creature you control deals combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true })],
-    [/^one or more creatures you control with power greater than their base power deal combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { pumped: true }, batch: true })],
+    [/^one or more creatures you control (?:each )?with power greater than (?:their|its) base power deals? combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { pumped: true }, batch: true })],
     [/^you cast an? (artifact|enchantment|instant|sorcery|legendary|multicolored|historic|kicked|aura|equipment|vehicle) spell$/, (m) => ({ event: ['cast'], filter: { is: [m[1]] } })],
     [/^you cast a spell$/, () => ({ event: ['cast'], filter: {} })],
     [/^an opponent casts a spell$/, () => ({ event: ['oppCast'], filter: {} })],
@@ -982,6 +1000,9 @@
     [/^one or more creatures you control deal combat damage to a player$/, () => ({ event: ['youCombatDamage'] })],
     [/^(?:equipped|enchanted) creature attacks$/, () => ({ event: ['attack'], attached: true })],
     [/^(?:equipped|enchanted) creature deals combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], attached: true })],
+    // any damage, combat or not (Curiosity, Ophidian Eye)
+    [/^(?:equipped|enchanted) creature deals damage to (a player|an opponent)$/, (m) => ({ event: ['dmgPlayer'], attached: true, filter: { opp: m[1] === 'an opponent' } })],
+    [/^~ deals damage to (a player|an opponent)$/, (m) => ({ event: ['dmgPlayer'], filter: { opp: m[1] === 'an opponent' } })],
     [/^(?:equipped|enchanted) creature dies$/, () => ({ event: ['attachedDies'] })],
     [/^the beginning of each opponent's upkeep$/, () => ({ event: ['upkeep'], oppOnly: true })],
     [/^the beginning of each player's (upkeep|draw step|end step)$/, (m) => ({ event: [m[1] === 'upkeep' ? 'upkeep' : m[1] === 'draw step' ? 'drawStep' : 'endStep'], each: true, active: true })],
@@ -1039,7 +1060,7 @@
     for (const [re, fn] of TRIGGERS) { const mm = re.exec(cond); if (mm) { trig = fn(mm); break; } }
     if (!trig && /^an? (?=(?:nontoken )?(?:creature|land) )/.test(cond)) { const c2 = cond.replace(/^an? /, ''); for (const [re, fn] of TRIGGERS) { const mm = re.exec(c2); if (mm) { trig = fn(mm); break; } } }
     if (!trig) return { kind: 'trigger', text: line, status: 'manual', cond };
-    const hint = trig.active ? { thatPlayer: 'caster' } : trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('sacrifice') || (trig.event.includes('diesOther') && trig.filter && trig.filter.ctrl === 'opp') ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') ? { thatPlayer: 'caster' } : trig.event.includes('combatDamagePlayer') || trig.event.includes('youCombatDamage') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;
+    const hint = trig.active ? { thatPlayer: 'caster' } : trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('sacrifice') || (trig.event.includes('diesOther') && trig.filter && trig.filter.ctrl === 'opp') ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') ? { thatPlayer: 'caster' } : trig.event.includes('combatDamagePlayer') || trig.event.includes('youCombatDamage') || trig.event.includes('dmgPlayer') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;
     const once = /(?:^|\.\s*)this ability triggers only once each turn$/.test(body);
     if (once) body = body.replace(/\.?\s*this ability triggers only once each turn$/, '');
     // "it" and "that creature" in "whenever a creature you control enters/dies/attacks" mean the one that did

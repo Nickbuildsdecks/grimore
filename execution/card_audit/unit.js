@@ -612,5 +612,23 @@ card('Islandwalk is not a keyword a spell can grant by pump', 'Instant', 'Target
 card('Sheoldred, the Apocalypse', 'Legendary Creature — Phyrexian Praetor', 'Deathtouch\nWhenever you draw a card, you gain 2 life.\nWhenever an opponent draws a card, they lose 2 life.', a => {
   assert.equal(a.coverage, 'full'); assert.deepEqual(op(a.triggers[1].effect).who, { caster: true });
 });
+card("Akroma's Will", 'Instant', "Choose one. If you control a commander as you cast this spell, you may choose both instead.\n• Creatures you control gain flying, vigilance, and double strike until end of turn.\n• Creatures you control gain lifelink, indestructible, and protection from each color until end of turn.", a => {
+  assert.equal(a.coverage, 'full'); assert.ok(a.spell.modal.cmdBoth); assert.ok(op(a.spell.modal.effects[1]).kws.includes('protection from each color')); assert.deepEqual(F.protTokens('protection from each color'.slice(11)).sort(), ['B', 'G', 'R', 'U', 'W']);
+});
+card("Archdruid's Charm", 'Instant', "Choose one —\n• Search your library for a creature or land card and reveal it. Put it onto the battlefield tapped if it's a land card. Otherwise, put it into your hand. Then shuffle.\n• Put a +1/+1 counter on target creature you control. It deals damage equal to its power to target creature you don't control.\n• Exile target artifact or enchantment.", a => {
+  assert.equal(a.coverage, 'full'); const s0 = op(a.spell.modal.effects[0]); assert.equal(s0.dest, 'landBf'); assert.ok(s0.tapped); assert.equal(s0.filter, 'creature or land');
+});
+card('Curiosity', 'Enchantment — Aura', 'Enchant creature\nWhenever enchanted creature deals damage to an opponent, you may draw a card.', a => {
+  assert.equal(a.coverage, 'full'); const t = a.triggers[0]; assert.deepEqual(t.event, ['dmgPlayer']); assert.ok(t.attached && t.filter.opp); assert.ok(op(t.effect).optional);
+});
+card('Ancient Copper Dragon', 'Creature — Elder Dragon', 'Flying\nWhenever Ancient Copper Dragon deals combat damage to a player, roll a d20. You create a number of Treasure tokens equal to the result.', a => {
+  assert.equal(a.coverage, 'full'); const e = a.triggers[0].effect; assert.deepEqual(op(e), { op: 'roll', sides: 20 }); assert.deepEqual(op(e, 1).amt, { roll: true }); assert.equal(op(e, 1).named, 'Treasure');
+});
+card('Living Death', 'Sorcery', 'Each player exiles all creature cards from their graveyard, then sacrifices all creatures they control, then puts all cards they exiled this way onto the battlefield.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.spell.ops, [{ op: 'livingDeath' }]);
+});
+card('Plaguecrafter', 'Creature — Human Shaman', "When Plaguecrafter enters the battlefield, each player sacrifices a creature or planeswalker. Each player who can't discards a card.", a => {
+  assert.equal(a.coverage, 'full'); const o = op(a.triggers[0].effect); assert.equal(o.op, 'sacrifice'); assert.ok(o.orDiscard); assert.equal(a.triggers[0].effect.ops.length, 1);
+});
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);
