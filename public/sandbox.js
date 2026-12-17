@@ -731,7 +731,7 @@ const Arena = (() => {
   }
 
   function resetOnLeave(c) {
-    delete c.notCreature; delete c.exileOnLeave;
+    delete c.notCreature; delete c.exileOnLeave; delete c.evoked; c.kicked = 0;
     c.tapped = false; c.counters = {}; c.ptMod = { p: 0, t: 0 }; c.damage = 0;
     c.attachedTo = null; c.sick = false; c.faceDown = false; c.flipped = false; c.row = null; c.doesntUntap = false;
   }
@@ -4561,7 +4561,11 @@ const Arena = (() => {
     const specs = eff.targets || [];
     for (let i = 0; i < specs.length; i++) {
       const spec = specs[i];
-      const need = spec.count || 1;
+      // "divided as you choose": each target gets at least 1, so no more targets than damage (CR 601.2d)
+      const div = (eff.ops || []).find(o => o.op === 'damage' && o.divided && o.to && o.to.t === i);
+      const divN = div ? Math.max(0, div.amt && div.amt.x ? (x || 0) : (div.amt && div.amt.n) || 0) : 0;
+      let need = spec.count === 'any' ? 99 : spec.count || 1;
+      if (div) need = Math.min(need, Math.max(1, divN));
       const list = [];
       for (let k = 0; k < need; k++) {
         const cands = fxCandidates(spec, seat, src ? src.uid : null, x).filter(o => !list.some(l => fxKey(l) === fxKey(o)));
@@ -4585,6 +4589,24 @@ const Arena = (() => {
         if (!pick) break;
         list.push(pick);
       }
+      if (div && list.length) {
+        const even = () => list.forEach((o, j) => { o.amt = Math.floor(divN / list.length) + (j < divN % list.length ? 1 : 0); });
+        if (list.length === 1 || !fxHuman(seat)) even();
+        else {
+          let ok = false;
+          for (let tries = 0; tries < 4 && !ok; tries++) {
+            const name = (o) => o.kind === 'player' ? pname(o.seat) : nm(cardByUid(o.uid) || { name: 'card' }).replace(/<[^>]*>/g, '');
+            const fields = list.map((o, j) => ({ key: 'd' + j, type: 'number', label: name(o), value: Math.floor(divN / list.length) + (j < divN % list.length ? 1 : 0), min: 1, max: divN }));
+            const v = await ask({ title: `${src ? src.name + ': ' : ''}divide ${divN} damage`, message: `Give each target at least 1. The total has to be ${divN}.`, fields, ok: 'Done' });
+            if (!v) return null;
+            const amts = list.map((o, j) => parseInt(v['d' + j], 10) || 0);
+            ok = amts.every(a => a >= 1) && amts.reduce((a, b) => a + b, 0) === divN;
+            if (ok) list.forEach((o, j) => { o.amt = amts[j]; });
+            else toast(`Each target needs at least 1, and the total has to be ${divN}.`, 'warn', '601.2d');
+          }
+          if (!ok) even();
+        }
+      }
       out.push(list);
     }
     return out;
@@ -4602,6 +4624,15 @@ const Arena = (() => {
     const me = P(ctx.controller);
     if (a.count) return a.count.reduce((s, g) => s + fxCardsOf(fxGroup(g, ctx)).length + (g.each === 'opponent' || g.each === 'player' ? fxGroup(g, ctx).length : 0), 0);
     if (a.hand) return me ? me.zones.hand.length : 0;
+    if (a.sharesTypeAttacking) {
+      // other attacking creatures that share a creature type with the one this is about (changelings share every type)
+      const c = cardByUid(ctx.evUid); if (!c) return 0;
+      const subs = (x) => { const tl = String(faceOf(x).typeLine || x.typeLine || ''); const t = typesOf(x); if (t.kws && t.kws.includes('changeling') || /\bchangeling\b/i.test(faceOf(x).oracle || x.oracle || '')) return '*'; const sub = tl.split(/\s+[—-]\s+/)[1]; return new Set(sub ? sub.toLowerCase().split(/\s+/).filter(Boolean) : []); };
+      const mine = subs(c);
+      return [...state.attackers.keys()].filter(u => u !== c.uid).map(u => cardByUid(u)).filter(Boolean).filter(x => {
+        const o = subs(x); if (mine === '*') return o === '*' || o.size > 0; if (o === '*') return mine.size > 0; return [...o].some(t => mine.has(t));
+      }).length;
+    }
     if (a.handOf) { const pl = fxRef(a.handOf, ctx).find(o => o.kind === 'player'); const q = pl && P(pl.seat); return q ? (q.isRemote ? q.handCount || 0 : q.zones.hand.length) : 0; }
     if (a.opponents) return fxOppsOf(ctx.controller).length;
     if (a.domain) { const seen = new Set(); (me ? me.zones.battlefield : []).forEach(c => { if (!typesOf(c).isLand) return; const tl = String(faceOf(c).typeLine || c.typeLine || ''); ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest'].forEach(b => { if (new RegExp('\\b' + b + '\\b').test(tl)) seen.add(b); }); }); return seen.size; }
@@ -4673,7 +4704,8 @@ const Arena = (() => {
   }
   function fxGroup(g, ctx) {
     const out = [];
-    const seats = state.seats.filter(s => P(s) && !P(s).eliminated);
+    let seats = state.seats.filter(s => P(s) && !P(s).eliminated);
+    if (g.ofPlayer) { const who = ctx[g.ofPlayer]; seats = seats.filter(s => s === who); }
     if (g.each === 'opponent') return fxOppsOf(ctx.controller).map(seat => ({ kind: 'player', seat }));
     if (g.each === 'player') return seats.map(seat => ({ kind: 'player', seat }));
     const chosenT = String(ctx.chosenType || '').toLowerCase().replace(/[^a-z]/g, '').replace(/ves$/, 'f').replace(/(?<!s)s$/, '');
@@ -4804,7 +4836,7 @@ const Arena = (() => {
         let n = fxAmount(op.amt, ctx);
         let srcTypes = srcT;
         if (op.src && op.src.t != null) { const so = fxRef(op.src, ctx)[0]; const sc = so && so.uid ? cardByUid(so.uid) : null; if (!sc) return; srcTypes = typesOf(sc); }
-        fxRef(op.to, ctx).forEach(o => fxDamage(o, n, ctx, srcTypes));
+        fxRef(op.to, ctx).forEach(o => fxDamage(o, op.divided ? Math.max(0, o.amt || 0) : n, ctx, srcTypes));
         return;
       }
       case 'fight': {
@@ -4913,6 +4945,12 @@ const Arena = (() => {
           const n = fxAmount(op.amt, ctx);
           if (!isLocalSeat(o.seat)) { fxRemote(o, 'discard', { n, random: op.random ? 1 : 0 }); continue; }
           await fxDiscardLocal(o.seat, n, !!op.random);
+        }
+        return;
+      case 'gyToBottom':
+        for (const o of fxPlayersOf(fxRef(op.who, ctx))) {
+          if (!isLocalSeat(o.seat)) { fxRemote(o, 'gyToBottom', {}); continue; }
+          fxGyToBottomLocal(o.seat);
         }
         return;
       case 'mill':
@@ -5796,6 +5834,12 @@ const Arena = (() => {
     fxDiscarded(seat, uids);
     pulsePile(seat, 'graveyard');
   }
+  // the graveyard goes under the library in a random order (Endurance)
+  function fxGyToBottomLocal(seat) {
+    const gy = P(seat).zones.graveyard.slice().sort(() => Math.random() - 0.5);
+    gy.forEach(c => moveCard(c.uid, seat, 'library', { silent: true, toBottom: true }));
+    log(`${pname(seat)} put ${gy.length} card${gy.length === 1 ? '' : 's'} from their graveyard on the bottom of their library.`);
+  }
   function fxMillLocal(seat, n) {
     const lib = P(seat).zones.library;
     const names = [];
@@ -6048,6 +6092,7 @@ const Arena = (() => {
     }
     if (cond.noMonarch && Object.values(state.players).some(q => q.monarch)) return false;
     if (cond.kicked) { const c = cardByUid(ctx.srcUid); if (!ctx.kicked && !(c && c.kicked)) return false; }
+    if (cond.evoked) { const c = cardByUid(ctx.srcUid); if (!(c && c.evoked)) return false; }
     if (cond.castIt) { const c = cardByUid(ctx.srcUid); if (!c || !c._wasCast) return false; }
     if (cond.totalPowerMin != null) { const tp = p.zones.battlefield.filter(x => typesOf(x).isCreature).reduce((s, x) => s + Math.max(0, (effectivePT(x) || {}).power || 0), 0); if (tp < cond.totalPowerMin) return false; }
     if (cond.libMax != null && !state.seats.some(s => P(s) && !P(s).eliminated && (P(s).isRemote ? (P(s).libraryCount != null ? P(s).libraryCount : P(s).zones.library.length) : P(s).zones.library.length) <= cond.libMax)) return false;
@@ -6326,6 +6371,28 @@ const Arena = (() => {
       }
     }
     c.kicked = extra.kicked || 0;
+    // evoke: cast it for its evoke cost, and it's sacrificed when it enters (CR 702.74)
+    c.evoked = false;
+    if (fx && fx.evoke && !isSpell && (fromZ || 'hand') === 'hand') {
+      const ev = fx.evoke;
+      const colorOf = (x) => { const v = faceOf(x).colors || x.colors || ''; return Array.isArray(v) ? v.join('') : String(v); };
+      const pitch = ev.exileColor ? P(seat).zones.hand.filter(x => x.uid !== c.uid && colorOf(x).includes(ev.exileColor)) : [];
+      const can = ev.exileColor ? pitch.length > 0 : true;
+      let evoke = false;
+      if (can && fxHuman(seat)) {
+        const label = ev.exileColor ? `With evoke (exile a ${{ W: 'white', U: 'blue', B: 'black', R: 'red', G: 'green' }[ev.exileColor]} card from your hand)` : `With evoke (${ev.cost.toUpperCase()})`;
+        const v = await ask({ title: `${extra.srcName}: evoke`, message: "If you evoke it, it's sacrificed when it enters, after its enter abilities trigger.", fields: [{ key: 'e', type: 'select', label: 'Cast', options: [{ label: 'Normally', value: '0' }, { label, value: '1' }], value: '0' }], ok: 'Cast' });
+        if (!v) return false;
+        evoke = v.e === '1';
+      }
+      if (evoke && ev.exileColor) {
+        const pick = await fxPlayerChooses(seat, pitch, 1, `${extra.srcName}: exile a card to evoke it`, (a, b) => (a.cmc || 0) - (b.cmc || 0));
+        if (!pick.length) return false;
+        const x = cardByUid(pick[0]); moveCard(pick[0], seat, 'exile', { silent: true });
+        if (x) log(`${pname(seat)} exiled ${nm(x)} to evoke ${escapeHtml(extra.srcName)}.`);
+      }
+      c.evoked = evoke;
+    }
     if (fx && fx.rebound && isSpell && (opts.fromZone || 'hand') === 'hand') extra.rebound = true;   // CR 702.88a
     // overload: pay the overload cost and "target" becomes "each" (CR 702.96)
     if (fx && isSpell && fx.overload) {
@@ -7080,6 +7147,7 @@ const Arena = (() => {
       case 'draw': drawCard('me', int(d.n, 0, 20), { noCheckpoint: true }); done(`you drew ${int(d.n, 0, 20)}.`); return;
       case 'discard': fxDiscardLocal('me', int(d.n, 0, 20), !!d.random).then(() => done(`you discarded ${int(d.n, 0, 20)}.`)); return;
       case 'mill': fxMillLocal('me', int(d.n, 0, 60)); done(`you milled ${int(d.n, 0, 60)}.`); return;
+      case 'gyToBottom': fxGyToBottomLocal('me'); done('your graveyard went to the bottom of your library.'); return;
       case 'sacrifice': fxSacrificeLocal('me', int(d.n, 0, 20), str(d.kind, 40) || 'permanent', !!d.orDiscard).then(() => done(`you sacrificed.`)); return;
       case 'search': fxSearchLocal('me', { filter: str(d.filter, 60), mvMax: d.mvMax == null ? undefined : int(d.mvMax, 0, 99), powMax: d.powMax == null ? undefined : int(d.powMax, 0, 99), powMin: d.powMin == null ? undefined : int(d.powMin, 0, 99), basicType: !!d.basic }, d.dest === 'hand' ? 'hand' : d.dest === 'top' ? 'top' : d.dest === 'graveyard' ? 'graveyard' : d.dest === 'landBf' ? 'landBf' : 'battlefield', !!d.tapped, int(d.n, 1, 5), true).then(() => done('you searched your library.')); return;
       case 'tokens': {

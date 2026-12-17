@@ -73,7 +73,7 @@ card('Not Flying', 'Creature — Human', "Other creatures you control have flyin
 card('Plummet', 'Instant', 'Destroy target creature with flying.', a => assert.equal(a.spell.targets[0].withKw, 'flying'));
 card('Fatal Push', 'Instant', 'Destroy target creature if it has mana value 2 or less.\nRevolt — Destroy that creature if it has mana value 4 or less instead if a permanent you controlled left the battlefield this turn.', a => assert.equal(op(a.spell).ifMvMax, 2));
 card('Fling', 'Instant', "As an additional cost to cast this spell, sacrifice a creature.\nFling deals damage equal to the sacrificed creature's power to any target.", a => assert.deepEqual(op(a.spell).amt, { sacrificedPower: true }));
-card('Electrolyze', 'Instant', 'Electrolyze deals 2 damage divided as you choose among one or two targets.\nDraw a card.', a => assert.notEqual(a.coverage, 'full'));
+card('Electrolyze', 'Instant', 'Electrolyze deals 2 damage divided as you choose among one or two targets.\nDraw a card.', a => { assert.equal(a.coverage, 'full'); const d = op(a.spell); assert.ok(d.divided); assert.equal(a.spell.targets[0].count, 2); assert.equal(a.spell.targets[0].min, 1); assert.ok(a.spell.targets[0].any); });
 card('Murderous Rider', 'Creature — Human Knight', 'Lifelink\nWhen Murderous Rider dies, put it on the bottom of its owner\'s library.', a => assert.ok(a.has('lifelink')));
 card('Grizzly Bears', 'Creature — Bear', '', a => assert.equal(a.coverage, 'vanilla'));
 card('Faithless Looting', 'Sorcery', 'Draw two cards, then discard two cards.\nFlashback {2}{R}', a => {
@@ -671,6 +671,28 @@ card("Chandra's Ignition", 'Sorcery', "Target creature you control deals damage 
 });
 card('Hellspark Elemental', 'Creature — Elemental', 'Trample, haste\nAt the beginning of the end step, sacrifice Hellspark Elemental.\nUnearth {1}{R} ({1}{R}: Return this card from your graveyard to the battlefield. It gains haste. Exile it at the beginning of the next end step or if it would leave the battlefield. Unearth only as a sorcery.)', a => {
   assert.equal(a.coverage, 'full'); assert.ok(a.triggers[0].each); assert.ok(a.keywords.some(k => /unearth/.test(k.name || k.text || k)));
+});
+card('Fury', 'Creature — Elemental Incarnation', 'Double strike\nWhen Fury enters, it deals 4 damage divided as you choose among any number of target creatures and/or planeswalkers.\nEvoke—Exile a red card from your hand.', a => {
+  assert.equal(a.coverage, 'full'); const t = a.triggers.find(x => x.text !== 'evoke'); assert.deepEqual(t.effect.targets[0].kinds, ['creature', 'planeswalker']); assert.equal(t.effect.targets[0].count, 'any'); assert.ok(op(t.effect).divided);
+  assert.deepEqual(a.evoke, { cost: '', exileColor: 'R' }); assert.deepEqual(a.triggers.find(x => x.text === 'evoke').ifCond, { evoked: true });
+});
+card('Mulldrifter', 'Creature — Elemental', "Flying\nWhen Mulldrifter enters, draw two cards.\nEvoke {2}{U} (You may cast this spell for its evoke cost. If you do, it's sacrificed when it enters.)", a => {
+  assert.equal(a.coverage, 'full'); assert.equal(a.evoke.cost, '{2}{u}'); assert.equal(op(a.triggers.find(x => x.text === 'evoke').effect).op, 'sacSelf');
+});
+card('Solitude', 'Creature — Elemental Incarnation', "Flash\nLifelink\nWhen Solitude enters, exile up to one other target creature. That creature's controller gains life equal to its power.\nEvoke—Exile a white card from your hand.", a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(op(a.triggers[0].effect, 1).who, { controllerOf: 0 });
+});
+card('Endurance', 'Creature — Elemental Incarnation', 'Reach, flash\nWhen Endurance enters, up to one target player puts all the cards from their graveyard on the bottom of their library in a random order.\nEvoke—Exile a green card from your hand.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(op(a.triggers[0].effect), { op: 'gyToBottom', who: { t: 0 } });
+});
+card('Steel Overseer', 'Artifact Creature — Construct', '{T}: Put a +1/+1 counter on each artifact creature you control.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(op(a.activated[0].effect).to.group.adj, ['artifact']);
+});
+card('Shared Animosity', 'Enchantment', 'Whenever a creature you control attacks, it gets +1/+0 until end of turn for each other attacking creature that shares a creature type with it.', a => {
+  assert.equal(a.coverage, 'full'); const p = op(a.triggers[0].effect); assert.deepEqual(p.to, { ev: true }); assert.deepEqual(p.p.cnt, { sharesTypeAttacking: true }); assert.equal(p.t, 0);
+});
+card('Hellkite Tyrant', 'Creature — Dragon', 'Flying, trample\nWhenever Hellkite Tyrant deals combat damage to a player, gain control of all artifacts that player controls.\nAt the beginning of your upkeep, if you control twenty or more artifacts, you win the game.', a => {
+  assert.equal(a.coverage, 'full'); assert.equal(op(a.triggers[0].effect).to.group.ofPlayer, 'damagedPlayer'); assert.equal(a.triggers[1].ifCond.min, 20);
 });
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);

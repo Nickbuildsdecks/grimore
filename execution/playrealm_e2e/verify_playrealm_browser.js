@@ -831,6 +831,43 @@ async function suiteRules(browser, base, r) {
     assert((await where(bear)) === 'p2:graveyard', `the opponent's Bear is in ${await where(bear)}`);
     await dropMine('Test Elf');
   });
+  await r.step(page, 'Divided damage: you pick the targets, then split the damage when you cast it', async () => {
+    await toMain();
+    await page.evaluate(() => { const p2 = Arena._state().players.p2; if (p2.prot) p2.prot = null; });
+    const bear = await oppBear(); await wait(page, 300);
+    const life0 = await life('p2');
+    const arc = await inject('Test Arc', 'Sorcery', 'Test Arc deals 3 damage divided as you choose among one, two, or three targets.'); await wait(page, 300);
+    await handCard(arc).click(); await wait(page, 400);
+    assert(await choosing(), 'no target prompt');
+    await page.locator(`.seat-opp .card[data-uid="${bear}"]`).click(); await wait(page, 300);
+    await page.locator('.seat-opp .plate .plate-name').first().click(); await wait(page, 300);
+    const done = page.locator('#mode-banner .fx-done');
+    assert(await done.count(), 'no Done button for the optional third target');
+    await done.click(); await wait(page, 400);
+    const fields = page.locator('#dialog-modal.open #dialog-body input');
+    assert((await fields.count()) === 2, `the split asked about ${await fields.count()} targets, wanted 2`);
+    await fields.nth(0).fill('2'); await fields.nth(1).fill('1');
+    await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 400);
+    await settle(); await wait(page, 500);
+    assert((await where(bear)) === 'p2:graveyard', `the 2/2 took its 2 and is in ${await where(bear)}`);
+    assert((await life('p2')) === life0 - 1, `the opponent went from ${life0} to ${await life('p2')}, wanted ${life0 - 1}`);
+  });
+  await r.step(page, "Evoke: Mulldrifter draws two, then it's sacrificed when it enters", async () => {
+    await toMain();
+    const hand0 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    const md = await inject('Mulldrifter', 'Creature — Elemental', "Flying\nWhen Mulldrifter enters, draw two cards.\nEvoke {2}{U} (You may cast this spell for its evoke cost. If you do, it's sacrificed when it enters.)"); await wait(page, 300);
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.hand.find(x => x.uid === u); c.power = '2'; c.toughness = '2'; c.manaCost = '{4}{U}'; c.cmc = 5; c.colors = 'U'; }, md);
+    await handCard(md).click(); await wait(page, 500);
+    const sel = page.locator('#dialog-modal.open #dialog-body select');
+    assert(await sel.count(), 'you were not asked whether to evoke it');
+    await sel.first().selectOption('1');
+    await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 500);
+    for (let i = 0; i < 20; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) await dlg.click(); if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); }
+    await settle(); await wait(page, 500);
+    assert((await where(md)) === 'me:graveyard', `the evoked Mulldrifter is in ${await where(md)}`);
+    const hand1 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    assert(hand1 === hand0 + 2, `your hand went from ${hand0} to ${hand1}, wanted ${hand0 + 2} (Mulldrifter left the hand, two were drawn)`);
+  });
   await r.step(page, "Thassa's Oracle wins the game when your devotion to blue covers your library", async () => {
     await toMain();
     const to = await inject("Thassa's Oracle", 'Creature — Merfolk Wizard', "When Thassa's Oracle enters, look at the top X cards of your library, where X is your devotion to blue. Put up to one of them on top of your library and the rest on the bottom of your library in a random order. If X is greater than or equal to the number of cards in your library, you win the game."); await wait(page, 300);

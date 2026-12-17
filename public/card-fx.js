@@ -133,6 +133,7 @@
     ['artifact, enchantment, or planeswalker', ['artifact', 'enchantment', 'planeswalker']],
     ['artifact, creature, or enchantment', ['artifact', 'creature', 'enchantment']],
     ['creature or planeswalker an opponent controls', ['creature', 'planeswalker'], 'opp'],
+    ['creatures and/or planeswalker', ['creature', 'planeswalker']], ['creatures and/or player', ['creature', 'player']],
     ['artifact, creature, or planeswalker', ['artifact', 'creature', 'planeswalker']],
     // Arbor Elf: "untap target forest" (a basic land type is a land subtype, CR 205.3i)
     ['plains', ['land'], null, { subtype: 'plains' }], ['island', ['land'], null, { subtype: 'island' }], ['swamp', ['land'], null, { subtype: 'swamp' }],
@@ -224,9 +225,11 @@
   }
   // Replace every target phrase in a sentence with @T<n>; returns the specs in order.
   function extractTargets(s, specs) {
+    // "divided as you choose among one or two targets": "targets" there means any target
+    s = s.replace(/ among (one or two|one, two, or three|any number of) targets\b/g, ' among $1 any target');
     let out = '';
     let i = 0;
-    const re = /\b(?:(up to (one|two|three|four|five|x|\d+)|any number of|one or two|one or more|(one|two|three|four|five|\d+)) )?(another |other )?(target|any target)\b/g;
+    const re = /\b(?:(up to (one|two|three|four|five|x|\d+)|any number of|one or two|one, two, or three|one or more|(one|two|three|four|five|\d+)) )?(another |other )?(target|any target)\b/g;
     let m;
     while ((m = re.exec(s))) {
       let spec, end;
@@ -241,6 +244,7 @@
       if (m[2]) { spec.count = num(m[2]); spec.upTo = true; }
       else if (m[1] === 'any number of') { spec.count = 'any'; spec.upTo = true; }
       else if (m[1] === 'one or two') { spec.count = 2; spec.min = 1; }
+      else if (m[1] === 'one, two, or three') { spec.count = 3; spec.min = 1; }
       else if (m[3]) spec.count = num(m[3]);
       if (m[4]) spec.other = true;
       if (/\beach of $/.test(s.slice(Math.max(0, m.index - 8), m.index))) spec.each = true;
@@ -270,7 +274,7 @@
     if (/^(each|all) players?$/.test(g)) return { each: 'player' };
     if (/^each other player$/.test(g)) return { each: 'opponent' };
     if (/^you$/.test(g)) return 'you';
-    const m = /^(?:(?:each|all) )?(other )?((?:non\w+ |tapped |untapped |attacking |blocking |white |blue |black |red |green |colorless |multicolored )*)(creatures?|planeswalkers?|permanents?|artifacts?|enchantments?|lands?|nonland permanents?|creatures? and planeswalkers?|creatures? and each player|creatures? and each planeswalker|other creatures?|permanents)(?: (you control|you don't control|your opponents control|an opponent controls|target player controls|target opponent controls|defending player controls))?( with (?:power|toughness|mana value) \d+ or (?:less|greater)| with flying| without flying)?$/.exec(g);
+    const m = /^(?:(?:each|all) )?(other )?((?:non\w+ |tapped |untapped |attacking |blocking |white |blue |black |red |green |colorless |multicolored |legendary |token |artifact (?=creatures?\b)|enchantment (?=creatures?\b))*)(creatures?|planeswalkers?|permanents?|artifacts?|enchantments?|lands?|nonland permanents?|creatures? and planeswalkers?|creatures? and each player|creatures? and each planeswalker|other creatures?|permanents)(?: (you control|you don't control|your opponents control|an opponent controls|target player controls|target opponent controls|defending player controls|that player controls))?( with (?:power|toughness|mana value) \d+ or (?:less|greater)| with flying| without flying)?$/.exec(g);
     if (!m) return null;
     const what = m[3];
     const grp = { each: /planeswalker/.test(what) && !/creature/.test(what) ? 'planeswalker' : /creature/.test(what) ? 'creature' : /artifact/.test(what) ? 'artifact' : /enchantment/.test(what) ? 'enchantment' : /^lands?$/.test(what) ? 'land' : 'permanent', adj: m[2].trim() ? m[2].trim().split(' ') : [] };
@@ -278,7 +282,8 @@
     if (m[1] || /^other/.test(what)) grp.other = true;
     if (/and each player/.test(what)) grp.andPlayers = true;
     if (/and (each )?planeswalker/.test(what)) grp.andWalkers = true;
-    if (m[4]) grp.ctrl = /you control/.test(m[4]) && !/don't/.test(m[4]) ? 'you' : 'opp';
+    if (m[4] === 'that player controls') grp.ctrlThat = true;
+    else if (m[4]) grp.ctrl = /you control/.test(m[4]) && !/don't/.test(m[4]) ? 'you' : 'opp';
     if (m[5]) { const r = /(power|toughness|mana value) (\d+) or (less|greater)/.exec(m[5]); if (r) grp[{ power: 'pow', toughness: 'tou', 'mana value': 'mv' }[r[1]] + (r[3] === 'less' ? 'Max' : 'Min')] = +r[2]; if (/with flying/.test(m[5])) grp.withKw = 'flying'; if (/without flying/.test(m[5])) grp.withoutKw = 'flying'; }
     return grp;
   }
@@ -305,6 +310,8 @@
     if (/^(enchanted|equipped) creature's controller$/.test(r)) return { attachedController: true };
     const g = readGroup(r);
     if (g === 'you') return { you: true };
+    // "all artifacts that player controls": the player the trigger is about (Hellkite Tyrant)
+    if (g && g.ctrlThat) { if (!ctx.thatPlayer) return null; delete g.ctrlThat; g.ofPlayer = ctx.thatPlayer; }
     if (g) return { group: g };
     return null;
   }
@@ -399,6 +406,7 @@
     if ((m = new RegExp(`^you have ${NUM} or more cards in hand$`).exec(t))) return { handMin: num(m[1]) };
     if ((m = new RegExp(`^you have ${NUM} or fewer cards in hand$`).exec(t))) return { handMax: num(m[1]) };
     if (/^(?:~|it|this spell) was kicked$/.test(t)) return { kicked: true };
+    if (/^(?:~|it) was evoked$/.test(t)) return { evoked: true };
     if (/^you cast it$/.test(t)) return { castIt: true };
     if ((m = /^creatures you control have total power (\d+) or greater$/.exec(t))) return { totalPowerMin: +m[1] };
     if (/^a library has twenty or fewer cards in it$/.test(t)) return { libMax: 20 };
@@ -558,7 +566,7 @@
     [new RegExp(`^surveil ${NUM}$`), (m, ctx) => [{ op: 'surveil', amt: amount(m[1], ctx) }]],
     // life
     [new RegExp(`^(you|@t\\d+|each player|each opponent|that player|its controller|enchanted creature's controller) (gains?|loses?) ${NUM} life$`), (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: /gain/.test(m[2]) ? 'gainLife' : 'loseLife', who: w, amt: amount(m[3], ctx) }] : null; }],
-    [/^(you|its controller|that player|@t\d+) gains? life equal to (?:its|that creature's|the exiled creature's) (power|toughness)$/, (m, ctx) => { const w = readRef(m[1], ctx); return w && ctx.last ? [{ op: 'gainLife', who: w, amt: { [m[2] + 'Of']: { t: +ctx.last.slice(1) } } }] : null; }],
+    [/^(you|its controller|that player|that creature's controller|that permanent's controller|@t\d+) gains? life equal to (?:its|that creature's|the exiled creature's) (power|toughness)$/, (m, ctx) => { const w = readRef(m[1], ctx); return w && ctx.last ? [{ op: 'gainLife', who: w, amt: { [m[2] + 'Of']: { t: +ctx.last.slice(1) } } }] : null; }],
     [/^(each opponent|@t\d+|that player) loses (\w+) life and you gain (\w+) life$/, (m, ctx) => { const w = readRef(m[1], ctx); const a = amount(m[2], ctx), b = amount(m[3], ctx); return w && a && b ? [{ op: 'loseLife', who: w, amt: a }, { op: 'gainLife', who: { you: true }, amt: b }] : null; }],
     [/^(?:~ )?deals damage equal to the sacrificed creature's power to (.+)$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'damage', amt: { sacrificedPower: true }, to, src: { self: true } }] : null; }],
     [/^(you|its controller|@t\d+|that player) (gains?|loses?) life equal to (?:its|that permanent's|that card's|that creature's|the exiled card's|the exiled permanent's|the destroyed creature's|that spell's|the sacrificed creature's) mana value$/, (m, ctx) => { const w = readRef(m[1], ctx); const of = ctx.last && ctx.last !== 'self' && ctx.last[0] === 'T' ? { t: +ctx.last.slice(1) } : null; return w && of ? [{ op: /gain/.test(m[2]) ? 'gainLife' : 'loseLife', who: w, amt: { mvOf: of } }] : null; }],
@@ -713,6 +721,13 @@
     [/^sacrifice (it|them|that token|those tokens|the token|the tokens)$/, (m, ctx) => { const r = readRef(m[1], ctx); if (!r) return null; return r.self ? [{ op: 'sacSelf' }] : [{ op: 'sacRef', to: r }]; }],
     // Ephemerate, Cloudshift, Restoration Angel: blink (exile, then back right away)
     [/^flicker (@t\d+|~)(?: and (@t\d+))? under (your|owner)( tapped)?$/, (m, ctx) => { const ops = [m[1], m[2]].filter(Boolean).map(r => readRef(r, ctx)); if (ops.some(x => !x)) return null; return ops.map(to => ({ op: 'flicker', to, tapped: !!m[4], yours: m[3] === 'your' })); }],
+    // Endurance: "target player puts all the cards from their graveyard on the bottom of their library in a random order"
+    [/^(@t\d+|each player|you) puts? all (?:the )?cards from (?:their|your) graveyard on the bottom of (?:their|your) library in a random order$/, (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'gyToBottom', who: w }] : null; }],
+    // Shared Animosity: "it gets +1/+0 until end of turn for each other attacking creature that shares a creature type with it"
+    [/^(it|that creature) gets \+(\d+)\/\+(\d+) until end of turn for each other attacking creature that shares a creature type with it$/, (m, ctx) => { const to = readRef(m[1], ctx); if (!to) return null; const cnt = { sharesTypeAttacking: true }; return [{ op: 'pump', to, p: +m[2] ? { mul: +m[2], cnt } : 0, t: +m[3] ? { mul: +m[3], cnt } : 0, kws: [] }]; }],
+    // Fury, Fire // Ice: "deals N damage divided as you choose among ..." (the split is announced with the targets, CR 601.2d)
+    [/^(~|it|[a-z]+) deals (\d+|x) damage divided as you choose among (@t\d+)$/, (m, ctx) => { const to = readRef(m[3], ctx); return to && to.t != null ? [{ op: 'damage', amt: m[2] === 'x' ? { x: true } : { n: +m[2] }, to, divided: true }] : null; }],
+    [/^gain control of all (.+)$/, (m, ctx) => { const r = readRef('all ' + m[1], ctx); return r && r.group ? [{ op: 'control', to: r }] : null; }],
     [/^(?:untap (@t\d+) and )?gain control of (@t\d+|it|that creature)( until end of turn)?$/, (m, ctx) => { const to = readRef(m[2], ctx) || (m[1] && readRef(m[1], ctx)); if (!to) return null; const op = { op: 'control', to, eot: !!m[3] }; if (m[1]) op.untap = true; return [op]; }],
     [/^you become the monarch$/, () => [{ op: 'monarch' }]],
     [/^prevent all combat damage that would be dealt this turn$/, () => [{ op: 'fog' }]],
@@ -1338,6 +1353,15 @@
           }
           if (k.name === 'kicker') { if (/^(\{[^}]+\})+$/.test(k.param)) { k.status = 'auto'; out.kicker = k.param; } }
           if (k.name === 'multikicker') { if (/^(\{[^}]+\})+$/.test(k.param)) { k.status = 'auto'; out.kicker = k.param; out.multikicker = true; } }
+          // evoke: an alternative cost, then "when it enters, if it was evoked, sacrifice it" (CR 702.74)
+          if (k.name === 'evoke') {
+            const em = /^exile an? (white|blue|black|red|green) card from your hand$/.exec(k.param || '');
+            if (/^(\{[^}]+\})+$/.test(k.param || '') || em) {
+              k.status = 'auto';
+              out.evoke = { cost: em ? '' : k.param, exileColor: em ? { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' }[em[1]] : null };
+              out.triggers.push({ kind: 'trigger', text: 'evoke', cond: '~ enters', event: ['etb'], ifCond: { evoked: true }, effect: { targets: [], ops: [{ op: 'sacSelf' }], unparsed: [], status: 'auto', text: 'sacrifice ~' }, once: false, status: 'auto', keyword: true });
+            }
+          }
           if (k.name === 'cascade') { k.status = 'auto'; out.cascade = (out.cascade || 0) + 1; }
           if (k.name === 'storm') out.storm = (out.storm || 0) + 1;
           if (k.name === 'riot') out.riot = true;
@@ -1486,6 +1510,7 @@
       if (a === 'nonbasic' && t.isBasic) return false;
       if (a === 'nonhuman' && /\bhuman\b/i.test(String(obj.typeLine || ''))) return false;
       if (/^non(land|creature|artifact|enchantment)$/.test(a) && t['is' + a.slice(3)[0].toUpperCase() + a.slice(4)]) return false;
+      if ((a === 'artifact' || a === 'enchantment') && !t['is' + a[0].toUpperCase() + a.slice(1)]) return false;
       const col = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
       if (col[a] && !String(obj.colors || '').includes(col[a])) return false;
       if (a.startsWith('non') && col[a.slice(3)] && String(obj.colors || '').includes(col[a.slice(3)])) return false;
