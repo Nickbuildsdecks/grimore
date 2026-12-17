@@ -1617,6 +1617,26 @@ async function suiteRules(browser, base, r) {
     assert(st.opCreatures === 1 && st.opVow === 1 && st.opNoAtk === 'me', "the opponent keeps one creature with a vow counter that can't attack me: " + JSON.stringify(st));
     await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, [af, s1, s2, keepMe, loseMe, opA, opB, pl]);
   });
+  await r.step(page, 'Round 102: prototype asks how to cast it and the creature enters at the prototype size, color and mana value; living metal makes a Vehicle a creature on its controller\'s turn only', async () => {
+    await toMain();
+    const resolve = async () => { for (let i = 0; i < 12; i++) { const d = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await d.count()) { await d.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) return; await page.evaluate(() => Arena.nextPhase()); await wait(page, 400); } };
+    const pr = await inject('Test Prototype', 'Artifact Creature — Construct', 'Prototype {1}{R} — 2/2 (You may cast this spell with different mana cost, color, and size. It keeps its abilities and types.)\nTrample'); await wait(page, 300);
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.hand.find(x => x.uid === u); c.power = '6'; c.toughness = '6'; c.cmc = 7; c.manaCost = '{7}'; c.colors = ''; }, pr);
+    await handCard(pr).click(); await wait(page, 400);
+    const t = await page.locator('#dialog-modal.open #dialog-title').textContent().catch(() => '');
+    assert(/Test Prototype/.test(t), 'casting a prototype card should ask how to cast it, got ' + t);
+    await page.locator('#dialog-modal.open select').selectOption('1');
+    await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 400);
+    await resolve(); await wait(page, 300);
+    const st = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); return c ? { pt: Arena._types(u).pt, cmc: c.cmc, colors: c.colors } : null; }, pr);
+    assert(st && st.pt.power === 2 && st.pt.toughness === 2 && st.cmc === 2 && st.colors === 'R', 'a prototyped creature should be a red 2/2 with mana value 2, got ' + JSON.stringify(st));
+    const v = await inject('Test Living Metal', 'Legendary Artifact — Vehicle', 'Living metal (During your turn, this Vehicle is also a creature.)'); await wait(page, 300);
+    await page.evaluate(u => { const s = Arena._state(); const i = s.players.me.zones.hand.findIndex(x => x.uid === u); const c = s.players.me.zones.hand.splice(i, 1)[0]; c.power = '4'; c.toughness = '4'; s.players.me.zones.battlefield.push(c); }, v);
+    const mine = await page.evaluate(u => Arena._types(u).creature, v);
+    const theirs = await page.evaluate(u => { const s = Arena._state(); const was = s.activeSeat; s.activeSeat = s.seats.find(x => x !== 'me'); const r = Arena._types(u).creature; s.activeSeat = was; return r; }, v);
+    assert(mine === true && theirs === false, `living metal: a creature on my turn (${mine}), not on theirs (${theirs})`);
+    await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); }, [pr, v]);
+  });
   await r.step(page, 'Round 101: a sea serpent with no Islands is sacrificed by its state trigger; the AI blocks a creature that must be blocked; a second-card-drawn trigger fires once', async () => {
     await toMain();
     const resolve = async () => { for (let i = 0; i < 12; i++) { const d = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await d.count()) { await d.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) return; await page.evaluate(() => Arena.nextPhase()); await wait(page, 400); } };

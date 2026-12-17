@@ -44,7 +44,7 @@
     jumpstart: 'manual', aftermath: 'manual', entwine: 'manual', replicate: 'manual', splice: 'manual',
     spectacle: 'none', surge: 'none', prowl: 'none', emerge: 'assist', foretell: 'auto',
     plot: 'auto', disturb: 'manual', blitz: 'manual', casualty: 'manual', squad: 'manual', encore: 'manual',
-    miracle: 'manual', 'more than meets the eye': 'manual', prototype: 'manual', 'for mirrodin!': 'auto',
+    miracle: 'manual', 'more than meets the eye': 'manual', prototype: 'manual', 'for mirrodin!': 'auto', 'living metal': 'manual',
     myriad: 'manual', melee: 'manual', provoke: 'manual', rebound: 'manual', haunt: 'manual', soulbond: 'manual',
     extort: 'manual', dethrone: 'manual', renown: 'manual', outlast: 'assist', scavenge: 'manual',
     transmute: 'manual', forecast: 'manual', transfigure: 'manual', echo: 'assist', cumulative: 'manual',
@@ -2398,6 +2398,12 @@
             k.status = 'auto'; out.dash = k.param;
             out.triggers.push({ kind: 'trigger', text: 'dash', cond: '~ enters', event: ['etb'], ifCond: { dashed: true }, effect: { targets: [], ops: [{ op: 'pump', to: { self: true }, p: 0, t: 0, kws: ['haste'] }, { op: 'delayed', when: 'nextEnd', ops: [{ op: 'if', cond: { dashed: true }, ops: [{ op: 'bounce', to: { self: true } }], orElse: [] }] }], unparsed: [], status: 'auto', text: '~ gains haste. return it to its owner\'s hand at the beginning of the next end step' }, once: false, status: 'auto', keyword: true });
           }
+          // prototype (CR 702.160): cast it for the prototype cost as a smaller creature with that cost's color and mana value
+          if (k.name === 'prototype') { const pm = /^((?:\{[^}]+\})+)\s*[—-]\s*(\d+)\/(\d+)$/.exec(k.param || ''); if (pm) { k.status = 'auto'; out.prototype = { cost: pm[1], p: +pm[2], t: +pm[3] }; } }
+          // more than meets the eye (CR 702.162): cast it converted, that is transformed, for this cost
+          if (k.name === 'more than meets the eye' && /^(\{[^}]+\})+$/.test(k.param || '')) { k.status = 'auto'; out.mtmte = k.param; }
+          // living metal (CR 702.161): during your turn this Vehicle is also a creature
+          if (k.name === 'living metal') { k.status = 'auto'; out.livingMetal = true; }
           // blitz (CR 702.152): an alternative cost; it has haste and "when this creature dies, draw a card", and it's sacrificed at the next end step
           if (k.name === 'blitz' && /^(\{[^}]+\})+$/.test(k.param || '')) {
             k.status = 'auto'; out.blitz = k.param;

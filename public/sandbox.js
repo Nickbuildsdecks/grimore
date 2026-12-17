@@ -379,6 +379,8 @@ const Arena = (() => {
   function basePT(c) {
     const ap = (c.eotFlags && c.eotFlags.pt) || c._ap || (c.earthbent ? [0, 0] : null);     // a manland's set P/T this turn; an earthbent land is 0/0
     if (ap) return { power: ap[0], toughness: ap[1] };
+    // a prototyped permanent has the prototype's P/T (CR 718.3b)
+    if (c && c.proto && typeof fxOn === 'function' && fxOn()) { const px = fxOf(c); if (px && px.prototype) return { power: px.prototype.p, toughness: px.prototype.t }; }
     const hn = fxPtHand(c);
     if (hn != null) return { power: hn, toughness: hn };
     const f = faceOf(c);
@@ -809,6 +811,8 @@ const Arena = (() => {
   }
 
   function resetOnLeave(c) {
+    if (c._protoOrig) { Object.assign(c, c._protoOrig); delete c._protoOrig; }
+    delete c.proto;
     delete c.notCreature; delete c.renowned; delete c.vowNoAtk; delete c._skipUntap; delete c._exertedTurn; delete c.earthbent; delete c.monstrous; delete c._wasAtk; delete c.exileOnLeave; delete c.evoked; delete c.dashed; delete c.blitzed; delete c.escaped; delete c.giftTo; c.kicked = 0;
     c.tapped = false; c.counters = {}; c.ptMod = { p: 0, t: 0 }; c.damage = 0;
     c.attachedTo = null; c.sick = false; c.faceDown = false; c.flipped = false; c.row = null; c.doesntUntap = false; c._fdChars = false; delete c._fdKind; delete c._permKws; delete c.enchantedPlayer;
@@ -8484,7 +8488,26 @@ const Arena = (() => {
     if (typeof fxDirty === 'function') fxDirty();
   }
   async function fxCast(c, seat, opts = {}) {
-    const fx0 = fxOn() ? fxOf(c) : null;
+    let fx0 = fxOn() ? fxOf(c) : null;
+    const fromHand = (opts.fromZone || (findCard(c.uid) || {}).zone) === 'hand';
+    // more than meets the eye: cast it converted, transformed, for its other cost (CR 702.162, 712.14)
+    if (fx0 && fx0.mtmte && fromHand && !c.flipped && Array.isArray(c.faces) && c.faces.length > 1 && fxHuman(seat)) {
+      const r = await ask({ title: `Cast ${escapeHtml(c.name)}`, message: `Cast it normally, or converted for ${escapeHtml(fx0.mtmte.toUpperCase())}. Converted, it enters as its other face.`, fields: [{ key: 'm', type: 'select', label: 'Cast', options: [{ label: 'Normally', value: '0' }, { label: `Converted (${fx0.mtmte.toUpperCase()})`, value: '1' }], value: '0' }], ok: 'Cast' });
+      if (!r) return false;
+      if (r.m === '1') { c.flipped = true; fx0 = fxOf(c); log(`${nm(c)} is cast converted for ${escapeHtml(fx0 && fx0.mtmte ? fx0.mtmte.toUpperCase() : 'its other cost')}.`); }
+    }
+    // prototype: cast it for its prototype cost as a smaller creature with that cost's colors and mana value (CR 702.160, 718.3)
+    if (fx0 && fx0.prototype && fromHand && !c.proto && fxHuman(seat)) {
+      const pr = fx0.prototype, cost = pr.cost.toUpperCase();
+      const r = await ask({ title: `Cast ${escapeHtml(c.name)}`, message: `Cast it normally, or prototyped for ${escapeHtml(cost)} as a ${pr.p}/${pr.t}.`, fields: [{ key: 'p', type: 'select', label: 'Cast', options: [{ label: 'Normally', value: '0' }, { label: `Prototyped (${cost}, ${pr.p}/${pr.t})`, value: '1' }], value: '0' }], ok: 'Cast' });
+      if (!r) return false;
+      if (r.p === '1') {
+        c._protoOrig = { cmc: c.cmc, colors: c.colors, manaCost: c.manaCost };
+        c.proto = true; c.manaCost = cost; c.cmc = fxManaCount(cost);
+        c.colors = 'WUBRG'.split('').filter(x => cost.includes('{' + x + '}') || new RegExp('\\{' + x + '/|/' + x + '\\}').test(cost)).join('');
+        log(`${nm(c)} is cast prototyped for ${escapeHtml(cost)}.`);
+      }
+    }
     // bestow: choose how to cast it before anything else is announced (CR 601.2b)
     if (fx0 && fx0.bestow && !c._bestowTl && (opts.fromZone || (findCard(c.uid) || {}).zone) === 'hand' && fxHuman(seat)
       && Object.values(state.players).some(p => p.zones.battlefield.some(x => x.uid !== c.uid && typesOf(x).isCreature))) {
@@ -10463,6 +10486,8 @@ const Arena = (() => {
     if (!c || !c.uid) return t;
     // the Ring, level 1 (CR 701.54c): your Ring-bearer is legendary
     if (c.ringBearer) t.isLegendary = true;
+    // living metal (CR 702.161): during its controller's turn this Vehicle is also an artifact creature
+    if (/\bliving metal\b/i.test(String((faceOf(c) || {}).oracle || c.oracle || '')) && typeof fxOn === 'function' && fxOn()) { const f = findCard(c.uid); if (f && f.zone === 'battlefield' && f.seat === state.activeSeat) t.isCreature = true; }
     // station (CR 702.184): a Spacecraft is an artifact creature once it has enough charge counters
     { const sc = fxStationCard(c); if (sc && sc.stationCreature) t.isCreature = ((c.counters && c.counters.charge) || 0) >= sc.stationCreature; }
     if (c.kwWire) c.kwWire.forEach(k => {
