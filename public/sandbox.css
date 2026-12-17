@@ -937,6 +937,11 @@ input, textarea { user-select: text; -webkit-user-select: text; }
 .setup-dashboard-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 330px 1fr 1fr; gap: 0; }
 body.mp-mode .setup-dashboard-body { grid-template-columns: 330px 1fr; }
 body.mp-mode .setup-opp-col { display: none; }
+/* In a live pod the format was chosen in the lobby and the opponents are people, so the picker
+   shows only the pod's format and drops the AI and turn-order settings. */
+body.mp-mode .mode-card:not(.active), body.mp-mode .mode-card .mode-card-sub { display: none; }
+body.mp-mode .setting-row:has(#ai-diff-select), body.mp-mode .setting-row:has(#first-player-select) { display: none; }
+body.mp-mode .setup-header-actions .mp-header-btn, body.mp-mode .setup-header-actions [onclick*="skipDeckSelect"] { display: none; }
 .setup-col { min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 18px 22px; border-right: 1px solid var(--line); overflow-y: auto; }
 .setup-col:last-child { border-right: none; }
 .col-header-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
