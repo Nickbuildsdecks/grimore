@@ -168,5 +168,52 @@ card('Monastery Mentor', 'Creature — Human Monk', 'Prowess\nWhenever you cast 
   assert.equal(a.coverage, 'full'); assert.equal(op(a.triggers[1].effect).def.oracle, 'Prowess');
 });
 
+// Round 4: steal effects, proliferate, monarch, Fog, cascade, copies, blink, rebound.
+card('Threaten', 'Sorcery', 'Untap target creature and gain control of it until end of turn. That creature gains haste until end of turn.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.spell.ops, [{ op: 'control', to: { t: 0 }, eot: true, untap: true, haste: true }]);
+});
+card('Grave Pact', 'Enchantment', 'Whenever a creature you control dies, each other player sacrifices a creature.', a => {
+  assert.equal(a.coverage, 'full'); assert.equal(op(a.triggers[0].effect).op, 'sacrifice');
+});
+card('Goblin Guide', 'Creature — Goblin Scout', "Haste\nWhenever Goblin Guide attacks, defending player reveals the top card of their library. If it's a land card, that player puts it into their hand.", a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(op(a.triggers[0].effect), { op: 'revealTop', who: { defending: true }, ifLand: 'hand' });
+});
+card('Steady Progress', 'Instant', 'Proliferate. (Choose any number of permanents and/or players, then give each another counter of each kind already there.)\nDraw a card.', a => {
+  assert.equal(a.coverage, 'full'); assert.equal(op(a.spell).op, 'proliferate'); assert.equal(op(a.spell, 1).op, 'draw');
+});
+card('Fog', 'Instant', 'Prevent all combat damage that would be dealt this turn.', a => assert.deepEqual(a.spell.ops, [{ op: 'fog' }]));
+card('Light Up the Stage', 'Sorcery', 'Spectacle {R} (You may cast this spell for this cost rather than its mana cost if an opponent lost life this turn.)\nExile the top two cards of your library. Until the end of your next turn, you may play those cards.', a => {
+  assert.equal(op(a.spell).op, 'exileTop'); assert.deepEqual(op(a.spell, 1), { op: 'playExiled', next: true });
+});
+card('Queen Marchesa', 'Legendary Creature — Human Assassin', 'Deathtouch, haste\nWhen Queen Marchesa enters, you become the monarch.\nAt the beginning of your upkeep, if an opponent is the monarch, create a 1/1 black Assassin creature token with deathtouch and haste.', a => {
+  assert.equal(a.coverage, 'full'); assert.equal(op(a.triggers[0].effect).op, 'monarch'); assert.deepEqual(a.triggers[1].ifCond, { oppMonarch: true });
+});
+card('Bloodbraid Elf', 'Creature — Elf Berserker', 'Haste\nCascade (When you cast this spell, exile cards from the top of your library until you exile a nonland card that costs less. You may cast it without paying its mana cost. Put the exiled cards on the bottom of your library in a random order.)', a => {
+  assert.equal(a.coverage, 'full'); assert.equal(a.cascade, 1);
+});
+card('Trumpeting Carnosaur', 'Creature — Dinosaur', 'Trample\nWhen Trumpeting Carnosaur enters, discover 5.\n{2}{R}, Discard Trumpeting Carnosaur: It deals 3 damage to target creature or planeswalker.', a => {
+  assert.deepEqual(op(a.triggers[0].effect), { op: 'cascade', max: 5, discover: true });
+});
+card('Twincast', 'Instant', 'Copy target instant or sorcery spell. You may choose new targets for the copy.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.spell.targets[0].spellTypes, ['instant', 'sorcery']); assert.deepEqual(op(a.spell), { op: 'copySpell', to: { t: 0 } }); assert.equal(op(a.spell, 1).op, 'copyRetarget');
+});
+card('Kiki-Jiki, Mirror Breaker', 'Legendary Creature — Goblin Shaman', "Haste\n{T}: Create a token that's a copy of target nonlegendary creature you control, except it has haste. Sacrifice it at the beginning of the next end step.", a => {
+  assert.equal(a.coverage, 'full'); const e = a.activated[0].effect;
+  assert.deepEqual(op(e), { op: 'copyToken', to: { t: 0 }, amt: { n: 1 }, haste: true }); assert.deepEqual(op(e, 1), { op: 'delayed', when: 'nextEnd', ops: [{ op: 'sacRef', to: { created: true } }] });
+});
+card('Ephemerate', 'Instant', "Exile target creature you control, then return it to the battlefield under its owner's control.\nRebound (If you cast this spell from your hand, exile it as it resolves. At the beginning of your next upkeep, you may cast this card from exile without paying its mana cost.)", a => {
+  assert.equal(a.coverage, 'full'); assert.ok(a.rebound); assert.deepEqual(op(a.spell), { op: 'flicker', to: { t: 0 }, tapped: false, yours: false });
+});
+card('Restoration Angel', 'Creature — Angel', 'Flash\nFlying\nWhen Restoration Angel enters, you may exile target non-Angel creature you control, then return that card to the battlefield under your control.', a => {
+  assert.equal(a.coverage, 'full'); const t = a.triggers[0]; assert.equal(t.effect.targets[0].notSubtype, 'angel'); assert.equal(op(t.effect).op, 'flicker'); assert.ok(op(t.effect).optional);
+  assert.equal(F.targetOk(t.effect.targets[0], { kind: 'card', typeLine: 'Creature — Angel', card: {}, ctrl: 'you', types: { isCreature: true } }), false);
+  assert.equal(F.targetOk(t.effect.targets[0], { kind: 'card', typeLine: 'Creature — Human Soldier', card: {}, ctrl: 'you', types: { isCreature: true } }), true);
+});
+
+card('Smothering Tithe', 'Enchantment', "Whenever an opponent draws a card, that player may pay {2}. If they don't, you create a Treasure token.", a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.triggers[0].event, ['oppDraw']); const o = op(a.triggers[0].effect);
+  assert.equal(o.op, 'unlessPay'); assert.deepEqual(o.payer, { caster: true }); assert.equal(o.mana.n, 2); assert.equal(o.ops[0].named, 'Treasure');
+});
+
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);

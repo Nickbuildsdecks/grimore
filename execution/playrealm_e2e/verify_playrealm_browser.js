@@ -461,6 +461,92 @@ async function suiteRules(browser, base, r) {
     assert(st.tapped, 'the crew creature is not tapped');
     assert(st.crewed, 'the vehicle did not become a creature');
   });
+  // a vanilla creature of mine, straight onto the battlefield
+  const myCreature = (name, typeLine, oracle, p, t) => page.evaluate(([n, tl, o, pw, tg]) => {
+    const s = Arena._state(); const me = s.players.me; const src = me.zones.library.find(c => /Creature/.test(c.typeLine)) || me.zones.library[0];
+    const c = JSON.parse(JSON.stringify(src)); c.uid = 'mine' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = tl; c.oracle = o; c.oracleText = o; c.oracle_text = o;
+    c.power = pw; c.toughness = tg; c.faces = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.row = 'front'; c.owner = 'me';
+    me.zones.battlefield.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid;
+  }, [name, typeLine, oracle, p, t]);
+  const confirmYes = async () => {
+    for (let i = 0; i < 20 && !(await page.locator('#dialog-modal.open').count()); i++) await wait(page, 200);
+    assert(await page.locator('#dialog-modal.open').count(), 'no yes/no question');
+    await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 400);
+  };
+  await r.step(page, 'Act of Treason takes an opposing creature, untapped and with haste', async () => {
+    await toMain();
+    const bear = await oppBear();
+    await page.evaluate(u => { const c = Arena._state().players.p2.zones.battlefield.find(x => x.uid === u); c.tapped = true; }, bear); await wait(page, 300);
+    const at = await inject('Act of Treason', 'Sorcery', 'Gain control of target creature until end of turn. Untap that creature. It gains haste until end of turn.'); await wait(page, 300);
+    await handCard(at).click(); await wait(page, 400);
+    assert(await choosing(), 'no target prompt');
+    await page.locator(`.seat-opp .card[data-uid="${bear}"]`).click(); await wait(page, 300);
+    await settle(); await wait(page, 500);
+    assert((await where(bear)) === 'me:battlefield', `the bear is in ${await where(bear)}`);
+    const st = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); return { tapped: c.tapped, kws: c.eotKws || [], from: c.borrowed && c.borrowed.from }; }, bear);
+    assert(!st.tapped, 'the stolen creature is still tapped');
+    assert(st.kws.includes('haste'), 'the stolen creature has no haste: ' + JSON.stringify(st.kws));
+    assert(st.from === 'p2', 'the stolen creature does not remember its controller');
+  });
+  await r.step(page, 'Ephemerate blinks a creature, clears its counters, and waits in exile to rebound', async () => {
+    const b = await myCreature('Grizzly Bears', 'Creature — Bear', '', '2', '2');
+    await page.evaluate(u => { Arena._state().players.me.zones.battlefield.find(x => x.uid === u).counters = { '+1/+1': 2 }; }, b); await wait(page, 200);
+    const ep = await inject('Ephemerate', 'Instant', "Exile target creature you control, then return it to the battlefield under its owner's control.\nRebound (If you cast this spell from your hand, exile it as it resolves. At the beginning of your next upkeep, you may cast this card from exile without paying its mana cost.)"); await wait(page, 300);
+    await handCard(ep).click(); await wait(page, 400);
+    assert(await choosing(), 'no target prompt');
+    await page.locator(`.seat-me .card[data-uid="${b}"]`).click(); await wait(page, 300);
+    await settle(); await wait(page, 500);
+    assert((await where(b)) === 'me:battlefield', `the bear is in ${await where(b)}`);
+    const cn = await page.evaluate(u => Arena._state().players.me.zones.battlefield.find(x => x.uid === u).counters, b);
+    assert(!cn['+1/+1'], 'the counters stayed on: ' + JSON.stringify(cn));
+    assert((await where(ep)) === 'me:exile', `Ephemerate went to ${await where(ep)}, not exile`);
+    const reb = await page.evaluate(() => (Arena._state().fxDelayed || []).some(d => d.ops.some(o => o.op === 'rebound')));
+    assert(reb, 'no rebound waiting for the next upkeep');
+  });
+  await r.step(page, 'Kiki-Jiki makes a hasty token copy of a creature', async () => {
+    const kiki = await myCreature('Kiki-Jiki, Mirror Breaker', 'Legendary Creature — Goblin Shaman', "Haste\n{T}: Create a token that's a copy of target nonlegendary creature you control, except it has haste. Sacrifice it at the beginning of the next end step.", '2', '2');
+    const b = await myCreature('Grizzly Bears', 'Creature — Bear', '', '2', '2'); await wait(page, 300);
+    const n0 = await page.evaluate(() => Arena._state().players.me.zones.battlefield.filter(c => c.isToken && c.name === 'Grizzly Bears').length);
+    await page.locator(`.seat-me .card[data-uid="${kiki}"]`).click({ button: 'right' }); await wait(page, 250);
+    const item = page.locator('#card-ctx-menu .ctx-item', { hasText: 'Create a token' });
+    assert(await item.count(), 'no Kiki-Jiki ability in the menu');
+    await item.first().click(); await wait(page, 400);
+    assert(await choosing(), 'no target prompt');
+    await page.locator(`.seat-me .card[data-uid="${b}"]`).click(); await wait(page, 300);
+    await settle(); await wait(page, 500);
+    const toks = await page.evaluate(() => Arena._state().players.me.zones.battlefield.filter(c => c.isToken && c.name === 'Grizzly Bears').map(c => ({ kws: c.eotKws || [], p: c.power })));
+    assert(toks.length === n0 + 1, 'no token copy: ' + JSON.stringify(toks));
+    assert(toks[toks.length - 1].kws.includes('haste'), 'the copy has no haste');
+    const sac = await page.evaluate(() => (Arena._state().fxDelayed || []).some(d => d.ops.some(o => o.op === 'sacRef')));
+    assert(sac, 'no end-step sacrifice waiting');
+  });
+  await r.step(page, 'Bloodbraid Elf cascades into a cheaper spell and casts it free', async () => {
+    const hit = await page.evaluate(() => {
+      const me = Arena._state().players.me; const src = me.zones.library.find(c => /Creature/.test(c.typeLine)) || me.zones.library[0];
+      const mk = (n, t, cmc) => { const c = JSON.parse(JSON.stringify(src)); c.uid = 'casc' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = ''; c.oracleText = ''; c.oracle_text = ''; c.cmc = cmc; c.faces = null; c.power = '2'; c.toughness = '2'; c.counters = {}; c.ptMod = {}; c.owner = 'me'; return c; };
+      const land = mk('Mountain', 'Basic Land — Mountain', 0), big = mk('Craw Wurm', 'Creature — Wurm', 6), bear = mk('Grizzly Bears', 'Creature — Bear', 2);
+      me.zones.library.unshift(land, big, bear); return { land: land.uid, big: big.uid, bear: bear.uid };
+    });
+    const be = await inject('Bloodbraid Elf', 'Creature — Elf Berserker', 'Haste\nCascade (When you cast this spell, exile cards from the top of your library until you exile a nonland card that costs less. You may cast it without paying its mana cost. Put the exiled cards on the bottom of your library in a random order.)');
+    await page.evaluate(u => { Arena._state().players.me.zones.hand.find(c => c.uid === u).cmc = 4; }, be); await wait(page, 300);
+    await handCard(be).click(); await wait(page, 500);
+    for (let i = 0; i < 20 && !(await page.locator('#dialog-modal.open').count()); i++) {
+      if (await page.evaluate(() => Arena._state().stack.length)) await page.evaluate(() => Arena.resolveTop && Arena.resolveTop());
+      await wait(page, 300);
+    }
+    await confirmYes();
+    await settle(); await wait(page, 600);
+    assert((await where(hit.bear)) === 'me:battlefield', `the cascaded bear is in ${await where(hit.bear)}`);
+    assert((await where(be)) === 'me:battlefield', `Bloodbraid Elf is in ${await where(be)}`);
+    const bottom = await page.evaluate(() => Arena._state().players.me.zones.library.slice(-2).map(c => c.uid));
+    assert(bottom.includes(hit.land) && bottom.includes(hit.big), 'the other exiled cards are not on the bottom');
+  });
+  await r.step(page, 'Fog stops combat damage this turn', async () => {
+    const fog = await inject('Fog', 'Instant', 'Prevent all combat damage that would be dealt this turn.'); await wait(page, 300);
+    await handCard(fog).click(); await wait(page, 400);
+    await settle(); await wait(page, 400);
+    assert(await page.evaluate(() => Arena._state().fogTurn === Arena._state().turn), 'Fog did not take effect this turn');
+  });
   if (SHOTS) await page.screenshot({ path: `${OUT}/rules.png` });
   await r.step(page, 'no script errors', async () => assert(!errs.length, errs.join(' | ')));
   await ctx.close();
