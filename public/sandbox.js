@@ -5112,7 +5112,7 @@ const Arena = (() => {
           const f = findCard(o.uid); if (!f) return;
           if (op.fromGrave && f.zone !== 'graveyard') return;
           if (!isLocalSeat(f.seat)) { toast(`Put ${nm(f.card)} onto the battlefield by hand: it's in another player's graveyard.`, 'info'); return; }
-          moveCard(o.uid, ctx.controller, 'battlefield', { tapped: !!op.tapped });
+          moveCard(o.uid, op.owner ? (f.card.owner || f.seat) : ctx.controller, 'battlefield', { tapped: !!op.tapped });
         });
         return;
       case 'counter':
@@ -5484,7 +5484,8 @@ const Arena = (() => {
       case 'delayed':
         state.fxDelayed = state.fxDelayed || [];
         state.fxDelayed.push({ when: op.when, ops: op.ops, controller: ctx.controller, srcUid: ctx.srcUid, srcName: ctx.srcName, targets: ctx.targets, x: ctx.x, created: (ctx.created || []).slice(), found: (ctx.found || []).slice(), exiled: (ctx.exiled || []).slice(), turn: state.turn, phase: state.phase });
-        log(`${escapeHtml(ctx.srcName)}: a delayed effect waits for ${{ nextUpkeep: 'the next upkeep', nextEnd: 'the next end step', yourUpkeep: 'your next upkeep', yourEnd: 'your next end step' }[op.when] || 'later'}.`);
+        if (op.when === 'dies') { const w = fxCardsOf(fxRef(op.watch, ctx))[0]; state.fxDelayed[state.fxDelayed.length - 1].watchUid = w ? w.uid : null; }
+        log(`${escapeHtml(ctx.srcName)}: a delayed effect waits for ${{ nextUpkeep: 'the next upkeep', nextEnd: 'the next end step', yourUpkeep: 'your next upkeep', yourEnd: 'your next end step', dies: 'that creature to die this turn' }[op.when] || 'later'}.`);
         return;
       case 'dig': await fxDigLocal(op, ctx); return;
       case 'cascade': await fxCascade(op, ctx); return;
@@ -5644,6 +5645,15 @@ const Arena = (() => {
           });
         });
         return;
+      case 'mustAttackOpps': {
+        // Bident of Thassa (CR 508.1d): each opponent's able creatures attack this turn
+        const opps = fxOppsOf(ctx.controller);
+        state.fxMustAttack = { turn: state.turn, seats: opps.filter(s => isLocalSeat(s)) };
+        opps.filter(s => !isLocalSeat(s)).forEach(s => fxRemote({ kind: 'player', seat: s }, 'mustAttack', {}));
+        fxDirty();
+        log(`${escapeHtml(ctx.srcName)}: creatures ${ctx.controller === 'me' ? 'your opponents' : 'opponents of ' + pname(ctx.controller)} control attack this turn if able.`);
+        return;
+      }
       case 'shadowspear': {
         // permanents your opponents control lose hexproof and indestructible until end of turn
         state.fxShadowspear = { turn: state.turn, seats: fxOppsOf(ctx.controller) };
@@ -7115,6 +7125,15 @@ const Arena = (() => {
     if (name === 'lifeLoss' && data.seat) { const L = state.fxLifeLost || (state.fxLifeLost = {}); const e = L[data.seat] && L[data.seat].turn === state.turn ? L[data.seat] : (L[data.seat] = { turn: state.turn, n: 0 }); e.n += data.amt || 0; }
     fxQueue.push(Object.assign({ name }, data));
     if (!fxFlushing) queueMicrotask(fxFlush);
+    // "when that creature dies this turn, ..." (Malakir Rebirth): a delayed trigger watching one creature (CR 603.7c)
+    if (name === 'dies' && data.uid && state.fxDelayed && state.fxDelayed.length) {
+      const fire = state.fxDelayed.filter(d => d.when === 'dies' && d.watchUid === data.uid && d.turn === state.turn && isLocalSeat(d.controller));
+      if (fire.length) {
+        state.fxDelayed = state.fxDelayed.filter(d => !fire.includes(d) && !(d.when === 'dies' && d.turn !== state.turn));
+        fire.forEach(d => { const src = cardByUid(d.srcUid) || { uid: d.srcUid, name: d.srcName, colors: '' }; fxPushAbility(src, d.controller, { ops: d.ops, text: d.srcName + ': it died this turn', targets: [] }, d.targets, { x: d.x, created: d.created, found: d.found, exiled: d.exiled, kindLabel: 'delayed trigger' }); });
+        setTimeout(() => fxAfterStackChange(), 0);
+      }
+    }
   }
   // Silence, Kutzil, Grand Abolisher (CR 101.2): who stops this player casting a spell right now
   function fxCastLock(seat) {
@@ -7205,6 +7224,20 @@ const Arena = (() => {
       default: return false;
     }
   }
+  // triggered abilities an Equipment or Aura gives the creature it's attached to ("equipped creature has \"whenever ...\"")
+  function fxGrantedTrigs(perm) {
+    if (!perm || !perm.uid) return [];
+    const out = [];
+    Object.entries(state.players).forEach(([s, p]) => {
+      if (!isLocalSeat(s)) return;
+      p.zones.battlefield.forEach(a => {
+        if (a.attachedTo !== perm.uid || a.faceDown) return;
+        const af = fxOf(a); if (!af) return;
+        af.statics.forEach(st => { if (st.buff && st.buff.who === 'attached' && st.buff.trigs) out.push(...st.buff.trigs); });
+      });
+    });
+    return out;
+  }
   async function fxFlush() {
     if (fxFlushing) return;
     fxFlushing = true;
@@ -7214,8 +7247,10 @@ const Arena = (() => {
         const ev = fxQueue.shift();
         const found = [];
         const consider = (perm, seat) => {
-          const fx = fxOf(perm); if (!fx) return;
-          fx.triggers.forEach(trig => {
+          const fx0 = fxOf(perm), granted = fxGrantedTrigs(perm);
+          if (!fx0 && !granted.length) return;
+          const fx = fx0 || { triggers: [], keywords: [] };
+          fx.triggers.concat(granted).forEach(trig => {
             if (!fxTriggerMatches(trig, ev, perm, seat)) return;
             if (trig.batch) { const k = perm.uid + '\u0001' + trig.text; if (batchSeen.has(k)) return; batchSeen.add(k); }
             found.push({ perm, seat, trig });
@@ -7901,6 +7936,7 @@ const Arena = (() => {
       case 'counterUnless': if (loc.zone === 'stack') { const n = int(d.n, 0, 99); fxCounterUnless({ kind: 'card', uid: card.uid }, loc, n, { srcUid: null }); advise(`${who}'s ${escapeHtml(str(d.by, 80))}: pay {${n}} or ${nm(card)} is countered.`, 'warning'); } return;
       case 'chaos': fxChaosLocal(card).then(t => done(t)); return;
       case 'manifest': { const got = fxManifestLocal('me'); done(got ? 'you manifested the top card of your library.' : 'your library is empty.'); return; }
+      case 'mustAttack': { state.fxMustAttack = { turn: state.turn, seats: ['me'] }; fxDirty(); requestRender(); done('your creatures attack this turn if able.'); return; }
       case 'poison': { const n = int(d.n, 0, 99); me().counters.poison = (me().counters.poison || 0) + n; runSBA(); done(`${n} poison counter${n === 1 ? '' : 's'} on you.`); return; }
       case 'draw': drawCard('me', int(d.n, 0, 20), { noCheckpoint: true }); done(`you drew ${int(d.n, 0, 20)}.`); return;
       case 'discard': fxDiscardLocal('me', int(d.n, 0, 20), !!d.random).then(() => done(`you discarded ${int(d.n, 0, 20)}.`)); return;
@@ -8373,6 +8409,10 @@ const Arena = (() => {
         if (g.unblockable) t.isUnblockable = true;
         if (g.mustAttack) t.mustAttack = true;
       }
+    }
+    if (state.fxMustAttack && state.fxMustAttack.turn === state.turn && t.isCreature) {
+      const f = findCard(c.uid);
+      if (f && f.zone === 'battlefield' && state.fxMustAttack.seats.includes(f.seat)) t.mustAttack = true;
     }
     if (state.fxShadowspear && state.fxShadowspear.turn === state.turn && (t.hasHexproof || t.hasIndestructible)) {
       const f = findCard(c.uid);
@@ -8868,7 +8908,7 @@ const Arena = (() => {
     // multiplayer bridge
     _mpBegin, _mpGetSnapshot, _mpApplyRemote, _mpNotify, _mpOnAction, _mpSeatGone, _mpConcede, _mpExportLocal, _mpResume,
     // debug / tests
-    _state: () => state, _renders: () => renderCount, executeAITurn, _phase: (ph, seat) => fxOnPhase(ph, seat), _fxCastLock: (s) => fxCastLock(s), _pt: (c) => effectivePT(c), _cands: (seat, srcUid) => fxCandidates({ kinds: ['creature', 'player'], ctrl: null, adj: [] }, seat, srcUid, 0).map(fxKey), _prot: (u) => { const c = cardByUid(u); return c ? (typesOf(c).prot || []) : []; }, _types: (u) => { const c = cardByUid(u); if (!c) return null; const t = typesOf(c), f = faceOf(c); return { flying: !!t.hasFlying, creature: !!t.isCreature, land: !!t.isLand, artifact: !!t.isArtifact, indestructible: !!t.hasIndestructible, typeLine: f.typeLine, colors: f.colors, name: f.name, pt: effectivePT(c) }; }, _debug: (u) => { const c = u ? cardByUid(u) : null; const t = c ? typesOf(c) : {}; return { flushing: fxFlushing, queue: fxQueue.length, sba: sbaQueued, combat: combatBusy, mode: state.mode2 ? state.mode2.kind : null, card: c ? { damage: c.damage, pt: effectivePT(c), indestructible: !!t.hasIndestructible, creature: !!t.isCreature, faceDown: !!c.faceDown } : null, bf: Object.fromEntries(Object.entries(state.players).map(([k, p]) => [k, p.zones.battlefield.map(x => x.name).slice(0, 20)])) }; },
+    _state: () => state, _renders: () => renderCount, _granted: (u) => { const c = cardByUid(u); return c ? fxGrantedTrigs(c).map(t => t.text) : null; }, executeAITurn, _phase: (ph, seat) => fxOnPhase(ph, seat), _fxCastLock: (s) => fxCastLock(s), _pt: (c) => effectivePT(c), _cands: (seat, srcUid) => fxCandidates({ kinds: ['creature', 'player'], ctrl: null, adj: [] }, seat, srcUid, 0).map(fxKey), _prot: (u) => { const c = cardByUid(u); return c ? (typesOf(c).prot || []) : []; }, _types: (u) => { const c = cardByUid(u); if (!c) return null; const t = typesOf(c), f = faceOf(c); return { flying: !!t.hasFlying, creature: !!t.isCreature, land: !!t.isLand, artifact: !!t.isArtifact, indestructible: !!t.hasIndestructible, typeLine: f.typeLine, colors: f.colors, name: f.name, pt: effectivePT(c) }; }, _debug: (u) => { const c = u ? cardByUid(u) : null; const t = c ? typesOf(c) : {}; return { flushing: fxFlushing, queue: fxQueue.length, sba: sbaQueued, combat: combatBusy, mode: state.mode2 ? state.mode2.kind : null, card: c ? { damage: c.damage, pt: effectivePT(c), indestructible: !!t.hasIndestructible, creature: !!t.isCreature, faceDown: !!c.faceDown } : null, bf: Object.fromEntries(Object.entries(state.players).map(([k, p]) => [k, p.zones.battlefield.map(x => x.name).slice(0, 20)])) }; },
   };
 })();
 

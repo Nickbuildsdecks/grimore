@@ -1313,6 +1313,28 @@ async function suiteRules(browser, base, r) {
     assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
   });
+  await r.step(page, 'Round 36: Malakir Rebirth brings a creature back when it dies this turn; an Aura gives its creature a trigger', async () => {
+    await toMain();
+    const bear = await myCreature('Grizzly Bears', 'Creature — Bear', '', '2', '2'); await wait(page, 300);
+    const mr = await inject('Malakir Rebirth', 'Instant', 'Choose target creature. You lose 3 life. When that creature dies this turn, return it to the battlefield under your control.'); await wait(page, 300);
+    const life0 = await life('me');
+    await handCard(mr).click(); await wait(page, 400);
+    assert(await choosing(), 'no target prompt for Malakir Rebirth');
+    await page.locator(`.seat-me .card[data-uid="${bear}"]`).click(); await wait(page, 300);
+    await settle(); await wait(page, 600);
+    assert((await life('me')) === life0 - 3, `Malakir Rebirth should cost 3 life: ${life0} -> ${await life('me')}`);
+    const shock = await inject('Test Shock', 'Instant', 'Test Shock deals 2 damage to any target.'); await wait(page, 300);
+    await handCard(shock).click(); await wait(page, 400);
+    await page.locator(`.seat-me .card[data-uid="${bear}"]`).click(); await wait(page, 300);
+    await settle(); await wait(page, 800); await settle(); await wait(page, 600);
+    assert((await where(bear)) === 'me:battlefield', `the bear died and should be back on the battlefield; it is in ${await where(bear)}`);
+    // Curiosity: the enchanted creature gets "whenever this creature deals damage to an opponent, you may draw a card"
+    const cur = await myCreature('Test Curiosity', 'Enchantment — Aura', 'Enchant creature\nEnchanted creature has "Whenever this creature deals damage to an opponent, you may draw a card."', null, null); await wait(page, 200);
+    await page.evaluate(([a, b]) => { const bf = Arena._state().players.me.zones.battlefield; bf.find(x => x.uid === a).attachedTo = b; }, [cur, bear]);
+    const gr = await page.evaluate(u => Arena._granted(u), bear);
+    assert(gr && gr.length === 1, 'the Aura should give the bear one triggered ability: ' + JSON.stringify(gr));
+    await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Grizzly Bears' || bf[i].name === 'Test Curiosity') bf.splice(i, 1); });
+  });
   await r.step(page, 'Round 35: Woe Strider escapes with two counters; ward makes you pay life or the spell is countered', async () => {
     await toMain();
     // four other cards to exile, then Woe Strider on top of the graveyard

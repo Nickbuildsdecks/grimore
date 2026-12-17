@@ -798,6 +798,7 @@
     [/^you gain 1 life for each spell you've cast before it this turn$/, () => [{ op: 'gainLife', who: { you: true }, amt: { spellsBefore: true } }]],
     [/^each creature deals 1 damage to its controller$/, () => [{ op: 'selfPing', n: 1 }]],
     [/^permanents your opponents control lose hexproof and indestructible until end of turn$/, () => [{ op: 'shadowspear' }]],
+    [/^creatures your opponents control attack this turn if able$/, () => [{ op: 'mustAttackOpps' }]],
     [/^chaos warp (@t\d+)$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'chaos', to: r }] : null; }],
     [/^teferi protection$/, () => [{ op: 'protectPlayer', lifeLock: true }, { op: 'phaseOut' }]],
     [/^(?:choose new targets for|change the target of) (@t\d+)(?: with a single target)?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'retarget', to: r }] : null; }],
@@ -875,6 +876,12 @@
     [new RegExp(`^put (up to ${NUM}|${NUM}) of them into your hand$`), (m, ctx) => { if (!ctx.dig) return null; ctx.dig.take = { n: num(m[2] || m[3]), upTo: !!m[2], dest: 'hand', filter: 'card' }; return []; }],
     [/^put (?:it|them|that card|those cards) (into your hand|onto the battlefield( tapped)?)$/, (m, ctx) => { if (!ctx.dig || !ctx.dig.take) return null; ctx.dig.take.dest = /hand/.test(m[1]) ? 'hand' : 'battlefield'; ctx.dig.take.tapped = !!m[2]; return []; }],
     [/^(?:and )?(?:put )?the rest (on the bottom of your library|into your graveyard|on top of your library|back on top of your library)(?: in (any|a random) order)?$/, (m, ctx) => { if (!ctx.dig) return null; ctx.dig.rest = /graveyard/.test(m[1]) ? 'graveyard' : /bottom/.test(m[1]) ? 'bottom' : 'top'; if (m[2] === 'a random') ctx.dig.random = true; return []; }],
+    // Malakir Rebirth: "choose target creature" only names the target; the delayed trigger watches it (CR 603.7)
+    [/^choose (@t\d+)$/, () => []],
+    [/^when (?:that creature|it|(@t\d+)) dies this turn, return (?:it|that card) to the battlefield under (your|its owner's) control$/, (m, ctx) => {
+      const w = m[1] ? readRef(m[1], ctx) : { t: 0 };
+      return w ? [{ op: 'delayed', when: 'dies', watch: w, ops: [{ op: 'reanimate', to: w, fromGrave: true, owner: m[2] !== 'your' }] }] : null;
+    }],
     // effects that wait for a later moment (CR 603.7)
     [/^(.+?) at the beginning of (the next turn's upkeep|the next end step|your next upkeep|your next end step)$|^at the beginning of (the next turn's upkeep|the next end step|your next upkeep|your next end step), (.+)$/, (m, ctx) => {
       const when = { "the next turn's upkeep": 'nextUpkeep', 'the next end step': 'nextEnd', 'your next upkeep': 'yourUpkeep', 'your next end step': 'yourEnd' }[m[2] || m[3]];
@@ -992,6 +999,8 @@
     const sents = sentences(text);
     if (/^you may draw two additional cards\. if you do, choose two cards in your hand drawn this turn\. for each of those cards, pay 4 life or put the card on top of your library$/.test(String(text || '').trim().replace(/\.$/, ''))) sents.splice(0, sents.length, 'sylvan library');
     const whole = String(text || '').trim().replace(/\.$/, '');
+    // Sevinne's Reclamation: a copy of a mass return resolves first and returns the same cards, so the original finds nothing more (CR 707.10)
+    if (/^return all permanent cards with mana value \d+ or less from your graveyard to the battlefield\. if (?:~|this spell) was cast from a graveyard, you may copy (?:~|this spell)(?: and may choose a new target for the copy)?$/.test(whole)) sents.splice(1);
     // Cling to Dust: the exiled card's type picks the second half
     {
       const cd = /^target player exiles target card from their graveyard\. if a (creature|land|artifact|instant|sorcery) card was exiled this way, you gain (\d+) life\. otherwise, you draw a card$/.exec(whole);
@@ -1625,6 +1634,16 @@
     if ((m = /^as long as (?:enchanted|equipped) creature is legendary, it has (.+)$/.exec(line))) { const kws = kwSplit(m[1]); return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws, ifLegendary: true }, status: kws.length ? 'auto' : 'manual' }; }
     // Commander's Plate: protection from the colors outside its controller's commanders' color identity
     if ((m = /^equipped creature gets ([+-]\d+)\/([+-]\d+) and has protection from each color that's not in your commander's color identity$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'attached', p: +m[1], t: +m[2], kws: [], protOutsideCmd: true }, status: 'auto' };
+    // equipment and auras that grant a quoted triggered ability: "equipped creature has \"whenever this creature ...\"" (CR 113.1a)
+    if ((m = /^(enchanted|equipped) creature (?:gets ([+-]\d+)\/([+-]\d+) and )?has (.+)$/.exec(line))) {
+      const q = /^(?:(.+?),? and )?"((?:when|whenever|at) [^"]+?)\.?"$/.exec(m[4]);
+      if (q) {
+        const qa = analyze({ name: 'Granted', typeLine: 'Creature', oracle: q[2] + '.' });
+        const tr = qa && qa.triggers.length === 1 && qa.triggers[0].status === 'auto' ? qa.triggers[0] : null;
+        const kws = q[1] ? kwSplit(q[1]) : [];
+        if (tr && (!q[1] || kws.length)) return { kind: 'static', text: line, buff: { who: 'attached', p: m[2] ? +m[2] : 0, t: m[3] ? +m[3] : 0, kws, trigs: [tr] }, status: 'auto' };
+      }
+    }
     if ((m = /^(enchanted|equipped) creature gets ([+-]\d+)\/([+-]\d+)(?: and has (.+))?$/.exec(line))) { const kws = m[4] ? kwSplit(m[4]) : []; return { kind: 'static', text: line, buff: { who: 'attached', p: +m[2], t: +m[3], kws }, status: m[4] && !kws.length ? 'assist' : 'auto' }; }
     if ((m = /^(enchanted|equipped) creature has (.+)$/.exec(line))) { const kws = kwSplit(m[2]); return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws }, status: kws.length ? 'auto' : 'manual' }; }
     if (/^enchanted creature can't attack or block(?:, and its activated abilities can't be activated)?$/.test(line)) return { kind: 'static', text: line, restrict: { who: 'attached', cantAttack: true, cantBlock: true }, status: /activated/.test(line) ? 'assist' : 'auto' };
@@ -1682,7 +1701,7 @@
         const ac = add ? add[1] : '';
         let cost = null, mm;
         const one = (t) => { let q; if ((q = new RegExp(`^sacrifice ${NUM} (.+?)$`).exec(t))) return { sac: { n: num(q[1]), kind: q[2].replace(/s$/, '') } }; if ((q = new RegExp(`^discard ${NUM} cards?$`).exec(t))) return { discard: num(q[1]) }; if ((q = /^pay (\d+) life$/.exec(t))) return { life: +q[1] }; if ((q = /^pay ((?:\{[^}]+\})+)$/.exec(t))) return { mana: q[1] }; return null; };
-        if ((mm = /^(.+?) or (.+)$/.exec(ac))) {
+        if ((mm = /^(.+?) or (.+)$/.exec(ac)) && !one(ac)) {
           // Bitter Triumph, Redirect Lightning: the caster picks one of two additional costs
           const b = mm[2].replace(/^pay (\{)/, 'pay $1'), a2 = one(mm[1]), b2 = one(/^\{/.test(b) ? 'pay ' + b : b);
           if (a2 && b2 && typeof (a2.sac ? a2.sac.n : 1) === 'number' && typeof (b2.sac ? b2.sac.n : 1) === 'number') cost = { or: [a2, b2], labels: [mm[1], /^\{/.test(b) ? 'pay ' + b : b] };
