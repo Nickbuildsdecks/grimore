@@ -1617,6 +1617,32 @@ async function suiteRules(browser, base, r) {
     assert(st.opCreatures === 1 && st.opVow === 1 && st.opNoAtk === 'me', "the opponent keeps one creature with a vow counter that can't attack me: " + JSON.stringify(st));
     await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, [af, s1, s2, keepMe, loseMe, opA, opB, pl]);
   });
+  await r.step(page, 'Round 107: "target creature with no counters on it" skips a creature with counters; "remove up to three counters" takes them off', async () => {
+    await toMain();
+    const opp = await page.evaluate(() => Arena._state().seats.find(s => s !== 'me'));
+    const mk = (seat, name, tl, o, extra) => page.evaluate(([seat, name, tl, o, extra]) => { const s = Arena._state(); const c = JSON.parse(JSON.stringify(s.players.me.zones.library[0])); c.uid = 'r107' + Math.floor(Math.random() * 1e7); c.name = name; c.typeLine = tl; c.oracle = c.oracleText = c.oracle_text = o; c.faces = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = seat; c.row = /Creature/.test(tl) ? 'front' : 'back'; delete c.keywords; Object.assign(c, extra); s.players[seat].zones.battlefield.push(c); return c.uid; }, [seat, name, tl, o, extra]);
+    const cb = await mk(opp, 'Test Counter Bear', 'Creature — Bear', '', { power: '2', toughness: '2', counters: { '+1/+1': 2 } });
+    const rod = await mk('me', 'Test Strip Rod', 'Artifact', '{T}: Remove up to three counters from target creature.', {});
+    const kill = await mk('me', 'Test Kill Rod', 'Artifact', '{T}: Destroy target creature with no counters on it.', {});
+    const pb = await mk(opp, 'Test Plain Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+    await page.evaluate(() => { Arena.openTool('dice'); Arena.closeTool(); });
+    const resolveAll = async () => { for (let i = 0; i < 20; i++) { const d = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await d.count()) { await d.click(); await wait(page, 300); continue; } const dn = page.locator('button', { hasText: /^Done$/ }); if (await page.evaluate(() => !!(Arena._state().mode2 && Arena._state().mode2.kind === 'fx')) && await dn.count()) { await dn.first().click(); await wait(page, 300); continue; } if (await page.evaluate(() => Arena._state().stack.length)) { await page.evaluate(() => Arena.nextPhase()); await wait(page, 400); continue; } break; } };
+    await wait(page, 400);
+    const menu = async (u, label) => { await page.locator(`.card[data-uid="${u}"]`).first().click({ button: 'right' }); await wait(page, 300); await page.locator('#card-ctx-menu .ctx-item', { hasText: label }).first().click(); await wait(page, 500); };
+    await menu(kill, '{T}');
+    const legalKill = await page.evaluate(u => !!document.querySelector(`.card.fx-legal[data-uid="${u}"]`), cb);
+    assert(!legalKill, 'a creature with counters is not a legal target for "with no counters on it"');
+    assert(await page.evaluate(u => !!document.querySelector(`.card.fx-legal[data-uid="${u}"]`), pb), 'a creature with no counters is a legal target');
+    await page.locator(`.card[data-uid="${pb}"]`).first().click(); await wait(page, 300);
+    await resolveAll();
+    assert((await where(pb)) === opp + ':graveyard', 'the creature with no counters is destroyed, it is in ' + (await where(pb)));
+    await menu(rod, '{T}');
+    await page.locator(`.card[data-uid="${cb}"]`).first().click(); await wait(page, 300);
+    await resolveAll();
+    const left = await page.evaluate(([seat, u]) => JSON.stringify((Arena._state().players[seat].zones.battlefield.find(x => x.uid === u) || {}).counters || null), [opp, cb]);
+    assert(left === '{}', 'both +1/+1 counters are removed, got ' + left);
+    await page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); }, [cb, rod, kill, pb]);
+  });
   await r.step(page, 'Round 106: "players can\'t gain life this turn" stops a later life gain', async () => {
     await toMain();
     const life = () => page.evaluate(() => Arena._state().players.me.life);

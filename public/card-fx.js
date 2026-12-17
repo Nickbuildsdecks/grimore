@@ -195,6 +195,9 @@
     [/^ you own/, (s) => { s.ctrl = 'you'; }],
     [/^ an opponent owns/, (s) => { s.ctrl = 'opp'; }],
     [/^ with lesser power/, (s) => { s.powLtSrc = true; }],
+    // Heartless Act: "target creature with no counters on it"
+    [/^ with no counters on it/, (s) => { s.noCounters = true; }],
+    [/^ with (?:a|one or more) counters? on it/, (s) => { s.withCounter = '*'; }],
     [/^ with power (\d+) or less/, (s, m) => { s.powMax = +m[1]; }],
     [/^ with power (\d+) or greater/, (s, m) => { s.powMin = +m[1]; }],
     [/^ with toughness (\d+) or less/, (s, m) => { s.touMax = +m[1]; }],
@@ -719,6 +722,7 @@
     // Secret Rendezvous: "you and target opponent each draw three cards"
     [new RegExp(`^you and (@t\\d+) each draw ${NUM} cards?$`), (m, ctx) => { const w = readRef(m[1], ctx); const a = amount(m[2], ctx); return w && a ? [{ op: 'draw', who: { you: true }, amt: a }, { op: 'draw', who: w, amt: a }] : null; }],
     // Reconnaissance, Maze of Ith-style: "remove target attacking creature you control from combat and untap it" (CR 506.4)
+    [new RegExp(`^remove (up to )?${NUM} counters? from (@t\\d+|it|that creature|~)$`), (m, ctx) => { const to = readRef(m[3], ctx); return to ? [{ op: 'removeCounters', to, amt: amount(m[2], ctx), upTo: !!m[1] }] : null; }],
     [/^remove (@t\d+|it|that creature) from combat(?: and untap (?:it|that creature))?$/, (m, ctx) => { const to = readRef(m[1], ctx); if (!to) return null; const out = [{ op: 'removeFromCombat', to }]; if (/ and untap /.test(m[0])) out.push({ op: 'untap', to }); return out; }],
     // Liquimetal Torque, Liquimetal Coating: "target nonland permanent becomes an artifact in addition to its other types until end of turn"
     [/^(it|that creature|that permanent|@t\d+) becomes? an? (artifact|enchantment|creature|land) in addition to its other types( until end of turn)?$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'addType', to, type: m[2][0].toUpperCase() + m[2].slice(1), eot: !!m[3] }] : null; }],
@@ -952,7 +956,7 @@
     [/^return (?:a|an|up to one) (.+?) cards? from your graveyard to (?:your hand|the battlefield( tapped)?)$/, (m, ctx) => { const f = searchFilter(m[1] + ' card'); if (!f) return null; return [Object.assign({ op: 'graveToHand', dest: /battlefield/.test(m[0]) ? 'battlefield' : 'hand', tapped: !!m[2] }, f)]; }],
     // Command Beacon
     // costs paid inside an effect ("you may tap an untapped creature you control. if you do, ...")
-    [/^tap (an|one|two|three|another) untapped (creature|artifact|land|permanent|artifact or creature)s? you control$/, (m) => [{ op: 'tapOwn', n: ({ an: 1, one: 1, another: 1, two: 2, three: 3 })[m[1]], kind: m[2], other: m[1] === 'another' }]],
+    [/^tap (an|one|two|three|another) untapped (creature|artifact|land|permanent|artifact or creature|plains|island|swamp|mountain|forest)(?:e?s)? you control$/, (m) => [{ op: 'tapOwn', n: ({ an: 1, one: 1, another: 1, two: 2, three: 3 })[m[1]], kind: m[2], other: m[1] === 'another' }]],
     [/^exile (a|one|two|three) (?:(creature|land|artifact|instant or sorcery|nonland|permanent) )?cards? from your graveyard$/, (m) => [{ op: 'exileGyCard', n: ({ a: 1, one: 1, two: 2, three: 3 })[m[1]], kind: m[2] || null }]],
     // "sacrifice an artifact or creature", "sacrifice another creature or artifact": either kind will do
     [/^sacrifice (a|an|another) (artifact|creature|enchantment|land|planeswalker) or (artifact|creature|enchantment|land|planeswalker)$/, (m) => [{ op: 'sacrifice', who: { you: true }, amt: { n: 1 }, kind: m[2] + ' or ' + m[3], other: m[1] === 'another' }]],
@@ -967,7 +971,7 @@
     [/^(?:you may )?move any number of \+1\/\+1 counters from ~ onto other creatures$/, () => [{ op: 'spreadCounters', kind: '+1/+1' }]],
     [/^pact pay ((?:\{[^}]+\})+)$/, (m) => [{ op: 'delayed', when: 'yourUpkeep', ops: [{ op: 'payOrLose', mana: m[1].toUpperCase() }] }]],
     // bounce lands: "return a land you control to its owner's hand" (no target)
-    [/^return (?:a|an) (land|creature|artifact|enchantment|permanent|nonland permanent) you control to its owner's hand$/, (m) => [{ op: 'returnOwn', kind: m[1] }]],
+    [/^return (?:a|an) (untapped )?(land|creature|artifact|enchantment|permanent|nonland permanent|plains|island|swamp|mountain|forest) you control to its owner's hand$/, (m) => [Object.assign({ op: 'returnOwn', kind: m[2] }, m[1] ? { untapped: true } : {})]],
     [/^return all permanent cards with mana value (\d+) or less from your graveyard to the battlefield$/, (m) => [{ op: 'massReturn', mvMax: +m[1] }]],
     // the Ring tempts you (CR 701.54): choose a Ring-bearer, and the Ring gains its next ability
     [/^the ring tempts you$/, () => [{ op: 'ringTempts' }]],
@@ -2722,6 +2726,7 @@
     }
     if (spec.ctrl && obj.ctrl !== spec.ctrl) return false;
     const card = obj.card || {};
+    if (spec.noCounters && Object.values(card.counters || {}).some(v => v > 0)) return false;
     if (spec.withCounter && !(spec.withCounter === '*' ? Object.entries(card.counters || {}).some(([k, v]) => k !== 'loyalty' ? v > 0 : v > 0) : (card.counters || {})[spec.withCounter] > 0)) return false;
     for (const a of spec.adj || []) {
       if (spec.adjOr && (a === 'attacking' || a === 'blocking')) { if (!(obj.attacking || obj.blocking)) return false; continue; }
@@ -2780,6 +2785,7 @@
     if (spec.ctrl === 'opp') words.push('an opponent controls');
     if (spec.powLtSrc) words.push('with lesser power');
     if (spec.powMax != null) words.push(`with power ${spec.powMax} or less`);
+    if (spec.noCounters) words.push('with no counters on it');
     if (spec.mvMax != null) words.push(`with mana value ${spec.mvMax} or less`);
     if (spec.withKw) words.push('with ' + spec.withKw);
     if (spec.withoutKw) words.push('without ' + spec.withoutKw);

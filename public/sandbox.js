@@ -5565,6 +5565,33 @@ const Arena = (() => {
           fxCountersLocal(f.card, op.kind, n);
         });
         return;
+      case 'removeCounters': {
+        // Heartless Act: "remove up to three counters from target creature" (any kinds; the caster picks which)
+        for (const o of fxCardsOf(fxRef(op.to, ctx))) {
+          const f = findCard(o.uid); if (!f || f.zone !== 'battlefield') continue;
+          const have = Object.assign({}, f.card.counters || {}); Object.keys(have).forEach(k => { if (!(have[k] > 0)) delete have[k]; });
+          let left = fxAmount(op.amt, ctx) || 0; const plan = {};
+          const kinds = () => Object.keys(have).filter(k => have[k] > 0);
+          if (fxHuman(ctx.controller) && kinds().length > 1) {
+            while (left > 0 && kinds().length) {
+              const v = await ask({ title: `${ctx.srcName}: remove a counter from ${nm(f.card)}`, message: `${left} left to remove.`, ok: 'Remove', fields: [{ key: 'k', type: 'select', label: 'Counter', options: kinds().map(k => ({ label: `${k} (${have[k]})`, value: k })).concat(op.upTo ? [{ label: 'Stop here', value: '' }] : []) }] });
+              const k = v && v.k; if (!k) break;
+              have[k]--; plan[k] = (plan[k] || 0) + 1; left--;
+            }
+          } else {
+            // the AI takes the counters that help it least: an opponent's +1/+1 and loyalty first, its own -1/-1 first
+            const mine = f.seat === ctx.controller;
+            const order = kinds().sort((a, b) => { const sc = k => mine ? (k === '-1/-1' ? 0 : 2) : (k === '+1/+1' || k === 'loyalty' ? 0 : 1); return sc(a) - sc(b); });
+            for (const k of order) { const n = Math.min(left, have[k]); if (n > 0) { plan[k] = n; left -= n; } if (!left) break; }
+          }
+          if (!Object.keys(plan).length) continue;
+          if (!isLocalSeat(f.seat)) { fxRemote(o, 'rmCounters', { plan }); continue; }
+          let tot = 0; Object.entries(plan).forEach(([k, n]) => { f.card.counters[k] -= n; if (!f.card.counters[k]) delete f.card.counters[k]; tot += n; });
+          log(`${ctx.srcName}: removed ${tot} counter${tot === 1 ? '' : 's'} from ${nm(f.card)}.`);
+          runSBA();
+        }
+        return;
+      }
       case 'tap': case 'untap': case 'freeze':
         fxCardsOf(fxRef(op.to, ctx)).forEach(o => {
           const f = findCard(o.uid); if (!f || f.zone !== 'battlefield') return;
@@ -6572,7 +6599,7 @@ const Arena = (() => {
         // bounce lands: "return a land you control to its owner's hand" (not targeted)
         const seat = ctx.controller; if (!isLocalSeat(seat)) return;
         const kind = String(op.kind || 'permanent');
-        const pool = P(seat).zones.battlefield.filter(c => !c.isAbility && fxMatches(c, kind));
+        const pool = P(seat).zones.battlefield.filter(c => !c.isAbility && fxMatches(c, kind) && (!op.untapped || !c.tapped));
         if (!pool.length) return false;
         let pick;
         if (fxHuman(seat)) { const got = await fxPick({ title: `${ctx.srcName}: return a ${kind} you control to its owner's hand`, cards: pool.map(card => ({ card })), min: 1, max: 1, ok: 'Return', allowCancel: false }); pick = got && got[0]; }
@@ -9915,7 +9942,7 @@ const Arena = (() => {
     const loc = u ? findCard(u) : null;
     const card = loc && loc.seat === 'me' ? loc.card : null;
     const done = (text) => { advise(`${who}: ${text}`, 'warning'); toast(`${who}: ${text}`, 'warn', null, [{ label: 'Undo', fn: undo }]); requestRender(); };
-    const needCard = ['sacThis', 'unexile', 'goad', 'chaos', 'damage', 'destroy', 'exile', 'flicker', 'hand', 'library', 'pump', 'counters', 'tap', 'untap', 'freeze', 'flag', 'counter', 'counterUnless'];
+    const needCard = ['sacThis', 'unexile', 'goad', 'chaos', 'damage', 'destroy', 'exile', 'flicker', 'hand', 'library', 'pump', 'counters', 'rmCounters', 'tap', 'untap', 'freeze', 'flag', 'counter', 'counterUnless'];
     if (needCard.includes(d.op) && !card) return;
     checkpoint(`${who}'s effect`);
     switch (d.op) {
@@ -9940,6 +9967,7 @@ const Arena = (() => {
       case 'library': moveCard(card.uid, card.owner || 'me', 'library', { silent: true, toBottom: !!d.bottom }); done(`put ${nm(card)} on the ${d.bottom ? 'bottom' : 'top'} of your library.`); return;
       case 'pump': fxPumpLocal(card, int(d.p, -99, 99), int(d.t, -99, 99), Array.isArray(d.k) ? d.k.slice(0, 6).map(x => str(x, 80)).filter(fxKwOk) : []); done(`changed ${nm(card)} until end of turn.`); return;
       case 'goad': fxGoadLocal(card, slot); done(`goaded ${nm(card)}.`); return;
+      case 'rmCounters': { const plan = d.plan && typeof d.plan === 'object' ? d.plan : {}; let any = 0; Object.keys(plan).slice(0, 8).forEach(k => { const kind = str(k, 18); const n = Math.min(int(plan[k], 0, 99), (card.counters || {})[kind] || 0); if (!n) return; card.counters[kind] -= n; if (!card.counters[kind]) delete card.counters[kind]; any += n; }); done(`removed ${any} counter${any === 1 ? '' : 's'} from ${nm(card)}.`); runSBA(); return; }
       case 'counters': { const kind = str(d.kind, 18); if (!kind) return; fxCountersLocal(card, kind, int(d.n, 1, 99)); done(`put ${escapeHtml(kind)} counters on ${nm(card)}.`); return; }
       case 'tap': case 'untap': case 'freeze': fxTapLocal(card, d.op); done(`${d.op === 'untap' ? 'untapped' : 'tapped'} ${nm(card)}.`); return;
       case 'flag': if (d.flag === 'regen') { card.regen = (card.regen || 0) + 1; done(`${nm(card)} has a regeneration shield.`); return; } if (d.flag === 'unblockable' || d.flag === 'cantBlock') { card.eotFlags = Object.assign({}, card.eotFlags, { [d.flag]: true }); done(`${nm(card)} ${d.flag === 'cantBlock' ? "can't block" : "can't be blocked"} this turn.`); } if (d.flag === 'noCombatDmg') { card.eotFlags = Object.assign({}, card.eotFlags, { noCombatDmg: true }); done(`${nm(card)} deals and is dealt no combat damage this turn.`); } if (d.flag === 'exileDies') { card.eotFlags = Object.assign({}, card.eotFlags, { exileDies: true }); done(`${nm(card)} will be exiled instead if it would die this turn.`); } return;

@@ -1173,5 +1173,8 @@ card('No Gain Static Test', 'Enchantment', "Players can't gain life.", a => { as
 card('No Gain Opp Static Test', 'Creature — God', "Your opponents can't gain life.", a => { assert.equal(a.coverage, 'full'); assert.equal(a.statics[0].noGain, 'opp'); });
 card('No Gain Turn Test', 'Instant', "Your opponents can't gain life this turn.\nDraw a card.", a => { assert.equal(a.coverage, 'full'); assert.deepEqual(a.spell.ops[0], { op: 'noGainTurn', scope: 'opp' }); });
 card('Then You Return Test', 'Sorcery', 'Target player mills three cards. Then you return a land card from your graveyard to your hand.', a => { assert.equal(a.coverage, 'full'); assert.equal(a.spell.ops[1].op, 'graveToHand'); });
+card('Heartless Test', 'Instant', 'Choose one —\n• Destroy target creature with no counters on it.\n• Remove up to three counters from target creature.', a => { assert.equal(a.coverage, 'full'); const md = a.spell.modal || a.nodes.find(n => n.kind === 'modal'); assert.equal(md.effects[0].targets[0].noCounters, true); assert.deepEqual(md.effects[1].ops[0].op, 'removeCounters'); assert.equal(md.effects[1].ops[0].upTo, true); });
+card('Untapped Forest Unless Test', 'Creature — Horror', "When this creature enters, sacrifice it unless you return an untapped Forest you control to its owner's hand.", a => { assert.equal(a.coverage, 'full'); });
+card('Tap Island Unless Test', 'Creature — Horror', 'At the beginning of your upkeep, sacrifice this creature unless you tap an untapped Island you control.', a => { assert.equal(a.coverage, 'full'); });
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);
