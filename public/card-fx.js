@@ -1480,6 +1480,10 @@
         eff.ops = eff.ops.concat(prev);
         eff.unparsed.push(raw); continue;
       }
+      // "exile target instant card from your graveyard. you may cast that card without paying its mana cost": cast it from exile as this resolves (CR 608.2g)
+      { const lo = eff.ops[eff.ops.length - 1];
+        if (lo && lo.op === 'exile' && lo.to && typeof lo.to.t === 'number' && eff.targets[lo.to.t] && eff.targets[lo.to.t].zone === 'graveyard' && /^(?:you may )?cast (?:that card|it) without paying its mana cost$/.test(s)) { eff.ops.push({ op: 'castTargetNow', to: { t: lo.to.t }, free: true, zone: 'exile' }); continue; }
+        if (lo && lo.op === 'castTargetNow' && lo.zone === 'exile' && /^if (?:that spell|that card|it) would be put into (?:your|a|its owner's) graveyard(?: this turn)?, exile it instead$/.test(s)) { lo.exileAfter = true; continue; } }
       // "that player may pay {2}. if they don't, ..." (Smothering Tithe): the same as "... unless that player pays {2}"
       if ((m0 = /^(that player|they|its controller|that creature's controller|each opponent) may pay \{(\d+)\}$/.exec(s))) { eff._payer = { who: m0[1] === 'they' ? 'that player' : m0[1], n: +m0[2], si }; continue; }
       if ((m0 = /^if (?:they|that player|the player) (?:don't|doesn't|do not), (.+)$/.exec(s)) && eff._payer && eff._payer.si === si - 1) {
