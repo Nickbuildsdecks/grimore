@@ -884,6 +884,20 @@ async function suiteRules(browser, base, r) {
     assert((await life('me')) === me0 - 2, `you went from ${me0} to ${await life('me')}, wanted ${me0 - 2}`);
     assert((await life('p2')) === opp0 - 2, `the opponent went from ${opp0} to ${await life('p2')}, wanted ${opp0 - 2}`);
   });
+  await r.step(page, 'Eidolon of Blossoms draws for itself and for another enchantment you control', async () => {
+    await toMain();
+    const hand = () => page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    const eb = await inject('Eidolon of Blossoms', 'Enchantment Creature — Spirit', 'Constellation — Whenever Eidolon of Blossoms or another enchantment you control enters, draw a card.'); await wait(page, 300);
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.hand.find(x => x.uid === u); c.manaCost = ''; c.cmc = 0; c.power = '2'; c.toughness = '2'; }, eb);
+    const h0 = await hand();
+    await handCard(eb).click(); await wait(page, 400); await settle(); await wait(page, 500);
+    assert((await hand()) === h0, `hand went from ${h0} to ${await hand()}; casting Eidolon should leave one card and draw one`);
+    const gl = await inject('Test Glow', 'Enchantment', ''); await wait(page, 300);
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.hand.find(x => x.uid === u); c.manaCost = ''; c.cmc = 0; }, gl);
+    const h1 = await hand();
+    await handCard(gl).click(); await wait(page, 400); await settle(); await wait(page, 500);
+    assert((await hand()) === h1, `hand went from ${h1} to ${await hand()}; the second enchantment should draw one`);
+  });
   await r.step(page, "Thassa's Oracle wins the game when your devotion to blue covers your library", async () => {
     await toMain();
     const to = await inject("Thassa's Oracle", 'Creature — Merfolk Wizard', "When Thassa's Oracle enters, look at the top X cards of your library, where X is your devotion to blue. Put up to one of them on top of your library and the rest on the bottom of your library in a random order. If X is greater than or equal to the number of cards in your library, you win the game."); await wait(page, 300);

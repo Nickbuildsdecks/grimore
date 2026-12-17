@@ -939,7 +939,7 @@ const Arena = (() => {
       moveCard(uid, 'me', 'battlefield', opts);
       return;
     }
-    const sorcerySpeed = !(t.isInstant || t.hasFlash);
+    const sorcerySpeed = !(t.isInstant || t.hasFlash || fxFlashFor('me', c));
     if (sorcerySpeed && !rulesGate(isMyTurn() && MAIN_PHASES.includes(state.phase) && state.stack.length === 0,
       `${escapeHtml(c.name)} can only be cast at sorcery speed (your main phase, empty stack).`, '307.1')) return;
     if (opts.tapped || opts.faceDown) { checkpoint(`Put ${c.name} onto the battlefield`); moveCard(uid, 'me', 'battlefield', opts); return; }
@@ -1617,7 +1617,7 @@ const Arena = (() => {
     reconcile(fan, hand, c => c.uid, () => { const e = createCardEl(); e.classList.add('hand-card'); attachTilt(e); return e; }, (n, c) => {
       updateCardEl(n, c, { seat: 'me', zone: 'hand' });
       const t = typesOf(c);
-      const playable = state.started && (settings.rulesMode === 'off' || (t.isLand ? (isMyTurn() && MAIN_PHASES.includes(state.phase) && me().landsThisTurn < 1) : (t.isInstant || t.hasFlash) || (isMyTurn() && MAIN_PHASES.includes(state.phase) && !state.stack.length)));
+      const playable = state.started && (settings.rulesMode === 'off' || (t.isLand ? (isMyTurn() && MAIN_PHASES.includes(state.phase) && me().landsThisTurn < 1) : (t.isInstant || t.hasFlash || fxFlashFor('me', c)) || (isMyTurn() && MAIN_PHASES.includes(state.phase) && !state.stack.length)));
       n.classList.toggle('playable', playable);
     });
     const count = $('#hand-count');
@@ -4842,8 +4842,15 @@ const Arena = (() => {
       case 'damage': {
         let n = fxAmount(op.amt, ctx);
         let srcTypes = srcT;
-        if (op.src && op.src.t != null) { const so = fxRef(op.src, ctx)[0]; const sc = so && so.uid ? cardByUid(so.uid) : null; if (!sc) return; srcTypes = typesOf(sc); }
-        fxRef(op.to, ctx).forEach(o => fxDamage(o, op.divided ? Math.max(0, o.amt || 0) : n, ctx, srcTypes));
+        let dctx = ctx;
+        if (op.src && (op.src.t != null || op.src.ev)) {
+          // another object deals the damage (Dragon Tempest: "it deals"): its abilities and colors count (CR 120.3)
+          const so = fxRef(op.src, ctx)[0]; const sc = so && so.uid ? (cardByUid(so.uid) || (ctx.lki && ctx.lki[so.uid] && ctx.lki[so.uid].card)) : null; if (!sc) return;
+          srcTypes = typesOf(sc);
+          if (op.src.ev) dctx = Object.assign({}, ctx, { srcUid: sc.uid });
+        }
+        fxRef(op.to, ctx).forEach(o => fxDamage(o, op.divided ? Math.max(0, o.amt || 0) : n, dctx, srcTypes));
+        if (dctx !== ctx) ctx.lastDamage = dctx.lastDamage;
         return;
       }
       case 'fight': {
@@ -6619,8 +6626,8 @@ const Arena = (() => {
         if (f.opp && (!ev.damaged || ev.damaged === seat)) return false;
         if (trig.attached) return !!perm.attachedTo && perm.attachedTo === ev.uid;
         return ev.uid === perm.uid;
-      case 'etbOther': case 'diesOther': {
-        if (ev.uid === perm.uid && (f.other || ev.name === 'diesOther')) return false;
+      case 'etbOther': case 'diesOther': case 'ltbOther': {
+        if (ev.uid === perm.uid && (f.other || ev.name === 'diesOther' || ev.name === 'ltbOther')) return false;
         if (f.chosen && !fxIsChosenType(ev.typeLine, perm)) return false;
         if (f.ctrl === 'you' && ev.seat !== seat) return false;
         if (f.ctrl === 'opp' && ev.seat === seat) return false;
@@ -6628,6 +6635,7 @@ const Arena = (() => {
         if (f.token && !ev.isToken) return false;
         const tl = String(ev.typeLine || '').toLowerCase();
         if (f.kind && !new RegExp(`\\b${f.kind}\\b`).test(tl)) return false;
+        if (f.kw) { const c = cardByUid(ev.uid); if (!c || !typesOf(c)['has' + f.kw[0].toUpperCase() + f.kw.slice(1)]) return false; }
         if (f.powMin != null) { const c = cardByUid(ev.uid); const pt = c ? effectivePT(c) : null; if (!pt || pt.power < f.powMin) return false; }
         if (f.powMax != null) { const c = cardByUid(ev.uid); const pt = c ? effectivePT(c) : null; if (!pt || pt.power > f.powMax) return false; }
         if (f.evolve) { const c = cardByUid(ev.uid), a = c && effectivePT(c), b = effectivePT(perm); if (!a || !b || !(a.power > b.power || a.toughness > b.toughness)) return false; }
@@ -6711,7 +6719,7 @@ const Arena = (() => {
       const yes = await confirmDialog(`${name} triggered`, `Only if ${String(trig.ifClause).replace(/~/g, name)}. Is that true right now?`, 'Yes');
       if (!yes) return;
     }
-    const extra = { evWasCreature: !!ev.wasCreature, x: ev.name === 'etb' && ev.uid === perm.uid ? (ev.x || 0) : 0, castN: ev.nAll || 0, evMv: ev.mv || 0, evAmt: ev.amt || 0, evUid: ev.alone || ev.uid || null, caster: trig.active ? ev.active || null : ev.seat && (ev.name === 'cast' || ev.name === 'oppCast' || ev.name === 'oppDraw' || ev.name === 'draw' || ev.name === 'lifeLoss' || ev.name === 'lifeGain' || ev.name === 'sacrifice' || ev.name === 'diesOther') ? ev.seat : null, damagedPlayer: ev.damaged || null, defending: ev.defending || null, kindLabel: trig.keyword ? `(${trig.text})` : 'trigger' };
+    const extra = { evWasCreature: !!ev.wasCreature, x: ev.name === 'etb' && ev.uid === perm.uid ? (ev.x || 0) : 0, castN: ev.nAll || 0, evMv: ev.mv || 0, evAmt: ev.amt || ev.n || 0, evUid: ev.alone || ev.uid || null, caster: trig.active ? ev.active || null : ev.seat && (ev.name === 'cast' || ev.name === 'oppCast' || ev.name === 'oppDraw' || ev.name === 'draw' || ev.name === 'lifeLoss' || ev.name === 'lifeGain' || ev.name === 'sacrifice' || ev.name === 'diesOther') ? ev.seat : null, damagedPlayer: ev.damaged || null, defending: ev.defending || null, kindLabel: trig.keyword ? `(${trig.text})` : 'trigger' };
     // a modal trigger chooses its modes as it goes on the stack (CR 700.2b)
     if (trig.effect.modal) {
       const picks = await fxChooseModes(trig.effect.modal, perm, seat, name);
@@ -7048,9 +7056,15 @@ const Arena = (() => {
     }
     fxAfterStackChange();
   }
+  // "you may cast spells as though they had flash" (Leyline of Anticipation, Vedalken Orrery, Yeva for creatures)
+  function fxFlashFor(seat, c) {
+    if (!fxOn() || !P(seat)) return false;
+    const t = typesOf(c);
+    return P(seat).zones.battlefield.some(p => { const fx = fxOf(p); return fx && fx.statics.some(st => st.flashAll && (!st.flashAll.kinds || st.flashAll.kinds.some(k => t['is' + k[0].toUpperCase() + k.slice(1)]))); });
+  }
   async function fxCastFrom(c, zone, opts) {
     const t = typesOf(c);
-    if (!(t.isInstant || t.hasFlash) && !rulesGate(isMyTurn() && MAIN_PHASES.includes(state.phase) && state.stack.length === 0, `${escapeHtml(c.name)} can only be cast at sorcery speed.`, '307.1')) return;
+    if (!(t.isInstant || t.hasFlash || fxFlashFor('me', c)) && !rulesGate(isMyTurn() && MAIN_PHASES.includes(state.phase) && state.stack.length === 0, `${escapeHtml(c.name)} can only be cast at sorcery speed.`, '307.1')) return;
     if (state.fxBusy) return;
     state.fxBusy = true;
     try { if (await fxCast(c, 'me', Object.assign({ fromZone: zone }, opts))) fxAfterStackChange(); } finally { state.fxBusy = false; }
@@ -7403,7 +7417,7 @@ const Arena = (() => {
     if (dies && typesOf(c).isCreature) { fxEvent('dies', ev); fxEvent('diesOther', ev); (c._hadAttached || []).forEach(a => fxEvent('attachedDies', { uid: a, seat, dead: c.uid })); }
     else if (dies) fxEvent('dies', ev);
     delete c._hadAttached;
-    fxEvent('ltb', ev);
+    fxEvent('ltb', ev); fxEvent('ltbOther', ev);
   }
   // A step or phase began (CR 503, 504, 505, 507, 513).
   var FX_PHASE_EVENT = { upkeep: 'upkeep', draw: 'drawStep', main1: 'main1', beginCombat: 'beginCombat', main2: 'main2', end: 'endStep' };
