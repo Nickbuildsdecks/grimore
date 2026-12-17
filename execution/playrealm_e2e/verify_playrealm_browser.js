@@ -1539,6 +1539,34 @@ async function suiteRules(browser, base, r) {
     assert((await page.evaluate(() => Arena._state().players.me.life)) === life0 + 3, 'I gain 3 life');
     await tidy([a, b, c3, mine, sw, rm]);
   });
+  await r.step(page, 'Round 78: Liquimetal Torque makes a permanent an artifact this turn, Reconnaissance removes an attacker from combat and untaps it', async () => {
+    await toMain();
+    const mk = (seat, name, tl, oracle) => page.evaluate(([st, n, t, o]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r78' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = /Creature/.test(t) ? 2 : null; c.toughness = /Creature/.test(t) ? 2 : null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 2; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil','_eotTl','_preSubTl']) delete c[k]; s.players[st].zones.battlefield.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [seat, name, tl, oracle]);
+    const card = (u) => page.evaluate(x => { for (const p of Object.values(Arena._state().players)) { const c = p.zones.battlefield.find(y => y.uid === x); if (c) return { tl: c.typeLine, tapped: c.tapped, atk: Arena._state().attackers.has(x) }; } return null; }, u);
+    // Liquimetal Torque: the target is an artifact in addition to its other types until end of turn
+    const torque = await mk('me', 'Liquimetal Torque', 'Artifact', '{T}: Add {C}.\n{T}: Target nonland permanent becomes an artifact in addition to its other types until end of turn.');
+    const bear = await mk('p2', 'Test Bear', 'Creature — Bear', '');
+    await page.locator(`.seat-me .card[data-uid="${torque}"]`).click({ button: 'right' }); await wait(page, 300);
+    await menuClick(page, 'becomes an artifact'); await wait(page, 400);
+    assert(await choosing(), 'Liquimetal Torque should ask for a target');
+    await page.locator(`.seat-opp .card[data-uid="${bear}"]`).first().click(); await wait(page, 400);
+    await settle(); await wait(page, 400);
+    const b1 = await card(bear);
+    assert(/^Artifact Creature\b/.test(b1.tl) && /Bear/.test(b1.tl), 'the creature should be an artifact creature now: ' + b1.tl);
+    assert((await card(torque)).tapped, 'Liquimetal Torque should be tapped');
+    // Reconnaissance: an attacking creature leaves combat and untaps
+    const recon = await mk('me', 'Reconnaissance', 'Enchantment', '{0}: Remove target attacking creature you control from combat and untap it.');
+    const knight = await mk('me', 'Test Knight', 'Creature — Knight', '');
+    await page.evaluate(u => { const s = Arena._state(); const c = s.players.me.zones.battlefield.find(x => x.uid === u); c.tapped = true; s.attackers.set(u, 'p2'); Arena.openTool('dice'); Arena.closeTool(); }, knight); await wait(page, 300);
+    await page.locator(`.seat-me .card[data-uid="${recon}"]`).click({ button: 'right' }); await wait(page, 300);
+    await menuClick(page, 'remove target attacking'); await wait(page, 400);
+    assert(await choosing(), 'Reconnaissance should ask for a target');
+    await page.locator(`.seat-me .card[data-uid="${knight}"]`).first().click(); await wait(page, 400);
+    await settle(); await wait(page, 400);
+    const k1 = await card(knight);
+    assert(!k1.atk && !k1.tapped, 'the knight should be out of combat and untapped: ' + JSON.stringify(k1));
+    await page.evaluate(us => { const s = Arena._state(); s.attackers.clear(); Object.values(s.players).forEach(p => { const z = p.zones.battlefield; for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); }); Arena.openTool('dice'); Arena.closeTool(); }, [torque, bear, recon, knight]);
+  });
   await r.step(page, "Round 73: Liliana's -9 leaves the opponent one permanent of each type", async () => {
     await toMain();
     const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };

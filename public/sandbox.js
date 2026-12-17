@@ -3148,7 +3148,7 @@ const Arena = (() => {
   function fxDrawCount(seat) { const p = P(seat); if (!p) return 1; if (p._drawT !== state.turn) { p._drawT = state.turn; p._drawN = 0; } p._drawN = (p._drawN || 0) + 1; return p._drawN; }
   function cleanupDamage(seat) {
     // CR 514.2: damage wears off and "until end of turn" effects end — for every local board
-    Object.values(state.players).forEach(p => { if (!p.isRemote) p.zones.battlefield.forEach(c => { c.damage = 0; c._deathtouched = false; c.ptMod = { p: 0, t: 0 }; c.eotKws = null; c.eotFlags = null; c.eotTrigs = null; c.regen = 0; if (c._cloneEOT && c._orig) { const was = c.name; Object.assign(c, c._orig); delete c._orig; delete c._cloneEOT; fxDirty(); log(`${escapeHtml(was)} is ${nm(c)} again.`); } }); });
+    Object.values(state.players).forEach(p => { if (!p.isRemote) p.zones.battlefield.forEach(c => { c.damage = 0; c._deathtouched = false; c.ptMod = { p: 0, t: 0 }; c.eotKws = null; c.eotFlags = null; c.eotTrigs = null; c.regen = 0; if (c._eotTl) { c.typeLine = c._eotTl; c._eotTl = null; } if (c._cloneEOT && c._orig) { const was = c.name; Object.assign(c, c._orig); delete c._orig; delete c._cloneEOT; fxDirty(); log(`${escapeHtml(was)} is ${nm(c)} again.`); } }); });
     fxReturnBorrowed(false);
   }
   // CR 701.15b: a regeneration shield replaces one destruction (not toughness 0 or sacrifice).
@@ -5428,6 +5428,30 @@ const Arena = (() => {
         }
         return;
       case 'echoDone': { const f = findCard(ctx.srcUid); if (f && f.zone === 'battlefield') f.card.echoDone = true; return; }
+      case 'removeFromCombat': {
+        // the creature stops attacking or blocking; it deals and is dealt no combat damage (CR 506.4)
+        for (const o of fxCardsOf(fxRef(op.to, ctx))) {
+          const c = cardByUid(o.uid); if (!c) continue;
+          const was = state.attackers.has(o.uid) || state.blocks.has(o.uid);
+          state.attackers.delete(o.uid); state.blocks.delete(o.uid);
+          state.arrows = (state.arrows || []).filter(a => !(a.from && a.from.uid === o.uid));
+          if (was) log(`${nm(c)} was removed from combat.`);
+        }
+        fxDirty(); requestRender(); return;
+      }
+      case 'addType': {
+        // Liquimetal Torque: a card type is added in front of the type line (CR 205.1b); "until end of turn" goes back at cleanup
+        const ty = ['Artifact', 'Enchantment', 'Creature', 'Land'].includes(op.type) ? op.type : null; if (!ty) return;
+        for (const o of fxCardsOf(fxRef(op.to, ctx))) {
+          const f = findCard(o.uid); if (!f || f.zone !== 'battlefield') continue; const c = f.card;
+          const tl = String(c.typeLine || ''); const head = tl.split(/\s[—-]\s/)[0]; if (new RegExp(`\\b${ty}\\b`, 'i').test(head)) continue;
+          if (op.eot) { if (!c._eotTl) c._eotTl = tl; } else if (!c._preSubTl) c._preSubTl = tl;
+          const lead = (head.match(/^((?:Legendary|Basic|Snow|World|Token|Tribal|Kindred)\s+)*/i) || [''])[0];
+          c.typeLine = lead + ty + ' ' + tl.slice(lead.length);
+          log(`${nm(c)} is also ${/^[AE]/.test(ty) ? 'an' : 'a'} ${ty.toLowerCase()}${op.eot ? ' until end of turn' : ''}.`);
+        }
+        fxDirty(); requestRender(); return;
+      }
       case 'addSubtype': {
         // Portal to Phyrexia: "it's a Phyrexian in addition to its other types" lasts until it leaves the battlefield
         const sub = String(op.sub || '').replace(/[^A-Za-z' -]/g, '').slice(0, 30); if (!sub) return;
@@ -9223,7 +9247,7 @@ const Arena = (() => {
         delete state.fxLent[id];
         const c = w.card;
         const dest = ['battlefield', 'graveyard', 'exile', 'hand', 'library'].includes(d.dest) ? d.dest : 'graveyard';
-        c.damage = 0; c.attachedTo = null; c.ptMod = { p: 0, t: 0 }; c.eotFlags = null; c.eotKws = null; c.ntKws = null; c.classLevel = null; c.goaded = null; c.echoDone = false; c.earthbent = false; if (c._preSubTl) { c.typeLine = c._preSubTl; c._preSubTl = null; }
+        c.damage = 0; c.attachedTo = null; c.ptMod = { p: 0, t: 0 }; c.eotFlags = null; c.eotKws = null; c.ntKws = null; c.classLevel = null; c.goaded = null; c.echoDone = false; c.earthbent = false; if (c._eotTl) { c.typeLine = c._eotTl; c._eotTl = null; } if (c._preSubTl) { c.typeLine = c._preSubTl; c._preSubTl = null; }
         if (dest === 'battlefield') { c.tapped = !!d.tp; c.counters = readCounters(d.c); me().zones.battlefield.push(c); }
         else if (!c.isToken) { c.tapped = false; c.counters = {}; if (dest === 'library') me().zones.library.unshift(c); else me().zones[dest].push(c); }
         done(`${dest === 'battlefield' ? 'gave back' : 'sent'} ${nm(c)}${dest === 'battlefield' ? '' : ' to your ' + dest}.`);

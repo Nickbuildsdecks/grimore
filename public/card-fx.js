@@ -696,6 +696,10 @@
     [/^syphon mind$/, () => [{ op: 'syphon' }]],
     // Secret Rendezvous: "you and target opponent each draw three cards"
     [new RegExp(`^you and (@t\\d+) each draw ${NUM} cards?$`), (m, ctx) => { const w = readRef(m[1], ctx); const a = amount(m[2], ctx); return w && a ? [{ op: 'draw', who: { you: true }, amt: a }, { op: 'draw', who: w, amt: a }] : null; }],
+    // Reconnaissance, Maze of Ith-style: "remove target attacking creature you control from combat and untap it" (CR 506.4)
+    [/^remove (@t\d+|it|that creature) from combat(?: and untap (?:it|that creature))?$/, (m, ctx) => { const to = readRef(m[1], ctx); if (!to) return null; const out = [{ op: 'removeFromCombat', to }]; if (/ and untap /.test(m[0])) out.push({ op: 'untap', to }); return out; }],
+    // Liquimetal Torque, Liquimetal Coating: "target nonland permanent becomes an artifact in addition to its other types until end of turn"
+    [/^(it|that creature|that permanent|@t\d+) becomes? an? (artifact|enchantment|creature|land) in addition to its other types( until end of turn)?$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'addType', to, type: m[2][0].toUpperCase() + m[2].slice(1), eot: !!m[3] }] : null; }],
     [/^(it|that creature|@t\d+)(?:'s| is) an? ([a-z]+) in addition to its other types$/, (m, ctx) => { const to = readRef(m[1], ctx); return to && !/^(?:artifact|creature|enchantment|land|planeswalker)$/.test(m[2]) ? [{ op: 'addSubtype', to, sub: m[2][0].toUpperCase() + m[2].slice(1) }] : null; }],
     // Tataru Taru: you draw, then the targeted opponent chooses whether to draw
     [/^you draw a card and (@t\d+) may draw a card$/, (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'draw', who: { you: true }, amt: 1 }, { op: 'draw', who: w, amt: 1, may: true }] : null; }],
