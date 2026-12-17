@@ -1787,6 +1787,7 @@ async function suiteRules(browser, base, r) {
     await tidy([small, big, mb]);
     // Realmwalker: an Elf on top can be cast, a Goblin on top can't
     const rw = await perm('me', 'Realmwalker', 'Creature — Shapeshifter', "Changeling\nAs Realmwalker enters, choose a creature type.\nYou may look at the top card of your library any time.\nYou may cast creature spells of the chosen type from the top of your library.", { power: '2', toughness: '3', chosen: 'Elf' });
+    const lib = page.locator('.seat-me .pile-library');
     const gt = await mk('libtop', 'me', 'Test Top Goblin', 'Creature — Goblin', '', { power: '1', toughness: '1' });
     await lib.click({ button: 'right' }); await wait(page, 300);
     assert(!(await page.locator('#card-ctx-menu .ctx-item', { hasText: 'from the top' }).count()), 'a Goblin on top should not be castable with Elf chosen');
